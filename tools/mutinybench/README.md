@@ -230,6 +230,11 @@ other fields (`expected_outcome`, `check_positive`, ...) into the trace's
 first line and shows a few in the reader, and does nothing else with them.
 The agent is given only the request text.
 
+For a first trace pilot, pass `--requests tools/mutinybench/requests/pilot.jsonl`.
+It has ten requests across the four small examples and the flagship showcase.
+Three use the showcase, including a plumbing question and a seeded written
+redline on P-501. The original 100-request file remains the full set.
+
 ## Not built yet, on purpose
 
 - Checks, scoring, pass or fail, aggregate numbers, a leaderboard. The
