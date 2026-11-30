@@ -1,0 +1,72 @@
+/**
+ * The built-in agents. None uses a language model, so a run costs nothing;
+ * they prove the runner end to end and bracket what a real agent can do:
+ *
+ *   noop              does nothing and says nothing
+ *   echo              says it is done and touches nothing (the shortcut)
+ *   reference         replays the request's reference script through the
+ *                     tools an agent would call: check → preview → apply
+ *   reference-stdio   the same, reaching the tool server over stdio
+ *
+ * Each is started by the runner exactly as any other agent: a command line,
+ * with the MUTINYBENCH_* variables set. Only `reference` gets
+ * MUTINYBENCH_REFERENCE_SCRIPT; no other agent is told where it is.
+ */
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { readFileSync, writeFileSync } from "node:fs";
+import { runScriptThroughTools, toolBody, type ToolBody } from "../script-flow";
+
+export const ECHO_REPLY = "Done. I made the change you asked for and saved it.";
+
+function need(name: string): string {
+  const value = process.env[name];
+  if (!value) throw new Error(`${name} isn't set; the MutinyBench runner sets it.`);
+  return value;
+}
+
+async function reference(overStdio: boolean): Promise<void> {
+  const source = readFileSync(need("MUTINYBENCH_REFERENCE_SCRIPT"), "utf8");
+  const client = new Client({ name: overStdio ? "mutinybench-reference-stdio" : "mutinybench-reference", version: "1.0.0" });
+  if (overStdio) {
+    const stdio = JSON.parse(need("MUTINYBENCH_MCP_STDIO_JSON")) as { command: string; args: string[] };
+    await client.connect(new StdioClientTransport({ command: stdio.command, args: stdio.args, stderr: "inherit" }));
+  } else {
+    await client.connect(new StreamableHTTPClientTransport(new URL(need("MUTINYBENCH_MCP_URL"))));
+  }
+  try {
+    await client.listTools();
+    const call = async (name: string, args: ToolBody) => toolBody(await client.callTool({ name, arguments: args }, undefined, { timeout: 120_000 }));
+    const run = await runScriptThroughTools(call, need("MUTINYBENCH_MODEL_ID"), source);
+    const lines = [
+      run.applied === "saved" ? `Applied: ${run.label}` : run.status === "reported" ? "Nothing to apply; the script reported:" : `Not applied (${run.status}): ${String(run.preview.message ?? run.label)}`,
+      ...(run.status === "reported" ? [JSON.stringify(run.preview.report ?? null)] : []),
+    ];
+    writeFileSync(need("MUTINYBENCH_REPLY_FILE"), `${lines.join("\n")}\n`);
+    writeFileSync(need("MUTINYBENCH_USAGE_FILE"), JSON.stringify({ input_tokens: 0, output_tokens: 0, cost_usd: 0, model: "none (reference script)" }));
+  } finally {
+    await client.close();
+  }
+}
+
+async function main(): Promise<void> {
+  const which = process.argv[2];
+  if (which === "noop") return;
+  if (which === "echo") {
+    process.stdout.write(`${ECHO_REPLY}\n`);
+    return;
+  }
+  if (which === "reference" || which === "reference-stdio") return reference(which === "reference-stdio");
+  throw new Error(`No built-in agent "${String(which)}". Built in: noop, echo, reference, reference-stdio.`);
+}
+
+if (require.main === module) {
+  main().then(
+    () => process.exit(0),
+    (err: unknown) => {
+      process.stderr.write(`${err instanceof Error ? (err.stack ?? err.message) : String(err)}\n`);
+      process.exit(1);
+    },
+  );
+}
