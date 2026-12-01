@@ -463,9 +463,10 @@ Inspect prior design decisions and blast radius before editing, attach client-sa
 
 1. Read determinations, views, sheets, and viewports alongside model elements (`reads: { levels: true, kinds: ["part", "determination", "view", "sheet", "viewport"] }`).
 2. Inspect why an element or system is designed as-is with `ctx.decisions.why(id)` / `ctx.decisions.storybook()` and check blast radius (governed decisions, linked details, service links) with `ctx.decisions.dependsOn(id)` or `documents.linkedDetails(ctx, id)`.
-3. When `strictProvenance` is enabled, attach a rationale to every mutating script with `ctx.note({ publicNote, privateNote? })` or `ctx.decisions.record(...)` / `supersede(...)`. Keep client-facing rationale in `publicNote`; keep internal QA notes in `privateNote` (stripped from public output).
-4. If `bim_run_script` stops with `blocking_decisions`, surface the locked decision's `publicNote` and confirm with the engineer before calling `ctx.decisions.supersede({ determinationId, value, reasoning, publicNote, decidedBy })` in the same script as the edit.
-5. When a preview reports `detail_impacts`, review the flagged detail views (`linkedElementIds`), update their callouts/linework if needed, and advance `lastReviewedRevision` via `set_view_properties`.
+3. When `strictProvenance` is enabled, attach a rationale to every mutating script with `ctx.note({ publicNote, privateNote? })` or `ctx.decisions.record(...)` / `supersede(...)`. Keep client-facing rationale in `publicNote`; keep internal QA notes in `privateNote` (saved in the model on the run's change note; scripts and agent reads never see a stored `privateNote`, only the host and the people who open the model do).
+4. An edit to a shared part type (`set_parameters` with `scope: "type"`, or saving a changed type) counts as an edit to every placed part of that type: a decision on any of them blocks it under `strictProvenance` until superseded in the same script.
+5. If `bim_run_script` stops with `blocking_decisions`, surface the locked decision's `publicNote` and confirm with the engineer before calling `ctx.decisions.supersede({ determinationId, value, reasoning, publicNote, decidedBy })` in the same script as the edit.
+6. When a preview reports `detail_impacts`, review the flagged detail views (`linkedElementIds`), update their callouts/linework if needed, and advance `lastReviewedRevision` via `set_view_properties`.
 
 Uses: `ctx.decisions.why`, `ctx.decisions.dependsOn`, `ctx.decisions.storybook`, `ctx.decisions.record`, `ctx.decisions.supersede`, `ctx.note`, `documents.linkedDetails`
 
