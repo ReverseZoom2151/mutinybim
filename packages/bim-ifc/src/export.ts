@@ -906,7 +906,7 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
   };
 
   const writeBuildingElement = (el: BimElement): void => {
-    const resolved = resolveIfcClass(registry, index, el);
+    const resolved = resolveIfcClass(registry, index, el, el.kind === "part" ? (partTypeOf(el)?.definition ?? null) : null);
     // A separation line bounds rooms and is never built.
     const cls: ResolvedIfcClass = el.kind === "space_separator" ? { ...resolved, entity: "IfcVirtualElement", predefinedType: "BOUNDARY", note: null } : resolved;
     const levelId = levelOf(el);
