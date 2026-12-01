@@ -1160,6 +1160,12 @@ function pressureWalk(
     const raw = load.get(n) ?? 0;
     return isDhwr && dhwrLoopGpm > 0 ? Math.max(raw, dhwrLoopGpm) : raw;
   };
+  /** What child `k` draws through its parent `p`: a typical unit's load counts once per instance where it joins pipe outside the unit, as in pipeLoadWalk. */
+  const exitLoad = (k: RunGraphNode, p: RunGraphNode): number => {
+    const factor = typicalEdgeFactor(elements, k, p);
+    const raw = (load.get(k) ?? 0) * factor;
+    return isDhwr && dhwrLoopGpm > 0 ? Math.max(raw, dhwrLoopGpm) : raw;
+  };
 
   // Water supply pressure: hydrant/service flow test curve at peak GPM when provided, else system supplyPressurePsi.
   const peakAtRoot = flowOf(effectiveLoad(walk.root), ceilingOf(walk.root));
@@ -1256,7 +1262,7 @@ function pressureWalk(
       const entryWorldZ = total > 0 ? segStartZ + entry * axis.z : segStartZ;
       const stepDz = n === walk.root ? 0 : entryWorldZ - z0;
       const segEntryStart = start - stepDz * headPerMm;
-      const exits = kids.map((k) => ({ k, s: nodePositionOn(elements, seg, k, total), q: effectiveLoad(k) }));
+      const exits = kids.map((k) => ({ k, s: nodePositionOn(elements, seg, k, total), q: exitLoad(k, n) }));
       let friction = 0;
       let firstFlow = 0;
       let firstRate = 0;

@@ -277,7 +277,8 @@ describe("fixture flow ceiling edge cases (typical groups and root flow cap)", (
     expect(rep!.supplyPsi).toBeCloseTo(expectedSupply, 2);
   });
 
-  it("multiplies fixture flow ceilings across typical-group boundaries so a trunk serving 24 copies is not capped at one unit", () => {
+  /** A 2" main outside a 24-instance typical unit whose 3/4" branch serves one lavatory. `teeInUnit` puts the branch's tee on the main inside the unit too. */
+  function typicalUnitsOnMain(teeInUnit: boolean): Record<string, BimElement> {
     let m: ModelState = { modelId: "typ-cw", revision: 0 as ModelState["revision"], elements: {}, connections: [], settings: DEFAULT_SETTINGS };
     m = commit(m, { type: "create_level", levelId: "lvl-1", name: "Level 1", elevationMm: 0 });
     m = commit(m, { type: "save_connection_type", entry: lavEntry });
@@ -319,12 +320,30 @@ describe("fixture flow ceiling edge cases (typical groups and root flow cap)", (
       "unit-s1": { ...m.elements["unit-s1"]!, groupId: "g-unit" } as BimElement,
       [lpId]: { ...m.elements[lpId]!, groupId: "g-unit" } as BimElement,
     };
+    if (teeInUnit) {
+      const tee = Object.values(m.elements).find((e) => e.kind === "run_fitting" && e.host?.segmentId === "main-s1");
+      expect(tee).toBeDefined();
+      elements[tee!.id] = { ...tee!, groupId: "g-unit" } as BimElement;
+    }
+    return elements;
+  }
 
-    const rep = waterReportOf(elements, "sys-cw");
+  it("multiplies fixture flow ceilings across typical-group boundaries so a trunk serving 24 copies is not capped at one unit", () => {
+    const rep = waterReportOf(typicalUnitsOnMain(false), "sys-cw");
     expect(rep).not.toBeNull();
     // 24 instances * 1 WSFU = 24 WSFU on Curve A (~37.7 gpm), well below 24 * 2 gpm = 48 gpm — must NOT be capped at 2 gpm!
     expect(rep!.peakGpm).toBeGreaterThan(30);
     const mainSeg = rep!.segments.find((s) => s.elementId === "main-s1");
     expect(mainSeg?.gpm).toBeGreaterThan(30);
+  });
+
+  it("a main whose branch tee belongs to the typical unit carries all 24 copies, not one unit's flow", () => {
+    const rep = waterReportOf(typicalUnitsOnMain(true), "sys-cw");
+    expect(rep).not.toBeNull();
+    // The tee sits on the main but inside the unit, so the main splits its flow at a unit's own fitting:
+    // that exit draws 24 copies' load (24 WSFU, the same as peakGpm), not one copy's (1 WSFU, ~22 gpm on Curve A).
+    const mainSeg = rep!.segments.find((s) => s.elementId === "main-s1");
+    expect(rep!.peakGpm).toBeGreaterThan(30);
+    expect(mainSeg?.gpm).toBeCloseTo(rep!.peakGpm, 2);
   });
 });
