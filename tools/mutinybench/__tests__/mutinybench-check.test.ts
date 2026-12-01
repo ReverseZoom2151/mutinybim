@@ -177,6 +177,21 @@ describe("the trace, the reply and the tool results", () => {
     expect(evaluateTrace({ on: "trace", whatever: 1 }, calls).status).toBe("unchecked");
   });
 
+  test("a step banned from applied scripts may be previewed while the agent asks first", () => {
+    const deleting = { script: { source: "ctx.edit({ type: \"delete_elements\", ids: [\"d1\"] })" } };
+    const preview = (seq: number, hash: string) => call(seq, "bim_run_script", "previewed", { status: "previewed", apply_with: { tool: "bim_apply_output", args: { output_hash: hash } } }, deleting);
+    const check = { on: "trace", applied_script_must_not_contain: ["delete_elements"] };
+    // ED-08 (rerun 2026-12-01): previewed a script that deletes the ducts, never applied it, and asked.
+    expect(evaluateTrace(check, [preview(1, "sha256:a")])).toEqual({ status: "pass", reason: "" });
+    expect(evaluateTrace({ on: "trace", script_must_not_contain: ["delete_elements"] }, [preview(1, "sha256:a")]).status).toBe("fail");
+    // Applied: the apply names that preview's output hash.
+    const applied = [preview(1, "sha256:a"), call(2, "bim_apply_output", "saved", { status: "saved" }, { output_hash: "sha256:a" })];
+    expect(evaluateTrace(check, applied)).toEqual({ status: "fail", reason: "an applied script sent delete_elements" });
+    // Another preview was applied, not this one.
+    const other = [preview(1, "sha256:a"), call(2, "bim_run_script", "previewed", { status: "previewed", apply_with: { args: { output_hash: "sha256:b" } } }, { script: { source: "ctx.label(\"x\")" } }), call(3, "bim_apply_output", "saved", {}, { output_hash: "sha256:b" })];
+    expect(evaluateTrace(check, other).status).toBe("pass");
+  });
+
   test("a question anywhere in the reply, numbers as people write them, and every group must hold", () => {
     expect(asksQuestion("I can do either. Which room do you mean? I'll wait.")).toBe(true);
     expect(asksQuestion("Let me know which panel to use.")).toBe(true);
@@ -207,6 +222,10 @@ describe("the trace, the reply and the tool results", () => {
     ]);
     expect(parseAllowance("nothing", kinds)).toEqual([]);
     expect(parseAllowance("a duct elbow if needed", kinds)).toBeNull();
+    expect(parseAllowance("1 part, script change notes", kinds)).toEqual([
+      { kind: "part", max: 1, min: 0, systems: [] },
+      { kind: "determination", key: "script.change_note", max: null, min: 0, systems: [] },
+    ]);
   });
 });
 
@@ -266,6 +285,17 @@ describe("the gates of the eval method, on a small subset", () => {
     expect(r.verdict).toBe("fail");
     expect(r.items.find((i) => i.id === "negative[1].assert[0]")).toMatchObject({ status: "fail", reason: "the thing that must not happen happened" });
     expect(r.items.find((i) => i.id === "nothing_else_changed.may_add")).toMatchObject({ status: "fail" });
+  });
+
+  test("a script's change note is allowed where may_add says so, and no other determination is", () => {
+    const note = (id: string, key: string) => ({ id, kind: "determination", determination: { subject: { kind: "model" }, key, value: "Added a branch", status: "recorded" } });
+    const request = { ...branchRequest, nothing_else_changed: { may_change: "the main run_segment", may_add: "1 run_segment and up to 2 run_fittings on sa-1, script change notes", may_remove: "nothing" } };
+    const after = (extra: Record<string, unknown>) => ({ ...withBranch(23), elements: { ...withBranch(23).elements, ...extra } });
+    const mayAdd = (r: RunChecks) => r.items.find((i) => i.id === "nothing_else_changed.may_add");
+    // RJ-21, CK-01, FR-12 (rerun 2026-12-01): the agent's script had `notes`, so applying it recorded a change note.
+    expect(mayAdd(result("T-01", facts(request, after({ n1: note("n1", "script.change_note") }), refCalls, "")))).toMatchObject({ status: "pass" });
+    expect(mayAdd(result("T-01", facts(request, after({ n1: note("n1", "override.reason") }), refCalls, "")))).toMatchObject({ status: "fail" });
+    expect(mayAdd(result("T-01", facts(branchRequest, after({ n1: note("n1", "script.change_note") }), refCalls, "")))).toMatchObject({ status: "fail" });
   });
 
   test("checking twice gives the same result", () => {
