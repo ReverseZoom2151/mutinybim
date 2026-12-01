@@ -1121,6 +1121,7 @@ export function registerBimScriptTools(server: McpServer, helpers: ScriptToolHel
             ...body,
             apply_with: { tool: SCRIPT_APPLY_TOOL, args: { project_id: args.project_id, model_id: args.model_id, ...(args.level ? { level: args.level } : {}), ...(args.zone ? { zone: args.zone } : {}), base_revision: run.slice.revision, ...script, output_hash: got.hash, label: got.output.label, steps: got.output.steps, changes: body.changes, approval } },
             next: "Show the person what it does. To land it call bim_apply_output with apply_with.args unchanged; nothing changes until they click Approve, and one Undo removes it.",
+            ...(got.output.label === defaultLabel(got.output.steps) ? { label_hint: `The label is the kit's default "${got.output.label}". To name the change, call ctx.label("...") in the script and preview again; don't edit label in apply_with.args.` } : {}),
           });
         }
         const parts = partLines(got.output, got.check);
@@ -1188,8 +1189,8 @@ export function registerBimScriptTools(server: McpServer, helpers: ScriptToolHel
         const got = await checked(helpers, run);
         if ("stopped" in got) return json(stoppedBody(got.stopped, false, undefined, run.head));
         if ("refused" in got) return json({ status: "refused", message: clip(got.refused), kernel_code: got.kernel_code, element_ids: got.element_ids, ...blockingDecisionFields(got.refused, run.head), nothing_changed: true });
-        const stale = mismatch(args, got, run);
-        if (stale) return json({ status: "stale_preview", message: stale, nothing_changed: true, next: "Run bim_run_script again and show the person the new preview." });
+        const differs = mismatch(args, got, run);
+        if (differs) return json({ ...differs, nothing_changed: true });
         if (got.output.kind !== "edits") return json({ status: "refused", message: "This script makes part types; save them with bim_save_part_type.", nothing_changed: true });
         const [batch] = got.output.batches;
         if (!batch || got.output.batches.length !== 1) return json({ status: "refused", message: "One result lands as one undo step of at most 500 steps; split the work.", nothing_changed: true });
@@ -1240,7 +1241,7 @@ export function registerBimScriptTools(server: McpServer, helpers: ScriptToolHel
         if (got.output.kind !== "part_types") return json({ status: "refused", message: "This script makes edits; land them with bim_apply_output.", nothing_changed: true });
         if (got.hash !== args.output_hash) return json({ status: "stale_preview", message: "The script's output now differs from the preview, so nothing was saved.", nothing_changed: true });
         const parts = partRows(got.output);
-        if (canonicalJson(parts) !== canonicalJson(args.parts)) return json({ status: "stale_preview", message: "The parts named in this call aren't the ones the script makes, so nothing was saved.", nothing_changed: true });
+        if (canonicalJson(parts) !== canonicalJson(args.parts)) return json({ status: "refused", message: `parts differs from the preview's ${clip(JSON.stringify(parts))}, so nothing was saved.`, nothing_changed: true, next: SEND_UNCHANGED });
         if (!got.check.ok) return json({ status: "refused", message: "The parts don't pass the kit's checks.", checks: checkLines(got.check), nothing_changed: true });
         const advisoryWarnings = got.check.kind === "part_types" ? got.check.types.flatMap((t) => t.warnings.map((w) => `${t.typeId}: ${w}`)) : [];
         const warningSuffix = advisoryWarnings.length > 0 ? ` (${advisoryWarnings.length} advisory connector warning${advisoryWarnings.length === 1 ? "" : "s"})` : "";
@@ -1348,7 +1349,8 @@ async function applyOutsideOutput(helpers: ScriptToolHelpers, extra: unknown, ar
   }
   if ("refused" in verdict.change) return json({ status: "refused", message: verdict.change.refused, kernel_code: verdict.change.kernel_code, element_ids: verdict.change.element_ids, ...blockingDecisionFields(verdict.change.refused, verdict.head), nothing_changed: true });
   const s = verdict.change.summary;
-  if (output.label !== args.label || output.steps !== args.steps || s.creates !== args.changes.creates || s.edits !== args.changes.edits || s.deletes !== args.changes.deletes) return json({ status: "refused", message: "What this call says it does isn't what the output does.", nothing_changed: true });
+  const differs = differingFields(args, output.label, output.steps, s);
+  if (differs.length > 0) return json({ status: "refused", message: `What this call says it does isn't what the output does: ${differs.join("; ")}.`, nothing_changed: true });
   const revision = args.base_revision;
   const declined = await ask({ ...editsProposal(args, output.label, verdict.change), tier: "ask_every_time" });
   if (declined) return declined;
@@ -1369,13 +1371,38 @@ function editsProposal(args: ModelArgs, label: string, change: ScriptChangeRepor
 }
 
 
-/** Why an approved call no longer matches its preview, or null. */
-function mismatch(args: { output_hash: string; label: string; steps: number; changes: { creates: number; edits: number; deletes: number }; approval: string; base_revision: number }, got: Checked, run: RunOnModel): string | null {
-  if (run.slice.revision !== args.base_revision) return `The model is at Rev ${run.slice.revision}; the preview read Rev ${args.base_revision}.`;
-  if (got.hash !== args.output_hash) return "The script's output now differs from the preview.";
+/** The label the kit gives a result whose script never called ctx.label. */
+function defaultLabel(steps: number): string {
+  return `${steps} edit${steps === 1 ? "" : "s"} by script`;
+}
+
+const SEND_UNCHANGED = "Send the preview's apply_with.args unchanged; there is no need to run the script again.";
+
+/** Each field of the call that differs from what the result does, named with the preview's value. */
+function differingFields(args: { label: string; steps: number; changes: { creates: number; edits: number; deletes: number } }, label: string, steps: number, s: { creates: number; edits: number; deletes: number }): string[] {
+  const out: string[] = [];
+  if (label !== args.label) out.push(`label differs from the preview's ${JSON.stringify(label)}`);
+  if (steps !== args.steps) out.push(`steps differs from the preview's ${steps}`);
+  for (const key of ["creates", "edits", "deletes"] as const) if (s[key] !== args.changes[key]) out.push(`changes.${key} differs from the preview's ${s[key]}`);
+  return out;
+}
+
+/**
+ * Why an approved call doesn't land, or null. The model moving or the
+ * script's output changing is a stale preview: run it again. A field of the
+ * call itself that differs from the preview (label, steps, changes,
+ * approval) is refused and named: send apply_with.args unchanged.
+ */
+function mismatch(args: { output_hash: string; label: string; steps: number; changes: { creates: number; edits: number; deletes: number }; approval: string; base_revision: number }, got: Checked, run: RunOnModel): { status: "stale_preview" | "refused"; message: string; next: string } | null {
+  const rerun = "Run bim_run_script again and show the person the new preview.";
+  if (run.slice.revision !== args.base_revision) return { status: "stale_preview", message: `The model is at Rev ${run.slice.revision}; the preview read Rev ${args.base_revision}.`, next: rerun };
+  if (got.hash !== args.output_hash) return { status: "stale_preview", message: "The script's output now differs from the preview.", next: rerun };
   if (got.output.kind !== "edits") return null;
-  const s = got.change.summary;
-  if (got.output.label !== args.label || got.output.steps !== args.steps || s.creates !== args.changes.creates || s.edits !== args.changes.edits || s.deletes !== args.changes.deletes) return "What this call says it does isn't what the script does.";
-  if (args.approval === "session_allowed" && got.change.tier.tier !== "session_allowed") return `This result needs the person's approval each time (${got.change.tier.tier === "ask_every_time" ? got.change.tier.reasons.join(" ") : ""}); call again with approval: ask_every_time.`;
+  const differs = differingFields(args, got.output.label, got.output.steps, got.change.summary);
+  if (differs.length > 0) {
+    const orLabel = differs.some((d) => d.startsWith("label ")) ? ", or set the label in the script with ctx.label(...)" : "";
+    return { status: "refused", message: `${differs.join("; ")}; send apply_with.args unchanged${orLabel}.`, next: SEND_UNCHANGED };
+  }
+  if (args.approval === "session_allowed" && got.change.tier.tier !== "session_allowed") return { status: "refused", message: `approval differs from the preview's "ask_every_time": this result needs the person's approval each time (${got.change.tier.tier === "ask_every_time" ? got.change.tier.reasons.join(" ") : ""}); call again with approval: ask_every_time.`, next: SEND_UNCHANGED };
   return null;
 }
