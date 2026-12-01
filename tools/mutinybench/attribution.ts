@@ -20,11 +20,13 @@ export type Attribution = "agent" | "timeout" | "environment" | "harness_fault";
  */
 export const SCRIPT_TOOLS: readonly string[] = ["bim_run_script", "bim_check_output", "bim_apply_output", "bim_save_part_type"];
 
-/** Where the run met the script runner's start failure. */
+/** Where the run met the environment's fault: the script runner's start failure, or the agent's model service refusing it. */
 export interface EnvironmentFault {
   readonly tool: string;
   readonly seq: number;
   readonly message: string;
+  /** Absent in summaries written before it existed: the script runner. */
+  readonly source?: "script_runner" | "agent_service";
 }
 
 function record(value: unknown): Record<string, unknown> | null {
@@ -56,6 +58,32 @@ export function environmentFault(events: readonly { readonly [field: string]: un
     }
   }
   return null;
+}
+
+/**
+ * True when the agent's printed result says its model service stopped it
+ * (a usage limit, a rate limit, an API error): one JSON object with
+ * `is_error: true` and an `api_error` or `terminal_reason: "api_error"`,
+ * as Claude Code's `--output-format json` prints it. The run then says
+ * nothing about the agent (rerun 2026-12-01: three runs hit the 5-hour
+ * limit, exit 1, no tool calls). Other agents print other things; this
+ * reads nothing else.
+ */
+export function agentServiceFault(stdout: string): EnvironmentFault | null {
+  const text = stdout.trim();
+  if (!text.startsWith("{")) return null;
+  let printed: Record<string, unknown> | null;
+  try {
+    printed = record(JSON.parse(text));
+  } catch {
+    return null;
+  }
+  if (!printed || printed.is_error !== true) return null;
+  const apiError = typeof printed.api_error === "string" ? printed.api_error : printed.terminal_reason === "api_error" ? "api_error" : null;
+  if (!apiError) return null;
+  const status = typeof printed.api_error_status === "number" ? ` (${printed.api_error_status})` : "";
+  const said = typeof printed.result === "string" ? `: ${printed.result}` : "";
+  return { tool: "agent", seq: 0, message: `The agent's model service stopped it: ${apiError}${status}${said}`.slice(0, 400), source: "agent_service" };
 }
 
 /** A harness fault wins, then the environment, then the time limit; otherwise the agent. */
