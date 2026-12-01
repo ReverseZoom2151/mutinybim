@@ -1,6 +1,6 @@
-import { asElementId } from "../types";
+import { DEFAULT_SETTINGS, asElementId, asRevision } from "../types";
 import { GLOBAL_PARTITION } from "../partition";
-import type { Beam, Column, Component, ElementId, Level, MepSystem, Opening, ParamValue, PartInstance, PartTypeElement, Room, RunDomain, RunFitting, RunSegment, RunSize, Slab, Vec2, Wall } from "../types";
+import type { Beam, BimElement, Column, Component, ElementId, Level, MepSystem, Opening, ParamValue, PartInstance, PartTypeElement, Room, RunDomain, RunFitting, RunSegment, RunSize, Slab, Vec2, Wall } from "../types";
 import { checkCeilingHole, checkCeilingOutline, type HoleFault } from "../ceilings/outline";
 import { CEILING_HEIGHT_MAX_MM, CEILING_HOLES_MAX, CEILING_OUTLINE_MAX_POINTS, type Ceiling } from "../ceilings/types";
 import { FITTING_TYPES, RUN_DOMAINS, type FittingType, type HostedOn, type RunPoint, type RunPort } from "../routing/types";
@@ -13,6 +13,8 @@ import { activeServiceRegistry } from "../services/registry";
 import { BUILTIN_CONNECTOR_IDS } from "../services/builtin";
 import { PART_CATEGORIES, connectorSchema, type ParamDef, type PartCategory, type PartConnector, type PartTypeDefinition } from "../parts";
 import type { ImportRuleContext, ImportRuleDef } from "./rule-point";
+import { elementSolid } from "../drawing/solids";
+import { elementClass } from "../categories/element";
 import { KERNEL_LINK_IMPORT_RULES } from "./links";
 import { importedPipeSize } from "./pipe-size";
 import { instanceParameters, instanceValues, libraryParameters, readParameters, valuesLeftNote } from "./values";
@@ -219,7 +221,7 @@ const beam: ImportRuleDef = {
     const lift = face === "top" ? depth / 2 : face === "bottom" ? -depth / 2 : 0;
     const start = roundPlan(sweep.start);
     const end = roundPlan(sweep.end);
-    const record: Beam = {
+    const plain: Beam = {
       ...base(ctx, p, level),
       kind: "beam",
       sectionName: typeNameOf(p, sweep.section.shape === "round" ? `Ø${Math.round(sweep.section.diameter)}` : `${Math.round(sweep.section.width)}×${Math.round(sweep.section.height)}`),
@@ -236,9 +238,29 @@ const beam: ImportRuleDef = {
         vertical: face,
       },
     };
+    // A beam is only recognised as its kind's own class: a class an add-on gives it (one whose body comes from a
+    // section it names) is written on it, or it lands as a plain beam.
+    const record: Beam = plain.classId === undefined && elementClass({}, plain) !== ctx.cls.id ? { ...plain, classId: ctx.cls.id } : plain;
+    // Its body here comes from its class and values (a section it names), not from the file: one that wouldn't be as
+    // deep as the file's stays linked rather than landing a different shape.
+    const drawn = drawnDepth(record, level);
+    if (drawn !== null && Math.abs(drawn - depth) > 1) return fail(`its section isn't one this model's library knows, so it would come in ${Math.round(drawn)} mm deep instead of ${Math.round(depth)} mm`);
     return { ok: true, records: [record] };
   },
 };
+
+/** How deep a record's body is as the model draws it on its level, or null when it draws none. */
+function drawnDepth(el: BimElement, level: Level): number | null {
+  const model = { modelId: "import", revision: asRevision(0), elements: { [level.id]: level, [el.id]: el }, connections: [], settings: DEFAULT_SETTINGS };
+  const solid = elementSolid(model, el, level.elevationMm);
+  let min = Infinity;
+  let max = -Infinity;
+  for (const piece of solid?.pieces ?? []) for (const q of [...piece.r0, ...piece.r1]) {
+    min = Math.min(min, q.z);
+    max = Math.max(max, q.z);
+  }
+  return max > min ? max - min : null;
+}
 
 /** A door or window: where it sits along the wall whose opening it fills. That wall must have come in too. */
 const opening: ImportRuleDef = {

@@ -35,8 +35,9 @@ describe("i9-report", () => {
   it("one sentence of what converted and what stays linked", () => {
     const plan = importIfc(architectureAndStructure().text, opts("Main St shell", ["architecture", "structure"]));
     // Round 14: the Architecture add-on's import rules bring the roof and the stair in (a14-ifc-import-roof-stair).
-    expect(plan.report.summary).toBe("Converted 2 walls, 1 door, 1 floor deck, 1 roof, 1 room, 1 stair, 1 steel beam and 1 steel column. Left 1 curtain wall as the linked model.");
-    expect(plan.report).toMatchObject({ converted: 9, stayLinked: 1, levelsAdded: ["Level 2"], source: { label: "Main St shell", disciplines: ["architecture", "structure"] } });
+    // The beam is a plain 300 x 500 mm rectangle with no section a steel beam here has: it stays linked rather than land 400 mm deep.
+    expect(plan.report.summary).toBe("Converted 2 walls, 1 door, 1 floor deck, 1 roof, 1 room, 1 stair and 1 steel column. Left 1 curtain wall and 1 steel beam as the linked model.");
+    expect(plan.report).toMatchObject({ converted: 8, stayLinked: 2, levelsAdded: ["Level 2"], source: { label: "Main St shell", disciplines: ["architecture", "structure"] } });
     expect(plan.report.notes).toEqual(["Stair: the file doesn't say which end is its foot; check its UP arrow", "D-101: its swing and leaf style weren't brought in"]);
   });
 
@@ -59,11 +60,12 @@ describe("i9-unconverted-stay-linked", () => {
     const lines = Object.fromEntries(plan.report.classes.filter((c) => c.linked.length > 0).map((c) => [c.label, c.linked]));
     expect(lines).toEqual({
       "Curtain walls": [{ reason: "it has no shape of its own (its parts may come in on their own)", count: 1 }],
+      "Steel beams": [{ reason: "its section isn't one this model's library knows, so it would come in 400 mm deep instead of 500 mm", count: 1 }],
     });
     // Round 14: roofs and stairs convert through the Architecture add-on's import rules (round 13 left both linked).
     for (const classId of ["arch.roof", "arch.stair"]) expect(plan.report.classes.find((c) => c.classId === classId)).toMatchObject({ converted: 1, linked: [] });
     const imported = plan.records.filter((r) => typeof Reflect.get(r, "provenance") === "object");
-    expect(imported).toHaveLength(9);
+    expect(imported).toHaveLength(8);
   });
 
   it("a wall that isn't one straight upright piece stays linked with the shape named, and its door with it", () => {

@@ -11,8 +11,15 @@
  * section the beam's line is (`MutinyBIM_Placement.Vertical`) so the
  * alignment comes back as well. A file that doesn't say is placed by the top
  * of its section; a section turned about the beam's own length stays linked.
+ *
+ * Its section came back as a name only: the importer didn't read the add-ons'
+ * parameters (`struct.section` in `MutinyBIM_Structural`), so a steel beam
+ * landed with the 400 mm fallback body, up to 90 mm off at the bottom on the
+ * showcase. It now reads them, and a beam whose body here wouldn't be as deep
+ * as the file's (a section this model's library doesn't know) stays linked.
  */
-import { DEFAULT_SETTINGS, asRevision, elementsAabb, landImport, planIfcImport, type Beam, type BimElement, type ImportProduct, type ImportSource, type Level, type ModelState } from "@permitzip/bim-kernel";
+import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
+import { DEFAULT_SETTINGS, asRevision, elementTypeValue, elementsAabb, landImport, planIfcImport, type Beam, type BimElement, type ImportProduct, type ImportSource, type Level, type ModelState } from "@permitzip/bim-kernel";
 import { exportIfc, importIfc, readIfcSource } from "../src";
 import { twoLevels } from "../../bim-kernel/__tests__/a13a-fixtures";
 
@@ -22,19 +29,20 @@ const emptyModel = (): ModelState => ({ modelId: "readback", revision: asRevisio
 
 type Vertical = "top" | "center" | "bottom";
 
-/** On Level 2 (4 m): level W16x26 beams at the given offsets and alignments, and one with no class (the kernel's own body). */
+/** On Level 2 (4 m): level steel beams at the given offsets and alignments, and one with no class (the kernel's own body). */
 function framing(): ModelState {
   const m = twoLevels("beam-height-round-trip");
-  const beam = (id: string, y: number, offsetMm: number, vertical: Vertical, steel = true) => {
+  const beam = (id: string, y: number, offsetMm: number, vertical: Vertical, steel = true, section = "W16x26") => {
     const start = { x: 0, y };
     const end = { x: 6000, y };
-    m.ok({ type: "create_element", elementId: id, levelId: "L2", kind: "beam", ...(steel ? { classId: "struct.beam_steel", values: { "struct.section": "W16x26", mark: id.toUpperCase() } } : {}), label: "W16x26", placement: { kind: "line", start, end } });
+    m.ok({ type: "create_element", elementId: id, levelId: "L2", kind: "beam", ...(steel ? { classId: "struct.beam_steel", values: { "struct.section": section, mark: id.toUpperCase() } } : {}), label: section, placement: { kind: "line", start, end } });
     m.ok({ type: "set_element_placement", elementId: id, placement: { kind: "line", levelId: "L2", start, end, startOffsetMm: offsetMm, endOffsetMm: offsetMm, lateral: "center", vertical } });
   };
   beam("top1000", 0, 1000, "top");
   beam("centre750", 2000, 750, "center");
   beam("bottom-300", 4000, -300, "bottom");
   beam("plain500", 6000, 500, "top", false);
+  beam("w12", 8000, 0, "top", true, "W12x26");
   return m.head;
 }
 
@@ -99,21 +107,13 @@ describe("a level beam keeps its height through an IFC round trip (#258)", () =>
     }
   });
 
-  // The file's W16x26 comes back as a plain beam (the kernel's 400 mm body), about a millimetre deeper than the section:
-  // the face its line is lands exactly, the other within that difference.
-  it.each([
-    ["top1000", "top"],
-    ["centre750", "center"],
-    ["bottom-300", "bottom"],
-    ["plain500", "top"],
-  ] as const)("draws %s's body at the same heights after landing", (id, face) => {
+  it.each(["top1000", "centre750", "bottom-300", "plain500", "w12"])("draws %s's body at the same heights after landing, with the same section", (id) => {
     const { after, of } = landed(model, exported(model));
-    const got = bodyHeights(after, of(id));
-    const want = bodyHeights(model, beamOf(model, id));
-    const at = (h: { readonly bottom: number; readonly top: number }) => (face === "top" ? h.top : face === "bottom" ? h.bottom : (h.top + h.bottom) / 2);
-    expect(at(got)).toBeCloseTo(at(want), 1);
-    expect(Math.abs(got.top - want.top)).toBeLessThan(2);
-    expect(Math.abs(got.bottom - want.bottom)).toBeLessThan(2);
+    const got = of(id);
+    const before = beamOf(model, id);
+    expect(Math.abs(bodyHeights(after, got).top - bodyHeights(model, before).top)).toBeLessThan(1);
+    expect(Math.abs(bodyHeights(after, got).bottom - bodyHeights(model, before).bottom)).toBeLessThan(1);
+    expect(elementTypeValue(after.elements, got, "struct.section")).toBe(elementTypeValue(model.elements, before, "struct.section"));
   });
 
   it("places a beam whose file doesn't say its alignment by the top of its section", () => {
@@ -124,8 +124,17 @@ describe("a level beam keeps its height through an IFC round trip (#258)", () =>
     expect(line3d(after, got).vertical).toBe("top");
     const want = bodyHeights(model, beamOf(model, "centre750"));
     expect(line3d(after, got).start.z).toBeCloseTo(want.top, 1);
-    expect(bodyHeights(after, got).top).toBeCloseTo(want.top, 1);
-    expect(Math.abs(bodyHeights(after, got).bottom - want.bottom)).toBeLessThan(2);
+    expect(Math.abs(bodyHeights(after, got).top - want.top)).toBeLessThan(1);
+    expect(Math.abs(bodyHeights(after, got).bottom - want.bottom)).toBeLessThan(1);
+  });
+
+  it("keeps a beam whose section this model's library doesn't know on the linked model, and says why", () => {
+    // A W12x26 (310 mm deep) named as a section no add-on here has: its body here would be the 400 mm fallback.
+    const text = exported(model).replace(/IFCLABEL\('W12x26'\)/g, "IFCLABEL('X12x99')");
+    const back = importIfc(text, { model: emptyModel(), referenceId: "ref", sourceKey: "rt", ...READ });
+    const line = back.report.classes.find((c) => c.label === "Steel beams");
+    expect(line?.converted).toBe(3);
+    expect(line?.linked).toEqual([{ reason: "its section isn't one this model's library knows, so it would come in 400 mm deep instead of 310 mm", count: 1 }]);
   });
 
   it("keeps a beam whose section is turned about its own length on the linked model, and says why", () => {
@@ -145,7 +154,21 @@ describe("a level beam keeps its height through an IFC round trip (#258)", () =>
     expect(turned).not.toEqual(source.products);
     const plan = planIfcImport({ ...source, products: turned } satisfies ImportSource, { model: emptyModel(), referenceId: "ref", sourceKey: "rt" });
     const line = plan.report.classes.find((c) => c.label === "Steel beams");
-    expect(line?.converted).toBe(2);
+    expect(line?.converted).toBe(3);
     expect(line?.linked).toEqual([{ reason: "its section is turned about its own length", count: 1 }]);
   });
+
+  it("lands every showcase beam with its section, its top and its bottom where they were", () => {
+    const showcase = createShowcaseDemoModel("beam-height-showcase");
+    const originals = Object.values(showcase.elements).filter((e): e is Beam => e.kind === "beam");
+    expect(originals).toHaveLength(34);
+    const { back, after, of } = landed(showcase, exported(showcase));
+    expect(back.report.classes.find((c) => c.label === "Steel beams")).toMatchObject({ converted: 34, linked: [] });
+    for (const before of originals) {
+      const got = of(before.id);
+      expect(elementTypeValue(after.elements, got, "struct.section")).toBe(elementTypeValue(showcase.elements, before, "struct.section"));
+      expect(Math.abs(bodyHeights(after, got).top - bodyHeights(showcase, before).top)).toBeLessThan(1);
+      expect(Math.abs(bodyHeights(after, got).bottom - bodyHeights(showcase, before).bottom)).toBeLessThan(1);
+    }
+  }, 120_000);
 });
