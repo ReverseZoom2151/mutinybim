@@ -147,10 +147,11 @@ function brief(j: unknown, depth = 0): string {
   return Array.isArray(j.type) ? j.type.join("|") : typeof j.type === "string" ? (j.type === "integer" ? "number" : j.type) : "unknown";
 }
 
+/** `options`: the option or field names the search words matched (`capEnd` for "cap"), when it was those that matched. */
 export type ReferenceHit =
-  | { readonly kind: "function"; readonly name: string; readonly summary: string; readonly signature: string; readonly example: string }
+  | { readonly kind: "function"; readonly name: string; readonly summary: string; readonly signature: string; readonly example: string; readonly options?: readonly string[] }
   | { readonly kind: "recipe"; readonly name: string; readonly task: string; readonly summary: string; readonly steps: readonly string[]; readonly uses: readonly string[]; readonly example: string }
-  | { readonly kind: "command"; readonly name: string; readonly from: string; readonly summary: string }
+  | { readonly kind: "command"; readonly name: string; readonly from: string; readonly summary: string; readonly options?: readonly string[] }
   | { readonly kind: "example"; readonly name: string; readonly title: string; readonly builds: string; readonly read: string };
 
 const STOP = new Set(["a", "an", "the", "i", "do", "how", "to", "make", "with", "of", "for", "in", "on", "and", "or", "is", "can", "what", "my", "me", "it", "be", "use", "using", "script", "scripts"]);
@@ -262,7 +263,122 @@ export default defineScript({
   };
 }
 
-/** Closest `ctx.edit` commands to a query or guessed command name (e.g. `"add_sheet_note"` → `create_text_note`). */
+/**
+ * Words agents guess for a command that neither its name nor its fields say,
+ * from the MutinyBench traces (`update_part`, `set_part_mark`): the guessed
+ * word, as `words` leaves it, and the commands that do that job.
+ */
+const COMMAND_ALIASES: Readonly<Record<string, readonly string[]>> = {
+  update: ["set_parameters", "set_element_values"],
+  change: ["set_parameters", "set_element_values"],
+  modify: ["set_parameters", "set_element_values"],
+  mark: ["set_parameters"],
+  turn: ["rotate_elements"],
+  spin: ["rotate_elements"],
+  orient: ["rotate_elements"],
+};
+
+function aliasesOf(type: string): readonly string[] {
+  return Object.entries(COMMAND_ALIASES)
+    .filter(([, types]) => types.includes(type))
+    .map(([word]) => word);
+}
+
+/** One field a command takes: its name, and the words of its name and of its description. */
+interface CommandOption {
+  readonly name: string;
+  readonly words: ReadonlySet<string>;
+  readonly doc: string;
+}
+
+const OPTIONS = new WeakMap<z.ZodType, readonly CommandOption[]>();
+
+/** A command's top-level fields, read once per schema. */
+function commandOptions(entry: CommandEntry): readonly CommandOption[] {
+  const cached = OPTIONS.get(entry.schema);
+  if (cached) return cached;
+  let props: Json = {};
+  try {
+    const schema = jsonSchemaOf(entry.schema);
+    props = isJson(schema.properties) ? schema.properties : {};
+  } catch {
+    props = {};
+  }
+  const out = Object.entries(props)
+    .filter(([k]) => k !== "type")
+    .map(([k, v]) => ({ name: k, words: new Set(words(k)), doc: isJson(v) && typeof v.description === "string" ? v.description : "" }));
+  OPTIONS.set(entry.schema, out);
+  return out;
+}
+
+const NOT_OPTIONS = new Set(["ctx"]);
+
+/** The field names written in a TypeScript type's text (`{ level: string; capEnd?: boolean }` → level, capEnd). */
+function fieldNamesIn(text: string): string[] {
+  const out: string[] = [];
+  for (const m of text.matchAll(/([A-Za-z_$][\w$]*)\??\s*:/g)) {
+    const name = m[1] ?? "";
+    if (!NOT_OPTIONS.has(name) && !out.includes(name)) out.push(name);
+  }
+  return out;
+}
+
+let preludeFields: ReadonlyMap<string, readonly string[]> | null = null;
+
+/** Every interface the kit's declarations share (`RouteSpec`, `DoorSpec`), with its fields and those of what it extends. */
+function preludeInterfaces(): ReadonlyMap<string, readonly string[]> {
+  if (preludeFields) return preludeFields;
+  const own = new Map<string, { fields: string[]; parents: string[] }>();
+  for (const m of KIT_PRELUDE.matchAll(/export interface (\w+)(?:\s+extends\s+([\w\s,]+?))?\s*\{/g)) {
+    const open = (m.index ?? 0) + m[0].length;
+    let depth = 1;
+    let i = open;
+    for (; i < KIT_PRELUDE.length && depth > 0; i += 1) {
+      if (KIT_PRELUDE[i] === "{") depth += 1;
+      else if (KIT_PRELUDE[i] === "}") depth -= 1;
+    }
+    const parents = (m[2] ?? "").split(",").map((p) => p.trim()).filter(Boolean);
+    own.set(m[1] ?? "", { fields: fieldNamesIn(KIT_PRELUDE.slice(open, i - 1)), parents });
+  }
+  const resolved = new Map<string, readonly string[]>();
+  for (const [name, { fields, parents }] of own) {
+    resolved.set(name, [...new Set([...fields, ...parents.flatMap((p) => own.get(p)?.fields ?? [])])]);
+  }
+  preludeFields = resolved;
+  return resolved;
+}
+
+const KIT_OPTIONS = new Map<string, readonly string[]>();
+
+/** The options a kit function takes: the fields in its signature and in the shared interfaces it names (`RouteSpec` → capEnd, riseStyle). */
+function kitOptions(entry: KitEntry): readonly string[] {
+  const cached = KIT_OPTIONS.get(entry.name);
+  if (cached) return cached;
+  const shared = preludeInterfaces();
+  const named = [...new Set(entry.signature.match(/\b[A-Z]\w*\b/g) ?? [])].flatMap((t) => shared.get(t) ?? []);
+  const out = [...new Set([...fieldNamesIn(entry.signature), ...named])];
+  KIT_OPTIONS.set(entry.name, out);
+  return out;
+}
+
+/** The options whose name holds one of the query's words (`["cap"]` → capEnd), at most 4. */
+function matchedOptions(query: readonly string[], options: readonly string[]): string[] {
+  if (query.length === 0) return [];
+  return options.filter((o) => words(o).some((w) => query.includes(w))).slice(0, 4);
+}
+
+/**
+ * A search that is the whole name of a command's field ("mark", "capEnd")
+ * means that field, when the command's own name doesn't already say the word
+ * (set_typical_cap's `cap` is counted once, by its name).
+ */
+function exactOption(phrase: string, type: string, options: readonly string[]): number {
+  const p = phrase.replace(/[\s_]+/g, "");
+  if (p.length <= 2 || words(type.replace(/_/g, " ")).includes(p)) return 0;
+  return options.some((o) => o.toLowerCase() === p) ? 6 : 0;
+}
+
+/** Closest `ctx.edit` commands to a query or guessed command name (e.g. `"add_sheet_note"` → `create_text_note`, `"cap_run_end"` → `route_run`, which takes capEnd). */
 export function searchCommands(query: string, limit = 6): readonly CommandEntry[] {
   const normalized = query.replace(/_/g, " ");
   const q = words(normalized);
@@ -270,15 +386,20 @@ export function searchCommands(query: string, limit = 6): readonly CommandEntry[
   if (q.length === 0) return [];
   const nouns = q.filter((w) => !GENERIC_COMMAND_VERBS.has(w));
   const headNoun = nouns[nouns.length - 1];
+  const verb = q[0];
   const hits: { entry: CommandEntry; score: number }[] = [];
   for (const entry of scriptCommands()) {
     const text = entry.type.replace(/_/g, " ");
     const cmdWords = words(text);
     const have = new Set(cmdWords);
+    const fields = commandOptions(entry);
     let total = 0;
     let nounMatches = 0;
     for (const w of q) {
-      if (have.has(w)) {
+      if (COMMAND_ALIASES[w]?.includes(entry.type)) {
+        total += 8;
+        nounMatches += 1;
+      } else if (have.has(w)) {
         if (GENERIC_COMMAND_VERBS.has(w)) {
           total += 1;
         } else {
@@ -288,10 +409,17 @@ export function searchCommands(query: string, limit = 6): readonly CommandEntry[
       } else if (!GENERIC_COMMAND_VERBS.has(w) && w.length >= 4 && cmdWords.some((cw) => cw.includes(w) || (cw.length >= 4 && w.includes(cw)))) {
         total += 2;
         nounMatches += 1;
+      } else if (!GENERIC_COMMAND_VERBS.has(w) && fields.some((f) => f.words.has(w))) {
+        // A field adds weight to a command its name already matched; alone, it names no command.
+        total += 1;
       }
     }
     if (nouns.length > 0 && nounMatches === 0) continue;
+    // The guess spells one of the command's fields (`cap_run_end` → capEnd): more than a word a field happens to share.
+    if (fields.some((f) => nouns.filter((w) => f.words.has(w)).length >= 2)) total += 3;
     if (headNoun && have.has(headNoun)) total += 2;
+    // The guess's own verb is the command's (`rotate_part` → rotate_elements): that says more than a shared noun.
+    if (verb && !GENERIC_COMMAND_VERBS.has(verb) && cmdWords[0] === verb) total += 4;
     if (phrase.length > 3 && text.includes(phrase)) total += 4;
     if (total > 0) hits.push({ entry, score: total });
   }
@@ -299,6 +427,48 @@ export function searchCommands(query: string, limit = 6): readonly CommandEntry[
     .sort((a, b) => b.score - a.score || a.entry.type.localeCompare(b.entry.type))
     .slice(0, limit)
     .map((h) => h.entry);
+}
+
+/** Edits (insert, delete, substitute) that turn `a` into `b`. */
+function editDistance(a: string, b: string): number {
+  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i += 1) {
+    const row = [i];
+    for (let j = 1; j <= b.length; j += 1) row.push(Math.min((prev[j] ?? 0) + 1, (row[j - 1] ?? 0) + 1, (prev[j - 1] ?? 0) + (a[i - 1] === b[j - 1] ? 0 : 1)));
+    prev = row;
+  }
+  return prev[b.length] ?? 0;
+}
+
+/** Names a few letters away from `want` (a typo: `rotate_element`), closest first. */
+function spelledNear(want: string, names: readonly string[]): string[] {
+  const w = want.trim().toLowerCase();
+  const most = Math.max(2, Math.floor(w.length / 5));
+  return names
+    .map((name) => ({ name, d: editDistance(w, name.toLowerCase()) }))
+    .filter((x) => x.d > 0 && x.d <= most)
+    .sort((a, b) => a.d - b.d || a.name.localeCompare(b.name))
+    .map((x) => x.name);
+}
+
+/**
+ * The commands a guessed command name most likely meant, best first: a near
+ * spelling, then what the guess's words, fields and verb point to
+ * (`rotate_part` → rotate_elements, `set_part_mark` → set_parameters).
+ */
+export function nearCommandNames(guess: string, limit = 6): readonly string[] {
+  const typed = guess.trim().replace(/[\s-]+/g, "_");
+  const spelled = spelledNear(typed, scriptCommands().map((c) => c.type));
+  return [...new Set([...spelled, ...searchCommands(typed, limit).map((c) => c.type)])].slice(0, limit);
+}
+
+/** The functions and recipes a guessed topic name most likely meant, best first: a near spelling, then a search on its words. */
+export function nearTopicNames(guess: string, limit = 5): readonly string[] {
+  const names = [...KIT_ENTRIES.map((e) => e.name), ...[...KIT_RECIPES, connectorEndTypesRecipe()].map((r) => r.name)];
+  const searched = searchReference(guess, limit + 3)
+    .filter((h) => h.kind === "function" || h.kind === "recipe")
+    .map((h) => h.name);
+  return [...new Set([...spelledNear(guess, names), ...searched])].slice(0, limit);
 }
 
 function score(query: readonly string[], phrase: string, fields: readonly { readonly text: string; readonly weight: number }[]): number {
@@ -337,14 +507,29 @@ export function searchReference(query: string, limit = 8): readonly ReferenceHit
   let nsMatches = 0;
   for (const e of KIT_ENTRIES) {
     const inNs = nsPrefix !== null && e.name.toLowerCase().startsWith(nsPrefix);
-    const baseScore = score(q, phrase, [{ text: e.topics.join(" "), weight: 3 }, { text: e.name, weight: 3 }, { text: e.summary, weight: 1 }]);
+    const options = kitOptions(e);
+    const baseScore = score(q, phrase, [{ text: e.topics.join(" "), weight: 3 }, { text: e.name, weight: 3 }, { text: e.summary, weight: 1 }, { text: options.join(" "), weight: 2 }]);
     const s = baseScore + (inNs ? 25 : 0);
     if (inNs) nsMatches += 1;
-    if (s > 0) hits.push({ hit: { kind: "function", name: e.name, summary: e.summary, signature: e.signature, example: e.example }, score: s });
+    const matched = matchedOptions(q, options);
+    if (s > 0) hits.push({ hit: { kind: "function", name: e.name, summary: e.summary, signature: e.signature, example: e.example, ...(matched.length > 0 ? { options: matched } : {}) }, score: s });
   }
   for (const c of scriptCommands()) {
-    const s = score(q, phrase, [{ text: c.type.replace(/_/g, " "), weight: 2 }]);
-    if (s > 0) hits.push({ hit: { kind: "command", name: c.type, from: c.from, summary: `ctx.edit({ type: "${c.type}", … }); its fields: bim_script_reference({ command: "${c.type}" })` }, score: s });
+    const fields = commandOptions(c);
+    const names = fields.map((f) => f.name);
+    const s = score(q, phrase, [
+      { text: c.type.replace(/_/g, " "), weight: 2 },
+      { text: names.join(" "), weight: 2 },
+      { text: fields.map((f) => f.doc).join(" "), weight: 1 },
+      { text: aliasesOf(c.type).join(" "), weight: 3 },
+    ]) + (q.length > 0 ? exactOption(phrase, c.type, names) : 0);
+    if (s <= 0) continue;
+    const matched = matchedOptions(q, names);
+    const takes = matched.length > 0 ? ` takes ${matched.join(", ")};` : ";";
+    hits.push({
+      hit: { kind: "command", name: c.type, from: c.from, summary: `ctx.edit({ type: "${c.type}", … })${takes} its fields: bim_script_reference({ command: "${c.type}" })`, ...(matched.length > 0 ? { options: matched } : {}) },
+      score: s,
+    });
   }
   const effectiveLimit = nsPrefix && nsMatches > limit ? nsMatches : limit;
   return hits

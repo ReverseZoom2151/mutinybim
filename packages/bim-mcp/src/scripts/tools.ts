@@ -24,11 +24,12 @@ import {
   evaluateSelfClashes,
   kitUseWarnings,
   lintScript,
+  nearCommandNames,
+  nearTopicNames,
   parseScriptOutput,
   partTypeItemsFromRun,
   readsWarnings,
   runFailureWords,
-  searchCommands,
   searchReference,
   sliceAsModel,
   sliceModel,
@@ -711,7 +712,9 @@ function searchHits(query: string) {
   const found = searchReference(query).map((h) => {
     if (h.kind !== "function" && h.kind !== "recipe") return h;
     whole += 1;
-    return whole <= FULL_HITS ? h : { kind: h.kind, name: h.name, summary: h.summary, read: `bim_script_reference({ topic: "${h.name}" })` };
+    if (whole <= FULL_HITS) return h;
+    const options = h.kind === "function" && h.options ? { options: h.options } : {};
+    return { kind: h.kind, name: h.name, summary: h.summary, ...options, read: `bim_script_reference({ topic: "${h.name}" })` };
   });
   const q = query.toLowerCase();
   const sending = SENDING_WORDS.some((w) => q.includes(w)) ? [{ kind: "topic", name: SENDING_SCRIPTS.name, summary: SENDING_SCRIPTS.summary, read: `bim_script_reference({ topic: "${SENDING_SCRIPTS.name}" })` }] : [];
@@ -814,13 +817,13 @@ export function registerBimScriptTools(server: McpServer, helpers: ScriptToolHel
           const found = commandFields(args.command);
           if (!found) {
             const query = args.command.replace(/_/g, " ");
-            const nearCommands = searchCommands(query, 6).map((c) => c.type);
+            const nearCommands = [...nearCommandNames(args.command, 6)];
             const nearTopics = searchReference(query, 6)
               .filter((h) => h.kind === "function" || h.kind === "recipe")
               .slice(0, 4)
               .map((h) => h.name);
             const hints = [
-              nearCommands.length ? `Near commands: ${nearCommands.join(", ")}.` : "",
+              nearCommands.length ? `Did you mean ${nearCommands.join(", ")}?` : "",
               nearTopics.length ? `Related kit functions/recipes: ${nearTopics.join(", ")}.` : "",
             ]
               .filter(Boolean)
@@ -829,7 +832,7 @@ export function registerBimScriptTools(server: McpServer, helpers: ScriptToolHel
               found: false,
               command: args.command,
               message: `ctx.edit has no command "${args.command}".${hints ? ` ${hints}` : ""} Search with bim_script_reference({ search }).`,
-              ...(nearCommands.length ? { near_commands: nearCommands } : {}),
+              ...(nearCommands.length ? { did_you_mean: nearCommands, near_commands: nearCommands } : {}),
               ...(nearTopics.length ? { near_topics: nearTopics } : {}),
             });
           }
@@ -842,10 +845,15 @@ export function registerBimScriptTools(server: McpServer, helpers: ScriptToolHel
           const found = referenceTopic(args.topic);
           if (!found) {
             const near = searchReference(args.topic, 5).map((h) => h.name);
+            const meant = nearTopicNames(args.topic, 5);
+            // A snake_case guess (`rotate_part`) is a command name sent as a topic: name the commands it meant first.
+            const commands = args.topic.includes("_") ? nearCommandNames(args.topic, 3) : [];
+            const didYouMean = [...new Set([...commands, ...meant])].slice(0, 6);
             return json({
               found: false,
               topic: args.topic,
-              message: `No function or recipe named "${args.topic}".${near.length ? ` Near: ${near.join(", ")}.` : ""} Search with bim_script_reference({ search }).`,
+              message: `No function or recipe named "${args.topic}".${didYouMean.length ? ` Did you mean ${didYouMean.join(", ")}?` : ""}${near.length ? ` Near: ${near.join(", ")}.` : ""} Search with bim_script_reference({ search }).`,
+              ...(didYouMean.length ? { did_you_mean: didYouMean } : {}),
               ...(near.length ? { near } : {}),
             });
           }
