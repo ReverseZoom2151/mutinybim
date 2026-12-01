@@ -954,6 +954,24 @@ describe("#277 / #271: the worked examples pass their own checks", () => {
     expect(errors.filter((e) => /stack-vent-check/.test(e))).toEqual([]);
     expect(errors).toEqual([]);
   });
+
+  it("commercial-kitchen-dwv-grease: every fixture's trap is vented, the floor sinks and floor drain too, and the model has no check errors", async () => {
+    const { output, model } = await execScript(emptyModel("ex-kitchen-own", false), commercialKitchenDwvExample, { skipSelfClash: true });
+    expect((output?.report ?? []).filter((r) => /not all connected/.test(r.label))).toEqual([]);
+    const fixtures = Object.values(model.elements).filter((e): e is PartInstance => e.kind === "part" && /^(WC|L|SK|FS|MS|FD)-/.test(e.mark));
+    expect(fixtures.map((f) => f.mark).sort()).toEqual(["FD-CW1", "FS-CW1", "FS-G1", "L-1", "MS-1", "SK-3", "WC-1", "WC-2"]);
+    // Each fixture's vent connector has a vent pipe or fitting on it.
+    for (const f of fixtures) {
+      const onVent = runNeighbours(model.elements, `${f.id}#v`).some((nb) => {
+        const el = model.elements[nb];
+        return (el?.kind === "run_segment" || el?.kind === "run_fitting") && el.systemId === "vent-1";
+      });
+      expect({ fixture: f.mark, vented: onVent }).toEqual({ fixture: f.mark, vented: true });
+    }
+    const errors = checkErrors(model);
+    expect(errors.filter((e) => /unvented-fixture-trap/.test(e))).toEqual([]);
+    expect(errors).toEqual([]);
+  });
 });
 
 describe("routes.connectInto: a source that can't join is named in the preview", () => {

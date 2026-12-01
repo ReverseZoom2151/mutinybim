@@ -1456,6 +1456,9 @@ Run it: `npm run example -- commercial-kitchen-dwv-grease`, or paste it to an as
  *  - Dedicated indirect / clear-water waste (`cw-waste-1`) serving the
  *    ice-maker / prep floor drain kept separate from grease-laden piping per
  *    IPC 802.1
+ *  - A vent (`vent-1`) on every fixture's trap, the floor sinks and floor drain
+ *    too (IPC 901.2): a 2" header along the wall behind each group, rising
+ *    through the roof
  *  - Automatic IPC 708 cleanout spacing (`plumbing.proposeCleanouts`) applied
  *    to both sanitary and grease mains
  *  - Under-slab plumbing plan (`viewBottom: ft(-4), viewDepth: ft(0)` — never
@@ -1614,6 +1617,32 @@ export default defineScript({
       ],
       into: clearMain.segment(1),
     });
+
+    // 4. Vents: every fixture's trap is vented (IPC 901.2), the floor sinks and floor drain too.
+    // Each group has a 2" vent header along the wall behind it, 4.5 ft up (clear of every rim),
+    // that rises at its end to 2 ft above the roof (14 ft); each fixture's vent turns into it
+    // at its own connection size.
+    const vent = { id: "vent-1", kind: "vent", name: "Vent" } as const;
+    const ventHeader = (points: readonly [number, number][]) => {
+      const [x, y] = points[points.length - 1] ?? [0, 0];
+      return routes.along(ctx, {
+        level: L1,
+        domain: "pipe",
+        size: routes.pipe(inch(2), "pvc"),
+        system: vent,
+        height: ft(4.5),
+        points: [...points.map(([px, py]) => ({ x: ft(px), y: ft(py) })), { x: ft(x), y: ft(y), height: ft(16) }],
+      });
+    };
+    // Restrooms: along the south wall (y = 1.5 ft), up 3 ft in from the west wall.
+    const restroomVent = ventHeader([[20, 1.5], [3, 1.5]]);
+    // Kitchen grease fixtures: along the south wall, up beside the partition (x = 24 ft).
+    const greaseVent = ventHeader([[46, 1.5], [24, 1.5]]);
+    // Clear-water receptors: along the north wall (y = 29 ft), up at x = 32 ft.
+    const clearVent = ventHeader([[48, 29], [32, 29]]);
+    routes.connectInto(ctx, { from: [wc1, wc2, lav1].map((p) => ({ elementId: p.id, port: "v" })), into: restroomVent.segment(1) });
+    routes.connectInto(ctx, { from: [sink3, fsGrease, mop].map((p) => ({ elementId: p.id, port: "v" })), into: greaseVent.segment(1) });
+    routes.connectInto(ctx, { from: [fsClear, fdClear].map((p) => ({ elementId: p.id, port: "v" })), into: clearVent.segment(1) });
 
     // Configure drainage slopes & apply IPC 708 cleanout spacing + drain sizing.
     plumbing.setSystemDesign(ctx, "san-1", {
