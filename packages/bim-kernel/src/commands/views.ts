@@ -1,7 +1,7 @@
+import { lengthText, paperSizeText, unitSystemOf, type UnitSystem } from "../display-units";
 import { pushTo } from "../collections";
 import { cleanPolygon, polygonBounds } from "../drawing/polygon-clip";
 import { z } from "zod";
-import { convert } from "@permitzip/bim-units";
 import { canonicalJson } from "../canonical";
 import { sheetFigureSchema } from "../annotation/figures";
 import { sheetMarkupSpecSchema } from "../annotation/markups";
@@ -969,7 +969,7 @@ function checkDiagramKindPatch(patch: z.infer<typeof viewPropsPatch> | undefined
   if (refusal) fail(refusal, [viewId]);
 }
 
-function checkProps(viewType: ViewElement["viewType"], props: ViewProps, viewId: string): void {
+function checkProps(viewType: ViewElement["viewType"], props: ViewProps, viewId: string, units: UnitSystem): void {
   if ((viewType === "floor_plan" || viewType === "ceiling_plan") && !props.level) fail("A plan needs a level. Pick the level it shows.", [viewId]);
   if (viewType === "section" || viewType === "elevation") {
     const cut = props.section;
@@ -999,8 +999,8 @@ function checkProps(viewType: ViewElement["viewType"], props: ViewProps, viewId:
     fail("View templates can't be saved yet: the model server this model is open on is an older version. Try again once it is updated.", [viewId]);
   }
   if (!isPlan && (props.viewBottomMm !== undefined || props.viewTopMm !== undefined || props.viewTopRef !== undefined)) fail("Only plans have a top and bottom to what they show. A section's reach is its far clip depth.", [viewId]);
-  if (isPlan && props.viewTopMm !== undefined && (!props.viewTopRef || props.viewTopRef === "associated_level") && props.viewTopMm < (props.cutHeightMm ?? DEFAULT_CUT_HEIGHT_MM)) fail(`The top of the view must be at or above the cut height (${Math.round((props.cutHeightMm ?? DEFAULT_CUT_HEIGHT_MM) / 30.48) / 10} ft).`, [viewId]);
-  if (isPlan && viewType === "floor_plan" && props.viewBottomMm !== undefined && props.viewBottomMm > (props.cutHeightMm ?? DEFAULT_CUT_HEIGHT_MM)) fail(`The bottom of the view must be at or below the cut height (${Math.round((props.cutHeightMm ?? DEFAULT_CUT_HEIGHT_MM) / 30.48) / 10} ft).`, [viewId]);
+  if (isPlan && props.viewTopMm !== undefined && (!props.viewTopRef || props.viewTopRef === "associated_level") && props.viewTopMm < (props.cutHeightMm ?? DEFAULT_CUT_HEIGHT_MM)) fail(`The top of the view must be at or above the cut height (${lengthText(props.cutHeightMm ?? DEFAULT_CUT_HEIGHT_MM, units)}).`, [viewId]);
+  if (isPlan && viewType === "floor_plan" && props.viewBottomMm !== undefined && props.viewBottomMm > (props.cutHeightMm ?? DEFAULT_CUT_HEIGHT_MM)) fail(`The bottom of the view must be at or below the cut height (${lengthText(props.cutHeightMm ?? DEFAULT_CUT_HEIGHT_MM, units)}).`, [viewId]);
   if (viewType !== "floor_plan" && viewType !== "ceiling_plan" && props.orientation !== undefined && props.orientation !== "plan_north") fail(props.orientation === "true_north" ? "Only plans turn to true north. Sections, 3D and detail views keep their own direction." : "Only plans turn to the working angle. Sections, 3D and detail views keep their own direction.", [viewId]);
   if (viewType === "schedule") {
     const kinds = [props.schedule, props.formSchedule, props.scheduleV2].filter((s) => s !== undefined).length;
@@ -1045,7 +1045,7 @@ function refuseDiagramFrameEdit(model: ModelState, command: ViewCommand): void {
   const view = viewportView(command.viewportId);
   if (!view) return;
   const s = viewportFrameSize(model, view, 1);
-  fail(`"${view.name}" is a live diagram: its frame is as big as what it draws (${convert(s.x, "mm", "in").toFixed(1)} x ${convert(s.y, "mm", "in").toFixed(1)} in), like a schedule. Move it, or change what it draws (hints: orientation, hidden, roots) to change its size.`, [command.viewportId]);
+  fail(`"${view.name}" is a live diagram: its frame is as big as what it draws (${paperSizeText(s.x, s.y, unitSystemOf(model))}), like a schedule. Move it, or change what it draws (hints: orientation, hidden, roots) to change its size.`, [command.viewportId]);
 }
 
 /** A 3D view whose plan crop was just changed: its 3D box follows (heights and turn kept). */
@@ -1455,7 +1455,7 @@ export function executeViewCommand(model: ModelState, command: ViewCommand): Exe
           }
         }
         const props = withCanonicalLevel(model, defaultViewProps(command.viewType, command.props));
-        checkProps(command.viewType, props, command.viewId);
+        checkProps(command.viewType, props, command.viewId, unitSystemOf(model));
         uniqueViewName(docs(), command.name, null);
         // No crop given: derive from cropPolygon when set, else a matching level plan's crop, else fit content.
         const polyCrop = props.cropPolygon && props.cropPolygon.length >= 3 ? polygonBounds(props.cropPolygon) : null;
@@ -1524,7 +1524,7 @@ export function executeViewCommand(model: ModelState, command: ViewCommand): Exe
           }
         }
         const props = withCanonicalLevel(model, mergeProps(view.props, command.props));
-        checkProps(view.viewType, props, view.id);
+        checkProps(view.viewType, props, view.id, unitSystemOf(model));
         const organizationProblem = viewOrganizationProblem(model, command.props);
         if (organizationProblem) fail(organizationProblem, [view.id], "element_not_found");
         let cropMin = view.cropMin;

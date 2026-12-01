@@ -33,6 +33,7 @@ import {
   oneLineCommands,
   oneLineCropCommand,
   organizationOf,
+  paperLengthText,
   planAutoTags,
   planAutoTopDescription,
   planReachRange,
@@ -43,6 +44,7 @@ import {
   tagFieldNames,
   tagStylePreset,
   tagStylePresets,
+  unitSystemOf,
   viewCamera3d,
   viewCropBox3d,
   workingAngleOf,
@@ -2481,14 +2483,15 @@ export const documents = {
       }
 
       const titleBlockLeftMm = scene.paper.x - 100;
+      const paper = (mm: number): string => paperLengthText(mm, unitSystemOf(model));
       const outOfBounds: { readonly id: string; readonly reason: string }[] = [];
       for (const item of items) {
         const right = item.box.xMm + item.box.widthMm;
         const bottom = item.box.yMm + item.box.heightMm;
-        if (item.box.xMm < 10) outOfBounds.push({ id: item.id, reason: `left edge ${item.box.xMm} mm < 10 mm margin` });
-        else if (item.box.yMm < 10) outOfBounds.push({ id: item.id, reason: `top edge ${item.box.yMm} mm < 10 mm margin` });
-        else if (right > titleBlockLeftMm) outOfBounds.push({ id: item.id, reason: `right edge ${r2(right)} mm encroaches on title block (${r2(titleBlockLeftMm)} mm)` });
-        else if (bottom > scene.paper.y - 10) outOfBounds.push({ id: item.id, reason: `bottom edge ${r2(bottom)} mm exceeds sheet height (${r2(scene.paper.y - 10)} mm)` });
+        if (item.box.xMm < 10) outOfBounds.push({ id: item.id, reason: `left edge ${paper(item.box.xMm)} < ${paper(10)} margin` });
+        else if (item.box.yMm < 10) outOfBounds.push({ id: item.id, reason: `top edge ${paper(item.box.yMm)} < ${paper(10)} margin` });
+        else if (right > titleBlockLeftMm) outOfBounds.push({ id: item.id, reason: `right edge ${paper(right)} encroaches on title block (${paper(titleBlockLeftMm)})` });
+        else if (bottom > scene.paper.y - 10) outOfBounds.push({ id: item.id, reason: `bottom edge ${paper(bottom)} exceeds sheet height (${paper(scene.paper.y - 10)})` });
       }
 
       return {

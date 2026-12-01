@@ -393,8 +393,8 @@ describe("slide_branch keeps the trunk connection", () => {
     const m = airFixture();
     routeTrunk(m);
     routeBranch(m);
-    expect(m.refused(PRIYA, { type: "slide_branch", tapId: "br-f3", s: 10 * FT + 300 })).toMatch(/shorter than the 150 mm minimum straight piece/);
-    expect(m.refused(PRIYA, { type: "slide_branch", tapId: "br-f3", s: 100 })).toMatch(/within 300 mm of the end/);
+    expect(m.refused(PRIYA, { type: "slide_branch", tapId: "br-f3", s: 10 * FT + 300 })).toContain(`shorter than the 0'-5 7/8" minimum straight piece`);
+    expect(m.refused(PRIYA, { type: "slide_branch", tapId: "br-f3", s: 100 })).toMatch(/within 0'-11 13\/16" of the end/);
   });
 });
 

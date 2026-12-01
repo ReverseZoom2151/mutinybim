@@ -318,7 +318,7 @@ describe("flex duct (mechanical WS4 T2)", () => {
     expect(flex.flow).toBe(150);
     expect(validateModel(m.head)).toEqual([]);
     expect(flexLengthMm(flex)).toBeGreaterThan(3 * FT);
-    expect(said).toMatch(/^8" flex, \d+(\.\d)? ft, from /);
+    expect(said).toMatch(/^8"Ø flex, \d+'-\d+(?: \d+\/\d+)?", from /);
   });
 
   it("bends to follow the diffuser when it moves, still linked", () => {
@@ -337,7 +337,7 @@ describe("flex duct (mechanical WS4 T2)", () => {
     const said = m.said({ type: "route_flex", segmentId: "fx-far", from: openEnd(m), to: { partId: "sd-far", connectorId: "neck" } });
     const far = m.el("fx-far");
     expect(far.kind === "run_segment" && flexLengthMm(far)).toBeGreaterThan(FLEX_LENGTH_WARNING_MM);
-    expect(said).toMatch(/Longer than 6 ft/);
+    expect(said).toMatch(/Longer than 6'-0"/);
     const grille = lib("builtin:return-grille-24@1");
     place(m, "rg-1", grille, "lvl-1", 20 * FT, 5 * FT, { offsetMm: 9 * FT });
     expect(m.refused({ type: "route_flex", segmentId: "fx-bad", from: { elementId: "fx-far", port: "start" }, to: { partId: "rg-1", connectorId: "neck" } })).toMatch(/already connected|return air/);
@@ -373,7 +373,7 @@ describe("mounting planes (mechanical WS4 T1)", () => {
     const said = m.said({ type: "set_mounting_plane", planeId: "mp-1", heightMm: 9.5 * FT });
     expect(m.part("sd-p").offsetMm).toBeCloseTo(9.5 * FT, 3);
     expect(validateModel(m.head)).toEqual([]);
-    expect(said).toMatch(/moved up 0.5 ft with it/);
+    expect(said).toMatch(/moved up 0'-6" with it/);
   });
 
   it("refuses a part outside the plane, or with its own height as well", () => {
@@ -438,13 +438,13 @@ describe("seating a part on its host carries its connected duct (bug log #39)", 
     // The riser piece above the roof is 2 ft = 609.6 mm; 500 mm lower leaves 109.6 mm, under the 150 mm minimum straight piece.
     const short = m.refused(seatOn(2 * FT - 500));
     expect(short).toMatch(/its connected run sa-s\d+/);
-    expect(short).toMatch(/Seating RTU-1 moves it down 500 mm/);
-    expect(short).toMatch(/shorter than the 150 mm minimum straight piece/);
+    expect(short).toContain(`Seating RTU-1 moves it down 1'-7 11/16"`);
+    expect(short).toContain(`shorter than the 0'-5 7/8" minimum straight piece`);
     expect(short).toMatch(/move RTU-1 and the run together \(then set the host with seat off\), disconnect the run, or re-route it/);
     // 3 ft (914.4 mm) lower would pull that piece's top 304.8 mm past its bottom, folding it back over the riser below: refused, not saved inside out.
     const through = m.refused(seatOn(-1 * FT));
     expect(through).toMatch(/its connected run sa-s\d+/);
-    expect(through).toMatch(/Seating RTU-1 moves it down 914 mm/);
+    expect(through).toMatch(/Seating RTU-1 moves it down 3'-0"/);
     expect(through).toMatch(/doubles back on .* where they join/);
     // Move used to save the same fold silently.
     expect(m.refused({ type: "move_elements", ids: ["rtu"], delta: { x: 0, y: 0 }, dzMm: -3 * FT })).toMatch(/doubles back on .* where they join/);

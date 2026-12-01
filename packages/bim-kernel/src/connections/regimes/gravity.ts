@@ -1,3 +1,4 @@
+import { DEFAULT_UNIT_SYSTEM, lengthText, type UnitSystem } from "../../display-units";
 /**
  * The gravity regime (KERNEL-FOUNDATION §3.5): a network that flows downhill
  * to a boundary, with fixed-elevation nodes and pumped segments. One walk for
@@ -140,9 +141,11 @@ function indexOf(net: GravityNetwork): Indexed {
  * Walk the network's grade. With `touched`, only what those nodes' results
  * depend on and affect is resolved and reported: the run below each touched
  * node to its boundary, and everything that drains into it up to the next
- * fixed or pumped node. Without it, every node.
+ * fixed or pumped node. Without it, every node. Messages print lengths in
+ * `units` (feet and inches by default); the result fields stay in mm.
  */
-export function walkGravity(net: GravityNetwork, rules: GravitySlopeRules, touched?: Iterable<string>): GravityWalk {
+export function walkGravity(net: GravityNetwork, rules: GravitySlopeRules, touched?: Iterable<string>, units: UnitSystem = DEFAULT_UNIT_SYSTEM): GravityWalk {
+  const len = (mm: number): string => lengthText(mm, units);
   const ix = indexOf(net);
   const problems = [...ix.problems];
   const invert = new Map<string, number | null>();
@@ -337,7 +340,7 @@ export function walkGravity(net: GravityNetwork, rules: GravitySlopeRules, touch
         slope,
         minSlope,
         shortfallMm: short,
-        message: `Segment ${e.id} falls ${Math.round(fall)} mm over ${Math.round(e.lengthMm)} mm; it needs ${Math.round(need)} mm (${Math.round(short)} mm more). Lower ${e.to} or raise ${e.from}`,
+        message: `Segment ${e.id} falls ${len(fall)} over ${len(e.lengthMm)}; it needs ${len(need)} (${len(short)} more). Lower ${e.to} or raise ${e.from}`,
       });
       continue;
     }

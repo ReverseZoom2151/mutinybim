@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { lengthText, unitSystemOf, type UnitSystem } from "./display-units";
 import { finish, refuse, type AuthoredWrite, type ExecuteResult } from "./command-core";
 import { round, roundVec } from "./geometry";
 import { TrackedReader, requireKind } from "./model";
@@ -62,16 +63,12 @@ export function isMountingPlaneCommand(command: { readonly type: string }): comm
 }
 
 const MIN_SIDE_MM = 300;
-const MM_PER_FT = 304.8;
 
-function feet(mm: number): string {
-  return `${Math.round((mm / MM_PER_FT) * 100) / 100} ft`;
-}
 
-function rect(a: Vec2, b: Vec2): { min: Vec2; max: Vec2 } {
+function rect(a: Vec2, b: Vec2, units: UnitSystem): { min: Vec2; max: Vec2 } {
   const min = roundVec({ x: Math.min(a.x, b.x), y: Math.min(a.y, b.y) });
   const max = roundVec({ x: Math.max(a.x, b.x), y: Math.max(a.y, b.y) });
-  if (max.x - min.x < MIN_SIDE_MM || max.y - min.y < MIN_SIDE_MM) refuse("invalid_value", `A mounting plane needs both sides at least ${feet(MIN_SIDE_MM)}; this one is ${feet(max.x - min.x)} by ${feet(max.y - min.y)}`);
+  if (max.x - min.x < MIN_SIDE_MM || max.y - min.y < MIN_SIDE_MM) refuse("invalid_value", `A mounting plane needs both sides at least ${lengthText(MIN_SIDE_MM, units)}; this one is ${lengthText(max.x - min.x, units)} by ${lengthText(max.y - min.y, units)}`);
   return { min, max };
 }
 
@@ -131,7 +128,7 @@ function createPlane(model: ModelState, cmd: Extract<MountingPlaneCommand, { typ
   const level = requireKind(reader.get(asElementId(cmd.levelId)), "level");
   const clash = mountingPlanes(model, level.id).find((p) => p.name.toLowerCase() === cmd.name.toLowerCase());
   if (clash) refuse("already_exists", `${level.name} already has a mounting plane called ${clash.name}`, [clash.id]);
-  const { min, max } = rect(cmd.corner1, cmd.corner2);
+  const { min, max } = rect(cmd.corner1, cmd.corner2, unitSystemOf(model));
   const plane: MountingPlane = {
     id,
     kind: "mounting_plane",
@@ -157,7 +154,7 @@ function updatePlane(model: ModelState, cmd: Extract<MountingPlaneCommand, { typ
     if (clash) refuse("already_exists", `This level already has a mounting plane called ${clash.name}`, [clash.id]);
   }
   if ((cmd.corner1 === undefined) !== (cmd.corner2 === undefined)) refuse("invalid_value", "Give both corners to change the plane's rectangle");
-  const area = cmd.corner1 && cmd.corner2 ? rect(cmd.corner1, cmd.corner2) : { min: plane.min, max: plane.max };
+  const area = cmd.corner1 && cmd.corner2 ? rect(cmd.corner1, cmd.corner2, unitSystemOf(model)) : { min: plane.min, max: plane.max };
   const next: MountingPlane = { ...plane, ...(cmd.name !== undefined ? { name: cmd.name } : {}), ...(cmd.heightMm !== undefined ? { heightMm: round(cmd.heightMm) } : {}), ...area };
   const working = draftElements(model.elements);
   working[plane.id] = next;
@@ -183,7 +180,7 @@ function setPlane(model: ModelState, cmd: Extract<MountingPlaneCommand, { type: 
   const chain = new Chain(model, exec);
   chain.run({ type: "move_elements", ids: hosted, delta: { x: 0, y: 0 }, dzMm: dz }, `Moving the ${hosted.length === 1 ? "part" : `${hosted.length} parts`} on ${plane.name}`);
   chain.step((m) => updatePlane(m, cmd), `Changing ${plane.name}`);
-  return chain.result(`${plane.name} is now at ${feet(round(cmd.heightMm ?? plane.heightMm))}; ${hosted.length === 1 ? "the part on it moved" : `the ${hosted.length} parts on it moved`} ${dz > 0 ? "up" : "down"} ${feet(Math.abs(dz))} with it`);
+  return chain.result(`${plane.name} is now at ${lengthText(round(cmd.heightMm ?? plane.heightMm), unitSystemOf(model))}; ${hosted.length === 1 ? "the part on it moved" : `the ${hosted.length} parts on it moved`} ${dz > 0 ? "up" : "down"} ${lengthText(Math.abs(dz), unitSystemOf(model))} with it`);
 }
 
 export function executeMountingPlaneCommand(model: ModelState, command: MountingPlaneCommand, exec: Execute): ExecuteResult {

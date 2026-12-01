@@ -1,3 +1,4 @@
+import { DEFAULT_UNIT_SYSTEM, lengthText, type UnitSystem } from "../display-units";
 import { elementTypeValue } from "../elements/types";
 import { lineJoinRow } from "../joins/contract";
 import type { BimElement, Vec2 } from "../types";
@@ -31,10 +32,11 @@ function sillOf(el: BimElement & { readonly openingType: string }, elements: Ele
  * high enough that its head would stand above the top of the host. `what`
  * names it ("window W1"); `hostHeightMm` is null when the host has no height.
  */
-export function openingSillProblem(what: string, sillMm: number, heightMm: number, hostName: string, hostHeightMm: number | null): string | null {
+export function openingSillProblem(what: string, sillMm: number, heightMm: number, hostName: string, hostHeightMm: number | null, units: UnitSystem = DEFAULT_UNIT_SYSTEM): string | null {
   if (!Number.isFinite(sillMm) || sillMm < 0) return `The ${what}'s sill height can't be below the bottom of ${hostName}; give 0 or more`;
   if (hostHeightMm !== null && sillMm + heightMm > hostHeightMm + 0.5) {
-    return `The ${what} is ${Math.round(heightMm)} mm tall, so a ${Math.round(sillMm)} mm sill puts its head at ${Math.round(sillMm + heightMm)} mm, above the top of ${hostName} (${Math.round(hostHeightMm)} mm). Lower the sill or make the ${what} shorter`;
+    const len = (mm: number) => lengthText(mm, units);
+    return `The ${what} is ${len(heightMm)} tall, so a ${len(sillMm)} sill puts its head at ${len(sillMm + heightMm)}, above the top of ${hostName} (${len(hostHeightMm)}). Lower the sill or make the ${what} shorter`;
   }
   return null;
 }

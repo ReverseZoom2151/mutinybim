@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { lengthText, unitSystemOf, type UnitSystem } from "../display-units";
 import { finish, refuse, type AuthoredWrite, type ExecuteResult } from "../command-core";
 import { TrackedReader, requireKind } from "../model";
 import { draftElements, elementsOfKind } from "../store";
@@ -108,8 +109,6 @@ export function isFittingCommand(command: { type: string }): command is FittingC
   return FITTING_COMMAND_TYPES.has(command.type);
 }
 
-const MM_PER_FT = 304.8;
-const feet = (mm: number) => `${Math.round((mm / MM_PER_FT) * 100) / 100} ft`;
 
 function systemOf(working: Readonly<Record<string, BimElement>>, el: RunFitting | RunSegment): MepSystem {
   const s = working[el.systemId];
@@ -123,11 +122,11 @@ function mainSizeOf(working: Readonly<Record<string, BimElement>>, f: RunFitting
 }
 
 /** Refuse when the new fitting leaves a segment beside it too short for the fittings at its ends, and shorter than it was. */
-function requireRoom(before: Readonly<Record<string, BimElement>>, working: Readonly<Record<string, BimElement>>, f: RunFitting, what: string): void {
+function requireRoom(before: Readonly<Record<string, BimElement>>, working: Readonly<Record<string, BimElement>>, f: RunFitting, what: string, units: UnitSystem): void {
   for (const p of f.ports) {
     const seg = p.link ? working[p.link.elementId] : undefined;
     if (seg?.kind !== "run_segment") continue;
-    const room = roomForFittings(working, seg);
+    const room = roomForFittings(working, seg, units);
     if (!room) continue;
     const worse = straightPiece(working, seg).lengthMm < straightPiece(before, seg).lengthMm - 0.5;
     if (worse) refuse("min_straight_length", `${what} needs more room: the ${runLabel(working, seg)} ${room}`, [f.id, seg.id]);
@@ -162,7 +161,7 @@ function swapFitting(model: ModelState, cmd: Extract<FittingCommand, { type: "sw
   const label = f.domain === "pipe" ? { label: pipeFittingLabel(family, sizes, main) } : isBranch ? { label: family.name } : {};
   const next: RunFitting = { ...rest, family: family.id, ...(Object.keys(params).length > 0 ? { params } : { params: {} }), ...label };
   working[f.id] = next;
-  requireRoom(model.elements, working, next, family.name);
+  requireRoom(model.elements, working, next, family.name, unitSystemOf(model));
   const summary = [`Now a ${family.name}; its connections are unchanged`];
   if (cleared) summary.push(`The engineer's coefficient (${cleared.c}) was for the old type and was cleared`);
   const authored: AuthoredWrite[] = [{ elementId: f.id, field: "family", value: family.id }];
@@ -383,6 +382,7 @@ function jog(ctx: JogContext, seg: RunSegment, s: number, d: RunPoint, style: Of
   const dl = len3(d);
   const tol = model.settings.connectorToleranceMm;
   const minStraight = model.settings.minStraightMm;
+  const len = (mm: number): string => lengthText(mm, unitSystemOf(model));
   if (dl < tol) refuse("invalid_value", "An offset needs a distance");
   const dh = unit3(d);
   if (Math.abs(dot3(dh, u)) > 1e-6) refuse("unsupported_geometry", `An offset moves ${name} sideways, up or down, square to it; this one runs along it`, [seg.id]);
@@ -393,9 +393,9 @@ function jog(ctx: JogContext, seg: RunSegment, s: number, d: RunPoint, style: Of
   const offsetChoice = style === "ogee" ? chooseFitting(system, "offset", seg.domain, [seg.size, seg.size], undefined, undefined) : null;
   const bend = typeof offsetChoice?.fields.params?.bend_angle_deg === "number" ? offsetChoice.fields.params.bend_angle_deg : 45;
   const along = style === "90" ? 0 : style === "45" ? dl : Math.round(ogeeLength(dl, bend) * 1000) / 1000;
-  if (s < minStraight) refuse("min_straight_length", `The offset starts ${feet(s)} into ${name}; leave at least ${minStraight} mm of straight duct before it`, [seg.id]);
+  if (s < minStraight) refuse("min_straight_length", `The offset starts ${len(s)} into ${name}; leave at least ${len(minStraight)} of straight duct before it`, [seg.id]);
   const remaining = total - s - along;
-  if (remaining < minStraight) refuse("min_straight_length", `The offset needs ${feet(along + minStraight)} of ${name} past ${feet(s)}; there is ${feet(total - s)}`, [seg.id]);
+  if (remaining < minStraight) refuse("min_straight_length", `The offset needs ${len(along + minStraight)} of ${name} past ${len(s)}; there is ${len(total - s)}`, [seg.id]);
   const P = round3(add3(seg.start, scale3(u, s)));
   const Q = round3(add3(add3(P, scale3(u, along)), d));
   const tailEnd = round3(add3(seg.end, d));
@@ -411,7 +411,7 @@ function jog(ctx: JogContext, seg: RunSegment, s: number, d: RunPoint, style: Of
     if (b?.kind !== "run_fitting" || !b.host) continue;
     if (b.host.s <= s - clear) staying.push(b.id);
     else if (b.host.s >= s + along + clear) moving.push(b);
-    else refuse("outside_host", `The ${runLabel(working, b)} at ${feet(b.host.s)} is where the offset goes; slide it clear first`, [b.id, seg.id]);
+    else refuse("outside_host", `The ${runLabel(working, b)} at ${len(b.host.s)} is where the offset goes; slide it clear first`, [b.id, seg.id]);
   }
 
   const tailId = newId(ctx, "s");
@@ -483,7 +483,7 @@ function jog(ctx: JogContext, seg: RunSegment, s: number, d: RunPoint, style: Of
   for (const id of [seg.id, tailId]) {
     const el = ctx.working[id];
     if (el?.kind !== "run_segment") continue;
-    const room = roomForFittings(ctx.working, el);
+    const room = roomForFittings(ctx.working, el, unitSystemOf(ctx.model));
     if (room) refuse("min_straight_length", `The offset doesn't fit: the ${runLabel(ctx.working, el)} ${room}`, [seg.id]);
   }
   return tail;
@@ -499,15 +499,15 @@ function offsetCore(model: ModelState, prefix: string, segmentId: string, at: nu
   const summary: string[] = [];
   if (lengthMm !== undefined) {
     jog(ctx, tail, lengthMm, round3(scale3(d, -1)), style);
-    summary.push(`${what} for ${feet(lengthMm)}, then back in line; the ends stay where they were`);
+    summary.push(`${what} for ${lengthText(lengthMm, unitSystemOf(model))}, then back in line; the ends stay where they were`);
   } else if (tail.links.end) {
     // Everything beyond moves with it, as a move would: square runs translate, runs along it stretch, fixed parts refuse.
     const prop = new RunPropagator(reader, ctx.working, ctx.touched);
     prop.markFixed(tail.id);
     prop.translateInto(tail.links.end, round3(d));
-    summary.push(`${what} from ${feet(at)} on; what is connected beyond follows`);
+    summary.push(`${what} from ${lengthText(at, unitSystemOf(model))} on; what is connected beyond follows`);
   } else {
-    summary.push(`${what} from ${feet(at)} to the open end`);
+    summary.push(`${what} from ${lengthText(at, unitSystemOf(model))} to the open end`);
   }
   return finish(reader, ctx.working, ctx.touched, [], () => [], { summary });
 }
@@ -515,19 +515,19 @@ function offsetCore(model: ModelState, prefix: string, segmentId: string, at: nu
 function offsetRun(model: ModelState, cmd: Extract<FittingCommand, { type: "offset_run" }>): ExecuteResult {
   const d = p3(cmd.offset.x, cmd.offset.y, cmd.offset.z);
   const where = Math.abs(d.z) > 0.5 ? (d.z > 0 ? "Rises" : "Drops") : "Offsets sideways";
-  return offsetCore(model, cmd.idPrefix, cmd.segmentId, cmd.atMm, d, cmd.lengthMm, cmd.style, `${where} ${feet(len3(d))}`);
+  return offsetCore(model, cmd.idPrefix, cmd.segmentId, cmd.atMm, d, cmd.lengthMm, cmd.style, `${where} ${lengthText(len3(d), unitSystemOf(model))}`);
 }
 
 function changeElevation(model: ModelState, cmd: Extract<FittingCommand, { type: "change_elevation" }>): ExecuteResult {
   const seg = requireKind(new TrackedReader(model).get(asElementId(cmd.segmentId)), "run_segment");
   if (Math.abs(seg.start.z - seg.end.z) > 0.5) refuse("unsupported_geometry", `${runLabel(model.elements, seg)} isn't level; change the height of a level run`, [seg.id]);
   const dz = cmd.elevationMm - seg.start.z;
-  if (Math.abs(dz) <= model.settings.connectorToleranceMm) refuse("invalid_value", `${runLabel(model.elements, seg)} is already at ${feet(cmd.elevationMm)}`, [seg.id]);
+  if (Math.abs(dz) <= model.settings.connectorToleranceMm) refuse("invalid_value", `${runLabel(model.elements, seg)} is already at ${lengthText(cmd.elevationMm, unitSystemOf(model))}`, [seg.id]);
   const along = cmd.style === "45" ? Math.abs(dz) : 0;
-  if (cmd.toMm !== undefined && cmd.toMm <= cmd.fromMm + 2 * along) refuse("invalid_value", `The stretch from ${feet(cmd.fromMm)} to ${feet(cmd.toMm)} is too short to rise or drop ${feet(Math.abs(dz))} and come back`, [seg.id]);
+  if (cmd.toMm !== undefined && cmd.toMm <= cmd.fromMm + 2 * along) refuse("invalid_value", `The stretch from ${lengthText(cmd.fromMm, unitSystemOf(model))} to ${lengthText(cmd.toMm, unitSystemOf(model))} is too short to rise or drop ${lengthText(Math.abs(dz), unitSystemOf(model))} and come back`, [seg.id]);
   // The run is back at its old height by `toMm`: the return jog starts `along` before it.
   const lengthMm = cmd.toMm !== undefined ? cmd.toMm - cmd.fromMm - 2 * along : undefined;
-  return offsetCore(model, cmd.idPrefix, cmd.segmentId, cmd.fromMm, p3(0, 0, dz), lengthMm, cmd.style, `${dz > 0 ? "Rises" : "Drops"} to ${feet(cmd.elevationMm)}`);
+  return offsetCore(model, cmd.idPrefix, cmd.segmentId, cmd.fromMm, p3(0, 0, dz), lengthMm, cmd.style, `${dz > 0 ? "Rises" : "Drops"} to ${lengthText(cmd.elevationMm, unitSystemOf(model))}`);
 }
 
 export function executeFittingCommand(model: ModelState, command: FittingCommand): ExecuteResult {
