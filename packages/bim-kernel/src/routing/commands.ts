@@ -413,22 +413,29 @@ export function isSlope45(v: RunPoint): boolean {
   return plan > 0.01 && Math.abs(Math.abs(v.z) - plan) < 0.01 * Math.max(1, plan / 1000);
 }
 
-function legIssue(i: number, v: RunPoint, minStraight: number, pipe = false, pipeAngles?: readonly number[], riseSlopes?: readonly number[], units: UnitSystem = DEFAULT_UNIT_SYSTEM): string | null {
+/** Why a leg can't be built, with the code to refuse it under (never read back from the sentence, which prints in the model's units). */
+interface LegIssue {
+  readonly code: "min_straight_length" | "unsupported_geometry";
+  readonly message: string;
+}
+
+function legIssue(i: number, v: RunPoint, minStraight: number, pipe = false, pipeAngles?: readonly number[], riseSlopes?: readonly number[], units: UnitSystem = DEFAULT_UNIT_SYSTEM): LegIssue | null {
+  const geometry = (message: string): LegIssue => ({ code: "unsupported_geometry", message });
   // Pipe may be pitched off level up to 1" per ft (a sloped drain).
   const flat = Math.abs(v.z) < 0.01 || (pipe && Math.abs(v.z) <= Math.hypot(v.x, v.y) / 12 + 0.01);
   const plumb = Math.hypot(v.x, v.y) < 0.01;
   const slopes = riseSlopes ?? (pipe && pipeAngles ? pipeAngles.filter((a) => a < 90) : [45]);
   if (!flat && !plumb && !isSlope45(v) && !isSlopeAt(v, slopes)) {
     const at = `at a ${turnAnglesWords(slopes.length > 0 ? slopes : [45])} slope`;
-    if (Math.abs(v.z) < 25.4) return `Leg ${i + 1} is ${fineLengthText(Math.abs(v.z), units)} off level, so it reads as a slope; legs run level, straight up and down, or ${at}. Meeting a connector, leave out elevation_ft and the route takes the connector's height`;
-    return `Leg ${i + 1} climbs at an angle; legs run level, straight up and down, or ${at}`;
+    if (Math.abs(v.z) < 25.4) return geometry(`Leg ${i + 1} is ${fineLengthText(Math.abs(v.z), units)} off level, so it reads as a slope; legs run level, straight up and down, or ${at}. Meeting a connector, leave out elevation_ft and the route takes the connector's height`);
+    return geometry(`Leg ${i + 1} climbs at an angle; legs run level, straight up and down, or ${at}`);
   }
   if (!plumb) {
     const planWhy = ductLegPlanIssue(i, v, pipe, pipeAngles);
-    if (planWhy) return planWhy;
+    if (planWhy) return geometry(planWhy);
   }
   const length = len3(v);
-  if (length < minStraight - 1e-3) return `Leg ${i + 1} would be ${lengthText(length, units)}; the shortest straight piece is ${lengthText(minStraight, units)}`;
+  if (length < minStraight - 1e-3) return { code: "min_straight_length", message: `Leg ${i + 1} would be ${lengthText(length, units)}; the shortest straight piece is ${lengthText(minStraight, units)}` };
   return null;
 }
 
@@ -519,7 +526,7 @@ function routeRun(model: ModelState, given: Extract<RoutingCommand, { type: "rou
       // A leg turning out of an up- or down-facing connector: say how deep the turn needs, not just this leg.
       const at = i === 0 ? start : i + 2 === pts.length ? end : null;
       const turn = at && at.kind !== "run_branch" && isVertical(at.outward) ? ` ${at.label} faces ${at.outward.z < 0 ? "down" : "up"}: leave about ${lengthText(turnDepth(at), unitSystemOf(model))} between it and the level run (a 90° elbow plus the shortest straight piece)` : "";
-      refuse(issue.includes("mm;") ? "min_straight_length" : "unsupported_geometry", turn ? `${issue}.${turn}` : issue);
+      refuse(issue.code, turn ? `${issue.message}.${turn}` : issue.message);
     }
     legs.push(dir3(v));
   }

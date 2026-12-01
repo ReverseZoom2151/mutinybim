@@ -17,9 +17,13 @@ import { FT, IN, K15Model, PVC, SA, SAN, WC } from "./k15-fixtures";
 const METRIC: ModelSettings = { ...DEFAULT_SETTINGS, unitSystem: "metric" };
 
 function refusedOn(model: ModelState, command: Command): string {
+  return refusalOn(model, command).message;
+}
+
+function refusalOn(model: ModelState, command: Command): { code: string; message: string } {
   const r = withUpgradePolicy(() => true, () => executeCommand(model, command));
   if (r.ok) throw new Error(`expected ${command.type} to be refused`);
-  return r.error.message;
+  return { code: r.error.code, message: r.error.message };
 }
 
 function withSettings(m: K15Model, settings: ModelSettings): ModelState {
@@ -76,6 +80,19 @@ describe("r257 refusals in display units", () => {
     expect(imperial).not.toMatch(/\bmm\b|\d ft\b/);
     expect(imperial).toMatch(/^Splitting the 46"x12" supply air duct at 0'-3 15\/16" leaves a piece shorter than 0'-5 7\/8"; split at least that far from each end$/);
     expect(refusedOn(withSettings(m, METRIC), split)).toMatch(/at 100 mm leaves a piece shorter than 150 mm;/);
+  });
+
+  it("a leg shorter than the shortest straight piece is refused as min_straight_length in either unit system", () => {
+    // The code must not depend on how the sentence prints the length: the editor's
+    // short-leg preview reads the code.
+    const m = new K15Model();
+    const shortLeg = { type: "route_run", idPrefix: "sa", levelId: "lvl-1", domain: "duct", size: { shape: "round", diameter: 10 * IN }, elevationMm: 10 * FT, system: SA, points: [{ x: 0, y: 0 }, { x: 10 * FT, y: 0 }, { x: 10 * FT, y: 100 }, { x: 20 * FT, y: 100 }] } as Command;
+    const imperial = refusalOn(m.head, shortLeg);
+    expect(imperial.message).toMatch(/^Leg 2 would be 0'-3 15\/16"; the shortest straight piece is /);
+    expect(imperial.code).toBe("min_straight_length");
+    const metric = refusalOn(withSettings(m, METRIC), shortLeg);
+    expect(metric.message).toMatch(/^Leg 2 would be 100 mm; the shortest straight piece is /);
+    expect(metric.code).toBe("min_straight_length");
   });
 
   it("two fittings that overlap on a pipe: the overlap reads in the model's units, the pipe keeps its nominal size", () => {
