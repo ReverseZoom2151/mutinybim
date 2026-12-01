@@ -41,7 +41,7 @@ export interface ScriptSpec<P extends ParameterDecls> {
   readonly reads: ScriptReads;
   readonly parameters: P;
   readonly presets?: readonly ScriptPreset[];
-  /** Optional default two-layer provenance notes for runs of this script (`privateNote` is never included in public exports). */
+  /** Optional default two-layer provenance notes for runs of this script (`privateNote` is saved on the run's change note, as `ctx.note` does). */
   readonly notes?: WorkNotes;
   run(ctx: ScriptContext, values: ValuesOf<P>): ScriptResult | Promise<ScriptResult>;
 }

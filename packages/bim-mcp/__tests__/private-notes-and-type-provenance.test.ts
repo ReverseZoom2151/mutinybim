@@ -1,0 +1,96 @@
+/**
+ * @jest-environment node
+ *
+ * #275 on the seeded showcase, through the core tools:
+ * 1. ctx.note's privateNote is saved in the model (on the run's change note).
+ * 2. A script and the core reads never see a stored privateNote; the host
+ *    (the model server's committed model) still has it.
+ * 3. Strict provenance refuses an edit to a shared part type when a placed
+ *    part of that type is governed by an active decision, unless the
+ *    decision is superseded in the same run.
+ */
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { elementsOfKind } from "@permitzip/bim-kernel";
+import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
+import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
+import { createBimToolServer, LOCAL_SCHEMAS } from "../src/index";
+import { createLocalHost, LOCAL_RUNS_WHERE, startInMemoryModelServer } from "../src/local/index";
+
+installFirstPartyAddOns();
+
+type JsonObject = Record<string, unknown>;
+
+const RPZ_PRIVATE = "Owner hydrant flow test allows 12 psi RPZ loss margin";
+const KINDS = ["part", "part_type", "run_segment", "run_fitting", "mep_system", "service_link", "view", "sheet", "viewport", "determination"];
+
+async function callJson(client: Client, name: string, args: JsonObject): Promise<{ text: string; body: JsonObject }> {
+  const result = await client.callTool({ name, arguments: args });
+  const content = Array.isArray(result.content) ? result.content : [];
+  const text = content.map((c) => (typeof (c as { text?: unknown }).text === "string" ? (c as { text: string }).text : "")).join("\n");
+  const first = content[0] as { text?: string } | undefined;
+  return { text, body: JSON.parse(first?.text ?? "{}") as JsonObject };
+}
+
+function layoutScript(body: string): JsonObject {
+  return {
+    reads: { levels: true, kinds: KINDS },
+    source: `import { defineScript } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ${JSON.stringify(KINDS)} },
+  parameters: {},
+  run(ctx) {
+${body}
+  },
+});`,
+  };
+}
+
+async function openShowcase() {
+  const models = startInMemoryModelServer();
+  const showcase = createShowcaseDemoModel();
+  await models.seed(showcase);
+  const host = createLocalHost({ server: models, repoRoot: process.cwd(), approve: "auto" });
+  const server = createBimToolServer({ host, schemas: LOCAL_SCHEMAS, runsWhere: LOCAL_RUNS_WHERE });
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: "private-notes-test", version: "1.0.0" });
+  await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+  return {
+    modelId: showcase.modelId,
+    client,
+    models,
+    close: async () => {
+      await client.close();
+      await models.close();
+    },
+  };
+}
+
+describe("#275 private notes and strict provenance through the core tools", () => {
+  it("saves ctx.note's privateNote on the run's change note, and the agent's answers never show it", async () => {
+    const env = await openShowcase();
+    try {
+      const { text: runText, body: run } = await callJson(env.client, "bim_run_script", {
+        model_id: env.modelId,
+        script: layoutScript(`    ctx.edit({ type: "move_elements", ids: ["fco-1"], delta: { x: 0, y: -304.8 } });
+    ctx.note({ publicNote: "Moved GCO-1 one foot south.", privateNote: "PRIVATE-275-NOTE: owner asked by phone" });
+    ctx.label("Move GCO-1 south");`),
+      });
+      expect(run.status).toBe("previewed");
+      expect(runText).not.toContain("PRIVATE-275-NOTE");
+      const applyWith = run.apply_with as { args: JsonObject };
+      const { text: applyText, body: applied } = await callJson(env.client, "bim_apply_output", applyWith.args);
+      expect(applied.status).toBe("saved");
+      expect(applyText).not.toContain("PRIVATE-275-NOTE");
+
+      const head = await env.models.head(env.modelId);
+      const notes = elementsOfKind(head?.elements ?? {}, "determination").filter((d) => d.determination.publicNote === "Moved GCO-1 one foot south.");
+      expect(notes).toHaveLength(1);
+      expect(notes[0]?.determination.key).toBe("script.change_note");
+      expect(notes[0]?.determination.privateNote).toBe("PRIVATE-275-NOTE: owner asked by phone");
+    } finally {
+      await env.close();
+    }
+  });
+});

@@ -188,8 +188,10 @@ export interface ScriptContext {
   label(text: string): void;
   /**
    * Attaches optional two-layer work notes to this run: `publicNote` rides on
-   * public outputs/snapshots; `privateNote` stays org-scoped and is never
-   * serialized into public `ScriptOutput`.
+   * public outputs/snapshots; `privateNote` is saved in the model on the
+   * run's `script.change_note` decision (written for a `privateNote` even
+   * when the run also records or supersedes a decision). A run that saves no
+   * edits has nowhere to keep it, and stops saying so.
    */
   note(notes: WorkNotes): void;
   /** Typed decision provenance helpers wrapping kernel `record_determination`, `supersede_determination`, and graph impact queries. */
@@ -295,6 +297,7 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
   const typeIds = new Set<string>();
   let label = "";
   let publicNote = definition.notes?.publicNote?.trim() ?? "";
+  let privateNote = definition.notes?.privateNote?.trim() ?? "";
   const reports: ScriptReport[] = [];
   const renders: ScriptRenderRequest[] = [];
   let reportBytes = 2;
@@ -313,7 +316,10 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
       if (notes.publicNote !== undefined) {
         publicNote = notes.publicNote.trim().slice(0, 1000);
       }
-      // `privateNote` is intentionally never attached to public `ScriptOutput`.
+      // Saved on the run's change note in the model (see the end of `runScript`).
+      if (notes.privateNote !== undefined) {
+        privateNote = notes.privateNote.trim();
+      }
     },
     decisions: {
       record(rec) {
@@ -619,6 +625,17 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
   } catch (err) {
     throw withReports(err, reports);
   }
+  const hasSubstantiveModelEdit = steps.some((s) => !GRAPH_ONLY_COMMAND_TYPES.has(s.type));
+  const keepsChangeNote = kind !== "part" && steps.length > 0 && serverReads(GRAPH_DETERMINATIONS_FEATURE);
+  if (privateNote && !keepsChangeNote) {
+    const because = !serverReads(GRAPH_DETERMINATIONS_FEATURE) && steps.length > 0 ? "this model's server doesn't keep decisions yet" : "this run saves no edits to the model";
+    throw withReports(
+      new ScriptRunError(
+        `ctx.note's privateNote is saved on the run's change note in the model, and ${because}, so it can't be kept. Leave privateNote out of this run, or put it on ctx.decisions.record({ privateNote }) in a run that edits the model.`,
+      ),
+      reports,
+    );
+  }
   const report = reports.length > 0 ? { report: reports } : {};
   const renderPart = renders.length > 0 ? { renders } : {};
   const publicNotePart = publicNote ? { publicNote } : {};
@@ -630,7 +647,6 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
     if (reports.length === 0 && renders.length === 0) throw new ScriptRunError("The script made no edits. To see values or images without editing, call ctx.report or markups.renderSheet.");
     return { kind: "edits", label: label || (renders.length > 0 ? "Rendered sheet/view images" : "Nothing changed: reports only"), steps: 0, batches: [], ...report, ...renderPart, ...publicNotePart };
   }
-  const hasSubstantiveModelEdit = steps.some((s) => !GRAPH_ONLY_COMMAND_TYPES.has(s.type));
   const updatedStorybook = Boolean(publicNote) || recordedInRun.size > 0 || supersededInRun.size > 0;
   if (initialModel.settings.strictProvenance === true && hasSubstantiveModelEdit && !updatedStorybook) {
     throw withReports(
@@ -643,15 +659,11 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
   // Automatically record a concise advisory Storybook chapter in the model's provenance graph
   // whenever a mutating script provides a `publicNote` without recording/superseding an explicit
   // governing determination, so the Storybook & knowledge graph stay current without extra boilerplate.
-  if (
-    hasSubstantiveModelEdit &&
-    publicNote &&
-    recordedInRun.size === 0 &&
-    supersededInRun.size === 0 &&
-    serverReads(GRAPH_DETERMINATIONS_FEATURE)
-  ) {
+  // A `privateNote` always gets one: the change note is where the model keeps it.
+  if (keepsChangeNote && (privateNote || (hasSubstantiveModelEdit && publicNote && recordedInRun.size === 0 && supersededInRun.size === 0))) {
     const subject = inferStorybookSubject(working, touched);
-    const shortVal = (label || publicNote).replace(/\s+/g, " ").trim().slice(0, 120);
+    const why = publicNote || label || `${steps.length} edit${steps.length === 1 ? "" : "s"} by script`;
+    const shortVal = (label || why).replace(/\s+/g, " ").trim().slice(0, 120);
     let noteDetId = ctx.id("det");
     while (working.elements[noteDetId]) noteDetId = ctx.id("det");
     ctx.edit({
@@ -661,8 +673,9 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
       key: STORYBOOK_CHANGE_NOTE_KEY,
       title: (label || "Script change note").slice(0, 120),
       value: shortVal,
-      reasoning: publicNote,
-      publicNote,
+      reasoning: why,
+      ...(publicNote ? { publicNote } : {}),
+      ...(privateNote ? { privateNote } : {}),
       decidedBy: "Script",
       confidence: "medium",
     });
