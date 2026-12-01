@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { paperSizeText, unitSystemOf, type UnitSystem } from "../display-units";
 import { canonicalJson } from "../canonical";
 import { refuse, type ExecuteResult } from "../command-core";
 import { documentIndex, executeDocumentEdit } from "../commands/views";
@@ -113,10 +114,10 @@ function liveMarkup(reader: TrackedReader, itemId: string): DrawingItem {
 
 const SHEET_MARGIN_MM = 50;
 
-function checkSheetPoints(points: readonly { readonly x: number; readonly y: number }[], paper: { readonly x: number; readonly y: number }, itemId: string): void {
+function checkSheetPoints(points: readonly { readonly x: number; readonly y: number }[], paper: { readonly x: number; readonly y: number }, itemId: string, units: UnitSystem): void {
   for (const p of points) {
     if (p.x < -SHEET_MARGIN_MM || p.y < -SHEET_MARGIN_MM || p.x > paper.x + SHEET_MARGIN_MM || p.y > paper.y + SHEET_MARGIN_MM) {
-      refuse("invalid_value", `Markup stroke falls outside the ${paper.x} × ${paper.y} mm sheet bounds.`, [asElementId(itemId)]);
+      refuse("invalid_value", `Markup stroke falls outside the ${paperSizeText(paper.x, paper.y, units)} sheet.`, [asElementId(itemId)]);
     }
   }
 }
@@ -142,7 +143,7 @@ export function executeSheetMarkupCommand(model: ModelState, command: SheetMarku
         if (sheet.kind !== "sheet") refuse("wrong_kind", "Review markups go on sheets. Open a sheet to mark it up.", [sheet.id]);
         const paper = sheetPaperSize(sheet);
         const points = command.points.map(roundVec);
-        checkSheetPoints(points, paper, command.itemId);
+        checkSheetPoints(points, paper, command.itemId, unitSystemOf(model));
         const rawSpec = command.markup ?? {};
         const parsed = sheetMarkupSpecSchema.parse({
           tool: rawSpec.tool ?? "marker",
@@ -186,7 +187,7 @@ export function executeSheetMarkupCommand(model: ModelState, command: SheetMarku
         const sheet = reader.find(item.ownerId);
         if (!sheet || sheet.kind !== "sheet" || sheet.deleted) refuse("element_not_found", "That markup's sheet no longer exists.", [item.id, item.ownerId]);
         const points = command.points ? command.points.map(roundVec) : item.points;
-        if (command.points) checkSheetPoints(points, sheetPaperSize(sheet), item.id);
+        if (command.points) checkSheetPoints(points, sheetPaperSize(sheet), item.id, unitSystemOf(model));
         const cur = item.markup as SheetMarkupSpec;
         const nextSpec: SheetMarkupSpec = {
           tool: command.tool ?? cur.tool,

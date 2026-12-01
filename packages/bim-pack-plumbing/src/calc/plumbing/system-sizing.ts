@@ -1,6 +1,7 @@
-import { connectionTypeOf, elementsOfKind, inPerFtLabel, isVerticalLeg, mergePipeDesign, minSlopeFor, PIPE_DESIGN_DEFAULTS, serviceOf, slopeInPerFt, specOfSize, type ElementId, type MepSystem, type ModelState, type PartInstance, type RunSegment, type SystemKind } from "@permitzip/bim-kernel";
+import { elementsOfKind, inPerFtLabel, isVerticalLeg, mergePipeDesign, minSlopeFor, PIPE_DESIGN_DEFAULTS, serviceOf, slopeInPerFt, specOfSize, type ElementId, type MepSystem, type ModelState, type PartInstance, type RunSegment, type SystemKind } from "@permitzip/bim-kernel";
 import { resolvePlumbingCodeRulesFromEntry, sizingInputs } from "../../routing/pipe/plumbing-settings";
 import {
+  branchCappedFlow,
   DHWR_DEFAULT_AMBIENT_TEMP_F,
   DHWR_DEFAULT_DELTA_T_F,
   DHWR_DEFAULT_FITTING_ALLOWANCE_PCT,
@@ -8,9 +9,10 @@ import {
   evaluateDevicePressureDrop,
   extractBufferTankMetadata,
   extractRecircPumpPart,
+  fixtureFlowCeilings,
+  fixtureNameOf,
   flowTestSupplyPsi,
   hazenWilliamsPsiPer100Ft,
-  hunterStyleGpm,
   pipeLoadWalk,
   pipeNodeId,
   pipeSegmentHeatLossBtuh,
@@ -24,7 +26,6 @@ import {
 } from "../../routing/pipe/hydraulics";
 import { buildDhwrPumpMetadata } from "../../routing/pipe/hydraulics-extras";
 import { projectPlumbingSettings } from "../../routing/pipe/plumbing-catalog";
-import { isHeaterInlet } from "../../load-points/water-heater";
 import { z } from "zod";
 import { nominalLabel, methodCite, ipcCite, isIpcEdition, type IpcEdition, defineCalc, round, ipcTables } from "@permitzip/bim-calc";
 import { readCurve, type DemandCurve } from "../packs/hunter/curves";
@@ -145,8 +146,6 @@ export const WATER_FITTING_ALLOWANCE_PCT = 30;
 /** Table 604.3's least flow pressure for a fixture: used only when the system says nothing, and said so. */
 const LEAST_FIXTURE_PSI = Math.min(...TABLE_604_3.map((r) => r.psi));
 const WATER_CLOSET = /water\s*closet|toilet|\bw\.?c\.?\b/i;
-/** The most water supply fixture units one fixture carries in the code's fixture tables (a public flushometer water closet). */
-const SINGLE_FIXTURE_MAX_WSFU = 10;
 /** Table 604.5's usual fixture supply minimum, for a fixture the table can't be read for by name. */
 const USUAL_FIXTURE_MIN_IN = 0.5;
 const SIZED_WATER: ReadonlySet<SystemKind> = new Set(["domestic_cold_water", "domestic_hot_water"]);
@@ -208,25 +207,7 @@ function walks(model: ModelState, system: MepSystem, findings: PipeSizingFinding
 
 /** What a fixture node is called: a part's fixture type name, or a load point's connection type ("Water closet"). */
 function partNameOf(model: ModelState, n: string): string | null {
-  const el = model.elements[n];
-  if (el?.kind === "load_point") {
-    const attached = el.attachedPartId ? model.elements[el.attachedPartId] : undefined;
-    const type = attached?.kind === "part" ? model.elements[attached.typeId] : undefined;
-    if (type?.kind === "part_type") return type.definition.familyName;
-    return connectionTypeOf(model.elements, el.connectionType)?.description ?? null;
-  }
-  if (!n.includes("#")) return null;
-  const part = model.elements[pipeNodeId(n)];
-  if (part?.kind !== "part") return null;
-  const type = model.elements[part.typeId];
-  return type?.kind === "part_type" ? type.definition.familyName : null;
-}
-
-/** A coupled equipment's cold inlet (a water heater's): it carries the whole hot side it feeds, not one fixture. */
-function isHeaterInletNode(model: ModelState, n: string): boolean {
-  if (!n.includes("#")) return false;
-  const part = model.elements[pipeNodeId(n)];
-  return part?.kind === "part" && isHeaterInlet(model.elements, part, n.slice(n.indexOf("#") + 1));
+  return fixtureNameOf(model.elements, n);
 }
 
 export type SizingOutcome = { ok: true; sizing: PipeSystemSizing; steps: CalcStep[]; cites: Citation[] } | { ok: false; reason: string };
@@ -342,18 +323,8 @@ function sizeWater(model: ModelState, system: MepSystem, ipc: IpcEdition, settin
   let mainCurveCount = 0;
   for (const lw of pieces) {
     // The most a pipe can carry is every fixture it serves running at once: each fixture's Table 604.3 flow, or its own units on the Hunter fit.
-    const most = new Map<string, number>();
-    for (let i = lw.walk.order.length - 1; i >= 0; i--) {
-      const n = lw.walk.order[i];
-      if (n === undefined) continue;
-      const own = lw.own.get(n) ?? 0;
-      const name = own > 0 ? partNameOf(model, n) : null;
-      const row = name ? findFixtureRow(TABLE_604_3, name) : null;
-      // A heater's cold inlet carries its hot side, sized on the curve as the hot side is; more units than any one fixture
-      // has is a lump (a whole kitchen on one point). Neither has a ceiling below the curve.
-      const mine = own > 0 && isHeaterInletNode(model, n) ? Number.POSITIVE_INFINITY : own > SINGLE_FIXTURE_MAX_WSFU && !row ? Number.POSITIVE_INFINITY : own > 0 ? (row?.gpm ?? hunterStyleGpm(own)) : 0;
-      most.set(n, mine + (lw.walk.children.get(n) ?? []).reduce((sum, k) => sum + (most.get(k) ?? 0), 0));
-    }
+    // plumbing.pipe_system checks velocity on the same flows (fixtureFlowCeilings / branchCappedFlow), so the two agree.
+    const most = fixtureFlowCeilings(model.elements, lw);
     for (const n of lw.walk.order) {
       const seg = segOf(model, n);
       if (!seg) continue;
@@ -362,7 +333,7 @@ function sizeWater(model: ModelState, system: MepSystem, ipc: IpcEdition, settin
       const reading = readCurve(curve, wsfu);
       if (reading.beyondRange) beyond = true;
       const ceiling = most.get(n) ?? Number.POSITIVE_INFINITY;
-      const byFixtures = ceiling > 0 && ceiling < reading.gpm;
+      const byFixtures = branchCappedFlow(reading.gpm, ceiling) < reading.gpm;
       if (byFixtures) {
         capped = true;
         branchCappedCount += 1;

@@ -603,6 +603,11 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
         }
       }
       steps.push(step);
+      // A connect_into that joined some sources but not all lands; say which were left out and why,
+      // so the preview shows it rather than the model quietly missing a connection.
+      if (step.type === "connect_into" && result.summary && result.summary.length > 1) {
+        ctx.report(`Step ${n} (connect_into): not all connected`, result.summary.join(". "));
+      }
     },
     parts: {
       define(typeId, def) {

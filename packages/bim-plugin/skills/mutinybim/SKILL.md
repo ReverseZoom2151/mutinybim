@@ -96,7 +96,9 @@ means the id is too old: send the script again. A server that answers with no
 
 `has_issues` or `refused`: nothing changed; fix the script or the values and
 preview again. `stale_preview`: the model moved; run it again and show the
-new preview. One result is one undo step of at most 500 steps; split bigger
+new preview. A `refused` apply that names a field (`label differs from the
+preview's …`) means the call was edited: send `apply_with.args` unchanged.
+To name the change, call `ctx.label(...)` in the script. One result is one undo step of at most 500 steps; split bigger
 jobs.
 
 **Prefer one script for repeated steps.** Connect twelve fixtures to a drain,

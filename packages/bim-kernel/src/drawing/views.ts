@@ -1,3 +1,4 @@
+import { unitSystemOf } from "../display-units";
 import { isRepetitiveDevicePartCategory } from "../categories/registry";
 import { disciplineCovers, disciplineDef } from "../disciplines/registry";
 import { linkedAnchorModelsOf, withLinkedReferenceModels } from "../reference-geometry/linked-anchors";
@@ -2627,7 +2628,7 @@ export function sheetViewportOverhangs(model: ModelState, sheetId: string): View
   const out: ViewportOverhang[] = [];
   for (const { viewport, view } of sheetViewports(model, sheet)) {
     const frame = frameForViewport(model, viewport, view);
-    const found = frameOverhang(sheet, view, viewport.id, { x: frame.center.x - frame.size.x / 2, y: frame.center.y - frame.size.y / 2 }, frame.size);
+    const found = frameOverhang(sheet, view, viewport.id, { x: frame.center.x - frame.size.x / 2, y: frame.center.y - frame.size.y / 2 }, frame.size, unitSystemOf(model));
     if (found) out.push(found);
   }
   return out;

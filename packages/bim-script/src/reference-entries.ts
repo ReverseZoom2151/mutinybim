@@ -137,10 +137,10 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
   },
   {
     name: "ctx.model",
-    summary: "The model as far as the script's reads go: get(id), levels, elements of a kind, the selection. Edits the script made are visible to later reads.",
+    summary: "The model as far as the script's reads go. Elements: `ctx.model.ofKind(\"part\")` lists every element of a kind the script read (reads.kinds); pick from it with the list's find or filter: `ctx.model.ofKind(\"part\").find((p) => p.mark === \"LP-1\")`. One element by id: `get(id)` (stops the run when it isn't there) or `find(id)` (undefined). Also `levels()`, `selection()` and `partTypes(pattern)`. There is no `ctx.model.elements`. Edits the script made are visible to later reads.",
     signature: "readonly model: SliceReader",
-    example: layout(`    const levels = ctx.model.levels();\n    const top = levels[levels.length - 1];\n    if (!top) throw new Error("The model has no levels.");\n    ctx.edit({ type: "create_level", levelId: ctx.id("level"), name: "Roof", elevationMm: Number(top.elevationMm) + 4000 });`),
-    topics: ["read", "model", "levels", "selection", "find"],
+    example: layout(`    const parts = ctx.model.ofKind("part");\n    const panel = parts.find((p) => p.mark === "LP-1");\n    ctx.report("Parts the script read", { count: parts.length, panel: panel?.id ?? null, levels: ctx.model.levels().map((l) => l.id) });`, '{ levels: true, kinds: ["part"] }'),
+    topics: ["read", "model", "levels", "selection", "find", "ofKind", "of kind", "elements", "all elements", "elements of a kind", "query", "filter", "get", "by id"],
   },
   {
     name: "ctx.id",
@@ -235,10 +235,10 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
   },
   {
     name: "routes.along",
-    summary: "A duct, pipe, conduit or tray run through the points in order; the kernel places elbows, and `slope` makes a drain fall along it. A height change between two points rises straight up (`riseStyle: \"vertical\"`, the default) or on a slope of 60°, 45° or 22½° (`riseStyle: \"60\" | \"45\" | \"22.5\"`) where the run's fittings make that bend (PVC and cast iron drains have 1/6 and 1/16 bends; the kernel refuses an angle the fittings don't make, in words).",
+    summary: "A duct or pipe run through the points in order; the kernel places elbows, and `slope` makes a drain fall along it. `capEnd: true` closes the run's free end with a cap (an end cap). Conduit isn't routed yet: the kernel refuses a conduit run. A height change between two points rises straight up (`riseStyle: \"vertical\"`, the default) or on a slope of 60°, 45° or 22½° (`riseStyle: \"60\" | \"45\" | \"22.5\"`) where the run's fittings make that bend (PVC and cast iron drains have 1/6 and 1/16 bends; the kernel refuses an angle the fittings don't make, in words).",
     signature: "along(ctx: ScriptContext, spec: RouteSpec): RouteHandle",
     example: route(`    routes.along(ctx, { level: "L1", domain: "pipe", size: routes.pipe(units.in(3), "pvc"), system: { id: "san-1", kind: "sanitary" }, height: units.ft(-1), slope: { rise: units.in(0.25), per: units.ft(1) }, points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(40), y: units.ft(0) }] });`),
-    topics: ["route", "duct", "pipe", "run", "slope", "drain", "sanitary", "gravity", "conduit", "rise", "60 degree", "22.5 degree", "offset"],
+    topics: ["route", "duct", "pipe", "run", "slope", "drain", "sanitary", "gravity", "conduit", "rise", "60 degree", "22.5 degree", "offset", "cap", "end cap", "close the end"],
   },
   {
     name: "routes.branch",
@@ -521,8 +521,8 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
   {
     name: "building.stair",
     summary: "A stair (`architecture.stair`) supporting straight runs, 90° L-shape, and 180° U-shape switchbacks with landings; returns its id.",
-    signature: "stair(ctx: ScriptContext, spec: { readonly level: string; readonly from: PlanPoint; readonly to: PlanPoint; readonly width?: Measure; readonly topLevel?: string; readonly risers?: number; readonly form?: 'straight' | 'l_shape' | 'u_shape'; readonly turn?: 'left' | 'right'; readonly landingDepth?: Measure; readonly wellGap?: Measure; readonly material?: string; readonly id?: string }): string",
-    example: layout(`    building.stair(ctx, { level: "L1", topLevel: "L2", form: "u_shape", turn: "right", from: { x: units.ft(4), y: units.ft(4) }, to: { x: units.ft(14), y: units.ft(4) }, width: units.in(44), landingDepth: units.ft(4) });`),
+    signature: "stair(ctx: ScriptContext, spec: { readonly level: string; readonly from: PlanPoint; readonly to: PlanPoint; readonly width?: Measure; readonly topLevel?: string; readonly risers?: number; readonly flightRisers?: readonly [number, number]; readonly flight1Risers?: number; readonly form?: 'straight' | 'l_shape' | 'u_shape'; readonly turn?: 'left' | 'right'; readonly landingDepth?: Measure; readonly wellGap?: Measure; readonly material?: string; readonly id?: string }): string",
+    example: layout(`    building.stair(ctx, { level: "L1", topLevel: "L2", form: "u_shape", turn: "right", flightRisers: [14, 9], from: { x: units.ft(4), y: units.ft(4) }, to: { x: units.ft(14), y: units.ft(4) }, width: units.in(44), landingDepth: units.ft(4) });`),
     topics: ["stair", "stairs", "circulation", "architecture"],
   },
   {
@@ -2044,6 +2044,20 @@ export const KIT_RECIPES: readonly KitRecipe[] = [
     uses: ["ctx.edit"],
     topics: ["import", "underlay", "pdf", "trace", "linked model", "ifc"],
     example: layout(`    ctx.edit({ type: "place_underlay", underlayId: ctx.id("underlay"), levelId: "L1", source: { format: "pdf", provider: "host.workspace", ref: "file-a101", page: 1, name: "A-101 Floor Plan.pdf" } });`),
+  },
+  {
+    name: "IFC export and import (app steps)",
+    task: "ifc export",
+    summary: "IFC export and import are steps the person takes in the app, not script calls: a script can't write or read a file. Export IFC writes the last saved model as IFC 4.3 (IFC4X3_ADD2) only; there is no IFC2X3 or IFC4 output.",
+    steps: [
+      "Make and apply the model changes with a script first: Export IFC writes the last saved model, so a preview that wasn't applied isn't in the file.",
+      "Then tell the person to run Export IFC in the app (the Sheets tab, Issue group). It writes IFC 4.3 (IFC4X3_ADD2) only; if they need IFC2X3 or IFC4, say the app doesn't write it.",
+      "To bring an IFC model in, the person uses Link a model in the app; a script then reads and edits around the linked reference.",
+      "A script can report what the export will carry (levels, element counts) with ctx.report, but it can't make the file.",
+    ],
+    uses: ["ctx.model", "ctx.report"],
+    topics: ["ifc", "ifc export", "export ifc", "export", "ifc 4.3", "ifc4x3", "ifc2x3", "ifc4", "open bim", "file", "download", "write a file", "link a model", "import ifc", "coordination model"],
+    example: layout(`    const levels = ctx.model.levels();\n    ctx.report("What Export IFC will carry from the saved model", { levels: levels.map((l) => l.name), parts: ctx.model.ofKind("part").length });`, '{ levels: true, kinds: ["part"] }'),
   },
   {
     name: "Calculations",

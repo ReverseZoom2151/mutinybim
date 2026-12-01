@@ -226,7 +226,7 @@ function expectPortsFaceAsTheKernelSays(model: ModelState, x: Exported): number 
 
 describe.each([
   ["rooftop-unit", rooftopUnit, 14],
-  ["plumbing-riser", plumbingRiser, 100],
+  ["plumbing-riser", plumbingRiser, 169], // its vents too, since #271
   ["electrical-room", electricalRoom, 12],
 ] satisfies [string, ScriptDefinition, number][])("%s", (_name, script, kernelPortCount) => {
   let model: ModelState;

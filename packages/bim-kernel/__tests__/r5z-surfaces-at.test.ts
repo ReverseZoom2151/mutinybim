@@ -66,7 +66,7 @@ describe("r5z surfacesAt", () => {
     const r = surfacesAt(m, { elementId: asElementId("rtu-1") }, [architecture()]);
     if (!r.ok) throw new Error(r.reason);
     expect(r.floor?.elevationMm).toBeCloseTo(14 * FT + 300, 3);
-    expect(r.notes.join(" ")).toMatch(/stood on Roof deck \(linked\) at 15'-0"/);
+    expect(r.notes.join(" ")).toMatch(/stood on Roof deck \(linked\) at 14'-11 13\/16"/);
     expect(r.notes.join(" ")).toMatch(/the linked model shows Roof deck at 14'-0" under it; the stated host is used/);
   });
 

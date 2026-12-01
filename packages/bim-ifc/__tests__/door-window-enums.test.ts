@@ -243,7 +243,9 @@ describe("read back", () => {
     const openings = plan.records.flatMap((r) => (r.kind === "opening" ? [r] : []));
     expect(openings.map((o) => `${o.openingType} ${o.mark}`).sort()).toEqual(["door D1", "door D2", "window W1", "window W2"]);
     for (const o of openings) expect(walls.has(o.hostId)).toBe(true);
-    // The reader takes neither attribute today, listed or user-defined: what comes back is the same for both.
-    for (const o of openings) expect(o.values?.[DOOR_OPERATION_KEY] ?? o.values?.[WINDOW_PARTITIONING_KEY]).toBeUndefined();
+    // The door's operation comes back from the add-on's own set when it is one of the listed operations (a type's
+    // value with the door of that type); a user-defined one, and a window's, isn't one of its field's choices.
+    for (const o of openings) expect(o.values?.[DOOR_OPERATION_KEY]).toBe(value === "SLIDING_TO_LEFT" && o.openingType === "door" ? value : undefined);
+    for (const o of openings) expect(o.values?.[WINDOW_PARTITIONING_KEY]).toBeUndefined();
   });
 });

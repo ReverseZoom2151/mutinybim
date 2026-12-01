@@ -446,7 +446,7 @@ describe("route_run places the system's fittings", () => {
     expect(validateModel(m.head)).toEqual([]);
     expect(
       m.refused("priya", { type: "route_run", idPrefix: "t", levelId: "lvl-1", domain: "duct", size: TRUNK, elevationMm: 10 * FT, system: SA, riseStyle: "45", points: [{ x: 30 * FT, y: 40 * FT }, { x: 40 * FT, y: 40 * FT, elevationMm: 14 * FT }, { x: 42 * FT, y: 40 * FT }] }),
-    ).toBe("A 45° rise of 4 ft at point 2 needs 4 ft of run before the next point; there is 2 ft");
+    ).toBe(`A 45° rise of 4'-0" at point 2 needs 4'-0" of run before the next point; there is 2'-0"`);
   });
 
   it("refuses a leg too short for its real fittings, names the leg and the room needed, and creates nothing", () => {
@@ -457,7 +457,7 @@ describe("route_run places the system's fittings", () => {
     // At 9 ft the drop is 6": the route is refused whole, in preview and on commit.
     const tight = fixture();
     const low: Command = { type: "route_run", idPrefix: "trunk", levelId: "lvl-1", domain: "duct", size: TRUNK, elevationMm: 9 * FT, system: SA, points: [], from: { kind: "part", partId: "rtu", connectorId: "supply" }, to: { kind: "part", partId: "sd-a", connectorId: "neck" } };
-    const message = "Leg 3 is 0.51 ft long, but the elbow and transition there need 1.27 ft. Move the point or pick a shorter fitting.";
+    const message = `Leg 3 is 0'-6 1/8" long, but the elbow and transition there need 1'-3 1/4". Move the point or pick a shorter fitting.`;
     const planned = executeCommand(tight.head, low);
     expect(planned.ok).toBe(false);
     expect(!planned.ok && planned.error).toMatchObject({ code: "min_straight_length", message, elementIds: ["trunk-s3"] });
@@ -470,7 +470,7 @@ describe("route_run places the system's fittings", () => {
     // Two elbows back to back on a 1 ft rise of 14"x10" duct (each reaches 10" into it).
     expect(
       tight.refused("priya", { type: "route_run", idPrefix: "v", levelId: "lvl-1", domain: "duct", size: TRUNK, elevationMm: 10 * FT, system: SA, points: [{ x: 30 * FT, y: 0 }, { x: 40 * FT, y: 0, elevationMm: 11 * FT }, { x: 50 * FT, y: 0 }] }),
-    ).toBe("Leg 2 is 1 ft long, but the two elbows there need 1.67 ft. Move the point or pick a shorter fitting.");
+    ).toBe(`Leg 2 is 1'-0" long, but the two elbows there need 1'-8". Move the point or pick a shorter fitting.`);
   });
 });
 
@@ -507,7 +507,7 @@ describe("swap_fitting changes the type in place", () => {
     expect(m.refused("priya", { type: "swap_fitting", fittingId: "trunk-f1", family: "duct.tap.straight" })).toBe("The 90° elbow (14\"x10\") can't be a Straight tap: Straight tap isn't an elbow; pick an elbow type");
     expect(m.refused("priya", { type: "swap_fitting", fittingId: "br-f1", family: "duct.elbow.gored", params: { gores: "7" } })).toBe("Gored round elbow: Gores is one of 3, 4, 5");
     // r/D 3 on the 2 ft east leg between two elbows: 24" each side of a 24" leg.
-    expect(m.refused("priya", { type: "swap_fitting", fittingId: "br-f1", family: "duct.elbow.gored", params: { gores: "5", r_over_w: 3 } })).toMatch(/^Gored round elbow needs more room: the 8"Ø supply air duct is 2 ft long, but the fittings at its ends need 3 ft \(914 mm\); make it longer or choose tighter fittings$/);
+    expect(m.refused("priya", { type: "swap_fitting", fittingId: "br-f1", family: "duct.elbow.gored", params: { gores: "5", r_over_w: 3 } })).toMatch(/^Gored round elbow needs more room: the 8"Ø supply air duct is 2'-0" long, but the fittings at its ends need 3'-0"; make it longer or choose tighter fittings$/);
     expect(m.refused("priya", { type: "swap_fitting", fittingId: "br-f1", family: "duct.elbow.gored", params: { gores: "5", r_over_w: 1.5 } })).toMatch(/already a Gored round elbow with those settings/);
     expect(m.refused("priya", { type: "swap_fitting", fittingId: "trunk-f1", family: "duct.elbow.nope" })).toBe("There is no fitting type duct.elbow.nope in the library");
   });
@@ -604,7 +604,7 @@ describe("offset_run and change_elevation", () => {
     // Sideways to the end: the drop is square to the move, so it would drag SD-1.
     expect(m.refused("priya", { type: "offset_run", idPrefix: "x", segmentId: "trunk-s2", atMm: 12 * FT, offset: { x: 0, y: -1 * FT, z: 0 }, style: "90" })).toMatch(/connected and stays where it is/);
     expect(m.refused("priya", { type: "change_elevation", idPrefix: "x", segmentId: "trunk-s1", fromMm: 100, elevationMm: 9 * FT, style: "90" })).toMatch(/isn't level/);
-    expect(m.refused("priya", { type: "change_elevation", idPrefix: "x", segmentId: "trunk-s2", fromMm: 2 * FT, elevationMm: 10 * FT, style: "90" })).toMatch(/is already at 10 ft/);
+    expect(m.refused("priya", { type: "change_elevation", idPrefix: "x", segmentId: "trunk-s2", fromMm: 2 * FT, elevationMm: 10 * FT, style: "90" })).toMatch(/is already at 10'-0"/);
   });
 
   it("branches past the offset move with the run, and their branch follows", () => {

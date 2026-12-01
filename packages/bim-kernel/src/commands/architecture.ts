@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { lengthText, unitSystemOf } from "../display-units";
 import { finish, guard, refuse, type ExecuteResult } from "../command-core";
 import { roundVec } from "../geometry";
 import { TrackedReader, openingPosition, requireKind } from "../model";
@@ -127,7 +128,7 @@ export function executeArchitectureCommand(model: ModelState, command: Architect
       const hostEl = working[o.wallId] ?? reader.find(asElementId(o.wallId));
       if (hostEl?.kind !== "wall") refuse("element_not_found", `Opening ${o.openingId}: ${o.wallId} isn't a wall in this model or this edit`);
       const len = Math.hypot(hostEl.end.x - hostEl.start.x, hostEl.end.y - hostEl.start.y);
-      if (o.offsetMm - o.widthMm / 2 < -1 || o.offsetMm + o.widthMm / 2 > len + 1) refuse("invalid_value", `Opening ${o.openingId} doesn't fit on wall ${o.wallId} (${Math.round(len)} mm long)`);
+      if (o.offsetMm - o.widthMm / 2 < -1 || o.offsetMm + o.widthMm / 2 > len + 1) refuse("invalid_value", `Opening ${o.openingId} doesn't fit on wall ${o.wallId} (${lengthText(len, unitSystemOf(model))} long)`);
       const opening: Opening = { ...base, id: fresh(o.openingId), kind: "opening", openingType: o.kind, mark: o.mark ?? "", hostId: hostEl.id, offset: o.offsetMm, width: o.widthMm, height: o.heightMm ?? (o.kind === "door" ? 2134 : 1219), position: roundVec(openingPosition(hostEl, o.offsetMm)) };
       working[opening.id] = opening;
     }

@@ -338,7 +338,7 @@ describe("the first commit on a cold head: open issues elsewhere, derived values
     if (result.ok) return;
     expect(result.error.code).toBe("min_straight_length");
     expect(result.error.elementIds).toEqual([wall.id]);
-    expect(result.error.message).toMatch(/open issue: ".*shorter than the 100 mm minimum wall"\. Fix that issue first/);
+    expect(result.error.message).toMatch(/open issue: ".*shorter than the 0'-3 15\/16" minimum wall"\. Fix that issue first/);
   });
 
   it("a connection to an element that does not exist still fails the commit the way full validation throws", () => {

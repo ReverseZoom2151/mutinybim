@@ -1,0 +1,84 @@
+/**
+ * The reference finds what agents looked for and missed in the MutinyBench
+ * traces (#256, failure mode F5): an option by its name ("cap" → capEnd on
+ * routes.along and route_run), a command by a guessed name (`rotate_part`,
+ * `update_part`, `set_part_mark`, `cap_run_end`), the model's element reads
+ * (ofKind, not ctx.model.elements), and that IFC export is an app step that
+ * writes IFC 4.3 only. Each case fails on the reference before this change.
+ */
+import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
+import { KIT_ENTRIES, KIT_RECIPES, nearCommandNames, nearTopicNames, searchReference, type ReferenceHit } from "../src/reference";
+
+const names = (hits: readonly ReferenceHit[]) => hits.map((h) => h.name);
+const summaryOf = (hit: ReferenceHit | undefined) => (hit && "summary" in hit ? hit.summary : "");
+const optionsOf =(hits: readonly ReferenceHit[], name: string) => {
+  const hit = hits.find((h) => h.name === name);
+  return hit && "options" in hit ? hit.options : undefined;
+};
+
+describe("reference-finds-options", () => {
+  beforeAll(() => installFirstPartyAddOns());
+
+  it('"cap" finds the capEnd option on routes.along and route_run, and says which option matched', () => {
+    const hits = searchReference("cap");
+    expect(names(hits)[0]).toBe("routes.along");
+    expect(optionsOf(hits, "routes.along")).toContain("capEnd");
+    expect(optionsOf(hits, "route_run")).toEqual(["capEnd"]);
+    expect(summaryOf(hits.find((h) => h.name === "route_run"))).toContain("takes capEnd");
+  });
+
+  it('"end cap" and "capEnd" put routes.along first', () => {
+    expect(names(searchReference("end cap"))[0]).toBe("routes.along");
+    expect(names(searchReference("capEnd"))[0]).toBe("routes.along");
+  });
+
+  it('"mark" finds set_parameters, the command whose mark field sets a part\'s mark', () => {
+    const hits = searchReference("mark");
+    expect(names(hits)).toContain("set_parameters");
+    expect(optionsOf(hits, "set_parameters")).toEqual(["mark"]);
+  });
+
+  it.each([
+    ["rotate_part", "rotate_elements"],
+    ["set_part_mark", "set_parameters"],
+    ["cap_run_end", "route_run"],
+    ["rotate_element", "rotate_elements"],
+  ])("a guessed command %s suggests %s first", (guess, meant) => {
+    expect(nearCommandNames(guess)[0]).toBe(meant);
+  });
+
+  it("update_part suggests the commands that set a part's values", () => {
+    expect(nearCommandNames("update_part").slice(0, 3)).toEqual(expect.arrayContaining(["set_parameters", "set_element_values"]));
+  });
+
+  it("a misspelt topic suggests the real one", () => {
+    expect(nearTopicNames("routes.alongg")[0]).toBe("routes.along");
+    expect(nearTopicNames("ctx.models")[0]).toBe("ctx.model");
+  });
+
+  it("ctx.model leads with ofKind and find, with an example that uses them, and says there is no ctx.model.elements", () => {
+    const hits = searchReference("model elements");
+    expect(names(hits)[0]).toBe("ctx.model");
+    const model = KIT_ENTRIES.find((e) => e.name === "ctx.model");
+    const summary = model?.summary ?? "";
+    expect(summary.indexOf("ofKind")).toBeGreaterThan(-1);
+    expect(summary.indexOf("ofKind")).toBeLessThan(summary.indexOf("levels()"));
+    expect(summary).toContain("There is no `ctx.model.elements`");
+    expect(model?.example).toContain('ctx.model.ofKind("part")');
+    expect(model?.example).toContain(".find(");
+  });
+
+  it.each(["IFC export", "export ifc", "ifc 4.3"])('"%s" finds the IFC entry: an app step, IFC 4.3 only, no file from a script', (query) => {
+    const hit = searchReference(query)[0];
+    expect(hit?.name).toBe("IFC export and import (app steps)");
+    expect(summaryOf(hit)).toContain("IFC 4.3");
+    expect(summaryOf(hit)).toContain("can't write");
+    expect(KIT_RECIPES.find((r) => r.name === hit?.name)?.steps.join(" ")).toContain("Export IFC");
+  });
+
+  it("routes.along no longer promises conduit or tray, and says conduit is refused", () => {
+    const along = KIT_ENTRIES.find((e) => e.name === "routes.along");
+    expect(along?.summary).not.toMatch(/conduit or tray/);
+    expect(along?.summary).toContain("Conduit isn't routed yet");
+  });
+});
