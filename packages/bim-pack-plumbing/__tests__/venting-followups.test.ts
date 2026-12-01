@@ -5,9 +5,12 @@
  *  - A fixture discharging into a one-storey stack that goes on up through the roof as a stack vent
  *    is stack-vented (IPC 910 / 913). The trap check never accepted it.
  *  - A fitting on a fixture's vent port is not a vent by itself: only a vent pipe beyond it vents the trap.
+ *  - A "Lavatory" with no DFU value of its own counts 1 DFU, as a lavatory does (IPC Table 709.1), not the default 2.
  */
 import { DEFAULT_SETTINGS, elementsOfKind, planCommit, withUpgradePolicy, type Command, type ModelState, type ParamDef, type PartTypeDefinition, type RunSize } from "@permitzip/bim-kernel";
-import { checkAllPlumbingVenting, checkTrapVenting } from "../src/checks/venting";
+import { checkAllPlumbingVenting, checkStackVenting, checkTrapVenting } from "../src/checks/venting";
+import { projectPlumbingSettings } from "../src/routing/pipe/plumbing-catalog";
+import { resolvePlumbingCodeRulesFromEntry } from "../src/routing/pipe/plumbing-settings";
 import { DrainageBuilding, FT } from "../../bim-kernel/__tests__/drainage-fixtures";
 
 const IN = 25.4;
@@ -145,5 +148,28 @@ describe("trap-vent-check: a fitting on the vent port is not a vent by itself", 
     // The reducer is still on the port, joined to nothing else.
     expect(b.head.elements["v-f2"]?.kind).toBe("run_fitting");
     expect(trapFindingsOn(b.head)).toEqual(["lav-1"]);
+  });
+});
+
+describe("stack-vent-check: a lavatory with no DFU value counts as one", () => {
+  it("two unvented lavatories with no dfu on a short shared drain carry 2 DFU, not 4", () => {
+    const b = new OneStoreyBuilding();
+    // The lavatory type carries no dfu or fixture_units value, and its connectors no flow: the check falls back on its name.
+    const lav = fixtureType("Lavatory", undefined, 1.25);
+    // A 5 ft vertical 1-1/4" drain with L-1 at its top, and L-2's branch entering it halfway down.
+    b.ok({ type: "place_part", partId: "lav-1", typeId: "pt-lav", partType: lav, levelId: "lvl-1", position: { x: 0, y: 0 }, offsetMm: 0, rotationDeg: 0, mark: "L-1", values: {} });
+    b.ok({ type: "route_run", idPrefix: "stk", levelId: "lvl-1", domain: "pipe", size: PVC(1.25), elevationMm: -5 * FT, system: SAN, from: { kind: "part", partId: "lav-1", connectorId: "waste" }, points: [{ x: 0, y: 0, elevationMm: -5 * FT }, { x: 10 * FT, y: 0, elevationMm: -5 * FT }] });
+    const vert = elementsOfKind(b.head.elements, "run_segment").find((s) => s.id.startsWith("stk-") && Math.abs(s.end.z - s.start.z) > 3 * FT);
+    expect(vert).toBeDefined();
+    b.ok({ type: "place_part", partId: "lav-2", typeId: "pt-lav", levelId: "lvl-1", position: { x: 4 * FT, y: 0 }, offsetMm: 0, rotationDeg: 0, mark: "L-2", values: {} });
+    b.ok({ type: "route_run", idPrefix: "br2", levelId: "lvl-1", domain: "pipe", size: PVC(1.25), elevationMm: -2.5 * FT, system: SAN, from: { kind: "part", partId: "lav-2", connectorId: "waste" }, points: [{ x: 4 * FT, y: 0, elevationMm: -2.5 * FT }, { x: 0, y: 0, elevationMm: -2.5 * FT }], to: { kind: "run_branch", segmentId: vert!.id } });
+
+    // With a 1 DFU limit the finding prints the DFU the stack carries.
+    const rules = resolvePlumbingCodeRulesFromEntry(projectPlumbingSettings(b.head.elements));
+    const tight = { ...rules, venting: { ...rules.venting, stackVentMaxDfu: 1 } };
+    const over = checkStackVenting(b.head, tight).filter((f) => f.code === "stack_vent_over_dfu" && f.anchorId === vert!.id);
+    expect(over.map((f) => f.message.match(/carries ([\d.]+) DFU/)?.[1])).toEqual(["2"]);
+    // At the IPC Table 913.4 limit for a 1-1/4" stack (2 DFU), two lavatories fit.
+    expect(checkStackVenting(b.head).filter((f) => f.code === "stack_vent_over_dfu")).toEqual([]);
   });
 });

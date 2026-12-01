@@ -185,7 +185,7 @@ function fixtureDfu(els: Elements, part: PartInstance): number {
   }
   const text = `${def.familyName} ${def.typeName}`;
   if (WATER_CLOSET_OR_URINAL_RE.test(text)) return 3;
-  if (/\b(lavator|hand[- ]?sink)\b/i.test(text)) return 1;
+  if (/\b(lavator\w*|hand[- ]?sink)\b/i.test(text)) return 1;
   return 2;
 }
 
