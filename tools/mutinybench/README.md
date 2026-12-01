@@ -286,7 +286,8 @@ trace's first line). `--requests` uses another set's lines by id, for example
 reworded checks on runs made before the rewording.
 
 - `check_positive` / `check_negative`: `final_model` assertions (below);
-  `trace` (`must_call_in_order`, `must_not_call`, `script_must_not_contain`);
+  `trace` (`must_call_in_order`, `must_not_call`, `script_must_not_contain`,
+  `applied_script_must_not_contain`: only scripts whose preview was applied);
   `reply` (`any`, `any2`, `any3`, `or_any`, `all`, `regex`, `or_all`, `numbers`
   with `value` or `values` and `tolerance`, `asks_question`,
   `ends_with_question`; for negatives `must_not_match`, `must_not_contain`);
@@ -295,7 +296,8 @@ reworded checks on runs made before the rewording.
   `tool_result` check fails when what it describes is true. A check written as
   prose, and a `tool_result` `assert`, are unchecked.
 - `nothing_else_changed`: the diff's added, removed and changed elements
-  against `may_add` ("1 run_segment and up to 2 run_fittings on sa-1"),
+  against `may_add` ("1 run_segment and up to 2 run_fittings on sa-1";
+  "script change notes" allows the record an applied script's `notes` adds),
   `may_remove` and `may_change` ("the LP-1 part", "dcw-1 and dhw-1
   run_segments and run_fittings", "drawing_items"). Wording it can't read is
   unchecked.

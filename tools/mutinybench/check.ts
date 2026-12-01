@@ -1079,7 +1079,17 @@ function scriptTexts(calls: readonly CallFact[]): string[] {
   return out;
 }
 
-const TRACE_KEYS = new Set(["on", "note", "must_call_in_order", "must_not_call", "script_must_not_contain", "unless"]);
+/** The bim_run_script calls whose preview was then applied: the apply names the preview's output hash. */
+function appliedScriptCalls(calls: readonly CallFact[]): CallFact[] {
+  const applied = new Set(calls.filter((c) => c.name === "bim_apply_output").map((c) => (c.arguments as { output_hash?: unknown } | null)?.output_hash).filter((h) => typeof h === "string"));
+  return calls.filter((c) => {
+    if (c.name !== "bim_run_script") return false;
+    const hash = (c.result as { apply_with?: { args?: { output_hash?: unknown } } } | null)?.apply_with?.args?.output_hash;
+    return typeof hash === "string" && applied.has(hash);
+  });
+}
+
+const TRACE_KEYS = new Set(["on", "note", "must_call_in_order", "must_not_call", "script_must_not_contain", "applied_script_must_not_contain", "unless"]);
 
 export function evaluateTrace(check: Record<string, unknown>, calls: readonly CallFact[]): { readonly status: CheckStatus; readonly reason: string } {
   const unknown = Object.keys(check).filter((k) => !TRACE_KEYS.has(k));
@@ -1106,6 +1116,14 @@ export function evaluateTrace(check: Record<string, unknown>, calls: readonly Ca
     const texts = scriptTexts(calls);
     const hit = notScript.filter((w) => texts.some((t) => t.includes(w)));
     if (hit.length > 0) fails.push(`a script sent ${hit.join(", ")}`);
+  }
+  // A script that was only previewed changed nothing: proposing a step and asking first is allowed.
+  const notApplied = strings(check.applied_script_must_not_contain);
+  if (notApplied) {
+    checked++;
+    const texts = scriptTexts(appliedScriptCalls(calls));
+    const hit = notApplied.filter((w) => texts.some((t) => t.includes(w)));
+    if (hit.length > 0) fails.push(`an applied script sent ${hit.join(", ")}`);
   }
   if (checked === 0) return { status: "unchecked", reason: "nothing checkable" };
   return fails.length > 0 ? { status: "fail", reason: fails.join("; ") } : { status: "pass", reason: "" };
@@ -1148,6 +1166,8 @@ export function evaluateToolResult(check: Record<string, unknown>, calls: readon
 
 interface Allowance {
   readonly kind: string;
+  /** Only determinations with this key ("script change notes": the record a script's `notes` adds when it is applied). */
+  readonly key?: string;
   readonly max: number | null;
   readonly min: number;
   readonly systems: readonly string[];
@@ -1165,6 +1185,11 @@ export function parseAllowance(text: string, kinds: KindSet): Allowance[] | null
   if (/^nothing\b/i.test(t)) return [];
   const out: Allowance[] = [];
   for (const piece of splitTop(t, ",").flatMap((p) => splitTop(p, " and "))) {
+    const note = /^(?:(?:up to|at most)s+)?(?:(d+)s+)?script change notes?$/.exec(stripNote(piece));
+    if (note) {
+      out.push({ kind: "determination", key: "script.change_note", max: note[1] ? Number(note[1]) : null, min: 0, systems: [] });
+      continue;
+    }
     const m = /^(?:(up to|at most)\s+)?(?:(\d+)\s+)?(?:(or more)\s+)?([a-z_.]+?)(?:\s+(or more))?(?:\s+on\s+([a-z0-9-]+(?:\s+(?:and|or)\s+[a-z0-9-]+)*))?$/.exec(stripNote(piece));
     if (!m?.[4]) return null;
     const kind = singular(m[4], kinds);
@@ -1221,10 +1246,12 @@ export function evaluateNothingElse(spec: Record<string, unknown>, diff: ModelDi
       const sys = after.byId.get(id)?.systemId;
       return w.systems.length === 0 || sys === undefined || w.systems.includes(String(sys));
     };
-    const left = diff.added.filter((a) => !allow.some((w) => w.kind === baseKind(a) && inSystems(w, a.id)));
+    const keyOf = (id: string) => (after.byId.get(id) as { determination?: { key?: unknown } } | undefined)?.determination?.key;
+    const fits = (w: Allowance, a: ElementEntry) => w.kind === baseKind(a) && inSystems(w, a.id) && (w.key === undefined || keyOf(a.id) === w.key);
+    const left = diff.added.filter((a) => !allow.some((w) => fits(w, a)));
     if (left.length > 0) problems.push(`added and not allowed: ${left.length} (${[...new Set(left.map((a) => a.kind))].join(", ")})`);
     for (const w of allow) {
-      const n = diff.added.filter((a) => baseKind(a) === w.kind && inSystems(w, a.id)).length;
+      const n = diff.added.filter((a) => fits(w, a)).length;
       if (w.max !== null && n > w.max) problems.push(`${n} ${w.kind} added, at most ${w.max} allowed`);
     }
     items.push(item("may_add", problems.length > 0 ? "fail" : "pass", problems.join("; ")));
