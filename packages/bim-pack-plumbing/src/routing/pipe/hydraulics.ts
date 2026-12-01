@@ -1,5 +1,6 @@
-import { paramValue, resolveConnectors, resolveCoefficient, tableSource, type CoefficientQuery, type CoefficientSource, type CoefficientValue, resolveFitting, type ResolvedFitting, len3, segmentAxis, sub3, isSource, isSourceNode, isCouplingOutlet, runHeightMm, runNeighbours, type RunGraphNode, endHasLoadPoint, loadPointLoads, loadPointLabel, loadPointQuantities, partConnectionTypeLoad, primaryQuantity, QUANTITIES, frictionFactor, partLabelOf, runLabel, PIPE_DESIGN_DEFAULTS, gasProperties, mergePipeDesign, serviceOf, type PipeDesign, isVerticalLeg, nominalInOf, slopeInPerFt, pipeDims, pipeSizeIssue, specOfSize, accumulateBelow, sumMonoid, typicalEdgeFactor, elementsOfKind, pipeComponent as component, pipeNodeId as idOf, pipePositionOn as positionOn, pipeWalkTree as tree, type PipeWalk as Walk } from "@permitzip/bim-kernel";
+import { connectionTypeOf, paramValue, resolveConnectors, resolveCoefficient, tableSource, type CoefficientQuery, type CoefficientSource, type CoefficientValue, resolveFitting, type ResolvedFitting, len3, segmentAxis, sub3, isSource, isSourceNode, isCouplingOutlet, runHeightMm, runNeighbours, type RunGraphNode, endHasLoadPoint, loadPointLoads, loadPointLabel, loadPointQuantities, partConnectionTypeLoad, primaryQuantity, QUANTITIES, frictionFactor, partLabelOf, runLabel, PIPE_DESIGN_DEFAULTS, gasProperties, mergePipeDesign, serviceOf, type PipeDesign, isVerticalLeg, nominalInOf, slopeInPerFt, pipeDims, pipeSizeIssue, specOfSize, accumulateBelow, sumMonoid, typicalEdgeFactor, elementsOfKind, pipeComponent as component, pipeNodeId as idOf, pipePositionOn as positionOn, pipeWalkTree as tree, type PipeWalk as Walk } from "@permitzip/bim-kernel";
 import type { BimElement, ElementId, ModelState, PartInstance, MepSystem, RunFitting, RunSegment, RunSize } from "@permitzip/bim-kernel";
+import { ipcTables } from "@permitzip/bim-calc";
 import { isHeaterInlet } from "../../load-points/water-heater";
 import { projectPlumbingSettings } from "./plumbing-catalog";
 import { resolvePlumbingCodeRulesFromEntry } from "./plumbing-settings";
@@ -520,7 +521,7 @@ function computePipeReport(elements: Elements, system: MepSystem, anchor: Elemen
     }
   }
   const b = (basis: string[]) => base(system, rootId, rootLabel, memberIds, warnings, basis);
-  const report = service === "drainage" ? drainage(elements, system, walk, load, design, b) : pressureWalk(elements, system, walk, load, design, service, options, warnings, b);
+  const report = service === "drainage" ? drainage(elements, system, walk, load, design, b) : pressureWalk(elements, system, walk, load, design, service, options, warnings, b, service === "water" ? fixtureFlowCeilings(elements, lw) : null);
   if (points.alsoRead.length > 0) extraReads.set(report, points.alsoRead as ElementId[]);
   if (lw.groupIds.length > 0) groupReadsOf.set(report, lw.groupIds);
   return report;
@@ -539,6 +540,54 @@ export interface PipeLoadWalk {
   readonly points: ReturnType<typeof loadPointLoads>;
   /** The groups the walk's elements are in: a typical's count (its group record) changes the totals. Also in `points.alsoRead`. */
   readonly groupIds: readonly string[];
+}
+
+const { findFixtureRow } = ipcTables;
+
+/** The most water supply fixture units one fixture carries in the code's fixture tables (a public flushometer water closet). */
+export const SINGLE_FIXTURE_MAX_WSFU = 10;
+
+/** What a fixture node is called: a part's fixture type name, or a load point's connection type ("Water closet"). */
+export function fixtureNameOf(elements: Elements, n: RunGraphNode): string | null {
+  const el = elements[n];
+  if (el?.kind === "load_point") {
+    const attached = el.attachedPartId ? elements[el.attachedPartId] : undefined;
+    const type = attached?.kind === "part" ? elements[attached.typeId] : undefined;
+    if (type?.kind === "part_type") return type.definition.familyName;
+    return connectionTypeOf(elements, el.connectionType)?.description ?? null;
+  }
+  if (!n.includes("#")) return null;
+  const part = elements[idOf(n)];
+  if (part?.kind !== "part") return null;
+  const type = elements[part.typeId];
+  return type?.kind === "part_type" ? type.definition.familyName : null;
+}
+
+/**
+ * The most each node of a water walk can carry: every fixture it serves running at once, each at its
+ * IPC Table 604.3 flow by fixture name, else its own units on the Hunter-style fit. A demand curve reads a
+ * building's probable demand; on a branch serving a few fixtures that reading is more than they can draw,
+ * so the branch carries their sum instead. A node whose own load is more than one fixture has and isn't a
+ * named fixture (a heater's hot side, a whole kitchen on one point) has no ceiling (infinite).
+ * `plumbing.size_system` sizes on this and `plumbing.pipe_system` checks velocity on it, so the two agree.
+ */
+export function fixtureFlowCeilings(elements: Elements, lw: Pick<PipeLoadWalk, "walk" | "own">): Map<RunGraphNode, number> {
+  const most = new Map<RunGraphNode, number>();
+  for (let i = lw.walk.order.length - 1; i >= 0; i--) {
+    const n = lw.walk.order[i];
+    if (n === undefined) continue;
+    const own = lw.own.get(n) ?? 0;
+    const name = own > 0 ? fixtureNameOf(elements, n) : null;
+    const row = name ? findFixtureRow(ipcTables.TABLE_604_3, name) : null;
+    const mine = own > SINGLE_FIXTURE_MAX_WSFU && !row ? Number.POSITIVE_INFINITY : own > 0 ? (row?.gpm ?? hunterStyleGpm(own)) : 0;
+    most.set(n, mine + (lw.walk.children.get(n) ?? []).reduce((sum, k) => sum + (most.get(k) ?? 0), 0));
+  }
+  return most;
+}
+
+/** A pipe's design flow: the curve's reading, held to what its fixtures can draw at once when that is less. */
+export function branchCappedFlow(curveGpm: number, ceilingGpm: number): number {
+  return ceilingGpm > 0 && ceilingGpm < curveGpm ? ceilingGpm : curveGpm;
 }
 
 const NON_CONSUMING_STARTER_CODES: ReadonlySet<string> = new Set([
@@ -969,6 +1018,8 @@ function pressureWalk(
   options: PipeHydraulicsOptions,
   warnings: PipeWarning[],
   b: (basis: string[]) => ReportBase,
+  /** What each node's fixtures can draw at once (`fixtureFlowCeilings`); null for gas. */
+  ceilings: ReadonlyMap<RunGraphNode, number> | null,
 ): WaterReport | GasReport {
   const isDhwr = system.systemKind === "domestic_hot_water_return";
   const hot = system.systemKind === "domestic_hot_water" || isDhwr;
@@ -1008,6 +1059,14 @@ function pressureWalk(
     gasS: gasProps.specificGravity,
     gasHv,
     gasEq: design.gasEquation ?? PIPE_DESIGN_DEFAULTS.gasEquation,
+  };
+  // A small branch carries what its fixtures can draw at once when the curve reads more, as plumbing.size_system sizes it.
+  const capFlows = service === "water" && !isDhwr && demandMethod !== "flow_is_gpm" && ceilings !== null;
+  let branchCapped = 0;
+  const ceilingOf = (n: RunGraphNode): number => (capFlows ? (ceilings?.get(n) ?? Number.POSITIVE_INFINITY) : Number.POSITIVE_INFINITY);
+  const flowOf = (units: number, ceiling: number): number => {
+    const curve = ctx.toFlow(units);
+    return capFlows ? branchCappedFlow(curve, ceiling) : curve;
   };
   const rootZ = (() => {
     const el = elements[idOf(walk.root)];
@@ -1160,7 +1219,7 @@ function pressureWalk(
       let p = start;
       let devLoss = devLoss0;
       if (service === "water" && (throughPart || n === walk.root)) {
-        const flow = ctx.toFlow(effectiveLoad(n));
+        const flow = flowOf(effectiveLoad(n), ceilingOf(n));
         const drop = evaluateDevicePressureDrop(elements, el, flow);
         if (drop) {
           p -= drop.lossPsi;
@@ -1197,7 +1256,7 @@ function pressureWalk(
       let elevation = stepDz * headPerMm;
       let lastZoneIn = zoneIn0;
       if (exits.length === 0) {
-        const flow = ctx.toFlow(effectiveLoad(n));
+        const flow = flowOf(effectiveLoad(n), ceilingOf(n));
         const lenFt = total / MM_PER_FT;
         if (flow > 0 && lenFt > 0) {
           const run = pipeLoss(ctx, seg.size, flow, lenFt, zoneIn0);
@@ -1218,9 +1277,11 @@ function pressureWalk(
         let len = len0;
         let z = entryWorldZ;
         let zoneIn = zoneIn0;
-        for (const e of side) {
+        // ceilingFrom[i]: what the fixtures beyond the i-th exit on this side can draw at once.
+        const ceilingFrom = side.map((_, i) => side.slice(i).reduce((sum, e) => sum + ceilingOf(e.k), 0));
+        for (const [i, e] of side.entries()) {
           const lenMm = Math.abs(e.s - pos);
-          const flow = ctx.toFlow(isDhwr && dhwrLoopGpm > 0 ? Math.max(remaining, dhwrLoopGpm) : remaining);
+          const flow = isDhwr && dhwrLoopGpm > 0 ? ctx.toFlow(Math.max(remaining, dhwrLoopGpm)) : flowOf(remaining, ceilingFrom[i] ?? Number.POSITIVE_INFINITY);
           const run = pipeLoss(ctx, seg.size, flow, lenMm / MM_PER_FT, zoneIn);
           const dz = (e.s - pos) * axis.z;
           if (firstFlow === 0 && flow > 0) {
@@ -1264,7 +1325,7 @@ function pressureWalk(
             // Inline: everything still beyond pays its loss.
             const v = coefficient(ctx, system, rf, hosted, "body", seg.size);
             if (v) {
-              const fl = fittingLoss(ctx, v.c, seg.size, ctx.toFlow(remaining), zoneIn);
+              const fl = fittingLoss(ctx, v.c, seg.size, flowOf(remaining, ceilingFrom[i] ?? Number.POSITIVE_INFINITY), zoneIn);
               p -= fl.loss;
               len += fl.equivalentLengthFt;
               fits.push({ elementId: hosted.id, label: runLabel(elements, hosted), family: rf.family.name, paths: [{ role: "body", k: r(v.c, 4), equivalentLengthFt: r(fl.equivalentLengthFt, 2), loss: r(fl.loss, 5), source: v.sourceLabel, verify: v.verify }] });
@@ -1277,7 +1338,7 @@ function pressureWalk(
           if (beyond <= 0) continue;
           const v = coefficient(ctx, system, rf, hosted, "main", seg.size);
           if (!v) continue;
-          const fl = fittingLoss(ctx, v.c, seg.size, ctx.toFlow(beyond), zoneIn);
+          const fl = fittingLoss(ctx, v.c, seg.size, flowOf(beyond, ceilingFrom[i + 1] ?? 0), zoneIn);
           mainPaths.set(hosted.id, { k: v.c, loss: fl.loss, le: fl.equivalentLengthFt, source: v.sourceLabel, verify: v.verify });
           p -= fl.loss;
           len += fl.equivalentLengthFt;
@@ -1293,7 +1354,8 @@ function pressureWalk(
         const maxV = isDhwr
           ? (dhwrDesign?.maxVelocityFps ?? design.maxVelocityFps ?? codeRules.water.maxDhwrVelocityFps)
           : (design.maxVelocityFps ?? (hot ? codeRules.water.maxHotVelocityFps : codeRules.water.maxColdVelocityFps));
-        const flow = firstFlow || ctx.toFlow(effectiveLoad(n));
+        const flow = firstFlow || flowOf(effectiveLoad(n), ceilingOf(n));
+        if (capFlows && flow < ctx.toFlow(effectiveLoad(n)) - 1e-9) branchCapped += 1;
         const run = pipeLoss(ctx, seg.size, flow, 1);
         const v = firstV || run.velocityFps;
         segs.push({
@@ -1331,7 +1393,7 @@ function pressureWalk(
     let len = len0;
     const fitZ = runHeightMm(elements, f.levelId, f.position.z);
     if (rf && f.fittingType !== "accessory") {
-      const flow = ctx.toFlow(effectiveLoad(n));
+      const flow = flowOf(effectiveLoad(n), ceilingOf(n));
       const paths: Array<FittingLossResult["paths"][number]> = [];
       if (f.host) {
         const port = f.ports[0];
@@ -1511,6 +1573,9 @@ function pressureWalk(
             : `Demand from fixture units by a Hunter-curve-style fit (Q = 1.47 FU^0.735 gpm), ${VERIFY}`,
     ...(flowTestResult
       ? [`Supply pressure ${flowTestResult.availableAtDesignPsi} psi at ${r(peak, 1)} gpm from hydrant/service flow test (${flowTestResult.staticPsi} psi static, ${flowTestResult.residualPsi} psi @ ${flowTestResult.testGpm} gpm, N^1.85 curve${flowTestResult.elevationAdjustPsi !== 0 ? `, ${flowTestResult.elevationAdjustPsi > 0 ? "+" : ""}${flowTestResult.elevationAdjustPsi} psi elevation adj` : ""})`]
+      : []),
+    ...(branchCapped > 0
+      ? [`${branchCapped} small branch${branchCapped === 1 ? "" : "es"} carry what their fixtures draw at once (IPC Table 604.3 flow by fixture, else 1.47 FU^0.735 gpm, ${VERIFY}), not the curve's building-level reading, as Pipe sizing sizes them`]
       : []),
     ...(deviceLosses.length > 0 ? [`Inline device pressure drops applied (${deviceLosses.map((d) => `${d.label}: ${r(d.lossPsi, 2)} psi`).join(", ")})`] : []),
     "Static head from each fixture's height above the source",

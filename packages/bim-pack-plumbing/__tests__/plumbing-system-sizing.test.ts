@@ -12,7 +12,7 @@
  * the sanitary main runs 20 → 26 → 59 → 88 DFU to the outfall.
  */
 import { DEFAULT_SETTINGS, executeCommand, planCommit, type Command, type ModelState, type RunSegment } from "@permitzip/bim-kernel";
-import { hunterStyleGpm } from "../src";
+import { hunterStyleGpm, waterReportOf } from "../src";
 import { sampleMarketLoadPointCommand, sampleMarket } from "../../bim-kernel/__tests__/fixtures/sample-market";
 import { builtinCalcRegistry } from "@permitzip/bim-calc";
 import { hunterChart, isAutoSizeExempt, planAutoSize, plumbingAdoptionFrom, systemsTouched, type PipeSystemSizing } from "../src";
@@ -92,6 +92,39 @@ describe("domestic water sizing (plumbing.size_system)", () => {
     const s = size(m, "sys-cw");
     expect(s.proposals).toEqual([]);
     expect(s.findings[0]).toMatchObject({ code: "no_demand_curve", severity: "error" });
+  });
+});
+
+describe("the pressure report (plumbing.pipe_system) checks velocity on the flow the sizer sizes on", () => {
+  // The system names ASHRAE Curve A, so the report and the sizer read the same curve; what is left is the branch ceiling.
+  const model = commit(sampleMarketModel(), { type: "set_system_design", systemId: "sys-cw", design: { pipe: { supplyPressurePsi: 50, fixedLossesPsi: 14.58, minFixturePressurePsi: 25, demandCurve: "ashrae_a" } } });
+  const sizing = size(model, "sys-cw");
+  const report = waterReportOf(model.elements, "sys-cw");
+
+  it("worked example: the hand sink's 1.5 WSFU branch carries the ~2 gpm its fixture can draw, not Curve A's building-level reading, and its velocity is Q / A", () => {
+    const proposal = sizing.proposals.find((p) => p.segmentId === "cw-K01-1-s1");
+    expect(proposal?.carries).toBe("1.5 WSFU, 2 gpm (all its fixtures at once)");
+    const seg = report?.segments.find((s) => s.elementId === "cw-K01-1-s1");
+    expect(seg?.fixtureUnits).toBe(1.5);
+    // A hand sink has no Table 604.3 row by that name, so its own 1.5 units go on the Hunter-style fit
+    // the code cites: Q = 1.47 x 1.5^0.735 = 1.98 gpm (the sizer prints it to 0.1 gpm: "2 gpm").
+    const q = 1.47 * 1.5 ** 0.735;
+    expect(q).toBeCloseTo(1.98, 2);
+    expect(seg?.gpm).toBeCloseTo(q, 3);
+    // V = Q / (448.831 gpm per cfs x A), A from the pipe's bore.
+    const areaFt2 = (Math.PI * ((seg?.idIn ?? 0) / 12) ** 2) / 4;
+    expect(seg?.velocityFps).toBeCloseTo(q / 448.831 / areaFt2, 2);
+    expect(seg?.overVelocity).toBe(false);
+  });
+
+  it("every branch the sizer holds at its fixtures' flow carries that flow in the report, and the report says why", () => {
+    const capped = sizing.proposals.filter((p) => p.demandBasis === "fixture_sum_branch");
+    expect(capped.length).toBeGreaterThan(0);
+    for (const p of capped) {
+      const gpm = Number(/, ([\d.]+) gpm/.exec(p.carries)?.[1]);
+      expect(report?.segments.find((s) => s.elementId === p.segmentId)?.gpm).toBeCloseTo(gpm, 1);
+    }
+    expect(report?.basis.some((line) => /carry what their fixtures draw at once/.test(line))).toBe(true);
   });
 });
 
