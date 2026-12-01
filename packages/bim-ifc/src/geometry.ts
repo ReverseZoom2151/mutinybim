@@ -238,7 +238,7 @@ export class GeometryWriter {
    * for that to be trusted (within about 26 degrees of plumb) lies along `across` instead, made square to the sweep;
    * with none given it takes a fixed direction, which suits a circle and nothing that has a width of its own.
    */
-  private sweptSolid(start: Vec3, end: Vec3, section: Section, across?: Vec3): StepRef | null {
+  private sweptSolid(start: Vec3, end: Vec3, section: Section, across?: Vec3, wall?: number): StepRef | null {
     const d = unit({ x: end.x - start.x, y: end.y - start.y, z: end.z - start.z });
     const length = Math.hypot(end.x - start.x, end.y - start.y, end.z - start.z);
     if (!d || !(length > EPS)) return null;
@@ -249,13 +249,30 @@ export class GeometryWriter {
     let profile: StepRef;
     if ("diameter" in section) {
       if (!(section.diameter > EPS)) return null;
+      // A hollow section's wall is thinner than its radius (the schema's own rule).
+      if (wall !== undefined && !(wall > EPS && wall < section.diameter / 2 - EPS)) return null;
       const pos = this.g.add("IFCAXIS2PLACEMENT2D", [this.point2({ x: 0, y: 0 }), $]);
-      profile = this.g.add("IFCCIRCLEPROFILEDEF", [en("AREA"), $, pos, real(section.diameter / 2)]);
+      profile = wall === undefined ? this.g.add("IFCCIRCLEPROFILEDEF", [en("AREA"), $, pos, real(section.diameter / 2)]) : this.g.add("IFCCIRCLEHOLLOWPROFILEDEF", [en("AREA"), $, pos, real(section.diameter / 2), real(wall)]);
     } else {
       if (!(section.width > EPS && section.height > EPS)) return null;
-      profile = this.rectangle(section.width, section.height);
+      if (wall !== undefined && !(wall > EPS && wall < section.width / 2 - EPS && wall < section.height / 2 - EPS)) return null;
+      if (wall === undefined) profile = this.rectangle(section.width, section.height);
+      else {
+        const pos = this.g.add("IFCAXIS2PLACEMENT2D", [this.point2({ x: 0, y: 0 }), $]);
+        profile = this.g.add("IFCRECTANGLEHOLLOWPROFILEDEF", [en("AREA"), $, pos, real(section.width), real(section.height), real(wall), $, $]);
+      }
     }
     return this.extrude(profile, this.axis(start, d, ref), length);
+  }
+
+  /**
+   * A hollow section swept from `start` to `end`, in the parent frame: a wrap or a liner along a run. `section` is its
+   * outside and `wall` its thickness; `across` as for `sweep`. Null when the run has no length or the wall isn't
+   * thinner than half the section.
+   */
+  sweepHollow(start: Vec3, end: Vec3, section: Section, wall: number, across?: Vec3): StepRef | null {
+    const solid = this.sweptSolid(start, end, section, across, wall);
+    return solid ? this.shape(solid) : null;
   }
 
   /**

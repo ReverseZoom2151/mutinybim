@@ -41,6 +41,7 @@ import {
   resolveGeometry,
   riserWidthAxis,
   segmentWidthAxis,
+  serviceRoutingRules,
   siteMapConversion,
   siteOf,
   spaceAreaM2,
@@ -62,6 +63,8 @@ import {
   type PortRef,
   type Registry,
   type RunFitting,
+  type RunInsulation,
+  type RunSegment,
   type RunSize,
   type ServiceLink,
   type ServiceRegistry,
@@ -71,7 +74,7 @@ import {
 } from "@permitzip/bim-kernel";
 import { activePackSet } from "@permitzip/bim-kernel/packs";
 import { elementTypeOf, elementTypeValue } from "@permitzip/bim-kernel/elements";
-import { LEGACY_QUANTITY_KEYS, QUANTITY_BINDINGS } from "@permitzip/bim-units";
+import { LEGACY_QUANTITY_KEYS, QUANTITY_BINDINGS, fromSI, toSI, type UnitCode } from "@permitzip/bim-units";
 import { GeometryWriter, type Section, type Vec3 } from "./geometry";
 import { sortGridAxes } from "./grid-axes";
 import { derivedIfcGuid, isIfcGuid, isUuid, projectNamespace, relationshipIfcGuid, uuidToIfcGuid } from "./guid";
@@ -191,6 +194,18 @@ function bodySectionOf(s: RunSize): Section {
 }
 
 const hasFlatSides = (size: RunSize | undefined): boolean => size?.shape === "rect" || size?.shape === "oval";
+
+/**
+ * What a pipe carries, where its system counts it in something other than a flow rate (`ServiceRoutingRules.flowUnit`):
+ * fixture units where a fixture's are (`MutinyBIM_FixtureUnits`), a gas load as the power it is. A flow in gallons
+ * per minute is its ports' `VolumetricFlowRate` instead, as a duct's airflow is.
+ */
+const PIPE_LOADS: Readonly<Record<string, { readonly set: string; readonly quantity: boolean; readonly name: string; readonly unit: UnitCode; readonly as?: UnitCode }>> = {
+  WFU: { set: "MutinyBIM_FixtureUnits", quantity: true, name: "SupplyFixtureUnits", unit: "WSFU" },
+  DFU: { set: "MutinyBIM_FixtureUnits", quantity: true, name: "DrainageFixtureUnits", unit: "DFU" },
+  // Thousands of Btu per hour have no IFC unit, so the load is written in watts, which the file's power unit is.
+  MBH: { set: "MutinyBIM_Run", quantity: false, name: "GasLoad", unit: "MBH", as: "W" },
+};
 
 /**
  * A section with flat sides that faces straight up or down: "level and to the left" says nothing there, so its local x is
@@ -905,6 +920,31 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
     }
   };
 
+  /** Fittings whose insulation is written with no shape, for one line in the report once every record is written. */
+  const shapelessInsulation = new Set<string>();
+  /**
+   * A run's insulation as IFC 4.3 documents a duct or pipe wrap: an `IfcCovering` `INSULATION` placed at the run and tied
+   * to it by `IfcRelCoversBldgElements`, its thickness in `Qto_CoveringBaseQuantities.Width`. `body`: the hollow section
+   * along the run, or null when there is none to write.
+   */
+  const writeInsulation = (el: RunSegment | RunFitting, insulation: RunInsulation, host: Product, body: StepRef | null): StepRef => {
+    const guid = guids.derived(`insulation:${el.id}`);
+    const name = `${Math.round(insulation.thicknessMm * 100) / 100} mm ${insulation.material ? `${insulation.material} ` : ""}${insulation.kind}`;
+    const placement = host.placement ? geo.placement(host.placement, geo.axis({ x: 0, y: 0, z: 0 })) : null;
+    const ref = g.add("IFCCOVERING", [str(guid), $, str255(name), $, $, placement ?? $, body ?? $, $, en("INSULATION")]);
+    tally("IfcCovering");
+    counts.elements++;
+    g.add("IFCRELCOVERSBLDGELEMENTS", [str(guids.rel("IfcRelCoversBldgElements", [host.guid, guid])), $, $, $, host.ref, list([ref])]);
+    const bag = new PropertyBag();
+    bag.quantity("Qto_CoveringBaseQuantities", { kind: "number", name: "Width", value: insulation.thicknessMm, unit: "mm" });
+    bag.set("MutinyBIM_Insulation", { kind: "text", name: "Kind", value: insulation.kind });
+    if (insulation.kind === "liner") bag.set("MutinyBIM_Insulation", { kind: "text", name: "Surface", value: insulation.surface ?? "faced" });
+    // The R-value as the model holds it: the file has no unit for it, so the label names the one it is in.
+    if (insulation.rValue !== undefined) bag.set("MutinyBIM_Insulation", { kind: "number", name: "R-value (h·ft²·°F/Btu)", value: insulation.rValue });
+    attachSets(ref, guid, `insulation:${el.id}`, bag);
+    return ref;
+  };
+
   const writeBuildingElement = (el: BimElement): void => {
     const resolved = resolveIfcClass(registry, index, el);
     // A separation line bounds rooms and is never built.
@@ -916,6 +956,8 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
     let spaceHint: string | null = null;
     let hostSpace: string | null = null;
     let planned = false;
+    /** Its insulation, written beside it: in the same storey, with its own material. */
+    const coverings: Array<{ readonly ref: StepRef; readonly material: string | null }> = [];
 
     if (el.kind === "part") {
       const type = partTypeOf(el);
@@ -1028,6 +1070,22 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
         if (s.materialId !== undefined) bag.set("MutinyBIM_Run", { kind: "text", name: "materialId", value: s.materialId });
         if (s.spec !== undefined) bag.set("MutinyBIM_Run", { kind: "text", name: "spec", value: s.spec });
       }
+      // What a pipe carries, in the unit its system counts it in. A flow rate goes on its ports below, as a duct's does.
+      if (el.domain === "pipe" && el.flow > 0) {
+        const rules = serviceRoutingRules(system?.kind === "mep_system" ? system.systemKind : "", services);
+        const load = PIPE_LOADS[rules.flowUnit];
+        if (load) bag[load.quantity ? "quantity" : "set"](load.set, { kind: "number", name: load.name, value: load.as ? fromSI(toSI(el.flow, load.unit), load.as) : el.flow, unit: load.as ?? load.unit });
+        else if (rules.flowUnit !== "GPM") warn(`${el.id}: it carries ${Math.round(el.flow * 100) / 100}, but its system (${rules.label}) doesn't say in what unit, so that number isn't in the file. To send it, put the pipe on a system whose kind counts its flow, then export again.`);
+      }
+      if (el.insulation) {
+        const t = el.insulation.thicknessMm;
+        const drawn = bodySectionOf(s);
+        // A wrap is outside the metal (a pipe's outside diameter), a liner inside it.
+        const outside: Section = el.insulation.kind === "liner" ? drawn : "diameter" in drawn ? { diameter: drawn.diameter + 2 * t } : { width: drawn.width + 2 * t, height: drawn.height + 2 * t };
+        const body = geo.sweepHollow(el.start, el.end, outside, t, hasFlatSides(s) ? widthAxisOf(el.id, () => segmentWidthAxis(els, el)) : undefined);
+        if (!body) warn(`${el.id}: its insulation is in the file with its thickness but no shape: it is as thick as the run is wide, or the run has no length. Check its insulation, then export again.`);
+        coverings.push({ ref: writeInsulation(el, el.insulation, product, body), material: el.insulation.material ?? null });
+      }
     } else if (el.kind === "run_fitting") {
       // Placed at its own point; the body is the library shape the 3D view draws, or a leg to each port when the library has none.
       const at = el.position;
@@ -1051,6 +1109,11 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
       if (!body) warn(unresolved ? `${el.id}: its fitting shape did not resolve and it has no ports with length, so it has no body in the file` : `${el.id}: its fitting has no library body and no ports with length, so it has no body in the file`);
       else if (unresolved) warn(`${el.id}: its fitting shape did not resolve, so it is written as a leg to each port`);
       product = writeElement(el, cls, stringField(el, "mark") ?? stringField(el, "label"), stringField(el, "mark"), placement, body);
+      if (el.insulation) {
+        // Its thickness and material travel; a shape around a fitting's body isn't written yet.
+        coverings.push({ ref: writeInsulation(el, el.insulation, product, null), material: el.insulation.material ?? null });
+        shapelessInsulation.add(el.id);
+      }
     } else if (el.kind === "ceiling") {
       // The board the 3D view draws: its outline, less its holes, from its height up. In its room when it has one.
       const placement = geo.placement(frame, geo.axis({ x: 0, y: 0, z: 0 }));
@@ -1175,11 +1238,13 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
     const groupName = ifcOrganizationProperties(model, el)?.group.name;
     if (typical) {
       const t = typicalMembers.get(typical.groupId) ?? { levelId, items: [] };
-      t.items.push(product.ref);
+      t.items.push(product.ref, ...coverings.map((c) => c.ref));
       typicalMembers.set(typical.groupId, t);
-    } else containIn(levelId, planned ? spaceHint : hostSpace, product.ref);
+    } else for (const ref of [product.ref, ...coverings.map((c) => c.ref)]) containIn(levelId, planned ? spaceHint : hostSpace, ref);
     if (groupName) push(groupMembers, groupName, product.ref);
     if (pipeMaterialName) push(pipeMaterialMembers, pipeMaterialName, product.ref);
+    // An insulation material is a material like a pipe's: one IfcMaterial by its name, associated with every covering of it.
+    for (const c of coverings) if (c.material) push(pipeMaterialMembers, c.material, c.ref);
   };
   const productKinds = new Map<string, boolean>();
   for (const el of elements) {
@@ -1537,8 +1602,10 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
       const at = (p: Vec3, out: Vec3, across?: Vec3) => (host.placement ? geo.placement(host.placement, geo.facing(p, out, across)) : null);
       const along = { x: el.end.x - el.start.x, y: el.end.y - el.start.y, z: el.end.z - el.start.z };
       const across = needsWidthAxis(el.size, along) ? segmentWidthAxis(els, el) : undefined;
-      // What a duct carries is a volume of air. A pipe's number may be fixture units, which is no flow rate, so it is left out.
-      const facts: PortFacts = el.domain === "duct" ? { ...sizeFacts(el.size), flow: el.flow } : sizeFacts(el.size);
+      // What a duct carries is a volume of air. A pipe's number is a flow rate only where its system counts gallons per
+      // minute; fixture units and a gas load are no flow rate, so they go on the pipe itself (`PIPE_LOADS`).
+      const flowRate = el.domain === "duct" || (el.domain === "pipe" && serviceRoutingRules(sk ?? "", services).flowUnit === "GPM");
+      const facts: PortFacts = flowRate ? { ...sizeFacts(el.size), flow: el.flow } : sizeFacts(el.size);
       writePort(el.id, "start", "Start", undefined, el.domain, sk, at(el.start, { x: -along.x, y: -along.y, z: -along.z }, across), facts);
       writePort(el.id, "end", "End", undefined, el.domain, sk, at(el.end, along, across), facts);
       const ends: Array<readonly ["start" | "end", PortRef | undefined]> = [
@@ -1828,6 +1895,9 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
   for (const [classId, count] of missingProxyClasses) {
     warn(`IFC export used ${PROXY} for ${count} building element${count === 1 ? "" : "s"} because class "${classId}" is unavailable. Check that the export host has the add-on or library that provides this class.`);
   }
+  // Only fittings that are in the file: one whose writer failed was taken back with its covering.
+  const shapeless = [...shapelessInsulation].filter((id) => guids.byRecord[id] !== undefined).length;
+  if (shapeless > 0) warn(`Insulation on ${shapeless} fitting${shapeless === 1 ? " is" : "s is"} in the file with its thickness and material but no shape: a shape around a fitting isn't written yet.`);
   return {
     text,
     bytes: new TextEncoder().encode(text),
