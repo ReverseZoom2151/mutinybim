@@ -51,6 +51,7 @@ import {
 import fuelGasHybridExample from "../examples/fuel-gas-hybrid-pressure";
 import domesticWaterRecircExample from "../examples/domestic-water-recirc-pressure-loss";
 import commercialKitchenDwvExample from "../examples/commercial-kitchen-dwv-grease";
+import plumbingRiserExample from "../examples/plumbing-riser";
 
 installFirstPartyAddOns();
 
@@ -946,6 +947,13 @@ describe("#277 / #271: the worked examples pass their own checks", () => {
     expect(dhw.issues.filter((i) => /go up a size/.test(i.message))).toEqual([]);
   });
 
+  it("plumbing-riser: every fixture is vented, the stack check reads the 3\" stack (not a lavatory's tail), and the model has no check errors", async () => {
+    const { output, model } = await execScript(emptyModel("ex-riser-own", false), plumbingRiserExample, { skipSelfClash: true });
+    expect((output?.report ?? []).filter((r) => /not all connected/.test(r.label))).toEqual([]);
+    const errors = checkErrors(model);
+    expect(errors.filter((e) => /stack-vent-check/.test(e))).toEqual([]);
+    expect(errors).toEqual([]);
+  });
 });
 
 describe("routes.connectInto: a source that can't join is named in the preview", () => {

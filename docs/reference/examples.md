@@ -182,8 +182,9 @@ Run it: `npm run example -- plumbing-riser`, or paste it to an assistant connect
  * units (WSFU) for the fixtures it places, sizes the floor branches, the
  * stack and the building drain with the code's drain sizing calc (2021
  * plumbing code tables), and the water demand with the Hunter curve. Then it
- * routes the piping with its fall, connects the fixtures, and tags the drain
- * and branches with their size and slope.
+ * routes the piping with its fall, connects the fixtures, vents every fixture
+ * into a 2 in. vent stack, and tags the drain and
+ * branches with their size and slope.
  *
  * Run it: paste it to an assistant connected to the MutinyBIM tool server
  * ("run this script"), or `npm run example -- plumbing-riser`.
@@ -238,7 +239,8 @@ export default defineScript({
 
     // Level 2: a branch under the floor, falling west to the stack at x = 1 ft.
     const branch = routes.along(ctx, { level: upper, domain: "pipe", size: pipe(branchIn), system: sanitary, height: ft(-1), slope: SLOPE, flow: "with_points", points: [at(17, 2), at(2, 2)] });
-    routes.connectInto(ctx, { from: fixturesOn(upper, 2).map((p) => ({ elementId: p.id, port: "w" })), into: branch.segment(1) });
+    const upperFixtures = fixturesOn(upper, 2);
+    routes.connectInto(ctx, { from: upperFixtures.map((p) => ({ elementId: p.id, port: "w" })), into: branch.segment(1) });
 
     // The stack: drawn on Level 1, where it ends. It leaves the branch end straight (1 ft on), then drops
     // to 18 in under the Level 1 floor. The first point takes the branch end's height, after its fall.
@@ -248,7 +250,21 @@ export default defineScript({
     const drain = routes.along(ctx, { level: ground, domain: "pipe", size: pipe(drainIn), system: sanitary, from: routes.atRunEnd(lastPiece(stack), "end"), height: ft(-2.5), slope: SLOPE, flow: "with_points", points: [at(2, 2), at(60, 2)] });
 
     // Level 1's fixtures drain straight into the building drain under them.
-    routes.connectInto(ctx, { from: fixturesOn(ground, 1).map((p) => ({ elementId: p.id, port: "w" })), into: lastPiece(drain) });
+    const groundFixtures = fixturesOn(ground, 1);
+    routes.connectInto(ctx, { from: groundFixtures.map((p) => ({ elementId: p.id, port: "w" })), into: lastPiece(drain) });
+
+    // Vents: every fixture's trap is vented. A vent stack at x = 1 ft rises from Level 1's vent header up
+    // through Level 2 and out above the roof; a header on each floor runs 2 ft behind the fixtures (y = 6 ft),
+    // 4.5 ft up (clear of their rims), and each fixture's vent rises and turns into it at its own connection
+    // size. The stack and headers are 2 in., at least half the 3 in. drain they vent.
+    const vent = { id: "vent-1", kind: "vent", name: "Vent" } as const;
+    // Level 1's header, then the vent stack up to 2 ft above the Level 2 floor; it goes on as Level 2's part,
+    // to 14 ft above that floor, and Level 2's header tees off it (a branch joins a run on its own level).
+    const lowerVent = routes.along(ctx, { level: ground, domain: "pipe", size: pipe(2), system: vent, height: ft(4.5), points: [at(17, 6), at(1, 6), { ...at(1, 6), height: ft(14) }] });
+    const ventStack = routes.along(ctx, { level: upper, domain: "pipe", size: pipe(2), system: vent, height: ft(14), from: routes.atRunEnd(lastPiece(lowerVent), "end"), points: [{ ...at(1, 6), height: ft(14) }] });
+    const upperVent = routes.branch(ctx, { trunk: ventStack.segment(1), level: upper, domain: "pipe", size: pipe(2), system: vent, height: ft(4.5), points: [at(1, 6), at(17, 6)] });
+    routes.connectInto(ctx, { from: upperFixtures.map((p) => ({ elementId: p.id, port: "v" })), into: upperVent.segment(1) });
+    routes.connectInto(ctx, { from: groundFixtures.map((p) => ({ elementId: p.id, port: "v" })), into: lowerVent.segment(1) });
 
     // Water demand for every fixture, from the Hunter curve.
     const demand = ctx.calc({ calc: "plumbing.hunter_demand", inputs: { wsfu: floorWsfu * floors.length, building_type: "office" } });

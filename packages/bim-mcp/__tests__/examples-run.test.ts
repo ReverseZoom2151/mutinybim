@@ -101,13 +101,16 @@ describe("examples: every showcase script runs through the core tools", () => {
   it("plumbing-riser: fixtures on two floors, a code-sized stack and sloped building drain, connected and tagged", async () => {
     const { model: m, label } = await run("plumbing-riser");
     expect(ofKind(m, "part").filter((p) => /plumbing-(wc|lavatory)/.test(String(field<string>(p, "typeId"))))).toHaveLength(8);
-    const pipes = ofKind(m, "run_segment") as unknown as { start: { z: number }; end: { z: number }; size: { nominalMm: number } }[];
+    const pipes = ofKind(m, "run_segment") as unknown as { systemId: string; start: { z: number }; end: { z: number }; size: { nominalMm: number } }[];
+    const drains = pipes.filter((p) => p.systemId === "san-1");
     // The building drain and branches fall.
-    expect(pipes.some((p) => p.start.z - p.end.z > 100)).toBe(true);
+    expect(drains.some((p) => p.start.z - p.end.z > 100)).toBe(true);
     // Branch, stack and drain are the 3 in a water closet needs; the arms to each fixture are its own connection
     // size (3 in water closets, 1-1/4 in lavatories), so nothing else appears.
-    const sizes = [...new Set(pipes.map((p) => Math.round(p.size.nominalMm * 100) / 100))].sort((a, b) => a - b);
+    const sizes = [...new Set(drains.map((p) => Math.round(p.size.nominalMm * 100) / 100))].sort((a, b) => a - b);
     expect(sizes).toEqual([31.75, 76.2]);
+    // Every fixture is vented: each one's vent connector has a pipe on it.
+    expect(pipes.some((p) => p.systemId === "vent-1")).toBe(true);
     const tag = ofKind(m, "drawing_item").find((i) => field<string>(i, "shape") === "tag");
     expect(field<{ fields?: string[] }>(tag, "tag")?.fields).toEqual(["pipe.size", "pipe.slope", "pipe.carries.dfu"]);
     expect(label).toBe("Riser: 20 DFU, 3 in branches, 3 in stack, 3 in building drain at 1/4 in per ft, 9 gpm water demand");
