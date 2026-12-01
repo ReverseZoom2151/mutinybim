@@ -211,12 +211,30 @@ const beam: ImportRuleDef = {
     const sweep = straightSweep(p.geometry);
     if (!sweep) return fail(p.geometry.unread ? `its shape is ${p.geometry.unread}` : "it isn't one straight piece with a constant section");
     if (Math.abs(sweep.end.z - sweep.start.z) > 1) return fail("it slopes");
+    if (!sweep.upright) return fail("its section is turned about its own length");
+    // The sweep runs along the middle of the section. The beam's line is the face the file says (the top when it
+    // doesn't), at that face's height above the storey, so the body lands where the file has it.
+    const face = p.lineFace ?? "top";
+    const depth = sweep.section.shape === "round" ? sweep.section.diameter : sweep.section.height;
+    const lift = face === "top" ? depth / 2 : face === "bottom" ? -depth / 2 : 0;
+    const start = roundPlan(sweep.start);
+    const end = roundPlan(sweep.end);
     const record: Beam = {
       ...base(ctx, p, level),
       kind: "beam",
       sectionName: typeNameOf(p, sweep.section.shape === "round" ? `Ø${Math.round(sweep.section.diameter)}` : `${Math.round(sweep.section.width)}×${Math.round(sweep.section.height)}`),
-      start: roundPlan(sweep.start),
-      end: roundPlan(sweep.end),
+      start,
+      end,
+      placement: {
+        kind: "line",
+        levelId: level.id,
+        start,
+        end,
+        startOffsetMm: steady(sweep.start.z + lift - level.elevationMm),
+        endOffsetMm: steady(sweep.end.z + lift - level.elevationMm),
+        lateral: "center",
+        vertical: face,
+      },
     };
     return { ok: true, records: [record] };
   },

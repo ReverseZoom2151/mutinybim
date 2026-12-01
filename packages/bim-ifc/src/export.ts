@@ -1119,6 +1119,8 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
       const mark = stringField(el, "mark") ?? (typeof el.values?.mark === "string" && el.values.mark.trim() ? el.values.mark.trim() : null);
       const name = mark ?? (el.sectionName.trim() || null);
       product = writeElement(el, cls, name, mark, placement, body);
+      // The body is swept along the middle of the section; this says which face the beam's line is, so a reader puts it back at the same height.
+      bag.set("MutinyBIM_Placement", { kind: "text", name: "Vertical", value: vAlign });
     } else {
       // Every other kind: placed at its stated point, with a body where the kernel states a box (e.g. pad footings).
       const pos: unknown = Reflect.get(el, "position");
