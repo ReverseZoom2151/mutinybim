@@ -928,8 +928,8 @@ export default defineScript({
 
     // Black-steel natural gas overhead main (10'-6" AFF, clearing the 9'-6"
     // partition wall in the ceiling plenum). Medium-pressure (2 psi) from GM-1
-    // to the line regulator at x=12 ft, stepping down to 7 in. w.c. for the
-    // commercial kitchen manifold.
+    // to the line regulator just past the service shutoff (x = 6.6 ft), stepping
+    // down to 7 in. w.c. for the water heater and the commercial kitchen manifold.
     const gasSystem = { id: "gas-1", kind: "natural_gas" as const, name: "Natural Gas (2 psi / 7 in. w.c.)" };
     const main = routes.along(ctx, {
       level: L1,
@@ -997,9 +997,12 @@ export default defineScript({
       kind: "gas_shutoff",
       mark: "GV-MAIN",
     });
+    // `at` is measured along the main from GM-1's outlet (x = 2.6 ft): the
+    // regulator sits at x = 6.6 ft, upstream of WH-1's drop (x = 8.5 ft), so
+    // every appliance is on the 7 in. w.c. side.
     plumbing.placeAccessory(ctx, {
       segment: main.segment(1),
-      at: ft(12),
+      at: ft(4),
       kind: "gas_regulator",
       regulator: {
         role: "line",
@@ -1010,14 +1013,29 @@ export default defineScript({
       mark: "REG-1",
     });
 
-    // Route Category IV PVC combustion exhaust + intake from the tank water heater
-    // straight up through the roof, offset well clear of the overhead gas header.
+    // Route Category IV PVC combustion exhaust from the tank water heater's flue
+    // collar straight up through the roof, offset well clear of the overhead gas header.
     plumbing.connectCombustionVent(ctx, {
       equipment: wh,
       level: L1,
       termination: { x: ft(6), y: ft(18), height: ft(16) },
       exhaust: { diameter: inch(4), material: "pvc" },
-      intake: { diameter: inch(4), material: "pvc", offset: { x: ft(2), y: ft(0) } },
+    });
+    // Combustion-air intake: this heater has no intake collar, so the intake's open
+    // end sits beside it (2 ft east of its centre, outside the 18 in. clearance to
+    // combustibles above the 30 in. tank) and runs parallel to the flue to the roof.
+    routes.along(ctx, {
+      level: L1,
+      domain: "duct",
+      size: routes.round(inch(4)),
+      system: { id: "comb-air-1", kind: "outside_air", name: "Combustion Air Intake" },
+      height: ft(4),
+      points: [
+        { x: ft(8), y: ft(6), height: ft(4) },
+        { x: ft(8), y: ft(6), height: ft(8) },
+        { x: ft(8), y: ft(18), height: ft(8) },
+        { x: ft(8), y: ft(18), height: ft(16) },
+      ],
     });
 
     // Run IFGC 2021 zone-by-zone gas sizing and apply the proposed nominal sizes.

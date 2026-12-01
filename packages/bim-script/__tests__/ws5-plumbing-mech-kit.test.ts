@@ -11,6 +11,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
+import { activeLintRules, DEFAULT_LINT_CONFIG, LintEngine } from "@permitzip/bim-lint";
 import { SERVER_FEATURES } from "@permitzip/bim-sync";
 import {
   DEFAULT_SETTINGS,
@@ -880,6 +881,47 @@ describe("WS-5 worked commercial plumbing examples", () => {
     expect(san?.kind).toBe("mep_system");
     expect(gw?.kind).toBe("mep_system");
   });
+});
+
+/** The model checks an editor runs (lint, "issue" ruleset): their errors. */
+function checkErrors(model: ModelState): string[] {
+  const engine = new LintEngine(activeLintRules());
+  engine.build(model);
+  return engine
+    .check({ config: { ...DEFAULT_LINT_CONFIG, ruleset: "issue" } })
+    .filter((f) => f.severity === "error")
+    .map((f) => `${f.rule}: ${f.message}`);
+}
+
+/** Reads the example's own calcs on the model it built, as a person would after it ran. */
+const readCalcs = defineScript({
+  kind: "layout",
+  parameters: {},
+  reads: { levels: true, kinds: ["run_segment", "run_fitting", "part", "part_type", "mep_system", "vertical_run", "service_link", "service_catalog"], calc: ["plumbing.gas_system", "plumbing.size_system", "plumbing.pipe_system"] },
+  run(ctx) {
+    const systems = new Set(ctx.model.ofKind("mep_system").map((s) => String(s.id)));
+    if (systems.has("gas-1")) ctx.report("gas-1", { findings: plumbing.gasReport(ctx, "gas-1", { fuelGasEdition: "2021" }).findings });
+    for (const id of ["dcw-1", "dhw-1", "dhwr-1"]) {
+      if (!systems.has(id)) continue;
+      const report = plumbing.waterReport(ctx, id, { plumbingEdition: "2021" });
+      const sized = plumbing.sizeSystem(ctx, { system: id, apply: false, plumbingEdition: "2021" });
+      ctx.report(id, { issues: report.issues, sized: sized.changes.length });
+    }
+    ctx.report("systems", [...systems].sort());
+    ctx.label("Read the example's calcs");
+  },
+});
+
+describe("#277 / #271: the worked examples pass their own checks", () => {
+  it("fuel-gas-hybrid-pressure: every appliance is downstream of the line regulator, and the model has no check errors", async () => {
+    const { output, model } = await execScript(emptyModel("ex-gas-own", false), fuelGasHybridExample, { skipSelfClash: true });
+    expect((output?.report ?? []).filter((r) => /not all connected/.test(r.label))).toEqual([]);
+    const read = await execScript(model, readCalcs, { skipSelfClash: true });
+    const gas = reportValue(read.output!, "gas-1") as { findings: { severity: string; message: string }[] };
+    expect(gas.findings.filter((f) => f.severity === "error").map((f) => f.message)).toEqual([]);
+    expect(checkErrors(model)).toEqual([]);
+  });
+
 });
 
 describe("routes.connectInto: a source that can't join is named in the preview", () => {
