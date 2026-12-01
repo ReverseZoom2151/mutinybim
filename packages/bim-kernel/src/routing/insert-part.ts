@@ -1,3 +1,4 @@
+import { lengthText, unitSystemOf } from "../display-units";
 import type { Command, EditBatchCommand } from "../commands";
 import type { PackRefusal } from "../packs/points";
 import { resolveConnectors, type PartTypeDefinition, type ResolvedConnector } from "../parts";
@@ -36,8 +37,6 @@ export interface InsertPartOnRun {
   readonly mark?: string;
 }
 
-const MM_PER_FT = 304.8;
-const feet = (mm: number) => `${Math.round((mm / MM_PER_FT) * 100) / 100} ft`;
 const v3 = (t: readonly [number, number, number]): RunPoint => p3(t[0], t[1], t[2]);
 const unit = (a: RunPoint): RunPoint => {
   const l = len3(a);
@@ -73,6 +72,9 @@ function inlinePairs(connectors: readonly ResolvedConnector[], domain: string): 
  * left too short) still apply when the batch runs.
  */
 export function insertPartOnRun(model: ModelState, request: InsertPartOnRun): readonly Command[] | PackRefusal {
+  const len = (mm: number): string => lengthText(mm, unitSystemOf(model));
+  // A bound the sentence tells the person to meet rounds up, so meeting the text meets the rule.
+  const atLeast = (mm: number): string => lengthText(mm, unitSystemOf(model), { round: "up" });
   const seg = model.elements[request.runId];
   if (seg?.kind !== "run_segment") return { refused: seg ? `That isn't a straight run; pick the straight piece the part goes on` : `There is no run ${request.runId} in the model` };
   const name = runLabel(model.elements, seg);
@@ -89,7 +91,7 @@ export function insertPartOnRun(model: ModelState, request: InsertPartOnRun): re
 
   const total = len3(sub3(seg.end, seg.start));
   const at = request.atMm;
-  if (!(at > 0 && at < total)) return { refused: `${feet(at)} isn't on the ${name}, which is ${feet(total)} long` };
+  if (!(at > 0 && at < total)) return { refused: `${len(at)} isn't on the ${name}, which is ${len(total)} long` };
   const half = placed.lengthMm / 2;
   const from = at - half;
   const to = at + half;
@@ -99,14 +101,14 @@ export function insertPartOnRun(model: ModelState, request: InsertPartOnRun): re
   const nearRoom = Math.max(min, piece.cutStart);
   const farRoom = Math.max(min, piece.cutEnd);
   if (from < nearRoom || total - to < farRoom) {
-    const edge = from < nearRoom ? `${feet(nearRoom + half)} from its start` : `${feet(farRoom + half)} from its end`;
-    return { refused: `The ${name} is too short there: the ${partName} needs ${feet(placed.lengthMm)} and the pipe beside it ${feet(from < nearRoom ? nearRoom : farRoom)}. Move it at least ${edge}` };
+    const edge = from < nearRoom ? `${atLeast(nearRoom + half)} from its start` : `${atLeast(farRoom + half)} from its end`;
+    return { refused: `The ${name} is too short there: the ${partName} needs ${atLeast(placed.lengthMm)} and the pipe beside it ${atLeast(from < nearRoom ? nearRoom : farRoom)}. Move it at least ${edge}` };
   }
   const clear = branchClearance(seg.domain, model.settings).end;
   for (const id of seg.branches) {
     const b = model.elements[id];
     if (b?.kind !== "run_fitting" || !b.host) continue;
-    if (b.host.s > from - clear && b.host.s < to + clear) return { refused: `The ${runLabel(model.elements, b)} joins the ${name} at ${feet(b.host.s)}, where the ${partName} goes; pick a spot clear of it` };
+    if (b.host.s > from - clear && b.host.s < to + clear) return { refused: `The ${runLabel(model.elements, b)} joins the ${name} at ${len(b.host.s)}, where the ${partName} goes; pick a spot clear of it` };
   }
 
   const prefix = request.idPrefix ?? `${seg.id}-ins`;
@@ -183,7 +185,7 @@ export function insertPartOnRun(model: ModelState, request: InsertPartOnRun): re
         const spoolStartS = nearestUphillEdge !== null ? nearestUphillEdge : Math.max(nearRoom, targetS - Math.max(min, 1200));
         const spoolLen = targetS - spoolStartS;
         if (spoolLen < min) {
-          return { refused: `Leave at least ${feet(min + clear)} clear on the uphill side of the ${partName} so the sloped ${name} can meet it without moving connected branches` };
+          return { refused: `Leave at least ${atLeast(min + clear)} clear on the uphill side of the ${partName} so the sloped ${name} can meet it without moving connected branches` };
         }
         const spoolId = `${prefix}-sp-s1`;
         if (model.elements[spoolId]) return { refused: `${spoolId} already exists; choose a new id prefix` };
@@ -202,7 +204,7 @@ export function insertPartOnRun(model: ModelState, request: InsertPartOnRun): re
             { type: "connect_runs", a: { elementId: spoolId, port: "end" }, b: { elementId: partId, port: placed.near.id } },
             { type: "connect_runs", a: { elementId: partId, port: placed.far.id }, b: { elementId: tailId, port: "start" } },
           ];
-          return [{ type: "batch_edits", label: `Put a ${partName} on the ${name} at ${feet(at)}`, commands: steps }];
+          return [{ type: "batch_edits", label: `Put a ${partName} on the ${name} at ${len(at)}`, commands: steps }];
         }
       }
     } else {
@@ -217,7 +219,7 @@ export function insertPartOnRun(model: ModelState, request: InsertPartOnRun): re
         const spoolEndS = nearestUphillEdge !== null ? nearestUphillEdge : Math.min(total - farRoom, targetS + Math.max(min, 1200));
         const spoolLen = spoolEndS - targetS;
         if (spoolLen < min) {
-          return { refused: `Leave at least ${feet(min + clear)} clear on the uphill side of the ${partName} so the sloped ${name} can meet it without moving connected branches` };
+          return { refused: `Leave at least ${atLeast(min + clear)} clear on the uphill side of the ${partName} so the sloped ${name} can meet it without moving connected branches` };
         }
         const spoolEndZ = seg.start.z + u.z * spoolEndS;
         const dropMm = spoolEndZ - farWorld.z;
@@ -234,7 +236,7 @@ export function insertPartOnRun(model: ModelState, request: InsertPartOnRun): re
             { type: "connect_runs", a: { elementId: seg.id, port: "end" }, b: { elementId: partId, port: placed.near.id } },
             { type: "connect_runs", a: { elementId: partId, port: placed.far.id }, b: { elementId: tailId, port: "start" } },
           ];
-          return [{ type: "batch_edits", label: `Put a ${partName} on the ${name} at ${feet(at)}`, commands: steps }];
+          return [{ type: "batch_edits", label: `Put a ${partName} on the ${name} at ${len(at)}`, commands: steps }];
         }
       }
     }
@@ -252,7 +254,7 @@ export function insertPartOnRun(model: ModelState, request: InsertPartOnRun): re
     { type: "connect_runs", a: { elementId: seg.id, port: "end" }, b: { elementId: partId, port: placed.near.id } },
     { type: "connect_runs", a: { elementId: partId, port: placed.far.id }, b: { elementId: tailId, port: "start" } },
   ];
-  return [{ type: "batch_edits", label: `Put a ${partName} on the ${name} at ${feet(at)}`, commands: steps }];
+  return [{ type: "batch_edits", label: `Put a ${partName} on the ${name} at ${len(at)}`, commands: steps }];
 }
 
 interface Placement {

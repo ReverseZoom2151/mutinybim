@@ -182,9 +182,8 @@ Run it: `npm run example -- plumbing-riser`, or paste it to an assistant connect
  * units (WSFU) for the fixtures it places, sizes the floor branches, the
  * stack and the building drain with the code's drain sizing calc (2021
  * plumbing code tables), and the water demand with the Hunter curve. Then it
- * routes the piping with its fall, connects the fixtures, vents every fixture
- * into a 2 in. vent stack, and tags the drain and
- * branches with their size and slope.
+ * routes the piping with its fall, connects the fixtures, and tags the drain
+ * and branches with their size and slope.
  *
  * Run it: paste it to an assistant connected to the MutinyBIM tool server
  * ("run this script"), or `npm run example -- plumbing-riser`.
@@ -239,8 +238,7 @@ export default defineScript({
 
     // Level 2: a branch under the floor, falling west to the stack at x = 1 ft.
     const branch = routes.along(ctx, { level: upper, domain: "pipe", size: pipe(branchIn), system: sanitary, height: ft(-1), slope: SLOPE, flow: "with_points", points: [at(17, 2), at(2, 2)] });
-    const upperFixtures = fixturesOn(upper, 2);
-    routes.connectInto(ctx, { from: upperFixtures.map((p) => ({ elementId: p.id, port: "w" })), into: branch.segment(1) });
+    routes.connectInto(ctx, { from: fixturesOn(upper, 2).map((p) => ({ elementId: p.id, port: "w" })), into: branch.segment(1) });
 
     // The stack: drawn on Level 1, where it ends. It leaves the branch end straight (1 ft on), then drops
     // to 18 in under the Level 1 floor. The first point takes the branch end's height, after its fall.
@@ -250,21 +248,7 @@ export default defineScript({
     const drain = routes.along(ctx, { level: ground, domain: "pipe", size: pipe(drainIn), system: sanitary, from: routes.atRunEnd(lastPiece(stack), "end"), height: ft(-2.5), slope: SLOPE, flow: "with_points", points: [at(2, 2), at(60, 2)] });
 
     // Level 1's fixtures drain straight into the building drain under them.
-    const groundFixtures = fixturesOn(ground, 1);
-    routes.connectInto(ctx, { from: groundFixtures.map((p) => ({ elementId: p.id, port: "w" })), into: lastPiece(drain) });
-
-    // Vents: every fixture's trap is vented. A vent stack at x = 1 ft rises from Level 1's vent header up
-    // through Level 2 and out above the roof; a header on each floor runs 2 ft behind the fixtures (y = 6 ft),
-    // 4.5 ft up (clear of their rims), and each fixture's vent rises and turns into it at its own connection
-    // size. The stack and headers are 2 in., at least half the 3 in. drain they vent.
-    const vent = { id: "vent-1", kind: "vent", name: "Vent" } as const;
-    // Level 1's header, then the vent stack up to 2 ft above the Level 2 floor; it goes on as Level 2's part,
-    // to 14 ft above that floor, and Level 2's header tees off it (a branch joins a run on its own level).
-    const lowerVent = routes.along(ctx, { level: ground, domain: "pipe", size: pipe(2), system: vent, height: ft(4.5), points: [at(17, 6), at(1, 6), { ...at(1, 6), height: ft(14) }] });
-    const ventStack = routes.along(ctx, { level: upper, domain: "pipe", size: pipe(2), system: vent, height: ft(14), from: routes.atRunEnd(lastPiece(lowerVent), "end"), points: [{ ...at(1, 6), height: ft(14) }] });
-    const upperVent = routes.branch(ctx, { trunk: ventStack.segment(1), level: upper, domain: "pipe", size: pipe(2), system: vent, height: ft(4.5), points: [at(1, 6), at(17, 6)] });
-    routes.connectInto(ctx, { from: upperFixtures.map((p) => ({ elementId: p.id, port: "v" })), into: upperVent.segment(1) });
-    routes.connectInto(ctx, { from: groundFixtures.map((p) => ({ elementId: p.id, port: "v" })), into: lowerVent.segment(1) });
+    routes.connectInto(ctx, { from: fixturesOn(ground, 1).map((p) => ({ elementId: p.id, port: "w" })), into: lastPiece(drain) });
 
     // Water demand for every fixture, from the Hunter curve.
     const demand = ctx.calc({ calc: "plumbing.hunter_demand", inputs: { wsfu: floorWsfu * floors.length, building_type: "office" } });
@@ -322,8 +306,8 @@ export default defineScript({
     const bedroom = building.room(ctx, { level, number: "101", name: "Bedroom", outline: box(0, 14) });
     const living = building.room(ctx, { level, number: "102", name: "Living room", outline: box(14, 32) });
 
-    // The unit's panel, on the bedroom wall.
-    const panel = equipment.place(ctx, { level, type: "builtin:panelboard-125-208-1ph@1", at: at(1, 13), mark: "LP-1" });
+    // The unit's panel, on the bedroom wall: mounted on the wall, its door faces the room and its working space is in front of it.
+    const panel = equipment.place(ctx, { level, type: "builtin:panelboard-125-208-1ph@1", at: at(2, 13.5), onWall: "nearest", mark: "LP-1" });
 
     // Receptacles by code spacing: the add-on proposes them, with the clause for each; the script keeps them all.
     const proposal = ctx.propose("electrical.receptacles", { typeId: "builtin:duplex-receptacle@1", roomIds: [bedroom, living], options: { mode: "dwelling", edition: NEC } });
@@ -944,8 +928,8 @@ export default defineScript({
 
     // Black-steel natural gas overhead main (10'-6" AFF, clearing the 9'-6"
     // partition wall in the ceiling plenum). Medium-pressure (2 psi) from GM-1
-    // to the line regulator just past the service shutoff (x = 6.6 ft), stepping
-    // down to 7 in. w.c. for the water heater and the commercial kitchen manifold.
+    // to the line regulator at x=12 ft, stepping down to 7 in. w.c. for the
+    // commercial kitchen manifold.
     const gasSystem = { id: "gas-1", kind: "natural_gas" as const, name: "Natural Gas (2 psi / 7 in. w.c.)" };
     const main = routes.along(ctx, {
       level: L1,
@@ -1013,12 +997,9 @@ export default defineScript({
       kind: "gas_shutoff",
       mark: "GV-MAIN",
     });
-    // `at` is measured along the main from GM-1's outlet (x = 2.6 ft): the
-    // regulator sits at x = 6.6 ft, upstream of WH-1's drop (x = 8.5 ft), so
-    // every appliance is on the 7 in. w.c. side.
     plumbing.placeAccessory(ctx, {
       segment: main.segment(1),
-      at: ft(4),
+      at: ft(12),
       kind: "gas_regulator",
       regulator: {
         role: "line",
@@ -1029,29 +1010,14 @@ export default defineScript({
       mark: "REG-1",
     });
 
-    // Route Category IV PVC combustion exhaust from the tank water heater's flue
-    // collar straight up through the roof, offset well clear of the overhead gas header.
+    // Route Category IV PVC combustion exhaust + intake from the tank water heater
+    // straight up through the roof, offset well clear of the overhead gas header.
     plumbing.connectCombustionVent(ctx, {
       equipment: wh,
       level: L1,
       termination: { x: ft(6), y: ft(18), height: ft(16) },
       exhaust: { diameter: inch(4), material: "pvc" },
-    });
-    // Combustion-air intake: this heater has no intake collar, so the intake's open
-    // end sits beside it (2 ft east of its centre, outside the 18 in. clearance to
-    // combustibles above the 30 in. tank) and runs parallel to the flue to the roof.
-    routes.along(ctx, {
-      level: L1,
-      domain: "duct",
-      size: routes.round(inch(4)),
-      system: { id: "comb-air-1", kind: "outside_air", name: "Combustion Air Intake" },
-      height: ft(4),
-      points: [
-        { x: ft(8), y: ft(6), height: ft(4) },
-        { x: ft(8), y: ft(6), height: ft(8) },
-        { x: ft(8), y: ft(18), height: ft(8) },
-        { x: ft(8), y: ft(18), height: ft(16) },
-      ],
+      intake: { diameter: inch(4), material: "pvc", offset: { x: ft(2), y: ft(0) } },
     });
 
     // Run IFGC 2021 zone-by-zone gas sizing and apply the proposed nominal sizes.
@@ -1233,9 +1199,7 @@ export default defineScript({
       mark: "RPZ-1",
     });
 
-    // Domestic Hot Water (DHW) header at 9'-8" AFF along y=14 ft. It starts at
-    // x=4 ft, west of WH-1's hot water outlet (x=5.7 ft), so the heater's branch
-    // tees into it square; starting east of the outlet, the heater would be left off.
+    // Domestic Hot Water (DHW) header at 9'-8" AFF along y=14 ft.
     const dhwMain = routes.along(ctx, {
       level: L1,
       domain: "pipe",
@@ -1243,7 +1207,7 @@ export default defineScript({
       system: { id: "dhw-1", kind: "domestic_hot_water", name: "Domestic Hot Water" },
       height: ft(9.67),
       points: [
-        { x: ft(4), y: ft(14) },
+        { x: ft(8), y: ft(14) },
         { x: ft(44), y: ft(14) },
       ],
     });
@@ -1257,8 +1221,7 @@ export default defineScript({
       into: dhwMain.segment(1),
     });
 
-    // Domestic Hot Water Return (DHWR) loop at 9'-0" AFF along y=16 ft back to
-    // WH-1, past its west-facing return inlet (x=4.6 ft), which joins it.
+    // Domestic Hot Water Return (DHWR) loop at 9'-0" AFF along y=16 ft back toward WH-1.
     const dhwrMain = routes.along(ctx, {
       level: L1,
       domain: "pipe",
@@ -1267,10 +1230,9 @@ export default defineScript({
       height: ft(9.0),
       points: [
         { x: ft(42), y: ft(16) },
-        { x: ft(2), y: ft(16) },
+        { x: ft(8), y: ft(16) },
       ],
     });
-    routes.connectInto(ctx, { from: [{ elementId: wh.id, port: "hwr" }], into: dhwrMain.segment(1) });
 
     // Balancing valve and check valve on the DHWR loop near the water heater.
     plumbing.placeAccessory(ctx, {
@@ -1456,9 +1418,6 @@ Run it: `npm run example -- commercial-kitchen-dwv-grease`, or paste it to an as
  *  - Dedicated indirect / clear-water waste (`cw-waste-1`) serving the
  *    ice-maker / prep floor drain kept separate from grease-laden piping per
  *    IPC 802.1
- *  - A vent (`vent-1`) on every fixture's trap, the floor sinks and floor drain
- *    too (IPC 901.2): a 2" header along the wall behind each group, rising
- *    through the roof
  *  - Automatic IPC 708 cleanout spacing (`plumbing.proposeCleanouts`) applied
  *    to both sanitary and grease mains
  *  - Under-slab plumbing plan (`viewBottom: ft(-4), viewDepth: ft(0)` — never
@@ -1617,32 +1576,6 @@ export default defineScript({
       ],
       into: clearMain.segment(1),
     });
-
-    // 4. Vents: every fixture's trap is vented (IPC 901.2), the floor sinks and floor drain too.
-    // Each group has a 2" vent header along the wall behind it, 4.5 ft up (clear of every rim),
-    // that rises at its end to 2 ft above the roof (14 ft); each fixture's vent turns into it
-    // at its own connection size.
-    const vent = { id: "vent-1", kind: "vent", name: "Vent" } as const;
-    const ventHeader = (points: readonly [number, number][]) => {
-      const [x, y] = points[points.length - 1] ?? [0, 0];
-      return routes.along(ctx, {
-        level: L1,
-        domain: "pipe",
-        size: routes.pipe(inch(2), "pvc"),
-        system: vent,
-        height: ft(4.5),
-        points: [...points.map(([px, py]) => ({ x: ft(px), y: ft(py) })), { x: ft(x), y: ft(y), height: ft(16) }],
-      });
-    };
-    // Restrooms: along the south wall (y = 1.5 ft), up 3 ft in from the west wall.
-    const restroomVent = ventHeader([[20, 1.5], [3, 1.5]]);
-    // Kitchen grease fixtures: along the south wall, up beside the partition (x = 24 ft).
-    const greaseVent = ventHeader([[46, 1.5], [24, 1.5]]);
-    // Clear-water receptors: along the north wall (y = 29 ft), up at x = 32 ft.
-    const clearVent = ventHeader([[48, 29], [32, 29]]);
-    routes.connectInto(ctx, { from: [wc1, wc2, lav1].map((p) => ({ elementId: p.id, port: "v" })), into: restroomVent.segment(1) });
-    routes.connectInto(ctx, { from: [sink3, fsGrease, mop].map((p) => ({ elementId: p.id, port: "v" })), into: greaseVent.segment(1) });
-    routes.connectInto(ctx, { from: [fsClear, fdClear].map((p) => ({ elementId: p.id, port: "v" })), into: clearVent.segment(1) });
 
     // Configure drainage slopes & apply IPC 708 cleanout spacing + drain sizing.
     plumbing.setSystemDesign(ctx, "san-1", {

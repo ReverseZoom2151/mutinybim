@@ -28,7 +28,8 @@ describe("examples: every showcase script runs through the core tools", () => {
     const files = readdirSync(DIR).filter((f) => f.endsWith(".ts")).map((f) => f.replace(/\.ts$/, "")).sort();
     expect(KIT_EXAMPLES.map((x) => x.name).sort()).toEqual(files);
     // examples.generated.ts is stale: run `node packages/bim-script/scripts/write-examples.mjs`.
-    for (const f of files) expect(KIT_EXAMPLE_SOURCES[f]).toBe(readFileSync(resolve(DIR, `${f}.ts`), "utf8"));
+    // LF line endings: a Windows checkout (core.autocrlf) has CRLF on disk.
+    for (const f of files) expect(KIT_EXAMPLE_SOURCES[f]).toBe(readFileSync(resolve(DIR, `${f}.ts`), "utf8").replace(/\r\n/g, "\n"));
   });
 
   // A new model starts with "Level 1" (starterModel, as the tool server and the hosted app make it).

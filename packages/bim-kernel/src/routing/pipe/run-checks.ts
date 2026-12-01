@@ -1,3 +1,4 @@
+import { DEFAULT_UNIT_SYSTEM, lengthText, unitSystemOf, type UnitSystem } from "../../display-units";
 import { defineExtensionPoint } from "../../packs/contract";
 import { activePackSet } from "../../packs/scope";
 import type { BimElement, ElementId, ModelSettings } from "../../types";
@@ -34,7 +35,7 @@ function systemOf(elements: Elements, el: RunSegment | RunFitting): MepSystem | 
 }
 
 /** Hosted pipe items (tees, valves, cleanouts) clear of the fittings at the ends and of each other, by their real lengths. */
-export function hostedPipeIssues(elements: Elements, seg: RunSegment, issues: RunIssue[]): void {
+export function hostedPipeIssues(elements: Elements, seg: RunSegment, issues: RunIssue[], units: UnitSystem = DEFAULT_UNIT_SYSTEM): void {
   if (seg.branches.length === 0) return;
   const piece = straightPiece(elements, seg);
   const total = piece.lengthMm + piece.cutStart + piece.cutEnd;
@@ -50,14 +51,14 @@ export function hostedPipeIssues(elements: Elements, seg: RunSegment, issues: Ru
   const segName = runLabel(elements, seg);
   for (const s of spans) {
     if (s.lo < piece.cutStart - 0.5 || s.hi > total - piece.cutEnd + 0.5) {
-      issues.push({ code: "outside_host", message: `The ${s.name} needs ${Math.round(s.hi - s.lo)} mm of straight ${segName}; it runs into the fitting at the end. Slide it along`, elementIds: [s.id, seg.id] });
+      issues.push({ code: "outside_host", message: `The ${s.name} needs ${lengthText(s.hi - s.lo, units, { round: "up" })} of straight ${segName}; it runs into the fitting at the end. Slide it along`, elementIds: [s.id, seg.id] });
     }
   }
   spans.sort((a, b) => a.lo - b.lo);
   for (let i = 1; i < spans.length; i++) {
     const a = spans[i - 1];
     const b = spans[i];
-    if (a && b && b.lo < a.hi - 0.5) issues.push({ code: "tap_spacing", message: `The ${a.name} and the ${b.name} overlap on the ${segName} by ${Math.round(a.hi - b.lo)} mm; move one along`, elementIds: [a.id, b.id] });
+    if (a && b && b.lo < a.hi - 0.5) issues.push({ code: "tap_spacing", message: `The ${a.name} and the ${b.name} overlap on the ${segName} by ${lengthText(a.hi - b.lo, units)}; move one along`, elementIds: [a.id, b.id] });
   }
 }
 
@@ -77,12 +78,12 @@ export function accessoryIssue(elements: Elements, f: RunFitting): string | null
 }
 
 /** Pipe-only checks run with the routing checks. */
-export function pipeRoutingIssues(elements: Elements, el: RunSegment | RunFitting, _settings: ModelSettings, issues: RunIssue[]): void {
+export function pipeRoutingIssues(elements: Elements, el: RunSegment | RunFitting, settings: ModelSettings, issues: RunIssue[]): void {
   if (el.domain !== "pipe") return;
   const checks = activePackSet().items(PIPE_RUN_CHECK_POINT);
   if (el.kind === "run_segment") {
     for (const c of checks) if (c.segment) issues.push(...c.segment(elements, el));
-    hostedPipeIssues(elements, el, issues);
+    hostedPipeIssues(elements, el, issues, unitSystemOf(settings));
     return;
   }
   const acc = accessoryIssue(elements, el);

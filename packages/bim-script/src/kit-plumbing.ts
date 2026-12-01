@@ -7,6 +7,7 @@ import {
   fittingFamilies,
   insertPartOnRun,
   len3,
+  lengthText,
   levelElevationOf,
   nominalInOf,
   partConnector,
@@ -15,6 +16,7 @@ import {
   segmentAxis,
   serviceOf,
   sub3,
+  unitSystemOf,
   type Command,
   type GhostPlacement,
   type MepSystem,
@@ -31,6 +33,7 @@ import {
   type RunSegment,
   type RunSize,
   type SystemKind,
+  type UnitSystem,
 } from "@permitzip/bim-kernel";
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
@@ -126,6 +129,7 @@ function resolveStationMm(
   seg: RunSegment,
   spec: { readonly at?: Measure | number; readonly fromEnd?: Measure | number; readonly fraction?: number },
   what: string,
+  units: UnitSystem,
 ): number {
   const totalMm = len3(sub3(seg.end, seg.start));
   if (spec.at !== undefined) return lengthMm(spec.at, `${what} station (at)`);
@@ -133,7 +137,7 @@ function resolveStationMm(
     const dist = lengthMm(spec.fromEnd, `${what} offset from end (fromEnd)`);
     const station = Math.round((totalMm - dist) * 1000) / 1000;
     if (!(station > 0 && station < totalMm)) {
-      throw new ScriptRunError(`${what} fromEnd (${Math.round(dist)} mm) falls outside segment ${seg.id} (length ${Math.round(totalMm)} mm).`);
+      throw new ScriptRunError(`${what} fromEnd (${lengthText(dist, units)}) falls outside segment ${seg.id} (length ${lengthText(totalMm, units)}).`);
     }
     return station;
   }
@@ -1352,7 +1356,7 @@ export const plumbing = {
       if (seg?.kind !== "run_segment" || seg.domain !== "pipe") {
         throw new ScriptRunError(`"${spec.segment}" is not a straight pipe segment in the working model.`);
       }
-      const atMm = resolveStationMm(seg, spec, "plumbing.placeAccessory");
+      const atMm = resolveStationMm(seg, spec, "plumbing.placeAccessory", unitSystemOf(m));
 
       // Inline part mode: explicit partTypeId OR inline device kind (RPZ/DCVA/PVB/water_meter)
       const inlinePartId = spec.partTypeId ?? (spec.kind ? INLINE_BACKFLOW_PART_MAP[spec.kind] : undefined);

@@ -71,7 +71,7 @@ describe("a13a create walls", () => {
     expect(m.refused({ type: "create_hosted", elementId: "d", kind: "opening", openingType: "door", hostId: "s-1", s: 500, side: 1, size: { widthMm: 900 } })).toBe("A door needs a wall to sit in; click a wall");
     expect(m.refused({ type: "create_hosted", elementId: "d", kind: "opening", openingType: "window", hostId: "nowhere", s: 500, side: 1, size: { widthMm: 900 } })).toBe("A window needs a wall to sit in; click a wall");
     expect(m.refused({ type: "create_hosted", elementId: "d", kind: "opening", openingType: "door", hostId: "w-1", s: 1800, side: 1, size: { widthMm: 900 } })).toBe(
-      "The door is 900 mm wide and doesn't fit there: the wall is 2000 mm long. Move it along the wall or make it narrower",
+      `The door is 2'-11 7/16" wide and doesn't fit there: the wall is 6'-6 3/4" long. Move it along the wall or make it narrower`,
     );
     expect(m.refused({ type: "create_elements", idPrefix: "z", kind: "wall", levelId: "L1", points: [{ x: 0, y: 0 }, { x: 0, y: 0 }, { x: 10, y: 0 }] })).toBe("Corners 1 and 2 are the same point; each wall needs two different points");
     expect(m.refused({ type: "create_element", elementId: "z", kind: "wall", levelId: "nope", placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: 1, y: 0 } } })).toBe("A wall can't go on nope: it isn't a level in this model");

@@ -197,11 +197,11 @@ describe("hosts", () => {
     const piecesBefore = elementSolid(m.head, m.part("rtu-1"), 0)?.pieces.length ?? 0;
     m.ok({ type: "set_part_host", ids: ["rtu-1"], host: { kind: "slab", elementId: "deck-1" }, curbMm: 14 * IN });
     expect(m.part("rtu-1").offsetMm).toBeCloseTo(14 * IN, 3);
-    expect(hostState(m.head, m.part("rtu-1"))).toMatchObject({ status: "seated", label: 'Stands on slab deck-1 on ROOF on a 14" curb' });
+    expect(hostState(m.head, m.part("rtu-1"))).toMatchObject({ status: "seated", label: `Stands on slab deck-1 on ROOF on a 1'-2" curb` });
     expect(elementSolid(m.head, m.part("rtu-1"), 0)?.pieces.length).toBe(piecesBefore + 1);
 
     m.ok({ type: "move_elements", ids: ["rtu-1"], delta: { x: 0, y: 0 }, dzMm: 1 * FT });
-    expect(hostState(m.head, m.part("rtu-1"))).toMatchObject({ status: "floating", label: expect.stringMatching(/^12" above slab deck-1/) });
+    expect(hostState(m.head, m.part("rtu-1"))).toMatchObject({ status: "floating", label: expect.stringMatching(/^1'-0" above slab deck-1/) });
   });
 
   it("deleting the deck keeps the parts on it, says their host is gone, and undo puts it back", () => {
@@ -221,7 +221,7 @@ describe("hosts", () => {
     const roofTop = ROOF_FT * FT + 6 * IN;
     m.ok({ type: "set_part_host", ids: ["rtu-1"], host: { kind: "linked", referenceId: "ref-arch", globalId: "2Fq0roof", name: "Roof deck", surface: "roof", topMm: roofTop }, curbMm: 18 * IN });
     expect(m.part("rtu-1").offsetMm).toBeCloseTo(6 * IN + 18 * IN, 3);
-    expect(hostState(m.head, m.part("rtu-1")).label).toBe('Stands on Roof deck (linked) on a 18" curb');
+    expect(hostState(m.head, m.part("rtu-1")).label).toBe(`Stands on Roof deck (linked) on a 1'-6" curb`);
     expect(m.refused({ type: "set_part_host", ids: ["rtu-1"], host: { kind: "slab", elementId: "nope" } })).toMatch(/no slab nope/);
     m.ok({ type: "set_part_host", ids: ["rtu-1"], host: null, curbMm: null });
     expect(m.part("rtu-1")).not.toHaveProperty("host");

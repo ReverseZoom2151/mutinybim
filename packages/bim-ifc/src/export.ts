@@ -21,6 +21,8 @@ import {
   wallBaseAtMm,
   fittingBody,
   fittingMesh,
+  flexPoints,
+  flexRings,
   ifcOrganizationProperties,
   linkAdapterId,
   loadAnchorOf,
@@ -62,6 +64,7 @@ import {
   type PortRef,
   type Registry,
   type RunFitting,
+  type RunSegment,
   type RunSize,
   type ServiceLink,
   type ServiceRegistry,
@@ -210,6 +213,25 @@ function fittingWidthAt(els: Readonly<Record<string, BimElement>>, el: RunFittin
   return (joined?.kind === "run_segment" ? riserWidthAxis(els, joined, new Set([el.id])) : null) ?? portWidthAxis(els, { elementId: el.id, port: port.id }) ?? undefined;
 }
 
+/**
+ * Which way each end of a flex segment points out of it: along its curve, not along the straight line between its ends.
+ * The curve's own direction at an end, from the four points nearest it (exact for the cubic flex is drawn on, whose
+ * points are evenly spaced along it); the last piece of the curve when it has fewer points.
+ */
+function flexEnds(seg: RunSegment): { readonly start: Vec3; readonly end: Vec3 } {
+  const pts = flexPoints(seg);
+  const out = (p: readonly Vec3[]): Vec3 => {
+    const [a, b, c, d] = p;
+    if (!a || !b) return { x: 0, y: 0, z: 0 };
+    // Minus the derivative at `a` of the cubic through a, b, c, d: pointing away from the rest of the curve.
+    if (!c || !d) return { x: a.x - b.x, y: a.y - b.y, z: a.z - b.z };
+    const k = (i: "x" | "y" | "z") => (11 * a[i] - 18 * b[i] + 9 * c[i] - 2 * d[i]) / 6;
+    const v = { x: k("x"), y: k("y"), z: k("z") };
+    return Math.hypot(v.x, v.y, v.z) > 1e-6 ? v : { x: a.x - b.x, y: a.y - b.y, z: a.z - b.z };
+  };
+  return { start: out(pts.slice(0, 4)), end: out(pts.slice(-4).reverse()) };
+}
+
 const ZONE_PURPOSE_SPATIAL: Readonly<Record<string, string>> = {
   thermal: "THERMAL",
   ventilation: "VENTILATION",
@@ -226,6 +248,8 @@ const FLOW_DIRECTION: Readonly<Record<string, string>> = { in: "SINK", out: "SOU
 /** ObjectType of the port a trunk has where a branch fitting leaves it, and of that fitting's port into the trunk. */
 const TRUNK_BRANCH_PORT = "Branch";
 const FITTING_TRUNK_PORT = "Trunk";
+/** ObjectType of the ports at each face of an inline item on a pipe (a valve, a cleanout) and of the pipe's ports that meet them. */
+const INLINE_PORT = "Inline";
 
 /** What a port's standard property set can say: its opening (mm) and what it is designed to carry. */
 interface PortFacts {
@@ -1013,8 +1037,14 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
       const dimensions = `${Object.values(section).map((value) => Math.round(value * 10) / 10).join("x")} mm`;
       const shapeName = s.shape === "oval" || s.shape === "round" ? ` ${s.shape}` : "";
       const name = `${dimensions}${shapeName} ${systemName || cls.classLabel || el.domain}`;
-      // A duct with flat sides lies the way the kernel draws it, as its ports and the fittings at its ends do: plumb, nothing else says which way it is turned.
-      product = writeElement(el, cls, name, null, placement, geo.sweep(el.start, el.end, bodySectionOf(s), hasFlatSides(s) ? widthAxisOf(el.id, () => segmentWidthAxis(els, el)) : undefined));
+      // Flex is the tube the 3D view draws along its curve. A duct with flat sides lies the way the kernel draws it, as its ports and the fittings at its ends do: plumb, nothing else says which way it is turned.
+      const body = el.flex
+        ? (() => {
+            const mesh = fittingMesh({ family: null, tubes: [{ rings: flexRings(el), faceted: false }], plates: [], faces: {}, takeoffs: {} });
+            return geo.mesh(mesh.positions, mesh.indices, false);
+          })()
+        : geo.sweep(el.start, el.end, bodySectionOf(s), hasFlatSides(s) ? widthAxisOf(el.id, () => segmentWidthAxis(els, el)) : undefined);
+      product = writeElement(el, cls, name, null, placement, body);
       for (const [dimension, value] of Object.entries(section)) {
         if (!(value > 0)) continue;
         const path = `run.${dimension}`;
@@ -1513,6 +1543,42 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
     // In the fitting's own coordinates when it is on the trunk's level; otherwise at the fitting's point.
     trunkOf.set(el.id, { trunkId: trunk.id, at: el.levelId === trunk.levelId ? where.onAxis : el.position, outward: where.outward, along: { x: trunk.end.x - trunk.start.x, y: trunk.end.y - trunk.start.y, z: trunk.end.z - trunk.start.z } });
   }
+  // An inline item (a valve, a cleanout, a drip leg) sits on a pipe that stays one piece through it, and the kernel
+  // stores no ports on it. It has a face at each end of its laying length along the pipe: the item gets a port there
+  // facing out along the pipe, and the pipe a port at the same point facing into the item; each pair is joined.
+  type InlineFace = { readonly at: Vec3; readonly out: Vec3 };
+  const inlineOn = new Map<string, Array<{ readonly fitting: RunFitting; readonly faces: readonly [InlineFace, InlineFace] }>>();
+  const inlineOf = new Map<string, { readonly runId: string; readonly faces: readonly [InlineFace, InlineFace] }>();
+  for (const el of elements) {
+    if (el.kind !== "run_fitting" || el.fittingType !== "accessory" || !el.host || el.ports.length > 0 || !products.has(el.id)) continue;
+    const run = els[el.host.segmentId];
+    if (run?.kind !== "run_segment" || !products.has(run.id)) {
+      warn(`${el.id}: the run it sits on is not in the file, so the file does not say where on that run it sits`);
+      continue;
+    }
+    let length: number | undefined;
+    try {
+      length = fittingBody(els, el).lengthMm;
+    } catch (err) {
+      console.error("[bim-ifc] inline item geometry did not resolve; written without ports", { fittingId: el.id, err });
+    }
+    const span = Math.hypot(run.end.x - run.start.x, run.end.y - run.start.y, run.end.z - run.start.z);
+    if (!(length !== undefined && length > 0 && span > 0)) {
+      warn(`${el.id}: its length along the run it sits on is not known, so it has no ports and is not joined to that run in the file. Check its family, then export again`);
+      continue;
+    }
+    const u = { x: (run.end.x - run.start.x) / span, y: (run.end.y - run.start.y) / span, z: (run.end.z - run.start.z) / span };
+    const back = { x: -u.x, y: -u.y, z: -u.z };
+    const centre = hostedPoints(run, el.host.s, el.host.side).onAxis;
+    const face = (k: number): Vec3 => ({ x: centre.x + k * u.x * (length / 2), y: centre.y + k * u.y * (length / 2), z: centre.z + k * u.z * (length / 2) });
+    // The run's side: at each face, facing into the item. The item's side: the same points, facing out of it.
+    push(inlineOn, run.id, { fitting: el, faces: [{ at: face(-1), out: u }, { at: face(1), out: back }] });
+    // In the item's own coordinates when it is on the run's level; otherwise about the item's own point.
+    const origin = el.levelId === run.levelId ? el.position : centre;
+    const local = (p: Vec3): Vec3 => ({ x: p.x - origin.x, y: p.y - origin.y, z: p.z - origin.z });
+    inlineOf.set(el.id, { runId: run.id, faces: [{ at: local(face(-1)), out: back }, { at: local(face(1)), out: u }] });
+  }
+  const INLINE_ENDS = ["start", "end"] as const;
   const connections: Array<readonly [string, string]> = [];
   const writePorts = (el: BimElement): void => {
     const host = products.get(el.id);
@@ -1533,14 +1599,16 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
       for (const [connector, link] of Object.entries(el.links ?? {}).sort(([a], [b]) => (a < b ? -1 : 1))) connections.push([`${el.id}|${connector}`, `${link.elementId}|${link.port}`]);
     } else if (el.kind === "run_segment") {
       const sk = systemKindOf(el.systemId);
-      // A segment's placement is its level's frame, so its ports are at the run's own coordinates. Each end faces away from the other.
+      // A segment's placement is its level's frame, so its ports are at the run's own coordinates. Each end faces away from
+      // the other; a flex end faces along its curve there.
       const at = (p: Vec3, out: Vec3, across?: Vec3) => (host.placement ? geo.placement(host.placement, geo.facing(p, out, across)) : null);
       const along = { x: el.end.x - el.start.x, y: el.end.y - el.start.y, z: el.end.z - el.start.z };
       const across = needsWidthAxis(el.size, along) ? segmentWidthAxis(els, el) : undefined;
+      const out = el.flex ? flexEnds(el) : { start: { x: -along.x, y: -along.y, z: -along.z }, end: along };
       // What a duct carries is a volume of air. A pipe's number may be fixture units, which is no flow rate, so it is left out.
       const facts: PortFacts = el.domain === "duct" ? { ...sizeFacts(el.size), flow: el.flow } : sizeFacts(el.size);
-      writePort(el.id, "start", "Start", undefined, el.domain, sk, at(el.start, { x: -along.x, y: -along.y, z: -along.z }, across), facts);
-      writePort(el.id, "end", "End", undefined, el.domain, sk, at(el.end, along, across), facts);
+      writePort(el.id, "start", "Start", undefined, el.domain, sk, at(el.start, out.start, across), facts);
+      writePort(el.id, "end", "End", undefined, el.domain, sk, at(el.end, out.end, across), facts);
       const ends: Array<readonly ["start" | "end", PortRef | undefined]> = [
         ["start", el.links.start],
         ["end", el.links.end],
@@ -1550,6 +1618,13 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
       for (const b of branches) {
         const size = b.fitting.ports[0]?.size;
         writePort(el.id, `branch|${b.fitting.id}`, "Branch", undefined, el.domain, sk, at(b.at, b.outward, needsWidthAxis(size, b.outward) ? along : undefined), size ? sizeFacts(size) : {}, TRUNK_BRANCH_PORT);
+      }
+      const inline = [...(inlineOn.get(el.id) ?? [])].sort((a, b) => (a.fitting.host?.s ?? 0) - (b.fitting.host?.s ?? 0) || byId(a.fitting, b.fitting));
+      for (const item of inline) {
+        INLINE_ENDS.forEach((end, i) => {
+          const f = item.faces[i];
+          if (f) writePort(el.id, `inline|${item.fitting.id}|${end}`, "Inline", undefined, el.domain, sk, at(f.at, f.out), sizeFacts(el.size), INLINE_PORT);
+        });
       }
     } else if (el.kind === "run_fitting") {
       const sk = systemKindOf(el.systemId);
@@ -1566,6 +1641,17 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
         const into = { x: -trunk.outward.x, y: -trunk.outward.y, z: -trunk.outward.z };
         writePort(el.id, `trunk|${trunk.trunkId}`, "Trunk", undefined, el.domain, sk, host.placement ? geo.placement(host.placement, geo.facing(local(trunk.at), into, needsWidthAxis(size, into) ? trunk.along : undefined)) : null, size ? sizeFacts(size) : {}, FITTING_TRUNK_PORT);
         connections.push([`${trunk.trunkId}|branch|${el.id}`, `${el.id}|trunk|${trunk.trunkId}`]);
+      }
+      const inline = inlineOf.get(el.id);
+      const run = inline ? els[inline.runId] : undefined;
+      if (inline && run?.kind === "run_segment") {
+        // Named for the end of the run each face looks toward; the size is the run's, as the item is sized to it.
+        INLINE_ENDS.forEach((end, i) => {
+          const f = inline.faces[i];
+          if (!f) return;
+          writePort(el.id, `run|${end}`, end === "start" ? "Start" : "End", undefined, el.domain, sk, host.placement ? geo.placement(host.placement, geo.facing(f.at, f.out)) : null, sizeFacts(run.size), INLINE_PORT);
+          connections.push([`${el.id}|run|${end}`, `${run.id}|inline|${el.id}|${end}`]);
+        });
       }
     }
   };

@@ -85,7 +85,7 @@ describe("route height inherited from what the route starts on", () => {
   test("a typed height that isn't the trunk's is still refused with the trunk's height (explicit wins, nothing is guessed)", () => {
     const m = new Model();
     const message = m.refused({ type: "route_run", idPrefix: "tap", levelId: "lvl-1", domain: "duct", size: BRANCH, elevationMm: 10 * FT, system: SA, points: [{ x: 10 * FT, y: 0 }, { x: 10 * FT, y: 6 * FT }], from: { kind: "run_branch", segmentId: "trunk-s1" } });
-    expect(message).toMatch(/at its height \(12\.23 ft\)/);
+    expect(message).toMatch(/at its height \(12'-2 3\/4"\)/);
   });
 
   test("continuing an open end with no height carries on at the end's height", () => {

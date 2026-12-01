@@ -1,6 +1,6 @@
-import { type BimElement, type ElementId, type Command, elementsOfKind, catalogElementId, devicePartOf, isAreaEstimate, loadAnchorOf, allocateServedBy, allocationClassOf, loadValueOf, loadIndexOf, allocationPolicyOf, LOAD_POLICY_NAME, modelSpaceLocator, combineNode, type ElectricalLoadClass, type LoadPointElement } from "@permitzip/bim-kernel";
+import { type BimElement, type ElementId, type Command, elementsOfKind, catalogElementId, devicePartOf, isAreaEstimate, loadAnchorOf, allocate, allocationClassOf, loadValueOf, loadIndexOf, allocationPolicyOf, LOAD_POLICY_NAME, modelSpaceLocator, combineNode, type ElectricalLoadClass, type LoadPointElement } from "@permitzip/bim-kernel";
 import { EMPTY_INVENTORY, inventoryMonoid, memberInventory, type Inventory } from "./inventory";
-import { loadClassLabel, parseLoadClass } from "./loads";
+import { isDemolished, loadClassLabel, parseLoadClass } from "./loads";
 
 type Elements = Readonly<Record<string, BimElement>>;
 
@@ -15,10 +15,13 @@ type Elements = Readonly<Record<string, BimElement>>;
  *   until the devices exceed it), so an estimate and its devices never count
  *   twice;
  * - a real load (a typed row, a load point, a device's load) counts itself,
- *   unless its device is already on an electrical circuit, which counts it.
+ *   unless its device is already on an electrical circuit, which counts it;
+ * - a demolished device's load counts nowhere: not by itself, and not as
+ *   covering part of an estimate, since it is gone once the work is done.
  *
- * The allocation is the requirements engine's (`allocateServedBy`); nothing
- * is recomputed here but which share is not already on a circuit.
+ * The allocation is the requirements engine's (`allocate`, over the loads
+ * `allocateServedBy` would read, less the demolished devices'); nothing is
+ * recomputed here but which share is not already on a circuit.
  */
 
 export interface EstimateShare {
@@ -69,7 +72,6 @@ export function estimatesAt(elements: Elements, nodeId: string, phaseCount: numb
     const lp = elements[id];
     deps.push([id, lp]);
     if (lp?.kind !== "load_point") continue;
-    loads.push(lp);
     if (lp.connectionType) {
       const ctId = catalogElementId("connection_type", lp.connectionType);
       deps.push([ctId, elements[ctId]]);
@@ -77,11 +79,15 @@ export function estimatesAt(elements: Elements, nodeId: string, phaseCount: numb
     const anchor = loadAnchorOf(lp);
     if (anchor.kind === "space" || anchor.kind === "zone") deps.push([anchor.id, elements[anchor.id]]);
     const part = devicePartOf(lp);
-    if (part) deps.push([part, elements[part]]);
+    const device = part ? elements[part] : undefined;
+    if (part) deps.push([part, device]);
+    // Demolished: gone once the work is done, so it neither counts nor covers an estimate.
+    if (device && isDemolished(elements, device)) continue;
+    loads.push(lp);
   }
   if (loads.length === 0) return null;
   const locator = modelSpaceLocator(elements);
-  const allocation = allocateServedBy(elements, nodeId, locator, allocationPolicyOf(elements));
+  const allocation = allocate(elements, loads, locator, allocationPolicyOf(elements), { groupId: elements[nodeId]?.groupId ?? null });
   const shares: EstimateShare[] = [];
   for (const g of allocation.groups) {
     const uncovered = g.figures.counted.va - g.figures.actual.va;
