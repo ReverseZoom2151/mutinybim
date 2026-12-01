@@ -11,8 +11,8 @@
  * 9.8 (fixed) − 25 (critical fixture) − static = the pressure for friction;
  * the sanitary main runs 20 → 26 → 59 → 88 DFU to the outfall.
  */
-import { DEFAULT_SETTINGS, executeCommand, planCommit, type Command, type ModelState, type RunSegment } from "@permitzip/bim-kernel";
-import { hunterStyleGpm, waterReportOf } from "../src";
+import { DEFAULT_SETTINGS, executeCommand, planCommit, type BimElement, type Command, type ModelState, type RunSegment } from "@permitzip/bim-kernel";
+import { PLUMBING_SETTINGS_NAME, flowTestSupplyPsi, hunterStyleGpm, waterReportOf } from "../src";
 import { sampleMarketLoadPointCommand, sampleMarket } from "../../bim-kernel/__tests__/fixtures/sample-market";
 import { builtinCalcRegistry } from "@permitzip/bim-calc";
 import { hunterChart, isAutoSizeExempt, planAutoSize, plumbingAdoptionFrom, systemsTouched, type PipeSystemSizing } from "../src";
@@ -235,5 +235,96 @@ describe("Hunter curve chart", () => {
       { systemId: "sys-hw", systemName: "Domestic Hot Water", curveId: "ashrae_a", wsfu: 15.75, gpm: 30.9 },
     ]);
     expect(chart.missing).toEqual([]);
+  });
+});
+
+describe("fixture flow ceiling edge cases (typical groups and root flow cap)", () => {
+  const FT = 304.8;
+  const IN = 25.4;
+  const copper = (inches: number) => ({ shape: "pipe" as const, nominalMm: inches * IN, material: "copper" as const });
+  const lavEntry = { designator: "LAV", trade: "plumbing" as const, description: "Hand sink", quantities: { wsfu_cold: 1 } };
+
+  it("caps root peakGpm and hydrant flow-test supply pressure at the fixture ceiling on Curve A", () => {
+    let m: ModelState = { modelId: "small-cw", revision: 0 as ModelState["revision"], elements: {}, connections: [], settings: DEFAULT_SETTINGS };
+    const flowTest = { staticPsi: 65, residualPsi: 45, testGpm: 300 };
+    m = commit(m, { type: "create_level", levelId: "lvl-1", name: "Level 1", elevationMm: 0 });
+    m = commit(m, { type: "save_connection_type", entry: lavEntry });
+    m = commit(m, {
+      type: "save_catalog_entry",
+      entry: { type: "plumbing_settings", name: PLUMBING_SETTINGS_NAME, sizingMode: "check", buildingType: "restaurant", flowTests: { "sys-cw": flowTest } },
+    });
+    m = commit(m, {
+      type: "route_run",
+      idPrefix: "cw",
+      levelId: "lvl-1",
+      domain: "pipe",
+      size: copper(0.75),
+      elevationMm: 2 * FT,
+      system: { id: "sys-cw", kind: "domestic_cold_water", name: "Cold Water" },
+      points: [{ x: 0, y: 0 }, { x: 20 * FT, y: 0 }],
+    });
+    m = commit(m, { type: "set_system_design", systemId: "sys-cw", design: { pipe: { demandCurve: "ashrae_a", minFixturePressurePsi: 15 } } });
+    m = commit(m, { type: "create_load_point", points: [{ hostId: "cw-s1", port: "end", connectionType: "LAV", mark: "L-1" }] });
+
+    const rep = waterReportOf(m.elements, "sys-cw");
+    expect(rep).not.toBeNull();
+    // 1 WSFU on Curve A is > 20 gpm, but the single fixture's ceiling caps root peakGpm well below Curve A.
+    const cappedGpm = hunterStyleGpm(1);
+    expect(rep!.peakGpm).toBeCloseTo(cappedGpm, 1);
+    expect(rep!.peakGpm).toBeLessThan(3);
+    expect(rep!.flowTest).toBeDefined();
+    const expectedSupply = flowTestSupplyPsi(flowTest, cappedGpm, 2).availableAtDesignPsi;
+    expect(rep!.supplyPsi).toBeCloseTo(expectedSupply, 2);
+  });
+
+  it("multiplies fixture flow ceilings across typical-group boundaries so a trunk serving 24 copies is not capped at one unit", () => {
+    let m: ModelState = { modelId: "typ-cw", revision: 0 as ModelState["revision"], elements: {}, connections: [], settings: DEFAULT_SETTINGS };
+    m = commit(m, { type: "create_level", levelId: "lvl-1", name: "Level 1", elevationMm: 0 });
+    m = commit(m, { type: "save_connection_type", entry: lavEntry });
+    m = commit(m, { type: "save_catalog_entry", entry: { type: "plumbing_settings", name: PLUMBING_SETTINGS_NAME, sizingMode: "check", buildingType: "restaurant" } });
+    // Main outside the typical group feeding a branch inside the 24-instance typical group.
+    m = commit(m, {
+      type: "route_run",
+      idPrefix: "main",
+      levelId: "lvl-1",
+      domain: "pipe",
+      size: copper(2),
+      elevationMm: 2 * FT,
+      system: { id: "sys-cw", kind: "domestic_cold_water", name: "Cold Water" },
+      points: [{ x: 0, y: 0 }, { x: 20 * FT, y: 0 }],
+    });
+    m = commit(m, { type: "set_system_design", systemId: "sys-cw", design: { pipe: { demandCurve: "ashrae_a", supplyPressurePsi: 60, minFixturePressurePsi: 15 } } });
+    m = commit(m, {
+      type: "route_run",
+      idPrefix: "unit",
+      levelId: "lvl-1",
+      domain: "pipe",
+      size: copper(0.75),
+      elevationMm: 2 * FT,
+      system: { id: "sys-cw", kind: "domestic_cold_water", name: "Cold Water" },
+      points: [{ x: 10 * FT, y: 10 * FT }, { x: 10 * FT, y: 0 }],
+      to: { kind: "run_branch", segmentId: "main-s1" },
+    });
+    m = commit(m, { type: "create_load_point", points: [{ hostId: "unit-s1", port: "start", connectionType: "LAV", mark: "L-1" }] });
+    const lpId = Object.keys(m.elements).find((k) => m.elements[k]?.kind === "load_point")!;
+    const copies = Array.from({ length: 23 }, (_, i) => ({ id: `g-unit:${i + 2}`, mark: String(i + 2).padStart(3, "0"), offset: { x: (i + 1) * 6000, y: 0 }, rotationDeg: 0 }));
+    const groupEl = {
+      id: "g-unit",
+      kind: "organization",
+      entry: { type: "group", name: "Typical Unit 001", color: "#336699", description: "", locked: false, defaultVisibility: "show", order: 1, typical: { label: "Unit", mark: "001", basePoint: { x: 10 * FT, y: 0 }, copies } },
+    } as unknown as BimElement;
+    const elements: Record<string, BimElement> = {
+      ...m.elements,
+      "g-unit": groupEl,
+      "unit-s1": { ...m.elements["unit-s1"]!, groupId: "g-unit" } as BimElement,
+      [lpId]: { ...m.elements[lpId]!, groupId: "g-unit" } as BimElement,
+    };
+
+    const rep = waterReportOf(elements, "sys-cw");
+    expect(rep).not.toBeNull();
+    // 24 instances * 1 WSFU = 24 WSFU on Curve A (~37.7 gpm), well below 24 * 2 gpm = 48 gpm — must NOT be capped at 2 gpm!
+    expect(rep!.peakGpm).toBeGreaterThan(30);
+    const mainSeg = rep!.segments.find((s) => s.elementId === "main-s1");
+    expect(mainSeg?.gpm).toBeGreaterThan(30);
   });
 });

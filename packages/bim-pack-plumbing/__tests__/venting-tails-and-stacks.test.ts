@@ -80,6 +80,21 @@ describe("stack-vent-check: a fixture's tail is not a stack", () => {
     expect(findings.some((f) => f.code === "stack_vent_too_many_stories" && /3"/.test(f.message))).toBe(true);
     expect(findings.some((f) => /1¼"|1\.25"/.test(f.message))).toBe(false);
   });
+
+  it("a short shared vertical drain receiving a second fixture's branch mid-stack is still checked as a stack", () => {
+    const b = new TestBuilding();
+    // 5 ft (< 1.8 m) vertical 1-1/4" drain with lav-1 at its top and a horizontal exit at -5 ft.
+    b.ok({ type: "place_part", partId: "lav-1", typeId: "pt-lav", partType: fixtureType("Lavatory", 2, 1.25), levelId: "lvl-1", position: { x: 0, y: 0 }, offsetMm: 0, rotationDeg: 0, mark: "L-1", values: {} });
+    b.ok({ type: "route_run", idPrefix: "stk", levelId: "lvl-1", domain: "pipe", size: PVC(1.25), elevationMm: -5 * FT, system: SAN, from: { kind: "part", partId: "lav-1", connectorId: "waste" }, points: [{ x: 0, y: 0, elevationMm: -5 * FT }, { x: 10 * FT, y: 0, elevationMm: -5 * FT }] });
+    const vert = elementsOfKind(b.head.elements, "run_segment").find((s) => s.id.startsWith("stk-") && Math.abs(s.end.z - s.start.z) > 3 * FT);
+    expect(vert).toBeDefined();
+    // Second fixture branch tees into the middle of that short vertical drain.
+    b.ok({ type: "place_part", partId: "lav-2", typeId: "pt-lav", levelId: "lvl-1", position: { x: 4 * FT, y: 0 }, offsetMm: 0, rotationDeg: 0, mark: "L-2", values: {} });
+    b.ok({ type: "route_run", idPrefix: "br2", levelId: "lvl-1", domain: "pipe", size: PVC(1.25), elevationMm: -2.5 * FT, system: SAN, from: { kind: "part", partId: "lav-2", connectorId: "waste" }, points: [{ x: 4 * FT, y: 0, elevationMm: -2.5 * FT }, { x: 0, y: 0, elevationMm: -2.5 * FT }], to: { kind: "run_branch", segmentId: vert!.id } });
+
+    const findings = checkStackVenting(b.head);
+    expect(findings.some((f) => f.code === "stack_vent_over_dfu" && f.anchorId === vert!.id)).toBe(true);
+  });
 });
 
 describe("island-vent-check: a vent stack going on down to the floor below is not an island loop", () => {
@@ -93,5 +108,47 @@ describe("island-vent-check: a vent stack going on down to the floor below is no
     b.ok({ type: "route_run", idPrefix: "wcv", levelId: "lvl-2", domain: "pipe", size: PVC(1.25), elevationMm: 4.5 * FT, system: VENT, from: { kind: "part", partId: "wc-2", connectorId: "v" }, points: [{ x: 5 * FT, y: 0, elevationMm: 4.5 * FT }, { x: 0, y: 0, elevationMm: 4.5 * FT }], to: { kind: "run_branch", segmentId: "vs-s2" } });
 
     expect(checkIslandVenting(b.head)).toEqual([]);
+  });
+
+  it("an explicitly tagged island sink still finds a cleanout downstream past the above-rim vent crown", () => {
+    const b = new TestBuilding();
+    const cleanoutType: PartTypeDefinition = {
+      familyName: "Line Cleanout",
+      typeName: '2"',
+      category: "pipe_accessory",
+      typeParams: [],
+      typeValues: {},
+      instanceParams: [],
+      tagFields: ["mark"],
+      connectors: [
+        { id: "in", label: "In", domain: "pipe", systemKind: "vent", position: [0, 0, 0], direction: [-1, 0, 0], shape: "round", diameter: 2 * IN, flowDirection: "both" },
+      ],
+      geometry: [{ kind: "box", center: [0, 0, 0], size: [150, 150, 150] }],
+      symbol: [{ kind: "rect", center: [0, 0], size: [150, 150] }],
+      source: { kind: "builtin", libraryVersion: "test" },
+    };
+    b.ok({ type: "place_part", partId: "ks-isl", typeId: "pt-ks", partType: fixtureType("Kitchen Island Sink", 2, 2), levelId: "lvl-1", position: { x: 0, y: 0 }, offsetMm: 0, rotationDeg: 0, mark: "KS-1", values: {} });
+    b.ok({ type: "route_run", idPrefix: "ks-d", levelId: "lvl-1", domain: "pipe", size: PVC(2), elevationMm: -2 * FT, system: SAN, from: { kind: "part", partId: "ks-isl", connectorId: "waste" }, points: [{ x: 10 * FT, y: 0, elevationMm: -2 * FT }] });
+    // Place cleanout 20 ft away (outside the 6 ft proximity fallback) on the return/foot vent past the > 6 in. above-rim loop crown.
+    b.ok({ type: "place_part", partId: "co-ret", typeId: "pt-co", partType: cleanoutType, levelId: "lvl-1", position: { x: 20 * FT, y: 0 }, offsetMm: -2 * FT, rotationDeg: 0, mark: "CO-1", values: {} });
+    b.ok({
+      type: "route_run",
+      idPrefix: "ks-v",
+      levelId: "lvl-1",
+      domain: "pipe",
+      size: PVC(2),
+      elevationMm: 4 * FT,
+      system: VENT,
+      from: { kind: "part", partId: "ks-isl", connectorId: "v" },
+      points: [
+        { x: 0, y: 0, elevationMm: 4 * FT },
+        { x: 12 * FT, y: 0, elevationMm: 4 * FT },
+        { x: 12 * FT, y: 0, elevationMm: -2 * FT },
+      ],
+      to: { kind: "part", partId: "co-ret", connectorId: "in" },
+    });
+
+    const findings = checkIslandVenting(b.head);
+    expect(findings.some((f) => f.code === "island_vent_cleanout_missing")).toBe(false);
   });
 });

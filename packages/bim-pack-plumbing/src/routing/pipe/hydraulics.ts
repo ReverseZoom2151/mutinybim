@@ -580,7 +580,15 @@ export function fixtureFlowCeilings(elements: Elements, lw: Pick<PipeLoadWalk, "
     const name = own > 0 ? fixtureNameOf(elements, n) : null;
     const row = name ? findFixtureRow(ipcTables.TABLE_604_3, name) : null;
     const mine = own > SINGLE_FIXTURE_MAX_WSFU && !row ? Number.POSITIVE_INFINITY : own > 0 ? (row?.gpm ?? hunterStyleGpm(own)) : 0;
-    most.set(n, mine + (lw.walk.children.get(n) ?? []).reduce((sum, k) => sum + (most.get(k) ?? 0), 0));
+    most.set(
+      n,
+      mine +
+        (lw.walk.children.get(n) ?? []).reduce((sum, k) => {
+          const child = most.get(k) ?? 0;
+          const factor = typicalEdgeFactor(elements, k, n);
+          return sum + (factor === 1 ? child : child * factor);
+        }, 0),
+    );
   }
   return most;
 }
@@ -1154,7 +1162,7 @@ function pressureWalk(
   };
 
   // Water supply pressure: hydrant/service flow test curve at peak GPM when provided, else system supplyPressurePsi.
-  const peakAtRoot = ctx.toFlow(effectiveLoad(walk.root));
+  const peakAtRoot = flowOf(effectiveLoad(walk.root), ceilingOf(walk.root));
   const waterFlowTest = service === "water" && !isDhwr ? resolveWaterFlowTest(elements, system, design) : null;
   const flowTestResult = waterFlowTest ? flowTestSupplyPsi(waterFlowTest, peakAtRoot, rootElevationFt) : undefined;
   if (flowTestResult?.extrapolated) {
@@ -1277,8 +1285,13 @@ function pressureWalk(
         let len = len0;
         let z = entryWorldZ;
         let zoneIn = zoneIn0;
-        // ceilingFrom[i]: what the fixtures beyond the i-th exit on this side can draw at once.
-        const ceilingFrom = side.map((_, i) => side.slice(i).reduce((sum, e) => sum + ceilingOf(e.k), 0));
+        // ceilingFrom[i]: what the fixtures beyond the i-th exit on this side can draw at once (with typical multiplicity across group edges).
+        const edgeCeiling = (k: RunGraphNode): number => {
+          const c = ceilingOf(k);
+          const factor = typicalEdgeFactor(elements, k, n);
+          return factor === 1 ? c : c * factor;
+        };
+        const ceilingFrom = side.map((_, i) => side.slice(i).reduce((sum, e) => sum + edgeCeiling(e.k), 0));
         for (const [i, e] of side.entries()) {
           const lenMm = Math.abs(e.s - pos);
           const flow = isDhwr && dhwrLoopGpm > 0 ? ctx.toFlow(Math.max(remaining, dhwrLoopGpm)) : flowOf(remaining, ceilingFrom[i] ?? Number.POSITIVE_INFINITY);
@@ -1519,7 +1532,7 @@ function pressureWalk(
   const supplyKnown = resolvedSupplyPsi !== undefined;
   if (!isDhwr && !supplyKnown) warnings.push({ elementId: null, message: `${system.name} has no supply pressure set, so fixture pressures are losses below 0 psi at the source; set the supply pressure to get pressures` });
   if (!isDhwr && minPsi === null) warnings.push({ elementId: null, message: "Set the pressure the critical fixture needs to get a pass or fail" });
-  const peak = ctx.toFlow(effectiveLoad(walk.root));
+  const peak = flowOf(effectiveLoad(walk.root), ceilingOf(walk.root));
   const criticalDeviceLoss = critical ? (endDeviceLoss.get(critical.elementId) ?? 0) : deviceLosses.reduce((sum, d) => sum + d.lossPsi, 0);
 
   let dhwrSummary: DhwrLoopSummary | undefined;

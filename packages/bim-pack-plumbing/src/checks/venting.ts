@@ -471,6 +471,13 @@ export function checkIslandVenting(model: Pick<ModelState, "elements">, rulesOve
     const isIslandFixture = taggedIsland || hasLoopVent || ventTaggedIsland;
     if (!isIslandFixture) continue;
 
+    // For confirmed island fixtures, continue cleanout discovery past the 6 in. above-rim cutoff along the return/foot vent.
+    if (!hasCleanoutNearby) {
+      walkLocal(ventSeedNodes, 12, (el) => {
+        if (isCleanoutPart(els, el) || isCleanoutFitting(el)) hasCleanoutNearby = true;
+      });
+    }
+
     // Also inspect local drain segments and nearby cleanout parts (within 6 ft horizontally) for cleanouts (IPC 916.2 / 916.3)
     walkLocal(drainSeedNodes, 6, (el) => {
       if (isCleanoutPart(els, el) || isCleanoutFitting(el)) hasCleanoutNearby = true;
@@ -547,22 +554,37 @@ const STACK_MIN_RISE_MM = 1800;
 function isFixtureTail(els: Elements, group: ReadonlySet<string>, stackSegs: readonly RunSegment[]): boolean {
   let lo = Infinity;
   let hi = -Infinity;
+  const segIds = new Set<string>();
   for (const s of stackSegs) {
+    segIds.add(s.id);
     for (const z of [worldZ(els, s.levelId, s.start.z), worldZ(els, s.levelId, s.end.z)]) {
       lo = Math.min(lo, z);
       hi = Math.max(hi, z);
     }
   }
   if (hi - lo >= STACK_MIN_RISE_MM) return false;
+  // A fixture tail serves only its single originating fixture and receives no other drainage branches.
+  const fixtures = new Set<string>();
+  const externalDrainSegs = new Set<string>();
   for (const id of group) {
+    const el = els[id];
+    if (el?.kind === "run_fitting" && el.host && segIds.has(el.host.segmentId) && (el.fittingType === "wye" || el.fittingType === "tee" || el.fittingType === "tap")) {
+      return false;
+    }
     for (const nb of runNeighbours(els, id)) {
+      if (group.has(nb)) continue;
       const hash = nb.indexOf("#");
-      if (hash < 0) continue;
-      const part = els[nb.slice(0, hash)];
-      if (part?.kind === "part" && isPlumbingFixturePart(els, part)) return true;
+      if (hash >= 0) {
+        const partId = nb.slice(0, hash);
+        const part = els[partId];
+        if (part?.kind === "part" && isPlumbingFixturePart(els, part)) fixtures.add(partId);
+        continue;
+      }
+      const nbEl = els[nb];
+      if (isDrainSegment(els, nbEl)) externalDrainSegs.add(nbEl.id);
     }
   }
-  return false;
+  return fixtures.size === 1 && externalDrainSegs.size <= 1;
 }
 
 /**
