@@ -1,4 +1,4 @@
-import { fingerprintElement, type ElementEntry, type ModelDiff } from "./fingerprint";
+import { fingerprintElement, stableJson, type ElementEntry, type ModelDiff } from "./fingerprint";
 
 /**
  * The mechanical checker: a run's drafted checks (`check_positive`,
@@ -42,14 +42,23 @@ export const ASSERTION_FORMS: readonly string[] = [
   "SELECTOR: CLAUSE or CLAUSE                 (either holds)",
   "SELECTOR: each CLAUSE                      ('each' is the default: a clause holds for every selected element)",
   "SELECTOR: identical to base                (same ids, same fingerprints as the starting model)",
+  "SELECTOR: count OP base count [+|- N]      (against the same selection in the starting model)",
+  "SELECTOR: FIELD OP base                    (each element against its own FIELD in the starting model, e.g. size = base; elements the run added are skipped)",
+  "SELECTOR: FIELD OP revision                (the model's revision at the end)",
+  "SELECTOR: total FIELD OP VALUE [±TOL]      (the sum over the selection, e.g. total plan length >= 12 ft)",
+  "SELECTOR: some CLAUSE                      (at least one selected element holds it; 'each' is the default)",
+  "SELECTOR: reaches SELECTOR2  /  does not reach SELECTOR2   (connected to an element of SELECTOR2 through links, fitting ports, a tap's host or branches, within one system)",
+  "SELECTOR: plan distance to NAME OP VALUE   (from each element's position to NAME's, in plan)",
+  "SELECTOR: FIELD does not contain 'X'  /  FIELD [does not] include[s] VALUE  /  FIELD [does not] match[es] /RE/flags",
+  "SELECTOR: FIELD include[s] KIND where COND ...   (the list holds an element of that selection; members include part where typeId = X)",
   "SELECTOR: CLAUSE; SELECTOR2: CLAUSE        (a second assertion after ';' with its own selector; both must hold)",
   "SELECTOR count OP N                        (no colon; used by check_negative)",
   "NAME unchanged  /  KIND NAME unchanged",
   "ELEMENT-ID.FIELD OP VALUE",
   "SELECTOR := [every] KIND [where COND and COND ...] [on NAME]  |  KIND NAME  |  NAME  |  element of kind KIND",
-  "COND := FIELD OP VALUE [±TOL]  |  FIELD in (A, B)  |  FIELD starts with X  |  FIELD contains 'X'  |  COND or COND",
+  "COND := in base | not in base (the element is, or isn't, in the starting model)  |  FIELD OP VALUE [±TOL]  |  FIELD in (A, B)  |  FIELD count OP N  |  FIELD starts with X  |  FIELD contains 'X'  |  FIELD matches /RE/flags  |  FIELD include[s] VALUE  |  COND or COND",
   "NAME := an element's id, mark, name or number (one element); 'on NAME' matches its level, owner, sheet, host or source",
-  "FIELD := a dotted path (size.diameter, links.w, types[0].type_id); derived: level (the level's name), plan length (a segment's length in plan)",
+  "FIELD := a dotted path (size.diameter, links.w, types[0].type_id); A->B follows the id in A to that element's B (links.w->systemId, viewId->viewType); derived: level (the level's name), plan length (a segment's length in plan), slope (its fall over that length), text (a note's paragraphs), extent.minX|maxX|minY|maxY (of an outline or points); a key with a dot in it (values.opening.sill_mm) is found too",
   "VALUE := N [mm|in|ft|m]  |  'text'  |  bare text  |  [A, B] (a list)  |  true | false; an id field also matches the element's mark, name or number",
   "OP := = | != | >= | <= | > | <",
 ];
@@ -62,7 +71,11 @@ type Value =
   | { readonly t: "num"; readonly n: number; readonly unit: string | null }
   | { readonly t: "str"; readonly s: string }
   | { readonly t: "bool"; readonly b: boolean }
-  | { readonly t: "list"; readonly items: readonly Value[] };
+  | { readonly t: "list"; readonly items: readonly Value[] }
+  /** The same element's value in the starting model. */
+  | { readonly t: "base" }
+  /** The model's revision at the end. */
+  | { readonly t: "revision" };
 
 interface Tol {
   readonly n: number;
@@ -74,6 +87,10 @@ type Cond =
   | { readonly c: "in"; readonly path: string; readonly values: readonly Value[] }
   | { readonly c: "starts"; readonly path: string; readonly prefix: string }
   | { readonly c: "contains"; readonly path: string; readonly part: string }
+  | { readonly c: "matches"; readonly path: string; readonly re: RegExp }
+  | { readonly c: "includes"; readonly path: string; readonly value: Value }
+  | { readonly c: "len"; readonly path: string; readonly op: Op; readonly n: number }
+  | { readonly c: "in_base"; readonly not: boolean }
   | { readonly c: "any"; readonly alts: readonly Cond[] };
 
 interface Selector {
@@ -86,17 +103,23 @@ interface Selector {
 
 type Clause =
   | { readonly c: "count"; readonly op: Op; readonly n: number }
-  | { readonly c: "count_base"; readonly delta: number }
+  | { readonly c: "count_base"; readonly op: Op; readonly delta: number }
   | { readonly c: "field"; readonly path: string; readonly op: Op; readonly value: Value; readonly tol: Tol | null }
+  | { readonly c: "total"; readonly path: string; readonly op: Op; readonly value: Value; readonly tol: Tol | null }
   | { readonly c: "set"; readonly path: string; readonly values: readonly Value[] }
+  | { readonly c: "in"; readonly path: string; readonly values: readonly Value[] }
   | { readonly c: "is_set"; readonly path: string }
   | { readonly c: "absent"; readonly path: string }
   | { readonly c: "len"; readonly path: string; readonly op: Op; readonly n: number }
-  | { readonly c: "includes"; readonly path: string; readonly value: Value }
-  | { readonly c: "text"; readonly path: string; readonly how: "contains" | "starts"; readonly part: string }
+  | { readonly c: "includes"; readonly path: string; readonly value: Value | Selector; readonly not: boolean }
+  | { readonly c: "text"; readonly path: string; readonly how: "contains" | "starts" | "not_contains"; readonly part: string }
+  | { readonly c: "matches"; readonly path: string; readonly re: RegExp; readonly not: boolean }
   | { readonly c: "position"; readonly x: Value; readonly y: Value; readonly tol: Tol | null }
+  | { readonly c: "distance"; readonly name: string; readonly op: Op; readonly value: Value; readonly tol: Tol | null }
+  | { readonly c: "reaches"; readonly target: Selector; readonly not: boolean }
   | { readonly c: "on"; readonly name: string }
   | { readonly c: "identical" }
+  | { readonly c: "some"; readonly clause: Clause }
   | { readonly c: "or"; readonly alts: readonly Clause[] };
 
 export interface Assertion {
@@ -104,9 +127,14 @@ export interface Assertion {
   readonly clauses: readonly Clause[];
 }
 
+/** Kinds an assertion may name even when neither model has one (a negative check on something that must not appear). */
+const COMMON_KINDS = ["part", "part_type", "run_segment", "run_fitting", "level", "wall", "opening", "space", "ceiling", "sheet", "view", "viewport", "drawing_item", "service_link", "mep_system", "determination", "requirement_state", "rule", "grid", "column"];
+
 const UNIT_MM: Readonly<Record<string, number>> = { mm: 1, in: 25.4, ft: 304.8, m: 1000 };
 const OP = String.raw`(!=|>=|<=|=|>|<)`;
-const PATH = String.raw`[A-Za-z_][A-Za-z0-9_]*(?:\[\d+\])*(?:\.[A-Za-z_][A-Za-z0-9_]*(?:\[\d+\])*)*`;
+const SEGS = String.raw`[A-Za-z_][A-Za-z0-9_]*(?:\[\d+\])*(?:\.[A-Za-z_][A-Za-z0-9_]*(?:\[\d+\])*)*`;
+const PATH = String.raw`${SEGS}(?:->${SEGS})*`;
+const REGEX = String.raw`/(.+)/([a-z]*)`;
 const LEAD_WORDS = new Set(["that", "those", "each", "its", "it", "their", "the", "both", "all", "a", "an", "no", "any", "exactly", "if", "for", "every"]);
 
 // ------------------------------------------------------------------ reading the text
@@ -146,7 +174,7 @@ function stripNote(text: string): string {
   let t = text.trim().replace(/\(\s*(±[^)]*)\)/g, "$1");
   for (;;) {
     const m = /^(.*\S)\s*\([^()]*\)$/.exec(t);
-    if (!m?.[1] || /\b(?:position|in)\s*$/.test(m[1])) return t;
+    if (!m?.[1] || /(?:\bposition|[A-Za-z_\]][\w.\]>-]*\s+in)\s*$/.test(m[1])) return t;
     t = m[1].trim();
   }
 }
@@ -157,6 +185,8 @@ export function parseValue(text: string): Value | null {
   const q = /^'(.*)'$|^"(.*)"$/.exec(t);
   if (q) return { t: "str", s: q[1] ?? q[2] ?? "" };
   if (t === "true" || t === "false") return { t: "bool", b: t === "true" };
+  if (t === "base") return { t: "base" };
+  if (t === "revision") return { t: "revision" };
   const list = /^\[(.*)\]$/.exec(t);
   if (list) {
     const items = list[1]?.trim() ? splitTop(list[1], ",").map(parseValue) : [];
@@ -182,7 +212,8 @@ function parseCond(text: string): Cond | null {
     const parsed = alts.map(parseCond);
     return parsed.every((c): c is Cond => c !== null) ? { c: "any", alts: parsed } : null;
   }
-  let m = new RegExp(`^(${PATH}) in \\((.*)\\)$`).exec(t);
+  if (t === "in base" || t === "not in base") return { c: "in_base", not: t !== "in base" };
+  let m =new RegExp(`^(${PATH}) in \\((.*)\\)$`).exec(t);
   if (m?.[1] && m[2] !== undefined) {
     const values = splitTop(m[2], ",").map(parseValue);
     return values.every((v): v is Value => v !== null) ? { c: "in", path: m[1], values } : null;
@@ -191,21 +222,51 @@ function parseCond(text: string): Cond | null {
   if (m?.[1] && m[2]) return { c: "starts", path: m[1], prefix: m[2] };
   m = new RegExp(`^(${PATH}) contains '([^']*)'$`).exec(t);
   if (m?.[1] && m[2] !== undefined) return { c: "contains", path: m[1], part: m[2] };
+  m = new RegExp(`^(${PATH}) matches ${REGEX}$`).exec(t);
+  if (m?.[1] && m[2]) {
+    const re = makeRegex(m[2], m[3]);
+    return re ? { c: "matches", path: m[1], re } : null;
+  }
+  m = new RegExp(`^(${PATH}) count\\s*${OP}\\s*(\\d+)$`).exec(t);
+  if (m?.[1] && m[2] && m[3]) return { c: "len", path: m[1], op: m[2] as Op, n: Number(m[3]) };
+  m = new RegExp(`^(${PATH}) includes? (.+)$`).exec(t);
+  if (m?.[1] && m[2]) {
+    const value = parseValue(m[2]);
+    return value ? { c: "includes", path: m[1], value } : null;
+  }
   m = new RegExp(`^(${PATH})\\s*${OP}\\s*(.+?)(\\s*±.*)?$`).exec(t);
   if (m?.[1] && m[2] && m[3]) {
     const value = parseValue(m[3]);
     const tol = parseTol(m[4]);
-    if (value === null || tol === undefined) return null;
+    if (value === null || tol === undefined || value.t === "base" || value.t === "revision") return null;
     return { c: "cmp", path: m[1], op: m[2] as Op, value, tol };
   }
   return null;
+}
+
+/** What a list must (or must not) include: a selector ("part where typeId = X and ..."), or one value. */
+function includedValue(text: string, kinds: KindSet): Value | Selector | null {
+  const first = /^(?:every |a |an )?(\S+) where /.exec(text.trim());
+  if (first?.[1] && kinds.has(first[1])) {
+    const sel = parseSelector(text.trim().replace(/^(?:a|an) /, ""), kinds);
+    return "unread" in sel ? null : sel;
+  }
+  return parseValue(text);
+}
+
+function makeRegex(source: string, flags: string | undefined): RegExp | null {
+  try {
+    return new RegExp(source, flags ?? "");
+  } catch {
+    return null;
+  }
 }
 
 /** The kinds an assertion may name: those in either model. */
 export type KindSet = ReadonlySet<string>;
 
 function parseSelector(text: string, kinds: KindSet): Selector | { readonly unread: string } {
-  let t = text.trim();
+  let t = stripNote(text);
   if (t.startsWith("every ")) t = t.slice(6).trim();
   const ofKind = /^element of kind (\S+)(.*)$/.exec(t);
   if (ofKind?.[1]) t = `${ofKind[1]}${ofKind[2] ?? ""}`;
@@ -236,21 +297,69 @@ function parseSelector(text: string, kinds: KindSet): Selector | { readonly unre
   return { kind: word, conds: [], on, name: rest, text };
 }
 
-function parseClause(text: string): Clause | null {
+function parseClause(text: string, kinds: KindSet): Clause | null {
   const t = stripNote(text).replace(/^each\s+/, "");
+  // "some" takes the whole rest ("some A or B": one element holds A or B); "reaches" takes a selector, whose conditions may hold "or".
+  let m = /^some (.+)$/.exec(t);
+  if (m?.[1]) {
+    const clause = parseClause(m[1], kinds);
+    return clause ? { c: "some", clause } : null;
+  }
+  m = /^(does not reach|reaches) (.+)$/.exec(t);
+  if (m?.[1] && m[2]) {
+    const target = parseSelector(m[2], kinds);
+    return "unread" in target ? null : { c: "reaches", target, not: m[1] !== "reaches" };
+  }
+  // A list that holds an element of a selection: the selection's conditions may hold "or".
+  m = new RegExp(`^(${PATH}) ((?:does|do) not include|includes?) ((?:a |an )?\\S+ where .+)$`).exec(t);
+  if (m?.[1] && m[2] && m[3] && kinds.has((m[3].replace(/^(?:a|an) /, "").split(" ")[0]) as string)) {
+    const value = includedValue(m[3], kinds);
+    return value ? { c: "includes", path: m[1], value, not: !m[2].startsWith("include") } : null;
+  }
   const alts = splitTop(t, " or ");
   if (alts.length > 1) {
-    const parsed = alts.map(parseClause);
+    const parsed = alts.map((a) => parseClause(a, kinds));
     return parsed.every((c): c is Clause => c !== null) ? { c: "or", alts: parsed } : null;
   }
-  let m = new RegExp(`^count\\s*${OP}\\s*(\\d+)$`).exec(t);
+  m = new RegExp(`^(${PATH}) in \\((.*)\\)$`).exec(t);
+  if (m?.[1] && m[2] !== undefined) {
+    const values = splitTop(m[2], ",").map(parseValue);
+    return values.every((v): v is Value => v !== null) ? { c: "in", path: m[1], values } : null;
+  }
+  m = new RegExp(`^count\\s*${OP}\\s*(\\d+)$`).exec(t);
   if (m?.[1] && m[2]) return { c: "count", op: m[1] as Op, n: Number(m[2]) };
-  m = /^count = base count(?:\s*([+-])\s*(\d+))?$/.exec(t);
-  if (m) return { c: "count_base", delta: m[1] ? (m[1] === "-" ? -1 : 1) * Number(m[2]) : 0 };
-  if (t === "count identical to base") return { c: "count_base", delta: 0 };
+  m = new RegExp(`^count\\s*${OP}\\s*base count(?:\\s*([+-])\\s*(\\d+))?$`).exec(t);
+  if (m?.[1]) return { c: "count_base", op: m[1] as Op, delta: m[2] ? (m[2] === "-" ? -1 : 1) * Number(m[3]) : 0 };
+  if (t === "count identical to base") return { c: "count_base", op: "=", delta: 0 };
   if (t === "identical to base") return { c: "identical" };
+  m = new RegExp(`^total (${PATH}|plan length)\\s*${OP}\\s*(.+?)(\\s*±.*)?$`).exec(t);
+  if (m?.[1] && m[2] && m[3]) {
+    const value = parseValue(m[3]);
+    const tol = parseTol(m[4]);
+    if (value?.t !== "num" || tol === undefined) return null;
+    return { c: "total", path: m[1] === "plan length" ? "plan_length" : m[1], op: m[2] as Op, value, tol };
+  }
+  m = new RegExp(`^plan distance to (.+?)\\s*${OP}\\s*(.+?)(\\s*±.*)?$`).exec(t);
+  if (m?.[1] && m[2] && m[3]) {
+    const value = parseValue(m[3]);
+    const tol = parseTol(m[4]);
+    if (value?.t !== "num" || tol === undefined) return null;
+    return { c: "distance", name: m[1].trim(), op: m[2] as Op, value, tol };
+  }
   m = new RegExp(`^(${PATH}) contains '([^']*)'$`).exec(t);
   if (m?.[1] && m[2] !== undefined) return { c: "text", path: m[1], how: "contains", part: m[2] };
+  m = new RegExp(`^(${PATH}) does not contain '([^']*)'$`).exec(t);
+  if (m?.[1] && m[2] !== undefined) return { c: "text", path: m[1], how: "not_contains", part: m[2] };
+  m = new RegExp(`^(${PATH}) (matches|does not match) ${REGEX}$`).exec(t);
+  if (m?.[1] && m[2] && m[3]) {
+    const re = makeRegex(m[3], m[4]);
+    return re ? { c: "matches", path: m[1], re, not: m[2] !== "matches" } : null;
+  }
+  m = new RegExp(`^(${PATH}) (?:does|do) not include (.+)$`).exec(t);
+  if (m?.[1] && m[2]) {
+    const value = includedValue(m[2], kinds);
+    return value ? { c: "includes", path: m[1], value, not: true } : null;
+  }
   m = new RegExp(`^(${PATH}) starts with (\\S+)$`).exec(t);
   if (m?.[1] && m[2]) return { c: "text", path: m[1], how: "starts", part: m[2] };
   m = /^on (.+)$/.exec(t);
@@ -263,8 +372,8 @@ function parseClause(text: string): Clause | null {
   if (m?.[1] && m[2] && m[3]) return { c: "len", path: m[1], op: m[2] as Op, n: Number(m[3]) };
   m = new RegExp(`^(${PATH}) includes? (.+)$`).exec(t);
   if (m?.[1] && m[2]) {
-    const value = parseValue(m[2]);
-    return value ? { c: "includes", path: m[1], value } : null;
+    const value = includedValue(m[2], kinds);
+    return value ? { c: "includes", path: m[1], value, not: false } : null;
   }
   m = /^position \(([^,()]+),\s*([^,()]+)\)\s*(±.*)?$/.exec(t);
   if (m?.[1] && m[2]) {
@@ -274,7 +383,7 @@ function parseClause(text: string): Clause | null {
     return x && y && tol !== undefined ? { c: "position", x, y, tol } : null;
   }
   const plan = /^plan length\s*(.*)$/.exec(t);
-  if (plan) return parseClause(`plan_length ${plan[1] ?? ""}`.replace(/^plan_length (?![!<>=])/, "plan_length = "));
+  if (plan) return parseClause(`plan_length ${plan[1] ?? ""}`.replace(/^plan_length (?![!<>=])/, "plan_length = "), kinds);
   m = new RegExp(`^(${PATH})s = \\{(.*)\\}$`).exec(t);
   if (m?.[1] && m[2] !== undefined) {
     const values = splitTop(m[2], ",").map(parseValue);
@@ -318,7 +427,7 @@ export function parseAssertion(text: string, kinds: KindSet): Assertion | { read
   if ("unread" in selector) return selector;
   const clauses: Clause[] = [];
   for (const part of splitTop(right.join(": "), ";").flatMap((s) => splitTop(s, ","))) {
-    const clause = parseClause(part);
+    const clause = parseClause(part, kinds);
     if (!clause) return { unread: `the clause "${part}" isn't one this checker reads` };
     clauses.push(clause);
   }
@@ -331,7 +440,8 @@ export function parseAssertions(text: string, kinds: KindSet): Assertion[] | { r
   for (const piece of splitTop(text.trim(), ";")) {
     const colon = splitTop(piece, ": ");
     const head = colon.length > 1 ? parseSelector(colon[0] as string, kinds) : null;
-    const ownSelector = head !== null && !("unread" in head) && head.kind !== null;
+    // A piece is its own assertion when it starts with a kind ("sheet A-202: ...") or with one name ("run-668bdf2502a3f2f6-s1: ...").
+    const ownSelector = head !== null && !("unread" in head) && (head.kind !== null || /^\S+$/.test((colon[0] as string).trim()));
     if (groups.length === 0 || ownSelector) groups.push(piece);
     else groups[groups.length - 1] += `; ${piece}`;
   }
@@ -348,6 +458,23 @@ export function parseAssertions(text: string, kinds: KindSet): Assertion[] | { r
 
 export interface ModelInput {
   readonly elements?: unknown;
+  readonly revision?: unknown;
+}
+
+/** The ids an element is joined to: its links, its fittings' port links, a tap's host segment, a segment's branches. */
+function joinedIds(el: El): string[] {
+  const out: string[] = [];
+  const add = (v: unknown) => {
+    if (typeof v === "string") out.push(v);
+    else if (v && typeof v === "object" && typeof (v as { elementId?: unknown }).elementId === "string") out.push((v as { elementId: string }).elementId);
+  };
+  const links = el.links;
+  if (links && typeof links === "object") for (const v of Object.values(links)) add(v);
+  if (Array.isArray(el.ports)) for (const p of el.ports as { link?: unknown }[]) add(p?.link);
+  const host = el.host as { segmentId?: unknown } | undefined;
+  add(host?.segmentId);
+  if (Array.isArray(el.branches)) for (const b of el.branches) add(b);
+  return out;
 }
 
 function elementList(model: ModelInput | null): El[] {
@@ -356,16 +483,66 @@ function elementList(model: ModelInput | null): El[] {
   return els && typeof els === "object" ? (Object.values(els) as El[]) : [];
 }
 
+const DERIVED = new Set(["level", "plan_length", "slope", "text", "extent"]);
+
 const REF_FIELDS = ["levelId", "placement.levelId", "ownerId", "sheetId", "hostId", "host.elementId", "source.elementId", "viewId"];
 
 export class ModelView {
   readonly elements: readonly El[];
   readonly byId = new Map<string, El>();
   readonly kinds: Set<string>;
+  readonly revision: number | null;
+  private graph: Map<string, Set<string>> | null = null;
   constructor(model: ModelInput | null) {
     this.elements = elementList(model);
     for (const e of this.elements) if (typeof e.id === "string") this.byId.set(e.id, e);
     this.kinds = new Set(this.elements.map((e) => String(e.kind)));
+    this.revision = typeof model?.revision === "number" ? model.revision : null;
+  }
+  /**
+   * Every element connected to `id` (not itself), following joins both ways
+   * and staying in one system: a walk that has entered a segment or fitting of
+   * one system doesn't step into one of another (RTU-1 joins supply and return;
+   * a water heater joins gas and flue).
+   */
+  reachable(id: string): Set<string> {
+    if (!this.graph) {
+      const g = new Map<string, Set<string>>();
+      const edge = (a: string, b: string) => {
+        if (!g.has(a)) g.set(a, new Set());
+        g.get(a)?.add(b);
+      };
+      for (const e of this.elements) {
+        if (typeof e.id !== "string") continue;
+        for (const other of joinedIds(e)) {
+          if (!this.byId.has(other) || other === e.id) continue;
+          edge(e.id, other);
+          edge(other, e.id);
+        }
+      }
+      this.graph = g;
+    }
+    const systemOf = (at: string): string | null => {
+      const s = this.byId.get(at)?.systemId;
+      return typeof s === "string" ? s : null;
+    };
+    const reached = new Set<string>();
+    const visited = new Set<string>();
+    const queue: [string, string | null][] = [[id, systemOf(id)]];
+    while (queue.length > 0) {
+      const [at, system] = queue.pop() as [string, string | null];
+      for (const next of this.graph.get(at) ?? []) {
+        const own = systemOf(next);
+        if (own !== null && system !== null && own !== system) continue;
+        const state = `${next}\u0000${own ?? system ?? ""}`;
+        if (visited.has(state)) continue;
+        visited.add(state);
+        reached.add(next);
+        queue.push([next, own ?? system]);
+      }
+    }
+    reached.delete(id);
+    return reached;
   }
   /** What a person may call an element: its id, mark, name, number. */
   names(el: El | undefined): string[] {
@@ -379,18 +556,63 @@ export class ModelView {
 
 function rawPath(el: unknown, path: string): unknown {
   let cur: unknown = el;
-  for (const part of path.split(".")) {
-    const m = /^([^[]+)((?:\[\d+\])*)$/.exec(part);
+  const parts = path.split(".");
+  for (let i = 0; i < parts.length; i++) {
+    // A key may hold a dot itself (values["opening.sill_mm"]): try the longer keys when the short one isn't there.
+    const obj = cur && typeof cur === "object" ? (cur as Record<string, unknown>) : undefined;
+    let m = /^([^[]+)((?:\[\d+\])*)$/.exec(parts[i] as string);
+    if (obj && m?.[1] && !(m[1] in obj)) {
+      for (let j = i + 1; j < parts.length; j++) {
+        const longer = /^([^[]+)((?:\[\d+\])*)$/.exec(parts.slice(i, j + 1).join("."));
+        if (longer?.[1] && longer[1] in obj) {
+          m = longer;
+          i = j;
+          break;
+        }
+      }
+    }
     if (!m?.[1]) return undefined;
-    cur = cur && typeof cur === "object" ? (cur as Record<string, unknown>)[m[1]] : undefined;
+    cur = obj ? obj[m[1]] : undefined;
     for (const idx of (m[2] ?? "").match(/\d+/g) ?? []) cur = Array.isArray(cur) ? cur[Number(idx)] : undefined;
     if (cur === undefined) return undefined;
   }
   return cur;
 }
 
-/** A field, with the derived ones: `level` (the level's name) and `plan_length` (a segment's length in plan, mm). */
+/** The text of a note: its paragraphs' runs, one paragraph a line. */
+function noteText(el: El): string | undefined {
+  const paragraphs = (el.note as { paragraphs?: unknown } | undefined)?.paragraphs;
+  if (!Array.isArray(paragraphs)) return undefined;
+  const line = (p: unknown) => {
+    const runs = (p as { runs?: unknown } | null)?.runs;
+    return Array.isArray(runs) ? runs.map((r) => (typeof (r as { text?: unknown })?.text === "string" ? (r as { text: string }).text : "")).join("") : "";
+  };
+  return paragraphs.map(line).join("\n");
+}
+
+/** The plan extent of an element's outline or points: minX, maxX, minY, maxY. */
+function extentOf(el: El): Record<string, number> | undefined {
+  const pts = [el.outline, (el.bounds as { outline?: unknown } | undefined)?.outline, el.points].find((v) => Array.isArray(v) && v.length > 0) as { x?: unknown; y?: unknown }[] | undefined;
+  if (!pts || pts.some((p) => typeof p?.x !== "number" || typeof p.y !== "number")) return undefined;
+  const xs = pts.map((p) => p.x as number);
+  const ys = pts.map((p) => p.y as number);
+  return { minX: Math.min(...xs), maxX: Math.max(...xs), minY: Math.min(...ys), maxY: Math.max(...ys) };
+}
+
+/**
+ * A field, with the derived ones: `level` (the level's name), `plan_length`
+ * (a segment's length in plan, mm), `slope` (a segment's fall over its length
+ * in plan), `text` (a note's paragraphs) and `extent.minX|maxX|minY|maxY` (of
+ * an outline or points).
+ */
 function fieldOf(view: ModelView, el: El, path: string): unknown {
+  const hop = path.indexOf("->");
+  if (hop >= 0) {
+    const ref = fieldOf(view, el, path.slice(0, hop));
+    const id = typeof ref === "string" ? ref : ref && typeof ref === "object" ? (ref as { elementId?: unknown }).elementId : undefined;
+    const next = typeof id === "string" ? view.byId.get(id) : undefined;
+    return next ? fieldOf(view, next, path.slice(hop + 2)) : undefined;
+  }
   const direct = rawPath(el, path);
   if (direct !== undefined) return direct;
   if (path === "level") {
@@ -398,11 +620,17 @@ function fieldOf(view: ModelView, el: El, path: string): unknown {
     const level = typeof id === "string" ? view.byId.get(id) : undefined;
     return typeof level?.name === "string" ? level.name : undefined;
   }
-  if (path === "plan_length") {
-    const s = el.start as { x?: number; y?: number } | undefined;
-    const e = el.end as { x?: number; y?: number } | undefined;
-    if (typeof s?.x === "number" && typeof s.y === "number" && typeof e?.x === "number" && typeof e.y === "number") return Math.hypot(e.x - s.x, e.y - s.y);
+  if (path === "plan_length" || path === "slope") {
+    const s = el.start as { x?: number; y?: number; z?: number } | undefined;
+    const e = el.end as { x?: number; y?: number; z?: number } | undefined;
+    if (typeof s?.x === "number" && typeof s.y === "number" && typeof e?.x === "number" && typeof e.y === "number") {
+      const run = Math.hypot(e.x - s.x, e.y - s.y);
+      if (path === "plan_length") return run;
+      if (typeof s.z === "number" && typeof e.z === "number" && run > 0) return Math.abs(e.z - s.z) / run;
+    }
   }
+  if (path === "text") return noteText(el);
+  if (path.startsWith("extent.")) return extentOf(el)?.[path.slice(7)];
   return undefined;
 }
 
@@ -440,6 +668,7 @@ function numberCmp(actual: number, op: Op, expected: number, tol: number): boole
 }
 
 function compare(view: ModelView, actual: unknown, op: Op, expected: Value, tol: Tol | null): Cmp {
+  if (expected.t === "base" || expected.t === "revision") return { cannot: `"${expected.t}" is read only as a clause's value` };
   if (expected.t === "num") {
     if (typeof actual !== "number") return typeof actual === "string" && actual.trim() !== "" && !Number.isNaN(Number(actual)) ? compare(view, Number(actual), op, expected, tol) : { cannot: `the field holds ${JSON.stringify(actual)?.slice(0, 60)}, not a number` };
     const e = toMm(expected);
@@ -471,16 +700,24 @@ function isEmpty(v: unknown): boolean {
 
 /** True when no element of this kind, before or after, has the field: the assertion names a field the kind doesn't have. */
 function unknownField(views: readonly ModelView[], kind: string | null, path: string): boolean {
-  const root = path.split(/[.[]/)[0] as string;
-  if (root === "level" || root === "plan_length") return false;
-  return views.every((v) => v.elements.filter((e) => kind === null || e.kind === kind).every((e) => rawPath(e, root) === undefined));
+  const root = path.split(/[.[]|->/)[0] as string;
+  if (DERIVED.has(root)) return false;
+  const els = views.flatMap((v) => v.elements.filter((e) => kind === null || e.kind === kind));
+  // No element of the kind in either model (a negative check on something that must not appear): nothing to say the field is wrong.
+  return els.length > 0 && els.every((e) => rawPath(e, root) === undefined);
 }
 
 function onName(view: ModelView, el: El, name: string): boolean {
-  return REF_FIELDS.some((f) => {
+  const direct = REF_FIELDS.some((f) => {
     const v = rawPath(el, f);
     return typeof v === "string" && view.names(view.byId.get(v)).includes(name);
   });
+  if (direct) return true;
+  // An opening is on its host wall's level.
+  const host = rawPath(el, "hostId") ?? rawPath(el, "host.elementId");
+  const hostEl = typeof host === "string" ? view.byId.get(host) : undefined;
+  const level = hostEl ? (rawPath(hostEl, "levelId") ?? rawPath(hostEl, "placement.levelId")) : undefined;
+  return typeof level === "string" && view.names(view.byId.get(level)).includes(name);
 }
 
 interface Selection {
@@ -488,7 +725,8 @@ interface Selection {
   readonly unread?: string;
 }
 
-function select(view: ModelView, sel: Selector, other: ModelView): Selection {
+/** The selected elements of `view`; `other` is the other model, `starting` the starting one (for `in base`). */
+function select(view: ModelView, sel: Selector, other: ModelView, starting: ModelView): Selection {
   let els: El[];
   if (sel.name !== null) {
     els = view.named(sel.name, sel.kind);
@@ -497,17 +735,21 @@ function select(view: ModelView, sel: Selector, other: ModelView): Selection {
   } else els = view.elements.filter((e) => e.kind === sel.kind);
   for (const cond of sel.conds) {
     const leaves = cond.c === "any" ? cond.alts : [cond];
-    const missing = leaves.find((l) => l.c !== "any" && unknownField([view, other], sel.kind, l.path));
-    if (missing && missing.c !== "any") return { els: [], unread: `no ${sel.kind ?? "element"} has a field ${missing.path}` };
+    const missing = leaves.find((l) => l.c !== "any" && l.c !== "in_base" && unknownField([view, other], sel.kind, l.path));
+    if (missing && missing.c !== "any" && missing.c !== "in_base") return { els: [], unread: `no ${sel.kind ?? "element"} has a field ${missing.path}` };
     let cannot: string | null = null;
     let comparable = false;
     const holds = (e: El, c: Cond): boolean => {
       if (c.c === "any") return c.alts.some((a) => holds(e, a));
+      if (c.c === "in_base") return starting.byId.has(String(e.id)) !== c.not;
       const actual = fieldOf(view, e, c.path);
       if (actual !== undefined) comparable = true;
       if (c.c === "in") return c.values.some((v) => { const r = compare(view, actual, "=", v, null); return "ok" in r && r.ok; });
       if (c.c === "starts") return typeof actual === "string" && actual.startsWith(c.prefix);
       if (c.c === "contains") return typeof actual === "string" && actual.includes(c.part);
+      if (c.c === "matches") return typeof actual === "string" && c.re.test(actual);
+      if (c.c === "len") return Array.isArray(actual) && numberCmp(actual.length, c.op, c.n, 0);
+      if (c.c === "includes") return Array.isArray(actual) && actual.some((item) => { const r = compare(view, item, "=", c.value, null); return "ok" in r && r.ok; });
       const r = compare(view, actual, c.op, c.value, c.tol);
       if ("cannot" in r && actual !== undefined) cannot = r.cannot;
       return "ok" in r && r.ok;
@@ -536,13 +778,38 @@ function evalClause(view: ModelView, base: ModelView, sel: Selector, picked: rea
     case "count":
       return numberCmp(picked.length, clause.op, clause.n, 0) ? pass() : fail(`count is ${picked.length}, expected ${clause.op} ${clause.n}`);
     case "count_base": {
-      const before = select(base, sel, view);
+      const before = select(base, sel, view, base);
       if (before.unread) return cannot(before.unread);
       const want = before.els.length + clause.delta;
-      return picked.length === want ? pass() : fail(`count is ${picked.length}, the starting model had ${before.els.length}, expected ${want}`);
+      return numberCmp(picked.length, clause.op, want, 0) ? pass() : fail(`count is ${picked.length}, the starting model had ${before.els.length}, expected ${clause.op} ${want}`);
+    }
+    case "total": {
+      if (unknownField([view, base], sel.kind, clause.path)) return cannot(`no ${sel.kind ?? "element"} has a field ${clause.path}`);
+      const values = picked.map((e) => fieldOf(view, e, clause.path));
+      if (values.some((v) => typeof v !== "number")) return fail(`${clause.path} isn't a number on every selected element`);
+      const sum = (values as number[]).reduce((a, b) => a + b, 0);
+      const r = compare(view, sum, clause.op, clause.value, clause.tol);
+      if ("cannot" in r) return cannot(r.cannot);
+      return r.ok ? pass() : fail(`total ${clause.path} is ${Math.round(sum * 10) / 10} over ${picked.length} elements`);
+    }
+    case "some": {
+      if (picked.length === 0) return fail(`nothing matches ${sel.text}`);
+      const results = picked.map((e) => evalClause(view, base, sel, [e], clause.clause));
+      if (results.some((r) => r.status === "pass")) return pass();
+      const unread = results.find((r) => r.status === "unchecked");
+      return unread ? cannot(unread.reason) : fail(`none of the ${picked.length}: ${results[0]?.reason ?? ""}`);
+    }
+    case "reaches": {
+      const targets = select(view, clause.target, base, base);
+      if (targets.unread) return cannot(targets.unread);
+      if (picked.length === 0) return fail(`nothing matches ${sel.text}`);
+      if (targets.els.length === 0) return clause.not ? pass() : fail(`nothing matches ${clause.target.text}`);
+      const ids = new Set(targets.els.map((e) => String(e.id)));
+      const wrong = picked.filter((e) => [...view.reachable(String(e.id))].some((id) => ids.has(id)) === clause.not);
+      return wrong.length === 0 ? pass() : fail(`${clause.not ? "reaches" : "doesn't reach"} ${clause.target.text}: ${wrong.map((e) => describeEl(view, e)).join(", ")}`);
     }
     case "identical": {
-      const before = select(base, sel, view);
+      const before = select(base, sel, view, base);
       if (before.unread) return cannot(before.unread);
       const ids = (els: readonly El[]) => els.map((e) => String(e.id)).sort().join(",");
       if (ids(before.els) !== ids(picked)) return fail(`the selection is ${picked.length} elements, the starting model had ${before.els.length}`);
@@ -572,14 +839,44 @@ function evalClause(view: ModelView, base: ModelView, sel: Selector, picked: rea
       break;
   }
   if (picked.length === 0) return fail(`nothing matches ${sel.text}`);
+  if (clause.c === "distance") {
+    const to = view.named(clause.name, null);
+    if (to.length !== 1) return to.length === 0 && base.named(clause.name, null).length === 0 ? cannot(`no element is called "${clause.name}"`) : to.length === 0 ? fail(`${clause.name} isn't in the model at the end`) : cannot(`"${clause.name}" names ${to.length} elements`);
+    const at = (e: El | undefined) => (fieldOf(view, e as El, "position") ?? {}) as { x?: unknown; y?: unknown };
+    const p0 = at(to[0]);
+    for (const el of picked) {
+      const p = at(el);
+      if (typeof p.x !== "number" || typeof p.y !== "number" || typeof p0.x !== "number" || typeof p0.y !== "number") return cannot(`${describeEl(view, el)} or ${clause.name} has no position`);
+      const d = Math.hypot(p.x - p0.x, p.y - p0.y);
+      const r = compare(view, d, clause.op, clause.value, clause.tol);
+      if ("cannot" in r) return cannot(r.cannot);
+      if (!r.ok) return fail(`${describeEl(view, el)} is ${Math.round(d)} mm from ${clause.name} in plan`);
+    }
+    return pass();
+  }
   const path = clause.c === "position" ? "position" : clause.path;
   if (unknownField([view, base], sel.kind ?? (picked[0]?.kind as string), path)) return cannot(`no ${sel.kind ?? String(picked[0]?.kind)} has a field ${path}`);
   for (const el of picked) {
     const who = describeEl(view, el);
     if (clause.c === "text") {
       const v = fieldOf(view, el, clause.path);
+      if (clause.how === "not_contains") {
+        if (typeof v === "string" && v.includes(clause.part)) return fail(`${who}: ${clause.path} has ${JSON.stringify(clause.part)}`);
+        continue;
+      }
       if (typeof v !== "string") return fail(`${who}: ${clause.path} isn't text`);
       if (clause.how === "contains" ? !v.includes(clause.part) : !v.startsWith(clause.part)) return fail(`${who}: ${clause.path} is ${JSON.stringify(v).slice(0, 80)}`);
+      continue;
+    }
+    if (clause.c === "matches") {
+      const v = fieldOf(view, el, clause.path);
+      const hit = typeof v === "string" && clause.re.test(v);
+      if (hit === clause.not) return fail(`${who}: ${clause.path} is ${JSON.stringify(v)?.slice(0, 80)}`);
+      continue;
+    }
+    if (clause.c === "in") {
+      const v = fieldOf(view, el, clause.path);
+      if (!clause.values.some((want) => { const r = compare(view, v, "=", want, null); return "ok" in r && r.ok; })) return fail(`${who}: ${clause.path} is ${JSON.stringify(v)?.slice(0, 80)}`);
       continue;
     }
     if (clause.c === "is_set") {
@@ -599,8 +896,22 @@ function evalClause(view: ModelView, base: ModelView, sel: Selector, picked: rea
     }
     if (clause.c === "includes") {
       const v = fieldOf(view, el, clause.path);
-      if (!Array.isArray(v)) return fail(`${who}: ${clause.path} isn't a list`);
-      if (!v.some((item) => { const r = compare(view, item, "=", clause.value, null); return "ok" in r && r.ok; })) return fail(`${who}: ${clause.path} doesn't include it`);
+      if (!Array.isArray(v)) {
+        if (clause.not && isEmpty(v)) continue;
+        return fail(`${who}: ${clause.path} isn't a list`);
+      }
+      const want = clause.value;
+      let has: boolean;
+      if ("conds" in want) {
+        const among = select(view, want, base, base);
+        if (among.unread) return cannot(among.unread);
+        const ids = new Set(among.els.map((e) => String(e.id)));
+        has = v.some((item) => {
+          const id = typeof item === "string" ? item : (item as { elementId?: unknown } | null)?.elementId;
+          return typeof id === "string" && ids.has(id);
+        });
+      } else has = v.some((item) => { const r = compare(view, item, "=", want, null); return "ok" in r && r.ok; });
+      if (has === clause.not) return fail(`${who}: ${clause.path} ${clause.not ? "includes" : "doesn't include"} it`);
       continue;
     }
     if (clause.c === "position") {
@@ -615,7 +926,23 @@ function evalClause(view: ModelView, base: ModelView, sel: Selector, picked: rea
       continue;
     }
     const actual = fieldOf(view, el, clause.path);
-    const r = compare(view, actual, clause.op, clause.value, clause.tol);
+    if (clause.value.t === "base") {
+      const before = base.byId.get(String(el.id));
+      // Added by the run: nothing to compare it with ("every segment that existed before keeps its size").
+      if (!before) continue;
+      const was = fieldOf(base, before, clause.path);
+      if (typeof was === "number" && typeof actual === "number") {
+        if (!numberCmp(actual, clause.op, was, clause.tol ? toMm(clause.tol) : 1e-6)) return fail(`${who}: ${clause.path} is ${actual}, was ${was}`);
+        continue;
+      }
+      if (clause.op !== "=" && clause.op !== "!=") return cannot(`${who}: ${clause.path}: ${clause.op} needs a number`);
+      const same = stableJson(actual ?? null) === stableJson(was ?? null);
+      if (same !== (clause.op === "=")) return fail(`${who}: ${clause.path} is ${JSON.stringify(actual)?.slice(0, 80)}, was ${JSON.stringify(was)?.slice(0, 80)}`);
+      continue;
+    }
+    if (clause.value.t === "revision" && view.revision === null) return cannot("the model at the end has no revision");
+    const expected: Value = clause.value.t === "revision" ? { t: "num", n: view.revision ?? 0, unit: null } : clause.value;
+    const r = compare(view, actual, clause.op, expected, clause.tol);
     if ("cannot" in r) return actual === undefined ? fail(`${who}: has no ${clause.path}`) : cannot(`${who}: ${clause.path}: ${r.cannot}`);
     if (!r.ok) return fail(`${who}: ${clause.path} is ${JSON.stringify(actual)?.slice(0, 80)}`);
   }
@@ -624,11 +951,11 @@ function evalClause(view: ModelView, base: ModelView, sel: Selector, picked: rea
 
 /** One assertion on the model at the end; `base` is the starting model. */
 export function evaluateAssertion(text: string, after: ModelView, base: ModelView): { readonly status: CheckStatus; readonly reason: string } {
-  const all = parseAssertions(text, new Set([...after.kinds, ...base.kinds]));
+  const all = parseAssertions(text, new Set([...after.kinds, ...base.kinds, ...COMMON_KINDS]));
   if ("unread" in all) return { status: "unchecked", reason: all.unread };
   const failures: string[] = [];
   for (const parsed of all) {
-    const picked = select(after, parsed.selector, base);
+    const picked = select(after, parsed.selector, base, base);
     if (picked.unread) return { status: "unchecked", reason: picked.unread };
     for (const clause of parsed.clauses) {
       const r = evalClause(after, base, parsed.selector, picked.els, clause);
@@ -863,7 +1190,7 @@ function baseKind(entry: ElementEntry): string {
 }
 
 export function evaluateNothingElse(spec: Record<string, unknown>, diff: ModelDiff | null, after: ModelView, base: ModelView): CheckItem[] {
-  const kinds = new Set([...after.kinds, ...base.kinds, "part", "part_type", "run_segment", "run_fitting", "level", "wall", "opening", "space", "sheet", "view", "viewport", "drawing_item", "service_link", "mep_system", "determination"]);
+  const kinds = new Set([...after.kinds, ...base.kinds, ...COMMON_KINDS]);
   const item = (key: string, status: CheckStatus, reason: string): CheckItem => ({ id: `nothing_else_changed.${key}`, group: "nothing_else_changed", on: "model_diff", text: String(spec[key] ?? ""), status, reason });
   if (!diff) return ["may_add", "may_remove", "may_change"].map((k) => item(k, "unchecked", "the model couldn't be read at the end"));
   const items: CheckItem[] = [];

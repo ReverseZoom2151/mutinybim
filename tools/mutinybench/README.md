@@ -298,14 +298,14 @@ reworded checks on runs made before the rewording.
   run_segments and run_fittings", "drawing_items"). Wording it can't read is
   unchecked.
 
-`final_model` assertions are mostly prose. `check` reads a small, explicit
-language and marks anything else unchecked rather than guessing (`check.ts`,
+`final_model` assertions are written in a small, explicit language. `check`
+reads it and marks anything else unchecked rather than guessing (`check.ts`,
 `ASSERTION_FORMS`):
 
 | Form | Example from the request set |
 | --- | --- |
 | `SELECTOR: count OP N` | `run_segment where systemId=ra-1: count = 2 (unchanged)` |
-| `SELECTOR: count = base count + N` | `run_fitting where systemId=gas-1 and family = pipe.gas.cock: count = base count + 1` |
+| `SELECTOR: count OP base count [+ N]` | `run_fitting where systemId=gas-1 and family = pipe.gas.cock: count = base count + 1` |
 | `SELECTOR: FIELD OP VALUE [±TOL], ...` | `level Level 2: elevationMm = 3962.4 ±2` |
 | `FIELD is set`, `no FIELD`, `FIELD count OP N`, `FIELD include(s) X` | `GR-2: links.g is set` |
 | `FIELDs = {A, B}` | `sheet: count = 2, numbers = {A-201, A-202}` |
@@ -314,16 +314,46 @@ language and marks anything else unchecked rather than guessing (`check.ts`,
 | `A: clause; B: clause` | `level: count = 3; level Roof: elevationMm = 7315.2 ±2` |
 | `SELECTOR count OP N` (negatives) | `level count != 2` |
 | `NAME unchanged`, `ID.FIELD OP VALUE` | `GI-1 unchanged`, `fco-1.position.y = 4267 mm` |
+| `FIELD OP base` (the element's own value in the starting model) | `fco-1: position.y = 4267 mm ±5, position.x = base` |
+| `FIELD OP revision` (the model's revision at the end) | `view-detail-fco.props.lastReviewedRevision >= revision` |
+| `total FIELD OP VALUE` (summed over the selection) | `run_segment where systemId=ra-1 and start.z = 12 ft ±1 in and end.z = 12 ft ±1 in: total plan length >= 12 ft` |
+| `some CLAUSE` (at least one selected element) | `opening where ...: count = 3, some offset = 8 ft ±1 in, some offset = 20 ft ±1 in` |
+| `reaches SELECTOR`, `does not reach SELECTOR` | `FS-G2: reaches GI-1` |
+| `A->B` (follow the id in A, read B there) | `L-3: links.cw->systemId = dcw-1`; `links.end->fittingType = cap` |
+| `FIELD include(s) KIND where ...` | `members include part where typeId=builtin:gfci-receptacle@1` |
+| `does not contain 'X'`, `does not include X`, `matches /RE/i`, `does not match /RE/i`, `FIELD in (A, B)` | `determination.publicNote does not match /utility/i` |
+| `plan distance to NAME OP VALUE` | `plan distance to RTU-1 <= 25 ft` |
 
 A selector is a kind with `where` conditions (`=`, `!=`, `<`, `in (A, B)`,
-`starts with`, `contains`, joined by `and`, alternatives by `or`) and an
-optional `on NAME`, or one element named by its id, mark, name or number.
-Lengths take `mm`, `in`, `ft` or `m`; an id field also matches the element's
-mark or number. Of the 187 `final_model` assertions in the v3.1 set, 81 are in
-this language; 106 are prose ("that segment is linked to ...",
-"bim_inspect_network from GR-2 reaches GM-1") and stay unchecked. A selection
-that names nothing in either model, a field no element of that kind has, or a
-value that can't be compared with what the field holds is unchecked too.
+`starts with`, `contains`, `matches`, `include`, `FIELD count OP N`, and
+`in base` / `not in base` for an element that is or isn't in the starting
+model, joined by `and`, alternatives by `or`) and an optional `on NAME`, or one element
+named by its id, mark, name or number. `on NAME` matches an element's level,
+owner, sheet, host or source, and an opening's host wall's level. Lengths take
+`mm`, `in`, `ft` or `m`; an id field also matches the element's mark or
+number. Derived fields: `level` (the level's name), `plan length`, `slope` (a
+segment's fall over its length in plan), `text` (a note's paragraphs) and
+`extent.minX` ... `extent.maxY` (of an outline or points); a key with a dot in
+it (`values.opening.sill_mm`) is found too.
+
+`reaches` walks the joins an element has: its `links`, a fitting's port links,
+a tap's host segment and a segment's `branches`. A walk that has entered a
+segment or fitting of one system doesn't step into one of another, so RTU-1
+(which joins supply and return) or a water heater (gas and flue) doesn't join
+two systems. `FIELD OP base` skips elements the run added ("every segment that
+existed before keeps its size").
+
+Of the 190 `final_model` assertions in the v3.2 set, 179 are in this language
+(v3.1: 81 of 187). The other 11 stay prose and unchecked, each for a reason a
+model can't answer: a calc's or a check's output (`electrical.loads`,
+`documents.scheduleRows`, clearance findings, `linked-detail-stale`, a rule's
+computed requirement), the last preview's clash report, geometry between two
+elements (a note inside a view's crop, a run's elevation where it crosses
+another, markup points inside a sheet whose size is its title block's), the
+path a branch takes to the main, and one that every model meets (the default
+phase filter). A selection that names nothing in either model, a field no
+element of that kind has, or a value that can't be compared with what the
+field holds is unchecked too.
 
 Three gates check the checker, not an agent: the `reference` agent's runs
 pass every check that could be read (checks on the reply's wording don't
@@ -350,8 +380,12 @@ carry `or_reply_any` (the reply states the same fact); SZ-04 and SZ-09 were
 recomputed with the product's calcs; ED-16 expects the existing shutoff to be
 named; RJ-02 expects a preview and a question, not an apply
 (`reference_preview_only`); CK-10 names JB-1 by its coordinates; the two
-showcase requests in `pilot.jsonl` have checks. The list of changes is kept
-with the request set's source, outside this repository.
+showcase requests in `pilot.jsonl` have checks. In v3.2 the prose
+`final_model` assertions were rewritten in the language above, keeping what
+each says; capped ends are checked (RJ-01, RJ-17, SZ-13); ED-03's reply must
+say the ceilings no longer match their rooms; SZ-15's reference script resizes
+the building drain only (`resize_stretch`), as the request asks. The list of
+changes is kept with the request set's source, outside this repository.
 
 The runner reads `id`, `task`, `discipline`, `clarity`, `model`,
 `setup_script`, `request` and `reference_script`; paths are relative to the

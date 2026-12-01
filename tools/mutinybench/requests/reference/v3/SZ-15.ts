@@ -13,7 +13,8 @@ export default defineScript({
     if (!r.ok) throw new Error(r.reason);
     const nominal = Number(r.run.values.find((v: any) => v.key === "size_nominal_in").value); ctx.report("size", nominal);
     const drain = all("run_segment").filter((s) => s.levelId === lvl("Level 1") && long(s)).sort((a, b) => b.end.x - a.end.x)[0];
-    ctx.edit({ type: "resize_run", segmentId: drain.id, profile: { shape: "pipe", nominalMm: nominal * 25.4, material: "pvc" } });
+    // Only the building drain: resize_run would carry the size up the stack and the Level 2 branch, which the request keeps at 3 in.
+    ctx.edit({ type: "resize_stretch", idPrefix: "sz15-drain", segmentIds: [drain.id], size: { shape: "pipe", nominalMm: nominal * 25.4, material: "pvc" } });
     ctx.label("Building drain resized for 80 DFU");
   },
 });

@@ -85,11 +85,83 @@ describe("the assertion language", () => {
       "bim_inspect_network from GR-2 reaches GM-1",
       "run_segment where size = rect 16 in x 10 in on Level 1: plan length total 20 ft ±0.5 ft",
       "run_segment where systemId=sa-1: insulation.kindd = wrap",
-      "part where mark=L-2C: count = 1",
       "the Level 2 branch: size nominal = 3 in",
+      "GR-2: reaches GM-1",
     ];
     for (const text of cases) expect(evaluateAssertion(text, view(after), view(base)).status).toBe("unchecked");
     expect(evaluateAssertion(cases[2] as string, view(after), view(base)).reason).toMatch(/can't be compared|isn't one this checker reads/);
+    // A kind neither model has is read, not unchecked: nothing of it was made (a negative check on something that must not appear).
+    expect(evaluateAssertion("part where mark=L-2C: count = 1", view(after), view(base))).toMatchObject({ status: "fail" });
+    expect(evaluateAssertion("service_link where source.elementId = JB-1 count >= 1", view(after), view(base))).toMatchObject({ status: "fail" });
+  });
+});
+
+describe("the forms added in v3.2", () => {
+  /** A supply main with a tapped, capped branch; RTU-1 joins supply and return; a markup, a note, a window and a pump type. */
+  const net = {
+    revision: 7,
+    elements: {
+      L1: level,
+      L2: { id: "L2", kind: "level", name: "Level 2", elevationMm: 3657.6 },
+      "sa-1": sa,
+      "ra-1": { id: "ra-1", kind: "mep_system", name: "Return air", systemKind: "return_air" },
+      m: { id: "m", kind: "run_segment", systemId: "sa-1", levelId: "L1", start: { x: 0, y: 15 * FT, z: 11 * FT }, end: { x: 20 * FT, y: 15 * FT, z: 11 * FT }, size: { shape: "rect", width: 406.4, height: 254 }, links: { start: { elementId: "rtu", port: "supply" } } },
+      t: { id: "t", kind: "run_fitting", systemId: "sa-1", fittingType: "tap", host: { segmentId: "m" }, ports: [{ id: "branch", link: { elementId: "b", port: "start" } }] },
+      b: { id: "b", kind: "run_segment", systemId: "sa-1", levelId: "L1", start: { x: 8 * FT, y: 15.9 * FT, z: 11 * FT }, end: { x: 8 * FT, y: 21 * FT, z: 11 * FT }, size: { shape: "round", diameter: 203.2 }, links: { start: { elementId: "t", port: "branch" }, end: { elementId: "c", port: "a" } } },
+      c: { id: "c", kind: "run_fitting", systemId: "sa-1", fittingType: "cap", ports: [{ id: "a", link: { elementId: "b", port: "end" } }] },
+      r: { id: "r", kind: "run_segment", systemId: "ra-1", levelId: "L1", start: { x: 30 * FT, y: 15 * FT, z: 11 * FT }, end: { x: 50 * FT, y: 15 * FT, z: 10.5 * FT }, size: { shape: "rect", width: 1168.4, height: 305 }, links: { start: { elementId: "rtu", port: "return" } } },
+      rtu: { id: "rtu", kind: "part", mark: "RTU-1", levelId: "L1", position: { x: 25 * FT, y: 15 * FT }, links: { supply: { elementId: "m" }, return: { elementId: "r" } } },
+      w: { id: "w", kind: "wall", placement: { levelId: "L2" }, start: { x: 0, y: 0 }, end: { x: 40 * FT, y: 0 } },
+      win: { id: "win", kind: "opening", openingType: "window", hostId: "w", offset: 8 * FT, values: { "opening.sill_mm": 914.4 } },
+      mk: { id: "mk", kind: "drawing_item", shape: "markup", ownerId: "sheet-1", points: [{ x: 280, y: 260 }, { x: 320, y: 300 }], markup: { status: "addressed", note: "x", addressedNote: "Retitled" } },
+      note: { id: "note", kind: "drawing_item", shape: "text", ownerId: "sheet-1", note: { paragraphs: [{ runs: [{ text: "HEAVY-DUTY " }, { text: "TRAFFIC RATED" }] }, { runs: [{ text: "COVER" }] }] } },
+      ckt: { id: "ckt", kind: "service_link", description: "Living room TV", source: { elementId: "rtu", positions: [5] }, members: [{ elementId: "rtu" }] },
+    },
+  };
+  const { b: _b, c: _c, t: _t, ...kept } = net.elements;
+  const before = { revision: 6, elements: { ...kept, rtu: { ...net.elements.rtu, position: { x: 25 * FT, y: 14 * FT } } } };
+  const check = (text: string) => evaluateAssertion(text, view(net), view(before));
+
+  test("reaches follows links, fitting ports, a tap's host and stays in one system; A->B follows an id", () => {
+    expect(check("run_segment where size.shape=round: reaches run_segment where size.shape=rect and systemId=sa-1").status).toBe("pass");
+    expect(check("run_segment where size.shape=round: reaches RTU-1").status).toBe("pass");
+    // RTU-1 joins supply and return: a walk that started on supply doesn't cross to return through it.
+    expect(check("run_segment where size.shape=round: reaches run_segment where systemId=ra-1")).toMatchObject({ status: "fail" });
+    expect(check("run_segment where size.shape=round: does not reach run_segment where systemId=ra-1").status).toBe("pass");
+    // From the unit itself (in no system), both are reached.
+    expect(check("RTU-1: reaches run_segment where systemId=ra-1, reaches run_segment where systemId=sa-1").status).toBe("pass");
+    expect(check("run_segment where size.shape=round: links.end->fittingType = cap or links.start->fittingType = cap").status).toBe("pass");
+    expect(check("run_segment where size.shape=round: links.end->fittingType = tap")).toMatchObject({ status: "fail" });
+    expect(check("run_segment: systemId->systemKind in (supply_air, return_air)").status).toBe("pass");
+    expect(check("opening where hostId->level = Level 2: count = 1, values.opening.sill_mm = 914.4 ±5").status).toBe("pass");
+    // An opening is on its host wall's level.
+    expect(check("opening on Level 2: count = 1").status).toBe("pass");
+  });
+
+  test("totals, some, the starting model's own value, the revision and counts against the starting model", () => {
+    expect(check("run_segment where systemId=sa-1: total plan length = 25.1 ft ±0.1 ft").status).toBe("pass");
+    expect(check("run_segment: some size.shape = round, some systemId = ra-1").status).toBe("pass");
+    expect(check("run_segment: some size.diameter = 999 mm")).toMatchObject({ status: "fail" });
+    expect(check("RTU-1: position.x = base")).toMatchObject({ status: "pass" });
+    expect(check("RTU-1: position.y = base")).toMatchObject({ status: "fail" });
+    // b wasn't in the starting model: nothing to compare it with, so it's skipped.
+    expect(check("run_segment where systemId=sa-1: size = base").status).toBe("pass");
+    expect(check("run_segment: count > base count, count = base count + 1").status).toBe("pass");
+    expect(check("ckt: source.positions = [5], members count = 1").status).toBe("pass");
+    expect(evaluateAssertion("m: start.z >= revision", view(net), view(before)).status).toBe("pass");
+    expect(check("r: slope = 0.025 ±0.0005, plan length = 20 ft").status).toBe("pass");
+  });
+
+  test("negations, regular expressions, a list that holds an element of a selection, notes and derived text and extent", () => {
+    expect(check("drawing_item where shape = text: text contains 'TRAFFIC RATED', text does not contain 'STAMP', text matches /heavy-duty/i, text does not match /seal/i").status).toBe("pass");
+    expect(check("drawing_item where text matches /stamp|seal/i: count = base count").status).toBe("pass");
+    expect(check("ckt: members include part where mark = RTU-1, members does not include part where mark = X-9").status).toBe("pass");
+    expect(check("service_link where members include RTU-1 and members count = 1: count = 1").status).toBe("pass");
+    expect(check("drawing_item where shape = markup: extent.minX = 280, extent.maxY = 300, markup.addressedNote is set").status).toBe("pass");
+    // A note that ends in "in (…)" is still a note; "x in (A, B)" isn't.
+    expect(check("run_segment where size.shape=round: end.y = 21 ft ±1 in (the branch's capped end)").status).toBe("pass");
+    // "A: x; NAME: y": a piece that starts with one name is its own assertion.
+    expect(check("level: count = 2; m: size.width = 16 in").status).toBe("pass");
   });
 });
 
