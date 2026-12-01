@@ -132,4 +132,40 @@ describe("#275 private notes and strict provenance through the core tools", () =
       await env.close();
     }
   });
+
+  it("refuses a type edit on a governed part under strict provenance, and lands it with a supersede", async () => {
+    const env = await openShowcase();
+    try {
+      const before = await env.models.head(env.modelId);
+      const rp1 = before?.elements["rp-1"];
+      const typeId = rp1?.kind === "part" ? rp1.typeId : "";
+      expect(typeId).not.toBe("");
+
+      const { body: stopped } = await callJson(env.client, "bim_run_script", {
+        model_id: env.modelId,
+        script: layoutScript(`    ctx.edit({ type: "set_parameters", id: "rp-1", scope: "type", values: { pump_rated_gpm: 3, pump_rated_head_ft: 15 } });
+    ctx.note({ publicNote: "RP-1 rated duty set to 3 GPM at 15 ft head." });`),
+      });
+      expect(stopped.status).toBe("stopped");
+      const blocking = stopped.blocking_decisions as Array<{ id: string; subjectId: string }>;
+      expect(blocking.some((d) => d.id === "det-dhwr-basis" && d.subjectId === "rp-1")).toBe(true);
+
+      const { body: run } = await callJson(env.client, "bim_run_script", {
+        model_id: env.modelId,
+        script: layoutScript(`    ctx.decisions.supersede({ determinationId: "det-dhwr-basis", value: "3 GPM @ 15 ft HD (Inline Bronze RP-1)", reasoning: "Loop re-balanced.", publicNote: "RP-1 re-rated to 3 GPM at 15 ft head.", decidedBy: "K. Engineer, PE" });
+    ctx.edit({ type: "set_parameters", id: "rp-1", scope: "type", values: { pump_rated_gpm: 3, pump_rated_head_ft: 15 } });
+    ctx.label("Re-rate RP-1");`),
+      });
+      expect(run.status).toBe("previewed");
+      const { body: applied } = await callJson(env.client, "bim_apply_output", (run.apply_with as { args: JsonObject }).args);
+      expect(applied.status).toBe("saved");
+      const after = await env.models.head(env.modelId);
+      const type = after?.elements[typeId];
+      expect(type?.kind === "part_type" ? type.definition.typeValues.pump_rated_gpm : undefined).toBe(3);
+      const basis = after?.elements["det-dhwr-basis"];
+      expect(basis?.kind === "determination" ? basis.determination.status : undefined).toBe("superseded");
+    } finally {
+      await env.close();
+    }
+  });
 });

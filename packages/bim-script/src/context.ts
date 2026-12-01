@@ -7,6 +7,7 @@ import {
   commandIssueMessage,
   commandSchema,
   decisionImpactsFor,
+  partsOfChangedTypes,
   dependsOn,
   directTouchedIdsOf,
   elementsOfKind,
@@ -687,9 +688,11 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
     });
   }
   const impactedIds = [...modifiedOrDeleted];
+  // A shared part type's edit reaches every placed part of that type, and the decisions on them.
+  const governedIds = [...impactedIds, ...partsOfChangedTypes(initialModel, working, impactedIds).filter((id) => !modifiedOrDeleted.has(id))];
   const decisionImpacts: ScriptDecisionImpact[] =
     impactedIds.length > 0
-      ? withPackSet(input.packs, () => decisionImpactsFor(initialModel, impactedIds)).map((d) => {
+      ? withPackSet(input.packs, () => decisionImpactsFor(initialModel, governedIds)).map((d) => {
           const supersededBy = supersededInRun.get(d.id);
           return {
             id: d.id,

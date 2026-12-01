@@ -1,3 +1,4 @@
+import { canonicalJson } from "../canonical";
 import { withModelStatePacks } from "../packs/scope";
 import type { ScenarioOverlay } from "../requirements/scenario";
 import { spaceOf, spacesOfZone } from "../spaces/space-index";
@@ -379,6 +380,30 @@ export function dependsOn(model: ModelState, target: DependsOnTarget, options: G
     }
     return analyse(model, state, [...new Set([...removed, ...changed])], after, target.label, limit);
   });
+}
+
+// ── Shared part types ──────────────────────────────────────────────────────
+
+/**
+ * The placed parts an edit reaches through their shared type: for each of
+ * `ids` that was a part type in `before` and that the edit changed (or
+ * removed) in `after`, every part of that type in `before`. A type's values
+ * are each of its parts' values, so a decision on any of those parts governs
+ * the type edit too (#275). Re-saving a type unchanged reaches none.
+ */
+export function partsOfChangedTypes(before: ModelState, after: ModelState, ids: readonly string[]): string[] {
+  const changed = new Set<string>();
+  for (const id of ids) {
+    const was = before.elements[id];
+    if (was?.kind !== "part_type") continue;
+    const now = after.elements[id];
+    if (now?.kind === "part_type" && canonicalJson(now.definition) === canonicalJson(was.definition)) continue;
+    changed.add(id);
+  }
+  if (changed.size === 0) return [];
+  return elementsOfKind(before.elements, "part")
+    .filter((p) => changed.has(p.typeId))
+    .map((p) => p.id);
 }
 
 // ── decisionImpactsFor ─────────────────────────────────────────────────────

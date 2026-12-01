@@ -23,6 +23,7 @@ export {
   decisionImpactsFor,
   dependsOn,
   MAX_STORYBOOK_LIMIT,
+  partsOfChangedTypes,
   STORYBOOK_CHANGE_NOTE_KEY,
   storybookIndex,
   why,
