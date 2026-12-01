@@ -1,4 +1,5 @@
 import { DEFAULT_SETTINGS, asElementId, asRevision } from "../types";
+import { lengthText } from "../display-units";
 import { GLOBAL_PARTITION } from "../partition";
 import type { Beam, BimElement, Column, Component, ElementId, Level, MepSystem, Opening, ParamValue, PartInstance, PartTypeElement, Room, RunDomain, RunFitting, RunSegment, RunSize, Slab, Vec2, Wall } from "../types";
 import { checkCeilingHole, checkCeilingOutline, type HoleFault } from "../ceilings/outline";
@@ -244,7 +245,7 @@ const beam: ImportRuleDef = {
     // Its body here comes from its class and values (a section it names), not from the file: one that wouldn't be as
     // deep as the file's stays linked rather than landing a different shape.
     const drawn = drawnDepth(record, level);
-    if (drawn !== null && Math.abs(drawn - depth) > 1) return fail(`its section isn't one this model's library knows, so it would come in ${Math.round(drawn)} mm deep instead of ${Math.round(depth)} mm`);
+    if (drawn !== null && Math.abs(drawn - depth) > 1) return fail(`its section isn't one this model's library knows, so it would come in ${lengthText(drawn)} deep instead of ${lengthText(depth)}`);
     return { ok: true, records: [record] };
   },
 };

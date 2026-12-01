@@ -60,7 +60,7 @@ describe("i9-unconverted-stay-linked", () => {
     const lines = Object.fromEntries(plan.report.classes.filter((c) => c.linked.length > 0).map((c) => [c.label, c.linked]));
     expect(lines).toEqual({
       "Curtain walls": [{ reason: "it has no shape of its own (its parts may come in on their own)", count: 1 }],
-      "Steel beams": [{ reason: "its section isn't one this model's library knows, so it would come in 400 mm deep instead of 500 mm", count: 1 }],
+      "Steel beams": [{ reason: `its section isn't one this model's library knows, so it would come in 1'-3 3/4" deep instead of 1'-7 11/16"`, count: 1 }],
     });
     // Round 14: roofs and stairs convert through the Architecture add-on's import rules (round 13 left both linked).
     for (const classId of ["arch.roof", "arch.stair"]) expect(plan.report.classes.find((c) => c.classId === classId)).toMatchObject({ converted: 1, linked: [] });
