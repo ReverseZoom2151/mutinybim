@@ -7,6 +7,7 @@
  *   npm run mutinybench -- report <run-id>                    write index.json and reader.html again
  *   npm run mutinybench -- read <run-id>                      open the reader and save notes to the run folder
  *   npm run mutinybench -- selftest <run-id>                  check a built-in agent's run against what it must do
+ *   npm run mutinybench -- check <run-id> [--requests <file>] evaluate the drafted checks (diagnostic only; writes checks.json)
  *   npm run mutinybench -- list [--requests <file.jsonl>]     the requests
  *
  * See README.md here.
@@ -14,6 +15,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { ECHO_REPLY } from "./agents/builtin";
+import { checkReport, checkRunFolder } from "./check-run";
 import { RUN_USAGE, parseRequestSet, parseRunArgs, validFolderName, type BenchRequest } from "./plan";
 import { attributionLine, readerData, serveReader, writeReader } from "./reader";
 import type { RunSummary } from "./run-one";
@@ -26,7 +28,7 @@ function say(line: string): void {
 function runDirOf(args: readonly string[]): string | null {
   const outAt = args.indexOf("--out");
   const out = outAt >= 0 ? args[outAt + 1] : undefined;
-  const runId = args.find((a, i) => !a.startsWith("--") && !(i > 0 && args[i - 1] === "--out") && !(i > 0 && args[i - 1] === "--port"));
+  const runId = args.find((a, i) => !a.startsWith("--") && !(i > 0 && ["--out", "--port", "--requests"].includes(args[i - 1] as string)));
   if (!runId || !validFolderName(runId)) return null;
   const dir = path.join(path.resolve(out ?? DEFAULT_OUT), runId);
   return existsSync(path.join(dir, "manifest.json")) ? dir : null;
@@ -75,7 +77,7 @@ async function main(argv: readonly string[]): Promise<number> {
     for (const r of requests) say(`${r.id}\t${r.task}\t${r.model}${r.setup_script ? "+setup" : ""}\t${r.reference_script ? "ref" : "-"}\t${r.request.replace(/\s+/g, " ").slice(0, 100)}`);
     return 0;
   }
-  if (first === "report" || first === "read" || first === "selftest") {
+  if (first === "report" || first === "read" || first === "selftest" || first === "check") {
     const dir = runDirOf(rest);
     if (!dir) {
       say(`Name a run that exists: npm run mutinybench -- ${first} <run-id> [--out <dir>]. Runs are under ${DEFAULT_OUT}.`);
@@ -85,6 +87,23 @@ async function main(argv: readonly string[]): Promise<number> {
       say(`Wrote ${writeReader(dir)}`);
       say(attributionLine(readerData(dir)));
       return 0;
+    }
+    if (first === "check") {
+      const manifest = JSON.parse(readFileSync(path.join(dir, "manifest.json"), "utf8")) as { agent_name: string; agent_builtin: boolean; request_set: { file: string } };
+      const at = rest.indexOf("--requests");
+      const requestsFile = at >= 0 && rest[at + 1] ? path.resolve(rest[at + 1] as string) : null;
+      const set = requestsFile ? (parseRequestSet(readFileSync(requestsFile, "utf8")) as unknown as Record<string, unknown>[]) : null;
+      const results = checkRunFolder(dir, { requests: set, requestsLabel: requestsFile ? path.relative(REPO_ROOT, requestsFile).split(path.sep).join("/") : null });
+      const lines = new Map<string, Record<string, unknown>>();
+      for (const r of results) {
+        const trace = path.join(dir, r.request_id, String(r.rep), "trace.jsonl");
+        const first = readFileSync(trace, "utf8").split("\n")[0] ?? "{}";
+        lines.set(r.request_id, set?.find((x) => x.id === r.request_id) ?? ((JSON.parse(first) as { request?: Record<string, unknown> }).request ?? {}));
+      }
+      const report = checkReport(results, { name: manifest.agent_name, builtin: manifest.agent_builtin }, lines);
+      for (const line of report.lines) say(line);
+      writeReader(dir);
+      return report.gateProblems.length > 0 ? 1 : 0;
     }
     if (first === "selftest") {
       const manifest = JSON.parse(readFileSync(path.join(dir, "manifest.json"), "utf8")) as { agent_name: string; agent_builtin: boolean; request_set: { file: string } };
@@ -107,7 +126,7 @@ async function main(argv: readonly string[]): Promise<number> {
   }
   if (first === undefined || first === "--help" || first === "-h") {
     say(RUN_USAGE);
-    say("Other commands: report <run-id>, read <run-id> [--port N], selftest <run-id>, list [--requests <file.jsonl>].");
+    say("Other commands: report <run-id>, read <run-id> [--port N], selftest <run-id>, check <run-id> [--requests <file.jsonl>], list [--requests <file.jsonl>].");
     return first === undefined ? 2 : 0;
   }
   const options = parseRunArgs(first === "run" ? rest : argv);

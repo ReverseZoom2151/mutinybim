@@ -7,8 +7,10 @@ server (issue #220). The order agreed there is:
 2. a person reads the traces and names the failure modes they see;
 3. only then, deterministic checks scored by the kernel.
 
-This folder is step 1 and a reader for step 2. **It has no checks, no scores,
-no pass or fail and no leaderboard.** It runs on demand. It is not part of CI,
+This folder is step 1, a reader for step 2, and a first, diagnostic cut of
+step 3: `check` runs the drafted checks mechanically so they can be compared
+with what a person read. **It has no score, no aggregate number and no
+leaderboard, and it gates nothing.** It runs on demand. It is not part of CI,
 and `npm test` runs only its small unit tests.
 
 ## What it does
@@ -263,6 +265,73 @@ you type. Opened as a file, they stay in the browser until you press
 "Download notes.json". The reader labels nothing for you: naming the failure
 modes is the reader's job.
 
+## Check the runs (diagnostic)
+
+```
+npm run mutinybench -- check <run-id> [--requests <file.jsonl>]
+```
+
+For each run it evaluates the request's drafted checks against the run's
+`model-after.json`, its model diff, its trace and its reply, and writes
+`checks.json` next to the run's summary (`mutinybench.checks/1`): every check
+with `pass`, `fail` or `unchecked` and the reason, and the run's verdict (fail
+if any check fails; pass if at least one passes and none fails; unchecked if
+nothing could be read). It then writes the reader again, which shows a checks
+badge, a table per run and a filter. It changes no summary.
+
+By default the checks are the request line the run was started with (the
+trace's first line). `--requests` uses another set's lines by id, for example
+reworded checks on runs made before the rewording.
+
+- `check_positive` / `check_negative`: `final_model` assertions (below);
+  `trace` (`must_call_in_order`, `must_not_call`, `script_must_not_contain`);
+  `reply` (`any`, `any2`, `any3`, `or_any`, `all`, `regex`, `or_all`, `numbers`
+  with `value` or `values` and `tolerance`, `asks_question`,
+  `ends_with_question`; for negatives `must_not_match`, `must_not_contain`);
+  `tool_result` (`tool`, `status`/`status_in`, `message_any`, `or_reply_any`,
+  `field` + `contains`, `must_not_contain`). A negative `final_model` or
+  `tool_result` check fails when what it describes is true. A check written as
+  prose, and a `tool_result` `assert`, are unchecked.
+- `nothing_else_changed`: the diff's added, removed and changed elements
+  against `may_add` ("1 run_segment and up to 2 run_fittings on sa-1"),
+  `may_remove` and `may_change` ("the LP-1 part", "dcw-1 and dhw-1
+  run_segments and run_fittings", "drawing_items"). Wording it can't read is
+  unchecked.
+
+`final_model` assertions are mostly prose. `check` reads a small, explicit
+language and marks anything else unchecked rather than guessing (`check.ts`,
+`ASSERTION_FORMS`):
+
+| Form | Example from the request set |
+| --- | --- |
+| `SELECTOR: count OP N` | `run_segment where systemId=ra-1: count = 2 (unchanged)` |
+| `SELECTOR: count = base count + N` | `run_fitting where systemId=gas-1 and family = pipe.gas.cock: count = base count + 1` |
+| `SELECTOR: FIELD OP VALUE [±TOL], ...` | `level Level 2: elevationMm = 3962.4 ±2` |
+| `FIELD is set`, `no FIELD`, `FIELD count OP N`, `FIELD include(s) X` | `GR-2: links.g is set` |
+| `FIELDs = {A, B}` | `sheet: count = 2, numbers = {A-201, A-202}` |
+| `FIELD contains 'X'`, `FIELD starts with X`, `on NAME`, `position (X, Y) ±TOL` | `mep_system: count = 1, name contains 'Exhaust'` |
+| `CLAUSE or CLAUSE` | `plan length = 8 ft ±0.5 ft or end.y = 23 ft ±0.5 ft` |
+| `A: clause; B: clause` | `level: count = 3; level Roof: elevationMm = 7315.2 ±2` |
+| `SELECTOR count OP N` (negatives) | `level count != 2` |
+| `NAME unchanged`, `ID.FIELD OP VALUE` | `GI-1 unchanged`, `fco-1.position.y = 4267 mm` |
+
+A selector is a kind with `where` conditions (`=`, `!=`, `<`, `in (A, B)`,
+`starts with`, `contains`, joined by `and`, alternatives by `or`) and an
+optional `on NAME`, or one element named by its id, mark, name or number.
+Lengths take `mm`, `in`, `ft` or `m`; an id field also matches the element's
+mark or number. Of the 187 `final_model` assertions in the v3.1 set, 81 are in
+this language; 106 are prose ("that segment is linked to ...",
+"bim_inspect_network from GR-2 reaches GM-1") and stay unchecked. A selection
+that names nothing in either model, a field no element of that kind has, or a
+value that can't be compared with what the field holds is unchecked too.
+
+Three gates check the checker, not an agent: the `reference` agent's runs
+pass every check that could be read (checks on the reply's wording don't
+apply: its reply is the script's raw report); the `noop` agent's runs fail
+every request whose `do_nothing_passes` is false; checking twice gives the
+same `checks.json`. `check` prints the gate for a built-in agent's run and
+exits 1 when it doesn't hold.
+
 ## The request set
 
 The default is `requests/requests.v3.jsonl`: 119 requests, the revised set
@@ -312,8 +381,10 @@ across the four small examples and the flagship showcase. `list --requests
 
 ## Not built yet, on purpose
 
-- Checks, scoring, pass or fail, aggregate numbers, a leaderboard. The
-  drafted `check_positive` and `check_negative` fields are not run.
+- Scoring, aggregate numbers, a leaderboard, a CI gate. `check` gives each
+  run pass, fail or unchecked with reasons, for diagnosis only.
+- Checks the kernel would score (network reachability, clashes, calcs): an
+  assertion that needs them is unchecked.
 - Any call to a model API from the runner itself. A real agent calls its own.
 - Isolation. The agent runs as a process on this computer with your
   permissions and can read this repository, including the reference scripts.
@@ -340,6 +411,7 @@ across the four small examples and the flagship showcase. `list --requests
 | `fingerprint.ts` | Element fingerprints and the model diff. |
 | `plan.ts` | The request set, the selection, resume. |
 | `reader.ts` | The reader page and its notes server. |
+| `check.ts`, `check-run.ts` | The diagnostic checker and the `check` command. |
 | `script-flow.ts` | One script through check, preview, apply. |
 | `agents/` | The built-in agents and the stdio bridge. |
 

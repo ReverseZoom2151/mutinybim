@@ -10,6 +10,7 @@ import path from "node:path";
 // The theme file only, not the package index: the index pulls in the React components.
 import { themeStyleSheet } from "../../packages/bim-ui/src/theme-css";
 import { effectiveAttribution, environmentFault } from "./attribution";
+import type { RunChecks } from "./check";
 import type { RunSummary } from "./run-one";
 
 /**
@@ -70,7 +71,7 @@ export type ReaderSummary = RunSummary & { readonly attribution_rederived?: true
 
 export interface ReaderData {
   readonly manifest: unknown;
-  readonly runs: readonly { readonly key: string; readonly summary: ReaderSummary; readonly events: readonly Event[]; readonly stderr_tail: string }[];
+  readonly runs: readonly { readonly key: string; readonly summary: ReaderSummary; readonly events: readonly Event[]; readonly stderr_tail: string; readonly checks?: RunChecks | null }[];
 }
 
 export function readerData(runDir: string): ReaderData {
@@ -87,7 +88,9 @@ export function readerData(runDir: string): ReaderData {
       // A summary written before "environment" existed: the trace still shows the runner that didn't start.
       const effective = effectiveAttribution(saved, events);
       const summary: ReaderSummary = effective.rederived ? { ...saved, attribution: effective.attribution, environment: environmentFault(events), attribution_rederived: true } : saved;
-      runs.push({ key: `${entry.name}/${rep}`, summary, events, stderr_tail: tail(path.join(dir, "agent-stderr.txt"), 3000) });
+      const checksFile = path.join(dir, "checks.json");
+      const checks = existsSync(checksFile) ? (trimmed(JSON.parse(readFileSync(checksFile, "utf8"))) as RunChecks) : null;
+      runs.push({ key: `${entry.name}/${rep}`, summary, events, stderr_tail: tail(path.join(dir, "agent-stderr.txt"), 3000), checks });
     }
   }
   return { manifest: existsSync(manifestFile) ? JSON.parse(readFileSync(manifestFile, "utf8")) : null, runs };
@@ -155,9 +158,10 @@ const component = (id, text, cls) => {
   return node;
 };
 
-function badges(s) {
+function badges(s, checks) {
   const f = s.flags; const out = [];
   const add = (text, cls) => out.push(component("badge-template", text, cls));
+  if (checks) add("checks: " + checks.verdict + " (" + checks.counts.pass + "/" + checks.counts.fail + "/" + checks.counts.unchecked + ")", checks.verdict === "fail" ? "bad" : checks.verdict === "unchecked" ? "warn" : undefined);
   if (s.attribution === "harness_fault") add("harness fault", "bad");
   if (s.attribution === "environment") add("environment: the script runner didn't start", "bad");
   if (s.attribution === "timeout") add("stopped at the time limit", "warn");
@@ -175,7 +179,7 @@ function matches(run) {
   if (task && s.request.task !== task) return false;
   if (q && !(run.key + " " + s.request.text + " " + s.request.discipline + " " + s.request.model).toLowerCase().includes(q)) return false;
   const f = s.flags; const noted = !!(notes[run.key] && notes[run.key].note.trim());
-  const tests = { applied: f.applied, "not-applied": !f.applied, changed: f.model_changed, unchanged: !f.model_changed, replied: f.replied, "no-reply": !f.replied, timeout: f.timed_out, fault: f.harness_fault, environment: s.attribution === "environment", agent: s.attribution === "agent", "exit-nonzero": f.exit_nonzero, "no-tools": !f.called_tools, "tool-errors": s.mcp.tool_errors > 0, noted, "not-noted": !noted };
+  const tests = { applied: f.applied, "not-applied": !f.applied, changed: f.model_changed, unchanged: !f.model_changed, replied: f.replied, "no-reply": !f.replied, timeout: f.timed_out, fault: f.harness_fault, environment: s.attribution === "environment", agent: s.attribution === "agent", "exit-nonzero": f.exit_nonzero, "no-tools": !f.called_tools, "tool-errors": s.mcp.tool_errors > 0, noted, "not-noted": !noted, "checks-pass": !!run.checks && run.checks.verdict === "pass", "checks-fail": !!run.checks && run.checks.verdict === "fail", "checks-unchecked": !!run.checks && run.checks.verdict === "unchecked" };
   return !flag || !!tests[flag];
 }
 
@@ -186,7 +190,7 @@ function drawList() {
     const s = run.summary;
     const li = el("li", { tabindex: "0", "aria-current": String(current === run.key) },
       el("div", {}, el("span", { class: "id", text: run.key }), el("span", { class: "muted", text: "  " + s.request.task + " · " + s.request.discipline })),
-      el("div", {}, ...badges(s), notes[run.key] && notes[run.key].note.trim() ? component("badge-template", "note", "note") : null));
+      el("div", {}, ...badges(s, run.checks), notes[run.key] && notes[run.key].note.trim() ? component("badge-template", "note", "note") : null));
     li.onclick = () => show(run.key);
     li.onkeydown = (e) => { if (e.key === "Enter") show(run.key); };
     list.append(li);
@@ -229,7 +233,7 @@ function show(key) {
   current = key; location.hash = key; drawList();
   const s = run.summary; const view = $("view"); view.replaceChildren();
   const start = run.events.find((e) => e.type === "run_start") || {}; const req = start.request || {};
-  view.append(el("h1", { text: key + " · " + s.agent.name }), el("div", {}, ...badges(s)),
+  view.append(el("h1", { text: key + " · " + s.agent.name }), el("div", {}, ...badges(s, run.checks)),
     el("div", { class: "muted", text: [s.request.task, s.request.discipline, s.request.clarity, "model " + s.request.model + (s.request.setup_script ? " + " + s.request.setup_script : ""), secs(s.wall_ms) + " in all"].join(" · ") }));
   view.append(el("h2", { text: "Request" }), component("card-template", s.request.text, "request"));
   const about = el("details", {}, el("summary", { text: "What the request set says about it (not shown to the agent)" }));
@@ -253,6 +257,13 @@ function show(key) {
   view.append(el("h2", { text: "Final reply" }), s.reply.text.trim() ? el("pre", { text: s.reply.text }) : el("p", { class: "muted", text: "The agent replied nothing." }));
   if (s.usage) view.append(el("div", { class: "muted", text: "Reported by the agent: " + JSON.stringify(s.usage) }));
   view.append(el("h2", { text: "Model before and after" }), diffTable(s.model.diff));
+  if (run.checks) {
+    const box = el("details", {}, el("summary", { text: "Mechanical checks (diagnostic, from " + run.checks.checks_from + "): " + run.checks.verdict + ", " + run.checks.counts.pass + " pass, " + run.checks.counts.fail + " fail, " + run.checks.counts.unchecked + " unchecked" }));
+    const table = el("table", {}, el("tr", {}, el("th", { text: "Check" }), el("th", { text: "Result" }), el("th", { text: "Why" }), el("th", { text: "Text" })));
+    for (const i of run.checks.items) table.append(el("tr", {}, el("td", { text: i.id }), el("td", { text: i.status }), el("td", { text: i.reason }), el("td", { text: i.text })));
+    box.append(table);
+    view.append(el("h2", { text: "Checks" }), box);
+  }
   if (run.stderr_tail.trim()) { const d = el("details", {}, el("summary", { text: "Agent's error output (the end of it)" })); d.append(el("pre", { text: run.stderr_tail })); view.append(d); }
 
   const area = component("note-template");
@@ -311,6 +322,9 @@ export function readerHtml(data: ReaderData): string {
     ["agent", "Ended by the agent"],
     ["environment", "Script runner didn't start (environment)"],
     ["fault", "Harness fault"],
+    ["checks-fail", "Checks: a check failed"],
+    ["checks-pass", "Checks: every read check passed"],
+    ["checks-unchecked", "Checks: nothing checkable"],
     ["noted", "Has a note"],
     ["not-noted", "No note yet"],
   ];
