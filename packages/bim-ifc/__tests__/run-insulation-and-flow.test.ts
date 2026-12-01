@@ -202,3 +202,21 @@ describe("what a pipe carries is in the file (#258 item 7)", () => {
 it("counts the coverings among the file's elements", () => {
   expect(out.report.byEntity.IfcCovering).toBe(4);
 });
+
+it("writes a flex duct's insulation with its thickness and no straight shape, and says so", () => {
+  const flexRecords: BimElement[] = [
+    system("sys-supply", "supply_air", "duct"),
+    segment("flex-wrapped", "sys-supply", "duct", { shape: "round", diameter: 200 }, 0, {
+      end: { x: 1500, y: 600, z: 2500 },
+      flow: 150,
+      flex: { path: [{ x: 600, y: 0, z: 0 }, { x: 1100, y: 400, z: 0 }] },
+      insulation: { kind: "wrap", thicknessMm: 25.4, material: "fiberglass blanket" },
+    }),
+  ];
+  const flexOut = exportIfc({ model: syntheticModel(flexRecords), project: { id: PROJECT_ID, name: "Synthetic flex insulation" }, timeStamp: TIME_STAMP });
+  const flexFile = readStep(flexOut.text);
+  const [covering] = ofType(flexFile, "IFCCOVERING");
+  if (!covering) throw new Error("the wrapped flex duct has no covering");
+  expect(covering.args[6]).toEqual({ kind: "null" });
+  expect(flexOut.report.warnings.some((w) => w.startsWith("flex-wrapped: it is flex, so its insulation is in the file"))).toBe(true);
+});
