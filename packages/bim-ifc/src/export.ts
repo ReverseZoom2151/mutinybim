@@ -1113,7 +1113,8 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
                 { x: el.end.x, y: el.end.y, z: endOff + zShift - depth / 2 },
                 { width, height: depth },
               )
-            : geo.strip(len, width, depth)
+            : // Its section swept along its axis (local x), as a beam is: an importer reads the sweep as the beam's line.
+              geo.sweep({ x: 0, y: 0, z: depth / 2 }, { x: len, y: 0, z: depth / 2 }, { width, height: depth })
           : null;
       const mark = stringField(el, "mark") ?? (typeof el.values?.mark === "string" && el.values.mark.trim() ? el.values.mark.trim() : null);
       const name = mark ?? (el.sectionName.trim() || null);
