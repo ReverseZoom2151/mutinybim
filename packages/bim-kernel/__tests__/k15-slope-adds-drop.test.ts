@@ -26,7 +26,7 @@ describe("pitchNodes: the drop it adds", () => {
 
   it("a connector below where the fall brings it would need water to run uphill: still refused", () => {
     const out = pitchNodes([{ x: 0, y: 0, z: 560 }, { x: 6000, y: 0, z: 500 }], base);
-    expect("refusal" in out && out.refusal).toMatch(/the drain would reach its other end .* in above the connection/);
+    expect("refusal" in out && out.refusal).toMatch(/the drain would reach its other end \d+'-[\d /]+" above the connection/);
   });
 
   it("a miss shorter than the shortest straight piece can't be a drop: refused", () => {

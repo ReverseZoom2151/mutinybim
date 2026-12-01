@@ -31,7 +31,7 @@ describe("a three-structure run to a fixed outfall", () => {
     const e2 = byEdge.get("e2");
     expect(e2).toMatchObject({ status: "too_flat", upstreamInvertMm: 280, downstreamInvertMm: 300 });
     expect(e2?.shortfallMm).toBeCloseTo(320, 9); // it rises 20 mm and needs to fall 300
-    expect(e2?.message).toMatch(/Segment e2 falls -20 mm over 30000 mm; it needs 300 mm \(320 mm more\)/);
+    expect(e2?.message).toMatch(/Segment e2 falls -0'-0 13\/16" over 98'-5 1\/8"; it needs 0'-11 13\/16" \(1'-0 5\/8" more\)/);
     // S1 is free: it sits 1 % above S2's fixed invert.
     expect(byEdge.get("e1")).toMatchObject({ status: "ok", upstreamInvertMm: 580 });
     expect(w.nodes.find((n) => n.nodeId === "S1")?.depthMm).toBe(3000 - 580);

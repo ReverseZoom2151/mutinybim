@@ -665,7 +665,7 @@ describe("Revit-style wall-face hosting, hybrid minPaperMm symbols, view symbolS
           positions: [1],
           members: [{ elementId: gfci.id }],
           description: "GFCI Receptacle",
-          electrical: { ratingA: 20, poles: 1, conductors: { sets: 1, phaseSize: "12", neutralSize: "12", groundSize: "12", material: "cu" } },
+          electrical: { ratingA: 20, conductors: { sets: 1, phaseSize: "12", neutralSize: "12", groundSize: "12", material: "cu" } },
         });
         ctx.edit({
           type: "create_service_link",
@@ -674,7 +674,7 @@ describe("Revit-style wall-face hosting, hybrid minPaperMm symbols, view symbolS
           positions: [3],
           members: [{ elementId: r2.id }],
           description: "General Receptacle",
-          electrical: { ratingA: 20, poles: 1, conductors: { sets: 1, phaseSize: "12", neutralSize: "12", groundSize: "12", material: "cu" } },
+          electrical: { ratingA: 20, conductors: { sets: 1, phaseSize: "12", neutralSize: "12", groundSize: "12", material: "cu" } },
         });
         equipment.controlZone(ctx, { leg: "a", controllers: [sw3], loads: [dl, tr], protocol: "0-10v", emergencyMode: "switched" });
 

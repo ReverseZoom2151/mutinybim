@@ -225,7 +225,7 @@ describe("elbow limits", () => {
     const m = lShape();
     const cmd = { type: "drag_run" as const, elementId: "L-s1", delta: { x: 25 * FT, y: 0, z: 0 } };
     const limit = dragLimit(m.head, cmd);
-    expect(limit.binding?.message).toMatch(/^the 90° elbow needs [\d.]+ ft of the 14"x10" supply air duct$/);
+    expect(limit.binding?.message).toMatch(/^the 90° elbow needs \d+'-\d+(?: \d+\/\d+)?" of the 14"x10" supply air duct$/);
     expect(limit.flipsAt).toBeCloseTo(20 / 25, 3);
     expect(limit.accepted?.x).toBeGreaterThan(18 * FT);
     expect(limit.accepted?.x).toBeLessThan(20 * FT);

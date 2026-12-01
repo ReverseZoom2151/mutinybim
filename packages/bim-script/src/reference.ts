@@ -147,10 +147,11 @@ function brief(j: unknown, depth = 0): string {
   return Array.isArray(j.type) ? j.type.join("|") : typeof j.type === "string" ? (j.type === "integer" ? "number" : j.type) : "unknown";
 }
 
+/** `options`: the option or field names the search words matched (`capEnd` for "cap"), when it was those that matched. */
 export type ReferenceHit =
-  | { readonly kind: "function"; readonly name: string; readonly summary: string; readonly signature: string; readonly example: string }
+  | { readonly kind: "function"; readonly name: string; readonly summary: string; readonly signature: string; readonly example: string; readonly options?: readonly string[] }
   | { readonly kind: "recipe"; readonly name: string; readonly task: string; readonly summary: string; readonly steps: readonly string[]; readonly uses: readonly string[]; readonly example: string }
-  | { readonly kind: "command"; readonly name: string; readonly from: string; readonly summary: string }
+  | { readonly kind: "command"; readonly name: string; readonly from: string; readonly summary: string; readonly options?: readonly string[] }
   | { readonly kind: "example"; readonly name: string; readonly title: string; readonly builds: string; readonly read: string };
 
 const STOP = new Set(["a", "an", "the", "i", "do", "how", "to", "make", "with", "of", "for", "in", "on", "and", "or", "is", "can", "what", "my", "me", "it", "be", "use", "using", "script", "scripts"]);
@@ -262,7 +263,238 @@ export default defineScript({
   };
 }
 
-/** Closest `ctx.edit` commands to a query or guessed command name (e.g. `"add_sheet_note"` → `create_text_note`). */
+/**
+ * Words agents guess for a command that neither its name nor its fields say,
+ * from the MutinyBench traces (`update_part`, `set_part_mark`): the guessed
+ * word, as `words` leaves it, and the commands that do that job.
+ */
+const COMMAND_ALIASES: Readonly<Record<string, readonly string[]>> = {
+  update: ["set_parameters", "set_element_values"],
+  change: ["set_parameters", "set_element_values"],
+  modify: ["set_parameters", "set_element_values"],
+  mark: ["set_parameters"],
+  turn: ["rotate_elements"],
+  spin: ["rotate_elements"],
+  orient: ["rotate_elements"],
+};
+
+function aliasesOf(type: string): readonly string[] {
+  return Object.entries(COMMAND_ALIASES)
+    .filter(([, types]) => types.includes(type))
+    .map(([word]) => word);
+}
+
+/** One field a command takes: its name, and the words of its name and of its description. */
+interface CommandOption {
+  readonly name: string;
+  readonly words: ReadonlySet<string>;
+  readonly doc: string;
+}
+
+const OPTIONS = new WeakMap<z.ZodType, readonly CommandOption[]>();
+
+/** A command's top-level fields, read once per schema. */
+function commandOptions(entry: CommandEntry): readonly CommandOption[] {
+  const cached = OPTIONS.get(entry.schema);
+  if (cached) return cached;
+  let props: Json = {};
+  try {
+    const schema = jsonSchemaOf(entry.schema);
+    props = isJson(schema.properties) ? schema.properties : {};
+  } catch {
+    props = {};
+  }
+  const out = Object.entries(props)
+    .filter(([k]) => k !== "type")
+    .map(([k, v]) => ({ name: k, words: new Set(words(k)), doc: isJson(v) && typeof v.description === "string" ? v.description : "" }));
+  OPTIONS.set(entry.schema, out);
+  return out;
+}
+
+/** Splits a type's text at `sep` where it isn't nested in (), {}, [], <> or a string (`A & { b: C<D, E> }` at "&" → A, { b: C<D, E> }). */
+function splitTop(text: string, sep: string): string[] {
+  const out: string[] = [];
+  let depth = 0;
+  let quote = "";
+  let start = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const c = text[i] ?? "";
+    if (quote) {
+      if (c === quote && text[i - 1] !== "\\") quote = "";
+    } else if (c === '"' || c === "'" || c === "`") quote = c;
+    else if (c === "(" || c === "{" || c === "[" || c === "<") depth += 1;
+    else if (c === ")" || c === "}" || c === "]" || (c === ">" && text[i - 1] !== "=")) depth -= 1;
+    else if (depth === 0 && text.startsWith(sep, i)) {
+      out.push(text.slice(start, i));
+      start = i + sep.length;
+    }
+  }
+  out.push(text.slice(start));
+  return out.map((s) => s.trim()).filter(Boolean);
+}
+
+/** Where the bracket that opens at `open` closes (its index), skipping strings and `=>`. */
+function closingOf(text: string, open: number): number {
+  let depth = 0;
+  let quote = "";
+  for (let i = open; i < text.length; i += 1) {
+    const c = text[i] ?? "";
+    if (quote) {
+      if (c === quote && text[i - 1] !== "\\") quote = "";
+    } else if (c === '"' || c === "'" || c === "`") quote = c;
+    else if (c === "(" || c === "{" || c === "[" || c === "<") depth += 1;
+    else if (c === ")" || c === "}" || c === "]" || (c === ">" && text[i - 1] !== "=")) {
+      depth -= 1;
+      if (depth === 0) return i;
+    }
+  }
+  return text.length;
+}
+
+/** The property names an object type's body declares at its own level (`level: string; at?: { x: … }` → level, at; not x, not methods). */
+function membersOf(body: string): string[] {
+  const out: string[] = [];
+  for (const line of splitTop(body.replace(/\/\*[\s\S]*?\*\//g, ""), ";").flatMap((m) => splitTop(m, ",")).flatMap((m) => splitTop(m, "\n"))) {
+    const m = /^(?:readonly\s+)?([A-Za-z_$][\w$]*)\??\s*:/.exec(line.trim());
+    if (m?.[1] && !out.includes(m[1])) out.push(m[1]);
+  }
+  return out;
+}
+
+/** The literal keys of a key union (`"a" | 'b'` → a, b). */
+function keysOf(text: string): Set<string> {
+  return new Set(splitTop(text, "|").map((k) => /^["'](.*)["']$/.exec(k)?.[1] ?? "").filter(Boolean));
+}
+
+/** The kit's shared types as written in the prelude: each interface (its body and what it extends) and each type alias. */
+interface PreludeType {
+  readonly body?: string;
+  readonly parents: readonly string[];
+  readonly alias?: string;
+}
+
+let preludeTypes: ReadonlyMap<string, PreludeType> | null = null;
+
+/** Every type the kit's declarations share (`RouteSpec`, `ChainSpec`, `TagStyleSpec`), read once from the prelude. */
+function sharedTypes(): ReadonlyMap<string, PreludeType> {
+  if (preludeTypes) return preludeTypes;
+  const out = new Map<string, PreludeType>();
+  // Doc comments hold apostrophes and backticks that would read as strings.
+  const src = KIT_PRELUDE.replace(/\/\*[\s\S]*?\*\//g, "");
+  for (const m of src.matchAll(/export interface (\w+)(<)?/g)) {
+    const at = (m.index ?? 0) + m[0].length - (m[2] ? 1 : 0);
+    const afterGenerics = m[2] ? closingOf(src, at) + 1 : at;
+    let open = afterGenerics;
+    while (open < src.length && src[open] !== "{") open = src[open] === "<" ? closingOf(src, open) + 1 : open + 1;
+    const head = src.slice(afterGenerics, open).trim();
+    const parents = head.startsWith("extends") ? splitTop(head.slice("extends".length), ",") : [];
+    out.set(m[1] ?? "", { body: src.slice(open + 1, closingOf(src, open)), parents });
+  }
+  // A generic alias (`ValuesOf<P>`) doesn't match: its fields depend on what it's given.
+  for (const m of src.matchAll(/export type (\w+)\s*=/g)) {
+    const start = (m.index ?? 0) + m[0].length;
+    const end = src.indexOf("\nexport ", start);
+    out.set(m[1] ?? "", { parents: [], alias: splitTop(src.slice(start, end < 0 ? src.length : end), ";")[0] ?? "" });
+  }
+  preludeTypes = out;
+  return out;
+}
+
+/** Utility types whose fields are those of their first argument. */
+const SAME_FIELDS = new Set(["Partial", "Required", "Readonly", "NonNullable"]);
+
+/**
+ * The fields a type takes, resolved through the prelude's interfaces and
+ * aliases, `extends`, intersections, unions, `Omit`, `Pick`, `Partial` and
+ * `Extract<EditCommand, { type: "…" }>`. What it can't read (an indexed
+ * access, a generic alias, `Record`) adds nothing, so every name it gives is
+ * one the type really has.
+ */
+function fieldsOfType(text: string, seen: ReadonlySet<string> = new Set()): string[] {
+  let t = text.trim().replace(/^readonly\s+/, "");
+  while (t.startsWith("(") && closingOf(t, 0) === t.length - 1) t = t.slice(1, -1).trim();
+  const union = splitTop(t, "|");
+  if (union.length > 1) return [...new Set(union.flatMap((u) => fieldsOfType(u, seen)))];
+  const both = splitTop(t, "&");
+  if (both.length > 1) return [...new Set(both.flatMap((b) => fieldsOfType(b, seen)))];
+  if (t.startsWith("{") && closingOf(t, 0) === t.length - 1) return membersOf(t.slice(1, -1));
+  const generic = /^(\w+)\s*</.exec(t);
+  if (generic && closingOf(t, generic[0].length - 1) === t.length - 1) {
+    const [first = "", second = ""] = splitTop(t.slice(generic[0].length, -1), ",");
+    switch (generic[1]) {
+      case "Omit": {
+        const drop = keysOf(second);
+        return fieldsOfType(first, seen).filter((f) => !drop.has(f));
+      }
+      case "Pick": {
+        const keep = keysOf(second);
+        return fieldsOfType(first, seen).filter((f) => keep.has(f));
+      }
+      case "Extract": {
+        const type = /^\{\s*type:\s*["'](\w+)["']\s*\}$/.exec(second)?.[1];
+        const command = first === "EditCommand" && type ? scriptCommands().find((c) => c.type === type) : undefined;
+        return command ? commandOptions(command).map((o) => o.name) : [];
+      }
+      default:
+        return SAME_FIELDS.has(generic[1] ?? "") ? fieldsOfType(first, seen) : [];
+    }
+  }
+  if (!/^\w+$/.test(t) || seen.has(t)) return [];
+  const shared = sharedTypes().get(t);
+  if (!shared) return [];
+  const inner = new Set([...seen, t]);
+  if (shared.alias !== undefined) return fieldsOfType(shared.alias, inner);
+  return [...new Set([...membersOf(shared.body ?? ""), ...shared.parents.flatMap((p) => fieldsOfType(p, inner))])];
+}
+
+/** The parameter types of a kit function's signature (`along(ctx: ScriptContext, spec: RouteSpec): …` → RouteSpec); none for a property (`readonly model: SliceReader`). */
+function parameterTypes(signature: string): string[] {
+  const head = /^(?:function\s+)?[\w.]+\s*/.exec(signature);
+  if (!head) return [];
+  let at = head[0].length;
+  if (signature[at] === "<") at = closingOf(signature, at) + 1;
+  if (signature[at] !== "(") return [];
+  return splitTop(signature.slice(at + 1, closingOf(signature, at)), ",").flatMap((param) => {
+    const colon = param.indexOf(":");
+    const type = colon < 0 ? "" : param.slice(colon + 1).trim();
+    return type && type !== "ScriptContext" ? [type] : [];
+  });
+}
+
+const KIT_OPTIONS = new Map<string, readonly string[]>();
+
+/**
+ * The options a kit function takes: the fields of its parameters, resolved
+ * through the shared types they name and the utility types that narrow them
+ * (`RouteSpec` → capEnd, riseStyle; `Omit<ChainSpec, "topLevel" | …>` leaves
+ * topLevel out). A property, not a function, takes none.
+ */
+export function kitOptions(entry: KitEntry): readonly string[] {
+  const cached = KIT_OPTIONS.get(entry.name);
+  if (cached) return cached;
+  const out = [...new Set(parameterTypes(entry.signature).flatMap((t) => fieldsOfType(t)))];
+  KIT_OPTIONS.set(entry.name, out);
+  return out;
+}
+
+/** The options whose name holds one of the query's words (`["cap"]` → capEnd), at most 4. */
+function matchedOptions(query: readonly string[], options: readonly string[]): string[] {
+  if (query.length === 0) return [];
+  return options.filter((o) => words(o).some((w) => query.includes(w))).slice(0, 4);
+}
+
+/**
+ * A search that is the whole name of a command's field ("mark", "capEnd")
+ * means that field, when the command's own name doesn't already say the word
+ * (set_typical_cap's `cap` is counted once, by its name).
+ */
+function exactOption(phrase: string, type: string, options: readonly string[]): number {
+  const p = phrase.replace(/[\s_]+/g, "");
+  if (p.length <= 2 || words(type.replace(/_/g, " ")).includes(p)) return 0;
+  return options.some((o) => o.toLowerCase() === p) ? 6 : 0;
+}
+
+/** Closest `ctx.edit` commands to a query or guessed command name (e.g. `"add_sheet_note"` → `create_text_note`, `"cap_run_end"` → `route_run`, which takes capEnd). */
 export function searchCommands(query: string, limit = 6): readonly CommandEntry[] {
   const normalized = query.replace(/_/g, " ");
   const q = words(normalized);
@@ -270,15 +502,20 @@ export function searchCommands(query: string, limit = 6): readonly CommandEntry[
   if (q.length === 0) return [];
   const nouns = q.filter((w) => !GENERIC_COMMAND_VERBS.has(w));
   const headNoun = nouns[nouns.length - 1];
+  const verb = q[0];
   const hits: { entry: CommandEntry; score: number }[] = [];
   for (const entry of scriptCommands()) {
     const text = entry.type.replace(/_/g, " ");
     const cmdWords = words(text);
     const have = new Set(cmdWords);
+    const fields = commandOptions(entry);
     let total = 0;
     let nounMatches = 0;
     for (const w of q) {
-      if (have.has(w)) {
+      if (COMMAND_ALIASES[w]?.includes(entry.type)) {
+        total += 8;
+        nounMatches += 1;
+      } else if (have.has(w)) {
         if (GENERIC_COMMAND_VERBS.has(w)) {
           total += 1;
         } else {
@@ -288,10 +525,17 @@ export function searchCommands(query: string, limit = 6): readonly CommandEntry[
       } else if (!GENERIC_COMMAND_VERBS.has(w) && w.length >= 4 && cmdWords.some((cw) => cw.includes(w) || (cw.length >= 4 && w.includes(cw)))) {
         total += 2;
         nounMatches += 1;
+      } else if (!GENERIC_COMMAND_VERBS.has(w) && fields.some((f) => f.words.has(w))) {
+        // A field adds weight to a command its name already matched; alone, it names no command.
+        total += 1;
       }
     }
     if (nouns.length > 0 && nounMatches === 0) continue;
+    // The guess spells one of the command's fields (`cap_run_end` → capEnd): more than a word a field happens to share.
+    if (fields.some((f) => nouns.filter((w) => f.words.has(w)).length >= 2)) total += 3;
     if (headNoun && have.has(headNoun)) total += 2;
+    // The guess's own verb is the command's (`rotate_part` → rotate_elements): that says more than a shared noun.
+    if (verb && !GENERIC_COMMAND_VERBS.has(verb) && cmdWords[0] === verb) total += 4;
     if (phrase.length > 3 && text.includes(phrase)) total += 4;
     if (total > 0) hits.push({ entry, score: total });
   }
@@ -299,6 +543,56 @@ export function searchCommands(query: string, limit = 6): readonly CommandEntry[
     .sort((a, b) => b.score - a.score || a.entry.type.localeCompare(b.entry.type))
     .slice(0, limit)
     .map((h) => h.entry);
+}
+
+/** Edits (insert, delete, substitute) that turn `a` into `b`. */
+function editDistance(a: string, b: string): number {
+  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i += 1) {
+    const row = [i];
+    for (let j = 1; j <= b.length; j += 1) row.push(Math.min((prev[j] ?? 0) + 1, (row[j - 1] ?? 0) + 1, (prev[j - 1] ?? 0) + (a[i - 1] === b[j - 1] ? 0 : 1)));
+    prev = row;
+  }
+  return prev[b.length] ?? 0;
+}
+
+/** Names a few letters away from `want` (a typo: `rotate_element`), closest first. */
+function spelledNear(want: string, names: readonly string[]): string[] {
+  const w = want.trim().toLowerCase();
+  const most = Math.max(2, Math.floor(w.length / 5));
+  return names
+    .map((name) => ({ name, d: editDistance(w, name.toLowerCase()) }))
+    .filter((x) => x.d > 0 && x.d <= most)
+    .sort((a, b) => a.d - b.d || a.name.localeCompare(b.name))
+    .map((x) => x.name);
+}
+
+/** The `ctx.edit` command a name spells, give or take case, spaces and dashes (`"Lock elements"` → lock_elements), or null. */
+export function commandNamed(name: string): string | null {
+  const typed = name.trim().toLowerCase().replace(/[\s-]+/g, "_");
+  return scriptCommands().find((c) => c.type === typed)?.type ?? null;
+}
+
+/**
+ * The commands a guessed command name most likely meant, best first: the
+ * command it names, a near spelling, then what the guess's words, fields and
+ * verb point to (`rotate_part` → rotate_elements, `set_part_mark` →
+ * set_parameters). A real name leads: `lock_elements` is not unlock_elements.
+ */
+export function nearCommandNames(guess: string, limit = 6): readonly string[] {
+  const typed = guess.trim().replace(/[\s-]+/g, "_");
+  const exact = commandNamed(typed);
+  const spelled = spelledNear(typed, scriptCommands().map((c) => c.type));
+  return [...new Set([...(exact ? [exact] : []), ...spelled, ...searchCommands(typed, limit).map((c) => c.type)])].slice(0, limit);
+}
+
+/** The functions and recipes a guessed topic name most likely meant, best first: a near spelling, then a search on its words. */
+export function nearTopicNames(guess: string, limit = 5): readonly string[] {
+  const names = [...KIT_ENTRIES.map((e) => e.name), ...[...KIT_RECIPES, connectorEndTypesRecipe()].map((r) => r.name)];
+  const searched = searchReference(guess, limit + 3)
+    .filter((h) => h.kind === "function" || h.kind === "recipe")
+    .map((h) => h.name);
+  return [...new Set([...spelledNear(guess, names), ...searched])].slice(0, limit);
 }
 
 function score(query: readonly string[], phrase: string, fields: readonly { readonly text: string; readonly weight: number }[]): number {
@@ -337,14 +631,29 @@ export function searchReference(query: string, limit = 8): readonly ReferenceHit
   let nsMatches = 0;
   for (const e of KIT_ENTRIES) {
     const inNs = nsPrefix !== null && e.name.toLowerCase().startsWith(nsPrefix);
-    const baseScore = score(q, phrase, [{ text: e.topics.join(" "), weight: 3 }, { text: e.name, weight: 3 }, { text: e.summary, weight: 1 }]);
+    const options = kitOptions(e);
+    const baseScore = score(q, phrase, [{ text: e.topics.join(" "), weight: 3 }, { text: e.name, weight: 3 }, { text: e.summary, weight: 1 }, { text: options.join(" "), weight: 2 }]);
     const s = baseScore + (inNs ? 25 : 0);
     if (inNs) nsMatches += 1;
-    if (s > 0) hits.push({ hit: { kind: "function", name: e.name, summary: e.summary, signature: e.signature, example: e.example }, score: s });
+    const matched = matchedOptions(q, options);
+    if (s > 0) hits.push({ hit: { kind: "function", name: e.name, summary: e.summary, signature: e.signature, example: e.example, ...(matched.length > 0 ? { options: matched } : {}) }, score: s });
   }
   for (const c of scriptCommands()) {
-    const s = score(q, phrase, [{ text: c.type.replace(/_/g, " "), weight: 2 }]);
-    if (s > 0) hits.push({ hit: { kind: "command", name: c.type, from: c.from, summary: `ctx.edit({ type: "${c.type}", … }); its fields: bim_script_reference({ command: "${c.type}" })` }, score: s });
+    const fields = commandOptions(c);
+    const names = fields.map((f) => f.name);
+    const s = score(q, phrase, [
+      { text: c.type.replace(/_/g, " "), weight: 2 },
+      { text: names.join(" "), weight: 2 },
+      { text: fields.map((f) => f.doc).join(" "), weight: 1 },
+      { text: aliasesOf(c.type).join(" "), weight: 3 },
+    ]) + (q.length > 0 ? exactOption(phrase, c.type, names) : 0);
+    if (s <= 0) continue;
+    const matched = matchedOptions(q, names);
+    const takes = matched.length > 0 ? ` takes ${matched.join(", ")};` : ";";
+    hits.push({
+      hit: { kind: "command", name: c.type, from: c.from, summary: `ctx.edit({ type: "${c.type}", … })${takes} its fields: bim_script_reference({ command: "${c.type}" })`, ...(matched.length > 0 ? { options: matched } : {}) },
+      score: s,
+    });
   }
   const effectiveLimit = nsPrefix && nsMatches > limit ? nsMatches : limit;
   return hits
@@ -1002,7 +1311,7 @@ export interface ConnectDiffusersResult {
   readonly idPrefix: string; readonly connectedCount: number;
   readonly terminals: readonly { readonly elementId: string; readonly port: string; readonly cfm?: number }[];
 }
-export type NodeRef = { readonly kind: string; readonly id: string };
+export type NodeRef = { readonly kind: string; readonly id: string; readonly provider?: string };
 export interface InputRef { readonly label?: string; readonly key?: string; readonly value?: number | string | boolean; readonly unit?: string; readonly source?: string }
 export interface ProposedEdit { readonly removedIds?: readonly string[]; readonly changedIds?: readonly string[]; readonly after?: Readonly<Record<string, unknown>>; readonly label?: string }
 export interface StorybookEntry {
@@ -1015,12 +1324,18 @@ export interface StorybookIndex {
   readonly total: number; readonly returned: number; readonly more: number; readonly entries: readonly StorybookEntry[];
 }
 export interface DecisionImpactSummary {
-  readonly kind: string; readonly id: string; readonly key?: string; readonly title: string; readonly value?: string;
-  readonly status?: string; readonly subjectId?: string; readonly publicNote?: string;
+  readonly kind: "determination" | "rule" | "requirement_state"; readonly id: string; readonly subjectId: string;
+  readonly key: string; readonly title: string; readonly status: string; readonly publicNote?: string;
 }
-export interface ScriptDetailImpact { readonly viewId: string; readonly viewName: string; readonly reasons: readonly string[] }
-export interface RankedAnswer { readonly items: readonly unknown[]; readonly more?: number }
-export interface DependsOnAnswer { readonly items: readonly unknown[]; readonly more?: number }
+export interface ScriptDetailImpact {
+  readonly viewId: string; readonly viewName: string; readonly matchedElementIds: readonly string[];
+  readonly matchedSystemIds: readonly string[]; readonly deletedElementIds: readonly string[]; readonly notice: string;
+}
+export interface GraphEdge { readonly from: NodeRef; readonly to: NodeRef; readonly kind: string; readonly cause: string }
+export interface RankedItem { readonly node: NodeRef; readonly label: string; readonly cause: string; readonly weight: number; readonly edges?: readonly GraphEdge[] }
+export interface RankedAnswer { readonly items: readonly RankedItem[]; readonly more: number; readonly empty?: string }
+export interface QuantityDelta { readonly measure: string; readonly group: string; readonly delta: number; readonly unit: string; readonly label: string }
+export interface DependsOnAnswer extends RankedAnswer { readonly quantityDeltas: readonly QuantityDelta[] }
 export interface RecordDecisionInput {
   readonly determinationId?: string;
   readonly subject: { readonly kind: "space" | "zone" | "element" | "model"; readonly id?: string };

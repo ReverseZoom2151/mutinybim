@@ -200,7 +200,9 @@ above Level 1 with a script."* It does this:
 6. `bim_model_summary({ model_id: "demo" })` now counts two levels.
 
 If the model moved between the preview and the approval, the apply answers
-`stale_preview` and nothing lands; the assistant runs the preview again.
+`stale_preview` and nothing lands; the assistant runs the preview again. If
+the assistant changed the call itself (say, rewrote the label), the apply is
+refused and names the field; sending `apply_with.args` unchanged lands it.
 This exact sequence runs in CI
 (`packages/bim-mcp/__tests__/oss-local-end-to-end.test.ts`).
 

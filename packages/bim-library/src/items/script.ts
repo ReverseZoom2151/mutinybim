@@ -66,8 +66,12 @@ export const scriptReadsSchema = z
     kinds: z.array(registryId).max(50).optional(),
     /** These element ids, or the person's selection when the run starts. */
     ids: z.union([z.literal("selection"), z.array(text(200)).max(5000)]).optional(),
-    /** Part types whose type id matches one of these (`*` matches any run of characters). */
-    partTypes: z.array(z.string().regex(/^[A-Za-z0-9._:*-]{1,200}$/)).max(50).optional(),
+    /**
+     * Part types whose type id matches one of these (`*` matches any run of
+     * characters): a built-in id with its version (`builtin:panelboard-225@1`),
+     * a firm's or pack's dotted id (`acme.rtu.10t`), or a pattern (`acme.rtu.*`).
+     */
+    partTypes: z.array(z.string().regex(/^[A-Za-z0-9._:@*-]{1,200}$/, "isn't a part type id or pattern (letters, digits and . _ : @ -, with * for any run of characters, such as builtin:panelboard-225@1 or acme.rtu.*)")).max(50).optional(),
     /** Field paths `ctx.model.field(id, path)` reads, worked out by the kernel on the working copy (round 15). */
     fields: z.array(z.string().regex(/^[A-Za-z][A-Za-z0-9_.:-]{0,199}$/, "a field path such as fire_rating or values.flow")).max(200).optional(),
     /** Schedule views whose rows `ctx.model.rows(viewId)` reads (round 15). */

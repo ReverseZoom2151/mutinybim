@@ -233,7 +233,8 @@ MutinyBIM.
   it, runs it for a preview that saves nothing, and lands it after a person
   approves. A landing re-runs the script and lands only what was previewed
   (same output hash, counts and risk tier) as one undo step; a moved model
-  answers `stale_preview` and nothing lands. Everything else a model can do is
+  answers `stale_preview` and nothing lands; a call whose own label or counts
+  differ from the preview is refused, naming the field. Everything else a model can do is
   a kit function, so the tool list stays small.
 - **The host decides five things** (`BimToolHost`): who is calling, whether
   they may (model read before a read, model edit before an edit, a script

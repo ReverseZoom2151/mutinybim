@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { lengthText, unitSystemOf, type UnitSystem } from "../../display-units";
 import { finish, refuse, type AuthoredWrite, type ExecuteResult } from "../../command-core";
 import { TrackedReader, requireKind } from "../../model";
 import { draftElements } from "../../store";
@@ -48,8 +49,6 @@ export const pipeCommandSchemas = [
 
 export type PipeCommand = z.infer<(typeof pipeCommandSchemas)[number]>;
 
-const MM_PER_FT = 304.8;
-const feet = (mm: number) => `${Math.round((mm / MM_PER_FT) * 100) / 100} ft`;
 
 // ------------------------------------------------------------------ pitching a route
 
@@ -63,6 +62,8 @@ export interface PitchOptions {
   readonly other: "rigid" | "slide" | "free";
   readonly tol: number;
   readonly minStraightMm: number;
+  /** What a refusal prints lengths in (feet and inches when absent). */
+  readonly units?: UnitSystem;
 }
 
 function isLevelish(d: RunPoint): boolean {
@@ -122,7 +123,7 @@ export function pitchNodes(nodes: readonly RunPoint[], o: PitchOptions): { nodes
   const dropped = withDropAtEnd(nodes, out, o, otherIdx, want);
   if (dropped) return { nodes: dropped };
   return {
-    refusal: `Sloped at ${inPerFtLabel(o.inPerFt)}, the drain would reach its other end ${Math.round((Math.abs(miss) / 25.4) * 100) / 100} in ${miss > 0 ? "below" : "above"} the connection there. Leave that end open, add a rise or drop next to it, or connect into a stack, where the branch finds its own height`,
+    refusal: `Sloped at ${inPerFtLabel(o.inPerFt)}, the drain would reach its other end ${lengthText(Math.abs(miss), o.units)} ${miss > 0 ? "below" : "above"} the connection there. Leave that end open, add a rise or drop next to it, or connect into a stack, where the branch finds its own height`,
   };
 }
 
@@ -244,7 +245,7 @@ function setSlope(model: ModelState, cmd: Extract<PipeCommand, { type: "set_slop
   const beyond = seg.links[movingEnd];
   if (beyond) prop.translateInto(beyond, p3(0, 0, dz));
   const authored: AuthoredWrite[] = [{ elementId: seg.id, field: "size", value: seg.size }];
-  const summary = [`${name} now slopes ${inPerFtLabel(target)} towards its ${downstream}; the ${movingEnd} ${dz < 0 ? "dropped" : "rose"} ${Math.round((Math.abs(dz) / 25.4) * 100) / 100} in and what is connected there followed`];
+  const summary = [`${name} now slopes ${inPerFtLabel(target)} towards its ${downstream}; the ${movingEnd} ${dz < 0 ? "dropped" : "rose"} ${lengthText(Math.abs(dz), unitSystemOf(model))} and what is connected there followed`];
   return finish(reader, working, touched, authored, () => [], { summary });
 }
 
@@ -271,7 +272,7 @@ function placeAccessory(model: ModelState, cmd: Extract<PipeCommand, { type: "pl
   if (reader.find(id)) refuse("already_exists", `${id} already exists; choose a new id`, [id]);
   const total = len3(sub3(seg.end, seg.start));
   const s = Math.round(cmd.atMm * 1000) / 1000;
-  if (s >= total) refuse("outside_host", `${name} is ${feet(total)} long; ${feet(s)} is past its end`, [seg.id]);
+  if (s >= total) refuse("outside_host", `${name} is ${lengthText(total, unitSystemOf(model))} long; ${lengthText(s, unitSystemOf(model))} is past its end`, [seg.id]);
   const at = hostedPoints(seg, s, 1);
   const item: RunFitting = {
     id,
@@ -293,7 +294,7 @@ function placeAccessory(model: ModelState, cmd: Extract<PipeCommand, { type: "pl
   working[id] = item;
   working[seg.id] = { ...seg, branches: [...seg.branches, id] };
   const authored: AuthoredWrite[] = [{ elementId: id, field: "family", value: family.id }];
-  return finish(reader, working, [id, seg.id], authored, () => [{ kind: "field_equals", elementId: id, field: "family", value: family.id }], { summary: [`A ${family.name.toLowerCase()} on the ${name}, ${feet(s)} from its start`] });
+  return finish(reader, working, [id, seg.id], authored, () => [{ kind: "field_equals", elementId: id, field: "family", value: family.id }], { summary: [`A ${family.name.toLowerCase()} on the ${name}, ${lengthText(s, unitSystemOf(model))} from its start`] });
 }
 
 export function executePipeCommand(model: ModelState, command: PipeCommand): ExecuteResult {
