@@ -68,7 +68,7 @@ const MIN_SIDE_MM = 300;
 function rect(a: Vec2, b: Vec2, units: UnitSystem): { min: Vec2; max: Vec2 } {
   const min = roundVec({ x: Math.min(a.x, b.x), y: Math.min(a.y, b.y) });
   const max = roundVec({ x: Math.max(a.x, b.x), y: Math.max(a.y, b.y) });
-  if (max.x - min.x < MIN_SIDE_MM || max.y - min.y < MIN_SIDE_MM) refuse("invalid_value", `A mounting plane needs both sides at least ${lengthText(MIN_SIDE_MM, units)}; this one is ${lengthText(max.x - min.x, units)} by ${lengthText(max.y - min.y, units)}`);
+  if (max.x - min.x < MIN_SIDE_MM || max.y - min.y < MIN_SIDE_MM) refuse("invalid_value", `A mounting plane needs both sides at least ${lengthText(MIN_SIDE_MM, units, { round: "up" })}; this one is ${lengthText(max.x - min.x, units)} by ${lengthText(max.y - min.y, units)}`);
   return { min, max };
 }
 

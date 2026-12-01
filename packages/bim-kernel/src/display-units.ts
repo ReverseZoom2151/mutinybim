@@ -48,9 +48,34 @@ const PAPER: Record<UnitSystem, Formatter> = {
   metric: formatter("length", PROFILE_METRIC_MM),
 };
 
-/** A length in mm as a sentence prints it: `6'-0"` in feet and inches, `1 829 mm` in metric. */
-export function lengthText(mm: number, units: UnitSystem = DEFAULT_UNIT_SYSTEM): string {
-  return LENGTH[units](mm * SI_PER_MM);
+/**
+ * Which way a length rounds to what the text shows (1/16" or 1 mm). A measured
+ * length rounds to the nearest. A bound a person is told to follow rounds the
+ * safe way, so doing what the sentence says is not refused again: "at least"
+ * rounds up, "at most" rounds down.
+ */
+export type LengthRounding = "nearest" | "up" | "down";
+
+export interface LengthTextOptions {
+  readonly round?: LengthRounding;
+}
+
+/** The step `lengthText` shows, in mm: 1/16" or 1 mm. */
+const LENGTH_STEP_MM: Record<UnitSystem, number> = { imperial: 25.4 / 16, metric: 1 };
+
+/** `mm` moved onto the step, up or down; a value already on it stays (within float noise). */
+function snapped(mm: number, step: number, round: LengthRounding): number {
+  if (round === "nearest") return mm;
+  const steps = mm / step;
+  return (round === "up" ? Math.ceil(steps - 1e-6) : Math.floor(steps + 1e-6)) * step;
+}
+
+/**
+ * A length in mm as a sentence prints it: `6'-0"` in feet and inches, `1 829 mm` in metric.
+ * Pass `{ round: "up" }` for a minimum the person should meet, `{ round: "down" }` for a maximum.
+ */
+export function lengthText(mm: number, units: UnitSystem = DEFAULT_UNIT_SYSTEM, options?: LengthTextOptions): string {
+  return LENGTH[units](snapped(mm, LENGTH_STEP_MM[units], options?.round ?? "nearest") * SI_PER_MM);
 }
 
 /** A small length where a tolerance matters: `0.02"` or `0.5 mm`. */

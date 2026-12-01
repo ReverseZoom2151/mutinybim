@@ -73,6 +73,8 @@ function inlinePairs(connectors: readonly ResolvedConnector[], domain: string): 
  */
 export function insertPartOnRun(model: ModelState, request: InsertPartOnRun): readonly Command[] | PackRefusal {
   const len = (mm: number): string => lengthText(mm, unitSystemOf(model));
+  // A bound the sentence tells the person to meet rounds up, so meeting the text meets the rule.
+  const atLeast = (mm: number): string => lengthText(mm, unitSystemOf(model), { round: "up" });
   const seg = model.elements[request.runId];
   if (seg?.kind !== "run_segment") return { refused: seg ? `That isn't a straight run; pick the straight piece the part goes on` : `There is no run ${request.runId} in the model` };
   const name = runLabel(model.elements, seg);
@@ -99,8 +101,8 @@ export function insertPartOnRun(model: ModelState, request: InsertPartOnRun): re
   const nearRoom = Math.max(min, piece.cutStart);
   const farRoom = Math.max(min, piece.cutEnd);
   if (from < nearRoom || total - to < farRoom) {
-    const edge = from < nearRoom ? `${len(nearRoom + half)} from its start` : `${len(farRoom + half)} from its end`;
-    return { refused: `The ${name} is too short there: the ${partName} needs ${len(placed.lengthMm)} and the pipe beside it ${len(from < nearRoom ? nearRoom : farRoom)}. Move it at least ${edge}` };
+    const edge = from < nearRoom ? `${atLeast(nearRoom + half)} from its start` : `${atLeast(farRoom + half)} from its end`;
+    return { refused: `The ${name} is too short there: the ${partName} needs ${atLeast(placed.lengthMm)} and the pipe beside it ${atLeast(from < nearRoom ? nearRoom : farRoom)}. Move it at least ${edge}` };
   }
   const clear = branchClearance(seg.domain, model.settings).end;
   for (const id of seg.branches) {
@@ -183,7 +185,7 @@ export function insertPartOnRun(model: ModelState, request: InsertPartOnRun): re
         const spoolStartS = nearestUphillEdge !== null ? nearestUphillEdge : Math.max(nearRoom, targetS - Math.max(min, 1200));
         const spoolLen = targetS - spoolStartS;
         if (spoolLen < min) {
-          return { refused: `Leave at least ${len(min + clear)} clear on the uphill side of the ${partName} so the sloped ${name} can meet it without moving connected branches` };
+          return { refused: `Leave at least ${atLeast(min + clear)} clear on the uphill side of the ${partName} so the sloped ${name} can meet it without moving connected branches` };
         }
         const spoolId = `${prefix}-sp-s1`;
         if (model.elements[spoolId]) return { refused: `${spoolId} already exists; choose a new id prefix` };
@@ -217,7 +219,7 @@ export function insertPartOnRun(model: ModelState, request: InsertPartOnRun): re
         const spoolEndS = nearestUphillEdge !== null ? nearestUphillEdge : Math.min(total - farRoom, targetS + Math.max(min, 1200));
         const spoolLen = spoolEndS - targetS;
         if (spoolLen < min) {
-          return { refused: `Leave at least ${len(min + clear)} clear on the uphill side of the ${partName} so the sloped ${name} can meet it without moving connected branches` };
+          return { refused: `Leave at least ${atLeast(min + clear)} clear on the uphill side of the ${partName} so the sloped ${name} can meet it without moving connected branches` };
         }
         const spoolEndZ = seg.start.z + u.z * spoolEndS;
         const dropMm = spoolEndZ - farWorld.z;

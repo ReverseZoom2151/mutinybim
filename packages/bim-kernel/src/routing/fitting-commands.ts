@@ -393,9 +393,9 @@ function jog(ctx: JogContext, seg: RunSegment, s: number, d: RunPoint, style: Of
   const offsetChoice = style === "ogee" ? chooseFitting(system, "offset", seg.domain, [seg.size, seg.size], undefined, undefined) : null;
   const bend = typeof offsetChoice?.fields.params?.bend_angle_deg === "number" ? offsetChoice.fields.params.bend_angle_deg : 45;
   const along = style === "90" ? 0 : style === "45" ? dl : Math.round(ogeeLength(dl, bend) * 1000) / 1000;
-  if (s < minStraight) refuse("min_straight_length", `The offset starts ${len(s)} into ${name}; leave at least ${len(minStraight)} of straight duct before it`, [seg.id]);
+  if (s < minStraight) refuse("min_straight_length", `The offset starts ${len(s)} into ${name}; leave at least ${lengthText(minStraight, unitSystemOf(model), { round: "up" })} of straight duct before it`, [seg.id]);
   const remaining = total - s - along;
-  if (remaining < minStraight) refuse("min_straight_length", `The offset needs ${len(along + minStraight)} of ${name} past ${len(s)}; there is ${len(total - s)}`, [seg.id]);
+  if (remaining < minStraight) refuse("min_straight_length", `The offset needs ${lengthText(along + minStraight, unitSystemOf(model), { round: "up" })} of ${name} past ${len(s)}; there is ${len(total - s)}`, [seg.id]);
   const P = round3(add3(seg.start, scale3(u, s)));
   const Q = round3(add3(add3(P, scale3(u, along)), d));
   const tailEnd = round3(add3(seg.end, d));

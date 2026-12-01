@@ -340,7 +340,7 @@ export function walkGravity(net: GravityNetwork, rules: GravitySlopeRules, touch
         slope,
         minSlope,
         shortfallMm: short,
-        message: `Segment ${e.id} falls ${len(fall)} over ${len(e.lengthMm)}; it needs ${len(need)} (${len(short)} more). Lower ${e.to} or raise ${e.from}`,
+        message: `Segment ${e.id} falls ${len(fall)} over ${len(e.lengthMm)}; it needs ${lengthText(need, units, { round: "up" })} (${lengthText(short, units, { round: "up" })} more). Lower ${e.to} or raise ${e.from}`,
       });
       continue;
     }

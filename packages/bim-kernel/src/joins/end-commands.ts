@@ -59,7 +59,7 @@ export function executeLineEndCommand(reader: TrackedReader, working: Record<str
   const fixed = command.end === "start" ? line.end : line.start;
   if (sameVec(to, moving)) refuse("invalid_value", `That end of ${name} is already there`, [el.id]);
   const length = Math.hypot(to.x - fixed.x, to.y - fixed.y);
-  if (length < MIN_WALL_MM) refuse("invalid_value", `That would make ${name} ${lengthText(length, unitSystemOf(model))} long, shorter than ${lengthText(MIN_WALL_MM, unitSystemOf(model))}; drag the end further from its other end`, [el.id]);
+  if (length < MIN_WALL_MM) refuse("invalid_value", `That would make ${name} ${lengthText(length, unitSystemOf(model))} long, shorter than ${lengthText(MIN_WALL_MM, unitSystemOf(model), { round: "up" })}; drag the end further from its other end`, [el.id]);
   const next = command.end === "start" ? { start: to, end: line.end } : { start: line.start, end: to };
   const reshaped = row.withLine(el, { ...line, ...next }, working);
   working[el.id] = reshaped;

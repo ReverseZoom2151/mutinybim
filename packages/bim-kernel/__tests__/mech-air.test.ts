@@ -439,7 +439,7 @@ describe("seating a part on its host carries its connected duct (bug log #39)", 
     const short = m.refused(seatOn(2 * FT - 500));
     expect(short).toMatch(/its connected run sa-s\d+/);
     expect(short).toContain(`Seating RTU-1 moves it down 1'-7 11/16"`);
-    expect(short).toContain(`shorter than the 0'-5 7/8" minimum straight piece`);
+    expect(short).toContain(`shorter than the 0'-5 15/16" minimum straight piece`);
     expect(short).toMatch(/move RTU-1 and the run together \(then set the host with seat off\), disconnect the run, or re-route it/);
     // 3 ft (914.4 mm) lower would pull that piece's top 304.8 mm past its bottom, folding it back over the riser below: refused, not saved inside out.
     const through = m.refused(seatOn(-1 * FT));

@@ -78,8 +78,27 @@ describe("r257 refusals in display units", () => {
     const split = { type: "split_run", idPrefix: "cut", segmentId: "sa-s1", atMm: 100 } as Command;
     const imperial = m.refused(split);
     expect(imperial).not.toMatch(/\bmm\b|\d ft\b/);
-    expect(imperial).toMatch(/^Splitting the 46"x12" supply air duct at 0'-3 15\/16" leaves a piece shorter than 0'-5 7\/8"; split at least that far from each end$/);
+    expect(imperial).toMatch(/^Splitting the 46"x12" supply air duct at 0'-3 15\/16" leaves a piece shorter than 0'-5 15\/16"; split at least that far from each end$/);
     expect(refusedOn(withSettings(m, METRIC), split)).toMatch(/at 100 mm leaves a piece shorter than 150 mm;/);
+  });
+
+  it("a bound given as advice rounds the safe way: following it is not refused again", () => {
+    // 150 mm is 5.906": to the nearest 1/16" that is 5 7/8" (149.2 mm), which is still too short.
+    expect(lengthText(150)).toBe(`0'-5 7/8"`);
+    expect(lengthText(150, "imperial", { round: "up" })).toBe(`0'-5 15/16"`);
+    expect(lengthText(150, "imperial", { round: "down" })).toBe(`0'-5 7/8"`);
+    expect(lengthText(6 * IN, "imperial", { round: "up" })).toBe(`0'-6"`);
+    expect(lengthText(6 * IN, "imperial", { round: "down" })).toBe(`0'-6"`);
+    expect(lengthText(152.4, "metric", { round: "up" })).toBe("153 mm");
+    expect(lengthText(152.4, "metric", { round: "down" })).toBe("152 mm");
+    expect(lengthText(150, "metric", { round: "up" })).toBe("150 mm");
+
+    const m = new K15Model();
+    m.ok({ type: "route_run", idPrefix: "sa", levelId: "lvl-1", domain: "duct", size: { shape: "rect", width: 46 * IN, height: 12 * IN }, elevationMm: 10 * FT, system: SA, points: [{ x: 0, y: 0 }, { x: 30 * FT, y: 0 }] });
+    const advice = m.refused({ type: "split_run", idPrefix: "cut", segmentId: "sa-s1", atMm: 100 } as Command);
+    expect(advice).toContain(`shorter than 0'-5 15/16"; split at least that far`);
+    // Split exactly as far as the sentence says: 5 15/16".
+    m.ok({ type: "split_run", idPrefix: "cut", segmentId: "sa-s1", atMm: (5 + 15 / 16) * IN } as Command);
   });
 
   it("a leg shorter than the shortest straight piece is refused as min_straight_length in either unit system", () => {
@@ -88,7 +107,7 @@ describe("r257 refusals in display units", () => {
     const m = new K15Model();
     const shortLeg = { type: "route_run", idPrefix: "sa", levelId: "lvl-1", domain: "duct", size: { shape: "round", diameter: 10 * IN }, elevationMm: 10 * FT, system: SA, points: [{ x: 0, y: 0 }, { x: 10 * FT, y: 0 }, { x: 10 * FT, y: 100 }, { x: 20 * FT, y: 100 }] } as Command;
     const imperial = refusalOn(m.head, shortLeg);
-    expect(imperial.message).toMatch(/^Leg 2 would be 0'-3 15\/16"; the shortest straight piece is /);
+    expect(imperial.message).toMatch(/^Leg 2 would be 0'-3 15\/16"; the shortest straight piece is 0'-5 15\/16"/);
     expect(imperial.code).toBe("min_straight_length");
     const metric = refusalOn(withSettings(m, METRIC), shortLeg);
     expect(metric.message).toMatch(/^Leg 2 would be 100 mm; the shortest straight piece is /);

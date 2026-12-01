@@ -252,6 +252,9 @@ function crossingHits(model: ModelState, span: RouteSpan, rules: readonly Crossi
 
 function clearanceHits(model: ModelState, span: RouteSpan, rules: readonly ClearanceRule[], options: RouteCheckOptions): RouteConstraintHit[] {
   const len = (mm: number): string => lengthText(mm, unitSystemOf(model));
+  // A bound the sentence tells the person to meet rounds the safe way.
+  const atLeast = (mm: number): string => lengthText(mm, unitSystemOf(model), { round: "up" });
+  const atMost = (mm: number): string => lengthText(mm, unitSystemOf(model), { round: "down" });
   if (rules.length === 0) return [];
   const length = Math.hypot(span.end.x - span.start.x, span.end.y - span.start.y);
   const steps = Math.min(MAX_CLEARANCE_SAMPLES, Math.max(1, Math.ceil(length / CLEARANCE_STEP_MM)));
@@ -282,8 +285,8 @@ function clearanceHits(model: ModelState, span: RouteSpan, rules: readonly Clear
           at: { x: Math.round(at.x * 1000) / 1000, y: Math.round(at.y * 1000) / 1000 },
           message:
             room < 0
-              ? `The ${what} at ${len(c.heightMm)} comes down through the run (its top is at ${len(span.topMm)}): drop the run to ${len(c.heightMm - clearance.mm)} or lower here`
-              : `The run's top is ${len(room)} under the ${what} at ${len(c.heightMm)}; ${rule.label} keeps ${len(clearance.mm)}${clearance.basis ? ` (${clearance.basis.source})` : ""}: drop the run to ${len(c.heightMm - clearance.mm)} or lower here`,
+              ? `The ${what} at ${len(c.heightMm)} comes down through the run (its top is at ${len(span.topMm)}): drop the run to ${atMost(c.heightMm - clearance.mm)} or lower here`
+              : `The run's top is ${len(room)} under the ${what} at ${len(c.heightMm)}; ${rule.label} keeps ${atLeast(clearance.mm)}${clearance.basis ? ` (${clearance.basis.source})` : ""}: drop the run to ${atMost(c.heightMm - clearance.mm)} or lower here`,
           ...(clearance.basis ? { basis: clearance.basis } : {}),
         });
       }

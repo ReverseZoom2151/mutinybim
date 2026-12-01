@@ -136,7 +136,7 @@ function splitAt(ctx: Ctx, seg: RunSegment, s: number): { head: RunSegment; tail
   const at = Math.round(s * 1000) / 1000;
   if (at <= 0 || at >= total) refuse("invalid_value", `The ${name} is ${lengthText(total, unitSystemOf(model))} long; split it somewhere along it, not at ${lengthText(at, unitSystemOf(model))}`, [seg.id]);
   if (at < minStraight || total - at < minStraight) {
-    refuse("min_straight_length", `Splitting the ${name} at ${lengthText(at, unitSystemOf(model))} leaves a piece shorter than ${lengthText(minStraight, unitSystemOf(model))}; split at least that far from each end`, [seg.id]);
+    refuse("min_straight_length", `Splitting the ${name} at ${lengthText(at, unitSystemOf(model))} leaves a piece shorter than ${lengthText(minStraight, unitSystemOf(model), { round: "up" })}; split at least that far from each end`, [seg.id]);
   }
   const u = segmentAxis(seg);
   const P = round3(add3(seg.start, scale3(u, at)));
@@ -743,7 +743,7 @@ function tryAutoJogDrag(model: ModelState, cmd: DragCommand): ExecuteResult | nu
     if (piece?.kind !== "run_segment") continue;
     const length = len3(sub3(piece.end, piece.start));
     if (length < model.settings.minStraightMm) {
-      refuse("min_straight_length", `That would shrink the ${runLabel(ctx.working, piece)} to ${lengthText(length, unitSystemOf(model))}; the shortest straight piece is ${lengthText(model.settings.minStraightMm, unitSystemOf(model))}`, [piece.id]);
+      refuse("min_straight_length", `That would shrink the ${runLabel(ctx.working, piece)} to ${lengthText(length, unitSystemOf(model))}; the shortest straight piece is ${lengthText(model.settings.minStraightMm, unitSystemOf(model), { round: "up" })}`, [piece.id]);
     }
     const room = roomForFittings(ctx.working, piece, unitSystemOf(model));
     if (room) refuse("min_straight_length", `That would leave the ${runLabel(ctx.working, piece)} too short: it ${room}`, [piece.id]);
@@ -789,7 +789,7 @@ function dragRun(model: ModelState, cmd: DragCommand): ExecuteResult {
     const wasLength = before?.kind === "run_segment" ? len3(sub3(before.end, before.start)) : 0;
     const length = len3(sub3(seg.end, seg.start));
     const wasFlipped = before?.kind === "run_segment" && signedLength(before, seg) <= tol;
-    if (length < model.settings.minStraightMm && (length < wasLength || wasFlipped)) refuse("min_straight_length", `That would shrink the ${runLabel(ctx.working, seg)} to ${lengthText(length, unitSystemOf(model))}; the shortest straight piece is ${lengthText(model.settings.minStraightMm, unitSystemOf(model))}`, [seg.id]);
+    if (length < model.settings.minStraightMm && (length < wasLength || wasFlipped)) refuse("min_straight_length", `That would shrink the ${runLabel(ctx.working, seg)} to ${lengthText(length, unitSystemOf(model))}; the shortest straight piece is ${lengthText(model.settings.minStraightMm, unitSystemOf(model), { round: "up" })}`, [seg.id]);
     const room = roomForFittings(ctx.working, seg, unitSystemOf(model));
     if (room && before?.kind === "run_segment" && (wasFlipped || !roomForFittings(model.elements, before, unitSystemOf(model)))) refuse("min_straight_length", `That would leave the ${runLabel(ctx.working, seg)} too short: it ${room}`, [seg.id]);
   }
@@ -846,8 +846,8 @@ export function dragLimit(model: ModelState, cmd: DragCommand): DragLimit {
     const name = runLabel(model.elements, before);
     const message =
       fit.needMm >= model.settings.minStraightMm && fit.names.length > 0
-        ? `the ${fit.names.join(" and ")} need${fit.names.length === 1 ? "s" : ""} ${lengthText(fit.needMm, unitSystemOf(model))} of the ${name}`
-        : `the ${name} can't be shorter than ${lengthText(need, unitSystemOf(model))}`;
+        ? `the ${fit.names.join(" and ")} need${fit.names.length === 1 ? "s" : ""} ${lengthText(fit.needMm, unitSystemOf(model), { round: "up" })} of the ${name}`
+        : `the ${name} can't be shorter than ${lengthText(need, unitSystemOf(model), { round: "up" })}`;
     binding = { code: "min_straight_length", message, elementIds: [seg.id] };
   }
   const at = (t: number) => round3(scale3(p3(cmd.delta.x, cmd.delta.y, cmd.delta.z), t));

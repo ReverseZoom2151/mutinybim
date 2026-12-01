@@ -457,7 +457,7 @@ describe("route_run places the system's fittings", () => {
     // At 9 ft the drop is 6": the route is refused whole, in preview and on commit.
     const tight = fixture();
     const low: Command = { type: "route_run", idPrefix: "trunk", levelId: "lvl-1", domain: "duct", size: TRUNK, elevationMm: 9 * FT, system: SA, points: [], from: { kind: "part", partId: "rtu", connectorId: "supply" }, to: { kind: "part", partId: "sd-a", connectorId: "neck" } };
-    const message = `Leg 3 is 0'-6 1/8" long, but the elbow and transition there need 1'-3 3/16". Move the point or pick a shorter fitting.`;
+    const message = `Leg 3 is 0'-6 1/8" long, but the elbow and transition there need 1'-3 1/4". Move the point or pick a shorter fitting.`;
     const planned = executeCommand(tight.head, low);
     expect(planned.ok).toBe(false);
     expect(!planned.ok && planned.error).toMatchObject({ code: "min_straight_length", message, elementIds: ["trunk-s3"] });

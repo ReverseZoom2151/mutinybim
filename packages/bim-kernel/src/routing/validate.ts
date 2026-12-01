@@ -168,7 +168,7 @@ function segmentIssues(elements: Elements, el: RunSegment, settings: ModelSettin
   }
   const len = segmentLength3(el);
   if (len < settings.minStraightMm - 1e-3) {
-    issues.push({ code: "min_straight_length", message: `${runLabel(elements, el)} would be ${lengthText(len, unitSystemOf(settings))} long, shorter than the ${lengthText(settings.minStraightMm, unitSystemOf(settings))} minimum straight piece`, elementIds: [el.id] });
+    issues.push({ code: "min_straight_length", message: `${runLabel(elements, el)} would be ${lengthText(len, unitSystemOf(settings))} long, shorter than the ${lengthText(settings.minStraightMm, unitSystemOf(settings), { round: "up" })} minimum straight piece`, elementIds: [el.id] });
   }
   for (const [port, link] of [["start", el.links.start], ["end", el.links.end]] as const) if (link) linkIssues(elements, el, port, link, settings.connectorToleranceMm, issues, unitSystemOf(settings));
   // Pipe: slope, and hosted tees / valves by their real lengths (a stack or a pitched drain hosts branches too).
@@ -195,7 +195,7 @@ function segmentIssues(elements: Elements, el: RunSegment, settings: ModelSettin
       continue;
     }
     if (b.host.s < clear.end || b.host.s > len - clear.end) {
-      issues.push({ code: "outside_host", message: `${runLabel(elements, b)} would be within ${lengthText(clear.end, unitSystemOf(settings))} of the end of ${runLabel(elements, el)}`, elementIds: [b.id, el.id] });
+      issues.push({ code: "outside_host", message: `${runLabel(elements, b)} would be within ${lengthText(clear.end, unitSystemOf(settings), { round: "up" })} of the end of ${runLabel(elements, el)}`, elementIds: [b.id, el.id] });
     }
     placed.push({ id: b.id, s: b.host.s });
   }
@@ -204,7 +204,7 @@ function segmentIssues(elements: Elements, el: RunSegment, settings: ModelSettin
     const prev = placed[i - 1];
     const cur = placed[i];
     if (prev && cur && cur.s - prev.s < clear.spacing) {
-      issues.push({ code: "tap_spacing", message: `Two branches would be closer than ${lengthText(clear.spacing, unitSystemOf(settings))} on ${runLabel(elements, el)}`, elementIds: [prev.id, cur.id] });
+      issues.push({ code: "tap_spacing", message: `Two branches would be closer than ${lengthText(clear.spacing, unitSystemOf(settings), { round: "up" })} on ${runLabel(elements, el)}`, elementIds: [prev.id, cur.id] });
     }
   }
 }

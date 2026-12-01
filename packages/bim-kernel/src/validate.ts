@@ -86,7 +86,7 @@ function buildingIssues(el: BimElement, issues: ValidationIssue[], get: ElementL
       if (len < MIN_WALL_MM) {
         issues.push({
           code: "min_straight_length",
-          message: `${el.id} would be ${lengthText(len, units)} long, shorter than the ${lengthText(MIN_WALL_MM, units)} minimum wall`,
+          message: `${el.id} would be ${lengthText(len, units)} long, shorter than the ${lengthText(MIN_WALL_MM, units, { round: "up" })} minimum wall`,
           elementIds: [el.id],
         });
       }
@@ -151,7 +151,7 @@ function buildingIssues(el: BimElement, issues: ValidationIssue[], get: ElementL
         return;
       }
       if (!Number.isFinite(el.offsetMm) || Math.abs(el.offsetMm) > 100_000) {
-        issues.push({ code: "invalid_value", message: `${el.mark || el.id} is ${Number.isFinite(el.offsetMm) ? lengthText(el.offsetMm, units) : String(el.offsetMm)} above its level; keep it within ${lengthText(100_000, units)}`, elementIds: [el.id] });
+        issues.push({ code: "invalid_value", message: `${el.mark || el.id} is ${Number.isFinite(el.offsetMm) ? lengthText(el.offsetMm, units) : String(el.offsetMm)} above its level; keep it within ${lengthText(100_000, units, { round: "down" })}`, elementIds: [el.id] });
       }
       return;
     }
@@ -212,7 +212,7 @@ function elementIssues(model: ModelState, el: BimElement, issues: ValidationIssu
     if (at.s < settings.tapEndClearanceMm || at.s > span - settings.tapEndClearanceMm) {
       issues.push({
         code: "outside_host",
-        message: `${el.id} is within ${lengthText(settings.tapEndClearanceMm, unitSystemOf(settings))} of the end of ${host.id}`,
+        message: `${el.id} is within ${lengthText(settings.tapEndClearanceMm, unitSystemOf(settings), { round: "up" })} of the end of ${host.id}`,
         elementIds: [el.id, host.id],
       });
     }
@@ -238,7 +238,7 @@ function spacingIssues(model: ModelState, hostId: ElementId, taps: readonly { id
     if (prev && cur && cur.s - prev.s < model.settings.minTapSpacingMm) {
       issues.push({
         code: "tap_spacing",
-        message: `${prev.id} and ${cur.id} are closer than ${lengthText(model.settings.minTapSpacingMm, unitSystemOf(model))} on ${hostId}`,
+        message: `${prev.id} and ${cur.id} are closer than ${lengthText(model.settings.minTapSpacingMm, unitSystemOf(model), { round: "up" })} on ${hostId}`,
         elementIds: [prev.id, cur.id],
       });
     }

@@ -51,7 +51,7 @@ export function hostedPipeIssues(elements: Elements, seg: RunSegment, issues: Ru
   const segName = runLabel(elements, seg);
   for (const s of spans) {
     if (s.lo < piece.cutStart - 0.5 || s.hi > total - piece.cutEnd + 0.5) {
-      issues.push({ code: "outside_host", message: `The ${s.name} needs ${lengthText(s.hi - s.lo, units)} of straight ${segName}; it runs into the fitting at the end. Slide it along`, elementIds: [s.id, seg.id] });
+      issues.push({ code: "outside_host", message: `The ${s.name} needs ${lengthText(s.hi - s.lo, units, { round: "up" })} of straight ${segName}; it runs into the fitting at the end. Slide it along`, elementIds: [s.id, seg.id] });
     }
   }
   spans.sort((a, b) => a.lo - b.lo);

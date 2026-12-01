@@ -327,6 +327,9 @@ function routeNodes(b: RouteBuilder, start: Anchor | null, end: Anchor | null, t
   const { cmd } = b;
   const tol = b.model.settings.connectorToleranceMm;
   const len = (mm: number): string => lengthText(mm, unitSystemOf(b.model));
+  // A bound the sentence tells the person to meet rounds the safe way.
+  const atLeast = (mm: number): string => lengthText(mm, unitSystemOf(b.model), { round: "up" });
+  const atMost = (mm: number): string => lengthText(mm, unitSystemOf(b.model), { round: "down" });
   const r3 = (v: number) => Math.round(v * 1000) / 1000;
   // A height within the connector tolerance of a side-facing connector is that connector's height (not a 0.05 mm slope).
   const snapTo = (a: Anchor | null, h: number): number => (a && a.kind !== "run_branch" && !isVertical(a.outward) && Math.abs(a.position.z - h) <= tol ? a.position.z : h);
@@ -348,7 +351,7 @@ function routeNodes(b: RouteBuilder, start: Anchor | null, end: Anchor | null, t
       if (Math.abs(P.z - elev) <= tol || Math.sign(elev - P.z) !== Math.sign(a.outward.z)) {
         const down = a.outward.z < 0;
         const depth = turnDepth(a);
-        refuse("unsupported_geometry", `${a.label} faces ${down ? "down, so the run has to be below it" : "up, so the run has to be above it"} (it is at ${len(P.z)}) by about ${len(depth)} or more for a 90° elbow plus the shortest straight piece: at ${len(P.z + Math.sign(a.outward.z) * depth)} or ${down ? "lower" : "higher"}`);
+        refuse("unsupported_geometry", `${a.label} faces ${down ? "down, so the run has to be below it" : "up, so the run has to be above it"} (it is at ${len(P.z)}) by about ${atLeast(depth)} or more for a 90° elbow plus the shortest straight piece: at ${down ? atMost(P.z - depth) : atLeast(P.z + depth)} or ${down ? "lower" : "higher"}`);
       }
       return [P, round3(p3(P.x, P.y, elev))];
     }
@@ -391,7 +394,7 @@ function routeNodes(b: RouteBuilder, start: Anchor | null, end: Anchor | null, t
       const reach = Math.round(dz * perPlan * 1000) / 1000;
       const word = turnAnglesWords([slopeDeg]);
       if (!next || run < tol) refuse("unsupported_geometry", `A ${word} ${to > cur ? "rise" : "drop"} at point ${i + 1} needs a point after it to slope towards`);
-      if (run < reach - tol) refuse("min_straight_length", `A ${word} ${to > cur ? "rise" : "drop"} of ${len(dz)} at point ${i + 1} needs ${len(reach)} of run before the next point; there is ${len(run)}`);
+      if (run < reach - tol) refuse("min_straight_length", `A ${word} ${to > cur ? "rise" : "drop"} of ${len(dz)} at point ${i + 1} needs ${atLeast(reach)} of run before the next point; there is ${len(run)}`);
       nodes.push(round3(p3(p.x + ((next.x - p.x) / run) * reach, p.y + ((next.y - p.y) / run) * reach, to)));
     }
     cur = to;
@@ -435,7 +438,7 @@ function legIssue(i: number, v: RunPoint, minStraight: number, pipe = false, pip
     if (planWhy) return geometry(planWhy);
   }
   const length = len3(v);
-  if (length < minStraight - 1e-3) return { code: "min_straight_length", message: `Leg ${i + 1} would be ${lengthText(length, units)}; the shortest straight piece is ${lengthText(minStraight, units)}` };
+  if (length < minStraight - 1e-3) return { code: "min_straight_length", message: `Leg ${i + 1} would be ${lengthText(length, units)}; the shortest straight piece is ${lengthText(minStraight, units, { round: "up" })}` };
   return null;
 }
 
@@ -525,7 +528,7 @@ function routeRun(model: ModelState, given: Extract<RoutingCommand, { type: "rou
     if (issue) {
       // A leg turning out of an up- or down-facing connector: say how deep the turn needs, not just this leg.
       const at = i === 0 ? start : i + 2 === pts.length ? end : null;
-      const turn = at && at.kind !== "run_branch" && isVertical(at.outward) ? ` ${at.label} faces ${at.outward.z < 0 ? "down" : "up"}: leave about ${lengthText(turnDepth(at), unitSystemOf(model))} between it and the level run (a 90° elbow plus the shortest straight piece)` : "";
+      const turn = at && at.kind !== "run_branch" && isVertical(at.outward) ? ` ${at.label} faces ${at.outward.z < 0 ? "down" : "up"}: leave about ${lengthText(turnDepth(at), unitSystemOf(model), { round: "up" })} between it and the level run (a 90° elbow plus the shortest straight piece)` : "";
       refuse(issue.code, turn ? `${issue.message}.${turn}` : issue.message);
     }
     legs.push(dir3(v));
@@ -830,7 +833,7 @@ function legTooShort(elements: Readonly<Record<string, BimElement>>, seg: RunSeg
   }
   const what = words.length === 2 && words[0] === words[1] ? `two ${words[0]}s` : words.join(" and ");
   const need = piece.cutStart + piece.cutEnd;
-  return `Leg ${i + 1} is ${lengthText(need + piece.lengthMm, units)} long, but the ${what} there ${words.length > 1 ? "need" : "needs"} ${lengthText(need, units)}. Move the point or pick a shorter fitting.`;
+  return `Leg ${i + 1} is ${lengthText(need + piece.lengthMm, units)} long, but the ${what} there ${words.length > 1 ? "need" : "needs"} ${lengthText(need, units, { round: "up" })}. Move the point or pick a shorter fitting.`;
 }
 
 /** Null when a segment's straight piece is long enough for the fittings at its ends; else the reason, starting with a verb. */
@@ -839,7 +842,7 @@ export function roomForFittings(elements: Readonly<Record<string, BimElement>>, 
   const piece = straightPiece(elements, seg);
   if (piece.lengthMm >= -0.5) return null;
   const need = piece.cutStart + piece.cutEnd;
-  return `is ${lengthText(need + piece.lengthMm, units)} long, but the fittings at its ends need ${lengthText(need, units)}; make it longer or choose tighter fittings`;
+  return `is ${lengthText(need + piece.lengthMm, units)} long, but the fittings at its ends need ${lengthText(need, units, { round: "up" })}; make it longer or choose tighter fittings`;
 }
 
 /** The widest branch of `size`'s shape a trunk `trunkWidth` wide takes, to whole inches (null when none does). */
