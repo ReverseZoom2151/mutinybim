@@ -170,7 +170,11 @@ export interface ScriptDecisions {
 /** What a script's `run` works through. */
 export interface ScriptContext {
   readonly kind: ScriptKind;
-  /** The model, as far as the script's reads go. Edits it made are visible to later reads. */
+  /**
+   * The model, as far as the script's reads go. Edits it made are visible to
+   * later reads. Decisions, rules and requirement states come without their
+   * org-scoped `privateNote`.
+   */
   readonly model: SliceReader;
   /** A new id, the same on every run with the same script, values and slice revision. */
   id(prefix?: string): string;
@@ -191,7 +195,9 @@ export interface ScriptContext {
    * public outputs/snapshots; `privateNote` is saved in the model on the
    * run's `script.change_note` decision (written for a `privateNote` even
    * when the run also records or supersedes a decision). A run that saves no
-   * edits has nowhere to keep it, and stops saying so.
+   * edits has nowhere to keep it, and stops saying so. Only the host and the
+   * people who open the model read a stored `privateNote`: a script's reads
+   * (`ctx.model`, `ctx.decisions`) never return one.
    */
   note(notes: WorkNotes): void;
   /** Typed decision provenance helpers wrapping kernel `record_determination`, `supersede_determination`, and graph impact queries. */

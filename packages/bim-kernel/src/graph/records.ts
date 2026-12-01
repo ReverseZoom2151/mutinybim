@@ -123,6 +123,22 @@ export function publicDeterminationElement(el: DeterminationElement): Determinat
   return { ...el, determination: stripPrivateNotes(el.determination) };
 }
 
+/**
+ * The element as a script or an agent may read it: a determination, rule or
+ * requirement state without its org-scoped `privateNote` (the same element
+ * when it has none, or is another kind). The stored element keeps the note;
+ * the host and the people who open the model read it there.
+ */
+export function withoutPrivateNote(el: BimElement): BimElement {
+  const raw = el as unknown as Raw;
+  const field = el.kind === "determination" ? "determination" : el.kind === "rule" ? "rule" : el.kind === "requirement_state" ? "state" : null;
+  if (field === null) return el;
+  const body = raw[field];
+  if (!isRecord(body) || !("privateNote" in body)) return el;
+  const { privateNote: _privateNote, ...pub } = body;
+  return { ...el, [field]: pub } as BimElement;
+}
+
 export function isDeterminationRecord(el: { readonly kind: string } | undefined): el is DeterminationElement {
   return el !== undefined && el.kind === "determination" && readDeterminationBody((el as Raw).determination).ok;
 }

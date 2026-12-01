@@ -49,6 +49,7 @@ export {
   requirementStatesWritable,
   rulesWritable,
   stripPrivateNotes,
+  withoutPrivateNote,
   DETERMINATION_RECORD_STEP,
   REQUIREMENT_STATE_RECORD_STEP,
   RULE_RECORD_STEP,

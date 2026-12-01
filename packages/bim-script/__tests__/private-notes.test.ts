@@ -127,3 +127,32 @@ describe("ctx.note privateNote is saved (#275)", () => {
     await expect(run(reportOnly)).rejects.toThrow(/privateNote.*saved/i);
   });
 });
+
+describe("scripts never read a stored privateNote (#275)", () => {
+  it("leaves privateNote out of the slice, so get, find and ofKind never return it", async () => {
+    const model = fixtureModel();
+    const slice = sliceModel(model, READS, [], FEATURES);
+    expect(JSON.stringify(slice)).not.toContain(STORED_PRIVATE);
+    const det = model.elements["DET-RTU-1"];
+    expect(det?.kind === "determination" ? det.determination.privateNote : undefined).toBe(STORED_PRIVATE);
+
+    const out = await run(
+      defineScript({
+        kind: "layout",
+        reads: READS,
+        parameters: {},
+        run(ctx) {
+          const raw = ctx.model.get("DET-RTU-1") as unknown as { determination: Record<string, unknown> };
+          ctx.report("has", "privateNote" in raw.determination);
+          ctx.report("all", JSON.stringify([ctx.model.find("DET-RTU-1"), ctx.model.ofKind("determination")]));
+          ctx.report("public", raw.determination.publicNote);
+        },
+      }),
+      model,
+    );
+    expect(JSON.stringify(out)).not.toContain(STORED_PRIVATE);
+    if (out.kind !== "edits") throw new Error("expected edits");
+    expect(out.report?.find((r) => r.label === "has")?.value).toBe(false);
+    expect(out.report?.find((r) => r.label === "public")?.value).toBe("Centered over structural framing line.");
+  });
+});

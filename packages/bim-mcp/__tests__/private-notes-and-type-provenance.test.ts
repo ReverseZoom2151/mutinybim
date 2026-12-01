@@ -93,4 +93,43 @@ describe("#275 private notes and strict provenance through the core tools", () =
       await env.close();
     }
   });
+
+  it("keeps a stored privateNote out of script reads and core reads, while the host's model keeps it", async () => {
+    const env = await openShowcase();
+    try {
+      const { text: runText, body: run } = await callJson(env.client, "bim_run_script", {
+        model_id: env.modelId,
+        script: layoutScript(`    const raw: any = ctx.model.get("det-rpz-selection");
+    ctx.report("get", raw.determination.privateNote ?? null);
+    ctx.report("has", "privateNote" in raw.determination);
+    ctx.report("ofKind", JSON.stringify(ctx.model.ofKind("determination")).includes("Owner hydrant"));
+    ctx.report("public", raw.determination.publicNote);`),
+      });
+      expect(run.status).toBe("reported");
+      expect(runText).not.toContain(RPZ_PRIVATE);
+      const reports = run.report as Array<{ label: string; value: unknown }>;
+      expect(reports.find((r) => r.label === "get")?.value).toBeNull();
+      expect(reports.find((r) => r.label === "has")?.value).toBe(false);
+      expect(reports.find((r) => r.label === "ofKind")?.value).toBe(false);
+      expect(String(reports.find((r) => r.label === "public")?.value)).toContain("IPC 608.15.2");
+
+      for (const [tool, args] of [
+        ["bim_model_summary", { model_id: env.modelId, questions: "all" }],
+        ["bim_query_elements", { model_id: env.modelId, kinds: ["determination", "part"], limit: 500, why: true, if_removed: ["rpz-1"] }],
+        ["bim_query_elements", { model_id: env.modelId, ids: ["det-rpz-selection", "rpz-1"], why: true }],
+        ["bim_inspect_network", { model_id: env.modelId, element_id: "rpz-1" }],
+        ["bim_validation_issues", { model_id: env.modelId }],
+      ] as const) {
+        const { text } = await callJson(env.client, tool, args as JsonObject);
+        expect(`${tool}: ${text}`).not.toContain(RPZ_PRIVATE);
+      }
+
+      // The host path: the model server's committed model still holds the note for people with access.
+      const head = await env.models.head(env.modelId);
+      const rpz = head?.elements["det-rpz-selection"];
+      expect(rpz?.kind === "determination" ? rpz.determination.privateNote : undefined).toContain(RPZ_PRIVATE);
+    } finally {
+      await env.close();
+    }
+  });
 });

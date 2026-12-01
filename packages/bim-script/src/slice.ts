@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { builtinCalcRegistry, type CalcInfo } from "@permitzip/bim-calc";
-import type { BimElement, Connection, ModelSettings, ModelState, PartTypeDefinition, Revision } from "@permitzip/bim-kernel";
+import { withoutPrivateNote, type BimElement, type Connection, type ModelSettings, type ModelState, type PartTypeDefinition, type Revision } from "@permitzip/bim-kernel";
 import { installedFirstPartyPacks, modelPackSet, modelStatePackSet, withPackSet } from "@permitzip/bim-kernel/packs";
 import { scriptReadsSchema, type ScriptReads } from "@permitzip/bim-library";
 
@@ -227,6 +227,12 @@ export function sliceModel(model: ModelState, reads: ScriptReads, selection: rea
     if (isModelCode || touchesSlice) {
       elements[el.id] = el;
     }
+  }
+  // A decision's, rule's or requirement state's `privateNote` is org-scoped: the host and the people
+  // who open the model read it there; a script (and through it the agent) never does (#275).
+  for (const id in elements) {
+    const el = elements[id];
+    if (el) elements[id] = withoutPrivateNote(el);
   }
   const connections = whole ? [...model.connections] : model.connections.filter((c) => elements[c.a.elementId] !== undefined && elements[c.b.elementId] !== undefined);
   const partLibrary: Record<string, PartTypeDefinition> = {};
