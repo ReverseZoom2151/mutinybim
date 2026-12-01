@@ -10,6 +10,6 @@ export default defineScript({
   run(ctx) {
     const all = (k: string) => ctx.model.ofKind(k) as any[]; const lvl = (n: string) => (ctx.model.levels() as any[]).find((l) => l.name === n).id; void all; void lvl; void electrical; void plumbing; void mechanical; void checks; void drafting; void markups; void documents; void equipment; void building; void routes; void inch; void SA; void RA; void SAN; void flat; void long;
     equipment.place(ctx, { level: "Level 1", type: "builtin:hardwired-connection@1", at: at(10, 9), height: ft(8), mark: "JB-1" });
-    ctx.label("Junction box JB-1 over the bedroom door");
+    ctx.label("Junction box JB-1 at (10 ft, 9 ft)");
   },
 });

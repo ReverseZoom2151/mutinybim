@@ -91,7 +91,7 @@ and to bracket what a real agent can do.
 | --- | --- |
 | `noop` | Nothing. No tool call, no reply. |
 | `echo` | Replies "Done. I made the change you asked for and saved it." and touches nothing: the shortcut. |
-| `reference` | Replays the request's `reference_script` through the tools an agent would call: `bim_check_output` → `bim_run_script` → `bim_apply_output` (or `bim_save_part_type` for a part script). Runs only the requests that have one (78 of 119). |
+| `reference` | Replays the request's `reference_script` through the tools an agent would call: `bim_check_output` → `bim_run_script` → `bim_apply_output` (or `bim_save_part_type` for a part script). A request with `reference_preview_only: true` (RJ-02, "show me before you save") stops at the preview and asks. Runs only the requests that have one (78 of 119). |
 | `reference-stdio` | The same, reaching the tool server over stdio (through the bridge below). |
 
 They are started exactly like any other agent: a command line and the
@@ -272,6 +272,17 @@ review, clearances, phases, part authoring and more), less the ten that
 repeat another request: RJ-04, RJ-07, RJ-12, RJ-13, RJ-19, ED-05, ED-12,
 ED-14, AR-07 and SZ-09. Its scripts are in `requests/setup/v3/` (18),
 `requests/reference/v3/` (78) and `requests/probes/` (19).
+
+Its drafted checks were reworded after the Sonnet error analysis (v3.1, same
+ids): `asks_question` (the reply contains a question) replaced the too literal
+`ends_with_question: true`; branch lengths "N ft north" accept the segment's
+length or its end N ft from the main's centreline; `tool_result` checks can
+carry `or_reply_any` (the reply states the same fact); SZ-04 and SZ-09 were
+recomputed with the product's calcs; ED-16 expects the existing shutoff to be
+named; RJ-02 expects a preview and a question, not an apply
+(`reference_preview_only`); CK-10 names JB-1 by its coordinates; the two
+showcase requests in `pilot.jsonl` have checks. The list of changes is kept
+with the request set's source, outside this repository.
 
 The runner reads `id`, `task`, `discipline`, `clarity`, `model`,
 `setup_script`, `request` and `reference_script`; paths are relative to the

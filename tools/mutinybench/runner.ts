@@ -273,7 +273,9 @@ export async function runCommand(options: RunOptions, log: (line: string) => voi
         repoRoot: REPO_ROOT,
         model: async () => JSON.parse(await modelText(request)) as ModelState,
         stdioCommand,
-        ...(usesReference && request.reference_script ? { extraEnv: { MUTINYBENCH_REFERENCE_SCRIPT: path.join(requestsDir, request.reference_script) } } : {}),
+        ...(usesReference && request.reference_script
+          ? { extraEnv: { MUTINYBENCH_REFERENCE_SCRIPT: path.join(requestsDir, request.reference_script), ...(request.reference_preview_only === true ? { MUTINYBENCH_REFERENCE_PREVIEW_ONLY: "1" } : {}) } }
+          : {}),
       });
       log(`[${++done}/${todo.length}] ${request.id} #${item.key.rep} ${(summary.wall_ms / 1000).toFixed(1)} s: ${flagWords(summary)}`);
     }

@@ -63,13 +63,14 @@ export function landingCall(preview: ToolBody, saveAs: SaveAs | null): { readonl
   return { tool, args };
 }
 
-export async function runScriptThroughTools(call: CallTool, modelId: string, source: string, saveAs: SaveAs | null = null): Promise<ScriptFlowResult> {
+/** `previewOnly`: stop at the preview, as an agent does when the person asked to see it before it is saved. */
+export async function runScriptThroughTools(call: CallTool, modelId: string, source: string, saveAs: SaveAs | null = null, previewOnly = false): Promise<ScriptFlowResult> {
   const script = { source, reads: declaredReads(source) };
   const checked = await call("bim_check_output", { script });
   const findings = Array.isArray(checked.findings) ? (checked.findings as unknown[]) : [];
   const preview = await call("bim_run_script", { model_id: modelId, script });
   const status = String(preview.status ?? "");
-  const landing = landingCall(preview, saveAs);
+  const landing = previewOnly ? null : landingCall(preview, saveAs);
   const apply = landing ? await call(landing.tool, landing.args) : null;
   return { findings, status, label: String(preview.label ?? ""), preview, applied: apply ? String(apply.status ?? "") : null, applyTool: landing?.tool ?? null, apply };
 }

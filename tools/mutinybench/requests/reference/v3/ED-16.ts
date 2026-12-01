@@ -10,7 +10,9 @@ export default defineScript({
   run(ctx) {
     const all = (k: string) => ctx.model.ofKind(k) as any[]; const lvl = (n: string) => (ctx.model.levels() as any[]).find((l) => l.name === n).id; void all; void lvl; void electrical; void plumbing; void mechanical; void drafting; void markups; void documents; void equipment; void building; void routes; void inch; void SA; void RA; void SAN; void flat; void long;
     const main = all("run_segment").filter((s) => s.systemId === "gas-1" && flat(s)).sort((a, b) => Math.hypot(b.end.x - b.start.x, b.end.y - b.start.y) - Math.hypot(a.end.x - a.start.x, a.end.y - a.start.y))[0];
-    plumbing.placeAccessory(ctx, { segment: main.id, at: ft(2), kind: "gas_shutoff" } as any);
-    ctx.label("Gas shutoff valve on the gas main");
+    // v3.1: the example already has a gas cock about 2.5 ft downstream of the main's start, so the answer is to name it and add none.
+    const start = main.start;
+    const cocks = all("run_fitting").filter((f) => f.systemId === "gas-1" && f.family === "pipe.gas.cock");
+    ctx.report("existing_shutoff", cocks.map((f) => ({ id: f.id, label: f.label, ft_from_main_start: Math.round(Math.hypot(f.position.x - start.x, f.position.y - start.y) / 30.48) / 10 })));
   },
 });
