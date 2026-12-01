@@ -5,6 +5,7 @@ import { fieldProviderRegistry } from "../fields/providers";
 import { withPackParameters } from "../fields/pack-parameters";
 import { activePackSet, withModelStatePacks } from "../packs/scope";
 import { elementsOfKind } from "../store";
+import { elementClass } from "../categories/element";
 import type { BimElement, ElementId, Level, ModelState, ParamValue } from "../types";
 import { IFC_IMPORT_RULE_POINT, type ImportGroupContext, type ImportRuleContext, type ImportRuleDef, type ImportWrittenValue } from "./rule-point";
 import { reverseClassMap } from "./reverse-map";
@@ -66,6 +67,28 @@ function entityWords(entity: string): string {
 function list(items: readonly string[]): string {
   if (items.length <= 1) return items.join("");
   return `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
+}
+
+/**
+ * A rule's records with the product's own record (the last) naming `classId`
+ * when recognition alone wouldn't give it that class. A rule writes a class
+ * only for classes a library adds, so a built-in subclass that has no
+ * recognition rule of its own, or one recognised from a value the file
+ * doesn't carry, would land as its parent. The record is recognised with the
+ * type and system it names, from these records or the plan.
+ */
+function namedClass(records: readonly BimElement[], classId: string, planned: (id: ElementId) => BimElement | undefined): readonly BimElement[] {
+  const own = records[records.length - 1];
+  if (!own || ("classId" in own && typeof own.classId === "string")) return records;
+  const near: Record<string, BimElement> = {};
+  for (const key of ["typeId", "systemId"] as const) {
+    const id: unknown = key in own ? (own as unknown as Record<string, unknown>)[key] : undefined;
+    if (typeof id !== "string") continue;
+    const hit = records.find((r) => r.id === id) ?? planned(id as ElementId);
+    if (hit) near[id] = hit;
+  }
+  if (elementClass(near, own) === classId) return records;
+  return [...records.slice(0, -1), { ...own, classId } as BimElement];
 }
 
 export function planIfcImport(source: ImportSource, opts: PlanImportOptions): IfcImportPlan {
@@ -256,8 +279,9 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
       stay(cls.id, cls.id, cls.label, result.reason);
       continue;
     }
-    for (const r of result.records) push(r);
-    const own = result.records[result.records.length - 1];
+    const made = namedClass(result.records, cls.id, planned);
+    for (const r of made) push(r);
+    const own = made[made.length - 1];
     if (own) converted.set(product.sourceId, own.id);
     line(cls.id, cls.id, cls.label).converted += 1;
   }

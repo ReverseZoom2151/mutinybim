@@ -1,0 +1,160 @@
+/**
+ * @jest-environment node
+ *
+ * An imported element keeps the add-on class it came in as (#286). The
+ * importer chose the right class (a steel column, a pad footing, a roof or
+ * floor deck, a receptacle), but its rule wrote the class on the record only
+ * for a class a firm library adds. These come with MutinyBIM, so nothing was
+ * written, and recognition alone gave the parent: a steel column landed as a
+ * plain column with a 254 mm box for a body, a pad footing with no body, a
+ * deck as a plain slab, and a receptacle (recognised by "receptacle" in its
+ * family, which an imported type is named from the file) as a plain
+ * electrical device. The plan now names the class on the record whenever
+ * recognition alone wouldn't give it.
+ */
+import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
+import { BUILTIN_PART_TYPES, DEFAULT_SETTINGS, asRevision, elementClass, elementTypeValue, elementsAabb, gatedRecordFeatures, landImport, planIfcImport, withUpgradePolicy, type BimElement, type ImportSource, type ModelState } from "@permitzip/bim-kernel";
+import { runScript, sliceModel } from "@permitzip/bim-script";
+import { PROTOCOL_FEATURES } from "@permitzip/bim-sync";
+import { to } from "@permitzip/bim-units";
+import { withModelStatePacks } from "../../bim-kernel/src/packs/scope";
+import { Log, twoLevels } from "../../bim-kernel/__tests__/a13a-fixtures";
+import { sectionById } from "../../bim-pack-structural/src/sections";
+import electricalRoom from "../../bim-script/examples/electrical-room";
+import { exportIfc, importIfc, readIfcSource } from "../src";
+
+const PROJECT = { id: "3f4e2a10-8b6c-4d71-9e05-c1b2a3d4e5f7", name: "Synthetic subclasses" };
+const READ = { sourceId: "rt", label: "Round trip", disciplines: ["architecture", "structure", "mechanical", "plumbing", "electrical", "civil", "fire"] } as const;
+const FEATURES = [...new Set([...Object.values(PROTOCOL_FEATURES), ...gatedRecordFeatures()])];
+const SUBCLASSES = ["struct.column_steel", "struct.footing_pad", "struct.roof_deck", "struct.floor_deck", "electrical.receptacle"];
+const emptyModel = (): ModelState => ({ modelId: "readback", revision: asRevision(0), elements: {}, connections: [], settings: DEFAULT_SETTINGS });
+const classOf = (m: ModelState, el: BimElement) => withModelStatePacks(m, () => elementClass(m.elements, el));
+const named = (el: BimElement | undefined) => (el && "classId" in el && typeof el.classId === "string" ? el.classId : null);
+
+/** A built-in part type's definition, to send with its first placement. */
+function builtin(id: string) {
+  const entry = BUILTIN_PART_TYPES.find((e) => e.id === id);
+  if (!entry) throw new Error(`no built-in part type ${id}`);
+  return entry.definition;
+}
+
+/** One of each subclass, a plain column and a light fixture, on two levels. */
+function synthetic(): ModelState {
+  const m = twoLevels("import-keeps-subclass");
+  withUpgradePolicy(
+    () => true,
+    () => {
+      m.ok({ type: "create_element", elementId: "col-steel", levelId: "L1", kind: "column", classId: "struct.column_steel", material: "steel", placement: { kind: "point", position: { x: 0, y: 0 } }, size: { widthMm: 254, depthMm: 254 }, values: { "struct.section": "W10x33", mark: "C1" } });
+      m.ok({ type: "create_element", elementId: "col-plain", levelId: "L1", kind: "column", placement: { kind: "point", position: { x: 4000, y: 0 } }, size: { widthMm: 300, depthMm: 300 } });
+      m.ok({ type: "create_element", elementId: "ftg-pad", levelId: "L1", kind: "component", category: "footing", classId: "struct.footing_pad", placement: { kind: "point", position: { x: 0, y: 0 } }, size: { widthMm: 1500, depthMm: 1500 }, values: { mark: "F1" } });
+      const area = (x: number) => ({ kind: "area" as const, outline: [{ x, y: 0 }, { x: x + 3000, y: 0 }, { x: x + 3000, y: 3000 }, { x, y: 3000 }], spanDirectionDeg: 90 });
+      m.ok({ type: "create_element", elementId: "deck-floor", levelId: "L2", kind: "slab", classId: "struct.floor_deck", placement: area(0), size: { thicknessMm: 200 } });
+      m.ok({ type: "create_element", elementId: "deck-roof", levelId: "L2", kind: "slab", classId: "struct.roof_deck", placement: area(4000), size: { thicknessMm: 100 } });
+      m.ok({ type: "place_part", partId: "recep", typeId: "builtin:duplex-receptacle@1", partType: builtin("builtin:duplex-receptacle@1"), levelId: "L1", position: { x: 1000, y: 3000 }, rotationDeg: 0, mark: "R1" });
+      m.ok({ type: "place_part", partId: "light", typeId: "builtin:troffer-2x4-led@1", partType: builtin("builtin:troffer-2x4-led@1"), levelId: "L1", position: { x: 2000, y: 1500 }, rotationDeg: 0, mark: "L1" });
+    },
+  );
+  return m.head;
+}
+
+/** Plans the import of the model's file (its products changed by `edit`); each original's planned record, by the original's id. */
+function planned(model: ModelState, edit: (source: ImportSource) => ImportSource = (s) => s) {
+  const out = exportIfc({ model, project: PROJECT, timeStamp: "2026-12-01T00:00:00" });
+  const plan = planIfcImport(edit(readIfcSource(out.text, READ)), { model: emptyModel(), referenceId: "ref", sourceKey: "rt" });
+  const byGuid = new Map<string, BimElement>();
+  for (const r of plan.records) if ("provenance" in r && r.provenance?.ifcGlobalId) byGuid.set(r.provenance.ifcGlobalId, r);
+  return { plan, of: (id: string) => byGuid.get(out.report.globalIds[id] ?? "") };
+}
+
+/** Exports the model, imports the file and lands it; each original's landed record, by the original's id. */
+function roundTrip(model: ModelState) {
+  const out = exportIfc({ model, project: PROJECT, timeStamp: "2026-12-01T00:00:00" });
+  const back = importIfc(out.text, { model: emptyModel(), referenceId: "ref", sourceKey: "rt", ...READ });
+  const after = withUpgradePolicy(() => true, () => landImport(emptyModel(), back.records)).model;
+  const byGuid = new Map<string, BimElement>();
+  for (const r of Object.values(after.elements)) if ("provenance" in r && r.provenance?.ifcGlobalId) byGuid.set(r.provenance.ifcGlobalId, r);
+  return { after, of: (id: string) => byGuid.get(out.report.globalIds[id] ?? "") };
+}
+
+describe("an imported element keeps the add-on class it came in as (#286)", () => {
+  const model = synthetic();
+
+  it.each([
+    ["col-steel", "struct.column_steel"],
+    ["ftg-pad", "struct.footing_pad"],
+    ["deck-floor", "struct.floor_deck"],
+    ["deck-roof", "struct.roof_deck"],
+  ])("plans %s with its class written on it (%s)", (id, cls) => {
+    const { of } = planned(model);
+    expect(named(of(id))).toBe(cls);
+  });
+
+  it("plans a receptacle whose type the file names without the word with its class written on it", () => {
+    const { of } = planned(model, (s) => ({ ...s, products: s.products.map((p) => (p.entity === "IfcOutlet" ? { ...p, typeName: "Wall outlet 20A" } : p)) }));
+    expect(named(of("recep"))).toBe("electrical.receptacle");
+  });
+
+  it("writes no class on a record recognition already gives it: a plain column, a light fixture", () => {
+    const { of } = planned(model);
+    expect(of("col-plain")?.kind).toBe("column");
+    expect(named(of("col-plain"))).toBeNull();
+    expect(of("light")?.kind).toBe("part");
+    expect(named(of("light"))).toBeNull();
+  });
+
+  it("lands each one as its original's class, the plain ones too", () => {
+    const { after, of } = roundTrip(model);
+    for (const id of ["col-steel", "col-plain", "ftg-pad", "deck-floor", "deck-roof", "recep", "light"]) {
+      const got = of(id);
+      expect([id, got ? classOf(after, got) : null]).toEqual([id, classOf(model, model.elements[id] as BimElement)]);
+    }
+  });
+
+  it("lands every showcase and electrical-room column, footing, deck and receptacle as its original's class, a steel column with its section's body and a pad footing with a body", async () => {
+    const room = new Log(emptyModel());
+    const out = await runScript(electricalRoom, { slice: sliceModel(room.head, electricalRoom.manifest.reads, [], FEATURES), values: {}, scriptHash: "sha256:import-keeps-subclass" });
+    if (out.kind !== "edits") throw new Error(`expected edits, got ${out.kind}`);
+    for (const batch of out.batches) room.ok(batch);
+
+    const seen = new Map<string, number>();
+    const left: string[] = [];
+    let sized = 0;
+    for (const source of [createShowcaseDemoModel("import-keeps-subclass-showcase"), room.head]) {
+      const { after, of } = roundTrip(source);
+      for (const el of Object.values(source.elements)) {
+        const cls = classOf(source, el);
+        if (!cls || !SUBCLASSES.includes(cls)) continue;
+        seen.set(cls, (seen.get(cls) ?? 0) + 1);
+        const got = of(el.id);
+        if (!got) {
+          left.push(el.id);
+          continue;
+        }
+        expect([el.id, classOf(after, got)]).toEqual([el.id, cls]);
+        if (cls === "struct.column_steel") {
+          const section = sectionById(String(elementTypeValue(source.elements, el, "struct.section")));
+          const box = elementsAabb(after, [got.id]);
+          const turn = got.kind === "column" && got.placement?.kind === "point" ? (got.placement.rotationDeg ?? 0) : 0;
+          expect(section).not.toBeNull();
+          expect(box).not.toBeNull();
+          if (!section || !box || turn % 90 !== 0) continue;
+          const plan = [box.max.x - box.min.x, box.max.y - box.min.y].sort((a, b) => a - b);
+          const want = [to(section.flangeWidth, "mm"), to(section.depth, "mm")].sort((a, b) => a - b);
+          expect(plan[0]).toBeCloseTo(want[0] ?? 0, 0);
+          expect(plan[1]).toBeCloseTo(want[1] ?? 0, 0);
+          sized += 1;
+        }
+        if (cls === "struct.footing_pad") {
+          const box = elementsAabb(after, [got.id]);
+          expect(box).not.toBeNull();
+          if (box) expect(box.max.z - box.min.z).toBeGreaterThan(0);
+        }
+      }
+    }
+    // Every subclass is in one model or the other.
+    expect([...seen.keys()].sort()).toEqual([...SUBCLASSES].sort());
+    // Only the showcase's level 2 floor deck stays on the linked model: the importer doesn't read an outline with holes (its stairwell) yet.
+    expect(left).toEqual(["slab-l2-main"]);
+    expect(sized).toBe(seen.get("struct.column_steel"));
+  }, 180_000);
+});
