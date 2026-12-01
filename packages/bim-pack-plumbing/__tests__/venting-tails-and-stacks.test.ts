@@ -121,7 +121,7 @@ describe("island-vent-check: a vent stack going on down to the floor below is no
       instanceParams: [],
       tagFields: ["mark"],
       connectors: [
-        { id: "in", label: "In", domain: "pipe", systemKind: "vent", position: [0, 0, 0], direction: [-1, 0, 0], shape: "round", diameter: 2 * IN, flowDirection: "both" },
+        { id: "in", label: "In", domain: "pipe", systemKind: "vent", position: [0, 0, 0], direction: [-1, 0, 0], shape: "round", diameter: 2 * IN, flowDirection: "bidirectional" },
       ],
       geometry: [{ kind: "box", center: [0, 0, 0], size: [150, 150, 150] }],
       symbol: [{ kind: "rect", center: [0, 0], size: [150, 150] }],
