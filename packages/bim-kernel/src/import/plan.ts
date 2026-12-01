@@ -2,6 +2,7 @@ import { fromSI } from "@permitzip/bim-units";
 import { activeClassRegistry } from "../registry";
 import type { ObjectClass, Registry } from "../registry/types";
 import { fieldProviderRegistry } from "../fields/providers";
+import { withPackParameters } from "../fields/pack-parameters";
 import { activePackSet, withModelStatePacks } from "../packs/scope";
 import { elementsOfKind } from "../store";
 import type { BimElement, ElementId, Level, ModelState, ParamValue } from "../types";
@@ -240,7 +241,7 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
         shared.set(key, made);
         return made;
       },
-      values: (p) => mappedValues(registry, cls.id, p),
+      values: (p) => mappedValues(withPackParameters(registry), cls.id, p),
       provenance: (p) => ({ ifcGlobalId: p.sourceId, source: source.id }),
       note,
     };
@@ -375,7 +376,10 @@ function writtenValues(cls: ObjectClass, group: ImportGroup, command: string): I
   return out;
 }
 
-/** Values the registry maps from property sets onto the class's text, yes/no and choice fields (numbers wait for unit checks). */
+/**
+ * Values the registry maps from property sets onto the class's text, yes/no and choice fields (numbers wait for unit
+ * checks), the installed add-ons' parameters among them, as the export writes them.
+ */
 function mappedValues(registry: Registry, classId: string, p: ImportProduct): Record<string, ParamValue> {
   const out: Record<string, ParamValue> = {};
   for (const f of registry.fieldsFor(classId)) {
@@ -384,7 +388,8 @@ function mappedValues(registry: Registry, classId: string, p: ImportProduct): Re
     if (v === undefined) continue;
     if (f.valueType === "text" && typeof v === "string") out[f.key] = v.slice(0, 400);
     else if (f.valueType === "boolean" && typeof v === "boolean") out[f.key] = v;
-    else if (f.valueType === "choice" && typeof v === "string" && (!f.choices || f.choices.includes(v))) out[f.key] = v;
+    // A choice as the file spells it, when it is one of the field's choices but for letter case.
+    else if (f.valueType === "choice" && typeof v === "string" && (!f.choices || f.choices.some((c) => c.toLowerCase() === v.toLowerCase()))) out[f.key] = v;
   }
   return out;
 }

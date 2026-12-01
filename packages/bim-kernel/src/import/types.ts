@@ -1,4 +1,5 @@
 import type { BimElement, ElementId, ParamValue, Vec2 } from "../types";
+import type { VerticalJustification } from "../placement/geometric";
 
 /**
  * A linked model's products as the importer reads them, before anything
@@ -171,6 +172,11 @@ export interface ImportProduct {
   readonly geometry: ImportGeometry;
   /** Its own placement. Absent or null: the reader can't say (placed on a grid or an alignment). */
   readonly placement?: ImportPlacement | null;
+  /**
+   * Which face of its section a member's line is (top, centre or bottom), when the file says so (a file this
+   * exporter wrote says it for a beam). Absent: the file doesn't say.
+   */
+  readonly lineFace?: VerticalJustification;
   /** Property and quantity sets, by set name then property name. */
   readonly properties: Readonly<Record<string, Readonly<Record<string, ParamValue>>>>;
   /**
