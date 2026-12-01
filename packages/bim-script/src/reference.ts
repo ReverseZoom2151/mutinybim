@@ -948,6 +948,8 @@ export interface CombustionVentBranchSpec {
   readonly points?: readonly { readonly x: Measure; readonly y: Measure; readonly height?: Measure }[]; readonly height?: Measure;
   readonly termination?: { readonly x: Measure; readonly y: Measure; readonly height?: Measure };
   readonly offset?: { readonly x?: Measure; readonly y?: Measure }; readonly riseStyle?: "vertical" | "45" | "60" | "22.5"; readonly capEnd?: boolean; readonly id?: string;
+  /** Open end for equipment without this connector (default: an intake starts beside the equipment, clear of its clearance zones). */
+  readonly start?: { readonly x: Measure; readonly y: Measure; readonly height?: Measure };
 }
 export interface ConnectCombustionVentSpec {
   readonly equipment: string | PlacedPart; readonly level: string; readonly toLevel?: string;

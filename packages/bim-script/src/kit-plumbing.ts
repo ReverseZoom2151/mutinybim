@@ -9,7 +9,9 @@ import {
   len3,
   levelElevationOf,
   nominalInOf,
+  partClearances,
   partConnector,
+  partFootprint,
   runNeighbours,
   scale3,
   segmentAxis,
@@ -663,6 +665,12 @@ export interface CombustionVentBranchSpec {
   readonly termination?: { readonly x: Measure; readonly y: Measure; readonly height?: Measure };
   /** Horizontal separation from exhaust termination when intake shares `termination` (default 2 ft in +X). */
   readonly offset?: { readonly x?: Measure; readonly y?: Measure };
+  /**
+   * Where the open end starts, for equipment without this branch's connector (`height` above `level`,
+   * default the equipment's top). Without it, an intake starts beside the equipment, on the side of its
+   * termination offset, clear of the equipment and its clearance zones; an exhaust starts on its top.
+   */
+  readonly start?: { readonly x: Measure; readonly y: Measure; readonly height?: Measure };
   readonly riseStyle?: "vertical" | "45" | "60" | "22.5";
   readonly capEnd?: boolean;
   readonly id?: string;
@@ -959,6 +967,62 @@ function equipmentTopPointMm(model: ModelState, part: PartInstance): { x: number
     if (typeof h === "number" && h > 0) heightMm = h;
   }
   return { x: part.position.x, y: part.position.y, zAboveLevel: part.offsetMm + heightMm };
+}
+
+/** Something a collar-less intake must start clear of: a plan outline (world mm) and its height band above the level. */
+interface PlanObstacle {
+  readonly corners: readonly { readonly x: number; readonly y: number }[];
+  readonly bottomMm: number;
+  readonly topMm: number;
+}
+
+/** The part's body (all heights) and every clearance zone the checks read, with heights measured from `levelId`. */
+function equipmentObstaclesMm(model: ModelState, part: PartInstance, levelId: string): PlanObstacle[] {
+  const out: PlanObstacle[] = [];
+  const pt = model.elements[part.typeId];
+  if (pt?.kind === "part_type") out.push({ corners: partFootprint(pt, part), bottomMm: -Infinity, topMm: Infinity });
+  const levelMm = levelElevationMm(model, levelId);
+  for (const z of partClearances(model, part)) out.push({ corners: z.corners, bottomMm: z.bottomMm - levelMm, topMm: z.topMm - levelMm });
+  return out;
+}
+
+/** Gap kept between a collar-less intake and the nearest obstacle beyond its own radius. */
+const INTAKE_GAP_MM = MM_PER_IN;
+
+/**
+ * Plan point beside the equipment along `dir` (unit vector from its insertion point) where a riser of
+ * `radiusMm` spanning `zLoMm..zHiMm` clears every obstacle whose height band it passes through.
+ */
+function besideEquipmentMm(
+  origin: { readonly x: number; readonly y: number },
+  dir: { readonly x: number; readonly y: number },
+  obstacles: readonly PlanObstacle[],
+  radiusMm: number,
+  zLoMm: number,
+  zHiMm: number,
+): { x: number; y: number } {
+  let reach = 0;
+  for (const o of obstacles) {
+    if (!(o.bottomMm < zHiMm + radiusMm && o.topMm > zLoMm - radiusMm)) continue;
+    for (const c of o.corners) reach = Math.max(reach, (c.x - origin.x) * dir.x + (c.y - origin.y) * dir.y);
+  }
+  const t = reach + radiusMm + INTAKE_GAP_MM;
+  return { x: origin.x + dir.x * t, y: origin.y + dir.y * t };
+}
+
+/** Half the widest cross-section of a run size, in mm (a pipe's nominal size; the gap covers its wall). */
+function runRadiusMm(size: RunSize): number {
+  switch (size.shape) {
+    case "round":
+      return size.diameter / 2;
+    case "rect":
+    case "oval":
+      return Math.hypot(size.width, size.height) / 2;
+    case "pipe":
+      return size.nominalMm / 2;
+    case "conduit":
+      return size.tradeSizeMm / 2;
+  }
 }
 
 function measureMm(mm: number): Measure {
@@ -2141,6 +2205,9 @@ export const plumbing = {
           : null;
       return {
         partId: part.id,
+        partName: part.mark || part.id,
+        partPosition: { x: part.position.x, y: part.position.y },
+        obstacles: equipmentObstaclesMm(m, part, startLevelId),
         startLevelId,
         levelShiftMm,
         top,
@@ -2184,10 +2251,31 @@ export const plumbing = {
       const termAboveTargetMm = termBase.height ? lengthMm(termBase.height, "Termination height") : (spec.toLevel ? 2 * MM_PER_FT : 10 * MM_PER_FT);
       const termHeight = measureMm(resolved.levelShiftMm + termAboveTargetMm);
 
-      const startX = measureMm((anchorPt?.x ?? resolved.top.x) + (isIntake && !anchorPt ? 200 : 0));
-      const startY = measureMm(anchorPt?.y ?? resolved.top.y);
-      const startZMm = anchorPt ? anchorPt.z : resolved.top.zAboveLevel;
+      const which = isIntake ? "intake" : "exhaust";
+      if (branch?.start && connId) {
+        throw new ScriptRunError(
+          `plumbing.connectCombustionVent: ${resolved.partName} has an ${which} connector "${connId}", so the ${which} starts there. Remove ${which}.start.`,
+        );
+      }
+      const startZMm = anchorPt ? anchorPt.z : branch?.start?.height ? lengthMm(branch.start.height, `${which}.start height`) : resolved.top.zAboveLevel;
       const horizHeight = branch?.height ?? measureMm(Math.max(startZMm + 600, resolved.top.zAboveLevel + 600));
+      let startXMm = anchorPt?.x ?? resolved.top.x;
+      let startYMm = anchorPt?.y ?? resolved.top.y;
+      if (!anchorPt && branch?.start) {
+        startXMm = lengthMm(branch.start.x, `${which}.start x`);
+        startYMm = lengthMm(branch.start.y, `${which}.start y`);
+      } else if (!anchorPt && isIntake) {
+        // No intake collar: start beside the equipment, on the side the intake terminates (its offset from the flue, +X by default), clear of its body and clearance zones.
+        const dx = lengthMm(termX, "Termination x") - lengthMm(spec.termination.x, "Termination x");
+        const dy = lengthMm(termY, "Termination y") - lengthMm(spec.termination.y, "Termination y");
+        const d = Math.hypot(dx, dy);
+        const dir = d > 1 ? { x: dx / d, y: dy / d } : { x: 1, y: 0 };
+        const beside = besideEquipmentMm(resolved.partPosition, dir, resolved.obstacles, runRadiusMm(size), startZMm, lengthMm(horizHeight, "Intake height"));
+        startXMm = beside.x;
+        startYMm = beside.y;
+      }
+      const startX = measureMm(startXMm);
+      const startY = measureMm(startYMm);
 
       const pts: RoutePoint[] = [];
       if (!connId) {
