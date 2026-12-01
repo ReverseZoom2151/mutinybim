@@ -16,7 +16,7 @@ import { ARCHITECTURE_PACK, RAILING_KIND, asRailing, railingCompliance } from ".
 const FT = 304.8;
 const IN = 25.4;
 
-function lowOpenGuard(): ModelState {
+function lowOpenGuard(heightMm = Math.round(34 * IN)): ModelState {
   const commands: Command[] = [
     { type: "create_level", levelId: "L1", name: "Level 1", elevationMm: 0 },
     {
@@ -25,7 +25,7 @@ function lowOpenGuard(): ModelState {
       levelId: "L1",
       kind: RAILING_KIND,
       placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: 6 * FT, y: 0 } },
-      values: { "architecture.railing_style": "picket", "architecture.railing_height_mm": Math.round(34 * IN), "architecture.baluster_spacing_mm": Math.round(6 * IN) },
+      values: { "architecture.railing_style": "picket", "architecture.railing_height_mm": heightMm, "architecture.baluster_spacing_mm": Math.round(6 * IN) },
     },
   ];
   let model: ModelState = { modelId: "r257-railing", revision: 0 as Revision, elements: {}, connections: [], settings: DEFAULT_SETTINGS };
@@ -55,6 +55,21 @@ describe("r257 architecture notes in display units", () => {
             "Guard height 864 mm is below the IBC 1015.3 commercial minimum (1 067 mm)",
             `Clear opening 134 mm exceeds the IBC 1015.4 4" sphere limit (102 mm)`,
           ]);
+        },
+      ),
+    );
+  });
+
+  it("a guard as high as the minimum the text names passes", () => {
+    withPackSet(PackSet.create([ARCHITECTURE_PACK]), () =>
+      withUpgradePolicy(
+        () => true,
+        () => {
+          // The text says 3'-6" (and 1 067 mm): a 42" guard meets it.
+          const model = lowOpenGuard(42 * IN);
+          const guard = asRailing(model.elements["rail-bad"]!);
+          if (!guard) throw new Error("no railing");
+          expect(railingCompliance(guard, model.elements).commercialGuardOk).toBe(true);
         },
       ),
     );

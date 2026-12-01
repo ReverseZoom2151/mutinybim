@@ -438,7 +438,7 @@ export function planServiceLayout(model: Pick<ModelState, "elements"> & Partial<
     origin = { x: Math.round(minX + WALL_CLEAR_MM), y: Math.round(minY + WALL_CLEAR_MM + deepest / 2) };
     where = `in ${roomLabel(room)}, along its south wall`;
     if (lengthMm + 2 * WALL_CLEAR_MM > width) notes.push(`The lineup is ${len(lengthMm)} long and ${roomLabel(room)} is ${len(width)} wide; it runs past the east wall. Pick a bigger room or a point in the plan.`);
-    if (depth - WALL_CLEAR_MM - deepest < WORKING_DEPTH_MM) notes.push(`${roomLabel(room)} leaves less than ${len(WORKING_DEPTH_MM)} of working space in front of the gear (NEC 110.26(A)(1)).`);
+    if (depth - WALL_CLEAR_MM - deepest < WORKING_DEPTH_MM) notes.push(`${roomLabel(room)} leaves less than ${lengthText(WORKING_DEPTH_MM, units, { round: "up" })} of working space in front of the gear (NEC 110.26(A)(1)).`);
   }
   let x = origin.x;
   for (const { p, typeId, definition } of typed) {

@@ -203,6 +203,8 @@ export function railingCompliance(r: RailingRecord, elements: Elements, units: U
   const issues: string[] = [];
   const commercialGuardOk = spec.heightMm >= IBC_COMMERCIAL_GUARD_MM - 2;
   if (!commercialGuardOk) {
+    // Printed to the nearest step on purpose: 1 067 mm stands for 42", and the check takes 2 mm under it, so a guard
+    // as high as the text says (3'-6" or 1 067 mm) passes. Rounding up would print 3'-6 1/16", not the code's figure.
     issues.push(`Guard height ${len(spec.heightMm)} is below the IBC 1015.3 commercial minimum (${len(IBC_COMMERCIAL_GUARD_MM)})`);
   }
   // Glass & solid guards are continuous panels; picket, cable, and horizontal_bar must obey the 4" sphere opening rule.
@@ -210,7 +212,7 @@ export function railingCompliance(r: RailingRecord, elements: Elements, units: U
   const clearOpeningMm = spec.balusterSpacingMm - barThicknessMm;
   const sphereRuleOk = spec.style === "glass" || spec.style === "solid" || clearOpeningMm <= IBC_MAX_OPENING_MM;
   if (!sphereRuleOk) {
-    issues.push(`Clear opening ${len(clearOpeningMm)} exceeds the IBC 1015.4 4" sphere limit (${len(IBC_MAX_OPENING_MM)})`);
+    issues.push(`Clear opening ${len(clearOpeningMm)} exceeds the IBC 1015.4 4" sphere limit (${lengthText(IBC_MAX_OPENING_MM, units, { round: "down" })})`);
   }
   return { commercialGuardOk, sphereRuleOk, compliant: commercialGuardOk && sphereRuleOk, issues };
 }

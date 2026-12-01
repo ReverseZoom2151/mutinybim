@@ -86,7 +86,7 @@ describe("r257 electrical notes in display units", () => {
     expect(imperial).toContain(`105 ELEC CLOSET leaves less than 3'-0" of working space in front of the gear (NEC 110.26(A)(1)).`);
     const inMetric = notes(metric(b.head));
     expect(inMetric).toContainEqual(expect.stringMatching(/^The lineup is \d[\d ]* mm long and 105 ELEC CLOSET is 1 219 mm wide; it runs past the east wall/));
-    expect(inMetric).toContain("105 ELEC CLOSET leaves less than 914 mm of working space in front of the gear (NEC 110.26(A)(1)).");
+    expect(inMetric).toContain("105 ELEC CLOSET leaves less than 915 mm of working space in front of the gear (NEC 110.26(A)(1)).");
   });
 
   it("a working space's summary reads in the units it is asked for", () => {
@@ -98,6 +98,6 @@ describe("r257 electrical notes in display units", () => {
       return r.space.summary;
     };
     expect(summary()).toMatch(/^4'-0" deep \(condition 3, 277 V\), 2'-6" wide, 6'-6" high, /);
-    expect(summary("metric")).toMatch(/^1 219 mm deep \(condition 3, 277 V\), 762 mm wide, 1 981 mm high, /);
+    expect(summary("metric")).toMatch(/^1 220 mm deep \(condition 3, 277 V\), 762 mm wide, 1 982 mm high, /);
   });
 });

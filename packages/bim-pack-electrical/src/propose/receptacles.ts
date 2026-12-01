@@ -36,6 +36,12 @@ function lengthIn(req: Pick<ReceptacleRequest, "units">): (mm: number) => string
   return (mm) => lengthText(mm, units);
 }
 
+/** A maximum distance the sentence states, rounded down so keeping within the text keeps within the rule. */
+function atMostIn(req: Pick<ReceptacleRequest, "units">): (mm: number) => string {
+  const units = req.units ?? DEFAULT_UNIT_SYSTEM;
+  return (mm) => lengthText(mm, units, { round: "down" });
+}
+
 /**
  * How a wall-mounted device sits on its wall, from its type's geometry: how
  * far its body reaches behind the insertion point (toward the wall, local
@@ -291,7 +297,7 @@ function proposeRoom(room: RoomGeometry, req: ReceptacleRequest): RoomProposal {
     const blocked = [...doors, ...(rules.wall.countersBreak ? [...wallCounterLine, ...appliancesOnWall(per, room)] : [])];
     const fill = fillStretches(per, blocked, existingOnLine(per, room, wallCounterLine), rules.wall.maxDistanceMm, rules.wall.minSpaceMm, "wall", half(req.devices.wall));
     runs.push(...fill.runs);
-    for (const f of fill.fresh) placements.push({ s: f.s, kind: "wall", reason: `Wall space ${len(f.runLength)}: ${f.count} receptacle${f.count === 1 ? "" : "s"}, no point on the wall more than ${len(rules.wall.maxDistanceMm)} from one`, cite: rules.wall.cite, heightMm: rules.heights.wallMm, typeId: req.devices.wall });
+    for (const f of fill.fresh) placements.push({ s: f.s, kind: "wall", reason: `Wall space ${len(f.runLength)}: ${f.count} receptacle${f.count === 1 ? "" : "s"}, no point on the wall more than ${atMostIn(req)(rules.wall.maxDistanceMm)} from one`, cite: rules.wall.cite, heightMm: rules.heights.wallMm, typeId: req.devices.wall });
   }
 
   if (rule === "kitchen" || (rule === "general" && counters.length > 0)) {
@@ -303,7 +309,7 @@ function proposeRoom(room: RoomGeometry, req: ReceptacleRequest): RoomProposal {
     const existingCounter = room.existing.filter((r) => !r.appliance).map((r) => project(per, r.position)).filter((p) => p.offset <= EXISTING_NEAR_WALL_MM).map((p) => p.s);
     const fill = fillStretches(per, [], existingCounter, rules.countertop.maxDistanceMm, rules.countertop.minSpaceMm, "countertop", half(counterType), spaces);
     runs.push(...fill.runs);
-    for (const f of fill.fresh) placements.push({ s: f.s, kind: "countertop", reason: `Countertop ${len(f.runLength)}: ${f.count}, no point on the wall line more than ${len(rules.countertop.maxDistanceMm)} from one`, cite: rules.countertop.cite, heightMm: rules.heights.countertopMm, typeId: counterType });
+    for (const f of fill.fresh) placements.push({ s: f.s, kind: "countertop", reason: `Countertop ${len(f.runLength)}: ${f.count}, no point on the wall line more than ${atMostIn(req)(rules.countertop.maxDistanceMm)} from one`, cite: rules.countertop.cite, heightMm: rules.heights.countertopMm, typeId: counterType });
     for (const c of counters) if (c.role !== "wall") placements.push(...islandPlacements(c, rules, counterType, notes, room.existing, len));
   }
 
@@ -321,8 +327,8 @@ function proposeRoom(room: RoomGeometry, req: ReceptacleRequest): RoomProposal {
       const has = room.existing.some((r) => !r.appliance && distanceToOutline(r.position, o) <= rules.bathroom.maxFromBasinMm);
       if (has) continue;
       const s = besideFixture(per, o, doors, rules.bathroom.maxFromBasinMm);
-      if (s === null) notes.push(`${b.label}: no wall within ${len(rules.bathroom.maxFromBasinMm)} of the basin; place one by hand.`);
-      else placements.push({ s, kind: "bathroom", reason: `Within ${len(rules.bathroom.maxFromBasinMm)} of the outside edge of ${b.label}`, cite: rules.bathroom.cite, heightMm: rules.heights.countertopMm, typeId: type });
+      if (s === null) notes.push(`${b.label}: no wall within ${atMostIn(req)(rules.bathroom.maxFromBasinMm)} of the basin; place one by hand.`);
+      else placements.push({ s, kind: "bathroom", reason: `Within ${atMostIn(req)(rules.bathroom.maxFromBasinMm)} of the outside edge of ${b.label}`, cite: rules.bathroom.cite, heightMm: rules.heights.countertopMm, typeId: type });
     }
   }
 
@@ -476,7 +482,7 @@ export function proposeReceptacles(rooms: readonly RoomGeometry[], req: Receptac
   const check =
     req.mode === "density"
       ? `about ${len(req.rules.presets[req.preset ?? "medium"].spacingMm)} apart on the walls`
-      : `every point of wall space within ${len(req.rules.wall.maxDistanceMm)}, counters within ${len(req.rules.countertop.maxDistanceMm)}: ${passes ? "passes" : "does not pass"}`;
+      : `every point of wall space within ${atMostIn(req)(req.rules.wall.maxDistanceMm)}, counters within ${atMostIn(req)(req.rules.countertop.maxDistanceMm)}: ${passes ? "passes" : "does not pass"}`;
   return {
     mode: req.mode,
     preset: req.mode === "density" ? (req.preset ?? "medium") : null,

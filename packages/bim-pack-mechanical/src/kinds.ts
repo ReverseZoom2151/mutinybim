@@ -111,7 +111,7 @@ function checkDuct(el: BimElement, settings: ModelState["settings"], issues: Ele
   if (len < settings.minStraightMm) {
     issues.push({
       code: "min_straight_length",
-      message: `${el.id} would be ${lengthText(len, unitSystemOf(settings))}, shorter than the ${lengthText(settings.minStraightMm, unitSystemOf(settings))} minimum straight length`,
+      message: `${el.id} would be ${lengthText(len, unitSystemOf(settings))}, shorter than the ${lengthText(settings.minStraightMm, unitSystemOf(settings), { round: "up" })} minimum straight length`,
       elementIds: [el.id],
     });
   }

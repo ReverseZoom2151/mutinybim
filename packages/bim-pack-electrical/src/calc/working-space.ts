@@ -52,7 +52,8 @@ export function necWorkingSpace(nec: NecEdition, input: WorkingSpaceInput): Work
     necCite(nec, "working_space_height"),
   ];
   const extra = multiplier !== 1 ? ` × ${multiplier} (engineer's extra depth)` : "";
-  const len = (mm: number): string => lengthText(mm, input.units ?? DEFAULT_UNIT_SYSTEM);
+  // The clear space to keep: rounded up, so keeping what the text says keeps the rule.
+  const len = (mm: number): string => lengthText(mm, input.units ?? DEFAULT_UNIT_SYSTEM, { round: "up" });
   const summary = `${len(depthMm)} deep (condition ${input.condition}, ${input.voltageToGround} V${extra}), ${len(widthMm)} wide, ${len(heightMm)} high, ${citations[0]?.text ?? ""}`;
   return { ok: true, space: { depthMm, widthMm, heightMm, citations, summary } };
 }

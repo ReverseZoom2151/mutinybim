@@ -295,7 +295,7 @@ const disconnectRules: readonly RuleDef[] = [
       const srcName = (typeof source.values.panel_name === "string" && source.values.panel_name) || source.mark || "panel";
       const why = differentLevel
         ? `on a different level from ${srcName}`
-        : `${lengthText(distMm, unitSystemOf(ctx.model))} from ${srcName}, more than ${lengthText(IN_SIGHT_LIMIT_MM, unitSystemOf(ctx.model))}`;
+        : `${lengthText(distMm, unitSystemOf(ctx.model))} from ${srcName}, more than ${lengthText(IN_SIGHT_LIMIT_MM, unitSystemOf(ctx.model), { round: "down" })}`;
       ctx.emit({
         rule: "equipment-missing-disconnect",
         severity: "warning",

@@ -554,7 +554,7 @@ export function missingCleanoutFindings(elements: Elements, systemId: ElementId,
           elementId: seg.id,
           levelId: seg.levelId,
           at: basePt,
-          message: `Base of drainage stack ${runLabel(elements, seg)} has no cleanout within ${lengthText(stackNearMm, units)} (${code} / IPC 708.1.5)`,
+          message: `Base of drainage stack ${runLabel(elements, seg)} has no cleanout within ${lengthText(stackNearMm, units, { round: "down" })} (${code} / IPC 708.1.5)`,
         });
       }
     }
@@ -647,7 +647,7 @@ export function missingCleanoutFindings(elements: Elements, systemId: ElementId,
               elementId: seg.id,
               levelId: seg.levelId,
               at: seg[tailEnd],
-              message: `Building drain exit at ${runLabel(elements, seg)} entering sewer connection lacks a cleanout within ${lengthText(exitNearMm, units)} (${code} / IPC 708.1.2)`,
+              message: `Building drain exit at ${runLabel(elements, seg)} entering sewer connection lacks a cleanout within ${lengthText(exitNearMm, units, { round: "down" })} (${code} / IPC 708.1.2)`,
             });
           }
         }

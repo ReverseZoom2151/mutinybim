@@ -28,7 +28,15 @@ function shortMessage(model: ModelState): string | undefined {
 describe("r257 mechanical notes in display units", () => {
   it("a duct shorter than the minimum straight length: feet and inches, or millimetres on a metric model", () => {
     const model = demoWithShortDuct();
-    expect(shortMessage(model)).toBe(`seg-run-1 would be 0'-3 7/8", shorter than the 0'-5 7/8" minimum straight length`);
+    expect(shortMessage(model)).toBe(`seg-run-1 would be 0'-3 7/8", shorter than the 0'-5 15/16" minimum straight length`);
     expect(shortMessage({ ...model, settings: { ...model.settings, unitSystem: "metric" } })).toBe("seg-run-1 would be 99 mm, shorter than the 150 mm minimum straight length");
+  });
+
+  it("the minimum reads rounded up, as the kernel prints it: a duct as long as the text says passes", () => {
+    // 150 mm to the nearest 1/16" is 5 7/8" (149.2 mm), still too short; the sentence says 5 15/16".
+    const demo = createDemoModel("r257-mech-advice");
+    const run = demo.elements["seg-run-1"] as DuctSegment;
+    const advised: BimElement = { ...run, end: { x: run.start.x + (5 + 15 / 16) * 25.4, y: run.start.y } };
+    expect(shortMessage({ ...demo, elements: { ...demo.elements, [advised.id]: advised } })).toBeUndefined();
   });
 });

@@ -122,6 +122,11 @@ function len(ctx: RuleContext, mm: number): string {
   return lengthText(mm, unitSystemOf(ctx.model));
 }
 
+/** A minimum the sentence asks for, rounded up so meeting the text meets the rule. */
+function atLeast(ctx: RuleContext, mm: number): string {
+  return lengthText(mm, unitSystemOf(ctx.model), { round: "up" });
+}
+
 function atElement(ctx: RuleContext, el: BimElement) {
   const body = ctx.body(el.id);
   const c = body ? { x: (body.box.min.x + body.box.max.x) / 2, y: (body.box.min.y + body.box.max.y) / 2, z: body.box.min.z } : { x: 0, y: 0, z: 0 };
@@ -925,8 +930,8 @@ export const batch5cPlumbingRules: readonly RuleDef[] = [
         severity: "warning",
         elementIds: [el.id, c.hostId, ...(c.bendId ? [c.bendId] : [])],
         at: { level: ctx.levelNameOf(el), x_ft: feet(p.x), y_ft: feet(p.y), z_ft: feet(p.z) },
-        message: clip(`A branch joins ${on} ${len(ctx, c.distanceMm)} from the ${c.bend} bend; keep it ${n} pipe diameters (${len(ctx, c.requiredMm)}) away (firm rule)`),
-        fix: { tool: "bim_slide_branch", hint: `slide the branch at least ${len(ctx, c.requiredMm)} from the bend` },
+        message: clip(`A branch joins ${on} ${len(ctx, c.distanceMm)} from the ${c.bend} bend; keep it ${n} pipe diameters (${atLeast(ctx, c.requiredMm)}) away (firm rule)`),
+        fix: { tool: "bim_slide_branch", hint: `slide the branch at least ${atLeast(ctx, c.requiredMm)} from the bend` },
       });
     },
   },
@@ -1067,8 +1072,8 @@ export const plumbingCodeRules: readonly RuleDef[] = [
           elementIds: target.linked ? [el.id] : [el.id, target.id],
           ...(target.linked ? { linked: [target.linked] } : {}),
           at: atElement(ctx, el),
-          message: clip(`${partName(els, el.id)} is ${len(ctx, horizMm)} horizontally from ${target.label} and ${vertDesc}; keep VTR >= ${len(ctx, horizLimitMm)} away or >= ${len(ctx, vertLimitMm)} above (${rules.codeBasis} / IPC 903.5)`),
-          fix: { tool: "bim_move_part", hint: `relocate the VTR at least ${len(ctx, horizLimitMm)} horizontally from the intake/opening, or extend it at least ${len(ctx, vertLimitMm)} above` },
+          message: clip(`${partName(els, el.id)} is ${len(ctx, horizMm)} horizontally from ${target.label} and ${vertDesc}; keep VTR >= ${atLeast(ctx, horizLimitMm)} away or >= ${atLeast(ctx, vertLimitMm)} above (${rules.codeBasis} / IPC 903.5)`),
+          fix: { tool: "bim_move_part", hint: `relocate the VTR at least ${atLeast(ctx, horizLimitMm)} horizontally from the intake/opening, or extend it at least ${atLeast(ctx, vertLimitMm)} above` },
         });
       }
     },
