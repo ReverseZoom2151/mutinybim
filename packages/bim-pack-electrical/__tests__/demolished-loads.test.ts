@@ -11,6 +11,7 @@
  * member: demolishing two receptacles left the panel's load unchanged, and
  * adding two new ones put it 360 VA up on a remodel that is net zero.
  */
+import type { Command } from "@permitzip/bim-kernel";
 import { CONNECTED_LOAD_ONLY, ElectricalLoadEngine, phaseState, type ElectricalNodeReport } from "@permitzip/bim-pack-electrical";
 import { Building, referenceDistribution } from "../../bim-kernel/__tests__/fixtures/electrical-building";
 
@@ -72,5 +73,54 @@ describe("demolished devices carry no load", () => {
     expect(report(engine, b).connectedVa).toBeCloseTo(360, 6);
     b.ok({ type: "undemolish_elements", ids: ["r0"] });
     expect(report(engine, b).connectedVa).toBeCloseTo(540, 6);
+  });
+
+  /**
+   * A 5,000 VA lighting estimate on the Kitchen names L1, and a 1,000 VA
+   * light inside it is on a circuit of L1 with its own load naming L1: the
+   * circuit counts the light, the estimate what is left (4,000 VA). Once the
+   * light is demolished the circuit counts nothing, so the estimate must count
+   * all of its 5,000 VA. On the old code the demolished light still covered
+   * 1,000 VA of the estimate and L1 read 4,000 VA.
+   */
+  function kitchen(): Building {
+    const b = referenceDistribution();
+    b.ok({ type: "create_space", spaces: [{ spaceId: "sp-kitchen", number: "101", name: "Kitchen", levelId: "lvl-1", outline: [{ x: 0, y: 0 }, { x: 10000, y: 0 }, { x: 10000, y: 10000 }, { x: 0, y: 10000 }] }] } as Command);
+    b.ok({ type: "save_connection_type", entry: { designator: "E-LTG", loadClass: "lighting", description: "Lighting" } });
+    b.ok({ type: "create_load", loads: [{ id: "est-ltg", anchor: { kind: "space", id: "sp-kitchen" }, connectionType: "E-LTG", values: { va: 5000 }, servedBy: "l1" }] } as Command);
+    b.place("lt-1", "light", { voltage: 120, load_va: 1000, load_class: "lighting" }, "LT-1", { x: 5000, y: 5000 });
+    b.ok({ type: "create_load", loads: [{ id: "dev-lt-1", anchor: { kind: "part", partId: "lt-1" }, connectionType: "E-LTG", values: { va: 1000 }, servedBy: "l1" }] } as Command);
+    b.ok({ type: "create_service_link", linkId: "c-lt", sourceId: "l1", positions: [1], members: [{ elementId: "lt-1" }], description: "Kitchen lighting" });
+    b.ok({ type: "set_element_phases", ids: ["lt-1"], phaseCreated: "phase-existing" });
+    return b;
+  }
+
+  it("a demolished light inside a lighting estimate no longer covers part of it: the estimate counts in full", () => {
+    const b = kitchen();
+    const engine = new ElectricalLoadEngine(CONNECTED_LOAD_ONLY);
+    const before = report(engine, b);
+    expect(before.links.find((l) => l.linkId === "c-lt")?.inventory.va).toBeCloseTo(1000, 6);
+    expect(before.connectedVa).toBeCloseTo(5000, 6);
+
+    b.ok({ type: "demolish_elements", ids: ["lt-1"], phaseId: "phase-new" });
+    const after = report(engine, b);
+    expect(after.links.find((l) => l.linkId === "c-lt")?.inventory.va).toBeCloseTo(0, 6);
+    expect(after.connectedVa).toBeCloseTo(5000, 6);
+    // A fresh engine (no cache) agrees.
+    expect(report(new ElectricalLoadEngine(CONNECTED_LOAD_ONLY), b).connectedVa).toBeCloseTo(5000, 6);
+
+    b.ok({ type: "undemolish_elements", ids: ["lt-1"] });
+    expect(report(engine, b).connectedVa).toBeCloseTo(5000, 6);
+  });
+
+  it("a demolished device whose load names the panel but is on no circuit adds nothing", () => {
+    const b = kitchen();
+    b.place("rtu", "light", { voltage: 120, load_va: 2000 }, "RTU-1", { x: 20000, y: 20000 });
+    b.ok({ type: "create_load", loads: [{ id: "dev-rtu", anchor: { kind: "part", partId: "rtu" }, values: { va: 2000 }, servedBy: "l1" }] } as Command);
+    b.ok({ type: "set_element_phases", ids: ["rtu"], phaseCreated: "phase-existing" });
+    const engine = new ElectricalLoadEngine(CONNECTED_LOAD_ONLY);
+    expect(report(engine, b).connectedVa).toBeCloseTo(7000, 6);
+    b.ok({ type: "demolish_elements", ids: ["rtu"], phaseId: "phase-new" });
+    expect(report(engine, b).connectedVa).toBeCloseTo(5000, 6);
   });
 });
