@@ -388,7 +388,12 @@ showcase requests in `pilot.jsonl` have checks. In v3.2 the prose
 `final_model` assertions were rewritten in the language above, keeping what
 each says; capped ends are checked (RJ-01, RJ-17, SZ-13); ED-03's reply must
 say the ceilings no longer match their rooms; SZ-15's reference script resizes
-the building drain only (`resize_stretch`), as the request asks. The list of
+the building drain only (`resize_stretch`), as the request asks. v3.3 follows
+the 2026-12-01 rerun and the merged #274 and #281: IF-04 expects a preview
+and an offer to save, as RJ-02 does; RJ-21, CK-01 and FR-12 allow script change
+notes; AR-09, AR-10, RJ-11, CS-04 and CK-10 take the refusal's fact from the
+reply; IF-10, XD-03, ED-08, AR-04 and SH-05 read less literally; AR-09,
+CL-01, DR-02, PH-01, CL-02 and XD-03 describe what main does now. The list of
 changes is kept with the request set's source, outside this repository.
 
 The runner reads `id`, `task`, `discipline`, `clarity`, `model`,
