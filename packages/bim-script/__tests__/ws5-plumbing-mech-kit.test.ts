@@ -881,3 +881,26 @@ describe("WS-5 worked commercial plumbing examples", () => {
     expect(gw?.kind).toBe("mep_system");
   });
 });
+
+describe("routes.connectInto: a source that can't join is named in the preview", () => {
+  it("connects the ones that fit and reports the one left out, with the kernel's reason", async () => {
+    const script = defineScript({
+      kind: "route",
+      parameters: {},
+      reads: { levels: true },
+      run(ctx) {
+        const L1 = building.level(ctx, { name: "Level 1", elevation: units.ft(0) });
+        const lav = equipment.place(ctx, { level: L1, type: "builtin:plumbing-lavatory@1", at: { x: units.ft(20), y: units.ft(3) }, mark: "L-1" });
+        const wh = equipment.place(ctx, { level: L1, type: "builtin:plumbing-water-heater-tank@1", at: { x: units.ft(6), y: units.ft(20) }, mark: "WH-1" });
+        const main = routes.along(ctx, { level: L1, domain: "pipe", size: routes.pipe(units.in(1), "copper"), system: { id: "dhw-1", kind: "domestic_hot_water", name: "Domestic Hot Water" }, height: units.ft(9.67), points: [{ x: units.ft(8), y: units.ft(14) }, { x: units.ft(30), y: units.ft(14) }] });
+        // WH-1's hot water outlet is west of where the main starts: it can't tee in square.
+        routes.connectInto(ctx, { from: [{ elementId: wh.id, port: "hw" }, { elementId: lav.id, port: "hw" }], into: main.segment(1) });
+        ctx.label("Hot water main");
+      },
+    });
+    const { output } = await execScript(emptyModel("partial-into", false), script, { skipSelfClash: true });
+    const note = output?.report?.find((r) => /not all connected/.test(r.label));
+    expect(note?.label).toMatch(/^Step \d+ \(connect_into\): not all connected$/);
+    expect(String(note?.value)).toMatch(/^Connected 1 of 2; 1 not connected\. WH-1's hot water can't join/);
+  });
+});
