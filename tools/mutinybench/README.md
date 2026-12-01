@@ -118,9 +118,23 @@ itself.
 quoted as well as that shell allows: line breaks become spaces and a `%` can
 still expand. Prefer `{prompt_file}` or the variable there.
 
-An example for a generic command-line agent. **Untested: no real agent has
-been run with this runner, and the flags below are an illustration, not any
-product's actual options.**
+One configuration that has been run end to end: the Claude Code command
+line, given only the MutinyBIM tool server, no built-in tools (so it can't
+read the repository or the reference scripts) and none of the user's own
+settings. On Windows, as a `.cmd` file passed to `--agent-command`:
+
+```
+@echo off
+claude -p --setting-sources "" --strict-mcp-config --mcp-config "%MUTINYBENCH_MCP_CONFIG%" --tools "" --allowedTools mcp__mutinybim --model sonnet --output-format json --no-session-persistence < "%MUTINYBENCH_PROMPT_FILE%"
+```
+
+`--setting-sources ""` matters: a safe or bare mode that also drops MCP
+servers leaves the agent with no tools, and it replies that it can't reach
+the model. Its JSON output carries the reply, turns and cost, which the runner
+reads. On the ten-request pilot this ran 10 of 10 to the agent's own stop in
+about two and a half minutes, three at a time.
+
+For any other command-line agent the shape is the same:
 
 ```
 npm run mutinybench -- --agent my-agent --repeat 3 --jobs 2 --time-limit 900 \
@@ -239,7 +253,7 @@ redline on P-501. The original 100-request file remains the full set.
 
 - Checks, scoring, pass or fail, aggregate numbers, a leaderboard. The
   drafted `check_positive` and `check_negative` fields are not run.
-- Any call to a model API, and any real agent run.
+- Any call to a model API from the runner itself. A real agent calls its own.
 - Isolation. The agent runs as a process on this computer with your
   permissions and can read this repository, including the reference scripts.
   For a measurement that matters, run the agent where it cannot (a container
