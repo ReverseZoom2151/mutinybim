@@ -1002,7 +1002,7 @@ export interface ConnectDiffusersResult {
   readonly idPrefix: string; readonly connectedCount: number;
   readonly terminals: readonly { readonly elementId: string; readonly port: string; readonly cfm?: number }[];
 }
-export type NodeRef = { readonly kind: string; readonly id: string };
+export type NodeRef = { readonly kind: string; readonly id: string; readonly provider?: string };
 export interface InputRef { readonly label?: string; readonly key?: string; readonly value?: number | string | boolean; readonly unit?: string; readonly source?: string }
 export interface ProposedEdit { readonly removedIds?: readonly string[]; readonly changedIds?: readonly string[]; readonly after?: Readonly<Record<string, unknown>>; readonly label?: string }
 export interface StorybookEntry {
@@ -1015,12 +1015,18 @@ export interface StorybookIndex {
   readonly total: number; readonly returned: number; readonly more: number; readonly entries: readonly StorybookEntry[];
 }
 export interface DecisionImpactSummary {
-  readonly kind: string; readonly id: string; readonly key?: string; readonly title: string; readonly value?: string;
-  readonly status?: string; readonly subjectId?: string; readonly publicNote?: string;
+  readonly kind: "determination" | "rule" | "requirement_state"; readonly id: string; readonly subjectId: string;
+  readonly key: string; readonly title: string; readonly status: string; readonly publicNote?: string;
 }
-export interface ScriptDetailImpact { readonly viewId: string; readonly viewName: string; readonly reasons: readonly string[] }
-export interface RankedAnswer { readonly items: readonly unknown[]; readonly more?: number }
-export interface DependsOnAnswer { readonly items: readonly unknown[]; readonly more?: number }
+export interface ScriptDetailImpact {
+  readonly viewId: string; readonly viewName: string; readonly matchedElementIds: readonly string[];
+  readonly matchedSystemIds: readonly string[]; readonly deletedElementIds: readonly string[]; readonly notice: string;
+}
+export interface GraphEdge { readonly from: NodeRef; readonly to: NodeRef; readonly kind: string; readonly cause: string }
+export interface RankedItem { readonly node: NodeRef; readonly label: string; readonly cause: string; readonly weight: number; readonly edges?: readonly GraphEdge[] }
+export interface RankedAnswer { readonly items: readonly RankedItem[]; readonly more: number; readonly empty?: string }
+export interface QuantityDelta { readonly measure: string; readonly group: string; readonly delta: number; readonly unit: string; readonly label: string }
+export interface DependsOnAnswer extends RankedAnswer { readonly quantityDeltas: readonly QuantityDelta[] }
 export interface RecordDecisionInput {
   readonly determinationId?: string;
   readonly subject: { readonly kind: "space" | "zone" | "element" | "model"; readonly id?: string };
