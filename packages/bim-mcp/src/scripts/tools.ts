@@ -158,29 +158,56 @@ function nowMs(helpers: ScriptToolHost): number {
   return (helpers.now?.() ?? new Date()).getTime();
 }
 
-function readsProblemWords(issues: readonly { readonly path: PropertyKey[]; readonly message: string }[]): string {
-  return `reads isn't a script's reads: ${issues.map((i) => `${i.path.map(String).join(".") || "reads"} ${i.message}`).join("; ")}.`;
+type ReadsIssue = { readonly path: PropertyKey[]; readonly message: string };
+
+/** One reads problem by entry: `reads.partTypes[1] "bad id" isn't a part type id …`, with the value when it is a plain one. */
+function readsIssueWords(value: unknown, issue: ReadsIssue): string {
+  const where = `reads${issue.path.map((k) => (typeof k === "number" ? `[${k}]` : `.${String(k)}`)).join("")}`;
+  let at: unknown = issue.path.length > 0 ? value : undefined;
+  for (const k of issue.path) at = at !== null && typeof at === "object" ? (at as Record<PropertyKey, unknown>)[k] : undefined;
+  const shown = typeof at === "string" ? ` ${JSON.stringify(at.length > 60 ? `${at.slice(0, 60)}…` : at)}` : typeof at === "number" || typeof at === "boolean" ? ` ${String(at)}` : "";
+  return `${where}${shown}${/^[a-z]/.test(issue.message) ? " " : ": "}${issue.message}`;
 }
 
-/**
- * The reads a script declares, read from its source when they are written as
- * plain values (`reads: { levels: true, kinds: ["wall"] }`); null when they
- * aren't. The run still checks them against what the script really declares.
- */
-export function declaredReadsOf(source: string): ScriptReads | null {
+function readsProblemWords(value: unknown, issues: readonly ReadsIssue[]): string {
+  return `reads isn't a script's reads: ${issues.map((i) => readsIssueWords(value, i)).join("; ")}.`;
+}
+
+type DeclaredReads = { readonly reads: ScriptReads; readonly problem: null } | { readonly reads: null; readonly problem: string };
+
+/** The reads a script's text declares as plain values: valid, or what is wrong with them; null when they aren't plain values. */
+function readDeclaredReads(source: string): DeclaredReads | null {
   const literal = /\breads\s*:\s*(\{[^{}]*\})/.exec(source)?.[1];
   if (!literal) return null;
   const asJson = literal
     .replace(/'/g, '"')
     .replace(/([{,]\s*)([A-Za-z_]\w*)\s*:/g, '$1"$2":')
     .replace(/,\s*([}\]])/g, "$1");
+  let value: unknown;
   try {
-    const parsed = scriptReadsSchema.safeParse(JSON.parse(asJson));
-    return parsed.success ? parsed.data : null;
+    value = JSON.parse(asJson);
   } catch {
     // Not plain values (a variable, a spread): the caller asks for reads instead.
     return null;
   }
+  const parsed = scriptReadsSchema.safeParse(value);
+  if (parsed.success) return { reads: parsed.data, problem: null };
+  return { reads: null, problem: `The reads this script declares aren't valid: ${parsed.error.issues.map((i) => readsIssueWords(value, i)).join("; ")}. Fix it in the script's reads.` };
+}
+
+/**
+ * The reads a script declares, read from its source when they are written as
+ * plain values (`reads: { levels: true, kinds: ["wall"] }`); null when they
+ * aren't, or aren't valid (`declaredReadsProblem` says why). The run still
+ * checks them against what the script really declares.
+ */
+export function declaredReadsOf(source: string): ScriptReads | null {
+  return readDeclaredReads(source)?.reads ?? null;
+}
+
+/** What is wrong with the plain-value reads a script declares, entry by entry; null when they are valid or aren't plain values. */
+export function declaredReadsProblem(source: string): string | null {
+  return readDeclaredReads(source)?.problem ?? null;
 }
 
 type ScriptText =
@@ -191,11 +218,12 @@ type ScriptText =
 async function scriptText(store: ScriptPreviewStore | null, ownerId: string, arg: Exclude<ScriptArg, { key: string }>, now: number): Promise<ScriptText> {
   if ("source" in arg) {
     if (arg.reads === undefined) {
-      const declared = declaredReadsOf(arg.source);
-      return { ok: true, source: arg.source, reads: declared, readsProblem: declared ? null : "Give reads beside source: this script's reads couldn't be read from its text (they are plain values when they can be: reads: { levels: true }).", base: null, changed: false };
+      const declared = readDeclaredReads(arg.source);
+      if (declared) return { ok: true, source: arg.source, reads: declared.reads, readsProblem: declared.problem, base: null, changed: false };
+      return { ok: true, source: arg.source, reads: null, readsProblem: "Give reads beside source: this script's reads couldn't be read from its text (they are plain values when they can be: reads: { levels: true }).", base: null, changed: false };
     }
     const reads = scriptReadsSchema.safeParse(arg.reads);
-    return { ok: true, source: arg.source, reads: reads.success ? reads.data : null, readsProblem: reads.success ? null : readsProblemWords(reads.error.issues), base: null, changed: false };
+    return { ok: true, source: arg.source, reads: reads.success ? reads.data : null, readsProblem: reads.success ? null : readsProblemWords(arg.reads, reads.error.issues), base: null, changed: false };
   }
   if (!store) return { ok: false, message: NO_KEPT_SCRIPTS };
   const base = await readKeptScript(store, ownerId, arg.id, now);
@@ -205,7 +233,7 @@ async function scriptText(store: ScriptPreviewStore | null, ownerId: string, arg
   if (!replaced.ok) return { ok: false, message: replaced.message, scriptId: base.id };
   if (arg.reads !== undefined) {
     const reads = scriptReadsSchema.safeParse(arg.reads);
-    return { ok: true, source: replaced.source, reads: reads.success ? reads.data : null, readsProblem: reads.success ? null : readsProblemWords(reads.error.issues), base, changed: true };
+    return { ok: true, source: replaced.source, reads: reads.success ? reads.data : null, readsProblem: reads.success ? null : readsProblemWords(arg.reads, reads.error.issues), base, changed: true };
   }
   // A replacement that changes the reads the script declares changes the reads it runs with, when the kept reads were the declared ones.
   const before = declaredReadsOf(base.source);
