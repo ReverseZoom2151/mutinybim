@@ -100,7 +100,7 @@ function circuitOut(l: LinkLoad) {
     ...(l.feederType ? { feeder_type: l.feederType } : {}),
     connected_va: r1(l.inventory.va),
     ...(l.typicalCount ? { typical_count: l.typicalCount } : {}),
-    ...(l.feeds ? { feeds: l.feeds } : { members: l.members.map((m) => ({ element_id: m.elementId, name: m.name, va: r1(m.va), load_class: m.loadClass, continuous: m.continuous, load_from: m.from })) }),
+    ...(l.feeds ? { feeds: l.feeds } : { members: l.members.map((m) => ({ element_id: m.elementId, name: m.name, va: r1(m.va), load_class: m.loadClass, continuous: m.continuous, load_from: m.from, ...(m.demolished ? { demolished: true } : {}) })) }),
     ...(l.refusals.length > 0 ? { problems: l.refusals.map((x) => x.message) } : {}),
   };
 }

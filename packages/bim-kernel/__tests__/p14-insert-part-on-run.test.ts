@@ -175,7 +175,7 @@ describe("p14 insert part on run", () => {
   test("refuses in words", () => {
     const { m, segId } = straight();
     const runId = segId as RunSegment["id"];
-    expect(refusal(m, { runId, atMm: 30 * FT, partDefinitionId: "t", partType: INLINE })).toMatch(/isn't on the .*20 ft long/);
+    expect(refusal(m, { runId, atMm: 30 * FT, partDefinitionId: "t", partType: INLINE })).toMatch(/isn't on the .*20'-0" long/);
     expect(refusal(m, { runId, atMm: 5 * FT, partDefinitionId: "t", partType: ONE_END })).toMatch(/has no pair of connectors a run passes straight through/);
     expect(refusal(m, { runId, atMm: 5 * FT, partDefinitionId: "t", partType: SMALL })).toMatch(/doesn't take a 4" .*run; pick a 4"/);
     expect(refusal(m, { runId, atMm: 8 * IN, partDefinitionId: "t", partType: INLINE })).toMatch(/too short there.*Move it at least/);

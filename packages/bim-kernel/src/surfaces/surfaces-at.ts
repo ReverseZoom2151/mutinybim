@@ -1,3 +1,4 @@
+import { lengthText, unitSystemOf } from "../display-units";
 import { ceilingHeightAt } from "../ceilings/ceiling-index";
 import { asCeiling, ceilingLabel } from "../ceilings/read";
 import { modelLevels, viewFloorMm } from "../levels";
@@ -301,6 +302,7 @@ function probeOf(model: ModelState, target: SurfacesTarget): Probe | string {
 
 /** The floor, ceiling, roof and structure over a placed part or a point on a level. Heights in mm. */
 export function surfacesAt(model: ModelState, target: SurfacesTarget, linked: readonly LinkedSurfaceSource[] = []): SurfacesAtResult {
+  const len = (mm: number): string => lengthText(mm, unitSystemOf(model));
   const probe = probeOf(model, target);
   if (typeof probe === "string") return { ok: false, reason: probe };
   const { point, z } = probe;
@@ -332,7 +334,7 @@ export function surfacesAt(model: ModelState, target: SurfacesTarget, linked: re
   if (probe.host) {
     const stated: Candidate = { elevationMm: probe.host.topMm, source: { kind: "host", name: probe.host.name }, roof: probe.host.surface === "roof" };
     if (floorPick && Math.abs(floorPick.elevationMm - stated.elevationMm) > DISAGREE_MM && floorPick.source.kind === "linked") {
-      notes.push(`It is stood on ${probe.host.name} at ${ftIn(stated.elevationMm)}, but the linked model shows ${floorPick.source.name} at ${ftIn(floorPick.elevationMm)} under it; the stated host is used`);
+      notes.push(`It is stood on ${probe.host.name} at ${len(stated.elevationMm)}, but the linked model shows ${floorPick.source.name} at ${len(floorPick.elevationMm)} under it; the stated host is used`);
     }
     floorPick = stated;
   }
@@ -369,12 +371,12 @@ export function surfacesAt(model: ModelState, target: SurfacesTarget, linked: re
     const at = probe.level.elevationMm + typed.heightMm;
     const name = ceilingLabel(typedCeiling);
     ceiling = { role: "ceiling", elevationMm: at, aboveFloorMm: above(at), source: { kind: "ceiling", id: typed.ceilingId, name, form: typed.form, surfaceRole: typed.role } };
-    if (space?.ceilingHeightMm !== undefined && Math.abs(space.ceilingHeightMm - typed.heightMm) > DISAGREE_MM) notes.push(`Space ${space.number} states its ceiling at ${ftIn(space.ceilingHeightMm)}, but ${name} is drawn at ${ftIn(typed.heightMm)} here; the drawn ceiling is used`);
-    if (linkedCeiling && Math.abs(linkedCeiling.bottom - at) > DISAGREE_MM) notes.push(`${name} is at ${ftIn(typed.heightMm)}, but the linked model shows ${linkedCeiling.origin.name} at ${ftIn(linkedCeiling.bottom - probe.level.elevationMm)} above the floor; the drawn ceiling is used`);
+    if (space?.ceilingHeightMm !== undefined && Math.abs(space.ceilingHeightMm - typed.heightMm) > DISAGREE_MM) notes.push(`Space ${space.number} states its ceiling at ${len(space.ceilingHeightMm)}, but ${name} is drawn at ${len(typed.heightMm)} here; the drawn ceiling is used`);
+    if (linkedCeiling && Math.abs(linkedCeiling.bottom - at) > DISAGREE_MM) notes.push(`${name} is at ${len(typed.heightMm)}, but the linked model shows ${linkedCeiling.origin.name} at ${len(linkedCeiling.bottom - probe.level.elevationMm)} above the floor; the drawn ceiling is used`);
   } else if (space?.ceilingHeightMm !== undefined && probe.level) {
     const at = probe.level.elevationMm + space.ceilingHeightMm;
     ceiling = { role: "ceiling", elevationMm: at, aboveFloorMm: above(at), source: { kind: "space", id: space.id, name: `${space.number} ${space.name}`.trim() } };
-    if (linkedCeiling && Math.abs(linkedCeiling.bottom - at) > DISAGREE_MM) notes.push(`Space ${space.number} says its ceiling is at ${ftIn(space.ceilingHeightMm)}, but the linked model shows ${linkedCeiling.origin.name} at ${ftIn(linkedCeiling.bottom - probe.level.elevationMm)} above the floor; the space's height is used`);
+    if (linkedCeiling && Math.abs(linkedCeiling.bottom - at) > DISAGREE_MM) notes.push(`Space ${space.number} says its ceiling is at ${len(space.ceilingHeightMm)}, but the linked model shows ${linkedCeiling.origin.name} at ${len(linkedCeiling.bottom - probe.level.elevationMm)} above the floor; the space's height is used`);
   } else if (linkedCeiling) ceiling = { role: "ceiling", elevationMm: linkedCeiling.bottom, aboveFloorMm: above(linkedCeiling.bottom), source: linkedCeiling.origin };
 
   if (!floor) notes.push("Nothing under this point: no level, slab or roof the model knows");
@@ -382,8 +384,3 @@ export function surfacesAt(model: ModelState, target: SurfacesTarget, linked: re
   return { ok: true, point, probeMm: z, level: probe.level ? { id: probe.level.id, name: probe.level.name, elevationMm: probe.level.elevationMm } : null, floor, ceiling, roof, structureAbove, notes };
 }
 
-function ftIn(mm: number): string {
-  const sign = mm < 0 ? "-" : "";
-  const totalIn = Math.round(Math.abs(mm) / 25.4);
-  return `${sign}${Math.floor(totalIn / 12)}'-${totalIn % 12}"`;
-}

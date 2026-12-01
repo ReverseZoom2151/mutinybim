@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { finish, guard, refuse, type ExecuteResult } from "../command-core";
+import { lengthText, unitSystemOf } from "../display-units";
 import { roundVec } from "../geometry";
 import { activeClassRegistry } from "../registry";
 import { builtinRegistry } from "../registry/builtin";
@@ -402,7 +403,7 @@ function checkPlacement(reader: TrackedReader, el: CoreElement, p: GeometricPlac
     for (let i = 1; i < p.profile.length; i++) {
       const a = p.profile[i - 1];
       const b = p.profile[i];
-      if (a && b && b.stationMm <= a.stationMm) refuse("invalid_value", `${name}'s profile stations must go up along the path (${b.stationMm} mm comes after ${a.stationMm} mm)`, [el.id]);
+      if (a && b && b.stationMm <= a.stationMm) refuse("invalid_value", `${name}'s profile stations must go up along the path (${lengthText(b.stationMm, unitSystemOf(reader.model))} comes after ${lengthText(a.stationMm, unitSystemOf(reader.model))})`, [el.id]);
     }
   }
   if (p.kind === "area" && areaOf(p).planAreaMm2 <= 0) refuse("invalid_value", `${name}'s outline, less its holes, has no area`, [el.id]);
@@ -611,7 +612,7 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
           if (base.kind === "opening" && sill !== undefined && sill !== null) {
             const host = reader.find(asElementId(base.hostId));
             const what = `${base.openingType.replace(/_/g, " ")}${base.mark ? ` ${base.mark}` : ""}`;
-            const why = typeof sill === "number" ? openingSillProblem(what, sill, base.height, host && (isCoreElement(host) || isClassifiedElement(host)) ? elementName(host) : "its wall", host?.kind === "wall" ? host.height : null) : `The ${what}'s sill height is a length in mm`;
+            const why = typeof sill === "number" ? openingSillProblem(what, sill, base.height, host && (isCoreElement(host) || isClassifiedElement(host)) ? elementName(host) : "its wall", host?.kind === "wall" ? host.height : null, unitSystemOf(model)) : `The ${what}'s sill height is a length in mm`;
             if (why) refuse("invalid_value", why, [base.id]);
           }
           write(el, Object.keys(values).length === 0 ? without(base, "values") : { ...base, values });

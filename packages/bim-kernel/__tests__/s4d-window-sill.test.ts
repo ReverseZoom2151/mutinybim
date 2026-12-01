@@ -32,13 +32,13 @@ describe("s4d: window sill height", () => {
 
   it("a sill that puts the head above the top of the wall is refused in words", () => {
     const { m, place } = wallAndWindow(6 * FT);
-    expect(m.refused(place())).toMatch(/puts its head at 3048 mm, above the top of wall w1 \(2743 mm\)\. Lower the sill or make the window shorter/);
+    expect(m.refused(place())).toMatch(/puts its head at 10'-0", above the top of wall w1 \(9'-0"\)\. Lower the sill or make the window shorter/);
   });
 
   it("changing a placed window's sill is checked the same way, and a good change moves the cut", () => {
     const { m, place } = wallAndWindow();
     m.ok(place());
-    expect(m.refused({ type: "set_element_values", elementIds: ["win1"], values: { [OPENING_SILL_KEY]: 7 * FT } })).toMatch(/window W1 is 1219 mm tall.*above the top of/);
+    expect(m.refused({ type: "set_element_values", elementIds: ["win1"], values: { [OPENING_SILL_KEY]: 7 * FT } })).toMatch(/window W1 is 4'-0" tall.*above the top of/);
     expect(m.refused({ type: "set_element_values", elementIds: ["win1"], values: { [OPENING_SILL_KEY]: -10 } })).toMatch(/can't be below the bottom/);
     m.ok({ type: "set_element_values", elementIds: ["win1"], values: { [OPENING_SILL_KEY]: 2 * FT } });
     const ys = hostVoidsOf(m.head.elements, "w1").find((v) => v.elementId === "win1")?.profile.map((p) => p.y) ?? [];

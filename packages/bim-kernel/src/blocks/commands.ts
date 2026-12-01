@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { paperSizeText, unitSystemOf } from "../display-units";
 import { canonicalJson } from "../canonical";
 import { refuse, type ExecuteResult } from "../command-core";
 import { executeDocumentEdit } from "../commands/views";
@@ -120,7 +121,7 @@ export function executeBlockCommand(model: ModelState, command: BlockCommand): E
         if (sheet.kind !== "sheet") refuse("wrong_kind", "Live blocks go on sheets. Open a sheet and place it there.", [sheet.id]);
         const paper = sheetPaperSize(sheet);
         const at = roundVec(command.at);
-        if (at.x < 0 || at.y < 0 || at.x > paper.x || at.y > paper.y) refuse("invalid_value", `The block's corner is off the sheet. Put it inside the ${paper.x} × ${paper.y} mm sheet.`, [itemId]);
+        if (at.x < 0 || at.y < 0 || at.x > paper.x || at.y > paper.y) refuse("invalid_value", `The block's corner is off the sheet. Put it inside the ${paperSizeText(paper.x, paper.y, unitSystemOf(model))} sheet.`, [itemId]);
         const spec: FieldBlockSpec = {
           template: command.block.template,
           ...(command.block.subjectId !== undefined ? { subjectId: asElementId(command.block.subjectId) } : {}),

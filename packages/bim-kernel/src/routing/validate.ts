@@ -1,3 +1,4 @@
+import { fineLengthText, lengthText, unitSystemOf, type UnitSystem } from "../display-units";
 import type { KernelErrorCode } from "../model";
 import { resolveConnectors } from "../parts";
 import type { BimElement, ElementId, ModelSettings, PartInstance } from "../types";
@@ -57,7 +58,7 @@ function systemOf(elements: Elements, el: RunSegment | RunFitting, issues: RunIs
 }
 
 /** One link: the far side exists, points back, meets at the same point, and fits (size, system, kind of connector). */
-function linkIssues(elements: Elements, el: BimElement, port: string, link: PortRef, tol: number, issues: RunIssue[]): void {
+function linkIssues(elements: Elements, el: BimElement, port: string, link: PortRef, tol: number, issues: RunIssue[], units: UnitSystem): void {
   // Across floors (a riser to a diffuser below): both sides' heights from this element's floor.
   const frame = heightFrameOf(el);
   const here = portInfoIn(elements, { elementId: el.id, port }, frame);
@@ -74,7 +75,7 @@ function linkIssues(elements: Elements, el: BimElement, port: string, link: Port
   }
   const gap = dist3(here.position, there.position);
   if (gap > tol) {
-    issues.push({ code: "disconnected", message: `${name} is ${gap.toFixed(0)} mm away from what it connects to`, elementIds: [el.id, other.id] });
+    issues.push({ code: "disconnected", message: `${name} is ${fineLengthText(gap, units)} away from what it connects to`, elementIds: [el.id, other.id] });
     return;
   }
   if (el.kind === "run_segment" && !el.flex && foldsBack(el, port, other, link)) {
@@ -167,9 +168,9 @@ function segmentIssues(elements: Elements, el: RunSegment, settings: ModelSettin
   }
   const len = segmentLength3(el);
   if (len < settings.minStraightMm - 1e-3) {
-    issues.push({ code: "min_straight_length", message: `${runLabel(elements, el)} would be ${len.toFixed(0)} mm long, shorter than the ${settings.minStraightMm} mm minimum straight piece`, elementIds: [el.id] });
+    issues.push({ code: "min_straight_length", message: `${runLabel(elements, el)} would be ${lengthText(len, unitSystemOf(settings))} long, shorter than the ${lengthText(settings.minStraightMm, unitSystemOf(settings), { round: "up" })} minimum straight piece`, elementIds: [el.id] });
   }
-  for (const [port, link] of [["start", el.links.start], ["end", el.links.end]] as const) if (link) linkIssues(elements, el, port, link, settings.connectorToleranceMm, issues);
+  for (const [port, link] of [["start", el.links.start], ["end", el.links.end]] as const) if (link) linkIssues(elements, el, port, link, settings.connectorToleranceMm, issues, unitSystemOf(settings));
   // Pipe: slope, and hosted tees / valves by their real lengths (a stack or a pitched drain hosts branches too).
   if (el.domain === "pipe") {
     pipeRoutingIssues(elements, el, settings, issues);
@@ -194,7 +195,7 @@ function segmentIssues(elements: Elements, el: RunSegment, settings: ModelSettin
       continue;
     }
     if (b.host.s < clear.end || b.host.s > len - clear.end) {
-      issues.push({ code: "outside_host", message: `${runLabel(elements, b)} would be within ${clear.end} mm of the end of ${runLabel(elements, el)}`, elementIds: [b.id, el.id] });
+      issues.push({ code: "outside_host", message: `${runLabel(elements, b)} would be within ${lengthText(clear.end, unitSystemOf(settings), { round: "up" })} of the end of ${runLabel(elements, el)}`, elementIds: [b.id, el.id] });
     }
     placed.push({ id: b.id, s: b.host.s });
   }
@@ -203,7 +204,7 @@ function segmentIssues(elements: Elements, el: RunSegment, settings: ModelSettin
     const prev = placed[i - 1];
     const cur = placed[i];
     if (prev && cur && cur.s - prev.s < clear.spacing) {
-      issues.push({ code: "tap_spacing", message: `Two branches would be closer than ${clear.spacing} mm on ${runLabel(elements, el)}`, elementIds: [prev.id, cur.id] });
+      issues.push({ code: "tap_spacing", message: `Two branches would be closer than ${lengthText(clear.spacing, unitSystemOf(settings), { round: "up" })} on ${runLabel(elements, el)}`, elementIds: [prev.id, cur.id] });
     }
   }
 }
@@ -211,7 +212,7 @@ function segmentIssues(elements: Elements, el: RunSegment, settings: ModelSettin
 function fittingIssues(elements: Elements, el: RunFitting, settings: ModelSettings, issues: RunIssue[]): void {
   const system = systemOf(elements, el, issues);
   if (!system) return;
-  for (const p of el.ports) if (p.link) linkIssues(elements, el, p.id, p.link, settings.connectorToleranceMm, issues);
+  for (const p of el.ports) if (p.link) linkIssues(elements, el, p.id, p.link, settings.connectorToleranceMm, issues, unitSystemOf(settings));
   const [a, b] = el.ports;
   if (el.family !== undefined) {
     const family = fittingFamily(el.family);
@@ -300,7 +301,7 @@ function partLinkIssues(elements: Elements, el: PartInstance, settings: ModelSet
       if (target.joinedTo?.elementId !== el.id || target.joinedTo.port !== connector) issues.push({ code: "disconnected", message: `${partLabelOf(elements, el)} and ${link.elementId} disagree about their connection`, elementIds: [el.id, target.id] });
       continue;
     }
-    linkIssues(elements, el, connector, link, settings.connectorToleranceMm, issues);
+    linkIssues(elements, el, connector, link, settings.connectorToleranceMm, issues, unitSystemOf(settings));
   }
 }
 

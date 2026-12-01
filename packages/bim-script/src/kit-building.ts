@@ -12,9 +12,11 @@ import {
   ceilingGrid,
   ceilingGridCellCenter,
   isCoreElement,
+  lengthText,
   nearestWallFace,
   planLevelSync,
   surfacesAt,
+  unitSystemOf,
   wallFaceFrame,
   wallFaceSideToward,
   wallStationOf,
@@ -1363,7 +1365,7 @@ function resolveWallMount(
     if (onWall === "nearest") {
       if (!fallbackAt) throw new ScriptRunError('onWall: "nearest" needs a position (`at`) to snap to a wall face.');
       const hit = nearestWallFace(model, levelId, fallbackAt, { maxDistanceMm });
-      if (!hit) throw new ScriptRunError(`No wall found within ${Math.round(maxDistanceMm)} mm on level ${levelId} to mount on.`);
+      if (!hit) throw new ScriptRunError(`No wall found within ${lengthText(maxDistanceMm, unitSystemOf(model))} on level ${levelId} to mount on.`);
       const host: Extract<PartHost, { kind: "wall_face" }> = {
         kind: "wall_face",
         elementId: hit.wallId,

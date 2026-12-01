@@ -1,3 +1,4 @@
+import { fineLengthText, lengthText, unitSystemOf, type UnitSystem } from "./display-units";
 import { lineJoinRow } from "./joins/contract";
 import { distance, planWidth } from "./geometry";
 import { KernelError, anchorOf, connectorPointUnlessKept, wallLength } from "./model";
@@ -54,7 +55,7 @@ function connectionIssues(model: ModelState, c: Connection, issues: ValidationIs
   if (distance(pa, pb) > model.settings.connectorToleranceMm) {
     issues.push({
       code: "disconnected",
-      message: `Connection ${c.id} is open by ${distance(pa, pb).toFixed(1)} mm`,
+      message: `Connection ${c.id} is open by ${fineLengthText(distance(pa, pb), unitSystemOf(model))}`,
       elementIds: [c.a.elementId, c.b.elementId],
     });
   }
@@ -78,14 +79,14 @@ function missing(issues: ValidationIssue[], el: BimElement, ref: ElementId, what
 type ElementLookup = (id: ElementId) => BimElement | undefined;
 
 /** Building and document checks: walls long enough, openings inside their wall, references resolve. */
-function buildingIssues(el: BimElement, issues: ValidationIssue[], get: ElementLookup): void {
+function buildingIssues(el: BimElement, issues: ValidationIssue[], get: ElementLookup, units: UnitSystem): void {
   switch (el.kind) {
     case "wall": {
       const len = wallLength(el);
       if (len < MIN_WALL_MM) {
         issues.push({
           code: "min_straight_length",
-          message: `${el.id} would be ${len.toFixed(1)} mm long, shorter than the ${MIN_WALL_MM} mm minimum wall`,
+          message: `${el.id} would be ${lengthText(len, units)} long, shorter than the ${lengthText(MIN_WALL_MM, units, { round: "up" })} minimum wall`,
           elementIds: [el.id],
         });
       }
@@ -150,7 +151,7 @@ function buildingIssues(el: BimElement, issues: ValidationIssue[], get: ElementL
         return;
       }
       if (!Number.isFinite(el.offsetMm) || Math.abs(el.offsetMm) > 100_000) {
-        issues.push({ code: "invalid_value", message: `${el.mark || el.id} is ${el.offsetMm} mm above its level; keep it within 100 m`, elementIds: [el.id] });
+        issues.push({ code: "invalid_value", message: `${el.mark || el.id} is ${Number.isFinite(el.offsetMm) ? lengthText(el.offsetMm, units) : String(el.offsetMm)} above its level; keep it within ${lengthText(100_000, units, { round: "down" })}`, elementIds: [el.id] });
       }
       return;
     }
@@ -194,7 +195,7 @@ interface PassRules {
 function elementIssues(model: ModelState, el: BimElement, issues: ValidationIssue[], lookup?: ElementLookup, rules?: PassRules, ends?: ConnectorEndsTable): ElementId | null {
   const { settings } = model;
   const get = lookup ?? ((id: ElementId) => model.elements[id]);
-  buildingIssues(el, issues, get);
+  buildingIssues(el, issues, get, unitSystemOf(settings));
   routingIssues(model.elements, el, settings, issues);
   serviceIssues(model.elements, el, issues);
   // A kind an add-on owns brings its own checks (its row on `ELEMENT_KIND_POINT`).
@@ -211,7 +212,7 @@ function elementIssues(model: ModelState, el: BimElement, issues: ValidationIssu
     if (at.s < settings.tapEndClearanceMm || at.s > span - settings.tapEndClearanceMm) {
       issues.push({
         code: "outside_host",
-        message: `${el.id} is within ${settings.tapEndClearanceMm} mm of the end of ${host.id}`,
+        message: `${el.id} is within ${lengthText(settings.tapEndClearanceMm, unitSystemOf(settings), { round: "up" })} of the end of ${host.id}`,
         elementIds: [el.id, host.id],
       });
     }
@@ -237,7 +238,7 @@ function spacingIssues(model: ModelState, hostId: ElementId, taps: readonly { id
     if (prev && cur && cur.s - prev.s < model.settings.minTapSpacingMm) {
       issues.push({
         code: "tap_spacing",
-        message: `${prev.id} and ${cur.id} are closer than ${model.settings.minTapSpacingMm} mm on ${hostId}`,
+        message: `${prev.id} and ${cur.id} are closer than ${lengthText(model.settings.minTapSpacingMm, unitSystemOf(model), { round: "up" })} on ${hostId}`,
         elementIds: [prev.id, cur.id],
       });
     }

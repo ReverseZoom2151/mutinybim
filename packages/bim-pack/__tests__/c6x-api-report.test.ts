@@ -64,6 +64,7 @@ describe("add-on rulebook API report", () => {
   it("matches the checked-in API-REPORT.md", () => {
     const now = report();
     if (process.env.C6X_API_REPORT_WRITE === "1") writeFileSync(REPORT, now);
-    expect(readFileSync(REPORT, "utf8")).toBe(now);
+    // LF line endings: a Windows checkout (core.autocrlf) has CRLF on disk.
+    expect(readFileSync(REPORT, "utf8").replace(/\r\n/g, "\n")).toBe(now);
   });
 });
