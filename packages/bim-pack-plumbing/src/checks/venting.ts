@@ -136,16 +136,33 @@ function isPlumbingFixturePart(els: Elements, part: PartInstance): boolean {
   );
 }
 
+/**
+ * A vent pipe is reached from `start` through fittings alone (a reducer or elbow on the port, then the
+ * pipe). A fitting that joins nothing further, or leads only to a drain, is not a vent.
+ */
+function reachesVentPipeThroughFittings(els: Elements, start: string): boolean {
+  const seen = new Set<string>([start]);
+  const queue: string[] = [start];
+  while (queue.length > 0) {
+    const id = queue.shift() as string;
+    const el = els[id];
+    if (isVentSegment(els, el)) return true;
+    if (el?.kind !== "run_fitting") continue;
+    for (const nb of runNeighbours(els, id)) {
+      if (seen.has(nb) || nb.includes("#")) continue;
+      seen.add(nb);
+      queue.push(nb);
+    }
+  }
+  return false;
+}
+
 function fixtureHasOwnVent(els: Elements, part: PartInstance): boolean {
   const def = partDefOf(els, part);
   if (!def) return false;
   for (const c of resolveConnectors(def, part.values)) {
     if (c.domain !== "pipe" || serviceOf(c.systemKind) !== "vent") continue;
-    const liveVentNb = runNeighbours(els, `${part.id}#${c.id}`).some((nb) => {
-      const target = els[nb];
-      return Boolean(target && (isVentSegment(els, target) || target.kind === "run_fitting"));
-    });
-    if (liveVentNb) return true;
+    if (runNeighbours(els, `${part.id}#${c.id}`).some((nb) => reachesVentPipeThroughFittings(els, nb))) return true;
   }
   return false;
 }

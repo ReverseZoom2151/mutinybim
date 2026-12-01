@@ -4,8 +4,9 @@
  * Follow-ups to #285, reported by @5hyycjb77y from a fire-station model:
  *  - A fixture discharging into a one-storey stack that goes on up through the roof as a stack vent
  *    is stack-vented (IPC 910 / 913). The trap check never accepted it.
+ *  - A fitting on a fixture's vent port is not a vent by itself: only a vent pipe beyond it vents the trap.
  */
-import { DEFAULT_SETTINGS, planCommit, withUpgradePolicy, type Command, type ModelState, type ParamDef, type PartTypeDefinition, type RunSize } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, elementsOfKind, planCommit, withUpgradePolicy, type Command, type ModelState, type ParamDef, type PartTypeDefinition, type RunSize } from "@permitzip/bim-kernel";
 import { checkAllPlumbingVenting, checkTrapVenting } from "../src/checks/venting";
 import { DrainageBuilding, FT } from "../../bim-kernel/__tests__/drainage-fixtures";
 
@@ -116,5 +117,33 @@ describe("trap-vent-check: a one-storey stack vent through the roof vents the fi
     const flagged = trapFindingsOn(b.head);
     expect(flagged).toContain("lav-1");
     expect(flagged).toContain("ks-1");
+  });
+});
+
+describe("trap-vent-check: a fitting on the vent port is not a vent by itself", () => {
+  /** A lavatory draining to a 1-1/2" branch, with a 1-1/2" vent (a reducer on its 1-1/4" vent port) up and over 3 ft. */
+  function ventedLavatory(): OneStoreyBuilding {
+    const b = new OneStoreyBuilding();
+    b.ok({ type: "place_part", partId: "lav-1", typeId: "pt-lav", partType: fixtureType("Lavatory", 1, 1.25), levelId: "lvl-1", position: { x: 0, y: 0 }, offsetMm: 0, rotationDeg: 0, mark: "L-1", values: {} });
+    b.ok({ type: "route_run", idPrefix: "d", levelId: "lvl-1", domain: "pipe", size: PVC(1.5), elevationMm: -2 * FT, system: SAN, from: { kind: "part", partId: "lav-1", connectorId: "waste" }, points: [{ x: 0, y: 0, elevationMm: -2 * FT }, { x: 10 * FT, y: 0, elevationMm: -2 * FT }] });
+    b.ok({ type: "route_run", idPrefix: "v", levelId: "lvl-1", domain: "pipe", size: PVC(1.5), elevationMm: 4 * FT, system: VENT, from: { kind: "part", partId: "lav-1", connectorId: "v" }, points: [{ x: 0, y: 0, elevationMm: 4 * FT }, { x: 3 * FT, y: 0, elevationMm: 4 * FT }] });
+    return b;
+  }
+
+  it("a reducer on the vent port leading on to a vent pipe vents the trap", () => {
+    const b = ventedLavatory();
+    const lav = b.head.elements["lav-1"];
+    expect(lav?.kind === "part" ? lav.links?.v?.elementId : undefined).toBe("v-f2");
+    expect(b.head.elements["v-f2"]?.kind).toBe("run_fitting");
+    expect(trapFindingsOn(b.head)).toEqual([]);
+  });
+
+  it("the reducer left on the vent port after its vent pipe is deleted does not vent the trap", () => {
+    const b = ventedLavatory();
+    const ventPipes = elementsOfKind(b.head.elements, "run_segment").filter((s) => s.id.startsWith("v-")).map((s) => s.id);
+    b.ok({ type: "delete_elements", ids: ventPipes, policy: "disconnect" });
+    // The reducer is still on the port, joined to nothing else.
+    expect(b.head.elements["v-f2"]?.kind).toBe("run_fitting");
+    expect(trapFindingsOn(b.head)).toEqual(["lav-1"]);
   });
 });
