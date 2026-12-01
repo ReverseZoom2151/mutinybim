@@ -24,6 +24,7 @@ import {
 } from "../../routing/pipe/hydraulics";
 import { buildDhwrPumpMetadata } from "../../routing/pipe/hydraulics-extras";
 import { projectPlumbingSettings } from "../../routing/pipe/plumbing-catalog";
+import { isHeaterInlet } from "../../load-points/water-heater";
 import { z } from "zod";
 import { nominalLabel, methodCite, ipcCite, isIpcEdition, type IpcEdition, defineCalc, round, ipcTables } from "@permitzip/bim-calc";
 import { readCurve, type DemandCurve } from "../packs/hunter/curves";
@@ -221,6 +222,13 @@ function partNameOf(model: ModelState, n: string): string | null {
   return type?.kind === "part_type" ? type.definition.familyName : null;
 }
 
+/** A coupled equipment's cold inlet (a water heater's): it carries the whole hot side it feeds, not one fixture. */
+function isHeaterInletNode(model: ModelState, n: string): boolean {
+  if (!n.includes("#")) return false;
+  const part = model.elements[pipeNodeId(n)];
+  return part?.kind === "part" && isHeaterInlet(model.elements, part, n.slice(n.indexOf("#") + 1));
+}
+
 export type SizingOutcome = { ok: true; sizing: PipeSystemSizing; steps: CalcStep[]; cites: Citation[] } | { ok: false; reason: string };
 
 // ------------------------------------------------------------------ water
@@ -341,8 +349,9 @@ function sizeWater(model: ModelState, system: MepSystem, ipc: IpcEdition, settin
       const own = lw.own.get(n) ?? 0;
       const name = own > 0 ? partNameOf(model, n) : null;
       const row = name ? findFixtureRow(TABLE_604_3, name) : null;
-      // More units than any one fixture has is a lump (a heater's hot side, a whole kitchen on one point): no ceiling below the curve.
-      const mine = own > SINGLE_FIXTURE_MAX_WSFU && !row ? Number.POSITIVE_INFINITY : own > 0 ? (row?.gpm ?? hunterStyleGpm(own)) : 0;
+      // A heater's cold inlet carries its hot side, sized on the curve as the hot side is; more units than any one fixture
+      // has is a lump (a whole kitchen on one point). Neither has a ceiling below the curve.
+      const mine = own > 0 && isHeaterInletNode(model, n) ? Number.POSITIVE_INFINITY : own > SINGLE_FIXTURE_MAX_WSFU && !row ? Number.POSITIVE_INFINITY : own > 0 ? (row?.gpm ?? hunterStyleGpm(own)) : 0;
       most.set(n, mine + (lw.walk.children.get(n) ?? []).reduce((sum, k) => sum + (most.get(k) ?? 0), 0));
     }
     for (const n of lw.walk.order) {
