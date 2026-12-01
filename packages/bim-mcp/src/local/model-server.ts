@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { DEFAULT_SETTINGS, type ModelState } from "@permitzip/bim-kernel";
-import { InMemoryCommitStore, Sequencer, SyncHub, builtinWebSocketFactory, type AgentSocketFactory, type HubConnection } from "@permitzip/bim-sync";
+import { InMemoryCommitStore, Sequencer, SyncHub, builtinWebSocketFactory, type AgentSocketFactory, type CommitStore, type HubConnection } from "@permitzip/bim-sync";
 
 /**
  * Where the local tool server finds models: an in-memory model server in this
@@ -32,11 +32,31 @@ function emptyModel(modelId: string): ModelState {
   return { modelId, revision: 0 as ModelState["revision"], elements: {}, connections: [], settings: DEFAULT_SETTINGS };
 }
 
-export function startInMemoryModelServer(): LocalModelServer {
+export interface InMemoryModelServerOptions {
+  /** Called with the new head after each edit lands (not on a replay or a refusal): the cue to save it, as `mutiny mcp` saves its model file. */
+  readonly onCommit?: (model: ModelState) => void | Promise<void>;
+}
+
+/** The store, telling `onCommit` the head after each edit it commits. */
+function watchedStore(store: InMemoryCommitStore, onCommit: (model: ModelState) => void | Promise<void>): CommitStore {
+  return {
+    acquireLease: () => store.acquireLease(),
+    head: () => store.head(),
+    changesSince: (revision) => store.changesSince(revision),
+    async transact(...args) {
+      const result = await store.transact(...args);
+      if (!result.replayed && result.changeset) await onCommit(await store.head());
+      return result;
+    },
+  };
+}
+
+export function startInMemoryModelServer(options: InMemoryModelServerOptions = {}): LocalModelServer {
   const hosted = new Map<string, Promise<Hosted>>();
   const host = (model: ModelState): Promise<Hosted> => {
     const started = (async () => {
-      const sequencer = await Sequencer.start(new InMemoryCommitStore(model));
+      const store = new InMemoryCommitStore(model);
+      const sequencer = await Sequencer.start(options.onCommit ? watchedStore(store, options.onCommit) : store);
       return { sequencer, hub: new SyncHub(sequencer) };
     })();
     hosted.set(model.modelId, started);
