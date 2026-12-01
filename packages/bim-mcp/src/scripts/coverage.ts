@@ -1,4 +1,5 @@
 import type { McpServer, RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { stringifyToolJson } from "../answers";
 
 /**
  * The 138 non-core legacy MCP tools that `@permitzip/bim-script` already covers,
@@ -41,9 +42,9 @@ export const LEGACY_TOOL_SCRIPT_EQUIVALENTS: Readonly<Record<string, string>> = 
   bim_add_note: "ctx.edit: create_text_note",
   bim_edit_annotation: "ctx.edit: update_drawing_item, delete_drawing_item, move_text_note, delete_text_note",
   bim_set_tag_text: "ctx.edit: set_tag_text",
-  bim_list_tag_styles: "bim_query_elements (tag styles)",
-  bim_save_tag_style: "ctx.edit: create_tag_style, update_tag_style, delete_tag_style",
-  bim_apply_tag_style: "ctx.edit: update_drawing_item",
+  bim_list_tag_styles: "documents.tagStyles(ctx), documents.tagStylePresets(ctx), documents.tagFields(ctx) (or bim_query_elements kind: organization)",
+  bim_save_tag_style: "documents.tagStyle(ctx, { preset } | { name, lines }), documents.setTagStyle, documents.deleteTagStyle",
+  bim_apply_tag_style: "documents.assignTagStyle(ctx, tagIds, styleId)",
   bim_list_detail_components: "documents.detailLibrary(ctx)",
   bim_draw_detail: "ctx.edit: add_drawing_item",
   bim_modify_detail: "ctx.edit: update_drawing_item",
@@ -245,7 +246,7 @@ export function appendLegacyToolNudge<T>(toolName: string, result: T): T {
         const record = parsed as Record<string, unknown>;
         return {
           ...result,
-          content: [{ ...first, text: JSON.stringify({ ...record, deprecation_note: nudge }, null, 2) }],
+          content: [{ ...first, text: stringifyToolJson({ ...record, deprecation_note: nudge }) }],
         };
       }
     } catch {

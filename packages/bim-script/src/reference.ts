@@ -118,7 +118,7 @@ function wrap(t: string): string {
 }
 
 /** A command's fields in one line each, short enough for a tool answer. */
-export function commandFields(type: string): { readonly type: string; readonly from: string; readonly fields: readonly string[]; readonly schema: Json } | null {
+export function commandFields(type: string): { readonly type: string; readonly from: string; readonly fields: readonly string[]; readonly typeShape: string; readonly schema: Json } | null {
   const entry = scriptCommands().find((c) => c.type === type);
   if (!entry) return null;
   const schema = jsonSchemaOf(entry.schema);
@@ -127,7 +127,7 @@ export function commandFields(type: string): { readonly type: string; readonly f
   const fields = Object.entries(props)
     .filter(([k]) => k !== "type")
     .map(([k, v]) => `${k}${required.has(k) ? "" : "?"}: ${brief(v)}${isJson(v) && typeof v.description === "string" ? ` (${v.description})` : ""}`);
-  return { type, from: entry.from, fields, schema };
+  return { type, from: entry.from, fields, typeShape: jsonSchemaToTs(schema), schema };
 }
 
 function brief(j: unknown, depth = 0): string {
@@ -381,9 +381,30 @@ export interface CalcValue { readonly key: string; readonly label: string; reado
 export interface CalcRun { readonly calc: { readonly id: string; readonly title: string }; readonly values: readonly CalcValue[]; readonly issues: readonly unknown[] }
 export type ScheduleCategory = "mechanical_equipment" | "air_terminal" | "duct_accessory" | "pipe_accessory" | "plumbing_fixture" | "electrical_equipment" | "electrical_device" | "lighting_fixture" | "generic" | "sheet_list" | "duct" | "pipe";
 export type TagTemplate = NonNullable<Extract<EditCommand, { type: "add_drawing_item" }>["tag"]>["template"];
+export type PinnedSpaceUse = NonNullable<Extract<EditCommand, { type: "create_space" }>["spaces"][number]["use"]>;
+export type SpaceUseInput = string | PinnedSpaceUse;
+export interface SpaceUseSummary { readonly id: string; readonly name: string; readonly category: string; readonly occupantsPer1000Ft2?: number }
+export interface SpaceEditSpec { readonly number?: string; readonly name?: string; readonly level?: string; readonly outline?: readonly PlanPoint[]; readonly use?: SpaceUseInput | null; readonly occupants?: number | null; readonly ceilingHeight?: Measure | null; readonly slabToSlab?: Measure | null; readonly note?: string | null }
+export type CreateTagStyleFields = Omit<Extract<EditCommand, { type: "create_tag_style" }>, "type" | "styleId">;
+export type TagStyleSpec = (CreateTagStyleFields & { readonly preset?: undefined; readonly id?: string }) | (Partial<CreateTagStyleFields> & { readonly preset: string; readonly id?: string });
+export interface TagStylePresetSummary {
+  readonly id: string; readonly name: string; readonly trade: "general" | "mechanical" | "plumbing" | "electrical" | "gas" | "fire"; readonly description: string;
+  readonly lines: readonly string[]; readonly textSizeMm?: number; readonly leader?: boolean; readonly box?: CreateTagStyleFields["box"];
+  readonly orientation?: CreateTagStyleFields["orientation"]; readonly units?: CreateTagStyleFields["units"]; readonly leaderEnd?: CreateTagStyleFields["leaderEnd"];
+  readonly prefix?: string; readonly suffix?: string; readonly appliesTo?: CreateTagStyleFields["appliesTo"]; readonly arrow?: CreateTagStyleFields["arrow"];
+}
+export interface TagFieldCatalog { readonly common: readonly { readonly name: string; readonly label: string }[]; readonly available: readonly string[] }
+export interface TagStyleSummary {
+  readonly id: string; readonly name: string; readonly lines: readonly string[]; readonly textSizeMm: number; readonly leader: boolean;
+  readonly box: CreateTagStyleFields["box"]; readonly orientation: CreateTagStyleFields["orientation"]; readonly units: CreateTagStyleFields["units"];
+  readonly leaderEnd?: CreateTagStyleFields["leaderEnd"]; readonly prefix?: string; readonly suffix?: string; readonly appliesTo?: CreateTagStyleFields["appliesTo"];
+  readonly defaultFor: NonNullable<CreateTagStyleFields["defaultFor"]>; readonly arrow?: CreateTagStyleFields["arrow"]; readonly mask?: boolean; readonly textStyleId?: string;
+}
 export type TitleBlock = NonNullable<Extract<EditCommand, { type: "create_sheet" }>["titleBlock"]>;
 export type ViewportTitle = NonNullable<Extract<EditCommand, { type: "set_viewport_title" }>["title"]>;
 export type ScheduleEditStep = Extract<EditCommand, { type: "edit_schedule" }>["steps"][number];
+/** The kernel's refusal code and named element IDs (scriptRefusalOf). */
+export interface ScriptRefusal { readonly kernel_code: string; readonly element_ids: readonly string[] }
 /** A device an add-on's proposer would place (not in the model yet), with the requirement it meets. Positions are plan mm. */
 export interface GhostPlacement { readonly key: string; readonly roomId: string; readonly hostId?: string; readonly typeId: string; readonly position: { readonly x: number; readonly y: number }; readonly levelId?: string; readonly heightMm: number; readonly rotationDeg: number; readonly requirementId?: string; readonly reason: string; readonly cite?: string }
 export interface ProposerRequest { readonly typeId: string; readonly roomIds: readonly string[]; readonly options?: Readonly<Record<string, unknown>> }
@@ -407,7 +428,7 @@ export interface StarterType { readonly id: string; readonly definition: PartTyp
 /** A coordination finding: the rule, the elements, where, and what to do. */
 export interface Finding { readonly id: string; readonly rule: string; readonly severity: string; readonly elementIds: readonly string[]; readonly at: { readonly level: string; readonly x_ft: number; readonly y_ft: number; readonly z_ft: number }; readonly message: string }
 export interface BimElement { readonly id: string; readonly kind: string; readonly [field: string]: unknown }
-export interface ScriptReads { levels?: boolean; kinds?: string[]; ids?: string[] | "selection"; partTypes?: string[] }
+export interface ScriptReads { levels?: boolean; kinds?: string[]; ids?: string[] | "selection"; partTypes?: string[]; calc?: string[] }
 export type ParameterDecl =
   | { type: "quantity"; kind: string; unit: string; label: string; default?: Measure | number; min?: Measure | number; max?: Measure | number }
   | { type: "number"; label: string; default?: number; min?: number; max?: number; integer?: boolean }
@@ -1037,6 +1058,7 @@ function member(e: KitEntry): string {
 function ctxMembers(entries: readonly KitEntry[]): string {
   const direct: string[] = [];
   const nested = new Map<string, { summary: string; signature: string }[]>();
+  const directEntries: { rest: string; entry: KitEntry }[] = [];
   for (const e of entries) {
     const rest = e.name.slice("ctx.".length);
     const dot = rest.indexOf(".");
@@ -1049,7 +1071,11 @@ function ctxMembers(entries: readonly KitEntry[]): string {
         continue;
       }
     }
-    direct.push(member(e));
+    directEntries.push({ rest, entry: e });
+  }
+  for (const { rest, entry } of directEntries) {
+    if (nested.has(rest)) continue;
+    direct.push(member(entry));
   }
   for (const [sub, items] of nested) {
     const body = items.map((i) => `    /** ${i.summary} */\n    ${i.signature};`).join("\n");

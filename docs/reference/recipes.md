@@ -113,6 +113,20 @@ Rooms found from the walls that enclose them, one point inside each room.
 
 Uses: `building.walls`, `building.spaceInWalls`, `building.space`
 
+## A refused step
+
+Task: refusals
+
+Read a kernel refusal from bim_run_script or catch it inside the script.
+
+1. An uncaught kernel refusal stops the run. bim_run_script returns { status: "stopped", code: "step_refused", message, kernel_code, element_ids, nothing_changed: true }. Syntax, runtime and kit helper errors use script_error.
+2. Branch on kernel_code. With already_exists, choose a fresh ID with ctx.id(). With element_not_found, check the ID and the script's reads. For wrong_kind, invalid_value or unsupported_geometry, read the message to see what the request needs.
+3. element_ids names the elements the kernel reported. Use bim_query_elements({ ids }) to inspect those that exist on the model. A stopped script may name an ID it generated during the run, since the edits have yet to be applied.
+4. A refusal during full-model preflight appears as has_issues with the same fields. When bim_check_output returns a refused batch, that batch also includes kernel_code and element_ids.
+5. Inside a script, call scriptRefusalOf(err) in a catch. A refused edit leaves the script's model unchanged, so the script can recover and continue.
+
+Uses: `scriptRefusalOf`, `ctx.edit`, `ctx.id`
+
 ## Levels
 
 Task: levels
@@ -427,6 +441,20 @@ Write valid `documents.schedule` columns and formula expressions on the first tr
 4. For simple single-category lists (`plumbing_fixture`, `mechanical_equipment`, `pipe`, `duct`), pass `{ name, category, columns: ["mark", "type_name", "level"] }` with plain string column names.
 
 Uses: `documents.scheduleFields`, `documents.schedule`, `documents.scheduleRows`
+
+## Provenance, locked decisions and detail staleness
+
+Task: provenance and decisions
+
+Inspect prior design decisions and blast radius before editing, attach client-safe publicNote vs. org-scoped privateNote, supersede locked decisions only after engineer confirmation, and react to linked detail staleness.
+
+1. Read determinations, views, sheets, and viewports alongside model elements (`reads: { levels: true, kinds: ["part", "determination", "view", "sheet", "viewport"] }`).
+2. Inspect why an element or system is designed as-is with `ctx.decisions.why(id)` / `ctx.decisions.storybook()` and check blast radius (governed decisions, linked details, service links) with `ctx.decisions.dependsOn(id)` or `documents.linkedDetails(ctx, id)`.
+3. When `strictProvenance` is enabled, attach a rationale to every mutating script with `ctx.note({ publicNote, privateNote? })` or `ctx.decisions.record(...)` / `supersede(...)`. Keep client-facing rationale in `publicNote`; keep internal QA notes in `privateNote` (stripped from public output).
+4. If `bim_run_script` stops with `blocking_decisions`, surface the locked decision's `publicNote` and confirm with the engineer before calling `ctx.decisions.supersede({ determinationId, value, reasoning, publicNote, decidedBy })` in the same script as the edit.
+5. When a preview reports `detail_impacts`, review the flagged detail views (`linkedElementIds`), update their callouts/linework if needed, and advance `lastReviewedRevision` via `set_view_properties`.
+
+Uses: `ctx.decisions.why`, `ctx.decisions.dependsOn`, `ctx.decisions.storybook`, `ctx.decisions.record`, `ctx.decisions.supersede`, `ctx.note`, `documents.linkedDetails`
 
 ## Connector end types
 

@@ -38,7 +38,7 @@ export interface KitRecipe {
 const KIT = 'import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical } from "@permitzip/bim-script";';
 
 const layout = (body: string, reads = "{ levels: true }") => `${KIT}\nexport default defineScript({\n  kind: "layout",\n  reads: ${reads},\n  parameters: {},\n  run(ctx) {\n${body}\n  },\n});\n`;
-const route = (body: string) => `${KIT}\nexport default defineScript({\n  kind: "route",\n  reads: { levels: true },\n  parameters: {},\n  run(ctx) {\n${body}\n  },\n});\n`;
+const route = (body: string, reads = "{ levels: true }") => `${KIT}\nexport default defineScript({\n  kind: "route",\n  reads: ${reads},\n  parameters: {},\n  run(ctx) {\n${body}\n  },\n});\n`;
 const part = (body: string) => `${KIT}\nexport default defineScript({\n  kind: "part",\n  reads: {},\n  parameters: { width: { type: "quantity", kind: "length", unit: "in", label: "Width", default: units.in(24) } },\n  run(ctx, v) {\n${body}\n  },\n});\n`;
 
 const WALLS = `    const walls = building.walls(ctx, { level: "L1", points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(30), y: units.ft(0) }, { x: units.ft(30), y: units.ft(20) }, { x: units.ft(0), y: units.ft(20) }], closed: true, thickness: units.in(8), height: units.ft(10) });`;
@@ -57,6 +57,26 @@ const DUCTS = `    const plan = documents.planView(ctx, { level: "L1", name: "Le
 const ROOF = `    ctx.edit({ type: "create_level", levelId: ctx.id("level"), name: "Roof", elevationMm: 9000 });`;
 const RUNS = '{ levels: true, kinds: ["run_segment"] }';
 
+/** A script that branches on a refusal's code: an id the model already has gets a new one; any other refusal stops the run as before. */
+const REFUSAL_SCRIPT = `import { defineScript, scriptRefusalOf } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    let id = "roof";
+    try {
+      ctx.edit({ type: "create_level", levelId: id, name: "Roof", elevationMm: 9000 });
+    } catch (err) {
+      if (scriptRefusalOf(err)?.kernel_code !== "already_exists") throw err;
+      id = ctx.id("level");
+      ctx.edit({ type: "create_level", levelId: id, name: "Roof", elevationMm: 9000 });
+    }
+    ctx.report("Roof level id", id);
+  },
+});
+`;
+
 export const KIT_ENTRIES: readonly KitEntry[] = [
   {
     name: "defineScript",
@@ -64,6 +84,14 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
     signature: "function defineScript<P extends Record<string, ParameterDecl>>(spec: { kind: \"part\" | \"layout\" | \"route\"; reads: ScriptReads; parameters: P; presets?: { id: string; label: string; values: Record<string, string | number | boolean> }[]; run(ctx: ScriptContext, values: ValuesOf<P>): void | Promise<void> }): ScriptDefinition",
     example: layout(`    ctx.label("One new level");\n    ctx.edit({ type: "create_level", levelId: ctx.id("level"), name: "Roof", elevationMm: 9000 });`),
     topics: ["script", "start", "parameters", "reads", "how to write"],
+  },
+  {
+    name: "scriptRefusalOf",
+    summary:
+      "Returns { kernel_code, element_ids } from an error thrown when the kernel refuses ctx.edit, or undefined for other errors. A script can catch a refused edit and branch on its kernel_code. If the refusal stops the script, bim_run_script returns step_refused with the same fields beside the message.",
+    signature: "function scriptRefusalOf(err: unknown): ScriptRefusal | undefined",
+    example: REFUSAL_SCRIPT,
+    topics: ["refused", "refusal", "error", "catch", "code", "already exists", "element ids", "branch"],
   },
   {
     name: "units.mm",
@@ -631,11 +659,25 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
     topics: ["window", "opening", "glazing", "architecture", "sill", "sill height", "partitioning"],
   },
   {
+    name: "building.spaceUses",
+    summary: "Lists the built-in and add-on space uses (`office_space`, `conference_meeting`, `restaurant_dining`, `toilet_public`, …) with default occupant density per 1,000 ft² where defined.",
+    signature: "spaceUses(ctx: ScriptContext): readonly SpaceUseSummary[]",
+    example: layout(`    const uses = building.spaceUses(ctx);\n    ctx.report("Space uses", uses.map((u) => u.id));`),
+    topics: ["space use", "occupancy", "occupants", "density", "space", "room", "ashrae 62.1", "imc"],
+  },
+  {
     name: "building.space",
-    summary: "A space (room) with its number and name, on a level; returns its id. Loads, schedules and sizing read spaces.",
-    signature: "space(ctx: ScriptContext, spec: { level: string; number: string; name: string; outline?: PlanPoint[]; ceilingHeight?: Measure; occupants?: number; id?: string }): string",
-    example: layout(`    building.space(ctx, { level: "L1", number: "101", name: "Office", outline: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(12), y: units.ft(0) }, { x: units.ft(12), y: units.ft(10) }, { x: units.ft(0), y: units.ft(10) }], ceilingHeight: units.ft(9) });`),
-    topics: ["room", "space", "number", "occupancy"],
+    summary: "A space (room) with its number, name, optional `use` (catalog id like `\"office_space\"` / `\"conference_meeting\"` or explicit `PinnedSpaceUse`), and explicit `occupants` override on a level; returns its id. Loads, schedules and `{occupants}` space tags read spaces.",
+    signature: "space(ctx: ScriptContext, spec: { level: string; number: string; name: string; outline?: PlanPoint[]; ceilingHeight?: Measure; occupants?: number; use?: SpaceUseInput; id?: string }): string",
+    example: layout(`    building.space(ctx, { level: "L1", number: "101", name: "Conference", use: "conference_meeting", outline: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(18), y: units.ft(0) }, { x: units.ft(18), y: units.ft(20) }, { x: units.ft(0), y: units.ft(20) }], ceilingHeight: units.ft(9) });`),
+    topics: ["room", "space", "number", "occupancy", "occupants", "space use"],
+  },
+  {
+    name: "building.editSpace",
+    summary: "Edits an existing space's `number`, `name`, `level`, `outline`, `use` (catalog id, `PinnedSpaceUse`, or `null` to clear), `occupants` (integer override or `null` to revert to the use's default density), `ceilingHeight`, `slabToSlab`, or `note`.",
+    signature: "editSpace(ctx: ScriptContext, spaceId: string, changes: SpaceEditSpec): void",
+    example: layout(`    const conf = building.space(ctx, { level: "L1", number: "101", name: "Conference", outline: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(18), y: units.ft(0) }, { x: units.ft(18), y: units.ft(20) }, { x: units.ft(0), y: units.ft(20) }] });\n    building.editSpace(ctx, conf, { use: "conference_meeting", occupants: 16 });`),
+    topics: ["edit space", "space", "occupants", "occupancy", "space use", "room"],
   },
   {
     name: "ctx.calcs",
@@ -646,7 +688,7 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
   },
   {
     name: "ctx.calc",
-    summary: "Runs one calculation on the model as the script has it so far, and returns its values (each with key, value, unit and citations) or the reason it can't. Use the answer to decide edits: a pipe size, a slope, a breaker. Name the code edition (necEdition, plumbingEdition, fuelGasEdition); the host's adopted codes are not read from a script.",
+    summary: "Runs one calculation on the model as the script has it so far, and returns its values (each with key, value, unit and citations) or the reason it can't. Use the answer to decide edits: a pipe size, a slope, a breaker. Name the code edition (necEdition, plumbingEdition, fuelGasEdition). Name model-reading calculations in `reads.calc` so the host includes what they need. The run stops if the slice is incomplete.",
     signature: "calc(request: { calc: string; inputs: unknown; necEdition?: \"2020\" | \"2023\"; plumbingEdition?: string; fuelGasEdition?: string; editions?: Record<string, string>; jurisdiction?: string; state?: string }): { ok: true; run: CalcRun } | { ok: false; reason: string }",
     example: route(DRAIN),
     topics: ["calculation", "size a drain", "pipe size", "duct size", "voltage drop", "service size", "pressure", "calc"],
@@ -660,10 +702,10 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
   },
   {
     name: "building.spaceInWalls",
-    summary: "A room found from the walls around a point: the kernel traces the enclosure and refuses an open room in words; returns the space's id. It traces the walls in the script's model, so read them (reads.kinds: [\"wall\"]) unless the script draws them first; the kit stops with \"you didn't read walls\" otherwise.",
-    signature: "spaceInWalls(ctx: ScriptContext, spec: { level: string; inside: PlanPoint; number?: string; name?: string; id?: string }): string",
-    example: layout(`${WALLS}\n    building.spaceInWalls(ctx, { level: "L1", inside: { x: units.ft(15), y: units.ft(10) }, number: "101", name: "Office" });`),
-    topics: ["rooms from walls", "find rooms", "room", "space", "trace rooms", "enclosure"],
+    summary: "A room found from the walls around a point: the kernel traces the enclosure and refuses an open room in words; returns the space's id. Supports optional `use` (catalog id or `PinnedSpaceUse`) and `occupants`. It traces the walls in the script's model, so read them (reads.kinds: [\"wall\"]) unless the script draws them first; the kit stops with \"you didn't read walls\" otherwise.",
+    signature: "spaceInWalls(ctx: ScriptContext, spec: { level: string; inside: PlanPoint; number?: string; name?: string; use?: SpaceUseInput; occupants?: number; id?: string }): string",
+    example: layout(`${WALLS}\n    building.spaceInWalls(ctx, { level: "L1", inside: { x: units.ft(15), y: units.ft(10) }, number: "101", name: "Office", use: "office_space" });`),
+    topics: ["rooms from walls", "find rooms", "room", "space", "trace rooms", "enclosure", "occupancy", "space use"],
   },
   {
     name: "building.ceiling",
@@ -897,11 +939,32 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
     topics: ["dimension", "dimensions", "measure", "annotate"],
   },
   {
+    name: "documents.tagStylePresets",
+    summary: "Lists starter tag style presets registered by active add-ons (`general.space_occupancy`, `general.space`, `general.room_area`, `mechanical.duct_size_cfm`, `plumbing.pipe_size`, `electrical.circuit`, …). Pass any preset's `id` to `documents.tagStyle(ctx, { preset })`.",
+    signature: "tagStylePresets(ctx: ScriptContext): readonly TagStylePresetSummary[]",
+    example: layout(`    const presets = documents.tagStylePresets(ctx);\n    ctx.report("Tag presets", presets.map((p) => p.id));`, "{}"),
+    topics: ["tag style", "tag presets", "starter tag", "space occupancy tag", "room tag", "preset"],
+  },
+  {
+    name: "documents.tagFields",
+    summary: "Lists the built-in tag fields (`{name}`, `{number}`, `{area}`, `{occupants}`, `{cfm}`, `{size}`, `{mark}`, …) plus every field path and part parameter a tag style line can print in this model.",
+    signature: "tagFields(ctx: ScriptContext): TagFieldCatalog",
+    example: layout(`    const fields = documents.tagFields(ctx);\n    ctx.report("Common tag fields", fields.common.map((f) => f.name));`, "{}"),
+    topics: ["tag fields", "tag style", "occupants", "space occupancy", "area", "template fields"],
+  },
+  {
+    name: "documents.tagStyles",
+    summary: "Lists the project's existing tag styles (`id`, `name`, `lines`, `box`, `appliesTo`, `defaultFor`, `units`, `arrow`) so scripts can reuse or update them.",
+    signature: "tagStyles(ctx: ScriptContext): readonly TagStyleSummary[]",
+    example: layout(`    const styles = documents.tagStyles(ctx);\n    ctx.report("Tag styles", styles.map((s) => s.name));`, "{}"),
+    topics: ["tag styles", "list tag styles", "tag style", "reuse tag style"],
+  },
+  {
     name: "documents.tagStyle",
-    summary: "A new tag style: field lines, box, orientation, what it applies to, and an arrow along the run (`arrow: \"down_slope\"` points downhill on the view's paper, `\"up_slope\"` uphill; level pipe shows none); returns its id.",
-    signature: "tagStyle(ctx: ScriptContext, spec: Omit<Extract<EditCommand, { type: \"create_tag_style\" }>, \"type\" | \"styleId\"> & { id?: string }): string",
-    example: layout(`    documents.tagStyle(ctx, { name: "Drain slope", lines: ["[{pipe.slope}]"], box: "none", orientation: "along", appliesTo: ["pipe"], arrow: "down_slope" });`, "{}"),
-    topics: ["tag style", "slope arrow", "downhill arrow", "drain slope tag", "tag", "arrow"],
+    summary: "Creates a project tag style either from a starter `preset` (e.g. `{ preset: \"general.space_occupancy\", defaultFor: [\"space\"] }` from `documents.tagStylePresets(ctx)`, with optional overrides) or custom `name` + `lines` (supports `{name}`, `{number}`, `{area}`, `{occupants}`, `{pipe.slope}`, etc., box shape, orientation, `appliesTo`, `defaultFor`, and `arrow`); returns its id.",
+    signature: "tagStyle(ctx: ScriptContext, spec: TagStyleSpec): string",
+    example: layout(`    const occPreset = documents.tagStylePresets(ctx).find((p) => p.id === "general.space_occupancy");\n    const style = occPreset ? documents.tagStyle(ctx, { preset: occPreset.id, defaultFor: ["space"] }) : documents.tagStyle(ctx, { name: "Space occupancy", lines: ["{name}", "{number}", "{occupants}"], box: "rounded", appliesTo: ["space"], defaultFor: ["space"] });\n    ctx.report("Space tag style", style);`, "{}"),
+    topics: ["tag style", "tag preset", "space occupancy", "occupants", "slope arrow", "downhill arrow", "drain slope tag", "tag", "arrow"],
   },
   {
     name: "documents.setTagStyle",
@@ -909,6 +972,13 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
     signature: "setTagStyle(ctx: ScriptContext, styleId: string, changes: Omit<Extract<EditCommand, { type: \"update_tag_style\" }>, \"type\" | \"styleId\">): void",
     example: layout(`    const style = documents.tagStyle(ctx, { name: "Drain size and slope", lines: ["{pipe.size}[ @ {pipe.slope}]"], appliesTo: ["pipe"] });\n    documents.setTagStyle(ctx, style, { arrow: "down_slope" });`, "{}"),
     topics: ["tag style", "slope arrow", "edit tag style"],
+  },
+  {
+    name: "documents.deleteTagStyle",
+    summary: "Deletes an unused project tag style by id.",
+    signature: "deleteTagStyle(ctx: ScriptContext, styleId: string): void",
+    example: layout(`    const style = documents.tagStyle(ctx, { name: "Temp tag style", lines: ["{mark}"] });\n    documents.deleteTagStyle(ctx, style);`, "{}"),
+    topics: ["tag style", "delete tag style", "remove tag style"],
   },
   {
     name: "documents.textStyle",
@@ -991,14 +1061,14 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
     name: "electrical.runPhotometrics",
     summary: "Runs point-by-point IES LM-63 normal illuminance, 4-bounce spatially-resolved diffuse patch radiosity, optional CIE daylighting, and ASHRAE 90.1 LPD across active spaces/rooms on the script's live working model. Supports calculationMode: \"simplified\" (empty shell plane + cavity bounce), \"detailed\" (default — Materials Library LRV/T_vis, 4-bounce patch radiosity, glazing transmittance, furniture & stair occlusion), and \"surfaces\" (also evaluates actual kitchen countertops, islands, worktables, vanities & rising 3D stair treads).",
     signature: "runPhotometrics<T = unknown>(ctx: ScriptContext, spec?: PhotometricsRunSpec): T",
-    example: layout(`${WALLS}\n    building.room(ctx, { level: "L1", number: "101", name: "Open Office", outline: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(30), y: units.ft(0) }, { x: units.ft(30), y: units.ft(20) }, { x: units.ft(0), y: units.ft(20) }] });\n    const f1 = equipment.place(ctx, { level: "L1", type: "builtin:troffer-2x4-led@1", at: { x: units.ft(10), y: units.ft(10) }, height: units.ft(9), mark: "F1" });\n    electrical.setLuminaireIes(ctx, f1, { profile: "troffer_2x4_led" });\n    const res = electrical.runPhotometrics(ctx, { gridSpacing: units.ft(2), workplaneHeight: units.in(30), calculationMode: "surfaces" });\n    ctx.report("Normal photometrics", res);`),
+    example: layout(`${WALLS}\n    building.room(ctx, { level: "L1", number: "101", name: "Open Office", outline: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(30), y: units.ft(0) }, { x: units.ft(30), y: units.ft(20) }, { x: units.ft(0), y: units.ft(20) }] });\n    const f1 = equipment.place(ctx, { level: "L1", type: "builtin:troffer-2x4-led@1", at: { x: units.ft(10), y: units.ft(10) }, height: units.ft(9), mark: "F1" });\n    electrical.setLuminaireIes(ctx, f1, { profile: "troffer_2x4_led" });\n    const res = electrical.runPhotometrics(ctx, { gridSpacing: units.ft(2), workplaneHeight: units.in(30), calculationMode: "surfaces" });\n    ctx.report("Normal photometrics", res);`, '{ levels: true, calc: ["electrical.photometrics_normal"] }'),
     topics: ["photometrics", "footcandles", "illuminance", "lpd", "ashrae 90.1", "lighting calculation", "materials", "surfaces", "countertop", "stairs", "radiosity", "daylight"],
   },
   {
     name: "electrical.runDaylightAnalysis",
     summary: "Runs a CIE Sky Dome + direct solar beam daylighting and Daylight Factor (DF%) study across active spaces/rooms with 4-bounce diffuse patch radiosity, glazing visible transmittance (T_vis), and 3D wall/ceiling/roof/furniture occlusion (skyModel: \"cie_overcast\" | \"cie_clear\" | \"cie_intermediate\").",
     signature: "runDaylightAnalysis<T = unknown>(ctx: ScriptContext, spec?: DaylightAnalysisSpec): T",
-    example: layout(`${WALLS}\n    building.room(ctx, { level: "L1", number: "101", name: "Open Office", outline: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(30), y: units.ft(0) }, { x: units.ft(30), y: units.ft(20) }, { x: units.ft(0), y: units.ft(20) }] });\n    const df = electrical.runDaylightAnalysis(ctx, { skyModel: "cie_overcast", outdoorHorizontalFc: 1000, gridSpacing: units.ft(2) });\n    ctx.report("Daylight factor", df);`),
+    example: layout(`${WALLS}\n    building.room(ctx, { level: "L1", number: "101", name: "Open Office", outline: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(30), y: units.ft(0) }, { x: units.ft(30), y: units.ft(20) }, { x: units.ft(0), y: units.ft(20) }] });\n    const df = electrical.runDaylightAnalysis(ctx, { skyModel: "cie_overcast", outdoorHorizontalFc: 1000, gridSpacing: units.ft(2) });\n    ctx.report("Daylight factor", df);`, '{ levels: true, calc: ["electrical.photometrics_normal"] }'),
     topics: ["daylight", "daylight factor", "cie sky", "solar", "glazing", "photometrics", "leed", "windows"],
   },
   {
@@ -1012,7 +1082,7 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
     name: "electrical.runEgressLightingCheck",
     summary: "Runs NFPA 101 §7.9.2.1 / IBC §1008.3.5 emergency egress lighting compliance (initial ≥1.0 avg / ≥0.1 min fc and 90-minute ≥0.6 avg / ≥0.06 min fc, max:min ≤40:1) using strictly emergency-backed fixtures along corridors, 3D multi-flight stair treads/landings, exit discharge pads, or explicit egress paths (supports calculationMode: \"simplified\" | \"detailed\").",
     signature: "runEgressLightingCheck<T = unknown>(ctx: ScriptContext, spec?: EgressLightingCheckSpec): T",
-    example: layout(`${WALLS}\n    building.room(ctx, { level: "L1", number: "100", name: "Main Corridor", outline: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(30), y: units.ft(0) }, { x: units.ft(30), y: units.ft(8) }, { x: units.ft(0), y: units.ft(8) }] });\n    const em1 = equipment.place(ctx, { level: "L1", type: "builtin:troffer-2x4-led-em@1", at: { x: units.ft(8), y: units.ft(4) }, height: units.ft(9), mark: "EM1" });\n    const em2 = equipment.place(ctx, { level: "L1", type: "builtin:troffer-2x4-led-em@1", at: { x: units.ft(22), y: units.ft(4) }, height: units.ft(9), mark: "EM2" });\n    electrical.setLuminaireIes(ctx, [em1, em2], { profile: "troffer_2x4_led", emergencyMode: "battery_pack", emergencyLumens: 1400, egressFixture: true });\n    const res = electrical.runEgressLightingCheck(ctx, { gridSpacing: units.ft(2) });\n    ctx.report("Egress lighting", res);`),
+    example: layout(`${WALLS}\n    building.room(ctx, { level: "L1", number: "100", name: "Main Corridor", outline: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(30), y: units.ft(0) }, { x: units.ft(30), y: units.ft(8) }, { x: units.ft(0), y: units.ft(8) }] });\n    const em1 = equipment.place(ctx, { level: "L1", type: "builtin:troffer-2x4-led-em@1", at: { x: units.ft(8), y: units.ft(4) }, height: units.ft(9), mark: "EM1" });\n    const em2 = equipment.place(ctx, { level: "L1", type: "builtin:troffer-2x4-led-em@1", at: { x: units.ft(22), y: units.ft(4) }, height: units.ft(9), mark: "EM2" });\n    electrical.setLuminaireIes(ctx, [em1, em2], { profile: "troffer_2x4_led", emergencyMode: "battery_pack", emergencyLumens: 1400, egressFixture: true });\n    const res = electrical.runEgressLightingCheck(ctx, { gridSpacing: units.ft(2) });\n    ctx.report("Egress lighting", res);`, '{ levels: true, calc: ["electrical.photometrics_egress"] }'),
     topics: ["egress lighting", "emergency lighting", "nfpa 101", "ibc 1008", "90-minute", "life safety", "exit discharge", "stairs"],
   },
   {
@@ -1294,6 +1364,13 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
     signature: "note(notes: { publicNote?: string; privateNote?: string }): void",
     example: layout(`    ctx.note({ publicNote: "Added Roof level per structural datum." });\n${ROOF}`),
     topics: ["provenance", "storybook", "publicNote", "work note", "strictProvenance", "decision log"],
+  },
+  {
+    name: "ctx.decisions",
+    summary: "Typed decision-provenance & knowledge-graph helpers (`record`, `supersede`, `query`, `storybook`, `why`, `dependsOn`) for reading and recording engineering determinations in the model's Provenance Storybook.",
+    signature: "readonly decisions: { record(...); supersede(...); query(...); storybook(...); why(...); dependsOn(...) }",
+    example: layout(`    const story = ctx.decisions.storybook({ limit: 8 });\n    ctx.report("storybook", { active: story.activeCount, more: story.more, entries: story.entries });`),
+    topics: ["decisions", "provenance", "storybook", "knowledge graph", "why", "dependsOn", "record determination"],
   },
   {
     name: "ctx.decisions.storybook",
@@ -1672,7 +1749,7 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
     name: "plumbing.sizeSystem",
     summary: "Runs `plumbing.gas_system` (for fuel gas) or `plumbing.size_system` (for water, sanitary, vent, storm, DHWR), optionally applies `set_pipe_sizes` (`apply: true`, `allowSmaller`), and returns structured before/after pipe size changes and findings.",
     signature: "sizeSystem(ctx: ScriptContext, spec: PlumbingSizeSystemSpec): PlumbingSizeSystemResult",
-    example: route(`    const range = equipment.place(ctx, { level: "L1", type: "builtin:plumbing-gas-range@1", at: { x: units.ft(15), y: units.ft(4) }, mark: "GR-1" });\n    const main = routes.along(ctx, { level: "L1", domain: "pipe", size: routes.pipe(units.in(1), "black_steel"), system: { id: "gas-1", kind: "natural_gas", name: "Fuel Gas" }, height: units.ft(9), points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(30), y: units.ft(0) }] });\n    routes.connectInto(ctx, { from: [{ elementId: range.id, port: "g" }], into: main.segment(1) });\n    plumbing.setSystemDesign(ctx, "gas-1", { fuel: "natural_gas", inletPressureInWc: 7, allowableDropInWc: 0.5, gasSizing: "longest_length" });\n    const sized = plumbing.sizeSystem(ctx, { system: "gas-1", apply: true, fuelGasEdition: "2021" });\n    ctx.report("Gas sizing", { applied: sized.applied, changes: sized.changes.length });`),
+    example: route(`    const range = equipment.place(ctx, { level: "L1", type: "builtin:plumbing-gas-range@1", at: { x: units.ft(15), y: units.ft(4) }, mark: "GR-1" });\n    const main = routes.along(ctx, { level: "L1", domain: "pipe", size: routes.pipe(units.in(1), "black_steel"), system: { id: "gas-1", kind: "natural_gas", name: "Fuel Gas" }, height: units.ft(9), points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(30), y: units.ft(0) }] });\n    routes.connectInto(ctx, { from: [{ elementId: range.id, port: "g" }], into: main.segment(1) });\n    plumbing.setSystemDesign(ctx, "gas-1", { fuel: "natural_gas", inletPressureInWc: 7, allowableDropInWc: 0.5, gasSizing: "longest_length" });\n    const sized = plumbing.sizeSystem(ctx, { system: "gas-1", apply: true, fuelGasEdition: "2021" });\n    if (!sized.ok) throw new Error(sized.reason ?? "Gas sizing failed.");\n    ctx.report("Gas sizing", { applied: sized.applied, changes: sized.changes.length });`, '{ levels: true, calc: ["plumbing.gas_system"] }'),
     topics: ["plumbing", "size pipes", "pipe sizing", "gas sizing", "water sizing", "drain sizing", "set_pipe_sizes", "ifgc", "ipc"],
   },
   {
@@ -1707,21 +1784,21 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
     name: "plumbing.gasReport",
     summary: "Runs `plumbing.gas_system` (IFGC 402.4 zone-by-zone sizing) on a fuel gas system and returns total MBH, pressure zones, pipe size proposals, and findings.",
     signature: "gasReport(ctx: ScriptContext, systemRef: string, opts?: GasReportOptions): GasSystemReport",
-    example: route(`    const range = equipment.place(ctx, { level: "L1", type: "builtin:plumbing-gas-range@1", at: { x: units.ft(15), y: units.ft(4) }, mark: "GR-1" });\n    const main = routes.along(ctx, { level: "L1", domain: "pipe", size: routes.pipe(units.in(1), "black_steel"), system: { id: "gas-1", kind: "natural_gas", name: "Fuel Gas" }, height: units.ft(9), points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(25), y: units.ft(0) }] });\n    routes.connectInto(ctx, { from: [{ elementId: range.id, port: "g" }], into: main.segment(1) });\n    const report = plumbing.gasReport(ctx, "gas-1", { fuelGasEdition: "2021" });\n    ctx.report("Gas report", { totalMbh: report.totalMbh, zones: report.zones.length });`),
+    example: route(`    const range = equipment.place(ctx, { level: "L1", type: "builtin:plumbing-gas-range@1", at: { x: units.ft(15), y: units.ft(4) }, mark: "GR-1" });\n    const main = routes.along(ctx, { level: "L1", domain: "pipe", size: routes.pipe(units.in(1), "black_steel"), system: { id: "gas-1", kind: "natural_gas", name: "Fuel Gas" }, height: units.ft(9), points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(25), y: units.ft(0) }] });\n    routes.connectInto(ctx, { from: [{ elementId: range.id, port: "g" }], into: main.segment(1) });\n    const report = plumbing.gasReport(ctx, "gas-1", { fuelGasEdition: "2021" });\n    ctx.report("Gas report", { totalMbh: report.totalMbh, zones: report.zones.length });`, '{ levels: true, calc: ["plumbing.gas_system"] }'),
     topics: ["plumbing", "gas report", "fuel gas", "ifgc", "pressure zones", "mbh", "gas sizing"],
   },
   {
     name: "plumbing.waterReport",
     summary: "Runs `plumbing.size_system`, `plumbing.pipe_system`, and `plumbing.pressure_report` on a domestic water system, returning WSFU, design GPM, available/allowable friction, critical fixture pressure, proposals, and findings.",
     signature: "waterReport(ctx: ScriptContext, systemRef: string, opts?: WaterReportOptions): WaterSystemReport",
-    example: route(`    const lav = equipment.place(ctx, { level: "L1", type: "builtin:plumbing-lavatory@1", at: { x: units.ft(10), y: units.ft(4) }, mark: "L-1" });\n    const main = routes.along(ctx, { level: "L1", domain: "pipe", size: routes.pipe(units.in(1), "copper"), system: { id: "dcw-1", kind: "domestic_cold_water", name: "Domestic Cold Water" }, height: units.ft(9), points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(20), y: units.ft(0) }] });\n    routes.connectInto(ctx, { from: [{ elementId: lav.id, port: "cw" }], into: main.segment(1) });\n    plumbing.setSystemDesign(ctx, "dcw-1", { demandCurve: "ashrae_d", staticPressurePsi: 60, fixedLossesPsi: 12, minFixturePressurePsi: 15 });\n    const report = plumbing.waterReport(ctx, "dcw-1", { plumbingEdition: "2021" });\n    ctx.report("Water report", { totalWsfu: report.totalWsfu, designGpm: report.designGpm, availablePsi: report.availablePsi });`),
+    example: route(`    const lav = equipment.place(ctx, { level: "L1", type: "builtin:plumbing-lavatory@1", at: { x: units.ft(10), y: units.ft(4) }, mark: "L-1" });\n    const main = routes.along(ctx, { level: "L1", domain: "pipe", size: routes.pipe(units.in(1), "copper"), system: { id: "dcw-1", kind: "domestic_cold_water", name: "Domestic Cold Water" }, height: units.ft(9), points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(20), y: units.ft(0) }] });\n    routes.connectInto(ctx, { from: [{ elementId: lav.id, port: "cw" }], into: main.segment(1) });\n    plumbing.setSystemDesign(ctx, "dcw-1", { demandCurve: "ashrae_d", staticPressurePsi: 60, fixedLossesPsi: 12, minFixturePressurePsi: 15 });\n    const report = plumbing.waterReport(ctx, "dcw-1", { plumbingEdition: "2021" });\n    ctx.report("Water report", { totalWsfu: report.totalWsfu, designGpm: report.designGpm, availablePsi: report.availablePsi });`, '{ levels: true, calc: ["plumbing.size_system", "plumbing.pipe_system"] }'),
     topics: ["plumbing", "water report", "pressure loss", "pressure report", "wsfu", "hunter curve", "domestic water", "hydraulics"],
   },
   {
     name: "plumbing.outfallReport",
     summary: "Audits every gravity drainage branch reaching one or all sewer outfalls (`plumbing.outfall_audit`): slope, invert clearance (IPC 712.1), per-branch fixture flood-level rim vs. manhole rim, and IPC 715.1 backwater valve protection (excluding vents and cleanout/VTR terminals).",
     signature: "outfallReport(ctx: ScriptContext, outfallOrOpts?: string | OutfallReportOptions, opts?: OutfallReportOptions): OutfallReport",
-    example: route(`    const audit = plumbing.outfallReport(ctx);\n    ctx.report("Sewer outfall audit", { outfalls: audit.outfalls.length, branches: audit.totalBranches, findings: audit.findingCount });`),
+    example: route(`    const audit = plumbing.outfallReport(ctx);\n    ctx.report("Sewer outfall audit", { outfalls: audit.outfalls.length, branches: audit.totalBranches, findings: audit.findingCount });`, '{ levels: true, calc: ["plumbing.outfall_audit"] }'),
     topics: ["plumbing", "outfall", "sewer", "backwater valve", "ipc 715", "ipc 712", "flood rim", "drainage", "manhole", "gravity"],
   },
   {
@@ -1749,7 +1826,7 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
     name: "mechanical.airBalance",
     summary: "Runs `mech.pressurization` (exhaust vs makeup/outdoor air balance for building, level, or zone) and optionally `mech.duct_system_pressure` (fan ESP & critical path) on a duct system.",
     signature: "airBalance(ctx: ScriptContext, spec?: AirBalanceSpec): AirBalanceResult",
-    example: route(`    equipment.place(ctx, { level: "L1", type: "builtin:rtu-5-ton@2", at: { x: units.ft(10), y: units.ft(10) }, mark: "RTU-1" });\n    const bal = mechanical.airBalance(ctx, { scope: "model" });\n    ctx.report("Air balance", bal.building);`),
+    example: route(`    equipment.place(ctx, { level: "L1", type: "builtin:rtu-5-ton@2", at: { x: units.ft(10), y: units.ft(10) }, mark: "RTU-1" });\n    const bal = mechanical.airBalance(ctx, { scope: "model" });\n    ctx.report("Air balance", bal.building);`, '{ levels: true, calc: ["mech.pressurization"] }'),
     topics: ["mechanical", "hvac", "air balance", "pressurization", "makeup air", "outdoor air", "exhaust", "fan esp", "static pressure"],
   },
   {
@@ -1881,6 +1958,21 @@ export const KIT_RECIPES: readonly KitRecipe[] = [
     uses: ["building.walls", "building.spaceInWalls", "building.space"],
     topics: ["rooms", "spaces", "rooms from walls", "find rooms", "trace rooms"],
     example: layout(`${WALLS}\n    building.spaceInWalls(ctx, { level: "L1", inside: { x: units.ft(15), y: units.ft(10) }, number: "101", name: "Office" });`),
+  },
+  {
+    name: "A refused step",
+    task: "refusals",
+    summary: "Read a kernel refusal from bim_run_script or catch it inside the script.",
+    steps: [
+      "An uncaught kernel refusal stops the run. bim_run_script returns { status: \"stopped\", code: \"step_refused\", message, kernel_code, element_ids, nothing_changed: true }. Syntax, runtime and kit helper errors use script_error.",
+      "Branch on kernel_code. With already_exists, choose a fresh ID with ctx.id(). With element_not_found, check the ID and the script's reads. For wrong_kind, invalid_value or unsupported_geometry, read the message to see what the request needs.",
+      "element_ids names the elements the kernel reported. Use bim_query_elements({ ids }) to inspect those that exist on the model. A stopped script may name an ID it generated during the run, since the edits have yet to be applied.",
+      "A refusal during full-model preflight appears as has_issues with the same fields. When bim_check_output returns a refused batch, that batch also includes kernel_code and element_ids.",
+      "Inside a script, call scriptRefusalOf(err) in a catch. A refused edit leaves the script's model unchanged, so the script can recover and continue.",
+    ],
+    uses: ["scriptRefusalOf", "ctx.edit", "ctx.id"],
+    topics: ["refused", "refusal", "refusals", "stopped", "step_refused", "kernel_code", "script_error", "error code", "already exists", "element ids", "why did it stop", "branch"],
+    example: REFUSAL_SCRIPT,
   },
   {
     name: "Levels",
@@ -2091,7 +2183,7 @@ export const KIT_RECIPES: readonly KitRecipe[] = [
     ],
     uses: ["electrical.setLuminaireIes", "electrical.runPhotometrics", "electrical.runDaylightAnalysis", "electrical.runEgressLightingCheck", "electrical.enablePhotometricOverlay", "electrical.exportRadiance"],
     topics: ["photometrics", "ies", "footcandles", "egress lighting", "nfpa 101", "daylight", "daylight factor", "radiosity", "radiance", "lpd", "illuminance"],
-    example: layout(`${WALLS}\n${PLAN}\n    building.room(ctx, { level: "L1", number: "101", name: "Open Office", outline: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(30), y: units.ft(0) }, { x: units.ft(30), y: units.ft(20) }, { x: units.ft(0), y: units.ft(20) }] });\n    const f1 = equipment.place(ctx, { level: "L1", type: "builtin:troffer-2x4-led-em@1", at: { x: units.ft(10), y: units.ft(10) }, height: units.ft(9), mark: "EM1" });\n    electrical.setLuminaireIes(ctx, f1, { profile: "troffer_2x4_led", emergencyMode: "battery_pack", emergencyLumens: 1400, egressFixture: true });\n    const normal = electrical.runPhotometrics(ctx, { calculationMode: "surfaces" });\n    const egress = electrical.runEgressLightingCheck(ctx, { gridSpacing: units.ft(2) });\n    electrical.enablePhotometricOverlay(ctx, plan, { mode: "normal", showContours: true, showGridValues: true });\n    ctx.report("Lighting summary", { normal, egress });`),
+    example: layout(`${WALLS}\n${PLAN}\n    building.room(ctx, { level: "L1", number: "101", name: "Open Office", outline: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(30), y: units.ft(0) }, { x: units.ft(30), y: units.ft(20) }, { x: units.ft(0), y: units.ft(20) }] });\n    const f1 = equipment.place(ctx, { level: "L1", type: "builtin:troffer-2x4-led-em@1", at: { x: units.ft(10), y: units.ft(10) }, height: units.ft(9), mark: "EM1" });\n    electrical.setLuminaireIes(ctx, f1, { profile: "troffer_2x4_led", emergencyMode: "battery_pack", emergencyLumens: 1400, egressFixture: true });\n    const normal = electrical.runPhotometrics(ctx, { calculationMode: "surfaces" });\n    const egress = electrical.runEgressLightingCheck(ctx, { gridSpacing: units.ft(2) });\n    electrical.enablePhotometricOverlay(ctx, plan, { mode: "normal", showContours: true, showGridValues: true });\n    ctx.report("Lighting summary", { normal, egress });`, '{ levels: true, calc: ["electrical.photometrics_normal", "electrical.photometrics_egress"] }'),
   },
   {
     name: "CAD drafting detail views",
@@ -2146,7 +2238,7 @@ export const KIT_RECIPES: readonly KitRecipe[] = [
     uses: ["ctx.edit", "ctx.calc", "ctx.report"],
     topics: ["civil", "grading", "landxml", "tin", "earthwork", "cut and fill", "cut fill", "terrain", "topography", "site grading"],
     needsModelContent: true,
-    example: layout(`    const landXml = \`<?xml version="1.0"?><LandXML version="1.2"><Units><Imperial linearUnit="foot"/></Units><Surfaces><Surface name="Existing"><Definition surfType="TIN"><Pnts><P id="1">0 0 100</P><P id="2">0 80 100</P><P id="3">50 80 100</P><P id="4">50 0 100</P></Pnts><Faces><F>1 2 3</F><F>1 3 4</F></Faces></Definition></Surface><Surface name="Proposed"><Definition surfType="TIN"><Pnts><P id="1">0 0 101.25</P><P id="2">0 80 101.25</P><P id="3">50 80 101.25</P><P id="4">50 0 101.25</P></Pnts><Faces><F>1 2 3</F><F>1 3 4</F></Faces></Definition></Surface></Surfaces></LandXML>\`;\n    ctx.edit({ type: "civil.import_landxml_surfaces", landXml });\n    const earthwork = ctx.calc({ calc: "civil.surface_cut_fill", inputs: { existingId: "gs-existing", proposedId: "gs-proposed" } });\n    ctx.report("Cut and fill", earthwork);\n    ctx.label("Import LandXML surfaces and report earthwork cut and fill");`),
+    example: layout(`    const landXml = \`<?xml version="1.0"?><LandXML version="1.2"><Units><Imperial linearUnit="foot"/></Units><Surfaces><Surface name="Existing"><Definition surfType="TIN"><Pnts><P id="1">0 0 100</P><P id="2">0 80 100</P><P id="3">50 80 100</P><P id="4">50 0 100</P></Pnts><Faces><F>1 2 3</F><F>1 3 4</F></Faces></Definition></Surface><Surface name="Proposed"><Definition surfType="TIN"><Pnts><P id="1">0 0 101.25</P><P id="2">0 80 101.25</P><P id="3">50 80 101.25</P><P id="4">50 0 101.25</P></Pnts><Faces><F>1 2 3</F><F>1 3 4</F></Faces></Definition></Surface></Surfaces></LandXML>\`;\n    ctx.edit({ type: "civil.import_landxml_surfaces", landXml });\n    const earthwork = ctx.calc({ calc: "civil.surface_cut_fill", inputs: { existingId: "gs-existing", proposedId: "gs-proposed" } });\n    ctx.report("Cut and fill", earthwork);\n    ctx.label("Import LandXML surfaces and report earthwork cut and fill");`, '{ levels: true, calc: ["civil.surface_cut_fill"] }'),
   },
   {
     name: "Commercial plumbing and fuel gas kit",
@@ -2171,7 +2263,7 @@ export const KIT_RECIPES: readonly KitRecipe[] = [
       "plumbing.connectCombustionVent",
     ],
     topics: ["plumbing", "plumbing kit", "fuel gas", "hybrid gas", "dhwr", "recirculation", "cleanouts", "stack", "pipe insulation", "combustion vent", "water report", "gas report"],
-    example: route(`    const range = equipment.place(ctx, { level: "L1", type: "builtin:plumbing-gas-range@1", at: { x: units.ft(15), y: units.ft(4) }, mark: "GR-1" });\n    const main = routes.along(ctx, { level: "L1", domain: "pipe", size: routes.pipe(units.in(1), "black_steel"), system: { id: "gas-1", kind: "natural_gas", name: "Fuel Gas" }, height: units.ft(10), points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(30), y: units.ft(0) }] });\n    routes.connectInto(ctx, { from: [{ elementId: range.id, port: "g" }], into: main.segment(1) });\n    plumbing.setSystemDesign(ctx, "gas-1", { fuel: "natural_gas", inletPressurePsi: 2, allowableDropPsi: 1, gasSizing: "longest_length" });\n    plumbing.placeAccessory(ctx, { segment: main.segment(1), at: units.ft(20), kind: "gas_regulator", regulator: { role: "line", outletInWc: 7, dropInWc: 0.5, vent: "vent_limiter" } });\n    const sized = plumbing.sizeSystem(ctx, { system: "gas-1", apply: true, fuelGasEdition: "2021" });\n    ctx.report("Gas sizing", { totalMbh: sized.totalMbh, applied: sized.applied });`),
+    example: route(`    const range = equipment.place(ctx, { level: "L1", type: "builtin:plumbing-gas-range@1", at: { x: units.ft(15), y: units.ft(4) }, mark: "GR-1" });\n    const main = routes.along(ctx, { level: "L1", domain: "pipe", size: routes.pipe(units.in(1), "black_steel"), system: { id: "gas-1", kind: "natural_gas", name: "Fuel Gas" }, height: units.ft(10), points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(30), y: units.ft(0) }] });\n    routes.connectInto(ctx, { from: [{ elementId: range.id, port: "g" }], into: main.segment(1) });\n    plumbing.setSystemDesign(ctx, "gas-1", { fuel: "natural_gas", inletPressurePsi: 2, allowableDropPsi: 1, gasSizing: "longest_length" });\n    plumbing.placeAccessory(ctx, { segment: main.segment(1), at: units.ft(20), kind: "gas_regulator", regulator: { role: "line", outletInWc: 7, dropInWc: 0.5, vent: "vent_limiter" } });\n    const sized = plumbing.sizeSystem(ctx, { system: "gas-1", apply: true, fuelGasEdition: "2021" });\n    if (!sized.ok) throw new Error(sized.reason ?? "Gas sizing failed.");\n    ctx.report("Gas sizing", { totalMbh: sized.totalMbh, applied: sized.applied });`, '{ levels: true, calc: ["plumbing.gas_system"] }'),
   },
   {
     name: "Mechanical HVAC kit",
@@ -2191,7 +2283,7 @@ export const KIT_RECIPES: readonly KitRecipe[] = [
       "mechanical.connectDiffusers",
     ],
     topics: ["mechanical", "mechanical kit", "hvac", "size ducts", "damper", "fire damper", "air balance", "pressurization", "connect diffusers"],
-    example: route(`    const main = routes.along(ctx, { level: "L1", domain: "duct", size: routes.rect(units.in(20), units.in(12)), system: { id: "sa-1", kind: "supply_air", name: "Supply Air" }, height: units.ft(10.5), points: [{ x: units.ft(0), y: units.ft(10) }, { x: units.ft(30), y: units.ft(10) }] });\n    mechanical.setSystemDesign(ctx, "sa-1", { material: "galvanized", sizing: { frictionInPer100Ft: 0.08, maxVelocityFpm: 1200, maxAspectRatio: 4 } });\n    const d1 = equipment.place(ctx, { level: "L1", type: "builtin:supply-diffuser-24@1", at: { x: units.ft(18), y: units.ft(10) }, height: units.ft(9), mark: "SD-1" });\n    mechanical.connectDiffusers(ctx, { from: [{ part: d1, cfm: 350 }], into: main.segment(1) });\n    mechanical.placeDamper(ctx, { segment: main.segment(1), at: units.ft(8), kind: "volume", mark: "VD-1" });\n    const bal = mechanical.airBalance(ctx, { scope: "model" });\n    ctx.report("Air balance", bal.building);`),
+    example: route(`    const main = routes.along(ctx, { level: "L1", domain: "duct", size: routes.rect(units.in(20), units.in(12)), system: { id: "sa-1", kind: "supply_air", name: "Supply Air" }, height: units.ft(10.5), points: [{ x: units.ft(0), y: units.ft(10) }, { x: units.ft(30), y: units.ft(10) }] });\n    mechanical.setSystemDesign(ctx, "sa-1", { material: "galvanized", sizing: { frictionInPer100Ft: 0.08, maxVelocityFpm: 1200, maxAspectRatio: 4 } });\n    const d1 = equipment.place(ctx, { level: "L1", type: "builtin:supply-diffuser-24@1", at: { x: units.ft(18), y: units.ft(10) }, height: units.ft(9), mark: "SD-1" });\n    mechanical.connectDiffusers(ctx, { from: [{ part: d1, cfm: 350 }], into: main.segment(1) });\n    mechanical.placeDamper(ctx, { segment: main.segment(1), at: units.ft(8), kind: "volume", mark: "VD-1" });\n    const bal = mechanical.airBalance(ctx, { scope: "model" });\n    ctx.report("Air balance", bal.building);`, '{ levels: true, calc: ["mech.pressurization"] }'),
   },
   {
     name: "Under-slab plumbing plan views (viewBottom vs viewDepth)",
@@ -2219,5 +2311,28 @@ export const KIT_RECIPES: readonly KitRecipe[] = [
     uses: ["documents.scheduleFields", "documents.schedule", "documents.scheduleRows"],
     topics: ["schedule", "schedule columns", "schedule formula", "formula syntax", "curly braces", "documents.schedule", "schedule error", "aggregate"],
     example: layout(`${UNIT}\n    const fields = documents.scheduleFields(ctx, ["arch.room"])[0]?.fields.map((f) => f.path) ?? [];\n    const sched = documents.schedule(ctx, { name: "Room Area Schedule", classes: ["arch.room"], columns: ["number", "name", { id: "area", kind: "field", path: "area", heading: "Area", total: true }, { id: "area_double", kind: "formula", expression: "{area} * 2", heading: "2x Area" }], sort: ["number"], totals: true });\n    ctx.report("Schedule", { sched, fieldCount: fields.length });`),
+  },
+  {
+    name: "Provenance, locked decisions and detail staleness",
+    task: "provenance and decisions",
+    summary: "Inspect prior design decisions and blast radius before editing, attach client-safe publicNote vs. org-scoped privateNote, supersede locked decisions only after engineer confirmation, and react to linked detail staleness.",
+    steps: [
+      "Read determinations, views, sheets, and viewports alongside model elements (`reads: { levels: true, kinds: [\"part\", \"determination\", \"view\", \"sheet\", \"viewport\"] }`).",
+      "Inspect why an element or system is designed as-is with `ctx.decisions.why(id)` / `ctx.decisions.storybook()` and check blast radius (governed decisions, linked details, service links) with `ctx.decisions.dependsOn(id)` or `documents.linkedDetails(ctx, id)`.",
+      "When `strictProvenance` is enabled, attach a rationale to every mutating script with `ctx.note({ publicNote, privateNote? })` or `ctx.decisions.record(...)` / `supersede(...)`. Keep client-facing rationale in `publicNote`; keep internal QA notes in `privateNote` (stripped from public output).",
+      "If `bim_run_script` stops with `blocking_decisions`, surface the locked decision's `publicNote` and confirm with the engineer before calling `ctx.decisions.supersede({ determinationId, value, reasoning, publicNote, decidedBy })` in the same script as the edit.",
+      "When a preview reports `detail_impacts`, review the flagged detail views (`linkedElementIds`), update their callouts/linework if needed, and advance `lastReviewedRevision` via `set_view_properties`.",
+    ],
+    uses: [
+      "ctx.decisions.why",
+      "ctx.decisions.dependsOn",
+      "ctx.decisions.storybook",
+      "ctx.decisions.record",
+      "ctx.decisions.supersede",
+      "ctx.note",
+      "documents.linkedDetails",
+    ],
+    topics: ["provenance", "strictProvenance", "decision", "determination", "supersede", "blocking_decisions", "publicNote", "privateNote", "storybook", "detail staleness", "detail_impacts", "linkedDetails"],
+    example: layout(`    const part = parts.part("Water Heater", { type: "50 gal", category: "mechanical_equipment" });\n    part.cylinder({ diameter: units.in(22), length: units.in(58), axis: "z" });\n    ctx.edit({ type: "save_part_types", label: "Water heater type", types: [{ typeId: "example.wh.50", definition: part.build() }] });\n    const wh = equipment.place(ctx, { level: "L1", type: "example.wh.50", at: { x: units.ft(6), y: units.ft(6) }, mark: "WH-1" });\n    const detId = ctx.decisions.record({ subject: { kind: "element", id: wh.id }, key: "sizing_basis", value: "50 gal electric", title: "WH-1 capacity basis", reasoning: "Sized for fixture peak demand.", publicNote: "50 gal electric basis per fixture demand.", privateNote: "Internal QA: confirm submittal clearance.", decidedBy: "K. Engineer, PE", confidence: "high" });\n    ctx.note({ publicNote: "Placed WH-1 and recorded initial sizing basis.", privateNote: "Internal QA: follow up on electrical feed." });\n    ctx.report("Provenance", { detId, whyCount: ctx.decisions.why(wh.id).storybook.length, linkedDetails: documents.linkedDetails(ctx, wh.id) });\n    ctx.label("Place WH-1 with decision provenance");`, '{ levels: true, kinds: ["part", "determination", "view", "sheet", "viewport"] }'),
   },
 ];

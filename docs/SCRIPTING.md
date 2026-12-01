@@ -95,7 +95,12 @@ model, and reading past it is a plain error that names what to add.
 | `kinds: [...]` | Every element of these kinds (`ctx.model.ofKind(kind)`). |
 | `ids: [...]` or `"selection"` | These elements, or the person's selection (`ctx.model.selection()`). |
 | `partTypes: [...]` | Part types matching these patterns, `*` as a wildcard (`ctx.model.partTypes()`). |
-| `fields`, `rows`, `calc`, `footprint` | Field values, schedule rows, calculations and level outlines (newer reads; see the kit reference). |
+| `calc: [...]` | Every element needed by these model-reading calculations, or the whole model for a calculation whose required kinds are unknown. |
+| `fields`, `rows`, `footprint` | Field values, schedule rows and level outlines (newer reads; see the kit reference). |
+
+Use `ctx.calcs()` to find which calculations read the model, then add their
+IDs to `reads.calc`. If the slice is missing what a calculation needs,
+`ctx.calc()` stops the run and explains what to add.
 
 `ctx.model.get(id)` returns an element or errors; `ctx.model.find(id)`
 returns it or `undefined`. Elements the script's own edits made are always
@@ -215,6 +220,15 @@ A run that hits a cap says which one (`cap_memory`, `cap_time`,
 `cap_output`) and is not retried unchanged. `script_error` means the script
 threw; `runner_error` means the runner failed. `runFailureWords` turns any
 failure into plain words.
+
+When the kernel refuses an edit in a running script, `bim_run_script`
+returns `code: "step_refused"`. The result includes `kernel_code` (for example
+`already_exists` or `invalid_value`) and `element_ids` alongside the message.
+Syntax, runtime and kit helper errors use `script_error`. Inside a script,
+`scriptRefusalOf(err)` returns the kernel fields from a caught edit refusal.
+When an edit passes on the script's slice and is refused during full-model
+preflight, the `has_issues` result includes the same fields. The corresponding
+refused batch in a check also carries them.
 
 Two mistakes in a script used to look like a runner failure, and now say
 what they are (`script_error`, with the script's line when there is one):

@@ -1,16 +1,20 @@
 import {
   IMPORT_CHUNK_SIZE,
+  IMPORT_RETRIES,
   importChunks,
+  importRefusals,
+  keptRefusing,
   linksLostWith,
   planIfcImport,
-  usesDropped,
-  withoutDropped,
+  settleDropped,
+  withUpgradePolicy,
   type Actor,
   type BimElement,
   type BranchRef,
   type ElementId,
   type IfcImportPlan,
   type IfcImportReport,
+  type ImportSetAside,
   type ImportSource,
   type ModelState,
 } from "@permitzip/bim-kernel";
@@ -22,16 +26,19 @@ import type { Sequencer } from "@permitzip/bim-sync";
  * model's own pack set; a client never supplies records. The branch is made
  * from Main's head, then the records land in chunks through the branch's
  * sequencer as server-only `import_elements` revisions attributed to the
- * person. A chunk the model refuses for named records lands without them
- * (each stays on the linked model, with the reason in the report, and a
- * join to one of them is taken off the record that stays); Cancel
+ * person. A chunk the model refuses for named records lands without every
+ * record the branch would refuse, found in one pass (`importRefusals`), so
+ * the rounds don't grow with how many are refused: each stays on the linked
+ * model, with the reason in the report, as does what can't land without
+ * one, and a join to one of them is taken off the record that stays. What
+ * the branch still refuses after the last round is set aside too; Cancel
  * between chunks closes the half-made branch, and Main never changes.
  */
 
 export interface ImportLandDeps {
   createBranch(input: { readonly name: string; readonly baseRevision: number; readonly createdBy: string }): Promise<BranchRef>;
   closeBranch(modelId: string): Promise<void>;
-  openBranch(modelId: string): Promise<Pick<Sequencer, "head" | "submit">>;
+  openBranch(modelId: string): Promise<Pick<Sequencer, "head" | "submit"> & Partial<Pick<Sequencer, "upgradePolicy">>>;
 }
 
 export interface ImportLandInput {
@@ -59,8 +66,6 @@ export class ImportRefusal extends Error {
   }
 }
 
-const MAX_RETRIES = 3;
-
 export async function landImportOnBranch(deps: ImportLandDeps, input: ImportLandInput): Promise<ImportLandResult> {
   const plan: IfcImportPlan = planIfcImport(input.source, { model: input.main, referenceId: input.referenceId, sourceKey: input.sourceKey });
   if (plan.records.length === 0 || plan.report.converted === 0) return { status: "nothing", report: plan.report };
@@ -70,17 +75,21 @@ export async function landImportOnBranch(deps: ImportLandDeps, input: ImportLand
   const sequencer = await deps.openBranch(branch.modelId);
   const session = `import-${globalThis.crypto.randomUUID()}`;
   const chunks = importChunks(plan.records, input.chunkSize ?? IMPORT_CHUNK_SIZE);
-  const dropped: Array<{ id: ElementId; reason: string }> = [];
-  const lostLinks: Array<{ id: ElementId; reason: string }> = [];
+  const dropped: ImportSetAside[] = [];
+  const lostLinks: ImportSetAside[] = [];
+  const needing: ImportSetAside[] = [];
   let landed = 0;
   let revisions = 0;
   input.onProgress?.({ landed, total: plan.records.length, branch });
   for (const [i, chunk] of chunks.entries()) {
     if (input.isCancelled?.()) {
       await closeQuietly(deps, branch.modelId);
-      return { status: "cancelled", report: withDropped(plan.report, dropped, plan.records, lostLinks), landed };
+      return { status: "cancelled", report: withDropped(plan.report, dropped, plan.records, lostLinks, needing), landed };
     }
-    let pending: BimElement[] = withoutDropped(chunk, new Set(dropped.map((d) => d.id)));
+    for (const lost of linksLostWith(chunk, goneIds(dropped, lostLinks, needing))) if (!lostLinks.some((l) => l.id === lost.id)) lostLinks.push(lost);
+    const initial = settleDropped(chunk, goneIds(dropped, lostLinks, needing));
+    for (const need of initial.needing) if (!needing.some((n) => n.id === need.id)) needing.push(need);
+    let pending: BimElement[] = initial.kept;
     for (let attempt = 0; pending.length > 0; attempt++) {
       const head = await sequencer.head();
       const outcome = await sequencer.submit(
@@ -100,19 +109,29 @@ export async function landImportOnBranch(deps: ImportLandDeps, input: ImportLand
       }
       const named = new Set(outcome.error.elementIds);
       const hit = pending.filter((r) => named.has(r.id));
-      if (hit.length === 0 || attempt >= MAX_RETRIES) {
+      if (hit.length === 0) {
         console.error("[bim-authority/import] a chunk was refused; closing the branch", { branch: branch.modelId, chunk: i + 1, of: chunks.length, error: outcome.error });
         await closeQuietly(deps, branch.modelId);
         throw new ImportRefusal(`The model server refused part of this import: ${outcome.error.message} The branch was closed; Main didn't change.`);
       }
-      for (const r of hit) if (!dropped.some((d) => d.id === r.id)) dropped.push({ id: r.id, reason: outcome.error.message });
+      // Every record the branch would refuse is set aside at once, not one a round; after the last round, what is left of the chunk is.
+      const policy = sequencer.upgradePolicy?.();
+      const probe = () => importRefusals(head, pending);
+      const setAside =
+        attempt < IMPORT_RETRIES
+          ? [...hit.map((r) => ({ id: r.id, reason: outcome.error.message })), ...(policy ? withUpgradePolicy(policy, probe) : probe())]
+          : keptRefusing(pending, outcome.error.message);
+      const inChunk = new Set(pending.map((r) => r.id));
+      for (const r of setAside) if (inChunk.has(r.id) && !dropped.some((d) => d.id === r.id)) dropped.push(r);
       // A served-from link fed from a dropped part goes with it; the report says so in its own words.
-      for (const lost of linksLostWith(pending, new Set(dropped.map((d) => d.id)))) if (!lostLinks.some((l) => l.id === lost.id)) lostLinks.push(lost);
-      pending = withoutDropped(pending, new Set(dropped.map((d) => d.id)));
+      for (const lost of linksLostWith(pending, goneIds(dropped, lostLinks, needing))) if (!lostLinks.some((l) => l.id === lost.id)) lostLinks.push(lost);
+      const settled = settleDropped(pending, goneIds(dropped, lostLinks, needing));
+      for (const need of settled.needing) if (!needing.some((n) => n.id === need.id)) needing.push(need);
+      pending = settled.kept;
     }
     input.onProgress?.({ landed, total: plan.records.length, branch });
   }
-  return { status: "done", branch, report: withDropped(plan.report, dropped, plan.records, lostLinks), revisions, landed };
+  return { status: "done", branch, report: withDropped(plan.report, dropped, plan.records, lostLinks, needing), revisions, landed };
 }
 
 async function closeQuietly(deps: ImportLandDeps, modelId: string): Promise<void> {
@@ -123,17 +142,23 @@ async function closeQuietly(deps: ImportLandDeps, modelId: string): Promise<void
   }
 }
 
-/** The plan's report with what the model refused moved to "stays linked". */
-function withDropped(report: IfcImportReport, dropped: readonly { readonly id: ElementId; readonly reason: string }[], records: readonly BimElement[], lostLinks: readonly { readonly reason: string }[] = []): IfcImportReport {
+/** The ids set aside so far: the records the model refused, their dependents, and the served-from links that went with what feeds them. */
+function goneIds(dropped: readonly ImportSetAside[], lostLinks: readonly ImportSetAside[], needing: readonly ImportSetAside[] = []): Set<ElementId> {
+  return new Set([...dropped.map((d) => d.id), ...lostLinks.map((l) => l.id), ...needing.map((n) => n.id)]);
+}
+
+/** The plan's report with what the model refused, and what can't land without it, moved to "stays linked". */
+function withDropped(report: IfcImportReport, dropped: readonly ImportSetAside[], records: readonly BimElement[], lostLinks: readonly ImportSetAside[] = [], needing: readonly ImportSetAside[] = []): IfcImportReport {
   if (dropped.length === 0) return report;
-  const ids = new Set(dropped.map((d) => d.id));
-  const lost = records.filter((r) => ids.has(r.id) || dropped.some((d) => usesDropped(r, d.id))).length;
+  const ids = goneIds(dropped, lostLinks, needing);
+  const lost = records.filter((r) => ids.has(r.id)).length;
   const first = dropped[0]?.reason ?? "";
+  const needs = needing.length === 0 ? [] : [`${needing.length} of them ${needing.length === 1 ? "needs" : "need"} something that didn't fit (${needing[0]?.reason ?? ""})`];
   return {
     ...report,
     converted: Math.max(0, report.converted - lost),
     stayLinked: report.stayLinked + lost,
-    notes: [...report.notes, `${lost} converted ${lost === 1 ? "item" : "items"} didn't fit the model and stay on the linked model (${first})`, ...lostLinks.map((l) => l.reason)],
+    notes: [...report.notes, `${lost} converted ${lost === 1 ? "item" : "items"} didn't fit the model and stay on the linked model (${first})`, ...needs, ...lostLinks.map((l) => l.reason)],
     summary: `${report.summary} ${lost} more stay linked because the model refused them.`,
   };
 }

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ScriptOutputError, parseScriptOutput, type ScriptRunResult } from "@permitzip/bim-script";
+import { ScriptOutputError, parseScriptOutput, scriptRefusalSchema, type ScriptRunResult } from "@permitzip/bim-script";
 import { scriptManifestSchema } from "@permitzip/bim-library";
 
 /**
@@ -7,9 +7,12 @@ import { scriptManifestSchema } from "@permitzip/bim-library";
  * prints is trusted as is: the shape is checked here and the output is
  * re-parsed with the kit's `parseScriptOutput`.
  */
-export const RUNNER_RESULT_SCHEMA = z.discriminatedUnion("ok", [
+const stopped = z.object({ ok: z.literal(false), message: z.string().max(4000), ms: z.number().min(0) });
+
+export const RUNNER_RESULT_SCHEMA = z.union([
   z.object({ ok: z.literal(true), output: z.unknown(), manifest: z.unknown().optional(), bytes: z.number().int().min(0), ms: z.number().min(0) }),
-  z.object({ ok: z.literal(false), code: z.enum(["cap_memory", "cap_time", "cap_output", "script_error", "runner_error"]), message: z.string().max(4000), ms: z.number().min(0) }),
+  stopped.extend({ code: z.enum(["cap_memory", "cap_time", "cap_output", "script_error", "runner_error"]) }),
+  stopped.extend({ code: z.literal("step_refused"), ...scriptRefusalSchema.shape }),
 ]);
 
 export type RunnerResultLine = z.infer<typeof RUNNER_RESULT_SCHEMA>;

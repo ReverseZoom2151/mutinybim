@@ -89,6 +89,11 @@ export function scriptErrorWords(err: unknown): string {
   return `${scriptLineOf(err)}${errorField(err, "message") || String(err)}`;
 }
 
+/** A stopped run's line, with the kernel's details when it refused an edit. */
+export function stoppedLine(err: unknown, words = scriptErrorWords(err)): Extract<ChildLine, { ok: false }> {
+  return { ok: false, message: words, ...kit.scriptRefusalOf(err) };
+}
+
 function main(): void {
   say({ ready: true, heapLimitMb: getHeapStatistics().heap_size_limit / 1048576 });
   let raw = "";
@@ -101,7 +106,7 @@ function main(): void {
   };
   // A promise the script made and didn't await was rejected: Node would end this process with no answer, and the host could only call that a machine fault.
   process.on("unhandledRejection", (err: unknown) => {
-    answer({ ok: false, message: `${scriptErrorWords(err)} ${UNAWAITED_WORDS}` });
+    answer(stoppedLine(err, `${scriptErrorWords(err)} ${UNAWAITED_WORDS}`));
   });
   // Nothing left to wait for and still no answer: say why instead of exiting silently.
   process.on("beforeExit", () => {
@@ -115,7 +120,7 @@ function main(): void {
     runOnce(raw)
       .then(answer)
       .catch((err: unknown) => {
-        answer({ ok: false, message: scriptErrorWords(err) });
+        answer(stoppedLine(err));
       });
   });
 }

@@ -1,3 +1,4 @@
+import { stringifyToolJson } from "../answers";
 import { createHash } from "node:crypto";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
@@ -46,7 +47,7 @@ import type { ApprovalIo, ApprovalProposal } from "../approvals";
 import { libraryPartTypesFor } from "./library-parts";
 import type { LibrarySaveResult, ModelArgs, ScriptLibrary, ScriptRenderedImage, ScriptToolHost, ToolResult } from "../host";
 import { PROJECT_SCHEMAS, type CoreSchemas } from "../schemas";
-import { editsChange, outputHash, partTypesChange, type ScriptChangeReport } from "./change-summary";
+import { editsChange, outputHash, partTypesChange, type ScriptChangeRefusal, type ScriptChangeReport } from "./change-summary";
 import { KEPT_SCRIPT_KEEP_MS, SCRIPT_EXPIRED_WORDS, applyReplacements, keepScript, notePreview, previewOf, readKeptScript, type KeptPreview, type KeptScript, type ScriptPreviewStore } from "./previews";
 import { SCRIPT_APPLY_TOOL, SCRIPT_SAVE_PART_TYPE_TOOL, scriptRunAllowed } from "./tier";
 
@@ -87,7 +88,7 @@ export type ScriptToolHelpers = ScriptToolHost;
  * - Answers stay short: long lists and messages are capped and say so.
  */
 
-const json = (value: unknown): ToolResult => ({ content: [{ type: "text", text: JSON.stringify(value, null, 2) }] });
+const json = (value: unknown): ToolResult => ({ content: [{ type: "text", text: stringifyToolJson(value) }] });
 const failure = (message: string): ToolResult => ({ content: [{ type: "text", text: message }], isError: true });
 
 const FIRM_SCOPE = "firm";
@@ -413,8 +414,12 @@ function resolveRunClashOptions(raw: RunClashesInput | undefined, defaultLevel?:
   };
 }
 
-/** The run's output, checked and summarised; a refusal in words when it doesn't check out. */
-async function checked(helpers: ScriptToolHost, run: RunOnModel, clashOptions?: RawClashReportOptions | null): Promise<Checked | { readonly stopped: Extract<ScriptRunResult, { ok: false }> } | { readonly refused: string }> {
+function refusedBatch(check: OutputCheck) {
+  return check.kind === "edits" ? check.batches.find((batch) => batch.status === "refused") : undefined;
+}
+
+/** The run's output, checked and summarised. */
+async function checked(helpers: ScriptToolHost, run: RunOnModel, clashOptions?: RawClashReportOptions | null): Promise<Checked | { readonly stopped: Extract<ScriptRunResult, { ok: false }> } | ScriptChangeRefusal> {
   if (!run.result.ok) return { stopped: run.result };
   const output = parseScriptOutput(run.result.output);
   if (output.kind === "part_types") await drawingEngine(helpers);
@@ -430,8 +435,10 @@ async function checked(helpers: ScriptToolHost, run: RunOnModel, clashOptions?: 
       : {}),
   });
   if (output.kind === "part_types") return { output, check, change: partTypesChange(output), hash: outputHash(output) };
+  const refused = refusedBatch(check);
+  if (refused) return { refused: refused.message, kernel_code: refused.kernel_code, element_ids: refused.element_ids };
   const change = editsChange(run.head, output, run.slice);
-  if ("refused" in change) return { refused: change.refused };
+  if ("refused" in change) return change;
   // WS-5 automatic self-clash guard: when the script creates/edits runs or parts, surface any hard self-clashes automatically.
   let selfClashes: SelfClashReport | undefined;
   try {
@@ -506,21 +513,26 @@ function blockingDecisionsFromRefusal(message: string, head?: ModelState) {
   return out.length > 0 ? out : undefined;
 }
 
+function blockingDecisionFields(message: string, head?: ModelState) {
+  const blocking = blockingDecisionsFromRefusal(message, head);
+  return blocking
+    ? {
+        blocking_decisions: blocking,
+        guidance: "Review publicNote and confirm with the engineer before changing a locked design basis, or call ctx.decisions.supersede({ determinationId, value, reasoning, publicNote, decidedBy }) in the script.",
+      }
+    : {};
+}
+
 function stoppedBody(stopped: Extract<ScriptRunResult, { ok: false }>, repeated: boolean, scriptId?: string, head?: ModelState) {
   const cap = stopped.code.startsWith("cap_");
   const machine = stopped.code === "runner_error";
   const words = runFailureWords(stopped, RUNNER_CONTRACT);
-  const blocking = blockingDecisionsFromRefusal(words, head);
   return {
     status: "stopped",
     code: stopped.code,
     message: clip(words),
-    ...(blocking
-      ? {
-          blocking_decisions: blocking,
-          guidance: "Review publicNote and confirm with the engineer before changing a locked design basis, or call ctx.decisions.supersede({ determinationId, value, reasoning, publicNote, decidedBy }) in the script.",
-        }
-      : {}),
+    ...(stopped.code === "step_refused" ? { kernel_code: stopped.kernel_code, element_ids: stopped.element_ids } : {}),
+    ...blockingDecisionFields(words, head),
     ...(cap ? { retry: "Change the script or its values first; this exact run will stop the same way and is not run again in this thread." } : {}),
     ...(repeated ? { not_run: true } : {}),
     ...(scriptId && machine ? { script_id: scriptId, retry_with: `script: { id: "${scriptId}" }` } : idPart(scriptId, true)),
@@ -553,7 +565,7 @@ function checkLines(check: OutputCheck) {
       ...(more > 0 ? [{ more_types: more, message: `${more} more part types aren't listed here; define fewer types in one run to see each one's checks.` }] : []),
     ];
   }
-  return check.batches.map((b) => ({ label: b.label, steps: b.steps, status: b.status, ...(b.message ? { message: clip(b.message) } : {}), reopens: b.reopens.slice(0, 5), quantity_changes: b.quantityChanges.slice(0, 8) }));
+  return check.batches.map((b) => ({ label: b.label, steps: b.steps, status: b.status, ...(b.status === "refused" ? { message: clip(b.message), kernel_code: b.kernel_code, element_ids: b.element_ids } : {}), reopens: b.reopens.slice(0, 5), quantity_changes: b.quantityChanges.slice(0, 8) }));
 }
 
 /** Every part type a part script makes, as the call that saves them names it. */
@@ -724,7 +736,8 @@ const referenceIndex = (keepsScripts: boolean) => ({
     levels: "Level arguments are level ids: building.level returns one, ctx.model.levels() lists them (reads.levels: true). The kit's helpers also take the name of exactly one level the script read; raw ctx.edit commands take only the id.",
     parts: 'A part script (kind: "part") defines part types: parts.part(name, { type, category }) → box / cylinder / transition bodies → connector(face, { id, label, domain, systemKind, shape, width?, height?, diameter?, endType? }) → ctx.parts.define(typeId, builder.build()). Valid duct/pipe endType IDs: bim_script_reference({ topic: "Connector end types" }). Whole example: bim_script_reference({ topic: "PartBuilder.connector" }).',
     part_types_in_layouts: 'A layout or route script uses part types by listing their ids in reads.partTypes ("acme.rtu.*" patterns work) and placing them with equipment.place; it never calls ctx.parts.define.',
-    reads: 'Read what a kit function works from: building.spaceInWalls traces walls, so read them (reads.kinds: ["wall"]) unless the script draws them first. bim_check_output warns when a call needs data the reads don\'t send.',
+    reads: 'Read what a kit function works from: building.spaceInWalls traces walls, so read them (reads.kinds: ["wall"]) unless the script draws them first; editing connected equipment also needs its connected run_segment/run_fitting/mep_system kinds. bim_check_output warns when a call needs data the reads don\'t send.',
+    provenance: 'When strictProvenance is enabled on a model, every mutating script must record its rationale via ctx.note({ publicNote, privateNote? }) (or defineScript({ notes: { publicNote } })) or ctx.decisions.record(...) / supersede(...). If a refusal returns blocking_decisions, review publicNote and confirm with the engineer before calling ctx.decisions.supersede(...); privateNote stays org-scoped and is stripped from public output. Worked example: bim_script_reference({ topic: "Provenance, locked decisions and detail staleness" }).',
     see_values: "ctx.report(label, value) shows what the script read or worked out in bim_run_script's report (50 reports, 16 KB a run); a script that only reports still runs. Don't throw an error to see a value.",
     units: 'units.* values are measures, not numbers: give them to kit helpers (building.walls, building.ceiling, equipment.place). A raw ctx.edit command takes plain millimetres: units.in_(length, "mm").',
     await: "Put await in front of every async call and return from run() when the edits are made: a promise nothing resolves ends the run with no result.",
@@ -820,9 +833,10 @@ export function registerBimScriptTools(server: McpServer, helpers: ScriptToolHel
               ...(nearTopics.length ? { near_topics: nearTopics } : {}),
             });
           }
-          // The one-line fields say everything for most commands; the full schema rides along only when a line had to cut a nested shape short.
+          // The one-line fields say everything for most commands; when a nested shape had to be shortened,
+          // attach the concise TypeScript type instead of a raw JSON Schema tree to keep context tight.
           const cut = found.fields.some((f) => f.includes("{…}") || /: unknown\b/.test(f));
-          return json({ command: found.type, from: found.from, fields: found.fields, ...(cut ? { schema: found.schema } : {}) });
+          return json({ command: found.type, from: found.from, fields: found.fields, ...(cut ? { type_shape: found.typeShape } : {}) });
         }
         if (args.topic) {
           const found = referenceTopic(args.topic);
@@ -898,6 +912,8 @@ export function registerBimScriptTools(server: McpServer, helpers: ScriptToolHel
               if (output.kind === "part_types") await drawingEngine(helpers);
               const check = checkScriptOutput(session.model(), output, { features });
               body.output = { status: check.ok ? "ok" : "has_issues", revision: session.revision(), checks: checkLines(check) };
+              const refused = refusedBatch(check);
+              if (refused) Object.assign(body, { kernel_code: refused.kernel_code, element_ids: refused.element_ids });
               ok = ok && check.ok;
             }
           });
@@ -984,7 +1000,7 @@ export function registerBimScriptTools(server: McpServer, helpers: ScriptToolHel
           }
           return json(stoppedBody(got.stopped, repeated, sid, run.head));
         }
-        if ("refused" in got) return json({ status: "has_issues", message: clip(got.refused), ...idPart(sid, true), nothing_changed: true });
+        if ("refused" in got) return json({ status: "has_issues", message: clip(got.refused), kernel_code: got.kernel_code, element_ids: got.element_ids, ...blockingDecisionFields(got.refused, run.head), ...idPart(sid, true), nothing_changed: true });
         const manifest = run.result.ok ? run.result.manifest : undefined;
         if (!resolved.script.saved && manifest && canonicalJson(manifest.reads) !== canonicalJson(resolved.script.reads)) {
           // The same text kept with the reads it declares, so the next run names an id instead of sending the script again.
@@ -1048,7 +1064,7 @@ export function registerBimScriptTools(server: McpServer, helpers: ScriptToolHel
           if (renderedImages.length === 0) return json(full);
           return {
             content: [
-              { type: "text", text: JSON.stringify(full, null, 2) },
+              { type: "text", text: stringifyToolJson(full) },
               ...renderedImages.map((im) => ({ type: "image" as const, data: im.png.toString("base64"), mimeType: "image/png" })),
             ],
           };
@@ -1076,11 +1092,19 @@ export function registerBimScriptTools(server: McpServer, helpers: ScriptToolHel
             ...(got.clashes ? { clashes: got.clashes } : {}),
             ...(got.selfClashes ? { self_clashes: got.selfClashes } : {}),
             ...(got.governance
-              ? {
-                  decision_impacts: got.governance.decisionImpacts,
-                  detail_impacts: got.governance.detailImpacts,
-                  governance_notices: got.governance.notices,
-                }
+              ? (() => {
+                  const decisions = capped(got.governance.decisionImpacts, MAX_FINDINGS);
+                  const details = capped(got.governance.detailImpacts, MAX_FINDINGS);
+                  const notices = capped(got.governance.notices, MAX_FINDINGS);
+                  return {
+                    decision_impacts: decisions.shown,
+                    ...(decisions.more > 0 ? { more_decision_impacts: decisions.more } : {}),
+                    detail_impacts: details.shown,
+                    ...(details.more > 0 ? { more_detail_impacts: details.more } : {}),
+                    governance_notices: notices.shown,
+                    ...(notices.more > 0 ? { more_governance_notices: notices.more } : {}),
+                  };
+                })()
               : {}),
             ...report,
             approval,
@@ -1162,8 +1186,8 @@ export function registerBimScriptTools(server: McpServer, helpers: ScriptToolHel
         if (!bound.ok) return json({ status: "refused", message: bound.message, nothing_changed: true });
         const run = await runScriptFor(helpers, extra, { ...args, selection: bound.selection }, resolved.script, bound.values);
         const got = await checked(helpers, run);
-        if ("stopped" in got) return json(stoppedBody(got.stopped, false));
-        if ("refused" in got) return json({ status: "refused", message: clip(got.refused), nothing_changed: true });
+        if ("stopped" in got) return json(stoppedBody(got.stopped, false, undefined, run.head));
+        if ("refused" in got) return json({ status: "refused", message: clip(got.refused), kernel_code: got.kernel_code, element_ids: got.element_ids, ...blockingDecisionFields(got.refused, run.head), nothing_changed: true });
         const stale = mismatch(args, got, run);
         if (stale) return json({ status: "stale_preview", message: stale, nothing_changed: true, next: "Run bim_run_script again and show the person the new preview." });
         if (got.output.kind !== "edits") return json({ status: "refused", message: "This script makes part types; save them with bim_save_part_type.", nothing_changed: true });
@@ -1211,8 +1235,8 @@ export function registerBimScriptTools(server: McpServer, helpers: ScriptToolHel
         const values = bound.values;
         const run = await runScriptFor(helpers, extra, args, resolved.script, values);
         const got = await checked(helpers, run);
-        if ("stopped" in got) return json(stoppedBody(got.stopped, false));
-        if ("refused" in got) return json({ status: "refused", message: clip(got.refused), nothing_changed: true });
+        if ("stopped" in got) return json(stoppedBody(got.stopped, false, undefined, run.head));
+        if ("refused" in got) return json({ status: "refused", message: clip(got.refused), kernel_code: got.kernel_code, element_ids: got.element_ids, ...blockingDecisionFields(got.refused, run.head), nothing_changed: true });
         if (got.output.kind !== "part_types") return json({ status: "refused", message: "This script makes edits; land them with bim_apply_output.", nothing_changed: true });
         if (got.hash !== args.output_hash) return json({ status: "stale_preview", message: "The script's output now differs from the preview, so nothing was saved.", nothing_changed: true });
         const parts = partRows(got.output);
@@ -1313,11 +1337,16 @@ async function applyOutsideOutput(helpers: ScriptToolHelpers, extra: unknown, ar
     const features = sliceFeatures(policy);
     const check = checkScriptOutput(head, output, { features });
     const change = editsChange(head, output, sliceModel(head, {}, [], features));
-    return { check, change } as const;
+    return { head, check, change } as const;
   });
   if ("stale" in verdict) return json({ status: "stale_preview", message: verdict.stale, nothing_changed: true });
-  if (!verdict.check.ok) return json({ status: "refused", message: "The kernel refuses this output.", checks: checkLines(verdict.check), nothing_changed: true });
-  if ("refused" in verdict.change) return json({ status: "refused", message: verdict.change.refused, nothing_changed: true });
+  if (!verdict.check.ok) {
+    const checks = checkLines(verdict.check);
+    const refused = refusedBatch(verdict.check);
+    const refusalText = checks.map((c) => ("message" in c && typeof c.message === "string" ? c.message : "")).join("\n");
+    return json({ status: "refused", message: "The kernel refuses this output.", checks, ...(refused ? { kernel_code: refused.kernel_code, element_ids: refused.element_ids } : {}), ...blockingDecisionFields(refusalText, verdict.head), nothing_changed: true });
+  }
+  if ("refused" in verdict.change) return json({ status: "refused", message: verdict.change.refused, kernel_code: verdict.change.kernel_code, element_ids: verdict.change.element_ids, ...blockingDecisionFields(verdict.change.refused, verdict.head), nothing_changed: true });
   const s = verdict.change.summary;
   if (output.label !== args.label || output.steps !== args.steps || s.creates !== args.changes.creates || s.edits !== args.changes.edits || s.deletes !== args.changes.deletes) return json({ status: "refused", message: "What this call says it does isn't what the output does.", nothing_changed: true });
   const revision = args.base_revision;
