@@ -66,6 +66,14 @@ describe("reference-did-you-mean", () => {
     expect((answer.did_you_mean as string[])[0]).toBe("rotate_elements");
   });
 
+  it.each([["lock_elements"], ["demolish_elements"]])("a real command %s sent as a topic answers as that command, not its opposite", async (name) => {
+    const answer = await reference({ topic: name });
+    expect(answer).toMatchObject({ command: name, topic: name });
+    expect(answer.found).not.toBe(false);
+    expect(answer.fields).toEqual(expect.arrayContaining([expect.stringMatching(/^(elementIds|ids):/)]));
+    expect(answer.did_you_mean).toBeUndefined();
+  });
+
   it('search "cap" names the capEnd option on routes.along and route_run', async () => {
     const answer = await reference({ search: "cap" });
     const hits = answer.hits as { name: string; options?: string[] }[];

@@ -19,6 +19,7 @@ import {
   checkScriptOutput,
   checkScriptSource,
   commandFields,
+  commandNamed,
   connectorEndTypesRecipe,
   evaluateClashReport,
   evaluateSelfClashes,
@@ -90,6 +91,16 @@ export type ScriptToolHelpers = ScriptToolHost;
  */
 
 const json = (value: unknown): ToolResult => ({ content: [{ type: "text", text: stringifyToolJson(value) }] });
+
+/**
+ * A command's fields for bim_script_reference. The one-line fields say everything for most commands;
+ * when a nested shape had to be shortened, the concise TypeScript type comes too, not a raw JSON Schema tree.
+ */
+function commandAnswer(found: NonNullable<ReturnType<typeof commandFields>>): Record<string, unknown> {
+  const cut = found.fields.some((f) => f.includes("{…}") || /: unknown\b/.test(f));
+  return { command: found.type, from: found.from, fields: found.fields, ...(cut ? { type_shape: found.typeShape } : {}) };
+}
+
 const failure = (message: string): ToolResult => ({ content: [{ type: "text", text: message }], isError: true });
 
 const FIRM_SCOPE = "firm";
@@ -814,7 +825,7 @@ export function registerBimScriptTools(server: McpServer, helpers: ScriptToolHel
           return json({ example: x.name, title: x.title, builds: x.builds, run: "Send source as script.source to bim_run_script with the reads it declares; check, then apply.", source: x.source });
         }
         if (args.command) {
-          const found = commandFields(args.command);
+          const found = commandFields(commandNamed(args.command) ?? args.command);
           if (!found) {
             const query = args.command.replace(/_/g, " ");
             const nearCommands = [...nearCommandNames(args.command, 6)];
@@ -836,13 +847,15 @@ export function registerBimScriptTools(server: McpServer, helpers: ScriptToolHel
               ...(nearTopics.length ? { near_topics: nearTopics } : {}),
             });
           }
-          // The one-line fields say everything for most commands; when a nested shape had to be shortened,
-          // attach the concise TypeScript type instead of a raw JSON Schema tree to keep context tight.
-          const cut = found.fields.some((f) => f.includes("{…}") || /: unknown\b/.test(f));
-          return json({ command: found.type, from: found.from, fields: found.fields, ...(cut ? { type_shape: found.typeShape } : {}) });
+          return json(commandAnswer(found));
         }
         if (args.topic) {
           const found = referenceTopic(args.topic);
+          // A command's own name sent as a topic (`lock_elements`) is that command: answer it, not its near spellings.
+          const asCommand = found ? null : commandFields(commandNamed(args.topic) ?? "");
+          if (asCommand) {
+            return json({ topic: args.topic, message: `"${args.topic}" is a ctx.edit command, not a kit function. Its fields follow.`, ...commandAnswer(asCommand) });
+          }
           if (!found) {
             const near = searchReference(args.topic, 5).map((h) => h.name);
             const meant = nearTopicNames(args.topic, 5);

@@ -311,52 +311,168 @@ function commandOptions(entry: CommandEntry): readonly CommandOption[] {
   return out;
 }
 
-const NOT_OPTIONS = new Set(["ctx"]);
-
-/** The field names written in a TypeScript type's text (`{ level: string; capEnd?: boolean }` → level, capEnd). */
-function fieldNamesIn(text: string): string[] {
+/** Splits a type's text at `sep` where it isn't nested in (), {}, [], <> or a string (`A & { b: C<D, E> }` at "&" → A, { b: C<D, E> }). */
+function splitTop(text: string, sep: string): string[] {
   const out: string[] = [];
-  for (const m of text.matchAll(/([A-Za-z_$][\w$]*)\??\s*:/g)) {
-    const name = m[1] ?? "";
-    if (!NOT_OPTIONS.has(name) && !out.includes(name)) out.push(name);
+  let depth = 0;
+  let quote = "";
+  let start = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const c = text[i] ?? "";
+    if (quote) {
+      if (c === quote && text[i - 1] !== "\\") quote = "";
+    } else if (c === '"' || c === "'" || c === "`") quote = c;
+    else if (c === "(" || c === "{" || c === "[" || c === "<") depth += 1;
+    else if (c === ")" || c === "}" || c === "]" || (c === ">" && text[i - 1] !== "=")) depth -= 1;
+    else if (depth === 0 && text.startsWith(sep, i)) {
+      out.push(text.slice(start, i));
+      start = i + sep.length;
+    }
+  }
+  out.push(text.slice(start));
+  return out.map((s) => s.trim()).filter(Boolean);
+}
+
+/** Where the bracket that opens at `open` closes (its index), skipping strings and `=>`. */
+function closingOf(text: string, open: number): number {
+  let depth = 0;
+  let quote = "";
+  for (let i = open; i < text.length; i += 1) {
+    const c = text[i] ?? "";
+    if (quote) {
+      if (c === quote && text[i - 1] !== "\\") quote = "";
+    } else if (c === '"' || c === "'" || c === "`") quote = c;
+    else if (c === "(" || c === "{" || c === "[" || c === "<") depth += 1;
+    else if (c === ")" || c === "}" || c === "]" || (c === ">" && text[i - 1] !== "=")) {
+      depth -= 1;
+      if (depth === 0) return i;
+    }
+  }
+  return text.length;
+}
+
+/** The property names an object type's body declares at its own level (`level: string; at?: { x: … }` → level, at; not x, not methods). */
+function membersOf(body: string): string[] {
+  const out: string[] = [];
+  for (const line of splitTop(body.replace(/\/\*[\s\S]*?\*\//g, ""), ";").flatMap((m) => splitTop(m, ",")).flatMap((m) => splitTop(m, "\n"))) {
+    const m = /^(?:readonly\s+)?([A-Za-z_$][\w$]*)\??\s*:/.exec(line.trim());
+    if (m?.[1] && !out.includes(m[1])) out.push(m[1]);
   }
   return out;
 }
 
-let preludeFields: ReadonlyMap<string, readonly string[]> | null = null;
+/** The literal keys of a key union (`"a" | 'b'` → a, b). */
+function keysOf(text: string): Set<string> {
+  return new Set(splitTop(text, "|").map((k) => /^["'](.*)["']$/.exec(k)?.[1] ?? "").filter(Boolean));
+}
 
-/** Every interface the kit's declarations share (`RouteSpec`, `DoorSpec`), with its fields and those of what it extends. */
-function preludeInterfaces(): ReadonlyMap<string, readonly string[]> {
-  if (preludeFields) return preludeFields;
-  const own = new Map<string, { fields: string[]; parents: string[] }>();
-  for (const m of KIT_PRELUDE.matchAll(/export interface (\w+)(?:\s+extends\s+([\w\s,]+?))?\s*\{/g)) {
-    const open = (m.index ?? 0) + m[0].length;
-    let depth = 1;
-    let i = open;
-    for (; i < KIT_PRELUDE.length && depth > 0; i += 1) {
-      if (KIT_PRELUDE[i] === "{") depth += 1;
-      else if (KIT_PRELUDE[i] === "}") depth -= 1;
+/** The kit's shared types as written in the prelude: each interface (its body and what it extends) and each type alias. */
+interface PreludeType {
+  readonly body?: string;
+  readonly parents: readonly string[];
+  readonly alias?: string;
+}
+
+let preludeTypes: ReadonlyMap<string, PreludeType> | null = null;
+
+/** Every type the kit's declarations share (`RouteSpec`, `ChainSpec`, `TagStyleSpec`), read once from the prelude. */
+function sharedTypes(): ReadonlyMap<string, PreludeType> {
+  if (preludeTypes) return preludeTypes;
+  const out = new Map<string, PreludeType>();
+  // Doc comments hold apostrophes and backticks that would read as strings.
+  const src = KIT_PRELUDE.replace(/\/\*[\s\S]*?\*\//g, "");
+  for (const m of src.matchAll(/export interface (\w+)(<)?/g)) {
+    const at = (m.index ?? 0) + m[0].length - (m[2] ? 1 : 0);
+    const afterGenerics = m[2] ? closingOf(src, at) + 1 : at;
+    let open = afterGenerics;
+    while (open < src.length && src[open] !== "{") open = src[open] === "<" ? closingOf(src, open) + 1 : open + 1;
+    const head = src.slice(afterGenerics, open).trim();
+    const parents = head.startsWith("extends") ? splitTop(head.slice("extends".length), ",") : [];
+    out.set(m[1] ?? "", { body: src.slice(open + 1, closingOf(src, open)), parents });
+  }
+  // A generic alias (`ValuesOf<P>`) doesn't match: its fields depend on what it's given.
+  for (const m of src.matchAll(/export type (\w+)\s*=/g)) {
+    const start = (m.index ?? 0) + m[0].length;
+    const end = src.indexOf("\nexport ", start);
+    out.set(m[1] ?? "", { parents: [], alias: splitTop(src.slice(start, end < 0 ? src.length : end), ";")[0] ?? "" });
+  }
+  preludeTypes = out;
+  return out;
+}
+
+/** Utility types whose fields are those of their first argument. */
+const SAME_FIELDS = new Set(["Partial", "Required", "Readonly", "NonNullable"]);
+
+/**
+ * The fields a type takes, resolved through the prelude's interfaces and
+ * aliases, `extends`, intersections, unions, `Omit`, `Pick`, `Partial` and
+ * `Extract<EditCommand, { type: "…" }>`. What it can't read (an indexed
+ * access, a generic alias, `Record`) adds nothing, so every name it gives is
+ * one the type really has.
+ */
+function fieldsOfType(text: string, seen: ReadonlySet<string> = new Set()): string[] {
+  let t = text.trim().replace(/^readonly\s+/, "");
+  while (t.startsWith("(") && closingOf(t, 0) === t.length - 1) t = t.slice(1, -1).trim();
+  const union = splitTop(t, "|");
+  if (union.length > 1) return [...new Set(union.flatMap((u) => fieldsOfType(u, seen)))];
+  const both = splitTop(t, "&");
+  if (both.length > 1) return [...new Set(both.flatMap((b) => fieldsOfType(b, seen)))];
+  if (t.startsWith("{") && closingOf(t, 0) === t.length - 1) return membersOf(t.slice(1, -1));
+  const generic = /^(\w+)\s*</.exec(t);
+  if (generic && closingOf(t, generic[0].length - 1) === t.length - 1) {
+    const [first = "", second = ""] = splitTop(t.slice(generic[0].length, -1), ",");
+    switch (generic[1]) {
+      case "Omit": {
+        const drop = keysOf(second);
+        return fieldsOfType(first, seen).filter((f) => !drop.has(f));
+      }
+      case "Pick": {
+        const keep = keysOf(second);
+        return fieldsOfType(first, seen).filter((f) => keep.has(f));
+      }
+      case "Extract": {
+        const type = /^\{\s*type:\s*["'](\w+)["']\s*\}$/.exec(second)?.[1];
+        const command = first === "EditCommand" && type ? scriptCommands().find((c) => c.type === type) : undefined;
+        return command ? commandOptions(command).map((o) => o.name) : [];
+      }
+      default:
+        return SAME_FIELDS.has(generic[1] ?? "") ? fieldsOfType(first, seen) : [];
     }
-    const parents = (m[2] ?? "").split(",").map((p) => p.trim()).filter(Boolean);
-    own.set(m[1] ?? "", { fields: fieldNamesIn(KIT_PRELUDE.slice(open, i - 1)), parents });
   }
-  const resolved = new Map<string, readonly string[]>();
-  for (const [name, { fields, parents }] of own) {
-    resolved.set(name, [...new Set([...fields, ...parents.flatMap((p) => own.get(p)?.fields ?? [])])]);
-  }
-  preludeFields = resolved;
-  return resolved;
+  if (!/^\w+$/.test(t) || seen.has(t)) return [];
+  const shared = sharedTypes().get(t);
+  if (!shared) return [];
+  const inner = new Set([...seen, t]);
+  if (shared.alias !== undefined) return fieldsOfType(shared.alias, inner);
+  return [...new Set([...membersOf(shared.body ?? ""), ...shared.parents.flatMap((p) => fieldsOfType(p, inner))])];
+}
+
+/** The parameter types of a kit function's signature (`along(ctx: ScriptContext, spec: RouteSpec): …` → RouteSpec); none for a property (`readonly model: SliceReader`). */
+function parameterTypes(signature: string): string[] {
+  const head = /^(?:function\s+)?[\w.]+\s*/.exec(signature);
+  if (!head) return [];
+  let at = head[0].length;
+  if (signature[at] === "<") at = closingOf(signature, at) + 1;
+  if (signature[at] !== "(") return [];
+  return splitTop(signature.slice(at + 1, closingOf(signature, at)), ",").flatMap((param) => {
+    const colon = param.indexOf(":");
+    const type = colon < 0 ? "" : param.slice(colon + 1).trim();
+    return type && type !== "ScriptContext" ? [type] : [];
+  });
 }
 
 const KIT_OPTIONS = new Map<string, readonly string[]>();
 
-/** The options a kit function takes: the fields in its signature and in the shared interfaces it names (`RouteSpec` → capEnd, riseStyle). */
-function kitOptions(entry: KitEntry): readonly string[] {
+/**
+ * The options a kit function takes: the fields of its parameters, resolved
+ * through the shared types they name and the utility types that narrow them
+ * (`RouteSpec` → capEnd, riseStyle; `Omit<ChainSpec, "topLevel" | …>` leaves
+ * topLevel out). A property, not a function, takes none.
+ */
+export function kitOptions(entry: KitEntry): readonly string[] {
   const cached = KIT_OPTIONS.get(entry.name);
   if (cached) return cached;
-  const shared = preludeInterfaces();
-  const named = [...new Set(entry.signature.match(/\b[A-Z]\w*\b/g) ?? [])].flatMap((t) => shared.get(t) ?? []);
-  const out = [...new Set([...fieldNamesIn(entry.signature), ...named])];
+  const out = [...new Set(parameterTypes(entry.signature).flatMap((t) => fieldsOfType(t)))];
   KIT_OPTIONS.set(entry.name, out);
   return out;
 }
@@ -451,15 +567,23 @@ function spelledNear(want: string, names: readonly string[]): string[] {
     .map((x) => x.name);
 }
 
+/** The `ctx.edit` command a name spells, give or take case, spaces and dashes (`"Lock elements"` → lock_elements), or null. */
+export function commandNamed(name: string): string | null {
+  const typed = name.trim().toLowerCase().replace(/[\s-]+/g, "_");
+  return scriptCommands().find((c) => c.type === typed)?.type ?? null;
+}
+
 /**
- * The commands a guessed command name most likely meant, best first: a near
- * spelling, then what the guess's words, fields and verb point to
- * (`rotate_part` → rotate_elements, `set_part_mark` → set_parameters).
+ * The commands a guessed command name most likely meant, best first: the
+ * command it names, a near spelling, then what the guess's words, fields and
+ * verb point to (`rotate_part` → rotate_elements, `set_part_mark` →
+ * set_parameters). A real name leads: `lock_elements` is not unlock_elements.
  */
 export function nearCommandNames(guess: string, limit = 6): readonly string[] {
   const typed = guess.trim().replace(/[\s-]+/g, "_");
+  const exact = commandNamed(typed);
   const spelled = spelledNear(typed, scriptCommands().map((c) => c.type));
-  return [...new Set([...spelled, ...searchCommands(typed, limit).map((c) => c.type)])].slice(0, limit);
+  return [...new Set([...(exact ? [exact] : []), ...spelled, ...searchCommands(typed, limit).map((c) => c.type)])].slice(0, limit);
 }
 
 /** The functions and recipes a guessed topic name most likely meant, best first: a near spelling, then a search on its words. */
