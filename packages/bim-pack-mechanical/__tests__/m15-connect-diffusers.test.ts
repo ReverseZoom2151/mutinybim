@@ -76,7 +76,7 @@ describe("Mechanical › Connect › To duct", () => {
     const preview = previewAirConnect(m.head, [...ids(2), "far"], "ci");
     if ("refused" in preview) throw new Error(preview.refused);
     expect(preview.joinable).toBe(2);
-    expect(preview.lines.find((l) => l.elementId === "far")?.text).toMatch(/No run of the same system is within 100 ft/);
+    expect(preview.lines.find((l) => l.elementId === "far")?.text).toMatch(/No run of the same system is within 100'-0"/);
   });
 });
 

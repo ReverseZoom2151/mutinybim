@@ -54,7 +54,8 @@ const conductorSchema = z.object({
   neutralSize: z.string().trim().min(1).max(12).optional(),
   groundSize: z.string().trim().min(1).max(12).optional(),
   material: z.enum(CONDUCTOR_MATERIALS),
-});
+}).strict();
+/** Design fields are strict: a key that isn't one is refused by name, never dropped (an edit that drops it saves as a change that changed nothing). */
 const electricalSchema = z.object({
   ratingA: z.number().positive().max(10_000).optional(),
   frameA: z.number().positive().max(10_000).optional(),
@@ -62,7 +63,7 @@ const electricalSchema = z.object({
   conductors: conductorSchema.optional(),
   lengthFt: z.number().positive().max(100_000).optional(),
   feederType: z.string().trim().min(1).max(40).optional(),
-});
+}).strict();
 /** Edits: a value sets the field, null clears it. */
 const electricalEditSchema = z.object({
   ratingA: z.number().positive().max(10_000).nullable().optional(),
@@ -71,7 +72,7 @@ const electricalEditSchema = z.object({
   conductors: conductorSchema.nullable().optional(),
   lengthFt: z.number().positive().max(100_000).nullable().optional(),
   feederType: z.string().trim().min(1).max(40).nullable().optional(),
-});
+}).strict();
 
 /**
  * Served-from link commands, for every trade. Membership is only ever what

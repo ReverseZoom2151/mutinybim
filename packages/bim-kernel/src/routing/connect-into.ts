@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { lengthText, unitSystemOf } from "../display-units";
 import type { Command } from "../commands";
 import { refuse, type ExecuteResult } from "../command-core";
 import { KernelError } from "../model";
@@ -344,7 +345,7 @@ function runsFor(model: ModelState, end: SourceEnd, into: ConnectInto["into"]): 
     const near = runsNear(elements, end.levelId, end.position, radius, (seg) => runRefusal(elements, end, seg) === null);
     if (near.length > 0) return { runs: near.slice(0, MAX_RUNS_TRIED), refused: null };
   }
-  return { runs: [], refused: `No run of the same system is within ${Math.round(NEAREST_RADII_MM[2] / FT)} ft of ${end.label} on its level; route one, or pick the run to connect into` };
+  return { runs: [], refused: `No run of the same system is within ${lengthText(NEAREST_RADII_MM[2], unitSystemOf(model))} of ${end.label} on its level; route one, or pick the run to connect into` };
 }
 
 const suffix = (id: string) => Number(id.slice(id.lastIndexOf("-") + 2)) || 0;
@@ -499,7 +500,7 @@ export const physicalSourcesFor: SourcesForFace = (model, ref) => {
   for (const radius of NEAREST_RADII_MM) {
     for (const seg of runsNear(elements, end.levelId, end.position, radius, (s) => runRefusal(elements, end, s) === null).slice(0, GRIP_CANDIDATES)) {
       const distanceMm = Math.round(planDistanceToRun(end.position, seg));
-      candidates.push({ sourceId: seg.id, label: runLabel(elements, seg), distanceMm, note: `${runLabel(elements, seg)}, ${Math.round((distanceMm / FT) * 10) / 10} ft` });
+      candidates.push({ sourceId: seg.id, label: runLabel(elements, seg), distanceMm, note: `${runLabel(elements, seg)}, ${lengthText(distanceMm, unitSystemOf(model))}` });
     }
     if (candidates.length > 0) break;
   }

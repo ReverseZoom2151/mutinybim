@@ -49,7 +49,7 @@ describe("m13 duct clearance is a design limit", () => {
     withPackSet(SET, () => {
       const found = hits(checkRouteSpan(model(), SUPPLY));
       expect(found.map((h) => [h.hostId, h.basis?.limitId, h.basis?.layer])).toEqual([["c-step", DUCT_CEILING_CLEARANCE_LIMIT_ID, "addon"]]);
-      expect(found[0]?.message).toMatch(/keeps 0\.17 ft \(PermitZIP practice/);
+      expect(found[0]?.message).toContain(`keeps 0'-2" (PermitZIP practice`);
     });
   });
 
@@ -60,7 +60,7 @@ describe("m13 duct clearance is a design limit", () => {
       expect(hits(checkRouteSpan(model(), SUPPLY, { limits: { firm, project } }))).toEqual([]);
       const exhaust = hits(checkRouteSpan(model(), EXHAUST, { limits: { firm, project } }));
       expect(exhaust.map((h) => [h.basis?.limitId, h.basis?.layer])).toEqual([[`${DUCT_CEILING_CLEARANCE_LIMIT_ID}.exhaust_air`, "project"]]);
-      expect(exhaust[0]?.message).toMatch(/keeps 0\.25 ft \(Owner's spec 23 31 00\)/);
+      expect(exhaust[0]?.message).toContain(`keeps 0'-3" (Owner's spec 23 31 00)`);
     });
   });
 });

@@ -23,6 +23,24 @@ export function acceptedKeys(options: readonly z.ZodObject[], type: unknown): re
   return match ? Object.keys(match.shape).filter((k) => k !== "type") : null;
 }
 
+/** The object schema at `path` inside `schema` (through optional, nullable and array wrappers), or null. */
+function objectAt(schema: z.ZodType, path: readonly PropertyKey[]): z.ZodObject | null {
+  let cur: z.ZodType = schema;
+  for (let i = 0; ; ) {
+    if (cur instanceof z.ZodOptional || cur instanceof z.ZodNullable) cur = cur.unwrap() as z.ZodType;
+    else if (cur instanceof z.ZodArray && typeof path[i] === "number") {
+      cur = cur.element as z.ZodType;
+      i++;
+    } else if (i === path.length) return cur instanceof z.ZodObject ? cur : null;
+    else if (cur instanceof z.ZodObject && typeof path[i] === "string") {
+      const next = cur.shape[path[i] as string] as z.ZodType | undefined;
+      if (!next) return null;
+      cur = next;
+      i++;
+    } else return null;
+  }
+}
+
 /** Units of the fields people most often send in the wrong unit. Every length a command takes is millimetres. */
 const UNIT_HINTS: Readonly<Record<string, string>> = {
   crop: "crop { min: {x, y}, max: {x, y} } in millimetres",
@@ -46,6 +64,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+function hasType(value: unknown): boolean {
+  return isRecord(value) && typeof value.type === "string";
+}
+
 /** The value at `path` inside `input`, or undefined. */
 function at(input: unknown, path: readonly PropertyKey[]): unknown {
   let cur: unknown = input;
@@ -66,13 +88,23 @@ function at(input: unknown, path: readonly PropertyKey[]): unknown {
 export function describeCommandIssue(options: readonly z.ZodObject[], error: z.ZodError, input: unknown): string {
   const unknown = error.issues.find((i) => i.code === "unrecognized_keys");
   if (unknown && unknown.code === "unrecognized_keys") {
-    const owner = at(input, unknown.path);
+    // The command the key was sent in: the deepest step on its path that has a type (a batch's step, else the command).
+    let cut = unknown.path.length;
+    while (cut > 0 && !hasType(at(input, unknown.path.slice(0, cut)))) cut--;
+    const owner = at(input, unknown.path.slice(0, cut));
     const type = isRecord(owner) ? owner.type : undefined;
+    const inner = unknown.path.slice(cut);
     const where = unknown.path.length > 0 ? ` (at ${unknown.path.join(".")})` : "";
     const keys = unknown.keys.join(", ");
-    const accepted = acceptedKeys(options, type);
     const what = typeof type === "string" ? type : "This command";
     const them = unknown.keys.length === 1 ? "it" : "them";
+    if (inner.length > 0) {
+      // A key inside one of the command's fields: name the keys that field takes.
+      const match = options.find((s) => s.shape.type instanceof z.ZodLiteral && s.shape.type.value === type);
+      const field = match ? objectAt(match, inner) : null;
+      return `${what} doesn't take ${keys}${where}, so nothing was sent rather than dropping ${them}.${field ? ` ${inner.join(".")} takes: ${Object.keys(field.shape).join(", ")}.` : ""}`;
+    }
+    const accepted = acceptedKeys(options, type);
     return `${what} doesn't take ${keys}${where}, so nothing was sent rather than dropping ${them}.${accepted ? ` It takes: ${accepted.map(unitOf).join(", ")}.` : ""}`;
   }
   const issue = error.issues[0];

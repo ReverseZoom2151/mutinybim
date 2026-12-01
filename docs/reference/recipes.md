@@ -201,6 +201,19 @@ A plan PDF or image placed under a level to trace over; bringing in an outside m
 
 Uses: `ctx.edit`
 
+## IFC export and import (app steps)
+
+Task: ifc export
+
+IFC export and import are steps the person takes in the app, not script calls: a script can't write or read a file. Export IFC writes the last saved model as IFC 4.3 (IFC4X3_ADD2) only; there is no IFC2X3 or IFC4 output.
+
+1. Make and apply the model changes with a script first: Export IFC writes the last saved model, so a preview that wasn't applied isn't in the file.
+2. Then tell the person to run Export IFC in the app (the Sheets tab, Issue group). It writes IFC 4.3 (IFC4X3_ADD2) only; if they need IFC2X3 or IFC4, say the app doesn't write it.
+3. To bring an IFC model in, the person uses Link a model in the app; a script then reads and edits around the linked reference.
+4. A script can report what the export will carry (levels, element counts) with ctx.report, but it can't make the file.
+
+Uses: `ctx.model`, `ctx.report`
+
 ## Calculations
 
 Task: calculations

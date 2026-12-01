@@ -134,7 +134,7 @@ describe("a level beam keeps its height through an IFC round trip (#258)", () =>
     const back = importIfc(text, { model: emptyModel(), referenceId: "ref", sourceKey: "rt", ...READ });
     const line = back.report.classes.find((c) => c.label === "Steel beams");
     expect(line?.converted).toBe(3);
-    expect(line?.linked).toEqual([{ reason: "its section isn't one this model's library knows, so it would come in 400 mm deep instead of 310 mm", count: 1 }]);
+    expect(line?.linked).toEqual([{ reason: `its section isn't one this model's library knows, so it would come in 1'-3 3/4" deep instead of 1'-0 3/16"`, count: 1 }]);
   });
 
   it("keeps a beam whose section is turned about its own length on the linked model, and says why", () => {

@@ -16,15 +16,38 @@ function onDisk(dir: string): string[] {
   });
 }
 
+/** A repository-relative path with forward slashes, as the generator names its files, whatever the platform's separator. */
+const repoPath = (path: string): string => path.split("\\").join("/");
+
+/** Text with LF line endings: a checkout with core.autocrlf (Windows) has CRLF on disk for what git stores as LF. */
+const lf = (text: string): string => text.replace(/\r\n/g, "\n");
+
+/**
+ * Generated paths whose file is missing or differs from what the generator
+ * makes (line endings aside), and files found on disk (any separator) that it
+ * no longer makes. Both lists use forward slashes.
+ */
+export function staleOf(
+  files: ReadonlyMap<string, string>,
+  found: readonly string[],
+  read: (path: string) => string | undefined,
+): { changed: string[]; extra: string[] } {
+  const changed = [...files].filter(([path, text]) => {
+    const existing = read(path);
+    return existing === undefined || lf(existing) !== text;
+  }).map(([path]) => path);
+  const extra = found.map(repoPath).filter((p) => !files.has(p));
+  return { changed, extra };
+}
+
 /** Paths whose content differs from what the generator makes, and generated-dir files it no longer makes. */
 export async function staleDocs(): Promise<{ readonly files: Map<string, string>; readonly changed: string[]; readonly extra: string[] }> {
   const files = await docFiles();
-  const changed = [...files].filter(([path, text]) => {
+  const read = (path: string): string | undefined => {
     const full = join(REPO_ROOT, path);
-    return !existsSync(full) || readFileSync(full, "utf8") !== text;
-  }).map(([path]) => path);
-  const extra = onDisk(join(REPO_ROOT, REFERENCE_DIR)).filter((p) => !files.has(p));
-  return { files, changed, extra };
+    return existsSync(full) ? readFileSync(full, "utf8") : undefined;
+  };
+  return { files, ...staleOf(files, onDisk(join(REPO_ROOT, REFERENCE_DIR)), read) };
 }
 
 async function main(): Promise<void> {
