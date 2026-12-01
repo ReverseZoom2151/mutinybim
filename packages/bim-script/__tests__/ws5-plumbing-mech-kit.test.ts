@@ -16,6 +16,7 @@ import { SERVER_FEATURES } from "@permitzip/bim-sync";
 import {
   DEFAULT_SETTINGS,
   executeCommand,
+  runNeighbours,
   withUpgradePolicy,
   type MepSystem,
   type ModelState,
@@ -920,6 +921,29 @@ describe("#277 / #271: the worked examples pass their own checks", () => {
     const gas = reportValue(read.output!, "gas-1") as { findings: { severity: string; message: string }[] };
     expect(gas.findings.filter((f) => f.severity === "error").map((f) => f.message)).toEqual([]);
     expect(checkErrors(model)).toEqual([]);
+  });
+
+  it("domestic-water-recirc-pressure-loss: the heater feeds the hot water main and takes the return, no pipe is over its velocity limit, and the model has no check errors", async () => {
+    const { output, model } = await execScript(emptyModel("ex-water-own", false), domesticWaterRecircExample, { skipSelfClash: true });
+    expect((output?.report ?? []).filter((r) => /not all connected/.test(r.label))).toEqual([]);
+    const wh = Object.values(model.elements).find((e): e is PartInstance => e.kind === "part" && e.mark === "WH-1");
+    // Each of the heater's water connectors has a pipe or fitting on it.
+    for (const port of ["cw", "hw", "hwr"]) expect({ port, joined: runNeighbours(model.elements, `${wh?.id}#${port}`).length > 0 }).toEqual({ port, joined: true });
+    const read = await execScript(model, readCalcs, { skipSelfClash: true });
+    for (const id of ["dcw-1", "dhw-1", "dhwr-1"]) {
+      const sys = reportValue(read.output!, id) as { issues: { severity: string; message: string }[] };
+      expect({ id, issues: sys.issues.filter((i) => /No water source|over the .* limit/.test(i.message)).map((i) => i.message) }).toEqual({ id, issues: [] });
+      expect(sys.issues.filter((i) => i.severity === "error")).toEqual([]);
+    }
+    expect(checkErrors(model)).toEqual([]);
+  });
+
+  it("domestic-water-recirc-pressure-loss: the report and the sizer agree on the branches (the sizer changes nothing, and the report finds no pipe too fast)", async () => {
+    const { model } = await execScript(emptyModel("ex-water-agree", false), domesticWaterRecircExample, { skipSelfClash: true });
+    const read = await execScript(model, readCalcs, { skipSelfClash: true });
+    const dhw = reportValue(read.output!, "dhw-1") as { issues: { message: string }[]; sized: number };
+    expect(dhw.sized).toBe(0);
+    expect(dhw.issues.filter((i) => /go up a size/.test(i.message))).toEqual([]);
   });
 
 });
