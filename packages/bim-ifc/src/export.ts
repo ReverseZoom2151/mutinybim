@@ -1134,7 +1134,7 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
         const floorMm = storey?.kind === "level" ? storey.elevationMm : 0;
         const down = (q: Vec3): Vec3 => ({ x: q.x, y: q.y, z: q.z - floorMm });
         try {
-          const shape = solidFace(el, { elements: els, floorMm });
+          const shape = solidFace(el, { elements: els, floorMm, whole: true });
           if (shape?.form === "run") body = geo.sweep(down(shape.a), down(shape.b), bodySectionOf(shape.size));
           else if (shape) body = geo.blocks((shape.form === "prisms" ? shape.blocks : [shape]).map((b) => ({ ...b, z0: b.z0 - floorMm, z1: b.z1 - floorMm })));
         } catch (err) {
