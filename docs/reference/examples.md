@@ -306,8 +306,8 @@ export default defineScript({
     const bedroom = building.room(ctx, { level, number: "101", name: "Bedroom", outline: box(0, 14) });
     const living = building.room(ctx, { level, number: "102", name: "Living room", outline: box(14, 32) });
 
-    // The unit's panel, on the bedroom wall.
-    const panel = equipment.place(ctx, { level, type: "builtin:panelboard-125-208-1ph@1", at: at(1, 13), mark: "LP-1" });
+    // The unit's panel, on the bedroom wall: mounted on the wall, its door faces the room and its working space is in front of it.
+    const panel = equipment.place(ctx, { level, type: "builtin:panelboard-125-208-1ph@1", at: at(2, 13.5), onWall: "nearest", mark: "LP-1" });
 
     // Receptacles by code spacing: the add-on proposes them, with the clause for each; the script keeps them all.
     const proposal = ctx.propose("electrical.receptacles", { typeId: "builtin:duplex-receptacle@1", roomIds: [bedroom, living], options: { mode: "dwelling", edition: NEC } });

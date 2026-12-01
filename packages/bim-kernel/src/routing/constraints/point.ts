@@ -1,3 +1,4 @@
+import { lengthText, unitSystemOf } from "../../display-units";
 import { ceilingsAt } from "../../ceilings/ceiling-index";
 import { SURFACE_ROLE_POINT } from "../../ceilings/types";
 import { defineExtensionPoint } from "../../packs/contract";
@@ -180,12 +181,10 @@ export function routeConstraintsFor(kind: string): readonly RouteConstraintRow[]
   return byKind.get(kind) ?? [];
 }
 
-const MM_PER_FT = 304.8;
 /** Plan step between clearance samples along a span, mm (a ceiling step narrower than this can fall between two). */
 const CLEARANCE_STEP_MM = 150;
 const MAX_CLEARANCE_SAMPLES = 4000;
 
-const feet = (mm: number): string => `${(Math.round((mm / MM_PER_FT) * 100) / 100).toString()} ft`;
 
 /** Where two plan segments cross (ends included), or null. */
 function crossingPoint(a: Vec2, b: Vec2, c: Vec2, d: Vec2): Vec2 | null {
@@ -252,6 +251,10 @@ function crossingHits(model: ModelState, span: RouteSpan, rules: readonly Crossi
 }
 
 function clearanceHits(model: ModelState, span: RouteSpan, rules: readonly ClearanceRule[], options: RouteCheckOptions): RouteConstraintHit[] {
+  const len = (mm: number): string => lengthText(mm, unitSystemOf(model));
+  // A bound the sentence tells the person to meet rounds the safe way.
+  const atLeast = (mm: number): string => lengthText(mm, unitSystemOf(model), { round: "up" });
+  const atMost = (mm: number): string => lengthText(mm, unitSystemOf(model), { round: "down" });
   if (rules.length === 0) return [];
   const length = Math.hypot(span.end.x - span.start.x, span.end.y - span.start.y);
   const steps = Math.min(MAX_CLEARANCE_SAMPLES, Math.max(1, Math.ceil(length / CLEARANCE_STEP_MM)));
@@ -282,8 +285,8 @@ function clearanceHits(model: ModelState, span: RouteSpan, rules: readonly Clear
           at: { x: Math.round(at.x * 1000) / 1000, y: Math.round(at.y * 1000) / 1000 },
           message:
             room < 0
-              ? `The ${what} at ${feet(c.heightMm)} comes down through the run (its top is at ${feet(span.topMm)}): drop the run to ${feet(c.heightMm - clearance.mm)} or lower here`
-              : `The run's top is ${feet(room)} under the ${what} at ${feet(c.heightMm)}; ${rule.label} keeps ${feet(clearance.mm)}${clearance.basis ? ` (${clearance.basis.source})` : ""}: drop the run to ${feet(c.heightMm - clearance.mm)} or lower here`,
+              ? `The ${what} at ${len(c.heightMm)} comes down through the run (its top is at ${len(span.topMm)}): drop the run to ${atMost(c.heightMm - clearance.mm)} or lower here`
+              : `The run's top is ${len(room)} under the ${what} at ${len(c.heightMm)}; ${rule.label} keeps ${atLeast(clearance.mm)}${clearance.basis ? ` (${clearance.basis.source})` : ""}: drop the run to ${atMost(c.heightMm - clearance.mm)} or lower here`,
           ...(clearance.basis ? { basis: clearance.basis } : {}),
         });
       }

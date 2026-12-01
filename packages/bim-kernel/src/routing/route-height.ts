@@ -1,15 +1,10 @@
+import { lengthText, unitSystemOf } from "../display-units";
 import { refuse } from "../command-core";
 import { asElementId, type ModelState, type Vec2 } from "../types";
 import { isVertical } from "./geometry";
 import { portInfoIn } from "./levels-across";
 import type { RouteEndpoint } from "./commands";
 import { runLabel } from "./validate";
-
-const MM_PER_FT = 304.8;
-
-function feet(mm: number): string {
-  return `${(Math.round((mm / MM_PER_FT) * 100) / 100).toString()} ft`;
-}
 
 /** What `withRouteHeight` reads off a route: its height (maybe absent), its ends and its plan points. */
 export interface RouteHeightInput {
@@ -49,7 +44,7 @@ export function inheritedRouteHeight(model: ModelState, cmd: RouteHeightInput): 
   const info = portInfoIn(model.elements, ref, cmd.levelId ?? null);
   if (!info) refuse("element_not_found", `There is no connector ${ref.port} on ${ref.elementId} to route from`, [ref.elementId]);
   if (isVertical(info.direction)) {
-    refuse("invalid_value", `That connector faces ${info.direction.z < 0 ? "down" : "up"} (it is at ${feet(info.position.z)}), so the run's height has to be chosen ${info.direction.z < 0 ? "below" : "above"} it; give the run a height`, [ref.elementId]);
+    refuse("invalid_value", `That connector faces ${info.direction.z < 0 ? "down" : "up"} (it is at ${lengthText(info.position.z, unitSystemOf(model))}), so the run's height has to be chosen ${info.direction.z < 0 ? "below" : "above"} it; give the run a height`, [ref.elementId]);
   }
   return Math.round(info.position.z * 1000) / 1000;
 }

@@ -3,8 +3,10 @@ import {
   elementsOfKind,
   insertPartOnRun,
   len3,
+  lengthText,
   runNeighbours,
   sub3,
+  unitSystemOf,
   type Command,
   type DuctMaterial,
   type LinerSurface,
@@ -16,6 +18,7 @@ import {
   type RunSegment,
   type RunSize,
   type SystemKind,
+  type UnitSystem,
 } from "@permitzip/bim-kernel";
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
@@ -70,6 +73,7 @@ function resolveStationMm(
   seg: RunSegment,
   spec: { readonly at?: Measure | number; readonly fromEnd?: Measure | number; readonly fraction?: number },
   what: string,
+  units: UnitSystem,
 ): number {
   const totalMm = len3(sub3(seg.end, seg.start));
   if (spec.at !== undefined) return lengthMm(spec.at, `${what} station (at)`);
@@ -77,7 +81,7 @@ function resolveStationMm(
     const dist = lengthMm(spec.fromEnd, `${what} offset from end (fromEnd)`);
     const station = Math.round((totalMm - dist) * 1000) / 1000;
     if (!(station > 0 && station < totalMm)) {
-      throw new ScriptRunError(`${what} fromEnd (${Math.round(dist)} mm) falls outside segment ${seg.id} (length ${Math.round(totalMm)} mm).`);
+      throw new ScriptRunError(`${what} fromEnd (${lengthText(dist, units)}) falls outside segment ${seg.id} (length ${lengthText(totalMm, units)}).`);
     }
     return station;
   }
@@ -766,7 +770,7 @@ export const mechanical = {
       }
       const sys = m.elements[seg.systemId];
       const systemKind: SystemKind = sys?.kind === "mep_system" ? sys.systemKind : "supply_air";
-      const atMm = resolveStationMm(seg, spec, "mechanical.placeDamper");
+      const atMm = resolveStationMm(seg, spec, "mechanical.placeDamper", unitSystemOf(m));
 
       const built = spec.typeId
         ? {
@@ -815,7 +819,7 @@ export const mechanical = {
       if (seg?.kind !== "run_segment") {
         throw new ScriptRunError(`"${spec.segment}" is not a straight run segment in the working model.`);
       }
-      const atMm = resolveStationMm(seg, spec, "mechanical.placeAccessory");
+      const atMm = resolveStationMm(seg, spec, "mechanical.placeAccessory", unitSystemOf(m));
 
       if (spec.family && !spec.typeId) {
         const accessoryId = spec.id ?? ctx.id("macc");

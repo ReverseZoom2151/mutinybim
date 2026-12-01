@@ -1,5 +1,6 @@
 // Frozen copy of the kernel before the network index (as of commit b91b54f24). Equivalence reference for
 // __tests__/scale-equivalence.test.ts and scripts/bench-heavy.ts only; never imported by src.
+import { fineLengthText, lengthText, unitSystemOf } from "../../src/display-units";
 import { distance, planWidth } from "../../src/geometry";
 import { connectorPoint, segmentLength } from "./model";
 import { findDisconnected } from "./topology";
@@ -32,7 +33,7 @@ export function validateModel(model: ModelState): ValidationIssue[] {
     if (distance(pa, pb) > settings.connectorToleranceMm) {
       issues.push({
         code: "disconnected",
-        message: `Connection ${c.id} is open by ${distance(pa, pb).toFixed(1)} mm`,
+        message: `Connection ${c.id} is open by ${fineLengthText(distance(pa, pb), unitSystemOf(settings))}`,
         elementIds: [c.a.elementId, c.b.elementId],
       });
     }
@@ -78,7 +79,7 @@ export function validateModel(model: ModelState): ValidationIssue[] {
       if (el.s < settings.tapEndClearanceMm || el.s > len - settings.tapEndClearanceMm) {
         issues.push({
           code: "outside_host",
-          message: `${el.id} is within ${settings.tapEndClearanceMm} mm of the end of ${host.id}`,
+          message: `${el.id} is within ${lengthText(settings.tapEndClearanceMm, unitSystemOf(settings))} of the end of ${host.id}`,
           elementIds: [el.id, host.id],
         });
       }
@@ -103,7 +104,7 @@ export function validateModel(model: ModelState): ValidationIssue[] {
       if (prev && cur && cur.s - prev.s < settings.minTapSpacingMm) {
         issues.push({
           code: "tap_spacing",
-          message: `${prev.id} and ${cur.id} are closer than ${settings.minTapSpacingMm} mm on ${hostId}`,
+          message: `${prev.id} and ${cur.id} are closer than ${lengthText(settings.minTapSpacingMm, unitSystemOf(settings))} on ${hostId}`,
           elementIds: [prev.id, cur.id],
         });
       }

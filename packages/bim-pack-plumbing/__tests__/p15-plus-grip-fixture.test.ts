@@ -25,7 +25,7 @@ describe("the + grip on a closet (plumbing add-on only)", () => {
       expect(answer.candidates.map((c) => c.sourceId)).toEqual(["san-s1"]);
       const nearest = answer.candidates[0];
       if (!nearest) throw new Error("no candidate");
-      expect(nearest.note).toMatch(/, 3 ft$/);
+      expect(nearest.note).toMatch(/, 3'-0"$/);
       const plan = connectToSource(m.head, { elementId: asElementId("wc-1") }, nearest, "grip1");
       if (!plan.ok) throw new Error(plan.reason);
       const before = m.log.length;

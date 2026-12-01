@@ -1,4 +1,4 @@
-import type { Dim, ParamDef, PartConnector, PartTypeDefinition, SymbolPrimitive, LibraryEntry } from "@permitzip/bim-kernel";
+import type { ClearanceZone, Dim, ParamDef, PartConnector, PartTypeDefinition, SymbolPrimitive, LibraryEntry } from "@permitzip/bim-kernel";
 
 /**
  * Starter electrical types beyond the receptacle, junction box, 208 V panel and
@@ -50,6 +50,21 @@ const CABINET: Pick<PartTypeDefinition, "geometry" | "symbol"> = {
     { kind: "rect", center: [0, { param: "depth", scale: 0.75 }], size: [p("width"), { param: "depth", scale: 0.5 }], fill: "solid", pen: "medium" },
   ],
 };
+
+/** NEC 110.26(A)(1) working space in front of a panelboard or switchboard: 36 in. deep (42 in. at 480 V), 30 in. or the cabinet's width, 78 in. high. */
+function workingSpace(voltage: number, widthIn: number): ClearanceZone {
+  return {
+    id: "working_space",
+    name: "NEC 110.26 WORKING SPACE",
+    purpose: "working_space",
+    face: "left",
+    depth: (voltage >= 480 ? 42 : 36) * IN,
+    width: widthIn < 30 ? 30 * IN : p("width"),
+    height: 78 * IN,
+    fromFloor: true,
+    cite: "NEC 110.26(A)(1)",
+  };
+}
 
 /** ANSI/NEC paper-scaled wall-mounted duplex receptacle: prongs start flush at the wall face (y = 0) and extend into the room (+Y) through the masked circle. */
 function duplexSymbol(subscript?: string): SymbolPrimitive[] {
@@ -249,19 +264,7 @@ export function electricalStarterTypes(version: string): LibraryEntry[] {
         ],
         connectors: [power("feeder", p("height"), p("voltage"), 3, 0)],
         ...CABINET,
-        clearances: [
-          {
-            id: "working_space",
-            name: "NEC 110.26 WORKING SPACE",
-            purpose: "working_space",
-            face: "left",
-            depth: (typeValues.voltage >= 480 ? 42 : 36) * IN,
-            width: size[0] < 30 ? 30 * IN : p("width"),
-            height: 78 * IN,
-            fromFloor: true,
-            cite: "NEC 110.26(A)(1)",
-          },
-        ],
+        clearances: [workingSpace(typeValues.voltage, size[0])],
         tagFields: ["panel_name"],
         source: source(version),
       },
@@ -367,6 +370,7 @@ function distributionTypes(version: string): LibraryEntry[] {
       instanceParams: [text("panel_name", "Panel name"), num("aic", "Short-circuit rating", "a", 10000), text("mounting", "Mounting")],
       connectors: [power("feeder", p("height"), p("voltage"), phases === "3" ? 3 : 2, 0)],
       ...CABINET,
+      clearances: [workingSpace(voltage, size[0])],
       tagFields: ["panel_name"],
       source: source(version),
     },

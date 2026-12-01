@@ -1,4 +1,4 @@
-import { buildSheetSceneFor, executeCommand, layoutSheet, sheetDrawingArea, sheetViewportOverhangs, type Command, type ExecuteOk, type SheetScene, type Viewport } from "../src";
+import { buildSheetSceneFor, executeCommand, layoutSheet, paperSizeText, sheetDrawingArea, sheetViewportOverhangs, type Command, type ExecuteOk, type SheetScene, type Viewport } from "../src";
 import { referenceBuilding, type Building } from "./fixtures/electrical-building";
 
 /**
@@ -95,7 +95,7 @@ describe("resizing a live diagram's viewport (#41)", () => {
     const r = executeCommand(b.head, { type: "resize_viewport", viewportId: "vp-sld", size: { x: 12 * IN, y: 8 * IN }, center: { x: 13 * IN, y: 10 * IN } });
     // Old code forced the crop on and centred it on the 10 x 8 ft default window, so the clip missed the diagram.
     expect(r.ok).toBe(false);
-    if (!r.ok) expect(r.error.message).toBe(`"E-701 One-line" is a live diagram: its frame is as big as what it draws (${(vp.size.x / IN).toFixed(1)} x ${(vp.size.y / IN).toFixed(1)} in), like a schedule. Move it, or change what it draws (hints: orientation, hidden, roots) to change its size.`);
+    if (!r.ok) expect(r.error.message).toBe(`"E-701 One-line" is a live diagram: its frame is as big as what it draws (${paperSizeText(vp.size.x, vp.size.y)}), like a schedule. Move it, or change what it draws (hints: orientation, hidden, roots) to change its size.`);
     expectDiagramOnPaper(b);
   });
 
@@ -136,7 +136,7 @@ describe("a viewport frame bigger than the sheet's drawing area is reported", ()
     // 60 x 40 ft at 1/2" = 1'-0" (scale 24): 720 / 24 = 30 in by 480 / 24 = 20 in, centred at 18 in, so it spans 3 to 33 in across.
     // The drawing area: x 0.5 in border + 6 mm to 36 in − 0.5 in − 100 mm title block − 6 mm = 18.7 to 795.7 mm (30.6 in wide, right edge 31.3 in);
     // y 18.7 to 590.9 mm (22.5 in). 33 in > 31.3 in, so it overhangs on the right.
-    const message = 'Viewport "Big detail" on sheet M-101 is 30.0 x 20.0 in and runs past the sheet\'s drawing area (inside the border, left of the title block: 30.6 x 22.5 in on a 36.0 x 24.0 in sheet), so part of it falls outside the border or under the title block. Move it, resize it (crop), use a smaller scale, or a bigger title block.';
+    const message = 'Viewport "Big detail" on sheet M-101 is 30" x 20" and runs past the sheet\'s drawing area (inside the border, left of the title block: 30 9/16" x 22 1/2" on a 36" x 24" sheet), so part of it falls outside the border or under the title block. Move it, resize it (crop), use a smaller scale, or a bigger title block.';
     expect(r.summary).toEqual([message]);
     expect(sheetViewportOverhangs(b.head, "s-m101").map((o) => o.message)).toEqual([message]);
   });
