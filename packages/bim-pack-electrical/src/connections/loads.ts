@@ -1,4 +1,4 @@
-import { paramValue, resolveConnectors, type BimElement, type PartInstance, type PartTypeElement, connectionTypeOf, partConnectionTypeName, type ServiceLink, type ElectricalLoadClass } from "@permitzip/bim-kernel";
+import { organizationOf, paramValue, phaseDemolishedOf, resolveConnectors, type BimElement, type PartInstance, type PartTypeElement, connectionTypeOf, partConnectionTypeName, type ServiceLink, type ElectricalLoadClass } from "@permitzip/bim-kernel";
 import { electricalFieldsOf } from "../catalog/connection-fields";
 import { electricalConnectorOf } from "./systems";
 import type { ElectricalRules } from "./rules";
@@ -71,6 +71,13 @@ export interface MemberLoad {
   readonly connectionType?: string;
   /** For a load from the motor tables: the basis and clauses. */
   readonly basis?: { readonly text: string; readonly cite: readonly string[] };
+  /** The device is demolished on this renovation: gone once the work is done, so it counts in no total (absent: it stays). */
+  readonly demolished?: true;
+}
+
+/** Demolished in some phase (the organization's reading of the element's phases): gone once the work is done. */
+export function isDemolished(elements: Elements, el: BimElement): boolean {
+  return el.phaseDemolished !== undefined && phaseDemolishedOf(organizationOf({ elements, connections: [] }), el) !== null;
 }
 
 /** A motor's VA from the code tables (430.248 / 430.250), supplied by the rules; null when the table has no such motor. */
@@ -124,8 +131,8 @@ function continuousOf(type: PartTypeElement, part: PartInstance): boolean | null
  */
 export function electricalLoadOf(elements: Elements, link: Pick<ServiceLink, "electrical">, member: { readonly elementId: string; readonly connector: string }, name: string, rules: Pick<ElectricalRules, "motorLoad" | "continuousByDefault"> = {}): MemberLoad {
   const motorLoad = rules.motorLoad;
-  const base = { elementId: member.elementId, connector: member.connector, name };
   const part = elements[member.elementId];
+  const base = { elementId: member.elementId, connector: member.connector, name, ...(part && isDemolished(elements, part) ? { demolished: true as const } : {}) };
   const type = part?.kind === "part" ? typeOf(elements, part) : null;
   if (part?.kind !== "part" || !type) return { ...base, va: 0, loadClass: "other", continuous: false, classFrom: "category", from: "none" };
   const connectors = resolveConnectors(type.definition, part.values).filter((c) => c.domain === "electrical");
