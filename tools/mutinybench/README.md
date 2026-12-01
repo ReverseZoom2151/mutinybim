@@ -31,7 +31,9 @@ For each request, and each repetition of it:
    If that fails, the run is a harness fault at stage `runner_health` and
    the agent isn't started.
 4. Starts the agent, which is a shell command, in an empty workspace folder,
-   with a time limit.
+   with a time limit. If the runner is stopped (Ctrl+C, a signal, or it
+   exits early), it stops every agent it started and everything that agent
+   started first, so a paid agent doesn't run on unwatched.
 5. Records every MCP message at the server, so the trace is the same whatever
    the agent is and does not depend on the agent logging its own calls.
 6. When the agent stops, or at the time limit, reads the model as it then is,
