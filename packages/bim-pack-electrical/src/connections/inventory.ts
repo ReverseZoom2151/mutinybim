@@ -75,8 +75,9 @@ export const inventoryMonoid: Monoid<Inventory> = {
   },
 };
 
-/** One member's load as an inventory, spread evenly over the phases its breaker poles sit on. */
+/** One member's load as an inventory, spread evenly over the phases its breaker poles sit on (a demolished member: nothing). */
 export function memberInventory(load: MemberLoad, phases: readonly number[]): Inventory {
+  if (load.demolished) return EMPTY_INVENTORY;
   if (load.va <= 0) return { ...EMPTY_INVENTORY, members: 1, unloaded: 1 };
   const perPhase: [number, number, number] = [0, 0, 0];
   const on = phases.length > 0 ? phases : [0];

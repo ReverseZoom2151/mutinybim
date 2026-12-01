@@ -19,16 +19,18 @@ import {
   checkScriptOutput,
   checkScriptSource,
   commandFields,
+  commandNamed,
   connectorEndTypesRecipe,
   evaluateClashReport,
   evaluateSelfClashes,
   kitUseWarnings,
   lintScript,
+  nearCommandNames,
+  nearTopicNames,
   parseScriptOutput,
   partTypeItemsFromRun,
   readsWarnings,
   runFailureWords,
-  searchCommands,
   searchReference,
   sliceAsModel,
   sliceModel,
@@ -89,6 +91,16 @@ export type ScriptToolHelpers = ScriptToolHost;
  */
 
 const json = (value: unknown): ToolResult => ({ content: [{ type: "text", text: stringifyToolJson(value) }] });
+
+/**
+ * A command's fields for bim_script_reference. The one-line fields say everything for most commands;
+ * when a nested shape had to be shortened, the concise TypeScript type comes too, not a raw JSON Schema tree.
+ */
+function commandAnswer(found: NonNullable<ReturnType<typeof commandFields>>): Record<string, unknown> {
+  const cut = found.fields.some((f) => f.includes("{…}") || /: unknown\b/.test(f));
+  return { command: found.type, from: found.from, fields: found.fields, ...(cut ? { type_shape: found.typeShape } : {}) };
+}
+
 const failure = (message: string): ToolResult => ({ content: [{ type: "text", text: message }], isError: true });
 
 const FIRM_SCOPE = "firm";
@@ -158,29 +170,56 @@ function nowMs(helpers: ScriptToolHost): number {
   return (helpers.now?.() ?? new Date()).getTime();
 }
 
-function readsProblemWords(issues: readonly { readonly path: PropertyKey[]; readonly message: string }[]): string {
-  return `reads isn't a script's reads: ${issues.map((i) => `${i.path.map(String).join(".") || "reads"} ${i.message}`).join("; ")}.`;
+type ReadsIssue = { readonly path: PropertyKey[]; readonly message: string };
+
+/** One reads problem by entry: `reads.partTypes[1] "bad id" isn't a part type id …`, with the value when it is a plain one. */
+function readsIssueWords(value: unknown, issue: ReadsIssue): string {
+  const where = `reads${issue.path.map((k) => (typeof k === "number" ? `[${k}]` : `.${String(k)}`)).join("")}`;
+  let at: unknown = issue.path.length > 0 ? value : undefined;
+  for (const k of issue.path) at = at !== null && typeof at === "object" ? (at as Record<PropertyKey, unknown>)[k] : undefined;
+  const shown = typeof at === "string" ? ` ${JSON.stringify(at.length > 60 ? `${at.slice(0, 60)}…` : at)}` : typeof at === "number" || typeof at === "boolean" ? ` ${String(at)}` : "";
+  return `${where}${shown}${/^[a-z]/.test(issue.message) ? " " : ": "}${issue.message}`;
 }
 
-/**
- * The reads a script declares, read from its source when they are written as
- * plain values (`reads: { levels: true, kinds: ["wall"] }`); null when they
- * aren't. The run still checks them against what the script really declares.
- */
-export function declaredReadsOf(source: string): ScriptReads | null {
+function readsProblemWords(value: unknown, issues: readonly ReadsIssue[]): string {
+  return `reads isn't a script's reads: ${issues.map((i) => readsIssueWords(value, i)).join("; ")}.`;
+}
+
+type DeclaredReads = { readonly reads: ScriptReads; readonly problem: null } | { readonly reads: null; readonly problem: string };
+
+/** The reads a script's text declares as plain values: valid, or what is wrong with them; null when they aren't plain values. */
+function readDeclaredReads(source: string): DeclaredReads | null {
   const literal = /\breads\s*:\s*(\{[^{}]*\})/.exec(source)?.[1];
   if (!literal) return null;
   const asJson = literal
     .replace(/'/g, '"')
     .replace(/([{,]\s*)([A-Za-z_]\w*)\s*:/g, '$1"$2":')
     .replace(/,\s*([}\]])/g, "$1");
+  let value: unknown;
   try {
-    const parsed = scriptReadsSchema.safeParse(JSON.parse(asJson));
-    return parsed.success ? parsed.data : null;
+    value = JSON.parse(asJson);
   } catch {
     // Not plain values (a variable, a spread): the caller asks for reads instead.
     return null;
   }
+  const parsed = scriptReadsSchema.safeParse(value);
+  if (parsed.success) return { reads: parsed.data, problem: null };
+  return { reads: null, problem: `The reads this script declares aren't valid: ${parsed.error.issues.map((i) => readsIssueWords(value, i)).join("; ")}. Fix it in the script's reads.` };
+}
+
+/**
+ * The reads a script declares, read from its source when they are written as
+ * plain values (`reads: { levels: true, kinds: ["wall"] }`); null when they
+ * aren't, or aren't valid (`declaredReadsProblem` says why). The run still
+ * checks them against what the script really declares.
+ */
+export function declaredReadsOf(source: string): ScriptReads | null {
+  return readDeclaredReads(source)?.reads ?? null;
+}
+
+/** What is wrong with the plain-value reads a script declares, entry by entry; null when they are valid or aren't plain values. */
+export function declaredReadsProblem(source: string): string | null {
+  return readDeclaredReads(source)?.problem ?? null;
 }
 
 type ScriptText =
@@ -191,11 +230,12 @@ type ScriptText =
 async function scriptText(store: ScriptPreviewStore | null, ownerId: string, arg: Exclude<ScriptArg, { key: string }>, now: number): Promise<ScriptText> {
   if ("source" in arg) {
     if (arg.reads === undefined) {
-      const declared = declaredReadsOf(arg.source);
-      return { ok: true, source: arg.source, reads: declared, readsProblem: declared ? null : "Give reads beside source: this script's reads couldn't be read from its text (they are plain values when they can be: reads: { levels: true }).", base: null, changed: false };
+      const declared = readDeclaredReads(arg.source);
+      if (declared) return { ok: true, source: arg.source, reads: declared.reads, readsProblem: declared.problem, base: null, changed: false };
+      return { ok: true, source: arg.source, reads: null, readsProblem: "Give reads beside source: this script's reads couldn't be read from its text (they are plain values when they can be: reads: { levels: true }).", base: null, changed: false };
     }
     const reads = scriptReadsSchema.safeParse(arg.reads);
-    return { ok: true, source: arg.source, reads: reads.success ? reads.data : null, readsProblem: reads.success ? null : readsProblemWords(reads.error.issues), base: null, changed: false };
+    return { ok: true, source: arg.source, reads: reads.success ? reads.data : null, readsProblem: reads.success ? null : readsProblemWords(arg.reads, reads.error.issues), base: null, changed: false };
   }
   if (!store) return { ok: false, message: NO_KEPT_SCRIPTS };
   const base = await readKeptScript(store, ownerId, arg.id, now);
@@ -205,7 +245,7 @@ async function scriptText(store: ScriptPreviewStore | null, ownerId: string, arg
   if (!replaced.ok) return { ok: false, message: replaced.message, scriptId: base.id };
   if (arg.reads !== undefined) {
     const reads = scriptReadsSchema.safeParse(arg.reads);
-    return { ok: true, source: replaced.source, reads: reads.success ? reads.data : null, readsProblem: reads.success ? null : readsProblemWords(reads.error.issues), base, changed: true };
+    return { ok: true, source: replaced.source, reads: reads.success ? reads.data : null, readsProblem: reads.success ? null : readsProblemWords(arg.reads, reads.error.issues), base, changed: true };
   }
   // A replacement that changes the reads the script declares changes the reads it runs with, when the kept reads were the declared ones.
   const before = declaredReadsOf(base.source);
@@ -711,7 +751,9 @@ function searchHits(query: string) {
   const found = searchReference(query).map((h) => {
     if (h.kind !== "function" && h.kind !== "recipe") return h;
     whole += 1;
-    return whole <= FULL_HITS ? h : { kind: h.kind, name: h.name, summary: h.summary, read: `bim_script_reference({ topic: "${h.name}" })` };
+    if (whole <= FULL_HITS) return h;
+    const options = h.kind === "function" && h.options ? { options: h.options } : {};
+    return { kind: h.kind, name: h.name, summary: h.summary, ...options, read: `bim_script_reference({ topic: "${h.name}" })` };
   });
   const q = query.toLowerCase();
   const sending = SENDING_WORDS.some((w) => q.includes(w)) ? [{ kind: "topic", name: SENDING_SCRIPTS.name, summary: SENDING_SCRIPTS.summary, read: `bim_script_reference({ topic: "${SENDING_SCRIPTS.name}" })` }] : [];
@@ -811,16 +853,16 @@ export function registerBimScriptTools(server: McpServer, helpers: ScriptToolHel
           return json({ example: x.name, title: x.title, builds: x.builds, run: "Send source as script.source to bim_run_script with the reads it declares; check, then apply.", source: x.source });
         }
         if (args.command) {
-          const found = commandFields(args.command);
+          const found = commandFields(commandNamed(args.command) ?? args.command);
           if (!found) {
             const query = args.command.replace(/_/g, " ");
-            const nearCommands = searchCommands(query, 6).map((c) => c.type);
+            const nearCommands = [...nearCommandNames(args.command, 6)];
             const nearTopics = searchReference(query, 6)
               .filter((h) => h.kind === "function" || h.kind === "recipe")
               .slice(0, 4)
               .map((h) => h.name);
             const hints = [
-              nearCommands.length ? `Near commands: ${nearCommands.join(", ")}.` : "",
+              nearCommands.length ? `Did you mean ${nearCommands.join(", ")}?` : "",
               nearTopics.length ? `Related kit functions/recipes: ${nearTopics.join(", ")}.` : "",
             ]
               .filter(Boolean)
@@ -829,23 +871,30 @@ export function registerBimScriptTools(server: McpServer, helpers: ScriptToolHel
               found: false,
               command: args.command,
               message: `ctx.edit has no command "${args.command}".${hints ? ` ${hints}` : ""} Search with bim_script_reference({ search }).`,
-              ...(nearCommands.length ? { near_commands: nearCommands } : {}),
+              ...(nearCommands.length ? { did_you_mean: nearCommands, near_commands: nearCommands } : {}),
               ...(nearTopics.length ? { near_topics: nearTopics } : {}),
             });
           }
-          // The one-line fields say everything for most commands; when a nested shape had to be shortened,
-          // attach the concise TypeScript type instead of a raw JSON Schema tree to keep context tight.
-          const cut = found.fields.some((f) => f.includes("{…}") || /: unknown\b/.test(f));
-          return json({ command: found.type, from: found.from, fields: found.fields, ...(cut ? { type_shape: found.typeShape } : {}) });
+          return json(commandAnswer(found));
         }
         if (args.topic) {
           const found = referenceTopic(args.topic);
+          // A command's own name sent as a topic (`lock_elements`) is that command: answer it, not its near spellings.
+          const asCommand = found ? null : commandFields(commandNamed(args.topic) ?? "");
+          if (asCommand) {
+            return json({ topic: args.topic, message: `"${args.topic}" is a ctx.edit command, not a kit function. Its fields follow.`, ...commandAnswer(asCommand) });
+          }
           if (!found) {
             const near = searchReference(args.topic, 5).map((h) => h.name);
+            const meant = nearTopicNames(args.topic, 5);
+            // A snake_case guess (`rotate_part`) is a command name sent as a topic: name the commands it meant first.
+            const commands = args.topic.includes("_") ? nearCommandNames(args.topic, 3) : [];
+            const didYouMean = [...new Set([...commands, ...meant])].slice(0, 6);
             return json({
               found: false,
               topic: args.topic,
-              message: `No function or recipe named "${args.topic}".${near.length ? ` Near: ${near.join(", ")}.` : ""} Search with bim_script_reference({ search }).`,
+              message: `No function or recipe named "${args.topic}".${didYouMean.length ? ` Did you mean ${didYouMean.join(", ")}?` : ""}${near.length ? ` Near: ${near.join(", ")}.` : ""} Search with bim_script_reference({ search }).`,
+              ...(didYouMean.length ? { did_you_mean: didYouMean } : {}),
               ...(near.length ? { near } : {}),
             });
           }
@@ -1121,6 +1170,7 @@ export function registerBimScriptTools(server: McpServer, helpers: ScriptToolHel
             ...body,
             apply_with: { tool: SCRIPT_APPLY_TOOL, args: { project_id: args.project_id, model_id: args.model_id, ...(args.level ? { level: args.level } : {}), ...(args.zone ? { zone: args.zone } : {}), base_revision: run.slice.revision, ...script, output_hash: got.hash, label: got.output.label, steps: got.output.steps, changes: body.changes, approval } },
             next: "Show the person what it does. To land it call bim_apply_output with apply_with.args unchanged; nothing changes until they click Approve, and one Undo removes it.",
+            ...(got.output.label === defaultLabel(got.output.steps) ? { label_hint: `The label is the kit's default "${got.output.label}". To name the change, call ctx.label("...") in the script and preview again; don't edit label in apply_with.args.` } : {}),
           });
         }
         const parts = partLines(got.output, got.check);
@@ -1188,8 +1238,8 @@ export function registerBimScriptTools(server: McpServer, helpers: ScriptToolHel
         const got = await checked(helpers, run);
         if ("stopped" in got) return json(stoppedBody(got.stopped, false, undefined, run.head));
         if ("refused" in got) return json({ status: "refused", message: clip(got.refused), kernel_code: got.kernel_code, element_ids: got.element_ids, ...blockingDecisionFields(got.refused, run.head), nothing_changed: true });
-        const stale = mismatch(args, got, run);
-        if (stale) return json({ status: "stale_preview", message: stale, nothing_changed: true, next: "Run bim_run_script again and show the person the new preview." });
+        const differs = mismatch(args, got, run);
+        if (differs) return json({ ...differs, nothing_changed: true });
         if (got.output.kind !== "edits") return json({ status: "refused", message: "This script makes part types; save them with bim_save_part_type.", nothing_changed: true });
         const [batch] = got.output.batches;
         if (!batch || got.output.batches.length !== 1) return json({ status: "refused", message: "One result lands as one undo step of at most 500 steps; split the work.", nothing_changed: true });
@@ -1240,7 +1290,7 @@ export function registerBimScriptTools(server: McpServer, helpers: ScriptToolHel
         if (got.output.kind !== "part_types") return json({ status: "refused", message: "This script makes edits; land them with bim_apply_output.", nothing_changed: true });
         if (got.hash !== args.output_hash) return json({ status: "stale_preview", message: "The script's output now differs from the preview, so nothing was saved.", nothing_changed: true });
         const parts = partRows(got.output);
-        if (canonicalJson(parts) !== canonicalJson(args.parts)) return json({ status: "stale_preview", message: "The parts named in this call aren't the ones the script makes, so nothing was saved.", nothing_changed: true });
+        if (canonicalJson(parts) !== canonicalJson(args.parts)) return json({ status: "refused", message: `parts differs from the preview's ${clip(JSON.stringify(parts))}, so nothing was saved.`, nothing_changed: true, next: SEND_UNCHANGED });
         if (!got.check.ok) return json({ status: "refused", message: "The parts don't pass the kit's checks.", checks: checkLines(got.check), nothing_changed: true });
         const advisoryWarnings = got.check.kind === "part_types" ? got.check.types.flatMap((t) => t.warnings.map((w) => `${t.typeId}: ${w}`)) : [];
         const warningSuffix = advisoryWarnings.length > 0 ? ` (${advisoryWarnings.length} advisory connector warning${advisoryWarnings.length === 1 ? "" : "s"})` : "";
@@ -1348,7 +1398,8 @@ async function applyOutsideOutput(helpers: ScriptToolHelpers, extra: unknown, ar
   }
   if ("refused" in verdict.change) return json({ status: "refused", message: verdict.change.refused, kernel_code: verdict.change.kernel_code, element_ids: verdict.change.element_ids, ...blockingDecisionFields(verdict.change.refused, verdict.head), nothing_changed: true });
   const s = verdict.change.summary;
-  if (output.label !== args.label || output.steps !== args.steps || s.creates !== args.changes.creates || s.edits !== args.changes.edits || s.deletes !== args.changes.deletes) return json({ status: "refused", message: "What this call says it does isn't what the output does.", nothing_changed: true });
+  const differs = differingFields(args, output.label, output.steps, s);
+  if (differs.length > 0) return json({ status: "refused", message: `What this call says it does isn't what the output does: ${differs.join("; ")}.`, nothing_changed: true });
   const revision = args.base_revision;
   const declined = await ask({ ...editsProposal(args, output.label, verdict.change), tier: "ask_every_time" });
   if (declined) return declined;
@@ -1369,13 +1420,38 @@ function editsProposal(args: ModelArgs, label: string, change: ScriptChangeRepor
 }
 
 
-/** Why an approved call no longer matches its preview, or null. */
-function mismatch(args: { output_hash: string; label: string; steps: number; changes: { creates: number; edits: number; deletes: number }; approval: string; base_revision: number }, got: Checked, run: RunOnModel): string | null {
-  if (run.slice.revision !== args.base_revision) return `The model is at Rev ${run.slice.revision}; the preview read Rev ${args.base_revision}.`;
-  if (got.hash !== args.output_hash) return "The script's output now differs from the preview.";
+/** The label the kit gives a result whose script never called ctx.label. */
+function defaultLabel(steps: number): string {
+  return `${steps} edit${steps === 1 ? "" : "s"} by script`;
+}
+
+const SEND_UNCHANGED = "Send the preview's apply_with.args unchanged; there is no need to run the script again.";
+
+/** Each field of the call that differs from what the result does, named with the preview's value. */
+function differingFields(args: { label: string; steps: number; changes: { creates: number; edits: number; deletes: number } }, label: string, steps: number, s: { creates: number; edits: number; deletes: number }): string[] {
+  const out: string[] = [];
+  if (label !== args.label) out.push(`label differs from the preview's ${JSON.stringify(label)}`);
+  if (steps !== args.steps) out.push(`steps differs from the preview's ${steps}`);
+  for (const key of ["creates", "edits", "deletes"] as const) if (s[key] !== args.changes[key]) out.push(`changes.${key} differs from the preview's ${s[key]}`);
+  return out;
+}
+
+/**
+ * Why an approved call doesn't land, or null. The model moving or the
+ * script's output changing is a stale preview: run it again. A field of the
+ * call itself that differs from the preview (label, steps, changes,
+ * approval) is refused and named: send apply_with.args unchanged.
+ */
+function mismatch(args: { output_hash: string; label: string; steps: number; changes: { creates: number; edits: number; deletes: number }; approval: string; base_revision: number }, got: Checked, run: RunOnModel): { status: "stale_preview" | "refused"; message: string; next: string } | null {
+  const rerun = "Run bim_run_script again and show the person the new preview.";
+  if (run.slice.revision !== args.base_revision) return { status: "stale_preview", message: `The model is at Rev ${run.slice.revision}; the preview read Rev ${args.base_revision}.`, next: rerun };
+  if (got.hash !== args.output_hash) return { status: "stale_preview", message: "The script's output now differs from the preview.", next: rerun };
   if (got.output.kind !== "edits") return null;
-  const s = got.change.summary;
-  if (got.output.label !== args.label || got.output.steps !== args.steps || s.creates !== args.changes.creates || s.edits !== args.changes.edits || s.deletes !== args.changes.deletes) return "What this call says it does isn't what the script does.";
-  if (args.approval === "session_allowed" && got.change.tier.tier !== "session_allowed") return `This result needs the person's approval each time (${got.change.tier.tier === "ask_every_time" ? got.change.tier.reasons.join(" ") : ""}); call again with approval: ask_every_time.`;
+  const differs = differingFields(args, got.output.label, got.output.steps, got.change.summary);
+  if (differs.length > 0) {
+    const orLabel = differs.some((d) => d.startsWith("label ")) ? ", or set the label in the script with ctx.label(...)" : "";
+    return { status: "refused", message: `${differs.join("; ")}; send apply_with.args unchanged${orLabel}.`, next: SEND_UNCHANGED };
+  }
+  if (args.approval === "session_allowed" && got.change.tier.tier !== "session_allowed") return { status: "refused", message: `approval differs from the preview's "ask_every_time": this result needs the person's approval each time (${got.change.tier.tier === "ask_every_time" ? got.change.tier.reasons.join(" ") : ""}); call again with approval: ask_every_time.`, next: SEND_UNCHANGED };
   return null;
 }
