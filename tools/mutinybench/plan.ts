@@ -88,19 +88,20 @@ export function runKeys(requests: readonly BenchRequest[], repeat: number): RunK
 /**
  * What is on disk for one run: nothing; a finished run (its summary was
  * written, which is the last thing a run does); a finished run that was a
- * harness fault; or a folder with no summary (the runner was stopped midway).
+ * harness fault or met the environment's fault (the script runner didn't
+ * start); or a folder with no summary (the runner was stopped midway).
  */
 export type RunState = "missing" | "finished" | "faulted" | "interrupted";
 
 export function classifyRun(files: readonly string[] | null, summary: { readonly attribution?: unknown } | null): RunState {
   if (files === null) return "missing";
   if (!files.includes("summary.json") || summary === null) return "interrupted";
-  return summary.attribution === "harness_fault" ? "faulted" : "finished";
+  return summary.attribution === "harness_fault" || summary.attribution === "environment" ? "faulted" : "finished";
 }
 
 export type RunAction = "run" | "skip" | "restart";
 
-/** A finished run is skipped. A missing one runs. An interrupted or harness-faulted one is archived and run again. */
+/** A finished run is skipped. A missing one runs. An interrupted, harness-faulted or environment-faulted one is archived and run again. */
 export function actionFor(state: RunState): RunAction {
   if (state === "finished") return "skip";
   return state === "missing" ? "run" : "restart";

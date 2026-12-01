@@ -9,7 +9,8 @@ import { LOCAL_RUNS_WHERE, createLocalHost, serveHttp, startInMemoryModelServer 
 import { localToolPacks } from "@permitzip/bim-mcp-packs";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { runScriptThroughTools, toolBody, type ToolBody } from "./script-flow";
+import { HEALTH_SCRIPT, runnerHealthVerdict } from "./attribution";
+import { declaredReads, runScriptThroughTools, toolBody, type ToolBody } from "./script-flow";
 import type { WireMessage } from "./wire";
 
 /**
@@ -25,7 +26,20 @@ export interface Session {
   readonly url: string;
   /** The model as committed right now. */
   head(): Promise<ModelState>;
+  /**
+   * Previews a trivial read-only script on the run's model through a
+   * connection the trace doesn't record, to prove the script runner starts.
+   * Changes nothing.
+   */
+  checkRunner(): Promise<RunnerHealth>;
   close(): Promise<void>;
+}
+
+export interface RunnerHealth {
+  readonly ok: boolean;
+  readonly status: string;
+  readonly message: string;
+  readonly ms: number;
 }
 
 export interface SessionOptions {
@@ -74,15 +88,29 @@ function makeServers(options: SessionOptions) {
   const host = createLocalHost({ server: models, repoRoot: options.repoRoot, approve: options.approve });
   const instructions = instructionsFor(options.model.modelId, options.approve);
   let sessions = 0;
+  const untapped = (families: readonly string[] = []): McpServer =>
+    createBimToolServer({ host, schemas: LOCAL_SCHEMAS, runsWhere: LOCAL_RUNS_WHERE, instructions, families, packs: [localToolPacks(host, options.filesDir)] });
   const make = (families: readonly string[] = []): McpServer => {
-    const server = createBimToolServer({ host, schemas: LOCAL_SCHEMAS, runsWhere: LOCAL_RUNS_WHERE, instructions, families, packs: [localToolPacks(host, options.filesDir)] });
+    const server = untapped(families);
     return options.onWire ? tapped(server, ++sessions, options.onWire) : server;
   };
-  return { models, make };
+  return { models, make, untapped };
+}
+
+/** A client joined in this process (no HTTP) to a server that `onWire` doesn't see. */
+async function withClient<T>(server: McpServer, work: (client: Client) => Promise<T>): Promise<T> {
+  const client = new Client({ name: "mutinybench-runner", version: "1.0.0" });
+  try {
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(b), client.connect(a)]);
+    return await work(client);
+  } finally {
+    await client.close();
+  }
 }
 
 export async function startSession(options: SessionOptions): Promise<Session> {
-  const { models, make } = makeServers(options);
+  const { models, make, untapped } = makeServers(options);
   await models.seed(JSON.parse(JSON.stringify(options.model)) as ModelState);
   const http = await serveHttp(make, { port: 0, host: "127.0.0.1", families: TOOL_FAMILIES });
   const modelId = options.model.modelId;
@@ -92,6 +120,13 @@ export async function startSession(options: SessionOptions): Promise<Session> {
       const model = await models.head(modelId);
       if (!model) throw new Error(`The model server has no model ${modelId}.`);
       return model;
+    },
+    async checkRunner() {
+      const t0 = Date.now();
+      const body = await withClient(untapped(), async (client) =>
+        toolBody(await client.callTool({ name: "bim_run_script", arguments: { model_id: modelId, script: { source: HEALTH_SCRIPT, reads: declaredReads(HEALTH_SCRIPT) } } }, undefined, { timeout: 120_000 })),
+      );
+      return { ...runnerHealthVerdict(body), ms: Date.now() - t0 };
     },
     async close() {
       await http.close();
@@ -104,13 +139,9 @@ export async function startSession(options: SessionOptions): Promise<Session> {
 async function withLocalClient<T>(options: SessionOptions, work: (client: Client, head: () => Promise<ModelState | null>) => Promise<T>): Promise<T> {
   const { models, make } = makeServers(options);
   await models.seed(JSON.parse(JSON.stringify(options.model)) as ModelState);
-  const client = new Client({ name: "mutinybench-runner", version: "1.0.0" });
   try {
-    const [a, b] = InMemoryTransport.createLinkedPair();
-    await Promise.all([make().connect(b), client.connect(a)]);
-    return await work(client, () => models.head(options.model.modelId));
+    return await withClient(make(), (client) => work(client, () => models.head(options.model.modelId)));
   } finally {
-    await client.close();
     await models.close();
   }
 }

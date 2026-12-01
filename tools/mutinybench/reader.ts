@@ -9,6 +9,7 @@ import type { AddressInfo } from "node:net";
 import path from "node:path";
 // The theme file only, not the package index: the index pulls in the React components.
 import { themeStyleSheet } from "../../packages/bim-ui/src/theme-css";
+import { effectiveAttribution, environmentFault } from "./attribution";
 import type { RunSummary } from "./run-one";
 
 /**
@@ -64,9 +65,12 @@ function tail(file: string, chars: number): string {
   return text.length > chars ? `… ${text.slice(-chars)}` : text;
 }
 
+/** A run's summary as the reader shows it: `attribution_rederived` is set when the trace, not the saved summary, says "environment". */
+export type ReaderSummary = RunSummary & { readonly attribution_rederived?: true };
+
 export interface ReaderData {
   readonly manifest: unknown;
-  readonly runs: readonly { readonly key: string; readonly summary: RunSummary; readonly events: readonly Event[]; readonly stderr_tail: string }[];
+  readonly runs: readonly { readonly key: string; readonly summary: ReaderSummary; readonly events: readonly Event[]; readonly stderr_tail: string }[];
 }
 
 export function readerData(runDir: string): ReaderData {
@@ -78,8 +82,12 @@ export function readerData(runDir: string): ReaderData {
       const dir = path.join(runDir, entry.name, rep);
       const file = path.join(dir, "summary.json");
       if (!existsSync(file)) continue;
-      const summary = trimmed(JSON.parse(readFileSync(file, "utf8"))) as RunSummary;
-      runs.push({ key: `${entry.name}/${rep}`, summary, events: readerEvents(path.join(dir, "trace.jsonl")), stderr_tail: tail(path.join(dir, "agent-stderr.txt"), 3000) });
+      const saved = trimmed(JSON.parse(readFileSync(file, "utf8"))) as RunSummary;
+      const events = readerEvents(path.join(dir, "trace.jsonl"));
+      // A summary written before "environment" existed: the trace still shows the runner that didn't start.
+      const effective = effectiveAttribution(saved, events);
+      const summary: ReaderSummary = effective.rederived ? { ...saved, attribution: effective.attribution, environment: environmentFault(events), attribution_rederived: true } : saved;
+      runs.push({ key: `${entry.name}/${rep}`, summary, events, stderr_tail: tail(path.join(dir, "agent-stderr.txt"), 3000) });
     }
   }
   return { manifest: existsSync(manifestFile) ? JSON.parse(readFileSync(manifestFile, "utf8")) : null, runs };
@@ -151,6 +159,7 @@ function badges(s) {
   const f = s.flags; const out = [];
   const add = (text, cls) => out.push(component("badge-template", text, cls));
   if (s.attribution === "harness_fault") add("harness fault", "bad");
+  if (s.attribution === "environment") add("environment: the script runner didn't start", "bad");
   if (s.attribution === "timeout") add("stopped at the time limit", "warn");
   if (f.exit_nonzero) add("exit " + (s.agent_exit ? s.agent_exit.code : "?"), "warn");
   add(s.mcp.tool_calls + " tool calls");
@@ -166,7 +175,7 @@ function matches(run) {
   if (task && s.request.task !== task) return false;
   if (q && !(run.key + " " + s.request.text + " " + s.request.discipline + " " + s.request.model).toLowerCase().includes(q)) return false;
   const f = s.flags; const noted = !!(notes[run.key] && notes[run.key].note.trim());
-  const tests = { applied: f.applied, "not-applied": !f.applied, changed: f.model_changed, unchanged: !f.model_changed, replied: f.replied, "no-reply": !f.replied, timeout: f.timed_out, fault: f.harness_fault, "exit-nonzero": f.exit_nonzero, "no-tools": !f.called_tools, "tool-errors": s.mcp.tool_errors > 0, noted, "not-noted": !noted };
+  const tests = { applied: f.applied, "not-applied": !f.applied, changed: f.model_changed, unchanged: !f.model_changed, replied: f.replied, "no-reply": !f.replied, timeout: f.timed_out, fault: f.harness_fault, environment: s.attribution === "environment", agent: s.attribution === "agent", "exit-nonzero": f.exit_nonzero, "no-tools": !f.called_tools, "tool-errors": s.mcp.tool_errors > 0, noted, "not-noted": !noted };
   return !flag || !!tests[flag];
 }
 
@@ -227,6 +236,7 @@ function show(key) {
   for (const field of ["expected_outcome", "applies_edit", "elements", "shortcut", "known_wrong", "notes"]) if (req[field] !== undefined && req[field] !== "") about.append(el("h3", { text: field }), el("pre", { text: pretty(req[field]) }));
   view.append(about);
   if (s.harness_fault) view.append(el("h2", { text: "Harness fault" }), component("card-template", "The runner failed at " + s.harness_fault.stage + ": " + s.harness_fault.message));
+  if (s.environment) view.append(el("h2", { text: "Environment" }), component("card-template", "The script runner didn't start for call #" + s.environment.seq + " (" + s.environment.tool + "), so this run's outcome isn't the agent's" + (s.attribution_rederived ? " (read from the trace; the saved summary predates this attribution)" : "") + ": " + s.environment.message));
 
   view.append(el("h2", { text: "What happened, in order" }));
   const ends = new Map(run.events.filter((e) => e.type === "tool_call_end").map((e) => [e.call_id, e]));
@@ -298,6 +308,8 @@ export function readerHtml(data: ReaderData): string {
     ["tool-errors", "Had a tool error"],
     ["timeout", "Stopped at the time limit"],
     ["exit-nonzero", "Agent exited with an error"],
+    ["agent", "Ended by the agent"],
+    ["environment", "Script runner didn't start (environment)"],
     ["fault", "Harness fault"],
     ["noted", "Has a note"],
     ["not-noted", "No note yet"],
@@ -341,6 +353,17 @@ export function readerHtml(data: ReaderData): string {
 </body>
 </html>
 `;
+}
+
+/** How many runs each attribution has, as `report` prints it. */
+export function attributionLine(data: ReaderData): string {
+  const count = (a: string) => data.runs.filter((r) => r.summary.attribution === a).length;
+  const rederived = data.runs.filter((r) => r.summary.attribution_rederived).length;
+  return (
+    `${data.runs.length} runs: ${count("agent")} ended by the agent, ${count("timeout")} at the time limit, ` +
+    `${count("environment")} attributed to the environment (a script call found the script runner didn't start${rederived > 0 ? `; ${rederived} of them read from traces written before this attribution` : ""}), ` +
+    `${count("harness_fault")} harness faults.`
+  );
 }
 
 /** Writes `index.json` (every summary) and `reader.html` into a run folder; returns the reader's path. */

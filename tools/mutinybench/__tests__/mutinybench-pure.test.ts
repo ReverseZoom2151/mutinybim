@@ -1,6 +1,7 @@
 /**
  * @jest-environment node
  */
+import { attributionOf, effectiveAttribution, environmentFault, isRunnerStartFailure, runnerHealthVerdict } from "../attribution";
 import { DEFAULT_PROMPT_TEMPLATE, agentEnv, quoteArg, readAgentReport, renderCommand, renderPrompt, type AgentVars } from "../command";
 import { diffFingerprints, fingerprintElement, fingerprintModel, stableJson } from "../fingerprint";
 import { actionFor, classifyRun, parseRequestSet, parseRunArgs, planRuns, resumeProblems, runKeys, selectRequests, type RunIdentity } from "../plan";
@@ -143,6 +144,8 @@ describe("the plan", () => {
     expect(classifyRun(["trace.jsonl", "summary.json"], { attribution: "agent" })).toBe("finished");
     expect(classifyRun(["trace.jsonl", "summary.json"], { attribution: "timeout" })).toBe("finished");
     expect(classifyRun(["trace.jsonl", "summary.json"], { attribution: "harness_fault" })).toBe("faulted");
+    // The script runner didn't start: the run says nothing about the agent, so resume runs it again.
+    expect(classifyRun(["trace.jsonl", "summary.json"], { attribution: "environment" })).toBe("faulted");
     expect((["missing", "finished", "faulted", "interrupted"] as const).map(actionFor)).toEqual(["run", "skip", "restart", "restart"]);
 
     const keys = runKeys(set.slice(0, 2), 2);
@@ -299,5 +302,65 @@ describe("small helpers", () => {
     expect(html).toContain("\\u003c/script>\\u003cb>x");
     expect(html).toContain("--mutiny-surface");
     expect(html.match(/#[0-9a-fA-F]{6}\b/g)?.every((hex) => html.indexOf(hex) < html.indexOf("*{box-sizing"))).toBe(true);
+  });
+});
+
+describe("who a run belongs to", () => {
+  // The words the tool server sent in full-sonnet-1 when the script process never started (Windows 0xC0000142).
+  const startFailure = {
+    status: "stopped",
+    code: "runner_error",
+    message:
+      "The script couldn't be run here: the script process exited 3221225794 before answering. It ended before it was ready, so the script machine didn't start. That is the script machine, not a mistake in the script, so don't rewrite the script: run it once more as it is, and if it fails the same way tell the person.",
+  };
+  const end = (seq: number, name: string, result: unknown) => ({ type: "tool_call_end", seq, call_id: `1:${seq}`, name, result });
+
+  test("the runner's start failure is told apart from other runner errors and from script errors", () => {
+    expect(isRunnerStartFailure(startFailure)).toBe(true);
+    expect(isRunnerStartFailure({ status: "stopped", code: "runner_error", message: "The script couldn't be run here: the script process printed something that isn't a result" })).toBe(false);
+    expect(isRunnerStartFailure({ status: "stopped", code: "script_error", message: "It ended before it was ready" })).toBe(false);
+    expect(isRunnerStartFailure({ status: "previewed" })).toBe(false);
+    expect(isRunnerStartFailure("exited before it was ready")).toBe(false);
+  });
+
+  test("the health check passes only when the trivial script ran and reported", () => {
+    expect(runnerHealthVerdict({ status: "reported", report: { runner_health: { levels: 2 } } })).toEqual({ ok: true, status: "reported", message: "" });
+    const down = runnerHealthVerdict(startFailure);
+    expect(down.ok).toBe(false);
+    expect(down.message).toMatch(/^the script runner didn't start: The script couldn't be run here/);
+    expect(runnerHealthVerdict({ status: "stopped", code: "script_error", message: "ctx.model.levels is not a function" })).toMatchObject({ ok: false, message: "the trivial script answered stopped (script_error): ctx.model.levels is not a function" });
+    expect(runnerHealthVerdict({ message: "Unknown tool" }).ok).toBe(false);
+  });
+
+  test("a run whose script call met the start failure is the environment's, not the agent's", () => {
+    const events = [
+      { type: "tool_call_start", seq: 1, name: "bim_query_model" },
+      end(1, "bim_query_model", startFailure),
+      end(2, "bim_check_output", { status: "checked", findings: [] }),
+      end(3, "bim_run_script", { status: "stopped", code: "script_error", message: "x is not defined" }),
+      end(4, "bim_run_script", startFailure),
+      end(5, "bim_run_script", startFailure),
+    ];
+    expect(environmentFault(events)).toEqual({ tool: "bim_run_script", seq: 4, message: startFailure.message.slice(0, 400) });
+    // A tool that runs no script doesn't count, whatever it says.
+    expect(environmentFault(events.slice(0, 4))).toBeNull();
+    expect(environmentFault([end(1, "bim_check_output", startFailure)])).toMatchObject({ tool: "bim_check_output", seq: 1 });
+    // The apply runs the script again: full-sonnet-1 RJ-21 previewed fine and both applies met the runner down.
+    expect(environmentFault([end(10, "bim_run_script", { status: "previewed" }), end(11, "bim_apply_output", startFailure)])).toMatchObject({ tool: "bim_apply_output", seq: 11 });
+  });
+
+  test("a harness fault wins, then the environment, then the time limit", () => {
+    expect(attributionOf({ harnessFault: false, environment: false, timedOut: false })).toBe("agent");
+    expect(attributionOf({ harnessFault: false, environment: false, timedOut: true })).toBe("timeout");
+    expect(attributionOf({ harnessFault: false, environment: true, timedOut: true })).toBe("environment");
+    expect(attributionOf({ harnessFault: true, environment: true, timedOut: true })).toBe("harness_fault");
+  });
+
+  test("a summary written before the environment attribution is read again from its trace", () => {
+    const events = [end(2, "bim_run_script", startFailure)];
+    expect(effectiveAttribution({ attribution: "agent" }, events)).toEqual({ attribution: "environment", rederived: true });
+    expect(effectiveAttribution({ attribution: "timeout" }, events)).toEqual({ attribution: "environment", rederived: true });
+    expect(effectiveAttribution({ attribution: "agent" }, [])).toEqual({ attribution: "agent", rederived: false });
+    expect(effectiveAttribution({ attribution: "harness_fault" }, events)).toEqual({ attribution: "harness_fault", rederived: false });
   });
 });

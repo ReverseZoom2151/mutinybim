@@ -24,11 +24,15 @@ For each request, and each repetition of it:
    it: the open local host, an in-memory model server, the core pack as the
    default tool list (10 tools; the add-on families are there and off), over
    streamable HTTP on `127.0.0.1`.
-3. Starts the agent, which is a shell command, in an empty workspace folder,
+3. Checks that the script runner starts: it previews a trivial read-only
+   script on the run's model through a connection the trace doesn't record.
+   If that fails, the run is a harness fault at stage `runner_health` and
+   the agent isn't started.
+4. Starts the agent, which is a shell command, in an empty workspace folder,
    with a time limit.
-4. Records every MCP message at the server, so the trace is the same whatever
+5. Records every MCP message at the server, so the trace is the same whatever
    the agent is and does not depend on the agent logging its own calls.
-5. When the agent stops, or at the time limit, reads the model as it then is,
+6. When the agent stops, or at the time limit, reads the model as it then is,
    fingerprints every element and writes the difference from the start.
 
 ## Run it
@@ -47,7 +51,7 @@ npm run mutinybench -- list                                 # the requests
 | `--only <id,id>` | Only these requests. |
 | `--task <task,task>` | Only these tasks (`route_join`, `question`, ...). |
 | `--repeat N` | Run each request N times (default 1). Each repetition keeps its own trace. |
-| `--jobs N` | Runs at a time (default: half the processors, 4 at most). |
+| `--jobs N` | Runs at a time (default 2; see below). |
 | `--time-limit <seconds>` | Per run (default 600). At the limit the agent is stopped and the model is read as it is. |
 | `--run-id <id>` | The run folder's name (default `<agent>-<date>-<time>`). Give the same id again to resume. |
 | `--out <dir>` | Where run folders go (default `.mutinybench/runs`, which git ignores). |
@@ -56,14 +60,27 @@ npm run mutinybench -- list                                 # the requests
 | `--prompt-template <file>` | The text `{prompt}` is made from; `{request}` and `{model_id}` are filled in. |
 
 **Resuming.** Run the same command with the same `--run-id`. A finished run is
-skipped. A run that was interrupted (its folder has no `summary.json`) or that
-ended as a harness fault is archived under `_attempts/` and restarted from a clean model. The runner
+skipped. A run that was interrupted (its folder has no `summary.json`), that
+ended as a harness fault, or that is attributed to the environment (below) is
+archived under `_attempts/` and restarted from a clean model. The runner
 refuses to add runs to a folder when the agent command, the request set, the
 repository commit, the time limit, the approval mode or the prompt template
 changed; use another `--run-id` for that.
 
 The first run in a process is slow (the kit is bundled, the models are
 built); expect about a minute before the first line.
+
+**Why two at a time.** In the 100-request Sonnet run on Windows, with several
+runs in parallel, the script runner stopped starting about 20 runs in: every
+script-runner process from then on exited 3221225794 (0xC0000142) before it
+was ready, 118 calls in all, in 58 runs plus 5 harness faults. Each run starts
+an agent's own process tree and a script-runner process per script, so
+parallel runs start many processes at once. The likely cause is that this
+exhausted what Windows lets a session create (0xC0000142 is a process whose
+DLLs failed to initialise; one known cause is the desktop heap running
+out). That is likely, not proven. The default is 2; raise `--jobs` only on a
+machine where a full run stays healthy, and watch `report` for runs
+attributed to the environment.
 
 ## The built-in agents
 
@@ -183,6 +200,7 @@ One JSON object per line. `t_ms` is milliseconds since the run started.
 | --- | --- |
 | `run_start` | The run, the agent and the whole request line from the request set. |
 | `model_ready`, `server_ready` | The starting model (id, revision, element count); the server's URL. |
+| `runner_health` | The health check before the agent: `ok`, the preview's `status` (`reported` when the runner started), `ms`, and `message` when it failed. |
 | `agent_start` | The command line as run. |
 | `mcp` | Any MCP message other than a tool call: `dir` (`in` = agent to server), `session`, `method` or `answers`, and the `message`. |
 | `tool_call_start` | `call_id`, `seq`, `name`, `arguments` (as sent). |
@@ -197,10 +215,16 @@ One JSON object per line. `t_ms` is milliseconds since the run started.
 
 - `attribution`: who the outcome belongs to. `agent`: the agent ran and
   stopped by itself, so what it did is its own. `timeout`: it was stopped at
-  the limit. `harness_fault`: the runner failed (the model could not be built,
-  the server did not start, the command was not found, the model could not be
-  read); `harness_fault.stage` and `.message` say where. A harness fault says
-  nothing about the agent and is run again on resume.
+  the limit. `environment`: the agent ran, but at least one script call
+  (`bim_check_output`, `bim_run_script`, or an apply, which runs the script
+  again) answered `runner_error` with the runner's words for a process that
+  exited before it was ready: the script runner didn't start, so the outcome
+  isn't the agent's; `environment` names the first such call. `harness_fault`:
+  the runner failed (the model could not be built, the script runner failed
+  the health check, the server did not start, the command was not found, the
+  model could not be read); `harness_fault.stage` and `.message` say where.
+  An environment run or a harness fault says nothing about the agent and is
+  run again on resume. Order: harness fault, then environment, then timeout.
 - `agent_exit`, `reply` (text and where it came from), `usage` (or null).
 - `mcp`: connections, the client's name and version, the tool list the agent
   was given, and every call in order with its duration, error flag and status.
@@ -213,21 +237,26 @@ One JSON object per line. `t_ms` is milliseconds since the run started.
   `nothing_else_changed`.
 - `flags`: `connected`, `called_tools`, `replied`, `applied`, `model_changed`,
   `timed_out`, `exit_nonzero`, `harness_fault`. Plain facts for filtering.
+  `runner_down` is true when a script call met the runner's start failure.
   None of them says a run was right or wrong.
 
 ## Read the traces
 
 ```
 npm run mutinybench -- read <run-id>      # serves the reader on 127.0.0.1 and saves notes to the run folder
-npm run mutinybench -- report <run-id>    # writes index.json and reader.html again
+npm run mutinybench -- report <run-id>    # writes index.json and reader.html again, and counts runs by attribution
 ```
 
 `reader.html` is one static file with the run's data inside it and no outside
 asset; it also opens straight from disk. It lists the traces with what
 happened in each (applied or not, model changed or not, replied or not,
-stopped at the limit, harness fault), and shows one trace top to bottom: the
+stopped at the limit, script runner down, harness fault), and shows one trace top to bottom: the
 request, each tool call folded with its arguments and result, the final reply,
 and the model difference. Under each trace is a box for your own note.
+
+Runs written before the `environment` attribution existed are read again from
+their traces: the reader and `report` show such a run as `environment`
+(marked as read from the trace) without changing its `summary.json`.
 
 Opened through `read`, notes are saved to `notes.json` in the run folder as
 you type. Opened as a file, they stay in the browser until you press
@@ -290,6 +319,7 @@ across the four small examples and the flagship showcase. `list --requests
 | | |
 | --- | --- |
 | `cli.ts` | The commands. |
+| `attribution.ts` | Who a run belongs to, the runner's start failure, the health check's script. |
 | `runner.ts` | Plans the runs, builds models, runs jobs, writes the manifest. |
 | `run-one.ts` | One run and its summary. |
 | `session.ts` | The tool server for one run, the message tap, model building. |

@@ -27,6 +27,7 @@ export const DEFAULT_OUT = path.join(REPO_ROOT, ".mutinybench", "runs");
 export const DEFAULT_REQUESTS = path.join(BENCH_DIR, "requests", "requests.v3.jsonl");
 export const MANIFEST_SCHEMA = "mutinybench.manifest/1";
 export const BUILTIN_AGENTS: readonly string[] = ["noop", "echo", "reference", "reference-stdio"];
+export const DEFAULT_JOBS = 2;
 
 function quoted(text: string): string {
   return `"${text}"`;
@@ -126,7 +127,13 @@ export function readSummaries(runDir: string): RunSummary[] {
 function flagWords(s: RunSummary): string {
   const f = s.flags;
   return [
-    s.attribution === "harness_fault" ? `HARNESS FAULT (${s.harness_fault?.stage}): ${s.harness_fault?.message.slice(0, 160)}` : s.attribution === "timeout" ? "timeout" : `exit ${s.agent_exit?.code}`,
+    s.attribution === "harness_fault"
+      ? `HARNESS FAULT (${s.harness_fault?.stage}): ${s.harness_fault?.message.slice(0, 160)}`
+      : s.attribution === "environment"
+        ? `ENVIRONMENT: the script runner didn't start (${s.environment?.tool} #${s.environment?.seq})`
+        : s.attribution === "timeout"
+          ? "timeout"
+          : `exit ${s.agent_exit?.code}`,
     `${s.mcp.tool_calls} tool calls`,
     f.applied ? "applied" : "nothing applied",
     f.model_changed ? "model changed" : "model unchanged",
@@ -219,7 +226,8 @@ export async function runCommand(options: RunOptions, log: (line: string) => voi
   };
   const plan = planRuns(runKeys(requests, options.repeat), stateOf);
   const todo = plan.filter((p) => p.action !== "skip");
-  const jobs = options.jobs ?? Math.max(1, Math.min(4, Math.floor(os.cpus().length / 2)));
+  // Two at a time by default: at 3 and more on Windows, script-runner processes stopped starting (0xC0000142); see README.md.
+  const jobs = options.jobs ?? DEFAULT_JOBS;
   log(`MutinyBench run ${runId}: agent ${options.agent}, ${requests.length} requests x ${options.repeat}, ${todo.length} to run (${plan.length - todo.length} finished already, ${plan.filter((p) => p.action === "restart").length} restarted from clean), ${jobs} at a time, ${options.timeLimitS} s each.`);
   if (notApplicable.length > 0) log(`Left out (no reference script): ${notApplicable.join(", ")}`);
   log(`Folder: ${runDir}`);
@@ -276,9 +284,11 @@ export async function runCommand(options: RunOptions, log: (line: string) => voi
   const reader = writeReader(runDir);
   const count = (test: (s: RunSummary) => boolean) => summaries.filter(test).length;
   log(
-    `Done in ${((Date.now() - startedAll) / 1000).toFixed(1)} s. ${summaries.length} runs on disk: ${count((s) => s.attribution === "agent")} ended by the agent, ${count((s) => s.attribution === "timeout")} at the time limit, ${count((s) => s.attribution === "harness_fault")} harness faults; ` +
+    `Done in ${((Date.now() - startedAll) / 1000).toFixed(1)} s. ${summaries.length} runs on disk: ${count((s) => s.attribution === "agent")} ended by the agent, ${count((s) => s.attribution === "timeout")} at the time limit, ${count((s) => s.attribution === "environment")} met a script runner that didn't start, ${count((s) => s.attribution === "harness_fault")} harness faults; ` +
       `${count((s) => s.flags.applied)} applied a change, ${count((s) => s.flags.model_changed)} changed the model, ${count((s) => s.flags.replied)} replied.`,
   );
   log(`Read the traces: ${reader}   (to save notes next to them: npm run mutinybench -- read ${runId})`);
-  return count((s) => s.attribution === "harness_fault") > 0 ? 1 : 0;
+  const redo = count((s) => s.attribution === "harness_fault" || s.attribution === "environment");
+  if (redo > 0) log(`${redo} runs say nothing about the agent; run the same command again to redo them.`);
+  return redo > 0 ? 1 : 0;
 }

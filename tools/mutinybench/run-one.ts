@@ -2,6 +2,7 @@ import type { ModelState } from "@permitzip/bim-kernel";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { runAgent, type AgentExit } from "./agent-process";
+import { attributionOf, environmentFault, type Attribution, type EnvironmentFault } from "./attribution";
 import { agentEnv, readAgentReport, renderCommand, renderPrompt, type AgentUsage, type AgentVars } from "./command";
 import { diffFingerprints, fingerprintModel, type ModelDiff } from "./fingerprint";
 import type { BenchRequest } from "./plan";
@@ -25,8 +26,8 @@ import { WireRecorder, type ToolCallRecord, type TraceEvent } from "./wire";
 export const SUMMARY_SCHEMA = "mutinybench.summary/1";
 export const TRACE_SCHEMA = "mutinybench.trace/1";
 
-/** Who a run's outcome belongs to. Assigned by the runner from facts, not judged. */
-export type Attribution = "agent" | "timeout" | "harness_fault";
+/** Who a run's outcome belongs to. Assigned by the runner from facts, not judged (attribution.ts). */
+export type { Attribution } from "./attribution";
 
 export interface RunSummary {
   readonly schema: typeof SUMMARY_SCHEMA;
@@ -42,10 +43,14 @@ export interface RunSummary {
   /**
    * "agent": the agent ran and stopped by itself; what it did is its own.
    * "timeout": it was stopped at the time limit; the model is as it was then.
+   * "environment": the agent ran, but a script call (check, preview or apply) answered that the
+   *   script runner didn't start (see environment); the outcome isn't the agent's. Run again on resume.
    * "harness_fault": the runner failed (see harness_fault); says nothing about the agent.
    */
   readonly attribution: Attribution;
   readonly harness_fault: { readonly stage: string; readonly message: string } | null;
+  /** The first call that met the script runner's start failure; null when none did. Missing in summaries written before it existed. */
+  readonly environment?: EnvironmentFault | null;
   readonly agent_exit: Omit<AgentExit, "stdout"> | null;
   readonly reply: { readonly text: string; readonly source: string; readonly chars: number };
   /** Token use and cost, only when the agent reported them. */
@@ -86,6 +91,8 @@ export interface RunSummary {
     readonly timed_out: boolean;
     readonly exit_nonzero: boolean;
     readonly harness_fault: boolean;
+    /** A script call met the runner's start failure. Missing in summaries written before it existed. */
+    readonly runner_down?: boolean;
   };
 }
 
@@ -150,7 +157,11 @@ export async function runOne(options: RunOneOptions): Promise<RunSummary> {
   const t0 = Date.now();
   const now = () => Date.now() - t0;
   const tracePath = path.join(dir, "trace.jsonl");
-  const emit = (event: TraceEvent) => appendFileSync(tracePath, `${JSON.stringify(event)}\n`);
+  let environment: EnvironmentFault | null = null;
+  const emit = (event: TraceEvent) => {
+    appendFileSync(tracePath, `${JSON.stringify(event)}\n`);
+    if (environment === null && event.type === "tool_call_end") environment = environmentFault([event]);
+  };
   const recorder = new WireRecorder(emit, now);
   const phases: Record<string, number> = {};
   let fault: RunSummary["harness_fault"] = null;
@@ -185,6 +196,19 @@ export async function runOne(options: RunOneOptions): Promise<RunSummary> {
       failed("server", err);
     }
     phases.server = now() - mark;
+  }
+
+  // Prove the script runner starts before the agent is given a server whose scripts can't run.
+  if (before && session && !fault) {
+    mark = now();
+    try {
+      const health = await within(150_000, "the script runner health check", session.checkRunner());
+      emit({ type: "runner_health", t_ms: now(), ok: health.ok, status: health.status, ms: health.ms, ...(health.ok ? {} : { message: health.message }) });
+      if (!health.ok) failed("runner_health", new Error(`The script runner failed a trivial script before the agent started, so the agent wasn't run: ${health.message}`));
+    } catch (err) {
+      failed("runner_health", err);
+    }
+    phases.runner_health = now() - mark;
   }
 
   if (before && session && !fault) {
@@ -265,7 +289,8 @@ export async function runOne(options: RunOneOptions): Promise<RunSummary> {
   const report = readAgentReport({ stdout: exit?.stdout ?? "", replyFile: readIfThere(path.join(io, "reply.txt")), usageFile: readIfThere(path.join(io, "usage.json")) });
   const applyCalls = stats.calls.filter((c) => APPLY_TOOLS.includes(c.name));
   const saved = applyCalls.filter((c) => c.status === "saved").length;
-  const attribution: Attribution = fault ? "harness_fault" : exit?.timed_out ? "timeout" : "agent";
+  const envFault = environment as EnvironmentFault | null;
+  const attribution: Attribution = attributionOf({ harnessFault: fault !== null, environment: envFault !== null, timedOut: exit?.timed_out ?? false });
   const endedAt = new Date();
   let exitSummary: RunSummary["agent_exit"] = null;
   if (exit) {
@@ -285,6 +310,7 @@ export async function runOne(options: RunOneOptions): Promise<RunSummary> {
     phases_ms: phases,
     attribution,
     harness_fault: fault,
+    environment: envFault,
     agent_exit: exitSummary,
     reply: { text: report.reply.text, source: report.reply.source, chars: report.reply.text.length },
     usage: report.usage,
@@ -310,6 +336,7 @@ export async function runOne(options: RunOneOptions): Promise<RunSummary> {
       timed_out: exit?.timed_out ?? false,
       exit_nonzero: exit !== null && !exit.timed_out && exit.code !== 0,
       harness_fault: fault !== null,
+      runner_down: envFault !== null,
     },
   };
   emit({ type: "run_end", t_ms: now(), attribution, reply: summary.reply, usage: summary.usage, flags: summary.flags });

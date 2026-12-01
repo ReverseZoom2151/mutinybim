@@ -15,7 +15,7 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { ECHO_REPLY } from "./agents/builtin";
 import { RUN_USAGE, parseRequestSet, parseRunArgs, validFolderName, type BenchRequest } from "./plan";
-import { serveReader, writeReader } from "./reader";
+import { attributionLine, readerData, serveReader, writeReader } from "./reader";
 import type { RunSummary } from "./run-one";
 import { DEFAULT_OUT, DEFAULT_REQUESTS, REPO_ROOT, readSummaries, runCommand } from "./runner";
 
@@ -83,6 +83,7 @@ async function main(argv: readonly string[]): Promise<number> {
     }
     if (first === "report") {
       say(`Wrote ${writeReader(dir)}`);
+      say(attributionLine(readerData(dir)));
       return 0;
     }
     if (first === "selftest") {
