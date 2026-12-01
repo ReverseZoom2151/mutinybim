@@ -5,10 +5,12 @@ import {
   draftElements,
   finish,
   guard,
+  lengthText,
   readKindValue,
   refuse,
   registerKindLiftSteps,
   requireKind,
+  unitSystemOf,
   writeKindValue,
   type AuthoredWrite,
   type BimElement,
@@ -109,7 +111,7 @@ function checkDuct(el: BimElement, settings: ModelState["settings"], issues: Ele
   if (len < settings.minStraightMm) {
     issues.push({
       code: "min_straight_length",
-      message: `${el.id} would be ${len.toFixed(1)} mm, shorter than the ${settings.minStraightMm} mm minimum straight length`,
+      message: `${el.id} would be ${lengthText(len, unitSystemOf(settings))}, shorter than the ${lengthText(settings.minStraightMm, unitSystemOf(settings))} minimum straight length`,
       elementIds: [el.id],
     });
   }

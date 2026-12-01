@@ -1,4 +1,4 @@
-import type { ClearanceFace, ClearanceZone } from "@permitzip/bim-kernel";
+import { DEFAULT_UNIT_SYSTEM, lengthText, type ClearanceFace, type ClearanceZone, type UnitSystem } from "@permitzip/bim-kernel";
 import { NEC_DEDICATED_SPACE, necCite, type NecEdition, type Citation } from "@permitzip/bim-calc";
 
 /**
@@ -21,6 +21,8 @@ export interface WorkingSpaceInput {
   readonly equipmentHeightMm: number;
   /** Draw more than the table depth (2 for "double clearance" noted on a drawing). Default 1. */
   readonly depthMultiplier?: number;
+  /** The units the summary prints lengths in: the model's; feet and inches when absent. */
+  readonly units?: UnitSystem;
 }
 
 export interface WorkingSpace {
@@ -28,18 +30,11 @@ export interface WorkingSpace {
   readonly widthMm: number;
   readonly heightMm: number;
   readonly citations: readonly Citation[];
-  /** One line: "4'-0" deep (condition 3, 277 V), 30" wide, 6'-6" high, NEC 2023 Table 110.26(A)(1)". */
+  /** One line: "4'-0" deep (condition 3, 277 V), 2'-6" wide, 6'-6" high, NEC 2023 Table 110.26(A)(1)", lengths in the input's units. */
   readonly summary: string;
 }
 
 export type WorkingSpaceResult = { readonly ok: true; readonly space: WorkingSpace } | { readonly ok: false; readonly reason: string };
-
-function feetInches(mm: number): string {
-  const totalIn = Math.round((mm / 25.4) * 4) / 4;
-  const ft = Math.floor(totalIn / 12);
-  const inch = Math.round((totalIn - ft * 12) * 4) / 4;
-  return ft === 0 ? `${inch}"` : `${ft}'-${inch}"`;
-}
 
 export function necWorkingSpace(nec: NecEdition, input: WorkingSpaceInput): WorkingSpaceResult {
   if (!(input.voltageToGround > 0)) return { ok: false, reason: "Voltage to ground must be more than 0 V" };
@@ -57,7 +52,8 @@ export function necWorkingSpace(nec: NecEdition, input: WorkingSpaceInput): Work
     necCite(nec, "working_space_height"),
   ];
   const extra = multiplier !== 1 ? ` × ${multiplier} (engineer's extra depth)` : "";
-  const summary = `${feetInches(depthMm)} deep (condition ${input.condition}, ${input.voltageToGround} V${extra}), ${feetInches(widthMm)} wide, ${feetInches(heightMm)} high, ${citations[0]?.text ?? ""}`;
+  const len = (mm: number): string => lengthText(mm, input.units ?? DEFAULT_UNIT_SYSTEM);
+  const summary = `${len(depthMm)} deep (condition ${input.condition}, ${input.voltageToGround} V${extra}), ${len(widthMm)} wide, ${len(heightMm)} high, ${citations[0]?.text ?? ""}`;
   return { ok: true, space: { depthMm, widthMm, heightMm, citations, summary } };
 }
 

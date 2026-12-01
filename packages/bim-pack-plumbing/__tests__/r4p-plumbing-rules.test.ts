@@ -94,7 +94,7 @@ describe("base-of-stack check (STATUS decision 10: off until turned on)", () => 
     const hit = findings(near.head).filter((f) => f.rule === "stack-base-branch-too-close");
     expect(hit).toHaveLength(1);
     expect(hit[0]?.severity).toBe("warning");
-    expect(hit[0]?.message).toMatch(/^A branch joins on the pipe leaving the stack's base bend \d+'-\d+" from the base bend; keep it 3 pipe diameters \(1'-0"\) away \(firm rule\)$/);
+    expect(hit[0]?.message).toMatch(/^A branch joins on the pipe leaving the stack's base bend \d+'-\d+(?: \d+\/\d+)?" from the base bend; keep it 3 pipe diameters \(1'-0"\) away \(firm rule\)$/);
     expect(hit[0]?.fix?.tool).toBe("bim_slide_branch");
 
     const far = stackWithBranchOnDrain(-3);

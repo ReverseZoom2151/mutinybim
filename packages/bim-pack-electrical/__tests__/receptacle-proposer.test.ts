@@ -210,7 +210,7 @@ describe("commercial density presets", () => {
         expect(gap).toBeLessThanOrEqual(15.05);
       }
     }
-    expect(p.devices[0]?.cite).toBe('Firm preset "medium" (15\' apart): not a code minimum');
+    expect(p.devices[0]?.cite).toBe(`Firm preset "medium" (15'-0" apart): not a code minimum`);
     const expected = (p.rooms[0]?.runs ?? []).reduce((acc, r) => acc + Math.ceil(r.lengthMm / (15 * FT)), 0);
     expect(p.devices.length).toBe(expected);
     expect(p.devices.length).toBeGreaterThanOrEqual(8);

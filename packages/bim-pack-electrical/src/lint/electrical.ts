@@ -3,7 +3,7 @@ import { faultCurrentAt } from "../calc/fault-current";
 import { fedFromTextMismatch, fedFromTextUnlinked } from "../connections/fed-from";
 import { distributionOf } from "../connections/systems";
 import { electricalDiagramGraph } from "../diagrams/electrical-graph";
-import { containsPoint, evaluateDiagram, linkServing, pinnedUse, spaceLabel, spaceOutlines, spacesOnLevel, type BimElement, type PartInstance, type Space } from "@permitzip/bim-kernel";
+import { containsPoint, evaluateDiagram, lengthText, linkServing, pinnedUse, spaceLabel, spaceOutlines, spacesOnLevel, unitSystemOf, type BimElement, type PartInstance, type Space } from "@permitzip/bim-kernel";
 import { clip, feet, type RuleContext, type RuleDef } from "@permitzip/bim-lint";
 
 /**
@@ -295,7 +295,7 @@ const disconnectRules: readonly RuleDef[] = [
       const srcName = (typeof source.values.panel_name === "string" && source.values.panel_name) || source.mark || "panel";
       const why = differentLevel
         ? `on a different level from ${srcName}`
-        : `${Math.round(distMm / 304.8)} ft from ${srcName} (> 50 ft)`;
+        : `${lengthText(distMm, unitSystemOf(ctx.model))} from ${srcName}, more than ${lengthText(IN_SIGHT_LIMIT_MM, unitSystemOf(ctx.model))}`;
       ctx.emit({
         rule: "equipment-missing-disconnect",
         severity: "warning",
