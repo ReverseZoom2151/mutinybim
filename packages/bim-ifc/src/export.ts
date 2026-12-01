@@ -21,6 +21,8 @@ import {
   wallBaseAtMm,
   fittingBody,
   fittingMesh,
+  flexPoints,
+  flexRings,
   ifcOrganizationProperties,
   linkAdapterId,
   loadAnchorOf,
@@ -62,6 +64,7 @@ import {
   type PortRef,
   type Registry,
   type RunFitting,
+  type RunSegment,
   type RunSize,
   type ServiceLink,
   type ServiceRegistry,
@@ -208,6 +211,25 @@ function fittingWidthAt(els: Readonly<Record<string, BimElement>>, el: RunFittin
   if (trunkAlong) return trunkAlong;
   const joined = port.link ? els[port.link.elementId] : undefined;
   return (joined?.kind === "run_segment" ? riserWidthAxis(els, joined, new Set([el.id])) : null) ?? portWidthAxis(els, { elementId: el.id, port: port.id }) ?? undefined;
+}
+
+/**
+ * Which way each end of a flex segment points out of it: along its curve, not along the straight line between its ends.
+ * The curve's own direction at an end, from the four points nearest it (exact for the cubic flex is drawn on, whose
+ * points are evenly spaced along it); the last piece of the curve when it has fewer points.
+ */
+function flexEnds(seg: RunSegment): { readonly start: Vec3; readonly end: Vec3 } {
+  const pts = flexPoints(seg);
+  const out = (p: readonly Vec3[]): Vec3 => {
+    const [a, b, c, d] = p;
+    if (!a || !b) return { x: 0, y: 0, z: 0 };
+    // Minus the derivative at `a` of the cubic through a, b, c, d: pointing away from the rest of the curve.
+    if (!c || !d) return { x: a.x - b.x, y: a.y - b.y, z: a.z - b.z };
+    const k = (i: "x" | "y" | "z") => (11 * a[i] - 18 * b[i] + 9 * c[i] - 2 * d[i]) / 6;
+    const v = { x: k("x"), y: k("y"), z: k("z") };
+    return Math.hypot(v.x, v.y, v.z) > 1e-6 ? v : { x: a.x - b.x, y: a.y - b.y, z: a.z - b.z };
+  };
+  return { start: out(pts.slice(0, 4)), end: out(pts.slice(-4).reverse()) };
 }
 
 const ZONE_PURPOSE_SPATIAL: Readonly<Record<string, string>> = {
@@ -1013,8 +1035,14 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
       const dimensions = `${Object.values(section).map((value) => Math.round(value * 10) / 10).join("x")} mm`;
       const shapeName = s.shape === "oval" || s.shape === "round" ? ` ${s.shape}` : "";
       const name = `${dimensions}${shapeName} ${systemName || cls.classLabel || el.domain}`;
-      // A duct with flat sides lies the way the kernel draws it, as its ports and the fittings at its ends do: plumb, nothing else says which way it is turned.
-      product = writeElement(el, cls, name, null, placement, geo.sweep(el.start, el.end, bodySectionOf(s), hasFlatSides(s) ? widthAxisOf(el.id, () => segmentWidthAxis(els, el)) : undefined));
+      // Flex is the tube the 3D view draws along its curve. A duct with flat sides lies the way the kernel draws it, as its ports and the fittings at its ends do: plumb, nothing else says which way it is turned.
+      const body = el.flex
+        ? (() => {
+            const mesh = fittingMesh({ family: null, tubes: [{ rings: flexRings(el), faceted: false }], plates: [], faces: {}, takeoffs: {} });
+            return geo.mesh(mesh.positions, mesh.indices, false);
+          })()
+        : geo.sweep(el.start, el.end, bodySectionOf(s), hasFlatSides(s) ? widthAxisOf(el.id, () => segmentWidthAxis(els, el)) : undefined);
+      product = writeElement(el, cls, name, null, placement, body);
       for (const [dimension, value] of Object.entries(section)) {
         if (!(value > 0)) continue;
         const path = `run.${dimension}`;
@@ -1533,14 +1561,16 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
       for (const [connector, link] of Object.entries(el.links ?? {}).sort(([a], [b]) => (a < b ? -1 : 1))) connections.push([`${el.id}|${connector}`, `${link.elementId}|${link.port}`]);
     } else if (el.kind === "run_segment") {
       const sk = systemKindOf(el.systemId);
-      // A segment's placement is its level's frame, so its ports are at the run's own coordinates. Each end faces away from the other.
+      // A segment's placement is its level's frame, so its ports are at the run's own coordinates. Each end faces away from
+      // the other; a flex end faces along its curve there.
       const at = (p: Vec3, out: Vec3, across?: Vec3) => (host.placement ? geo.placement(host.placement, geo.facing(p, out, across)) : null);
       const along = { x: el.end.x - el.start.x, y: el.end.y - el.start.y, z: el.end.z - el.start.z };
       const across = needsWidthAxis(el.size, along) ? segmentWidthAxis(els, el) : undefined;
+      const out = el.flex ? flexEnds(el) : { start: { x: -along.x, y: -along.y, z: -along.z }, end: along };
       // What a duct carries is a volume of air. A pipe's number may be fixture units, which is no flow rate, so it is left out.
       const facts: PortFacts = el.domain === "duct" ? { ...sizeFacts(el.size), flow: el.flow } : sizeFacts(el.size);
-      writePort(el.id, "start", "Start", undefined, el.domain, sk, at(el.start, { x: -along.x, y: -along.y, z: -along.z }, across), facts);
-      writePort(el.id, "end", "End", undefined, el.domain, sk, at(el.end, along, across), facts);
+      writePort(el.id, "start", "Start", undefined, el.domain, sk, at(el.start, out.start, across), facts);
+      writePort(el.id, "end", "End", undefined, el.domain, sk, at(el.end, out.end, across), facts);
       const ends: Array<readonly ["start" | "end", PortRef | undefined]> = [
         ["start", el.links.start],
         ["end", el.links.end],
