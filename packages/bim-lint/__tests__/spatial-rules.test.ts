@@ -86,7 +86,7 @@ describe("floating-equipment with a stated host", () => {
     m.placeRtu("rtu-1", { x: 40 * FT, y: 20 * FT });
     m.ok({ type: "set_part_host", ids: ["rtu-1"], host: roofHost, curbMm: 14 * IN });
     m.ok({ type: "move_elements", ids: ["rtu-1"], delta: { x: 0, y: 0 }, dzMm: 1 * FT });
-    expect(fired(m, "floating-equipment")).toEqual(['RTU-1 is 12" above ROOF (linked) on a 14" curb']);
+    expect(fired(m, "floating-equipment")).toEqual([`RTU-1 is 1'-0" above ROOF (linked) on a 1'-2" curb`]);
   });
 
   it("the architect raised the roof since: says the host moved", () => {

@@ -1,3 +1,4 @@
+import { lengthText, unitSystemOf } from "../display-units";
 import { modelLevels } from "../levels";
 import { surfacesAt, type LinkedSurfaceSource } from "../surfaces/surfaces-at";
 import type { ModelState, Vec2 } from "../types";
@@ -21,6 +22,7 @@ const TOLERANCE_MM = 25;
 /** Corners probed on a long outline; a plane's highest point is at a corner. */
 const MAX_PROBES = 32;
 
+/** A ceiling height in whole inches for change summaries (9'-0"); sentences use `lengthText`. */
 export function ftIn(mm: number): string {
   const sign = mm < 0 ? "-" : "";
   const totalIn = Math.round(Math.abs(mm) / 25.4);
@@ -66,5 +68,7 @@ export function ceilingStructureProblem(model: ModelState, c: Ceiling, linked: r
   let worst: Clash | null = null;
   for (const k of clashes) if (k.heightMm - k.limitMm > TOLERANCE_MM && (!worst || k.heightMm - k.limitMm > worst.heightMm - worst.limitMm)) worst = k;
   if (!worst) return null;
-  return `${ceilingLabel(c)} reaches ${ftIn(worst.heightMm)} above its floor, ${ftIn(worst.heightMm - worst.limitMm)} higher than ${worst.what} at ${ftIn(worst.limitMm)}. Lower the ceiling, or check that level or slab`;
+  const units = unitSystemOf(model);
+  const len = (mm: number) => lengthText(mm, units);
+  return `${ceilingLabel(c)} reaches ${len(worst.heightMm)} above its floor, ${len(worst.heightMm - worst.limitMm)} higher than ${worst.what} at ${len(worst.limitMm)}. Lower the ceiling, or check that level or slab`;
 }

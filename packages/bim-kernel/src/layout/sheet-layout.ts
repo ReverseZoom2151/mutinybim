@@ -1,4 +1,4 @@
-import { convert } from "@permitzip/bim-units";
+import { DEFAULT_UNIT_SYSTEM, paperSizeText, unitSystemOf, type UnitSystem } from "../display-units";
 import { documentIndex, viewportFrameSize } from "../commands/views";
 import { STANDARD_SCALES, PAPER_SIZES, sheetPaperSize, viewportHasTitle } from "../documents";
 import { titleBlockDrawingArea } from "../drawing/title-block-definition";
@@ -85,10 +85,9 @@ export interface ViewportOverhang {
 /** Frames this close to the drawing area's edge (paper mm) still count as inside it. */
 const OVERHANG_TOLERANCE_MM = 0.5;
 
-const inches = (mm: number) => convert(mm, "mm", "in").toFixed(1);
 
 /** The overhang of a frame (top-left `min`, paper mm) on `sheet`, or null when it sits inside the drawing area. */
-export function frameOverhang(sheet: Sheet, view: Pick<ViewElement, "id" | "name" | "props">, viewportId: string, min: Vec2, size: Vec2): ViewportOverhang | null {
+export function frameOverhang(sheet: Sheet, view: Pick<ViewElement, "id" | "name" | "props">, viewportId: string, min: Vec2, size: Vec2, units: UnitSystem = DEFAULT_UNIT_SYSTEM): ViewportOverhang | null {
   const area = sheetDrawingArea(sheet);
   const t = OVERHANG_TOLERANCE_MM;
   if (min.x >= area.min.x - t && min.y >= area.min.y - t && min.x + size.x <= area.max.x + t && min.y + size.y <= area.max.y + t) return null;
@@ -98,12 +97,12 @@ export function frameOverhang(sheet: Sheet, view: Pick<ViewElement, "id" | "name
     viewportId,
     viewId: view.id,
     sheetId: sheet.id,
-    message: `Viewport "${view.name}" on sheet ${sheet.number} is ${inches(size.x)} x ${inches(size.y)} in and runs past the sheet's drawing area (inside the border, left of the title block: ${inches(area.max.x - area.min.x)} x ${inches(area.max.y - area.min.y)} in on a ${inches(paper.x)} x ${inches(paper.y)} in sheet), so part of it falls outside the border or under the title block. ${remedy}`,
+    message: `Viewport "${view.name}" on sheet ${sheet.number} is ${paperSizeText(size.x, size.y, units)} and runs past the sheet's drawing area (inside the border, left of the title block: ${paperSizeText(area.max.x - area.min.x, area.max.y - area.min.y, units)} on a ${paperSizeText(paper.x, paper.y, units)} sheet), so part of it falls outside the border or under the title block. ${remedy}`,
   };
 }
 
 /** Viewports among `ids` whose stored frame (centre and size) runs past their sheet's drawing area. No model scan: what an edit just set. */
-export function storedViewportOverhangs(model: Pick<ModelState, "elements">, ids: readonly string[]): ViewportOverhang[] {
+export function storedViewportOverhangs(model: Pick<ModelState, "elements"> & { readonly settings?: ModelState["settings"] }, ids: readonly string[]): ViewportOverhang[] {
   const out: ViewportOverhang[] = [];
   for (const id of ids) {
     const vp = model.elements[id];
@@ -111,7 +110,7 @@ export function storedViewportOverhangs(model: Pick<ModelState, "elements">, ids
     const sheet = model.elements[vp.sheetId];
     const view = model.elements[vp.viewId];
     if (sheet?.kind !== "sheet" || sheet.deleted || view?.kind !== "view" || view.deleted) continue;
-    const found = frameOverhang(sheet, view, vp.id, { x: vp.center.x - vp.size.x / 2, y: vp.center.y - vp.size.y / 2 }, vp.size);
+    const found = frameOverhang(sheet, view, vp.id, { x: vp.center.x - vp.size.x / 2, y: vp.center.y - vp.size.y / 2 }, vp.size, unitSystemOf(model));
     if (found) out.push(found);
   }
   return out;
@@ -185,7 +184,7 @@ export function layoutSheet(model: ModelState, sheetId: string, opts: SheetLayou
     }
     if (it.size.x > room.x || it.size.y + band(it) > room.y) {
       const remedy = ownSize && !it.isSchedule ? "A live diagram prints at its own size: change what it draws (hints: orientation, hidden, roots), or use a bigger title block." : "Use a smaller scale, crop it tighter, or a bigger title block.";
-      unplaced.push({ viewportId: it.viewportId, viewName: it.name, reason: `Its frame (${Math.round(it.size.x)} x ${Math.round(it.size.y)} mm) is bigger than the sheet's drawing area (${Math.round(room.x)} x ${Math.round(room.y)} mm). ${remedy}` });
+      unplaced.push({ viewportId: it.viewportId, viewName: it.name, reason: `Its frame (${paperSizeText(it.size.x, it.size.y, unitSystemOf(model))}) is bigger than the sheet's drawing area (${paperSizeText(room.x, room.y, unitSystemOf(model))}). ${remedy}` });
       continue;
     }
     placed.push(it);

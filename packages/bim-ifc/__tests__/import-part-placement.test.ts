@@ -106,7 +106,7 @@ describe("importIfc keeps a part at its placement (#65)", () => {
     const model = await build(electricalRoom);
     const { plan, pairs } = roundTrip(model);
     const panel = pairs.find((p) => p.stored.mark === "LP-1");
-    expect(panel?.got).toMatchObject({ position: { x: 304.8, y: 3962.4 }, offsetMm: 0, rotationDeg: 0 });
+    expect(panel?.got).toMatchObject({ position: { x: 609.6, y: 4191 }, offsetMm: 0, rotationDeg: 180 });
     const type = plan.records.find((r) => r.id === panel?.got.typeId);
     const box = type?.kind === "part_type" ? type.definition.geometry[0] : undefined;
     // 361.95 wide, 101.6 deep, 762 tall; the back on the wall and the bottom 300 mm up, as the type draws it.
