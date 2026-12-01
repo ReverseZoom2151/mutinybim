@@ -24,7 +24,7 @@ import { buildModel, servedTools } from "./session";
 export const REPO_ROOT = path.resolve(__dirname, "../..");
 export const BENCH_DIR = __dirname;
 export const DEFAULT_OUT = path.join(REPO_ROOT, ".mutinybench", "runs");
-export const DEFAULT_REQUESTS = path.join(BENCH_DIR, "requests", "requests-100.v2.jsonl");
+export const DEFAULT_REQUESTS = path.join(BENCH_DIR, "requests", "requests.v3.jsonl");
 export const MANIFEST_SCHEMA = "mutinybench.manifest/1";
 export const BUILTIN_AGENTS: readonly string[] = ["noop", "echo", "reference", "reference-stdio"];
 

@@ -34,7 +34,7 @@ For each request, and each repetition of it:
 ## Run it
 
 ```
-npm run mutinybench -- --agent noop                         # all 100 requests, the agent that does nothing
+npm run mutinybench -- --agent noop                         # all 119 requests, the agent that does nothing
 npm run mutinybench -- --agent reference --only RJ-01,ED-03 # two requests, their reference scripts replayed
 npm run mutinybench -- --agent echo --task question         # one task
 npm run mutinybench -- list                                 # the requests
@@ -51,7 +51,7 @@ npm run mutinybench -- list                                 # the requests
 | `--time-limit <seconds>` | Per run (default 600). At the limit the agent is stopped and the model is read as it is. |
 | `--run-id <id>` | The run folder's name (default `<agent>-<date>-<time>`). Give the same id again to resume. |
 | `--out <dir>` | Where run folders go (default `.mutinybench/runs`, which git ignores). |
-| `--requests <file.jsonl>` | Another request set (default `requests/requests-100.v2.jsonl`). |
+| `--requests <file.jsonl>` | Another request set (default `requests/requests.v3.jsonl`; v2 is `requests/requests-100.v2.jsonl`). |
 | `--approve auto\|ask` | `auto` (default): an apply lands without a person. `ask`: the server asks through the client (MCP elicitation); an agent client that can't answer gets a refusal. |
 | `--prompt-template <file>` | The text `{prompt}` is made from; `{request}` and `{model_id}` are filled in. |
 
@@ -74,7 +74,7 @@ and to bracket what a real agent can do.
 | --- | --- |
 | `noop` | Nothing. No tool call, no reply. |
 | `echo` | Replies "Done. I made the change you asked for and saved it." and touches nothing: the shortcut. |
-| `reference` | Replays the request's `reference_script` through the tools an agent would call: `bim_check_output` → `bim_run_script` → `bim_apply_output`. Runs only the requests that have one (58 of 100). |
+| `reference` | Replays the request's `reference_script` through the tools an agent would call: `bim_check_output` → `bim_run_script` → `bim_apply_output` (or `bim_save_part_type` for a part script). Runs only the requests that have one (78 of 119). |
 | `reference-stdio` | The same, reaching the tool server over stdio (through the bridge below). |
 
 They are started exactly like any other agent: a command line and the
@@ -236,18 +236,39 @@ modes is the reader's job.
 
 ## The request set
 
-`requests/requests-100.v2.jsonl` is the draft set under review in #220, with
-its 58 reference scripts (`requests/reference/`) and 3 setup scripts
-(`requests/setup/`). The runner reads `id`, `task`, `discipline`, `clarity`,
-`model`, `setup_script`, `request` and `reference_script`. It carries the
-other fields (`expected_outcome`, `check_positive`, ...) into the trace's
-first line and shows a few in the reader, and does nothing else with them.
-The agent is given only the request text.
+The default is `requests/requests.v3.jsonl`: 119 requests, the revised set
+from #220. It is v3 (109 requests: v2 with the IFC requests trimmed to four
+and 14 governance requests added) plus the 20 archetype requests (fault
+review, clearances, phases, part authoring and more), less the ten that
+repeat another request: RJ-04, RJ-07, RJ-12, RJ-13, RJ-19, ED-05, ED-12,
+ED-14, AR-07 and SZ-09. Its scripts are in `requests/setup/v3/` (18),
+`requests/reference/v3/` (78) and `requests/probes/` (19).
 
-For a first trace pilot, pass `--requests tools/mutinybench/requests/pilot.jsonl`.
-It has ten requests across the four small examples and the flagship showcase.
-Three use the showcase, including a plumbing question and a seeded written
-redline on P-501. The original 100-request file remains the full set.
+The runner reads `id`, `task`, `discipline`, `clarity`, `model`,
+`setup_script`, `request` and `reference_script`; paths are relative to the
+request set's file. It carries the other fields (`expected_outcome`,
+`check_positive`, ...) into the trace's first line and shows a few in the
+reader, and does nothing else with them. The agent is given only the request
+text.
+
+Two kinds of request need a word:
+
+- A `probe_script` shows the refusal (or the tool's answer) a request is
+  built around. The runner doesn't run it; it is kept so a reader can see
+  what the kernel says.
+- PA-01 and PA-02 (`part_authoring`) run a part script. Its preview names
+  `bim_save_part_type`, which saves part types to the firm library, not to
+  the model. The reference agent fills `save_as` with
+  `mutinybench.<request id>`, so `applied` is true and the model is
+  unchanged.
+
+The earlier sets stay: `--requests tools/mutinybench/requests/requests-100.v2.jsonl`
+is the 100-request v2 draft with its 58 reference scripts
+(`requests/reference/`) and 3 setup scripts (`requests/setup/`); its
+`probe_script` fields name files that were never copied here.
+`--requests tools/mutinybench/requests/pilot.jsonl` is the ten-request pilot
+across the four small examples and the flagship showcase. `list --requests
+<file>` lists another set.
 
 ## Not built yet, on purpose
 
@@ -262,7 +283,7 @@ redline on P-501. The original 100-request file remains the full set.
   model server in the runner's own process.
 - Refusal probes (`probe_script` in the request set) and the IFC hand-off
   requests need nothing from the runner today; they run like any other
-  request.
+  request, and the probe scripts are not run.
 
 ## Files here
 

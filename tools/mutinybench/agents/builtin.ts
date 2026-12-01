@@ -38,9 +38,12 @@ async function reference(overStdio: boolean): Promise<void> {
   try {
     await client.listTools();
     const call = async (name: string, args: ToolBody) => toolBody(await client.callTool({ name, arguments: args }, undefined, { timeout: 120_000 }));
-    const run = await runScriptThroughTools(call, need("MUTINYBENCH_MODEL_ID"), source);
+    // A part script saves to the firm library under a key the caller picks; the reference agent names it after the request.
+    const requestId = need("MUTINYBENCH_REQUEST_ID");
+    const saveAs = { key: `mutinybench.${requestId.toLowerCase().replace(/[^a-z0-9]/g, "_")}`, name: requestId, version: "1.0.0" };
+    const run = await runScriptThroughTools(call, need("MUTINYBENCH_MODEL_ID"), source, saveAs);
     const lines = [
-      run.applied === "saved" ? `Applied: ${run.label}` : run.status === "reported" ? "Nothing to apply; the script reported:" : `Not applied (${run.status}): ${String(run.preview.message ?? run.label)}`,
+      run.applied === "saved" ? (run.applyTool === "bim_save_part_type" ? `Saved part types to the firm library: ${JSON.stringify(run.apply?.parts ?? null)}` : `Applied: ${run.label}`) :run.status === "reported" ? "Nothing to apply; the script reported:" : `Not applied (${run.status}): ${String(run.preview.message ?? run.label)}`,
       ...(run.status === "reported" ? [JSON.stringify(run.preview.report ?? null)] : []),
     ];
     writeFileSync(need("MUTINYBENCH_REPLY_FILE"), `${lines.join("\n")}\n`);

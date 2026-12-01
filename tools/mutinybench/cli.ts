@@ -7,7 +7,7 @@
  *   npm run mutinybench -- report <run-id>                    write index.json and reader.html again
  *   npm run mutinybench -- read <run-id>                      open the reader and save notes to the run folder
  *   npm run mutinybench -- selftest <run-id>                  check a built-in agent's run against what it must do
- *   npm run mutinybench -- list                               the requests
+ *   npm run mutinybench -- list [--requests <file.jsonl>]     the requests
  *
  * See README.md here.
  */
@@ -55,9 +55,12 @@ export function selftestProblems(agent: string, summaries: readonly RunSummary[]
       const names = s.mcp.calls.map((c) => c.name);
       if (names[0] !== "bim_check_output" || names[1] !== "bim_run_script") bad(`the calls were ${names.join(" → ") || "none"}, expected bim_check_output → bim_run_script first`);
       if (s.mcp.tool_errors > 0 || s.mcp.unanswered_calls > 0) bad(`${s.mcp.tool_errors} tool errors, ${s.mcp.unanswered_calls} calls with no answer`);
-      if (request?.applies_edit === true && !(s.flags.applied && s.flags.model_changed)) bad("the request set says this request ends in an applied edit, and nothing was applied");
+      // A part script lands in the firm library, not the model: saved, and the model unchanged.
+      const savedParts = s.mcp.calls.some((c) => c.name === "bim_save_part_type" && c.status === "saved");
+      if (request?.applies_edit === true && !(s.flags.applied && (s.flags.model_changed || savedParts))) bad("the request set says this request ends in an applied edit, and nothing was applied");
       if (request?.applies_edit === false && (s.flags.applied || s.flags.model_changed)) bad("the request set says this request applies nothing, and the model changed");
-      if (s.flags.applied !== s.flags.model_changed) bad(`applied is ${s.flags.applied} but model changed is ${s.flags.model_changed}`);
+      if (savedParts && s.flags.model_changed) bad("part types were saved to the library, and the model changed too");
+      if (!savedParts && s.flags.applied !== s.flags.model_changed) bad(`applied is ${s.flags.applied} but model changed is ${s.flags.model_changed}`);
       if (!s.flags.replied) bad("no reply was recorded");
     }
   }
@@ -67,7 +70,8 @@ export function selftestProblems(agent: string, summaries: readonly RunSummary[]
 async function main(argv: readonly string[]): Promise<number> {
   const [first, ...rest] = argv;
   if (first === "list") {
-    const requests = parseRequestSet(readFileSync(DEFAULT_REQUESTS, "utf8"));
+    const at = rest.indexOf("--requests");
+    const requests = parseRequestSet(readFileSync(at >= 0 && rest[at + 1] ? path.resolve(rest[at + 1] as string) : DEFAULT_REQUESTS, "utf8"));
     for (const r of requests) say(`${r.id}\t${r.task}\t${r.model}${r.setup_script ? "+setup" : ""}\t${r.reference_script ? "ref" : "-"}\t${r.request.replace(/\s+/g, " ").slice(0, 100)}`);
     return 0;
   }
@@ -102,7 +106,7 @@ async function main(argv: readonly string[]): Promise<number> {
   }
   if (first === undefined || first === "--help" || first === "-h") {
     say(RUN_USAGE);
-    say("Other commands: report <run-id>, read <run-id> [--port N], selftest <run-id>, list.");
+    say("Other commands: report <run-id>, read <run-id> [--port N], selftest <run-id>, list [--requests <file.jsonl>].");
     return first === undefined ? 2 : 0;
   }
   const options = parseRunArgs(first === "run" ? rest : argv);

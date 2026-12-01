@@ -5,7 +5,9 @@ import { DEFAULT_PROMPT_TEMPLATE, agentEnv, quoteArg, readAgentReport, renderCom
 import { diffFingerprints, fingerprintElement, fingerprintModel, stableJson } from "../fingerprint";
 import { actionFor, classifyRun, parseRequestSet, parseRunArgs, planRuns, resumeProblems, runKeys, selectRequests, type RunIdentity } from "../plan";
 import { checkedNotes, readerHtml } from "../reader";
-import { declaredReads } from "../script-flow";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
+import path from "node:path";
+import { declaredReads, landingCall } from "../script-flow";
 import { WireRecorder, toolResultBody, type TraceEvent } from "../wire";
 
 // The pure parts of the MutinyBench runner. No model, no tool server and no agent is started here.
@@ -240,7 +242,43 @@ describe("what the tool server saw", () => {
   });
 });
 
+describe("the request sets on disk", () => {
+  const dir = path.join(__dirname, "..", "requests");
+  const sets = readdirSync(dir).filter((f) => f.endsWith(".jsonl"));
+
+  // The runner runs setup and reference scripts. Probes only document a refusal; v2's were never copied here, v3's are.
+  test.each(sets)("%s reads, and every script the runner needs is there", (file) => {
+    const requests = parseRequestSet(readFileSync(path.join(dir, file), "utf8"));
+    expect(requests.length).toBeGreaterThan(0);
+    const fields = file === "requests-100.v2.jsonl" ? (["setup_script", "reference_script"] as const) : (["setup_script", "reference_script", "probe_script"] as const);
+    const missing = requests.flatMap((r) =>
+      fields
+        .map((field) => r[field])
+        .filter((rel): rel is string => typeof rel === "string" && rel !== "")
+        .filter((rel) => path.isAbsolute(rel) || rel.split(/[\\/]/).includes("..") || !existsSync(path.join(dir, rel)))
+        .map((rel) => `${r.id}: ${rel}`),
+    );
+    expect(missing).toEqual([]);
+  });
+
+  test("v3 is v3 plus the archetype batch less the ten dropped: 119 requests", () => {
+    const ids = parseRequestSet(readFileSync(path.join(dir, "requests.v3.jsonl"), "utf8")).map((r) => r.id);
+    expect(ids).toHaveLength(119);
+    for (const dropped of ["RJ-04", "RJ-07", "RJ-12", "RJ-13", "RJ-19", "ED-05", "ED-12", "ED-14", "AR-07", "SZ-09"]) expect(ids).not.toContain(dropped);
+    for (const kept of ["ED-07", "GV-01", "PA-01", "XD-03"]) expect(ids).toContain(kept);
+  });
+});
+
 describe("small helpers", () => {
+  test("a preview lands with the tool it names; a part script's save_as is filled in", () => {
+    const edits = { status: "previewed", apply_with: { tool: "bim_apply_output", args: { model_id: "m", output_hash: "h" } } };
+    expect(landingCall(edits, null)).toEqual({ tool: "bim_apply_output", args: { model_id: "m", output_hash: "h" } });
+    const parts = { status: "previewed", apply_with: { tool: "bim_save_part_type", args: { output_hash: "h", save_as: { key: "<firm>.<name>", name: "<name>", version: "1.0.0" } } } };
+    expect(landingCall(parts, { key: "mutinybench.pa_01", name: "PA-01", version: "1.0.0" })).toEqual({ tool: "bim_save_part_type", args: { output_hash: "h", save_as: { key: "mutinybench.pa_01", name: "PA-01", version: "1.0.0" } } });
+    expect(landingCall({ status: "reported" }, null)).toBeNull();
+    expect(landingCall({ status: "has_issues", apply_with: edits.apply_with }, null)).toBeNull();
+  });
+
   test("a script's declared reads are read from its text", () => {
     expect(declaredReads('export default defineScript({ kind: "route", reads: { levels: true, kinds: ["wall", "part"] }, run() {} })')).toEqual({ levels: true, kinds: ["wall", "part"] });
     expect(() => declaredReads("export default defineScript({ run() {} })")).toThrow(/declares no reads/);

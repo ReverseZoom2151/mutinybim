@@ -36,17 +36,40 @@ export interface ScriptFlowResult {
   readonly preview: ToolBody;
   /** The apply's status ("saved") when the preview could be applied; null when nothing was applied. */
   readonly applied: string | null;
+  /** The tool that landed it: bim_apply_output (edits to the model) or bim_save_part_type (part types to the firm library). */
+  readonly applyTool: string | null;
   readonly apply: ToolBody | null;
 }
 
-export async function runScriptThroughTools(call: CallTool, modelId: string, source: string): Promise<ScriptFlowResult> {
+/** The library entry a part script is saved under when the preview leaves `save_as` for the caller to fill. */
+export interface SaveAs {
+  readonly key: string;
+  readonly name: string;
+  readonly version: string;
+}
+
+/**
+ * The call that lands a preview, as an agent makes it: the tool `apply_with`
+ * names (bim_apply_output by default) with its args unchanged, except that a
+ * part script's `save_as` placeholder is filled in. Null when nothing can land.
+ */
+export function landingCall(preview: ToolBody, saveAs: SaveAs | null): { readonly tool: string; readonly args: ToolBody } | null {
+  if (String(preview.status ?? "") !== "previewed") return null;
+  const applyWith = preview.apply_with as { tool?: unknown; args?: ToolBody } | undefined;
+  if (!applyWith?.args) return null;
+  const tool = typeof applyWith.tool === "string" ? applyWith.tool : "bim_apply_output";
+  const args = { ...applyWith.args };
+  if (args.save_as !== undefined && saveAs) args.save_as = { ...saveAs };
+  return { tool, args };
+}
+
+export async function runScriptThroughTools(call: CallTool, modelId: string, source: string, saveAs: SaveAs | null = null): Promise<ScriptFlowResult> {
   const script = { source, reads: declaredReads(source) };
   const checked = await call("bim_check_output", { script });
   const findings = Array.isArray(checked.findings) ? (checked.findings as unknown[]) : [];
   const preview = await call("bim_run_script", { model_id: modelId, script });
   const status = String(preview.status ?? "");
-  const applyWith = preview.apply_with as { args?: ToolBody } | undefined;
-  let apply: ToolBody | null = null;
-  if (status === "previewed" && applyWith?.args) apply = await call("bim_apply_output", applyWith.args);
-  return { findings, status, label: String(preview.label ?? ""), preview, applied: apply ? String(apply.status ?? "") : null, apply };
+  const landing = landingCall(preview, saveAs);
+  const apply = landing ? await call(landing.tool, landing.args) : null;
+  return { findings, status, label: String(preview.label ?? ""), preview, applied: apply ? String(apply.status ?? "") : null, applyTool: landing?.tool ?? null, apply };
 }
