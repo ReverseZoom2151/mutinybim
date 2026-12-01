@@ -44,6 +44,37 @@ export function killTree(pid: number): void {
   }
 }
 
+const activePids = new Set<number>();
+let cleanupInstalled = false;
+
+function stopActiveOnSignal(signal: NodeJS.Signals): void {
+  for (const pid of [...activePids]) killTree(pid);
+  activePids.clear();
+  removeCleanup();
+  try {
+    process.kill(process.pid, signal);
+  } catch {
+    process.exit(signal === "SIGINT" ? 130 : 143);
+  }
+}
+
+const onSigInt = (): void => stopActiveOnSignal("SIGINT");
+const onSigTerm = (): void => stopActiveOnSignal("SIGTERM");
+
+function installCleanup(): void {
+  if (cleanupInstalled) return;
+  cleanupInstalled = true;
+  process.once("SIGINT", onSigInt);
+  process.once("SIGTERM", onSigTerm);
+}
+
+function removeCleanup(): void {
+  if (!cleanupInstalled) return;
+  cleanupInstalled = false;
+  process.off("SIGINT", onSigInt);
+  process.off("SIGTERM", onSigTerm);
+}
+
 export function runAgent(run: AgentRun): Promise<AgentExit> {
   const started = Date.now();
   const max = run.maxStdoutChars ?? 4_000_000;
@@ -57,6 +88,10 @@ export function runAgent(run: AgentRun): Promise<AgentExit> {
     let spawnError: string | null = null;
     let settled = false;
     const child = spawn(run.command, { shell: true, cwd: run.cwd, env: run.env, stdio: ["ignore", "pipe", "pipe"], detached: process.platform !== "win32", windowsHide: true });
+    if (child.pid !== undefined) {
+      activePids.add(child.pid);
+      installCleanup();
+    }
     const timer = setTimeout(() => {
       timedOut = true;
       run.onTimeout?.();
@@ -66,6 +101,10 @@ export function runAgent(run: AgentRun): Promise<AgentExit> {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      if (child.pid !== undefined) {
+        activePids.delete(child.pid);
+        if (activePids.size === 0) removeCleanup();
+      }
       let open = 2;
       const done = () => {
         if (--open > 0) return;

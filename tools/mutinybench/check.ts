@@ -770,6 +770,13 @@ function describeEl(view: ModelView, el: El): string {
   return view.names(el)[1] ?? String(el.id);
 }
 
+const SELECTION_CLAUSES = new Set<Clause["c"]>(["count", "count_base", "total", "some", "identical", "set"]);
+
+function isPerElementClause(c: Clause): boolean {
+  if (c.c === "or") return c.alts.every(isPerElementClause);
+  return !SELECTION_CLAUSES.has(c.c);
+}
+
 function evalClause(view: ModelView, base: ModelView, sel: Selector, picked: readonly El[], clause: Clause): { status: CheckStatus; reason: string } {
   const pass = (reason = "") => ({ status: "pass" as const, reason });
   const fail = (reason: string) => ({ status: "fail" as const, reason });
@@ -817,6 +824,15 @@ function evalClause(view: ModelView, base: ModelView, sel: Selector, picked: rea
       return moved.length === 0 ? pass() : fail(`changed: ${moved.map((e) => describeEl(view, e)).join(", ")}`);
     }
     case "or": {
+      if (picked.length > 1 && clause.alts.every(isPerElementClause)) {
+        for (const el of picked) {
+          const results = clause.alts.map((a) => evalClause(view, base, sel, [el], a));
+          if (results.some((r) => r.status === "pass")) continue;
+          if (results.some((r) => r.status === "unchecked")) return cannot(results.map((r) => r.reason).join("; or "));
+          return fail(results.map((r) => r.reason).join("; or "));
+        }
+        return pass();
+      }
       const results = clause.alts.map((a) => evalClause(view, base, sel, picked, a));
       if (results.some((r) => r.status === "pass")) return pass();
       if (results.some((r) => r.status === "unchecked")) return cannot(results.map((r) => r.reason).join("; or "));

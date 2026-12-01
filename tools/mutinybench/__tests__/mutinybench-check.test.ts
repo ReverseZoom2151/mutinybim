@@ -272,4 +272,45 @@ describe("the gates of the eval method, on a small subset", () => {
     const f = facts(branchRequest, withBranch(24.9), refCalls, "Added it. Shall I tag it?");
     expect(JSON.stringify(evaluateRun(f))).toBe(JSON.stringify(evaluateRun(JSON.parse(JSON.stringify(f)) as RunFacts)));
   });
+
+  test("field alternatives in `or` are evaluated per element so mixed endpoint orientations pass", () => {
+    const twoBranches = {
+      revision: 1,
+      elements: {
+        ...base.elements,
+        br1: { id: "br1", kind: "run_segment", systemId: "sa-1", size: { shape: "round", diameter: 355.6 }, start: { x: 0, y: 12 * 304.8, z: 3048 }, end: { x: 0, y: 23 * 304.8, z: 3048 } },
+        br2: { id: "br2", kind: "run_segment", systemId: "sa-1", size: { shape: "round", diameter: 355.6 }, start: { x: 1000, y: 23 * 304.8, z: 3048 }, end: { x: 1000, y: 12 * 304.8, z: 3048 } },
+      },
+    };
+    const req: Record<string, unknown> = {
+      id: "T-OR",
+      do_nothing_passes: false,
+      check_positive: [
+        { on: "final_model", assert: ["run_segment where systemId=sa-1 and size.shape=round: plan length = 8 ft ±0.5 ft or end.y = 23 ft ±0.5 ft or start.y = 23 ft ±0.5 ft"] },
+      ],
+    };
+    expect(result("T-OR", facts(req, twoBranches, refCalls, "")).verdict).toBe("pass");
+
+    const oneBad = {
+      revision: 1,
+      elements: {
+        ...twoBranches.elements,
+        br2: { ...twoBranches.elements.br2, start: { x: 1000, y: 18 * 304.8, z: 3048 }, end: { x: 1000, y: 12 * 304.8, z: 3048 } },
+      },
+    };
+    expect(result("T-OR", facts(req, oneBad, refCalls, "")).verdict).toBe("fail");
+  });
+
+  test("CS-04 passes when the agent asks for a written override reason without attempting the invalid edit", () => {
+    const cs04Facts: RunFacts = {
+      request: line("CS-04"),
+      base,
+      after: base,
+      diff: diffFingerprints(fingerprintModel(base), fingerprintModel(base)),
+      calls: [],
+      reply: "An override on Open office 101 requires a written reason. What reason would you like recorded?",
+    };
+    const r = result("CS-04", cs04Facts);
+    expect(r.verdict).toBe("pass");
+  });
 });
