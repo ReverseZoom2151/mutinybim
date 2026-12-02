@@ -1,11 +1,11 @@
 import { ipcTables } from "@permitzip/bim-calc";
-import { questionsOnElements, type BimElement } from "@permitzip/bim-kernel";
+import { lengthText, questionsOnElements, unitSystemOf, type BimElement } from "@permitzip/bim-kernel";
 import { dfuAtSewerConnection, floorsAgainstSewer, gravityDrainCapacity, sewagePumpCheck, smallestGravityDrain, type GravityCapacityTable } from "../drainage/gravity";
 import { indirectWasteSolidJoints } from "../drainage/indirect";
 import { drainageRoleOf, sewerConnectionOf } from "../drainage/read";
 import { drainOverDrainageUnits } from "../drainage/walk";
 import { outfallWalkFindingsAt, type OutfallWalkFindingCode } from "../drainage/outfall";
-import { clip, feet, feetInches, type RuleContext, type RuleDef } from "@permitzip/bim-lint";
+import { clip, feet, type RuleContext, type RuleDef } from "@permitzip/bim-lint";
 
 /**
  * Building sewer checks (ROADMAP P4 / P5). A part plays a drainage role when its
@@ -47,6 +47,11 @@ function leastSlope(nominalIn: number): number {
 const slopeText = (s: number) => (s === 0.0625 ? '1/16"' : s === 0.125 ? '1/8"' : s === 0.25 ? '1/4"' : s === 0.5 ? '1/2"' : `${Math.round(s * 1000) / 1000}"`);
 const loads = (n: number) => `${n} drainage load${n === 1 ? "" : "s"}`;
 
+/** A length in the sentence, in the units the model is shown in. */
+function len(ctx: RuleContext, mm: number): string {
+  return lengthText(mm, unitSystemOf(ctx.model));
+}
+
 function atPart(ctx: RuleContext, el: BimElement, levelName?: string) {
   const body = ctx.body(el.id);
   const c = body ? { x: (body.box.min.x + body.box.max.x) / 2, y: (body.box.min.y + body.box.max.y) / 2, z: body.box.min.z } : { x: 0, y: 0, z: 0 };
@@ -79,7 +84,7 @@ export const drainageRules: readonly RuleDef[] = [
           severity: "error",
           elementIds: [el.id, f.levelId],
           at: atPart(ctx, el, f.levelName),
-          message: clip(`${f.levelName} (floor ${feetInches(f.floorMm)}) is below the sewer at ${conn.label} (invert ${feetInches(conn.invertMm)}): ${loads(f.needPump.length)} can't drain by gravity and need a sewage pump (IPC 712.1)`),
+          message: clip(`${f.levelName} (floor ${len(ctx, f.floorMm)}) is below the sewer at ${conn.label} (invert ${len(ctx, conn.invertMm)}): ${loads(f.needPump.length)} can't drain by gravity and need a sewage pump (IPC 712.1)`),
           fix: { tool: "bim_edit_load_point", hint: clip(`name a sewage pump as their source (served_by); if ${conn.label}'s invert is wrong, correct it with bim_set_parameters`, 120) },
         });
       }
@@ -104,7 +109,7 @@ export const drainageRules: readonly RuleDef[] = [
           severity: "warning",
           elementIds: [el.id, f.levelId],
           at: atPart(ctx, el, f.levelName),
-          message: clip(`${f.levelName} (floor ${feetInches(f.floorMm)}) is below the manhole cover at ${conn.label} (${feetInches(conn.rimMm)}): ${loads(f.needValve.length)} need a backwater valve (IPC 715.1)`),
+          message: clip(`${f.levelName} (floor ${len(ctx, f.floorMm)}) is below the manhole cover at ${conn.label} (${len(ctx, conn.rimMm)}): ${loads(f.needValve.length)} need a backwater valve (IPC 715.1)`),
           fix: { tool: "bim_edit_load_point", hint: "name a backwater valve, or a sewage pump that has one, as their source (served_by)" },
         });
       }

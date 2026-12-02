@@ -229,6 +229,24 @@ function groupLink(set: Readonly<Record<string, ParamValue>> | undefined): Impor
   return { adapter: text("Adapter"), role: text("Role"), sourceId: text("Source"), sourcePort: text("SourcePort"), positions };
 }
 
+/** The set the exporter writes on a member placed by a line: which face of its section that line is (`Vertical`). */
+const PLACEMENT_SET = "MutinyBIM_Placement";
+
+/** What that set says of a member's line, or null when it says nothing (a file another tool wrote). */
+function lineFaceOf(set: Readonly<Record<string, ParamValue>> | undefined): "top" | "center" | "bottom" | null {
+  const v = set?.Vertical;
+  return v === "top" || v === "center" || v === "bottom" ? v : null;
+}
+
+/** The set the exporter writes on an element that names its class: which of the model's classes it is (`Class`). */
+const ELEMENT_SET = "MutinyBIM_Element";
+
+/** The class that set names, or null when it names none (a file another tool wrote). */
+function statedClassOf(set: Readonly<Record<string, ParamValue>> | undefined): string | null {
+  const v = set?.Class;
+  return typeof v === "string" && v.trim() !== "" ? v.trim() : null;
+}
+
 /** A predefined type that says nothing: left out, or NOTDEFINED. */
 const unset = (predefined: string | null): boolean => predefined === null || predefined === "NOTDEFINED";
 
@@ -705,7 +723,7 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     // A user-defined kind named on the type is named in the type's ElementType.
     const objectType = str(e.args[4]) ?? (typed === "USERDEFINED" ? str(type?.args[TYPE_OWN_START - 1]) : null);
     const name = str(e.args[2]);
-    const general = generalEntitiesOf(entity);
+    const general = generalEntitiesOf(entity, predefinedType);
     if (!placed) {
       const label = name ? `${name} (${sourceId})` : sourceId;
       let reason = `${label} has no placement reference in the file`;
@@ -744,6 +762,8 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     const pipe = entity === "IfcPipeSegment" || general.includes("IfcPipeSegment");
     const nominalMm = pipe ? runNominalMm(e.id, type) : undefined;
     const storedRun = pipe ? sets.MutinyBIM_Run : undefined;
+    const lineFace = lineFaceOf(sets[PLACEMENT_SET]);
+    const statedClassId = statedClassOf(sets[ELEMENT_SET]);
     const runSizing = nominalMm !== undefined || storedRun ? {
       ...(nominalMm !== undefined ? { nominalMm } : {}),
       ...(typeof storedRun?.material === "string" ? { material: storedRun.material } : {}),
@@ -767,6 +787,8 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
       groupIds: groupsOf.get(e.id) ?? [],
       geometry: { extrusions: shape.extrusions, bounds: boundsOf(shape.points), unread: shape.unread ?? (shape.holed ? OUTLINE_WITH_HOLES : null) },
       placement: local ? { origin: frame.o, xAxis: frame.x, zAxis: frame.z, bounds: boundsIn(frame, shape.points) } : null,
+      ...(lineFace ? { lineFace } : {}),
+      ...(statedClassId ? { statedClassId } : {}),
       properties: sets,
       ...(typeSets ? { typeValues: typeSets } : {}),
       ...(ownSets ? { ownValues: ownSets } : {}),

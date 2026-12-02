@@ -86,7 +86,8 @@ export function registerBimSummaryReadTools(server: McpServer, host: ReadToolHos
               ...(branches ? { branches } : {}),
             };
           }
-          const sb = storybookIndex(model, { limit: 8, includePublicNotes: false });
+          const includePrivateNotes = (await host.reads?.includePrivateNotes?.(extra, args.project_id)) === true;
+          const sb = storybookIndex(model, { limit: 8, includePublicNotes: false, includePrivateNotes });
           const provenance =
             sb.strictProvenance || sb.activeCount > 0 || sb.supersededCount > 0
               ? {
@@ -99,6 +100,7 @@ export function registerBimSummaryReadTools(server: McpServer, host: ReadToolHos
                     key: e.key,
                     title: e.title,
                     hasPublicNote: e.hasPublicNote,
+                    ...(includePrivateNotes && e.privateNote ? { privateNote: e.privateNote } : {}),
                   })),
                   ...(sb.more > 0 ? { more: sb.more } : {}),
                   hint: sb.strictProvenance
@@ -136,7 +138,7 @@ export function registerBimSummaryReadTools(server: McpServer, host: ReadToolHos
         discipline: z.enum(DISCIPLINES).optional(),
         ids: z.array(z.string().min(1).max(200)).max(200).optional(),
         limit: z.number().int().min(1).max(500).optional(),
-        why: z.boolean().optional().describe("Also why each listed element is here: the code requirements it serves, with citations (first 25)."),
+        why: z.boolean().optional().describe("Also why each listed element is here: the code requirements it serves, with citations and each requirement's id (first 25)."),
         if_removed: z.array(z.string().min(1).max(200)).max(50).optional().describe("Element ids: what code requirements re-open, and the quantity changes, if they were taken out. Nothing changes."),
       },
     },

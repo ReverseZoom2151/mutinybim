@@ -45,6 +45,46 @@ function squareTo(v: Vec3, z: Vec3): Vec3 | null {
   return Math.hypot(s.x, s.y, s.z) < 1e-6 ? null : unit(s);
 }
 
+/** A ring's signed plan area: positive when it runs counter-clockwise. */
+function signedArea(ring: readonly Vec2[]): number {
+  let s = 0;
+  for (const [i, a] of ring.entries()) {
+    const b = ring[(i + 1) % ring.length] ?? a;
+    s += a.x * b.y - b.x * a.y;
+  }
+  return s / 2;
+}
+
+/**
+ * A counter-clockwise ring's face as triangles, index triples into `ring`, each counter-clockwise. Ear clipping,
+ * so a concave outline works; every corner of the ring is kept. Empty when the ring can't be clipped (it crosses itself).
+ */
+function earClip(ring: readonly Vec2[]): number[] {
+  const cross = (o: Vec2, a: Vec2, b: Vec2) => (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
+  const at = (i: number): Vec2 => ring[i] ?? { x: 0, y: 0 };
+  const left = ring.map((_, i) => i);
+  const out: number[] = [];
+  while (left.length > 3) {
+    let clipped = false;
+    for (let k = 0; k < left.length && !clipped; k++) {
+      const ia = left[(k + left.length - 1) % left.length] ?? 0;
+      const ib = left[k] ?? 0;
+      const ic = left[(k + 1) % left.length] ?? 0;
+      const [a, b, c] = [at(ia), at(ib), at(ic)];
+      if (cross(a, b, c) <= EPS) continue;
+      const inside = left.some((j) => j !== ia && j !== ib && j !== ic && cross(a, b, at(j)) >= 0 && cross(b, c, at(j)) >= 0 && cross(c, a, at(j)) >= 0);
+      if (inside) continue;
+      out.push(ia, ib, ic);
+      left.splice(k, 1);
+      clipped = true;
+    }
+    if (!clipped) return [];
+  }
+  const [ia, ib, ic] = [left[0] ?? 0, left[1] ?? 0, left[2] ?? 0];
+  if (cross(at(ia), at(ib), at(ic)) > EPS) out.push(ia, ib, ic);
+  return out;
+}
+
 export class GeometryWriter {
   constructor(
     private readonly g: StepGraph,
@@ -128,14 +168,22 @@ export class GeometryWriter {
    */
   mesh(positions: ArrayLike<number>, indices: ArrayLike<number>, closed: boolean): StepRef | null {
     if (indices.length < 3 || positions.length < 9) return null;
+    return this.tessellated(this.faceSet(positions, indices, closed));
+  }
+
+  /** One `IfcTriangulatedFaceSet`: corners (local mm, rounded to 0.01 mm) and zero-based triangle indices. */
+  private faceSet(positions: ArrayLike<number>, indices: ArrayLike<number>, closed: boolean): StepRef {
     const r = (n: number) => real(Math.round(n * 100) / 100);
     const coords: StepValue[] = [];
     for (let i = 0; i + 2 < positions.length; i += 3) coords.push(list([r(positions[i] ?? 0), r(positions[i + 1] ?? 0), r(positions[i + 2] ?? 0)]));
     const tris: StepValue[] = [];
     for (let t = 0; t + 2 < indices.length; t += 3) tris.push(list([int((indices[t] ?? 0) + 1), int((indices[t + 1] ?? 0) + 1), int((indices[t + 2] ?? 0) + 1)]));
     const pts = this.g.add("IFCCARTESIANPOINTLIST3D", [list(coords), $]);
-    const faces = this.g.add("IFCTRIANGULATEDFACESET", [pts, $, bool(closed), list(tris), $]);
-    const rep = this.g.add("IFCSHAPEREPRESENTATION", [this.body, str("Body"), str("Tessellation"), list([faces])]);
+    return this.g.add("IFCTRIANGULATEDFACESET", [pts, $, bool(closed), list(tris), $]);
+  }
+
+  private tessellated(...faceSets: StepRef[]): StepRef {
+    const rep = this.g.add("IFCSHAPEREPRESENTATION", [this.body, str("Body"), str("Tessellation"), list(faceSets)]);
     return this.g.add("IFCPRODUCTDEFINITIONSHAPE", [$, $, list([rep])]);
   }
 
@@ -192,17 +240,25 @@ export class GeometryWriter {
    * Several upright blocks as one body (a roof left in pieces round its openings, a stair's steps), each an extrusion.
    * A level block is its outline pushed up. A block whose bottom and top slope alike (a pitched roof) is its sloped
    * bottom face pushed straight up, so its sides stay upright. A block with fewer than three corners or no height is
-   * left out. Null when none is left, or when a block's bottom and top slope differently (no extrusion is that shape).
+   * left out. Null when none is left.
+   *
+   * When a block's bottom and top slope differently (a grading surface's triangle over its flat base), no extrusion
+   * is that shape: the body is then a Tessellation instead, each block a closed triangulated face set of its bottom
+   * and top faces and upright sides, the same corners the 3D view draws.
    */
   blocks(blocks: readonly Block[]): StepRef | null {
+    const slopesDiffer = (b: Block) => {
+      const r0 = b.tilt0?.rise ?? { x: 0, y: 0 };
+      const r1 = b.tilt1?.rise ?? { x: 0, y: 0 };
+      return Math.abs(r0.x - r1.x) > EPS || Math.abs(r0.y - r1.y) > EPS;
+    };
+    if (blocks.some(slopesDiffer)) return this.blockMeshes(blocks);
     const solids: StepRef[] = [];
     for (const b of blocks) {
       const ring = this.ring(b.outline);
       const first = ring?.[0];
       if (!ring || !first) continue;
       const rise = b.tilt0?.rise ?? { x: 0, y: 0 };
-      const riseTop = b.tilt1?.rise ?? { x: 0, y: 0 };
-      if (Math.abs(rise.x - riseTop.x) > EPS || Math.abs(rise.y - riseTop.y) > EPS) return null;
       const base = tiltedZ(b.z0, b.tilt0, first);
       const depth = tiltedZ(b.z1, b.tilt1, first) - base;
       if (!(depth > EPS)) continue;
@@ -224,6 +280,43 @@ export class GeometryWriter {
       solids.push(this.extrude(profile, this.axis({ x: first.x, y: first.y, z: base }, z, x), depth, { x: x.z, y: y.z, z: z.z }));
     }
     return solids.length > 0 ? this.shape(...solids) : null;
+  }
+
+  /**
+   * Blocks as closed triangulated face sets, one per block, faces turned outward: the bottom face (its corners at
+   * `z0` through `tilt0`), the top face (`z1` through `tilt1`) and one upright quad per side. A block with fewer than
+   * three corners, or whose top is not above its bottom at every corner, is left out. Null when none is left.
+   */
+  private blockMeshes(blocks: readonly Block[]): StepRef | null {
+    const sets: StepRef[] = [];
+    for (const b of blocks) {
+      const found = this.ring(b.outline);
+      if (!found) continue;
+      // Counter-clockwise from above, so the faces below turn outward.
+      const ring = signedArea(found) < 0 ? [...found].reverse() : found;
+      const n = ring.length;
+      const bottom = ring.map((p) => tiltedZ(b.z0, b.tilt0, p));
+      const top = ring.map((p) => tiltedZ(b.z1, b.tilt1, p));
+      if (!ring.every((_, i) => (top[i] ?? 0) - (bottom[i] ?? 0) > EPS)) continue;
+      const cap = earClip(ring);
+      if (cap.length === 0) continue;
+      // Corners 0..n-1 the bottom face, n..2n-1 the top face.
+      const positions: number[] = [];
+      for (const [i, p] of ring.entries()) positions.push(p.x, p.y, bottom[i] ?? 0);
+      for (const [i, p] of ring.entries()) positions.push(p.x, p.y, top[i] ?? 0);
+      const indices: number[] = [];
+      for (let t = 0; t + 2 < cap.length; t += 3) {
+        const [a, c, d] = [cap[t] ?? 0, cap[t + 1] ?? 0, cap[t + 2] ?? 0];
+        indices.push(a, d, c); // bottom, facing down
+        indices.push(n + a, n + c, n + d); // top, facing up
+      }
+      for (let i = 0; i < n; i++) {
+        const j = (i + 1) % n;
+        indices.push(i, j, n + j, i, n + j, n + i);
+      }
+      sets.push(this.faceSet(positions, indices, true));
+    }
+    return sets.length > 0 ? this.tessellated(...sets) : null;
   }
 
   /** A wall-like slab of plan length `length` along local x, `thickness` across, `height` up. */

@@ -2,12 +2,14 @@ import { ifgcEdition } from "@permitzip/bim-calc";
 import {
   connectionTypeOfLoadPoint,
   elementsOfKind,
+  lengthText,
   loadAnchorOf,
   paramValue,
   placedConnectors,
   resolveConnectors,
   resolveFitting,
   runNeighbours,
+  unitSystemOf,
   worldConnector,
   type BimElement,
   type ElementId,
@@ -19,7 +21,7 @@ import {
   type RunFitting,
   type RunSegment,
 } from "@permitzip/bim-kernel";
-import { clip, feet, feetInches, type RuleContext, type RuleDef } from "@permitzip/bim-lint";
+import { clip, feet, type RuleContext, type RuleDef } from "@permitzip/bim-lint";
 import { sizeGasSystem, type GasFindingCode } from "../calc/plumbing/gas-system";
 import { checkCircuitVenting, checkIslandVenting, checkStackVenting, checkTrapVenting } from "../checks/venting";
 import { wetVentCheck, wetVentStretch } from "../checks/wet-vent";
@@ -113,6 +115,16 @@ function partWords(def: PartTypeDefinition, part: PartInstance): string {
 function levelElevOf(els: Elements, levelId: string): number {
   const l = els[levelId];
   return l?.kind === "level" ? l.elevationMm : 0;
+}
+
+/** A length in the sentence, in the units the model is shown in. */
+function len(ctx: RuleContext, mm: number): string {
+  return lengthText(mm, unitSystemOf(ctx.model));
+}
+
+/** A minimum the sentence asks for, rounded up so meeting the text meets the rule. */
+function atLeast(ctx: RuleContext, mm: number): string {
+  return lengthText(mm, unitSystemOf(ctx.model), { round: "up" });
 }
 
 function atElement(ctx: RuleContext, el: BimElement) {
@@ -918,8 +930,8 @@ export const batch5cPlumbingRules: readonly RuleDef[] = [
         severity: "warning",
         elementIds: [el.id, c.hostId, ...(c.bendId ? [c.bendId] : [])],
         at: { level: ctx.levelNameOf(el), x_ft: feet(p.x), y_ft: feet(p.y), z_ft: feet(p.z) },
-        message: clip(`A branch joins ${on} ${feetInches(c.distanceMm)} from the ${c.bend} bend; keep it ${n} pipe diameters (${feetInches(c.requiredMm)}) away (firm rule)`),
-        fix: { tool: "bim_slide_branch", hint: `slide the branch at least ${feetInches(c.requiredMm)} from the bend` },
+        message: clip(`A branch joins ${on} ${len(ctx, c.distanceMm)} from the ${c.bend} bend; keep it ${n} pipe diameters (${atLeast(ctx, c.requiredMm)}) away (firm rule)`),
+        fix: { tool: "bim_slide_branch", hint: `slide the branch at least ${atLeast(ctx, c.requiredMm)} from the bend` },
       });
     },
   },
@@ -1053,15 +1065,15 @@ export const plumbingCodeRules: readonly RuleDef[] = [
         const horizMm = Math.hypot(vx - target.x, vy - target.y);
         const aboveMm = vtrTopZ - target.topZ;
         if (horizMm >= horizLimitMm - 1e-3 || aboveMm >= vertLimitMm - 1e-3) continue;
-        const vertDesc = aboveMm >= 0 ? `only ${feetInches(aboveMm)} above it` : `${feetInches(-aboveMm)} below it`;
+        const vertDesc = aboveMm >= 0 ? `only ${len(ctx, aboveMm)} above it` : `${len(ctx, -aboveMm)} below it`;
         ctx.emit({
           rule: "vtr-air-intake-clearance",
           severity: "error",
           elementIds: target.linked ? [el.id] : [el.id, target.id],
           ...(target.linked ? { linked: [target.linked] } : {}),
           at: atElement(ctx, el),
-          message: clip(`${partName(els, el.id)} is ${feetInches(horizMm)} horizontally from ${target.label} and ${vertDesc}; keep VTR >= ${horizLimitFt} ft away or >= ${vertLimitFt} ft above (${rules.codeBasis} / IPC 903.5)`),
-          fix: { tool: "bim_move_part", hint: `relocate the VTR at least ${horizLimitFt} ft horizontally from the intake/opening, or extend it at least ${vertLimitFt} ft above` },
+          message: clip(`${partName(els, el.id)} is ${len(ctx, horizMm)} horizontally from ${target.label} and ${vertDesc}; keep VTR >= ${atLeast(ctx, horizLimitMm)} away or >= ${atLeast(ctx, vertLimitMm)} above (${rules.codeBasis} / IPC 903.5)`),
+          fix: { tool: "bim_move_part", hint: `relocate the VTR at least ${atLeast(ctx, horizLimitMm)} horizontally from the intake/opening, or extend it at least ${atLeast(ctx, vertLimitMm)} above` },
         });
       }
     },
@@ -1287,7 +1299,7 @@ export const plumbingCodeRules: readonly RuleDef[] = [
     run: (ctx, el) => {
       if (el.kind !== "mep_system" || (el.systemKind !== "sanitary" && el.systemKind !== "grease_waste")) return;
       const els = ctx.model.elements;
-      for (const f of missingCleanoutFindings(els, el.id)) {
+      for (const f of missingCleanoutFindings(els, el.id, unitSystemOf(ctx.model))) {
         const anchor = els[f.elementId] ?? el;
         ctx.emit({
           rule: "cleanout-required-missing",

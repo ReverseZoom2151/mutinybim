@@ -905,6 +905,7 @@ function stairHandrailSolid(el: BimElement, floor: number, model: ModelState): S
     readonly levelId?: string;
     readonly topLevelId?: string;
     readonly risers?: number;
+    readonly flight1Risers?: number;
     readonly form?: string;
     readonly turn?: string;
     readonly landingDepthMm?: number;
@@ -935,14 +936,18 @@ function stairHandrailSolid(el: BimElement, floor: number, model: ModelState): S
   const nT: Vec2 = { x: nL.x * turnSign, y: nL.y * turnSign };
   const add = (p: Vec2, v: Vec2, k = 1): Vec2 => ({ x: p.x + v.x * k, y: p.y + v.y * k });
 
-  const risers = typeof r.risers === "number" && r.risers >= 2 ? Math.round(r.risers) : Math.max(2, Math.ceil(rise / 178));
+  const rawRisers = typeof r.values?.["architecture.risers"] === "number" ? r.values["architecture.risers"] : r.risers;
+  const risers = typeof rawRisers === "number" && rawRisers >= 2 ? Math.round(rawRisers) : Math.max(2, Math.ceil(rise / 178));
+  const rawFlight1 = typeof r.values?.["architecture.flight1_risers"] === "number" ? r.values["architecture.flight1_risers"] : r.flight1Risers;
+  const flight1Risers = typeof rawFlight1 === "number" && rawFlight1 >= 2 ? Math.round(rawFlight1) : undefined;
   const flights: Array<{ start: Vec2; u: Vec2; n: Vec2; run: number; z0: number; z1: number }> = [];
   const railEdges: Array<{ a: Vec2; b: Vec2; z: number }> = [];
 
   if (rawForm === "straight" && !(landingDepthMm && landingDepthMm > 0)) {
     flights.push({ start: r.start, u, n: nL, run: dist, z0, z1: zTop });
   } else {
-    const r1 = Math.max(2, Math.ceil(risers / 2));
+    const defaultR1 = Math.max(2, Math.ceil(risers / 2));
+    const r1 = flight1Risers !== undefined && risers >= 4 ? Math.min(risers - 2, Math.max(2, flight1Risers)) : defaultR1;
     const r2 = Math.max(2, risers - r1);
     const t1 = Math.max(1, r1 - 1);
     const t2 = Math.max(1, r2 - 1);
@@ -1087,14 +1092,14 @@ function groupOfClassPart(part: ClassSolidPart): RenderGroup {
   return part.shape.role === "equipment" ? "equipment" : "pipe";
 }
 
-/** A class body as solids: its prisms merged into one mesh per look and role (a frame, its leaf, its glass), runs as boxes. */
+/** A class body as solids: its prisms merged into one mesh per look and role (a frame, its leaf, its glass), runs as boxes, meshes directly. */
 export function classBodySolids(el: BimElement, parts: readonly ClassSolidPart[]): Solid[] {
   const blocks = new Map<RenderGroup, PrismBlock[]>();
   const out: Solid[] = [];
   for (const part of parts) {
     const group = groupOfClassPart(part);
     const shape = part.shape;
-    if (shape.form === "run") {
+    if (shape.form === "run" || shape.form === "mesh") {
       out.push(...kindShapeSolids(el, shape, group));
       continue;
     }
@@ -1110,6 +1115,48 @@ export function classBodySolids(el: BimElement, parts: readonly ClassSolidPart[]
   return out;
 }
 
+/** A `KindSolidShape` of form `"mesh"` (world mm) as one mesh solid in scene metres around its centre. */
+function kindMeshSolid(
+  el: BimElement,
+  shape: Extract<KindSolidShape, { readonly form: "mesh" }>,
+  group: RenderGroup,
+): Solid | null {
+  const vertexCount = Math.floor(shape.positionsMm.length / 3);
+  const indexCount = Math.floor(shape.indices.length / 3) * 3;
+  if (vertexCount < 3 || indexCount < 3) return null;
+  const posLen = vertexCount * 3;
+  let loX = Infinity;
+  let loY = Infinity;
+  let loZ = Infinity;
+  let hiX = -Infinity;
+  let hiY = -Infinity;
+  let hiZ = -Infinity;
+  for (let i = 0; i < posLen; i += 3) {
+    const sx = (shape.positionsMm[i] ?? 0) * MM;
+    const sy = (shape.positionsMm[i + 2] ?? 0) * MM;
+    const sz = -(shape.positionsMm[i + 1] ?? 0) * MM;
+    if (sx < loX) loX = sx;
+    if (sx > hiX) hiX = sx;
+    if (sy < loY) loY = sy;
+    if (sy > hiY) hiY = sy;
+    if (sz < loZ) loZ = sz;
+    if (sz > hiZ) hiZ = sz;
+  }
+  if (!Number.isFinite(loX) || !Number.isFinite(loY) || !Number.isFinite(loZ)) return null;
+  const center: Vec3Tuple = [(loX + hiX) / 2, (loY + hiY) / 2, (loZ + hiZ) / 2];
+  const [cx, cy, cz] = center;
+  const positions = new Float32Array(posLen);
+  for (let i = 0; i < posLen; i += 3) {
+    positions[i] = (shape.positionsMm[i] ?? 0) * MM - cx;
+    positions[i + 1] = (shape.positionsMm[i + 2] ?? 0) * MM - cy;
+    positions[i + 2] = -(shape.positionsMm[i + 1] ?? 0) * MM - cz;
+  }
+  const indices = new Uint32Array(indexCount);
+  for (let i = 0; i < indexCount; i++) indices[i] = shape.indices[i] ?? 0;
+  const size: Vec3Tuple = [hiX - loX, hiY - loY, hiZ - loZ];
+  return { elementId: el.id, version: el.version, group, shape: "mesh", center, size, yaw: 0, mesh: { positions, indices } };
+}
+
 function kindShapeSolids(el: BimElement, shape: KindSolidShape, group: RenderGroup = groupOfKindShape(shape)): Solid[] {
   if (shape.form === "run") {
     const dx = shape.b.x - shape.a.x;
@@ -1117,6 +1164,10 @@ function kindShapeSolids(el: BimElement, shape: KindSolidShape, group: RenderGro
     const len = Math.hypot(dx, dy, shape.b.z - shape.a.z);
     if (len === 0) return [];
     return [{ elementId: el.id, version: el.version, group, shape: "box", center: kernelToScene((shape.a.x + shape.b.x) / 2, (shape.a.y + shape.b.y) / 2, (shape.a.z + shape.b.z) / 2), size: [len * MM, shape.sizeMm * MM, shape.sizeMm * MM], yaw: planAngleToSceneYaw(dx, dy) }];
+  }
+  if (shape.form === "mesh") {
+    const solid = kindMeshSolid(el, shape, group);
+    return solid ? [solid] : [];
   }
   const blocks = shape.form === "prism" ? [{ outline: shape.outline, z0: shape.z0, z1: shape.z1 }] : shape.blocks;
   const solid = prismsSolid(el.id, el.version, group, blocks);
