@@ -1,4 +1,4 @@
-import { resolveConnectors, routingIssues, type BimElement, type RunIssue } from "@permitzip/bim-kernel";
+import { endHasLoadPoint, levelElevationOf, resolveConnectors, routingIssues, type BimElement, type RunIssue } from "@permitzip/bim-kernel";
 import { partPrimitives } from "../../shapes";
 import { clip, feet } from "../format";
 import type { RuleContext, RuleDef } from "../registry";
@@ -33,6 +33,35 @@ function atOf(ctx: RuleContext, el: BimElement) {
 }
 
 export const systemRules: readonly RuleDef[] = [
+  {
+    id: "open-run-end",
+    version: 1,
+    pack: "systems",
+    severity: "info",
+    title: "An open duct or pipe end that has no modeled terminal",
+    scope: "element",
+    kinds: ["run_segment", "run_fitting"],
+    run: (ctx, el) => {
+      if (el.kind !== "run_segment" && el.kind !== "run_fitting") return;
+      if (el.domain !== "duct" && el.domain !== "pipe") return;
+      if (el.kind === "run_fitting" && el.fittingType === "cap") return;
+      const ports = el.kind === "run_fitting" ? el.ports : (["start", "end"] as const).map((id) => ({
+        id, position: el[id], link: el.links[id],
+      }));
+      const open = ports.filter((p) => !p.link && !endHasLoadPoint(ctx.model.elements, el.id, p.id));
+      const first = open[0];
+      if (!first) return;
+      const { x, y, z } = first.position;
+      const which = open.map((p) => p.id).join(" and ");
+      ctx.emit({
+        rule: "open-run-end",
+        severity: "info",
+        elementIds: [el.id],
+        at: { level: ctx.levelNameOf(el), x_ft: feet(x), y_ft: feet(y), z_ft: feet(z + levelElevationOf(ctx.model.elements, el.levelId)) },
+        message: clip(`${ctx.name(el.id)}: ${which} ${open.length === 1 ? "is" : "are"} open. Check whether to connect, cap, or leave open as designed.`),
+      });
+    },
+  },
   {
     id: "system-without-terminals",
     version: 1,

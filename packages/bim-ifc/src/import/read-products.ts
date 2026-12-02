@@ -739,7 +739,7 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     // A user-defined kind named on the type is named in the type's ElementType.
     const objectType = str(e.args[4]) ?? (typed === "USERDEFINED" ? str(type?.args[TYPE_OWN_START - 1]) : null);
     const name = str(e.args[2]);
-    const general = generalEntitiesOf(entity);
+    const general = generalEntitiesOf(entity, predefinedType);
     if (!placed) {
       const label = name ? `${name} (${sourceId})` : sourceId;
       let reason = `${label} has no placement reference in the file`;
