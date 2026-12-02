@@ -68,6 +68,7 @@ import {
   type PortRef,
   type Registry,
   type RunFitting,
+  type Ring,
   type RunInsulation,
   type RunSegment,
   type RunSize,
@@ -85,6 +86,7 @@ import { GeometryWriter, type Section, type Vec3 } from "./geometry";
 import { sortGridAxes } from "./grid-axes";
 import { derivedIfcGuid, isIfcGuid, isUuid, projectNamespace, relationshipIfcGuid, uuidToIfcGuid } from "./guid";
 import { PROXY, primaryClass, resolveIfcClass, type ResolvedIfcClass } from "./mapping";
+import { putFittingMake } from "./fitting-params";
 import { putParameterKey } from "./parameter-keys";
 import { ParameterHomes, PropertyBag, UNMAPPED_PARAMETER_SET, baselinePartParameter, baselineParameterHomes, isHomedPartParameter, registryParameterHomes, writeSets, type ParameterHome, type PropertyInput } from "./properties";
 import { ownAttributes, predefinedTypes, statedEnumMembers, type StatedEnumAttribute } from "./schema-ifc4x3";
@@ -200,6 +202,46 @@ function bodySectionOf(s: RunSize): Section {
 }
 
 const hasFlatSides = (size: RunSize | undefined): boolean => size?.shape === "rect" || size?.shape === "oval";
+
+/** Points around a ring, as many as a round body is drawn with. */
+const WRAP_SIDES = 32;
+
+/**
+ * A hollow tube along a flex run's rings: its outside `outer` times each ring's radius, its inside `inner` times it,
+ * closed at both ends by a flat ring face, so it is a closed body. Each face turns out of the material: the outside
+ * away from the centre line, the inside towards it, the ends along the run.
+ */
+function hollowTubeMesh(rings: readonly Ring[], outer: number, inner: number): { readonly positions: number[]; readonly indices: number[] } | null {
+  if (rings.length < 2 || !(outer > inner) || !(inner > 0)) return null;
+  const positions: number[] = [];
+  const indices: number[] = [];
+  const n = WRAP_SIDES;
+  // Ring i's point j on the outside is i*2n + j, on the inside i*2n + n + j.
+  for (const r of rings) {
+    for (const k of [outer, inner]) {
+      for (let j = 0; j < n; j++) {
+        const t = (2 * Math.PI * j) / n;
+        const c = Math.cos(t) * k;
+        const s = Math.sin(t) * k;
+        positions.push(r.center.x + r.a.x * c + r.b.x * s, r.center.y + r.a.y * c + r.b.y * s, r.center.z + r.a.z * c + r.b.z * s);
+      }
+    }
+  }
+  const o = (i: number, j: number) => i * 2 * n + (j % n);
+  const w = (i: number, j: number) => i * 2 * n + n + (j % n);
+  for (let i = 0; i + 1 < rings.length; i++) {
+    for (let j = 0; j < n; j++) {
+      indices.push(o(i, j), o(i, j + 1), o(i + 1, j + 1), o(i, j), o(i + 1, j + 1), o(i + 1, j));
+      indices.push(w(i, j), w(i + 1, j + 1), w(i, j + 1), w(i, j), w(i + 1, j), w(i + 1, j + 1));
+    }
+  }
+  const last = rings.length - 1;
+  for (let j = 0; j < n; j++) {
+    indices.push(o(0, j), w(0, j), w(0, j + 1), o(0, j), w(0, j + 1), o(0, j + 1));
+    indices.push(o(last, j), w(last, j + 1), w(last, j), o(last, j), o(last, j + 1), w(last, j + 1));
+  }
+  return { positions, indices };
+}
 
 /**
  * What a pipe carries, where its stored flow counts in something other than a flow rate:
@@ -968,6 +1010,15 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
     }
   };
 
+  /** A flex run's insulation along its curve, as a closed tube `t` thick; null when it is as thick as the flex is wide. */
+  const flexInsulationBody = (el: RunSegment, t: number, liner: boolean): StepRef | null => {
+    const rings = flexRings(el);
+    const first = rings[0];
+    const r = first ? Math.hypot(first.a.x, first.a.y, first.a.z) : 0;
+    if (!(r > 0) || !(t > 0)) return null;
+    const mesh = hollowTubeMesh(rings, liner ? 1 : (r + t) / r, liner ? (r - t) / r : 1);
+    return mesh ? geo.mesh(mesh.positions, mesh.indices, true) : null;
+  };
   /** Fittings whose insulation is written with no shape, for one line in the report once every record is written. */
   const shapelessInsulation = new Set<string>();
   /**
@@ -1145,11 +1196,10 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
         const drawn = bodySectionOf(s);
         // A wrap is outside the metal (a pipe's outside diameter), a liner inside it.
         const outside: Section = el.insulation.kind === "liner" ? drawn : "diameter" in drawn ? { diameter: drawn.diameter + 2 * t } : { width: drawn.width + 2 * t, height: drawn.height + 2 * t };
-        // A flex run is drawn along its curve, which a straight hollow sweep wouldn't follow: its insulation goes in with
-        // its thickness and no shape, as a fitting's does.
-        const body = el.flex ? null : geo.sweepHollow(el.start, el.end, outside, t, hasFlatSides(s) ? widthAxisOf(el.id, () => segmentWidthAxis(els, el)) : undefined);
-        if (el.flex) warn(`${el.id}: it is flex, so its insulation is in the file with its thickness but no shape that follows the curve.`);
-        else if (!body) warn(`${el.id}: its insulation is in the file with its thickness but no shape: it is as thick as the run is wide, or the run has no length. Check its insulation, then export again.`);
+        // A flex run is drawn along its curve (`flexRings`), which a straight sweep wouldn't follow: its insulation is a
+        // closed hollow tube over the same rings, the inside of a wrap on the flex's own surface, the outside of a liner.
+        const body = el.flex ? flexInsulationBody(el, t, el.insulation.kind === "liner") : geo.sweepHollow(el.start, el.end, outside, t, hasFlatSides(s) ? widthAxisOf(el.id, () => segmentWidthAxis(els, el)) : undefined);
+        if (!body) warn(`${el.id}: its insulation is in the file with its thickness but no shape: it is as thick as the run is wide, or the run has no length. Check its insulation, then export again.`);
         coverings.push(writeInsulation(el, el.insulation, product, body));
       }
     } else if (el.kind === "run_fitting") {
@@ -1175,6 +1225,8 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
       if (!body) warn(unresolved ? `${el.id}: its fitting shape did not resolve and it has no ports with length, so it has no body in the file` : `${el.id}: its fitting has no library body and no ports with length, so it has no body in the file`);
       else if (unresolved) warn(`${el.id}: its fitting shape did not resolve, so it is written as a leg to each port`);
       product = writeElement(el, cls, stringField(el, "mark") ?? stringField(el, "label"), stringField(el, "mark"), placement, body);
+      // Its make and settings, so they come back on import.
+      putFittingMake(bag, el);
       if (el.insulation) {
         // Its thickness and material travel; a shape around a fitting's body isn't written yet.
         coverings.push(writeInsulation(el, el.insulation, product, null));

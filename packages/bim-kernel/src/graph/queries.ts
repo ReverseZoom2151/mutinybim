@@ -233,6 +233,18 @@ export function why(model: ModelState, asked: NodeRef, options: GraphQueryOption
         }
         const target: NodeRef = { kind: "element", id: el.id };
         for (const a of anchorsAround(state, elements, el.id)) for (const r of state.requirementsAt(a)) if (r.fulfilment.elementIds.includes(el.id)) explain(r, target);
+        // Model-wide requirements reach an element it counts toward, or whose rule names one of its classes. One that names no class is about the model, not this element.
+        let classes: ReadonlySet<string> | null = null;
+        for (const r of state.requirementsAt({ kind: "model", id: null })) {
+          if (r.fulfilment.elementIds.includes(el.id)) {
+            explain(r, target);
+            continue;
+          }
+          const named = state.compiled.rules.get(ruleKeyOf(r.provider, r.ruleId))?.rule.applies.classes;
+          if (!named || named.length === 0) continue;
+          classes ??= new Set(state.aux.classesWithAncestors(el.id));
+          if (named.some((c) => classes?.has(c))) explain(r, null);
+        }
       }
     }
     return rankAndCut([...items.values()], limit, WHY_EMPTY);

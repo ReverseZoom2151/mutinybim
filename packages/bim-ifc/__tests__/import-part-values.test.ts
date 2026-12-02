@@ -607,7 +607,8 @@ describe("two parameters of one type that share a label", () => {
     if (!level) throw new Error("the example has no level");
     m.ok({ type: "place_part", partId: "tw-1", typeId: "test.twin", partType: definition, levelId: level.id, position: { x: 3000, y: 3000 }, mark: "TW-1" });
     const text = exported(m.head);
-    const keys = Object.fromEntries([...text.matchAll(/IFCPROPERTYSINGLEVALUE\('([^']+)',\$,IFCLABEL\('([a-z_]+;[a-z]+;[^']*)'\),\$\)/g)].map((k) => [k[1], k[2]]));
+    // The part's keys: a duct fitting's settings in the example carry keys of their own (`import-fitting-params.test.ts`).
+    const keys = Object.fromEntries([...text.matchAll(/IFCPROPERTYSINGLEVALUE\('([^']+)',\$,IFCLABEL\('([a-z_]+;[a-z]+;[^']*)'\),\$\)/g)].filter((k) => !k[2]?.includes(";MutinyBIM_Fitting;")).map((k) => [k[1], k[2]]));
     expect(keys).toEqual({
       Voltage: "volt_note;text;",
       "Voltage [voltage]": "voltage;text;;Pset_ElectricalDeviceCommon;RatedVoltage;Voltage",

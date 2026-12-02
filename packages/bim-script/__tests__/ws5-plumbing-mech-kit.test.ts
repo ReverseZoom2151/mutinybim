@@ -14,6 +14,7 @@ import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { activeLintRules, DEFAULT_LINT_CONFIG, LintEngine, type Finding } from "@permitzip/bim-lint";
 import { SERVER_FEATURES } from "@permitzip/bim-sync";
 import {
+  builtinPartType,
   DEFAULT_SETTINGS,
   executeCommand,
   runNeighbours,
@@ -21,6 +22,7 @@ import {
   type MepSystem,
   type ModelState,
   type PartInstance,
+  type PartTypeDefinition,
   type Revision,
   type RunSegment,
 } from "@permitzip/bim-kernel";
@@ -718,6 +720,20 @@ describe("plumbing.connectCombustionVent intake start (#287)", () => {
     }
   });
 
+  it("keeps the tank's flue collar and the requested roof point when the point is directly above the tank centre", async () => {
+    const { result, model } = await execScript(emptyModel("cv-offset-collar"), ventAt({ x: 8, y: 8 }, true));
+    expect(result.ok ? "ok" : result.message).toBe("ok");
+    const heater = heaterOf(model);
+    const flue = Object.values(model.elements).filter((e): e is RunSegment => e.kind === "run_segment" && e.systemId === "flue-1");
+    const first = flue.find((e) => e.links.start?.elementId === heater.id);
+    const last = flue.find((e) => !e.links.end);
+    expect(first?.start.y).toBeCloseTo(8 * 304.8 - 80, 1);
+    expect(last?.end).toEqual({ x: 8 * 304.8, y: 8 * 304.8, z: 14 * 304.8 });
+    expect(last?.start.x).toBe(last?.end.x);
+    expect(last?.start.y).toBe(last?.end.y);
+    expect(clearanceFindings(model)).toEqual([]);
+  });
+
   it("snaps a slightly off-line intake termination within 10 mm onto a plumb riser instead of producing a slanted leg", async () => {
     const script = defineScript({
       kind: "layout",
@@ -762,6 +778,118 @@ describe("plumbing.connectCombustionVent intake start (#287)", () => {
     expect(result.ok ? "ok" : result.message).toBe("ok");
     const wh = heaterOf(model);
     expect(clearanceFindings(model).filter((f) => f.elementIds.includes(wh.id))).toEqual([]);
+  });
+
+  describe("exhaust on a heater with no flue collar", () => {
+    /** A model with WH-1: the built-in tank heater with its flue collar taken off (and, with `topZone: false`, its top clearance too). */
+    function collarlessHeaterModel(modelId: string, opts: { readonly topZone: boolean }): ModelState {
+      const tank = builtinPartType(TANK)?.definition;
+      if (!tank) throw new Error("tank heater missing from the library");
+      const partType: PartTypeDefinition = {
+        ...tank,
+        familyName: "Test collar-less heater",
+        connectors: tank.connectors.filter((c) => c.id !== "flue"),
+        clearances: (tank.clearances ?? []).filter((z) => opts.topZone || z.face !== "top"),
+      };
+      expect(partType.connectors.some((c) => /flue|exhaust|vent|intake|combustion/i.test(c.id))).toBe(false);
+      let model = emptyModel(modelId);
+      withUpgradePolicy(
+        () => true,
+        () => {
+          const res = executeCommand(model, { type: "place_part", partId: "wh-1", typeId: "test:collarless-heater", partType, levelId: "L1", position: { x: 8 * 304.8, y: 8 * 304.8 }, mark: "WH-1" });
+          if (!res.ok) throw new Error(res.error.message);
+          model = res.model;
+        },
+      );
+      return model;
+    }
+
+    function ventOn(spec: Partial<Parameters<typeof plumbing.connectCombustionVent>[1]>): ScriptDefinition {
+      return defineScript({
+        kind: "layout",
+        parameters: {},
+        reads: { levels: true, kinds: ["part"] },
+        run(ctx) {
+          plumbing.connectCombustionVent(ctx, {
+            equipment: "wh-1",
+            level: "L1",
+            termination: { x: units.ft(8), y: units.ft(14), height: units.ft(14) },
+            exhaust: { diameter: units.in(4), material: "pvc" },
+            ...spec,
+          });
+        },
+      });
+    }
+
+    function openEnd(model: ModelState, systemId: string): { x: number; y: number; z: number } {
+      const ends = Object.values(model.elements)
+        .filter((e): e is RunSegment => e.kind === "run_segment" && e.systemId === systemId)
+        .flatMap((s) => [s.start, s.end]);
+      expect(ends.length).toBeGreaterThan(0);
+      return ends.reduce((lo, p) => (p.z < lo.z ? p : lo));
+    }
+
+    // 30 in. tank (radius 381 mm) with a 70 mm burner box on +X and a 50 mm recirculation stub on -X.
+    const TANK_TOP_MM = 1828.8;
+
+    it("starts the exhaust beside the heater, toward its termination and past the +Y service clearance, when its top clearance covers the top", async () => {
+      const { result, model } = await execScript(collarlessHeaterModel("cv-ex-top", { topZone: true }), ventOn({}));
+      expect(result.ok ? "ok" : result.message).toBe("ok");
+      expect(clearanceFindings(model)).toEqual([]);
+      const wh = heaterOf(model);
+      const open = openEnd(model, "flue-1");
+      // The termination is 6 ft to +Y: past the tank's radius (15 in.) and the 24 in. burner service zone on +Y.
+      expect(open.y - wh.position.y).toBeGreaterThan(39 * 25.4);
+      expect(Math.abs(open.x - wh.position.x)).toBeLessThan(1);
+      expect(open.z).toBeCloseTo(TANK_TOP_MM, 0);
+    });
+
+    it("starts both a collar-less exhaust and intake clear of the heater's clearances, apart from each other", async () => {
+      const { result, model } = await execScript(collarlessHeaterModel("cv-ex-both", { topZone: true }), ventOn({ intake: true }));
+      expect(result.ok ? "ok" : result.message).toBe("ok");
+      expect(clearanceFindings(model)).toEqual([]);
+      const wh = heaterOf(model);
+      const exhaust = openEnd(model, "flue-1");
+      const intake = openEnd(model, "comb-air-1");
+      expect(exhaust.y - wh.position.y).toBeGreaterThan(39 * 25.4);
+      expect(intake.x - wh.position.x).toBeGreaterThan(381);
+    });
+
+    it("starts the exhaust on the side away from the intake's default side when its termination is straight above the heater", async () => {
+      const overhead = { x: units.ft(8), y: units.ft(8), height: units.ft(14) };
+      const { result, model } = await execScript(collarlessHeaterModel("cv-ex-over", { topZone: true }), ventOn({ termination: overhead }));
+      expect(result.ok ? "ok" : result.message).toBe("ok");
+      expect(clearanceFindings(model)).toEqual([]);
+      const wh = heaterOf(model);
+      const exhaust = openEnd(model, "flue-1");
+      // An intake would take +X (its default offset); the exhaust takes -X, past the tank and its -X stub (431 mm from the centre).
+      expect(wh.position.x - exhaust.x).toBeGreaterThan(431);
+      expect(Math.abs(exhaust.y - wh.position.y)).toBeLessThan(1);
+    });
+
+    it("routes both open ends with no leg shorter than the shortest straight piece when the termination is straight above", async () => {
+      const overhead = { x: units.ft(8), y: units.ft(8), height: units.ft(14) };
+      const { result, model } = await execScript(collarlessHeaterModel("cv-ex-over-both", { topZone: true }), ventOn({ termination: overhead, intake: true }));
+      expect(result.ok ? "ok" : result.message).toBe("ok");
+      expect(clearanceFindings(model)).toEqual([]);
+      const min = model.settings.minStraightMm;
+      const segs = Object.values(model.elements).filter((e): e is RunSegment => e.kind === "run_segment");
+      for (const s of segs) expect(Math.hypot(s.end.x - s.start.x, s.end.y - s.start.y, s.end.z - s.start.z)).toBeGreaterThanOrEqual(min - 1e-3);
+      const wh = heaterOf(model);
+      expect(openEnd(model, "comb-air-1").x - wh.position.x).toBeGreaterThan(381);
+      expect(wh.position.x - openEnd(model, "flue-1").x).toBeGreaterThan(431);
+    });
+
+    it("keeps the exhaust on the heater's top centre when no clearance zone covers the top", async () => {
+      const { result, model } = await execScript(collarlessHeaterModel("cv-ex-open", { topZone: false }), ventOn({}));
+      expect(result.ok ? "ok" : result.message).toBe("ok");
+      expect(clearanceFindings(model)).toEqual([]);
+      const wh = heaterOf(model);
+      const open = openEnd(model, "flue-1");
+      expect(open.x).toBeCloseTo(wh.position.x, 0);
+      expect(open.y).toBeCloseTo(wh.position.y, 0);
+      expect(open.z).toBeCloseTo(TANK_TOP_MM, 0);
+    });
   });
 });
 
@@ -1172,6 +1300,43 @@ describe("#277 / #271: the worked examples pass their own checks", () => {
     const dhw = reportValue(read.output!, "dhw-1") as { issues: { message: string }[]; sized: number };
     expect(dhw.sized).toBe(0);
     expect(dhw.issues.filter((i) => /go up a size/.test(i.message))).toEqual([]);
+  });
+
+  it("domestic-water-recirc-pressure-loss: waterReport's issues name their elements, and a pipe really over 5 ft/s is flagged with its id where the sizer goes up a size", async () => {
+    const readHot = defineScript({
+      kind: "layout",
+      parameters: {},
+      reads: { levels: true, kinds: ["run_segment", "run_fitting", "part", "part_type", "mep_system"], calc: ["plumbing.size_system", "plumbing.pipe_system"] },
+      run(ctx) {
+        const report = plumbing.waterReport(ctx, "dhw-1", { plumbingEdition: "2021" });
+        ctx.report("issues", report.issues);
+        ctx.report("proposals", report.proposals.map((p) => ({ segmentId: p.segmentId, change: p.change })));
+        ctx.label("Read the hot water report");
+      },
+    });
+    type Issue = { severity: string; message: string; elementIds?: readonly string[] };
+    const { model } = await execScript(emptyModel("ex-water-ids", false), domesticWaterRecircExample, { skipSelfClash: true });
+    const before = await execScript(model, readHot, { skipSelfClash: true });
+    const issuesBefore = reportValue(before.output!, "issues") as Issue[];
+    // As built, no hot pipe is over its limit, and every issue the report does give carries its ids.
+    expect(issuesBefore.filter((i) => /ft\/s/.test(i.message))).toEqual([]);
+    for (const i of issuesBefore) expect(Array.isArray(i.elementIds)).toBe(true);
+
+    // Neck the hot main's first pipe from 3/4" to 1/2": 5.7 gpm through it runs well over 5 ft/s.
+    const main = Object.values(model.elements)
+      .filter((e): e is RunSegment => e.kind === "run_segment" && e.systemId === "dhw-1" && e.size.shape === "pipe" && Math.abs(e.size.nominalMm - 19.05) < 0.5)
+      .sort((a, b) => String(a.id).localeCompare(String(b.id)))[0];
+    expect(main).toBeDefined();
+    const necked = applyOutput(model, { kind: "edits", batches: [{ label: "neck", commands: [{ type: "set_pipe_sizes", idPrefix: "neck", systemId: "dhw-1", sizes: [{ segmentId: main!.id, nominalIn: 0.5 }] }] }] } as unknown as ScriptOutput);
+    const after = await execScript(necked, readHot, { skipSelfClash: true });
+    const fast = (reportValue(after.output!, "issues") as Issue[]).filter((i) => /ft\/s, over the 5 ft\/s limit/.test(i.message));
+    expect(fast.map((i) => i.elementIds)).toContainEqual([main!.id]);
+    for (const i of fast) {
+      const id = i.elementIds?.[0];
+      expect(id).toBeDefined();
+      // The sizer agrees: every pipe the report flags as too fast is one it would make bigger.
+      expect((reportValue(after.output!, "proposals") as { segmentId: string; change: string }[]).find((p) => p.segmentId === id)?.change).toBe("up");
+    }
   });
 
   it("plumbing-riser: every fixture is vented, the stack check reads the 3\" stack (not a lavatory's tail), and the model has no check errors", async () => {

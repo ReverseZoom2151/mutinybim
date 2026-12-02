@@ -847,7 +847,9 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
         if (await db.userByEmail(email)) return fail("An account with that email already exists. Log in instead.", 409);
         const created = await db.createUser({ id: randomUUID(), email, displayName: name, passwordHash: await hashPassword(password) });
         console.log("[mutinybim-web] account made", { userId: created.id });
-        return redirect(res, destination, { "set-cookie": await startSession(created.id, "password") });
+        redirect(res, destination, { "set-cookie": await startSession(created.id, "password") });
+        if (mailer) afterReplying(() => mailConfirmation(created));
+        return;
       }
     }
 
@@ -1093,6 +1095,9 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
       const model = await ownModel(user, shareRoute[1]);
       if (method === "GET") return html(res, 200, await shareView(user, model));
       if (method === "POST") {
+        if (!user.email_confirmed_at) {
+          return html(res, 403, await shareView(user, model, { flash: { kind: "error", text: "Confirm your email before sending invitations." } }));
+        }
         const form = await readForm(req);
         const email = normalizeInviteEmail(form.get("email") ?? "");
         const role: ShareRole = form.get("role") === "view" ? "view" : "edit";
