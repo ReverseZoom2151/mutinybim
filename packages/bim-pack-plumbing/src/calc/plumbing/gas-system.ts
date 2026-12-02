@@ -349,7 +349,9 @@ export const gasSystemCalc = defineCalc({
     if (!r.ok) return { values: [], steps: [], issues: [{ severity: "error", message: r.reason, cite: [] }], detail: null };
     const s = r.sizing;
     const cite = [ifgcCite(ctx.code, "hybrid_pressure"), ifgcCite(ctx.code, s.method)];
-    const findingIssues: CalcIssue[] = s.findings.map((f) => ({ severity: f.severity, message: f.message, cite }));
+    const findingIssues: CalcIssue[] = s.findings.map((f) => ({
+      severity: f.severity, message: f.message, cite, ...(f.elementId ? { elementIds: [f.elementId] } : {}),
+    }));
     const values: CalcValue[] = [
       { key: "total_mbh", label: "Connected gas input", value: s.totalMbh, unit: "mbh", cite: [] },
       { key: "zones", label: "Pressure zones", value: s.zones.length, unit: null, cite },

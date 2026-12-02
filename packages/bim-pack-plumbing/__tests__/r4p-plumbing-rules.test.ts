@@ -94,7 +94,7 @@ describe("base-of-stack check (STATUS decision 10: off until turned on)", () => 
     const hit = findings(near.head).filter((f) => f.rule === "stack-base-branch-too-close");
     expect(hit).toHaveLength(1);
     expect(hit[0]?.severity).toBe("warning");
-    expect(hit[0]?.message).toMatch(/^A branch joins on the pipe leaving the stack's base bend \d+'-\d+" from the base bend; keep it 3 pipe diameters \(1'-0"\) away \(firm rule\)$/);
+    expect(hit[0]?.message).toMatch(/^A branch joins on the pipe leaving the stack's base bend \d+'-\d+(?: \d+\/\d+)?" from the base bend; keep it 3 pipe diameters \(1'-0"\) away \(firm rule\)$/);
     expect(hit[0]?.fix?.tool).toBe("bim_slide_branch");
 
     const far = stackWithBranchOnDrain(-3);
@@ -104,6 +104,17 @@ describe("base-of-stack check (STATUS decision 10: off until turned on)", () => 
     // Turned off again, it clears.
     near.ok({ type: "set_stack_checks", baseClearanceDiameters: null });
     expect(findings(near.head).filter((f) => f.rule === "stack-base-branch-too-close")).toEqual([]);
+  });
+
+  it("the clearance it asks for reads rounded up, so sliding the branch that far clears it", () => {
+    // 4 diameters of a 4" stack: 406.4 mm, which a metric model reads as 407 mm, not 406.
+    const near = stackWithBranchOnDrain(-1.5);
+    near.ok({ type: "set_stack_checks", baseClearanceDiameters: 4 });
+    const metric: ModelState = { ...near.head, settings: { ...near.head.settings, unitSystem: "metric" } };
+    const hit = findings(metric).filter((f) => f.rule === "stack-base-branch-too-close");
+    expect(hit).toHaveLength(1);
+    expect(hit[0]?.message).toMatch(/; keep it 4 pipe diameters \(407 mm\) away \(firm rule\)$/);
+    expect(hit[0]?.fix?.hint).toBe("slide the branch at least 407 mm from the bend");
   });
 });
 

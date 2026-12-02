@@ -1,10 +1,12 @@
 import {
   builtinPartType,
+  lengthText,
   outfallOf,
   partNode,
   pipeDims,
   runNeighbours,
   serviceOf,
+  unitSystemOf,
   walkToOutfall,
   type BimElement,
   type Command,
@@ -14,6 +16,7 @@ import {
   type ModelState,
   type PartInstance,
   type RunSegment,
+  type UnitSystem,
 } from "@permitzip/bim-kernel";
 import { isCleanoutPart } from "./cleanouts";
 import { drainageParam, drainageRoleOf, sewerConnectionOf } from "./read";
@@ -113,8 +116,6 @@ export interface OutfallAuditReport {
   readonly branches: readonly OutfallBranchSummary[];
   readonly findings: readonly OutfallWalkFinding[];
 }
-
-const ft = (mm: number): string => (Math.round((mm / MM_PER_FT) * 10) / 10).toLocaleString("en-US");
 
 function levelFloorMm(elements: Elements, levelId: ElementId | undefined): number | null {
   const level = levelId ? elements[levelId] : undefined;
@@ -276,6 +277,7 @@ function branchFindings(
   floodRimMm: number | null,
   branch: ElementId,
   protectedByValve: boolean,
+  units: UnitSystem,
 ): OutfallWalkFinding[] {
   const findings: OutfallWalkFinding[] = [];
   if (outfall.invertMm === null) {
@@ -283,7 +285,7 @@ function branchFindings(
   } else if (low && last && last.downstreamInvertMm < outfall.invertMm - 0.5) {
     findings.push({
       code: "below_invert",
-      message: `Building sewer reaches ${outfall.label} ${ft(outfall.invertMm - last.downstreamInvertMm)} ft below its invert: it can't drain by gravity`,
+      message: `Building sewer reaches ${outfall.label} ${lengthText(outfall.invertMm - last.downstreamInvertMm, units)} below its invert: it can't drain by gravity`,
       selectIds: [low.segmentId],
       fix: { label: "Add an ejector here", places: "ejector", at: low.segmentId },
     });
@@ -351,7 +353,7 @@ export function outfallWalk(model: ModelState, fromId: ElementId): OutfallWalkRe
     }
   }
   const protectedByValve = path.some((id) => drainageRoleOf(elements, elements[id]) === "backwater_valve");
-  findings.push(...branchFindings(elements, outfall, last, low, levelId, floodRimMm, profile[0]?.segmentId ?? fromId, protectedByValve));
+  findings.push(...branchFindings(elements, outfall, last, low, levelId, floodRimMm, profile[0]?.segmentId ?? fromId, protectedByValve, unitSystemOf(model)));
   return { outfall, path, profile, findings };
 }
 
@@ -522,6 +524,7 @@ export function outfallAuditAt(model: ModelState, outfallId: ElementId): Outfall
       rim.elevationMm,
       head.first?.segmentId ?? seg.id,
       head.protectedByValve === true,
+      unitSystemOf(model),
     );
     for (const finding of localFindings) {
       branchOwnFindings.push(finding);
