@@ -2,9 +2,12 @@ import {
   builtinPartType,
   elementsOfKind,
   insertPartOnRun,
+  insulationLabel,
   len3,
   lengthText,
+  runInsulationSchema,
   runNeighbours,
+  sameInsulation,
   sub3,
   unitSystemOf,
   type Command,
@@ -24,7 +27,7 @@ import { measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
 import type { PlacedPart } from "./kit-building";
 import { levelOf } from "./levels";
-import { onWorking } from "./working";
+import { onWorking, sliceOf } from "./working";
 
 /**
  * `mechanical`: cross-MEP HVAC scripting helpers for duct system design,
@@ -136,8 +139,14 @@ export interface MechanicalSystemDesignSpec {
   readonly temperatureC?: number;
   readonly material?: DuctMaterial;
   readonly frictionMethod?: "colebrook" | "altshul_tsal";
-  /** Default duct wrap or liner insulation for new runs (`null` clears). */
+  /**
+   * Duct wrap or liner insulation for the system (`null`: none). It goes on
+   * every duct and fitting of the system already drawn, and is the default
+   * new runs get. With `existing: "keep"` only the default changes.
+   */
   readonly insulation?: DuctInsulationSpec | null;
+  /** `"apply"` (the default): `insulation` also goes on the system's ducts already drawn. `"keep"`: they stay as they are. */
+  readonly existing?: "apply" | "keep";
   /** Equal-friction and velocity sizing criteria (`null` resets to defaults). */
   readonly sizing?: DuctSizingCriteriaSpec | null;
   readonly fittingDefaults?: SetSystemDesignCmd["fittingDefaults"];
@@ -383,9 +392,10 @@ function buildInlineDamperDefinition(kind: DamperKind, size: RunSize, systemKind
 export const mechanical = {
   /**
    * Configures design parameters on a duct system via `set_system_design`:
-   * altitude, air temperature, duct material, friction method, default wrap/liner
+   * altitude, air temperature, duct material, friction method, wrap/liner
    * insulation, equal-friction / max-velocity / aspect-ratio sizing criteria, and
-   * fitting defaults.
+   * fitting defaults. Insulation also goes on the system's ducts already drawn
+   * (`set_run_insulation`, scope system) unless `existing: "keep"`.
    */
   setSystemDesign(ctx: ScriptContext, systemRef: string, spec: MechanicalSystemDesignSpec): { readonly systemId: string } {
     const systemId = onWorking(ctx, "mechanical.setSystemDesign", (m) => {
@@ -427,6 +437,23 @@ export const mechanical = {
       ...(spec.sizing !== undefined ? { sizing: spec.sizing } : {}),
     };
 
+    const slice = sliceOf(ctx);
+    const existedBefore = slice !== undefined && slice.elements[systemId] !== undefined;
+    const missingRunKinds =
+      !slice || slice.complete
+        ? []
+        : (["run_segment", "run_fitting"] as const).filter((k) => !slice.reads.kinds?.includes(k));
+
+    if (insulation !== undefined && spec.existing !== "keep" && existedBefore && missingRunKinds.length > 0) {
+      const sysName = onWorking(ctx, "mechanical.setSystemDesign", (m) => {
+        const sys = m.elements[systemId];
+        return sys?.kind === "mep_system" ? sys.name : systemId;
+      });
+      throw new ScriptRunError(
+        `mechanical.setSystemDesign insulates every duct already drawn on ${sysName}, but this script's reads don't include all of them. Add ${missingRunKinds.map((k) => `"${k}"`).join(" and ")} to reads.kinds, or pass existing: "keep" to change only the default for new runs.`,
+      );
+    }
+
     ctx.edit({
       type: "set_system_design",
       systemId,
@@ -434,6 +461,34 @@ export const mechanical = {
       ...(Object.keys(design).length > 0 ? { design } : {}),
       ...(spec.fittingDefaults ? { fittingDefaults: spec.fittingDefaults } : {}),
     });
+
+    // The system's insulation is the default new runs get. A person who insulates
+    // a system means its ducts too (MutinyBench ED-13), so they get it as well,
+    // in the same script, unless the script asks to keep them as they are.
+    if (insulation !== undefined) {
+      const normalized = insulation === null ? null : runInsulationSchema.parse(insulation);
+      const wanted = normalized ?? undefined;
+      const drawn = onWorking(ctx, "mechanical.setSystemDesign", (m) => {
+        const system = m.elements[systemId];
+        const pieces = Object.values(m.elements).filter((e) => (e.kind === "run_segment" || e.kind === "run_fitting") && e.systemId === systemId && e.domain === "duct");
+        const differ = pieces.filter((e) => (e.kind === "run_segment" || e.kind === "run_fitting") && !sameInsulation(e.insulation, wanted));
+        return { name: system?.kind === "mep_system" ? system.name : systemId, count: pieces.length, start: (differ.find((e) => e.kind === "run_segment") ?? differ[0])?.id, differ: differ.length };
+      });
+      const what = wanted ? insulationLabel(wanted).toLowerCase() : "no insulation";
+      const pieces = `${drawn.count} duct piece${drawn.count === 1 ? "" : "s"}`;
+      if (spec.existing === "keep") {
+        if (existedBefore && missingRunKinds.length > 0) {
+          ctx.report("mechanical.setSystemDesign", `${drawn.name}: new runs get ${what}. Ducts already drawn were left as they are; to change them, add ${missingRunKinds.map((k) => `"${k}"`).join(" and ")} to reads.kinds and leave out existing: "keep".`);
+        } else {
+          ctx.report("mechanical.setSystemDesign", `${drawn.name}: new runs get ${what}. Its ${pieces} already drawn were left as they are${drawn.differ > 0 ? ` (${drawn.differ} not insulated that way)` : ""}; to change them, leave out existing: "keep".`);
+        }
+      } else if (drawn.start) {
+        ctx.edit({ type: "set_run_insulation", elementId: drawn.start, insulation: normalized, scope: "system" });
+        ctx.report("mechanical.setSystemDesign", `${drawn.name}: ${what} on its ${pieces}, and on new runs.`);
+      } else {
+        ctx.report("mechanical.setSystemDesign", `${drawn.name}: ${what} on its ${pieces}, and on new runs.`);
+      }
+    }
 
     return { systemId };
   },

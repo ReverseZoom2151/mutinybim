@@ -204,6 +204,12 @@ export interface ImportProduct {
     readonly spec?: string;
   };
   readonly ports: readonly ImportPort[];
+  /**
+   * A fitting's make as the file names it (the library family's id) and the values of its settings, each with the
+   * setting it is of (`parameter.name` is the family's key, `parameter.unit` the unit it stores a number in). Absent:
+   * the file names no make.
+   */
+  readonly fittingMake?: { readonly family: string; readonly values: readonly ImportValue[] };
 }
 
 export interface ImportStorey {

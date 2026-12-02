@@ -1,5 +1,6 @@
-import type { BimElement, ClassId, ClassIndex, ObjectClass, ObjectClassIfc, Registry } from "@permitzip/bim-kernel";
+import type { BimElement, ClassId, ClassIndex, ObjectClass, ObjectClassIfc, PartTypeDefinition, Registry } from "@permitzip/bim-kernel";
 import { kindRowOf } from "@permitzip/bim-kernel";
+import { partEntity, partHomes } from "./part-entities";
 import { ifcEntityName, isInstantiableEntity, predefinedTypes } from "./schema-ifc4x3";
 
 /**
@@ -12,7 +13,9 @@ import { ifcEntityName, isInstantiableEntity, predefinedTypes } from "./schema-i
  * Two refinements read the kernel's own element fields, not a trade: a
  * generic flow fitting or segment becomes the duct, pipe or cable carrier
  * subtype its run domain names (one class covers every run fitting), and a
- * component's category picks the covering, plate or member it is.
+ * component's category picks the covering, plate or member it is. A third
+ * reads a part's type: a part of a category's built-in class is written as
+ * what its type says it is (`part-entities.ts`).
  */
 
 export interface ResolvedIfcClass {
@@ -63,11 +66,14 @@ const NOT_GENERAL: readonly string[] = [];
  * The more general entities a product's entity also is, nearest first, for
  * the importer's reverse class map (`ImportProduct.generalEntities`). The
  * other way round from `refine` below: what one class writes as the fitting
- * entity for a run's domain comes back to that class, unless a class homed on
- * the specific entity takes it first.
+ * entity for a run's domain, or a part category's class as the entity its
+ * part is, comes back to that class, unless a class homed on the specific
+ * entity takes it first.
  */
-export function generalEntitiesOf(entity: string): readonly string[] {
-  return FITTING_ENTITIES.has(entity.toUpperCase()) ? GENERAL_FITTING : NOT_GENERAL;
+export function generalEntitiesOf(entity: string, predefinedType: string | null = null): readonly string[] {
+  if (FITTING_ENTITIES.has(entity.toUpperCase())) return GENERAL_FITTING;
+  const homes = partHomes(entity, predefinedType);
+  return homes.length > 0 ? homes : NOT_GENERAL;
 }
 const RUN_DOMAIN_SEGMENT: Readonly<Record<string, string>> = { duct: "IfcDuctSegment", pipe: "IfcPipeSegment", conduit: "IfcCableCarrierSegment" };
 /** A riser's `service` (NetworkService) as a run domain. */
@@ -89,8 +95,16 @@ function field(el: BimElement, key: string): string | null {
   return typeof v === "string" ? v : null;
 }
 
-function refine(entity: string, el: BimElement, hint: ObjectClassIfc): { entity: string; predefinedType?: string; objectType?: string } {
+/** What a part's type holds that says what it is. */
+export type PartTypeFacts = Pick<PartTypeDefinition, "familyName" | "typeValues">;
+
+function refine(entity: string, el: BimElement, hint: ObjectClassIfc, partType: PartTypeFacts | null): { entity: string; predefinedType?: string; objectType?: string; ownType?: true } {
   const upper = entity.toUpperCase();
+  if (el.kind === "part" && partType) {
+    // The hint's type entity is its own entity's, so a part written as another entity takes that entity's type.
+    const part = partEntity(entity, partType.typeValues);
+    if (part) return { entity: part.entity, predefinedType: part.predefinedType, ...(part.predefinedType === "USERDEFINED" ? { objectType: partType.familyName } : {}), ownType: true };
+  }
   if (upper === "IFCFLOWFITTING") {
     const sub = RUN_DOMAIN_FITTING[field(el, "domain") ?? ""];
     if (sub) {
@@ -117,8 +131,11 @@ function typeEntityFor(entity: string, hinted: string | undefined): string | nul
   return isInstantiableEntity(guess) ? ifcEntityName(guess) : null;
 }
 
-/** Resolve the entity, predefined type, object type and type entity one element is written as. */
-export function resolveIfcClass(registry: Registry, index: ClassIndex, el: BimElement): ResolvedIfcClass {
+/**
+ * Resolve the entity, predefined type, object type and type entity one element is written as. `partType`: a part's
+ * type, read when its class is a part category's built-in one, so the part is written as what it is.
+ */
+export function resolveIfcClass(registry: Registry, index: ClassIndex, el: BimElement, partType: PartTypeFacts | null = null): ResolvedIfcClass {
   const cls = primaryClass(registry, index, el);
   const home = cls ? hintOf(registry, cls) : null;
   const hint = home?.hint;
@@ -126,7 +143,7 @@ export function resolveIfcClass(registry: Registry, index: ClassIndex, el: BimEl
   if (!cls || !hint) {
     return { ...base, entity: PROXY, predefinedType: "USERDEFINED", objectType: cls?.label ?? el.kind, typeEntity: "IfcBuildingElementProxyType", note: cls ? `class ${cls.id} has no IFC entity` : `no class recognises a ${el.kind}` };
   }
-  const refined = refine(hint.entity, el, hint);
+  const refined = refine(hint.entity, el, hint, home.owner.source === "builtin" ? partType : null);
   const entity = ifcEntityName(refined.entity);
   if (!entity || !isInstantiableEntity(entity)) {
     return { ...base, entity: PROXY, predefinedType: "USERDEFINED", objectType: cls.label, typeEntity: "IfcBuildingElementProxyType", note: `class ${cls.id} names ${hint.entity}, which IFC4X3_ADD2 has no element entity called` };
@@ -142,5 +159,5 @@ export function resolveIfcClass(registry: Registry, index: ClassIndex, el: BimEl
     predefinedType = members.has("USERDEFINED") ? "USERDEFINED" : null;
   }
   if (predefinedType === "USERDEFINED" && !objectType) objectType = cls.label;
-  return { ...base, entity, predefinedType, objectType, typeEntity: typeEntityFor(entity, hint.typeEntity), note };
+  return { ...base, entity, predefinedType, objectType, typeEntity: typeEntityFor(entity, refined.ownType ? undefined : hint.typeEntity), note };
 }

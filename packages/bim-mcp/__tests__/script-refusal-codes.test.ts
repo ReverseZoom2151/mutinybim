@@ -12,6 +12,7 @@ import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
+import { asElementId, type MepSystem } from "@permitzip/bim-kernel";
 import { KIT_RECIPES, type ScriptOutput, type ScriptRunRequest, type ScriptRunResult } from "@permitzip/bim-script";
 import { CORE_TOOLS, LOCAL_SCHEMAS, createBimToolServer } from "@permitzip/bim-mcp";
 import { LOCAL_RUNS_WHERE, createLocalHost, startInMemoryModelServer, starterModel, type LocalHostOptions, type LocalModelServer } from "@permitzip/bim-mcp/local";
@@ -43,6 +44,12 @@ describe("script-refusal-codes: bim_run_script says what kind of refusal stopped
     installFirstPartyAddOns();
     models = startInMemoryModelServer();
     await models.seed(starterModel("demo"));
+    const base = starterModel("gas-pressure");
+    // Match the subject in the fuel-gas-hybrid-pressure example without needing its routes or sheets.
+    const system: MepSystem = { id: asElementId("gas-1"), version: 1, authoredRev: {}, kind: "mep_system", domain: "pipe", systemKind: "natural_gas", name: "Natural Gas" };
+    const gasModel = { ...base, elements: { ...base.elements, [system.id]: system } };
+    await models.seed(gasModel);
+    await models.seed({ ...gasModel, modelId: "gas-pressure-removed" });
   });
   afterAll(() => models.close());
 
@@ -105,11 +112,84 @@ describe("script-refusal-codes: bim_run_script says what kind of refusal stopped
 
   it("preserves kernel details for an edit refused on the script slice", async () => {
     const c = await connect();
-    // The script reads no levels, so its slice has no level-1; the kernel, deciding on the slice, says it doesn't exist.
+    // The script reads no levels, so its slice has no level-1: the kernel, deciding on the slice, doesn't find it, and the words say what to add to reads rather than that it doesn't exist.
     const stopped = await run(c, script('    ctx.edit({ type: "delete_elements", ids: ["level-1"], policy: "refuse" });', "{}"), {});
     expect(stopped).toMatchObject({ status: "stopped", code: "step_refused", kernel_code: "element_not_found", element_ids: ["level-1"] });
-    expect(String(stopped.message)).toContain("was refused: Element level-1 does not exist");
+    expect(String(stopped.message)).toContain(`was refused: level-1 isn't in what this script reads`);
+    expect(String(stopped.message)).toContain('Add "level-1" to reads.ids');
     await c.close();
+  }, 180_000);
+
+  const privateCaveat = "Internal: utility has not yet confirmed 2 psi delivery.";
+  const gasNote = (id: string) => [
+    "    const id = ctx.decisions.record({",
+    `      subject: { kind: "element", id: ${JSON.stringify(id)} },`,
+    '      key: "design_basis.fuel_gas_pressure",',
+    '      value: "2 psi main; 7 in. w.c. downstream",',
+    '      reasoning: "Hybrid pressure system with a line regulator.",',
+    '      publicNote: "Hybrid pressure basis for the gas system.",',
+    `      privateNote: ${JSON.stringify(privateCaveat)},`,
+    '      decidedBy: "Project team",',
+    "    });",
+    '    ctx.report("determination", id);',
+    '    ctx.label("Record fuel gas basis of design");',
+  ].join("\n");
+
+  it("GV-05: a partial read can recover the same determination subject without exposing its private caveat", async () => {
+    const c = await connect();
+    try {
+      const before = await models.head("gas-pressure");
+      expect(before?.elements["gas-1"]?.kind).toBe("mep_system");
+      const source = gasNote("gas-1");
+      const stopped = await c.call("bim_run_script", { model_id: "gas-pressure", script: { source: script(source), reads: { levels: true } } });
+      expect(stopped).toMatchObject({ status: "stopped", code: "step_refused", kernel_code: "element_not_found", element_ids: ["gas-1"], nothing_changed: true });
+      // At the old head this says "There is no element gas-1 to record a determination on", as in the trace.
+      expect(String(stopped.message)).toContain("gas-1 isn't in what this script reads");
+      expect(String(stopped.message)).toContain("though the model may have it");
+      expect(String(stopped.message)).toContain('Add "gas-1" to reads.ids');
+      expect(JSON.stringify(stopped)).not.toContain(privateCaveat);
+
+      const reads = { levels: true, ids: ["gas-1"] };
+      const preview = await c.call("bim_run_script", { model_id: "gas-pressure", script: { source: script(source, JSON.stringify(reads)), reads } });
+      expect(preview).toMatchObject({ status: "previewed", changes: { creates: 1, edits: 0, deletes: 0 } });
+      expect(JSON.stringify(preview)).not.toContain(privateCaveat);
+      expect(await models.head("gas-pressure")).toEqual(before);
+      const applied = await c.call("bim_apply_output", (preview.apply_with as { args: Body }).args);
+      expect(applied.status).toBe("saved");
+      expect(JSON.stringify(applied)).not.toContain(privateCaveat);
+      const after = await models.head("gas-pressure");
+      const recorded = Object.values(after?.elements ?? {}).filter((element) => element.kind === "determination");
+      expect(recorded).toEqual([expect.objectContaining({ determination: expect.objectContaining({
+        subject: { kind: "element", id: "gas-1" }, publicNote: "Hybrid pressure basis for the gas system.", privateNote: privateCaveat,
+      }) })]);
+    } finally { await c.close(); }
+  }, 180_000);
+
+  it.each([{ levels: true, kinds: ["mep_system"] }, { levels: true, ids: ["gas-missing"] }])(
+    "keeps the original refusal for a missing subject when the slice is complete or already asks for it (%p)",
+    async (reads) => {
+      const c = await connect();
+      try {
+        const stopped = await c.call("bim_run_script", { model_id: "gas-pressure", script: { source: script(gasNote("gas-missing"), JSON.stringify(reads)), reads } });
+        expect(stopped).toMatchObject({ status: "stopped", code: "step_refused", kernel_code: "element_not_found", element_ids: ["gas-missing"], nothing_changed: true });
+        expect(String(stopped.message)).toContain("There is no element gas-missing to record a determination on");
+        expect(String(stopped.message)).not.toContain("reads.ids");
+      } finally { await c.close(); }
+    },
+    180_000,
+  );
+
+  it("does not ask for a read of a subject already loaded and then removed within the script", async () => {
+    const c = await connect();
+    try {
+      const reads = { kinds: ["mep_system"] };
+      const source = ['    ctx.edit({ type: "delete_elements", ids: ["gas-1"], policy: "refuse" });', gasNote("gas-1")].join("\n");
+      const stopped = await c.call("bim_run_script", { model_id: "gas-pressure-removed", script: { source: script(source, JSON.stringify(reads)), reads } });
+      expect(stopped).toMatchObject({ status: "stopped", code: "step_refused", kernel_code: "element_not_found", element_ids: ["gas-1"], nothing_changed: true });
+      expect(String(stopped.message)).toContain("Step 2 (record_determination) was refused: There is no element gas-1 to record a determination on");
+      expect(String(stopped.message)).not.toContain("reads.ids");
+      expect((await models.head("gas-pressure-removed"))?.elements["gas-1"]?.kind).toBe("mep_system");
+    } finally { await c.close(); }
   }, 180_000);
 
   it("reports a read outside the script slice as script_error", async () => {

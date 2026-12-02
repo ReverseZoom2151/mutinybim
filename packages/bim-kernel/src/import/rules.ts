@@ -8,8 +8,12 @@ import { FITTING_TYPES, RUN_DOMAINS, type FittingType, type HostedOn, type RunPo
 import { angleBetween, dir3, dist3, dot3, hostedPoints, segmentAxis, segmentLength3, sub3 } from "../routing/geometry";
 import { hasSides, onItsSide } from "../routing/orientation";
 import { connectorDomainOf, fittingLabel, sameSize, sizeFitsDomain, sizeWidth, systemRules, transitionReason } from "../routing/rules";
+import { convert, isUnitCode } from "@permitzip/bim-units";
+import { familyMismatch, fittingFamilies, fittingFamily, resolveParams, type FittingFamily } from "../routing/fittings/library";
+import { jointIssue, pipeParams } from "../routing/pipe/families";
+import { accessoryIssue, hostedPipeIssues } from "../routing/pipe/run-checks";
 import { pipeTurnAngles } from "../routing/pipe/turn-angles";
-import { PIPE_TURN_TOLERANCE_DEG } from "../routing/validate";
+import { PIPE_TURN_TOLERANCE_DEG, type RunIssue } from "../routing/validate";
 import { activeServiceRegistry } from "../services/registry";
 import { BUILTIN_CONNECTOR_IDS } from "../services/builtin";
 import { PART_CATEGORIES, connectorSchema, type ParamDef, type PartCategory, type PartConnector, type PartTypeDefinition } from "../parts";
@@ -398,7 +402,7 @@ const runSegment: ImportRuleDef = {
 const MEET_MM = 1;
 
 // The fitting shapes by their place in `FITTING_TYPES`, so this file spells none of them out.
-const [BEND_SHAPE, TRANSITION_SHAPE, SIDE_BRANCH, THROUGH_BRANCH, ANGLED_BRANCH, CAP_SHAPE] = FITTING_TYPES;
+const [BEND_SHAPE, TRANSITION_SHAPE, SIDE_BRANCH, THROUGH_BRANCH, ANGLED_BRANCH, CAP_SHAPE, , INLINE_ITEM] = FITTING_TYPES;
 /** The file's fitting types for a fitting that sits between runs at one point. */
 const POINT_FITTINGS: Readonly<Record<string, FittingType>> = { BEND: BEND_SHAPE, TRANSITION: TRANSITION_SHAPE, OBSTRUCTION: CAP_SHAPE };
 /** The file's fitting type for a fitting where a branch leaves the side of a run. */
@@ -497,6 +501,40 @@ function fittingBase(ctx: ImportRuleContext, p: ImportProduct, level: Level, run
   };
 }
 
+/** The settings the file gives a fitting, each number in the unit its setting stores; one whose unit the file doesn't settle, or settles as another kind of unit, is left out. */
+function fileSettings(values: NonNullable<ImportProduct["fittingMake"]>["values"]): Record<string, number | string> {
+  const out: Record<string, number | string> = {};
+  for (const v of values) {
+    const { name, unit } = v.parameter;
+    if (typeof v.value === "string") out[name] = v.value;
+    if (typeof v.value !== "number" || v.unit === undefined || unit === undefined) continue;
+    if (v.unit === unit) out[name] = v.value;
+    else if (isUnitCode(v.unit) && isUnitCode(unit)) {
+      try {
+        // A float's conversion noise taken off: twelve figures hold every number a person types.
+        out[name] = Number(convert(v.value, v.unit, unit).toPrecision(12)) + 0;
+      } catch {
+        // Units of another kind: the value stays out, and the make's own applies.
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * The make the file names for a fitting and the settings it gives, when an add-on in force makes that family and it
+ * fits this fitting (`familyMismatch`, the check placing one uses); `base` are settings that apply where the file
+ * gives none. Null otherwise: the fitting is read as before.
+ */
+function fileMake(p: ImportProduct, fit: Parameters<typeof familyMismatch>[1], base?: Readonly<Record<string, number | string>>): { readonly family: FittingFamily; readonly params?: Record<string, number | string> } | null {
+  const make = p.fittingMake;
+  const family = make ? fittingFamily(make.family) : null;
+  if (!make || !family || familyMismatch(family, fit) !== null) return null;
+  const params = resolveParams(family, { ...base, ...fileSettings(make.values) });
+  // A make with no settings has none to keep.
+  return { family, ...(Object.keys(params).length > 0 ? { params } : {}) };
+}
+
 /** One opening of a fitting that sits between runs: where it is, which way out, its size and what it joins. */
 interface FittingOpening {
   /** Heights from the fitting's own level floor. */
@@ -585,6 +623,7 @@ function pointFitting(p: ImportProduct, ctx: ImportRuleContext, level: Level, sh
   }
   const ids = openingIds(p.ports);
   const ports: RunPort[] = sizedEnds.map((e, i) => ({ id: ids[i] ?? String(i), position: e.at, direction: e.away, size: e.size, link: e.link }));
+  const make = fileMake(p, { fittingType: shape, domain, sizes: sizedEnds.map((e) => e.size), systemKind: system.systemKind, ...(angleDeg !== undefined ? { angleDeg } : {}) });
   const record: RunFitting = {
     ...fittingBase(ctx, p, level, run.segment, system),
     fittingType: shape,
@@ -592,6 +631,7 @@ function pointFitting(p: ImportProduct, ctx: ImportRuleContext, level: Level, sh
     position: a.at,
     ...(angleDeg !== undefined ? { angleDeg } : {}),
     ports,
+    ...(make ? { family: make.family.id, ...(make.params ? { params: make.params } : {}) } : {}),
   };
   return { ok: true, records: [record] };
 }
@@ -676,6 +716,7 @@ function branchFitting(p: ImportProduct, ctx: ImportRuleContext, level: Level): 
   // The file has one type for every branch fitting: its name says which when it is one of this system's own words, else the system's usual one.
   const shape = BRANCH_SHAPES.find((type) => fittingLabel(type, rules, branch.segment.size).toLowerCase() === name.toLowerCase()) ?? rules.branch;
   const portName = out.port.name?.trim() ?? "";
+  const make = fileMake(p, { fittingType: shape, domain: host.domain, sizes: [branch.segment.size], main: host.size, systemKind: system.systemKind });
   const record: RunFitting = {
     ...fittingBase(ctx, p, hostLevel, host, system),
     fittingType: shape,
@@ -683,14 +724,102 @@ function branchFitting(p: ImportProduct, ctx: ImportRuleContext, level: Level): 
     position: at.onAxis,
     ports: [{ id: ID_WORD.test(portName) ? portName : "branch", position: at.branch, direction: at.outward, size: branch.segment.size, link: { elementId: branch.segment.id, port: branch.end } }],
     host: hosted,
+    ...(make ? { family: make.family.id, ...(make.params ? { params: make.params } : {}) } : {}),
   };
+  return { ok: true, records: [record] };
+}
+
+const NOT_READ_KIND = "it is a kind of fitting that isn't read from the file yet";
+
+/** The inline make an add-on in force has under one of these names that can sit on this run; or why none can. */
+function inlineFamily(names: readonly string[], run: RunSegment, system: MepSystem): FittingFamily | string {
+  const wanted = new Set(names.map((n) => n.toLowerCase()));
+  const named = fittingFamilies().filter((f) => wanted.has(f.name.toLowerCase()) && f.fittingTypes.includes(INLINE_ITEM));
+  const fit = { fittingType: INLINE_ITEM, domain: run.domain, sizes: [run.size], systemKind: system.systemKind };
+  const family = named.find((f) => familyMismatch(f, fit) === null);
+  if (family) return family;
+  const [first] = named;
+  if (first) return `it can't sit on the run it is on: ${familyMismatch(first, fit) ?? ""}`;
+  return `it sits inline on a run, but no inline item the add-ons in force make is called ${names[0] ?? "what the file calls it"}`;
+}
+
+/**
+ * An inline item (the run stays one piece through it). The file says which run and where by a connection point on
+ * that run at each face of the item, between the run's ends, joined to the item's own: the item sits halfway between
+ * them, on that run's centre line. Its make is the add-on family the file names it after; the settings that family
+ * gives the run when an item is placed on it apply. Null when the item's openings don't all meet one run's side: it is
+ * some other kind of fitting.
+ */
+function inlineItem(p: ImportProduct, ctx: ImportRuleContext, level: Level): ImportRuleResult | null {
+  const faces: Array<{ readonly port: ImportPort; readonly meeting: RunMeeting; readonly s: number }> = [];
+  let extraJoinOnPort = false;
+  let missingJoinTarget = false;
+  for (const port of p.ports) {
+    const joins = ctx.joinedTo(port);
+    if (port.connectedTo.length > joins.length) missingJoinTarget = true;
+    if (joins.length > 1) extraJoinOnPort = true;
+    for (const far of joins) {
+      if (!ctx.converted(far.product.sourceId)) return fail("something it joins stays on the linked model");
+      const meeting = runMeeting(ctx, level, port, far);
+      if (typeof meeting === "string") return null;
+      const s = alongSide(meeting);
+      if (s === null) return null;
+      faces.push({ port, meeting, s });
+    }
+  }
+  const [a, b] = faces;
+  if (!a) return null;
+  if (missingJoinTarget) return fail("something it joins stays on the linked model");
+  const run = a.meeting.segment;
+  if (faces.some((f) => f.meeting.segment.id !== run.id)) return fail("the file puts it on the side of more than one run");
+  if (p.ports.length > 2) return fail("the file gives it more than two openings, and an inline item has two");
+  if (extraJoinOnPort) return fail("one of its openings joins more than one thing");
+  if (p.ports.length !== 2 || faces.length !== 2 || !b || a.port === b.port || a.port.id === b.port.id) {
+    return fail("it sits inline on a run, and the file joins only one of its faces to that run");
+  }
+  if (ctx.fields.domain !== undefined && ctx.fields.domain !== run.domain) return fail(`${ctx.cls.label} doesn't take the kind of run it sits on`);
+  const system = systemOfRun(ctx, a.meeting);
+  if (typeof system === "string") return fail(system);
+  const names = [p.objectType?.trim() ?? "", p.name?.trim() ?? ""].filter((n) => n !== "");
+  // The make the file names, with the settings it gives; else the inline make the file's name for it says, with its own.
+  const named = p.fittingMake ? fittingFamily(p.fittingMake.family) : null;
+  const make = named ? fileMake(p, { fittingType: INLINE_ITEM, domain: run.domain, sizes: [run.size], systemKind: system.systemKind }, pipeParams(named, run.size, undefined)) : null;
+  const family = make?.family ?? inlineFamily(names, run, system);
+  if (typeof family === "string") return fail(family);
+  // Its place follows the run, so it is on the run's level and its heights are from that floor.
+  const hostLevel = ctx.level(a.meeting.product) ?? level;
+  const s = Math.round(((a.s + b.s) / 2) * 1000) / 1000;
+  const params = make ? (make.params ?? {}) : resolveParams(family, pipeParams(family, run.size, undefined));
+  const record: RunFitting = {
+    ...fittingBase(ctx, p, hostLevel, run, system),
+    fittingType: INLINE_ITEM,
+    label: (names[0] ?? family.name).slice(0, 120),
+    position: hostedPoints(run, s, 1).onAxis,
+    ports: [],
+    host: { segmentId: run.id, s, side: 1 },
+    family: family.id,
+    params,
+  };
+  if (run.domain === "pipe") {
+    const joint = jointIssue(family, params, run.size);
+    if (joint) return fail(`it can't sit on the run it is on: ${joint}`);
+    const checkRun: RunSegment = { ...run, branches: [record.id] };
+    const checkElements: Readonly<Record<string, BimElement>> = { [run.id]: checkRun, [system.id]: system, [record.id]: record };
+    const acc = accessoryIssue(checkElements, record);
+    if (acc) return fail(`it can't sit on the run it is on: ${acc}`);
+    const issues: RunIssue[] = [];
+    hostedPipeIssues(checkElements, checkRun, issues);
+    if (issues.length > 0) return fail(`its ${make ? "" : "default "}length doesn't fit on the run where the file places it`);
+  }
   return { ok: true, records: [record] };
 }
 
 /**
  * A fitting on converted runs, read from what the file joins its openings to. Between runs at a point: a bend, a
- * transition or an end cap. On the side of a run: a branch fitting. It links to the straight pieces; the plan writes
- * the links back on them (`joins.ts`). Its make (the library family) isn't in the file, so the system's default applies.
+ * transition or an end cap. On the side of a run: a branch fitting. Inline on a run: an item the run stays one piece
+ * through (a make the file names). It links to the straight pieces; the plan writes the links back on them
+ * (`joins.ts`). Its make (the library family) and settings are the ones the file names, where a make in force fits it
+ * (`fileMake`); else a bend's, a transition's, a cap's or a branch's is the system's default.
  */
 const runFitting: ImportRuleDef = {
   id: "kernel.run_fitting",
@@ -702,7 +831,7 @@ const runFitting: ImportRuleDef = {
     if (typeof level === "string") return fail(level);
     const type = p.predefinedType ?? "";
     const shape = POINT_FITTINGS[type];
-    if (!shape && type !== BRANCH_FITTING) return fail("it is a kind of fitting that isn't read from the file yet");
+    if (!shape && type !== BRANCH_FITTING) return inlineItem(p, ctx, level) ?? fail(NOT_READ_KIND);
     if (p.ports.every((port) => ctx.joinedTo(port).length === 0)) return fail("the file doesn't say what its openings join");
     return shape ? pointFitting(p, ctx, level, shape) : branchFitting(p, ctx, level);
   },

@@ -15,7 +15,10 @@ import {
   type CommandError,
   type IntentPredicate,
 } from "./commands";
-import { markKnownIssues, shareNetwork } from "./network";
+import { knownConsistent, markKnownIssues, shareNetwork } from "./network";
+import { isFullyDerived } from "./derived";
+import { issuesOf } from "./validate";
+import { withModelStatePacks } from "./packs/scope";
 import { shareLoadIndex } from "./requirements/load-index";
 import { shareRequirementsEngine } from "./requirements/model-engine";
 import { sharePartitionIndex } from "./partition";
@@ -290,7 +293,16 @@ export function planCommit(
   shareRequirementsEngine(head.elements, committed, touched);
   // Only versions differ from the command result: the systems' kept flow walks still describe this head.
   carryFlowForest(exec.model.elements, committed);
-  markKnownIssues(model, exec.openIssues ?? []);
+  // A reporting-only command does not derive records, so it may leave an underived head as well as open issues.
+  if (settingsChanged) {
+    withModelStatePacks(exec.model, () => {
+      const issues = issuesOf(exec.model);
+      const consistent = knownConsistent(exec.model, () => isFullyDerived(exec.model));
+      markKnownIssues(model, issues, consistent);
+    });
+  } else {
+    markKnownIssues(model, exec.openIssues ?? []);
+  }
   return { ok: true, changeset, model };
 }
 

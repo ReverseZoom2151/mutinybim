@@ -33,7 +33,7 @@ describe("lint block", () => {
 
     edit(engine, m, () => m.duct("ra", RETURN, [[30, 0], [30, 30]], 9));
     const crossed = edit(engine, m, () => m.duct("sa", SUPPLY, [[10, 10], [50, 10]], 9));
-    expect(crossed.new.map((f) => f.rule)).toEqual(["clash-hard"]);
+    expect(crossed.new.map((f) => f.rule)).toEqual(["clash-hard", "open-run-end"]);
     expect(crossed.new[0]?.msg).toMatch(/Supply Air 1 .* passes 12 in\. into Return Air 1/);
     expect(crossed.near.level).toBe("Level 1");
     expect(crossed.near.within.some((w) => w.startsWith("Return Air 1"))).toBe(true);

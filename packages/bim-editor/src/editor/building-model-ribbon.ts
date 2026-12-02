@@ -230,7 +230,7 @@ export interface BuildingModelRibbonContext {
   /** Model › Build › Ceiling: the ceiling plan's Ceiling tool (`ceilings/`); absent until wired. */
   readonly ceiling?: RibbonCommand
   /** Manage › Groups & phases. */
-  readonly organization: { readonly openGroups: () => void; readonly openPhases: () => void; readonly openFilters: () => void; readonly openTagStyles: () => void; readonly openConstructionStages?: () => void; readonly openAddons?: () => void; readonly openCodes?: () => void }
+  readonly organization: { readonly openGroups: () => void; readonly openPhases: () => void; readonly openFilters: () => void; readonly openTagStyles: () => void; readonly openConstructionStages?: () => void; readonly openAddons?: () => void; readonly openCodes?: () => void; readonly openMessageUnits?: () => void }
   /** Jump to a section of the open view's properties; null when no saved view is open. `range`: plans only; `linked`: with linked models. */
   readonly viewGraphics: { readonly lines: () => void; readonly range: (() => void) | null; readonly linked: (() => void) | null } | null
   readonly coordinates: CoordinatesRibbon
@@ -738,6 +738,7 @@ export function buildingModelRibbon(ctx: BuildingModelRibbonContext): RibbonTab[
                 commands: [
                   { id: 'model-addons', label: 'Add-ons', icon: PackagePlus, description: 'Switch Preview add-ons (Structural, Civil) on or off for this model', keywords: ['add-on', 'structural', 'civil', 'preview', 'pack'], run: ctx.organization.openAddons, testId: 'ribbon-model-addons' },
                   ...(ctx.organization.openCodes ? [{ id: 'model-codes', label: 'Codes', icon: BookOpenCheck, description: "The project's code of record for each discipline, and where the project is; approvals say which code they were checked against", keywords: ['code', 'code of record', 'ibc', 'edition', 'jurisdiction', 'adoption', 'checked against'], run: ctx.organization.openCodes, testId: 'ribbon-model-codes' }] : []),
+                  ...(ctx.organization.openMessageUnits ? [{ id: 'model-message-units', label: 'Message units', icon: Ruler, description: 'Choose feet and inches or millimetres for model messages', keywords: ['display units', 'imperial', 'metric', 'length', 'messages'], run: ctx.organization.openMessageUnits, testId: 'ribbon-model-message-units' }] : []),
                 ],
               },
             ]
