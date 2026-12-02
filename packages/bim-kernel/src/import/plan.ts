@@ -446,7 +446,7 @@ function mappedValues(registry: Registry, classId: string, p: ImportProduct): Re
     const f = registry.field(classId, sectionNameField);
     if (f?.key && f.binding === "instance" && f.valueType === "choice" && f.choices && f.ifc && "pset" in f.ifc
       && p.properties[f.ifc.pset]?.[f.ifc.property] === undefined) {
-      const keyOf = (name: string) => name.replace(/\s+/g, "").replaceAll("×", "x").toLowerCase();
+      const keyOf = (name: string) => name.replace(/\s+/g, "").replaceAll("\u00d7", "x").toLowerCase();
       for (const name of [p.sectionName, p.typeName, p.objectType]) {
         if (!name) continue;
         const match = f.choices.find((choice) => keyOf(choice) === keyOf(name));
