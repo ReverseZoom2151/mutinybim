@@ -46,8 +46,12 @@ export const scheduleEditStepSchema = z.discriminatedUnion("op", [
   z.object({ op: z.literal("add_column"), column: scheduleColumnSchema, at: position.optional() }).strict(),
   z.object({ op: z.literal("move_column"), columnId, to: position }).strict(),
   z.object({ op: z.literal("remove_column"), columnId }).strict(),
-  /** The heading people read; null: the field's own label again. */
-  z.object({ op: z.literal("rename_column"), columnId, heading: z.string().trim().max(60).nullable() }).strict(),
+  /** The heading people read; null: the field's own label again. A reviewed edit can pin the model revision. */
+  z.object({
+    op: z.literal("rename_column"), columnId, heading: z.string().trim().max(60).nullable(),
+    // Keep the guard inside the strict step, so an older reader refuses it instead of stripping it.
+    expectedRevision: z.number().int().min(0).optional(),
+  }).strict(),
   /** The whole filter list (replaces it; [] shows every row). */
   z.object({ op: z.literal("filter"), filters: z.array(scheduleFilterSchema).max(16) }).strict(),
   /** The whole sort, first key first (replaces it). */
@@ -99,7 +103,7 @@ export function isDocumentStepCommand(command: { readonly type: string }): comma
   return TYPES.has(command.type);
 }
 
-function refused(message: string, elementIds: readonly string[] = [], code: "invalid_value" | "element_not_found" | "wrong_kind" = "invalid_value"): ExecuteResult {
+function refused(message: string, elementIds: readonly string[] = [], code: "invalid_value" | "element_not_found" | "wrong_kind" | "stale_base" = "invalid_value"): ExecuteResult {
   return { ok: false, error: { code, message, elementIds: elementIds.map(asElementId) } };
 }
 
@@ -110,6 +114,10 @@ function refused(message: string, elementIds: readonly string[] = [], code: "inv
  * one back. A step that can't be done refuses the whole edit in words.
  */
 function executeEditSchedule(model: ModelState, command: Extract<DocumentStepCommand, { type: "edit_schedule" }>): ExecuteResult {
+  for (const step of command.steps) {
+    if (step.op === "rename_column" && step.expectedRevision !== undefined && step.expectedRevision !== model.revision)
+      return refused(`This schedule heading was reviewed at Rev ${step.expectedRevision}, but the model is at Rev ${model.revision}. Preview it again before applying.`, [command.viewId], "stale_base");
+  }
   const el = model.elements[command.viewId];
   if (!el) return refused(`There is no view ${command.viewId}.`, [command.viewId], "element_not_found");
   if (el.kind !== "view" || el.viewType !== "schedule") return refused(`"${el.kind === "view" ? el.name : command.viewId}" isn't a schedule.`, [command.viewId], "wrong_kind");

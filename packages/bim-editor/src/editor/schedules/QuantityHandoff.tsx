@@ -11,12 +11,15 @@ import { NativeSelect } from '@permitzip/bim-ui'
 import type { SubmitCommand } from '../views-sheets/types'
 import { ReferenceMeasurements } from '../spaces/ReferenceMeasurements'
 import { observeReferencePdfs } from '../spaces/reference-pdf'
+import { CitedScheduleHeading } from './CitedScheduleHeading'
+import type { ScheduleHeadingContext } from './cited-schedule-heading'
 
 type Props = {
   readonly model: ModelState
   readonly projectId: string
   readonly submit: SubmitCommand
   readonly editBlocked: string | null
+  readonly scheduleHeading?: ScheduleHeadingContext
 }
 
 export function QuantityHandoffButton(props: Props) {
@@ -27,7 +30,7 @@ export function QuantityHandoffButton(props: Props) {
   </>
 }
 
-function QuantityHandoffDialog({ model, projectId, submit, editBlocked, onClose }: Props & { readonly onClose: () => void }) {
+function QuantityHandoffDialog({ model, projectId, submit, editBlocked, scheduleHeading, onClose }: Props & { readonly onClose: () => void }) {
   const host = useEditorHost()
   const underlays = useMemo(() => elementsOfKind(model.elements, 'drawing_underlay').filter((u) => u.source.format === 'pdf'), [model.elements])
   const [tab, setTab] = useState<'handoff' | 'reference'>('handoff')
@@ -118,7 +121,9 @@ function QuantityHandoffDialog({ model, projectId, submit, editBlocked, onClose 
           <NativeSelect aria-label="Reference PDF page" value={selected.id} onChange={(e) => setUnderlayId(e.target.value)}>
             {underlays.map((u) => <option key={u.id} value={u.id}>{u.source.name} · page {u.source.page}</option>)}
           </NativeSelect>
-          <ReferenceMeasurements key={selected.id} projectId={projectId} underlay={selected} submit={submit} editBlocked={editBlocked} />
+          <ReferenceMeasurements key={selected.id} projectId={projectId} underlay={selected} submit={submit} editBlocked={editBlocked}
+            renderCitationDetail={scheduleHeading ? (citation) => <CitedScheduleHeading model={model} projectId={projectId} underlayId={selected.id}
+              context={scheduleHeading} citation={citation} submit={submit} editBlocked={editBlocked} /> : undefined} />
         </> : <p className="text-sm">No PDF underlays. Add a PDF page from the Spaces panel on a floor plan.</p> : <>
           <p className="text-sm">{report.modelQuantities.length} model quantity rows · revision {report.capture.revision} plus any working edits.</p>
           <div className="flex flex-wrap gap-1">

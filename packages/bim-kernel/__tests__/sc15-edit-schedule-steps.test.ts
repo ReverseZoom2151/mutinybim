@@ -117,6 +117,20 @@ describe("sc15 edit_schedule: one command for column-by-column edits", () => {
     expect(canonicalJson(back.v1)).toBe(stored);
   });
 
+  it("checks a reviewed column heading against the actual commit head, not a rebased request", () => {
+    const s = session();
+    expect(s.submit({ type: "create_view", viewId: "v-air", name: "Air devices", viewType: "schedule", props: { scheduleV2: V2 } })).toBeNull();
+    const reviewedAt = s.head().revision;
+    const guarded = { type: "edit_schedule", viewId: "v-air", steps: [{ op: "rename_column", columnId: "cfm", heading: "SUPPLY", expectedRevision: reviewedAt }] };
+    // Nothing about the reviewed column changed, but the reviewed model did.
+    expect(s.submit({ type: "create_view", viewId: "v-plan", name: "Another view", viewType: "floor_plan", props: { level: "L1" } })).toBeNull();
+    const prior = canonicalJson(s.head());
+    expect(s.submit(guarded)).toMatch(/reviewed at Rev 1, but the model is at Rev 2/);
+    expect(canonicalJson(s.head())).toBe(prior);
+    expect(s.submit({ ...guarded, steps: [{ ...guarded.steps[0]!, expectedRevision: s.head().revision }] })).toBeNull();
+    expect(schedule(s.head(), "v-air").v2).toEqual({ ...V2, columns: V2.columns.map((c) => c.id === "cfm" ? { ...c, heading: "SUPPLY" } : c) });
+  });
+
   it("refuses in words, and changes nothing: missing view, not a schedule, a form, a missing column, the last column", () => {
     const s = session();
     expect(s.submit({ type: "edit_schedule", viewId: "nope", steps: [{ op: "totals", show: true }] })).toBe("There is no view nope.");

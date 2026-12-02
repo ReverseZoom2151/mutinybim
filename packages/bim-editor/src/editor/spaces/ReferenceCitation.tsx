@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import type { ReferenceMeasurement } from '@permitzip/bim-kernel'
 import { useEditorHost } from '@permitzip/bim-editor/host'
 import { Alert, AlertDescription, AlertTitle } from '../../ui/alert'
@@ -10,10 +10,11 @@ import { readReferenceCitation } from './reference-citation'
 
 type Load = { readonly kind: 'loading' } | { readonly kind: 'ready'; readonly url: string } | { readonly kind: 'unavailable'; readonly reason: string }
 
-export function ReferenceCitation({ projectId, row, onBack }: {
+export function ReferenceCitation({ projectId, row, onBack, children }: {
   readonly projectId: string
   readonly row: ReferenceMeasurement
   readonly onBack: () => void
+  readonly children?: ReactNode
 }) {
   const port = useEditorHost().data.underlays
   const [load, setLoad] = useState<Load>({ kind: 'loading' })
@@ -48,6 +49,7 @@ export function ReferenceCitation({ projectId, row, onBack }: {
       <Button size="sm" variant="outline" onClick={() => setFullPage(!fullPage)}>{fullPage ? 'Focus saved region' : 'Show full page'}</Button>
       <CitedPage row={row} url={load.url} fullPage={fullPage} onImageError={() => setLoad({ kind: 'unavailable', reason: 'The cited page image could not be displayed.' })} />
       <p className="text-xs text-muted-foreground">The outline shows the saved measurement. Viewing the citation does not change it or its review.</p>
+      {children}
     </>}
   </section>
 }
