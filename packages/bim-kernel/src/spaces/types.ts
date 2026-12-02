@@ -208,19 +208,41 @@ export interface UnderlaySource {
 export type ReferenceMeasurementKind = "count" | "length" | "area";
 export type ReferenceMeasurementReview = "pending" | "accepted" | "omitted";
 
+export interface ReferenceRegionBounds {
+  readonly min: Vec2;
+  readonly max: Vec2;
+}
+
+/** A scalar calibration for one named rectangle, in PDF points from the lower left. */
+export interface ReferenceMeasurementRegion {
+  readonly id: string;
+  readonly label: string;
+  readonly bounds: ReferenceRegionBounds;
+  readonly mmPerUnit: number;
+  readonly basis: { readonly method: "two_points"; readonly a: Vec2; readonly b: Vec2; readonly distanceMm: number }
+    | { readonly method: "stated_scale"; readonly scale: string };
+}
+
+export interface ReferenceMeasurementRegions {
+  readonly pageSize: Vec2;
+  readonly regions: readonly ReferenceMeasurementRegion[];
+}
+
 /** Separate evidence, not native model quantities. Page coordinates are points with y up. */
-export interface ReferenceMeasurement {
+export type ReferenceMeasurement = {
   readonly id: string;
   readonly label: string;
   readonly source: UnderlaySource & { readonly format: "pdf"; readonly page: number; readonly sourceDigest: string };
-  readonly calibration: UnderlayCalibration;
   readonly pageSize: Vec2;
   readonly kind: ReferenceMeasurementKind;
   readonly points: readonly Vec2[];
   readonly quantity: import("@permitzip/bim-units").Measure;
   readonly review: ReferenceMeasurementReview;
   readonly reviewNote?: string;
-}
+} & (
+  | { readonly calibration: UnderlayCalibration; readonly region?: never }
+  | { readonly calibration?: never; readonly region: ReferenceMeasurementRegion }
+);
 
 export interface UnderlayCalibration {
   /** A point in source units and where it lands in the model (mm). */
@@ -245,6 +267,8 @@ export interface DrawingUnderlay extends SpatialElementBase {
   readonly hidden?: boolean;
   /** Preserved across a source or calibration change to show what was measured before. */
   readonly referenceMeasurements?: readonly ReferenceMeasurement[];
+  /** Presence selects regional measurement scales, even when the last region is removed. */
+  readonly referenceRegions?: ReferenceMeasurementRegions;
 }
 
 /**

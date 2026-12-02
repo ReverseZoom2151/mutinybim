@@ -24,6 +24,7 @@ import {
   enlargedPlanCommands,
   formScheduleKinds,
   frameForViewport,
+  referenceRegionKey,
   isAxisAlignedRectPolygon,
   isBoundFormKind,
   fieldProviderRegistry,
@@ -1169,10 +1170,28 @@ export const documents = {
     return viewId;
   },
   /** Records source geometry from a calibrated, pinned PDF. It stays pending until reviewed. */
-  recordReferenceMeasurement(ctx: ScriptContext, input: Omit<Extract<Command, { type: "record_reference_measurement" }>, "type" | "measurementId"> & { readonly measurementId?: string }): string {
+  recordReferenceMeasurement(ctx: ScriptContext, input:
+    Omit<Extract<Command, { type: "record_reference_measurement" }>, "type" | "measurementId" | "expectedRegionKey" | "expectedMmPerUnit"> &
+    { readonly measurementId?: string } &
+    ({ readonly expectedMmPerUnit: number; readonly regionId?: never } | { readonly expectedMmPerUnit?: never; readonly regionId: string })
+  ): string {
     const measurementId = input.measurementId ?? ctx.id("measurement");
-    ctx.edit({ ...input, type: "record_reference_measurement", measurementId });
+    const { regionId, expectedMmPerUnit, ...base } = input;
+    if (regionId !== undefined) {
+      const region = onWorking(ctx, "documents.recordReferenceMeasurement", (model) => {
+        const underlay = model.elements[input.underlayId];
+        return underlay?.kind === "drawing_underlay" ? underlay.referenceRegions?.regions.find((r) => r.id === regionId) : undefined;
+      });
+      if (!region) throw new ScriptRunError("The chosen PDF region isn't on this underlay.");
+      ctx.edit({ ...base, type: "record_reference_measurement", measurementId, expectedMmPerUnit: region.mmPerUnit, expectedRegionKey: referenceRegionKey(region) });
+    } else {
+      ctx.edit({ ...base, type: "record_reference_measurement", measurementId, expectedMmPerUnit });
+    }
     return measurementId;
+  },
+  /** Adds or removes an explicitly calibrated rectangle on one verified PDF page. */
+  editReferenceMeasurementRegions(ctx: ScriptContext, input: Omit<Extract<Command, { type: "edit_reference_measurement_regions" }>, "type">): void {
+    ctx.edit({ ...input, type: "edit_reference_measurement_regions" });
   },
   /** Reviews a measurement. Accept only with the current source digest verified by the host. */
   reviewReferenceMeasurement(ctx: ScriptContext, input: Omit<Extract<Command, { type: "review_reference_measurement" }>, "type">): void {

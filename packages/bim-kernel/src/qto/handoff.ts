@@ -53,10 +53,16 @@ export function quantityHandoff(model: ModelState, options: {
       id: r.id,
       label: r.label,
       source: { provider: r.source.provider, ref: r.source.ref, page: r.source.page, name: r.source.name, digest: r.source.sourceDigest },
-      calibration: {
+      ...(r.region ? { region: {
+        id: r.region.id, label: r.region.label, mmPerUnit: r.region.mmPerUnit,
+        bounds: { min: r.region.bounds.min, max: r.region.bounds.max },
+        basis: r.region.basis.method === "stated_scale" ? { method: r.region.basis.method, scale: r.region.basis.scale } : {
+          method: r.region.basis.method, a: r.region.basis.a, b: r.region.basis.b, distanceMm: r.region.basis.distanceMm,
+        },
+      } } : { calibration: {
         sourceOrigin: r.calibration.sourceOrigin, modelOrigin: r.calibration.modelOrigin,
         mmPerUnit: r.calibration.mmPerUnit, rotationDeg: r.calibration.rotationDeg, method: r.calibration.method,
-      },
+      } }),
       pageSize: r.pageSize,
       points: r.points,
       kind: r.kind,
@@ -97,7 +103,7 @@ export function quantityHandoff(model: ModelState, options: {
   const referenceCounts: Record<ReferenceMeasurementStatus, number> = { pending: 0, accepted: 0, omitted: 0, stale: 0, unverified: 0 };
   for (const row of pdfMeasurements) referenceCounts[row.status]++;
   return {
-    schema: "mutiny.quantity-handoff/1" as const,
+    schema: pdfMeasurements.some((row) => "region" in row) ? "mutiny.quantity-handoff/2" as const : "mutiny.quantity-handoff/1" as const,
     capture: { modelId: model.modelId, revision: model.revision, kind: "working-snapshot" as const },
     scopeDeclared: scope.length > 0,
     scope,

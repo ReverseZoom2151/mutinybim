@@ -139,11 +139,13 @@ describe("oss-local-end-to-end: an MCP client runs a script through the open too
       const after = (await models.head(modelId))!;
       const [u] = elementsOfKind(after.elements, "drawing_underlay");
       expect(u?.referenceMeasurements?.map((row) => [row.kind, row.quantity.value, row.review])).toEqual([
-        ["length", 5, "accepted"], ["count", 2, "pending"], ["area", 15, "pending"],
+        ["length", 5, "accepted"], ["count", 2, "pending"], ["area", 15, "pending"], ["length", 0.6, "pending"],
       ]);
       const handoff = quantityHandoff(after, { observedDigests: new Map([[u!.id, u!.source.sourceDigest!]]) });
-      expect(handoff.pdfMeasurements).toHaveLength(3);
-      expect(handoff.referenceCounts).toMatchObject({ accepted: 1, pending: 2 });
+      expect(handoff.schema).toBe("mutiny.quantity-handoff/2");
+      expect(handoff.pdfMeasurements).toHaveLength(4);
+      expect(handoff.referenceCounts).toMatchObject({ accepted: 1, pending: 3 });
+      expect(handoff.pdfMeasurements.find((r) => r.label === "Reference detail length")).toMatchObject({ region: { label: "Enlarged detail", mmPerUnit: 10 } });
       expect(handoff.modelQuantities.find((row) => row.measure === "qto.length")?.value).toBe(5);
     } finally {
       answer = "approve";

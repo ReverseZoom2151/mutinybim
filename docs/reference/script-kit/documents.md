@@ -30,6 +30,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`documents.editSchedule`](#documentseditschedule): Edits a list schedule view in one undo step: add, move, remove or rename columns, filter, sort, group, totals (an equipment schedule's sort, a fixture schedule's DFU total).
 - [`documents.schedule`](#documentsschedule): A schedule view; returns its id.
 - [`documents.takeoffSchedule`](#documentstakeoffschedule): Creates the standard takeoff schedule and returns its view id.
+- [`documents.editReferenceMeasurementRegions`](#documentseditreferencemeasurementregions): Add a named rectangular PDF measurement region or remove it while preserving its historical evidence.
 - [`documents.recordReferenceMeasurement`](#documentsrecordreferencemeasurement): Records source points from a calibrated PDF as pending evidence.
 - [`documents.reviewReferenceMeasurement`](#documentsreviewreferencemeasurement): Accept, omit, or reopen a reference PDF measurement with a reason.
 - [`documents.tag`](#documentstag): A tag on one element in a plan view (its mark, size or the right text for its kind), with a leader, optional segment attachment fraction (`anchorT`) / `anchorPoint` avoiding inline codes, and optional `showDetailRef` (`SEE DETAIL X/P-501`); returns the tag's id.
@@ -776,12 +777,54 @@ export default defineScript({
 
 </details>
 
+## documents.editReferenceMeasurementRegions
+
+Add a named rectangular PDF measurement region or remove it while preserving its historical evidence. Verify the pinned page first.
+
+```ts
+editReferenceMeasurementRegions(ctx: ScriptContext, input: { underlayId: string; expectedDigest: string; pageSize: { x: number; y: number }; edit: { action: "add"; regionId: string; label: string; bounds: { min: { x: number; y: number }; max: { x: number; y: number } }; basis: { method: "stated_scale"; scale: string } | { method: "two_points"; a: { x: number; y: number }; b: { x: number; y: number }; distanceMm: number } } | { action: "remove"; regionId: string } }): void
+```
+
+Topics: PDF, drawings, underlay, takeoff, regional scale, mixed scales
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    // Synthetic demonstration. Use the actual verified source and calibration on a project.
+    const levelId = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Reference demo level", elevation: units.mm(0) });
+    const underlayId = ctx.id("reference");
+    const digest = "sha256:" + "0".repeat(64);
+    ctx.edit({ type: "place_underlay", underlayId, levelId, source: { format: "pdf", provider: "example.synthetic", ref: "reference-quantity", name: "Synthetic reference", page: 1, sourceDigest: digest } });
+    ctx.edit({ type: "calibrate_underlay", underlayId, expectedDigest: digest, calibration: { method: "two_points", a: { x: 20, y: 20 }, b: { x: 120, y: 20 }, distanceMm: 5000 } });
+    const measurement = {
+      underlayId, label: "Reference wall", kind: "length" as const,
+      expectedDigest: digest, expectedMmPerUnit: 50,
+      pageSize: { x: 250, y: 150 }, points: [{ x: 20, y: 20 }, { x: 120, y: 20 }],
+    };
+    const regionId = ctx.id("detail-region");
+    documents.editReferenceMeasurementRegions(ctx, {
+      underlayId, expectedDigest: digest, pageSize: measurement.pageSize,
+      edit: { action: "add", regionId, label: "Detail", bounds: { min: { x: 10, y: 10 }, max: { x: 140, y: 100 } }, basis: { method: "stated_scale", scale: "1:50" } },
+    });
+    documents.recordReferenceMeasurement(ctx, { underlayId, expectedDigest: digest, pageSize: measurement.pageSize, points: measurement.points, kind: "length", label: "Detail length", regionId });
+  },
+});
+```
+
+</details>
+
 ## documents.recordReferenceMeasurement
 
 Records source points from a calibrated PDF as pending evidence. Supply the verified digest, scale and page size. Points are PDF page points from the lower left. Does not add to model takeoff.
 
 ```ts
-recordReferenceMeasurement(ctx: ScriptContext, input: { underlayId: string; measurementId?: string; label: string; expectedDigest: string; expectedMmPerUnit: number; kind: "count" | "length" | "area"; pageSize: { x: number; y: number }; points: { x: number; y: number }[] }): string
+recordReferenceMeasurement(ctx: ScriptContext, input: { underlayId: string; measurementId?: string; label: string; expectedDigest: string; kind: "count" | "length" | "area"; pageSize: { x: number; y: number }; points: { x: number; y: number }[] } & ({ expectedMmPerUnit: number; regionId?: never } | { expectedMmPerUnit?: never; regionId: string })): string
 ```
 
 Topics: PDF, drawings, underlay, takeoff, count, length, area, record reference measurement

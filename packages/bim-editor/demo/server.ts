@@ -12,19 +12,21 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import path from 'node:path'
 import { defaultOutDir, ensureEditorDemoBuilt, REPO_ROOT, PACKAGES_DIR, type BuildOptions, type BuildReport } from './build'
 import { MODEL_PATH } from './paths'
-import { SAMPLE_REFERENCE_FILE, SAMPLE_REFERENCE_HEIGHT, SAMPLE_REFERENCE_LINES, SAMPLE_REFERENCE_ROOT, SAMPLE_REFERENCE_WIDTH } from './quantity-reference'
+import { SAMPLE_REFERENCE_FILE, SAMPLE_REFERENCE_HEIGHT, SAMPLE_REFERENCE_LABELS, SAMPLE_REFERENCE_LINES, SAMPLE_REFERENCE_ROOT, SAMPLE_REFERENCE_WIDTH } from './quantity-reference'
 
 async function buildQuantitySamplePdf() {
   const doc = await PDFDocument.create({ updateMetadata: false })
   const page = doc.addPage([SAMPLE_REFERENCE_WIDTH, SAMPLE_REFERENCE_HEIGHT])
   for (const [x1, y1, x2, y2] of SAMPLE_REFERENCE_LINES) page.drawLine({ start: { x: x1, y: y1 }, end: { x: x2, y: y2 }, thickness: 1 })
+  for (const { x, y, text } of SAMPLE_REFERENCE_LABELS) page.drawText(text, { x, y, size: 7 })
   const bytes = await doc.save()
   return { bytes, sourceDigest: `sha256:${createHash('sha256').update(bytes).digest('hex')}` }
 }
 
 function quantitySampleSvg() {
   const lines = SAMPLE_REFERENCE_LINES.map(([x1, y1, x2, y2]) => `<line x1="${x1}" y1="${SAMPLE_REFERENCE_HEIGHT - y1}" x2="${x2}" y2="${SAMPLE_REFERENCE_HEIGHT - y2}" />`).join('')
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${SAMPLE_REFERENCE_WIDTH}" height="${SAMPLE_REFERENCE_HEIGHT}" viewBox="0 0 ${SAMPLE_REFERENCE_WIDTH} ${SAMPLE_REFERENCE_HEIGHT}"><rect width="100%" height="100%" fill="white"/><g stroke="black">${lines}</g></svg>`
+  const labels = SAMPLE_REFERENCE_LABELS.map(({ x, y, text }) => `<text x="${x}" y="${SAMPLE_REFERENCE_HEIGHT - y}" font-size="7">${text}</text>`).join('')
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${SAMPLE_REFERENCE_WIDTH}" height="${SAMPLE_REFERENCE_HEIGHT}" viewBox="0 0 ${SAMPLE_REFERENCE_WIDTH} ${SAMPLE_REFERENCE_HEIGHT}"><rect width="100%" height="100%" fill="white"/><g stroke="black">${lines}</g>${labels}</svg>`
 }
 
 const TYPES: Readonly<Record<string, string>> = {

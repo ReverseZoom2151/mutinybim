@@ -1,7 +1,10 @@
 'use client'
 
 import { useEffect, useState, type MouseEvent } from 'react'
-import { isCalibrated, measureReferencePoints, referenceMeasurementStatus, REFERENCE_MEASUREMENT_MAX_POINTS, type DrawingUnderlay, type ReferenceMeasurementKind, type ReferenceMeasurementReview, type Vec2 } from '@permitzip/bim-kernel'
+import {
+  isCalibrated, measureReferencePoints, referenceMeasurementStatus, referenceRegionFor, referenceRegionKey,
+  REFERENCE_MEASUREMENT_MAX_POINTS, REFERENCE_MEASUREMENT_MAX_REGIONS, type DrawingUnderlay, type ReferenceMeasurementKind, type ReferenceMeasurementReview, type Vec2,
+} from '@permitzip/bim-kernel'
 import { formatMeasure, PROFILE_METRIC_MM } from '@permitzip/bim-units'
 import { useEditorHost } from '@permitzip/bim-editor/host'
 import { Button } from '../../ui/button'
@@ -13,6 +16,18 @@ import { newElementId } from '../placement'
 import type { SubmitCommand } from '../views-sheets/types'
 import { CalibrateUnderlayDialog } from './CalibrateUnderlayDialog'
 import { readReferencePdf } from './reference-pdf'
+
+type RegionDraft = {
+  label: string
+  method: 'two_points' | 'stated_scale'
+  scale: string
+  distance: string
+  points: readonly Vec2[]
+}
+
+function boundsFrom(a: Vec2, b: Vec2) {
+  return { min: { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y) }, max: { x: Math.max(a.x, b.x), y: Math.max(a.y, b.y) } }
+}
 
 export function ReferenceMeasurements({ projectId, underlay, submit, editBlocked }: {
   readonly projectId: string
@@ -34,11 +49,13 @@ export function ReferenceMeasurements({ projectId, underlay, submit, editBlocked
   const [highlight, setHighlight] = useState<string | null>(null)
   const [reload, setReload] = useState(0)
   const [coordinates, setCoordinates] = useState({ x: '', y: '' })
+  const [regionDraft, setRegionDraft] = useState<RegionDraft | null>(null)
   useEffect(() => {
     const controller = new AbortController()
     let href: string | undefined
     setPage(null)
     setPoints([])
+    setRegionDraft(null)
     setFailure('')
     void readReferencePdf(port, projectId, { provider, ref, page: pageNo, format, name: '' }, controller.signal).then((value) => {
       if (controller.signal.aborted) return
@@ -51,18 +68,29 @@ export function ReferenceMeasurements({ projectId, underlay, submit, editBlocked
   }, [port, projectId, provider, ref, pageNo, format, reload])
 
   const calibrated = isCalibrated(underlay) ? underlay.calibration : null
-  const ready = Boolean(page && calibrated && underlay.source.sourceDigest === page.digest)
+  const pinned = Boolean(page && underlay.source.sourceDigest === page.digest)
+  const regions = underlay.referenceRegions
   const pageSize = { x: page?.info.width ?? 0, y: page?.info.height ?? 0 }
-  const value = measureReferencePoints(kind, points, pageSize, calibrated?.mmPerUnit ?? 0)
+  const ready = pinned && (regions !== undefined || calibrated !== null)
+  const region = regions ? referenceRegionFor(regions, kind, points, pageSize) : undefined
+  const mmPerUnit = typeof region === 'object' ? region.mmPerUnit : calibrated?.mmPerUnit
+  const value = typeof region === 'string' ? region : measureReferencePoints(kind, points, pageSize, mmPerUnit ?? 0)
   const rows = underlay.referenceMeasurements ?? []
   const selected = rows.find((row) => row.id === highlight && row.source.sourceDigest === page?.digest && row.source.ref === ref && row.source.page === pageNo)
-  const displayPoints = selected?.points ?? points
-  const displayKind = selected?.kind ?? kind
-  const canDraw = ready && !editBlocked && points.length < REFERENCE_MEASUREMENT_MAX_POINTS
+  const displayPoints = regionDraft?.points ?? selected?.points ?? points
+  const displayKind = regionDraft ? 'count' : selected?.kind ?? kind
+  const bounds = regionDraft?.points[0] && regionDraft.points[1] ? boundsFrom(regionDraft.points[0], regionDraft.points[1]) : null
+  const targetPoints = regionDraft?.method === 'two_points' ? 4 : 2
+  const canDraw = !editBlocked && !verifying && (regionDraft ? pinned && !underlay.locked && regionDraft.points.length < targetPoints :
+    ready && (!regions || regions.regions.length > 0) && points.length < REFERENCE_MEASUREMENT_MAX_POINTS)
   function addPoint(point: Vec2) {
     if (!canDraw || !Number.isFinite(point.x) || !Number.isFinite(point.y) || point.x < 0 || point.y < 0 || point.x > pageSize.x || point.y > pageSize.y) return
     setHighlight(null)
-    setPoints((ps) => [...ps, point])
+    if (regionDraft) {
+      setRegionDraft((draft) => draft && draft.points.length < targetPoints ? { ...draft, points: [...draft.points, point] } : draft)
+    } else {
+      setPoints((ps) => [...ps, point])
+    }
   }
   function pick(event: MouseEvent<HTMLImageElement>) {
     const box = event.currentTarget.getBoundingClientRect()
@@ -91,12 +119,37 @@ export function ReferenceMeasurements({ projectId, underlay, submit, editBlocked
     setError(submit({ type: 'replace_reference_pdf', underlayId: underlay.id, source: { format: 'pdf', provider, ref, page: page.info.page, name: underlay.source.name, sourceDigest: digest } }, 'Pin PDF for reference measurement'))
   }
   async function record() {
-    if (!ready || !calibrated || typeof value === 'string') return
+    if (!ready || !mmPerUnit || typeof value === 'string') return
     const digest = await checkCurrent()
     if (digest === null) return
-    const refused = submit({ type: 'record_reference_measurement', underlayId: underlay.id, measurementId: newElementId('measurement'), label, kind, expectedDigest: digest, expectedMmPerUnit: calibrated.mmPerUnit, pageSize, points: [...points] }, 'Record PDF measurement')
+    const refused = submit({
+      type: 'record_reference_measurement', underlayId: underlay.id, measurementId: newElementId('measurement'), label, kind,
+      expectedDigest: digest, expectedMmPerUnit: mmPerUnit, pageSize, points: [...points],
+      ...(typeof region === 'object' ? { expectedRegionKey: referenceRegionKey(region) } : {}),
+    }, 'Record PDF measurement')
     setError(refused)
     if (!refused) { setPoints([]); setLabel('') }
+  }
+  async function saveRegion() {
+    if (!regionDraft || !bounds) return
+    const { method, scale, distance, points: [, , a, b] } = regionDraft
+    const basis = method === 'stated_scale' ? { method, scale } : a && b ? { method, a, b, distanceMm: Number(distance) } : null
+    if (!basis) return
+    const digest = await checkCurrent()
+    if (!digest) return
+    const refused = submit({
+      type: 'edit_reference_measurement_regions', underlayId: underlay.id, expectedDigest: digest, pageSize,
+      edit: { action: 'add', regionId: newElementId('pdf-region'), label: regionDraft.label, bounds, basis },
+    }, 'Calibrate PDF region')
+    setError(refused)
+    if (!refused) { setRegionDraft(null); setPoints([]) }
+  }
+  async function removeRegion(regionId: string) {
+    const digest = await checkCurrent()
+    if (!digest) return
+    setError(submit({
+      type: 'edit_reference_measurement_regions', underlayId: underlay.id, expectedDigest: digest, pageSize, edit: { action: 'remove', regionId },
+    }, 'Remove PDF measurement region'))
   }
   async function review(measurementId: string, review: ReferenceMeasurementReview) {
     const digest = review === 'accepted' ? await checkCurrent() : null
@@ -117,12 +170,44 @@ export function ReferenceMeasurements({ projectId, underlay, submit, editBlocked
         {underlay.source.sourceDigest !== page.digest ? <div className="flex flex-wrap items-center gap-2">
           <p className="text-sm">{underlay.source.sourceDigest ? 'This page differs from the saved reference. Old measurements will be stale.' : 'Pin this page before taking measurements.'}</p>
           <Button size="sm" variant="outline" onClick={() => void pinPage()} disabled={Boolean(editBlocked) || verifying || underlay.locked}>Use current page and reset scale</Button>
-        </div> : !calibrated ? <Button size="sm" variant="outline" className="self-start" onClick={() => setCalibrating(true)} disabled={Boolean(editBlocked) || underlay.locked}>Set scale</Button> : null}
+        </div> : !calibrated && !regions ? <Button size="sm" variant="outline" className="self-start" onClick={() => setCalibrating(true)} disabled={Boolean(editBlocked) || underlay.locked}>Set scale</Button> : null}
+        {pinned && <div className="flex flex-col gap-2">
+          {regions ? <p className="text-sm">Regional scales are active. Each trace must stay within one calibrated region. The whole-page scale is not used for measurements.</p> : null}
+          {regions?.regions.length ? <ul className="space-y-1">
+            {regions.regions.map((r) => <li key={r.id} className="flex flex-wrap items-center gap-2 text-sm">
+              <Badge variant="secondary">{r.label}</Badge>
+              <span>{r.basis.method === 'stated_scale' ? r.basis.scale : `Two points · ${r.basis.distanceMm.toLocaleString()} mm`}</span>
+              {!editBlocked && !underlay.locked && <Button variant="ghost" size="sm" onClick={() => void removeRegion(r.id)} disabled={verifying || regionDraft !== null}>Remove {r.label}</Button>}
+            </li>)}
+          </ul> : null}
+          {!editBlocked && !underlay.locked && !regionDraft && <Button size="sm" variant="outline" className="self-start" disabled={verifying || (regions?.regions.length ?? 0) >= REFERENCE_MEASUREMENT_MAX_REGIONS} onClick={() => {
+            setError(null); setHighlight(null); setRegionDraft({ label: '', method: 'two_points', scale: '', distance: '', points: [] })
+          }}>Add calibrated region</Button>}
+          {regionDraft && <>
+            {!regions && <p className="text-sm">Saving the first region switches this page to regional scales. Earlier whole-page measurements are kept and marked stale.</p>}
+            <p className="text-xs text-muted-foreground" role="status">{regionDraft.points.length < 2 ? 'Pick two opposite corners of the region.' : regionDraft.method === 'two_points' && regionDraft.points.length < 4 ? 'Pick two points a known distance apart inside the rectangle.' : 'Check the region and its scale before saving.'}</p>
+            <div className="flex flex-wrap items-center gap-2">
+              <Input aria-label="Region name" placeholder="Region name" maxLength={120} className="w-44" value={regionDraft.label} onChange={(e) => setRegionDraft({ ...regionDraft, label: e.target.value })} />
+              <NativeSelect aria-label="Region calibration method" value={regionDraft.method} onChange={(e) => setRegionDraft({
+                ...regionDraft, method: e.target.value === 'two_points' ? 'two_points' : 'stated_scale', points: regionDraft.points.slice(0, 2),
+              })}><option value="two_points">Known distance</option><option value="stated_scale">Printed scale</option></NativeSelect>
+              {regionDraft.method === 'two_points'
+                ? <Input aria-label="Known distance in millimetres" type="number" placeholder="Distance (mm)" className="w-36" value={regionDraft.distance} onChange={(e) => setRegionDraft({ ...regionDraft, distance: e.target.value })} />
+                : <Input aria-label="Printed scale for the region" placeholder="e.g. 1:50" maxLength={40} className="w-36" value={regionDraft.scale} onChange={(e) => setRegionDraft({ ...regionDraft, scale: e.target.value })} />}
+              <Button variant="outline" size="sm" disabled={regionDraft.points.length === 0 || verifying} onClick={() => setRegionDraft({ ...regionDraft, points: regionDraft.points.slice(0, -1) })}>Undo region point</Button>
+              <Button size="sm" disabled={Boolean(editBlocked) || underlay.locked || verifying || !regionDraft.label.trim() || regionDraft.points.length !== targetPoints ||
+                !(regionDraft.method === 'two_points' ? Number(regionDraft.distance) > 0 : regionDraft.scale.trim())} onClick={() => void saveRegion()}>Save region</Button>
+              <Button variant="ghost" size="sm" disabled={verifying} onClick={() => { setRegionDraft(null); setError(null) }}>Cancel region</Button>
+            </div>
+          </>}
+        </div>}
         <div className="max-h-[45vh] overflow-auto rounded-md border">
           <div className="relative">
             {/* eslint-disable-next-line @next/next/no-img-element -- exact verified page bytes */}
             <img className={`block w-full select-none ${canDraw ? 'cursor-crosshair' : ''}`} src={page.href} alt={`${underlay.source.name} page ${page.info.page}`} onClick={pick} draggable={false} />
             <svg aria-hidden className="pointer-events-none absolute inset-0 h-full w-full" viewBox={`0 0 ${pageSize.x} ${pageSize.y}`} preserveAspectRatio="none">
+              {(pinned ? regions?.regions ?? [] : []).map((r) => <rect key={r.id} x={r.bounds.min.x} y={pageSize.y - r.bounds.max.y} width={r.bounds.max.x - r.bounds.min.x} height={r.bounds.max.y - r.bounds.min.y} fill="none" stroke="var(--mutiny-selection)" strokeWidth={2} strokeDasharray="5 3" vectorEffect="non-scaling-stroke" />)}
+              {bounds && <rect x={bounds.min.x} y={pageSize.y - bounds.max.y} width={bounds.max.x - bounds.min.x} height={bounds.max.y - bounds.min.y} fill="none" stroke="var(--mutiny-selection)" strokeWidth={3} vectorEffect="non-scaling-stroke" />}
               {displayKind === 'area' && displayPoints.length >= 3
                 ? <polygon points={displayPoints.map((p) => `${p.x},${pageSize.y - p.y}`).join(' ')} fill="none" stroke="var(--mutiny-selection)" strokeWidth={2} vectorEffect="non-scaling-stroke" />
                 : displayKind !== 'count' && <polyline points={displayPoints.map((p) => `${p.x},${pageSize.y - p.y}`).join(' ')} fill="none" stroke="var(--mutiny-selection)" strokeWidth={2} vectorEffect="non-scaling-stroke" />}
@@ -130,7 +215,7 @@ export function ReferenceMeasurements({ projectId, underlay, submit, editBlocked
             </svg>
           </div>
         </div>
-        {ready && !editBlocked ? <>
+        {ready && !editBlocked && !regionDraft ? <>
           <div className="flex flex-wrap items-center gap-2">
             <NativeSelect aria-label="Measurement type" value={kind} onChange={(event) => { setKind(event.target.value as ReferenceMeasurementKind); setPoints([]); setHighlight(null) }}>
               <option value="count">Count</option><option value="length">Length</option><option value="area">Area</option>
@@ -139,7 +224,10 @@ export function ReferenceMeasurements({ projectId, underlay, submit, editBlocked
             <Button size="sm" variant="outline" onClick={() => { setPoints((ps) => ps.slice(0, -1)); setHighlight(null) }} disabled={points.length === 0 || verifying}>Undo point</Button>
             <Button size="sm" onClick={() => void record()} disabled={!label.trim() || typeof value === 'string' || verifying}>Record for review</Button>
             <span className="text-xs text-muted-foreground" role="status">{typeof value === 'string' ? value : formatMeasure(value, PROFILE_METRIC_MM)}</span>
+            {typeof region === 'object' && <Badge variant="secondary">{region.label}</Badge>}
           </div>
+        </> : null}
+        {(ready || regionDraft) && !editBlocked ? <>
           <div className="flex flex-wrap items-center gap-2">
             <Input aria-label="Page x in points" type="number" placeholder="Page x" className="w-24" value={coordinates.x} onChange={(e) => setCoordinates((c) => ({ ...c, x: e.target.value }))} />
             <Input aria-label="Page y in points from bottom" type="number" placeholder="Page y" className="w-24" value={coordinates.y} onChange={(e) => setCoordinates((c) => ({ ...c, y: e.target.value }))} />
@@ -158,7 +246,7 @@ export function ReferenceMeasurements({ projectId, underlay, submit, editBlocked
             {!editBlocked && status === 'pending' ? <Button variant="outline" size="sm" onClick={() => void review(row.id, 'accepted')} disabled={!ready || !note.trim() || verifying}>Accept</Button> : null}
             {!editBlocked && status !== 'omitted' ? <Button variant="ghost" size="sm" onClick={() => void review(row.id, 'omitted')} disabled={!note.trim() || verifying}>Omit</Button> : null}
             {!editBlocked && status === 'omitted' ? <Button variant="ghost" size="sm" onClick={() => void review(row.id, 'pending')} disabled={!note.trim() || verifying}>Reopen</Button> : null}
-            <span className="basis-full text-xs text-muted-foreground">{row.source.name} · page {row.source.page}{row.reviewNote ? ` · ${row.reviewNote}` : ''}</span>
+            <span className="basis-full text-xs text-muted-foreground">{row.source.name} · page {row.source.page}{row.region ? ` · ${row.region.label}` : ''}{row.reviewNote ? ` · ${row.reviewNote}` : ''}</span>
           </li>
         })}
       </ul>
