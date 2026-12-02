@@ -245,12 +245,28 @@ function supersedeDetermination(model: ModelState, c: Extract<GraphCommand, { ty
 /** Whole reasons that only stand in for one ("n/a", "TBD"), compared without case or end punctuation. */
 const PLACEHOLDER_REASONS: ReadonlySet<string> = new Set(["n/a", "na", "n.a", "none", "nil", "null", "tbd", "tba", "todo", "unknown", "no reason", "reason", "-", "--", "x"]);
 
-/** Sentences that say no reason was given ("No reason given.", "overridden without a reason"). */
-const SAYS_NO_REASON = [/\bno reasons?\s+(?:was\s+|is\s+|were\s+)?(?:given|provided|stated|supplied|offered)\b/i, /\bwithout\s+(?:a|any)\s+reasons?\b/i, /\breasons?\s+(?:was\s+|is\s+)?(?:not|never)\s+(?:given|provided|stated|supplied)\b/i];
+/** Standalone statements that say no reason was given ("No reason given.", "Overridden without a reason"). */
+const SAYS_NO_REASON = [
+  /^(?:there\s+(?:was|is)\s+)?no\s+reasons?\s+(?:was\s+|is\s+|were\s+)?(?:given|provided|stated|supplied|offered)$/i,
+  /^(?:a\s+|the\s+)?reasons?\s+(?:was\s+|is\s+)?(?:not|never)\s+(?:given|provided|stated|supplied)$/i,
+  /^(?:(?:overridden|withdrawn|changed|updated|recorded|applied|done|set(?:\s+to\s+\S+)?)\s+)?without\s+(?:a|any)\s+reasons?$/i,
+];
+
+function stripEdgePunct(text: string): string {
+  return text.replace(/^[\s"'.!?]+|[\s"'.!?]+$/g, "");
+}
 
 function saysNoReason(reason: string): boolean {
-  const bare = reason.toLowerCase().replace(/^[\s"'.!?]+|[\s"'.!?]+$/g, "");
-  return bare.length === 0 || PLACEHOLDER_REASONS.has(bare) || SAYS_NO_REASON.some((p) => p.test(reason));
+  const bare = stripEdgePunct(reason.toLowerCase());
+  if (bare.length === 0 || PLACEHOLDER_REASONS.has(bare)) return true;
+  const sentences = reason
+    .split(/(?:[.!?]+(?:\s+|$)|\n+)/)
+    .map((s) => stripEdgePunct(s))
+    .filter((s) => s.length > 0);
+  if (sentences.some((s) => SAYS_NO_REASON.some((p) => p.test(s)))) return true;
+  const last = sentences[sentences.length - 1];
+  const trailingClause = last ? stripEdgePunct(last.split(/[,;—]|\s+-\s+/).pop() ?? "") : "";
+  return trailingClause.length > 0 && SAYS_NO_REASON.some((p) => p.test(trailingClause));
 }
 
 /**

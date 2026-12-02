@@ -111,4 +111,27 @@ describe("an override needs a reason", () => {
     const s = session(floor(ID));
     expect(s.submit({ type: "record_determination", determinationId: "D-note", subject: { kind: "space", id: "S101" }, key: "occupancy_note", value: "B", reasoning: "n/a", decidedBy: "K. Example", confidence: "high" })).toEqual({ ok: true });
   });
+
+  it("accepts substantive multi-sentence rationales that reference an earlier missing reason", () => {
+    const s = session(floor(ID));
+    expect(s.submit(override("No reason was provided for the earlier value. Increasing exit count to 2 per owner egress update."))).toEqual({ ok: true });
+    expect(
+      s.submit({
+        ...haikuDecision,
+        reasoning: "Earlier determination was entered without a reason; updating to 2 exits for the revised seating plan.",
+      }),
+    ).toEqual({ ok: true });
+    expect(
+      s.submit({
+        type: "supersede_determination",
+        determinationId: "D-exits-101",
+        newDeterminationId: "D-exits-101-b",
+        value: "3",
+        reasoning: "No reason was provided for the earlier value. Increase the exit count to 3 to serve the new seating plan.",
+        decidedBy: "K. Example",
+        confidence: "high",
+      }),
+    ).toEqual({ ok: true });
+    expect(s.submit(override("Override to 2, no reason given."))).toMatchObject({ ok: false });
+  });
 });
