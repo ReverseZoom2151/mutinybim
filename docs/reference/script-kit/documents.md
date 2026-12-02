@@ -8,6 +8,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 
 - [`documents.sheet`](#documentssheet): A new sheet (number, name, title block, optional `discipline`, `group`, and `sortOrder` for Views & Sheets discipline grouping/ordering); returns its id.
 - [`documents.setSheet`](#documentssetsheet): Changes a sheet's number, name, title block, fields, or sidebar `discipline` / `group` / `sortOrder` metadata.
+- [`documents.drawingIntakeEvidence`](#documentsdrawingintakeevidence): Read a selected supported PDF or image underlay's source pointer, page and saved placement.
 - [`documents.planView`](#documentsplanview): A floor plan of one level (for a discipline, scale, Revit-standard `viewTopRef`: "level_above" | "associated_level" | "unlimited", `viewTop`/`cutHeight`/`viewBottom`/`viewDepth`, `browserGroup`, `sortOrder`, detailLevel, symbolScale, showLineCodes, `offsetStackedRuns`, `showReferenceDisciplines`, and per-category/service overrides including singleLineBelow); returns the view's id.
 - [`documents.setView`](#documentssetview): Changes a view's `viewTopRef` ("level_above" | "associated_level" | "unlimited"), `viewTop`/`cutHeight`/`viewBottom`/`viewDepth`, `browserGroup`, `sortOrder`, detail level (coarse/medium/fine), visual style, annotative `symbolScale` (0.5–3.0), inline service codes, `offsetStackedRuns`, `showReferenceDisciplines`, scale, discipline, or per-category/service graphics overrides (including singleLineBelow).
 - [`documents.viewTemplate`](#documentsviewtemplate): Creates or updates a reusable first-class view template (`kind: "view_template"`) locking any combination of `view_range`, `category_overrides`, `detail_level`, `visual_style`, `discipline`, `annotations`, and pack-owned `pack_props` (such as `circuitGraphics`).
@@ -125,6 +126,41 @@ export default defineScript({
   run(ctx) {
     const s = documents.sheet(ctx, { number: "M-101", name: "Mechanical plan" });
     documents.setSheet(ctx, s, { number: "M-101", name: "Mechanical plan, Level 1", discipline: "mechanical", sortOrder: 401, fields: { drawn_by: "KE" } });
+  },
+});
+```
+
+</details>
+
+## documents.drawingIntakeEvidence
+
+Read a selected supported PDF or image underlay's source pointer, page and saved placement. Give optional independent source/model points to compare the stored calibration. A matching pointer is not a content pin, and host availability is not checked. CAD links, native conversion, native edits of the source and source export are not provided here. For a CAD job, ask the file owner to provide a vector PDF first.
+
+```ts
+drawingIntakeEvidence(ctx: ScriptContext, spec: DrawingIntakeSpec): DrawingIntakeEvidence
+```
+
+Topics: underlay, cad handoff, vector PDF, file pointer, calibration, point residual
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["drawing_underlay"] },
+  parameters: {},
+  run(ctx) {
+    const level = building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+    const underlay = ctx.id("underlay");
+    const source = { provider: "demo.workspace", ref: "file-a101", page: 2 };
+    // A synthetic existing pointer for this example. In a real project, use the host's file and page.
+    ctx.edit({ type: "place_underlay", underlayId: underlay, levelId: level, source: { ...source, format: "pdf", name: "A-101 Floor Plan.pdf" } });
+    ctx.edit({ type: "calibrate_underlay", underlayId: underlay, calibration: { method: "two_points", a: { x: 0, y: 0 }, b: { x: 100, y: 0 }, distanceMm: 2000 }, modelAt: { x: 1000, y: 2000 } });
+    ctx.report("Recorded reference and independent control", documents.drawingIntakeEvidence(ctx, {
+      underlay, expectedSource: source,
+      controls: [{ atSource: { x: 20, y: 30, unit: "pdf_point" }, modelAt: { x: units.mm(1390), y: units.mm(2590) } }],
+    }));
   },
 });
 ```
