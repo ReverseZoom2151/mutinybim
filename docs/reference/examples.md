@@ -1233,9 +1233,10 @@ export default defineScript({
       mark: "RPZ-1",
     });
 
-    // Domestic Hot Water (DHW) header at 9'-8" AFF along y=14 ft. It starts at
-    // x=4 ft, west of WH-1's hot water outlet (x=5.7 ft), so the heater's branch
-    // tees into it square; starting east of the outlet, the heater would be left off.
+    // Domestic Hot Water (DHW) header at 9'-8" AFF along y=14 ft. Draw it east
+    // to west so the branch from WH-1's north-facing hot outlet turns west
+    // before doubling back into the header, away from the adjacent cold-water
+    // riser. The west end leaves room for the branch and its tee.
     const dhwMain = routes.along(ctx, {
       level: L1,
       domain: "pipe",
@@ -1243,8 +1244,8 @@ export default defineScript({
       system: { id: "dhw-1", kind: "domestic_hot_water", name: "Domestic Hot Water" },
       height: ft(9.67),
       points: [
-        { x: ft(4), y: ft(14) },
         { x: ft(44), y: ft(14) },
+        { x: ft(2), y: ft(14) },
       ],
     });
     routes.connectInto(ctx, {
