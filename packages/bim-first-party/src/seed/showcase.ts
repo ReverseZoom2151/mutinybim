@@ -3622,6 +3622,7 @@ function buildShowcase(modelId: string): ModelState {
   const hero = m.elements["view-3d-hero"] as ViewElement | undefined;
   if (!hero) throw new Error("showcase: missing view-3d-hero");
   const takeoff = takeoffScheduleDefinition();
-  m = runCmds(m, [{ type: "create_view", viewId: "view-quantity-handoff", name: takeoff.name, viewType: "schedule", props: { scheduleV2: takeoff } }]);
+  // The discipline files the schedule in Showcase's browser; its rows still cover every trade.
+  m = runCmds(m, [{ type: "create_view", viewId: "view-quantity-handoff", name: takeoff.name, viewType: "schedule", props: { discipline: "architecture", scheduleV2: takeoff } }]);
   return m;
 }
