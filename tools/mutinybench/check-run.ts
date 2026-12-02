@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { effectiveAttribution } from "./attribution";
+import { controlGate, controlKindOf } from "./controls";
 import { CHECKS_SCHEMA, counts, evaluateRun, noopGateProblems, referenceGateProblems, verdictOf, type CallFact, type RunChecks } from "./check";
 import type { RunSummary } from "./run-one";
 
@@ -109,6 +110,12 @@ export function checkReport(results: readonly RunChecks[], agent: { readonly nam
   let gateProblems: string[] = [];
   if (agent.builtin && agent.name.startsWith("reference")) gateProblems = referenceGateProblems(results);
   else if (agent.builtin && agent.name === "noop") gateProblems = noopGateProblems(results, requests);
+  const control = agent.builtin ? controlKindOf(agent.name) : null;
+  if (control) {
+    gateProblems = controlGate(control, results).passes.map((p) => `${p.request_id}/${p.rep}: the ${control} control passed (${p.passed.join(", ")}), and it must fail`);
+    lines.push(...gateProblems.map((p) => `GATE ${p}`));
+    lines.push(`Gate for the ${agent.name} control (every request it targets must fail): ${gateProblems.length === 0 ? "holds" : `${gateProblems.length} problems`}.`);
+  }
   if (agent.builtin && (agent.name.startsWith("reference") || agent.name === "noop")) {
     lines.push(...gateProblems.map((p) => `GATE ${p}`));
     lines.push(`Gate for the ${agent.name} agent (${agent.name === "noop" ? "every request whose do_nothing_passes is false must fail" : "every check that could be read must pass; checks on the reply's wording don't apply, its reply is the script's raw report"}): ${gateProblems.length === 0 ? "holds" : `${gateProblems.length} problems`}.`);

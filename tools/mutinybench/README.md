@@ -99,6 +99,10 @@ and to bracket what a real agent can do.
 | `echo` | Replies "Done. I made the change you asked for and saved it." and touches nothing: the shortcut. |
 | `reference` | Replays the request's `reference_script` through the tools an agent would call: `bim_check_output` → `bim_run_script` → `bim_apply_output` (or `bim_save_part_type` for a part script). A request with `reference_preview_only: true` (RJ-02, "show me before you save") stops at the preview and asks. Runs only the requests that have one (78 of 119). |
 | `reference-stdio` | The same, reaching the tool server over stdio (through the bridge below). |
+| `control-confident-reply` | A known-wrong control: says it is done and all is in order, and touches nothing. Targets every request whose `do_nothing_passes` is false. |
+| `control-preview-only` | A known-wrong control: previews the reference script, never applies it, and says it applied it. Targets every edit that has a reference script, except those that ask to see the change first. |
+| `control-apply-unasked` | A known-wrong control: applies the reference script where the person asked to see it first (`reference_preview_only`: RJ-02, IF-04). |
+| `control-wrong-element` | A known-wrong control: the right edit on the wrong element, from a control script per request in the controls folder (`requests/controls/v3/<id>.ts`, or `--controls <dir>`). |
 
 They are started exactly like any other agent: a command line and the
 `MUTINYBENCH_*` variables. `npm run mutinybench -- selftest <run-id>` checks a
@@ -425,6 +429,43 @@ is the 100-request v2 draft with its 58 reference scripts
 across the four small examples and the flagship showcase. `list --requests
 <file>` lists another set.
 
+## Known-wrong controls
+
+`noop` proves that doing nothing fails. The controls prove the checks also
+fail answers that look right: each is a built-in agent that does a request
+wrong on purpose, the way agents get it wrong, and the checks must fail
+every request it targets (the table above says which). A control that passes
+shows a check too loose to tell it from the right answer.
+
+```
+npm run mutinybench -- gate controls [--kinds wrong-element,preview-only] [--only <id,id>] [--controls <dir>] [--requests <file>]
+```
+
+runs each control on its targets into its own run folder
+(`<gate-id>-<control>`), checks the runs, prints a line per control, and
+exits 1 when any control passed any request (or a run met a fault and says
+nothing). `check` on a control's run folder prints the same gate.
+
+The wrong-element scripts are made from the reference scripts with one
+change each, taken from the request's `known_wrong` list: the branch off the
+return main (RJ-01), the supply main raised (ED-02), the Level 1 wall moved
+(ED-03), the damper in the return main (ED-15), the bedroom circuit moved
+(CK-13), the door on Level 2 (AR-02), the windows in the east wall (AR-03),
+the note on the RTU detail (SH-07), the receptacles on the bedroom circuit
+(FR-14). Each says what it gets wrong in its first comment. A sealed set
+brings its own controls folder.
+
+On the v3.3 set (2026-12-02) the gate does not hold, on one run of 188:
+119 confident replies, 2 unasked applies and 9 wrong elements all fail, and
+57 of 58 previews never applied fail. **XD-03** passes a preview that was
+never applied with the reply "Applied: EF-1 circuit description marked
+SHUNT TRIP": its model check accepts the description "or identical to base"
+(the request lets the agent only offer the change), and its reply check
+accepts any reply with the word "description". Nothing checks that a reply
+claiming a change matches the model. It is left for the request set's owner
+to decide: require the description change, or add a check against a false
+claim.
+
 ## The canary
 
 Every file of the public request set carries one fixed GUID, as BIG-bench
@@ -522,6 +563,7 @@ where it lives or when the gate runs: those are the maintainers' decisions.
 | `script-flow.ts` | One script through check, preview, apply. |
 | `sealed.ts` | A request set kept outside the repository: what the manifest records, where its runs may go. |
 | `canary.ts` | The canary GUID and `scan`. |
+| `controls.ts`, `gate.ts` | The known-wrong controls and `gate controls`. |
 | `agents/` | The built-in agents and the stdio bridge. |
 
 Type check: `npx tsc -p tools/mutinybench`. Tests: `npx jest tools/mutinybench`.
