@@ -701,6 +701,13 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
     topics: ["room", "space", "number", "occupancy", "occupants", "space use"],
   },
   {
+    name: "building.previewSpaceDelete",
+    summary: "Read-only rehearsal of the native delete_spaces command on one model space. Shows exact affected IDs and checked direct relationships: anchors, zone memberships, hosted ceilings, child spaces and separation lines. Distinguishes references that block deletion, would be removed, or would still point at the removed space. Requires a complete native model slice, otherwise reports not checked. Totals include rows omitted for length. This is not an approval or a scan of all linked, drawing or add-on references. Use ctx.decisions.dependsOn for requirements and decisions.",
+    signature: "previewSpaceDelete(ctx: ScriptContext, spaceId: string): SpaceDeletePreview",
+    example: layout(`    const level = building.level(ctx, { name: "Level 1", elevation: units.m(0) });\n    const at = (x: number, y: number) => ({ x: units.m(x), y: units.m(y) });\n    const outline = [at(0, 0), at(4, 0), at(4, 4), at(0, 4)];\n    const studio = building.space(ctx, { level, number: "101", name: "Studio", outline });\n    const zone = ctx.id("zone");\n    ctx.edit({ type: "create_zone", zoneId: zone, name: "Studio zone", purpose: "thermal", spaceIds: [studio] });\n    building.ceiling(ctx, { level, space: studio, outline, height: units.m(2.7) });\n    // Only the demo geometry was authored above. The rehearsal below never stages a delete.\n    ctx.report("Review the space before deleting", building.previewSpaceDelete(ctx, studio));`),
+    topics: ["delete room", "delete space", "preview", "dependent records", "zone membership", "hosted ceiling", "load anchors"],
+  },
+  {
     name: "building.editSpace",
     summary: "Edits an existing space's `number`, `name`, `level`, `outline`, `use` (catalog id, `PinnedSpaceUse`, or `null` to clear), `occupants` (integer override or `null` to revert to the use's default density), `ceilingHeight`, `slabToSlab`, or `note`.",
     signature: "editSpace(ctx: ScriptContext, spaceId: string, changes: SpaceEditSpec): void",
