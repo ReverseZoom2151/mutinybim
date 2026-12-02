@@ -984,6 +984,11 @@ export interface DraftNoteSpec {
   width?: Measure; textHeight?: Measure; align?: NoteAlign; bold?: boolean; italic?: boolean; underline?: boolean;
   mask?: boolean; textStyleId?: string; leaders?: readonly DraftLeaderSpec[]; id?: string;
 }
+export interface DraftEditNoteSpec {
+  /** The text note's id (what drafting.note returned, or its id in the model). */
+  note: string; text?: string; paragraphs?: DraftNoteSpec["paragraphs"];
+  textHeight?: Measure; align?: NoteAlign; bold?: boolean; italic?: boolean; underline?: boolean; mask?: boolean;
+}
 export interface CalloutStackEntry { text: string; to?: PlanPoint | readonly PlanPoint[]; arrow?: NoteLeaderArrow; bold?: boolean; id?: string }
 export interface DraftCalloutStackSpec {
   view: string; side: "left" | "right"; x: Measure; topY: Measure;

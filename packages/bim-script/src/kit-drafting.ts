@@ -17,6 +17,7 @@ import {
   layoutNote,
   lineStyleFor,
   modifyCommand,
+  noteContentFingerprint,
   polygonLines,
   rectangleLines,
   tangentEndArc,
@@ -251,6 +252,23 @@ export interface DraftNoteSpec {
   readonly id?: string;
 }
 
+export interface DraftEditNoteSpec {
+  /** The text note's id (what `drafting.note` returned, or its id in the model). */
+  readonly note: string;
+  /** New plain multi-line text (newlines become paragraphs). Provide either `text` or `paragraphs`. */
+  readonly text?: string;
+  /** New rich-text paragraphs (bold, italic, underline, lists, alignment). */
+  readonly paragraphs?: readonly NoteParagraph[];
+  /** New paper-space cap height; absent keeps the note's. */
+  readonly textHeight?: Measure;
+  readonly align?: NoteAlign;
+  readonly bold?: boolean;
+  readonly italic?: boolean;
+  readonly underline?: boolean;
+  /** Turn the paper-white background mask on or off; absent keeps it. */
+  readonly mask?: boolean;
+}
+
 export interface CalloutStackEntry {
   readonly text: string;
   /** One target point or multiple target points for a multi-leader callout. */
@@ -427,7 +445,7 @@ function rectCorners(geom: DraftRectGeometry, what: string): readonly [Vec2, Vec
   return [ptMm(geom.corner, `${what}.corner`), ptMm(geom.opposite, `${what}.opposite`)];
 }
 
-function paragraphsFromSpec(spec: Pick<DraftNoteSpec, "text" | "paragraphs" | "align" | "bold" | "italic" | "underline">): NoteParagraph[] {
+function paragraphsFromSpec(spec: Pick<DraftNoteSpec, "text" | "paragraphs" | "align" | "bold" | "italic" | "underline">, caller = "drafting.note"): NoteParagraph[] {
   if (spec.paragraphs && spec.paragraphs.length > 0) {
     return spec.paragraphs.map((p) => ({
       ...(p.align ? { align: p.align } : {}),
@@ -438,7 +456,7 @@ function paragraphsFromSpec(spec: Pick<DraftNoteSpec, "text" | "paragraphs" | "a
   const raw = spec.text ?? "";
   const lines = raw.split(/\r?\n/);
   if (lines.length === 0 || (lines.length === 1 && lines[0] === "")) {
-    throw new ScriptRunError("drafting.note requires non-empty `text` or `paragraphs`.");
+    throw new ScriptRunError(`${caller} requires non-empty \`text\` or \`paragraphs\`.`);
   }
   return lines.map((line) => ({
     ...(spec.align ? { align: spec.align } : {}),
@@ -937,6 +955,31 @@ export const drafting = {
       ...(leaders && leaders.length > 0 ? { leaders } : {}),
     });
     return itemId;
+  },
+
+  /**
+   * Changes a text note's words (`edit_text_note`). Reads the note's content fingerprint from the
+   * script's model as it is now, so a note drafted earlier in the same run can be edited too; if
+   * someone changes the note before the run is applied, the apply is refused as a conflict.
+   */
+  editNote(ctx: ScriptContext, spec: DraftEditNoteSpec): void {
+    const expectedContent = onWorking(ctx, "drafting.editNote", (m) => {
+      const el = m.elements[spec.note];
+      if (!el || el.kind !== "drawing_item" || el.deleted || el.shape !== "text") {
+        throw new ScriptRunError(
+          `drafting.editNote: there is no text note "${spec.note}" in the script's model. Pass the id drafting.note returned, or a note's id with "drawing_item" and its sheet or view in the script's reads.`,
+        );
+      }
+      return noteContentFingerprint(el);
+    });
+    ctx.edit({
+      type: "edit_text_note",
+      itemId: spec.note,
+      expectedContent,
+      paragraphs: paragraphsFromSpec(spec, "drafting.editNote"),
+      ...(spec.textHeight ? { textSize: mm(spec.textHeight, "editNote.textHeight") } : {}),
+      ...(spec.mask !== undefined ? { mask: spec.mask } : {}),
+    });
   },
 
   /**
