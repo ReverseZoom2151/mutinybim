@@ -1,6 +1,7 @@
 import { BRANCH_SEPARATOR, branchModelId, isBranchId } from '@permitzip/bim-kernel'
 import type {
   EditorHost,
+  EditorDrawingSetsPort,
   EditorLocation,
   EditorModelMembersPort,
   EditorPreferenceState,
@@ -21,7 +22,7 @@ export { sonnerNotifier }
 
 /**
  * The standalone host: one person on this computer, the local model server,
- * no built-in agent and no file storage. Outside AIs connect to the model
+ * no built-in agent. Outside AIs connect to the model
  * through the tool server, not through the editor.
  */
 export interface LocalEditorHostOptions {
@@ -36,6 +37,8 @@ export interface LocalEditorHostOptions {
   readonly token?: string | null
   /** The local host's versioned parts catalog, when connected. */
   readonly firmParts?: LocalFirmPartsPort
+  /** Print and issue to local files, when the standalone server supplies storage. */
+  readonly drawingSets?: EditorDrawingSetsPort
   /** Where this app tells people to connect storage or an AI, in words; null when it has no such place. */
   readonly connectHint?: string | null
 }
@@ -130,7 +133,7 @@ function nativeModelMembers(authorityUrl: string, token: string): EditorModelMem
 export function createLocalEditorHost(options: LocalEditorHostOptions): EditorHost {
   const token = options.token === undefined ? 'local' : options.token
   return {
-    data: { ...createLocalDataHost(options.firmParts), ...(options.nativeMembership && options.token
+    data: { ...createLocalDataHost(options.firmParts, options.drawingSets), ...(options.nativeMembership && options.token
       ? { modelMembers: nativeModelMembers(options.authorityUrl, options.token) } : {}) },
     shell: createLocalShellHost(),
     identity: { userId: options.userId ?? 'local-user', displayName: options.displayName ?? 'You' },

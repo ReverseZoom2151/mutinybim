@@ -1,4 +1,9 @@
+import { fromSI } from "@permitzip/bim-units";
 import { DEFAULT_SETTINGS, asElementId, asRevision } from "../types";
+import { activeClassRegistry } from "../registry";
+import { withPackParameters } from "../fields/pack-parameters";
+import { MATERIAL_ID_KEY } from "../materials/contract";
+import { materialOf } from "../materials/registry";
 import { lengthText } from "../display-units";
 import { GLOBAL_PARTITION } from "../partition";
 import type { Beam, BimElement, Column, Component, ElementId, Level, MepSystem, Opening, ParamValue, PartInstance, PartTypeElement, Room, RunDomain, RunFitting, RunSegment, RunSize, Slab, Vec2, Wall } from "../types";
@@ -8,7 +13,8 @@ import { FITTING_TYPES, RUN_DOMAINS, type FittingType, type HostedOn, type RunPo
 import { angleBetween, dir3, dist3, dot3, hostedPoints, segmentAxis, segmentLength3, sub3 } from "../routing/geometry";
 import { hasSides, onItsSide } from "../routing/orientation";
 import { connectorDomainOf, fittingLabel, sameSize, sizeFitsDomain, sizeWidth, systemRules, transitionReason } from "../routing/rules";
-import { familyMismatch, fittingFamilies, resolveParams, type FittingFamily } from "../routing/fittings/library";
+import { convert, isUnitCode } from "@permitzip/bim-units";
+import { familyMismatch, fittingFamilies, fittingFamily, resolveParams, type FittingFamily } from "../routing/fittings/library";
 import { jointIssue, pipeParams } from "../routing/pipe/families";
 import { accessoryIssue, hostedPipeIssues } from "../routing/pipe/run-checks";
 import { pipeTurnAngles } from "../routing/pipe/turn-angles";
@@ -22,7 +28,7 @@ import { elementClass } from "../categories/element";
 import { KERNEL_LINK_IMPORT_RULES } from "./links";
 import { importedPipeSize } from "./pipe-size";
 import { instanceParameters, instanceValues, libraryParameters, readParameters, valuesLeftNote } from "./values";
-import { axisAligned, holedPrism, outlineArea, outlineCentre, rectangleAxis, roundPlan, straightSweep, verticalPrism } from "./shape";
+import { holedPrism, outlineArea, outlineCentre, rectangleAxis, roundPlan, straightSweep, verticalPrism } from "./shape";
 import { OUTLINE_WITH_HOLES, type ImportGroup, type ImportJoin, type ImportPoint, type ImportPort, type ImportProduct, type ImportRuleResult } from "./types";
 
 /**
@@ -58,6 +64,16 @@ function base(ctx: ImportRuleContext, p: ImportProduct, level: Level, suffix?: s
     ...(ctx.cls.source === "builtin" ? {} : { classId: ctx.cls.id }),
     ...(Object.keys(values).length > 0 ? { values } : {}),
   };
+}
+
+/** A member's IFC tag and material key belong to its own editable values. */
+function memberBase(ctx: ImportRuleContext, p: ImportProduct, level: Level) {
+  const record = base(ctx, p, level);
+  const mark = p.tag?.trim().slice(0, 255);
+  const materialId = p.materialId ?? materialOf(p.material)?.id;
+  return mark || materialId
+    ? { ...record, values: { ...record.values, ...(mark ? { mark } : {}), ...(materialId ? { [MATERIAL_ID_KEY]: materialId } : {}) } }
+    : record;
 }
 
 function needLevel(ctx: ImportRuleContext, p: ImportProduct): Level | string {
@@ -182,6 +198,35 @@ const room: ImportRuleDef = {
   },
 };
 
+/**
+ * How a product placed at a point is turned about the vertical, and its plan size along its own axes, from the
+ * file's own placement. Null when the file gives none, or one that is tilted or has no shape read from it.
+ */
+function uprightTurn(p: ImportProduct): { readonly rotationDeg: number; readonly size: Vec2 } | null {
+  const own = p.placement;
+  if (!own?.bounds || own.zAxis.z < UPRIGHT_COS) return null;
+  const deg = Math.round(((Math.atan2(own.xAxis.y, own.xAxis.x) * 180) / Math.PI) * 1000) / 1000;
+  const { min, max } = own.bounds;
+  return { rotationDeg: ((deg % 360) + 360) % 360, size: { x: steady(max.x - min.x), y: steady(max.y - min.y) } };
+}
+
+/** A rectangular section supplies its own axes. Use the placement's turn when it agrees with those axes. */
+function rectangularTurn(p: ImportProduct, outline: readonly Vec2[]): { readonly rotationDeg: number; readonly size: Vec2 } | null {
+  const [a, b, c] = outline;
+  if (!a || !b || !c || !rectangleAxis(outline)) return null;
+  const sideAngle = Math.atan2(b.y - a.y, b.x - a.x);
+  const own = p.placement;
+  const ownAngle = own && own.zAxis.z >= UPRIGHT_COS ? Math.atan2(own.xAxis.y, own.xAxis.x) : 0;
+  const quarter = Math.PI / 2;
+  const aligned = Math.abs(Math.sin(2 * (sideAngle - ownAngle))) < 1e-6;
+  const angle = aligned ? ownAngle : ((sideAngle % quarter) + quarter) % quarter;
+  const firstIsX = Math.abs(Math.cos(sideAngle - angle)) > 0.5;
+  const first = steady(Math.hypot(b.x - a.x, b.y - a.y));
+  const second = steady(Math.hypot(c.x - b.x, c.y - b.y));
+  const deg = Math.round(((angle * 180) / Math.PI) * 1000) / 1000;
+  return { rotationDeg: ((deg % 360) + 360) % 360, size: firstIsX ? { x: first, y: second } : { x: second, y: first } };
+}
+
 const column: ImportRuleDef = {
   id: "kernel.column",
   label: "Straight columns",
@@ -191,17 +236,22 @@ const column: ImportRuleDef = {
     if (typeof level === "string") return fail(level);
     const prism = verticalPrism(p.geometry);
     if (!prism) return fail(p.geometry.unread ? `its shape is ${p.geometry.unread}` : "it isn't one straight, upright piece");
-    if (prism.outline.length !== 4 || !rectangleAxis(prism.outline)) return fail("its section isn't a rectangle");
-    if (!axisAligned(prism.outline)) return fail("it is turned off the plan's axes, which a column here can't be");
-    const xs = prism.outline.map((q) => q.x);
-    const ys = prism.outline.map((q) => q.y);
-    const material = (p.material ?? "").trim().toLowerCase();
+    const turn = rectangularTurn(p, prism.outline);
+    if (!turn) return fail("its section isn't a rectangle");
+    const material = p.material?.trim().slice(0, 80);
+    const position = roundPlan(outlineCentre(prism.outline));
+    const top = p.topStoreyId ? ctx.levelForStorey?.(p.topStoreyId) : null;
     const record: Column = {
-      ...base(ctx, p, level),
+      ...memberBase(ctx, p, level),
       kind: "column",
-      material: material ? (material.match(/[a-z]+/)?.[0] ?? material).slice(0, 40) : "unspecified",
-      position: roundPlan(outlineCentre(prism.outline)),
-      size: { x: round(Math.max(...xs) - Math.min(...xs)), y: round(Math.max(...ys) - Math.min(...ys)) },
+      material: material || "unspecified",
+      position,
+      size: turn.size,
+      height: round(prism.top - prism.bottom),
+      placement: {
+        kind: "point", levelId: level.id, position, offsetMm: round(prism.bottom - level.elevationMm), rotationDeg: turn.rotationDeg,
+        ...(top ? { topLevelId: top.id, topOffsetMm: round(prism.top - top.elevationMm) } : {}),
+      },
     };
     return { ok: true, records: [record] };
   },
@@ -226,9 +276,9 @@ const beam: ImportRuleDef = {
     const start = roundPlan(sweep.start);
     const end = roundPlan(sweep.end);
     const plain: Beam = {
-      ...base(ctx, p, level),
+      ...memberBase(ctx, p, level),
       kind: "beam",
-      sectionName: typeNameOf(p, sweep.section.shape === "round" ? `Ø${Math.round(sweep.section.diameter)}` : `${Math.round(sweep.section.width)}×${Math.round(sweep.section.height)}`),
+      sectionName: p.sectionName?.slice(0, 200) ?? typeNameOf(p, sweep.section.shape === "round" ? `Ø${Math.round(sweep.section.diameter)}` : `${Math.round(sweep.section.width)}×${Math.round(sweep.section.height)}`),
       start,
       end,
       placement: {
@@ -243,8 +293,12 @@ const beam: ImportRuleDef = {
       },
     };
     // A beam is only recognised as its kind's own class: a class an add-on gives it (one whose body comes from a
-    // section it names) is written on it, or it lands as a plain beam.
-    const record: Beam = plain.classId === undefined && elementClass({}, plain) !== ctx.cls.id ? { ...plain, classId: ctx.cls.id } : plain;
+    // section it names) is written on it, or it lands as a plain beam. Such a class can share the plain beam's IFC
+    // entity and predefined type, which other tools write for every beam, so it is written only when the file says
+    // the beam is one (it names the class, or the beam carries a value only that class has, its section).
+    const recognised = plain.classId === undefined ? elementClass({}, plain) : null;
+    const says = (cls: string | null) => (ctx.saysClass ? ctx.saysClass(p, cls) : p.statedClassId === ctx.cls.id);
+    const record: Beam = plain.classId === undefined && recognised !== ctx.cls.id && says(recognised) ? { ...plain, classId: ctx.cls.id } : plain;
     // Its body here comes from its class and values (a section it names), not from the file: one that wouldn't be as
     // deep as the file's stays linked rather than landing a different shape.
     const drawn = drawnDepth(record, level);
@@ -315,12 +369,19 @@ function isRunDomain(v: unknown): v is RunDomain {
 
 type ServiceRow = ReturnType<typeof activeServiceRegistry>["rows"][number];
 
-/** The registered system kind a file group reads as: the one whose IFC home and words match it best. `connector`: only among the kinds that connector carries. */
+/**
+ * The registered system kind a file group reads as: the one the file names, when this model has it; else the one
+ * whose IFC home and words match it best (two kinds can share one IFC home). `connector`: only among the kinds that
+ * connector carries.
+ */
 function systemRowOf(group: ImportGroup, connector: string | null): ServiceRow | null {
   const words = `${group.name ?? ""} ${group.objectType ?? ""}`.toLowerCase();
+  const fits = (row: ServiceRow): boolean => row.asSystem && (connector === null || row.connector === connector);
+  const named = group.stated?.systemKind ? activeServiceRegistry().rows.find((row) => row.id === group.stated?.systemKind && fits(row)) : undefined;
+  if (named) return named;
   let best: { row: ServiceRow; score: number } | null = null;
   for (const row of activeServiceRegistry().rows) {
-    if (!row.asSystem || (connector !== null && row.connector !== connector)) continue;
+    if (!fits(row)) continue;
     let score = 0;
     if (group.predefinedType && row.ifc.predefinedType === group.predefinedType) score += 2;
     if (group.objectType && row.ifc.objectType && row.ifc.objectType.toLowerCase() === group.objectType.toLowerCase()) score += 2;
@@ -338,6 +399,7 @@ function systemFor(ctx: ImportRuleContext, p: ImportProduct, domain: RunDomain):
   return ctx.shared<MepSystem>(`system:${groupId}`, () => {
     const best = systemRowOf(group, connectorDomainOf(domain));
     if (!best) return `no registered system kind matches its system "${group.name ?? groupId}"`;
+    const stated = statedSystemClass(group);
     const record: MepSystem = {
       id: ctx.idFor(groupId),
       kind: "mep_system",
@@ -348,9 +410,42 @@ function systemFor(ctx: ImportRuleContext, p: ImportProduct, domain: RunDomain):
       systemKind: best.id,
       domain,
       provenance: { ifcGlobalId: groupId, source: ctx.provenance(p).source },
+      ...(stated ? { classId: stated.classId } : {}),
+      ...(stated && Object.keys(stated.values).length > 0 ? { values: stated.values } : {}),
     };
     return record;
   });
+}
+
+/**
+ * The class a file group says it is, when this model has that class for systems, with the values its fields take
+ * from the group's own property sets: text, yes/no and choices as the file spells them, a number in the unit the file
+ * settles for it. Null when the group names no class, or one this model can't put on a system.
+ */
+function statedSystemClass(group: ImportGroup): { readonly classId: string; readonly values: Record<string, ParamValue> } | null {
+  const classId = group.stated?.classId;
+  if (!classId) return null;
+  const registry = withPackParameters(activeClassRegistry());
+  const cls = registry.getClass(classId);
+  if (!cls || cls.abstract || !cls.recognize?.elementKinds?.includes("mep_system")) return null;
+  const values: Record<string, ParamValue> = {};
+  for (const f of registry.fieldsFor(classId)) {
+    if (!f.key || !f.ifc || !("pset" in f.ifc) || f.binding !== "instance") continue;
+    const v = group.properties?.[f.ifc.pset]?.[f.ifc.property];
+    if (v === undefined) continue;
+    if (f.valueType === "quantity") {
+      const si = group.quantities?.[f.ifc.pset]?.[f.ifc.property];
+      const unit = f.storedUnit ?? f.unit;
+      // To a billionth of the stored unit: the conversion's float noise is not a different value. A number the file
+      // settles no unit for is as the field stores it: the file names this model's class, and this model's export
+      // writes a number as it is stored when IFC has no measure for its unit (a percentage, inches an hour).
+      if (si !== undefined && unit) values[f.key] = Math.round(fromSI(si, unit) * 1e9) / 1e9;
+      else if (si === undefined && typeof v === "number" && Number.isFinite(v)) values[f.key] = v;
+    } else if (f.valueType === "text" && typeof v === "string") values[f.key] = v.slice(0, 400);
+    else if (f.valueType === "boolean" && typeof v === "boolean") values[f.key] = v;
+    else if (f.valueType === "choice" && typeof v === "string" && (!f.choices || f.choices.some((c) => c.toLowerCase() === v.toLowerCase()))) values[f.key] = v;
+  }
+  return { classId, values };
 }
 
 /** A straight run segment of the class's run domain, in the system the file puts it in. */
@@ -496,6 +591,40 @@ function fittingBase(ctx: ImportRuleContext, p: ImportProduct, level: Level, run
   };
 }
 
+/** The settings the file gives a fitting, each number in the unit its setting stores; one whose unit the file doesn't settle, or settles as another kind of unit, is left out. */
+function fileSettings(values: NonNullable<ImportProduct["fittingMake"]>["values"]): Record<string, number | string> {
+  const out: Record<string, number | string> = {};
+  for (const v of values) {
+    const { name, unit } = v.parameter;
+    if (typeof v.value === "string") out[name] = v.value;
+    if (typeof v.value !== "number" || v.unit === undefined || unit === undefined) continue;
+    if (v.unit === unit) out[name] = v.value;
+    else if (isUnitCode(v.unit) && isUnitCode(unit)) {
+      try {
+        // A float's conversion noise taken off: twelve figures hold every number a person types.
+        out[name] = Number(convert(v.value, v.unit, unit).toPrecision(12)) + 0;
+      } catch {
+        // Units of another kind: the value stays out, and the make's own applies.
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * The make the file names for a fitting and the settings it gives, when an add-on in force makes that family and it
+ * fits this fitting (`familyMismatch`, the check placing one uses); `base` are settings that apply where the file
+ * gives none. Null otherwise: the fitting is read as before.
+ */
+function fileMake(p: ImportProduct, fit: Parameters<typeof familyMismatch>[1], base?: Readonly<Record<string, number | string>>): { readonly family: FittingFamily; readonly params?: Record<string, number | string> } | null {
+  const make = p.fittingMake;
+  const family = make ? fittingFamily(make.family) : null;
+  if (!make || !family || familyMismatch(family, fit) !== null) return null;
+  const params = resolveParams(family, { ...base, ...fileSettings(make.values) });
+  // A make with no settings has none to keep.
+  return { family, ...(Object.keys(params).length > 0 ? { params } : {}) };
+}
+
 /** One opening of a fitting that sits between runs: where it is, which way out, its size and what it joins. */
 interface FittingOpening {
   /** Heights from the fitting's own level floor. */
@@ -584,6 +713,7 @@ function pointFitting(p: ImportProduct, ctx: ImportRuleContext, level: Level, sh
   }
   const ids = openingIds(p.ports);
   const ports: RunPort[] = sizedEnds.map((e, i) => ({ id: ids[i] ?? String(i), position: e.at, direction: e.away, size: e.size, link: e.link }));
+  const make = fileMake(p, { fittingType: shape, domain, sizes: sizedEnds.map((e) => e.size), systemKind: system.systemKind, ...(angleDeg !== undefined ? { angleDeg } : {}) });
   const record: RunFitting = {
     ...fittingBase(ctx, p, level, run.segment, system),
     fittingType: shape,
@@ -591,6 +721,7 @@ function pointFitting(p: ImportProduct, ctx: ImportRuleContext, level: Level, sh
     position: a.at,
     ...(angleDeg !== undefined ? { angleDeg } : {}),
     ports,
+    ...(make ? { family: make.family.id, ...(make.params ? { params: make.params } : {}) } : {}),
   };
   return { ok: true, records: [record] };
 }
@@ -675,6 +806,7 @@ function branchFitting(p: ImportProduct, ctx: ImportRuleContext, level: Level): 
   // The file has one type for every branch fitting: its name says which when it is one of this system's own words, else the system's usual one.
   const shape = BRANCH_SHAPES.find((type) => fittingLabel(type, rules, branch.segment.size).toLowerCase() === name.toLowerCase()) ?? rules.branch;
   const portName = out.port.name?.trim() ?? "";
+  const make = fileMake(p, { fittingType: shape, domain: host.domain, sizes: [branch.segment.size], main: host.size, systemKind: system.systemKind });
   const record: RunFitting = {
     ...fittingBase(ctx, p, hostLevel, host, system),
     fittingType: shape,
@@ -682,6 +814,7 @@ function branchFitting(p: ImportProduct, ctx: ImportRuleContext, level: Level): 
     position: at.onAxis,
     ports: [{ id: ID_WORD.test(portName) ? portName : "branch", position: at.branch, direction: at.outward, size: branch.segment.size, link: { elementId: branch.segment.id, port: branch.end } }],
     host: hosted,
+    ...(make ? { family: make.family.id, ...(make.params ? { params: make.params } : {}) } : {}),
   };
   return { ok: true, records: [record] };
 }
@@ -738,12 +871,15 @@ function inlineItem(p: ImportProduct, ctx: ImportRuleContext, level: Level): Imp
   const system = systemOfRun(ctx, a.meeting);
   if (typeof system === "string") return fail(system);
   const names = [p.objectType?.trim() ?? "", p.name?.trim() ?? ""].filter((n) => n !== "");
-  const family = inlineFamily(names, run, system);
+  // The make the file names, with the settings it gives; else the inline make the file's name for it says, with its own.
+  const named = p.fittingMake ? fittingFamily(p.fittingMake.family) : null;
+  const make = named ? fileMake(p, { fittingType: INLINE_ITEM, domain: run.domain, sizes: [run.size], systemKind: system.systemKind }, pipeParams(named, run.size, undefined)) : null;
+  const family = make?.family ?? inlineFamily(names, run, system);
   if (typeof family === "string") return fail(family);
   // Its place follows the run, so it is on the run's level and its heights are from that floor.
   const hostLevel = ctx.level(a.meeting.product) ?? level;
   const s = Math.round(((a.s + b.s) / 2) * 1000) / 1000;
-  const params = resolveParams(family, pipeParams(family, run.size, undefined));
+  const params = make ? (make.params ?? {}) : resolveParams(family, pipeParams(family, run.size, undefined));
   const record: RunFitting = {
     ...fittingBase(ctx, p, hostLevel, run, system),
     fittingType: INLINE_ITEM,
@@ -763,7 +899,7 @@ function inlineItem(p: ImportProduct, ctx: ImportRuleContext, level: Level): Imp
     if (acc) return fail(`it can't sit on the run it is on: ${acc}`);
     const issues: RunIssue[] = [];
     hostedPipeIssues(checkElements, checkRun, issues);
-    if (issues.length > 0) return fail("its default length doesn't fit on the run where the file places it");
+    if (issues.length > 0) return fail(`its ${make ? "" : "default "}length doesn't fit on the run where the file places it`);
   }
   return { ok: true, records: [record] };
 }
@@ -772,8 +908,8 @@ function inlineItem(p: ImportProduct, ctx: ImportRuleContext, level: Level): Imp
  * A fitting on converted runs, read from what the file joins its openings to. Between runs at a point: a bend, a
  * transition or an end cap. On the side of a run: a branch fitting. Inline on a run: an item the run stays one piece
  * through (a make the file names). It links to the straight pieces; the plan writes the links back on them
- * (`joins.ts`). A bend's, a transition's, a cap's or a branch's make (the library family) isn't in the file, so the
- * system's default applies.
+ * (`joins.ts`). Its make (the library family) and settings are the ones the file names, where a make in force fits it
+ * (`fileMake`); else a bend's, a transition's, a cap's or a branch's is the system's default.
  */
 const runFitting: ImportRuleDef = {
   id: "kernel.run_fitting",
@@ -1241,14 +1377,20 @@ const component: ImportRuleDef = {
     if (typeof category !== "string") return fail(`${ctx.cls.label} doesn't say which kind of component it is`);
     const b = p.geometry.bounds;
     if (!b) return fail("its size couldn't be read");
+    const position = roundPlan({ x: (b.min.x + b.max.x) / 2, y: (b.min.y + b.max.y) / 2 });
+    const footing = category === "footing";
+    const prism = footing ? verticalPrism(p.geometry) : null;
+    const turn = (prism && rectangularTurn(p, prism.outline)) ?? uprightTurn(p);
+    const z = footing ? b.max.z : turn ? p.placement?.origin.z : undefined;
     const record: Component = {
-      ...base(ctx, p, level),
+      ...(footing ? memberBase(ctx, p, level) : base(ctx, p, level)),
       kind: "component",
       category,
       typeName: typeNameOf(p, nameOf(p)),
-      position: roundPlan({ x: (b.min.x + b.max.x) / 2, y: (b.min.y + b.max.y) / 2 }),
-      size: { x: round(b.max.x - b.min.x), y: round(b.max.y - b.min.y) },
-      rotationDeg: 0,
+      position,
+      size: turn?.size ?? { x: round(b.max.x - b.min.x), y: round(b.max.y - b.min.y) },
+      rotationDeg: turn?.rotationDeg ?? 0,
+      ...(z !== undefined ? { placement: { kind: "point" as const, levelId: level.id, position, offsetMm: round(z - level.elevationMm), rotationDeg: turn?.rotationDeg ?? 0 } } : {}),
     };
     return { ok: true, records: [record] };
   },

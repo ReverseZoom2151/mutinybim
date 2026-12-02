@@ -167,14 +167,15 @@ export function loginPage(config: WebConfig, options: { email?: string; returnTo
       </CardContent>
       <CardFooter className="justify-between text-sm text-(--mutiny-muted)">
         <a href="/forgot">Forgot your password?</a>
-        {config.signupOpen ? <a href="/signup">Create a free account</a> : null}
+        {config.signupOpen ? <a href={options.returnTo === "/models" ? "/signup" : `/signup?return_to=${encodeURIComponent(options.returnTo)}`}>Create a free account</a> : null}
       </CardFooter>
     </Card>,
     { title: "Log in", user: null, quote: null, flash: options.flash ?? null, narrow: true },
   );
 }
 
-export function signupPage(config: WebConfig, options: { email?: string; name?: string; flash?: Flash }): string {
+export function signupPage(config: WebConfig, options: { email?: string; name?: string; returnTo: string; flash?: Flash }): string {
+  const loginHref = options.returnTo === "/models" ? "/login" : `/login?return_to=${encodeURIComponent(options.returnTo)}`;
   if (!config.signupOpen) {
     return page(
       <Card>
@@ -184,7 +185,7 @@ export function signupPage(config: WebConfig, options: { email?: string; name?: 
         </CardHeader>
         <CardFooter>
           <Button asChild>
-            <a href="/login">Log in to an existing account</a>
+            <a href={loginHref}>Log in to an existing account</a>
           </Button>
         </CardFooter>
       </Card>,
@@ -198,8 +199,9 @@ export function signupPage(config: WebConfig, options: { email?: string; name?: 
         <CardDescription>Free models, shared with whoever you choose.</CardDescription>
       </CardHeader>
       <CardContent>
-        <GoogleAuthButton config={config} returnTo="/models" />
+        <GoogleAuthButton config={config} returnTo={options.returnTo} />
         <form method="post" action="/signup" className="flex flex-col gap-3">
+          <input type="hidden" name="return_to" value={options.returnTo} />
           <TextField label="Your name" hint="People editing with you see it." name="name" autoComplete="name" required maxLength={80} defaultValue={options.name ?? ""} />
           <TextField label="Email" name="email" type="email" autoComplete="email" required defaultValue={options.email ?? ""} />
           <TextField label="Password" hint="At least 8 characters." name="password" type="password" autoComplete="new-password" required minLength={8} />
@@ -213,10 +215,10 @@ export function signupPage(config: WebConfig, options: { email?: string; name?: 
             Create account
           </Button>
         </form>
-        <OrgProviderButtons providers={config.providers} returnTo="/models" mode="signup" />
+        <OrgProviderButtons providers={config.providers} returnTo={options.returnTo} mode="signup" />
       </CardContent>
       <CardFooter className="text-sm text-(--mutiny-muted)">
-        Already have one?&nbsp;<a href="/login">Log in</a>
+        Already have one?&nbsp;<a href={loginHref}>Log in</a>
       </CardFooter>
     </Card>,
     { title: "Sign up", user: null, quote: null, flash: options.flash ?? null, narrow: true },
@@ -360,7 +362,7 @@ export function invitationPage(user: UserRow, view: { readonly state: "open"; re
           <CardTitle className="text-2xl">Confirm your email first</CardTitle>
           <CardDescription>
             {view.mail
-              ? `Invitations open for a confirmed address. In Settings, send a confirmation link to ${user.email}, open it, then open this invitation again.`
+              ? `Invitations open for a confirmed address. Check ${user.email} for a confirmation link, or send a new one in Settings. Confirm your email, then open this invitation again.`
               : `Invitations open for a confirmed address, and ${user.email} isn't confirmed yet. This server sends no email, so ask whoever runs this server to confirm it, or link a sign-in provider that vouches for it in Settings.`}
           </CardDescription>
         </CardHeader>
@@ -1008,9 +1010,13 @@ export function sharePage(config: WebConfig, user: UserRow, model: ModelRow, sha
       <Card>
         <CardHeader>
           <CardTitle>Invite someone</CardTitle>
-          <CardDescription>“Can edit” lets them change the model, make branches and save versions. A personal “View only” share can coexist with edit access through a team.</CardDescription>
+          <CardDescription>{user.email_confirmed_at
+            ? "“Can edit” lets them change the model, make branches and save versions. A personal “View only” share can coexist with edit access through a team."
+            : options.mail
+              ? "Send a confirmation link from Settings to confirm your address before inviting someone."
+              : "This server sends no email. Ask whoever runs it to confirm your address, or link a sign-in provider in Settings before inviting someone."}</CardDescription>
         </CardHeader>
-        <form method="post" action={`/models/${model.id}/share`} className="flex flex-wrap items-end gap-2">
+        {user.email_confirmed_at ? <form method="post" action={`/models/${model.id}/share`} className="flex flex-wrap items-end gap-2">
           <Field className="min-w-60 flex-1">
             <Label htmlFor="share-email">Their email</Label>
             <Input id="share-email" name="email" type="email" required defaultValue={options.email ?? ""} placeholder="colleague@example.com" />
@@ -1025,7 +1031,7 @@ export function sharePage(config: WebConfig, user: UserRow, model: ModelRow, sha
           <Button type="submit" size="lg">
             Invite
           </Button>
-        </form>
+        </form> : <CardContent><Button asChild><a href="/settings">Go to Settings</a></Button></CardContent>}
       </Card>
       {options.offer ? (
         <Card>

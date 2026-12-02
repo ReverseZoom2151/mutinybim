@@ -317,7 +317,7 @@ export interface PlumbingSizeSystemResult {
   /** Segments that could not be resized (e.g. short stubs between fittings) when `apply: true` and `strict` is not set. */
   readonly skipped: readonly { readonly segmentId: string; readonly reason: string }[];
   readonly findings: readonly { readonly code?: string; readonly severity: string; readonly message: string; readonly elementId?: string }[];
-  readonly issues: readonly { readonly severity: string; readonly message: string }[];
+  readonly issues: readonly { readonly severity: string; readonly message: string; readonly elementIds: readonly string[] }[];
   readonly summary: string;
   readonly totalMbh?: number;
   readonly totalLoad?: number;
@@ -649,7 +649,8 @@ export interface WaterSystemReport {
     readonly values: readonly { readonly key: string; readonly label: string; readonly value: unknown; readonly unit: string | null }[];
     readonly issues: readonly { readonly severity: string; readonly message: string }[];
   } | null;
-  readonly issues: readonly { readonly severity: string; readonly message: string }[];
+  /** The sizer's and the hydraulics report's issues; `elementIds` names the pipe, part or system each is about (empty when it is about none). */
+  readonly issues: readonly { readonly severity: string; readonly message: string; readonly elementIds: readonly string[] }[];
   readonly sizingRaw: unknown;
   readonly hydraulicsRaw: unknown;
 }
@@ -675,7 +676,9 @@ export interface CombustionVentBranchSpec {
   /**
    * Where the open end starts, for equipment without this branch's connector (`height` above `level`,
    * default the equipment's top). Without it, an intake starts beside the equipment, on the side of its
-   * termination offset, clear of the equipment and its clearance zones; an exhaust starts on its top.
+   * termination offset, clear of the equipment and its clearance zones; an exhaust starts on its top, or,
+   * when a clearance zone covers the top, beside the equipment toward its termination, clear the same way
+   * (away from the intake when the termination is straight above).
    */
   readonly start?: { readonly x: Measure; readonly y: Measure; readonly height?: Measure };
   readonly riseStyle?: "vertical" | "45" | "60" | "22.5";
@@ -976,21 +979,49 @@ function equipmentTopPointMm(model: ModelState, part: PartInstance): { x: number
   return { x: part.position.x, y: part.position.y, zAboveLevel: part.offsetMm + heightMm };
 }
 
-/** Something a collar-less intake must start clear of: a plan outline (world mm) and its height band above the level. */
+/** Something a collar-less vent must start clear of: a plan outline (world mm), its height band above the level, and whether it is a clearance zone (else the part's body). */
 interface PlanObstacle {
   readonly corners: readonly { readonly x: number; readonly y: number }[];
   readonly bottomMm: number;
   readonly topMm: number;
+  readonly zone: boolean;
 }
 
 /** The part's body (all heights) and every clearance zone the checks read, with heights measured from `levelId`. */
 function equipmentObstaclesMm(model: ModelState, part: PartInstance, levelId: string): PlanObstacle[] {
   const out: PlanObstacle[] = [];
   const pt = model.elements[part.typeId];
-  if (pt?.kind === "part_type") out.push({ corners: partFootprint(pt, part), bottomMm: -Infinity, topMm: Infinity });
+  if (pt?.kind === "part_type") out.push({ corners: partFootprint(pt, part), bottomMm: -Infinity, topMm: Infinity, zone: false });
   const levelMm = levelElevationMm(model, levelId);
-  for (const z of partClearances(model, part)) out.push({ corners: z.corners, bottomMm: z.bottomMm - levelMm, topMm: z.topMm - levelMm });
+  for (const z of partClearances(model, part)) out.push({ corners: z.corners, bottomMm: z.bottomMm - levelMm, topMm: z.topMm - levelMm, zone: true });
   return out;
+}
+
+/** Whether a riser of `radiusMm` at plan point `at`, spanning `zLoMm..zHiMm`, would stand in any of the clearance zones. */
+function zoneCoversRiserMm(
+  at: { readonly x: number; readonly y: number },
+  obstacles: readonly PlanObstacle[],
+  radiusMm: number,
+  zLoMm: number,
+  zHiMm: number,
+): boolean {
+  for (const o of obstacles) {
+    if (!o.zone || !(o.bottomMm < zHiMm + radiusMm && o.topMm > zLoMm - radiusMm)) continue;
+    let inside = false;
+    let nearest = Infinity;
+    for (let i = 0, j = o.corners.length - 1; i < o.corners.length; j = i++) {
+      const a = o.corners[i];
+      const b = o.corners[j];
+      if (!a || !b) continue;
+      if (a.y > at.y !== b.y > at.y && at.x < ((b.x - a.x) * (at.y - a.y)) / (b.y - a.y) + a.x) inside = !inside;
+      const ex = b.x - a.x;
+      const ey = b.y - a.y;
+      const t = Math.max(0, Math.min(1, ((at.x - a.x) * ex + (at.y - a.y) * ey) / (ex * ex + ey * ey || 1)));
+      nearest = Math.min(nearest, Math.hypot(at.x - (a.x + ex * t), at.y - (a.y + ey * t)));
+    }
+    if (inside || nearest < radiusMm) return true;
+  }
+  return false;
 }
 
 /** Gap kept between a collar-less intake and the nearest obstacle beyond its own radius. */
@@ -1280,7 +1311,7 @@ export const plumbing = {
         proposals: [],
         skipped: [],
         findings: [],
-        issues: [{ severity: "error", message: calcResult.reason }],
+        issues: [{ severity: "error", message: calcResult.reason, elementIds: [] }],
         summary: calcResult.reason,
         reason: calcResult.reason,
         raw: calcResult,
@@ -1291,9 +1322,10 @@ export const plumbing = {
     const detailRec = asRecord(detail);
     const proposals = parseProposalsFromDetail(detail);
     const findings = parseFindingsFromDetail(detail);
-    const issues: Array<{ readonly severity: string; readonly message: string }> = calcResult.run.issues.map((i) => ({
+    const issues = calcResult.run.issues.map((i) => ({
       severity: i.severity,
       message: i.message,
+      elementIds: i.elementIds ?? [],
     }));
     const skipped: Array<{ readonly segmentId: string; readonly reason: string }> = [];
     const allowSmaller = spec.allowSmaller !== false;
@@ -1416,7 +1448,7 @@ export const plumbing = {
             if (stretch.items.length === 1) {
               const only = stretch.items[0]!;
               skipped.push({ segmentId: only.segmentId, reason: stretchErrMsg });
-              issues.push({ severity: "warning", message: `Skipped ${only.label} (${only.segmentId}): ${stretchErrMsg}` });
+              issues.push({ severity: "warning", message: `Skipped ${only.label} (${only.segmentId}): ${stretchErrMsg}`, elementIds: [only.segmentId] });
               continue;
             }
             // Try longest-first individually (and also downstream-first on drains, where enlarging downstream avoids shrinking in flow direction).
@@ -1434,7 +1466,7 @@ export const plumbing = {
               if (!r.ok) {
                 const reason = r.reason;
                 skipped.push({ segmentId: item.segmentId, reason });
-                issues.push({ severity: "warning", message: `Skipped ${item.label} (${item.segmentId}): ${reason}` });
+                issues.push({ severity: "warning", message: `Skipped ${item.label} (${item.segmentId}): ${reason}`, elementIds: [item.segmentId] });
               }
             }
           }
@@ -2073,9 +2105,9 @@ export const plumbing = {
       }
     }
 
-    const issues: Array<{ readonly severity: string; readonly message: string }> = [
-      ...(sizing.ok ? sizing.run.issues.map((i) => ({ severity: i.severity, message: i.message })) : [{ severity: "error", message: sizing.reason }]),
-      ...(hydraulics.ok ? hydraulics.run.issues.map((i) => ({ severity: i.severity, message: i.message })) : [{ severity: "error", message: hydraulics.reason }]),
+    const issues: WaterSystemReport["issues"] = [
+      ...(sizing.ok ? sizing.run.issues.map((i) => ({ severity: i.severity, message: i.message, elementIds: i.elementIds ?? [] })) : [{ severity: "error", message: sizing.reason, elementIds: [] }]),
+      ...(hydraulics.ok ? hydraulics.run.issues.map((i) => ({ severity: i.severity, message: i.message, elementIds: i.elementIds ?? [] })) : [{ severity: "error", message: hydraulics.reason, elementIds: [] }]),
     ];
 
     const hydMethodRec = asRecord(hydDetail?.method);
@@ -2297,8 +2329,22 @@ export const plumbing = {
       };
     });
 
-    // The flue's level run (plan ends, height above the level, radius), once routed, so the intake's can keep off it.
-    let flueLevel: { readonly a: { x: number; y: number }; readonly b: { x: number; y: number }; readonly zMm: number; readonly radiusMm: number } | null = null;
+    // The side a collar-less intake starts on: from the flue's termination toward the intake's (+X when they coincide).
+    // A collar-less exhaust that has to leave the top, with its termination straight above, starts on the other side.
+    const intakeSide = ((): { x: number; y: number } => {
+      const b = resolved.intakeSpec;
+      const dx = b?.termination
+        ? lengthMm(b.termination.x, "Termination x") - lengthMm(spec.termination.x, "Termination x")
+        : lengthMm(b?.offset?.x ?? { kind: "length", value: (2 * MM_PER_FT) / 1000 }, "Intake offset x");
+      const dy = b?.termination
+        ? lengthMm(b.termination.y, "Termination y") - lengthMm(spec.termination.y, "Termination y")
+        : lengthMm(b?.offset?.y ?? { kind: "length", value: 0 }, "Intake offset y");
+      const d = Math.hypot(dx, dy);
+      return d > 1 ? { x: dx / d, y: dy / d } : { x: 1, y: 0 };
+    })();
+
+    // The flue's level legs (plan ends, height above the level, radius), so the intake's can keep off them.
+    const flueLevels: { readonly a: { x: number; y: number }; readonly b: { x: number; y: number }; readonly zMm: number; readonly radiusMm: number }[] = [];
 
     const routeBranch = (
       branch: CombustionVentBranchSpec | undefined,
@@ -2321,6 +2367,16 @@ export const plumbing = {
           : domain === "duct"
             ? { id: "flue-1", kind: "exhaust_air" as SystemKind, name: "Combustion Exhaust (Flue)" }
             : { id: "flue-1", kind: "vent" as SystemKind, name: "Combustion Exhaust (Flue)" });
+      const systemKind: SystemKind = system.kind ?? (domain === "duct" ? (isIntake ? "outside_air" : "exhaust_air") : "vent");
+      const minimumLegMm = () => onWorking(ctx, "plumbing.connectCombustionVent", (m) => {
+        const el = m.elements[system.id];
+        const sys: MepSystem = el?.kind === "mep_system" ? el : {
+          id: asElementId(system.id), kind: "mep_system", version: 0, authoredRev: {},
+          partition: { level: "", zone: "Z1", discipline: "mechanical" },
+          name: system.name ?? system.id, systemKind, domain, entryId: asElementId(""),
+        };
+        return minLevelLegMm(sys, domain, size, resolved.minStraightMm);
+      });
 
       const termBase = branch?.termination ?? spec.termination;
       const offX = isIntake && !branch?.termination ? lengthMm(branch?.offset?.x ?? { kind: "length", value: (2 * MM_PER_FT) / 1000 }, "Intake offset x") : 0;
@@ -2340,6 +2396,7 @@ export const plumbing = {
       let horizHeight = branch?.height ?? measureMm(Math.max(startZMm + 600, resolved.top.zAboveLevel + 600));
       const termXMm = lengthMm(termX, "Termination x");
       const termYMm = lengthMm(termY, "Termination y");
+      const termZMm = lengthMm(termHeight, "Termination height");
       const radiusMm = runRadiusMm(size);
       // Where the level run heads after the rise: the first of `points`, else the termination.
       const firstPoint = branch?.points?.[0];
@@ -2349,53 +2406,41 @@ export const plumbing = {
       if (!anchorPt && branch?.start) {
         startXMm = lengthMm(branch.start.x, `${which}.start x`);
         startYMm = lengthMm(branch.start.y, `${which}.start y`);
-      } else if (!anchorPt && isIntake) {
-        // No intake collar: start beside the equipment, on the side the intake terminates (its offset from the flue, +X by default), clear of its body and clearance zones,
-        // and where its level run is either gone or at least the shortest straight piece long.
-        const dx = termXMm - lengthMm(spec.termination.x, "Termination x");
-        const dy = termYMm - lengthMm(spec.termination.y, "Termination y");
-        const d = Math.hypot(dx, dy);
-        const dir = d > 1 ? { x: dx / d, y: dy / d } : { x: 1, y: 0 };
-        const systemKind: SystemKind = system.kind ?? (domain === "duct" ? (isIntake ? "outside_air" : "exhaust_air") : "vent");
-        const minLeg = onWorking(ctx, "plumbing.connectCombustionVent", (m) => {
-          const el = m.elements[system.id];
-          const sys: MepSystem =
-            el?.kind === "mep_system"
-              ? el
-              : {
-                  id: asElementId(system.id),
-                  kind: "mep_system",
-                  version: 0,
-                  authoredRev: {},
-                  partition: { level: "", zone: "Z1", discipline: "mechanical" },
-                  name: system.name ?? system.id,
-                  systemKind,
-                  domain,
-                  entryId: asElementId(""),
-                };
-          return minLevelLegMm(sys, domain, size, resolved.minStraightMm);
-        });
-        const place = (): void => {
-          const beside = besideEquipmentMm(resolved.partPosition, dir, resolved.obstacles, radiusMm, startZMm, lengthMm(horizHeight, "Intake height"));
-          const start = clearOfShortLegMm(beside, dir, target, minLeg);
-          startXMm = start.x;
-          startYMm = start.y;
-        };
-        place();
-        // A level run on the flue's own line, at the flue's height, would run inside it: lift the intake's above it (or drop it below) by both radii and a gap.
-        const flue = flueLevel;
-        if (flue && !branch?.height && !firstPoint) {
-          const sepMm = flue.radiusMm + radiusMm + INTAKE_GAP_MM;
-          const atMm = lengthMm(horizHeight, "Intake height");
-          if (Math.abs(atMm - flue.zMm) < sepMm && segmentGapMm({ x: startXMm, y: startYMm }, target, flue.a, flue.b) < sepMm) {
-            const termHMm = lengthMm(termHeight, "Termination height");
-            const up = flue.zMm + sepMm;
-            const down = flue.zMm - sepMm;
-            const fits = (z: number) => z - startZMm >= resolved.minStraightMm && (Math.abs(termHMm - z) <= 10 || Math.abs(termHMm - z) >= resolved.minStraightMm);
-            const next = fits(up) ? up : fits(down) ? down : null;
-            if (next !== null) {
-              horizHeight = measureMm(next);
-              place();
+      } else if (!anchorPt) {
+        // No collar: an intake starts beside the equipment, on the side it terminates (+X by default). An exhaust keeps the
+        // top unless a clearance zone (the top clearance to combustibles) covers its riser there; then it starts beside the
+        // equipment toward its termination, so its run keeps the plan line it had from the top (away from the intake when
+        // the termination is straight above). Either way the open end clears the body and every zone it passes, and sits
+        // where its level run is either gone or at least the shortest straight piece long.
+        if (isIntake || zoneCoversRiserMm(resolved.top, resolved.obstacles, radiusMm, startZMm, lengthMm(horizHeight, `${which} height`))) {
+          const ex = termXMm - resolved.partPosition.x;
+          const ey = termYMm - resolved.partPosition.y;
+          const toTerm = Math.hypot(ex, ey);
+          const dir = isIntake ? intakeSide : toTerm > 1 ? { x: ex / toTerm, y: ey / toTerm } : { x: -intakeSide.x, y: -intakeSide.y };
+          const minLeg = minimumLegMm();
+          const place = (): void => {
+            const beside = besideEquipmentMm(resolved.partPosition, dir, resolved.obstacles, radiusMm, startZMm, lengthMm(horizHeight, `${which} height`));
+            const start = clearOfShortLegMm(beside, dir, target, minLeg);
+            startXMm = start.x;
+            startYMm = start.y;
+          };
+          place();
+          // An intake's level run on the flue's own line, at the flue's height, would run inside it: lift it above (or drop it below) by both radii and a gap.
+          if (isIntake && flueLevels.length > 0 && !branch?.height && !firstPoint) {
+            const atMm = lengthMm(horizHeight, "Intake height");
+            const beside = { x: startXMm, y: startYMm };
+            const crossings = flueLevels.flatMap((flue) => {
+              const gap = flue.radiusMm + radiusMm + INTAKE_GAP_MM;
+              return segmentGapMm(beside, target, flue.a, flue.b) < gap ? [{ z: flue.zMm, gap }] : [];
+            });
+            const clear = (z: number) => crossings.every((flue) => Math.abs(z - flue.z) >= flue.gap);
+            if (!clear(atMm)) {
+              const fits = (z: number) => z - startZMm >= resolved.minStraightMm && (Math.abs(termZMm - z) <= 10 || Math.abs(termZMm - z) >= resolved.minStraightMm);
+              const next = crossings.flatMap(({ z, gap }) => [z + gap, z - gap]).find((z) => fits(z) && clear(z));
+              if (next !== undefined) {
+                horizHeight = measureMm(next);
+                place();
+              }
             }
           }
         }
@@ -2403,7 +2448,9 @@ export const plumbing = {
       const startX = measureMm(startXMm);
       const startY = measureMm(startYMm);
       // No level run when the run heads straight up from its start (the start is under its termination).
-      const levelRun = Math.hypot(target.x - startXMm, target.y - startYMm) > 10;
+      const levelDistance = Math.hypot(target.x - startXMm, target.y - startYMm);
+      const levelRun = levelDistance > 10;
+      const headerZMm = lengthMm(horizHeight, "Header height");
 
       const pts: RoutePoint[] = [];
       if (!connId) {
@@ -2414,27 +2461,45 @@ export const plumbing = {
       if (branch?.points) {
         for (const p of branch.points) pts.push(p);
       }
-      if (!isIntake && !connId && !firstPoint && levelRun) {
-        flueLevel = { a: { x: startXMm, y: startYMm }, b: target, zMm: lengthMm(horizHeight, "Exhaust height"), radiusMm };
-      } else if (!isIntake && connId && anchorPt && !firstPoint) {
-        flueLevel = { a: { x: anchorPt.x, y: anchorPt.y }, b: target, zMm: lengthMm(horizHeight, "Exhaust height"), radiusMm };
-      }
-      // Run horizontally to termination XY, then rise to termination height
-      const lastPrev = pts[pts.length - 1];
-      const prevXMm = lastPrev ? lengthMm(lastPrev.x, "prev x") : 0;
-      const prevYMm = lastPrev ? lengthMm(lastPrev.y, "prev y") : 0;
-      if (Math.hypot(termXMm - prevXMm, termYMm - prevYMm) > 10) {
-        pts.push({ x: termX, y: termY, height: horizHeight });
-      }
-      if (Math.abs(lengthMm(termHeight, "term h") - lengthMm(horizHeight, "horiz h")) > 10) {
-        pts.push({ x: termX, y: termY, height: termHeight });
+      // When a roof point is slightly off the collar axis, a level jog can be
+      // shorter than the fittings it needs. Extend it past the point, rise,
+      // then return above the first leg. Keep both of the specified endpoints.
+      const minOffsetMm = !isIntake && anchorPt && !firstPoint && levelRun ? minimumLegMm() : 0;
+      if (levelDistance < minOffsetMm && termZMm - headerZMm >= 2 * (minOffsetMm + 0.5)) {
+        const leg = minOffsetMm + 0.5; // Allow for millimetre rounding.
+        const outer = { x: termXMm + leg * (termXMm - startXMm) / levelDistance, y: termYMm + leg * (termYMm - startYMm) / levelDistance };
+        const upper = measureMm(headerZMm + leg);
+        pts.push(
+          { x: measureMm(outer.x), y: measureMm(outer.y), height: horizHeight },
+          { x: measureMm(outer.x), y: measureMm(outer.y), height: upper },
+          { x: termX, y: termY, height: upper },
+          { x: termX, y: termY, height: termHeight },
+        );
+        flueLevels.push(
+          { a: { x: startXMm, y: startYMm }, b: outer, zMm: headerZMm, radiusMm },
+          { a: outer, b: target, zMm: headerZMm + leg, radiusMm },
+        );
+      } else {
+        if (!isIntake && !firstPoint && (levelRun || connId)) {
+          flueLevels.push({ a: { x: startXMm, y: startYMm }, b: target, zMm: headerZMm, radiusMm });
+        }
+        // Run horizontally to termination XY, then rise to termination height.
+        const lastPrev = pts[pts.length - 1];
+        const prevXMm = lastPrev ? lengthMm(lastPrev.x, "prev x") : 0;
+        const prevYMm = lastPrev ? lengthMm(lastPrev.y, "prev y") : 0;
+        if (Math.hypot(termXMm - prevXMm, termYMm - prevYMm) > 10) {
+          pts.push({ x: termX, y: termY, height: horizHeight });
+        }
+        if (Math.abs(termZMm - headerZMm) > 10) {
+          pts.push({ x: termX, y: termY, height: termHeight });
+        }
       }
 
       return routes.along(ctx, {
         level: resolved.startLevelId,
         domain,
         size,
-        system: { id: system.id, kind: system.kind ?? (domain === "duct" ? (isIntake ? "outside_air" : "exhaust_air") : "vent"), ...(system.name ? { name: system.name } : {}) },
+        system: { id: system.id, kind: systemKind, ...(system.name ? { name: system.name } : {}) },
         ...(connId ? { from: routes.atConnector(resolved.partId, connId), height: horizHeight } : { height: measureMm(startZMm) }),
         points: pts,
         ...(branch?.riseStyle ? { riseStyle: branch.riseStyle } : {}),

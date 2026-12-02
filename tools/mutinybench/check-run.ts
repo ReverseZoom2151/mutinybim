@@ -28,13 +28,23 @@ function readEvents(file: string): Event[] {
 
 /** Every tool call with its arguments and its answer, in order. */
 export function callFacts(events: readonly Event[]): CallFact[] {
-  const ends = new Map(events.filter((e) => e.type === "tool_call_end").map((e) => [String(e.call_id), e]));
-  return events
-    .filter((e) => e.type === "tool_call_start")
-    .map((s) => {
-      const end = ends.get(String(s.call_id));
-      return { seq: Number(s.seq), name: String(s.name), arguments: s.arguments ?? {}, status: typeof end?.status === "string" ? end.status : null, result: end?.result ?? null };
-    });
+  const starts = new Map<string, number>();
+  const calls: CallFact[] = [];
+  events.forEach((event, order) => {
+    const id = String(event.call_id);
+    if (event.type === "tool_call_start") {
+      starts.set(id, calls.length);
+      calls.push({ seq: Number(event.seq), name: String(event.name), arguments: event.arguments ?? {}, status: null, result: null, start_order: order });
+    } else if (event.type === "tool_call_end") {
+      const index = starts.get(id);
+      const start = index === undefined ? undefined : calls[index];
+      if (start && index !== undefined) {
+        starts.delete(id);
+        calls[index] = { ...start, status: typeof event.status === "string" ? event.status : null, result: event.result ?? null, is_error: event.is_error === true, end_order: order };
+      }
+    }
+  });
+  return calls;
 }
 
 function readJson(file: string): unknown {
