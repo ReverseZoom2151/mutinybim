@@ -163,7 +163,7 @@ function badges(s, checks) {
   const add = (text, cls) => out.push(component("badge-template", text, cls));
   if (checks) add("checks: " + checks.verdict + " (" + checks.counts.pass + "/" + checks.counts.fail + "/" + checks.counts.unchecked + ")", checks.verdict === "fail" ? "bad" : checks.verdict === "unchecked" ? "warn" : undefined);
   if (s.attribution === "harness_fault") add("harness fault", "bad");
-  if (s.attribution === "environment") add("environment: the script runner didn't start", "bad");
+  if (s.attribution === "environment") add(s.environment && s.environment.source === "agent_service" ? "environment: the agent's model service stopped it" : "environment: the script runner didn't start", "bad");
   if (s.attribution === "timeout") add("stopped at the time limit", "warn");
   if (f.exit_nonzero) add("exit " + (s.agent_exit ? s.agent_exit.code : "?"), "warn");
   add(s.mcp.tool_calls + " tool calls");
@@ -240,7 +240,8 @@ function show(key) {
   for (const field of ["expected_outcome", "applies_edit", "elements", "shortcut", "known_wrong", "notes"]) if (req[field] !== undefined && req[field] !== "") about.append(el("h3", { text: field }), el("pre", { text: pretty(req[field]) }));
   view.append(about);
   if (s.harness_fault) view.append(el("h2", { text: "Harness fault" }), component("card-template", "The runner failed at " + s.harness_fault.stage + ": " + s.harness_fault.message));
-  if (s.environment) view.append(el("h2", { text: "Environment" }), component("card-template", "The script runner didn't start for call #" + s.environment.seq + " (" + s.environment.tool + "), so this run's outcome isn't the agent's" + (s.attribution_rederived ? " (read from the trace; the saved summary predates this attribution)" : "") + ": " + s.environment.message));
+  if (s.environment && s.environment.source === "agent_service") view.append(el("h2", { text: "Environment" }), component("card-template", s.environment.message + ". This run's outcome isn't the agent's; run it again."));
+  else if (s.environment) view.append(el("h2", { text: "Environment" }), component("card-template", "The script runner didn't start for call #" + s.environment.seq + " (" + s.environment.tool + "), so this run's outcome isn't the agent's" + (s.attribution_rederived ? " (read from the trace; the saved summary predates this attribution)" : "") + ": " + s.environment.message));
 
   view.append(el("h2", { text: "What happened, in order" }));
   const ends = new Map(run.events.filter((e) => e.type === "tool_call_end").map((e) => [e.call_id, e]));
@@ -320,7 +321,7 @@ export function readerHtml(data: ReaderData): string {
     ["timeout", "Stopped at the time limit"],
     ["exit-nonzero", "Agent exited with an error"],
     ["agent", "Ended by the agent"],
-    ["environment", "Script runner didn't start (environment)"],
+    ["environment", "Environment (script runner didn't start, or the model service stopped the agent)"],
     ["fault", "Harness fault"],
     ["checks-fail", "Checks: a check failed"],
     ["checks-pass", "Checks: every read check passed"],
@@ -375,7 +376,7 @@ export function attributionLine(data: ReaderData): string {
   const rederived = data.runs.filter((r) => r.summary.attribution_rederived).length;
   return (
     `${data.runs.length} runs: ${count("agent")} ended by the agent, ${count("timeout")} at the time limit, ` +
-    `${count("environment")} attributed to the environment (a script call found the script runner didn't start${rederived > 0 ? `; ${rederived} of them read from traces written before this attribution` : ""}), ` +
+    `${count("environment")} attributed to the environment (a script call found the script runner didn't start, or the agent's model service stopped it${rederived > 0 ? `; ${rederived} of them read from traces written before this attribution` : ""}), ` +
     `${count("harness_fault")} harness faults.`
   );
 }

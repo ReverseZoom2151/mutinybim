@@ -44,13 +44,32 @@ export function killTree(pid: number): void {
   }
 }
 
+/*
+ * An agent costs money while it runs. On POSIX it runs in its own process
+ * group (so the time limit can stop the whole tree), which also means Ctrl-C
+ * in the runner's terminal doesn't reach it. So while any agent runs, the
+ * runner stops every agent tree when it is interrupted (SIGINT, SIGTERM,
+ * SIGHUP; SIGBREAK on Windows) and when it exits for any reason, including a
+ * crash. A signal is then passed on, so the runner still stops as it would
+ * have.
+ */
 const activePids = new Set<number>();
-let cleanupInstalled = false;
+const STOP_SIGNALS: readonly NodeJS.Signals[] = process.platform === "win32" ? ["SIGINT", "SIGTERM", "SIGHUP", "SIGBREAK"] : ["SIGINT", "SIGTERM", "SIGHUP"];
+let hooksInstalled = false;
 
-function stopActiveOnSignal(signal: NodeJS.Signals): void {
-  for (const pid of [...activePids]) killTree(pid);
+/** Stops every agent process tree that is still running. Returns how many there were. */
+export function stopAllAgents(): number {
+  const pids = [...activePids];
   activePids.clear();
-  removeCleanup();
+  for (const pid of pids) killTree(pid);
+  removeHooks();
+  return pids.length;
+}
+
+function onStopSignal(signal: NodeJS.Signals): void {
+  stopAllAgents();
+  // Our listener is gone: if nobody else listens, the signal now stops the runner as it would have.
+  if (process.listenerCount(signal) > 0) return;
   try {
     process.kill(process.pid, signal);
   } catch {
@@ -58,21 +77,22 @@ function stopActiveOnSignal(signal: NodeJS.Signals): void {
   }
 }
 
-const onSigInt = (): void => stopActiveOnSignal("SIGINT");
-const onSigTerm = (): void => stopActiveOnSignal("SIGTERM");
+const onExit = (): void => {
+  stopAllAgents();
+};
 
-function installCleanup(): void {
-  if (cleanupInstalled) return;
-  cleanupInstalled = true;
-  process.once("SIGINT", onSigInt);
-  process.once("SIGTERM", onSigTerm);
+function installHooks(): void {
+  if (hooksInstalled) return;
+  hooksInstalled = true;
+  for (const signal of STOP_SIGNALS) process.on(signal, onStopSignal);
+  process.on("exit", onExit);
 }
 
-function removeCleanup(): void {
-  if (!cleanupInstalled) return;
-  cleanupInstalled = false;
-  process.off("SIGINT", onSigInt);
-  process.off("SIGTERM", onSigTerm);
+function removeHooks(): void {
+  if (!hooksInstalled) return;
+  hooksInstalled = false;
+  for (const signal of STOP_SIGNALS) process.off(signal, onStopSignal);
+  process.off("exit", onExit);
 }
 
 export function runAgent(run: AgentRun): Promise<AgentExit> {
@@ -90,7 +110,7 @@ export function runAgent(run: AgentRun): Promise<AgentExit> {
     const child = spawn(run.command, { shell: true, cwd: run.cwd, env: run.env, stdio: ["ignore", "pipe", "pipe"], detached: process.platform !== "win32", windowsHide: true });
     if (child.pid !== undefined) {
       activePids.add(child.pid);
-      installCleanup();
+      installHooks();
     }
     const timer = setTimeout(() => {
       timedOut = true;
@@ -101,9 +121,10 @@ export function runAgent(run: AgentRun): Promise<AgentExit> {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      if (child.pid !== undefined) {
-        activePids.delete(child.pid);
-        if (activePids.size === 0) removeCleanup();
+      if (child.pid !== undefined && activePids.delete(child.pid)) {
+        // On POSIX the agent's group can outlive its shell (a server it started and left behind): stop what is left of it.
+        if (process.platform !== "win32") killTree(child.pid);
+        if (activePids.size === 0) removeHooks();
       }
       let open = 2;
       const done = () => {

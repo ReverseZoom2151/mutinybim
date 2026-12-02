@@ -31,6 +31,8 @@ export interface ImportRuleContext {
   idFor(sourceId: string, suffix?: string): ElementId;
   /** The level the product's storey maps to (the nearest level when it has none). */
   level(product: ImportProduct): Level | null;
+  /** The mapped level of a stated storey, without a fallback to the product's own level. */
+  levelForStorey?(sourceId: string): Level | null;
   /** Where a record of this class on that level lives. */
   partition(level: Level): Partition;
   /** A record another product already became in this import (a door's host wall), or an element of the model. */
@@ -53,6 +55,13 @@ export interface ImportRuleContext {
   shared<T extends BimElement>(key: string, make: () => T | string): T | string;
   /** Values the registry maps from the product's IFC attributes or property sets (`ifc` homes on the class's fields), by parameter key. */
   values(product: ImportProduct): Readonly<Record<string, ParamValue>>;
+  /**
+   * Whether the file says the product is the class it resolved to, rather than `recognisedAs` (the class recognition
+   * gives its record without one written on it): the file names that class on the product, or the product carries a
+   * value only that class has. A subclass can share its parent's IFC entity and predefined type, which other tools
+   * write for any of them, so a rule writes a subclass only when this holds. Absent: only a class the file names counts.
+   */
+  saysClass?(product: ImportProduct, recognisedAs: string | null): boolean;
   /** What every record remembers: the GlobalId and the linked model version. */
   provenance(product: ImportProduct): { readonly ifcGlobalId: string; readonly source: string };
   /** A note for the report, once per text. */

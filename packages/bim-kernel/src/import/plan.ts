@@ -95,13 +95,17 @@ function namedClass(records: readonly BimElement[], classId: string, product: Im
   }
   const recognised = elementClass(near, own);
   if (recognised === classId) return { records, landsAs: classId };
-  if (product.statedClassId !== classId && !carriesOwnValue(own, classId, recognised, registry)) return { records, landsAs: recognised ?? classId };
+  if (!saysClass(product, "values" in own ? own.values : undefined, classId, recognised, registry)) return { records, landsAs: recognised ?? classId };
   return { records: [...records.slice(0, -1), { ...own, classId } as BimElement], landsAs: classId };
 }
 
-/** Whether a record carries a value for a field the class has and the class it is recognised as doesn't. */
-function carriesOwnValue(own: BimElement, classId: string, recognised: string | null, registry: Registry): boolean {
-  const values: unknown = "values" in own ? own.values : undefined;
+/** Whether the file says a product is `classId` rather than `recognised`: it names the class, or `values` (its record's) holds a value only that class has. */
+function saysClass(product: ImportProduct, values: unknown, classId: string, recognised: string | null, registry: Registry): boolean {
+  return product.statedClassId === classId || carriesOwnValue(values, classId, recognised, registry);
+}
+
+/** Whether a record's values hold one for a field the class has and the class it is recognised as doesn't. */
+function carriesOwnValue(values: unknown, classId: string, recognised: string | null, registry: Registry): boolean {
   if (typeof values !== "object" || values === null) return false;
   const fields = withPackParameters(registry);
   const theirs = new Set(recognised ? fields.fieldsFor(recognised).map((f) => f.key) : []);
@@ -268,6 +272,7 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
       options: choice.options,
       idFor: (sourceId, suffix) => importElementId(opts.sourceKey, sourceId, suffix),
       level: levelFor,
+      levelForStorey: (id) => storeyLevel.get(id) ?? null,
       partition: (level) => ({ level: level.name, zone: "Z1", discipline: cls.discipline }),
       converted: convertedRecord,
       joinedTo,
@@ -282,6 +287,7 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
         return made;
       },
       values: (p) => mappedValues(withPackParameters(registry), cls.id, p, note),
+      saysClass: (p, recognisedAs) => saysClass(p, mappedValues(withPackParameters(registry), cls.id, p), cls.id, recognisedAs, registry),
       provenance: (p) => ({ ifcGlobalId: p.sourceId, source: source.id }),
       note,
     };
@@ -420,10 +426,10 @@ function writtenValues(cls: ObjectClass, group: ImportGroup, command: string): I
 }
 
 /**
- * Values the registry maps onto the class's text, yes/no and choice fields (numbers wait for unit checks).
+ * Values the registry maps onto the class's fields. A length is used only when the reader could settle its unit.
  * A standard enum wins when the field declares it, even when the native model doesn't support that choice.
  */
-function mappedValues(registry: Registry, classId: string, p: ImportProduct, note: (text: string) => void): Record<string, ParamValue> {
+function mappedValues(registry: Registry, classId: string, p: ImportProduct, note?: (text: string) => void): Record<string, ParamValue> {
   const out: Record<string, ParamValue> = {};
   for (const f of registry.fieldsFor(classId)) {
     if (!f.key || !f.ifc || !("pset" in f.ifc) || f.binding !== "instance") continue;
@@ -431,15 +437,37 @@ function mappedValues(registry: Registry, classId: string, p: ImportProduct, not
     if (attr && f.valueType === "choice") {
       const choice = f.choices?.find((c) => c.toUpperCase() === attr.value);
       if (choice !== undefined && attr.userDefined === undefined) out[f.key] = choice;
-      else note(`${p.tag?.trim() || p.name?.trim() || p.sourceId}: this model doesn't have “${attr.userDefined ?? attr.value}” as a choice for ${f.label.toLowerCase()}`);
+      else note?.(`${p.tag?.trim() || p.name?.trim() || p.sourceId}: this model doesn't have “${attr.userDefined ?? attr.value}” as a choice for ${f.label.toLowerCase()}`);
       continue;
     }
     const v = p.properties[f.ifc.pset]?.[f.ifc.property];
     if (v === undefined) continue;
-    if (f.valueType === "text" && typeof v === "string") out[f.key] = v.slice(0, 400);
+    if (f.valueType === "quantity" && f.kind === "length") {
+      const si = p.lengths?.[f.ifc.pset]?.[f.ifc.property];
+      const unit = f.storedUnit ?? f.unit;
+      if (si !== undefined && unit) out[f.key] = Number(fromSI(si, unit).toPrecision(12));
+    } else if (f.valueType === "text" && typeof v === "string") out[f.key] = v.slice(0, 400);
     else if (f.valueType === "boolean" && typeof v === "boolean") out[f.key] = v;
     // A choice as the file spells it, when it is one of the field's choices but for letter case.
     else if (f.valueType === "choice" && typeof v === "string" && (!f.choices || f.choices.some((c) => c.toLowerCase() === v.toLowerCase()))) out[f.key] = v;
+  }
+  // Some classes store a catalogue section in the IFC type or object name. Only an exact choice
+  // named by their own field is evidence, never a generic entity or an arbitrary description.
+  const sectionNameField = registry.getClass(classId)?.ifc?.import?.options?.sectionNameField;
+  if (typeof sectionNameField === "string") {
+    const f = registry.field(classId, sectionNameField);
+    if (f?.key && f.binding === "instance" && f.valueType === "choice" && f.choices && f.ifc && "pset" in f.ifc
+      && p.properties[f.ifc.pset]?.[f.ifc.property] === undefined) {
+      const keyOf = (name: string) => name.replace(/\s+/g, "").replaceAll("\u00d7", "x").toLowerCase();
+      for (const name of [p.sectionName, p.typeName, p.objectType]) {
+        if (!name) continue;
+        const match = f.choices.find((choice) => keyOf(choice) === keyOf(name));
+        if (match !== undefined) {
+          out[f.key] = match;
+          break;
+        }
+      }
+    }
   }
   return out;
 }
