@@ -14,6 +14,7 @@ import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
 import { DEFAULT_SETTINGS, asRevision, elementsAabb, landImport, planIfcImport, withUpgradePolicy, type BimElement, type ModelState } from "@permitzip/bim-kernel";
 import { twoLevels } from "../../bim-kernel/__tests__/a13a-fixtures";
 import { exportIfc, importIfc, readIfcSource } from "../src";
+import { IfcText } from "./i9-fixtures";
 
 const PROJECT = { id: "6b1d0c2e-3f4a-4b5c-8d9e-0a1b2c3d4e5f", name: "Synthetic placements" };
 const READ = { sourceId: "rt", label: "Round trip", disciplines: ["architecture", "structure", "mechanical", "plumbing", "electrical", "civil", "fire"] } as const;
@@ -75,6 +76,27 @@ describe("an imported column or footing keeps its height, turn and height above 
     }
     const ftg = of("ftg-pad");
     expect(ftg?.kind === "component" ? { rotationDeg: ftg.rotationDeg, size: ftg.size } : null).toEqual({ rotationDeg: 30, size: { x: 1500, y: 1000 } });
+  });
+
+  it("uses a column's section axes when the profile and product placement turn in opposite directions", () => {
+    const file = IfcText.start();
+    file.storey("Level 1", 0);
+    const profile = file.rect(300, 500, [0, 0], [1, -1]);
+    file.product("Level 1", "IFCCOLUMN", "Outside column", [0, 0, 0],
+      file.body([file.extrude(profile, 3000)]), ".COLUMN.", { axis: [1, 1, 0] });
+    const plan = importIfc(file.text(), { model: emptyModel(), referenceId: "ref", sourceKey: "outside", ...READ });
+    const got = plan.records.find((r) => r.kind === "column");
+    expect(got).toMatchObject({ size: { x: 300, y: 500 }, height: 3000, placement: { rotationDeg: 0 } });
+  });
+
+  it("anchors a footing at its top face when the IFC placement is at the bottom", () => {
+    const file = IfcText.start();
+    file.storey("Level 1", 0);
+    file.product("Level 1", "IFCFOOTING", "Outside footing", [0, 0, -600],
+      file.body([file.extrude(file.rect(1500, 1000), 600)]), ".PAD_FOOTING.");
+    const plan = importIfc(file.text(), { model: emptyModel(), referenceId: "ref", sourceKey: "outside", ...READ });
+    const got = plan.records.find((r) => r.kind === "component" && r.category === "footing");
+    expect(pointOf(got)).toMatchObject({ offsetMm: 0 });
   });
 
   it("lands every showcase column and footing at its original's height and turn, drawn where its original is", () => {

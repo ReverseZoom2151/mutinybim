@@ -22,7 +22,7 @@ import { elementClass } from "../categories/element";
 import { KERNEL_LINK_IMPORT_RULES } from "./links";
 import { importedPipeSize } from "./pipe-size";
 import { instanceParameters, instanceValues, libraryParameters, readParameters, valuesLeftNote } from "./values";
-import { axisAligned, holedPrism, outlineArea, outlineCentre, rectangleAxis, roundPlan, straightSweep, verticalPrism } from "./shape";
+import { holedPrism, outlineArea, outlineCentre, rectangleAxis, roundPlan, straightSweep, verticalPrism } from "./shape";
 import { OUTLINE_WITH_HOLES, type ImportGroup, type ImportJoin, type ImportPoint, type ImportPort, type ImportProduct, type ImportRuleResult } from "./types";
 
 /**
@@ -194,6 +194,23 @@ function uprightTurn(p: ImportProduct): { readonly rotationDeg: number; readonly
   return { rotationDeg: ((deg % 360) + 360) % 360, size: { x: steady(max.x - min.x), y: steady(max.y - min.y) } };
 }
 
+/** A rectangular section supplies its own axes. Use the placement's turn when it agrees with those axes. */
+function rectangularTurn(p: ImportProduct, outline: readonly Vec2[]): { readonly rotationDeg: number; readonly size: Vec2 } | null {
+  const [a, b, c] = outline;
+  if (!a || !b || !c || !rectangleAxis(outline)) return null;
+  const sideAngle = Math.atan2(b.y - a.y, b.x - a.x);
+  const own = p.placement;
+  const ownAngle = own && own.zAxis.z >= UPRIGHT_COS ? Math.atan2(own.xAxis.y, own.xAxis.x) : 0;
+  const quarter = Math.PI / 2;
+  const aligned = Math.abs(Math.sin(2 * (sideAngle - ownAngle))) < 1e-6;
+  const angle = aligned ? ownAngle : ((sideAngle % quarter) + quarter) % quarter;
+  const firstIsX = Math.abs(Math.cos(sideAngle - angle)) > 0.5;
+  const first = steady(Math.hypot(b.x - a.x, b.y - a.y));
+  const second = steady(Math.hypot(c.x - b.x, c.y - b.y));
+  const deg = Math.round(((angle * 180) / Math.PI) * 1000) / 1000;
+  return { rotationDeg: ((deg % 360) + 360) % 360, size: firstIsX ? { x: first, y: second } : { x: second, y: first } };
+}
+
 const column: ImportRuleDef = {
   id: "kernel.column",
   label: "Straight columns",
@@ -203,22 +220,18 @@ const column: ImportRuleDef = {
     if (typeof level === "string") return fail(level);
     const prism = verticalPrism(p.geometry);
     if (!prism) return fail(p.geometry.unread ? `its shape is ${p.geometry.unread}` : "it isn't one straight, upright piece");
-    if (prism.outline.length !== 4 || !rectangleAxis(prism.outline)) return fail("its section isn't a rectangle");
-    if (!axisAligned(prism.outline)) return fail("it is turned off the plan's axes, which a column here can't be");
-    const xs = prism.outline.map((q) => q.x);
-    const ys = prism.outline.map((q) => q.y);
+    const turn = rectangularTurn(p, prism.outline);
+    if (!turn) return fail("its section isn't a rectangle");
     const material = (p.material ?? "").trim().toLowerCase();
     const position = roundPlan(outlineCentre(prism.outline));
-    // Its own turn and section where the file's placement gives them, else as its plan box, not turned.
-    const turn = uprightTurn(p);
     const record: Column = {
       ...base(ctx, p, level),
       kind: "column",
       material: material ? (material.match(/[a-z]+/)?.[0] ?? material).slice(0, 40) : "unspecified",
       position,
-      size: turn?.size ?? { x: round(Math.max(...xs) - Math.min(...xs)), y: round(Math.max(...ys) - Math.min(...ys)) },
+      size: turn.size,
       height: round(prism.top - prism.bottom),
-      placement: { kind: "point", levelId: level.id, position, offsetMm: round(prism.bottom - level.elevationMm), rotationDeg: turn?.rotationDeg ?? 0 },
+      placement: { kind: "point", levelId: level.id, position, offsetMm: round(prism.bottom - level.elevationMm), rotationDeg: turn.rotationDeg },
     };
     return { ok: true, records: [record] };
   },
@@ -1216,9 +1229,10 @@ const component: ImportRuleDef = {
     const b = p.geometry.bounds;
     if (!b) return fail("its size couldn't be read");
     const position = roundPlan({ x: (b.min.x + b.max.x) / 2, y: (b.min.y + b.max.y) / 2 });
-    // Its own turn, size and height above the level where the file's placement gives them, else as its plan box, not turned.
-    const turn = uprightTurn(p);
-    const own = turn && p.placement ? p.placement : null;
+    const footing = category === "footing";
+    const prism = footing ? verticalPrism(p.geometry) : null;
+    const turn = (prism && rectangularTurn(p, prism.outline)) ?? uprightTurn(p);
+    const z = footing ? b.max.z : turn ? p.placement?.origin.z : undefined;
     const record: Component = {
       ...base(ctx, p, level),
       kind: "component",
@@ -1227,7 +1241,7 @@ const component: ImportRuleDef = {
       position,
       size: turn?.size ?? { x: round(b.max.x - b.min.x), y: round(b.max.y - b.min.y) },
       rotationDeg: turn?.rotationDeg ?? 0,
-      ...(own ? { placement: { kind: "point" as const, levelId: level.id, position, offsetMm: round(own.origin.z - level.elevationMm), rotationDeg: turn?.rotationDeg ?? 0 } } : {}),
+      ...(z !== undefined ? { placement: { kind: "point" as const, levelId: level.id, position, offsetMm: round(z - level.elevationMm), rotationDeg: turn?.rotationDeg ?? 0 } } : {}),
     };
     return { ok: true, records: [record] };
   },
