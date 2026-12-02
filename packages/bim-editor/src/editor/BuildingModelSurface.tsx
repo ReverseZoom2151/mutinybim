@@ -3951,6 +3951,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                 key={open.kind === 'sheet' ? open.id : openView?.id}
                 target={open.kind === 'sheet' ? { kind: 'sheet', sheetId: open.id } : { kind: 'detail', viewId: openView?.id ?? '' }}
                 model={shownModel}
+                historyChannel={syncChannel}
                 sheetTitle={sheetTitle}
                 canEdit={canEdit}
                 blockedReason={blockedReason}
