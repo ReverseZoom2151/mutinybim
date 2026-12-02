@@ -1,4 +1,4 @@
-import type { Quantity } from "@permitzip/bim-units";
+import type { Quantity, UnitFor } from "@permitzip/bim-units";
 import type { BimElement, ElementId, ParamValue, Vec2 } from "../types";
 import type { VerticalJustification } from "../placement/geometric";
 
@@ -305,8 +305,20 @@ export interface ImportUnreadableObject extends ImportObjectIdentity {
   readonly reason: string;
 }
 
+export type ImportFieldValue = { readonly kind: "length"; readonly value: number; readonly unit: Extract<UnitFor<"length">, "mm"> } | { readonly kind: "boolean"; readonly value: boolean };
+export interface ImportFieldCheck {
+  readonly label: string;
+  readonly sourceField: string;
+  readonly outcome: "preserved" | "changed" | "unread" | "not-carried";
+  readonly sourceValue: ImportFieldValue | null;
+  readonly branchValue: ImportFieldValue | null;
+}
+
+export type ImportFieldProbe = Pick<ImportFieldCheck, "label" | "sourceField" | "sourceValue">
+  & ({ readonly kind: "wall-thickness" } | { readonly kind: "flag"; readonly key: string });
+
 export type ImportObjectEvidenceRow = ImportUnreadableObject | (ImportObjectIdentity & (
-  | { readonly outcome: "converted"; readonly elementId: ElementId; readonly classLabel: string }
+  | { readonly outcome: "converted"; readonly elementId: ElementId; readonly classLabel: string; readonly fieldChecks?: readonly ImportFieldCheck[] }
   | { readonly outcome: "linked"; readonly reason: string }
 ));
 
@@ -349,6 +361,8 @@ export interface IfcImportPlan {
   readonly report: IfcImportReport;
   /** Candidate receipt for the lander. A converted candidate is not yet a landed object. */
   readonly objectEvidence?: ImportObjectEvidence;
+  /** Source measurements to compare against the landed candidate, only for receipt rows that support them. */
+  readonly fieldProbes?: ReadonlyMap<ElementId, readonly ImportFieldProbe[]>;
 }
 
 /** What a rule writes for one product. */
