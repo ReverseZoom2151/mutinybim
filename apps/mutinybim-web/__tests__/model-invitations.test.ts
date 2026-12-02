@@ -127,9 +127,13 @@ describe("the owner's reply", () => {
     const alex = await signUp(ownerEmail, "Alex");
     const id = "shared-plant";
     await a.db.createModel({ id, ownerId: await idOf(ownerEmail), name: "Plant room" });
-    const page = await (await get(`/models/${id}/share`, alex)).text();
-    expect(page).toContain(mailOn ? "Send a confirmation link from Settings" : "Ask whoever runs it to confirm your address");
-    expect(page).not.toContain('name="email"');
+    for (const scheme of ["light", "dark"]) {
+      expect((await post("/settings/scheme", { scheme }, alex)).status).toBe(303);
+      const page = await (await get(`/models/${id}/share`, alex)).text();
+      expect(page).toContain(`data-mutiny-scheme="${scheme}"`);
+      expect(page).toContain(mailOn ? "Send a confirmation link from Settings" : "Ask whoever runs it to confirm your address");
+      expect(page).not.toContain('name="email"');
+    }
     const reply = await post(`/models/${id}/share`, { email: "person@example.test", role: "view" }, alex);
     expect(reply.status).toBe(403);
     expect(await reply.text()).toContain("Confirm your email before sending invitations.");
