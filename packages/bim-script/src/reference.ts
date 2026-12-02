@@ -1291,7 +1291,7 @@ export interface PlumbingSizeSystemResult {
   readonly changes: readonly PlumbingPipeSizeChange[]; readonly proposals: readonly PlumbingPipeSizeChange[];
   readonly skipped: readonly { readonly segmentId: string; readonly reason: string }[];
   readonly findings: readonly { readonly code?: string; readonly severity: string; readonly message: string; readonly elementId?: string }[];
-  readonly issues: readonly { readonly severity: string; readonly message: string }[]; readonly summary: string;
+  readonly issues: readonly { readonly severity: string; readonly message: string; readonly elementIds: readonly string[] }[]; readonly summary: string;
   readonly totalMbh?: number; readonly totalLoad?: number; readonly designGpm?: number | null; readonly allowablePsiPer100Ft?: number | null;
   readonly zones?: readonly unknown[]; readonly reason?: string; readonly raw: unknown;
 }
@@ -1437,7 +1437,10 @@ export interface MechanicalSystemDesignSpec {
   readonly name?: string; readonly altitude?: Measure | number; readonly temperatureF?: number; readonly temperatureC?: number;
   readonly material?: "galvanized" | "aluminum" | "stainless" | "flex" | "fiberglass";
   readonly frictionMethod?: "colebrook" | "altshul_tsal";
+  /** On the system's ducts already drawn and on new runs (null: none). */
   readonly insulation?: { readonly kind: "wrap" | "liner"; readonly thickness: Measure | number; readonly material?: string; readonly rValue?: number; readonly surface?: "faced" | "spray_coated" } | null;
+  /** "keep": the ducts already drawn keep their insulation; only new runs get the insulation. */
+  readonly existing?: "apply" | "keep";
   readonly sizing?: { readonly frictionInPer100Ft?: number; readonly maxVelocityFpm?: number; readonly maxAspectRatio?: number } | null;
 }
 export interface SizeDuctsSpec {
@@ -1486,7 +1489,7 @@ export interface ProposedEdit { readonly removedIds?: readonly string[]; readonl
 export interface StorybookEntry {
   readonly id: string; readonly subjectId: string; readonly key: string; readonly title: string; readonly value: string;
   readonly status: string; readonly decidedBy: string; readonly decidedAt: string; readonly hasPublicNote: boolean;
-  readonly publicNote?: string; readonly supersedes?: string; readonly supersededBy?: string;
+  readonly publicNote?: string; readonly privateNote?: string; readonly supersedes?: string; readonly supersededBy?: string;
 }
 export interface StorybookIndex {
   readonly strictProvenance: boolean; readonly activeCount: number; readonly supersededCount: number;
@@ -1494,7 +1497,7 @@ export interface StorybookIndex {
 }
 export interface DecisionImpactSummary {
   readonly kind: "determination" | "rule" | "requirement_state"; readonly id: string; readonly subjectId: string;
-  readonly key: string; readonly title: string; readonly status: string; readonly publicNote?: string;
+  readonly key: string; readonly title: string; readonly status: string; readonly publicNote?: string; readonly privateNote?: string;
 }
 export interface ScriptDetailImpact {
   readonly viewId: string; readonly viewName: string; readonly matchedElementIds: readonly string[];
@@ -1521,7 +1524,7 @@ export interface SupersedeDecisionInput {
 }
 export interface DecisionQueryFilter {
   readonly elementIds?: readonly string[]; readonly subjectId?: string; readonly key?: string;
-  readonly includeModelWide?: boolean; readonly limit?: number;
+  readonly includeModelWide?: boolean; readonly includePrivateNotes?: boolean; readonly limit?: number;
 }
 export interface ScriptWhyResult { readonly target: NodeRef; readonly requirements: RankedAnswer; readonly storybook: readonly StorybookEntry[] }
 export interface ScriptDependsOnResult {
@@ -1532,6 +1535,63 @@ export interface ScriptDependsOnResult {
 export interface PlaceCalcBlockOptions {
   readonly id?: string; readonly subjectId?: string; readonly title?: string; readonly caption?: string;
   readonly useBuiltinFallback?: boolean; readonly options?: Readonly<Record<string, unknown>>; readonly textSize?: Measure;
+}
+export interface SlopeRatioFormatOptions { readonly decimals?: number; readonly separator?: string; readonly suffix?: string }
+export interface BearingDmsFormatOptions { readonly secondsDecimals?: number; readonly compact?: boolean }
+export interface SiteCrsBenchmarkSpec {
+  readonly id: string; readonly name: string; readonly elevation: Measure;
+  readonly easting?: Measure; readonly northing?: Measure; readonly description?: string;
+}
+export interface SiteCrsSpec {
+  readonly crsCode?: string; readonly crsLabel?: string;
+  readonly horizontalDatum?: string; readonly verticalDatum?: string;
+  readonly linearUnit?: "m" | "ft" | "ftUS"; readonly gridScaleFactor?: number;
+  readonly benchmarks?: readonly SiteCrsBenchmarkSpec[];
+}
+export interface SiteCrs {
+  readonly crsCode?: string; readonly crsLabel?: string;
+  readonly horizontalDatum?: string; readonly verticalDatum?: string;
+  readonly linearUnit?: "m" | "ft" | "ftUS"; readonly gridScaleFactor?: number;
+  readonly benchmarks?: readonly {
+    readonly id: string; readonly name: string; readonly elevationMm: number;
+    readonly eastingMm?: number; readonly northingMm?: number; readonly description?: string;
+  }[];
+}
+export interface SurfaceElevationSpec { readonly x: Measure; readonly y: Measure; readonly surfaceId?: string }
+export interface SurfaceSample {
+  readonly elevationMm: number; readonly surfaceId: string;
+  readonly slope?: { readonly dx: number; readonly dy: number; readonly grade: number; readonly aspectDeg: number };
+}
+export interface ProfileViewInputSpec {
+  readonly id?: string; readonly name: string; readonly discipline?: string;
+  readonly horizontalScale: number; readonly verticalScale: number;
+  readonly startStation: Measure; readonly endStation: Measure;
+  readonly minElevation: Measure; readonly maxElevation: Measure;
+  readonly stationMajorStep?: Measure; readonly elevationMajorStep?: Measure;
+  readonly stationStyle?: "us_feet" | "metric"; readonly alignmentId?: string;
+  readonly series?: readonly {
+    readonly id: string; readonly label: string;
+    readonly points: readonly { readonly station: Measure; readonly elevation: Measure }[];
+    readonly style?: "solid" | "dashed" | "halftone"; readonly pen?: "thin" | "medium" | "wide" | "heavy";
+  }[];
+  readonly structures?: readonly {
+    readonly id: string; readonly label: string; readonly station: Measure;
+    readonly top: Measure; readonly bottom: Measure; readonly width?: Measure;
+    readonly inverts?: readonly { readonly label: string; readonly elevation: Measure }[];
+  }[];
+  readonly runs?: readonly {
+    readonly id: string; readonly label?: string;
+    readonly startStation: Measure; readonly startInvert: Measure;
+    readonly endStation: Measure; readonly endInvert: Measure;
+    readonly diameter: Measure; readonly slopeLabel?: string;
+  }[];
+  readonly crossings?: readonly {
+    readonly id: string; readonly label: string; readonly station: Measure;
+    readonly elevation: Measure; readonly diameter: Measure;
+  }[];
+  readonly bands?: readonly {
+    readonly label: string; readonly values: readonly { readonly station: Measure; readonly text: string }[];
+  }[];
 }
 `;
 
