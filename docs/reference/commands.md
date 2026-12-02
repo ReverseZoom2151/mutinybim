@@ -2,7 +2,7 @@
 
 # Edit commands (ctx.edit)
 
-Every single edit a script may send with `ctx.edit`, read from the kernel's own schemas and those of the add-ons in force: 216 commands. The kit functions build these for you; reach for a command directly only when no kit function fits.
+Every single edit a script may send with `ctx.edit`, read from the kernel's own schemas and those of the add-ons in force: 219 commands. The kit functions build these for you; reach for a command directly only when no kit function fits.
 
 | Command | From |
 | --- | --- |
@@ -127,10 +127,12 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 | [`record_determination`](#record_determination) | kernel |
 | [`record_divergence`](#record_divergence) | kernel |
 | [`record_finding_disposition`](#record_finding_disposition) | kernel |
+| [`record_reference_measurement`](#record_reference_measurement) | kernel |
 | [`remove_link_members`](#remove_link_members) | kernel |
 | [`remove_viewport`](#remove_viewport) | kernel |
 | [`rename_view`](#rename_view) | kernel |
 | [`reorder_construction_stages`](#reorder_construction_stages) | kernel |
+| [`replace_reference_pdf`](#replace_reference_pdf) | kernel |
 | [`reply_question`](#reply_question) | kernel |
 | [`reposition_service_links`](#reposition_service_links) | kernel |
 | [`resize_riser`](#resize_riser) | kernel |
@@ -139,6 +141,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 | [`resize_text_note`](#resize_text_note) | kernel |
 | [`resize_viewport`](#resize_viewport) | kernel |
 | [`restore_document_elements`](#restore_document_elements) | kernel |
+| [`review_reference_measurement`](#review_reference_measurement) | kernel |
 | [`review_submittal`](#review_submittal) | kernel |
 | [`rotate_elements`](#rotate_elements) | kernel |
 | [`route_flex`](#route_flex) | kernel |
@@ -340,6 +343,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 
 - underlayId: string
 - calibration: { method: "two_points"; a: { x: number; y: number }; b: { x: number; y: number }; distanceMm: number } | { method: "stated_scale"; scale: string; pixelsPerInch?: number } | { method: "cad_units"; unit: "mm"|"cm"|"m"|"in"|"ft" }
+- expectedDigest?: string
 - modelAt?: { x: number; y: number }
 - rotationDeg?: number
 
@@ -1090,7 +1094,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 
 - underlayId: string
 - levelId: string
-- source: { format: "pdf"|"image"|"dxf"|"dwg"; provider: string; ref: string; page?: number; name: string }
+- source: { format: "pdf"|"image"|"dxf"|"dwg"; provider: string; ref: string; page?: number; name: string; sourceDigest?: string }
 - opacityPct?: number
 
 ## place_viewport
@@ -1157,6 +1161,17 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - untilStage?: string
 - at?: string
 
+## record_reference_measurement
+
+- underlayId: string
+- measurementId: string
+- label: string
+- expectedDigest: string
+- expectedMmPerUnit: number
+- kind: "count"|"length"|"area"
+- pageSize: { x: number; y: number }
+- points: { x: number; y: number }[]
+
 ## remove_link_members
 
 - linkId: string
@@ -1174,6 +1189,11 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 ## reorder_construction_stages
 
 - stageIds: string[]
+
+## replace_reference_pdf
+
+- underlayId: string
+- source: { format: "pdf"; provider: string; ref: string; page: number; name: string; sourceDigest: string }
 
 ## reply_question
 
@@ -1221,6 +1241,14 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 ## restore_document_elements
 
 - items: { elementId: string; before: { id: string; version: number; authoredRev: object; partition?: {…}; deleted?: boolean; kind: "view"; name: string; viewType: "floor_plan"|"ceiling_plan"|"section"|"elevation"|"three_d"|"schedule"|"detail"|"profile"; cropMin: {…}; cropMax: {…}; props?: {…} } | { id: string; version: number; authoredRev: object; partition?: {…}; deleted?: boolean; kind: "view_template"; name: string; description?: string; viewTypes?: "floor_plan"|"ceiling_plan"|"section"|"elevation"|"three_d"|"detail"|"schedule"|"profile"[]; locks: "view_range"|"category_overrides"|"detail_level"|"visual_style"|"discipline"|"annotations"|"pack_props"[]; props: {…}; sourceLibraryId?: string } | { id: string; version: number; authoredRev: object; partition?: {…}; deleted?: boolean; kind: "sheet"; number: string; title: string; viewIds: string[]; props?: {…} } | { id: string; version: number; authoredRev: object; partition?: {…}; deleted?: boolean; kind: "viewport"; sheetId: string; viewId: string; center: {…}; size: {…}; scale: number; northArrow?: boolean; northArrowOffsetMm?: {…}; titleOffsetMm?: {…}; titleRuleMm?: number; title?: "with_line"|"no_scale"|"no_line"|"number_only"|"none" } | { id: string; version: number; authoredRev: object; partition?: {…}; deleted?: boolean; kind: "drawing_item"; ownerId: string; shape: "text"|"line"|"rect"|"cloud"|"dimension"|"tag"|"arc"|"circle"|"polyline"|"spline"|"region"|"component"|"repeat"|"batt"|"callout"|"figure"|"field_block"|"markup"; points: {…}[]; text?: string; textSize?: number; note?: {…}; dim?: {…}; tag?: {…}; callout?: {…}; lineStyle?: {…}; closed?: boolean; ccw?: boolean; fill?: {…}; component?: {…}; batt?: {…}; category?: "detail_lines"|"hatching"|"masking"|"components"|"insulation"|"text"|"dimensions"|"tags"|"clouds"; detailGroup?: string; pinned?: boolean; figure?: {…} | {…}; block?: {…}; markup?: {…} } | null; expectedVersion: number }[]
+
+## review_reference_measurement
+
+- underlayId: string
+- measurementId: string
+- review: "accepted"|"omitted"|"pending"
+- observedDigest?: string
+- note: string
 
 ## review_submittal
 
