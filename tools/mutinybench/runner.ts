@@ -9,6 +9,7 @@ import { DEFAULT_PROMPT_TEMPLATE } from "./command";
 import { classifyRun, parseRequestSet, planRuns, resumeProblems, runKeys, selectRequests, type BenchRequest, type RunIdentity, type RunKey, type RunOptions } from "./plan";
 import { writeReader } from "./reader";
 import { runFolder, runOne, type RunSummary } from "./run-one";
+import { requestSetRecord, sealedRunProblem, type RequestSetRecord } from "./sealed";
 import { buildModel, servedTools } from "./session";
 
 /**
@@ -92,7 +93,8 @@ interface Manifest extends RunIdentity {
   readonly created_at: string;
   readonly updated_at: string;
   readonly agent_builtin: boolean;
-  readonly request_set: { readonly file: string; readonly sha256: string; readonly count: number };
+  /** An external set (kept outside the repository) is recorded by its hash, size and label only. */
+  readonly request_set: RequestSetRecord;
   readonly versions: Record<string, unknown>;
   readonly tools_served: readonly { readonly name: string; readonly description_sha256: string }[];
   readonly server_instructions: string;
@@ -109,6 +111,17 @@ function sha256(text: string | Buffer): string {
 function stamp(d: Date): string {
   const p = (n: number) => String(n).padStart(2, "0");
   return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
+}
+
+/**
+ * The checkouts a run of an external request set must stay out of: this one
+ * and, when this is a git worktree, the main checkout it belongs to.
+ */
+export function checkoutRoots(): string[] {
+  const roots = [REPO_ROOT];
+  const common = git(["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+  if (common && path.basename(common) === ".git") roots.push(path.dirname(common));
+  return [...new Set(roots.map((r) => path.resolve(r)))];
 }
 
 export function readSummaries(runDir: string): RunSummary[] {
@@ -169,6 +182,12 @@ export async function runCommand(options: RunOptions, log: (line: string) => voi
   const runId = options.runId ?? `${options.agent}-${stamp(new Date())}`;
   const outDir = path.resolve(options.out ?? DEFAULT_OUT);
   const runDir = path.join(outDir, runId);
+  const requestSet = requestSetRecord({ file: requestsFile, repoRoot: REPO_ROOT, sha256: sha256(requestsText), count: all.length, label: options.requestsLabel });
+  const sealed = sealedRunProblem({ external: requestSet.external, folder: runDir, roots: checkoutRoots(), what: "this run" });
+  if (sealed) {
+    log(sealed);
+    return 2;
+  }
   const modelsDir = path.join(runDir, "_models");
   mkdirSync(modelsDir, { recursive: true });
 
@@ -176,7 +195,7 @@ export async function runCommand(options: RunOptions, log: (line: string) => voi
   const identity: RunIdentity = {
     agent_name: options.agent,
     agent_command: commandTemplate,
-    request_set_sha256: sha256(requestsText),
+    request_set_sha256: requestSet.sha256,
     repo_commit: String(v.repo_commit),
     time_limit_s: options.timeLimitS,
     approve: options.approve,
@@ -203,7 +222,7 @@ export async function runCommand(options: RunOptions, log: (line: string) => voi
     updated_at: new Date().toISOString(),
     ...identity,
     agent_builtin: builtin,
-    request_set: { file: path.relative(REPO_ROOT, requestsFile).split(path.sep).join("/"), sha256: identity.request_set_sha256, count: all.length },
+    request_set: requestSet,
     versions: v,
     tools_served: served.tools.map((t) => ({ name: t.name, description_sha256: sha256(t.description) })),
     server_instructions: served.instructions,

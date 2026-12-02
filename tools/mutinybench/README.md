@@ -59,7 +59,8 @@ npm run mutinybench -- list                                 # the requests
 | `--time-limit <seconds>` | Per run (default 600). At the limit the agent is stopped and the model is read as it is. |
 | `--run-id <id>` | The run folder's name (default `<agent>-<date>-<time>`). Give the same id again to resume. |
 | `--out <dir>` | Where run folders go (default `.mutinybench/runs`, which git ignores). |
-| `--requests <file.jsonl>` | Another request set (default `requests/requests.v3.jsonl`; v2 is `requests/requests-100.v2.jsonl`). |
+| `--requests <file.jsonl>` | Another request set (default `requests/requests.v3.jsonl`; v2 is `requests/requests-100.v2.jsonl`). A file outside this repository is a sealed set: see "A private holdout" below. |
+| `--requests-label <text>` | What the manifest calls a set kept outside the repository (default "external request set"). |
 | `--approve auto\|ask` | `auto` (default): an apply lands without a person. `ask`: the server asks through the client (MCP elicitation); an agent client that can't answer gets a refusal. |
 | `--prompt-template <file>` | The text `{prompt}` is made from; `{request}` and `{model_id}` are filled in. |
 
@@ -191,7 +192,8 @@ it.
 
 `manifest.json` records the repository commit (and whether `packages/`,
 `services/` or `apps/` had uncommitted changes), the kernel, kit, tool server
-and MCP SDK versions, Node and the platform, the request set's file and
+and MCP SDK versions, Node and the platform, the request set's file (for a
+sealed set, only its label) and
 SHA-256, the agent's name and command, the prompt template, the time limit,
 the approval mode, the tools served (name and a hash of each description) and
 the server's instructions.
@@ -421,6 +423,42 @@ is the 100-request v2 draft with its 58 reference scripts
 `--requests tools/mutinybench/requests/pilot.jsonl` is the ten-request pilot
 across the four small examples and the flagship showcase. `list --requests
 <file>` lists another set.
+
+## A private holdout (a sealed request set)
+
+The public set here is the development set: we read its traces and tune
+against it, so its score rises whether or not an agent got better. A release
+gate needs requests nobody building MutinyBIM has seen. Those live outside
+this repository (a private repository, or a store only the release job can
+read), owned by the maintainers. The runner takes them like any other set:
+
+```
+npm run mutinybench -- --agent my-agent --agent-command '...' --repeat 3 \
+  --requests /secure/holdout/holdout.jsonl --requests-label "holdout 2027-01" \
+  --out /secure/holdout/runs --run-id gate-2027-01-15
+npm run mutinybench -- check gate-2027-01-15 --out /secure/holdout/runs
+```
+
+A set whose file is outside this checkout is treated as sealed:
+
+- `manifest.json` records only its SHA-256, its request count and the label;
+  not its file name or where it lives.
+- A run folder holds every request's text (the trace, the summary,
+  `agent-io/request.txt`, the reader) and `check` writes every check's text,
+  so the runner refuses to write a run of a sealed set into a folder inside
+  this checkout (or, in a git worktree, inside the main checkout), and `check
+  --requests <sealed file>` refuses the same. The default `--out` is inside
+  the checkout, so `--out` is needed; it can be anywhere else, such as a folder
+  next to the set.
+- `setup_script` and `reference_script` paths are relative to the set's file,
+  so the holdout's scripts stay with it.
+- `selftest` can't find a sealed set from the manifest: give it again with
+  `selftest <run-id> --requests <file>`.
+
+What this does not do: hide the set from the agent. The agent runs with your
+permissions and could read any file you can; run it where it reaches only the
+MCP URL (see "Not built yet" below: isolation). Nor does it choose who writes the holdout,
+where it lives or when the gate runs: those are the maintainers' decisions.
 
 ## Not built yet, on purpose
 
