@@ -73,7 +73,9 @@ const localHost = createLocalEditorHost({
 const host = {
   ...localHost,
   shell: createLocalShellHost({ connectAgentHref: '/connect' }),
-  capabilities: { ...localHost.capabilities, hostName: 'MutinyBIM' },
+  // This page is served only to a signed-in model member. The current
+  // preferences store is tab memory, not an account-synced receipt.
+  capabilities: { ...localHost.capabilities, hostName: 'MutinyBIM', reviewerProgress: 'tab' as const },
 }
 
 /** The theme choice is kept in the account, so the model list and the editor agree. */
