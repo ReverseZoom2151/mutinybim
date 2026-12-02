@@ -6,7 +6,7 @@ Pack-decoupled HVAC & mechanical design, duct/hydronic sizing, dampers, diffuser
 
 Every example below is a complete script that passes the kit's checks; the kit's tests run each one.
 
-- [`mechanical.setSystemDesign`](#mechanicalsetsystemdesign): Configures design parameters on a duct system via `set_system_design`: altitude, air temperature, duct material, friction method, default wrap/liner insulation, and equal-friction/velocity/aspect-ratio sizing criteria.
+- [`mechanical.setSystemDesign`](#mechanicalsetsystemdesign): Configures design parameters on a duct system via `set_system_design`: altitude, air temperature, duct material, friction method, wrap/liner insulation, and equal-friction/velocity/aspect-ratio sizing criteria. `insulation` goes on every duct and fitting of the system already drawn (one `set_run_insulation`, scope system) and on new runs; `existing: "keep"` sets only the default for new runs.
 - [`mechanical.sizeDucts`](#mechanicalsizeducts): Sizes duct segments (or computes a standalone CFM lookup) via `mechanical.duct_size` using the system's equal-friction, velocity, and height constraints, optionally applying `resize_stretch` when `apply: true`.
 - [`mechanical.airBalance`](#mechanicalairbalance): Runs `mech.pressurization` (exhaust vs makeup/outdoor air balance for building, level, or zone) and optionally `mech.duct_system_pressure` (fan ESP & critical path) on a duct system.
 - [`mechanical.placeDamper`](#mechanicalplacedamper): Inserts an inline volume, fire, smoke, combination fire/smoke, or backdraft damper on a straight duct segment (`at`, `fromEnd`, or `fraction`), auto-sized to the duct and tagged with `damper_kind` for rated-wall checks.
@@ -15,7 +15,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 
 ## mechanical.setSystemDesign
 
-Configures design parameters on a duct system via `set_system_design`: altitude, air temperature, duct material, friction method, default wrap/liner insulation, and equal-friction/velocity/aspect-ratio sizing criteria.
+Configures design parameters on a duct system via `set_system_design`: altitude, air temperature, duct material, friction method, wrap/liner insulation, and equal-friction/velocity/aspect-ratio sizing criteria. `insulation` goes on every duct and fitting of the system already drawn (one `set_run_insulation`, scope system) and on new runs; `existing: "keep"` sets only the default for new runs. The preview's report says how many duct pieces it insulated.
 
 ```ts
 setSystemDesign(ctx: ScriptContext, systemRef: string, spec: MechanicalSystemDesignSpec): { readonly systemId: string }

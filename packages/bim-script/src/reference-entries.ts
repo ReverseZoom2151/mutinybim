@@ -1810,7 +1810,7 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
   },
   {
     name: "mechanical.setSystemDesign",
-    summary: "Configures design parameters on a duct system via `set_system_design`: altitude, air temperature, duct material, friction method, default wrap/liner insulation, and equal-friction/velocity/aspect-ratio sizing criteria.",
+    summary: "Configures design parameters on a duct system via `set_system_design`: altitude, air temperature, duct material, friction method, wrap/liner insulation, and equal-friction/velocity/aspect-ratio sizing criteria. `insulation` goes on every duct and fitting of the system already drawn (one `set_run_insulation`, scope system) and on new runs; `existing: \"keep\"` sets only the default for new runs. The preview's report says how many duct pieces it insulated.",
     signature: "setSystemDesign(ctx: ScriptContext, systemRef: string, spec: MechanicalSystemDesignSpec): { readonly systemId: string }",
     example: route(`    routes.along(ctx, { level: "L1", domain: "duct", size: routes.rect(units.in(20), units.in(12)), system: { id: "sa-1", kind: "supply_air", name: "Supply Air" }, height: units.ft(10), points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(30), y: units.ft(0) }] });\n    mechanical.setSystemDesign(ctx, "sa-1", { material: "galvanized", temperatureF: 55, sizing: { frictionInPer100Ft: 0.08, maxVelocityFpm: 1200, maxAspectRatio: 4 }, insulation: { kind: "wrap", thickness: units.in(2), rValue: 6 } });`),
     topics: ["mechanical", "hvac", "duct design", "system design", "duct insulation", "friction rate", "sizing criteria"],

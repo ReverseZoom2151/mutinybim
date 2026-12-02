@@ -209,6 +209,14 @@ export function sliceModel(model: ModelState, reads: ScriptReads, selection: rea
     const system = model.elements[el.systemId];
     if (system?.kind === "mep_system") elements[system.id] = system;
   }
+  // A run in the slice brings its level too, so an edit on it isn't refused for an open
+  // "on level L1, which does not exist" issue the slice made up (MutinyBench ED-13: the
+  // script read only mep_system, run_segment and run_fitting).
+  for (const el of Object.values(elements)) {
+    if ((el.kind !== "run_segment" && el.kind !== "run_fitting") || !("levelId" in el) || typeof el.levelId !== "string" || elements[el.levelId]) continue;
+    const level = model.elements[el.levelId];
+    if (level?.kind === "level") elements[level.id] = level;
+  }
   // Always hydrate model-level Code Study / jurisdiction determinations (so calcs honor adopted
   // editions automatically) plus active determinations anchored to elements or systems already
   // present in the slice (so strict provenance, storybook(), why(), and dependsOn() stay complete

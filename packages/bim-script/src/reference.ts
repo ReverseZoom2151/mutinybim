@@ -1268,7 +1268,10 @@ export interface MechanicalSystemDesignSpec {
   readonly name?: string; readonly altitude?: Measure | number; readonly temperatureF?: number; readonly temperatureC?: number;
   readonly material?: "galvanized" | "aluminum" | "stainless" | "flex" | "fiberglass";
   readonly frictionMethod?: "colebrook" | "altshul_tsal";
+  /** On the system's ducts already drawn and on new runs (null: none). */
   readonly insulation?: { readonly kind: "wrap" | "liner"; readonly thickness: Measure | number; readonly material?: string; readonly rValue?: number; readonly surface?: "faced" | "spray_coated" } | null;
+  /** "keep": the ducts already drawn keep their insulation; only new runs get the insulation. */
+  readonly existing?: "apply" | "keep";
   readonly sizing?: { readonly frictionInPer100Ft?: number; readonly maxVelocityFpm?: number; readonly maxAspectRatio?: number } | null;
 }
 export interface SizeDuctsSpec {
