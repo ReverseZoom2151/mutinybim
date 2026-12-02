@@ -29,6 +29,7 @@ import { ElicitRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { toolFamily } from "@permitzip/bim-mcp";
 import { starterScriptItems } from "@permitzip/bim-script";
 import { LocalScriptRunner } from "@permitzip/bim-script-runner/local";
+import { AgentSession, type AgentEditResult } from "@permitzip/bim-sync";
 import { shareByInvitation } from "../__fixtures__/invitation";
 import { createApp, type App } from "../src/app";
 import { HOSTED_PROJECT_ID } from "../src/assistant-tools";
@@ -193,10 +194,11 @@ test("a layout script: preview changes nothing, apply waits for the person on th
   expect(listed).toContain("1 new, 0 changed, 0 deleted, in “Sample Warehouse”");
   expect(listed).not.toContain(modelId);
   await post(`/approvals/${id}`, { decision: "approve" }, sam);
-  expect(await applying).toMatchObject({ status: "saved" });
+  const saved = await applying;
+  expect(saved).toMatchObject({ status: "saved", revision: expect.any(Number) });
   // Approved while the assistant's call waited: once that call applied it, the page says so (not "applying it now" for good).
   const applied = await (await fetch(`${base}/approvals/${id}`, { headers: { cookie: sam } })).text();
-  expect(applied).toContain("Approved and applied by your assistant.");
+  expect(applied).toContain(`Approved and applied (model revision ${saved.revision}).`);
   expect(applied).toContain(">Applied<");
   expect(applied).not.toContain("applying it now");
   expect(await levels()).toBe(2);
@@ -256,9 +258,93 @@ test("a deferred approval belongs to one exact selection preview and is marked a
     const [otherId] = await waiting();
     expect(otherId).toBeDefined();
     expect(otherId).not.toBe(id);
-    expect(await call(client, "bim_apply_output", firstArgs)).toMatchObject({ status: "saved" });
-    expect(await (await fetch(`${base}/approvals/${id}`, { headers: { cookie } })).text()).toContain("Approved and applied by your assistant.");
+    expect(await call(client, "bim_apply_output", firstArgs)).toMatchObject({ status: "saved", revision: head.revision + 1 });
+    expect(await (await fetch(`${base}/approvals/${id}`, { headers: { cookie } })).text()).toContain(`Approved and applied (model revision ${head.revision + 1}).`);
     expect((await app?.models.head(model_id))?.revision).toBe(head.revision + 1);
+    const declined = await (await post(`/approvals/${otherId}`, { decision: "decline" }, cookie)).text();
+    expect(declined).toContain("Nothing changed.");
+    expect(declined).not.toContain(">Applied<");
+  } finally { await client.close(); }
+}, 120_000);
+
+test("an unpinned approval binds to the same output, and a pending authority answer never reads as applied", async () => {
+  const cookie = await signUp("sam@example.com", "Sam Example");
+  const model_id = "receipt-demo";
+  const owner = await app?.db.userByEmail("sam@example.com");
+  if (!owner || !app) throw new Error("no owner");
+  await app.models.create(model_id, "blank");
+  await app.db.createModel({ id: model_id, ownerId: owner.id, name: "Sample Warehouse" });
+  const client = await connect(await signInAssistant(cookie));
+  const preview = (name: string) => call(client, "bim_run_script", {
+    project_id: HOSTED_PROJECT_ID, model_id, script: { source: LEVEL_SCRIPT("level-2", name, 4000), reads: { levels: true } },
+  });
+  const getReceipt = async (id: string) => (await fetch(`${base}/approvals/${id}`, { headers: { cookie } })).text();
+  try {
+    const first = (await preview("Level 2")).apply_with as { args: Body };
+    const replacement = (await preview("Storage")).apply_with as { args: Body };
+    expect(replacement.args).toMatchObject({ label: first.args.label, changes: first.args.changes });
+    expect(replacement.args.output_hash).not.toBe(first.args.output_hash);
+    expect(await call(client, "bim_apply_output", first.args)).toMatchObject({ status: "not_approved" });
+    const id = await waitingApproval(cookie);
+    await post(`/approvals/${id}`, { decision: "approve" }, cookie);
+    expect(await call(client, "bim_apply_output", replacement.args)).toMatchObject({ status: "not_approved" });
+    expect((await app.models.head(model_id))?.revision).toBe(first.args.base_revision);
+
+    // Let the exact submission wait at the authority boundary while the person reads the page.
+    let answer!: (result: AgentEditResult) => void;
+    const outcome = new Promise<AgentEditResult>((resolve) => { answer = resolve; });
+    let submitted!: () => void;
+    const sent = new Promise<void>((resolve) => { submitted = resolve; });
+    const edit = jest.spyOn(AgentSession.prototype, "edit").mockImplementationOnce(async () => {
+      submitted();
+      return outcome;
+    });
+    const run = call(client, "bim_apply_output", first.args);
+    try {
+      await Promise.race([sent, run.then(() => { throw new Error("apply returned without submitting the approved edit"); })]);
+      const applying = await getReceipt(id);
+      expect(applying).toContain(">Approved, not applied yet<");
+      expect(applying).not.toContain(">Applied<");
+    } finally {
+      answer({ status: "not_saved_yet", message: "No authority acknowledgment" });
+      try { await run; } finally { edit.mockRestore(); }
+    }
+    expect(await run).toMatchObject({ status: "not_saved_yet" });
+    const unconfirmed = await getReceipt(id);
+    expect(unconfirmed).toContain("Save not confirmed");
+    expect(unconfirmed).toContain("the model server hasn&#x27;t confirmed the save");
+    expect(unconfirmed).not.toContain(">Applied<");
+    expect((await app.models.head(model_id))?.revision).toBe(first.args.base_revision);
+    // A completed refusal/unconfirmed receipt isn't an approval to resubmit.
+    expect(await call(client, "bim_apply_output", first.args)).toMatchObject({ status: "not_approved" });
+  } finally { await client.close(); }
+}, 120_000);
+
+test.each([
+  { result: { status: "not_saved_yet", message: "No authority acknowledgment" }, words: "Check the model before asking again." },
+  { result: { status: "refused", code: "not_allowed", message: "Level is already taken", elementIds: [], latestRevision: 0 }, words: "the model refused it: Level is already taken" },
+] satisfies { result: AgentEditResult; words: string }[])("a deferred direct edit with answer $result.status never becomes applied", async ({ result, words }) => {
+  const cookie = await signUp("sam@example.com", "Sam Example");
+  const model_id = "direct-receipt";
+  const owner = await app?.db.userByEmail("sam@example.com");
+  if (!owner || !app) throw new Error("no owner");
+  await app.models.create(model_id, "blank");
+  await app.db.createModel({ id: model_id, ownerId: owner.id, name: "Sample Warehouse" });
+  const client = await connect(await signInAssistant(cookie));
+  try {
+    await call(client, "bim_enable_pack", { family: EDIT_FAMILY });
+    const pending = await call(client, "bim_create_level", { project_id: HOSTED_PROJECT_ID, model_id, name: "Level 2", elevation_ft: 12 });
+    expect(pending).toMatchObject({ status: "refused", code: "awaiting_approval" });
+    const id = await waitingApproval(cookie);
+    const edit = jest.spyOn(AgentSession.prototype, "edit").mockResolvedValueOnce(result);
+    try {
+      const page = await (await post(`/approvals/${id}`, { decision: "approve" }, cookie)).text();
+      expect(page).toContain("Save not confirmed");
+      expect(page).toContain(words);
+      expect(page).not.toContain(">Applied<");
+      expect(edit).toHaveBeenCalledTimes(1);
+    } finally { edit.mockRestore(); }
+    expect((await app.models.head(model_id))?.revision).toBe(0);
   } finally { await client.close(); }
 }, 120_000);
 
