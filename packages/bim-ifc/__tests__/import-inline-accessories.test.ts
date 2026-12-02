@@ -39,9 +39,10 @@ async function build(def: ScriptDefinition): Promise<ModelState> {
 const inlineItems = (model: ModelState): RunFitting[] => Object.values(model.elements).filter((e): e is RunFitting => e.kind === "run_fitting" && e.fittingType === "accessory" && e.host !== undefined);
 
 /** The model exported and read back, each original element's twin found through its GlobalId. */
-function roundTrip(model: ModelState) {
+function roundTrip(model: ModelState, editSource?: (source: ImportSource) => ImportSource) {
   const out = exportIfc({ model, project: PROJECT, timeStamp: TIME_STAMP });
-  const plan = importIfc(out.text, { model: empty(), ...PLAN, ...READ });
+  const opts = { model: empty(), ...PLAN, ...READ };
+  const plan = editSource ? planIfcImport(editSource(readIfcSource(out.text, READ)), opts) : importIfc(out.text, opts);
   const byId = new Map(plan.records.map((r) => [r.id as string, r]));
   const twin = (id: string): BimElement | undefined => byId.get(plan.converted.get(out.report.globalIds[id] ?? "") ?? "");
   return { text: out.text, globalIds: out.report.globalIds, plan, twin };
@@ -79,7 +80,7 @@ describe("importIfc: inline items on a pipe come back on their pipe (#258, item 
       expect(Math.abs((got.host?.s ?? NaN) - item.host.s)).toBeLessThan(0.01);
       expect(near(got.position, item.position)).toBeLessThan(0.1);
       expect({ id: item.id, levelId: got.levelId, systemId: got.systemId, domain: got.domain }).toEqual({ id: item.id, levelId: host.levelId, systemId: host.systemId, domain: host.domain });
-      // Its settings are the ones its make gives that pipe when nothing else is said: the file doesn't carry them.
+      // Its settings are the ones the file carries (`import-fitting-params.test.ts`); every one is counted below.
       expect({ id: item.id, params: Object.keys(got.params ?? {}).sort(), joint: got.params?.joint }).toEqual({ id: item.id, params: Object.keys(item.params ?? {}).sort(), joint: item.params?.joint });
       for (const [key, value] of Object.entries(item.params ?? {})) if (got.params?.[key] !== value) changed.push(`${item.label}: ${key} ${String(value)} -> ${String(got.params?.[key])}`);
       expect(host.branches).toContain(got.id);
@@ -98,10 +99,10 @@ describe("importIfc: inline items on a pipe come back on their pipe (#258, item 
     landedTotal.push(count);
   });
 
-  it("brings back all 12 across the three models, every setting as it was but one the file doesn't carry", () => {
+  it("brings back all 12 across the three models, every setting as it was", () => {
     expect(landedTotal.reduce((a, b) => a + b, 0)).toBe(12);
-    // fuel-gas-hybrid-pressure sets a longer nipple on one drip leg; it comes back at the make's own length.
-    expect(changed).toEqual(["Drip leg (tee + nipple + cap): nipple_mm 101.6 -> 76.2"]);
+    // fuel-gas-hybrid-pressure sets a longer nipple on one drip leg; the file carries it, so it comes back at 101.6 mm.
+    expect(changed).toEqual([]);
   });
 
   describe("what can't come in stays linked, in plain words", () => {
@@ -113,8 +114,8 @@ describe("importIfc: inline items on a pipe come back on their pipe (#258, item 
       return planIfcImport(change(read, inline), { model: empty(), ...PLAN });
     }
 
-    it("when no make in force is called what the file calls it", async () => {
-      const plan = await planWith((s, inline) => ({ ...s, products: s.products.map((p) => (inline.has(p.sourceId) ? { ...p, name: "Mystery item", objectType: "Mystery item" } : p)) }));
+    it("when the file names no make, and no make in force is called what the file calls it", async () => {
+      const plan = await planWith((s, inline) => ({ ...s, products: s.products.map((p) => (inline.has(p.sourceId) ? { ...p, name: "Mystery item", objectType: "Mystery item", fittingMake: undefined } : p)) }));
       expect(fittingLine(plan)?.linked).toContainEqual({ reason: "it sits inline on a run, but no inline item the add-ons in force make is called Mystery item", count: 6 });
     });
 
@@ -179,7 +180,14 @@ describe("importIfc: inline items on a pipe come back on their pipe (#258, item 
       });
       expect(validateModel(m.head)).toEqual([]);
 
-      const { plan, twin } = roundTrip(m.head);
+      const withLength = roundTrip(m.head);
+      expect(withLength.twin("val-1")).toMatchObject({ kind: "run_fitting", params: { takeout_mm: 50 } });
+      const valveSourceId = withLength.globalIds["val-1"];
+      expect(valveSourceId).toBeDefined();
+      const { plan, twin } = roundTrip(m.head, (source) => ({
+        ...source,
+        products: source.products.map((p) => p.sourceId === valveSourceId ? { ...p, fittingMake: undefined } : p),
+      }));
       expect(twin("val-1")).toBeUndefined();
       expect(fittingLine(plan)?.linked).toContainEqual({ reason: "its default length doesn't fit on the run where the file places it", count: 1 });
       const pipe = twin("cw-s1");

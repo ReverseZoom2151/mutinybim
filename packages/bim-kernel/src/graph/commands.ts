@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { canonicalJson } from "../canonical";
-import { directTouchedIdsOf, finish, guard, refuse, type AuthoredWrite, type ExecuteResult } from "../command-core";
+import { directTouchedIdsOf, finish, guard, refuse, withReportingSettings, type AuthoredWrite, type ExecuteResult } from "../command-core";
 import { TrackedReader } from "../model";
 import { GLOBAL_PARTITION } from "../partition";
 import { draftElements, elementsOfKind } from "../store";
@@ -529,15 +529,9 @@ export function strictProvenanceRefusal(
 }
 
 function setStrictProvenance(model: ModelState, c: Extract<GraphCommand, { type: "set_strict_provenance" }>): ExecuteResult {
-  return {
+  return withReportingSettings({
     ok: true,
-    model: {
-      ...model,
-      settings: {
-        ...model.settings,
-        strictProvenance: c.enabled,
-      },
-    },
+    model,
     changedIds: [],
     removedIds: [],
     removedConnections: [],
@@ -546,7 +540,7 @@ function setStrictProvenance(model: ModelState, c: Extract<GraphCommand, { type:
     authored: [],
     intents: [],
     summary: [c.enabled ? "Enabled strict provenance enforcement" : "Disabled strict provenance enforcement"],
-  };
+  }, { ...model.settings, strictProvenance: c.enabled });
 }
 
 export function executeGraphCommand(model: ModelState, command: GraphCommand): ExecuteResult {

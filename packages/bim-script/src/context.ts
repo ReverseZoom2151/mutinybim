@@ -22,6 +22,7 @@ import {
   withUpgradePolicy,
   type BimElement,
   type Command,
+  type CommandError,
   type DecisionImpactSummary,
   type DependsOnAnswer,
   type GhostPlacement,
@@ -282,6 +283,65 @@ function missingTradesWords(slice: ModelSlice): string {
   return `. This model's add-ons don't include ${missing.join(", ")}`;
 }
 
+/**
+ * A refusal for a record the kernel didn't find, in words that name what to
+ * add to `reads` when the run didn't load or ask for that record. An
+ * incomplete slice cannot tell "not on the model" from "not sent".
+ */
+function outsideSliceWords(slice: ModelSlice, working: ModelState, error: CommandError): string | null {
+  if (slice.complete) return null;
+  const requested = slice.reads.ids === "selection" ? slice.selection : slice.reads.ids;
+  const outsideScope = (id: string) => id !== "" && !Object.hasOwn(working.elements, id) && !Object.hasOwn(slice.elements, id) && !requested?.includes(id);
+  // A refusal can include the id of a proposed or edited record for context,
+  // not just the missing record. Don't tell the script to read that id.
+  const { message } = error;
+  const typed = error.elementIds.filter((id) => outsideScope(id) && message.includes(id));
+  // Older lookup messages can name a missing dependency only in the words
+  // (for example a sheet names the missing view, but the ID is the sheet).
+  const named = typed.length > 0 ? typed : [...message.matchAll(/([^\s",]+), which does not exist|Element ([^\s",]+) does not exist/g)]
+    .map((m) => m[1] ?? m[2] ?? "").filter(outsideScope);
+  const outside = [...new Set(named)];
+  if (outside.length === 0) return null;
+  const one = outside.length === 1;
+  const level = outside.some((id) => message.includes(`level ${id}`)) && !slice.reads.levels;
+  return `${outside.join(", ")} ${one ? "isn't" : "aren't"} in what this script reads, so this run can't see ${one ? "it" : "them"}, though the model may have ${one ? "it" : "them"}. Add ${outside.map((id) => `"${id}"`).join(", ")} to reads.ids${level ? ", or set reads.levels to true" : ""}, and run the script again.`;
+}
+
+/** What a `ctx.decisions` reader asks about: the subjects it names, a key, superseded versions. */
+interface DecisionAsk {
+  readonly ids?: readonly string[];
+  readonly key?: string;
+  readonly superseded?: boolean;
+}
+
+/** The model's code of record, which every slice carries (`sliceModel`). */
+const modelCodeKey = (key: string) => key === "jurisdiction" || key.startsWith("code_of_record");
+
+/**
+ * Why a `ctx.decisions` reader can't answer from this run's slice, in words
+ * that name what to add to `reads`; null when it can. A slice brings the
+ * decisions in force on what the reads name and the model's code of record;
+ * with "determination" in `reads.kinds` (or the whole model) it has them all.
+ * Without this the reader answered nothing (MutinyBench v3.3 GV-03), as if
+ * sys-gas had no decisions.
+ */
+function decisionReadIssue(slice: ModelSlice, working: ModelState, call: string, ask: DecisionAsk): string | null {
+  if (slice.complete || slice.reads.kinds?.includes("determination")) return null;
+  const name = `ctx.decisions.${call}`;
+  const outside = [...new Set(ask.ids ?? [])].filter((id) => id !== "model" && working.elements[id] === undefined);
+  if (outside.length > 0) {
+    const one = outside.length === 1;
+    return `${name} asked about ${outside.join(", ")}, which ${one ? "isn't" : "aren't"} in what this script reads, so neither are ${one ? "its" : "their"} decisions. Add ${outside.map((id) => `"${id}"`).join(", ")} to reads.ids, or "determination" to reads.kinds.`;
+  }
+  if (ask.superseded) return `${name} asked for superseded decisions, and a script's reads bring only the decisions in force on what they name. Add "determination" to reads.kinds.`;
+  const modelWide = (ask.ids ?? []).length === 0 || ask.ids?.includes("model");
+  if (modelWide && ask.key !== undefined && !modelCodeKey(ask.key)) {
+    return `${name} looked for key "${ask.key}" across the whole model, and this script's reads bring only the decisions on what they name. Add "determination" to reads.kinds, or name the element the decision is about with subjectId.`;
+  }
+  if (ask.ids?.includes("model") && ask.key === undefined) return `${name} asked for the model's own decisions, and this script's reads bring only its code of record. Add "determination" to reads.kinds.`;
+  return null;
+}
+
 const GRAPH_RECORD_KINDS: ReadonlySet<string> = new Set(["determination", "rule", "requirement_state"]);
 
 /**
@@ -328,6 +388,10 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
   let reportsCut = false;
   const features = new Set(input.slice.features);
   const serverReads = (feature: string) => features.has(feature);
+  const decisionsInReach = (call: string, ask: DecisionAsk) => {
+    const issue = decisionReadIssue(input.slice, working, call, ask);
+    if (issue) throw new ScriptReadError(issue);
+  };
   const ctx: ScriptContext = {
     kind,
     model: sliceReader(input.slice, () => working),
@@ -389,6 +453,7 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
         return newDeterminationId;
       },
       query(filter = {}) {
+        decisionsInReach("query", { ids: filter.elementIds?.length ? filter.elementIds : filter.subjectId !== undefined ? [filter.subjectId] : [], key: filter.key });
         const limit = filter.limit ?? 50;
         let ids: string[];
         let includeModelWide = filter.includeModelWide ?? false;
@@ -430,6 +495,7 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
         });
       },
       storybook(filter = {}) {
+        decisionsInReach("storybook", { ids: [...(filter.subjectId !== undefined ? [filter.subjectId] : []), ...(filter.elementIds ?? [])], key: filter.key, superseded: filter.includeSuperseded });
         const limit = Math.max(1, Math.min(filter.limit ?? 10, MAX_STORYBOOK_LIMIT));
         return withPackSet(input.packs, () =>
           storybookIndex(working, { ...filter, limit, includePrivateNotes: allowPrivate(filter.includePrivateNotes) }),
@@ -615,6 +681,8 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
       const execCtx = authorizedDeterminations.length > 0 ? { overrideDeterminationIds: authorizedDeterminations } : undefined;
       const result = withPackSet(input.packs, () => withUpgradePolicy(serverReads, () => executeCommand(working, step, execCtx)));
       if (!result.ok) {
+        const outside = result.error.code === "element_not_found" ? outsideSliceWords(input.slice, working, result.error) : null;
+        if (outside) throw markScriptRefusal(new ScriptRunError(`Step ${n} (${command.type}) was refused: ${outside}`), result.error);
         throw markScriptRefusal(new ScriptRunError(`Step ${n} (${command.type}) was refused: ${result.error.message}${missingTradesWords(input.slice)}`), result.error);
       }
       for (const key of calcKeys.values()) key.advance(working, result);

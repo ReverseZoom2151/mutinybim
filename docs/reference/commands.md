@@ -2,7 +2,7 @@
 
 # Edit commands (ctx.edit)
 
-Every single edit a script may send with `ctx.edit`, read from the kernel's own schemas and those of the add-ons in force: 215 commands. The kit functions build these for you; reach for a command directly only when no kit function fits.
+Every single edit a script may send with `ctx.edit`, read from the kernel's own schemas and those of the add-ons in force: 216 commands. The kit functions build these for you; reach for a command directly only when no kit function fits.
 
 | Command | From |
 | --- | --- |
@@ -166,6 +166,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 | [`set_level_linked_storey`](#set_level_linked_storey) | kernel |
 | [`set_load_allocation_policy`](#set_load_allocation_policy) | kernel |
 | [`set_model_addon`](#set_model_addon) | kernel |
+| [`set_model_unit_system`](#set_model_unit_system) | kernel |
 | [`set_mounting_plane`](#set_mounting_plane) | kernel |
 | [`set_parameters`](#set_parameters) | kernel |
 | [`set_part_clearances`](#set_part_clearances) | kernel |
@@ -1395,6 +1396,11 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - on: boolean
 - digest?: string
 - tier?: string
+
+## set_model_unit_system
+
+- unitSystem: "imperial"|"metric" (Units for this model's length messages)
+- expected: "imperial"|"metric" (The current model unit system, or imperial on an older model)
 
 ## set_mounting_plane
 
