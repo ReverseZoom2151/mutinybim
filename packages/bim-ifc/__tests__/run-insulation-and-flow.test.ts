@@ -13,8 +13,8 @@
  * `MutinyBIM_FixtureUnits` (as a fixture's are), and a gas load as a power in `MutinyBIM_Run`. A number whose system
  * names no unit is not guessed at: the report says it was left out.
  */
-import { asElementId, drawnWidth, type BimElement, type RunFitting, type RunSegment, type RunSize } from "@permitzip/bim-kernel";
-import { exportIfc, readStep, type ReadEntity, type StepFile } from "../src";
+import { asElementId, deriveRuns, drawnWidth, type BimElement, type RunFitting, type RunSegment, type RunSize } from "@permitzip/bim-kernel";
+import { danglingReferences, exportIfc, readStep, type ReadEntity, type StepFile } from "../src";
 import { ofType, ref, refs, text } from "./a13a-ifc-support";
 import { syntheticModel, PROJECT_ID, TIME_STAMP } from "./c5i-model";
 
@@ -47,14 +47,14 @@ const records: BimElement[] = [
   system("sys-dcw", "domestic_cold_water", "pipe"),
   system("sys-san", "sanitary", "pipe"),
   system("sys-gas", "natural_gas", "pipe"),
-  system("sys-hwr", "domestic_hot_water_return", "pipe"),
+  system("sys-storm", "storm", "pipe"),
   system("sys-cond", "condensate", "pipe"),
   segment("duct-wrapped", "sys-supply", "duct", { shape: "rect", width: 400, height: 300 }, 0, { flow: 800, insulation: { kind: "wrap", thicknessMm: 25.4, material: "fiberglass blanket", rValue: 6 } }),
   segment("duct-lined", "sys-supply", "duct", { shape: "round", diameter: 300 }, 1000, { flow: 400, insulation: { kind: "liner", thicknessMm: 25.4 } }),
   segment("pipe-wrapped", "sys-dcw", "pipe", COPPER_1IN, 2000, { flow: 10, insulation: { kind: "wrap", thicknessMm: 25.4, material: "fiberglass pipe" } }),
   segment("pipe-dfu", "sys-san", "pipe", { shape: "pipe", nominalMm: 3 * IN, material: "pvc" }, 3000, { flow: 12 }),
   segment("pipe-gas", "sys-gas", "pipe", COPPER_1IN, 4000, { flow: 150 }),
-  segment("pipe-gpm", "sys-hwr", "pipe", COPPER_1IN, 5000, { flow: 4 }),
+  segment("pipe-gpm", "sys-storm", "pipe", COPPER_1IN, 5000, { flow: 4 }),
   segment("pipe-unitless", "sys-cond", "pipe", COPPER_1IN, 6000, { flow: 3 }),
   {
     ...base,
@@ -137,10 +137,10 @@ describe("a run's insulation is in the file (#258 item 7)", () => {
     // Its material, by the name the spec gives it.
     const material = ofType(file, "IFCRELASSOCIATESMATERIAL").find((r) => refs(r, 4).includes(covering.id));
     expect(text(get(ref(material ?? covering, 5)), 0)).toBe("fiberglass blanket");
-    // It is in the duct's storey, like the duct.
+    // Tied to the duct via IfcRelCoversBldgElements — no redundant spatial containment.
     const storeyOf = (e: ReadEntity) => ofType(file, "IFCRELCONTAINEDINSPATIALSTRUCTURE").find((r) => refs(r, 4).includes(e.id));
-    expect(storeyOf(covering)).toBeDefined();
-    expect(storeyOf(covering)).toBe(storeyOf(duct));
+    expect(storeyOf(duct)).toBeDefined();
+    expect(storeyOf(covering)).toBeUndefined();
   });
 
   it("writes a round duct's liner inside the metal, and a pipe's wrap outside its outside diameter", () => {
@@ -219,4 +219,99 @@ it("writes a flex duct's insulation with its thickness and no straight shape, an
   if (!covering) throw new Error("the wrapped flex duct has no covering");
   expect(covering.args[6]).toEqual({ kind: "null" });
   expect(flexOut.report.warnings.some((w) => w.startsWith("flex-wrapped: it is flex, so its insulation is in the file"))).toBe(true);
+});
+
+it("does not export load-point WSFU on domestic_hot_water_return as GPM on ports", () => {
+  const lp: BimElement = {
+    ...base,
+    id: id("lp-dhwr"),
+    kind: "load_point",
+    host: { elementId: id("pipe-dhwr"), port: "end" },
+    connectionType: "",
+    values: { wsfu_hot: 4 },
+  } as BimElement;
+  const dhwrModel = syntheticModel([
+    system("sys-dhwr", "domestic_hot_water_return", "pipe"),
+    segment("pipe-dhwr", "sys-dhwr", "pipe", COPPER_1IN, 0, { flow: 0 }),
+    lp,
+  ]);
+  const derivedElements: Record<string, BimElement> = { ...dhwrModel.elements };
+  deriveRuns(derivedElements, [id("pipe-dhwr")]);
+  const derivedSeg = derivedElements["pipe-dhwr"];
+  expect(derivedSeg?.kind === "run_segment" ? derivedSeg.flow : null).toBe(4);
+
+  const dhwrOut = exportIfc({ model: { ...dhwrModel, elements: derivedElements }, project: { id: PROJECT_ID, name: "Synthetic DHWR" }, timeStamp: TIME_STAMP });
+  const dhwrFile = readStep(dhwrOut.text);
+  const dhwrGet = (n: number): ReadEntity => {
+    const e = dhwrFile.entities.get(n);
+    if (!e) throw new Error(`no #${n}`);
+    return e;
+  };
+  const dhwrSetsOf = (e: ReadEntity): Record<string, Record<string, number | string | null>> => {
+    const outSets: Record<string, Record<string, number | string | null>> = {};
+    for (const rel of ofType(dhwrFile, "IFCRELDEFINESBYPROPERTIES").filter((r) => refs(r, 4).includes(e.id))) {
+      const set = dhwrGet(ref(rel, 5));
+      const props: Record<string, number | string | null> = {};
+      for (const p of refs(set, set.type === "IFCPROPERTYSET" ? 4 : 5).map(dhwrGet)) {
+        const v = p.type === "IFCPROPERTYSINGLEVALUE" ? p.args[2] : p.type === "IFCPROPERTYBOUNDEDVALUE" ? p.args[5] : p.args[3];
+        props[text(p, 0) ?? "?"] = v?.kind === "typed" ? (v.value.kind === "number" ? v.value.value : v.value.kind === "string" ? v.value.value : null) : v?.kind === "number" ? v.value : null;
+      }
+      outSets[text(set, 2) ?? "?"] = props;
+    }
+    return outSets;
+  };
+  const pipe = [...dhwrFile.entities.values()].find((x) => text(x, 0) === dhwrOut.report.globalIds["pipe-dhwr"] && x.type !== "IFCPROPERTYSET");
+  if (!pipe) throw new Error("pipe-dhwr is not in the file");
+  const dhwrPipePorts = ofType(dhwrFile, "IFCRELNESTS")
+    .filter((r) => ref(r, 4) === pipe.id)
+    .flatMap((r) => refs(r, 5).map(dhwrGet))
+    .filter((p) => text(p, 4) !== "Load point");
+  const dhwrPortSets = dhwrPipePorts.map(dhwrSetsOf);
+  expect(dhwrPortSets).toHaveLength(2);
+  // 4 WSFU must never be written as 4 gpm on the pipe's ports; it goes in MutinyBIM_FixtureUnits instead.
+  for (const s of dhwrPortSets) expect(s.Pset_DistributionPortTypePipe?.VolumetricFlowRate).toBeUndefined();
+  expect(dhwrSetsOf(pipe).MutinyBIM_FixtureUnits).toEqual({ SupplyFixtureUnits: 4 });
+});
+
+it("isolates a stored run or fitting whose insulation.material is not a string instead of aborting the export", () => {
+  const logged = jest.spyOn(console, "error").mockImplementation(() => undefined);
+  try {
+    const badRecords: BimElement[] = [
+      system("sys-supply", "supply_air", "duct"),
+      segment("duct-good", "sys-supply", "duct", { shape: "rect", width: 400, height: 300 }, 0, {
+        flow: 500,
+        insulation: { kind: "wrap", thicknessMm: 25.4, material: "fiberglass blanket" },
+      }),
+      segment("duct-bad-mat", "sys-supply", "duct", { shape: "rect", width: 400, height: 300 }, 1000, {
+        flow: 500,
+        insulation: { kind: "wrap", thicknessMm: 25.4, material: 7 as unknown as string },
+      }),
+      {
+        ...base,
+        id: id("elbow-bad-mat"),
+        kind: "run_fitting",
+        fittingType: "elbow",
+        label: "Elbow",
+        domain: "duct",
+        systemId: id("sys-supply"),
+        levelId: id("lvl-1"),
+        position: { x: 4000, y: 1000, z: 2500 },
+        ports: [
+          { id: "a", position: { x: 3800, y: 1000, z: 2500 }, direction: { x: -1, y: 0, z: 0 }, size: { shape: "rect", width: 400, height: 300 } },
+          { id: "b", position: { x: 4000, y: 1200, z: 2500 }, direction: { x: 0, y: 1, z: 0 }, size: { shape: "rect", width: 400, height: 300 } },
+        ],
+        insulation: { kind: "wrap", thicknessMm: 25.4, material: 7 as unknown as string },
+      } as RunFitting,
+    ];
+    const badOut = exportIfc({ model: syntheticModel(badRecords), project: { id: PROJECT_ID, name: "Synthetic bad insulation" }, timeStamp: TIME_STAMP });
+    expect(badOut.report.globalIds["duct-good"]).toBeDefined();
+    expect(badOut.report.globalIds["duct-bad-mat"]).toBeUndefined();
+    expect(badOut.report.globalIds["elbow-bad-mat"]).toBeUndefined();
+    expect(badOut.report.warnings.some((w) => w.startsWith("duct-bad-mat: ") && w.includes("left out of the file"))).toBe(true);
+    expect(badOut.report.warnings.some((w) => w.startsWith("elbow-bad-mat: ") && w.includes("left out of the file"))).toBe(true);
+    expect(danglingReferences(readStep(badOut.text))).toEqual([]);
+    expect(logged).toHaveBeenCalledTimes(2);
+  } finally {
+    logged.mockRestore();
+  }
 });
