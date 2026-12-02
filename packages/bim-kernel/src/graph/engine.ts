@@ -8,7 +8,7 @@ import type { BimElement, ElementId, ModelState } from "../types";
 import { GRAPH_OWN_ANCHOR_KINDS, anchorKindTable } from "./anchors";
 import { GraphAux, isLocatedKind, slot, subjectKeyOf } from "./auxiliary";
 import { compileRule, compileSnapshot, readRuleOnce, ruleKeyOf, type CompiledRule } from "./compile";
-import { evaluateRuleFormula, parameterInputs, quantityInput, scalarInput, valueInUnit, type InputValue } from "./formula";
+import { evaluateRuleFormula, parameterInputs, quantityInput, scalarInput, unitCodeOf, valueInUnit, type InputValue } from "./formula";
 import { anchorKeyOf, determinationWords, InputReader, ReadNote, type AnchorRef, type Delivered } from "./inputs";
 import { nameOf, valueWords } from "./names";
 import { PreviewAux } from "./preview-aux";
@@ -718,11 +718,16 @@ function slotsOf(elements: Elements, aux: GraphAux, el: BimElement): string[] {
 export function anchorOfRequirementId(id: RequirementId, elements: Elements): AnchorRef | null {
   const parsed = parseRequirementId(id);
   if (!parsed) return null;
-  if (parsed.anchorId === null) return { kind: "model", id: null };
-  const el = elements[parsed.anchorId];
-  if (el?.kind === "space" || el?.kind === "zone") return { kind: el.kind, id: parsed.anchorId };
+  return anchorOfElementId(parsed.anchorId, elements);
+}
+
+/** The anchor a record carries requirements at (the model for null), reading its kind from the model. */
+export function anchorOfElementId(id: string | null, elements: Elements): AnchorRef {
+  if (id === null) return { kind: "model", id: null };
+  const el = elements[id];
+  if (el?.kind === "space" || el?.kind === "zone") return { kind: el.kind, id };
   const other = el ? anchorKindTable().anchorOfRecordKind(el.kind) : undefined;
-  return { kind: other ?? "element", id: parsed.anchorId };
+  return { kind: other ?? "element", id };
 }
 
 /** The anchor key ("space:S1", "model") of a requirement id; null when it can't be read. */
@@ -761,10 +766,11 @@ function causeOf(elements: Elements, rule: RuleRecord, anchorLabel: string, ev: 
 
 function numberIn(v: InputValue, unit: string): number | null {
   if (v.type !== "quantity") return null;
-  if (isUnitCode(unit) && unitAllowed(v.kind, unit)) return fromSI(v.si, unit);
-  if (isUnitCode(unit) && isUnitCode(v.unit)) {
+  const code = unitCodeOf(unit);
+  if (code && unitAllowed(v.kind, code)) return fromSI(v.si, code);
+  if (code && isUnitCode(v.unit)) {
     try {
-      return convert(fromSI(v.si, v.unit), v.unit, unit);
+      return convert(fromSI(v.si, v.unit), v.unit, code);
     } catch (err) {
       console.error(`[bim-kernel/graph] can't compare ${v.unit} with ${unit}`, err);
       return null;

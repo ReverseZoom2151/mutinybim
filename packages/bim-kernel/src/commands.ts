@@ -646,6 +646,9 @@ function executeCommandInScope(model: ModelState, command: KernelCommand, contex
       }
       case "move_equipment": {
         const target = reader.get(asElementId(command.equipmentId));
+        if (target.kind === "part") {
+          throw new KernelError("wrong_kind", `Use move_elements to move ${target.mark || target.id}. It checks whether the connected runs can follow`, [target.id]);
+        }
         throw new KernelError("wrong_kind", unclaimedCase(command.type, target.id, target.kind), [target.id]);
       }
       case "move_wall": {

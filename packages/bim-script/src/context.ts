@@ -7,6 +7,7 @@ import {
   commandIssueMessage,
   commandSchema,
   decisionImpactsFor,
+  partsOfChangedTypes,
   dependsOn,
   directTouchedIdsOf,
   elementsOfKind,
@@ -17,7 +18,9 @@ import {
   runProposer,
   storybookIndex,
   why,
+  withoutPrivateNote,
   withUpgradePolicy,
+  type BimElement,
   type Command,
   type DecisionImpactSummary,
   type DependsOnAnswer,
@@ -132,6 +135,8 @@ export interface DecisionQueryFilter {
   readonly subjectId?: string;
   readonly key?: string;
   readonly includeModelWide?: boolean;
+  /** Opt-in to include org/team-scoped `privateNote` (only effective when the host authorized `includePrivateNotes: true` on the slice; default false, fail-closed). */
+  readonly includePrivateNotes?: boolean;
   readonly limit?: number;
 }
 
@@ -157,20 +162,25 @@ export interface ScriptDecisions {
   record(input: RecordDecisionInput): string;
   /** Supersedes an existing determination via `supersede_determination` and returns the new id. */
   supersede(input: SupersedeDecisionInput): string;
-  /** Queries active determinations, local rules, and review records (low-token summaries; no `privateNote`). */
+  /** Queries active determinations, local rules, and review records (low-token summaries; `privateNote` omitted by default unless host authorized `includePrivateNotes: true`). */
   query(filter?: DecisionQueryFilter): readonly DecisionImpactSummary[];
-  /** Progressive, token-bounded Provenance Storybook reader (never includes `privateNote`; capped at <= 25 entries). */
+  /** Progressive, token-bounded Provenance Storybook reader (capped at <= 25 entries; `privateNote` omitted by default unless host authorized `includePrivateNotes: true`). */
   storybook(filter?: StorybookIndexOptions): StorybookIndex;
   /** Backward knowledge-graph traversal: why an element, system, space, zone, or decision exists (requirements + Storybook entries). */
-  why(target: string | NodeRef, opts?: { readonly limit?: number }): ScriptWhyResult;
+  why(target: string | NodeRef, opts?: { readonly limit?: number; readonly includePrivateNotes?: boolean }): ScriptWhyResult;
   /** Forward knowledge-graph blast-radius traversal: requirements, governed decisions, linked details, and service links impacted if the target changes. */
-  dependsOn(target: string | NodeRef | ProposedEdit, opts?: { readonly limit?: number }): ScriptDependsOnResult;
+  dependsOn(target: string | NodeRef | ProposedEdit, opts?: { readonly limit?: number; readonly includePrivateNotes?: boolean }): ScriptDependsOnResult;
 }
 
 /** What a script's `run` works through. */
 export interface ScriptContext {
   readonly kind: ScriptKind;
-  /** The model, as far as the script's reads go. Edits it made are visible to later reads. */
+  /**
+   * The model, as far as the script's reads go. Edits it made are visible to
+   * later reads. Decisions, rules and requirement states omit their org-scoped
+   * `privateNote` by default (fail-closed) unless the host authorized
+   * `includePrivateNotes: true` when building the slice.
+   */
   readonly model: SliceReader;
   /** A new id, the same on every run with the same script, values and slice revision. */
   id(prefix?: string): string;
@@ -188,8 +198,12 @@ export interface ScriptContext {
   label(text: string): void;
   /**
    * Attaches optional two-layer work notes to this run: `publicNote` rides on
-   * public outputs/snapshots; `privateNote` stays org-scoped and is never
-   * serialized into public `ScriptOutput`.
+   * public outputs/snapshots; `privateNote` is saved in the model on the
+   * run's `script.change_note` decision (written for a `privateNote` even
+   * when the run also records or supersedes a decision). A run that saves no
+   * edits has nowhere to keep it, and stops saying so. Stored `privateNote`
+   * fields are omitted from script reads by default (fail-closed) unless the
+   * host explicitly authorizes `includePrivateNotes: true` for the caller.
    */
   note(notes: WorkNotes): void;
   /** Typed decision provenance helpers wrapping kernel `record_determination`, `supersede_determination`, and graph impact queries. */
@@ -282,7 +296,19 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
   const seed: RunSeed = { scriptHash: input.scriptHash, values: input.values, revision: input.slice.revision };
   const random = seededRandom(seed);
   let counter = 0;
-  const initialModel: ModelState = sliceAsModel(input.slice);
+  const hostAllowsPrivateNotes = input.slice.includePrivateNotes === true;
+  const allowPrivate = (requested?: boolean): boolean => hostAllowsPrivateNotes && requested !== false;
+  const rawInitialModel: ModelState = sliceAsModel(input.slice);
+  // Defense-in-depth: even if a slice was constructed without `sliceModel`, strip stored
+  // `privateNote` fields unless the host explicitly opted in with `slice.includePrivateNotes: true`.
+  const initialModel: ModelState = hostAllowsPrivateNotes
+    ? rawInitialModel
+    : {
+        ...rawInitialModel,
+        elements: Object.fromEntries(
+          Object.entries(rawInitialModel.elements).map(([id, el]) => [id, withoutPrivateNote(el)]),
+        ) as Readonly<Record<string, BimElement>>,
+      };
   let working: ModelState = initialModel;
   const calcKeys = new Map<string, CalcModelKey>();
   const steps: EditStep[] = [];
@@ -295,6 +321,7 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
   const typeIds = new Set<string>();
   let label = "";
   let publicNote = definition.notes?.publicNote?.trim() ?? "";
+  let privateNote = definition.notes?.privateNote?.trim() ?? "";
   const reports: ScriptReport[] = [];
   const renders: ScriptRenderRequest[] = [];
   let reportBytes = 2;
@@ -313,7 +340,10 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
       if (notes.publicNote !== undefined) {
         publicNote = notes.publicNote.trim().slice(0, 1000);
       }
-      // `privateNote` is intentionally never attached to public `ScriptOutput`.
+      // Saved on the run's change note in the model (see the end of `runScript`).
+      if (notes.privateNote !== undefined) {
+        privateNote = notes.privateNote.trim();
+      }
     },
     decisions: {
       record(rec) {
@@ -390,7 +420,9 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
           ids = [...subjects];
           includeModelWide = filter.includeModelWide ?? true;
         }
-        const results = withPackSet(input.packs, () => decisionImpactsFor(working, ids, { includeModelWide, limit }));
+        const results = withPackSet(input.packs, () =>
+          decisionImpactsFor(working, ids, { includeModelWide, limit, includePrivateNotes: allowPrivate(filter.includePrivateNotes) }),
+        );
         return results.filter((item) => {
           if (filter.subjectId !== undefined && item.subjectId !== filter.subjectId) return false;
           if (filter.key !== undefined && item.key !== filter.key) return false;
@@ -399,16 +431,20 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
       },
       storybook(filter = {}) {
         const limit = Math.max(1, Math.min(filter.limit ?? 10, MAX_STORYBOOK_LIMIT));
-        return withPackSet(input.packs, () => storybookIndex(working, { ...filter, limit }));
+        return withPackSet(input.packs, () =>
+          storybookIndex(working, { ...filter, limit, includePrivateNotes: allowPrivate(filter.includePrivateNotes) }),
+        );
       },
       why(target, opts = {}) {
         const limit = Math.max(1, Math.min(opts.limit ?? 5, 15));
         const node = resolveGraphNode(working, target);
-        const requirements = withPackSet(input.packs, () => why(working, node, { limit }));
+        const unread = typeof target === "string" && !working.elements[target];
+        const requirements = unread ? { items: [], more: 0, empty: notReadWords(target) } : withPackSet(input.packs, () => why(working, node, { limit }));
         const story = withPackSet(input.packs, () =>
           storybookIndex(working, {
             ...(node.kind === "determination" ? { includeSuperseded: true } : {}),
             elementIds: [node.id],
+            includePrivateNotes: allowPrivate(opts.includePrivateNotes),
             limit: Math.min(limit, 8),
           }),
         );
@@ -426,7 +462,12 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
         const requirements = withPackSet(input.packs, () => dependsOn(working, resolved, { limit }));
         const decisions =
           targetIds.length > 0
-            ? withPackSet(input.packs, () => decisionImpactsFor(working, targetIds, { limit: Math.min(limit + 3, 10) }))
+            ? withPackSet(input.packs, () =>
+                decisionImpactsFor(working, targetIds, {
+                  limit: Math.min(limit + 3, 10),
+                  includePrivateNotes: allowPrivate(opts.includePrivateNotes),
+                }),
+              )
             : [];
         const detailImpacts: ScriptDetailImpact[] =
           targetIds.length > 0
@@ -618,11 +659,22 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
       },
     },
   };
-  bindWorking(ctx, { model: () => working, packs: input.packs, touchedIds: () => [...touched], features });
+  bindWorking(ctx, { model: () => working, packs: input.packs, touchedIds: () => [...touched], features, slice: input.slice });
   try {
     await definition.runWith(ctx, input.values);
   } catch (err) {
     throw withReports(err, reports);
+  }
+  const hasSubstantiveModelEdit = steps.some((s) => !GRAPH_ONLY_COMMAND_TYPES.has(s.type));
+  const keepsChangeNote = kind !== "part" && steps.length > 0 && serverReads(GRAPH_DETERMINATIONS_FEATURE);
+  if (privateNote && !keepsChangeNote) {
+    const because = !serverReads(GRAPH_DETERMINATIONS_FEATURE) && steps.length > 0 ? "this model's server doesn't keep decisions yet" : "this run saves no edits to the model";
+    throw withReports(
+      new ScriptRunError(
+        `ctx.note's privateNote is saved on the run's change note in the model, and ${because}, so it can't be kept. Leave privateNote out of this run, or put it on ctx.decisions.record({ privateNote }) in a run that edits the model.`,
+      ),
+      reports,
+    );
   }
   const report = reports.length > 0 ? { report: reports } : {};
   const renderPart = renders.length > 0 ? { renders } : {};
@@ -635,7 +687,6 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
     if (reports.length === 0 && renders.length === 0) throw new ScriptRunError("The script made no edits. To see values or images without editing, call ctx.report or markups.renderSheet.");
     return { kind: "edits", label: label || (renders.length > 0 ? "Rendered sheet/view images" : "Nothing changed: reports only"), steps: 0, batches: [], ...report, ...renderPart, ...publicNotePart };
   }
-  const hasSubstantiveModelEdit = steps.some((s) => !GRAPH_ONLY_COMMAND_TYPES.has(s.type));
   const updatedStorybook = Boolean(publicNote) || recordedInRun.size > 0 || supersededInRun.size > 0;
   if (initialModel.settings.strictProvenance === true && hasSubstantiveModelEdit && !updatedStorybook) {
     throw withReports(
@@ -648,15 +699,11 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
   // Automatically record a concise advisory Storybook chapter in the model's provenance graph
   // whenever a mutating script provides a `publicNote` without recording/superseding an explicit
   // governing determination, so the Storybook & knowledge graph stay current without extra boilerplate.
-  if (
-    hasSubstantiveModelEdit &&
-    publicNote &&
-    recordedInRun.size === 0 &&
-    supersededInRun.size === 0 &&
-    serverReads(GRAPH_DETERMINATIONS_FEATURE)
-  ) {
+  // A `privateNote` always gets one: the change note is where the model keeps it.
+  if (keepsChangeNote && (privateNote || (hasSubstantiveModelEdit && publicNote && recordedInRun.size === 0 && supersededInRun.size === 0))) {
     const subject = inferStorybookSubject(working, touched);
-    const shortVal = (label || publicNote).replace(/\s+/g, " ").trim().slice(0, 120);
+    const why = publicNote || label || `${steps.length} edit${steps.length === 1 ? "" : "s"} by script`;
+    const shortVal = (label || why).replace(/\s+/g, " ").trim().slice(0, 120);
     let noteDetId = ctx.id("det");
     while (working.elements[noteDetId]) noteDetId = ctx.id("det");
     ctx.edit({
@@ -666,16 +713,19 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
       key: STORYBOOK_CHANGE_NOTE_KEY,
       title: (label || "Script change note").slice(0, 120),
       value: shortVal,
-      reasoning: publicNote,
-      publicNote,
+      reasoning: why,
+      ...(publicNote ? { publicNote } : {}),
+      ...(privateNote ? { privateNote } : {}),
       decidedBy: "Script",
       confidence: "medium",
     });
   }
   const impactedIds = [...modifiedOrDeleted];
+  // A shared part type's edit reaches every placed part of that type, and the decisions on them.
+  const governedIds = [...impactedIds, ...partsOfChangedTypes(initialModel, working, impactedIds).filter((id) => !modifiedOrDeleted.has(id))];
   const decisionImpacts: ScriptDecisionImpact[] =
     impactedIds.length > 0
-      ? withPackSet(input.packs, () => decisionImpactsFor(initialModel, impactedIds)).map((d) => {
+      ? withPackSet(input.packs, () => decisionImpactsFor(initialModel, governedIds)).map((d) => {
           const supersededBy = supersededInRun.get(d.id);
           return {
             id: d.id,
@@ -795,6 +845,11 @@ const GRAPH_ONLY_COMMAND_TYPES: ReadonlySet<string> = new Set([
   "delete_local_rules",
   "set_strict_provenance",
 ]);
+
+/** What `ctx.decisions.why` says about an id the script's reads leave out: the requirements graph only sees what the script reads. */
+function notReadWords(id: string): string {
+  return `${id} isn't in what this script reads, so nothing can be said about it. Add its kind to the script's reads (reads.kinds, such as "space" for a room) and run it again.`;
+}
 
 function resolveGraphNode(model: ModelState, target: string | NodeRef): NodeRef {
   if (typeof target !== "string") return target;
