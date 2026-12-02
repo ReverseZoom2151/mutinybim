@@ -1243,7 +1243,7 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
     name: "documents.exportModel",
     summary: "Queues a high-detail 3D or BIM file export (`glb` glTF 2.0 binary with PBR materials, `obj` Wavefront OBJ, `stl` Binary STL, `ifc`, or any add-on export target) for the whole model, a single level (by id or name), or specific elements/parts/part types (by id or mark). Single-element and part-type exports auto-center at `(0, 0, 0)` resting on the ground plane for SketchUp, Blender, and Rhino.",
     signature: "exportModel(ctx: ScriptContext, spec?: ExportModelSpec): ScriptExportRequest",
-    example: layout(`    const lv = building.level(ctx, { id: "L1", name: "Level 1", elevation: units.ft(0) });\n    const w = building.walls(ctx, { level: lv, height: units.ft(10), thickness: units.in(6), points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(20), y: units.ft(0) }] });\n    documents.exportModel(ctx, { format: "glb", scope: { elements: w }, detail: "fine", fileName: "wall-export.glb" });`),
+    example: layout(`    const lv = building.level(ctx, { id: "L1", name: "Level 1", elevation: units.ft(0) });\n    const w = building.walls(ctx, { level: lv, height: units.ft(10), thickness: units.in(6), points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(20), y: units.ft(0) }] });\n    documents.exportModel(ctx, { format: "glb", scope: { elements: [w.element(1)] }, detail: "fine", fileName: "wall-export.glb" });`),
     topics: ["export", "export 3d", "glb", "gltf", "obj", "stl", "ifc", "sketchup", "blender", "rhino", "cad", "mesh", "part", "download"],
   },
   {
@@ -2492,9 +2492,9 @@ export const KIT_RECIPES: readonly KitRecipe[] = [
     example: layout(`    const part = parts.part("Water Heater", { type: "50 gal", category: "mechanical_equipment" });\n    part.cylinder({ diameter: units.in(22), length: units.in(58), axis: "z" });\n    ctx.edit({ type: "save_part_types", label: "Water heater type", types: [{ typeId: "example.wh.50", definition: part.build() }] });\n    const wh = equipment.place(ctx, { level: "L1", type: "example.wh.50", at: { x: units.ft(6), y: units.ft(6) }, mark: "WH-1" });\n    const detId = ctx.decisions.record({ subject: { kind: "element", id: wh.id }, key: "sizing_basis", value: "50 gal electric", title: "WH-1 capacity basis", reasoning: "Sized for fixture peak demand.", publicNote: "50 gal electric basis per fixture demand.", privateNote: "Internal QA: confirm submittal clearance.", decidedBy: "K. Engineer, PE", confidence: "high" });\n    ctx.note({ publicNote: "Placed WH-1 and recorded initial sizing basis.", privateNote: "Internal QA: follow up on electrical feed." });\n    ctx.report("Provenance", { detId, whyCount: ctx.decisions.why(wh.id).storybook.length, linkedDetails: documents.linkedDetails(ctx, wh.id) });\n    ctx.label("Place WH-1 with decision provenance");`, '{ levels: true, kinds: ["part", "determination", "view", "sheet", "viewport"] }'),
   },
   {
-    name: "Export 3D objects and models (GLB, OBJ, STL, IFC)",
+    name: "Export 3D (GLB, OBJ, STL, IFC)",
     task: "export 3d",
-    summary: "Export one placed part, a part type, a single level, or the entire building model to high-detail GLB (glTF 2.0 binary with PBR materials), OBJ, STL, or IFC for SketchUp, Blender, Rhino, or CAD tools.",
+    summary: "Export one part, a part type, a level, or the whole model to GLB, OBJ, STL, or IFC.",
     steps: [
       "Read the elements you want to export (`reads: { levels: true, kinds: [\"part\", \"part_type\"] }` or `kinds: \"all\"` for a full-building export).",
       "Call `documents.exportModel(ctx, { format: \"glb\", scope: { elements: [\"RTU-1\"] }, detail: \"fine\" })` — `scope.elements` accepts element IDs, part type IDs, or part marks, and single-object exports automatically center at `(0, 0, 0)` resting on the ground plane.",

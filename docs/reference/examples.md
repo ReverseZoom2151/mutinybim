@@ -1787,9 +1787,9 @@ export default defineScript({
 });
 ```
 
-## Export 3D objects and models (GLB & OBJ)
+## Export 3D (GLB & OBJ)
 
-A detailed packaged air handler placed in a mechanical room, plus fine-detail GLB (glTF 2.0 binary with PBR materials) and Wavefront OBJ exports of the isolated equipment centered at the origin and of the full room for SketchUp, Blender, Rhino, and CAD.
+A packaged air handler placed in a room, with fine-detail GLB and OBJ exports of the isolated unit (centered) and full room.
 
 Run it: `npm run example -- export-3d-object`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/export-3d-object.ts`](../../packages/bim-script/examples/export-3d-object.ts).
 

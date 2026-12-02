@@ -1705,7 +1705,7 @@ export default defineScript({
   run(ctx) {
     const lv = building.level(ctx, { id: "L1", name: "Level 1", elevation: units.ft(0) });
     const w = building.walls(ctx, { level: lv, height: units.ft(10), thickness: units.in(6), points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(20), y: units.ft(0) }] });
-    documents.exportModel(ctx, { format: "glb", scope: { elements: w }, detail: "fine", fileName: "wall-export.glb" });
+    documents.exportModel(ctx, { format: "glb", scope: { elements: [w.element(1)] }, detail: "fine", fileName: "wall-export.glb" });
   },
 });
 ```
