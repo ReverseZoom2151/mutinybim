@@ -68,7 +68,7 @@ describe("FR-15: plumbing.proposeCleanouts on a system proposes what the cleanou
     const { model: riser } = await run(empty, plumbingRiserExample);
     const before = cleanoutChecks(riser);
     // The check flags the 59 ft drain, and the base of the stack (drawn in pieces across the Level 1 floor).
-    expect(before.some((m) => /runs 59 ft without a cleanout/.test(m))).toBe(true);
+    expect(before.some((m) => /runs 59'-[\d /"]+ without a cleanout/.test(m))).toBe(true);
     expect(before.some((m) => /Base of drainage stack/.test(m))).toBe(true);
 
     const { output, model } = await run(riser, proposeOnSanitary);
