@@ -43,6 +43,7 @@ export const USAGE = `usage: mutiny <command> [options]   (add --json to any com
 
   new <file> [--example <name>] [--force]       make a model file: one empty level, or what an example script builds
   info <file>                                   what the model holds: levels, sheets, element counts, open issues
+  doctor [<file>]                               check the local setup and optionally open a model without writing it
   query <file> [--kind a,b] [--level <name>] [--ids a,b] [--limit n]
                                                 elements with the facts an agent plans an edit from
   run <script.ts | example> --model <file> [--values <json>] [--apply]
