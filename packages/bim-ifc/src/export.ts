@@ -1197,6 +1197,11 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
       writeType(`etype:${elementType.id}|${cls.entity}`, cls.typeEntity ?? "IfcBuildingElementProxyType", cls.predefinedType, elementType.name, null, tb, extraEnums, cls.objectType).members.push(product.ref);
     }
     organizationSets(bag, el);
+    // The subclass it is, so a reader can tell it from its parent where they share an IFC entity and predefined type
+    // (a steel column and a plain column are both IfcColumn COLUMN in other tools' files). A class it names that this
+    // model doesn't have is named too, as the proxy it is written as can't say.
+    const ownClass = "classId" in el && typeof el.classId === "string" && el.classId !== "" ? el.classId : cls.classId;
+    if (ownClass && (registry.getClass(ownClass)?.parent !== undefined || !registry.getClass(ownClass))) bag.set("MutinyBIM_Element", { kind: "text", name: "Class", value: ownClass });
     let pipeMaterialName: string | undefined;
     if (el.kind === "run_segment" && el.size.shape === "pipe" && cls.entity === "IfcPipeSegment") {
       const material = pipeMaterialOf(el.size);
