@@ -56,6 +56,22 @@ export interface ModelSlice {
   readonly calcs?: readonly string[];
   /** Every element and connection of this snapshot was sent. Older slices omit this proof. */
   readonly complete?: true;
+  /**
+   * Host-controlled opt-in: true only when the host verified that the caller
+   * (and agent acting on their behalf) is authorized to read org/team-scoped
+   * `privateNote` fields. Absent/false (default, fail-closed) strips `privateNote`.
+   */
+  readonly includePrivateNotes?: boolean;
+}
+
+/** Options controlling how `sliceModel` builds a script's model slice. */
+export interface SliceModelOptions {
+  /**
+   * Host-controlled opt-in to keep org/team-scoped `privateNote` fields in the
+   * slice for authorized internal users and agents acting on their behalf
+   * (default `false`, fail-closed).
+   */
+  readonly includePrivateNotes?: boolean;
 }
 
 /** The calculation registry scripts run (pure: no files, no network). */
@@ -102,6 +118,7 @@ export const modelSliceSchema = z.object({
     .optional(),
   calcs: z.array(z.string().min(1).max(120)).max(50).optional(),
   complete: z.literal(true).optional(),
+  includePrivateNotes: z.boolean().optional(),
 });
 
 export class ScriptReadError extends Error {
@@ -158,8 +175,22 @@ export function calcReadIssue(slice: ModelSlice, calc: Pick<CalcInfo, "id" | "mo
  * The slice of `model` that `reads` names (one pass over the elements). A
  * model-reading calc in `reads.calc` adds every element of the kinds it
  * declares, or the whole model when it declares none.
+ *
+ * By default (`options.includePrivateNotes` omitted or `false`, fail-closed),
+ * org/team-scoped `privateNote` fields are stripped from determinations, rules,
+ * and requirement states. Pass `{ includePrivateNotes: true }` only when the
+ * host has verified the caller (and agent acting on their behalf) is authorized
+ * to read internal notes.
  */
-export function sliceModel(model: ModelState, reads: ScriptReads, selection: readonly string[] = [], features: readonly string[] = [], library: Readonly<Record<string, PartTypeDefinition>> = {}): ModelSlice {
+export function sliceModel(
+  model: ModelState,
+  reads: ScriptReads,
+  selection: readonly string[] = [],
+  features: readonly string[] = [],
+  library: Readonly<Record<string, PartTypeDefinition>> = {},
+  options: SliceModelOptions = {},
+): ModelSlice {
+  const includePrivateNotes = options.includePrivateNotes === true;
   const ids = new Set<string>(reads.ids === "selection" ? selection : (reads.ids ?? []));
   const calcs = modelCalcs(model, reads);
   const whole = calcs.some((c) => c.modelKinds === undefined);
@@ -228,11 +259,13 @@ export function sliceModel(model: ModelState, reads: ScriptReads, selection: rea
       elements[el.id] = el;
     }
   }
-  // A decision's, rule's or requirement state's `privateNote` is org-scoped: the host and the people
-  // who open the model read it there; a script (and through it the agent) never does (#275).
-  for (const id in elements) {
-    const el = elements[id];
-    if (el) elements[id] = withoutPrivateNote(el);
+  // Strip org/team-scoped `privateNote` by default (fail-closed) unless the host explicitly
+  // authorized internal notes for this caller/agent via `options.includePrivateNotes: true` (#275).
+  if (!includePrivateNotes) {
+    for (const id in elements) {
+      const el = elements[id];
+      if (el) elements[id] = withoutPrivateNote(el);
+    }
   }
   const connections = whole ? [...model.connections] : model.connections.filter((c) => elements[c.a.elementId] !== undefined && elements[c.b.elementId] !== undefined);
   const partLibrary: Record<string, PartTypeDefinition> = {};
@@ -256,6 +289,7 @@ export function sliceModel(model: ModelState, reads: ScriptReads, selection: rea
     ...(Object.keys(partLibrary).length > 0 ? { partLibrary } : {}),
     ...(calcs.length > 0 ? { calcs: calcs.map((c) => c.id) } : {}),
     ...(Object.keys(elements).length === modelElementCount && connections.length === model.connections.length ? { complete: true } : {}),
+    ...(includePrivateNotes ? { includePrivateNotes: true } : {}),
   };
 }
 

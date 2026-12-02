@@ -1360,7 +1360,7 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
   },
   {
     name: "ctx.note",
-    summary: "Attaches a concise two-layer Storybook work note (`publicNote` rides on public outputs and is auto-recorded as an advisory `script.change_note` chapter when modifying the model; `privateNote` is saved on that change note, even in a run that also records or supersedes a decision; a run that saves no edits stops if given one; only the host and the people who open the model read a stored `privateNote`, never a script's reads or the agent's). Required on mutating scripts when `strictProvenance` is enabled unless calling `ctx.decisions.record` or `supersede`.",
+    summary: "Attaches a concise two-layer Storybook work note (`publicNote` rides on public outputs and is auto-recorded as an advisory `script.change_note` chapter when modifying the model; `privateNote` is saved on that change note, even in a run that also records or supersedes a decision; a run that saves no edits stops if given one; stored `privateNote` fields stay omitted from script/read surfaces by default unless the host explicitly authorizes `includePrivateNotes: true`). Required on mutating scripts when `strictProvenance` is enabled unless calling `ctx.decisions.record` or `supersede`.",
     signature: "note(notes: { publicNote?: string; privateNote?: string }): void",
     example: layout(`    ctx.note({ publicNote: "Added Roof level per structural datum." });\n${ROOF}`),
     topics: ["provenance", "storybook", "publicNote", "work note", "strictProvenance", "decision log"],
@@ -1374,22 +1374,22 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
   },
   {
     name: "ctx.decisions.storybook",
-    summary: "Progressive, token-bounded reader for the model's Provenance Storybook (public-safe, never exposes `privateNote`, capped at <= 25 chapters). Filter by `subjectId`, `elementIds`, or `key` to drill down incrementally from `bim_model_summary.provenance`.",
-    signature: "decisions.storybook(filter?: { subjectId?: string; elementIds?: readonly string[]; key?: string; includeSuperseded?: boolean; includePublicNotes?: boolean; limit?: number }): StorybookIndex",
+    summary: "Progressive, token-bounded reader for the model's Provenance Storybook (omits `privateNote` by default unless host authorized `includePrivateNotes: true`; capped at <= 25 chapters). Filter by `subjectId`, `elementIds`, or `key` to drill down incrementally from `bim_model_summary.provenance`.",
+    signature: "decisions.storybook(filter?: { subjectId?: string; elementIds?: readonly string[]; key?: string; includeSuperseded?: boolean; includePublicNotes?: boolean; includePrivateNotes?: boolean; limit?: number }): StorybookIndex",
     example: layout(`    const story = ctx.decisions.storybook({ limit: 8 });\n    ctx.report("storybook", { active: story.activeCount, more: story.more, entries: story.entries });`),
     topics: ["storybook", "provenance", "decisions", "incremental context", "design basis", "history"],
   },
   {
     name: "ctx.decisions.why",
     summary: "Backward knowledge-graph query: explains why an element, system, space, zone, or determination exists by traversing requirements, rules, and matching Storybook chapters (bounded to <= 15 items).",
-    signature: "decisions.why(target: string | NodeRef, opts?: { limit?: number }): ScriptWhyResult",
+    signature: "decisions.why(target: string | NodeRef, opts?: { limit?: number; includePrivateNotes?: boolean }): ScriptWhyResult",
     example: layout(`    const ans = ctx.decisions.why("L1", { limit: 5 });\n    ctx.report("why", ans);`),
     topics: ["knowledge graph", "why", "provenance", "requirements graph", "storybook", "traceability"],
   },
   {
     name: "ctx.decisions.dependsOn",
     summary: "Forward knowledge-graph blast-radius query: shows what requirements, governing determinations, linked detail views, and electrical/service links depend on an element, system, or proposed edit before you mutate it.",
-    signature: "decisions.dependsOn(target: string | NodeRef | ProposedEdit, opts?: { limit?: number }): ScriptDependsOnResult",
+    signature: "decisions.dependsOn(target: string | NodeRef | ProposedEdit, opts?: { limit?: number; includePrivateNotes?: boolean }): ScriptDependsOnResult",
     example: layout(`    const impact = ctx.decisions.dependsOn("L1", { limit: 5 });\n    ctx.report("impact", impact);`),
     topics: ["knowledge graph", "dependsOn", "blast radius", "impact analysis", "stale details", "provenance"],
   },
@@ -1409,7 +1409,7 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
   },
   {
     name: "ctx.decisions.query",
-    summary: "Queries active determinations, local rules, and requirement states matching element/system ids or keys (low-token summaries without `privateNote`).",
+    summary: "Queries active determinations, local rules, and requirement states matching element/system ids or keys (low-token summaries; omits `privateNote` by default unless host authorized `includePrivateNotes: true`).",
     signature: "decisions.query(filter?: DecisionQueryFilter): readonly DecisionImpactSummary[]",
     example: layout(`    ctx.report("decisions", ctx.decisions.query({ includeModelWide: true, limit: 10 }));`),
     topics: ["query decisions", "provenance", "determinations", "rules"],
@@ -2333,7 +2333,7 @@ export const KIT_RECIPES: readonly KitRecipe[] = [
     steps: [
       "Read determinations, views, sheets, and viewports alongside model elements (`reads: { levels: true, kinds: [\"part\", \"determination\", \"view\", \"sheet\", \"viewport\"] }`).",
       "Inspect why an element or system is designed as-is with `ctx.decisions.why(id)` / `ctx.decisions.storybook()` and check blast radius (governed decisions, linked details, service links) with `ctx.decisions.dependsOn(id)` or `documents.linkedDetails(ctx, id)`.",
-      "When `strictProvenance` is enabled, attach a rationale to every mutating script with `ctx.note({ publicNote, privateNote? })` or `ctx.decisions.record(...)` / `supersede(...)`. Keep client-facing rationale in `publicNote`; keep internal QA notes in `privateNote` (saved in the model on the run's change note; scripts and agent reads never see a stored `privateNote`, only the host and the people who open the model do).",
+      "When `strictProvenance` is enabled, attach a rationale to every mutating script with `ctx.note({ publicNote, privateNote? })` or `ctx.decisions.record(...)` / `supersede(...)`. Keep client-facing rationale in `publicNote`; keep internal QA notes in `privateNote` (saved in the model on the run's change note; omitted from script/read surfaces by default unless the host explicitly authorizes `includePrivateNotes: true` for the caller).",
       "An edit to a shared part type (`set_parameters` with `scope: \"type\"`, or saving a changed type) counts as an edit to every placed part of that type: a decision on any of them blocks it under `strictProvenance` until superseded in the same script.",
       "If `bim_run_script` stops with `blocking_decisions`, surface the locked decision's `publicNote` and confirm with the engineer before calling `ctx.decisions.supersede({ determinationId, value, reasoning, publicNote, decidedBy })` in the same script as the edit.",
       "When a preview reports `detail_impacts`, review the flagged detail views (`linkedElementIds`), update their callouts/linework if needed, and advance `lastReviewedRevision` via `set_view_properties`.",

@@ -86,7 +86,8 @@ export function registerBimSummaryReadTools(server: McpServer, host: ReadToolHos
               ...(branches ? { branches } : {}),
             };
           }
-          const sb = storybookIndex(model, { limit: 8, includePublicNotes: false });
+          const includePrivateNotes = (await host.reads?.includePrivateNotes?.(extra, args.project_id)) === true;
+          const sb = storybookIndex(model, { limit: 8, includePublicNotes: false, includePrivateNotes });
           const provenance =
             sb.strictProvenance || sb.activeCount > 0 || sb.supersededCount > 0
               ? {
@@ -99,6 +100,7 @@ export function registerBimSummaryReadTools(server: McpServer, host: ReadToolHos
                     key: e.key,
                     title: e.title,
                     hasPublicNote: e.hasPublicNote,
+                    ...(includePrivateNotes && e.privateNote ? { privateNote: e.privateNote } : {}),
                   })),
                   ...(sb.more > 0 ? { more: sb.more } : {}),
                   hint: sb.strictProvenance

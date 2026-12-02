@@ -365,19 +365,20 @@ export function strictProvenanceRefusal(
   options: StrictProvenanceOptions = {},
 ): ExecuteResult {
   if (!result.ok || beforeModel.settings.strictProvenance !== true) return result;
-  const touched: string[] = [];
+  const touchedSet = new Set<string>();
   const candidateIds = directTouchedIdsOf(result) ?? result.changedIds;
   for (const eid of [...candidateIds, ...result.removedIds]) {
     const prior = beforeModel.elements[eid];
     if (!prior) continue;
     if (prior.kind === "determination" || prior.kind === "rule" || prior.kind === "requirement_state") continue;
-    touched.push(eid);
+    touchedSet.add(eid);
   }
   // An edit to a shared part type changes every placed part of that type (#275).
-  for (const partId of partsOfChangedTypes(beforeModel, result.model, touched)) {
-    if (!touched.includes(partId)) touched.push(partId);
+  for (const partId of partsOfChangedTypes(beforeModel, result.model, [...touchedSet])) {
+    touchedSet.add(partId);
   }
-  if (touched.length === 0) return result;
+  if (touchedSet.size === 0) return result;
+  const touched = [...touchedSet];
 
   const covered = new Set<string>([
     ...(options.overrideDeterminationIds ?? []),
@@ -391,7 +392,9 @@ export function strictProvenanceRefusal(
     }
   }
 
-  const blocking = decisionImpactsFor(beforeModel, touched).filter(
+  // Evaluate all active governing determinations without the default 50-item cap so
+  // advisory change notes cannot crowd out a real lock; the message caps display to 3.
+  const blocking = decisionImpactsFor(beforeModel, touched, { limit: Number.POSITIVE_INFINITY }).filter(
     (impact) => impact.kind === "determination" && impact.key !== STORYBOOK_CHANGE_NOTE_KEY && !covered.has(impact.id),
   );
   if (blocking.length === 0) return result;

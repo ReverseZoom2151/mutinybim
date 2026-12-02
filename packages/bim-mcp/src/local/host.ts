@@ -38,6 +38,8 @@ export interface LocalHostOptions {
   /** Another runner (a container, a hosted sandbox); default the local process runner. */
   readonly runner?: ScriptRunner & { availability?(): Promise<ScriptRunnerAvailability> };
   readonly partGeometry?: LocalModelAccessOptions["partGeometry"];
+  /** Opt-in: allow local script slices and core reads to include org/team-scoped `privateNote` fields (default `false`, fail-closed). */
+  readonly includePrivateNotes?: boolean;
 }
 
 export const LOCAL_RUNS_WHERE = "in a fresh local process (1 GB, 30 s, 2 MB; this computer only, not network-sealed)";
@@ -59,6 +61,7 @@ export function createLocalHost(options: LocalHostOptions): LocalHost {
   const kept = new MemoryScriptPreviewStore();
   const runner = options.runner ?? new LocalScriptRunner({ repoRoot: options.repoRoot, limits: RUNNER_CONTRACT });
   const scriptsOff = options.scripts === false;
+  const allowPrivateNotes = options.includePrivateNotes === true;
   const runnerHost: ScriptRunnerHost = {
     run: (request) => runner.run(request),
     async availability() {
@@ -84,5 +87,11 @@ export function createLocalHost(options: LocalHostOptions): LocalHost {
     approvals,
     previews: () => kept,
     renderImages: (_extra, _args, model, requests) => renderScriptRequests(model, requests),
+    ...(allowPrivateNotes
+      ? {
+          includePrivateNotes: () => true,
+          reads: { includePrivateNotes: () => true },
+        }
+      : {}),
   };
 }

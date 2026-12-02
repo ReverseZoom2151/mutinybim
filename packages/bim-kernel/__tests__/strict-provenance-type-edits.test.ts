@@ -8,9 +8,12 @@
 import {
   DEFAULT_SETTINGS,
   GRAPH_DETERMINATIONS_FEATURE,
+  STORYBOOK_CHANGE_NOTE_KEY,
   asElementId,
   commandSchema,
+  decisionImpactsFor,
   executeCommand,
+  storybookIndex,
   withUpgradePolicy,
   type BimElement,
   type Command,
@@ -147,5 +150,99 @@ describe("strict provenance on shared part type edits (#275)", () => {
   it("does not count placing another part of a governed type as a type edit", () => {
     const res = exec(governedModel(), { type: "place_part", partId: "P-4", typeId: "type:a", levelId: "L1", position: { x: 7000, y: 2000 }, mark: "P-4" });
     expect(res.ok).toBe(true);
+  });
+
+  it("does not let 50+ advisory change notes on an instance crowd out a governing lock on the shared type", () => {
+    // Lock on `type:a` (which sorts AFTER `P-1` alphabetically) plus 55 advisory `script.change_note`
+    // determinations on `P-1`: without removing the 50-result cap during enforcement, the 50 change notes
+    // would fill the page and get filtered out, letting the locked type edit slip through.
+    const els: BimElement[] = [
+      { id: asElementId("L1"), version: 1, authoredRev: {}, kind: "level", name: "Level 1", elevationMm: 0 } as unknown as BimElement,
+      { id: asElementId("type:a"), version: 1, authoredRev: {}, kind: "part_type", definition: unitType("Unit A") } as unknown as BimElement,
+      part("P-1", "type:a", 1000),
+    ];
+    let m: ModelState = {
+      modelId: "strict-cap-bypass",
+      revision: 1 as Revision,
+      elements: Object.fromEntries(els.map((e) => [e.id, e])),
+      connections: [],
+      settings: DEFAULT_SETTINGS,
+    };
+    m = run(m, {
+      type: "record_determination",
+      determinationId: "det-type-a-lock",
+      subject: { kind: "element", id: "type:a" },
+      key: "type_duty_lock",
+      value: "800 cfm",
+      reasoning: "Locked type rating.",
+      publicNote: "Type A locked at 800 cfm.",
+      privateNote: "INTERNAL-LOCK-NOTE",
+      decidedBy: "K. Engineer",
+      confidence: "high",
+    });
+    for (let i = 0; i < 55; i++) {
+      m = run(m, {
+        type: "record_determination",
+        determinationId: `det-note-${String(i).padStart(3, "0")}`,
+        subject: { kind: "element", id: "P-1" },
+        key: STORYBOOK_CHANGE_NOTE_KEY,
+        value: `Change note ${i}`,
+        reasoning: `Advisory note ${i}`,
+        publicNote: `Advisory note ${i}`,
+        decidedBy: "Script",
+        confidence: "medium",
+      });
+    }
+    m = run(m, { type: "set_strict_provenance", enabled: true });
+
+    const res = exec(m, { type: "set_parameters", id: "type:a", scope: "type", values: { rated_flow: 600 } });
+    expect(res.ok).toBe(false);
+    if (!res.ok) {
+      expect(res.error.code).toBe("forbidden");
+      expect(res.error.elementIds).toContain("det-type-a-lock");
+    }
+
+    // Also verify fail-closed default vs opt-in `includePrivateNotes` on kernel query surfaces.
+    expect(decisionImpactsFor(m, ["type:a"])[0]?.privateNote).toBeUndefined();
+    expect(decisionImpactsFor(m, ["type:a"], { includePrivateNotes: true })[0]?.privateNote).toBe("INTERNAL-LOCK-NOTE");
+    expect(storybookIndex(m, { subjectId: "type:a" }).entries[0]?.privateNote).toBeUndefined();
+    expect(storybookIndex(m, { subjectId: "type:a", includePrivateNotes: true }).entries[0]?.privateNote).toBe("INTERNAL-LOCK-NOTE");
+  });
+
+  it("handles thousands of instances of a shared type in linear time under strict provenance", () => {
+    const els: BimElement[] = [
+      { id: asElementId("L1"), version: 1, authoredRev: {}, kind: "level", name: "Level 1", elevationMm: 0 } as unknown as BimElement,
+      { id: asElementId("type:a"), version: 1, authoredRev: {}, kind: "part_type", definition: unitType("Unit A") } as unknown as BimElement,
+    ];
+    for (let i = 0; i < 4000; i++) {
+      els.push(part(`P-${i}`, "type:a", i * 100));
+    }
+    let m: ModelState = {
+      modelId: "strict-large-type",
+      revision: 1 as Revision,
+      elements: Object.fromEntries(els.map((e) => [e.id, e])),
+      connections: [],
+      settings: DEFAULT_SETTINGS,
+    };
+    m = run(m, {
+      type: "record_determination",
+      determinationId: "det-p3999-duty",
+      subject: { kind: "element", id: "P-3999" },
+      key: "duty_basis",
+      value: "800 cfm",
+      reasoning: "Locked last instance.",
+      publicNote: "800 cfm duty basis.",
+      decidedBy: "K. Engineer",
+      confidence: "high",
+    });
+    m = run(m, { type: "set_strict_provenance", enabled: true });
+
+    const started = Date.now();
+    const res = exec(m, { type: "set_parameters", id: "type:a", scope: "type", values: { rated_flow: 600 } });
+    const elapsedMs = Date.now() - started;
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.error.elementIds).toContain("det-p3999-duty");
+    // O(N) Set deduplication completes well under a second even under heavy CI load.
+    expect(elapsedMs).toBeLessThan(5000);
   });
 });

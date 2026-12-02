@@ -1317,7 +1317,7 @@ export interface ProposedEdit { readonly removedIds?: readonly string[]; readonl
 export interface StorybookEntry {
   readonly id: string; readonly subjectId: string; readonly key: string; readonly title: string; readonly value: string;
   readonly status: string; readonly decidedBy: string; readonly decidedAt: string; readonly hasPublicNote: boolean;
-  readonly publicNote?: string; readonly supersedes?: string; readonly supersededBy?: string;
+  readonly publicNote?: string; readonly privateNote?: string; readonly supersedes?: string; readonly supersededBy?: string;
 }
 export interface StorybookIndex {
   readonly strictProvenance: boolean; readonly activeCount: number; readonly supersededCount: number;
@@ -1325,7 +1325,7 @@ export interface StorybookIndex {
 }
 export interface DecisionImpactSummary {
   readonly kind: "determination" | "rule" | "requirement_state"; readonly id: string; readonly subjectId: string;
-  readonly key: string; readonly title: string; readonly status: string; readonly publicNote?: string;
+  readonly key: string; readonly title: string; readonly status: string; readonly publicNote?: string; readonly privateNote?: string;
 }
 export interface ScriptDetailImpact {
   readonly viewId: string; readonly viewName: string; readonly matchedElementIds: readonly string[];
@@ -1352,7 +1352,7 @@ export interface SupersedeDecisionInput {
 }
 export interface DecisionQueryFilter {
   readonly elementIds?: readonly string[]; readonly subjectId?: string; readonly key?: string;
-  readonly includeModelWide?: boolean; readonly limit?: number;
+  readonly includeModelWide?: boolean; readonly includePrivateNotes?: boolean; readonly limit?: number;
 }
 export interface ScriptWhyResult { readonly target: NodeRef; readonly requirements: RankedAnswer; readonly storybook: readonly StorybookEntry[] }
 export interface ScriptDependsOnResult {
