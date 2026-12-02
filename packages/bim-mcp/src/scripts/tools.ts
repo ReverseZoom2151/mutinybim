@@ -766,14 +766,14 @@ function searchHits(query: string) {
 
 /** The index an agent reads once per thread: short, with where each longer answer is. `keepsScripts`: this host names scripts by id. */
 const referenceIndex = (keepsScripts: boolean) => ({
-  start_here: 'Copy a whole example and change it: bim_script_reference({ example: "<name>" }). Read this index once per thread.',
+  start_here: 'Read this once. Start from bim_script_reference({ example: "<name>" }).',
   examples: KIT_EXAMPLES.map((x) => ({ name: x.name, title: x.title })),
-  workflow: "search a topic here → write the script → bim_check_output → bim_run_script (preview, saves nothing) → show the person → bim_apply_output or bim_save_part_type with apply_with.args unchanged (they Approve).",
+  workflow: "Find a recipe → write → bim_check_output → bim_run_script (preview only) → show the preview → send apply_with unchanged for approval.",
   ...(keepsScripts
     ? { send_once: `Send a script's text once. Every answer about it carries script_id: next send script: { id }, and to fix an error script: { id, replace: [{ old: "<exact text>", new: "<fixed text>" }] }. apply_with.args already names the id. Worked example: bim_script_reference({ topic: "${SENDING_SCRIPTS.name}" }).` }
     : {}),
-  read_more: 'search: a topic (the two best matches whole, the rest by name). topic: one function or recipe by its exact name, whole with its example. command: one ctx.edit command\'s fields. example: one whole script.',
-  prefer: "One script for a multi-step layout (connect N parts to a run, place and route equipment, a sheet per level) instead of many single tool calls: one preview, one Approve, one Undo.",
+  read_more: "search: two full matches plus names. topic: one worked recipe or function. command: exact edit fields. example: a whole script.",
+  prefer: "Use one script per layout: one preview, one approval, one Undo.",
   module: 'import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical } from "@permitzip/bim-script"; export default defineScript({ kind: "part" | "layout" | "route", reads, parameters, run(ctx, values) { ... } }). Import nothing else; no fetch, files, timers, Date or Math.random.',
   kit: kitByNamespace(),
   /** The jobs an engineer names, each with a worked example: read one with topic (topic: "Schedules") for its steps and script. */

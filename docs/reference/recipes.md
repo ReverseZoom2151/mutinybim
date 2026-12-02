@@ -481,6 +481,18 @@ Write valid `documents.schedule` columns and formula expressions on the first tr
 
 Uses: `documents.scheduleFields`, `documents.schedule`, `documents.scheduleRows`
 
+## Write and verify a local requirement rule
+
+Task: local rule and requirement state
+
+Use a model input such as measured room area in a project-specific rule, then record a person's review against the derived requirement.
+
+1. Use `bim_script_reference({ command: "add_local_rule" })` for the whole rule shape. The script's `reads` loads model records. The rule's `reads` names input keys such as `space.area`, `space.occupants` and `space.use`. Formulas write these as `{space.area}`; a `delivered` field takes the bare key.
+2. Use `appliesAt.anchors` to name the exact room. Put your own project basis in `citation` and type every quantity in `parameters` or `produces` with its unit.
+3. Find the derived requirement's id in `ctx.decisions.why(roomId).requirements.items`. After a named person confirms the check, use `set_requirement_state` with that id, `status: "verified"` and `by`. An override also needs the replacement value and the person's reason.
+
+Uses: `building.space`, `ctx.edit`, `ctx.decisions.why`, `ctx.note`
+
 ## Provenance, locked decisions and detail staleness
 
 Task: provenance and decisions
