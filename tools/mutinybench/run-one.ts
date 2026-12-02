@@ -2,7 +2,7 @@ import type { ModelState } from "@permitzip/bim-kernel";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { runAgent, type AgentExit } from "./agent-process";
-import { attributionOf, environmentFault, type Attribution, type EnvironmentFault } from "./attribution";
+import { agentServiceFault, attributionOf, environmentFault, type Attribution, type EnvironmentFault } from "./attribution";
 import { agentEnv, readAgentReport, renderCommand, renderPrompt, type AgentUsage, type AgentVars } from "./command";
 import { diffFingerprints, fingerprintModel, type ModelDiff } from "./fingerprint";
 import type { BenchRequest } from "./plan";
@@ -289,7 +289,7 @@ export async function runOne(options: RunOneOptions): Promise<RunSummary> {
   const report = readAgentReport({ stdout: exit?.stdout ?? "", replyFile: readIfThere(path.join(io, "reply.txt")), usageFile: readIfThere(path.join(io, "usage.json")) });
   const applyCalls = stats.calls.filter((c) => APPLY_TOOLS.includes(c.name));
   const saved = applyCalls.filter((c) => c.status === "saved").length;
-  const envFault = environment as EnvironmentFault | null;
+  const envFault = (environment as EnvironmentFault | null) ?? (fault === null && exit ? agentServiceFault(exit.stdout) : null);
   const attribution: Attribution = attributionOf({ harnessFault: fault !== null, environment: envFault !== null, timedOut: exit?.timed_out ?? false });
   const endedAt = new Date();
   let exitSummary: RunSummary["agent_exit"] = null;
@@ -336,7 +336,7 @@ export async function runOne(options: RunOneOptions): Promise<RunSummary> {
       timed_out: exit?.timed_out ?? false,
       exit_nonzero: exit !== null && !exit.timed_out && exit.code !== 0,
       harness_fault: fault !== null,
-      runner_down: envFault !== null,
+      runner_down: environment !== null,
     },
   };
   emit({ type: "run_end", t_ms: now(), attribution, reply: summary.reply, usage: summary.usage, flags: summary.flags });
