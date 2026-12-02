@@ -823,6 +823,46 @@ export interface FloorRoomCoverageAreas { readonly area: Measure; readonly regio
 export type FloorRoomCoverage =
   | { readonly status: "not_checked"; readonly slabId: string; readonly reason: string; readonly excluded: readonly FloorRoomCoverageExclusion[] }
   | { readonly status: "checked"; readonly scope: "supplied_rooms_only"; readonly slabId: string; readonly levelId: string; readonly checkedRoomIds: readonly string[]; readonly excluded: readonly FloorRoomCoverageExclusion[]; readonly floorArea: Measure; readonly coveredArea: Measure; readonly unclaimed: FloorRoomCoverageAreas; readonly overlap: FloorRoomCoverageAreas };
+export interface RoomAssemblySpec {
+  readonly spaceId: string;
+  readonly at: PlanPoint;
+  readonly floorSlabId?: string;
+  readonly ceilingId?: string;
+  readonly structureSlabId?: string;
+}
+export interface RoomAssemblyUnavailable {
+  readonly status: "unread" | "missing" | "not_requested" | "detached" | "not_checked" | "not_stored";
+  readonly sourceId?: string;
+  readonly reason: string;
+}
+export interface RoomAssemblyValue<T> { readonly status: "read"; readonly sourceId: string; readonly value: T }
+export type RoomAssemblySurface =
+  | RoomAssemblyUnavailable
+  | {
+      readonly status: "measured";
+      readonly sourceId: string;
+      readonly levelId: string;
+      readonly sourceKind: "slab" | "ceiling";
+      readonly relation: "section_context" | "authored_space_host";
+      readonly elevation: Measure;
+      readonly material: RoomAssemblyValue<string> | RoomAssemblyUnavailable;
+      readonly layerSet: RoomAssemblyValue<string> | RoomAssemblyUnavailable;
+    };
+export type RoomAssemblyReport =
+  | RoomAssemblyUnavailable
+  | {
+      readonly status: "read_at_point";
+      readonly spaceId: string;
+      readonly point: PlanPoint;
+      readonly planArea: RoomAssemblyValue<Measure>;
+      readonly levelDatum: RoomAssemblyValue<Measure>;
+      readonly statedCeilingHeight: RoomAssemblyValue<Measure> | RoomAssemblyUnavailable;
+      readonly statedSlabToSlabHeight: RoomAssemblyValue<Measure> | RoomAssemblyUnavailable;
+      readonly floorSlab: RoomAssemblySurface;
+      readonly ceiling: RoomAssemblySurface;
+      readonly structureSlab: RoomAssemblySurface;
+      readonly roomFinish: RoomAssemblyUnavailable;
+    };
 export interface SheetPoint { readonly x: Measure; readonly y: Measure }
 export type Dim = number | { param: string; scale?: number; add?: number } | { formula: string };
 export type Length = Measure | Dim;
