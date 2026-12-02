@@ -226,6 +226,12 @@ result changes nothing. An edit still needs approval through the normal
 `apply_with.args` flow. Once a pinned preview is approved, it won't rebase
 onto a newer model revision.
 
+For a model hosted by MutinyBIM, the **Approvals** page shows an applied edit
+and its revision only after the model server confirms that submission. An
+approval or an in-flight apply isn't a save. If a submission wasn't confirmed,
+check the model before asking the assistant to try again. A new preview at a
+different revision or with different output needs its own approval.
+
 ### A script is sent once
 
 An assistant pays for every character it sends and reads, on every step. So

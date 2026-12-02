@@ -1285,7 +1285,7 @@ export function registerBimScriptTools(server: McpServer, helpers: ScriptToolHel
         const [batch] = got.output.batches;
         if (!batch || got.output.batches.length !== 1) return json({ status: "refused", message: "One result lands as one undo step of at most 500 steps; split the work.", nothing_changed: true });
         const revision = run.slice.revision;
-        const declined = await gate(helpers, server, extra, editsProposal(args, got.output.label, got.change, pin, args.output_hash));
+        const declined = await gate(helpers, server, extra, editsProposal(args, got.output.label, got.change, pin));
         if (declined) return declined;
         return helpers.edit(SCRIPT_APPLY_TOOL, extra, args, args, (model) => {
           const lostPin = pin && checkAssistantSelection(pin, args.project_id, model);
@@ -1455,7 +1455,7 @@ async function applyOutsideOutput(helpers: ScriptToolHelpers, extra: unknown, ar
 }
 
 /** What the person is asked before a script result lands in the model. */
-function editsProposal(args: ModelArgs, label: string, change: ScriptChangeReport, pin?: AssistantSelectionContext, boundHash?: string): ApprovalProposal {
+function editsProposal(args: ApplyArgs, label: string, change: ScriptChangeReport, pin?: AssistantSelectionContext): ApprovalProposal {
   const s = change.summary;
   const reasons = [
     ...(pin ? [`Selection attached at Rev ${pin.revision} on ${pin.branch_id ?? "Main"} (${pin.element_ids.length} selected). This is the preview, not a saved change.`] : []),
@@ -1468,7 +1468,7 @@ function editsProposal(args: ModelArgs, label: string, change: ScriptChangeRepor
     summary: `land "${label}" in model ${args.model_id} as one undo step: ${s.creates} new, ${s.edits} changed, ${s.deletes} deleted`,
     tier: change.tier.tier,
     ...(reasons.length > 0 ? { reasons } : {}),
-    ...(pin && boundHash ? { previewBinding: boundHash } : {}),
+    previewBinding: `${args.base_revision}:${args.output_hash}`,
   };
 }
 

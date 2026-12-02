@@ -1,5 +1,5 @@
 import type { Interest } from "@permitzip/bim-kernel";
-import { AgentSession, PROTOCOL_FEATURES, agentActor } from "@permitzip/bim-sync";
+import { AgentSession, PROTOCOL_FEATURES, agentActor, type AgentEditResult } from "@permitzip/bim-sync";
 import { editResultBody, explain, failure, text } from "../answers";
 import { editIdempotencyKey, type ResolveBimCaller } from "../caller";
 import { approvalIoFromRequest, type ApprovalGate } from "../approvals";
@@ -19,6 +19,8 @@ export interface LocalModelAccessOptions {
   readonly partGeometry?: (session: AgentSession) => Promise<void>;
   /** Asked before every edit an add-on pack sends through the caller (absent: edits land as sent). */
   readonly approvals?: ApprovalGate;
+  /** Receives the answer for the submitted command, matched by its idempotency key before it becomes tool text. */
+  readonly onEditResult?: (tool: string, modelId: string, result: AgentEditResult) => void;
   /** The agent's name on its changes and in the editor's list of who is here (default "Local agent"). */
   readonly agentName?: string;
 }
@@ -72,6 +74,7 @@ export function localModelAccess(options: LocalModelAccessOptions): ModelAccess 
               return text({ status: "refused", code: "selection_context_unsupported", message: "This model server cannot apply an edit pinned to a saved revision yet. Nothing changed.", nothing_changed: true });
             }
             const result = await s.edit(built.command, { idempotencyKey, baseRevision: base });
+            options.onEditResult?.(tool, args.model_id, result);
             return text({ ...editResultBody(result, args.model_id), command: built.command.type });
           },
         );

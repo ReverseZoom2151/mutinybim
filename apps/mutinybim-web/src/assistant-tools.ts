@@ -41,7 +41,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { ElicitResultSchema, isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
 import { canonicalJson, parseBranchModelId, type Command } from "@permitzip/bim-kernel";
-import { approvalIoFromRequest, createBimToolServer, familySlug, LOCAL_SCHEMAS, PACK_CONTROL_TOOL, parseKeptScript, readKeptScript, type ApprovalGate, type CoreSchemas, type BimToolHost, type ResolveBimCaller, type ScriptPreviewStore, type ScriptRunnerHost, type ToolCallWrapper } from "@permitzip/bim-mcp";
+import { approvalIoFromRequest, createBimToolServer, familySlug, LOCAL_SCHEMAS, PACK_CONTROL_TOOL, SCRIPT_APPLY_TOOL, parseKeptScript, readKeptScript, type ApprovalGate, type CoreSchemas, type BimToolHost, type ResolveBimCaller, type ScriptPreviewStore, type ScriptRunnerHost, type ToolCallWrapper } from "@permitzip/bim-mcp";
 import { localCaller, localModelAccess, MemoryScriptLibrary, type LocalModelServer } from "@permitzip/bim-mcp/local";
 import { localToolPacks } from "@permitzip/bim-mcp-packs";
 import type { DrawingSetFilesFor } from "@permitzip/bim-mcp-packs/drawings/capabilities";
@@ -208,12 +208,18 @@ function commandDetails(command: Command): string[] {
   return [text.length > 1500 ? `${text.slice(0, 1500)}…` : text];
 }
 
-/** Requests the person approved on the approvals page while the tool call now running waited; settled when that call ends. */
-const approvedInCall = new AsyncLocalStorage<Set<string>>();
+type ApprovalReceipt = { readonly kind: "script" | "direct"; readonly modelId: string };
+interface ApprovedToolCall {
+  readonly approvals: Map<string, ApprovalReceipt | null>;
+  readonly scriptEdits: { readonly modelId: string; readonly result: AgentEditResult }[];
+}
+/** Keep approvals and native authority answers from exactly this tool call together. */
+const approvedInCall = new AsyncLocalStorage<ApprovedToolCall>();
+const UNCONFIRMED_WORDS = "Approved, but the model server hasn't confirmed the save. Check the model before asking again.";
 
 const NOT_APPLIED_STATUSES = new Set(["refused", "conflict", "not_approved", "stale_preview", "has_issues", "stopped", "not_saved_yet"]);
 
-/** Why a tool call's answer says nothing landed, or null when it landed. */
+/** A known negative answer. No error in a tool answer isn't a save confirmation. */
 function notApplied(result: unknown): { readonly reason: string; readonly unconfirmed?: true } | null {
   if (typeof result !== "object" || result === null) return null;
   const answer = result as { readonly content?: readonly { type: string; text?: string }[]; readonly isError?: boolean };
@@ -236,13 +242,13 @@ function notApplied(result: unknown): { readonly reason: string; readonly unconf
 }
 
 function editOutcome(result: AgentEditResult): LandingOutcome {
-  return { applied: result.status === "saved" || result.status === "not_saved_yet", words: editWords(result) };
+  return { applied: result.status === "saved", words: editWords(result) };
 }
 
 function editWords(result: AgentEditResult): string {
   if (result.status === "saved") return `Approved and applied (model revision ${result.revision}).`;
   if (result.status === "conflict") return `Approved, but someone changed the same part of the model first (${result.message}). Nothing changed; ask your assistant again.`;
-  if (result.status === "not_saved_yet") return `Approved, but the model server hasn't confirmed it yet (${result.message}).`;
+  if (result.status === "not_saved_yet") return UNCONFIRMED_WORDS;
   return `Approved, but the model refused it: ${result.message}`;
 }
 
@@ -412,7 +418,7 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
    * otherwise the approvals page (shown by the assistant as a link when it
    * can open links), waiting a little under a minute.
    */
-  async function askPerson(server: McpServer, extraValue: unknown, person: UserRow, clientName: string, spec: { readonly modelId: string; readonly modelName: string; readonly summary: string; readonly details: readonly string[]; readonly kind: PendingApproval["kind"]; readonly key: string | null; readonly includeDetailsInPrompt?: boolean }): Promise<{ readonly answer: "approved"; readonly item?: PendingApproval } | { readonly answer: "declined" } | { readonly answer: "waiting"; readonly item: PendingApproval }> {
+  async function askPerson(server: McpServer, extraValue: unknown, person: UserRow, clientName: string, spec: { readonly modelId: string; readonly modelName: string; readonly summary: string; readonly details: readonly string[]; readonly kind: PendingApproval["kind"]; readonly key: string | null; readonly includeDetailsInPrompt?: boolean; readonly receipt?: ApprovalReceipt }): Promise<{ readonly answer: "approved"; readonly item?: PendingApproval } | { readonly answer: "declined" } | { readonly answer: "waiting"; readonly item: PendingApproval }> {
     const extra = asExtra(extraValue);
     const elicitation = server.server.getClientCapabilities()?.elicitation;
     const canForm = Boolean(elicitation) && (Boolean(elicitation?.form) || !elicitation?.url);
@@ -450,10 +456,10 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
     if (answer === "timeout") return { answer: "waiting", item };
     if (answer === "declined") return { answer: "declined" };
     const inCall = approvedInCall.getStore();
-    if (inCall) inCall.add(item.id);
+    if (inCall) inCall.approvals.set(item.id, spec.receipt ?? null);
     else {
       console.warn("[mutinybim-web] a change was approved outside a tool call, so its end can't be followed", { userId: person.id });
-      await approvals.settle(person.id, item.id, true, "Approved. Your assistant went on to apply it.");
+      await approvals.settle(person.id, item.id, false, UNCONFIRMED_WORDS);
     }
     return { answer: "approved", item };
   }
@@ -488,7 +494,12 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
     const actorId = agentActorId(person.id, runId);
     const modelServer = personModelServer(person, actorId, ownModelIds);
     const access = { server: modelServer, person: person.id, runId, agentName: grant.clientName };
-    const models = localModelAccess(access);
+    const models = localModelAccess({
+      ...access,
+      onEditResult(tool, modelId, result) {
+        if (tool === SCRIPT_APPLY_TOOL) approvedInCall.getStore()?.scriptEdits.push({ modelId, result });
+      },
+    });
     const baseCaller = localCaller(access);
     const library = new MemoryScriptLibrary(person.id);
     const accessTo = (modelId: string): Promise<{ readonly model: ModelRow; readonly access: ModelAccess } | null> => db.accessTo(person.id, baseModelOf(modelId));
@@ -512,7 +523,7 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
             const no = (code: string, message: string): AgentEditResult => ({ status: "refused", code, message: message.replace(/,? so nothing was changed/, "").replace(/\.$/, ""), elementIds: [], latestRevision: session.revision() });
             if (!now) return no("forbidden", NOT_YOURS);
             if (now.access === "view") return no("forbidden", viewOnlyWords(now.model.name));
-            const asked = await askPerson(server(), extra, person, grant.clientName, { modelId, modelName: now.model.name, summary: commandSummary(command), details: commandDetails(command), kind: "edit", key: null });
+            const asked = await askPerson(server(), extra, person, grant.clientName, { modelId, modelName: now.model.name, summary: commandSummary(command), details: commandDetails(command), kind: "edit", key: null, receipt: { kind: "direct", modelId } });
             if (asked.answer === "approved") {
               const result = await send(command, opts);
               if (asked.item) {
@@ -541,13 +552,14 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
         if (found?.access === "view") return { approved: false, message: `Not applied: ${viewOnlyWords(found.model.name)}` };
         const where = found ? found.model.name : LIBRARY_NAME;
         const key = createHash("sha256").update(canonicalJson({ tool: proposal.tool, modelId, summary: proposal.summary, reasons: proposal.reasons ?? [], ...(proposal.previewBinding ? { previewBinding: proposal.previewBinding } : {}) })).digest("hex");
-        const inCall = proposal.previewBinding ? approvedInCall.getStore() : undefined;
-        const retry = await approvals.takeApprovedRetry(person.id, key, inCall !== undefined);
+        const receipt: ApprovalReceipt | undefined = proposal.tool === SCRIPT_APPLY_TOOL ? { kind: "script", modelId } : undefined;
+        const inCall = approvedInCall.getStore();
+        const retry = inCall ? await approvals.takeApprovedRetry(person.id, key) : null;
         if (retry) {
-          inCall?.add(retry.id);
+          inCall?.approvals.set(retry.id, receipt ?? null);
           return { approved: true, by: "person" };
         }
-        const asked = await askPerson(server(), extra, person, grant.clientName, { modelId, modelName: where, summary: proposal.summary, details: proposal.reasons ?? [], kind: "retry", key, includeDetailsInPrompt: Boolean(proposal.previewBinding) });
+        const asked = await askPerson(server(), extra, person, grant.clientName, { modelId, modelName: where, summary: proposal.summary, details: proposal.reasons ?? [], kind: "retry", key, includeDetailsInPrompt: Boolean(proposal.previewBinding), receipt });
         if (asked.answer === "approved") return { approved: true, by: "person" };
         if (asked.answer === "declined") return { approved: false, message: `Not applied: ${person.display_name} declined it. Nothing changed.` };
         return { approved: false, message: `Not applied yet: waiting for ${person.display_name} to approve it at ${origin}/approvals/${asked.item.id}. Tell them to open that link and press Approve, then send exactly the same request again. Nothing changed.` };
@@ -697,24 +709,27 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
     // Not every assistant shows its model the instructions above, so the model list is also one call away.
     const withModelList: ToolCallWrapper = (name, next) => {
       const routed = linkedTool ? linkedTool(name, next) : next;
-      // A change approved on the approvals page while this call waited is marked applied (or not) when the call ends.
+      // Native model edits only get a save receipt from the command's own authority answer.
       const inner = async (args: unknown, extra: unknown): Promise<unknown> => {
-        const approved = new Set<string>();
+        const call: ApprovedToolCall = { approvals: new Map(), scriptEdits: [] };
         const settle = async (why: ReturnType<typeof notApplied>) => {
-          const words = why === null
-            ? "Approved and applied by your assistant."
-            : why.unconfirmed
-              ? "Approved, but the model server hasn't confirmed it yet. Check the model before asking again."
-              : `Approved, but it wasn't applied: ${why.reason.replace(/\.$/, "")}. Ask your assistant again.`;
-          for (const id of approved) await approvals.settle(person.id, id, why === null, words);
+          for (const [id, receipt] of call.approvals) {
+            const [edit] = call.scriptEdits;
+            const ended = receipt?.kind === "script" && call.scriptEdits.length === 1 && edit?.modelId === receipt.modelId ? editOutcome(edit.result) : null;
+            // Direct edits already settle by the exact command; if that threw, its save is unconfirmed.
+            if (ended) await approvals.settle(person.id, id, ended.applied, ended.words);
+            else if (receipt?.kind === "direct" || why?.unconfirmed || (receipt && !why)) await approvals.settle(person.id, id, false, UNCONFIRMED_WORDS);
+            else if (why) await approvals.settle(person.id, id, false, `Approved, but it wasn't applied: ${why.reason.replace(/\.$/, "")}. Ask your assistant again.`);
+            else await approvals.settle(person.id, id, true, "Approved and applied by your assistant.");
+          }
         };
         try {
-          const result: unknown = await approvedInCall.run(approved, () => (routed as (a: unknown, e: unknown) => unknown)(args, extra));
+          const result: unknown = await approvedInCall.run(call, () => (routed as (a: unknown, e: unknown) => unknown)(args, extra));
           await settle(notApplied(result));
           return result;
         } catch (err) {
-          if (approved.size > 0) console.error("[mutinybim-web] a tool call failed after its change was approved", { tool: name, userId: person.id, err });
-          await settle({ reason: err instanceof Error ? err.message : String(err) });
+          if (call.approvals.size > 0) console.error("[mutinybim-web] a tool call failed after its change was approved", { tool: name, userId: person.id, err });
+          await settle({ reason: err instanceof Error ? err.message : String(err), unconfirmed: true });
           throw err;
         }
       };

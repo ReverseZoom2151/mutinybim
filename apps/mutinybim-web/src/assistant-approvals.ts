@@ -239,7 +239,7 @@ export class ApprovalBook {
         next = await this.save({ ...item, state: ended.applied ? "landed" : "failed", outcome: ended.words, landing: null });
       } catch (err) {
         console.error("[mutinybim-web] an approved change couldn't be applied", { id, err });
-        next = await this.save({ ...item, state: "failed", outcome: `Approved, but it couldn't be applied: ${err instanceof Error ? err.message : String(err)}. Nothing changed; ask your assistant again.`, landing: null });
+        next = await this.save({ ...item, state: "failed", outcome: "Approved, but the save wasn't confirmed. Check the model before asking again.", landing: null });
       }
     } else {
       next = await this.save({ ...item, state: "approved", outcome: "Approved. Tell your assistant to send it again; it lands then." });
@@ -264,18 +264,12 @@ export class ApprovalBook {
   }
 
   /** A retry of a request the person already approved on the page: used once. */
-  async takeApprovedRetry(userId: string, key: string, followLanding = false): Promise<PendingApproval | null> {
+  async takeApprovedRetry(userId: string, key: string): Promise<PendingApproval | null> {
     for (const item of await this.of(userId)) {
       // One the assistant's waiting call is applying right now is not a retry to take: it would land twice.
       if (item.kind === "retry" && item.key === key && item.state === "approved" && !this.applying.has(item.id)) {
-        if (followLanding) {
-          // A pinned preview can still race another edit after it was approved.
-          // Consume the approval now, but say it landed only when the model confirms it.
-          this.applying.add(item.id);
-        } else {
-          await this.save({ ...item, state: "landed", outcome: "Approved and sent again by your assistant." });
-          this.changed(userId);
-        }
+        // Consume it now, but an approved retry isn't a save confirmation.
+        this.applying.add(item.id);
         return item;
       }
     }

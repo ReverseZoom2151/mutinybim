@@ -1449,7 +1449,7 @@ const APPROVAL_STATE_WORDS: Record<PendingApproval["state"], string> = {
   approved: "Approved, not applied yet",
   declined: "Declined",
   landed: "Applied",
-  failed: "Couldn't apply",
+  failed: "Save not confirmed",
   expired: "Dropped",
 };
 
