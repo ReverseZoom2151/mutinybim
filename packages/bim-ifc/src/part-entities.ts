@@ -37,72 +37,87 @@ const row = (entity: string, predefinedType = "USERDEFINED"): PartEntity => ({ e
 const WATER_HEATER = row("IfcBoiler", "WATER");
 
 /** Plumbing fixtures, by starter connection type. */
-const FIXTURES: Readonly<Record<string, PartEntity>> = {
-  "WC-FT": row("IfcSanitaryTerminal", "TOILETPAN"),
-  "WC-FV": row("IfcSanitaryTerminal", "TOILETPAN"),
-  UR: row("IfcSanitaryTerminal", "URINAL"),
-  LAV: row("IfcSanitaryTerminal", "WASHHANDBASIN"),
-  HS: row("IfcSanitaryTerminal", "WASHHANDBASIN"),
-  SK1: row("IfcSanitaryTerminal", "SINK"),
-  SK2: row("IfcSanitaryTerminal", "SINK"),
-  SK3: row("IfcSanitaryTerminal", "SINK"),
-  MS: row("IfcSanitaryTerminal", "SINK"),
-  DF: row("IfcSanitaryTerminal", "SANITARYFOUNTAIN"),
-  // A hose bibb is a faucet (`IfcValve` `FAUCET`), but a valve comes back as a pipe accessory: kept a fixture (?).
-  HB: row("IfcSanitaryTerminal"),
-  // A floor drain has its trap below it; a floor sink and a trench drain discharge to a separate one (?).
-  FD: row("IfcWasteTerminal", "FLOORTRAP"),
-  FS: row("IfcWasteTerminal", "FLOORWASTE"),
-  TD: row("IfcWasteTerminal", "FLOORWASTE"),
-  DW: row("IfcElectricAppliance", "DISHWASHER"),
-  IM: row("IfcElectricAppliance"),
-  "WH-T": WATER_HEATER,
-  "WH-E": WATER_HEATER,
-  "WH-GT": WATER_HEATER,
-  "WH-ET": WATER_HEATER,
-  // Gas cooking appliances: IFC has no gas appliance; a burner converts fuel to heat (?).
-  "G-RANGE": row("IfcBurner"),
-  "G-FRYER": row("IfcBurner"),
-  "G-GRILL": row("IfcBurner"),
-};
+const FIXTURES: ReadonlyMap<string, PartEntity> = new Map(
+  Object.entries({
+    "WC-FT": row("IfcSanitaryTerminal", "TOILETPAN"),
+    "WC-FV": row("IfcSanitaryTerminal", "TOILETPAN"),
+    UR: row("IfcSanitaryTerminal", "URINAL"),
+    LAV: row("IfcSanitaryTerminal", "WASHHANDBASIN"),
+    HS: row("IfcSanitaryTerminal", "WASHHANDBASIN"),
+    SK1: row("IfcSanitaryTerminal", "SINK"),
+    SK2: row("IfcSanitaryTerminal", "SINK"),
+    SK3: row("IfcSanitaryTerminal", "SINK"),
+    MS: row("IfcSanitaryTerminal", "SINK"),
+    DF: row("IfcSanitaryTerminal", "SANITARYFOUNTAIN"),
+    // A hose bibb is a faucet (`IfcValve` `FAUCET`), but a valve comes back as a pipe accessory: kept a fixture (?).
+    HB: row("IfcSanitaryTerminal"),
+    // A floor drain has its trap below it; a floor sink and a trench drain discharge to a separate one (?).
+    FD: row("IfcWasteTerminal", "FLOORTRAP"),
+    FS: row("IfcWasteTerminal", "FLOORWASTE"),
+    TD: row("IfcWasteTerminal", "FLOORWASTE"),
+    DW: row("IfcElectricAppliance", "DISHWASHER"),
+    IM: row("IfcElectricAppliance"),
+    "WH-T": WATER_HEATER,
+    "WH-E": WATER_HEATER,
+    "WH-GT": WATER_HEATER,
+    "WH-ET": WATER_HEATER,
+    // Gas cooking appliances: IFC has no gas appliance; a burner converts fuel to heat (?).
+    "G-RANGE": row("IfcBurner"),
+    "G-FRYER": row("IfcBurner"),
+    "G-GRILL": row("IfcBurner"),
+  }),
+);
 
 /** Pipe accessories, by starter connection type. */
-const ACCESSORIES: Readonly<Record<string, PartEntity>> = {
-  MTR: row("IfcFlowMeter", "WATERMETER"),
-  GM: row("IfcFlowMeter", "GASMETER"),
-  RP: row("IfcPump", "CIRCULATOR"),
-  BP: row("IfcPump"),
-  SP: row("IfcPump", "SUMPPUMP"),
-  ET: row("IfcTank", "EXPANSION"),
-  BT: row("IfcTank", "STORAGE"),
-  GI: row("IfcInterceptor", "GREASE"),
-  RD: row("IfcWasteTerminal", "ROOFDRAIN"),
-  ORD: row("IfcWasteTerminal", "ROOFDRAIN"),
-  // The open end of a vent stack above the roof (?).
-  VTR: row("IfcStackTerminal"),
-  // A softener treats water by ion exchange; the closest filter type (?).
-  WS: row("IfcFilter", "WATERFILTER"),
-  CN: row("IfcFilter"),
-  // Backflow preventers: two checks in series; an RPZ adds a relief port between them (?).
-  RPZ: row("IfcValve", "DOUBLECHECK"),
-  DCVA: row("IfcValve", "DOUBLECHECK"),
-  PVB: row("IfcValve", "ANTIVACUUM"),
-  PRV: row("IfcValve", "PRESSUREREDUCING"),
-  GR: row("IfcValve", "PRESSUREREDUCING"),
-  TMV: row("IfcValve", "MIXING"),
-};
+const ACCESSORIES: ReadonlyMap<string, PartEntity> = new Map(
+  Object.entries({
+    MTR: row("IfcFlowMeter", "WATERMETER"),
+    GM: row("IfcFlowMeter", "GASMETER"),
+    RP: row("IfcPump", "CIRCULATOR"),
+    BP: row("IfcPump"),
+    SP: row("IfcPump", "SUMPPUMP"),
+    ET: row("IfcTank", "EXPANSION"),
+    BT: row("IfcTank", "STORAGE"),
+    GI: row("IfcInterceptor", "GREASE"),
+    RD: row("IfcWasteTerminal", "ROOFDRAIN"),
+    ORD: row("IfcWasteTerminal", "ROOFDRAIN"),
+    // The open end of a vent stack above the roof (?).
+    VTR: row("IfcStackTerminal"),
+    // A softener treats water by ion exchange; the closest filter type (?).
+    WS: row("IfcFilter", "WATERFILTER"),
+    CN: row("IfcFilter"),
+    // Backflow preventers: two checks in series; an RPZ adds a relief port between them (?).
+    RPZ: row("IfcValve", "DOUBLECHECK"),
+    DCVA: row("IfcValve", "DOUBLECHECK"),
+    PVB: row("IfcValve", "ANTIVACUUM"),
+    PRV: row("IfcValve", "PRESSUREREDUCING"),
+    GR: row("IfcValve", "PRESSUREREDUCING"),
+    TMV: row("IfcValve", "MIXING"),
+  }),
+);
 
 /** Pipe accessories, by drainage role. */
-const DRAINAGE: Readonly<Record<string, PartEntity>> = {
-  sewage_pump: row("IfcPump", "SUBMERSIBLEPUMP"),
-  backwater_valve: row("IfcValve", "CHECK"),
-};
+const DRAINAGE: ReadonlyMap<string, PartEntity> = new Map(
+  Object.entries({
+    sewage_pump: row("IfcPump", "SUBMERSIBLEPUMP"),
+    backwater_valve: row("IfcValve", "CHECK"),
+  }),
+);
+
+interface HomeSpec {
+  readonly entity: string;
+  readonly byConnectionType: ReadonlyMap<string, PartEntity>;
+  readonly byDrainageRole: ReadonlyMap<string, PartEntity>;
+  readonly heater: PartEntity | null;
+}
+
+const NO_ROWS: ReadonlyMap<string, PartEntity> = new Map();
 
 /** The category homes this reads under (upper case), with what places a part there. */
-const HOMES: Readonly<Record<string, { readonly entity: string; readonly byConnectionType: Readonly<Record<string, PartEntity>>; readonly byDrainageRole: Readonly<Record<string, PartEntity>>; readonly heater: PartEntity | null }>> = {
-  IFCSANITARYTERMINAL: { entity: "IfcSanitaryTerminal", byConnectionType: FIXTURES, byDrainageRole: {}, heater: WATER_HEATER },
-  IFCVALVE: { entity: "IfcValve", byConnectionType: ACCESSORIES, byDrainageRole: DRAINAGE, heater: null },
-};
+const HOMES: ReadonlyMap<string, HomeSpec> = new Map([
+  ["IFCSANITARYTERMINAL", { entity: "IfcSanitaryTerminal", byConnectionType: FIXTURES, byDrainageRole: NO_ROWS, heater: WATER_HEATER }],
+  ["IFCVALVE", { entity: "IfcValve", byConnectionType: ACCESSORIES, byDrainageRole: DRAINAGE, heater: null }],
+]);
 
 const text = (v: ParamValue | undefined): string | null => (typeof v === "string" && v.trim() !== "" ? v.trim() : null);
 
@@ -111,19 +126,19 @@ const text = (v: ParamValue | undefined): string | null => (typeof v === "string
  * written as; null when its class's entity isn't one this reads under.
  */
 export function partEntity(home: string, typeValues: Readonly<Record<string, ParamValue>>): PartEntity | null {
-  const at = HOMES[home.toUpperCase()];
+  const at = HOMES.get(home.toUpperCase());
   if (!at) return null;
   if (at.heater && text(typeValues.heater_kind)) return at.heater;
   const role = text(typeValues.drainage_role);
-  const byRole = role ? at.byDrainageRole[role] : undefined;
+  const byRole = role ? at.byDrainageRole.get(role) : undefined;
   if (byRole) return byRole;
   const designator = text(typeValues.default_connection_type);
-  return (designator ? at.byConnectionType[designator] : undefined) ?? row(at.entity);
+  return (designator ? at.byConnectionType.get(designator) : undefined) ?? row(at.entity);
 }
 
 const homesOf = new Map<string, Array<{ readonly home: string; readonly predefinedType: string }>>();
-for (const at of Object.values(HOMES)) {
-  for (const r of [...Object.values(at.byConnectionType), ...Object.values(at.byDrainageRole), ...(at.heater ? [at.heater] : [])]) {
+for (const at of HOMES.values()) {
+  for (const r of [...at.byConnectionType.values(), ...at.byDrainageRole.values(), ...(at.heater ? [at.heater] : [])]) {
     if (r.entity === at.entity) continue;
     const key = r.entity.toUpperCase();
     const list = homesOf.get(key) ?? [];

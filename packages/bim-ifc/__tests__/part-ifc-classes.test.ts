@@ -132,6 +132,50 @@ describe("a part is written as what it is (#258 item 6)", () => {
     expect(new Set(types.map((t) => t.type))).toEqual(new Set(Object.values(EXPECTED).map(([entity]) => `${entity.toUpperCase()}TYPE`)));
     expect(out.report.warnings.filter((w) => /is not a .* type/.test(w))).toEqual([]);
   });
+
+  it("falls back to USERDEFINED for unrecognized prototype-key values without dropping the part", () => {
+    const sampleAccessory = library.find((row) => row.entry.definition.category === "pipe_accessory");
+    const sampleFixture = library.find((row) => row.entry.definition.category === "plumbing_fixture");
+    if (!sampleAccessory || !sampleFixture) throw new Error("expected sample plumbing part types");
+    const cases: Array<{ id: string; baseDef: typeof sampleAccessory.entry.definition; familyName: string; typeValues: Record<string, string>; expectedEntity: string }> = [
+      { id: "proto-conn-ctor", baseDef: sampleAccessory.entry.definition, familyName: "Firm Valve Constructor", typeValues: { default_connection_type: "constructor" }, expectedEntity: "IfcValve" },
+      { id: "proto-conn-dunder", baseDef: sampleAccessory.entry.definition, familyName: "Firm Valve Proto", typeValues: { default_connection_type: "__proto__" }, expectedEntity: "IfcValve" },
+      { id: "proto-role-ctor", baseDef: sampleAccessory.entry.definition, familyName: "Firm Drainage Constructor", typeValues: { drainage_role: "constructor" }, expectedEntity: "IfcValve" },
+      { id: "proto-role-tostring", baseDef: sampleAccessory.entry.definition, familyName: "Firm Drainage ToString", typeValues: { drainage_role: "toString" }, expectedEntity: "IfcValve" },
+      { id: "proto-fixture-ctor", baseDef: sampleFixture.entry.definition, familyName: "Firm Fixture Constructor", typeValues: { default_connection_type: "constructor" }, expectedEntity: "IfcSanitaryTerminal" },
+      { id: "proto-fixture-dunder", baseDef: sampleFixture.entry.definition, familyName: "Firm Fixture Proto", typeValues: { default_connection_type: "__proto__" }, expectedEntity: "IfcSanitaryTerminal" },
+    ];
+    const protoRecords: BimElement[] = cases.flatMap((c, i) => [
+      {
+        ...base,
+        id: asElementId(`pt-${c.id}`),
+        kind: "part_type",
+        definition: { ...c.baseDef, familyName: c.familyName, typeValues: c.typeValues },
+      },
+      {
+        ...base,
+        id: asElementId(c.id),
+        kind: "part",
+        typeId: asElementId(`pt-${c.id}`),
+        levelId: asElementId("lvl-1"),
+        position: { x: 1000 * i, y: 0 },
+        offsetMm: 0,
+        rotationDeg: 0,
+        mark: `F-${i}`,
+        values: {},
+      },
+    ] as BimElement[]);
+    const protoOut = exportIfc({ model: syntheticModel(protoRecords), project: PROJECT, timeStamp: TIME_STAMP });
+    const protoFile = readStep(protoOut.text);
+    expect(protoOut.report.warnings.filter((w) => w.includes("left out of the file"))).toEqual([]);
+    for (const c of cases) {
+      expect(written(protoFile, guidOf(c.id))).toEqual({
+        entity: c.expectedEntity,
+        predefinedType: "USERDEFINED",
+        objectType: c.familyName,
+      });
+    }
+  });
 });
 
 describe("our own export brings every part back as the class it had", () => {
