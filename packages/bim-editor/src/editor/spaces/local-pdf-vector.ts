@@ -1,0 +1,93 @@
+import type { Vec2 } from '@permitzip/bim-kernel'
+import type { PDFPageProxy } from 'pdfjs-dist'
+import { inspectVerifiedLocalPdf, openBrowserLocalPdf, type LocalPdfNotRead, type LocalPdfPin, type LocalPdfTask } from './verified-local-pdf'
+
+// PDF.js does not publish the inner draw-op encoding. Fail closed if its exact
+// version changes, and keep the real-document fixture alongside the adapter.
+const PACKED_PATH_PDFJS_VERSION = '6.5.438'
+const DRAW_MOVE_TO = 0
+const DRAW_LINE_TO = 1
+const MAX_DRAWING_OPERATORS = 128
+
+type VectorPage = Pick<PDFPageProxy, 'view' | 'rotate' | 'userUnit' | 'getOperatorList'>
+type DrawingOps = Pick<typeof import('pdfjs-dist').OPS, 'save' | 'restore' | 'setLineWidth' | 'setStrokeRGBColor' | 'constructPath' | 'stroke'>
+interface LocalVectorPage {
+  readonly page: VectorPage
+  readonly version: string
+  readonly ops: DrawingOps
+  readonly disableAnnotations: number
+}
+type OpenVectorPdf = (bytes: Uint8Array<ArrayBuffer>) => Promise<LocalPdfTask<LocalVectorPage>>
+export interface VectorTraceSuggestion {
+  readonly coverage: 'suggestion'
+  readonly pin: LocalPdfPin
+  readonly pageSize: Vec2
+  readonly points: readonly [Vec2, Vec2]
+}
+type TraceRead = LocalPdfNotRead | VectorTraceSuggestion |
+  { readonly coverage: 'no-suggestion' | 'unsupported' | 'partial'; readonly pin: LocalPdfPin; readonly reason: string }
+
+const openBrowserVectorPdf: OpenVectorPdf = async (bytes) => {
+  const { pdfjs, task } = await openBrowserLocalPdf(bytes)
+  return {
+    destroy: () => task.destroy(),
+    promise: task.promise.then((doc) => ({
+      numPages: doc.numPages,
+      getPage: async (page: number) => ({
+        page: await doc.getPage(page), version: pdfjs.version, ops: pdfjs.OPS, disableAnnotations: pdfjs.AnnotationMode.DISABLE,
+      }),
+    })),
+  }
+}
+
+function straightStroke(args: unknown, stroke: number, pageSize: Vec2): readonly [Vec2, Vec2] | undefined {
+  // v6.5.438 getOperatorList: [paintOp, [packedDrawOps], exactPathBounds].
+  if (!Array.isArray(args) || args.length !== 3 || args[0] !== stroke || !Array.isArray(args[1]) || args[1].length !== 1) return
+  const data = args[1][0], bounds = args[2]
+  if (!(data instanceof Float32Array) || !(bounds instanceof Float32Array) || bounds.length !== 4 || data.length !== 6 ||
+      data[0] !== DRAW_MOVE_TO || data[3] !== DRAW_LINE_TO) return
+  const a = { x: data[1]!, y: data[2]! }, b = { x: data[4]!, y: data[5]! }
+  if ([a, b].some(({ x, y }) => !Number.isFinite(x) || !Number.isFinite(y) || x < 0 || y < 0 || x > pageSize.x || y > pageSize.y) ||
+      (a.x === b.x && a.y === b.y)) return
+  const expected = [Math.min(a.x, b.x), Math.min(a.y, b.y), Math.max(a.x, b.x), Math.max(a.y, b.y)]
+  if (!bounds.every((v, i) => v === expected[i])) return
+  return [a, b]
+}
+
+/** One ordinary black page-content stroke. Not recognition of parts, symbols, outlines or fill. */
+export function readLocalPdfVector(
+  file: Pick<File, 'size' | 'arrayBuffer'>, pin: LocalPdfPin, signal: AbortSignal, open: OpenVectorPdf = openBrowserVectorPdf,
+): Promise<TraceRead> {
+  return inspectVerifiedLocalPdf<LocalVectorPage, TraceRead>(file, pin, signal, open, async ({ page, version, ops, disableAnnotations }, active) => {
+    const report = (coverage: 'no-suggestion' | 'unsupported' | 'partial', reason: string): TraceRead => ({ coverage, reason, pin })
+    if (version !== PACKED_PATH_PDFJS_VERSION) return report('unsupported', 'This PDF reader version does not have a verified vector trace adapter.')
+    const [left, bottom, width, height] = page.view
+    if (page.view.length !== 4 || left !== 0 || bottom !== 0 || page.rotate !== 0 || page.userUnit !== 1 ||
+        typeof width !== 'number' || typeof height !== 'number' || ![width, height].every((v) => Number.isFinite(v) && v > 0 && v <= 1e9))
+      return report('unsupported', 'This page uses a rotation, crop origin or unit scale the trace cannot place.')
+    const pageSize = { x: width, y: height }
+    // getOperatorList's OPLIST intent preserves explicit transforms in v6.5.438.
+    // Annotations are deliberately not page-content trace evidence.
+    const { fnArray, argsArray } = await page.getOperatorList({ intent: 'display', annotationMode: disableAnnotations })
+    active.throwIfAborted()
+    if (fnArray.length !== argsArray.length) return report('unsupported', 'The drawing operators could not be matched reliably.')
+    if (fnArray.length > MAX_DRAWING_OPERATORS) return report('partial', 'This page exceeds the simple-path checking limit. No candidate was selected.')
+    let points: readonly [Vec2, Vec2] | undefined
+    let depth = 0
+    for (let i = 0; i < fnArray.length; i++) {
+      const op = fnArray[i], args: unknown = argsArray[i]
+      if (op === ops.save && args === null) { depth++; continue }
+      if (op === ops.restore && args === null && depth > 0) { depth--; continue }
+      if (op === ops.setLineWidth && Array.isArray(args) && args.length === 1 && Number.isFinite(args[0]) && args[0] >= 0) continue
+      if (op === ops.setStrokeRGBColor && Array.isArray(args) && args.length === 1 && args[0] === '#000000') continue
+      if (op !== ops.constructPath)
+        return report('unsupported', 'This page contains text, images, transforms or other drawing instructions outside the simple trace check.')
+      if (points) return report('no-suggestion', 'More than one path was painted. The check does not guess which one to measure.')
+      points = straightStroke(args, ops.stroke, pageSize)
+      if (!points) return report('unsupported', 'The path is not a single open, straight stroke wholly on the page.')
+    }
+    if (depth !== 0) return report('unsupported', 'The saved drawing state could not be checked.')
+    return points ? { coverage: 'suggestion', pin, pageSize, points }
+      : report('no-suggestion', 'No supported straight stroke was found. Other shapes or symbols were not checked.')
+  })
+}

@@ -14,6 +14,8 @@ import type { SubmitCommand } from '../views-sheets/types'
 import { CalibrateUnderlayDialog } from './CalibrateUnderlayDialog'
 import { readReferencePdf } from './reference-pdf'
 import { LocalPdfTextSearch } from './LocalPdfTextSearch'
+import { LocalPdfVectorTrace, vectorTraceMatchesPreview } from './LocalPdfVectorTrace'
+import type { VectorTraceSuggestion } from './local-pdf-vector'
 
 export function ReferenceMeasurements({ projectId, underlay, submit, editBlocked }: {
   readonly projectId: string
@@ -34,6 +36,7 @@ export function ReferenceMeasurements({ projectId, underlay, submit, editBlocked
   const [calibrating, setCalibrating] = useState(false)
   const [highlight, setHighlight] = useState<string | null>(null)
   const [textAnchor, setTextAnchor] = useState<{ readonly point: Vec2; readonly pinKey: string; readonly pageSize: Vec2 } | null>(null)
+  const [vectorTrace, setVectorTrace] = useState<VectorTraceSuggestion>()
   const pagePreview = useRef<HTMLDivElement>(null)
   const [reload, setReload] = useState(0)
   const [coordinates, setCoordinates] = useState({ x: '', y: '' })
@@ -43,6 +46,7 @@ export function ReferenceMeasurements({ projectId, underlay, submit, editBlocked
     setPage(null)
     setPoints([])
     setTextAnchor(null)
+    setVectorTrace(undefined)
     setFailure('')
     void readReferencePdf(port, projectId, { provider, ref, page: pageNo, format, name: '' }, controller.signal).then((value) => {
       if (controller.signal.aborted) return
@@ -66,6 +70,8 @@ export function ReferenceMeasurements({ projectId, underlay, submit, editBlocked
   const displayPoints = selected?.points ?? points
   const displayKind = selected?.kind ?? kind
   const canDraw = ready && !editBlocked && points.length < REFERENCE_MEASUREMENT_MAX_POINTS
+  const canUseVector = ready && !editBlocked && !underlay.locked && points.length === 0 && !verifying
+  const shownVector = vectorTrace && vectorTraceMatchesPreview(vectorTrace, pin, verifiedPreviewSize) ? vectorTrace : undefined
   function addPoint(point: Vec2) {
     if (!canDraw || !Number.isFinite(point.x) || !Number.isFinite(point.y) || point.x < 0 || point.y < 0 || point.x > pageSize.x || point.y > pageSize.y) return
     setHighlight(null)
@@ -81,7 +87,8 @@ export function ReferenceMeasurements({ projectId, underlay, submit, editBlocked
     setVerifying(true)
     try {
       const current = await readReferencePdf(port, projectId, underlay.source, new AbortController().signal)
-      if (current.digest !== page.digest || current.info.width !== pageSize.x || current.info.height !== pageSize.y) {
+      if (current.digest !== page.digest || current.info.fileId !== ref || current.info.page !== pageNo ||
+          current.info.width !== pageSize.x || current.info.height !== pageSize.y) {
         setError('The PDF page changed while it was open. Verify the replacement and draw again.')
         setReload((n) => n + 1)
         return null
@@ -138,6 +145,8 @@ export function ReferenceMeasurements({ projectId, underlay, submit, editBlocked
                 textAnchor.pageSize.x === verifiedPreviewSize.x && textAnchor.pageSize.y === verifiedPreviewSize.y && <circle data-testid="pdf-text-origin"
                 cx={textAnchor.point.x} cy={pageSize.y - textAnchor.point.y} r={Math.min(pageSize.x, pageSize.y) / 35}
                 fill="none" stroke="var(--mutiny-selection)" strokeWidth={3} vectorEffect="non-scaling-stroke" />}
+              {shownVector && <polyline data-testid="pdf-vector-suggestion" points={shownVector.points.map((p) => `${p.x},${pageSize.y - p.y}`).join(' ')}
+                fill="none" stroke="var(--mutiny-selection)" strokeWidth={3} strokeDasharray="5 3" vectorEffect="non-scaling-stroke" />}
             </svg>
           </div>
         </div>
@@ -163,6 +172,15 @@ export function ReferenceMeasurements({ projectId, underlay, submit, editBlocked
         onLocate={(point) => {
           setTextAnchor(point && verifiedPreviewSize ? { point, pinKey, pageSize: verifiedPreviewSize } : null)
           if (point) pagePreview.current?.scrollIntoView?.({ block: 'nearest' })
+        }} />
+      <LocalPdfVectorTrace key={`vector:${pinKey}`} pin={pin} verifiedPreviewSize={verifiedPreviewSize} canUse={canUseVector}
+        onLocate={(trace) => {
+          setVectorTrace(trace)
+          if (trace) pagePreview.current?.scrollIntoView?.({ block: 'nearest' })
+        }} onUse={(trace) => {
+          if (!canUseVector || !vectorTraceMatchesPreview(trace, pin, verifiedPreviewSize)) return
+          setKind('length'); setPoints(trace.points); setHighlight(null); setVectorTrace(undefined)
+          pagePreview.current?.scrollIntoView?.({ block: 'nearest' })
         }} />
       {rows.length > 0 && !editBlocked ? <Input aria-label="Review reason" placeholder="Reason for accepting or omitting" value={note} maxLength={400} onChange={(e) => setNote(e.target.value)} /> : null}
       <ul className="space-y-1">
