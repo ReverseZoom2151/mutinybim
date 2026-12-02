@@ -3,6 +3,7 @@ import { fromSI, type UnitCode } from "@permitzip/bim-units";
 import { generalEntitiesOf } from "../mapping";
 import { readStep, type ReadEntity, type StepFile, type StepToken } from "../read";
 import { fittingMakeOf } from "../fitting-params";
+import { GLAZING_PSET, LEGACY_GLAZING_PSET, SHGC_PROPERTY, glazingEntity, shgcFraction } from "../glazing-pset";
 import { isParameterKeysSet, parameterKeys, type KeyCandidate } from "../parameter-keys";
 import { UNMAPPED_PARAMETER_SET, baselinePartParameter } from "../properties";
 import { fileUnitCode, isRatioMeasure, measureOf, unitTypeOfMeasure } from "../units";
@@ -378,9 +379,12 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     joined.set(b, [...(joined.get(b) ?? []), a]);
   }
 
-  const properties =(id: number, type: ReadEntity | undefined): Record<string, Record<string, ParamValue>> => {
+  const properties =(id: number, type: ReadEntity | undefined, entity?: string): Record<string, Record<string, ParamValue>> => {
     const out: Record<string, Record<string, ParamValue>> = {};
+    const opening = glazingEntity(entity);
     const read = (psetIds: readonly number[]) => {
+      let standardShgc: number | null | undefined;
+      let legacyShgc: number | null | undefined;
       for (const p of psetIds) {
         const set = file.entities.get(p);
         if (set?.type !== "IFCPROPERTYSET") continue;
@@ -391,9 +395,27 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
           const prop = file.entities.get(propId);
           if (prop?.type !== "IFCPROPERTYSINGLEVALUE") continue;
           const key = str(prop.args[0]);
-          const v = value(prop.args[2]);
+          const nominal = prop.args[2];
+          const v = value(nominal);
+          if (opening && key === SHGC_PROPERTY && (name === GLAZING_PSET || name === LEGACY_GLAZING_PSET)) {
+            if (v === null) continue;
+            const unitless = !prop.args[3] || prop.args[3].kind === "null";
+            if (name === GLAZING_PSET) {
+              standardShgc = unitless && nominal?.kind === "typed" && isRatioMeasure(nominal.type) ? shgcFraction(v) : null;
+            } else {
+              legacyShgc = unitless ? shgcFraction(v) : null;
+            }
+            continue;
+          }
           if (key && v !== null) into[key] = v;
         }
+      }
+      const shgc = standardShgc === undefined ? legacyShgc : standardShgc;
+      if (shgc !== undefined) {
+        const glazing = out[GLAZING_PSET] ??= {};
+        // The current Architecture field is text. Keep its storage unchanged until the thermal unit work lands.
+        if (shgc === null) delete glazing[SHGC_PROPERTY];
+        else glazing[SHGC_PROPERTY] = String(shgc);
       }
     };
     if (type) read(refs(type.args[5]));
@@ -759,7 +781,7 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     const openings = openingsIn.get(e.id) ?? 0;
     const typeSets = type ? typeValues(type) : null;
     const ownSets = valueSets(psetsOf.get(e.id) ?? []);
-    const sets = properties(e.id, type);
+    const sets = properties(e.id, type, entity);
     const pipe = entity === "IfcPipeSegment" || general.includes("IfcPipeSegment");
     const nominalMm = pipe ? runNominalMm(e.id, type) : undefined;
     const storedRun = pipe ? sets.MutinyBIM_Run : undefined;
