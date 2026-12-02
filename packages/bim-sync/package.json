@@ -16,6 +16,7 @@
     ".": "./src/index.ts",
     "./note-locks": "./src/note-locks.ts",
     "./branch-limits": "./src/branches/limits.ts",
+    "./local-model-file": "./src/local-model-file.ts",
     "./lineages": "./src/lineages/index.ts"
   },
   "scripts": {

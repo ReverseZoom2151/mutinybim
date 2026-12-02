@@ -37,6 +37,8 @@ export interface MutinyIo {
   readonly packsFor?: LocalPacksFactory;
   /** Resolves when `mutiny mcp` should stop (Ctrl+C in the bin). */
   untilStopped?(): Promise<void>;
+  /** Starts the existing local editor on an on-disk head and returns when it stops. */
+  serveEditor?(file: string, port: number): Promise<number>;
 }
 
 export const USAGE = `usage: mutiny <command> [options]   (add --json to any command for one JSON answer on stdout)
@@ -51,10 +53,11 @@ export const USAGE = `usage: mutiny <command> [options]   (add --json to any com
                                                 model checks and the coordination check; exit 1 when something fails
   export ifc <file> --out <file.ifc> [--name <project name>] [--time <iso>]
   import ifc <source.ifc> --into <file> [--apply]
-                                                preview an IFC import; --apply adds its converted records
+                                                preview an IFC import, or use --apply to add converted records
   render sheet <number | id> --model <file> --out <file.svg | .png | .pdf> [--dpi n]
   mcp <file> [mutinybim-mcp options: --http --port --approve --read-only --no-scripts --packs]
                                                 the tool server on this file; each saved change is written to it
+  serve <file> [--port 3095]                     open the editor on a local model file
   examples                                      the example scripts \`new --example\` and \`run\` take`;
 
 /** The command was not understood: the usage follows. */
@@ -421,6 +424,21 @@ async function cmdMcp(io: MutinyIo, rest: readonly string[]): Promise<number> {
   return 0;
 }
 
+async function cmdServe(io: MutinyIo, p: Parsed, out: Out): Promise<number> {
+  const [file] = p.positional;
+  if (!file) throw new UsageError("mutiny serve <file> [--port 3095]");
+  const port = Number(p.named.get("port") ?? 3095);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new UsageError("--port needs a number between 1 and 65535.");
+  if (!io.serveEditor) throw new Refusal("This CLI is missing the local editor launcher. Run mutiny from the repository.");
+  const model = await readModel(io, file);
+  const url = `http://127.0.0.1:${port}/m/${encodeURIComponent(model.modelId)}`;
+  out(
+    { status: "starting", file, url },
+    `Starting the editor on ${file} at ${url}. Changes to Main are saved to the file. Undo history and branches stay in this session. Stop with Ctrl+C.`,
+  );
+  return io.serveEditor(file, port);
+}
+
 function cmdExamples(out: Out): number {
   out(
     KIT_EXAMPLES.map(({ name, title, builds, topics }) => ({ name, title, builds, topics })),
@@ -460,6 +478,8 @@ export async function runMutiny(argv: readonly string[], io: MutinyIo): Promise<
         return await cmdImport(io, parsed, out);
       case "render":
         return await cmdRender(io, parsed, out);
+      case "serve":
+        return await cmdServe(io, parsed, out);
       case "examples":
         return cmdExamples(out);
       default:

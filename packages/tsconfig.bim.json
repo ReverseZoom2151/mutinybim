@@ -88,6 +88,7 @@
       "@permitzip/bim-lint": ["./bim-lint/src/index.ts"],
       "@permitzip/bim-geometry": ["./bim-geometry/src/index.ts"],
       "@permitzip/bim-sync": ["./bim-sync/src/index.ts"],
+      "@permitzip/bim-sync/local-model-file": ["./bim-sync/src/local-model-file.ts"],
       "@permitzip/bim-sync/lineages": ["./bim-sync/src/lineages/index.ts"],
       "@permitzip/bim-formula": ["./bim-formula/src/index.ts"],
       "@permitzip/bim-sheets": ["./bim-sheets/src/index.ts"],
