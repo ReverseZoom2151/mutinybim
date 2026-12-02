@@ -38,11 +38,14 @@ import { resolvePlumbingCodeRulesFromEntry, type CleanoutSpacingBand } from "../
  * ghosts where they are usually wanted:
  *
  *   - the upper end of the horizontal drain (also the base of a stack that turns into it),
+ *     unless it is a fixture's own short drain (the trap is the way in there),
  *   - each change of direction greater than 45°,
  *   - every 100 ft of developed length,
  *   - where the drain meets the sewer connection.
  *
- * A spot that already has a cleanout within 3 ft is skipped. Approve puts
+ * Pieces on several drain lines (a system's horizontal drains, as the script kit gives them) are each
+ * proposed on, so every spot `missingCleanoutFindings` flags (base of stack, spacing, change of
+ * direction, building exit) gets a cleanout proposed. A spot that already has a cleanout within 3 ft is skipped. Approve puts
  * each cleanout on the pipe through the kernel's `insertPartOnRun`, all in
  * one undo step. Firm or code specifics (spacing for small drains, a
  * jurisdiction's amendments) are the firm's to set; the spacing here is an
@@ -248,11 +251,59 @@ export function cleanoutInlineType(nominalIn: number): { readonly typeId: string
 
 const feet = (mm: number) => `${Math.round((mm / FT) * 10) / 10} ft`;
 
-/** Propose cleanouts on the drain the selection is on. `roomIds` are the selected pieces (the proposer point's "where"). */
+/** Most pipe (mm) between a drain's upper end and a fixture for that end to be the fixture's own drain (its trap arm and tail). */
+const FIXTURE_DRAIN_MAX_MM = 1800;
+
+/**
+ * Whether the line's upper end is a fixture's own short drain: going upstream from it, through two-port
+ * fittings and pipe (under 1800 mm, the height the trap check takes for a stack), it reaches a fixture.
+ * The fixture's trap is the way in there, so the drain's upper end needs no cleanout of its own.
+ */
+function headServesFixture(elements: Elements, line: readonly Piece[]): boolean {
+  const first = line[0];
+  if (!first) return false;
+  let link = first.seg.links[first.reversed ? "end" : "start"];
+  let piped = 0;
+  for (let hop = 0; link && hop < 8; hop += 1) {
+    const el: BimElement | undefined = elements[link.elementId];
+    if (el?.kind === "part") {
+      // A fixture: a part this drain ends at, not an in-line part the drain runs on through (a second link on the same system).
+      const onDrain = Object.values(el.links ?? {}).filter((l) => {
+        const to = elements[l.elementId];
+        return (to?.kind === "run_segment" || to?.kind === "run_fitting") && to.systemId === first.seg.systemId;
+      });
+      return !isCleanoutPart(elements, el) && onDrain.length <= 1;
+    }
+    if (el?.kind === "run_fitting") {
+      if (el.host || el.ports.length !== 2) return false;
+      const arrived: string = link.port;
+      link = el.ports.find((p) => p.id !== arrived)?.link;
+      continue;
+    }
+    if (el?.kind !== "run_segment") return false;
+    piped += len3(sub3(el.end, el.start));
+    if (piped > FIXTURE_DRAIN_MAX_MM) return false;
+    link = el.links[link.port === "start" ? "end" : "start"];
+  }
+  return false;
+}
+
+/**
+ * Propose cleanouts on the drains the selection is on. `roomIds` are the selected pieces (the proposer point's
+ * "where"); pieces on different drain lines (a whole system's horizontal drains) each get their line proposed on.
+ */
 export function proposeCleanouts(model: Pick<ModelState, "elements" | "settings">, request: Pick<ProposerRequest, "roomIds" | "options">): CleanoutAnswer | { readonly refused: string } {
   const elements = model.elements;
-  const line = drainLine(elements, request.roomIds);
-  if (line.length === 0) return { refused: "Select a level drain pipe to propose cleanouts on" };
+  const lines: Piece[][] = [];
+  const onALine = new Set<string>();
+  for (const id of request.roomIds) {
+    if (onALine.has(id)) continue;
+    const found = drainLine(elements, [id]);
+    if (found.length === 0) continue;
+    for (const p of found) onALine.add(p.seg.id);
+    lines.push(found);
+  }
+  if (lines.length === 0) return { refused: "Select a level drain pipe to propose cleanouts on" };
   const projectSettings = projectPlumbingSettings(elements);
   const codeRules = resolvePlumbingCodeRulesFromEntry(projectSettings);
   const optSpacingFt = typeof request.options?.spacingFt === "number" && request.options.spacingFt > 0 ? request.options.spacingFt : undefined;
@@ -268,12 +319,25 @@ export function proposeCleanouts(model: Pick<ModelState, "elements" | "settings"
   const maxTurnDeg = codeRules.cleanouts.maxDirectionChangeDeg;
   const nearExistingMm = Math.max(CLEANOUT_OVERLAP_CLEARANCE_MM, codeRules.cleanouts.existingClearanceFt * FT);
   const notes: string[] = [];
-  const raw: Array<{ piece: Piece; fromHeadMm: number; spot: CleanoutSpot; reason: string }> = [];
-  const lengths = line.map((p) => len3(sub3(p.seg.end, p.seg.start)));
+  const raw: Array<{ piece: Piece; line: readonly Piece[]; fromHeadMm: number; spot: CleanoutSpot; reason: string }> = [];
   const name = (p: Piece) => runLabel(elements, p.seg);
+  for (const line of lines) raw.push(...lineSpots(elements, line, { spacingOptions, maxTurnDeg, name }));
+  return placeGhosts(model, raw, { nearExistingMm, notes, drains: lines.length, pieces: lines.reduce((n, l) => n + l.length, 0) });
+}
+
+/** The spots one drain line wants a cleanout at, upstream first. */
+function lineSpots(
+  elements: Elements,
+  line: readonly Piece[],
+  opts: { readonly spacingOptions: CleanoutSpacingOptions; readonly maxTurnDeg: number; readonly name: (p: Piece) => string },
+): Array<{ piece: Piece; line: readonly Piece[]; fromHeadMm: number; spot: CleanoutSpot; reason: string }> {
+  const { spacingOptions, maxTurnDeg, name } = opts;
+  const raw: Array<{ piece: Piece; line: readonly Piece[]; fromHeadMm: number; spot: CleanoutSpot; reason: string }> = [];
+  const lengths = line.map((p) => len3(sub3(p.seg.end, p.seg.start)));
 
   const first = line[0];
-  if (first) raw.push({ piece: first, fromHeadMm: CLEAR_MM, spot: "upper_end", reason: `the upper end of the drain (${name(first)})` });
+  // A fixture's own short drain has its trap for a way in: no cleanout at its upper end.
+  if (first && !headServesFixture(elements, line)) raw.push({ piece: first, line, fromHeadMm: CLEAR_MM, spot: "upper_end", reason: `the upper end of the drain (${name(first)})` });
   let sinceMm = 0;
   let cumulativeTurnDeg = 0;
   line.forEach((p, i) => {
@@ -288,6 +352,7 @@ export function proposeCleanouts(model: Pick<ModelState, "elements" | "settings"
         if (prev) {
           raw.push({
             piece: prev,
+            line,
             fromHeadMm: (lengths[i - 1] ?? 0) - CLEAR_MM,
             spot: "direction_change",
             reason: `a ${Math.round(deg)}° change of direction`,
@@ -304,7 +369,7 @@ export function proposeCleanouts(model: Pick<ModelState, "elements" | "settings"
     if (at < CLEAR_MM && sinceMm >= pieceSpacingMm - 1e-6) at = CLEAR_MM;
     let lastAt = -sinceMm;
     while (at < total) {
-      raw.push({ piece: p, fromHeadMm: at, spot: "spacing", reason: `${pieceSpacingFt} ft along the drain since the last cleanout` });
+      raw.push({ piece: p, line, fromHeadMm: at, spot: "spacing", reason: `${pieceSpacingFt} ft along the drain since the last cleanout` });
       lastAt = at;
       at += pieceSpacingMm;
     }
@@ -314,13 +379,29 @@ export function proposeCleanouts(model: Pick<ModelState, "elements" | "settings"
   if (last) {
     const tailEnd = last.reversed ? "start" : "end";
     const link = last.seg.links[tailEnd];
-    if (link && sewerConnectionOf(elements, link.elementId)) raw.push({ piece: last, fromHeadMm: (lengths[line.length - 1] ?? 0) - CLEAR_MM, spot: "sewer_connection", reason: "where the drain meets the sewer connection" });
+    if (link && sewerConnectionOf(elements, link.elementId)) raw.push({ piece: last, line, fromHeadMm: (lengths[line.length - 1] ?? 0) - CLEAR_MM, spot: "sewer_connection", reason: "where the drain meets the sewer connection" });
   }
+  return raw;
+}
 
+/** The spots as ghosts on their pipes: clamped to fit, skipping one that has a cleanout (or another ghost) beside it. */
+function placeGhosts(
+  model: Pick<ModelState, "elements" | "settings">,
+  raw: ReadonlyArray<{ piece: Piece; line: readonly Piece[]; fromHeadMm: number; spot: CleanoutSpot; reason: string }>,
+  opts: { readonly nearExistingMm: number; readonly notes: string[]; readonly drains: number; readonly pieces: number },
+): CleanoutAnswer {
+  const elements = model.elements;
+  const { nearExistingMm, notes } = opts;
+  const name = (p: Piece) => runLabel(elements, p.seg);
   const ghosts: CleanoutGhost[] = [];
   const ghostWorldPoints: Array<{ x: number; y: number; z: number }> = [];
-  const existing = existingCleanouts(elements, line);
+  const existingByLine = new Map<readonly Piece[], Array<{ point: { x: number; y: number; z: number } }>>();
   for (const r of raw) {
+    let existing = existingByLine.get(r.line);
+    if (!existing) {
+      existing = existingCleanouts(elements, r.line);
+      existingByLine.set(r.line, existing);
+    }
     const seg = r.piece.seg;
     const total = len3(sub3(seg.end, seg.start));
     const type = cleanoutInlineType(nominalInOf(seg.size));
@@ -333,7 +414,11 @@ export function proposeCleanouts(model: Pick<ModelState, "elements" | "settings"
     const cut = straightPiece(elements, seg);
     const headRoom = Math.max(min, r.piece.reversed ? cut.cutEnd : cut.cutStart);
     const tailRoom = Math.max(min, r.piece.reversed ? cut.cutStart : cut.cutEnd);
-    const lo = headRoom + half + 1;
+    // On a sloped pipe the cleanout is set level and a short spool uphill of it (the head side) is pitched to meet it:
+    // that spool is at least the shortest straight piece too (insertPartOnRun refuses less).
+    const ax = segmentAxis(seg);
+    const sloped = Math.abs(ax.z) > 1e-4 && Math.abs(ax.z) < 0.99;
+    const lo = headRoom + (sloped ? min : 0) + half + 1;
     const hi = total - tailRoom - half - 1;
     // Clamp the spot onto the piece so the cleanout fits between its ends.
     const wanted = r.fromHeadMm + (r.spot === "upper_end" ? half : r.spot === "spacing" ? 0 : -half);
@@ -368,9 +453,10 @@ export function proposeCleanouts(model: Pick<ModelState, "elements" | "settings"
   }
   const total = ghosts.length;
   const worded = ghosts.map((g, i) => ({ ...g, reason: `Cleanout ${i + 1} of ${total}: ${g.reason}` }));
+  const where = opts.drains === 1 ? "this drain" : `these ${opts.drains} drains`;
   return {
     ghosts: worded,
-    summary: total === 0 ? `No cleanout to add on this drain (${line.length} piece${line.length === 1 ? "" : "s"})` : `${total} cleanout${total === 1 ? "" : "s"} proposed on this drain`,
+    summary: total === 0 ? `No cleanout to add on ${where} (${opts.pieces} piece${opts.pieces === 1 ? "" : "s"})` : `${total} cleanout${total === 1 ? "" : "s"} proposed on ${where}`,
     passes: total === 0,
     notes,
   };
@@ -475,6 +561,36 @@ function existingCleanouts(elements: Elements, line: readonly Piece[]): Array<{ 
   return out;
 }
 
+/** The upright drain piece joined at `seg`'s `end`, directly or through a two-port fitting; null when it turns or ends there. */
+function uprightPieceBeyond(elements: Elements, seg: RunSegment, end: "start" | "end"): { readonly seg: RunSegment; readonly arrived: "start" | "end" } | null {
+  const link = seg.links[end];
+  if (!link) return null;
+  const el = elements[link.elementId];
+  let to: { elementId: string; port: string } | undefined;
+  if (el?.kind === "run_segment") to = link;
+  else if (el?.kind === "run_fitting" && !el.host && el.ports.length === 2) to = el.ports.find((p) => p.id !== link.port)?.link;
+  const next = to ? elements[to.elementId] : undefined;
+  if (next?.kind !== "run_segment" || next.systemId !== seg.systemId || !upright(next) || (to?.port !== "start" && to?.port !== "end")) return null;
+  return { seg: next, arrived: to.port };
+}
+
+/** The height (mm) of the stack `seg` is the lowest piece of: it and every upright piece joined above it. */
+function stackHeightAbove(elements: Elements, seg: RunSegment, lowEnd: "start" | "end"): number {
+  let height = 0;
+  let cur = seg;
+  let leave: "start" | "end" = lowEnd === "start" ? "end" : "start";
+  const seen = new Set<string>();
+  for (let guard = 0; guard < 1000 && !seen.has(cur.id); guard += 1) {
+    seen.add(cur.id);
+    height += Math.abs(cur.end.z - cur.start.z);
+    const up = uprightPieceBeyond(elements, cur, leave);
+    if (!up) break;
+    cur = up.seg;
+    leave = up.arrived === "start" ? "end" : "start";
+  }
+  return height;
+}
+
 export interface CleanoutMissingFinding {
   readonly reason: "stack_base" | "spacing" | "direction_change" | "building_exit";
   readonly elementId: ElementId;
@@ -524,22 +640,13 @@ export function missingCleanoutFindings(elements: Elements, systemId: ElementId)
     const flaggedStacks = new Set<string>();
     for (const seg of sysSegs) {
       if (!upright(seg)) continue;
-      const heightMm = Math.abs(seg.end.z - seg.start.z);
-      if (heightMm < 6 * FT) continue;
       const zStart = levelElevationOf(elements, seg.levelId) + seg.start.z;
       const zEnd = levelElevationOf(elements, seg.levelId) + seg.end.z;
       const lowEnd: "start" | "end" = zStart <= zEnd ? "start" : "end";
-      const lowLink = seg.links[lowEnd];
-      // Only treat as a stack base if the lower end turns horizontal or joins another fitting/segment (not a middle stack leg above another vertical stack leg).
-      if (lowLink) {
-        const linkedEl = elements[lowLink.elementId];
-        if (linkedEl?.kind === "run_segment" && upright(linkedEl)) continue;
-        if (linkedEl?.kind === "run_fitting" && !linkedEl.host) {
-          const other = linkedEl.ports.find((p) => p.id !== lowLink.port)?.link;
-          const otherEl = other ? elements[other.elementId] : undefined;
-          if (otherEl?.kind === "run_segment" && upright(otherEl)) continue;
-        }
-      }
+      // Only the lowest piece of a stack is its base (not a middle leg above another upright piece).
+      if (uprightPieceBeyond(elements, seg, lowEnd)) continue;
+      // A stack drawn in pieces (split at a floor, or continued from another route) is one stack: its height is all of them.
+      if (stackHeightAbove(elements, seg, lowEnd) < 6 * FT) continue;
       const basePt = seg[lowEnd];
       const baseWorld = worldPtOf(elements, seg.levelId, basePt);
       const baseKey = `${Math.round(baseWorld.x / 100)},${Math.round(baseWorld.y / 100)},${Math.round(baseWorld.z / 100)}`;
