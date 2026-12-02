@@ -169,6 +169,24 @@ describe("trap-vent-check: a fitting on the vent port is not a vent by itself", 
     expect(b.head.elements["v-f2"]?.kind).toBe("run_fitting");
     expect(trapFindingsOn(b.head)).toEqual(["lav-1"]);
   });
+
+  it.each([
+    ["Air Admittance Valve", []],
+    ["Vent Plug", ["lav-1"]],
+  ])("recognizes %s on a modeled vent connector by type rather than mark", (familyName, expected) => {
+    const b = new OneStoreyBuilding();
+    const lav = fixtureType("Lavatory", 1, 1.25);
+    b.ok({ type: "place_part", partId: "lav-1", typeId: "pt-lav", partType: lav, levelId: "lvl-1", position: { x: 0, y: 0 }, offsetMm: 0, rotationDeg: 0, mark: "L-1", values: {} });
+    b.ok({ type: "route_run", idPrefix: "d", levelId: "lvl-1", domain: "pipe", size: PVC(1.5), elevationMm: -2 * FT, system: SAN, from: { kind: "part", partId: "lav-1", connectorId: "waste" }, points: [{ x: 0, y: 0, elevationMm: -2 * FT }, { x: 10 * FT, y: 0, elevationMm: -2 * FT }] });
+    const valve: PartTypeDefinition = {
+      ...fixtureType(familyName, undefined, 1.25),
+      category: "generic",
+      connectors: [{ id: "inlet", label: "Vent inlet", domain: "pipe", systemKind: "vent", position: [0, 0, 0], direction: [0, 0, -1], shape: "round", diameter: 1.25 * IN, flowDirection: "in" }],
+    };
+    b.ok({ type: "place_part", partId: "valve", typeId: "pt-vent-device", partType: valve, levelId: "lvl-1", position: { x: 0, y: 0 }, offsetMm: 400, rotationDeg: 0, mark: "AAV-1", values: {} });
+    b.ok({ type: "connect_runs", a: { elementId: "lav-1", port: "v" }, b: { elementId: "valve", port: "inlet" } });
+    expect(trapFindingsOn(b.head)).toEqual(expected);
+  });
 });
 
 describe("stack-vent-check: a lavatory with no DFU value counts as one", () => {
