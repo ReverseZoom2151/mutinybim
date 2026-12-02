@@ -158,3 +158,78 @@ describe("an imported element keeps the add-on class it came in as (#286)", () =
     expect(sized).toBe(seen.get("struct.column_steel"));
   }, 180_000);
 });
+
+/**
+ * A subclass can share its parent's IFC home with a predefined type other tools write for any of them: a steel
+ * column is IfcColumn COLUMN, a floor deck IfcSlab FLOOR, a roof deck IfcSlab ROOF, a pad footing IfcFooting
+ * PAD_FOOTING. The plan writes the subclass only when the file says the product is one: the class the export names
+ * on it, or a value only that class has (a steel column's section). A file from another tool says neither, so a
+ * concrete column, a floor or roof slab, and a footing come in as the class recognition gives them.
+ */
+describe("an imported element takes a subclass only when the file says it is one (#291 review)", () => {
+  /** A concrete column, a plain slab and a plain footing, and a steel column with its section. */
+  function plain(): ModelState {
+    const m = twoLevels("import-keeps-subclass-plain");
+    withUpgradePolicy(
+      () => true,
+      () => {
+        m.ok({ type: "create_element", elementId: "col-concrete", levelId: "L1", kind: "column", material: "concrete", placement: { kind: "point", position: { x: 0, y: 0 } }, size: { widthMm: 400, depthMm: 400 } });
+        m.ok({ type: "create_element", elementId: "col-steel", levelId: "L1", kind: "column", classId: "struct.column_steel", material: "steel", placement: { kind: "point", position: { x: 4000, y: 0 } }, size: { widthMm: 254, depthMm: 254 }, values: { "struct.section": "W10x33" } });
+        m.ok({ type: "create_element", elementId: "ftg-plain", levelId: "L1", kind: "component", category: "footing", placement: { kind: "point", position: { x: 0, y: 3000 } }, size: { widthMm: 1500, depthMm: 1500 } });
+        m.ok({ type: "create_element", elementId: "slab-plain", levelId: "L2", kind: "slab", placement: { kind: "area", outline: [{ x: 0, y: 0 }, { x: 3000, y: 0 }, { x: 3000, y: 3000 }, { x: 0, y: 3000 }] }, size: { thicknessMm: 200 } });
+      },
+    );
+    return m.head;
+  }
+
+  /** The file as another tool would write it: no class named on any product, and the predefined type such a tool gives each entity. */
+  const otherTool = (slabType: string) => (s: ImportSource): ImportSource => ({
+    ...s,
+    products: s.products.map(({ statedClassId: _drop, ...p }) => ({ ...p, predefinedType: p.entity === "IfcColumn" ? "COLUMN" : p.entity === "IfcSlab" ? slabType : p.entity === "IfcFooting" ? "PAD_FOOTING" : p.predefinedType })),
+  });
+
+  /** Plans the edited file and lands it; each original's landed record, and the plan. */
+  function landed(model: ModelState, edit: (source: ImportSource) => ImportSource) {
+    const out = exportIfc({ model, project: PROJECT, timeStamp: "2026-12-02T00:00:00" });
+    const plan = planIfcImport(edit(readIfcSource(out.text, READ)), { model: emptyModel(), referenceId: "ref", sourceKey: "rt" });
+    const after = withUpgradePolicy(() => true, () => landImport(emptyModel(), plan.records)).model;
+    const byGuid = new Map<string, BimElement>();
+    for (const r of Object.values(after.elements)) if ("provenance" in r && r.provenance?.ifcGlobalId) byGuid.set(r.provenance.ifcGlobalId, r);
+    return { plan, after, of: (id: string) => byGuid.get(out.report.globalIds[id] ?? "") };
+  }
+
+  const model = plain();
+
+  it("names the class in a MutinyBIM_Element set only on an element that names one", () => {
+    const { text } = exportIfc({ model, project: PROJECT, timeStamp: "2026-12-02T00:00:00" });
+    expect(text.match(/IFCPROPERTYSINGLEVALUE\('Class',\$,IFCLABEL\('[^']*'\),\$\)/g)).toEqual(["IFCPROPERTYSINGLEVALUE('Class',$,IFCLABEL('struct.column_steel'),$)"]);
+  });
+
+  it("lands a concrete IfcColumn COLUMN from another tool as a plain column with its rectangular body, and counts it as one", () => {
+    const { plan, after, of } = landed(model, otherTool("FLOOR"));
+    const got = of("col-concrete");
+    expect(got ? classOf(after, got) : null).toBe("struct.column");
+    const box = got ? elementsAabb(after, [got.id]) : null;
+    expect(box ? [Math.round(box.max.x - box.min.x), Math.round(box.max.y - box.min.y)] : null).toEqual([400, 400]);
+    expect(plan.report.classes.find((c) => c.classId === "struct.column")?.converted).toBe(1);
+    expect(plan.report.classes.find((c) => c.classId === "struct.column_steel")?.converted).toBe(1);
+  });
+
+  it("keeps a steel column whose file names no class but carries its section", () => {
+    const { after, of } = landed(model, otherTool("FLOOR"));
+    const got = of("col-steel");
+    expect(got ? classOf(after, got) : null).toBe("struct.column_steel");
+  });
+
+  it.each(["FLOOR", "ROOF"])("lands a plain IfcSlab %s from another tool as a slab, not a deck", (slabType) => {
+    const { after, of } = landed(model, otherTool(slabType));
+    const got = of("slab-plain");
+    expect(got ? classOf(after, got) : null).toBe("arch.slab");
+  });
+
+  it("lands a plain IfcFooting PAD_FOOTING from another tool as a footing", () => {
+    const { after, of } = landed(model, otherTool("FLOOR"));
+    const got = of("ftg-plain");
+    expect(got ? classOf(after, got) : null).toBe("struct.footing");
+  });
+});
