@@ -2,6 +2,7 @@ import {
   IMPORT_CHUNK_SIZE,
   IMPORT_RETRIES,
   checkImportFields,
+  checkImportWallBaseRepair,
   importChunks,
   importRefusals,
   keptRefusing,
@@ -135,20 +136,29 @@ export async function landImportOnBranch(deps: ImportLandDeps, input: ImportLand
     input.onProgress?.({ landed, total: plan.records.length, branch });
   }
   const report = withDropped(plan.report, dropped, plan.records, lostLinks, needing);
-  let branchElements: ModelState["elements"] | undefined;
+  let branchHead: ModelState | undefined;
   if (landed > 0 && plan.fieldProbes) {
     try {
-      branchElements = (await sequencer.head()).elements;
+      const head = await sequencer.head();
+      if (head.modelId === branch.modelId) branchHead = head;
     } catch (error) {
       // The import succeeded. Only the optional field comparison can't be made.
       console.warn("[bim-authority/import] couldn't read the finished branch for field checks", { modelId: branch.modelId, error });
     }
   }
-  return { status: "done", branch, report: withObjectEvidence(plan, report, [dropped, lostLinks, needing], true, branchElements), revisions, landed };
+  // Someone could open the proposal early. An extra saved edit makes this no longer the import's own revision.
+  const repairActorId = branchHead?.revision === branch.baseRevision + revisions ? input.actor.id : undefined;
+  const reportWithEvidence = () => withObjectEvidence(plan, report, [dropped, lostLinks, needing], true, branchHead, repairActorId);
+  const policy = repairActorId !== undefined ? sequencer.upgradePolicy?.() : undefined;
+  return {
+    status: "done", branch,
+    report: policy ? withUpgradePolicy(policy, reportWithEvidence) : reportWithEvidence(),
+    revisions, landed,
+  };
 }
 
 /** Only finished runs have a receipt. A refused record no longer has a native element in the proposal. */
-function withObjectEvidence(plan: IfcImportPlan, report: IfcImportReport, refused: readonly (readonly ImportSetAside[])[], landed: boolean, branchElements?: ModelState["elements"]): IfcImportReport {
+function withObjectEvidence(plan: IfcImportPlan, report: IfcImportReport, refused: readonly (readonly ImportSetAside[])[], landed: boolean, branchHead?: ModelState, actorId?: string): IfcImportReport {
   if (!plan.objectEvidence) return report;
   const candidates = new Set(plan.objectEvidence.rows.flatMap((row) => row.outcome === "converted" ? [row.elementId] : []));
   const reasonOf = new Map<ElementId, string>();
@@ -157,6 +167,7 @@ function withObjectEvidence(plan: IfcImportPlan, report: IfcImportReport, refuse
   }
   const rows: ImportObjectEvidenceRow[] = [];
   const linked: Extract<ImportObjectEvidenceRow, { outcome: "linked" }>[] = [];
+  let checkedRepair = false;
   for (const row of plan.objectEvidence.rows) {
     if (row.outcome === "linked") recordImportObjectEvidence(linked, row, { outcome: "linked", reason: row.reason });
     else if (row.outcome === "unreadable") rows.push(row);
@@ -165,8 +176,21 @@ function withObjectEvidence(plan: IfcImportPlan, report: IfcImportReport, refuse
       if (reason !== undefined) recordImportObjectEvidence(linked, row, { outcome: "linked", reason });
       else if (landed) {
         const probes = plan.fieldProbes?.get(row.elementId);
-        const fieldChecks = probes ? checkImportFields(probes, branchElements?.[row.elementId]) : undefined;
-        rows.push(fieldChecks ? { ...row, fieldChecks } : row);
+        const fieldChecks = probes ? checkImportFields(probes, branchHead?.elements[row.elementId]) : undefined;
+        let repairPreview: Extract<ImportObjectEvidenceRow, { outcome: "converted" }>["repairPreview"];
+        if (!checkedRepair && branchHead && probes && actorId) {
+          try {
+            const repair = checkImportWallBaseRepair(branchHead, report.source.id, row, probes, actorId);
+            if (repair) {
+              checkedRepair = true;
+              repairPreview = repair.preview;
+            }
+          } catch (error) {
+            checkedRepair = true;
+            console.warn("[bim-authority/import] couldn't check the optional wall repair", { modelId: branchHead.modelId, elementId: row.elementId, error });
+          }
+        }
+        rows.push({ ...row, ...(fieldChecks ? { fieldChecks } : {}), ...(repairPreview ? { repairPreview } : {}) });
       }
     }
   }

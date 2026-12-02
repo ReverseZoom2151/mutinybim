@@ -302,7 +302,7 @@ function RunningView({
           <AlertDescription>{p?.error ?? 'Main didn\u2019t change.'}</AlertDescription>
         </Alert>
       )}
-      {p?.report && <ImportReport report={p.report} />}
+      {p?.report && <ImportReport report={p.report} repairBranchId={status === 'done' ? p.branchId : null} />}
       <DialogFooter>
         {inFlight ? (
           <>
@@ -341,7 +341,7 @@ function RunningView({
 }
 
 /** What converted and what stays as the linked model, by kind, with the reasons. */
-export function ImportReport({ report }: { readonly report: ImportReportView }) {
+export function ImportReport({ report, repairBranchId }: { readonly report: ImportReportView; readonly repairBranchId?: string | null }) {
   const left = report.classes.filter((c) => c.linked.length > 0)
   return (
     <div className="flex flex-col gap-2 text-sm" data-testid="propose-report">
@@ -360,7 +360,7 @@ export function ImportReport({ report }: { readonly report: ImportReportView }) 
         </ScrollArea>
       )}
       {report.notes.length > 0 && <p className="text-muted-foreground text-xs">{report.notes.slice(0, 5).join('. ')}{report.notes.length > 5 ? ` (and ${report.notes.length - 5} more)` : ''}.</p>}
-      {report.objectEvidence && <ImportObjectEvidence evidence={report.objectEvidence} />}
+      {report.objectEvidence && <ImportObjectEvidence evidence={report.objectEvidence} repairBranchId={repairBranchId} />}
     </div>
   )
 }

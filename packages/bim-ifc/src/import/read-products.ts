@@ -122,6 +122,20 @@ function siScale(u: ReadEntity): number {
   return prefix ? (per[prefix] ?? 1000) : 1000;
 }
 
+/** No unstated-unit default or guessed prefix for a native repair preview. */
+function hasOneExplicitMetricLength(file: StepFile, projects: readonly ReadEntity[]): boolean {
+  const project = projects.length === 1 ? projects[0] : undefined;
+  const assignment = project ? file.entities.get(refs(project.args[8])[0] ?? -1) : undefined;
+  if (assignment?.type !== "IFCUNITASSIGNMENT") return false;
+  const units = refs(assignment.args[0]).map((id) => file.entities.get(id));
+  if (units.some((unit) => unit === undefined)) return false;
+  const lengths = units.filter((unit) => enumOf(unit?.args[1]) === "LENGTHUNIT");
+  const length = lengths.length === 1 ? lengths[0] : undefined;
+  if (length?.type !== "IFCSIUNIT" || enumOf(length.args[3]) !== "METRE") return false;
+  const prefix = length.args[2];
+  return prefix?.kind === "null" || ["MILLI", "CENTI", "DECI", "KILO"].some((known) => known === enumOf(prefix));
+}
+
 /**
  * What a port on a part connects to, from its PredefinedType (IfcDistributionPortTypeEnum): a part-connector domain
  * of the service registry. A cable carrier (conduit, tray) is a kind of run; what plugs into a part is electrical,
@@ -866,7 +880,10 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     });
   }
   for (const [entity, count] of shapeless) unreadable.push({ entity, count, reason: noShape });
-  return { id: opts.sourceId, label: opts.label, disciplines: opts.disciplines, storeys, groups, products, unreadable, ...(unreadableObjects ? { unreadableObjects } : {}) };
+  return {
+    id: opts.sourceId, label: opts.label, disciplines: opts.disciplines, storeys, groups, products, unreadable,
+    ...(unreadableObjects ? { unreadableObjects, ...(hasOneExplicitMetricLength(file, all("IFCPROJECT")) ? { explicitMetricLength: true } : {}) } : {}),
+  };
 }
 
 function numberOf(t: StepToken | undefined, scale: number): number | null {

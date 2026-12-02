@@ -1,13 +1,16 @@
 'use client'
 
 import { useId, useState } from 'react'
+import { parseBranchModelId } from '@permitzip/bim-kernel'
 import { Button, Field, Input, Label, NativeSelect } from '@permitzip/bim-ui'
+import { convert } from '@permitzip/bim-units'
 import type { ImportObjectEvidenceView } from '../../contracts/building-model/ifc-import/contract'
 
 const PAGE_SIZE = 8
 const OUTCOME = { converted: 'Converted', linked: 'Still linked', unreadable: 'Unreadable' } as const
 type EvidenceRow = ImportObjectEvidenceView['rows'][number]
 type FieldCheck = NonNullable<Extract<EvidenceRow, { outcome: 'converted' }>['fieldChecks']>[number]
+type RepairPreview = NonNullable<Extract<EvidenceRow, { outcome: 'converted' }>['repairPreview']>
 const FIELD_OUTCOME = { preserved: 'Preserved', changed: 'Changed', unread: 'Unread', 'not-carried': 'Not carried' } as const
 const formatLength = new Intl.NumberFormat(undefined, { maximumFractionDigits: 6, useGrouping: false })
 
@@ -45,8 +48,35 @@ function FieldChecks({ fields }: { readonly fields: readonly FieldCheck[] | unde
   )
 }
 
+function WallBaseRepairPreview({ repair }: { readonly repair: RepairPreview }) {
+  const [open, setOpen] = useState(false)
+  const id = useId()
+  const length = (value: number) => `${formatLength.format(value)} ${repair.unit}`
+  return (
+    <div className="flex flex-col items-start gap-2">
+      <Button type="button" variant="outline" size="sm" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
+        Preview restoring the wall base
+      </Button>
+      {open && (
+        <div id={id} className="flex flex-col gap-1">
+          <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-1">
+            <dt>Base in proposal at Rev {repair.revision}</dt><dd>{length(repair.currentElevation)}</dd>
+            <dt>Base measured in linked IFC</dt><dd>{length(repair.sourceElevation)}</dd>
+            <dt>Base offset from level</dt>
+            <dd>{length(repair.offsetAboveLevel)} <span className="text-xs text-(--mutiny-muted)">({convert(repair.offsetAboveLevel, 'mm', 'in').toFixed(4)}&quot; in Properties)</span></dd>
+          </dl>
+          <p className="text-xs text-(--mutiny-muted)">
+            This checked one wall at the imported revision. The proposal and linked file haven&apos;t changed.
+            To make the change, open the branch, find this wall, and review Base offset in Properties.
+          </p>
+        </div>
+      )}
+    </div>
+  )
+}
+
 /** Source ids and outcomes of a finished proposal, distinct from the by-kind report above it. */
-export function ImportObjectEvidence({ evidence }: { readonly evidence: ImportObjectEvidenceView }) {
+export function ImportObjectEvidence({ evidence, repairBranchId }: { readonly evidence: ImportObjectEvidenceView; readonly repairBranchId?: string | null }) {
   const controlId = useId()
   const searchId = useId()
   const outcomeId = useId()
@@ -128,6 +158,10 @@ export function ImportObjectEvidence({ evidence }: { readonly evidence: ImportOb
                 ) : <><dt>Reason</dt><dd>{selected.reason}</dd></>}
               </dl>
               {selected.outcome === 'converted' && <FieldChecks fields={selected.fieldChecks} />}
+              {selected.outcome === 'converted' && selected.repairPreview && repairBranchId &&
+                parseBranchModelId(selected.repairPreview.branchModelId)?.branchId === repairBranchId && (
+                <WallBaseRepairPreview key={selected.elementId} repair={selected.repairPreview} />
+              )}
             </div>
           )}
         </div>

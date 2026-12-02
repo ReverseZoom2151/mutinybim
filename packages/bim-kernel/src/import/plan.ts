@@ -323,7 +323,7 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
     if (own && convertedRows && convertedRows.length < IMPORT_OBJECT_EVIDENCE_PER_OUTCOME) {
       recordImportObjectEvidence(convertedRows, product, { outcome: "converted", elementId: own.id, classLabel: evidenceText(landed.label, 120) });
       if (fieldProbes && convertedRows[convertedRows.length - 1]?.elementId === own.id && choice.rule.id === "kernel.wall" && own.kind === "wall") {
-        const probes = wallFieldProbes(product, withPackParameters(registry).fieldsFor(cls.id));
+        const probes = wallFieldProbes(product, withPackParameters(registry).fieldsFor(cls.id), source.explicitMetricLength);
         if (probes.length > 0) fieldProbes.set(own.id, probes);
       }
     }

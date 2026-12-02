@@ -11,7 +11,7 @@
  * Fails on round 8b's code: there was no import command, no server path to
  * land one and no proposal owner.
  */
-import { IMPORT_SERVER_ONLY_REFUSAL, executeCommand, type Actor, type ModelState } from "@permitzip/bim-kernel";
+import { IMPORT_SERVER_ONLY_REFUSAL, asRevision, editableLinePlacement, executeCommand, planIfcImport, verticalPrism, withUpgradePolicy, type Actor, type ModelState } from "@permitzip/bim-kernel";
 import { InMemoryBranchHost } from "@permitzip/bim-sync";
 import { readIfcSource } from "@permitzip/bim-ifc";
 import { architectureAndStructure, hostModel, IfcText } from "../../../../packages/bim-ifc/__tests__/i9-fixtures";
@@ -44,6 +44,87 @@ async function settle(): Promise<void> {
 }
 
 describe("i9-import-on-branch", () => {
+  it.each([["mm", false], ["ft", false], ["mm", true]] as const)("previews a wall base only with supported units and the import revision (%s, head moved: %p)", async (unit, moved) => {
+    const text = IfcText.start(unit);
+    text.storey("Level 1", 0);
+    const units = (mm: number) => mm / (unit === "mm" ? 1 : 304.8);
+    const addWall = (name: string, y: number, base: number) => {
+      const shape = text.body([text.extrude(text.rect(units(6000), units(200), [units(3000), 0]), units(3000))]);
+      return text.product("Level 1", "IFCWALL", name, [0, units(y), units(base)], shape, ".STANDARD.");
+    };
+    addWall("Wall on level", 0, 0);
+    const cut = addWall("Wall with door", 4000, 150);
+    text.door("Level 1", cut, [0, units(4000)], units(2000), units(900), units(2100), "D1");
+    addWall("Raised wall", 8000, 150);
+    addWall("Later raised wall", 12000, 175);
+    const file = new TextEncoder().encode(text.text());
+    const exact = file.slice();
+    const source = readIfcSource(new TextDecoder().decode(file), { sourceId: "ver-wall-base", label: "Sample walls", disciplines: ["architecture"], collectObjectEvidence: true });
+    expect(source.explicitMetricLength).toBe(unit === "mm" ? true : undefined);
+    const sourceWall = source.products.find((product) => product.name === "Raised wall");
+    if (!sourceWall) throw new Error("expected a readable raised wall");
+    expect(verticalPrism(sourceWall.geometry)?.bottom).toBeCloseTo(150);
+    const host = await InMemoryBranchHost.start(main());
+    const before = await host.main.store.head();
+    const deps = depsFor(host);
+    const openBranch = deps.openBranch;
+    const result = await landImportOnBranch({
+      ...deps,
+      async openBranch(id) {
+        const seq = await openBranch(id);
+        if (!moved) return seq;
+        return {
+          ...seq,
+          // Simulate seeing another saved revision by the time the receipt reads the finished branch.
+          async head() {
+            const head = await seq.head();
+            return head.revision > before.revision ? { ...head, revision: asRevision(head.revision + 1) } : head;
+          },
+          submit: seq.submit.bind(seq),
+          ...(seq.upgradePolicy ? { upgradePolicy: seq.upgradePolicy.bind(seq) } : {}),
+        };
+      },
+    }, { main: before, source, referenceId: "ref-wall", sourceKey: "v1", branchName: "Proposal: walls", actor: rao });
+    if (result.status !== "done") throw new Error("expected a proposal");
+    const branch = await host.open(result.branch.modelId);
+    const head = await branch?.store.head();
+    const rows = result.report.objectEvidence?.rows ?? [];
+    if (unit === "mm" && !moved) {
+      const raised = rows.find((row) => row.name === "Raised wall");
+      if (raised?.outcome !== "converted") throw new Error("expected a converted wall");
+      const options = { model: before, referenceId: "ref-wall", sourceKey: "v1" };
+      expect(planIfcImport(source, options).fieldProbes?.get(raised.elementId)).toContainEqual({ kind: "wall-base-elevation", sourceElevation: { kind: "length", unit: "mm", value: 150 } });
+      expect(head?.modelId).toBe(result.branch.modelId);
+      if (!branch || !head) throw new Error("expected a branch");
+      const wall = head.elements[raised.elementId];
+      if (!wall) throw new Error("expected a wall");
+      const placement = editableLinePlacement(wall, head.elements);
+      expect(placement).not.toBeNull();
+      if (placement) {
+        const answer = withUpgradePolicy(branch.sequencer.upgradePolicy(), () =>
+          executeCommand(head, { type: "set_element_placement", elementId: wall.id, placement: { ...placement, startOffsetMm: 150, endOffsetMm: 150 } }, { actorId: rao.id }));
+        expect(answer.ok ? answer.changedIds : answer.error).toEqual([wall.id]);
+      }
+    }
+    const offered = rows.filter((row) => row.outcome === "converted" && row.repairPreview);
+    if (unit === "mm" && !moved) {
+      expect(offered).toEqual([expect.objectContaining({
+        name: "Raised wall",
+        repairPreview: { kind: "wall-base", branchModelId: result.branch.modelId, revision: head?.revision,
+          unit: "mm", currentElevation: 0, sourceElevation: 150, offsetAboveLevel: 150 },
+      })]);
+      const raised = offered[0];
+      if (!raised || raised.outcome !== "converted") throw new Error("expected an imported wall");
+      expect(head?.elements[raised.elementId]).toMatchObject({ kind: "wall", provenance: { source: "ver-wall-base", ifcGlobalId: raised.sourceId } });
+      expect(head?.elements[raised.elementId]).not.toHaveProperty("placement");
+    } else {
+      expect(offered).toHaveLength(0);
+    }
+    expect(await host.main.store.head()).toEqual(before);
+    expect(file).toEqual(exact);
+    expect((await branch?.store.changesSince(result.branch.baseRevision))?.map((change) => change.command.type)).toEqual(["import_elements"]);
+  });
+
   it("lands every converted record on a new branch in chunks, as the person; Main is unchanged", async () => {
     const host = await InMemoryBranchHost.start(main());
     const before = await host.main.store.head();

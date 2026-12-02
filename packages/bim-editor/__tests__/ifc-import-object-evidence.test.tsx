@@ -10,6 +10,32 @@ const rows = [
   { outcome: 'unreadable', sourceId: '000000000000000000001C', entity: 'IfcCurtainWall', name: null, reason: 'it has no shape of its own' },
 ] as const
 
+it.each(['light', 'dark'] as const)('shows a wall-base repair preview without an apply action in %s', (colorScheme) => {
+  const repairPreview = { kind: 'wall-base', branchModelId: 'site~proposal', revision: 3, unit: 'mm', currentElevation: 0, sourceElevation: 150, offsetAboveLevel: 150 }
+  const report = importReportSchema.parse({ ...summary, objectEvidence: { rows: [{ ...rows[0], repairPreview }, rows[1]], total: 2 } })
+  const view = (branchId: string) => <MutinyThemeProvider colorScheme={colorScheme}>
+    <ImportReport repairBranchId={branchId} report={report} />
+  </MutinyThemeProvider>
+  const { rerender } = render(view('proposal'))
+  fireEvent.click(screen.getByRole('button', { name: 'Inspect IFC objects' }))
+  fireEvent.click(screen.getByRole('button', { name: `${rows[0].sourceId} Converted` }))
+  const preview = screen.getByRole('button', { name: 'Preview restoring the wall base' })
+  expect(preview.closest<HTMLElement>('[data-mutiny-root]')?.dataset.mutinyScheme).toBe(colorScheme)
+  expect(screen.queryByText('Base in proposal at Rev 3')).toBeNull()
+  fireEvent.click(preview)
+  expect(screen.getByText('Base in proposal at Rev 3')).toBeVisible()
+  expect(screen.getByText('0 mm')).toBeVisible()
+  expect(screen.getAllByText('150 mm')).toHaveLength(2)
+  expect(screen.getByText('(5.9055" in Properties)')).toBeVisible()
+  expect(screen.getByText(/proposal and linked file haven.t changed/)).toBeVisible()
+  expect(screen.queryByRole('button', { name: /apply|save/i })).toBeNull()
+  rerender(view('other'))
+  expect(screen.queryByRole('button', { name: 'Preview restoring the wall base' })).toBeNull()
+  rerender(view('proposal'))
+  fireEvent.click(screen.getByRole('button', { name: `${rows[1].sourceId} Still linked` }))
+  expect(screen.queryByRole('button', { name: 'Preview restoring the wall base' })).toBeNull()
+})
+
 it.each(['light', 'dark'] as const)('shows accessible, selectable outcomes under the %s theme', (colorScheme) => {
   render(<MutinyThemeProvider colorScheme={colorScheme}>
     <ImportReport report={importReportSchema.parse({ ...summary, objectEvidence: { rows, total: 3 } })} />
