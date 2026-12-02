@@ -1,4 +1,4 @@
-import { documentIndex, elementValues, evaluateDiagram, recordsOfKinds, type BimElement, type ModelState } from "@permitzip/bim-kernel";
+import { documentIndex, elementValues, evaluateDiagram, levelElevationOf, loadPointPosition, recordsOfKinds, type BimElement, type ModelState } from "@permitzip/bim-kernel";
 import { aabbOverlap, growAabb, p3, unionAabb, type Aabb } from "./geometry/convex";
 import { IndexState, pointInPolygon, type BodyRecord, type Surface } from "./index-state";
 import { findingId, rulesFor, type RuleContext, type RuleDef } from "./rules/registry";
@@ -147,6 +147,15 @@ export class LintEngine {
     for (const id of ids) {
       const el = model.elements[id];
       if (!el) continue;
+      // Loads at run ends have no solid but can change the finding at their host's port.
+      if (el.kind === "load_point") {
+        const at = loadPointPosition(model.elements, el);
+        if (at) {
+          const point = p3(at.point.x, at.point.y, at.point.z + levelElevationOf(model.elements, at.levelId));
+          out.push({ min: point, max: point });
+        }
+        continue;
+      }
       const s = elementShape(model.elements, el, levelElevation);
       if (s) out.push(s.box);
     }

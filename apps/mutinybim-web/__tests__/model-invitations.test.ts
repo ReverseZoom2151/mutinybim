@@ -217,6 +217,53 @@ describe("the owner's reply", () => {
 });
 
 describe("answering an invitation", () => {
+  test("a new invitee returns through signup and opens the shared model only after accepting", async () => {
+    await start();
+    const owner = await signUp("alex@example.test", "Alex");
+    const model = "shared-plant";
+    await app!.db.createModel({ id: model, ownerId: await idOf("alex@example.test"), name: "Shared plant" });
+    const token = linkToken(await (await post(`/models/${model}/share`, { email: "new@example.test", role: "view" }, owner)).text());
+    const invitePage = `/invitations/${token}`;
+    const returnQuery = `return_to=${encodeURIComponent(invitePage)}`;
+    const signedOut = await get(invitePage);
+    expect(signedOut.headers.get("location")).toBe(`/login?${returnQuery}`);
+    const login = await get(signedOut.headers.get("location") ?? "");
+    expect(login.headers.get("referrer-policy")).toBe("strict-origin");
+    expect(await login.text()).toContain(`href="/signup?${returnQuery}"`);
+    const signup = await get(`/signup?${returnQuery}`);
+    const render = await signup.text();
+    expect(render).toContain(`name="return_to" value="${invitePage}"`);
+    expect(render).toContain(`href="/login?${returnQuery}"`);
+    const fields = { email: "new@example.test", name: "New invitee", return_to: invitePage };
+    const failed = await post("/signup", { ...fields, password: "short" });
+    expect(failed.status).toBe(400);
+    expect(await failed.text()).toContain(`name="return_to" value="${invitePage}"`);
+    const complete = await post("/signup", { ...fields, password: "correct-horse" });
+    expect(complete.status).toBe(303);
+    expect(complete.headers.get("location")).toBe(invitePage);
+    const cookie = (complete.headers.getSetCookie().find((c) => c.startsWith("mutinybim_session=")) ?? "").split(";")[0] ?? "";
+    expect(await (await get(invitePage, cookie)).text()).toContain("Confirm your email first");
+    expect(await app?.db.accessTo(await idOf(fields.email), model)).toBeNull();
+
+    confirmAddress(dataDir, fields.email);
+    const opened = await (await get(invitePage, cookie)).text();
+    const accept = opened.match(/action="(\/invitations\/[0-9a-f-]{36}\/accept)"/)?.[1];
+    if (!accept) throw new Error("the confirmed invitee was not offered the invitation");
+    const accepted = await post(accept, { return_to: "//outside.example.test" }, cookie);
+    expect(accepted.status).toBe(303);
+    expect(accepted.headers.get("location")).toBe(`/m/${model}?view=plan`);
+    expect((await app?.db.accessTo(await idOf(fields.email), model))?.access).toBe("view");
+  });
+
+  test.each(["https://outside.example.test", "//outside.example.test", "/\\outside.example.test", "/\t/outside.example.test"])("rejects unsafe signup return path %p", async (destination) => {
+    await start();
+    const page = await get(`/signup?return_to=${encodeURIComponent(destination)}`);
+    expect(await page.text()).toContain('name="return_to" value="/models"');
+    const signup = await post("/signup", { email: "new@example.test", name: "New account", password: "correct-horse", return_to: destination });
+    expect(signup.status).toBe(303);
+    expect(signup.headers.get("location")).toBe("/models?welcome=1");
+  });
+
   test("only a confirmed account with the invited address can accept, once", async () => {
     await start();
     const alex = await signUp("alex@example.test", "Alex");
@@ -264,8 +311,8 @@ describe("answering an invitation", () => {
     expect(await (await get(`/invitations/${token}`, bea)).text()).toContain("Join “East plant”?");
     const accepted = await post(`/invitations/${invitationId}/accept`, {}, bea);
     expect(accepted.status).toBe(303);
-    expect(accepted.headers.get("location")).toBe(`/models?joined=${encodeURIComponent("East plant")}`);
-    expect(await (await get(accepted.headers.get("location") ?? "", bea)).text()).toContain("Accepted. “East plant” is under Shared with you.");
+    expect(accepted.headers.get("location")).toBe(`/m/${id}?view=plan`);
+    expect(await (await get(`/m/${id}?view=plan`, bea)).text()).toContain("The editor is off");
     expect((await app?.db.accessTo(beaId, id))?.access).toBe("edit");
     expect((await post(`/invitations/${invitationId}/accept`, {}, bea)).status).toBe(410);
     expect((await get(`/invitations/${token}`, bea)).status).toBe(404);

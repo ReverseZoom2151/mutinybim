@@ -838,7 +838,9 @@ export const sizeSystemCalc = defineCalc({
     const r = sizePipeSystem(ctx.model, input.system_id, ctx.code);
     if (!r.ok) return { values: [], steps: [], issues: [{ severity: "error", message: r.reason, cite: [] }], detail: null };
     const s = r.sizing;
-    const issues: CalcIssue[] = s.findings.filter((f) => f.code !== "oversized_pipe").map((f) => ({ severity: f.severity, message: f.message, cite: r.cites.slice(0, 2) }));
+    const issues: CalcIssue[] = s.findings.filter((f) => f.code !== "oversized_pipe").map((f) => ({
+      severity: f.severity, message: f.message, cite: r.cites.slice(0, 2), ...(f.elementId ? { elementIds: [f.elementId] } : {}),
+    }));
     const values: CalcValue[] = [
       { key: "sizing_mode", label: "Auto-sizing", value: s.sizingMode === "auto" ? "on" : "off (check only)", unit: null, cite: [] },
       { key: "total", label: TOTAL_LABEL[s.service], value: s.totalLoad, unit: s.service === "water" ? "wsfu" : s.service === "dhwr" ? "gpm" : s.service === "storm" ? null : "dfu", cite: r.cites.slice(0, 1) },
