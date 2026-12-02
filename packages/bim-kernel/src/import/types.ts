@@ -177,6 +177,8 @@ export interface ImportProduct {
    * exporter wrote says it for a beam). Absent: the file doesn't say.
    */
   readonly lineFace?: VerticalJustification;
+  /** A beam's stated section, distinct from its instance name or tag. */
+  readonly sectionName?: string;
   /**
    * The class the file says it is, in this model's own words (a file this exporter wrote says it for an element
    * that names its class). Absent: the file doesn't say.

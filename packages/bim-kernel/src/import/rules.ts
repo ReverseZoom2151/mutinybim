@@ -225,7 +225,7 @@ const beam: ImportRuleDef = {
     const plain: Beam = {
       ...base(ctx, p, level),
       kind: "beam",
-      sectionName: typeNameOf(p, sweep.section.shape === "round" ? `Ø${Math.round(sweep.section.diameter)}` : `${Math.round(sweep.section.width)}×${Math.round(sweep.section.height)}`),
+      sectionName: p.sectionName?.slice(0, 200) ?? typeNameOf(p, sweep.section.shape === "round" ? `Ø${Math.round(sweep.section.diameter)}` : `${Math.round(sweep.section.width)}×${Math.round(sweep.section.height)}`),
       start,
       end,
       placement: {

@@ -1147,8 +1147,11 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
               geo.sweep({ x: 0, y: 0, z: depth / 2 }, { x: len, y: 0, z: depth / 2 }, { width, height: depth })
           : null;
       const mark = stringField(el, "mark") ?? (typeof el.values?.mark === "string" && el.values.mark.trim() ? el.values.mark.trim() : null);
-      const name = mark ?? (el.sectionName.trim() || null);
+      const field = elementTypeValue(els, el, "struct.section");
+      const sectionName = (typeof field === "string" ? field.trim() : "") || el.sectionName.trim();
+      const name = mark ?? (sectionName || null);
       product = writeElement(el, cls, name, mark, placement, body);
+      if (sectionName) bag.set("MutinyBIM_Element", { kind: "text", name: "SectionName", value: sectionName });
       // The body is swept along the middle of the section; this says which face the beam's line is, so a reader puts it back at the same height.
       bag.set("MutinyBIM_Placement", { kind: "text", name: "Vertical", value: vAlign });
     } else {

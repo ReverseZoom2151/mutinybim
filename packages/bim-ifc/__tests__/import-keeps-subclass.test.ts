@@ -285,5 +285,14 @@ describe("an imported element takes a subclass only when the file says it is one
       expect(got ? classOf(after, got) : null).toBe("struct.beam_steel");
       expect(got ? body(after, got.id) : null).toEqual(body(beams, "beam-steel"));
     });
+
+    it("re-exports a steel beam by its stated section, not the measured dimensions", () => {
+      const { after, of } = landed(beams, (s) => s);
+      const got = of("beam-steel");
+      expect(got?.kind === "beam" ? got.sectionName : null).toBe("W16x26");
+      const second = exportIfc({ model: after, project: PROJECT, timeStamp: "2026-12-01T00:00:00" });
+      const product = readIfcSource(second.text, READ).products.find((p) => p.sourceId === second.report.globalIds[got!.id]);
+      expect(product).toMatchObject({ entity: "IfcBeam", name: "W16x26", sectionName: "W16x26" });
+    });
   });
 });

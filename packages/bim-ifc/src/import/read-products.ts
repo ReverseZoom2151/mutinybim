@@ -764,6 +764,10 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     const storedRun = pipe ? sets.MutinyBIM_Run : undefined;
     const lineFace = lineFaceOf(sets[PLACEMENT_SET]);
     const statedClassId = statedClassOf(sets[ELEMENT_SET]);
+    const section = entity === "IfcBeam" || general.includes("IfcBeam")
+      ? sets[ELEMENT_SET]?.SectionName ?? sets.MutinyBIM_Structural?.Section
+      : undefined;
+    const sectionName = typeof section === "string" && section.trim() ? section.trim() : undefined;
     const runSizing = nominalMm !== undefined || storedRun ? {
       ...(nominalMm !== undefined ? { nominalMm } : {}),
       ...(typeof storedRun?.material === "string" ? { material: storedRun.material } : {}),
@@ -788,6 +792,7 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
       geometry: { extrusions: shape.extrusions, bounds: boundsOf(shape.points), unread: shape.unread ?? (shape.holed ? OUTLINE_WITH_HOLES : null) },
       placement: local ? { origin: frame.o, xAxis: frame.x, zAxis: frame.z, bounds: boundsIn(frame, shape.points) } : null,
       ...(lineFace ? { lineFace } : {}),
+      ...(sectionName ? { sectionName } : {}),
       ...(statedClassId ? { statedClassId } : {}),
       properties: sets,
       ...(typeSets ? { typeValues: typeSets } : {}),
