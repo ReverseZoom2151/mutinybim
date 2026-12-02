@@ -13,10 +13,14 @@
   "type": "module",
   "description": "MutinyBIM IFC 4.3 ADD2 export: kernel model to a neutral entity graph to STEP Part 21, reading the class, parameter, service and zone registries so anything a pack defines exports with no exporter change. Stable GlobalIds, pure TypeScript, deterministic. Must not import any host app's code.",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./review": "./src/review-bcf.ts"
   },
   "scripts": {
     "type-check": "tsc -p ../tsconfig.bim.json"
+  },
+  "dependencies": {
+    "fflate": "0.8.3"
   },
   "peerDependencies": {
     "@permitzip/bim-kernel": "*",
