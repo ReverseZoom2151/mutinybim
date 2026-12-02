@@ -618,7 +618,7 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
       },
     },
   };
-  bindWorking(ctx, { model: () => working, packs: input.packs, touchedIds: () => [...touched], features });
+  bindWorking(ctx, { model: () => working, packs: input.packs, touchedIds: () => [...touched], features, slice: input.slice });
   try {
     await definition.runWith(ctx, input.values);
   } catch (err) {

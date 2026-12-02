@@ -5,6 +5,7 @@ import {
   insulationLabel,
   len3,
   lengthText,
+  runInsulationSchema,
   runNeighbours,
   sameInsulation,
   sub3,
@@ -26,7 +27,7 @@ import { measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
 import type { PlacedPart } from "./kit-building";
 import { levelOf } from "./levels";
-import { onWorking } from "./working";
+import { onWorking, sliceOf } from "./working";
 
 /**
  * `mechanical`: cross-MEP HVAC scripting helpers for duct system design,
@@ -436,6 +437,23 @@ export const mechanical = {
       ...(spec.sizing !== undefined ? { sizing: spec.sizing } : {}),
     };
 
+    const slice = sliceOf(ctx);
+    const existedBefore = slice !== undefined && slice.elements[systemId] !== undefined;
+    const missingRunKinds =
+      !slice || slice.complete
+        ? []
+        : (["run_segment", "run_fitting"] as const).filter((k) => !slice.reads.kinds?.includes(k));
+
+    if (insulation !== undefined && spec.existing !== "keep" && existedBefore && missingRunKinds.length > 0) {
+      const sysName = onWorking(ctx, "mechanical.setSystemDesign", (m) => {
+        const sys = m.elements[systemId];
+        return sys?.kind === "mep_system" ? sys.name : systemId;
+      });
+      throw new ScriptRunError(
+        `mechanical.setSystemDesign insulates every duct already drawn on ${sysName}, but this script's reads don't include all of them. Add ${missingRunKinds.map((k) => `"${k}"`).join(" and ")} to reads.kinds, or pass existing: "keep" to change only the default for new runs.`,
+      );
+    }
+
     ctx.edit({
       type: "set_system_design",
       systemId,
@@ -448,7 +466,8 @@ export const mechanical = {
     // a system means its ducts too (MutinyBench ED-13), so they get it as well,
     // in the same script, unless the script asks to keep them as they are.
     if (insulation !== undefined) {
-      const wanted = insulation ?? undefined;
+      const normalized = insulation === null ? null : runInsulationSchema.parse(insulation);
+      const wanted = normalized ?? undefined;
       const drawn = onWorking(ctx, "mechanical.setSystemDesign", (m) => {
         const system = m.elements[systemId];
         const pieces = Object.values(m.elements).filter((e) => (e.kind === "run_segment" || e.kind === "run_fitting") && e.systemId === systemId && e.domain === "duct");
@@ -458,9 +477,13 @@ export const mechanical = {
       const what = wanted ? insulationLabel(wanted).toLowerCase() : "no insulation";
       const pieces = `${drawn.count} duct piece${drawn.count === 1 ? "" : "s"}`;
       if (spec.existing === "keep") {
-        ctx.report("mechanical.setSystemDesign", `${drawn.name}: new runs get ${what}. Its ${pieces} already drawn were left as they are${drawn.differ > 0 ? ` (${drawn.differ} not insulated that way)` : ""}; to change them, leave out existing: "keep".`);
+        if (existedBefore && missingRunKinds.length > 0) {
+          ctx.report("mechanical.setSystemDesign", `${drawn.name}: new runs get ${what}. Ducts already drawn were left as they are; to change them, add ${missingRunKinds.map((k) => `"${k}"`).join(" and ")} to reads.kinds and leave out existing: "keep".`);
+        } else {
+          ctx.report("mechanical.setSystemDesign", `${drawn.name}: new runs get ${what}. Its ${pieces} already drawn were left as they are${drawn.differ > 0 ? ` (${drawn.differ} not insulated that way)` : ""}; to change them, leave out existing: "keep".`);
+        }
       } else if (drawn.start) {
-        ctx.edit({ type: "set_run_insulation", elementId: drawn.start, insulation, scope: "system" });
+        ctx.edit({ type: "set_run_insulation", elementId: drawn.start, insulation: normalized, scope: "system" });
         ctx.report("mechanical.setSystemDesign", `${drawn.name}: ${what} on its ${pieces}, and on new runs.`);
       } else {
         ctx.report("mechanical.setSystemDesign", `${drawn.name}: ${what} on its ${pieces}, and on new runs.`);
