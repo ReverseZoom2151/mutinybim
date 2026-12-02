@@ -712,6 +712,26 @@ export type PinnedSpaceUse = NonNullable<Extract<EditCommand, { type: "create_sp
 export type SpaceUseInput = string | PinnedSpaceUse;
 export interface SpaceUseSummary { readonly id: string; readonly name: string; readonly category: string; readonly occupantsPer1000Ft2?: number }
 export interface SpaceEditSpec { readonly number?: string; readonly name?: string; readonly level?: string; readonly outline?: readonly PlanPoint[]; readonly use?: SpaceUseInput | null; readonly occupants?: number | null; readonly ceilingHeight?: Measure | null; readonly slabToSlab?: Measure | null; readonly note?: string | null }
+export type SpaceDeleteRelationship = "load_anchor" | "zone_membership" | "hosted_ceiling" | "child_space" | "separation_line";
+export type SpaceDeleteEffect = "blocks_delete" | "unchanged_on_refusal" | "would_remove_record" | "would_remove_reference" | "would_leave_reference";
+export interface SpaceDeleteReference { readonly id: string; readonly relationship: SpaceDeleteRelationship; readonly effect: SpaceDeleteEffect }
+export interface SpaceDeleteIdList { readonly total: number; readonly ids: readonly string[] }
+export type SpaceDeletePreview =
+  | { readonly status: "not_checked"; readonly spaceId: string; readonly reason: string }
+  | {
+      readonly status: "would_delete" | "refused";
+      readonly spaceId: string;
+      readonly scope: "native_delete_spaces";
+      readonly checkedRelationships: readonly SpaceDeleteRelationship[];
+      readonly refusal?: { readonly code: string; readonly message: string; readonly implicated: SpaceDeleteIdList };
+      readonly wouldChange: SpaceDeleteIdList;
+      readonly wouldRemove: SpaceDeleteIdList;
+      readonly references: {
+        readonly total: number;
+        readonly byEffect: Readonly<Record<SpaceDeleteEffect, number>>;
+        readonly shown: readonly SpaceDeleteReference[];
+      };
+    };
 export type CreateTagStyleFields = Omit<Extract<EditCommand, { type: "create_tag_style" }>, "type" | "styleId">;
 export type TagStyleSpec = (CreateTagStyleFields & { readonly preset?: undefined; readonly id?: string }) | (Partial<CreateTagStyleFields> & { readonly preset: string; readonly id?: string });
 export interface TagStylePresetSummary {
