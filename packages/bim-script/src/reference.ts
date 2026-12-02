@@ -1090,6 +1090,12 @@ export interface HomeRunSpec {
   readonly labelOffset?: { readonly x: Measure; readonly y: Measure };
 }
 export type DiagramHints = NonNullable<NonNullable<NonNullable<Extract<EditCommand, { type: "create_view" }>["props"]>["diagram"]>["hints"]>;
+export type ClearanceEvidence =
+  | { readonly kind: "native-solids"; readonly basis: "straight-rectangular-lint-solids"; readonly boundsMeet: boolean;
+      readonly measurement: { readonly kind: "gap" | "overlap"; readonly length: Measure } }
+  | { readonly kind: "bounds-only"; readonly basis: "lint-broad-phase-boxes"; readonly boundsMeet: boolean }
+  | { readonly kind: "unread"; readonly elementId?: string; readonly reason: "missing-element" | "missing-level" | "unreadable-geometry" }
+  | { readonly kind: "unsupported"; readonly elementId: string; readonly reason: "same-element" | "unsupported-shape" };
 export type ClashType = "hard" | "self" | "soft" | "clearance" | "dedicated_space" | "ceiling" | "placement" | "connectors" | "junctions";
 export interface ClashCheckSpec {
   readonly ruleset?: "default" | "coordination" | "documents" | "issue";

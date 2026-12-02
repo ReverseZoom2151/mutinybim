@@ -1,8 +1,10 @@
-import { LintEngine, readLintConfig, type Finding, type Ruleset, type Severity } from "@permitzip/bim-lint";
+import { LintEngine, measureClearanceEvidence, readLintConfig, type ClearanceEvidence, type Finding, type Ruleset, type Severity } from "@permitzip/bim-lint";
 import { elementValues, type ModelState } from "@permitzip/bim-kernel";
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import type { ScriptContext } from "./context";
-import { onWorkingWithTouched } from "./working";
+import { onWorking, onWorkingWithTouched } from "./working";
+
+export type { ClearanceEvidence } from "@permitzip/bim-lint";
 
 /**
  * `checks`: the coordination check (clashes, clearances, documents) on the
@@ -211,6 +213,10 @@ function toRawOptions(spec: ClashCheckSpec & { readonly detail?: ClashDetailLeve
 }
 
 export const checks = {
+  /** Evidence for two native straight, level, uninsulated ducts. This does not run a rule or test a required clearance. */
+  clearanceEvidence(ctx: ScriptContext, spec: { readonly first: string; readonly second: string }): ClearanceEvidence {
+    return onWorking(ctx, "checks.clearanceEvidence", (model) => measureClearanceEvidence(model.elements, spec.first, spec.second));
+  },
   /** Every matching finding (worst first): rule, elements, location and fix hint. Supports filtering by `types`, `minSeverity`, `scope`, tolerances, and `maxFindings`. */
   clashes(ctx: ScriptContext, spec: ClashCheckSpec = {}): readonly Finding[] {
     const raw = toRawOptions(spec);

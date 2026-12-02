@@ -6,8 +6,37 @@ Checks a script runs on its own output before a person sees it.
 
 Every example below is a complete script that passes the kit's checks; the kit's tests run each one.
 
+- [`checks.clearanceEvidence`](#checksclearanceevidence): Read the evidence behind one pair of native duct segments, not a rule result.
 - [`checks.clashes`](#checksclashes): Configurable coordination & clash check on the model as the script has it so far: filter by clash types (hard, self, soft, clearance, dedicated_space, ceiling, placement, connectors, junctions), minSeverity, level, ids, tolerances and maxFindings.
 - [`checks.clashReport`](#checksclashreport): Structured clash & clearance report with severity/rule totals and configurable verbosity (detail: 'summary' | 'compact' | 'full').
+
+## checks.clearanceEvidence
+
+Read the evidence behind one pair of native duct segments, not a rule result. Include the two IDs and levels in reads. For straight, level, uninsulated rectangular ducts, native-solids gives the gap or projected overlap as a length measure. If either is round or oval, bounds-only says only whether the broad-phase boxes meet. Unread and unsupported are not proof of clearance. Does not read linked models or edit anything.
+
+```ts
+clearanceEvidence(ctx: ScriptContext, spec: { first: string; second: string }): ClearanceEvidence
+```
+
+Topics: clearance evidence, duct gap, bounding box, clash, coordination
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, ids: ["supply-s1", "return-s1"] },
+  parameters: {},
+  run(ctx) {
+    // Replace these IDs in both reads and run with two existing duct segment IDs.
+    const evidence = checks.clearanceEvidence(ctx, { first: "supply-s1", second: "return-s1" });
+    ctx.report("Duct clearance evidence", evidence);
+  },
+});
+```
+
+</details>
 
 ## checks.clashes
 
