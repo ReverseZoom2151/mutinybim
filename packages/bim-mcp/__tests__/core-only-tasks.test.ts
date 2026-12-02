@@ -103,6 +103,14 @@ describe("core-only-tasks: an agent with only the core tools does each job with 
     expect((await client.listTools()).tools.map((t) => t.name)).toEqual([...CORE_TOOLS]);
   });
 
+  it("uses the local-rule recipe to derive and verify a room requirement", async () => {
+    const m = await apply(recipe("Write and verify a local requirement rule"));
+    expect(elementsOf(m, "rule")).toHaveLength(1);
+    expect(elementsOf(m, "requirement_state")).toEqual([
+      expect.objectContaining({ state: expect.objectContaining({ status: "verified", by: "Example reviewer" }) }),
+    ]);
+  }, 120_000);
+
   it("creates a sheet with a floor plan placed on it", async () => {
     const m = await apply(recipe("Sheets per level"));
     const sheets = elementsOf(m, "sheet");

@@ -85,6 +85,10 @@ describe("add_local_rule names every missing field at once, by path (CS-01)", ()
     };
     expect(writes(() => executeCommand(floor(ID), { type: "add_local_rule", rule })).ok).toBe(true);
     expect(ruleRecordProblems({ ...rule, provider: "local" })).toEqual([]);
+    expect(ruleRecordProblems({ ...rule, provider: "local", produces: new Array(1), tables: new Array(1) })).toEqual([
+      expect.objectContaining({ path: "produces[0]" }),
+      expect.objectContaining({ path: "tables[0]" }),
+    ]);
     expect(readRuleRecord({ ...rule, provider: "local", verification: undefined })).toEqual({ ok: false, reason: "rule firm.x needs a verification status" });
     expect(readRuleRecord({ provider: "local" })).toEqual({ ok: false, reason: "a rule needs a ruleId" });
   });

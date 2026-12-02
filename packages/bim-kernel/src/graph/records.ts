@@ -75,7 +75,7 @@ function isRecord(v: unknown): v is Raw {
 
 const isText = (v: unknown): v is string => typeof v === "string";
 const isScalar = (v: unknown): v is number | string | boolean => typeof v === "string" || typeof v === "boolean" || (typeof v === "number" && Number.isFinite(v));
-const texts = (v: unknown): v is readonly string[] => Array.isArray(v) && v.every(isText);
+const texts = (v: unknown): v is readonly string[] => Array.isArray(v) && Array.from(v).every(isText);
 
 function bad<T>(reason: string): ReadResult<T> {
   return { ok: false, reason };
@@ -256,7 +256,7 @@ function parameterProblems(raw: unknown, id: string, out: Problems): void {
 function listProblems(raw: unknown, path: string, notList: string, out: Problems, item: (v: unknown, at: string) => void): void {
   if (raw === undefined) return;
   if (!Array.isArray(raw)) out.push({ path, need: "a list", message: notList });
-  else raw.forEach((v, i) => item(v, `${path}[${i}]`));
+  else for (const [i, v] of raw.entries()) item(v, `${path}[${i}]`);
 }
 
 /** The round 10 (C10) pin fields on a rule and its citation, when present: wrong only when malformed. */
@@ -310,7 +310,7 @@ export function ruleRecordProblems(raw: unknown): readonly RuleProblem[] {
   applicabilityProblems(raw.applies, id, out);
   if (!texts(raw.reads)) out.push({ path: "reads", need: "a list of input keys (text; may be empty)", message: `rule ${id}'s reads must be a list of input keys` });
   if (!Array.isArray(raw.produces)) out.push({ path: "produces", need: "a list of requirements { key, anchor, value, unit, compare } (may be empty)", message: `rule ${id}'s produces must be a list` });
-  else raw.produces.forEach((t, i) => templateProblems(t, id, `produces[${i}]`, out));
+  else for (const [i, t] of raw.produces.entries()) templateProblems(t, id, `produces[${i}]`, out);
   parameterProblems(raw.parameters, id, out);
   listProblems(raw.tables, "tables", `rule ${id}'s tables must be a list`, out, (t, at) => tableProblems(t, id, at, out));
   listProblems(raw.relaxes, "relaxes", `rule ${id}'s effects must be a list`, out, (e, at) => effectProblems(e, id, at, out));
