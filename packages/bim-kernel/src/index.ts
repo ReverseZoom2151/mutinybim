@@ -256,3 +256,5 @@ export * from "./annotation/markup-commands";
 export * from "./drawing/profile-view";
 export * from "./drawing/scale-bar";
 export * from "./annotation/survey-primitives";
+// Generic 1D/2D piecewise-linear lookup tables (`TableLookup`).
+export * from "./math/table-lookup";

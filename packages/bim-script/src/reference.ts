@@ -1621,6 +1621,81 @@ export interface ProfileViewInputSpec {
     readonly label: string; readonly values: readonly { readonly station: Measure; readonly text: string }[];
   }[];
 }
+export type RunResult = { readonly ok: true; readonly run: CalcRun } | { readonly ok: false; readonly reason: string };
+export type CivilFeatureLineRole =
+  | "building_pad" | "curb_top" | "curb_bottom" | "gutter" | "sidewalk" | "swale"
+  | "retaining_wall_top" | "retaining_wall_bottom" | "daylight" | "breakline"
+  | "ada_route" | "ada_stall" | "ada_ramp" | "parcel_boundary";
+export interface CivilImportLandXmlSpec {
+  readonly landXml: string; readonly level?: string;
+  readonly roles?: Readonly<Record<string, "existing" | "proposed" | "unassigned">>;
+}
+export interface CivilFeatureLineVertexSpec {
+  readonly x: Measure | number; readonly y: Measure | number;
+  readonly elevation?: Measure | number; readonly gradePctFromPrev?: number;
+  readonly relativeToSurfaceId?: string; readonly offset?: Measure | number; readonly label?: string;
+}
+export interface CivilFeatureLineSpec {
+  readonly id?: string; readonly name: string; readonly role: CivilFeatureLineRole;
+  readonly closed?: boolean; readonly vertices: readonly CivilFeatureLineVertexSpec[];
+  readonly site?: string; readonly priority?: number; readonly crossSlopePct?: number;
+  readonly parentFeatureLineId?: string; readonly targetSurfaceId?: string; readonly level?: string;
+}
+export interface CivilGradingSpotSpec {
+  readonly id?: string; readonly x: Measure | number; readonly y: Measure | number;
+  readonly elevation: Measure | number; readonly priority?: number;
+}
+export interface CivilBuildGradingSurfaceSpec {
+  readonly id?: string; readonly name: string; readonly role?: "existing" | "proposed" | "unassigned";
+  readonly linearUnit?: "ft" | "m" | "mm" | "in"; readonly featureLineIds?: readonly string[];
+  readonly spotPoints?: readonly CivilGradingSpotSpec[];
+  readonly padExclusions?: readonly (readonly { readonly x: Measure | number; readonly y: Measure | number }[])[];
+  readonly outerBoundary?: readonly { readonly x: Measure | number; readonly y: Measure | number }[];
+  readonly hideBoundaries?: readonly (readonly { readonly x: Measure | number; readonly y: Measure | number }[])[];
+  readonly compositeBaseSurfaceId?: string; readonly level?: string;
+}
+export interface CivilEarthworkSpec {
+  readonly existingId: string; readonly proposedId: string;
+  readonly topsoilDepth?: Measure | number; readonly cutShrinkFactor?: number; readonly fillSwellFactor?: number;
+  readonly strata?: readonly { readonly id?: string; readonly name: string; readonly depth: Measure | number; readonly outline: readonly { readonly x: Measure | number; readonly y: Measure | number }[] }[];
+  readonly zones?: readonly { readonly id: string; readonly name: string; readonly phase?: string; readonly outline: readonly { readonly x: Measure | number; readonly y: Measure | number }[] }[];
+}
+export interface CivilTimeOfConcentrationSpec {
+  readonly method: "kirpich" | "tr55"; readonly length?: Measure | number; readonly slopeFtPerFt?: number;
+  readonly segments?: readonly Record<string, unknown>[]; readonly minInletTimeMin?: number;
+  readonly returnPeriodYr?: number; readonly subareas?: readonly Record<string, unknown>[];
+}
+export interface CivilStormHydraulicsSpec {
+  readonly returnPeriodYr?: number; readonly useIdf?: boolean;
+  readonly tailwaterElev?: Measure | number; readonly minFreeboard?: Measure | number;
+}
+export interface CivilHec22SegmentSpec {
+  readonly id?: string; readonly from: string; readonly to: string;
+  readonly diameter: Measure | number; readonly flowCfs: number; readonly length: Measure | number;
+  readonly invUpper: Measure | number; readonly invLower: Measure | number; readonly manningN?: number;
+  readonly rimElev?: Measure | number; readonly deflectionDeg?: number; readonly accessHoleDiam?: Measure | number;
+}
+export interface CivilHec22Spec {
+  readonly segments: readonly CivilHec22SegmentSpec[]; readonly tailwaterElev?: Measure | number;
+  readonly benching?: "flat" | "depressed" | "half" | "full"; readonly minFreeboard?: Measure | number;
+}
+export interface CivilInletCapacitySpec {
+  readonly placement: "sag" | "on_grade"; readonly inletType: "grate" | "curb" | "combo";
+  readonly flowCfs: number; readonly longitudinalSlope?: number; readonly crossSlope?: number;
+  readonly gutterManningN?: number; readonly maxSpread?: Measure | number; readonly cloggingFactor?: number;
+  readonly grateWidth?: Measure | number; readonly grateLength?: Measure | number; readonly openAreaFt2?: number;
+  readonly perimeter?: Measure | number; readonly curbLength?: Measure | number; readonly curbHeight?: Measure | number;
+  readonly head?: Measure | number;
+}
+export interface CivilDetentionRoutingSpec {
+  readonly area: Measure | number; readonly rainfallIn: number; readonly curveNumber: number;
+  readonly tcMin: number; readonly dtMin?: number;
+  readonly basin: Record<string, unknown>; readonly outlets: readonly Record<string, unknown>[];
+}
+export interface CivilInletChartBoxSpec {
+  readonly x: Measure; readonly y: Measure; readonly width: Measure; readonly height: Measure;
+}
+export interface CivilInletChartOptions { readonly id?: string; readonly title?: string; readonly curveId?: string; readonly autoZoom?: boolean; readonly maxHeadFt?: number; readonly maxFlowCfs?: number; readonly designHeadFt?: number; readonly designFlowCfs?: number; }
 `;
 
 function member(e: KitEntry): string {

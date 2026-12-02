@@ -25,16 +25,25 @@ import {
   CIVIL_PARAM,
   CIVIL_RCP,
   CIVIL_STORM_SERVICE,
+  CREATE_FEATURE_LINE,
   GRADING_SURFACE_SCHEDULE,
   IMPORT_LANDXML_SURFACES,
+  INLET_CAPACITY_CHART_KIND_ID,
   MANHOLE_TYPE,
   OUTFALL_TYPE,
   STORM_CATCHMENT_SCHEDULE,
+  STORM_HGL_SCHEDULE,
   STORM_INLET_TYPE,
+  STORM_PIPE_CAPACITY_SCHEDULE,
   STORM_PIPE_SCHEDULE,
   STORM_STRUCTURE_SCHEDULE,
+  computeEarthworkBalance,
   cutFillBetween,
   readGradingSurfaces,
+  runDetentionRouting,
+  sizeRiprapApron,
+  solveStormHydraulics,
+  stormProfileHydraulicSeries,
 } from "@permitzip/bim-pack-civil";
 import { LIGHTING_FIXTURE_SCHEDULE } from "@permitzip/bim-pack-electrical";
 import { to } from "@permitzip/bim-units";
@@ -3341,13 +3350,112 @@ function buildShowcase(modelId: string): ModelState {
     { type: "set_element_values", elementIds: ["st-101-s1"], values: { [START_INVERT_KEY]: Math.round(-4.40 * FT), [END_INVERT_KEY]: Math.round(-4.85 * FT) } },
     { type: "set_element_values", elementIds: ["st-102-s1"], values: { [START_INVERT_KEY]: Math.round(-4.45 * FT), [END_INVERT_KEY]: Math.round(-4.75 * FT) } },
     { type: "set_element_values", elementIds: ["st-103-s1"], values: { [START_INVERT_KEY]: Math.round(-4.95 * FT), [END_INVERT_KEY]: Math.round(-5.25 * FT) } },
+    // Authored 3D grading feature lines (Issue #315): building pad FFE, north curb, south drainage swale, and ADA entry walk.
+    {
+      type: CREATE_FEATURE_LINE,
+      id: "fl-building-pad",
+      name: "Building Pad FFE",
+      role: "building_pad",
+      closed: true,
+      levelId: "L1",
+      priority: 100,
+      vertices: [
+        { xMm: 0, yMm: 0, elevationMm: 0, label: "FFE" },
+        { xMm: Math.round(66 * FT), yMm: 0, elevationMm: 0, label: "FFE" },
+        { xMm: Math.round(66 * FT), yMm: Math.round(38 * FT), elevationMm: 0, label: "FFE" },
+        { xMm: 0, yMm: Math.round(38 * FT), elevationMm: 0, label: "FFE" },
+      ],
+    } as unknown as Command,
+    {
+      type: CREATE_FEATURE_LINE,
+      id: "fl-north-curb",
+      name: "North Apron Curb",
+      role: "curb_top",
+      levelId: "L1",
+      priority: 60,
+      vertices: [
+        { xMm: Math.round(52 * FT), yMm: Math.round(44 * FT), elevationMm: Math.round(-0.35 * FT), label: "TC" },
+        { xMm: Math.round(-14 * FT), yMm: Math.round(44 * FT), elevationMm: Math.round(-0.91 * FT), label: "TC" },
+      ],
+    } as unknown as Command,
+    {
+      type: CREATE_FEATURE_LINE,
+      id: "fl-south-swale",
+      name: "South Drainage Swale",
+      role: "swale",
+      levelId: "L1",
+      priority: 50,
+      vertices: [
+        { xMm: Math.round(74 * FT), yMm: Math.round(-14 * FT), elevationMm: Math.round(-0.55 * FT), label: "HP" },
+        { xMm: Math.round(40 * FT), yMm: Math.round(-14 * FT), elevationMm: ci1RimMm, label: "LP" },
+        { xMm: Math.round(-14 * FT), yMm: Math.round(-14 * FT), elevationMm: smh1RimMm, label: "LP" },
+      ],
+    } as unknown as Command,
+    {
+      type: CREATE_FEATURE_LINE,
+      id: "fl-ada-walk",
+      name: "South ADA Entry Walk",
+      role: "ada_route",
+      levelId: "L1",
+      priority: 80,
+      crossSlopePct: 1.5,
+      vertices: [
+        { xMm: Math.round(33 * FT), yMm: 0, elevationMm: 0, label: "FFE" },
+        { xMm: Math.round(33 * FT), yMm: Math.round(-10 * FT), gradePctFromPrev: -2.0, label: "EP" },
+      ],
+    } as unknown as Command,
   ]);
 
   const earthwork = cutFillBetween(existingTin, proposedTin);
+  const earthworkBal = computeEarthworkBalance(existingTin, proposedTin, {
+    topsoilDepthMm: Math.round(6 * IN),
+    cutShrinkFactor: 0.85,
+    fillSwellFactor: 1.15,
+  });
   const cutYd3 = to(earthwork.cut, "yd3");
   const fillYd3 = to(earthwork.fill, "yd3");
   const netYd3 = to(earthwork.net, "yd3");
+  const adjCutYd3 = to(earthworkBal.adjustedCut, "yd3");
+  const adjFillYd3 = to(earthworkBal.compactedFill, "yd3");
+  const adjNetYd3 = to(earthworkBal.netImportExport, "yd3");
+  const topsoilYd3 = to(earthworkBal.topsoilStrip, "yd3");
   const overlapFt2 = to(earthwork.overlapArea, "ft2");
+
+  // Solve live FHWA HEC-22 10-yr hydraulics on the Showcase storm network and generate live HGL/EGL profile overlays (Issue #316).
+  const showcaseHydraulics = solveStormHydraulics(m.elements, { returnPeriodYr: 10, useIdf: true });
+  const lineAHydraulicSeries = stormProfileHydraulicSeries(
+    showcaseHydraulics,
+    { "ci-1": Math.round(10 * FT), "smh-1": Math.round(64 * FT), "of-1": Math.round(82 * FT) },
+    { returnPeriodYr: 10, includeEgl: true },
+  );
+  const lineBHydraulicSeries = stormProfileHydraulicSeries(
+    showcaseHydraulics,
+    { "ci-2": Math.round(10 * FT), "smh-1": Math.round(62 * FT) },
+    { returnPeriodYr: 10, includeEgl: false },
+  );
+  const showcaseDetention = runDetentionRouting({
+    area_acres: 1.8,
+    rainfall_in: 4.2,
+    curve_number: 84,
+    tc_min: 12,
+    basin: {
+      kind: "pond",
+      stages: [
+        { stage_ft: 90, area_ft2: 3200 },
+        { stage_ft: 93, area_ft2: 6800 },
+        { stage_ft: 95, area_ft2: 9600 },
+      ],
+    },
+    outlets: [
+      { kind: "orifice_circular", invert_ft: 90, diameter_ft: 0.75 },
+      { kind: "weir_rectangular", crest_ft: 93.5, length_ft: 5.0 },
+    ],
+  });
+  const showcaseApron = sizeRiprapApron({
+    pipeDiameterFt: 1.5,
+    dischargeCfs: Math.max(2.0, showcaseHydraulics.structures.find((s) => s.id === "of-1")?.accumQ ?? 4.0),
+    tailwaterFt: 0.5,
+  });
 
   // Sample real Existing Grade and Proposed Grade elevations along Storm Line A (CI-1 at STA 0+10 / x=40' -> SMH-1 at STA 0+64 / x=-14' -> OF-1 at STA 0+82 / x=-32', y=-14')
   // and Storm Branch B (CI-2 at STA 0+10 / y=38' -> SMH-1 at STA 0+62 / y=-14', x=-14') via kernel `querySurfaceElevation`.
@@ -3395,6 +3503,27 @@ function buildShowcase(modelId: string): ModelState {
     { type: "create_view", viewId: "view-sched-civil-pipes", name: "Storm Pipe Schedule", viewType: "schedule", props: { discipline: "civil", scheduleV2: STORM_PIPE_SCHEDULE } },
     { type: "create_view", viewId: "view-sched-civil-catchments", name: "Storm Catchment Schedule", viewType: "schedule", props: { discipline: "civil", scheduleV2: STORM_CATCHMENT_SCHEDULE } },
     { type: "create_view", viewId: "view-sched-civil-surfaces", name: "Grading Surface Schedule", viewType: "schedule", props: { discipline: "civil", scheduleV2: GRADING_SURFACE_SCHEDULE } },
+    // Movable kernel spot-elevation annotations on the Civil Site plan — live-sampled from the proposed TIN surface via querySurfaceElevation.
+    ...([
+      { id: "spot-civil-fg-ne", prefix: "FG ", at: pt(66 * FT, 38 * FT), head: pt(71 * FT, 43 * FT) },
+      { id: "spot-civil-tc-nw", prefix: "TC ", at: pt(-14 * FT, 44 * FT), head: pt(-21 * FT, 48 * FT) },
+      { id: "spot-civil-tc-ne", prefix: "TC ", at: pt(52 * FT, 44 * FT), head: pt(58 * FT, 48 * FT) },
+      { id: "spot-civil-ep-ada", prefix: "EP ", at: pt(33 * FT, -10 * FT), head: pt(39 * FT, -7 * FT) },
+      { id: "spot-civil-lp-ci1", prefix: "LP ", at: pt(40 * FT, -14 * FT), head: pt(46 * FT, -20 * FT) },
+      { id: "spot-civil-hp-swale", prefix: "HP ", at: pt(74 * FT, -14 * FT), head: pt(68 * FT, -20 * FT) },
+    ] as const).map((s): Command => ({
+      type: "add_drawing_item",
+      itemId: s.id,
+      ownerId: "view-civil-site",
+      shape: "dimension",
+      points: [s.at, s.head],
+      dim: {
+        kind: "spot_elevation",
+        offsetMm: 0,
+        prefix: s.prefix,
+        style: { units: "ft", roundTo: 0.01, textSizeMm: 2.0 },
+      },
+    })),
     { type: "create_sheet", sheetId: "sheet-c101", number: "C-101", name: "CIVIL SITE, GRADING & DRAINAGE PLAN", discipline: "civil", group: "Civil", sortOrder: 50 },
     { type: "place_viewport", viewportId: "vp-civil-site", sheetId: "sheet-c101", viewId: "view-civil-site", center: { x: 255, y: 245 } },
     { type: "place_viewport", viewportId: "vp-sched-civil-structures", sheetId: "sheet-c101", viewId: "view-sched-civil-structures", center: { x: 660, y: 120 } },
@@ -3410,13 +3539,14 @@ function buildShowcase(modelId: string): ModelState {
       paragraphs: [
         { runs: [{ text: "EARTHWORK CUT & FILL SUMMARY (LANDXML 1.2 TIN PRISMOIDAL)", bold: true }] },
         { runs: [{ text: `Existing Grade (${existingTin.id}) vs. Proposed Pad (${proposedTin.id}) — Overlap: ${overlapFt2.toFixed(0)} ft²` }] },
-        { runs: [{ text: `CUT: ${cutYd3.toFixed(1)} yd³   |   FILL: ${fillYd3.toFixed(1)} yd³   |   NET (FILL − CUT): ${netYd3 >= 0 ? "+" : ""}${netYd3.toFixed(1)} yd³` }] },
-        { runs: [{ text: "DESIGN STORM: 4.0 in/h (Rational Method), Min Pipe Slope: 0.50%, ASTM C76 Class III RCP." }] },
+        { runs: [{ text: `RAW CUT: ${cutYd3.toFixed(1)} yd³   |   RAW FILL: ${fillYd3.toFixed(1)} yd³   |   RAW NET: ${netYd3 >= 0 ? "+" : ""}${netYd3.toFixed(1)} yd³` }] },
+        { runs: [{ text: `ADJUSTED (6" TOPSOIL ${topsoilYd3.toFixed(0)} yd³, 0.85 SHRINK / 1.15 SWELL): CUT ${adjCutYd3.toFixed(1)} yd³ | FILL ${adjFillYd3.toFixed(1)} yd³ | NET ${adjNetYd3 >= 0 ? "+" : ""}${adjNetYd3.toFixed(1)} yd³ (${earthworkBal.haulDirection.toUpperCase()})` }] },
+        { runs: [{ text: "DESIGN STORM: 10-YR IDF Rational Method + FHWA HEC-22 HGL/EGL, Min Pipe Slope: 0.50%, ASTM C76 Class III RCP." }] },
         { runs: [{ text: "DATUM & CRS: NAD83 / State Plane North (ftUS, EPSG:2283, Grid Factor 0.99995) | NAVD88 | BM-1 EL = 100.00'." }] },
         { runs: [{ text: "NOTE: Preliminary engine takeoff — requires review by a licensed civil engineer prior to permit or bid." }] },
       ],
     },
-    // Sheet C-301: Civil Storm & Utility Profiles with differential H:V scaling (1" = 10' H, 1" = 2' V), multi-invert SMH-1, 10-yr HGL, and crossing ellipse (Issues #312/#313/#314).
+    // Sheet C-301: Civil Storm & Utility Profiles with differential H:V scaling (1" = 10' H, 1" = 2' V), multi-invert SMH-1, live HEC-22 10-yr HGL/EGL, and crossing ellipse (Issues #312/#313/#314/#316).
     {
       type: "create_view",
       viewId: "view-civil-profile-main",
@@ -3438,16 +3568,7 @@ function buildShowcase(modelId: string): ModelState {
           series: [
             { id: "eg-main", label: "EXISTING GRADE", style: "dashed", points: lineAEg },
             { id: "fg-main", label: "PROPOSED GRADE", style: "solid", points: lineAFg },
-            {
-              id: "hgl-10yr",
-              label: "10-YR HGL",
-              style: "halftone",
-              points: [
-                { stationMm: Math.round(10 * FT), elevationMm: Math.round(-2.80 * FT) },
-                { stationMm: Math.round(64 * FT), elevationMm: Math.round(-3.25 * FT) },
-                { stationMm: Math.round(82 * FT), elevationMm: Math.round(-3.55 * FT) },
-              ],
-            },
+            ...lineAHydraulicSeries,
           ],
           structures: [
             { id: "ci-1", label: "CI-1", stationMm: Math.round(10 * FT), topMm: ci1RimMm, bottomMm: Math.round(-4.50 * FT), widthMm: Math.round(4 * FT), inverts: [{ label: "INV OUT (15\")", elevationMm: Math.round(-4.40 * FT) }] },
@@ -3501,6 +3622,7 @@ function buildShowcase(modelId: string): ModelState {
           series: [
             { id: "eg-branch", label: "EXISTING GRADE", style: "dashed", points: lineBEg },
             { id: "fg-branch", label: "PROPOSED GRADE", style: "solid", points: lineBFg },
+            ...lineBHydraulicSeries,
           ],
           structures: [
             { id: "ci-2", label: "CI-2", stationMm: Math.round(10 * FT), topMm: ci2RimMm, bottomMm: Math.round(-4.55 * FT), widthMm: Math.round(4 * FT), inverts: [{ label: "INV OUT (15\")", elevationMm: Math.round(-4.45 * FT) }] },
@@ -3526,11 +3648,49 @@ function buildShowcase(modelId: string): ModelState {
       at: { x: 60, y: 365 },
       width: 680,
       paragraphs: [
-        { runs: [{ text: "CIVIL STORM & UTILITY PROFILE NOTES (PHASE 1 KERNEL FOUNDATIONS)", bold: true }] },
+        { runs: [{ text: "CIVIL STORM & UTILITY PROFILE NOTES (LIVE HEC-22 HGL/EGL & MULTI-INVERT STRUCTURES)", bold: true }] },
         { runs: [{ text: "1. HORIZONTAL DATUM: NAD83 / State Plane North (US Survey Feet, EPSG:2283, Combined Grid Factor 0.99995). VERTICAL DATUM: NAVD88 (BM-1 EL = 100.00')." }] },
         { runs: [{ text: "2. PROFILE SCALES: 1\" = 10' HORIZONTAL, 1\" = 2' VERTICAL (5X VERTICAL EXAGGERATION). EXISTING & PROPOSED GRADE LINES SAMPLED LIVE FROM LANDXML TIN SURFACES." }] },
-        { runs: [{ text: "3. MULTI-PORT STRUCTURE INVERTS: SMH-1 CARRIES SEPARATE INV IN E (-4.85'), INV IN N (-4.75'), AND INV OUT (-4.95') WITH 0.10' BENCHING DROP." }] },
-        { runs: [{ text: "4. CROSSING CLEARANCE: 4\" SANITARY LATERAL CROSSING AT STA 0+42 MAINTAINING VERTICAL SEPARATION ABOVE 15\" RCP CROWN." }] },
+        { runs: [{ text: "3. LIVE 10-YR HGL & EGL OVERLAYS COMPUTED VIA FHWA HEC-22 BACKWATER ENERGY METHOD (SEE SHEET C-302 FOR FULL 19-COL CAPACITY & 17-COL HGL TABLES)." }] },
+        { runs: [{ text: "4. MULTI-PORT STRUCTURE INVERTS: SMH-1 CARRIES SEPARATE INV IN E (-4.85'), INV IN N (-4.75'), AND INV OUT (-4.95') WITH 0.10' BENCHING DROP." }] },
+        { runs: [{ text: "5. CROSSING CLEARANCE: 4\" SANITARY LATERAL CROSSING AT STA 0+42 MAINTAINING VERTICAL SEPARATION ABOVE 15\" RCP CROWN." }] },
+      ],
+    },
+    // Sheet C-302: Permit-ready 19-col Pipe Capacity, 17-col HEC-22 HGL/EGL schedules, live HEC-22 Inlet Capacity Curve chart, and TR-55 detention routing summary (Issue #316).
+    { type: "create_view", viewId: "view-sched-civil-pipe-cap", name: "10-Yr Storm Pipe Capacity Computations", viewType: "schedule", props: { discipline: "civil", scheduleV2: STORM_PIPE_CAPACITY_SCHEDULE } },
+    { type: "create_view", viewId: "view-sched-civil-hgl", name: "10-Yr HEC-22 HGL / EGL Computations", viewType: "schedule", props: { discipline: "civil", scheduleV2: STORM_HGL_SCHEDULE } },
+    { type: "create_sheet", sheetId: "sheet-c302", number: "C-302", name: "STORM HYDRAULICS & DETENTION", discipline: "civil", group: "Civil", sortOrder: 52 },
+    { type: "place_viewport", viewportId: "vp-sched-civil-pipe-cap", sheetId: "sheet-c302", viewId: "view-sched-civil-pipe-cap", center: { x: 430, y: 95 } },
+    { type: "place_viewport", viewportId: "vp-sched-civil-hgl", sheetId: "sheet-c302", viewId: "view-sched-civil-hgl", center: { x: 430, y: 215 } },
+    {
+      type: "add_drawing_item",
+      itemId: "fig-civil-inlet-curve",
+      ownerId: "sheet-c302",
+      shape: "figure",
+      points: [{ x: 48, y: 315 }, { x: 430, y: 545 }],
+      figure: {
+        kind: "chart",
+        chart: INLET_CAPACITY_CHART_KIND_ID,
+        title: "FHWA HEC-22 INLET CAPACITY CURVE (STD GRATE & COMBO)",
+        params: {
+          curve: "grate_24x24",
+          autoZoom: true,
+        },
+      },
+    },
+    {
+      type: "create_text_note",
+      itemId: "note-c302-detention",
+      ownerId: "sheet-c302",
+      at: { x: 455, y: 325 },
+      width: 365,
+      paragraphs: [
+        { runs: [{ text: "STORMWATER DETENTION ROUTING (NRCS TR-55 & MODIFIED PULS)", bold: true }] },
+        { runs: [{ text: `BASIN: 1.80 ac, CN = 84, 24-hr P = 4.20 in, Tc = 12.0 min -> TR-55 Runoff Q = ${showcaseDetention.detail.runoff.runoffDepthIn.toFixed(2)} in` }] },
+        { runs: [{ text: `INFLOW PEAK: ${showcaseDetention.detail.routing.peakInflowCfs.toFixed(2)} cfs   |   ROUTED OUTFLOW PEAK: ${showcaseDetention.detail.routing.peakOutflowCfs.toFixed(2)} cfs (${showcaseDetention.detail.routing.attenuationPct.toFixed(1)}% ATTENUATION)` }] },
+        { runs: [{ text: `PEAK WSEL: ${showcaseDetention.detail.routing.peakStageFt.toFixed(2)} ft   |   MAX STORAGE: ${showcaseDetention.detail.routing.maxStorageFt3.toFixed(0)} ft³ (${showcaseDetention.detail.routing.maxStorageAcFt.toFixed(3)} ac-ft)` }] },
+        { runs: [{ text: `OUTFALL RIPRAP APRON (FHWA HEC-14, 18" RCP): L = ${showcaseApron.apronLengthFt.toFixed(1)} ft, W = ${showcaseApron.upstreamWidthFt.toFixed(1)}' to ${showcaseApron.downstreamWidthFt.toFixed(1)}', D50 = ${showcaseApron.d50In.toFixed(1)}" (${showcaseApron.riprapClass})` }] },
+        { runs: [{ text: "NOTE: Preliminary hydraulic & detention calculations — requires review by a licensed civil engineer prior to permit." }] },
       ],
     },
   ]);
