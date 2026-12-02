@@ -22,6 +22,7 @@ import { Log, twoLevels } from "../../bim-kernel/__tests__/a13a-fixtures";
 import { sectionById } from "../../bim-pack-structural/src/sections";
 import electricalRoom from "../../bim-script/examples/electrical-room";
 import { exportIfc, importIfc, readIfcSource } from "../src";
+import { IfcText } from "./i9-fixtures";
 
 const PROJECT = { id: "3f4e2a10-8b6c-4d71-9e05-c1b2a3d4e5f7", name: "Synthetic subclasses" };
 const READ = { sourceId: "rt", label: "Round trip", disciplines: ["architecture", "structure", "mechanical", "plumbing", "electrical", "civil", "fire"] } as const;
@@ -293,6 +294,24 @@ describe("an imported element takes a subclass only when the file says it is one
       const second = exportIfc({ model: after, project: PROJECT, timeStamp: "2026-12-01T00:00:00" });
       const product = readIfcSource(second.text, READ).products.find((p) => p.sourceId === second.report.globalIds[got!.id]);
       expect(product).toMatchObject({ entity: "IfcBeam", name: "W16x26", sectionName: "W16x26" });
+    });
+
+    it.each(["type name", "object type"])("recognizes a catalogue section in the IFC %s without MutinyBIM property sets", (home) => {
+      const file = IfcText.start();
+      file.storey("Level 1", 0);
+      const section = sectionById("W12x26")!;
+      const depth = to(section.depth, "mm");
+      const profile = file.rect(to(section.flangeWidth, "mm"), depth);
+      const solid = file.extrude(profile, 6000, file.axis3([0, 0, 0], [1, 0, 0], [0, 1, 0]));
+      const member = file.product("Level 1", "IFCBEAM", "Beam B-1", [0, 0, 3000], file.body([solid]), ".BEAM.",
+        home === "object type" ? { objectType: "W12x26" } : {});
+      if (home === "type name") file.type("IFCBEAMTYPE", "W12x26", [member], "BEAM");
+      const plan = importIfc(file.text(), { model: emptyModel(), referenceId: "ref", sourceKey: "outside", ...READ });
+      const after = withUpgradePolicy(() => true, () => landImport(emptyModel(), plan.records)).model;
+      const got = Object.values(after.elements).find((r) => r.kind === "beam");
+      expect(got).toMatchObject({ classId: "struct.beam_steel", sectionName: "W12x26" });
+      const box = elementsAabb(after, [got!.id])!;
+      expect(box.max.z - box.min.z).toBeCloseTo(depth, 1);
     });
   });
 });

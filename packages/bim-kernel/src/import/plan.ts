@@ -430,10 +430,21 @@ function writtenValues(cls: ObjectClass, group: ImportGroup, command: string): I
  */
 function mappedValues(registry: Registry, classId: string, p: ImportProduct): Record<string, ParamValue> {
   const out: Record<string, ParamValue> = {};
+  const sectionNameField = registry.getClass(classId)?.ifc?.import?.options?.sectionNameField;
   for (const f of registry.fieldsFor(classId)) {
     if (!f.key || !f.ifc || !("pset" in f.ifc) || f.binding !== "instance") continue;
     const v = p.properties[f.ifc.pset]?.[f.ifc.property];
-    if (v === undefined) continue;
+    if (v === undefined) {
+      // Some classes store a catalogue section in the IFC type or object name. Only an exact choice
+      // named by their own field is evidence, never a generic entity or an arbitrary description.
+      if (f.key === sectionNameField && f.valueType === "choice" && f.choices) {
+        const keyOf = (name: string) => name.replace(/\s+/g, "").replaceAll("×", "x").toLowerCase();
+        const names = [p.sectionName, p.typeName, p.objectType].flatMap((name) => name ? [keyOf(name)] : []);
+        const match = f.choices.find((choice) => names.includes(keyOf(choice)));
+        if (match !== undefined) out[f.key] = match;
+      }
+      continue;
+    }
     if (f.valueType === "text" && typeof v === "string") out[f.key] = v.slice(0, 400);
     else if (f.valueType === "boolean" && typeof v === "boolean") out[f.key] = v;
     // A choice as the file spells it, when it is one of the field's choices but for letter case.
