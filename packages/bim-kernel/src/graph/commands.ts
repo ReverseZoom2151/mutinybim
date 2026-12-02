@@ -9,11 +9,14 @@ import { checkRuleWords } from "./conformance";
 import { anchorOfElementId, requirementById, requirementsAt, requirementsOf } from "./engine";
 import { nameOf } from "./names";
 import { decisionImpactsFor, partsOfChangedTypes, STORYBOOK_CHANGE_NOTE_KEY } from "./queries";
-import { determinationsWritable, isDeterminationRecord, readRuleRecord, requirementStatesWritable, rulesWritable } from "./records";
+import { determinationsWritable, isDeterminationRecord, readRuleRecord, requirementStatesWritable, ruleRecordProblems, rulesWritable } from "./records";
 import { LOCAL_SOURCE_ID, localRuleElementId } from "./sources/local";
 import {
   KNOWN_DETERMINATION_CONFIDENCES,
   KNOWN_DETERMINATION_SUBJECTS,
+  KNOWN_REQUIREMENT_ANCHORS,
+  KNOWN_REQUIREMENT_COMPARES,
+  KNOWN_RULE_VERIFICATIONS,
   type DeterminationBody,
   type DeterminationElement,
   type RequirementStateBody,
@@ -38,6 +41,24 @@ import {
 const id = z.string().trim().min(1).max(200);
 const words = (max: number) => z.string().trim().min(1).max(max);
 const scalar = z.union([z.number().finite(), z.string().trim().max(400), z.boolean()]);
+
+const oneOf = (values: readonly string[]) => values.map((v) => `"${v}"`).join("|");
+
+/**
+ * What a local rule holds, as a TypeScript type, for the reference a script
+ * writer reads (`bim_script_reference({ command: "add_local_rule" })`): the
+ * command takes the rule as a free object, checked whole when it runs
+ * (`ruleRecordProblems`), so the schema alone would say only "object".
+ */
+const LOCAL_RULE_SHAPE =
+  "{ ruleId: string; title: string; summary: string (your own words); discipline: string; " +
+  "citation: { instrument: string; edition: string; section: string }; " +
+  "reads: string[] (input keys its formulas read; may be []); " +
+  `produces: { key: string; anchor: ${oneOf(KNOWN_REQUIREMENT_ANCHORS)}; value: string (a formula: "36", "{param.width}"); unit: string; compare: ${oneOf(KNOWN_REQUIREMENT_COMPARES)}; delivered?: string (an input key the model's value is read from) }[]; ` +
+  `verification: { status: ${oneOf(KNOWN_RULE_VERIFICATIONS)}; by?: string; at?: string; reason?: string }; ` +
+  "applies?: { jurisdiction?: string[]; editions?: string[]; occupancy?: string[]; spaceUses?: string[]; classes?: string[]; when?: string }; " +
+  "parameters?: { [name: string]: string | boolean | { value: number; unit: string } }; manual?: boolean; publicNote?: string; privateNote?: string; " +
+  "optional too: tables, relaxes, acceptedValues, appliesAt, ruleVersion }";
 const unitCode = z.string().trim().min(1).max(40);
 const isoDate = z.string().trim().min(4).max(40);
 
@@ -112,8 +133,8 @@ export const graphCommandSchemas = [
       at: isoDate.optional(),
     })
     .strict(),
-  z.object({ type: z.literal("add_local_rule"), rule: z.record(z.string(), z.unknown()) }).strict(),
-  z.object({ type: z.literal("edit_local_rule"), ruleId: id, rule: z.record(z.string(), z.unknown()) }).strict(),
+  z.object({ type: z.literal("add_local_rule"), rule: z.record(z.string(), z.unknown()).describe(`The rule: ${LOCAL_RULE_SHAPE}`) }).strict(),
+  z.object({ type: z.literal("edit_local_rule"), ruleId: id, rule: z.record(z.string(), z.unknown()).describe(`The whole rule as it should read, as add_local_rule takes it (its ruleId is the command's): ${LOCAL_RULE_SHAPE}`) }).strict(),
   z.object({ type: z.literal("delete_local_rules"), ruleIds: z.array(id).min(1).max(200) }).strict(),
   z.object({ type: z.literal("set_strict_provenance"), enabled: z.boolean() }).strict(),
 ] as const;
@@ -365,8 +386,19 @@ function setRequirementState(model: ModelState, c: Extract<GraphCommand, { type:
 
 // ---------------------------------------------------------------- local rules
 
+/**
+ * A local rule from what a command sent, or a refusal that names every
+ * missing or wrong field at once, by its path (`citation.section`,
+ * `verification.status`), so one answer says all there is to fix.
+ */
 function localRuleFrom(raw: Readonly<Record<string, unknown>>): RuleRecord {
-  const r = readRuleRecord({ ...raw, provider: LOCAL_SOURCE_ID });
+  const sent = { ...raw, provider: LOCAL_SOURCE_ID };
+  const problems = ruleRecordProblems(sent);
+  if (problems.length > 0) {
+    const fields = problems.map((p) => `${p.path} (${p.need})`).join("; ");
+    refuse("invalid_value", `That rule can't be stored. ${problems.length === 1 ? "This field is" : `These ${problems.length} fields are`} missing or wrong: ${fields}`);
+  }
+  const r = readRuleRecord(sent);
   if (!r.ok) refuse("invalid_value", `That rule can't be stored: ${r.reason}`);
   const findings = checkRuleWords(r.value);
   if (findings.length > 0) refuse("invalid_value", findings.map((f) => f.message).join(". "));
