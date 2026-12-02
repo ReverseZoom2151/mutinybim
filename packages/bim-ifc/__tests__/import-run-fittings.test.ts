@@ -409,12 +409,13 @@ describe("importIfc: run fittings and the joins through them (#59, #66)", () => 
     it("pipes, bends and wyes come back from the actual IFC file, each wye on its trunk", async () => {
       const model = (await build(plumbingRiser)).head;
       const { plan, twin, twinRef, fittings, segments } = roundTrip(model);
-      expect([segments.length, fittings.length]).toEqual([22, 18]);
-      expect(plan.report.classes.map((c) => [c.classId, c.converted, c.linked])).toEqual([["mep.pipe", 22, []], ["mep.run_fitting", 18, []], ["mep.plumbing_fixture", 8, []]]);
+      // The drain (22 pipes, 18 fittings) and, since #271, the vent piping every fixture has (21 pipes, 18 fittings).
+      expect([segments.length, fittings.length]).toEqual([43, 36]);
+      expect(plan.report.classes.map((c) => [c.classId, c.converted, c.linked])).toEqual([["mep.pipe", 43, []], ["mep.run_fitting", 36, []], ["mep.plumbing_fixture", 8, []]]);
       // Every join in the file is made, the fixtures' too: nothing to report.
       expect(plan.report.notes).toEqual([]);
 
-      const wyes = fittings.filter((f) => f.host !== undefined);
+      const wyes = fittings.filter((f) => f.host !== undefined && f.systemId === "san-1");
       expect(wyes).toHaveLength(8);
       expect(new Set(wyes.map((f) => f.fittingType))).toEqual(new Set(["wye"]));
       for (const f of fittings) {

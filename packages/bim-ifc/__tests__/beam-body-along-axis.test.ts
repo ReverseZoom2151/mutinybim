@@ -1,0 +1,102 @@
+/**
+ * @jest-environment node
+ *
+ * A level beam's body runs along the beam (#258 item 11). exportIfc wrote it
+ * as a rectangle in plan pushed up by the beam's depth, so a reader that
+ * takes a swept body's direction as the member's axis (ours, and most tools
+ * read IfcBeam that way) saw a short upright piece, and importIfc kept every
+ * showcase beam on the linked model with "it slopes". The body is now the
+ * beam's section (width across, depth up) swept along its axis, filling the
+ * same box as before; a sloped beam was already written that way.
+ */
+import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
+import { DEFAULT_SETTINGS, asRevision, landImport, type BimElement, type ModelState } from "@permitzip/bim-kernel";
+import { exportIfc, importIfc, readStep, type ReadEntity, type StepFile } from "../src";
+import { twoLevels } from "../../bim-kernel/__tests__/a13a-fixtures";
+import { num, ofType, ref, refs, text } from "./a13a-ifc-support";
+
+const PROJECT = { id: "3f6b2d18-9c4e-4a71-8e05-b2d7c9a1e640", name: "Synthetic beams" };
+const emptyModel = (): ModelState => ({ modelId: "readback", revision: asRevision(0), elements: {}, connections: [], settings: DEFAULT_SETTINGS });
+const beams = (els: ModelState | readonly BimElement[]) => ("elements" in els ? Object.values(els.elements) : els).filter((e): e is Extract<BimElement, { kind: "beam" }> => e.kind === "beam");
+
+/** Level 1 at 0 and Level 2 at 4 m; on Level 2 a level steel beam along x, a level one at an angle, and a sloped one. */
+function framing(): ModelState {
+  const m = twoLevels("beam-body-along-axis");
+  const beam = (id: string, start: { x: number; y: number }, end: { x: number; y: number }) =>
+    m.ok({ type: "create_element", elementId: id, levelId: "L2", kind: "beam", classId: "struct.beam_steel", label: "W16x26", placement: { kind: "line", start, end }, values: { "struct.section": "W16x26", mark: id.toUpperCase() } });
+  beam("b1", { x: 0, y: 0 }, { x: 6000, y: 0 });
+  beam("b2", { x: 1000, y: 2000 }, { x: 4000, y: 6000 });
+  beam("b3", { x: 0, y: 8000 }, { x: 6000, y: 8000 });
+  // b3 rises 600 mm from its start to its end.
+  m.ok({ type: "set_element_placement", elementId: "b3", placement: { kind: "line", levelId: "L2", start: { x: 0, y: 8000 }, end: { x: 6000, y: 8000 }, startOffsetMm: 0, endOffsetMm: 600, lateral: "center", vertical: "top" } });
+  return m.head;
+}
+
+function roundTrip(model: ModelState) {
+  const out = exportIfc({ model, project: PROJECT, timeStamp: "2026-12-01T00:00:00" });
+  const back = importIfc(out.text, { model: emptyModel(), referenceId: "ref", sourceKey: "rt", sourceId: "rt", label: "Round trip", disciplines: ["architecture", "structure"] });
+  const byGuid = new Map<string, BimElement>();
+  for (const r of back.records) if ("provenance" in r && r.provenance?.ifcGlobalId) byGuid.set(r.provenance.ifcGlobalId, r);
+  return { out, back, file: readStep(out.text), of: (el: BimElement) => byGuid.get(out.report.globalIds[el.id] ?? "") };
+}
+
+/** The one extrusion in a product's body. */
+function extrusionOf(file: StepFile, product: ReadEntity): ReadEntity {
+  const shape = file.entities.get(ref(product, 6)) as ReadEntity;
+  const [rep] = refs(shape, 2).map((id) => file.entities.get(id) as ReadEntity);
+  const items = refs(rep as ReadEntity, 3).map((id) => file.entities.get(id) as ReadEntity);
+  expect(items.map((i) => i.type)).toEqual(["IFCEXTRUDEDAREASOLID"]);
+  return items[0] as ReadEntity;
+}
+
+describe("exportIfc: a level beam's body runs along the beam (#258 item 11)", () => {
+  it("sweeps a level beam's section along its length, not its plan outline upward", () => {
+    const model = framing();
+    const { out, file } = roundTrip(model);
+    for (const id of ["b1", "b2"]) {
+      const el = model.elements[id];
+      if (el?.kind !== "beam") throw new Error(`no beam ${id}`);
+      const product = ofType(file, "IFCBEAM").find((b) => text(b, 0) === out.report.globalIds[id]);
+      if (!product) throw new Error(`${id} was not written`);
+      const solid = extrusionOf(file, product);
+      // Pushed as far as the beam is long.
+      expect(num(solid, 3)).toBeCloseTo(Math.hypot(el.end.x - el.start.x, el.end.y - el.start.y), 3);
+      // Its section: a rectangle narrower than it is deep (a W16x26 is 7 in wide and 16 in deep), not the plan outline.
+      const profile = file.entities.get(ref(solid, 0)) as ReadEntity;
+      expect(profile.type).toBe("IFCRECTANGLEPROFILEDEF");
+      expect(num(profile, 3)).toBeLessThan(num(profile, 4) ?? 0);
+    }
+  });
+
+  it("brings level beams back as beams on their line, and a sloped one stays linked because it slopes", () => {
+    const model = framing();
+    const { back, of } = roundTrip(model);
+    for (const id of ["b1", "b2"]) {
+      const el = model.elements[id];
+      if (el?.kind !== "beam") throw new Error(`no beam ${id}`);
+      const got = of(el);
+      if (got?.kind !== "beam") throw new Error(`${id} did not come back as a beam`);
+      expect(got.start).toEqual(el.start);
+      expect(got.end).toEqual(el.end);
+    }
+    const line = back.report.classes.find((c) => c.label === "Steel beams");
+    expect(line?.converted).toBe(2);
+    expect(line?.linked).toEqual([{ reason: "it slopes", count: 1 }]);
+    expect(beams(landImport(emptyModel(), back.records).model)).toHaveLength(2);
+  });
+
+  it("lands every showcase beam on import (all 34 stayed linked before)", () => {
+    const model = createShowcaseDemoModel("beam-body-showcase");
+    const level = beams(model);
+    expect(level).toHaveLength(34);
+    const { back, of } = roundTrip(model);
+    expect(back.report.classes.find((c) => c.label === "Steel beams")).toMatchObject({ converted: 34, linked: [] });
+    for (const el of level) {
+      const got = of(el);
+      if (got?.kind !== "beam") throw new Error(`${el.id} did not come back as a beam`);
+      expect(Math.hypot(got.start.x - el.start.x, got.start.y - el.start.y)).toBeLessThan(1);
+      expect(Math.hypot(got.end.x - el.end.x, got.end.y - el.end.y)).toBeLessThan(1);
+    }
+    expect(beams(landImport(emptyModel(), back.records).model)).toHaveLength(34);
+  }, 120_000);
+});

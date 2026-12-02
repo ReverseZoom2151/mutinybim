@@ -1143,11 +1143,14 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
                 { x: el.end.x, y: el.end.y, z: endOff + zShift - depth / 2 },
                 { width, height: depth },
               )
-            : geo.strip(len, width, depth)
+            : // Its section swept along its axis (local x), as a beam is: an importer reads the sweep as the beam's line.
+              geo.sweep({ x: 0, y: 0, z: depth / 2 }, { x: len, y: 0, z: depth / 2 }, { width, height: depth })
           : null;
       const mark = stringField(el, "mark") ?? (typeof el.values?.mark === "string" && el.values.mark.trim() ? el.values.mark.trim() : null);
       const name = mark ?? (el.sectionName.trim() || null);
       product = writeElement(el, cls, name, mark, placement, body);
+      // The body is swept along the middle of the section; this says which face the beam's line is, so a reader puts it back at the same height.
+      bag.set("MutinyBIM_Placement", { kind: "text", name: "Vertical", value: vAlign });
     } else {
       // Every other kind: placed at its stated point, with a body where the kernel states a box (e.g. pad footings).
       const pos: unknown = Reflect.get(el, "position");
@@ -1164,7 +1167,7 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
         const floorMm = storey?.kind === "level" ? storey.elevationMm : 0;
         const down = (q: Vec3): Vec3 => ({ x: q.x, y: q.y, z: q.z - floorMm });
         try {
-          const shape = solidFace(el, { elements: els, floorMm });
+          const shape = solidFace(el, { elements: els, floorMm, whole: true });
           if (shape?.form === "run") body = geo.sweep(down(shape.a), down(shape.b), bodySectionOf(shape.size));
           else if (shape) body = geo.blocks((shape.form === "prisms" ? shape.blocks : [shape]).map((b) => ({ ...b, z0: b.z0 - floorMm, z1: b.z1 - floorMm })));
         } catch (err) {
@@ -1177,7 +1180,8 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
         body = geo.box({ x: -el.size.x / 2, y: -el.size.y / 2, z: -thickMm }, { x: el.size.x / 2, y: el.size.y / 2, z: 0 });
       }
       const mark = stringField(el, "mark") ?? (el.kind !== "load_point" && "values" in el && el.values && typeof el.values.mark === "string" && el.values.mark.trim() ? el.values.mark.trim() : null);
-      const name = mark ?? stringField(el, "label") ?? stringField(el, "typeName") ?? stringField(el, "sectionName");
+      // A record's own name (a grading surface's "Existing Grade") after its mark and label.
+      const name = mark ?? stringField(el, "label") ?? stringField(el, "name") ?? stringField(el, "typeName") ?? stringField(el, "sectionName");
       product = writeElement(el, cls, name, mark, placement, body);
     }
 
@@ -1193,6 +1197,11 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
       writeType(`etype:${elementType.id}|${cls.entity}`, cls.typeEntity ?? "IfcBuildingElementProxyType", cls.predefinedType, elementType.name, null, tb, extraEnums, cls.objectType).members.push(product.ref);
     }
     organizationSets(bag, el);
+    // The subclass it is, so a reader can tell it from its parent where they share an IFC entity and predefined type
+    // (a steel column and a plain column are both IfcColumn COLUMN in other tools' files). A class it names that this
+    // model doesn't have is named too, as the proxy it is written as can't say.
+    const ownClass = "classId" in el && typeof el.classId === "string" && el.classId !== "" ? el.classId : cls.classId;
+    if (ownClass && (registry.getClass(ownClass)?.parent !== undefined || !registry.getClass(ownClass))) bag.set("MutinyBIM_Element", { kind: "text", name: "Class", value: ownClass });
     let pipeMaterialName: string | undefined;
     if (el.kind === "run_segment" && el.size.shape === "pipe" && cls.entity === "IfcPipeSegment") {
       const material = pipeMaterialOf(el.size);
