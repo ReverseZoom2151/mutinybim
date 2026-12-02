@@ -2,6 +2,8 @@ import {
   add3,
   asElementId,
   builtinPartType,
+  chooseFitting,
+  elbowTakeoffMm,
   elementsOfKind,
   executeCommand,
   fittingFamilies,
@@ -10,7 +12,10 @@ import {
   lengthText,
   levelElevationOf,
   nominalInOf,
+  partClearances,
   partConnector,
+  partFootprint,
+  resolveFitting,
   runNeighbours,
   scale3,
   segmentAxis,
@@ -667,6 +672,12 @@ export interface CombustionVentBranchSpec {
   readonly termination?: { readonly x: Measure; readonly y: Measure; readonly height?: Measure };
   /** Horizontal separation from exhaust termination when intake shares `termination` (default 2 ft in +X). */
   readonly offset?: { readonly x?: Measure; readonly y?: Measure };
+  /**
+   * Where the open end starts, for equipment without this branch's connector (`height` above `level`,
+   * default the equipment's top). Without it, an intake starts beside the equipment, on the side of its
+   * termination offset, clear of the equipment and its clearance zones; an exhaust starts on its top.
+   */
+  readonly start?: { readonly x: Measure; readonly y: Measure; readonly height?: Measure };
   readonly riseStyle?: "vertical" | "45" | "60" | "22.5";
   readonly capEnd?: boolean;
   readonly id?: string;
@@ -963,6 +974,130 @@ function equipmentTopPointMm(model: ModelState, part: PartInstance): { x: number
     if (typeof h === "number" && h > 0) heightMm = h;
   }
   return { x: part.position.x, y: part.position.y, zAboveLevel: part.offsetMm + heightMm };
+}
+
+/** Something a collar-less intake must start clear of: a plan outline (world mm) and its height band above the level. */
+interface PlanObstacle {
+  readonly corners: readonly { readonly x: number; readonly y: number }[];
+  readonly bottomMm: number;
+  readonly topMm: number;
+}
+
+/** The part's body (all heights) and every clearance zone the checks read, with heights measured from `levelId`. */
+function equipmentObstaclesMm(model: ModelState, part: PartInstance, levelId: string): PlanObstacle[] {
+  const out: PlanObstacle[] = [];
+  const pt = model.elements[part.typeId];
+  if (pt?.kind === "part_type") out.push({ corners: partFootprint(pt, part), bottomMm: -Infinity, topMm: Infinity });
+  const levelMm = levelElevationMm(model, levelId);
+  for (const z of partClearances(model, part)) out.push({ corners: z.corners, bottomMm: z.bottomMm - levelMm, topMm: z.topMm - levelMm });
+  return out;
+}
+
+/** Gap kept between a collar-less intake and the nearest obstacle beyond its own radius. */
+const INTAKE_GAP_MM = MM_PER_IN;
+
+/**
+ * Plan point beside the equipment along `dir` (unit vector from its insertion point) where a riser of
+ * `radiusMm` spanning `zLoMm..zHiMm` clears every obstacle whose height band it passes through.
+ */
+function besideEquipmentMm(
+  origin: { readonly x: number; readonly y: number },
+  dir: { readonly x: number; readonly y: number },
+  obstacles: readonly PlanObstacle[],
+  radiusMm: number,
+  zLoMm: number,
+  zHiMm: number,
+): { x: number; y: number } {
+  let reach = 0;
+  for (const o of obstacles) {
+    if (!(o.bottomMm < zHiMm + radiusMm && o.topMm > zLoMm - radiusMm)) continue;
+    for (const c of o.corners) reach = Math.max(reach, (c.x - origin.x) * dir.x + (c.y - origin.y) * dir.y);
+  }
+  const t = reach + radiusMm + INTAKE_GAP_MM;
+  return { x: origin.x + dir.x * t, y: origin.y + dir.y * t };
+}
+
+/** Shortest level leg between two 90° elbows that satisfies both `minStraightMm` and the elbows' takeoffs. */
+function minLevelLegMm(
+  system: MepSystem,
+  domain: RunDomain,
+  size: RunSize,
+  minStraightMm: number,
+): number {
+  const planeDim =
+    size.shape === "round"
+      ? size.diameter
+      : size.shape === "rect" || size.shape === "oval"
+        ? Math.max(size.width, size.height)
+        : size.shape === "pipe"
+          ? size.nominalMm
+          : size.tradeSizeMm;
+  const choice = chooseFitting(system, "elbow", domain, [size], 90, undefined);
+  const rf = resolveFitting(null, { fittingType: "elbow", ports: [], domain, angleDeg: 90, ...choice.fields });
+  const elbow = rf ? elbowTakeoffMm(rf, planeDim, 90) : planeDim;
+  return Math.max(minStraightMm, 2 * elbow);
+}
+
+/**
+ * Moves `start` further out along `dir` (never back toward the equipment) so the level leg from it to
+ * `target` is either gone (the start is under the target) or at least `minLegMm` long.
+ */
+function clearOfShortLegMm(
+  start: { readonly x: number; readonly y: number },
+  dir: { readonly x: number; readonly y: number },
+  target: { readonly x: number; readonly y: number },
+  minLegMm: number,
+): { x: number; y: number } {
+  const vx = target.x - start.x;
+  const vy = target.y - start.y;
+  const dist = Math.hypot(vx, vy);
+  if (dist <= 0.01 || dist >= minLegMm) return { x: start.x, y: start.y };
+  const along = vx * dir.x + vy * dir.y;
+  const perp = Math.abs(vx * dir.y - vy * dir.x);
+  // The target is already past the equipment on the same line: start directly under it so the riser is plumb.
+  if (along >= 0 && perp <= 10) return { x: target.x, y: target.y };
+  // Push further out along `dir` (never back toward the equipment) with a small rounding margin so the
+  // horizontal leg stays at or above `minLegMm` after coordinate rounding, even when non-axis-aligned.
+  const need = minLegMm + 0.5;
+  const t = along + Math.sqrt(Math.max(0, need * need - perp * perp));
+  return { x: start.x + dir.x * t, y: start.y + dir.y * t };
+}
+
+/** Plan distance between two segments (0 when they cross). */
+function segmentGapMm(
+  a1: { readonly x: number; readonly y: number },
+  a2: { readonly x: number; readonly y: number },
+  b1: { readonly x: number; readonly y: number },
+  b2: { readonly x: number; readonly y: number },
+): number {
+  const cross = (o: { x: number; y: number }, p: { x: number; y: number }, q: { x: number; y: number }) => (p.x - o.x) * (q.y - o.y) - (p.y - o.y) * (q.x - o.x);
+  const d1 = cross(b1, b2, a1);
+  const d2 = cross(b1, b2, a2);
+  const d3 = cross(a1, a2, b1);
+  const d4 = cross(a1, a2, b2);
+  if (((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))) return 0;
+  const toSeg = (p: { x: number; y: number }, s: { x: number; y: number }, e: { x: number; y: number }) => {
+    const ex = e.x - s.x;
+    const ey = e.y - s.y;
+    const t = Math.max(0, Math.min(1, ((p.x - s.x) * ex + (p.y - s.y) * ey) / (ex * ex + ey * ey || 1)));
+    return Math.hypot(p.x - (s.x + ex * t), p.y - (s.y + ey * t));
+  };
+  return Math.min(toSeg(a1, b1, b2), toSeg(a2, b1, b2), toSeg(b1, a1, a2), toSeg(b2, a1, a2));
+}
+
+/** Half the widest cross-section of a run size, in mm (a pipe's nominal size; the gap covers its wall). */
+function runRadiusMm(size: RunSize): number {
+  switch (size.shape) {
+    case "round":
+      return size.diameter / 2;
+    case "rect":
+    case "oval":
+      return Math.hypot(size.width, size.height) / 2;
+    case "pipe":
+      return size.nominalMm / 2;
+    case "conduit":
+      return size.tradeSizeMm / 2;
+  }
 }
 
 function measureMm(mm: number): Measure {
@@ -2145,6 +2280,10 @@ export const plumbing = {
           : null;
       return {
         partId: part.id,
+        partName: part.mark || part.id,
+        partPosition: { x: part.position.x, y: part.position.y },
+        obstacles: equipmentObstaclesMm(m, part, startLevelId),
+        minStraightMm: m.settings.minStraightMm,
         startLevelId,
         levelShiftMm,
         top,
@@ -2157,6 +2296,9 @@ export const plumbing = {
         intakeConnDomain,
       };
     });
+
+    // The flue's level run (plan ends, height above the level, radius), once routed, so the intake's can keep off it.
+    let flueLevel: { readonly a: { x: number; y: number }; readonly b: { x: number; y: number }; readonly zMm: number; readonly radiusMm: number } | null = null;
 
     const routeBranch = (
       branch: CombustionVentBranchSpec | undefined,
@@ -2188,23 +2330,96 @@ export const plumbing = {
       const termAboveTargetMm = termBase.height ? lengthMm(termBase.height, "Termination height") : (spec.toLevel ? 2 * MM_PER_FT : 10 * MM_PER_FT);
       const termHeight = measureMm(resolved.levelShiftMm + termAboveTargetMm);
 
-      const startX = measureMm((anchorPt?.x ?? resolved.top.x) + (isIntake && !anchorPt ? 200 : 0));
-      const startY = measureMm(anchorPt?.y ?? resolved.top.y);
-      const startZMm = anchorPt ? anchorPt.z : resolved.top.zAboveLevel;
-      const horizHeight = branch?.height ?? measureMm(Math.max(startZMm + 600, resolved.top.zAboveLevel + 600));
+      const which = isIntake ? "intake" : "exhaust";
+      if (branch?.start && connId) {
+        throw new ScriptRunError(
+          `plumbing.connectCombustionVent: ${resolved.partName} has an ${which} connector "${connId}", so the ${which} starts there. Remove ${which}.start.`,
+        );
+      }
+      const startZMm = anchorPt ? anchorPt.z : branch?.start?.height ? lengthMm(branch.start.height, `${which}.start height`) : resolved.top.zAboveLevel;
+      let horizHeight = branch?.height ?? measureMm(Math.max(startZMm + 600, resolved.top.zAboveLevel + 600));
+      const termXMm = lengthMm(termX, "Termination x");
+      const termYMm = lengthMm(termY, "Termination y");
+      const radiusMm = runRadiusMm(size);
+      // Where the level run heads after the rise: the first of `points`, else the termination.
+      const firstPoint = branch?.points?.[0];
+      const target = firstPoint ? { x: lengthMm(firstPoint.x, `${which}.points[0] x`), y: lengthMm(firstPoint.y, `${which}.points[0] y`) } : { x: termXMm, y: termYMm };
+      let startXMm = anchorPt?.x ?? resolved.top.x;
+      let startYMm = anchorPt?.y ?? resolved.top.y;
+      if (!anchorPt && branch?.start) {
+        startXMm = lengthMm(branch.start.x, `${which}.start x`);
+        startYMm = lengthMm(branch.start.y, `${which}.start y`);
+      } else if (!anchorPt && isIntake) {
+        // No intake collar: start beside the equipment, on the side the intake terminates (its offset from the flue, +X by default), clear of its body and clearance zones,
+        // and where its level run is either gone or at least the shortest straight piece long.
+        const dx = termXMm - lengthMm(spec.termination.x, "Termination x");
+        const dy = termYMm - lengthMm(spec.termination.y, "Termination y");
+        const d = Math.hypot(dx, dy);
+        const dir = d > 1 ? { x: dx / d, y: dy / d } : { x: 1, y: 0 };
+        const systemKind: SystemKind = system.kind ?? (domain === "duct" ? (isIntake ? "outside_air" : "exhaust_air") : "vent");
+        const minLeg = onWorking(ctx, "plumbing.connectCombustionVent", (m) => {
+          const el = m.elements[system.id];
+          const sys: MepSystem =
+            el?.kind === "mep_system"
+              ? el
+              : {
+                  id: asElementId(system.id),
+                  kind: "mep_system",
+                  version: 0,
+                  authoredRev: {},
+                  partition: { level: "", zone: "Z1", discipline: "mechanical" },
+                  name: system.name ?? system.id,
+                  systemKind,
+                  domain,
+                  entryId: asElementId(""),
+                };
+          return minLevelLegMm(sys, domain, size, resolved.minStraightMm);
+        });
+        const place = (): void => {
+          const beside = besideEquipmentMm(resolved.partPosition, dir, resolved.obstacles, radiusMm, startZMm, lengthMm(horizHeight, "Intake height"));
+          const start = clearOfShortLegMm(beside, dir, target, minLeg);
+          startXMm = start.x;
+          startYMm = start.y;
+        };
+        place();
+        // A level run on the flue's own line, at the flue's height, would run inside it: lift the intake's above it (or drop it below) by both radii and a gap.
+        const flue = flueLevel;
+        if (flue && !branch?.height && !firstPoint) {
+          const sepMm = flue.radiusMm + radiusMm + INTAKE_GAP_MM;
+          const atMm = lengthMm(horizHeight, "Intake height");
+          if (Math.abs(atMm - flue.zMm) < sepMm && segmentGapMm({ x: startXMm, y: startYMm }, target, flue.a, flue.b) < sepMm) {
+            const termHMm = lengthMm(termHeight, "Termination height");
+            const up = flue.zMm + sepMm;
+            const down = flue.zMm - sepMm;
+            const fits = (z: number) => z - startZMm >= resolved.minStraightMm && (Math.abs(termHMm - z) <= 10 || Math.abs(termHMm - z) >= resolved.minStraightMm);
+            const next = fits(up) ? up : fits(down) ? down : null;
+            if (next !== null) {
+              horizHeight = measureMm(next);
+              place();
+            }
+          }
+        }
+      }
+      const startX = measureMm(startXMm);
+      const startY = measureMm(startYMm);
+      // No level run when the run heads straight up from its start (the start is under its termination).
+      const levelRun = Math.hypot(target.x - startXMm, target.y - startYMm) > 10;
 
       const pts: RoutePoint[] = [];
       if (!connId) {
         pts.push({ x: startX, y: startY, height: measureMm(startZMm) });
       }
       // Rise up to horizontal header height above equipment before running horizontally
-      pts.push({ x: startX, y: startY, height: horizHeight });
+      if (connId || levelRun || branch?.points) pts.push({ x: startX, y: startY, height: horizHeight });
       if (branch?.points) {
         for (const p of branch.points) pts.push(p);
       }
+      if (!isIntake && !connId && !firstPoint && levelRun) {
+        flueLevel = { a: { x: startXMm, y: startYMm }, b: target, zMm: lengthMm(horizHeight, "Exhaust height"), radiusMm };
+      } else if (!isIntake && connId && anchorPt && !firstPoint) {
+        flueLevel = { a: { x: anchorPt.x, y: anchorPt.y }, b: target, zMm: lengthMm(horizHeight, "Exhaust height"), radiusMm };
+      }
       // Run horizontally to termination XY, then rise to termination height
-      const termXMm = lengthMm(termX, "Termination x");
-      const termYMm = lengthMm(termY, "Termination y");
       const lastPrev = pts[pts.length - 1];
       const prevXMm = lastPrev ? lengthMm(lastPrev.x, "prev x") : 0;
       const prevYMm = lastPrev ? lengthMm(lastPrev.y, "prev y") : 0;

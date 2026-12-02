@@ -718,11 +718,16 @@ function slotsOf(elements: Elements, aux: GraphAux, el: BimElement): string[] {
 export function anchorOfRequirementId(id: RequirementId, elements: Elements): AnchorRef | null {
   const parsed = parseRequirementId(id);
   if (!parsed) return null;
-  if (parsed.anchorId === null) return { kind: "model", id: null };
-  const el = elements[parsed.anchorId];
-  if (el?.kind === "space" || el?.kind === "zone") return { kind: el.kind, id: parsed.anchorId };
+  return anchorOfElementId(parsed.anchorId, elements);
+}
+
+/** The anchor a record carries requirements at (the model for null), reading its kind from the model. */
+export function anchorOfElementId(id: string | null, elements: Elements): AnchorRef {
+  if (id === null) return { kind: "model", id: null };
+  const el = elements[id];
+  if (el?.kind === "space" || el?.kind === "zone") return { kind: el.kind, id };
   const other = el ? anchorKindTable().anchorOfRecordKind(el.kind) : undefined;
-  return { kind: other ?? "element", id: parsed.anchorId };
+  return { kind: other ?? "element", id };
 }
 
 /** The anchor key ("space:S1", "model") of a requirement id; null when it can't be read. */

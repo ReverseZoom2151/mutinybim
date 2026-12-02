@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { densityReceptacleRules, receptaclePlacementRules, type resolveNecEdition } from "@permitzip/bim-calc";
-import { elementsOfKind, similarRooms, type ModelState, type RoomGeometry } from "@permitzip/bim-kernel";
+import { elementsOfKind, similarRooms, unitSystemOf, type ModelState, type RoomGeometry } from "@permitzip/bim-kernel";
 import { PROPOSE_ARGS } from "../agent-tools";
 import { receptacleRoomGeometries } from "./accept";
 import { proposeReceptacles, wallMountsFor, type ReceptacleRequest } from "./receptacles";
@@ -54,6 +54,7 @@ export function buildProposal(model: ModelState, args: ProposeArgs, nec: ReturnT
     devices: { wall: args.wall_type, ...(args.countertop_type ? { countertop: args.countertop_type } : {}), ...(args.bathroom_type ? { bathroom: args.bathroom_type } : {}) },
     roomRules,
     mounts: wallMountsFor(model, [args.wall_type, args.countertop_type, args.bathroom_type]),
+    units: unitSystemOf(model),
   };
   return { proposal: proposeReceptacles(rooms, request), rooms };
 }

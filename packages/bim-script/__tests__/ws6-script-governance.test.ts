@@ -153,7 +153,10 @@ describe("WS-6 bim-script provenance, dry-run impact/supersede loop & detail sta
     expect(out.kind).toBe("edits");
     if (out.kind !== "edits") throw new Error("expected edits");
     expect(out.publicNote).toBe("Added RTU-1 acoustic isolation determination.");
-    expect(JSON.stringify(out)).not.toContain("NEVER EXPORT THIS PRIVATE NOTE");
+    // #275: the private note is saved on the run's change note (a model record), never on the public fields.
+    const changeNote = out.batches.flatMap((b) => b.commands).find((c) => c.type === "record_determination" && c.key === "script.change_note");
+    expect(changeNote && "privateNote" in changeNote ? changeNote.privateNote : undefined).toBe("NEVER EXPORT THIS PRIVATE NOTE");
+    expect(out.publicNote).not.toContain("NEVER EXPORT THIS PRIVATE NOTE");
     expect(JSON.stringify(out)).not.toContain("client budget threshold");
 
     // Provenance helpers preserve privateNote internally and strip it for public exports.

@@ -113,8 +113,26 @@ export function jsonSchemaToTs(j: unknown, indent = ""): string {
   }
 }
 
+/** Parentheses around a union, so `[]` after it means an array of any branch, not "the first branches, or an array of the last". */
 function wrap(t: string): string {
-  return t.includes(" | ") && !t.startsWith("{") ? `(${t})` : t;
+  return isUnion(t) ? `(${t})` : t;
+}
+
+/** Whether the type has a ` | ` outside any braces, brackets, parentheses or string. */
+function isUnion(t: string): boolean {
+  let depth = 0;
+  let quoted = false;
+  for (let i = 0; i < t.length; i++) {
+    const c = t[i];
+    if (quoted) {
+      if (c === "\\") i++;
+      else if (c === '"') quoted = false;
+    } else if (c === '"') quoted = true;
+    else if (c === "{" || c === "[" || c === "(" || c === "<") depth++;
+    else if (c === "}" || c === "]" || c === ")" || c === ">") depth--;
+    else if (depth === 0 && c === "|" && t[i - 1] === " " && t[i + 1] === " ") return true;
+  }
+  return false;
 }
 
 /** A command's fields in one line each, short enough for a tool answer. */
@@ -921,7 +939,7 @@ export interface PhotometricOverlaySpec {
   mode: PhotometricOverlayMode; showContours?: boolean; showGridValues?: boolean; showFailingHighlights?: boolean;
   gridSpacing?: Measure | number; workplaneHeight?: Measure | number; contourLevels?: readonly number[];
 }
-export type SymbolPrimitive = NonNullable<PartTypeDefinition["planSymbols"]>[number];
+export type SymbolPrimitive = NonNullable<PartTypeDefinition["symbol"]>[number];
 export type CeilingGridSpec =
   | { readonly preset: "2x4" | "2x2"; readonly origin?: PlanPoint; readonly rotationDeg?: number }
   | { readonly preset?: undefined; readonly spacingX: Measure; readonly spacingY: Measure; readonly origin?: PlanPoint; readonly rotationDeg?: number };
@@ -1075,6 +1093,155 @@ export interface AddSheetMarkupSpec {
   readonly tool?: MarkupTool; readonly color?: string; readonly widthMm?: number;
   readonly closed?: boolean; readonly smartShape?: MarkupSmartShape;
   readonly status?: MarkupStatus; readonly author?: string; readonly note?: string;
+}
+export type MarkupRevisionStatus = "proposed" | "accepted" | "dismissed";
+/** A change attached to a markup: what it does, and the script or commands that make it. */
+export interface MarkupRevisionSpec {
+  readonly summary: string; readonly scriptSource?: string; readonly label?: string;
+  readonly commands?: readonly Readonly<Record<string, unknown>>[]; readonly params?: Readonly<Record<string, unknown>>;
+  readonly targetElementIds?: readonly string[]; readonly proposedBy?: string; readonly proposedAt?: string; readonly appliedAtRevision?: number;
+}
+export interface AttachMarkupRevisionSpec {
+  readonly summary: string; readonly scriptSource?: string; readonly label?: string;
+  readonly commands?: readonly Readonly<Record<string, unknown>>[]; readonly params?: Readonly<Record<string, unknown>>;
+  readonly targetElementIds?: readonly string[]; readonly proposedBy?: string; readonly proposedAt?: string; readonly appliedAtRevision?: number;
+  readonly revisionStatus?: MarkupRevisionStatus;
+}
+/** at: the point it points to; labelAt: where the text lands (default 24 mm right, 16 mm up). */
+export interface CalloutMarkupSpec {
+  readonly id?: string; readonly at: PaperPointInput; readonly labelAt?: PaperPointInput; readonly text: string;
+  readonly color?: string; readonly widthMm?: number; readonly author?: string; readonly status?: MarkupStatus;
+  readonly revision?: MarkupRevisionSpec; readonly revisionStatus?: MarkupRevisionStatus;
+}
+/** headLengthMm: arrowhead size on paper (default 6 mm). */
+export interface ArrowMarkupSpec {
+  readonly id?: string; readonly from: PaperPointInput; readonly to: PaperPointInput; readonly headLengthMm?: number; readonly note?: string;
+  readonly color?: string; readonly widthMm?: number; readonly author?: string; readonly status?: MarkupStatus;
+  readonly revision?: MarkupRevisionSpec; readonly revisionStatus?: MarkupRevisionStatus;
+}
+/** scallopMm: arc size on paper (default 8 mm). */
+export interface CloudMarkupSpec {
+  readonly id?: string; readonly min: PaperPointInput; readonly max: PaperPointInput; readonly scallopMm?: number; readonly note?: string;
+  readonly color?: string; readonly widthMm?: number; readonly author?: string; readonly status?: MarkupStatus;
+  readonly revision?: MarkupRevisionSpec; readonly revisionStatus?: MarkupRevisionStatus;
+}
+/** Either points, or a band from one point to another. */
+export interface HighlightMarkupSpec {
+  readonly id?: string; readonly points?: readonly PaperPointInput[]; readonly from?: PaperPointInput; readonly to?: PaperPointInput;
+  readonly color?: string; readonly widthMm?: number; readonly opacity?: number; readonly note?: string; readonly author?: string; readonly status?: MarkupStatus;
+}
+/** radiusMm: pin size on paper (default 4 mm). */
+export interface CommentMarkupSpec {
+  readonly id?: string; readonly at: PaperPointInput; readonly text: string; readonly radiusMm?: number;
+  readonly color?: string; readonly widthMm?: number; readonly author?: string; readonly status?: MarkupStatus;
+  readonly revision?: MarkupRevisionSpec; readonly revisionStatus?: MarkupRevisionStatus;
+}
+/** What routes.legalAngles needs: the run's domain, and its system and size when known. */
+export interface RunAngleConstraintsInput {
+  readonly domain: Extract<EditCommand, { type: "route_run" }>["domain"]; readonly systemKind?: string; readonly size?: RunSize;
+  /** Elbow turns to allow instead (degrees), e.g. [45, 90]. */
+  readonly discreteTurnAngles?: readonly number[];
+}
+/** The plan headings and elbow turns a run may take, in degrees. The step and turn lists are empty when any angle goes. */
+export interface LegalRunAngles {
+  readonly allowsAnyAngle: boolean; readonly turnAnglesDeg: readonly number[]; readonly planStepsDeg: readonly number[];
+  readonly headingsDeg: readonly number[]; readonly maxTurnDeg: number;
+}
+export type ViewKind = Extract<EditCommand, { type: "create_view" }>["viewType"];
+export type ViewCategory = NonNullable<Extract<EditCommand, { type: "set_view_properties" }>["props"]["hiddenCategories"]>[number];
+/** How one category draws in a view, as the view stores it. */
+export interface ViewCategoryOverride {
+  readonly visible?: boolean; readonly halftone?: boolean;
+  readonly lineWeights?: { readonly cut?: SystemLineWeight; readonly projection?: SystemLineWeight };
+  readonly pattern?: string; readonly colour?: string; readonly planSymbol?: boolean; readonly maskBeneath?: boolean;
+  readonly transparency?: number; readonly detailLevel?: DetailLevel; readonly singleLineBelowMm?: number;
+}
+export interface ViewTemplateSummary {
+  readonly id: string; readonly name: string; readonly description: string | null;
+  /** Empty: any view type. */
+  readonly viewTypes: readonly ViewKind[]; readonly locks: readonly ViewTemplateLockKey[];
+  readonly sourceLibraryId: string | null; readonly boundViewIds: readonly string[];
+}
+/** A view's settings after its view template. null: not set. Heights in mm. */
+export interface ViewSettingsReport {
+  readonly id: string; readonly name: string; readonly viewType: ViewKind;
+  readonly viewTemplateId: string | null; readonly viewTemplateName: string | null; readonly lockedGroups: readonly ViewTemplateLockKey[];
+  readonly level: string | null; readonly discipline: string | null; readonly scale: number | null;
+  readonly browserGroup: string | null; readonly sortOrder: number | null;
+  readonly viewRange: {
+    readonly viewTopRef: "associated_level" | "level_above" | "unlimited" | null; readonly viewTopMm: number | null;
+    readonly cutHeightMm: number | null; readonly viewBottomMm: number | null; readonly viewDepthMm: number | null;
+    readonly effectiveLowMm: number | null; readonly effectiveHighMm: number | null; readonly autoTopDescription: string | null;
+  };
+  readonly detailLevel: DetailLevel | null; readonly visualStyle: "wireframe" | "hidden_line" | "shaded" | "shaded_edges" | null;
+  readonly hiddenCategories: readonly ViewCategory[]; readonly hiddenElementIds: readonly string[];
+  readonly categoryOverrides: Readonly<Record<string, ViewCategoryOverride>>;
+}
+export interface StandardNoteSetSummary {
+  readonly id: string; readonly discipline: "electrical" | "mechanical" | "plumbing" | "fire_protection" | "architecture" | "structure";
+  readonly title: string; readonly codeBasis: string; readonly noteCount: number; readonly firstNote: string;
+}
+/** excludeNumbers: 1-based numbers of the set's notes to leave out. */
+export interface FormatStandardNoteOptions { readonly title?: string; readonly extraNotes?: readonly string[]; readonly excludeNumbers?: readonly number[] }
+/** A live legend of the model's systems, rise/drop symbols and part symbols. Defaults: every system and part, hairline rows grouped by section, sorted by name, one column, 2 mm text. */
+export interface PlaceLegendOptions {
+  readonly id?: string; readonly title?: string; readonly discipline?: string;
+  readonly includeSystems?: boolean | readonly string[];
+  readonly includeRiseDrop?: boolean | readonly ("elbow_up" | "elbow_down" | "tee_up" | "tee_down" | "up_and_down")[];
+  readonly riseDropDetail?: "auto" | "single_line" | "double_line";
+  readonly includeParts?: boolean; readonly includeCategories?: readonly string[]; readonly excludeCategories?: readonly string[];
+  readonly showQuantities?: boolean; readonly groupBy?: "section" | "category" | "system" | "none";
+  readonly sortBy?: "name" | "mark" | "category" | "quantity"; readonly showDescriptions?: boolean;
+  readonly lineSeparator?: "solid" | "hairline" | "none"; readonly columns?: 1 | 2; readonly monochromeLines?: boolean; readonly textSize?: Measure;
+}
+/** A detail view linked to an element; refCode reads like "1/P-501", or the view's name before it is on a sheet. */
+export interface LinkedDetailRef {
+  readonly viewId: string; readonly viewName: string; readonly sheetId: string | null; readonly sheetNumber: string | null;
+  readonly detailNumber: string | null; readonly refCode: string; readonly linkKind: "element" | "system";
+}
+export interface LinkedDetailElementRef { readonly elementId: string; readonly label: string; readonly kind: string; readonly linkKind: "element" | "system" }
+/** One item on a sheet and its box, paper mm. */
+export interface SheetLayoutItemBox {
+  readonly id: string; readonly kind: "viewport" | "legend" | "calc" | "block" | "note"; readonly label: string;
+  readonly box: { readonly xMm: number; readonly yMm: number; readonly widthMm: number; readonly heightMm: number };
+}
+export interface SheetLayoutInspection {
+  readonly sheetId: string; readonly sheetNumber: string; readonly paper: { readonly widthMm: number; readonly heightMm: number };
+  readonly items: readonly SheetLayoutItemBox[];
+  readonly overlaps: readonly { readonly a: string; readonly b: string; readonly overlapAreaMm2: number }[];
+  readonly outOfBounds: readonly { readonly id: string; readonly reason: string }[];
+}
+/** Defaults: id disc-<equipment id>, mark SD-<equipment mark>, a non-fused NEMA 3R/1 switch for ratingA (30 A), 900 mm to the side of the equipment at its height. */
+export interface InsertDisconnectSpec {
+  readonly disconnectId?: string; readonly mark?: string; readonly typeId?: string; readonly fused?: boolean;
+  readonly offset?: { readonly x?: Measure | number; readonly y?: Measure | number }; readonly height?: Measure | number;
+  /** The panel that feeds it, when the equipment has no circuit yet, and the breaker positions there. */
+  readonly sourceId?: string; readonly positions?: readonly number[];
+  readonly ratingA?: number; readonly downstreamLinkId?: string;
+}
+export interface InsertDisconnectResult {
+  readonly disconnectId: string; readonly mark: string; readonly typeId: string; readonly upstreamLinkId: string | null; readonly downstreamLinkId: string;
+}
+/** outfall: the outfall or sewer manhole's id or mark; omit it to check every outfall. */
+export interface OutfallReportOptions { readonly outfall?: string; readonly plumbingEdition?: string; readonly state?: string }
+export interface OutfallReportFinding {
+  readonly code: string; readonly message: string; readonly selectIds: readonly string[];
+  readonly fix?: { readonly label: string; readonly places: string; readonly at: string };
+}
+/** One fixture branch to an outfall: its flood rim and the invert downstream, mm. */
+export interface OutfallBranchAudit {
+  readonly headSegmentId: string; readonly fixtureId: string | null; readonly fixtureMark: string | null;
+  readonly levelId: string | null; readonly levelName: string | null; readonly floodRimMm: number | null;
+  readonly floodRimSource: "fixture_rim" | "part_offset" | "floor"; readonly downstreamInvertMm: number | null;
+  readonly protectedByValve: boolean; readonly findings: readonly OutfallReportFinding[];
+}
+export interface OutfallAuditSummary {
+  readonly outfallId: string; readonly label: string; readonly invertMm: number | null; readonly rimMm: number | null;
+  readonly backwater: boolean; readonly branches: readonly OutfallBranchAudit[]; readonly findings: readonly OutfallReportFinding[];
+}
+export interface OutfallReport {
+  readonly ok: boolean; readonly outfalls: readonly OutfallAuditSummary[]; readonly totalBranches: number;
+  readonly findingCount: number; readonly findings: readonly OutfallReportFinding[]; readonly issues: readonly string[];
 }
 export interface WaterFlowTestSpec {
   readonly staticPsi: number; readonly residualPsi: number; readonly testGpm: number;
@@ -1257,6 +1424,8 @@ export interface CombustionVentBranchSpec {
   readonly points?: readonly { readonly x: Measure; readonly y: Measure; readonly height?: Measure }[]; readonly height?: Measure;
   readonly termination?: { readonly x: Measure; readonly y: Measure; readonly height?: Measure };
   readonly offset?: { readonly x?: Measure; readonly y?: Measure }; readonly riseStyle?: "vertical" | "45" | "60" | "22.5"; readonly capEnd?: boolean; readonly id?: string;
+  /** Open end for equipment without this connector (default: an intake starts beside the equipment, clear of its clearance zones). */
+  readonly start?: { readonly x: Measure; readonly y: Measure; readonly height?: Measure };
 }
 export interface ConnectCombustionVentSpec {
   readonly equipment: string | PlacedPart; readonly level: string; readonly toLevel?: string;
@@ -1268,7 +1437,10 @@ export interface MechanicalSystemDesignSpec {
   readonly name?: string; readonly altitude?: Measure | number; readonly temperatureF?: number; readonly temperatureC?: number;
   readonly material?: "galvanized" | "aluminum" | "stainless" | "flex" | "fiberglass";
   readonly frictionMethod?: "colebrook" | "altshul_tsal";
+  /** On the system's ducts already drawn and on new runs (null: none). */
   readonly insulation?: { readonly kind: "wrap" | "liner"; readonly thickness: Measure | number; readonly material?: string; readonly rValue?: number; readonly surface?: "faced" | "spray_coated" } | null;
+  /** "keep": the ducts already drawn keep their insulation; only new runs get the insulation. */
+  readonly existing?: "apply" | "keep";
   readonly sizing?: { readonly frictionInPer100Ft?: number; readonly maxVelocityFpm?: number; readonly maxAspectRatio?: number } | null;
 }
 export interface SizeDuctsSpec {
@@ -1317,7 +1489,7 @@ export interface ProposedEdit { readonly removedIds?: readonly string[]; readonl
 export interface StorybookEntry {
   readonly id: string; readonly subjectId: string; readonly key: string; readonly title: string; readonly value: string;
   readonly status: string; readonly decidedBy: string; readonly decidedAt: string; readonly hasPublicNote: boolean;
-  readonly publicNote?: string; readonly supersedes?: string; readonly supersededBy?: string;
+  readonly publicNote?: string; readonly privateNote?: string; readonly supersedes?: string; readonly supersededBy?: string;
 }
 export interface StorybookIndex {
   readonly strictProvenance: boolean; readonly activeCount: number; readonly supersededCount: number;
@@ -1325,7 +1497,7 @@ export interface StorybookIndex {
 }
 export interface DecisionImpactSummary {
   readonly kind: "determination" | "rule" | "requirement_state"; readonly id: string; readonly subjectId: string;
-  readonly key: string; readonly title: string; readonly status: string; readonly publicNote?: string;
+  readonly key: string; readonly title: string; readonly status: string; readonly publicNote?: string; readonly privateNote?: string;
 }
 export interface ScriptDetailImpact {
   readonly viewId: string; readonly viewName: string; readonly matchedElementIds: readonly string[];
@@ -1352,7 +1524,7 @@ export interface SupersedeDecisionInput {
 }
 export interface DecisionQueryFilter {
   readonly elementIds?: readonly string[]; readonly subjectId?: string; readonly key?: string;
-  readonly includeModelWide?: boolean; readonly limit?: number;
+  readonly includeModelWide?: boolean; readonly includePrivateNotes?: boolean; readonly limit?: number;
 }
 export interface ScriptWhyResult { readonly target: NodeRef; readonly requirements: RankedAnswer; readonly storybook: readonly StorybookEntry[] }
 export interface ScriptDependsOnResult {
@@ -1363,6 +1535,63 @@ export interface ScriptDependsOnResult {
 export interface PlaceCalcBlockOptions {
   readonly id?: string; readonly subjectId?: string; readonly title?: string; readonly caption?: string;
   readonly useBuiltinFallback?: boolean; readonly options?: Readonly<Record<string, unknown>>; readonly textSize?: Measure;
+}
+export interface SlopeRatioFormatOptions { readonly decimals?: number; readonly separator?: string; readonly suffix?: string }
+export interface BearingDmsFormatOptions { readonly secondsDecimals?: number; readonly compact?: boolean }
+export interface SiteCrsBenchmarkSpec {
+  readonly id: string; readonly name: string; readonly elevation: Measure;
+  readonly easting?: Measure; readonly northing?: Measure; readonly description?: string;
+}
+export interface SiteCrsSpec {
+  readonly crsCode?: string; readonly crsLabel?: string;
+  readonly horizontalDatum?: string; readonly verticalDatum?: string;
+  readonly linearUnit?: "m" | "ft" | "ftUS"; readonly gridScaleFactor?: number;
+  readonly benchmarks?: readonly SiteCrsBenchmarkSpec[];
+}
+export interface SiteCrs {
+  readonly crsCode?: string; readonly crsLabel?: string;
+  readonly horizontalDatum?: string; readonly verticalDatum?: string;
+  readonly linearUnit?: "m" | "ft" | "ftUS"; readonly gridScaleFactor?: number;
+  readonly benchmarks?: readonly {
+    readonly id: string; readonly name: string; readonly elevationMm: number;
+    readonly eastingMm?: number; readonly northingMm?: number; readonly description?: string;
+  }[];
+}
+export interface SurfaceElevationSpec { readonly x: Measure; readonly y: Measure; readonly surfaceId?: string }
+export interface SurfaceSample {
+  readonly elevationMm: number; readonly surfaceId: string;
+  readonly slope?: { readonly dx: number; readonly dy: number; readonly grade: number; readonly aspectDeg: number };
+}
+export interface ProfileViewInputSpec {
+  readonly id?: string; readonly name: string; readonly discipline?: string;
+  readonly horizontalScale: number; readonly verticalScale: number;
+  readonly startStation: Measure; readonly endStation: Measure;
+  readonly minElevation: Measure; readonly maxElevation: Measure;
+  readonly stationMajorStep?: Measure; readonly elevationMajorStep?: Measure;
+  readonly stationStyle?: "us_feet" | "metric"; readonly alignmentId?: string;
+  readonly series?: readonly {
+    readonly id: string; readonly label: string;
+    readonly points: readonly { readonly station: Measure; readonly elevation: Measure }[];
+    readonly style?: "solid" | "dashed" | "halftone"; readonly pen?: "thin" | "medium" | "wide" | "heavy";
+  }[];
+  readonly structures?: readonly {
+    readonly id: string; readonly label: string; readonly station: Measure;
+    readonly top: Measure; readonly bottom: Measure; readonly width?: Measure;
+    readonly inverts?: readonly { readonly label: string; readonly elevation: Measure }[];
+  }[];
+  readonly runs?: readonly {
+    readonly id: string; readonly label?: string;
+    readonly startStation: Measure; readonly startInvert: Measure;
+    readonly endStation: Measure; readonly endInvert: Measure;
+    readonly diameter: Measure; readonly slopeLabel?: string;
+  }[];
+  readonly crossings?: readonly {
+    readonly id: string; readonly label: string; readonly station: Measure;
+    readonly elevation: Measure; readonly diameter: Measure;
+  }[];
+  readonly bands?: readonly {
+    readonly label: string; readonly values: readonly { readonly station: Measure; readonly text: string }[];
+  }[];
 }
 `;
 
@@ -1423,8 +1652,9 @@ export function kitDeclarations(): string {
     KIT_PRELUDE,
     `export interface ScriptContext {\n  readonly kind: "part" | "layout" | "route";\n${ctxMembers(ctx)}\n}`,
     `export interface PartBuilder {\n${builder.map(member).join("\n")}\n}`,
-    ...top.map((e) => `/** ${e.summary} */\nexport declare ${e.signature};`),
-    ...namespaces.map(([ns, entries]) => `export declare const ${ns}: {\n${entries.map(member).join("\n")}\n};`),
+    // Already ambient inside `declare module`: a second `declare` is an error (TS1038).
+    ...top.map((e) => `/** ${e.summary} */\nexport ${e.signature};`),
+    ...namespaces.map(([ns, entries]) => `export const ${ns}: {\n${entries.map(member).join("\n")}\n};`),
     "}",
     "",
   ].join("\n");
