@@ -24,7 +24,7 @@ Generated from the code on every change, for people and for agents. For guides a
   - [plumbing](script-kit/plumbing.md): 12 functions
   - [mechanical](script-kit/mechanical.md): 6 functions
   - [defineScript](script-kit/define-script.md): 2 functions
-- [Edit commands](commands.md): 214 commands `ctx.edit` takes
+- [Edit commands](commands.md): 215 commands `ctx.edit` takes
 - [Calcs](calcs.md): 34 calculations `ctx.calc` runs
 - [Pack reads](reads.md): 15 reads `ctx.read` runs
 - TypeScript declarations: the whole kit as one `script-kit.d.ts`, for an agent or editor that type-checks scripts. The docs site builds it; `kitDeclarations()` in `@permitzip/bim-script` returns it.

@@ -11,7 +11,7 @@
  * - a split 100 mm from a duct's end: "… at 0.33 ft leaves a piece shorter than 150 mm …"
  * - two fittings 49 mm over each other on a pipe: "… overlap on the … by 49 mm …"
  */
-import { DEFAULT_SETTINGS, executeCommand, lengthText, paperSizeText, readModelSettings, unitSystemOf, withUpgradePolicy, type Command, type ModelSettings, type ModelState } from "../src";
+import { DEFAULT_SETTINGS, applyChangeset, executeCommand, lengthText, paperSizeText, planCommit, readModelSettings, unitSystemOf, withUpgradePolicy, type Changeset, type Command, type ModelSettings, type ModelState } from "../src";
 import { FT, IN, K15Model, PVC, SA, SAN, WC } from "./k15-fixtures";
 
 const METRIC: ModelSettings = { ...DEFAULT_SETTINGS, unitSystem: "metric" };
@@ -38,6 +38,19 @@ function wallModel(): K15Model {
 }
 
 const DOOR: Command = { type: "create_hosted", elementId: "d-1", kind: "opening", openingType: "door", hostId: "w-1", s: 14 * FT, side: 1, size: { widthMm: 6 * FT } } as Command;
+const METRIC_COMMAND: Command = { type: "set_model_unit_system", expected: "imperial", unitSystem: "metric" };
+
+function decide(head: ModelState, command: Command, actorId = "designer", history: readonly Changeset[] = []) {
+  return planCommit(head, [], {
+    idempotencyKey: `${actorId}-${head.revision}-${command.type}`, baseRevision: head.revision,
+    actor: { id: actorId, name: actorId, kind: "human" }, command,
+  }, undefined, history);
+}
+
+function committed(result: ReturnType<typeof decide>) {
+  if (!result.ok) throw new Error(result.error.message);
+  return result;
+}
 
 describe("r257 refusals in display units", () => {
   it("the helper: feet and inches to 1/16\" by default, whole millimetres on a metric model", () => {
@@ -54,6 +67,38 @@ describe("r257 refusals in display units", () => {
   it("a model's unit system survives being read back from storage, and a bad one is dropped", () => {
     expect(readModelSettings(JSON.stringify(METRIC)).unitSystem).toBe("metric");
     expect(readModelSettings({ ...DEFAULT_SETTINGS, unitSystem: "furlongs" }).unitSystem).toBeUndefined();
+  });
+
+  it("commits the chosen units without model geometry edits and sends them to another reader", () => {
+    const before = wallModel().head;
+    const saved = committed(decide(before, METRIC_COMMAND));
+    const replica = applyChangeset(before, JSON.parse(JSON.stringify(saved.changeset)) as Changeset);
+    expect(saved.changeset.elements).toEqual([]);
+    expect(saved.changeset.settings?.unitSystem).toBe("metric");
+    expect(saved.changeset.beforeSettings).toEqual(before.settings);
+    expect(replica.elements).toEqual(before.elements);
+    expect(replica.connections).toEqual(before.connections);
+    expect(refusedOn(replica, DOOR)).toContain("The door is 1 829 mm wide");
+    expect(decide(saved.model, METRIC_COMMAND)).toMatchObject({ ok: false, error: { code: "conflict" } });
+    expect(decide(before, { type: "set_model_unit_system", expected: "imperial", unitSystem: "imperial" })).toMatchObject({ ok: false, error: { code: "invalid_value" } });
+  });
+
+  it("undo restores legacy feet and inches without reverting someone else's provenance setting", () => {
+    const before = wallModel().head;
+    const first = committed(decide(before, METRIC_COMMAND));
+    const second = committed(decide(first.model, { type: "set_strict_provenance", enabled: true }, "reviewer"));
+    const target: Command = { type: "undo", revision: first.model.revision };
+    const history = JSON.parse(JSON.stringify([first.changeset, second.changeset])) as Changeset[];
+    const reverted = committed(decide(second.model, target, "designer", history));
+    expect(reverted.model.settings).toEqual({ ...before.settings, strictProvenance: true });
+    expect(unitSystemOf(reverted.model)).toBe("imperial");
+  });
+
+  it("cannot undo an old units choice over someone else's newer units choice", () => {
+    const first = committed(decide(wallModel().head, METRIC_COMMAND));
+    const second = committed(decide(first.model, { type: "set_model_unit_system", expected: "metric", unitSystem: "imperial" }, "reviewer"));
+    expect(decide(second.model, { type: "undo", revision: first.model.revision }, "designer", [first.changeset, second.changeset]))
+      .toMatchObject({ ok: false, error: { code: "undo_refused" } });
   });
 
   it("a door too wide for its wall: feet and inches on an imperial model, millimetres on a metric one", () => {

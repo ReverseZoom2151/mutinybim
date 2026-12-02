@@ -89,6 +89,7 @@ const DeleteDialog = dynamic(() => import('./views-sheets/ViewsSheetsDialogs').t
 const PrintDialog = dynamic(() => import('./views-sheets/ViewsSheetsDialogs').then((m) => m.PrintDialog), { ssr: false })
 // Round 10 C10 / T10: Manage › Model settings › Codes and Manage › Connect an agent, opened on demand.
 const CodesOfRecordDialog = dynamic(() => import('./code-change/CodesOfRecordDialog').then((m) => m.CodesOfRecordDialog), { ssr: false })
+const MessageUnitsDialog = dynamic(() => import('./organization/MessageUnitsDialog').then((m) => m.MessageUnitsDialog), { ssr: false })
 const SheetCodeChangeBanner = dynamic(() => import('./code-change/SheetCodeChangeBanner').then((m) => m.SheetCodeChangeBanner), { ssr: false })
 const ConnectAgentDialog = dynamic(() => import('./connect-agent/ConnectAgentDialog').then((m) => m.ConnectAgentDialog), { ssr: false })
 const ViewProperties = dynamic(() => import('./views-sheets/ViewPropertiesPanel').then((m) => m.ViewPropertiesPanel), { ssr: false, loading: () => <LoadingLine label="Loading view properties…" /> })
@@ -380,7 +381,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   const [references, setReferences] = useState<(LoadedReference & { bytes: number })[]>([])
   /** The free 3D model's phase, filter and group visibility (this tab only; saved views keep their own). */
   const [freeDisplay, setFreeDisplay] = useState<DisplayContext>({})
-  const [organizationDialog, setOrganizationDialog] = useState<'groups' | 'phases' | 'filters' | 'stages' | 'addons' | 'codes' | null>(null)
+  const [organizationDialog, setOrganizationDialog] = useState<'groups' | 'phases' | 'filters' | 'stages' | 'addons' | 'codes' | 'message-units' | null>(null)
   const [coordinationOpen, setCoordinationOpen] = useState(false)
   /** Tag styles open: on which style, previewed on which element. */
   const [tagStylesOpen, setTagStylesOpen] = useState<{ readonly styleId: string | null; readonly sampleElementId: string | null } | null>(null)
@@ -3302,6 +3303,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
       openConstructionStages: () => setOrganizationDialog('stages'),
       openAddons: () => setOrganizationDialog('addons'),
       openCodes: () => setOrganizationDialog('codes'),
+      openMessageUnits: () => setOrganizationDialog('message-units'),
       openTagStyles: () => setTagStylesOpen({ styleId: null, sampleElementId: null }),
     },
     route:
@@ -4505,6 +4507,8 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
               <AddonsPreview model={shown} canEdit={canEdit} blockedReason={blockedReason} submit={submitWithUndo} onClose={() => setOrganizationDialog(null)} />
             ) : organizationDialog === 'codes' ? (
               <CodesOfRecordDialog projectId={projectId} modelId={config?.authority?.modelId ?? shown.modelId} model={shown} canEdit={canEdit} actorName={userName} submit={submitWithUndo} onClose={() => setOrganizationDialog(null)} />
+            ) : organizationDialog === 'message-units' ? (
+              <MessageUnitsDialog model={shown} canEdit={canEdit} blockedReason={blockedReason} submit={submitWithUndo} onClose={() => setOrganizationDialog(null)} />
             ) : organizationDialog === 'stages' ? (
               <ConstructionStagesDialog model={shown} canEdit={canEdit} blockedReason={blockedReason} submit={submitWithUndo} onClose={() => setOrganizationDialog(null)} selectedIds={selection?.kind === 'authored' ? [selection.element.id] : selection?.kind === 'group' ? selection.ids : []} />
             ) : (
