@@ -27,9 +27,14 @@ const DEMO_LANDXML = `<?xml version="1.0"?>
 
 describe("civil LandXML grading in bim-script", () => {
   it("surfaces the grading recipe via searchReference", () => {
-    expect(KIT_RECIPES.some((r) => r.name === "Civil LandXML grading and cut/fill")).toBe(true);
+    const name = "Civil LandXML grading and cut/fill";
+    expect(KIT_RECIPES.find((r) => r.name === name)).toMatchObject({
+      task: "civil grading",
+      uses: expect.arrayContaining(["civil.importLandXml", "civil.earthwork", "civil.hec22Hgl"]),
+    });
     const hits = searchReference("landxml cut fill");
-    expect(hits.map((h) => h.name)).toContain("Civil LandXML grading and cut/fill");
+    expect(hits.map((h) => h.name)).toContain(name);
+    expect(searchReference("hec-22 storm hydraulics").map((h) => h.name)).toContain(name);
   });
 
   it("imports LandXML TIN surfaces and computes cut/fill through runScript + checkScriptOutput", async () => {

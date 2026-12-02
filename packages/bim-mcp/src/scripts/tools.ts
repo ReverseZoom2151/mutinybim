@@ -770,10 +770,10 @@ const referenceIndex = (keepsScripts: boolean) => ({
   examples: KIT_EXAMPLES.map((x) => ({ name: x.name, title: x.title })),
   workflow: "search a topic here → write the script → bim_check_output → bim_run_script (preview, saves nothing) → show the person → bim_apply_output or bim_save_part_type with apply_with.args unchanged (they Approve).",
   ...(keepsScripts
-    ? { send_once: `Send a script's text once. Every answer about it carries script_id: next send script: { id }, and to fix an error script: { id, replace: [{ old: "<exact text>", new: "<fixed text>" }] }. apply_with.args already names the id. Worked example: bim_script_reference({ topic: "${SENDING_SCRIPTS.name}" }).` }
+    ? { send_once: `Send script text once. Reuse its script_id as script: { id }; patch it with script: { id, replace: [{ old, new }] }. See topic: "${SENDING_SCRIPTS.name}".` }
     : {}),
-  read_more: 'search: a topic (the two best matches whole, the rest by name). topic: one function or recipe by its exact name, whole with its example. command: one ctx.edit command\'s fields. example: one whole script.',
-  prefer: "One script for a multi-step layout (connect N parts to a run, place and route equipment, a sheet per level) instead of many single tool calls: one preview, one Approve, one Undo.",
+  read_more: "search: find topics (two full matches). topic: one exact function or recipe. command: ctx.edit fields. example: a whole script.",
+  prefer: "For a multi-step layout, use one script, one preview, one approval and one Undo.",
   module: 'import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical } from "@permitzip/bim-script"; export default defineScript({ kind: "part" | "layout" | "route", reads, parameters, run(ctx, values) { ... } }). Import nothing else; no fetch, files, timers, Date or Math.random.',
   kit: kitByNamespace(),
   /** The jobs an engineer names, each with a worked example: read one with topic (topic: "Schedules") for its steps and script. */
