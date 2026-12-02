@@ -2425,7 +2425,7 @@ export const KIT_RECIPES: readonly KitRecipe[] = [
     example: layout(`    const sh = documents.sheet(ctx, { number: "M-101", name: "Mechanical Plan" });\n    const id = markups.add(ctx, sh, { points: [{ x: 140, y: 150 }, { x: 280, y: 150 }], color: "#dc2626" });\n    const { sheets } = markups.renderAllMarkedSheets(ctx);\n    ctx.report("Open markups", { sheets, detail: markups.list(ctx, sh) });\n    markups.markAddressed(ctx, [id], { note: "Routed duct per redline" });`, '{ levels: true, kinds: ["sheet", "viewport", "view", "drawing_item"] }'),
   },
   {
-    name: "Civil grading, earthwork & HEC-22 storm hydraulics",
+    name: "Civil LandXML grading and cut/fill",
     task: "civil grading",
     summary: "Author feature lines, build Constrained Delaunay TIN grading surfaces, compute shrink/swell earthwork balance, run TR-55/Kirpich Tc, FHWA HEC-22 HGL/EGL backwater, inlet capacity, detention routing, and place printable inlet charts & storm profiles.",
     steps: [

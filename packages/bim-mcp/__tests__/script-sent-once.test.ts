@@ -256,6 +256,9 @@ describe("script-sent-once", () => {
     expect(index.examples).toEqual(expect.arrayContaining([{ name: "rooftop-unit", title: "Rooftop unit" }]));
     expect(index.kit).toEqual(expect.arrayContaining([expect.stringMatching(/^routes: .*\balong\b/)]));
     expect(String(index.send_once)).toContain("script_id");
+    expect(index.tasks).toMatchObject({ "civil grading": "Civil LandXML grading and cut/fill" });
+    const grading = await c.call("bim_script_reference", { topic: "Civil LandXML grading and cut/fill" });
+    expect(grading).toMatchObject({ kind: "recipe", task: "civil grading", example: expect.stringContaining("civil.importLandXml") });
 
     const search = await c.call("bim_script_reference", { search: "walls" });
     const hits = search.hits as { kind: string; name: string; example?: string; read?: string }[];
