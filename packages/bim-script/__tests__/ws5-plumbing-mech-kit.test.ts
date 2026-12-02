@@ -798,6 +798,19 @@ describe("plumbing.connectCombustionVent intake start (#287)", () => {
       expect(Math.abs(exhaust.y - wh.position.y)).toBeLessThan(1);
     });
 
+    it("routes both open ends with no leg shorter than the shortest straight piece when the termination is straight above", async () => {
+      const overhead = { x: units.ft(8), y: units.ft(8), height: units.ft(14) };
+      const { result, model } = await execScript(collarlessHeaterModel("cv-ex-over-both", { topZone: true }), ventOn({ termination: overhead, intake: true }));
+      expect(result.ok ? "ok" : result.message).toBe("ok");
+      expect(clearanceFindings(model)).toEqual([]);
+      const min = model.settings.minStraightMm;
+      const segs = Object.values(model.elements).filter((e): e is RunSegment => e.kind === "run_segment");
+      for (const s of segs) expect(Math.hypot(s.end.x - s.start.x, s.end.y - s.start.y, s.end.z - s.start.z)).toBeGreaterThanOrEqual(min - 1e-3);
+      const wh = heaterOf(model);
+      expect(openEnd(model, "comb-air-1").x - wh.position.x).toBeGreaterThan(381);
+      expect(wh.position.x - openEnd(model, "flue-1").x).toBeGreaterThan(431);
+    });
+
     it("keeps the exhaust on the heater's top centre when no clearance zone covers the top", async () => {
       const { result, model } = await execScript(collarlessHeaterModel("cv-ex-open", { topZone: false }), ventOn({}));
       expect(result.ok ? "ok" : result.message).toBe("ok");
