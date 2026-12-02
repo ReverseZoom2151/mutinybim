@@ -14,8 +14,8 @@
  * its lowest piece. A fixture's own short drain gets no upper-end cleanout:
  * its trap is the way in.
  */
-import { asElementId, elementsOfKind, withUpgradePolicy, type Command, type ModelState, type RunSegment, type RunSize } from "@permitzip/bim-kernel";
-import { missingCleanoutFindings, proposeCleanouts, type CleanoutAnswer } from "../src";
+import { asElementId, elementsOfKind, insertPartOnRun, straightPiece, withUpgradePolicy, type BimElement, type Command, type ModelState, type RunSegment, type RunSize } from "@permitzip/bim-kernel";
+import { acceptCleanoutsCommand, missingCleanoutFindings, proposeCleanouts, type CleanoutAnswer } from "../src";
 import { DrainageBuilding, FT } from "../../bim-kernel/__tests__/drainage-fixtures";
 
 class TestBuilding extends DrainageBuilding {
@@ -85,5 +85,70 @@ describe("cleanout proposer and the cleanout check agree", () => {
     // The proposer's cleanout at the drain's upper end is at the stack's base, so it answers the check.
     const a = answer(b.head, segs.filter(horizontal).map((s) => s.id));
     expect(a.ghosts.map((g) => g.spot)).toContain("upper_end");
+  });
+
+  it.each(["proposal", "check"] as const)("the %s looks through unrelated parts and fittings once, not once for every drain", (doing) => {
+    const b = new TestBuilding();
+    const lines = 8;
+    for (let i = 0; i < lines; i += 1) {
+      b.ok({ type: "route_run", idPrefix: `drain-${i}`, levelId: "lvl-1", domain: "pipe", size: PVC(3), elevationMm: 0, system: SAN, points: [{ x: 0, y: (i + 1) * 10 * FT }, { x: 59 * FT, y: (i + 1) * 10 * FT }] });
+    }
+    b.manhole();
+    b.ok({ type: "route_run", idPrefix: "other-elbow", levelId: "lvl-1", domain: "pipe", size: PVC(4), elevationMm: 0, system: { ...SAN, id: "other" }, points: [{ x: 0, y: 0 }, { x: 20 * FT, y: 0 }, { x: 20 * FT, y: -20 * FT }] });
+    const records: Record<string, BimElement> = { ...b.head.elements };
+    const part = b.head.elements["mh-1"];
+    const fitting = elementsOfKind(b.head.elements, "run_fitting")[0];
+    if (part?.kind !== "part" || !fitting) throw new Error("Missing unrelated parts and fittings");
+    const candidates = 40;
+    let partVisits = 0;
+    let fittingVisits = 0;
+    for (let i = 0; i < candidates; i += 1) {
+      const partId = asElementId(`other-part-${i}`);
+      const fittingId = asElementId(`other-fit-${i}`);
+      records[partId] = Object.freeze({ ...part, id: partId, get kind() { partVisits += 1; return "part" as const; } });
+      records[fittingId] = Object.freeze({ ...fitting, id: fittingId, get kind() { fittingVisits += 1; return "run_fitting" as const; } });
+    }
+    const model = { ...b.head, elements: records };
+    const ids = sanSegs(model).map((s) => s.id); // Warm the kernel's kind index, then count work per call.
+    partVisits = fittingVisits = 0;
+    if (doing === "proposal") expect(answer(model, ids).ghosts).toHaveLength(2 * lines);
+    else expect(missingCleanoutFindings(records, asElementId(SAN.id)).filter((f) => f.reason === "spacing")).toHaveLength(lines);
+    expect(partVisits).toBeLessThanOrEqual(2 * candidates);
+    expect(fittingVisits).toBeLessThanOrEqual(2 * candidates);
+  });
+
+  it.each(["start", "end"] as const)("can place a cleanout on a 600 mm pitched drain when the uphill %s is open", (uphill) => {
+    const b = new TestBuilding();
+    b.ok({ type: "route_run", idPrefix: "short-open", levelId: "lvl-1", domain: "pipe", size: PVC(4), elevationMm: 300, slopeInPerFt: 0.25, system: SAN, points: [{ x: 0, y: 0 }, { x: 600, y: 0 }] });
+    if (uphill === "end") b.ok({ type: "set_slope", segmentId: sanSegs(b.head)[0]!.id, inPerFt: 0.25, flow: "toward_start", keep: "upstream" });
+    const seg = sanSegs(b.head)[0]!;
+    expect(seg.links[uphill]).toBeUndefined();
+    expect(seg[uphill].z).toBeGreaterThan(seg[uphill === "start" ? "end" : "start"].z);
+    const a = answer(b.head, [seg.id]);
+    expect(a.notes).toEqual([]);
+    expect(a.ghosts).toHaveLength(1);
+    const along = a.ghosts[0]!.atMm;
+    expect(uphill === "start" ? along : lengthFt(seg) * FT - along).toBeCloseTo(252.6);
+    const apply = acceptCleanoutsCommand(b.head, a.ghosts);
+    if (typeof apply === "string") throw new Error(apply);
+    b.ok(apply);
+  });
+
+  it("still leaves room for a pitched spool when a stack holds the uphill end in place", () => {
+    const b = new TestBuilding();
+    b.ok({ type: "route_run", idPrefix: "stack-guard", levelId: "lvl-1", domain: "pipe", size: PVC(4), elevationMm: 1200, slopeInPerFt: 0.25, system: SAN, points: [{ x: 0, y: 0, elevationMm: 1200 }, { x: 0, y: 0, elevationMm: 300 }, { x: 1200, y: 0 }] });
+    const seg = sanSegs(b.head).find(horizontal)!;
+    expect(seg.links.start).toBeDefined();
+    expect(seg.end.z).toBeLessThan(seg.start.z);
+    const a = answer(b.head, [seg.id]);
+    expect(a.ghosts).toHaveLength(1);
+    const g = a.ghosts[0]!;
+    const endRoom = Math.max(b.head.settings.minStraightMm, straightPiece(b.head.elements, seg).cutStart);
+    const nearStation = endRoom + Number(g.partType.typeValues.width) / 2 + 1;
+    expect(insertPartOnRun(b.head, { runId: seg.id, atMm: nearStation, partDefinitionId: g.typeId, partType: g.partType })).toMatchObject({ refused: expect.stringContaining("uphill side") });
+    expect(g.atMm).toBeGreaterThan(nearStation);
+    const apply = acceptCleanoutsCommand(b.head, a.ghosts);
+    if (typeof apply === "string") throw new Error(apply);
+    b.ok(apply);
   });
 });

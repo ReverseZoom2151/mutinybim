@@ -25,6 +25,7 @@ import {
   type ProposerAnswer,
   type ProposerDef,
   type ProposerRequest,
+  type RunPoint,
   type RunSegment,
   type UnitSystem,
 } from "@permitzip/bim-kernel";
@@ -397,13 +398,14 @@ function placeGhosts(
   const { nearExistingMm, notes, units } = opts;
   const name = (p: Piece) => runLabel(elements, p.seg);
   const ghosts: CleanoutGhost[] = [];
-  const ghostWorldPoints: Array<{ x: number; y: number; z: number }> = [];
-  const existingByLine = new Map<readonly Piece[], Array<{ point: { x: number; y: number; z: number } }>>();
+  const ghostWorldPoints: RunPoint[] = [];
+  const existing = new ModelCleanouts(elements, nearExistingMm);
+  const anchorsByLine = new Map<readonly Piece[], readonly RunPoint[]>();
   for (const r of raw) {
-    let existing = existingByLine.get(r.line);
-    if (!existing) {
-      existing = existingCleanouts(elements, r.line);
-      existingByLine.set(r.line, existing);
+    let anchors = anchorsByLine.get(r.line);
+    if (!anchors) {
+      anchors = connectedCleanoutAnchors(elements, r.line);
+      anchorsByLine.set(r.line, anchors);
     }
     const seg = r.piece.seg;
     const total = len3(sub3(seg.end, seg.start));
@@ -417,27 +419,39 @@ function placeGhosts(
     const cut = straightPiece(elements, seg);
     const headRoom = Math.max(min, r.piece.reversed ? cut.cutEnd : cut.cutStart);
     const tailRoom = Math.max(min, r.piece.reversed ? cut.cutStart : cut.cutEnd);
-    // On a sloped pipe the cleanout is set level and a short spool uphill of it (the head side) is pitched to meet it:
-    // that spool is at least the shortest straight piece too (insertPartOnRun refuses less).
     const ax = segmentAxis(seg);
-    const sloped = Math.abs(ax.z) > 1e-4 && Math.abs(ax.z) < 0.99;
-    const lo = headRoom + (sloped ? min : 0) + half + 1;
+    const lo = headRoom + half + 1;
     const hi = total - tailRoom - half - 1;
     // Clamp the spot onto the piece so the cleanout fits between its ends.
     const wanted = r.fromHeadMm + (r.spot === "upper_end" ? half : r.spot === "spacing" ? 0 : -half);
-    const fromHead = hi < lo ? Math.min(Math.max(wanted, 0), total) : Math.min(Math.max(wanted, lo), hi);
-    const atMm = Math.round((r.piece.reversed ? total - fromHead : fromHead) * 1000) / 1000;
-    const point = add3(seg.start, scale3(segmentAxis(seg), atMm));
+    const station = (lower: number, upper: number): number => {
+      const fromHead = upper < lower ? Math.min(Math.max(wanted, 0), total) : Math.min(Math.max(wanted, lower), upper);
+      return Math.round((r.piece.reversed ? total - fromHead : fromHead) * 1000) / 1000;
+    };
+    let atMm = station(lo, hi);
+    let tooShort = hi < lo;
+    // An open, unbranched uphill side can move. Only reserve the extra straight length when the kernel
+    // actually needs it to isolate a pitched spool and leave connected ends or branches where they are.
+    const uphill = ax.z < 0 ? "start" : "end";
+    if (!tooShort && Math.abs(ax.z) > 1e-4 && Math.abs(ax.z) < 0.99 && (seg.links[uphill] || seg.branches.length > 0)) {
+      const plan = insertPartOnRun(model, { runId: seg.id, atMm, partDefinitionId: type.typeId, partType: type.definition });
+      if (isPackRefusal(plan) && plan.uphillSpoolTooShort) {
+        const headIsUphill = uphill === (r.piece.reversed ? "end" : "start");
+        const withRoom = headIsUphill ? { lo: lo + min, hi } : { lo, hi: hi - min };
+        atMm = station(withRoom.lo, withRoom.hi);
+        tooShort = withRoom.hi < withRoom.lo;
+      }
+    }
+    const point = add3(seg.start, scale3(ax, atMm));
     const worldPoint = { x: point.x, y: point.y, z: levelElevationOf(elements, seg.levelId) + point.z };
-    if (isNearExistingCleanout(existing, worldPoint, nearExistingMm)) continue;
-    if (hi < lo) {
+    if (existing.near(worldPoint, nearExistingMm) || anchors.some((p) => nearCleanout(p, worldPoint, nearExistingMm))) continue;
+    if (tooShort) {
       notes.push(`The ${lengthText(total, units)} ${name(r.piece)} is too short for a cleanout at ${r.reason}; put one on the pipe beside it`);
       continue;
     }
     const minGhostGap = Math.max(CLEANOUT_OVERLAP_CLEARANCE_MM, 2 * half + 2 * min);
     if (ghosts.some((g) => g.segmentId === seg.id && Math.abs(g.atMm - atMm) < minGhostGap)) continue;
     if (ghostWorldPoints.some((gp) => len3(sub3(gp, worldPoint)) < minGhostGap)) continue;
-    const u = segmentAxis(seg);
     ghostWorldPoints.push(worldPoint);
     ghosts.push({
       key: `${seg.id}#${ghosts.length + 1}`,
@@ -450,7 +464,7 @@ function placeGhosts(
       levelId: seg.levelId,
       position: { x: Math.round(point.x * 1000) / 1000, y: Math.round(point.y * 1000) / 1000 },
       heightMm: Math.round(point.z * 1000) / 1000,
-      rotationDeg: Math.round((Math.atan2(u.y, u.x) * 180) / Math.PI * 1000) / 1000,
+      rotationDeg: Math.round((Math.atan2(ax.y, ax.x) * 180) / Math.PI * 1000) / 1000,
       reason: r.reason,
     });
   }
@@ -470,35 +484,60 @@ function halfLength(def: PartTypeDefinition): number {
   return typeof w === "number" ? w / 2 : 4 * IN;
 }
 
-function worldPtOf(elements: Elements, levelId: string, pt: { x: number; y: number; z: number }): { x: number; y: number; z: number } {
+function worldPtOf(elements: Elements, levelId: string, pt: RunPoint): RunPoint {
   return { x: pt.x, y: pt.y, z: levelElevationOf(elements, levelId) + pt.z };
 }
 
-function isNearExistingCleanout(
-  existing: ReadonlyArray<{ readonly point: { readonly x: number; readonly y: number; readonly z: number } }>,
-  worldPoint: { readonly x: number; readonly y: number; readonly z: number },
-  nearMm: number,
-): boolean {
-  for (const e of existing) {
-    if (len3(sub3(e.point, worldPoint)) < nearMm) return true;
-    const dx = e.point.x - worldPoint.x;
-    const dy = e.point.y - worldPoint.y;
-    const dz = Math.abs(e.point.z - worldPoint.z);
-    if (Math.hypot(dx, dy) < CLEANOUT_OVERLAP_CLEARANCE_MM && dz < 1500) return true;
+function nearCleanout(point: RunPoint, worldPoint: RunPoint, nearMm: number): boolean {
+  const d = sub3(point, worldPoint);
+  return len3(d) < nearMm || (Math.hypot(d.x, d.y) < CLEANOUT_OVERLAP_CLEARANCE_MM && Math.abs(d.z) < 1500);
+}
+
+/** Freestanding/nearby cleanouts from the kind index, collected once per proposal or audit. */
+class ModelCleanouts {
+  private readonly cells = new Map<string, Array<{ readonly point: RunPoint; readonly systemId?: ElementId }>>();
+
+  constructor(elements: Elements, private readonly cellMm: number) {
+    for (const part of elementsOfKind(elements, "part")) {
+      if (isCleanoutPart(elements, part)) this.add(worldPtOf(elements, part.levelId, { ...part.position, z: part.offsetMm }));
+    }
+    for (const fit of elementsOfKind(elements, "run_fitting")) {
+      if (isCleanoutFitting(fit)) this.add(worldPtOf(elements, fit.levelId, fit.position), fit.systemId);
+    }
   }
-  return false;
+
+  private add(point: RunPoint, systemId?: ElementId): void {
+    const key = `${Math.floor(point.x / this.cellMm)},${Math.floor(point.y / this.cellMm)}`;
+    const entry = { point, systemId };
+    const cell = this.cells.get(key);
+    if (cell) cell.push(entry);
+    else this.cells.set(key, [entry]);
+  }
+
+  near(point: RunPoint, nearMm: number, systemId?: ElementId): boolean {
+    const col = Math.floor(point.x / this.cellMm);
+    const row = Math.floor(point.y / this.cellMm);
+    // The cell width is at least the largest search radius in this call, including the plan-overlap test.
+    for (let dx = -1; dx <= 1; dx += 1) {
+      for (let dy = -1; dy <= 1; dy += 1) {
+        const cell = this.cells.get(`${col + dx},${row + dy}`);
+        if (cell?.some((e) => (systemId === undefined || e.systemId === undefined || e.systemId === systemId) && nearCleanout(e.point, point, nearMm))) return true;
+      }
+    }
+    return false;
+  }
 }
 
 /**
- * Local O(line length) discovery of existing cleanouts on or branched off `line`:
- * inline cleanout parts, hosted cleanout fittings (`dwv.cleanout_*`), and floor/wall
- * cleanouts (`FCO`, `WCO`) connected via a short riser stub or junction within 3 hops.
+ * Local anchors of existing cleanouts on or branched off `line`. The model index already
+ * holds the cleanouts' own locations. A short riser stub or junction within 3 hops
+ * also counts at the point where it joins the line.
  */
-function existingCleanouts(elements: Elements, line: readonly Piece[]): Array<{ point: { x: number; y: number; z: number } }> {
-  const out: Array<{ point: { x: number; y: number; z: number } }> = [];
+function connectedCleanoutAnchors(elements: Elements, line: readonly Piece[]): RunPoint[] {
+  const out: RunPoint[] = [];
   const lineSegIds = new Set<string>(line.map((p) => p.seg.id));
 
-  const searchBranchForCleanout = (startId: string, anchorWorld: { x: number; y: number; z: number }) => {
+  const searchBranchForCleanout = (startId: string, anchorWorld: RunPoint) => {
     const seen = new Set<string>([startId]);
     const queue: Array<{ id: string; depth: number }> = [{ id: startId, depth: 0 }];
     while (queue.length > 0) {
@@ -506,15 +545,9 @@ function existingCleanouts(elements: Elements, line: readonly Piece[]): Array<{ 
       const cleanId = id.includes("#") ? id.slice(0, id.indexOf("#")) : id;
       const el = elements[cleanId];
       if (!el) continue;
-      if (isCleanoutPart(elements, el) && el.kind === "part") {
-        out.push({ point: anchorWorld });
-        out.push({ point: worldPtOf(elements, el.levelId, { x: el.position.x, y: el.position.y, z: el.offsetMm }) });
-        continue;
-      }
-      if (isCleanoutFitting(el) && el.kind === "run_fitting") {
-        out.push({ point: anchorWorld });
-        out.push({ point: worldPtOf(elements, el.levelId, el.position) });
-        continue;
+      if (isCleanoutPart(elements, el) || isCleanoutFitting(el)) {
+        out.push(anchorWorld);
+        return;
       }
       if (depth >= 3) continue;
       for (const nb of runNeighbours(elements, id)) {
@@ -533,7 +566,7 @@ function existingCleanouts(elements: Elements, line: readonly Piece[]): Array<{ 
       const anchor = worldPtOf(elements, p.seg.levelId, p.seg[end]);
       const el = elements[link.elementId];
       if (isCleanoutPart(elements, el) || isCleanoutFitting(el)) {
-        out.push({ point: anchor });
+        out.push(anchor);
       } else if (el && !lineSegIds.has(el.id)) {
         searchBranchForCleanout(el.kind === "part" ? `${el.id}#${link.port}` : el.id, anchor);
       }
@@ -543,22 +576,10 @@ function existingCleanouts(elements: Elements, line: readonly Piece[]): Array<{ 
       if (fit?.kind !== "run_fitting") continue;
       const anchor = worldPtOf(elements, fit.levelId, fit.position);
       if (isCleanoutFitting(fit)) {
-        out.push({ point: anchor });
+        out.push(anchor);
       } else {
         searchBranchForCleanout(fit.id, anchor);
       }
-    }
-  }
-  // Also include all cleanout parts and hosted cleanout fittings anywhere in the model so
-  // freestanding / floor-mounted cleanouts placed near the drain line are deduplicated too.
-  for (const part of elementsOfKind(elements, "part")) {
-    if (isCleanoutPart(elements, part)) {
-      out.push({ point: worldPtOf(elements, part.levelId, { x: part.position.x, y: part.position.y, z: part.offsetMm }) });
-    }
-  }
-  for (const fit of elementsOfKind(elements, "run_fitting")) {
-    if (isCleanoutFitting(fit)) {
-      out.push({ point: worldPtOf(elements, fit.levelId, fit.position) });
     }
   }
   return out;
@@ -625,16 +646,7 @@ export function missingCleanoutFindings(elements: Elements, systemId: ElementId,
   const sysSegs = elementsOfKind(elements, "run_segment").filter((s) => s.domain === "pipe" && s.systemId === systemId);
   if (sysSegs.length === 0) return [];
 
-  // Collect all cleanouts in the system / model (for system-scope lint this runs once per drainage system).
-  const allCleanouts: Array<{ point: { x: number; y: number; z: number } }> = [];
-  for (const part of elementsOfKind(elements, "part")) {
-    if (!isCleanoutPart(elements, part)) continue;
-    allCleanouts.push({ point: worldPtOf(elements, part.levelId, { x: part.position.x, y: part.position.y, z: part.offsetMm }) });
-  }
-  for (const fit of elementsOfKind(elements, "run_fitting")) {
-    if (fit.systemId !== systemId || !isCleanoutFitting(fit)) continue;
-    allCleanouts.push({ point: worldPtOf(elements, fit.levelId, fit.position) });
-  }
+  const existing = new ModelCleanouts(elements, exitNearMm);
 
   const findings: CleanoutMissingFinding[] = [];
 
@@ -654,7 +666,7 @@ export function missingCleanoutFindings(elements: Elements, systemId: ElementId,
       const baseWorld = worldPtOf(elements, seg.levelId, basePt);
       const baseKey = `${Math.round(baseWorld.x / 100)},${Math.round(baseWorld.y / 100)},${Math.round(baseWorld.z / 100)}`;
       if (flaggedStacks.has(baseKey)) continue;
-      if (!isNearExistingCleanout(allCleanouts, baseWorld, stackNearMm)) {
+      if (!existing.near(baseWorld, stackNearMm, systemId)) {
         flaggedStacks.add(baseKey);
         findings.push({
           reason: "stack_base",
@@ -675,7 +687,8 @@ export function missingCleanoutFindings(elements: Elements, systemId: ElementId,
     const line = drainLine(elements, [seed.id]);
     if (line.length === 0) continue;
     for (const p of line) visitedSegs.add(p.seg.id);
-    const localExisting = [...allCleanouts, ...existingCleanouts(elements, line)];
+    const anchors = connectedCleanoutAnchors(elements, line);
+    const hasCleanoutNear = (point: RunPoint, distance: number) => existing.near(point, distance) || anchors.some((p) => nearCleanout(p, point, distance));
 
     let sinceMm = 0;
     let cumulativeTurnDeg = 0;
@@ -700,7 +713,7 @@ export function missingCleanoutFindings(elements: Elements, systemId: ElementId,
         cumulativeTurnDeg += deg;
         if (cumulativeTurnDeg > cr.maxDirectionChangeDeg + 1e-6) {
           const bendWorld = worldPtOf(elements, p.via.levelId, p.via.position);
-          if (!isNearExistingCleanout(localExisting, bendWorld, nearMm)) {
+          if (!hasCleanoutNear(bendWorld, nearMm)) {
             findings.push({
               reason: "direction_change",
               elementId: p.via.id,
@@ -715,8 +728,8 @@ export function missingCleanoutFindings(elements: Elements, systemId: ElementId,
 
       // Check if an existing cleanout sits along this segment (resets spacing & turn counters)
       const hasCleanoutAlongSeg =
-        isNearExistingCleanout(localExisting, headWorld, nearMm) ||
-        isNearExistingCleanout(localExisting, midWorld, nearMm) ||
+        hasCleanoutNear(headWorld, nearMm) ||
+        hasCleanoutNear(midWorld, nearMm) ||
         (seg.branches ?? []).some((bId) => {
           const fit = elements[bId];
           return fit?.kind === "run_fitting" && isCleanoutFitting(fit);
@@ -731,7 +744,7 @@ export function missingCleanoutFindings(elements: Elements, systemId: ElementId,
       sinceMm += totalMm;
       if (sinceMm > maxSpacingMm + 1e-3) {
         const tailWorld = worldPtOf(elements, seg.levelId, seg[tailEnd]);
-        if (!isNearExistingCleanout(localExisting, tailWorld, nearMm)) {
+        if (!hasCleanoutNear(tailWorld, nearMm)) {
           findings.push({
             reason: "spacing",
             elementId: seg.id,
@@ -748,7 +761,7 @@ export function missingCleanoutFindings(elements: Elements, systemId: ElementId,
         const tailLink = seg.links[tailEnd];
         if (tailLink && sewerConnectionOf(elements, tailLink.elementId)) {
           const tailWorld = worldPtOf(elements, seg.levelId, seg[tailEnd]);
-          if (!isNearExistingCleanout(localExisting, tailWorld, exitNearMm)) {
+          if (!hasCleanoutNear(tailWorld, exitNearMm)) {
             findings.push({
               reason: "building_exit",
               elementId: seg.id,
