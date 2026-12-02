@@ -240,8 +240,8 @@ function tableProblems(raw: unknown, id: string, at: string, out: Problems): voi
     out.push({ path: at, need: "a table { id, columns, rows }", message: `rule ${id} has a table that isn't { id, columns, rows }` });
     return;
   }
-  const cells = (row: unknown) => Array.isArray(row) && row.every((c) => typeof c === "string" || (typeof c === "number" && Number.isFinite(c)));
-  if (!raw.rows.every(cells)) out.push({ path: `${at}.rows`, need: "rows of numbers and labels", message: `rule ${id}'s table ${raw.id} has a row that isn't numbers and labels` });
+  const cells = (row: unknown) => Array.isArray(row) && Array.from(row).every((c) => typeof c === "string" || (typeof c === "number" && Number.isFinite(c)));
+  if (!Array.from(raw.rows).every(cells)) out.push({ path: `${at}.rows`, need: "rows of numbers and labels", message: `rule ${id}'s table ${raw.id} has a row that isn't numbers and labels` });
 }
 
 function effectProblems(raw: unknown, id: string, at: string, out: Problems): void {
@@ -280,7 +280,7 @@ function ruleVersionProblems(raw: Raw, c: Raw | null, id: string, out: Problems)
   if (raw.ruleVersion !== undefined && (!isText(raw.ruleVersion) || raw.ruleVersion.trim().length === 0 || raw.ruleVersion.length > 64)) out.push({ path: "ruleVersion", need: "short text", message: `rule ${id}'s ruleVersion must be short text ("3", "2026-11-04")` });
   if (raw.correctedAt !== undefined && !isText(raw.correctedAt)) out.push({ path: "correctedAt", need: "a date (text)", message: `rule ${id}'s correctedAt must be a date` });
   if (raw.carriedForward !== undefined) {
-    const ok = Array.isArray(raw.carriedForward) && raw.carriedForward.every((f) => isRecord(f) && isText(f.fromEdition) && (f.fromSection === undefined || isText(f.fromSection)));
+    const ok = Array.isArray(raw.carriedForward) && Array.from(raw.carriedForward).every((f) => isRecord(f) && isText(f.fromEdition) && (f.fromSection === undefined || isText(f.fromSection)));
     if (!ok) out.push({ path: "carriedForward", need: "a list of { fromEdition, fromSection? }", message: `rule ${id}'s carriedForward must be a list of { fromEdition, fromSection? }` });
   }
   if (c === null) return;
@@ -298,7 +298,7 @@ function appliesAtProblems(raw: unknown, id: string, out: Problems): void {
   }
   if (raw.stages !== undefined && !texts(raw.stages)) out.push({ path: "appliesAt.stages", need: "a list of stage ids", message: `rule ${id}'s appliesAt stages must be a list of stage ids` });
   if (raw.anchors !== undefined) {
-    const ok = Array.isArray(raw.anchors) && raw.anchors.every((a) => isRecord(a) && isText(a.kind) && (a.id === null || isText(a.id)));
+    const ok = Array.isArray(raw.anchors) && Array.from(raw.anchors).every((a) => isRecord(a) && isText(a.kind) && (a.id === null || isText(a.id)));
     if (!ok) out.push({ path: "appliesAt.anchors", need: "a list of { kind, id }", message: `rule ${id}'s appliesAt anchors must be a list of { kind, id }` });
   }
 }

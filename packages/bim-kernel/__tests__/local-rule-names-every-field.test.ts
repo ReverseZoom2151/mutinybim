@@ -89,6 +89,23 @@ describe("add_local_rule names every missing field at once, by path (CS-01)", ()
       expect.objectContaining({ path: "produces[0]" }),
       expect.objectContaining({ path: "tables[0]" }),
     ]);
+    expect(
+      ruleRecordProblems({
+        ...rule,
+        provider: "local",
+        tables: [
+          { id: "t1", columns: ["a"], rows: new Array(1) },
+          { id: "t2", columns: ["a"], rows: [new Array(1)] },
+        ],
+        carriedForward: new Array(1),
+        appliesAt: { anchors: new Array(1) },
+      }),
+    ).toEqual([
+      expect.objectContaining({ path: "tables[0].rows" }),
+      expect.objectContaining({ path: "tables[1].rows" }),
+      expect.objectContaining({ path: "carriedForward" }),
+      expect.objectContaining({ path: "appliesAt.anchors" }),
+    ]);
     expect(readRuleRecord({ ...rule, provider: "local", verification: undefined })).toEqual({ ok: false, reason: "rule firm.x needs a verification status" });
     expect(readRuleRecord({ provider: "local" })).toEqual({ ok: false, reason: "a rule needs a ruleId" });
   });
