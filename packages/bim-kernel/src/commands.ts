@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { round, roundVec } from "./geometry";
+import { unitSystemOf } from "./display-units";
 import { KernelError, TrackedReader, requireKind } from "./model";
 import { networkOf } from "./network";
 import { draftElements } from "./store";
@@ -9,7 +10,7 @@ import { isKernelElementKind } from "./registry/element-kinds";
 import { connectorEndsTable } from "./kinds/ends";
 import { hostedAt } from "./kinds/hosted";
 import { asElementId, type ModelState } from "./types";
-import { directTouchedIdsOf, finish, guard, recordDirectTouched, registerCommandParser, type AuthoredWrite, type ExecuteResult, type SlideLimit } from "./command-core";
+import { directTouchedIdsOf, finish, guard, recordDirectTouched, registerCommandParser, withReportingSettings, type AuthoredWrite, type ExecuteResult, type SlideLimit } from "./command-core";
 import { executePartCommand, partCommandSchemas, type CommandContext, type PartCommand } from "./part-commands";
 import { executeViewCommand, isViewCommand, viewCommandSchemas } from "./commands/views";
 import { executeRoutingCommand, isRoutingCommand, resizeRoutedRun, routingCommandSchemas, slideRoutedBranch } from "./routing/commands";
@@ -70,6 +71,7 @@ const profileSchema = z.discriminatedUnion("shape", [
   z.object({ shape: z.literal("rect"), width: z.number().positive(), height: z.number().positive() }),
   z.object({ shape: z.literal("round"), diameter: z.number().positive() }),
 ]);
+const unitSystemSchema = z.enum(["imperial", "metric"]);
 
 /** Every intent command that is one edit on its own (no batches): what a `batch_edits` step may be. */
 const editStepOptions = strictCommands([
@@ -77,6 +79,11 @@ const editStepOptions = strictCommands([
   /** Any run: a legacy run's add-on says which sizes it takes (its claimed case); routed runs take any size of their kind. */
   z.object({ type: z.literal("resize_run"), segmentId: z.string().min(1), profile: runSizeSchema }),
   z.object({ type: z.literal("move_equipment"), equipmentId: z.string().min(1), delta: vec2Schema }),
+  z.object({
+    type: z.literal("set_model_unit_system"),
+    unitSystem: unitSystemSchema.describe("Units for this model's length messages"),
+    expected: unitSystemSchema.describe("The current model unit system, or imperial on an older model"),
+  }),
   z.object({
     type: z.literal("move_wall"),
     wallId: z.string().min(1),
@@ -531,6 +538,7 @@ function executeCommandInternal(
     command.type === "record_determination" ||
     command.type === "supersede_determination" ||
     command.type === "set_requirement_state" ||
+    command.type === "set_model_unit_system" ||
     command.type === "set_strict_provenance"
   ) {
     return res;
@@ -551,6 +559,22 @@ function executePackCommand(model: ModelState, command: PackCommand, context: Co
 }
 
 function executeCommandInScope(model: ModelState, command: KernelCommand, context: CommandContext): ExecuteResult {
+  if (command.type === "set_model_unit_system") {
+    const current = unitSystemOf(model);
+    if (current !== command.expected) {
+      return { ok: false, error: { code: "conflict", message: "The model's display units changed. Reopen Model settings and choose them again.", elementIds: [] } };
+    }
+    if (current === command.unitSystem) {
+      return { ok: false, error: { code: "invalid_value", message: "The model already uses those display units.", elementIds: [] } };
+    }
+    return guard(() => withReportingSettings({
+      ok: true,
+      model,
+      changedIds: [], removedIds: [], addedConnections: [], removedConnections: [],
+      readSet: {}, authored: [], intents: [],
+      summary: [command.unitSystem === "metric" ? "Use metric length messages" : "Use feet and inches in length messages"],
+    }, { ...model.settings, unitSystem: command.unitSystem }));
+  }
   if (command.type === "merge_branch_part") {
     const landing = context.mergeLanding;
     if (!landing) return { ok: false, error: { code: "forbidden", message: SERVER_ONLY_COMMAND_REFUSAL, elementIds: [] } };
