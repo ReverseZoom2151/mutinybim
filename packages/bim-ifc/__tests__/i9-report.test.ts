@@ -36,7 +36,9 @@ describe("i9-report", () => {
     const plan = importIfc(architectureAndStructure().text, opts("Main St shell", ["architecture", "structure"]));
     // Round 14: the Architecture add-on's import rules bring the roof and the stair in (a14-ifc-import-roof-stair).
     // The beam is a plain 300 x 500 mm rectangle with no section a steel beam here has: it stays linked rather than land 400 mm deep.
-    expect(plan.report.summary).toBe("Converted 2 walls, 1 door, 1 floor deck, 1 roof, 1 room, 1 stair and 1 steel column. Left 1 curtain wall and 1 steel beam as the linked model.");
+    // The column (IfcColumn COLUMN) and the floor (IfcSlab FLOOR) are counted as the column and slab they land as: the
+    // file names no class on them and carries no value a steel column or a deck has, so their IFC type alone doesn't make them one.
+    expect(plan.report.summary).toBe("Converted 2 walls, 1 column, 1 door, 1 floor or slab, 1 roof, 1 room and 1 stair. Left 1 curtain wall and 1 steel beam as the linked model.");
     expect(plan.report).toMatchObject({ converted: 8, stayLinked: 2, levelsAdded: ["Level 2"], source: { label: "Main St shell", disciplines: ["architecture", "structure"] } });
     expect(plan.report.notes).toEqual(["Stair: the file doesn't say which end is its foot; check its UP arrow", "D-101: its swing and leaf style weren't brought in"]);
   });

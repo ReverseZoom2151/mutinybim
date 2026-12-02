@@ -146,6 +146,13 @@ describe("core-only-tasks: an agent with only the core tools does each job with 
     expect(starts.map((l) => l?.port).sort()).toEqual(["return", "supply"]);
   }, 120_000);
 
+  it("caps the open ends of a duct main and its branch (MutinyBench RJ-01)", async () => {
+    const m = await apply(recipe("Cap an open duct or pipe end"));
+    const caps = Object.values(m?.elements ?? {}).filter((e) => e.kind === "run_fitting" && "fittingType" in e && e.fittingType === "cap");
+    expect(caps).toHaveLength(2);
+    expect(caps.every((c) => "family" in c && c.family === "duct.cap.flat")).toBe(true);
+  }, 120_000);
+
   it("routes a drain, sized by the plumbing code, that falls along its run", async () => {
     const m = await apply(recipe("Pipe routing"));
     const pipe = Object.values(m?.elements ?? {}).find((e) => e.kind === "run_segment" && "domain" in e && e.domain === "pipe") as unknown as { start: { z: number }; end: { z: number }; size: { nominalMm: number } } | undefined;

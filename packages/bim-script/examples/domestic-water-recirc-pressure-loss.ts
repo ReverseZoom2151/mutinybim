@@ -110,7 +110,10 @@ export default defineScript({
       mark: "RPZ-1",
     });
 
-    // Domestic Hot Water (DHW) header at 9'-8" AFF along y=14 ft.
+    // Domestic Hot Water (DHW) header at 9'-8" AFF along y=14 ft. Draw it east
+    // to west so the branch from WH-1's north-facing hot outlet turns west
+    // before doubling back into the header, away from the adjacent cold-water
+    // riser. The west end leaves room for the branch and its tee.
     const dhwMain = routes.along(ctx, {
       level: L1,
       domain: "pipe",
@@ -118,8 +121,8 @@ export default defineScript({
       system: { id: "dhw-1", kind: "domestic_hot_water", name: "Domestic Hot Water" },
       height: ft(9.67),
       points: [
-        { x: ft(8), y: ft(14) },
         { x: ft(44), y: ft(14) },
+        { x: ft(2), y: ft(14) },
       ],
     });
     routes.connectInto(ctx, {
@@ -132,7 +135,8 @@ export default defineScript({
       into: dhwMain.segment(1),
     });
 
-    // Domestic Hot Water Return (DHWR) loop at 9'-0" AFF along y=16 ft back toward WH-1.
+    // Domestic Hot Water Return (DHWR) loop at 9'-0" AFF along y=16 ft back to
+    // WH-1, past its west-facing return inlet (x=4.6 ft), which joins it.
     const dhwrMain = routes.along(ctx, {
       level: L1,
       domain: "pipe",
@@ -141,9 +145,10 @@ export default defineScript({
       height: ft(9.0),
       points: [
         { x: ft(42), y: ft(16) },
-        { x: ft(8), y: ft(16) },
+        { x: ft(2), y: ft(16) },
       ],
     });
+    routes.connectInto(ctx, { from: [{ elementId: wh.id, port: "hwr" }], into: dhwrMain.segment(1) });
 
     // Balancing valve and check valve on the DHWR loop near the water heater.
     plumbing.placeAccessory(ctx, {

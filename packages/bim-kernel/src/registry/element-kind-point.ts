@@ -3,9 +3,9 @@ import type { KernelErrorCode } from "../model";
 import { defineExtensionPoint } from "../packs/contract";
 import { activePackSet } from "../packs/scope";
 import type { PackSet } from "../packs/set";
-import type { BimElement, ConnectorEnd, ElementId, ModelSettings, Vec2 } from "../types";
+import type { BimElement, ConnectorEnd, ElementId, ModelSettings, ParamValue, Vec2 } from "../types";
 import type { ObjectClass } from "./types";
-import { kindRowFaceProblems, type KindPickShapeFace, type KindPlanGraphicsFace, type KindSectionGraphicsFace, type KindCreateFace, type KindSolidFace, type KindSymbolFace, type KindTagTextFace } from "./kind-row-faces";
+import { kindRowFaceProblems, type KindPickShapeFace, type KindPlanGraphicsFace, type KindSectionGraphicsFace, type KindCreateFace, type KindSolidFace, type KindSurfaceQueryFace, type KindSymbolFace, type KindTagTextFace } from "./kind-row-faces";
 
 /**
  * Element kinds an add-on owns (contract 1.7.0, `kernel.element_kind` v1).
@@ -175,6 +175,8 @@ export interface ElementKindItem {
   read?(record: object): KindRecordRead;
   /** The kind's own checks on one record (minimum length, routing rules), run by validation for each record of the kind. */
   check?(el: BimElement, settings: ModelSettings, issues: ElementKindIssue[]): void;
+  /** Optional guard run by `set_element_values` before storing values on a record of this kind; return a plain refusal message to reject invalid or geometry-shadowing keys. */
+  validateValues?(el: BimElement, incoming: Readonly<Record<string, ParamValue | null>>, elements: Readonly<Record<string, BimElement>>): string | null;
   /**
    * True when no older peer stores records of this kind at all, so creating
    * one needs `KINDS_ADDON_OWNED_FEATURE`; a peer without it is refused in
@@ -196,6 +198,8 @@ export interface ElementKindItem {
   readonly spansLevels?: boolean;
   /** Contract 1.11.0: its body for sections, 3D views and plan hiding (registry/kind-row-faces.ts). */
   readonly solid?: KindSolidFace;
+  /** Optional elevation/slope query evaluator for queryable surfaces (terrain, grading, ground meshes). */
+  readonly surfaceQuery?: KindSurfaceQueryFace;
   /**
    * Contract 1.14.0: the IFC occurrence subtype derived from one record.
    * Used only when `entity` matches its resolved class's IFC entity; a
