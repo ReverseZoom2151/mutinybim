@@ -2,6 +2,7 @@ import { OUTLINE_WITH_HOLES, paramUnitBinding, type ImportGroup, type ImportGrou
 import { fromSI, type UnitCode } from "@permitzip/bim-units";
 import { generalEntitiesOf } from "../mapping";
 import { readStep, type ReadEntity, type StepFile, type StepToken } from "../read";
+import { fittingMakeOf } from "../fitting-params";
 import { isParameterKeysSet, parameterKeys, type KeyCandidate } from "../parameter-keys";
 import { UNMAPPED_PARAMETER_SET, baselinePartParameter } from "../properties";
 import { fileUnitCode, isRatioMeasure, measureOf, unitTypeOfMeasure } from "../units";
@@ -744,6 +745,7 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     const pipe = entity === "IfcPipeSegment" || general.includes("IfcPipeSegment");
     const nominalMm = pipe ? runNominalMm(e.id, type) : undefined;
     const storedRun = pipe ? sets.MutinyBIM_Run : undefined;
+    const fittingMake = fittingMakeOf(sets, ownSets?.values ?? []);
     const runSizing = nominalMm !== undefined || storedRun ? {
       ...(nominalMm !== undefined ? { nominalMm } : {}),
       ...(typeof storedRun?.material === "string" ? { material: storedRun.material } : {}),
@@ -770,6 +772,7 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
       properties: sets,
       ...(typeSets ? { typeValues: typeSets } : {}),
       ...(ownSets ? { ownValues: ownSets } : {}),
+      ...(fittingMake ? { fittingMake } : {}),
       overall: {
         width: widthIndex !== null ? numberOf(e.args[widthIndex], scale) : null,
         height: heightIndex !== null ? numberOf(e.args[heightIndex], scale) : null,

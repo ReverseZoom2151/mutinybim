@@ -79,7 +79,7 @@ describe("importIfc: inline items on a pipe come back on their pipe (#258, item 
       expect(Math.abs((got.host?.s ?? NaN) - item.host.s)).toBeLessThan(0.01);
       expect(near(got.position, item.position)).toBeLessThan(0.1);
       expect({ id: item.id, levelId: got.levelId, systemId: got.systemId, domain: got.domain }).toEqual({ id: item.id, levelId: host.levelId, systemId: host.systemId, domain: host.domain });
-      // Its settings are the ones its make gives that pipe when nothing else is said: the file doesn't carry them.
+      // Its settings are the ones the file carries (`import-fitting-params.test.ts`); every one is counted below.
       expect({ id: item.id, params: Object.keys(got.params ?? {}).sort(), joint: got.params?.joint }).toEqual({ id: item.id, params: Object.keys(item.params ?? {}).sort(), joint: item.params?.joint });
       for (const [key, value] of Object.entries(item.params ?? {})) if (got.params?.[key] !== value) changed.push(`${item.label}: ${key} ${String(value)} -> ${String(got.params?.[key])}`);
       expect(host.branches).toContain(got.id);
@@ -98,10 +98,10 @@ describe("importIfc: inline items on a pipe come back on their pipe (#258, item 
     landedTotal.push(count);
   });
 
-  it("brings back all 12 across the three models, every setting as it was but one the file doesn't carry", () => {
+  it("brings back all 12 across the three models, every setting as it was", () => {
     expect(landedTotal.reduce((a, b) => a + b, 0)).toBe(12);
-    // fuel-gas-hybrid-pressure sets a longer nipple on one drip leg; it comes back at the make's own length.
-    expect(changed).toEqual(["Drip leg (tee + nipple + cap): nipple_mm 101.6 -> 76.2"]);
+    // fuel-gas-hybrid-pressure sets a longer nipple on one drip leg; the file carries it, so it comes back at 101.6 mm.
+    expect(changed).toEqual([]);
   });
 
   describe("what can't come in stays linked, in plain words", () => {
@@ -113,8 +113,8 @@ describe("importIfc: inline items on a pipe come back on their pipe (#258, item 
       return planIfcImport(change(read, inline), { model: empty(), ...PLAN });
     }
 
-    it("when no make in force is called what the file calls it", async () => {
-      const plan = await planWith((s, inline) => ({ ...s, products: s.products.map((p) => (inline.has(p.sourceId) ? { ...p, name: "Mystery item", objectType: "Mystery item" } : p)) }));
+    it("when the file names no make, and no make in force is called what the file calls it", async () => {
+      const plan = await planWith((s, inline) => ({ ...s, products: s.products.map((p) => (inline.has(p.sourceId) ? { ...p, name: "Mystery item", objectType: "Mystery item", fittingMake: undefined } : p)) }));
       expect(fittingLine(plan)?.linked).toContainEqual({ reason: "it sits inline on a run, but no inline item the add-ons in force make is called Mystery item", count: 6 });
     });
 
