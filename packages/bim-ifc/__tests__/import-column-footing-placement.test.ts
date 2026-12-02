@@ -1,0 +1,98 @@
+/**
+ * @jest-environment node
+ *
+ * An imported column or footing keeps its height, its turn and its height
+ * above its level (#286, "also seen"). The column rule wrote only a plan
+ * position and size, and the component rule the same with no turn, so a
+ * column came back at its level's default height and unturned, and a pad
+ * footing at its level's floor instead of below it. Both rules now read the
+ * file's own placement: a column's height is its body's, its base and turn
+ * are the file's; a component's height above its level and turn are the
+ * file's, and its size is along its own axes.
+ */
+import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
+import { DEFAULT_SETTINGS, asRevision, elementsAabb, landImport, planIfcImport, withUpgradePolicy, type BimElement, type ModelState } from "@permitzip/bim-kernel";
+import { twoLevels } from "../../bim-kernel/__tests__/a13a-fixtures";
+import { exportIfc, importIfc, readIfcSource } from "../src";
+
+const PROJECT = { id: "6b1d0c2e-3f4a-4b5c-8d9e-0a1b2c3d4e5f", name: "Synthetic placements" };
+const READ = { sourceId: "rt", label: "Round trip", disciplines: ["architecture", "structure", "mechanical", "plumbing", "electrical", "civil", "fire"] } as const;
+const emptyModel = (): ModelState => ({ modelId: "readback", revision: asRevision(0), elements: {}, connections: [], settings: DEFAULT_SETTINGS });
+
+/** A plain column turned a quarter and lifted, a steel column turned a quarter, and a pad footing turned and set below its level. */
+function synthetic(): ModelState {
+  const m = twoLevels("import-column-footing-placement");
+  withUpgradePolicy(
+    () => true,
+    () => {
+      m.ok({ type: "create_element", elementId: "col-turned", levelId: "L1", kind: "column", placement: { kind: "point", position: { x: 4000, y: 0 }, rotationDeg: 90 }, baseOffsetMm: 300, size: { widthMm: 300, depthMm: 500, heightMm: 3000 } });
+      m.ok({ type: "create_element", elementId: "col-steel", levelId: "L1", kind: "column", classId: "struct.column_steel", material: "steel", placement: { kind: "point", position: { x: 0, y: 0 }, rotationDeg: 90 }, size: { widthMm: 254, depthMm: 254, heightMm: 3500 }, values: { "struct.section": "W10x33" } });
+      m.ok({ type: "create_element", elementId: "ftg-pad", levelId: "L1", kind: "component", category: "footing", classId: "struct.footing_pad", placement: { kind: "point", position: { x: 8000, y: 2000 }, rotationDeg: 30 }, baseOffsetMm: -203, size: { widthMm: 1500, depthMm: 1000 } });
+    },
+  );
+  return m.head;
+}
+
+/** Exports the model, imports the file and lands it; each original's landed record, by the original's id. */
+function roundTrip(model: ModelState) {
+  const out = exportIfc({ model, project: PROJECT, timeStamp: "2026-12-02T00:00:00" });
+  const back = importIfc(out.text, { model: emptyModel(), referenceId: "ref", sourceKey: "rt", ...READ });
+  const after = withUpgradePolicy(() => true, () => landImport(emptyModel(), back.records)).model;
+  const byGuid = new Map<string, BimElement>();
+  for (const r of Object.values(after.elements)) if ("provenance" in r && r.provenance?.ifcGlobalId) byGuid.set(r.provenance.ifcGlobalId, r);
+  return { after, of: (id: string) => byGuid.get(out.report.globalIds[id] ?? "") };
+}
+
+const pointOf = (el: BimElement | undefined) => (el && (el.kind === "column" || el.kind === "component") && el.placement?.kind === "point" ? el.placement : null);
+
+/** The box the model draws an element in, to the millimetre. */
+function drawn(model: ModelState, id: string) {
+  const box = elementsAabb(model, [id]);
+  if (!box) return null;
+  const r = (n: number) => Math.round(n);
+  return [r(box.min.x), r(box.min.y), r(box.min.z), r(box.max.x), r(box.max.y), r(box.max.z)];
+}
+
+describe("an imported column or footing keeps its height, turn and height above its level (#286)", () => {
+  const model = synthetic();
+
+  it("plans a column with its body's height, its base above its level and its turn, its size along its own axes", () => {
+    const out = exportIfc({ model, project: PROJECT, timeStamp: "2026-12-02T00:00:00" });
+    const plan = planIfcImport(readIfcSource(out.text, READ), { model: emptyModel(), referenceId: "ref", sourceKey: "rt" });
+    const got = plan.records.find((r) => r.kind === "column" && r.provenance?.ifcGlobalId === out.report.globalIds["col-turned"]);
+    expect(got?.kind === "column" ? { height: got.height, size: got.size } : null).toEqual({ height: 3000, size: { x: 300, y: 500 } });
+    expect(pointOf(got)).toMatchObject({ offsetMm: 300, rotationDeg: 90 });
+  });
+
+  it("lands each column and footing with its original's height, turn and offset, drawn where its original is", () => {
+    const { after, of } = roundTrip(model);
+    for (const id of ["col-turned", "col-steel", "ftg-pad"]) {
+      const want = pointOf(model.elements[id]);
+      const got = pointOf(of(id));
+      expect([id, got?.offsetMm, got?.rotationDeg]).toEqual([id, want?.offsetMm, want?.rotationDeg]);
+      const landed = of(id);
+      expect([id, landed ? drawn(after, landed.id) : null]).toEqual([id, drawn(model, id)]);
+    }
+    const ftg = of("ftg-pad");
+    expect(ftg?.kind === "component" ? { rotationDeg: ftg.rotationDeg, size: ftg.size } : null).toEqual({ rotationDeg: 30, size: { x: 1500, y: 1000 } });
+  });
+
+  it("lands every showcase column and footing at its original's height and turn, drawn where its original is", () => {
+    const source = createShowcaseDemoModel("import-column-footing-placement-showcase");
+    const { after, of } = roundTrip(source);
+    let checked = 0;
+    for (const el of Object.values(source.elements)) {
+      if (el.kind !== "column" && !(el.kind === "component" && el.category === "footing")) continue;
+      const got = of(el.id);
+      if (!got) continue;
+      const want = pointOf(el);
+      expect([el.id, pointOf(got)?.offsetMm, pointOf(got)?.rotationDeg ?? 0]).toEqual([el.id, want?.offsetMm ?? 0, want?.rotationDeg ?? 0]);
+      // A footing's thickness is its type's, and its type isn't brought in yet: its plan and its top are compared.
+      const box = (m: ModelState, id: string) => (el.kind === "component" ? drawn(m, id)?.filter((_, i) => i !== 2) : drawn(m, id));
+      expect([el.id, box(after, got.id)]).toEqual([el.id, box(source, el.id)]);
+      checked += 1;
+    }
+    // 24 steel columns and 15 pad footings.
+    expect(checked).toBe(39);
+  }, 180_000);
+});

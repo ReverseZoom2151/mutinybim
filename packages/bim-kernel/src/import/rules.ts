@@ -179,6 +179,18 @@ const room: ImportRuleDef = {
   },
 };
 
+/**
+ * How a product placed at a point is turned about the vertical, and its plan size along its own axes, from the
+ * file's own placement. Null when the file gives none, or one that is tilted or has no shape read from it.
+ */
+function uprightTurn(p: ImportProduct): { readonly rotationDeg: number; readonly size: Vec2 } | null {
+  const own = p.placement;
+  if (!own?.bounds || own.zAxis.z < UPRIGHT_COS) return null;
+  const deg = Math.round(((Math.atan2(own.xAxis.y, own.xAxis.x) * 180) / Math.PI) * 1000) / 1000;
+  const { min, max } = own.bounds;
+  return { rotationDeg: ((deg % 360) + 360) % 360, size: { x: steady(max.x - min.x), y: steady(max.y - min.y) } };
+}
+
 const column: ImportRuleDef = {
   id: "kernel.column",
   label: "Straight columns",
@@ -193,12 +205,17 @@ const column: ImportRuleDef = {
     const xs = prism.outline.map((q) => q.x);
     const ys = prism.outline.map((q) => q.y);
     const material = (p.material ?? "").trim().toLowerCase();
+    const position = roundPlan(outlineCentre(prism.outline));
+    // Its own turn and section where the file's placement gives them, else as its plan box, not turned.
+    const turn = uprightTurn(p);
     const record: Column = {
       ...base(ctx, p, level),
       kind: "column",
       material: material ? (material.match(/[a-z]+/)?.[0] ?? material).slice(0, 40) : "unspecified",
-      position: roundPlan(outlineCentre(prism.outline)),
-      size: { x: round(Math.max(...xs) - Math.min(...xs)), y: round(Math.max(...ys) - Math.min(...ys)) },
+      position,
+      size: turn?.size ?? { x: round(Math.max(...xs) - Math.min(...xs)), y: round(Math.max(...ys) - Math.min(...ys)) },
+      height: round(prism.top - prism.bottom),
+      placement: { kind: "point", levelId: level.id, position, offsetMm: round(prism.bottom - level.elevationMm), rotationDeg: turn?.rotationDeg ?? 0 },
     };
     return { ok: true, records: [record] };
   },
@@ -1154,14 +1171,19 @@ const component: ImportRuleDef = {
     if (typeof category !== "string") return fail(`${ctx.cls.label} doesn't say which kind of component it is`);
     const b = p.geometry.bounds;
     if (!b) return fail("its size couldn't be read");
+    const position = roundPlan({ x: (b.min.x + b.max.x) / 2, y: (b.min.y + b.max.y) / 2 });
+    // Its own turn, size and height above the level where the file's placement gives them, else as its plan box, not turned.
+    const turn = uprightTurn(p);
+    const own = turn && p.placement ? p.placement : null;
     const record: Component = {
       ...base(ctx, p, level),
       kind: "component",
       category,
       typeName: typeNameOf(p, nameOf(p)),
-      position: roundPlan({ x: (b.min.x + b.max.x) / 2, y: (b.min.y + b.max.y) / 2 }),
-      size: { x: round(b.max.x - b.min.x), y: round(b.max.y - b.min.y) },
-      rotationDeg: 0,
+      position,
+      size: turn?.size ?? { x: round(b.max.x - b.min.x), y: round(b.max.y - b.min.y) },
+      rotationDeg: turn?.rotationDeg ?? 0,
+      ...(own ? { placement: { kind: "point" as const, levelId: level.id, position, offsetMm: round(own.origin.z - level.elevationMm), rotationDeg: turn?.rotationDeg ?? 0 } } : {}),
     };
     return { ok: true, records: [record] };
   },
