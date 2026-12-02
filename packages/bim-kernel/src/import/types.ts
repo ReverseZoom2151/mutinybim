@@ -184,6 +184,8 @@ export interface ImportProduct {
   readonly statedClassId?: string;
   /** Property and quantity sets, by set name then property name. */
   readonly properties: Readonly<Record<string, Readonly<Record<string, ParamValue>>>>;
+  /** Effective IFC enum attributes, separate from property sets. The reader resolves precedence between an occurrence and its type. */
+  readonly enumAttributes?: Readonly<Record<string, { readonly value: string; readonly userDefined?: string }>>;
   /**
    * The values on its type object that the file names a parameter for, kept apart from its own (`properties` merges
    * the two). Every product of one type carries the same. Absent or null: it has no type, or the type has no sets.

@@ -305,7 +305,6 @@ const opening: ImportRuleDef = {
       // Derived from the host and offset on the edit.
       position: roundPlan({ x: host.start.x + (dx / length) * offset, y: host.start.y + (dy / length) * offset }),
     };
-    ctx.note(`${record.mark || nameOf(p)}: its swing and leaf style weren't brought in`);
     return { ok: true, records: [record] };
   },
 };

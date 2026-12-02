@@ -6,7 +6,7 @@ import { fittingMakeOf } from "../fitting-params";
 import { isParameterKeysSet, parameterKeys, type KeyCandidate } from "../parameter-keys";
 import { UNMAPPED_PARAMETER_SET, baselinePartParameter } from "../properties";
 import { fileUnitCode, isRatioMeasure, measureOf, unitTypeOfMeasure } from "../units";
-import { ifcEntityName, isInstantiableEntity, ownAttributes } from "../schema-ifc4x3";
+import { ifcEntityName, isInstantiableEntity, ownAttributes, type StatedEnumAttribute } from "../schema-ifc4x3";
 import { GeometryReader, apply, boundsIn, boundsOf, compose, hostFrame, type Frame } from "./geometry";
 
 /**
@@ -270,8 +270,35 @@ function ownIndex(entity: string, name: string): number | null {
   return i >= 0 ? 8 + i : null;
 }
 
+const OPENING_ENUMS = {
+  IfcDoor: { attribute: "OperationType", userDefined: "UserDefinedOperationType", type: "IFCDOORTYPE", style: "IFCDOORSTYLE", styleIndex: 8 },
+  // The retired window style called its partitioning "OperationType", after ConstructionType.
+  IfcWindow: { attribute: "PartitioningType", userDefined: "UserDefinedPartitioningType", type: "IFCWINDOWTYPE", style: "IFCWINDOWSTYLE", styleIndex: 9 },
+} as const;
+
+/** An opening takes the enum on its assigned type first. IFC2X3 occurrences have no such attribute. */
+function openingEnum(entity: "IfcDoor" | "IfcWindow", occurrence: ReadEntity, type: ReadEntity | undefined, legacy: boolean): Partial<Record<StatedEnumAttribute, { value: string; userDefined?: string }>> | undefined {
+  const row = OPENING_ENUMS[entity];
+  const defined = (e: ReadEntity, index: number | null, userIndex?: number | null) => {
+    if (index === null) return undefined;
+    const value = enumOf(e.args[index]);
+    if (value === null || value === "NOTDEFINED") return undefined;
+    const label = value === "USERDEFINED" && userIndex != null ? str(e.args[userIndex])?.trim().slice(0, 255) : undefined;
+    return { value, ...(label ? { userDefined: label } : {}) };
+  };
+  let stated;
+  if (type?.type === row.style) stated = defined(type, row.styleIndex);
+  else if (type?.type === row.type && !legacy) {
+    const own = ownAttributes(type.type);
+    stated = defined(type, TYPE_OWN_START + own.indexOf(row.attribute), TYPE_OWN_START + own.indexOf(row.userDefined));
+  }
+  if (!stated && !legacy) stated = defined(occurrence, ownIndex(entity, row.attribute), ownIndex(entity, row.userDefined));
+  return stated ? { [row.attribute]: stated } : undefined;
+}
+
 export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource {
   const file = readStep(text);
+  const legacyOpenings = file.schemas.some((name) => name.toUpperCase().startsWith("IFC2X3"));
   const scale = lengthScale(file);
   const geo = new GeometryReader(file, scale);
   const host = hostFrame(opts.placement);
@@ -760,6 +787,7 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     const typeSets = type ? typeValues(type) : null;
     const ownSets = valueSets(psetsOf.get(e.id) ?? []);
     const sets = properties(e.id, type);
+    const enumAttributes = entity === "IfcDoor" || entity === "IfcWindow" ? openingEnum(entity, e, type, legacyOpenings) : undefined;
     const pipe = entity === "IfcPipeSegment" || general.includes("IfcPipeSegment");
     const nominalMm = pipe ? runNominalMm(e.id, type) : undefined;
     const storedRun = pipe ? sets.MutinyBIM_Run : undefined;
@@ -792,6 +820,7 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
       ...(lineFace ? { lineFace } : {}),
       ...(statedClassId ? { statedClassId } : {}),
       properties: sets,
+      ...(enumAttributes ? { enumAttributes } : {}),
       ...(typeSets ? { typeValues: typeSets } : {}),
       ...(ownSets ? { ownValues: ownSets } : {}),
       ...(fittingMake ? { fittingMake } : {}),
