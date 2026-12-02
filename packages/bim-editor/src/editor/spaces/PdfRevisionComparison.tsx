@@ -8,6 +8,8 @@ import { normalizedToSource } from '../../contracts/bim/underlays/formats'
 import { Alert, AlertDescription, AlertTitle } from '../../ui/alert'
 import { Button } from '../../ui/button'
 import { Input } from '../../ui/input'
+import { PdfRevisionImpact } from './PdfRevisionImpact'
+import type { PdfChangeRegion, PdfImpactReview } from './pdf-revision-impact'
 import { alignPdfRevisionAnchors, onPdfPage, pdfRevisionSourceReceipt, pinnedPdfRevisions, readPinnedPdfRevision, revisionPairProblem, revisionSvgMatrix, type PinnedPdfRevision } from './pdf-revision-pair'
 
 export function PdfRevisionComparison({ projectId, underlays }: { readonly projectId: string; readonly underlays: readonly DrawingUnderlay[] }) {
@@ -31,7 +33,7 @@ export function PdfRevisionComparison({ projectId, underlays }: { readonly proje
       </div>
       {problem && <p role="alert" className="text-sm text-destructive">{problem}</p>}
       {earlier && later && !problem && <ComparePair key={JSON.stringify([projectId, earlier.key, earlier.pageSize, later.key, later.pageSize])}
-        projectId={projectId} earlier={earlier} later={later} />}
+        projectId={projectId} earlier={earlier} later={later} underlays={underlays} />}
     </>}
   </section>
 }
@@ -40,8 +42,9 @@ type OpenPage = { readonly url: string; readonly pageSize: Vec2 }
 type Loaded = { readonly state: 'loading' } | { readonly state: 'unavailable'; readonly reason: string } |
   { readonly state: 'ready'; readonly earlier: OpenPage; readonly later: OpenPage }
 
-function ComparePair({ projectId, earlier, later }: {
+function ComparePair({ projectId, earlier, later, underlays }: {
   readonly projectId: string; readonly earlier: PinnedPdfRevision; readonly later: PinnedPdfRevision
+  readonly underlays: readonly DrawingUnderlay[]
 }) {
   const port = useEditorHost().data.underlays
   const [loaded, setLoaded] = useState<Loaded>({ state: 'loading' })
@@ -83,18 +86,20 @@ function ComparePair({ projectId, earlier, later }: {
   function failedImage(side: 'Earlier' | 'Later') {
     setLoaded({ state: 'unavailable', reason: `${side} revision unavailable. Its verified preview could not be displayed.` })
   }
-  function download() {
+  function download(impact?: { readonly regions: readonly PdfChangeRegion[]; readonly review: PdfImpactReview }) {
     if (typeof alignment === 'string') return
     // This is a local review record, never accepted model or measurement evidence.
     const receipt = {
-      schema: 'mutiny.pdf-revision-alignment/1', status: 'comparison-only', units: 'PDF points from lower left',
+      schema: impact ? 'mutiny.pdf-revision-impact/1' : 'mutiny.pdf-revision-alignment/1',
+      status: 'comparison-only', units: 'PDF points from lower left',
       earlier: { source: pdfRevisionSourceReceipt(earlier.source), ...ea },
       later: { source: pdfRevisionSourceReceipt(later.source), ...la }, laterToEarlier: alignment,
+      ...(impact ? { impact: { approvedAlignment: true, coordinatePage: 'later', coverage: 'marked-regions-only', ...impact } } : {}),
     }
     const url = URL.createObjectURL(new Blob([JSON.stringify(receipt, null, 2) + '\n'], { type: 'application/json' }))
     const link = document.createElement('a')
     link.href = url
-    link.download = 'pdf-revision-alignment.json'
+    link.download = impact ? 'pdf-revision-impact.json' : 'pdf-revision-alignment.json'
     link.click()
     window.setTimeout(() => URL.revokeObjectURL(url), 1000)
   }
@@ -111,7 +116,7 @@ function ComparePair({ projectId, earlier, later }: {
         }}>
           <option value="blend">Blend both revisions</option><option value="earlier">Earlier only</option><option value="later">Later only</option>
         </NativeSelect>
-        <Button size="sm" variant="outline" onClick={download}>Download alignment review</Button>
+        <Button size="sm" variant="outline" onClick={() => download()}>Download alignment review</Button>
       </div>
       <svg role="img" aria-label="Aligned PDF revision preview" viewBox={`0 0 ${width} ${height}`} className="block h-auto max-h-[45vh] w-full overflow-hidden rounded-md border">
         {layer !== 'later' && <image href={loaded.earlier.url} width={width} height={height} preserveAspectRatio="none" onError={() => failedImage('Earlier')} />}
@@ -122,6 +127,9 @@ function ComparePair({ projectId, earlier, later }: {
       </svg>
       <p className="text-sm">Later to earlier: {alignment.angleDeg.toFixed(2)}° rotation · {alignment.translation.x.toFixed(2)}, {alignment.translation.y.toFixed(2)} PDF points from the lower left. Second anchor offset {alignment.secondAnchorResidual.toFixed(2)} points.</p>
       <p className="text-xs text-muted-foreground">The overlay is clipped to the earlier page. Two matching anchors only guide inspection. They do not prove that the rest of the pages match.</p>
+      <PdfRevisionImpact key={JSON.stringify([ea.anchors, la.anchors])} underlays={underlays} earlierKey={earlier.key} earlierSize={ea.pageSize}
+        later={loaded.later} alignment={alignment} onImageError={() => failedImage('Later')}
+        onDownload={(regions, review) => download({ regions, review })} />
     </>}
   </>
 }
