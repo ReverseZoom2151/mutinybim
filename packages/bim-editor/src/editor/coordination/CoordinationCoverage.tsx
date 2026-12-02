@@ -33,7 +33,7 @@ export function CoordinationCoverage({ state, current }: {
   return (
     <Alert data-testid="coordination-coverage">
       <AlertTitle>Check coverage at revision {state.revision}</AlertTitle>
-      <AlertDescription className="flex flex-col items-start gap-2">
+      <AlertDescription className="flex min-w-0 flex-col items-start gap-2 break-words">
         <p>{coverage.rulesAvailable} configured {coverage.rulesAvailable === 1 ? 'rule' : 'rules'} available to run. This does not mean every element could be checked.</p>
         <p>{linkedWords(coverage.links)}</p>
         {coverage.rulesNotAssessable.length > 0 && (
@@ -45,7 +45,7 @@ export function CoordinationCoverage({ state, current }: {
           </details>
         )}
         {stale && <p role="status">Wait for checks on the latest revision before downloading.</p>}
-        <Button type="button" size="sm" variant="outline" disabled={stale} onClick={download}>Download check evidence</Button>
+        <Button type="button" size="sm" variant="outline" className="h-auto min-h-8 max-w-full whitespace-normal text-left" disabled={stale} onClick={download}>Download check evidence</Button>
       </AlertDescription>
     </Alert>
   )

@@ -44,7 +44,8 @@
     "perf:suites": "node tools/perf/run-perf-suites.cjs",
     "mutinybench": "node --import tsx tools/mutinybench/cli.ts",
     "proof-packs": "bash scripts/bim/check-proof-pack-commits.sh",
-    "release:version": "node tools/release/set-version.mjs"
+    "release:version": "node tools/release/set-version.mjs",
+    "test:ui-local": "node --import tsx tools/ui/check-pseudo-locale.mjs"
   },
   "devDependencies": {
     "@babel/core": "8.1.4",
