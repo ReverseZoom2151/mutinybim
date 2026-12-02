@@ -570,7 +570,7 @@ export default defineScript({
 
 ## ctx.decisions.why
 
-Backward knowledge-graph query: explains why an element, system, space, zone, or determination exists by traversing requirements, rules, and matching Storybook chapters (bounded to <= 15 items).
+Backward knowledge-graph query: explains why an element, system, space, zone, or determination exists by traversing requirements, rules, and matching Storybook chapters (bounded to <= 15 items). For an element it lists the requirements of its space and its own, plus the model-wide ones it counts toward or whose rule names one of its classes.
 
 ```ts
 decisions.why(target: string | NodeRef, opts?: { limit?: number }): ScriptWhyResult
