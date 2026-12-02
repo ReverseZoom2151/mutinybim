@@ -1,8 +1,10 @@
 import { measure, type Measure } from "@permitzip/bim-units";
+import { pointInPolygon } from "../drawing/polygon-clip";
 import type { Vec2 } from "../types";
 import type { DrawingUnderlay, ReferenceMeasurement, ReferenceMeasurementKind } from "./types";
 
 export const REFERENCE_MEASUREMENTS_FEATURE = "spaces:reference-measurements";
+export const REFERENCE_AREA_DEDUCTION_FEATURE = "spaces:reference-area-deduction";
 export const REFERENCE_MEASUREMENT_MAX_POINTS = 200;
 export const REFERENCE_MEASUREMENT_MAX_ROWS = 200;
 export const REFERENCE_SOURCE_DIGEST = /^(sha256|preview-sha256):[a-f0-9]{64}$/;
@@ -64,4 +66,26 @@ export function measureReferencePoints(kind: ReferenceMeasurementKind, points: r
   }
   const area = Math.abs(twiceArea) * 0.5 * mmPerUnit ** 2;
   return Number.isFinite(area) && area > 0 ? measure("area", area, "mm2") : "The outline encloses no measurable area.";
+}
+
+/** Reuse the calibrated area routine for both loops, but only subtract a wholly contained, separate hole. */
+export function measureReferenceAreaDeduction(points: readonly Vec2[], deductionPoints: readonly Vec2[], pageSize: Vec2, mmPerUnit: number):
+  { readonly gross: Measure; readonly excluded: Measure; readonly net: Measure } | string {
+  if (points.length + deductionPoints.length > REFERENCE_MEASUREMENT_MAX_POINTS) return "There are too many points for one measurement and its deduction.";
+  const gross = measureReferencePoints("area", points, pageSize, mmPerUnit);
+  if (typeof gross === "string") return `Outer outline: ${gross}`;
+  const excluded = measureReferencePoints("area", deductionPoints, pageSize, mmPerUnit);
+  if (typeof excluded === "string") return `Deduction outline: ${excluded}`;
+  const badHole = "The deduction must stay strictly inside the outer area without touching or crossing its boundary.";
+  if (!pointInPolygon(deductionPoints[0]!, points, 0)) return badHole;
+  for (let i = 0; i < points.length; i++) {
+    const a = points[i]!, b = points[(i + 1) % points.length]!;
+    for (let j = 0; j < deductionPoints.length; j++) {
+      if (intersects(a, b, deductionPoints[j]!, deductionPoints[(j + 1) % deductionPoints.length]!)) return badHole;
+    }
+  }
+  // Both quantities are already in the units package's canonical square metres.
+  const net = gross.value - excluded.value;
+  if (!(net > 0) || !Number.isFinite(net)) return "The deduction leaves no measurable net area.";
+  return { gross, excluded, net: measure("area", net, "m2") };
 }

@@ -42,7 +42,7 @@ import { SPACES_BOUNDED_FEATURE } from "./boundary-facts";
 import { plannedSpaces, spaceAt, spacesOnLevel } from "./space-index";
 import { loadIndexOf } from "../requirements/load-index";
 import { isSpacesZone, KNOWN_ZONE_PURPOSES, withZoneSpaceIds, zoneBoundsOf, zoneBoundsWritable, zonePurposeWords, zoneSpaceIds, ZONE_BOUNDS_NOT_YET } from "./zone-bounds";
-import { measureReferencePoints, referenceMeasurementStatus, REFERENCE_MEASUREMENT_MAX_POINTS, REFERENCE_MEASUREMENT_MAX_ROWS, REFERENCE_MEASUREMENTS_FEATURE, REFERENCE_SOURCE_DIGEST } from "./reference-measurement";
+import { measureReferenceAreaDeduction, measureReferencePoints, referenceMeasurementStatus, REFERENCE_AREA_DEDUCTION_FEATURE, REFERENCE_MEASUREMENT_MAX_POINTS, REFERENCE_MEASUREMENT_MAX_ROWS, REFERENCE_MEASUREMENTS_FEATURE, REFERENCE_SOURCE_DIGEST } from "./reference-measurement";
 
 /**
  * Space, zone and drawing-underlay edits: the one path the Spaces panel, the
@@ -255,6 +255,7 @@ export const spaceCommandSchemas = [
     kind: z.enum(["count", "length", "area"]),
     pageSize: z.object({ x: z.number().finite().positive().max(1e9), y: z.number().finite().positive().max(1e9) }).strict(),
     points: z.array(vec2).min(1).max(REFERENCE_MEASUREMENT_MAX_POINTS),
+    deductionPoints: z.array(vec2).min(3).max(REFERENCE_MEASUREMENT_MAX_POINTS).optional(),
   }).strict(),
   z.object({
     type: z.literal("review_reference_measurement"), underlayId: id, measurementId: id,
@@ -1061,6 +1062,10 @@ function requireReferenceMeasurements(): void {
   if (!peerReadsServiceFeature(REFERENCE_MEASUREMENTS_FEATURE)) refuse("invalid_value", "This model server does not store reference measurements yet.");
 }
 
+function requireReferenceAreaDeduction(): void {
+  if (!peerReadsServiceFeature(REFERENCE_AREA_DEDUCTION_FEATURE)) refuse("invalid_value", "This model server does not store PDF area deductions yet.");
+}
+
 function replaceReferencePdf(model: ModelState, command: Extract<SpaceDesignCommand, { type: "replace_reference_pdf" }>): ExecuteResult {
   requireReferenceMeasurements();
   const e = begin(model);
@@ -1088,11 +1093,20 @@ function recordReferenceMeasurement(model: ModelState, c: Extract<SpaceDesignCom
   const prior = u.referenceMeasurements ?? [];
   if (prior.some((r) => r.id === c.measurementId)) refuse("already_exists", "This measurement was already recorded", [u.id]);
   if (prior.length >= REFERENCE_MEASUREMENT_MAX_ROWS) refuse("invalid_value", "This reference page already has the maximum number of measurement records", [u.id]);
-  const quantity = measureReferencePoints(c.kind, c.points, c.pageSize, u.calibration.mmPerUnit);
+  let deduction;
+  if (c.deductionPoints) {
+    requireReferenceAreaDeduction();
+    if (c.kind !== "area") refuse("invalid_value", "Only an area can have a deduction outline", [u.id]);
+    const measured = measureReferenceAreaDeduction(c.points, c.deductionPoints, c.pageSize, u.calibration.mmPerUnit);
+    if (typeof measured === "string") refuse("invalid_value", measured, [u.id]);
+    deduction = measured;
+  }
+  const quantity = deduction?.net ?? measureReferencePoints(c.kind, c.points, c.pageSize, u.calibration.mmPerUnit);
   if (typeof quantity === "string") refuse("invalid_value", quantity, [u.id]);
   put(e, { ...u, referenceMeasurements: [...prior, {
     id: c.measurementId, label: c.label, kind: c.kind, source: { ...source, format: "pdf", page: source.page, sourceDigest: c.expectedDigest },
     calibration: u.calibration, pageSize: c.pageSize, points: c.points, quantity, review: "pending",
+    ...(deduction && c.deductionPoints ? { deduction: { points: c.deductionPoints, gross: deduction.gross, excluded: deduction.excluded } } : {}),
   }] });
   e.summary.push(`Recorded ${c.label} from ${source.name} for review. Model quantities didn't change`);
   return done(e);
@@ -1105,6 +1119,7 @@ function reviewReferenceMeasurement(model: ModelState, c: Extract<SpaceDesignCom
   const rows = u.referenceMeasurements ?? [];
   const row = rows.find((r) => r.id === c.measurementId);
   if (!row) refuse("element_not_found", "That reference measurement isn't on this underlay", [u.id]);
+  if (row.deduction) requireReferenceAreaDeduction();
   const status = referenceMeasurementStatus(u, { ...row, review: "accepted" }, c.observedDigest);
   if (c.review === "accepted" && status !== "accepted")
     refuse("invalid_value", "Verify the current page and scale before accepting this measurement. Measure again if either changed", [u.id]);

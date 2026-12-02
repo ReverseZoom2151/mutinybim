@@ -218,6 +218,12 @@ export interface ReferenceMeasurement {
   readonly kind: ReferenceMeasurementKind;
   readonly points: readonly Vec2[];
   readonly quantity: import("@permitzip/bim-units").Measure;
+  /** One explicitly drawn interior hole. In this case quantity is the net area. */
+  readonly deduction?: {
+    readonly points: readonly Vec2[];
+    readonly gross: import("@permitzip/bim-units").Measure;
+    readonly excluded: import("@permitzip/bim-units").Measure;
+  };
   readonly review: ReferenceMeasurementReview;
   readonly reviewNote?: string;
 }

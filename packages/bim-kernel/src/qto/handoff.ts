@@ -59,6 +59,7 @@ export function quantityHandoff(model: ModelState, options: {
       },
       pageSize: r.pageSize,
       points: r.points,
+      ...(r.deduction ? { areaDeduction: { points: r.deduction.points, gross: r.deduction.gross.value, excluded: r.deduction.excluded.value, unit: "m2" as const } } : {}),
       kind: r.kind,
       value: r.quantity.value,
       unit: r.kind === "count" ? "ea" as const : r.kind === "length" ? "m" as const : "m2" as const,
