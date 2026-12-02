@@ -14,7 +14,7 @@
 import { IMPORT_SERVER_ONLY_REFUSAL, executeCommand, type Actor, type ModelState } from "@permitzip/bim-kernel";
 import { InMemoryBranchHost } from "@permitzip/bim-sync";
 import { readIfcSource } from "@permitzip/bim-ifc";
-import { architectureAndStructure, hostModel } from "../../../../packages/bim-ifc/__tests__/i9-fixtures";
+import { architectureAndStructure, hostModel, IfcText } from "../../../../packages/bim-ifc/__tests__/i9-fixtures";
 import { ImportService, InMemoryImportRuns, landImportOnBranch, proposalOwnerCanWrite, type ImportLandDeps, type RunningConvert } from "../import";
 
 const rao: Actor = { id: "user-rao", name: "J. Rao", kind: "human" };
@@ -114,6 +114,31 @@ describe("i9-import-on-branch", () => {
     expect(answer.status).toBe("nothing");
     expect(await host.registry.list("site-1")).toHaveLength(0);
     expect(answer.report.objectEvidence?.rows.map((row) => row.outcome).sort()).toEqual(["linked", "unreadable"]);
+  });
+
+  it("compares only measured wall fields after landing and keeps unread values separate from a changed value", async () => {
+    const text = IfcText.start("mm");
+    text.storey("Level 1", 0);
+    const west = text.wall("Level 1", "West wall", [0, 0], 6000, 200, 3000);
+    text.wall("Level 1", "East wall", [0, 2000], 6000, 200.04, 3000);
+    text.pset("Pset_WallCommon", [west], { IsExternal: true, LoadBearing: "yes", FireRating: "1 HR" });
+    const source = readIfcSource(text.text(), { sourceId: "ver-wall", label: "Sample walls", disciplines: ["architecture"], collectObjectEvidence: true });
+    const host = await InMemoryBranchHost.start(main());
+    const result = await landImportOnBranch(depsFor(host), { main: await host.main.store.head(), source, referenceId: "ref-wall", sourceKey: "v1", branchName: "Proposal: walls", actor: rao });
+    expect(result.status).toBe("done");
+    const byName = new Map(result.report.objectEvidence?.rows.map((row) => [row.name, row]));
+    const westRow = byName.get("West wall");
+    expect(westRow?.outcome).toBe("converted");
+    expect(westRow?.outcome === "converted" && westRow.fieldChecks).toEqual(expect.arrayContaining([
+      expect.objectContaining({ label: "Wall thickness", outcome: "preserved", sourceValue: { kind: "length", unit: "mm", value: 200 }, branchValue: { kind: "length", unit: "mm", value: 200 } }),
+      expect.objectContaining({ sourceField: "Pset_WallCommon.IsExternal", outcome: "preserved", sourceValue: { kind: "boolean", value: true }, branchValue: { kind: "boolean", value: true } }),
+      expect.objectContaining({ sourceField: "Pset_WallCommon.LoadBearing", outcome: "unread", sourceValue: null, branchValue: null }),
+    ]));
+    expect(westRow?.outcome === "converted" && westRow.fieldChecks?.map((row) => row.sourceField)).not.toContain("Pset_WallCommon.FireRating");
+    expect(byName.get("East wall")).toMatchObject({
+      outcome: "converted",
+      fieldChecks: [expect.objectContaining({ label: "Wall thickness", outcome: "changed", sourceValue: { kind: "length", unit: "mm", value: 200.04 }, branchValue: { kind: "length", unit: "mm", value: 200 } })],
+    });
   });
 });
 
