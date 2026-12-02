@@ -1,4 +1,4 @@
-import type { UnitFor } from "@permitzip/bim-units";
+import type { Quantity, UnitFor } from "@permitzip/bim-units";
 import type { BimElement, ElementId, ParamValue, Vec2 } from "../types";
 import type { VerticalJustification } from "../placement/geometric";
 
@@ -161,6 +161,8 @@ export interface ImportProduct {
   readonly tag: string | null;
   /** The storey it sits in (its `sourceId`). */
   readonly storeyId: string | null;
+  /** The storey its top is tied to, when the file states a tie separately from its base storey. */
+  readonly topStoreyId?: string;
   /** Its type object (`sourceId`) and that type's name. */
   readonly typeId: string | null;
   readonly typeName: string | null;
@@ -178,6 +180,8 @@ export interface ImportProduct {
    * exporter wrote says it for a beam). Absent: the file doesn't say.
    */
   readonly lineFace?: VerticalJustification;
+  /** A beam's stated section, distinct from its instance name or tag. */
+  readonly sectionName?: string;
   /**
    * The class the file says it is, in this model's own words (a file this exporter wrote says it for an element
    * that names its class). Absent: the file doesn't say.
@@ -185,6 +189,8 @@ export interface ImportProduct {
   readonly statedClassId?: string;
   /** Property and quantity sets, by set name then property name. */
   readonly properties: Readonly<Record<string, Readonly<Record<string, ParamValue>>>>;
+  /** Length properties whose units the reader settled, by set and property name. */
+  readonly lengths?: Readonly<Record<string, Readonly<Record<string, Quantity<"length">>>>>;
   /**
    * The values on its type object that the file names a parameter for, kept apart from its own (`properties` merges
    * the two). Every product of one type carries the same. Absent or null: it has no type, or the type has no sets.
@@ -195,6 +201,8 @@ export interface ImportProduct {
   /** Overall width and height the file states (doors and windows carry them). */
   readonly overall: { readonly width: number | null; readonly height: number | null };
   readonly material: string | null;
+  /** The file's stored material key, distinct from the label of an IFC material. */
+  readonly materialId?: string;
   /** Sizing stated separately from the geometry of a run. The diameter is nominal, in model millimetres. */
   readonly runSizing?: {
     readonly nominalMm?: number;
@@ -254,6 +262,16 @@ export interface ImportGroup {
   readonly memberIds?: readonly string[];
   /** Set when the file says the group is a served-from link. */
   readonly link?: ImportGroupLink;
+  /** What the file says the group is in this model's own words (a MutinyBIM export writes them). Absent: it doesn't say. */
+  readonly stated?: ImportGroupStated;
+}
+
+/** A group's kind as the file names it in this model's own words, each null when the file doesn't say. */
+export interface ImportGroupStated {
+  /** The registered system kind it is (a service row's id). */
+  readonly systemKind: string | null;
+  /** The class it is, with the values the class's fields take from its property sets. */
+  readonly classId: string | null;
 }
 
 export interface ImportSource {
