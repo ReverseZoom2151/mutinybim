@@ -1,7 +1,7 @@
 /**
  * @jest-environment node
  */
-import { attributionOf, effectiveAttribution, environmentFault, isRunnerStartFailure, runnerHealthVerdict } from "../attribution";
+import { agentServiceFault, attributionOf, effectiveAttribution, environmentFault, isRunnerStartFailure, runnerHealthVerdict } from "../attribution";
 import { DEFAULT_PROMPT_TEMPLATE, agentEnv, quoteArg, readAgentReport, renderCommand, renderPrompt, type AgentVars } from "../command";
 import { diffFingerprints, fingerprintElement, fingerprintModel, stableJson } from "../fingerprint";
 import { actionFor, classifyRun, parseRequestSet, parseRunArgs, planRuns, resumeProblems, runKeys, selectRequests, type RunIdentity } from "../plan";
@@ -314,6 +314,18 @@ describe("who a run belongs to", () => {
       "The script couldn't be run here: the script process exited 3221225794 before answering. It ended before it was ready, so the script machine didn't start. That is the script machine, not a mistake in the script, so don't rewrite the script: run it once more as it is, and if it fails the same way tell the person.",
   };
   const end = (seq: number, name: string, result: unknown) => ({ type: "tool_call_end", seq, call_id: `1:${seq}`, name, result });
+
+  test("an agent its model service stopped (a usage limit) is the environment's, not the agent's", () => {
+    // What Claude Code printed in the 2026-12-01 rerun when the 5-hour limit was hit: exit 1, no tool calls.
+    const limited = JSON.stringify({ type: "result", subtype: "success", is_error: true, terminal_reason: "api_error", api_error_status: 429, api_error_type: "rate_limit_error", api_error: "usage_limit_reached", result: "You've hit your 5-hour limit", num_turns: 1, total_cost_usd: 0 });
+    expect(agentServiceFault(limited)).toEqual({ tool: "agent", seq: 0, message: "The agent's model service stopped it: usage_limit_reached (429): You've hit your 5-hour limit", source: "agent_service" });
+    expect(agentServiceFault(JSON.stringify({ type: "result", is_error: true, terminal_reason: "api_error" }))?.message).toBe("The agent's model service stopped it: api_error");
+    // An agent that ended with an error of its own, a normal result, or text: the agent's.
+    expect(agentServiceFault(JSON.stringify({ type: "result", is_error: true, result: "I couldn't finish" }))).toBeNull();
+    expect(agentServiceFault(JSON.stringify({ type: "result", is_error: false, result: "Done." }))).toBeNull();
+    expect(agentServiceFault("Done. api_error")).toBeNull();
+    expect(attributionOf({ harnessFault: false, environment: agentServiceFault(limited) !== null, timedOut: false })).toBe("environment");
+  });
 
   test("the runner's start failure is told apart from other runner errors and from script errors", () => {
     expect(isRunnerStartFailure(startFailure)).toBe(true);

@@ -77,7 +77,8 @@ describe("reference-did-you-mean", () => {
   it('search "cap" names the capEnd option on routes.along and route_run', async () => {
     const answer = await reference({ search: "cap" });
     const hits = answer.hits as { name: string; options?: string[] }[];
-    expect(hits[0]).toMatchObject({ name: "routes.along", options: expect.arrayContaining(["capEnd"]) });
+    // The cap recipe (it points at capEnd) may lead; routes.along comes next.
+    expect(hits.filter((h) => h.name !== "Cap an open duct or pipe end")[0]).toMatchObject({ name: "routes.along", options: expect.arrayContaining(["capEnd"]) });
     expect(hits.find((h) => h.name === "route_run")).toMatchObject({ options: ["capEnd"] });
   });
 

@@ -13,4 +13,5 @@ export { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "./ui/t
 export { ToggleGroup, ToggleGroupItem } from "./ui/toggle-group";
 export { Alert, AlertDescription, AlertTitle, Badge, Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle, Separator, Spinner, type BadgeProps } from "./ui/primitives";
 export { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle, Field, FieldHint, Input, Label, NativeSelect, Textarea } from "./ui/form";
+export { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "./ui/dialog";
 export { cn } from "./ui/cn";

@@ -1,5 +1,6 @@
 import { activePackSet, serviceNetworkTotals, type NetworkAdapter, type NetworkAdapterItem, type NetworkAggregation, type NetworkQuantities } from "@permitzip/bim-pack/runtime";
 import { derivedZoneRule, derivedZonesOfHost } from "@permitzip/bim-kernel/spaces";
+import { lengthText, unitSystemOf, type UnitSystem } from "@permitzip/bim-kernel";
 import type { ModelState, Vec2 } from "@permitzip/bim-kernel/types";
 import { fromCanonical, type Quantity } from "@permitzip/bim-units";
 import { GRAVITY_LOAD_SERVICE_ID, LOAD_KEYS, LOAD_PATH_ADAPTER_ID } from "./catalog";
@@ -232,7 +233,7 @@ interface BeamWork {
   readonly points: { readonly from: string; readonly newtons: number; readonly atM: number }[];
 }
 
-function readBeams(model: ModelState, frame: Frame, problems: string[]): Map<string, BeamWork> {
+function readBeams(model: ModelState, frame: Frame, problems: string[], units: UnitSystem): Map<string, BeamWork> {
   const work = new Map<string, BeamWork>();
   for (const beam of frame.beams) {
     const lengthM = dist(beam.start, beam.end) / 1000;
@@ -287,7 +288,7 @@ function readBeams(model: ModelState, frame: Frame, problems: string[]): Map<str
         continue;
       }
       const lengthMm = w.lengthM * 1000;
-      if (host.stationMm > lengthMm + 1) problems.push(`${eq.label} stands ${(host.stationMm / 304.8).toFixed(2)} ft along ${w.beam.label}, past its end; it is taken at the end`);
+      if (host.stationMm > lengthMm + 1) problems.push(`${eq.label} stands ${lengthText(host.stationMm, units)} along ${w.beam.label}, past its end; it is taken at the end`);
       w.points.push({ from: eq.label, newtons: eq.weight, atM: Math.min(host.stationMm, lengthMm) / 1000 });
       continue;
     }
@@ -323,6 +324,8 @@ interface Built {
   readonly bearsOn: ReadonlyMap<string, Bearing>;
   readonly unsupportedEnds: readonly { readonly beamId: string; readonly end: "start" | "end"; readonly load: Vector }[];
   readonly problems: readonly string[];
+  /** The units the problems print lengths in. */
+  readonly units: UnitSystem;
 }
 
 const toQuantities = (v: Vector): NetworkQuantities => ({ [LOAD_KEYS.dead]: v.dead, [LOAD_KEYS.live]: v.live, [LOAD_KEYS.equipment]: v.equipment });
@@ -350,11 +353,12 @@ function build(model: ModelState): Built {
     perSet = new WeakMap();
     builtCache.set(frame, perSet);
   }
+  const units = unitSystemOf(model);
   const hit = perSet.get(set);
-  if (hit) return hit;
+  if (hit && hit.units === units) return hit;
   const problems: string[] = [];
   for (const id of frame.unplaced) problems.push(`${id} has no placement with a level, so the Structural pack can't place it in the load path`);
-  const work = readBeams(model, frame, problems);
+  const work = readBeams(model, frame, problems, units);
 
   const columnBuckets = columnBucketsOf(frame);
   const own = new Map<string, NetworkQuantities>();
@@ -494,7 +498,7 @@ function build(model: ModelState): Built {
       return out;
     },
   };
-  const built: Built = { beams, network, bearsOn, unsupportedEnds, problems };
+  const built: Built = { beams, network, bearsOn, unsupportedEnds, problems, units };
   perSet.set(set, built);
   return built;
 }

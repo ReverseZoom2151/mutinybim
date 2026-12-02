@@ -626,8 +626,9 @@ const STACK_VENT_AXIS_TOL_MM = 50;
 
 /**
  * The stack goes on up as a vent: a vertical vent pipe rises from its top on the same axis, starting
- * within 600 mm of it (a stack-to-vent change of system the kernel draws as two runs). A fixture's own
- * vent rising beside its trap-arm drop is not this: it stands off the drop's axis.
+ * within STACK_VENT_AXIS_TOL_MM of the stack top (a stack-to-vent change of system the kernel draws
+ * as two runs meeting at the same point). A fixture's own vent rising beside its trap-arm drop is
+ * not this: it stands off the drop's axis.
  */
 function stackContinuesAsFullSizeVent(els: Elements, stackSegs: readonly RunSegment[]): boolean {
   const top = stackTop(els, stackSegs);
@@ -639,7 +640,7 @@ function stackContinuesAsFullSizeVent(els: Elements, stackSegs: readonly RunSegm
     const zEnd = worldZ(els, vs.levelId, vs.end.z);
     const foot = zStart <= zEnd ? { x: vs.start.x, y: vs.start.y, z: zStart } : { x: vs.end.x, y: vs.end.y, z: zEnd };
     if (Math.max(zStart, zEnd) <= top.z) return false;
-    return Math.hypot(foot.x - top.x, foot.y - top.y) <= STACK_VENT_AXIS_TOL_MM && Math.abs(foot.z - top.z) <= 600;
+    return Math.hypot(foot.x - top.x, foot.y - top.y) <= STACK_VENT_AXIS_TOL_MM && Math.abs(foot.z - top.z) <= STACK_VENT_AXIS_TOL_MM;
   });
 }
 

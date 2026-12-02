@@ -131,6 +131,26 @@ describe("trap-vent-check: a one-storey stack vent through the roof vents the fi
     expect(trapFindingsOn(b.head)).toEqual(["lav-1"]);
   });
 
+  it("does not exempt fixtures when the vertical vent starts 400 mm above the stack top with an air gap", () => {
+    const b = new OneStoreyBuilding();
+    stackVentedRoom(b, 6, false);
+    // Stack top is at 6 ft; start an unconnected vertical vent 400 mm above it on the same axis.
+    b.ok({
+      type: "route_run",
+      idPrefix: "gap-vtr",
+      levelId: "lvl-1",
+      domain: "pipe",
+      size: PVC(2),
+      elevationMm: 6 * FT + 400,
+      system: VENT,
+      points: [
+        { x: 0, y: 0, elevationMm: 6 * FT + 400 },
+        { x: 0, y: 0, elevationMm: 12 * FT },
+      ],
+    });
+    expect(trapFindingsOn(b.head)).toEqual(["ks-1", "lav-1"]);
+  });
+
   it("a stack vent over a stack that also takes a floor above does not vent the lower floor's fixtures", () => {
     const b = new TwoStoreyBuilding();
     stackVentedRoom(b, 10, true);
@@ -169,7 +189,6 @@ describe("trap-vent-check: a fitting on the vent port is not a vent by itself", 
     expect(b.head.elements["v-f2"]?.kind).toBe("run_fitting");
     expect(trapFindingsOn(b.head)).toEqual(["lav-1"]);
   });
-
   it.each([
     ["Air Admittance Valve", []],
     ["Vent Plug", ["lav-1"]],

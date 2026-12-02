@@ -95,16 +95,19 @@ describe("a mailed confirmation link", () => {
     const before = await (await get("/settings", bea)).text();
     expect(before).toContain('data-testid="email-unconfirmed"');
     expect(before).toContain("Send confirmation link");
-    const asked = await post("/settings/confirm-email", {}, bea);
-    expect(asked.status).toBe(200);
-    expect(await asked.text()).toContain("Check bea@example.test for your confirmation link.");
     await app?.settled();
-    expect(mailer.sent).toEqual([expect.objectContaining({ to: "bea@example.test", purpose: "confirm", subject: "Confirm your email for MutinyBIM" })]);
-    const token = confirmToken(mailer.sent[0]);
+    expect(mailer.sent).toHaveLength(2);
+    const toBea = mailer.sent.find((mail) => mail.to === "bea@example.test");
+    expect(toBea).toMatchObject({ purpose: "confirm", subject: "Confirm your email for MutinyBIM" });
+    const token = confirmToken(toBea);
+    const duplicate = await post("/signup", { name: "Another Bea", email: "BEA@example.test", password: "another-horse" });
+    expect(duplicate.status).toBe(409);
+    await app?.settled();
+    expect(mailer.sent).toHaveLength(2);
 
     // Only a digest is kept, with the address, for 24 hours.
     const db = sqlite();
-    const rows = db.prepare("SELECT token_hash, email, created_at, expires_at FROM email_confirmations").all() as { token_hash: string; email: string; created_at: string; expires_at: string }[];
+    const rows = db.prepare("SELECT token_hash, email, created_at, expires_at FROM email_confirmations WHERE email = ?").all("bea@example.test") as { token_hash: string; email: string; created_at: string; expires_at: string }[];
     db.close();
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ token_hash: digest(token), email: "bea@example.test" });
@@ -146,10 +149,11 @@ describe("a mailed confirmation link", () => {
     const mailer = recordingMailer();
     await start({}, { mailer });
     const bea = await signUp("bea@example.test", "Bea Example");
-    await post("/settings/confirm-email", {}, bea);
     await app?.settled();
     jest.spyOn(mailer, "send").mockRejectedValueOnce(new Error("SMTP unavailable"));
-    await post("/settings/confirm-email", {}, bea);
+    const asked = await post("/settings/confirm-email", {}, bea);
+    expect(asked.status).toBe(200);
+    expect(await asked.text()).toContain("Check bea@example.test for your confirmation link.");
     await app?.settled();
     expect((await post(`/confirm/${confirmToken(mailer.sent[0])}`, {}, bea)).status).toBe(303);
   });
@@ -158,7 +162,6 @@ describe("a mailed confirmation link", () => {
     const mailer = recordingMailer();
     await start({}, { mailer });
     const bea = await signUp("bea@example.test", "Bea Example");
-    await post("/settings/confirm-email", {}, bea);
     await app?.settled();
     const token = confirmToken(mailer.sent[0]);
     const log = jest.spyOn(console, "error").mockImplementation(() => {});
@@ -172,10 +175,9 @@ describe("a mailed confirmation link", () => {
     const mailer = recordingMailer();
     await start({}, { mailer });
     const bea = await signUp("bea@example.test", "Bea Example");
+    await app?.settled();
     const startAt = Date.now();
     jest.useFakeTimers({ now: startAt, doNotFake: ["hrtime", "nextTick", "performance", "queueMicrotask", "setImmediate", "clearImmediate", "setInterval", "clearInterval", "setTimeout", "clearTimeout"] });
-    await post("/settings/confirm-email", {}, bea);
-    await app?.settled();
     jest.setSystemTime(startAt + 25 * 3_600_000);
     expect((await post(`/confirm/${confirmToken(mailer.sent[0])}`, {}, bea)).status).toBe(410);
     expect(await confirmedAt("bea@example.test")).toBeNull();
@@ -185,7 +187,6 @@ describe("a mailed confirmation link", () => {
     const mailer = recordingMailer();
     await start({}, { mailer });
     const bea = await signUp("bea@example.test", "Bea Example");
-    await post("/settings/confirm-email", {}, bea);
     await app?.settled();
     const db = sqlite();
     db.prepare("UPDATE users SET email = ? WHERE email = ?").run("bea.new@example.test", "bea@example.test");

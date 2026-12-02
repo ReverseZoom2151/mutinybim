@@ -5,6 +5,7 @@ import { fieldProviderRegistry } from "../fields/providers";
 import { withPackParameters } from "../fields/pack-parameters";
 import { activePackSet, withModelStatePacks } from "../packs/scope";
 import { elementsOfKind } from "../store";
+import { elementClass } from "../categories/element";
 import type { BimElement, ElementId, Level, ModelState, ParamValue } from "../types";
 import { IFC_IMPORT_RULE_POINT, type ImportGroupContext, type ImportRuleContext, type ImportRuleDef, type ImportWrittenValue } from "./rule-point";
 import { reverseClassMap } from "./reverse-map";
@@ -66,6 +67,49 @@ function entityWords(entity: string): string {
 function list(items: readonly string[]): string {
   if (items.length <= 1) return items.join("");
   return `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
+}
+
+/**
+ * A rule's records with the product's own record (the last) naming `classId`
+ * when recognition alone wouldn't give it that class and the file says it is
+ * that class; and the class the record lands as. A rule writes a class only
+ * for classes a library adds, so a built-in subclass that has no recognition
+ * rule of its own, or one recognised from a value the file doesn't carry,
+ * would land as its parent. But a subclass can share its parent's IFC home,
+ * the entity with a predefined type other tools write for any of them, and
+ * would then take every one. So the class is written only when the file
+ * names it on the product (a MutinyBIM export does), or the product carries
+ * a value only that class has. Otherwise the record lands as the class
+ * recognition gives it. The record is recognised with the type and system it
+ * names, from these records or the plan.
+ */
+function namedClass(records: readonly BimElement[], classId: string, product: ImportProduct, registry: Registry, planned: (id: ElementId) => BimElement | undefined): { readonly records: readonly BimElement[]; readonly landsAs: string } {
+  const own = records[records.length - 1];
+  if (!own || ("classId" in own && typeof own.classId === "string")) return { records, landsAs: classId };
+  const near: Record<string, BimElement> = {};
+  for (const key of ["typeId", "systemId"] as const) {
+    const id: unknown = key in own ? (own as unknown as Record<string, unknown>)[key] : undefined;
+    if (typeof id !== "string") continue;
+    const hit = records.find((r) => r.id === id) ?? planned(id as ElementId);
+    if (hit) near[id] = hit;
+  }
+  const recognised = elementClass(near, own);
+  if (recognised === classId) return { records, landsAs: classId };
+  if (!saysClass(product, "values" in own ? own.values : undefined, classId, recognised, registry)) return { records, landsAs: recognised ?? classId };
+  return { records: [...records.slice(0, -1), { ...own, classId } as BimElement], landsAs: classId };
+}
+
+/** Whether the file says a product is `classId` rather than `recognised`: it names the class, or `values` (its record's) holds a value only that class has. */
+function saysClass(product: ImportProduct, values: unknown, classId: string, recognised: string | null, registry: Registry): boolean {
+  return product.statedClassId === classId || carriesOwnValue(values, classId, recognised, registry);
+}
+
+/** Whether a record's values hold one for a field the class has and the class it is recognised as doesn't. */
+function carriesOwnValue(values: unknown, classId: string, recognised: string | null, registry: Registry): boolean {
+  if (typeof values !== "object" || values === null) return false;
+  const fields = withPackParameters(registry);
+  const theirs = new Set(recognised ? fields.fieldsFor(recognised).map((f) => f.key) : []);
+  return fields.fieldsFor(classId).some((f) => f.key !== undefined && !theirs.has(f.key) && f.key in values);
 }
 
 export function planIfcImport(source: ImportSource, opts: PlanImportOptions): IfcImportPlan {
@@ -228,6 +272,7 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
       options: choice.options,
       idFor: (sourceId, suffix) => importElementId(opts.sourceKey, sourceId, suffix),
       level: levelFor,
+      levelForStorey: (id) => storeyLevel.get(id) ?? null,
       partition: (level) => ({ level: level.name, zone: "Z1", discipline: cls.discipline }),
       converted: convertedRecord,
       joinedTo,
@@ -242,6 +287,7 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
         return made;
       },
       values: (p) => mappedValues(withPackParameters(registry), cls.id, p),
+      saysClass: (p, recognisedAs) => saysClass(p, mappedValues(withPackParameters(registry), cls.id, p), cls.id, recognisedAs, registry),
       provenance: (p) => ({ ifcGlobalId: p.sourceId, source: source.id }),
       note,
     };
@@ -256,10 +302,13 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
       stay(cls.id, cls.id, cls.label, result.reason);
       continue;
     }
-    for (const r of result.records) push(r);
-    const own = result.records[result.records.length - 1];
+    const made = namedClass(result.records, cls.id, product, registry, planned);
+    for (const r of made.records) push(r);
+    const own = made.records[made.records.length - 1];
     if (own) converted.set(product.sourceId, own.id);
-    line(cls.id, cls.id, cls.label).converted += 1;
+    // Counted as the class it lands as: a plain column whose file type a subclass shares is a column, not that subclass.
+    const landed = made.landsAs === cls.id ? cls : (registry.getClass(made.landsAs) ?? cls);
+    line(landed.id, landed.id, landed.label).converted += 1;
   }
   joinRuns({ source, record: planned, replace, converted: convertedRecord, joinedTo, level: levelFor, note, toleranceMm: opts.model.settings.connectorToleranceMm });
 
@@ -377,8 +426,8 @@ function writtenValues(cls: ObjectClass, group: ImportGroup, command: string): I
 }
 
 /**
- * Values the registry maps from property sets onto the class's text, yes/no and choice fields (numbers wait for unit
- * checks), the installed add-ons' parameters among them, as the export writes them.
+ * Values the registry maps from property sets onto the class's fields. A length is used only when the reader could
+ * settle its unit.
  */
 function mappedValues(registry: Registry, classId: string, p: ImportProduct): Record<string, ParamValue> {
   const out: Record<string, ParamValue> = {};
@@ -386,10 +435,32 @@ function mappedValues(registry: Registry, classId: string, p: ImportProduct): Re
     if (!f.key || !f.ifc || !("pset" in f.ifc) || f.binding !== "instance") continue;
     const v = p.properties[f.ifc.pset]?.[f.ifc.property];
     if (v === undefined) continue;
-    if (f.valueType === "text" && typeof v === "string") out[f.key] = v.slice(0, 400);
+    if (f.valueType === "quantity" && f.kind === "length") {
+      const si = p.lengths?.[f.ifc.pset]?.[f.ifc.property];
+      const unit = f.storedUnit ?? f.unit;
+      if (si !== undefined && unit) out[f.key] = Number(fromSI(si, unit).toPrecision(12));
+    } else if (f.valueType === "text" && typeof v === "string") out[f.key] = v.slice(0, 400);
     else if (f.valueType === "boolean" && typeof v === "boolean") out[f.key] = v;
     // A choice as the file spells it, when it is one of the field's choices but for letter case.
     else if (f.valueType === "choice" && typeof v === "string" && (!f.choices || f.choices.some((c) => c.toLowerCase() === v.toLowerCase()))) out[f.key] = v;
+  }
+  // Some classes store a catalogue section in the IFC type or object name. Only an exact choice
+  // named by their own field is evidence, never a generic entity or an arbitrary description.
+  const sectionNameField = registry.getClass(classId)?.ifc?.import?.options?.sectionNameField;
+  if (typeof sectionNameField === "string") {
+    const f = registry.field(classId, sectionNameField);
+    if (f?.key && f.binding === "instance" && f.valueType === "choice" && f.choices && f.ifc && "pset" in f.ifc
+      && p.properties[f.ifc.pset]?.[f.ifc.property] === undefined) {
+      const keyOf = (name: string) => name.replace(/\s+/g, "").replaceAll("\u00d7", "x").toLowerCase();
+      for (const name of [p.sectionName, p.typeName, p.objectType]) {
+        if (!name) continue;
+        const match = f.choices.find((choice) => keyOf(choice) === keyOf(name));
+        if (match !== undefined) {
+          out[f.key] = match;
+          break;
+        }
+      }
+    }
   }
   return out;
 }
