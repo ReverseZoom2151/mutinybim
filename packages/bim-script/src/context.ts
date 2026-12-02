@@ -19,6 +19,7 @@ import {
   why,
   withUpgradePolicy,
   type Command,
+  type CommandError,
   type DecisionImpactSummary,
   type DependsOnAnswer,
   type GhostPlacement,
@@ -270,14 +271,22 @@ function missingTradesWords(slice: ModelSlice): string {
 
 /**
  * A refusal for a record the kernel didn't find, in words that name what to
- * add to `reads` when that record is only outside the slice: the run holds
- * just what the script reads, so it can't tell "not on the model" from "not
- * sent". Null when the slice is the whole model or every id it names is here.
+ * add to `reads` when the run didn't load or ask for that record. An
+ * incomplete slice cannot tell "not on the model" from "not sent".
  */
-function outsideSliceWords(slice: ModelSlice, working: ModelState, message: string): string | null {
+function outsideSliceWords(slice: ModelSlice, working: ModelState, error: CommandError): string | null {
   if (slice.complete) return null;
-  const named = [...message.matchAll(/([^\s",]+), which does not exist|Element ([^\s",]+) does not exist/g)].map((m) => m[1] ?? m[2] ?? "");
-  const outside = [...new Set(named)].filter((id) => id !== "" && working.elements[id] === undefined);
+  const requested = slice.reads.ids === "selection" ? slice.selection : slice.reads.ids;
+  const outsideScope = (id: string) => id !== "" && !Object.hasOwn(working.elements, id) && !Object.hasOwn(slice.elements, id) && !requested?.includes(id);
+  // A refusal can include the id of a proposed or edited record for context,
+  // not just the missing record. Don't tell the script to read that id.
+  const { message } = error;
+  const typed = error.elementIds.filter((id) => outsideScope(id) && message.includes(id));
+  // Older lookup messages can name a missing dependency only in the words
+  // (for example a sheet names the missing view, but the ID is the sheet).
+  const named = typed.length > 0 ? typed : [...message.matchAll(/([^\s",]+), which does not exist|Element ([^\s",]+) does not exist/g)]
+    .map((m) => m[1] ?? m[2] ?? "").filter(outsideScope);
+  const outside = [...new Set(named)];
   if (outside.length === 0) return null;
   const one = outside.length === 1;
   const level = outside.some((id) => message.includes(`level ${id}`)) && !slice.reads.levels;
@@ -631,7 +640,7 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
       const execCtx = authorizedDeterminations.length > 0 ? { overrideDeterminationIds: authorizedDeterminations } : undefined;
       const result = withPackSet(input.packs, () => withUpgradePolicy(serverReads, () => executeCommand(working, step, execCtx)));
       if (!result.ok) {
-        const outside = result.error.code === "element_not_found" ? outsideSliceWords(input.slice, working, result.error.message) : null;
+        const outside = result.error.code === "element_not_found" ? outsideSliceWords(input.slice, working, result.error) : null;
         if (outside) throw markScriptRefusal(new ScriptRunError(`Step ${n} (${command.type}) was refused: ${outside}`), result.error);
         throw markScriptRefusal(new ScriptRunError(`Step ${n} (${command.type}) was refused: ${result.error.message}${missingTradesWords(input.slice)}`), result.error);
       }
