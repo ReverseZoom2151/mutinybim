@@ -10,9 +10,10 @@ import { hasSides, onItsSide } from "../routing/orientation";
 import { connectorDomainOf, fittingLabel, sameSize, sizeFitsDomain, sizeWidth, systemRules, transitionReason } from "../routing/rules";
 import { convert, isUnitCode } from "@permitzip/bim-units";
 import { familyMismatch, fittingFamilies, fittingFamily, resolveParams, type FittingFamily } from "../routing/fittings/library";
-import { pipeParams } from "../routing/pipe/families";
+import { jointIssue, pipeParams } from "../routing/pipe/families";
+import { accessoryIssue, hostedPipeIssues } from "../routing/pipe/run-checks";
 import { pipeTurnAngles } from "../routing/pipe/turn-angles";
-import { PIPE_TURN_TOLERANCE_DEG } from "../routing/validate";
+import { PIPE_TURN_TOLERANCE_DEG, type RunIssue } from "../routing/validate";
 import { activeServiceRegistry } from "../services/registry";
 import { BUILTIN_CONNECTOR_IDS } from "../services/builtin";
 import { PART_CATEGORIES, connectorSchema, type ParamDef, type PartCategory, type PartConnector, type PartTypeDefinition } from "../parts";
@@ -746,23 +747,32 @@ function inlineFamily(names: readonly string[], run: RunSegment, system: MepSyst
  * some other kind of fitting.
  */
 function inlineItem(p: ImportProduct, ctx: ImportRuleContext, level: Level): ImportRuleResult | null {
-  const faces: Array<{ readonly meeting: RunMeeting; readonly s: number }> = [];
+  const faces: Array<{ readonly port: ImportPort; readonly meeting: RunMeeting; readonly s: number }> = [];
+  let extraJoinOnPort = false;
+  let missingJoinTarget = false;
   for (const port of p.ports) {
-    for (const far of ctx.joinedTo(port)) {
+    const joins = ctx.joinedTo(port);
+    if (port.connectedTo.length > joins.length) missingJoinTarget = true;
+    if (joins.length > 1) extraJoinOnPort = true;
+    for (const far of joins) {
       if (!ctx.converted(far.product.sourceId)) return fail("something it joins stays on the linked model");
       const meeting = runMeeting(ctx, level, port, far);
       if (typeof meeting === "string") return null;
       const s = alongSide(meeting);
       if (s === null) return null;
-      faces.push({ meeting, s });
+      faces.push({ port, meeting, s });
     }
   }
   const [a, b] = faces;
   if (!a) return null;
+  if (missingJoinTarget) return fail("something it joins stays on the linked model");
   const run = a.meeting.segment;
   if (faces.some((f) => f.meeting.segment.id !== run.id)) return fail("the file puts it on the side of more than one run");
-  if (!b) return fail("it sits inline on a run, and the file joins only one of its faces to that run");
-  if (faces.length > 2) return fail("the file joins more than two of its faces to the run it sits on, and an inline item has two");
+  if (p.ports.length > 2) return fail("the file gives it more than two openings, and an inline item has two");
+  if (extraJoinOnPort) return fail("one of its openings joins more than one thing");
+  if (p.ports.length !== 2 || faces.length !== 2 || !b || a.port === b.port || a.port.id === b.port.id) {
+    return fail("it sits inline on a run, and the file joins only one of its faces to that run");
+  }
   if (ctx.fields.domain !== undefined && ctx.fields.domain !== run.domain) return fail(`${ctx.cls.label} doesn't take the kind of run it sits on`);
   const system = systemOfRun(ctx, a.meeting);
   if (typeof system === "string") return fail(system);
@@ -775,6 +785,7 @@ function inlineItem(p: ImportProduct, ctx: ImportRuleContext, level: Level): Imp
   // Its place follows the run, so it is on the run's level and its heights are from that floor.
   const hostLevel = ctx.level(a.meeting.product) ?? level;
   const s = Math.round(((a.s + b.s) / 2) * 1000) / 1000;
+  const params = make ? (make.params ?? {}) : resolveParams(family, pipeParams(family, run.size, undefined));
   const record: RunFitting = {
     ...fittingBase(ctx, p, hostLevel, run, system),
     fittingType: INLINE_ITEM,
@@ -783,8 +794,19 @@ function inlineItem(p: ImportProduct, ctx: ImportRuleContext, level: Level): Imp
     ports: [],
     host: { segmentId: run.id, s, side: 1 },
     family: family.id,
-    params: make ? (make.params ?? {}) : resolveParams(family, pipeParams(family, run.size, undefined)),
+    params,
   };
+  if (run.domain === "pipe") {
+    const joint = jointIssue(family, params, run.size);
+    if (joint) return fail(`it can't sit on the run it is on: ${joint}`);
+    const checkRun: RunSegment = { ...run, branches: [record.id] };
+    const checkElements: Readonly<Record<string, BimElement>> = { [run.id]: checkRun, [system.id]: system, [record.id]: record };
+    const acc = accessoryIssue(checkElements, record);
+    if (acc) return fail(`it can't sit on the run it is on: ${acc}`);
+    const issues: RunIssue[] = [];
+    hostedPipeIssues(checkElements, checkRun, issues);
+    if (issues.length > 0) return fail(`its ${make ? "" : "default "}length doesn't fit on the run where the file places it`);
+  }
   return { ok: true, records: [record] };
 }
 
