@@ -1543,6 +1543,14 @@ export interface PlaceCalcBlockOptions {
 }
 export interface SlopeRatioFormatOptions { readonly decimals?: number; readonly separator?: string; readonly suffix?: string }
 export interface BearingDmsFormatOptions { readonly secondsDecimals?: number; readonly compact?: boolean }
+export interface BenchmarkSetOutSpec {
+  readonly revision: number; readonly benchmarks: readonly string[];
+  readonly crsCode: string; readonly horizontalDatum: string; readonly verticalDatum: string; readonly unit: "m" | "ft" | "ftUS";
+}
+export type BenchmarkSetOutCsv = { readonly status: "not_checked"; readonly reason: string; readonly revision?: number } | {
+  readonly status: "ready"; readonly scope: "saved_site_benchmarks"; readonly modelId: string; readonly revision: number;
+  readonly siteVersion: number; readonly unit: "m" | "ft" | "ftUS"; readonly selected: readonly string[]; readonly csv: string;
+};
 export interface SiteCrsBenchmarkSpec {
   readonly id: string; readonly name: string; readonly elevation: Measure;
   readonly easting?: Measure; readonly northing?: Measure; readonly description?: string;

@@ -42,6 +42,7 @@ import { pinSpaceUse, pinnedUseForCommand } from "@permitzip/bim-calc";
 import { spaceUseCatalog, spaceUseRateTargets } from "@permitzip/bim-library";
 import { measure, measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
+import { benchmarkSetOutCsv } from "./benchmark-set-out";
 import { existingLevel, levelOf } from "./levels";
 import { ScriptReadError } from "./slice";
 import { hasSliceFeature, onWorking, onWorkingIfAny } from "./working";
@@ -675,7 +676,11 @@ export interface SurfaceElevationSpec {
   readonly pick?: "highest" | "lowest" | "first";
 }
 
+export type { BenchmarkSetOutCsv, BenchmarkSetOutSpec } from "./benchmark-set-out";
+
 export const building = {
+  /** Return selected saved-input site benchmark coordinates in one unit. Never writes a file or reads staged site data. */
+  benchmarkSetOutCsv,
   /** Sets projected CRS, horizontal/vertical datum, linear unit (`m`, `ft`, `ftUS`), grid scale factor, and survey benchmarks on the project site. Pass `null` to clear. */
   setSiteCrs(ctx: ScriptContext, spec: SiteCrsSpec | null): void {
     if (spec === null) {

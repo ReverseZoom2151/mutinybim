@@ -39,6 +39,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.ceilingTileCenter`](#buildingceilingtilecenter): Snaps a plan point to the exact center of the nearest real-scale ACT ceiling tile cell (full cell for 2'×4' LED troffers, or pass `{ deviceWidth: units.in(24), deviceDepth: units.in(24) }` for 2'×2' HVAC diffusers/grilles seated squarely inside half of a 2'×4' bay).
 - [`building.setSiteCrs`](#buildingsetsitecrs): Sets projected CRS (`crsCode`, `crsLabel`), horizontal/vertical datum (`NAD83`/`NAVD88`), linear unit (`m`/`ft`/`ftUS`), combined grid-to-ground scale factor, and survey benchmarks on the project site.
 - [`building.siteCrs`](#buildingsitecrs): Reads the project site's projected CRS, horizontal/vertical datum, grid scale factor, and benchmarks (`null` when unset).
+- [`building.benchmarkSetOutCsv`](#buildingbenchmarksetoutcsv): Return CSV text for explicitly selected, complete saved site benchmarks at the requested input revision, in stated m, ft or ftUS.
 - [`building.surfaceElevation`](#buildingsurfaceelevation): Samples elevation and slope at plan coordinates `(x, y)` on registered terrain/grading surfaces (`null` outside coverage).
 - [`building.room`](#buildingroom): A room (number, name, outline) on a level: what receptacle spacing, room schedules and room circuit templates read.
 - [`building.surfacesAt`](#buildingsurfacesat): The floor or roof under an element or point, the ceiling and roof over it, and the structure above, each with its elevation and height above the floor (mm).
@@ -934,6 +935,35 @@ export default defineScript({
   run(ctx) {
     building.setSiteCrs(ctx, { crsCode: "EPSG:2283", horizontalDatum: "NAD83", verticalDatum: "NAVD88", linearUnit: "ftUS" });
     ctx.report("Site CRS", building.siteCrs(ctx));
+  },
+});
+```
+
+</details>
+
+## building.benchmarkSetOutCsv
+
+Return CSV text for explicitly selected, complete saved site benchmarks at the requested input revision, in stated m, ft or ftUS. Confirm the saved CRS and both datums. The rows retain exact benchmark ids, modeled coordinates, model and site revision; the function only reads the authorized input snapshot, even after edits inside the same script. A missing row or datum stops the whole export. No file write, coordinate reprojection or field accuracy assurance.
+
+```ts
+benchmarkSetOutCsv(ctx: ScriptContext, spec: BenchmarkSetOutSpec): BenchmarkSetOutCsv
+```
+
+Topics: benchmark, survey, site datum, field set-out, CSV, saved revision
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["site"] },
+  parameters: {},
+  run(ctx) {
+    // Run on a saved site. Replace these ids and the coordinate frame with the reviewed inputs.
+    const result = building.benchmarkSetOutCsv(ctx, { revision: ctx.model.revision, benchmarks: ["BM-01", "BM-02"],
+      crsCode: "LOCAL:SITE-1", horizontalDatum: "Site 1 Grid", verticalDatum: "Site 1 Level", unit: "m" });
+    ctx.report("Saved benchmark set-out CSV", result);
   },
 });
 ```
