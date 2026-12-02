@@ -2,7 +2,7 @@
 
 # Edit commands (ctx.edit)
 
-Every single edit a script may send with `ctx.edit`, read from the kernel's own schemas and those of the add-ons in force: 220 commands. The kit functions build these for you; reach for a command directly only when no kit function fits.
+Every single edit a script may send with `ctx.edit`, read from the kernel's own schemas and those of the add-ons in force: 221 commands. The kit functions build these for you; reach for a command directly only when no kit function fits.
 
 | Command | From |
 | --- | --- |
@@ -20,6 +20,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 | [`assign_elements_to_group`](#assign_elements_to_group) | kernel |
 | [`attach_part_to_load_point`](#attach_part_to_load_point) | kernel |
 | [`auto_connect_runs`](#auto_connect_runs) | kernel |
+| [`calibrate_reference_measurement_axes`](#calibrate_reference_measurement_axes) | kernel |
 | [`calibrate_underlay`](#calibrate_underlay) | kernel |
 | [`change_elevation`](#change_elevation) | kernel |
 | [`civil.import_landxml_surfaces`](#civilimport_landxml_surfaces) | add-on |
@@ -339,6 +340,15 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - a: { elementId: string; port: string }
 - b: { elementId: string; port: string }
 - idPrefix: string
+
+## calibrate_reference_measurement_axes
+
+- underlayId: string
+- calibrationId: string
+- expectedDigest: string
+- pageSize: { x: number; y: number }
+- horizontal: { a: { x: number; y: number }; b: { x: number; y: number }; distanceMm: number }
+- vertical: { a: { x: number; y: number }; b: { x: number; y: number }; distanceMm: number }
 
 ## calibrate_underlay
 
@@ -1175,10 +1185,11 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - measurementId: string
 - label: string
 - expectedDigest: string
-- expectedMmPerUnit: number
+- expectedMmPerUnit?: number
 - kind: "count"|"length"|"area"
 - pageSize: { x: number; y: number }
 - expectedRegionKey?: string
+- expectedAxesKey?: string
 - points: { x: number; y: number }[]
 
 ## remove_link_members

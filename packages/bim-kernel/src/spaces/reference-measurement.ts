@@ -1,10 +1,11 @@
 import { measure, type Measure } from "@permitzip/bim-units";
 import { canonicalJson } from "../canonical";
 import type { Vec2 } from "../types";
-import type { DrawingUnderlay, ReferenceMeasurement, ReferenceMeasurementKind, ReferenceMeasurementRegion, ReferenceMeasurementRegions, ReferenceRegionBounds } from "./types";
+import type { DrawingUnderlay, ReferenceAxisSpan, ReferenceMeasurement, ReferenceMeasurementAxes, ReferenceMeasurementKind, ReferenceMeasurementRegion, ReferenceMeasurementRegions, ReferenceRegionBounds } from "./types";
 
 export const REFERENCE_MEASUREMENTS_FEATURE = "spaces:reference-measurements";
 export const REFERENCE_MEASUREMENT_REGIONS_FEATURE = "spaces:reference-measurement-regions";
+export const REFERENCE_MEASUREMENT_AXES_FEATURE = "spaces:reference-measurement-axes";
 export const REFERENCE_MEASUREMENT_MAX_POINTS = 200;
 export const REFERENCE_MEASUREMENT_MAX_ROWS = 200;
 export const REFERENCE_MEASUREMENT_MAX_REGIONS = 32;
@@ -19,11 +20,33 @@ export function referenceMeasurementStatus(underlay: DrawingUnderlay, row: Refer
   if (source.format !== "pdf" || source.provider !== row.source.provider || source.ref !== row.source.ref ||
       source.page !== row.source.page || source.sourceDigest !== row.source.sourceDigest ||
       (observedDigest !== undefined && observedDigest !== row.source.sourceDigest)) return "stale";
-  if (row.region) {
+  if (row.axes) {
+    if (underlay.referenceRegions || !underlay.referenceAxes || referenceAxesKey(underlay.referenceAxes) !== referenceAxesKey(row.axes)) return "stale";
+  } else if (row.region) {
     const region = referenceRegionFor(underlay.referenceRegions, row.kind, row.points, row.pageSize);
-    if (typeof region === "string" || referenceRegionKey(region) !== referenceRegionKey(row.region)) return "stale";
-  } else if (underlay.referenceRegions || calibration?.mmPerUnit !== row.calibration.mmPerUnit) return "stale";
+    if (underlay.referenceAxes || typeof region === "string" || referenceRegionKey(region) !== referenceRegionKey(row.region)) return "stale";
+  } else if (underlay.referenceAxes || underlay.referenceRegions || calibration?.mmPerUnit !== row.calibration.mmPerUnit) return "stale";
   return row.review === "accepted" && observedDigest === undefined ? "unverified" : row.review;
+}
+
+export function referenceAxesKey(axes: ReferenceMeasurementAxes): string {
+  const { calibrationId, pageSize, horizontal, vertical, mmPerXUnit, mmPerYUnit } = axes;
+  return canonicalJson({ calibrationId, pageSize, horizontal, vertical, mmPerXUnit, mmPerYUnit });
+}
+
+/** Only explicit spans parallel to the visible PDF axes can establish separate corrections. */
+export function calibrateReferenceAxes(pageSize: Vec2, horizontal: ReferenceAxisSpan, vertical: ReferenceAxisSpan): Omit<ReferenceMeasurementAxes, "calibrationId"> | string {
+  const bounds = { min: { x: 0, y: 0 }, max: pageSize };
+  if (![pageSize.x, pageSize.y].every((v) => Number.isFinite(v) && v > 0) ||
+      ![horizontal.a, horizontal.b, vertical.a, vertical.b].every((p) => referencePointInBounds(p, bounds)))
+    return "Both reference spans must be on the PDF page.";
+  if (horizontal.a.y !== horizontal.b.y || vertical.a.x !== vertical.b.x)
+    return "Use a horizontal span and a vertical span aligned with the page axes.";
+  const x = Math.abs(horizontal.b.x - horizontal.a.x), y = Math.abs(vertical.b.y - vertical.a.y);
+  if (x <= 1e-9 || y <= 1e-9) return "Each reference span must have two distinct points.";
+  const mmPerXUnit = horizontal.distanceMm / x, mmPerYUnit = vertical.distanceMm / y;
+  if (![mmPerXUnit, mmPerYUnit].every((v) => v > 0 && Number.isFinite(v))) return "Each reference span needs a positive known distance.";
+  return { pageSize, horizontal, vertical, mmPerXUnit, mmPerYUnit };
 }
 
 export function referenceRegionKey(region: ReferenceMeasurementRegion): string {
@@ -96,18 +119,22 @@ export function referenceRegionFor(configuration: ReferenceMeasurementRegions | 
 }
 
 /** Count picked points, measure a polyline, or close and measure one simple outline. */
-export function measureReferencePoints(kind: ReferenceMeasurementKind, points: readonly Vec2[], pageSize: Vec2, mmPerUnit: number): Measure | string {
+export function measureReferencePoints(kind: ReferenceMeasurementKind, points: readonly Vec2[], pageSize: Vec2, scale: number | Pick<ReferenceMeasurementAxes, "mmPerXUnit" | "mmPerYUnit">): Measure | string {
   const min = kind === "count" ? 1 : kind === "length" ? 2 : 3;
   if (points.length < min) return `Pick at least ${min} point${min === 1 ? "" : "s"} on the page.`;
   if (points.length > REFERENCE_MEASUREMENT_MAX_POINTS) return "There are too many points for one measurement.";
-  if (![pageSize.x, pageSize.y, mmPerUnit].every((v) => Number.isFinite(v) && v > 0) ||
+  const xScale = typeof scale === "number" ? scale : scale.mmPerXUnit, yScale = typeof scale === "number" ? scale : scale.mmPerYUnit;
+  if (![pageSize.x, pageSize.y, xScale, yScale].every((v) => Number.isFinite(v) && v > 0) ||
       points.some((p) => !Number.isFinite(p.x) || !Number.isFinite(p.y) || p.x < 0 || p.y < 0 || p.x > pageSize.x || p.y > pageSize.y)) return "Every point must be on the calibrated page.";
   if (new Set(points.map((p) => `${p.x},${p.y}`)).size !== points.length) return "Pick each point once. The area closes itself.";
   if (kind === "count") return measure("count", points.length, "ea");
   if (kind === "length") {
     let length = 0;
-    for (let i = 1; i < points.length; i++) length += Math.hypot(points[i]!.x - points[i - 1]!.x, points[i]!.y - points[i - 1]!.y);
-    const mm = length * mmPerUnit;
+    for (let i = 1; i < points.length; i++) {
+      const dx = points[i]!.x - points[i - 1]!.x, dy = points[i]!.y - points[i - 1]!.y;
+      length += typeof scale === "number" ? Math.hypot(dx, dy) : Math.hypot(dx * xScale, dy * yScale);
+    }
+    const mm = typeof scale === "number" ? length * scale : length;
     return Number.isFinite(mm) && mm > 0 ? measure("length", mm, "mm") : "The length is not measurable.";
   }
   const size = points.length;
@@ -123,6 +150,6 @@ export function measureReferencePoints(kind: ReferenceMeasurementKind, points: r
       if (intersects(a, b, points[j]!, points[(j + 1) % size]!)) return "The outline crosses or touches itself.";
     }
   }
-  const area = Math.abs(twiceArea) * 0.5 * mmPerUnit ** 2;
+  const area = Math.abs(twiceArea) * 0.5 * (typeof scale === "number" ? scale ** 2 : xScale * yScale);
   return Number.isFinite(area) && area > 0 ? measure("area", area, "mm2") : "The outline encloses no measurable area.";
 }

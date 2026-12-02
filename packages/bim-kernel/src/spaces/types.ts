@@ -228,6 +228,22 @@ export interface ReferenceMeasurementRegions {
   readonly regions: readonly ReferenceMeasurementRegion[];
 }
 
+export interface ReferenceAxisSpan {
+  readonly a: Vec2;
+  readonly b: Vec2;
+  readonly distanceMm: number;
+}
+
+/** Separate X/Y corrections for one stretched PDF page. Not an overlay transform or a regional scale. */
+export interface ReferenceMeasurementAxes {
+  readonly calibrationId: string;
+  readonly pageSize: Vec2;
+  readonly horizontal: ReferenceAxisSpan;
+  readonly vertical: ReferenceAxisSpan;
+  readonly mmPerXUnit: number;
+  readonly mmPerYUnit: number;
+}
+
 /** Separate evidence, not native model quantities. Page coordinates are points with y up. */
 export type ReferenceMeasurement = {
   readonly id: string;
@@ -240,8 +256,9 @@ export type ReferenceMeasurement = {
   readonly review: ReferenceMeasurementReview;
   readonly reviewNote?: string;
 } & (
-  | { readonly calibration: UnderlayCalibration; readonly region?: never }
-  | { readonly calibration?: never; readonly region: ReferenceMeasurementRegion }
+  | { readonly calibration: UnderlayCalibration; readonly region?: never; readonly axes?: never }
+  | { readonly calibration?: never; readonly region: ReferenceMeasurementRegion; readonly axes?: never }
+  | { readonly calibration?: never; readonly region?: never; readonly axes: ReferenceMeasurementAxes }
 );
 
 export interface UnderlayCalibration {
@@ -269,6 +286,7 @@ export interface DrawingUnderlay extends SpatialElementBase {
   readonly referenceMeasurements?: readonly ReferenceMeasurement[];
   /** Presence selects regional measurement scales, even when the last region is removed. */
   readonly referenceRegions?: ReferenceMeasurementRegions;
+  readonly referenceAxes?: ReferenceMeasurementAxes;
 }
 
 /**

@@ -956,9 +956,22 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
     topics: ["PDF", "drawings", "underlay", "takeoff", "regional scale", "mixed scales"],
   },
   {
+    name: "documents.calibrateReferenceMeasurementAxes",
+    summary: "Correct a stretched PDF page with separate known horizontal and vertical spans. Uses page axes only and does not change model tracing or mix with regional scales.",
+    signature: "calibrateReferenceMeasurementAxes(ctx: ScriptContext, input: { underlayId: string; calibrationId?: string; expectedDigest: string; pageSize: { x: number; y: number }; horizontal: { a: { x: number; y: number }; b: { x: number; y: number }; distanceMm: number }; vertical: { a: { x: number; y: number }; b: { x: number; y: number }; distanceMm: number } }): string",
+    example: layout(`${REFERENCE_PDF}
+    const axesCalibrationId = documents.calibrateReferenceMeasurementAxes(ctx, {
+      underlayId, expectedDigest: digest, pageSize: measurement.pageSize,
+      horizontal: { a: { x: 20, y: 20 }, b: { x: 120, y: 20 }, distanceMm: 5000 },
+      vertical: { a: { x: 20, y: 20 }, b: { x: 20, y: 60 }, distanceMm: 3000 },
+    });
+    documents.recordReferenceMeasurement(ctx, { underlayId, expectedDigest: digest, pageSize: measurement.pageSize, points: [{ x: 20, y: 20 }, { x: 120, y: 60 }], kind: "length", label: "Corrected diagonal", axesCalibrationId });`),
+    topics: ["PDF", "drawings", "underlay", "takeoff", "stretched scan", "independent axes"],
+  },
+  {
     name: "documents.recordReferenceMeasurement",
     summary: "Records source points from a calibrated PDF as pending evidence. Supply the verified digest, scale and page size. Points are PDF page points from the lower left. Does not add to model takeoff.",
-    signature: "recordReferenceMeasurement(ctx: ScriptContext, input: { underlayId: string; measurementId?: string; label: string; expectedDigest: string; kind: \"count\" | \"length\" | \"area\"; pageSize: { x: number; y: number }; points: { x: number; y: number }[] } & ({ expectedMmPerUnit: number; regionId?: never } | { expectedMmPerUnit?: never; regionId: string })): string",
+    signature: "recordReferenceMeasurement(ctx: ScriptContext, input: { underlayId: string; measurementId?: string; label: string; expectedDigest: string; kind: \"count\" | \"length\" | \"area\"; pageSize: { x: number; y: number }; points: { x: number; y: number }[] } & ({ expectedMmPerUnit: number; regionId?: never; axesCalibrationId?: never } | { expectedMmPerUnit?: never; regionId: string; axesCalibrationId?: never } | { expectedMmPerUnit?: never; regionId?: never; axesCalibrationId: string })): string",
     example: layout(`${REFERENCE_PDF}\n    documents.recordReferenceMeasurement(ctx, measurement);`),
     topics: ["PDF", "drawings", "underlay", "takeoff", "count", "length", "area", "record reference measurement"],
   },
@@ -2181,10 +2194,11 @@ export const KIT_RECIPES: readonly KitRecipe[] = [
       "A person opens the reference page and confirms its content digest and scale. Do not invent a hash or reuse one from a different page.",
       "Use documents.recordReferenceMeasurement with that exact digest, whole-page scale or named region id, page size and points. Page points are measured from the lower left. It remains pending.",
       "For a mixed-scale page, add verified rectangles with documents.editReferenceMeasurementRegions and measure within exactly one. Do not select a scale for an unclear or not-to-scale detail.",
+      "For a stretched (not mixed-scale) scan with known dimensions on both page axes, use documents.calibrateReferenceMeasurementAxes and pass its id as axesCalibrationId rather than passing a scalar.",
       "Use documents.reviewReferenceMeasurement to accept verified current evidence or omit it with a reason. Run and check the preview and wait for approval before applying.",
       "documents.takeoffSchedule creates the standard model takeoff. In its Quantity handoff dialog a person can compare selected rows and download the quantity-only snapshot.",
     ],
-    uses: ["documents.editReferenceMeasurementRegions", "documents.recordReferenceMeasurement", "documents.reviewReferenceMeasurement", "documents.takeoffSchedule"],
+    uses: ["documents.editReferenceMeasurementRegions", "documents.calibrateReferenceMeasurementAxes", "documents.recordReferenceMeasurement", "documents.reviewReferenceMeasurement", "documents.takeoffSchedule"],
     topics: ["takeoff", "PDF", "quantity", "handoff", "reference measurement", "preflight"],
     example: layout('    documents.takeoffSchedule(ctx, { name: "Quantity handoff" });'),
   },

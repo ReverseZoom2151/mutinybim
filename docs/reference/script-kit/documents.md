@@ -31,6 +31,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`documents.schedule`](#documentsschedule): A schedule view; returns its id.
 - [`documents.takeoffSchedule`](#documentstakeoffschedule): Creates the standard takeoff schedule and returns its view id.
 - [`documents.editReferenceMeasurementRegions`](#documentseditreferencemeasurementregions): Add a named rectangular PDF measurement region or remove it while preserving its historical evidence.
+- [`documents.calibrateReferenceMeasurementAxes`](#documentscalibratereferencemeasurementaxes): Correct a stretched PDF page with separate known horizontal and vertical spans.
 - [`documents.recordReferenceMeasurement`](#documentsrecordreferencemeasurement): Records source points from a calibrated PDF as pending evidence.
 - [`documents.reviewReferenceMeasurement`](#documentsreviewreferencemeasurement): Accept, omit, or reopen a reference PDF measurement with a reason.
 - [`documents.tag`](#documentstag): A tag on one element in a plan view (its mark, size or the right text for its kind), with a leader, optional segment attachment fraction (`anchorT`) / `anchorPoint` avoiding inline codes, and optional `showDetailRef` (`SEE DETAIL X/P-501`); returns the tag's id.
@@ -819,12 +820,54 @@ export default defineScript({
 
 </details>
 
+## documents.calibrateReferenceMeasurementAxes
+
+Correct a stretched PDF page with separate known horizontal and vertical spans. Uses page axes only and does not change model tracing or mix with regional scales.
+
+```ts
+calibrateReferenceMeasurementAxes(ctx: ScriptContext, input: { underlayId: string; calibrationId?: string; expectedDigest: string; pageSize: { x: number; y: number }; horizontal: { a: { x: number; y: number }; b: { x: number; y: number }; distanceMm: number }; vertical: { a: { x: number; y: number }; b: { x: number; y: number }; distanceMm: number } }): string
+```
+
+Topics: PDF, drawings, underlay, takeoff, stretched scan, independent axes
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    // Synthetic demonstration. Use the actual verified source and calibration on a project.
+    const levelId = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Reference demo level", elevation: units.mm(0) });
+    const underlayId = ctx.id("reference");
+    const digest = "sha256:" + "0".repeat(64);
+    ctx.edit({ type: "place_underlay", underlayId, levelId, source: { format: "pdf", provider: "example.synthetic", ref: "reference-quantity", name: "Synthetic reference", page: 1, sourceDigest: digest } });
+    ctx.edit({ type: "calibrate_underlay", underlayId, expectedDigest: digest, calibration: { method: "two_points", a: { x: 20, y: 20 }, b: { x: 120, y: 20 }, distanceMm: 5000 } });
+    const measurement = {
+      underlayId, label: "Reference wall", kind: "length" as const,
+      expectedDigest: digest, expectedMmPerUnit: 50,
+      pageSize: { x: 250, y: 150 }, points: [{ x: 20, y: 20 }, { x: 120, y: 20 }],
+    };
+    const axesCalibrationId = documents.calibrateReferenceMeasurementAxes(ctx, {
+      underlayId, expectedDigest: digest, pageSize: measurement.pageSize,
+      horizontal: { a: { x: 20, y: 20 }, b: { x: 120, y: 20 }, distanceMm: 5000 },
+      vertical: { a: { x: 20, y: 20 }, b: { x: 20, y: 60 }, distanceMm: 3000 },
+    });
+    documents.recordReferenceMeasurement(ctx, { underlayId, expectedDigest: digest, pageSize: measurement.pageSize, points: [{ x: 20, y: 20 }, { x: 120, y: 60 }], kind: "length", label: "Corrected diagonal", axesCalibrationId });
+  },
+});
+```
+
+</details>
+
 ## documents.recordReferenceMeasurement
 
 Records source points from a calibrated PDF as pending evidence. Supply the verified digest, scale and page size. Points are PDF page points from the lower left. Does not add to model takeoff.
 
 ```ts
-recordReferenceMeasurement(ctx: ScriptContext, input: { underlayId: string; measurementId?: string; label: string; expectedDigest: string; kind: "count" | "length" | "area"; pageSize: { x: number; y: number }; points: { x: number; y: number }[] } & ({ expectedMmPerUnit: number; regionId?: never } | { expectedMmPerUnit?: never; regionId: string })): string
+recordReferenceMeasurement(ctx: ScriptContext, input: { underlayId: string; measurementId?: string; label: string; expectedDigest: string; kind: "count" | "length" | "area"; pageSize: { x: number; y: number }; points: { x: number; y: number }[] } & ({ expectedMmPerUnit: number; regionId?: never; axesCalibrationId?: never } | { expectedMmPerUnit?: never; regionId: string; axesCalibrationId?: never } | { expectedMmPerUnit?: never; regionId?: never; axesCalibrationId: string })): string
 ```
 
 Topics: PDF, drawings, underlay, takeoff, count, length, area, record reference measurement

@@ -24,8 +24,14 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
     name: "quantity-handoff",
     title: "Quantity handoff with PDF reference evidence",
-    builds: "A model wall, a takeoff schedule and count, length and area from a synthetic calibrated PDF page. The length is reviewed and the other measurements stay pending.",
+    builds: "A model wall, a takeoff schedule and count, length and area from two calibrated regions on a synthetic PDF page. The floor-plan length is reviewed and the other measurements stay pending.",
     topics: ["quantities", "takeoff", "handoff", "PDF", "reference measurement", "review"],
+  },
+  {
+    name: "pdf-axis-correction",
+    title: "Independent X/Y calibration of a stretched PDF",
+    builds: "Two known spans correct width and height independently. A stretched rectangle gives the diagonal and area of the same four-metre square.",
+    topics: ["PDF", "independent axes", "scan", "takeoff", "reference measurement"],
   },
   {
     name: "small-office",

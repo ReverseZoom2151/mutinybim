@@ -24,6 +24,7 @@ import {
   enlargedPlanCommands,
   formScheduleKinds,
   frameForViewport,
+  referenceAxesKey,
   referenceRegionKey,
   isAxisAlignedRectPolygon,
   isBoundFormKind,
@@ -1171,13 +1172,22 @@ export const documents = {
   },
   /** Records source geometry from a calibrated, pinned PDF. It stays pending until reviewed. */
   recordReferenceMeasurement(ctx: ScriptContext, input:
-    Omit<Extract<Command, { type: "record_reference_measurement" }>, "type" | "measurementId" | "expectedRegionKey" | "expectedMmPerUnit"> &
+    Omit<Extract<Command, { type: "record_reference_measurement" }>, "type" | "measurementId" | "expectedRegionKey" | "expectedAxesKey" | "expectedMmPerUnit"> &
     { readonly measurementId?: string } &
-    ({ readonly expectedMmPerUnit: number; readonly regionId?: never } | { readonly expectedMmPerUnit?: never; readonly regionId: string })
+    ({ readonly expectedMmPerUnit: number; readonly regionId?: never; readonly axesCalibrationId?: never } |
+     { readonly expectedMmPerUnit?: never; readonly regionId: string; readonly axesCalibrationId?: never } |
+     { readonly expectedMmPerUnit?: never; readonly regionId?: never; readonly axesCalibrationId: string })
   ): string {
     const measurementId = input.measurementId ?? ctx.id("measurement");
-    const { regionId, expectedMmPerUnit, ...base } = input;
-    if (regionId !== undefined) {
+    const { regionId, axesCalibrationId, expectedMmPerUnit, ...base } = input;
+    if (axesCalibrationId !== undefined) {
+      const axes = onWorking(ctx, "documents.recordReferenceMeasurement", (model) => {
+        const underlay = model.elements[input.underlayId];
+        return underlay?.kind === "drawing_underlay" ? underlay.referenceAxes : undefined;
+      });
+      if (!axes || axes.calibrationId !== axesCalibrationId) throw new ScriptRunError("The chosen X/Y calibration isn't on this underlay.");
+      ctx.edit({ ...base, type: "record_reference_measurement", measurementId, expectedAxesKey: referenceAxesKey(axes) });
+    } else if (regionId !== undefined) {
       const region = onWorking(ctx, "documents.recordReferenceMeasurement", (model) => {
         const underlay = model.elements[input.underlayId];
         return underlay?.kind === "drawing_underlay" ? underlay.referenceRegions?.regions.find((r) => r.id === regionId) : undefined;
@@ -1192,6 +1202,12 @@ export const documents = {
   /** Adds or removes an explicitly calibrated rectangle on one verified PDF page. */
   editReferenceMeasurementRegions(ctx: ScriptContext, input: Omit<Extract<Command, { type: "edit_reference_measurement_regions" }>, "type">): void {
     ctx.edit({ ...input, type: "edit_reference_measurement_regions" });
+  },
+  /** Explicitly corrects separate page axes from known horizontal and vertical spans. */
+  calibrateReferenceMeasurementAxes(ctx: ScriptContext, input: Omit<Extract<Command, { type: "calibrate_reference_measurement_axes" }>, "type" | "calibrationId"> & { readonly calibrationId?: string }): string {
+    const calibrationId = input.calibrationId ?? ctx.id("pdf-axes");
+    ctx.edit({ ...input, type: "calibrate_reference_measurement_axes", calibrationId });
+    return calibrationId;
   },
   /** Reviews a measurement. Accept only with the current source digest verified by the host. */
   reviewReferenceMeasurement(ctx: ScriptContext, input: Omit<Extract<Command, { type: "review_reference_measurement" }>, "type">): void {
