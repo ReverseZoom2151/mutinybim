@@ -77,3 +77,6 @@ esbuild. They are installed by npm and are not copied into this repository.
 Their licenses are in their packages. THIRD_PARTY_LICENSES.md lists every
 runtime and tooling dependency with its version, license and source, and
 names any reviewed exception.
+
+fflate (used unmodified to package offline BCF review exports)
+  Licensed under the MIT License. Source: https://github.com/101arrowz/fflate
