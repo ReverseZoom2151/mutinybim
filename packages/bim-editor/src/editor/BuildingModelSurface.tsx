@@ -1137,6 +1137,10 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
       return 'The open model or branch changed. Close this draft and attach the selection again.'
     return checkAssistantSelection(receipt, assistantProjectId, shown)?.message ?? null
   }
+  const reviewChannelIsCurrent = useCallback((channel: BranchChannel, modelId: string) => {
+    const session = sessionRef.current
+    return socketLive && session?.syncChannel() === channel && session.confirmedModel()?.modelId === modelId
+  }, [socketLive])
   const versions = useVersions({ channel: syncChannel, connected: socketLive, projectId, modelId: authorityModelId })
   const versionEntries = versions.state.status === 'ready' ? versions.state.entries : null
   const [historyDialog, setHistoryDialog] = useState<'versions' | 'responsibilities' | 'change_orders' | 'propose_merge' | 'copies' | null>(null)
@@ -5338,6 +5342,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
           {...(selection?.kind === 'authored' && selection.element.kind === 'wall' ? {
             playback: { wallId: selection.element.id, connected: socketLive, historySupported: syncChannel?.revisionReadsAvailable() ?? false, confirmedHead: readConfirmedHead },
           } : {})}
+          reviewChannelIsCurrent={reviewChannelIsCurrent}
         />
       ) : null}
       {historyDialog === 'responsibilities' && model ? (

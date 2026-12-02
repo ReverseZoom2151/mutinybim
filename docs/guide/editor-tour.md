@@ -251,6 +251,15 @@ head. If the history is unavailable, the panel says why instead of showing the
 live wall. View-only reviewers can use playback where the server supports
 revision history.
 
+**Your version catch-up.** In a host that enables personal review progress,
+mark the newest named saved version you have reviewed. Versions shows how
+many newer named revisions exist and can take you to the first one. This is
+your progress for this project and model or branch, not a model approval or a
+review mark for anyone else. If the marked version is gone, Versions asks you
+to mark a new one instead of guessing how much changed. In the bundled
+signed-in web app the marker is kept only for the life of the tab and is lost
+on reload.
+
 ## Keys
 
 These are the keys the tooltips name.

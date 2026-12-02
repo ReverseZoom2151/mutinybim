@@ -167,6 +167,8 @@ export interface EditorHostCapabilities {
   readonly requireWriteGrant?: boolean;
   /** True only when the host exposes the local dev proposal queue endpoint (/api/dev/proposals). */
   readonly devProposalQueue?: boolean;
+  /** Private review progress is available only when the host authenticated this specific person. */
+  readonly reviewerProgress?: "tab" | "account";
   /** Plain name of the host, in messages ("this computer", the embedding app's name). */
   readonly hostName: string;
   /** Where a person connects storage or an AI, in words ("Settings › Integrations"); null when the host has no such place. */
