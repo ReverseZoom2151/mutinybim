@@ -1,4 +1,4 @@
-import { STORYBOOK_CHANGE_NOTE_KEY, decisionImpactsFor, directTouchedIdsOf, executeCommand, linkedDetailImpacts, withUpgradePolicy, type ModelState } from "@permitzip/bim-kernel";
+import { STORYBOOK_CHANGE_NOTE_KEY, decisionImpactsFor, directTouchedIdsOf, executeCommand, linkedDetailImpacts, partsOfChangedTypes, withUpgradePolicy, type ModelState } from "@permitzip/bim-kernel";
 import type { ScriptManifest, ScriptValue } from "@permitzip/bim-library";
 import { runScript, type RunScriptInput } from "./context";
 import type { ScriptDefinition } from "./define";
@@ -167,9 +167,11 @@ export function analyzeScriptOutputImpacts(beforeModel: ModelState, output: Scri
   }
 
   const touched = [...modifiedOrDeleted];
+  // A shared part type's edit reaches every placed part of that type, and the decisions on them.
+  const governed = [...touched, ...partsOfChangedTypes(beforeModel, head, touched).filter((id) => !modifiedOrDeleted.has(id))];
   const decisionImpacts: ScriptDecisionImpact[] =
     touched.length > 0
-      ? decisionImpactsFor(beforeModel, touched).map((d) => {
+      ? decisionImpactsFor(beforeModel, governed).map((d) => {
           const supersededBy = supersededInRun.get(d.id);
           return {
             id: d.id,
