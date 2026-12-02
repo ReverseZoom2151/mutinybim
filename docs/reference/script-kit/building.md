@@ -9,6 +9,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.walls`](#buildingwalls): Walls along the points, one per leg; `closed` joins the last point to the first.
 - [`building.wall`](#buildingwall): One wall from `from` to `to`; returns its id. `height`, `top` and `base` as for building.walls: a partition run to the ceiling, an exterior wall up to the structure above.
 - [`building.floor`](#buildingfloor): A floor or structural deck slab with this outline (and optional stairwell/atrium `holes`, one-way `spanDirectionDeg`, live-load `occupancy`, `classId`, and `material`); returns its id.
+- [`building.slabThroughOpening`](#buildingslabthroughopening): Preview one axis-aligned rectangular through-opening wholly inside an existing flat, area-placed native slab.
 - [`building.roof`](#buildingroof): A flat, single-slope shed, two-slope gable, or four-slope hip roof (`architecture.roof`) with optional `form`, `slopeRise`, `slopeDirectionDeg`, `baseOffset`, and `material`; returns its id.
 - [`building.stair`](#buildingstair): A stair (`architecture.stair`) supporting straight runs, 90° L-shape, and 180° U-shape switchbacks with landings; returns its id.
 - [`building.railing`](#buildingrailing): A guardrail or handrail (`architecture.railing` → `IfcRailing`) along a straight run or multi-segment polyline (`glass`, `picket`, `cable`, `horizontal_bar`, or `solid`, default 42" IBC commercial height); returns its id.
@@ -124,6 +125,42 @@ export default defineScript({
   parameters: {},
   run(ctx) {
     building.floor(ctx, { level: "L2", points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(30), y: units.ft(0) }, { x: units.ft(30), y: units.ft(20) }, { x: units.ft(0), y: units.ft(20) }], thickness: units.in(6), classId: "struct.floor_deck", spanDirectionDeg: 90, occupancy: "office_space", material: "architecture.concrete_slab" });
+  },
+});
+```
+
+</details>
+
+## building.slabThroughOpening
+
+Preview one axis-aligned rectangular through-opening wholly inside an existing flat, area-placed native slab. Give opposite plan corners. The native placement command rejects touching the edge or another hole and preserves the outline, level, thickness and prior holes. A complete snapshot is needed to check other record changes and nearby surface-bound elements that may rely on this part of the slab. For mode 'stage', supply the revision and slab version from the preview; even a staged result still needs the ordinary script approval to land. This checks modeled geometry only, not structure or code.
+
+```ts
+slabThroughOpening(ctx: ScriptContext, spec: SlabOpeningSpec): SlabOpeningResult
+```
+
+Topics: slab, through opening, stairwell, hole, preview
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["slab"] },
+  parameters: {},
+  run(ctx) {
+    const pt = (x: number, y: number) => ({ x: units.mm(x), y: units.mm(y) });
+    const level = building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+    const slab = building.floor(ctx, { level, thickness: units.mm(200),
+      points: [pt(0, 0), pt(6000, 0), pt(6000, 5000), pt(0, 5000)] });
+    const opening = { slab, from: pt(2000, 2000), to: pt(3000, 3500) };
+    const preview = building.slabThroughOpening(ctx, opening);
+    ctx.report("Proposed 1.5 m² opening", preview);
+    // On a real model review the preview first. The staged command still needs approval to land.
+    if (preview.status === "preview") building.slabThroughOpening(ctx, {
+      ...opening, mode: "stage", expectedRevision: preview.revision, expectedSlabVersion: preview.slabVersion,
+    });
   },
 });
 ```

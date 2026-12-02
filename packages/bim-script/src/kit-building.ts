@@ -44,7 +44,10 @@ import { measure, measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { existingLevel, levelOf } from "./levels";
 import { ScriptReadError } from "./slice";
+import { slabThroughOpening } from "./slab-opening";
 import { hasSliceFeature, onWorking, onWorkingIfAny } from "./working";
+
+export type { SlabOpeningResult, SlabOpeningSpec } from "./slab-opening";
 
 /**
  * `building` and `equipment`: the kit's helpers for the building and what
@@ -840,6 +843,8 @@ export const building = {
     ctx.edit(command);
     return command.elementId;
   },
+  /** Preview a native slab through-opening, or stage it for the ordinary script approval flow. */
+  slabThroughOpening,
   /** A flat, single-slope shed, two-slope gable, or four-slope hip roof (`architecture.roof`); returns its id. */
   roof(
     ctx: ScriptContext,

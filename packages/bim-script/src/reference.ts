@@ -805,6 +805,11 @@ export interface OpeningSpec { wall: string; along: Measure; width?: Measure; he
 export interface DoorSpec extends OpeningSpec { operation?: DoorOperation; hinge?: "left" | "right"; swing?: DoorSwing; handing?: DoorHanding; fireRating?: string }
 export interface WindowSpec extends OpeningSpec { partitioning?: WindowPartitioning }
 export interface PlacedPart { readonly id: string; connector(connectorId: string): RouteEnd }
+export type SlabOpeningSpec = { readonly slab: string; readonly from: PlanPoint; readonly to: PlanPoint } & (
+  { readonly mode?: "preview" } | { readonly mode: "stage"; readonly expectedRevision: number; readonly expectedSlabVersion: number });
+export type SlabOpeningResult = { readonly slabId: string; readonly revision: number } & (
+  { readonly status: "preview" | "staged"; readonly slabVersion: number; readonly levelId: string; readonly outline: readonly PlanPoint[]; readonly area: Measure; readonly existingHoles: number; readonly changedIds: readonly string[] } |
+  { readonly status: "refused"; readonly reason: string; readonly affectedIds?: readonly string[] });
 export type SystemLinePattern = "solid" | "dashed" | "dotted" | "dash_dot" | "dash_dot_dot" | "dash_dot_dot_dot" | "long_dash";
 export type SystemLineWeight = "thin" | "medium" | "wide" | "heavy";
 export interface CategoryOverrideSpec {
