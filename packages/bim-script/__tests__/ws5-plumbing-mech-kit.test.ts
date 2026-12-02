@@ -13,12 +13,14 @@ import path from "node:path";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { SERVER_FEATURES } from "@permitzip/bim-sync";
 import {
+  builtinPartType,
   DEFAULT_SETTINGS,
   executeCommand,
   withUpgradePolicy,
   type MepSystem,
   type ModelState,
   type PartInstance,
+  type PartTypeDefinition,
   type Revision,
   type RunSegment,
 } from "@permitzip/bim-kernel";
@@ -662,6 +664,105 @@ describe("plumbing.connectCombustionVent intake start (#287)", () => {
     expect(result.ok ? "ok" : result.message).toBe("ok");
     const wh = heaterOf(model);
     expect(clearanceFindings(model).filter((f) => f.elementIds.includes(wh.id))).toEqual([]);
+  });
+
+  describe("exhaust on a heater with no flue collar", () => {
+    /** A model with WH-1: the built-in tank heater with its flue collar taken off (and, with `topZone: false`, its top clearance too). */
+    function collarlessHeaterModel(modelId: string, opts: { readonly topZone: boolean }): ModelState {
+      const tank = builtinPartType(TANK)?.definition;
+      if (!tank) throw new Error("tank heater missing from the library");
+      const partType: PartTypeDefinition = {
+        ...tank,
+        familyName: "Test collar-less heater",
+        connectors: tank.connectors.filter((c) => c.id !== "flue"),
+        clearances: (tank.clearances ?? []).filter((z) => opts.topZone || z.face !== "top"),
+      };
+      expect(partType.connectors.some((c) => /flue|exhaust|vent|intake|combustion/i.test(c.id))).toBe(false);
+      let model = emptyModel(modelId);
+      withUpgradePolicy(
+        () => true,
+        () => {
+          const res = executeCommand(model, { type: "place_part", partId: "wh-1", typeId: "test:collarless-heater", partType, levelId: "L1", position: { x: 8 * 304.8, y: 8 * 304.8 }, mark: "WH-1" });
+          if (!res.ok) throw new Error(res.error.message);
+          model = res.model;
+        },
+      );
+      return model;
+    }
+
+    function ventOn(spec: Partial<Parameters<typeof plumbing.connectCombustionVent>[1]>): ScriptDefinition {
+      return defineScript({
+        kind: "layout",
+        parameters: {},
+        reads: { levels: true, kinds: ["part"] },
+        run(ctx) {
+          plumbing.connectCombustionVent(ctx, {
+            equipment: "wh-1",
+            level: "L1",
+            termination: { x: units.ft(8), y: units.ft(14), height: units.ft(14) },
+            exhaust: { diameter: units.in(4), material: "pvc" },
+            ...spec,
+          });
+        },
+      });
+    }
+
+    function openEnd(model: ModelState, systemId: string): { x: number; y: number; z: number } {
+      const ends = Object.values(model.elements)
+        .filter((e): e is RunSegment => e.kind === "run_segment" && e.systemId === systemId)
+        .flatMap((s) => [s.start, s.end]);
+      expect(ends.length).toBeGreaterThan(0);
+      return ends.reduce((lo, p) => (p.z < lo.z ? p : lo));
+    }
+
+    // 30 in. tank (radius 381 mm) with a 70 mm burner box on +X and a 50 mm recirculation stub on -X.
+    const TANK_TOP_MM = 1828.8;
+
+    it("starts the exhaust beside the heater, toward its termination and past the +Y service clearance, when its top clearance covers the top", async () => {
+      const { result, model } = await execScript(collarlessHeaterModel("cv-ex-top", { topZone: true }), ventOn({}));
+      expect(result.ok ? "ok" : result.message).toBe("ok");
+      expect(clearanceFindings(model)).toEqual([]);
+      const wh = heaterOf(model);
+      const open = openEnd(model, "flue-1");
+      // The termination is 6 ft to +Y: past the tank's radius (15 in.) and the 24 in. burner service zone on +Y.
+      expect(open.y - wh.position.y).toBeGreaterThan(39 * 25.4);
+      expect(Math.abs(open.x - wh.position.x)).toBeLessThan(1);
+      expect(open.z).toBeCloseTo(TANK_TOP_MM, 0);
+    });
+
+    it("starts both a collar-less exhaust and intake clear of the heater's clearances, apart from each other", async () => {
+      const { result, model } = await execScript(collarlessHeaterModel("cv-ex-both", { topZone: true }), ventOn({ intake: true }));
+      expect(result.ok ? "ok" : result.message).toBe("ok");
+      expect(clearanceFindings(model)).toEqual([]);
+      const wh = heaterOf(model);
+      const exhaust = openEnd(model, "flue-1");
+      const intake = openEnd(model, "comb-air-1");
+      expect(exhaust.y - wh.position.y).toBeGreaterThan(39 * 25.4);
+      expect(intake.x - wh.position.x).toBeGreaterThan(381);
+    });
+
+    it("starts the exhaust on the side away from the intake's default side when its termination is straight above the heater", async () => {
+      const overhead = { x: units.ft(8), y: units.ft(8), height: units.ft(14) };
+      const { result, model } = await execScript(collarlessHeaterModel("cv-ex-over", { topZone: true }), ventOn({ termination: overhead }));
+      expect(result.ok ? "ok" : result.message).toBe("ok");
+      expect(clearanceFindings(model)).toEqual([]);
+      const wh = heaterOf(model);
+      const exhaust = openEnd(model, "flue-1");
+      // An intake would take +X (its default offset); the exhaust takes -X, past the tank and its -X stub (431 mm from the centre).
+      expect(wh.position.x - exhaust.x).toBeGreaterThan(431);
+      expect(Math.abs(exhaust.y - wh.position.y)).toBeLessThan(1);
+    });
+
+    it("keeps the exhaust on the heater's top centre when no clearance zone covers the top", async () => {
+      const { result, model } = await execScript(collarlessHeaterModel("cv-ex-open", { topZone: false }), ventOn({}));
+      expect(result.ok ? "ok" : result.message).toBe("ok");
+      expect(clearanceFindings(model)).toEqual([]);
+      const wh = heaterOf(model);
+      const open = openEnd(model, "flue-1");
+      expect(open.x).toBeCloseTo(wh.position.x, 0);
+      expect(open.y).toBeCloseTo(wh.position.y, 0);
+      expect(open.z).toBeCloseTo(TANK_TOP_MM, 0);
+    });
   });
 });
 

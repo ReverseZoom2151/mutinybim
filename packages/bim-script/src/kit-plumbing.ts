@@ -668,7 +668,9 @@ export interface CombustionVentBranchSpec {
   /**
    * Where the open end starts, for equipment without this branch's connector (`height` above `level`,
    * default the equipment's top). Without it, an intake starts beside the equipment, on the side of its
-   * termination offset, clear of the equipment and its clearance zones; an exhaust starts on its top.
+   * termination offset, clear of the equipment and its clearance zones; an exhaust starts on its top, or,
+   * when a clearance zone covers the top, beside the equipment toward its termination, clear the same way
+   * (away from the intake when the termination is straight above).
    */
   readonly start?: { readonly x: Measure; readonly y: Measure; readonly height?: Measure };
   readonly riseStyle?: "vertical" | "45" | "60" | "22.5";
@@ -969,21 +971,49 @@ function equipmentTopPointMm(model: ModelState, part: PartInstance): { x: number
   return { x: part.position.x, y: part.position.y, zAboveLevel: part.offsetMm + heightMm };
 }
 
-/** Something a collar-less intake must start clear of: a plan outline (world mm) and its height band above the level. */
+/** Something a collar-less vent must start clear of: a plan outline (world mm), its height band above the level, and whether it is a clearance zone (else the part's body). */
 interface PlanObstacle {
   readonly corners: readonly { readonly x: number; readonly y: number }[];
   readonly bottomMm: number;
   readonly topMm: number;
+  readonly zone: boolean;
 }
 
 /** The part's body (all heights) and every clearance zone the checks read, with heights measured from `levelId`. */
 function equipmentObstaclesMm(model: ModelState, part: PartInstance, levelId: string): PlanObstacle[] {
   const out: PlanObstacle[] = [];
   const pt = model.elements[part.typeId];
-  if (pt?.kind === "part_type") out.push({ corners: partFootprint(pt, part), bottomMm: -Infinity, topMm: Infinity });
+  if (pt?.kind === "part_type") out.push({ corners: partFootprint(pt, part), bottomMm: -Infinity, topMm: Infinity, zone: false });
   const levelMm = levelElevationMm(model, levelId);
-  for (const z of partClearances(model, part)) out.push({ corners: z.corners, bottomMm: z.bottomMm - levelMm, topMm: z.topMm - levelMm });
+  for (const z of partClearances(model, part)) out.push({ corners: z.corners, bottomMm: z.bottomMm - levelMm, topMm: z.topMm - levelMm, zone: true });
   return out;
+}
+
+/** Whether a riser of `radiusMm` at plan point `at`, spanning `zLoMm..zHiMm`, would stand in any of the clearance zones. */
+function zoneCoversRiserMm(
+  at: { readonly x: number; readonly y: number },
+  obstacles: readonly PlanObstacle[],
+  radiusMm: number,
+  zLoMm: number,
+  zHiMm: number,
+): boolean {
+  for (const o of obstacles) {
+    if (!o.zone || !(o.bottomMm < zHiMm + radiusMm && o.topMm > zLoMm - radiusMm)) continue;
+    let inside = false;
+    let nearest = Infinity;
+    for (let i = 0, j = o.corners.length - 1; i < o.corners.length; j = i++) {
+      const a = o.corners[i];
+      const b = o.corners[j];
+      if (!a || !b) continue;
+      if (a.y > at.y !== b.y > at.y && at.x < ((b.x - a.x) * (at.y - a.y)) / (b.y - a.y) + a.x) inside = !inside;
+      const ex = b.x - a.x;
+      const ey = b.y - a.y;
+      const t = Math.max(0, Math.min(1, ((at.x - a.x) * ex + (at.y - a.y) * ey) / (ex * ex + ey * ey || 1)));
+      nearest = Math.min(nearest, Math.hypot(at.x - (a.x + ex * t), at.y - (a.y + ey * t)));
+    }
+    if (inside || nearest < radiusMm) return true;
+  }
+  return false;
 }
 
 /** Gap kept between a collar-less intake and the nearest obstacle beyond its own radius. */
@@ -2221,6 +2251,20 @@ export const plumbing = {
       };
     });
 
+    // The side a collar-less intake starts on: from the flue's termination toward the intake's (+X when they coincide).
+    // A collar-less exhaust that has to leave the top, with its termination straight above, starts on the other side.
+    const intakeSide = ((): { x: number; y: number } => {
+      const b = resolved.intakeSpec;
+      const dx = b?.termination
+        ? lengthMm(b.termination.x, "Termination x") - lengthMm(spec.termination.x, "Termination x")
+        : lengthMm(b?.offset?.x ?? { kind: "length", value: (2 * MM_PER_FT) / 1000 }, "Intake offset x");
+      const dy = b?.termination
+        ? lengthMm(b.termination.y, "Termination y") - lengthMm(spec.termination.y, "Termination y")
+        : lengthMm(b?.offset?.y ?? { kind: "length", value: 0 }, "Intake offset y");
+      const d = Math.hypot(dx, dy);
+      return d > 1 ? { x: dx / d, y: dy / d } : { x: 1, y: 0 };
+    })();
+
     const routeBranch = (
       branch: CombustionVentBranchSpec | undefined,
       isIntake: boolean,
@@ -2264,15 +2308,22 @@ export const plumbing = {
       if (!anchorPt && branch?.start) {
         startXMm = lengthMm(branch.start.x, `${which}.start x`);
         startYMm = lengthMm(branch.start.y, `${which}.start y`);
-      } else if (!anchorPt && isIntake) {
-        // No intake collar: start beside the equipment, on the side the intake terminates (its offset from the flue, +X by default), clear of its body and clearance zones.
-        const dx = lengthMm(termX, "Termination x") - lengthMm(spec.termination.x, "Termination x");
-        const dy = lengthMm(termY, "Termination y") - lengthMm(spec.termination.y, "Termination y");
-        const d = Math.hypot(dx, dy);
-        const dir = d > 1 ? { x: dx / d, y: dy / d } : { x: 1, y: 0 };
-        const beside = besideEquipmentMm(resolved.partPosition, dir, resolved.obstacles, runRadiusMm(size), startZMm, lengthMm(horizHeight, "Intake height"));
-        startXMm = beside.x;
-        startYMm = beside.y;
+      } else if (!anchorPt) {
+        // No collar: an intake starts beside the equipment, on the side it terminates (+X by default). An exhaust keeps the
+        // top unless a clearance zone (the top clearance to combustibles) covers its riser there; then it starts beside the
+        // equipment toward its termination, so its run keeps the plan line it had from the top (away from the intake when
+        // the termination is straight above). Either way the open end clears the body and every zone it passes.
+        const radius = runRadiusMm(size);
+        const zHiMm = lengthMm(horizHeight, `${which} height`);
+        if (isIntake || zoneCoversRiserMm(resolved.top, resolved.obstacles, radius, startZMm, zHiMm)) {
+          const ex = lengthMm(termX, "Termination x") - resolved.partPosition.x;
+          const ey = lengthMm(termY, "Termination y") - resolved.partPosition.y;
+          const toTerm = Math.hypot(ex, ey);
+          const dir = isIntake ? intakeSide : toTerm > 1 ? { x: ex / toTerm, y: ey / toTerm } : { x: -intakeSide.x, y: -intakeSide.y };
+          const beside = besideEquipmentMm(resolved.partPosition, dir, resolved.obstacles, radius, startZMm, zHiMm);
+          startXMm = beside.x;
+          startYMm = beside.y;
+        }
       }
       const startX = measureMm(startXMm);
       const startY = measureMm(startYMm);
