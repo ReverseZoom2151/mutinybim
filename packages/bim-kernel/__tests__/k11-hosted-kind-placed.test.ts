@@ -22,6 +22,7 @@ import {
   firstIssueAfter,
   freezeElements,
   KERNEL_ELEMENT_KINDS,
+  lengthText,
   recomputeDerived,
   validateModel,
   type BimElement,
@@ -90,7 +91,7 @@ describe("k11 hostedBy.placement places and checks any hosted kind", () => {
     withPackSet(HYDRONIC, () => {
       const nearEnd = recomputeDerived(withDamper(base, duct.id, 100)).model;
       const end = validateModel(nearEnd).filter((i) => i.elementIds.includes(asElementId("DMP-1")));
-      expect(end).toEqual([{ code: "outside_host", message: `DMP-1 is within ${base.settings.tapEndClearanceMm} mm of the end of ${duct.id}`, elementIds: ["DMP-1", duct.id] }]);
+      expect(end).toEqual([{ code: "outside_host", message: `DMP-1 is within ${lengthText(base.settings.tapEndClearanceMm)} of the end of ${duct.id}`, elementIds: ["DMP-1", duct.id] }]);
 
       const close = recomputeDerived(withDamper(base, duct.id, tap.s + 100)).model;
       const spacing = validateModel(close).filter((i) => i.code === "tap_spacing");

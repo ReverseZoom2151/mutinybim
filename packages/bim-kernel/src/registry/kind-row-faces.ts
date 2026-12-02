@@ -156,6 +156,12 @@ export interface KindSolidContext {
   readonly elements: Elements;
   /** The drawing's floor, for records that carry no elevation of their own. */
   readonly floorMm: number;
+  /**
+   * True when the body is written to a file (an IFC export): the whole body, with nothing a 3D view
+   * leaves out to stay quick or uncluttered (a record it hides behind another, faces past a view's cap).
+   * Absent: the body is for a view.
+   */
+  readonly whole?: boolean;
 }
 
 /** A record's body, or null when this one has none (a zero-length run). */

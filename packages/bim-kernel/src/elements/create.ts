@@ -3,6 +3,7 @@ import { finish, refuse, type ExecuteResult } from "../command-core";
 import { gridAxisFamily } from "../datums/rows";
 import { nextGridLabel } from "../datums/grid-labels";
 import type { ReferencePlane } from "../datums/reference-plane";
+import { lengthText, unitSystemOf } from "../display-units";
 import { roundVec } from "../geometry";
 import { REGISTRY_ID_MAX_LENGTH, REGISTRY_ID_PATTERN } from "../ids";
 import type { TrackedReader } from "../model";
@@ -549,7 +550,8 @@ function createHosted(d: Draft, c: CreateHosted): string {
   const width = c.size?.widthMm ?? starterSize?.widthMm;
   if (width === undefined) refuse("invalid_value", `Give the ${what}'s width`);
   const len = Math.hypot(line.end.x - line.start.x, line.end.y - line.start.y);
-  if (c.s - width / 2 < 0 || c.s + width / 2 > len) refuse("invalid_value", `The ${what} is ${Math.round(width)} mm wide and doesn't fit there: the wall is ${Math.round(len)} mm long. Move it along the wall or make it narrower`, [host.id]);
+  const units = unitSystemOf(d.reader.model);
+  if (c.s - width / 2 < 0 || c.s + width / 2 > len) refuse("invalid_value", `The ${what} is ${lengthText(width, units)} wide and doesn't fit there: the wall is ${lengthText(len, units)} long. Move it along the wall or make it narrower`, [host.id]);
   for (const id of hostedIds(d.reader.model.elements, host.id)) {
     const other = d.reader.model.elements[id];
     if (other?.kind !== "opening") continue;
@@ -564,7 +566,7 @@ function createHosted(d: Draft, c: CreateHosted): string {
   const sill = values[OPENING_SILL_KEY];
   if (sill !== undefined) {
     const hostName = `${words(host.kind).toLowerCase()} ${host.id}`;
-    const why = typeof sill === "number" ? openingSillProblem(what, sill, height, hostName, host.kind === "wall" ? host.height : null) : `The ${what}'s sill height is a length in mm`;
+    const why = typeof sill === "number" ? openingSillProblem(what, sill, height, hostName, host.kind === "wall" ? host.height : null, units) : `The ${what}'s sill height is a length in mm`;
     if (why) refuse("invalid_value", why, [host.id]);
   }
   const opening: Opening = {

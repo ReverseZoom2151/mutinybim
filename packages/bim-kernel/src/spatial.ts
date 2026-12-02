@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { lengthText, unitSystemOf } from "./display-units";
 import { round, roundVec } from "./geometry";
 import { viewFloorMm } from "./levels";
 import { localBounds, resolveDim, resolveGeometry, resolveSymbol, type PartTypeDefinition } from "./parts";
@@ -657,12 +658,9 @@ export function hostName(model: ModelState, host: PartHost): string {
   return slab?.kind === "slab" ? `slab ${slab.id}${slab.partition?.level ? ` on ${slab.partition.level}` : ""}` : `slab ${host.elementId} (deleted)`;
 }
 
-function inches(mm: number): string {
-  return `${Math.round((mm / 25.4) * 10) / 10}"`;
-}
-
 /** What a placed part stands on, and whether it actually sits there. */
 export function hostState(model: ModelState, part: PartInstance): HostState {
+  const len = (mm: number): string => lengthText(mm, unitSystemOf(model));
   const curbMm = part.curbMm ?? 0;
   if (part.planned !== undefined) return { status: "none", label: "Not placed yet", topMm: null, curbMm, gapMm: null };
   if (!part.host) return { status: "none", label: "No host", topMm: null, curbMm, gapMm: null };
@@ -673,15 +671,15 @@ export function hostState(model: ModelState, part: PartInstance): HostState {
     const top = hostTopMm(model, part.host);
     const expected = wallFaceFrame(wall, part.host.stationMm, part.host.side, part.host.faceOffsetMm ?? 0);
     const gap = round(Math.hypot(part.position.x - expected.position.x, part.position.y - expected.position.y));
-    if (gap > SEATED_TOLERANCE_MM) return { status: "floating", label: `${inches(gap)} off ${name}`, topMm: top, curbMm, gapMm: gap };
+    if (gap > SEATED_TOLERANCE_MM) return { status: "floating", label: `${len(gap)} off ${name}`, topMm: top, curbMm, gapMm: gap };
     return { status: "seated", label: `Mounted on ${name}`, topMm: top, curbMm, gapMm: gap };
   }
   const top = hostTopMm(model, part.host);
   if (top === null) return { status: "missing", label: `Its host ${name} is gone`, topMm: null, curbMm, gapMm: null };
   const gap = partBaseMm(model, part) - (top + curbMm);
-  const on = `${name}${curbMm > 0 ? ` on a ${inches(curbMm)} curb` : ""}`;
-  if (gap > SEATED_TOLERANCE_MM) return { status: "floating", label: `${inches(gap)} above ${on}`, topMm: top, curbMm, gapMm: gap };
-  if (gap < -SEATED_TOLERANCE_MM) return { status: "buried", label: `${inches(-gap)} below the top of ${on}`, topMm: top, curbMm, gapMm: gap };
+  const on = `${name}${curbMm > 0 ? ` on a ${len(curbMm)} curb` : ""}`;
+  if (gap > SEATED_TOLERANCE_MM) return { status: "floating", label: `${len(gap)} above ${on}`, topMm: top, curbMm, gapMm: gap };
+  if (gap < -SEATED_TOLERANCE_MM) return { status: "buried", label: `${len(-gap)} below the top of ${on}`, topMm: top, curbMm, gapMm: gap };
   return { status: "seated", label: `Stands on ${on}`, topMm: top, curbMm, gapMm: gap };
 }
 

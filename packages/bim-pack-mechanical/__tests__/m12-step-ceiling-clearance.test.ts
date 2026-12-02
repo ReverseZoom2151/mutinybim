@@ -49,8 +49,8 @@ describe("m12 step ceiling clearance", () => {
       const found = hits(checkRouteSpan(ceilings(), DUCT));
       expect(found.map((h) => h.hostId)).toEqual(["c-step-high", "c-step-close"]);
       expect(found.every((h) => h.ruleId === "mechanical.duct_ceiling_clearance")).toBe(true);
-      expect(found[0]?.message).toMatch(/^The ceiling at 9\.84 ft comes down through the run \(its top is at 10\.17 ft\): drop the run to 9\.68 ft or lower here$/);
-      expect(found[1]?.message).toMatch(/^The run's top is 0\.13 ft under the ceiling at 10\.3 ft; Duct clearance under ceilings keeps 0\.17 ft: drop the run to 10\.14 ft or lower here$/);
+      expect(found[0]?.message).toBe(`The ceiling at 9'-10 1/8" comes down through the run (its top is at 10'-2 1/16"): drop the run to 9'-8 1/16" or lower here`);
+      expect(found[1]?.message).toBe(`The run's top is 0'-1 9/16" under the ceiling at 10'-3 5/8"; Duct clearance under ceilings keeps 0'-2": drop the run to 10'-1 9/16" or lower here`);
     });
   });
 

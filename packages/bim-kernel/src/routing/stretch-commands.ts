@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { lengthText, unitSystemOf } from "../display-units";
 import { finish, guard, refuse, type AuthoredWrite, type ExecuteResult } from "../command-core";
 import { KernelError, TrackedReader } from "../model";
 import { draftElements } from "../store";
@@ -77,8 +78,6 @@ export function isStretchCommand(command: { type: string }): command is StretchC
   return STRETCH_COMMAND_TYPES.has(command.type);
 }
 
-const MM_PER_FT = 304.8;
-const feet = (mm: number) => `${Math.round((mm / MM_PER_FT) * 100) / 100} ft`;
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 interface Ctx {
@@ -135,9 +134,9 @@ function splitAt(ctx: Ctx, seg: RunSegment, s: number): { head: RunSegment; tail
   const total = len3(sub3(seg.end, seg.start));
   const minStraight = model.settings.minStraightMm;
   const at = Math.round(s * 1000) / 1000;
-  if (at <= 0 || at >= total) refuse("invalid_value", `The ${name} is ${feet(total)} long; split it somewhere along it, not at ${feet(at)}`, [seg.id]);
+  if (at <= 0 || at >= total) refuse("invalid_value", `The ${name} is ${lengthText(total, unitSystemOf(model))} long; split it somewhere along it, not at ${lengthText(at, unitSystemOf(model))}`, [seg.id]);
   if (at < minStraight || total - at < minStraight) {
-    refuse("min_straight_length", `Splitting the ${name} at ${feet(at)} leaves a piece shorter than ${minStraight} mm; split at least that far from each end`, [seg.id]);
+    refuse("min_straight_length", `Splitting the ${name} at ${lengthText(at, unitSystemOf(model))} leaves a piece shorter than ${lengthText(minStraight, unitSystemOf(model), { round: "up" })}; split at least that far from each end`, [seg.id]);
   }
   const u = segmentAxis(seg);
   const P = round3(add3(seg.start, scale3(u, at)));
@@ -149,7 +148,7 @@ function splitAt(ctx: Ctx, seg: RunSegment, s: number): { head: RunSegment; tail
     if (b.kind !== "run_fitting" || !b.host) continue;
     if (b.host.s <= at - clear) staying.push(b.id);
     else if (b.host.s >= at + clear) moving.push(b);
-    else refuse("outside_host", `The ${runLabel(working, b)} at ${feet(b.host.s)} is where the split goes; split clear of it or slide it first`, [b.id, seg.id]);
+    else refuse("outside_host", `The ${runLabel(working, b)} at ${lengthText(b.host.s, unitSystemOf(model))} is where the split goes; split clear of it or slide it first`, [b.id, seg.id]);
   }
   const tailId = newId(ctx, "s");
   const tail: RunSegment = {
@@ -182,10 +181,10 @@ function splitRun(model: ModelState, cmd: Extract<StretchCommand, { type: "split
   if (seg.links.end) ctx.reader.get(seg.links.end.elementId);
   const { head, tail } = splitAt(ctx, seg, cmd.atMm);
   for (const piece of [head, tail]) {
-    const room = roomForFittings(ctx.working, piece);
+    const room = roomForFittings(ctx.working, piece, unitSystemOf(model));
     if (room) refuse("min_straight_length", `Split there and the piece ${room}`, [seg.id]);
   }
-  const summary = [`Split the ${runLabel(model.elements, seg)} at ${feet(cmd.atMm)} into two pieces that keep its size and connections`];
+  const summary = [`Split the ${runLabel(model.elements, seg)} at ${lengthText(cmd.atMm, unitSystemOf(model))} into two pieces that keep its size and connections`];
   return finish(ctx.reader, ctx.working, ctx.touched, [], () => [], { summary });
 }
 
@@ -297,13 +296,13 @@ function resizeStretch(model: ModelState, cmd: Extract<StretchCommand, { type: "
     const total = len3(sub3(seg.end, seg.start));
     const from = cmd.fromMm ?? 0;
     const to = cmd.toMm ?? total;
-    if (to <= from) refuse("invalid_value", `The stretch has to end after it starts (${feet(from)} to ${feet(to)})`, [seg.id]);
+    if (to <= from) refuse("invalid_value", `The stretch has to end after it starts (${lengthText(from, unitSystemOf(model))} to ${lengthText(to, unitSystemOf(model))})`, [seg.id]);
     let stretch = seg;
     const tol = model.settings.connectorToleranceMm;
     if (from > tol) stretch = splitAt(ctx, stretch, from).tail;
     if (to < total - tol) stretch = splitAt(ctx, stretch, to - from).head;
     ids.splice(0, ids.length, stretch.id);
-    summary.push(`Split the ${runLabel(model.elements, seg)} at ${[from > tol ? feet(from) : null, to < total - tol ? feet(to) : null].filter(Boolean).join(" and ")}`);
+    summary.push(`Split the ${runLabel(model.elements, seg)} at ${[from > tol ? lengthText(from, unitSystemOf(model)) : null, to < total - tol ? lengthText(to, unitSystemOf(model)) : null].filter(Boolean).join(" and ")}`);
   }
 
   const stretch = new Set<ElementId>();
@@ -466,7 +465,7 @@ function resizeStretch(model: ModelState, cmd: Extract<StretchCommand, { type: "
   for (const id of check) {
     const el = ctx.working[id];
     if (el?.kind !== "run_segment") continue;
-    const room = roomForFittings(ctx.working, el);
+    const room = roomForFittings(ctx.working, el, unitSystemOf(model));
     if (room) refuse("min_straight_length", `The new size doesn't fit: the ${runLabel(ctx.working, el)} ${room}. Resize a longer stretch, or pick a transition with a steeper wall angle`, [el.id]);
   }
 
@@ -744,15 +743,15 @@ function tryAutoJogDrag(model: ModelState, cmd: DragCommand): ExecuteResult | nu
     if (piece?.kind !== "run_segment") continue;
     const length = len3(sub3(piece.end, piece.start));
     if (length < model.settings.minStraightMm) {
-      refuse("min_straight_length", `That would shrink the ${runLabel(ctx.working, piece)} to ${feet(length)}; the shortest straight piece is ${model.settings.minStraightMm} mm`, [piece.id]);
+      refuse("min_straight_length", `That would shrink the ${runLabel(ctx.working, piece)} to ${lengthText(length, unitSystemOf(model))}; the shortest straight piece is ${lengthText(model.settings.minStraightMm, unitSystemOf(model), { round: "up" })}`, [piece.id]);
     }
-    const room = roomForFittings(ctx.working, piece);
+    const room = roomForFittings(ctx.working, piece, unitSystemOf(model));
     if (room) refuse("min_straight_length", `That would leave the ${runLabel(ctx.working, piece)} too short: it ${room}`, [piece.id]);
   }
 
   const name = runLabel(model.elements, rawEl);
   return finish(ctx.reader, ctx.working, ctx.touched, [], () => [], {
-    summary: [`Offset the ${name} ${feet(dist)} with ${plural(blockedEnds.length, "90° jog")}`],
+    summary: [`Offset the ${name} ${lengthText(dist, unitSystemOf(model))} with ${plural(blockedEnds.length, "90° jog")}`],
   });
 }
 
@@ -790,12 +789,12 @@ function dragRun(model: ModelState, cmd: DragCommand): ExecuteResult {
     const wasLength = before?.kind === "run_segment" ? len3(sub3(before.end, before.start)) : 0;
     const length = len3(sub3(seg.end, seg.start));
     const wasFlipped = before?.kind === "run_segment" && signedLength(before, seg) <= tol;
-    if (length < model.settings.minStraightMm && (length < wasLength || wasFlipped)) refuse("min_straight_length", `That would shrink the ${runLabel(ctx.working, seg)} to ${feet(length)}; the shortest straight piece is ${model.settings.minStraightMm} mm`, [seg.id]);
-    const room = roomForFittings(ctx.working, seg);
-    if (room && before?.kind === "run_segment" && (wasFlipped || !roomForFittings(model.elements, before))) refuse("min_straight_length", `That would leave the ${runLabel(ctx.working, seg)} too short: it ${room}`, [seg.id]);
+    if (length < model.settings.minStraightMm && (length < wasLength || wasFlipped)) refuse("min_straight_length", `That would shrink the ${runLabel(ctx.working, seg)} to ${lengthText(length, unitSystemOf(model))}; the shortest straight piece is ${lengthText(model.settings.minStraightMm, unitSystemOf(model), { round: "up" })}`, [seg.id]);
+    const room = roomForFittings(ctx.working, seg, unitSystemOf(model));
+    if (room && before?.kind === "run_segment" && (wasFlipped || !roomForFittings(model.elements, before, unitSystemOf(model)))) refuse("min_straight_length", `That would leave the ${runLabel(ctx.working, seg)} too short: it ${room}`, [seg.id]);
   }
   const name = runLabel(model.elements, el);
-  const summary = [`Moved the ${cmd.grip ? `${cmd.grip} of the ` : ""}${name} ${feet(len3(d))}; what it meets followed`];
+  const summary = [`Moved the ${cmd.grip ? `${cmd.grip} of the ` : ""}${name} ${lengthText(len3(d), unitSystemOf(model))}; what it meets followed`];
   if (flipped.length > 0) summary.push(`Rerouted the ${flipped.join(" and ")} to run the other way; the elbows there turn the other way now`);
   return finish(ctx.reader, ctx.working, ctx.touched, [], () => [], { summary });
 }
@@ -847,8 +846,8 @@ export function dragLimit(model: ModelState, cmd: DragCommand): DragLimit {
     const name = runLabel(model.elements, before);
     const message =
       fit.needMm >= model.settings.minStraightMm && fit.names.length > 0
-        ? `the ${fit.names.join(" and ")} need${fit.names.length === 1 ? "s" : ""} ${feet(fit.needMm)} of the ${name}`
-        : `the ${name} can't be shorter than ${feet(need)}`;
+        ? `the ${fit.names.join(" and ")} need${fit.names.length === 1 ? "s" : ""} ${lengthText(fit.needMm, unitSystemOf(model), { round: "up" })} of the ${name}`
+        : `the ${name} can't be shorter than ${lengthText(need, unitSystemOf(model), { round: "up" })}`;
     binding = { code: "min_straight_length", message, elementIds: [seg.id] };
   }
   const at = (t: number) => round3(scale3(p3(cmd.delta.x, cmd.delta.y, cmd.delta.z), t));
