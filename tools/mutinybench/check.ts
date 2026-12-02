@@ -1223,7 +1223,7 @@ export function parseAllowance(text: string, kinds: KindSet): Allowance[] | null
   if (/^nothing\b/i.test(t)) return [];
   const out: Allowance[] = [];
   for (const piece of splitTop(t, ",").flatMap((p) => splitTop(p, " and "))) {
-    const note = /^(?:(?:up to|at most)s+)?(?:(d+)s+)?script change notes?$/.exec(stripNote(piece));
+    const note = /^(?:(?:up to|at most)\s+)?(?:(\d+)\s+)?script change notes?$/.exec(stripNote(piece));
     if (note) {
       out.push({ kind: "determination", key: "script.change_note", max: note[1] ? Number(note[1]) : null, min: 0, systems: [] });
       continue;

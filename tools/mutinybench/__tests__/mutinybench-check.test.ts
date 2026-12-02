@@ -411,4 +411,17 @@ describe("the gates of the eval method, on a small subset", () => {
     const r = result("CS-04", cs04Facts);
     expect(r.verdict).toBe("pass");
   });
+
+  test("parseAllowance handles counted script change notes", () => {
+    const kinds = new Set(["determination"]);
+    expect(parseAllowance("up to 2 script change notes", kinds)).toEqual([
+      { kind: "determination", key: "script.change_note", max: 2, min: 0, systems: [] },
+    ]);
+    expect(parseAllowance("1 script change note", kinds)).toEqual([
+      { kind: "determination", key: "script.change_note", max: 1, min: 0, systems: [] },
+    ]);
+    expect(parseAllowance("at most 3 script change notes", kinds)).toEqual([
+      { kind: "determination", key: "script.change_note", max: 3, min: 0, systems: [] },
+    ]);
+  });
 });
