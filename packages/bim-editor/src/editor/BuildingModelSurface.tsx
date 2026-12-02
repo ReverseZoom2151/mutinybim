@@ -4603,7 +4603,21 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
         <ModelFromStore store={modelStore}>{(shown) => shown && <ResponsibilitiesDialog open onOpenChange={(isOpen) => !isOpen && setHistoryDialog(null)} projectId={projectId} model={shown} />}</ModelFromStore>
       ) : null}
       {historyDialog === 'change_orders' ? (
-        <ModelFromStore store={modelStore}>{(shown) => <ChangeOrdersDialog open onOpenChange={(isOpen) => !isOpen && setHistoryDialog(null)} projectId={projectId} model={shown} channel={syncChannel} versions={versionEntries} />}</ModelFromStore>
+        <ModelFromStore store={modelStore}>{(shown) => <ChangeOrdersDialog open onOpenChange={(isOpen) => !isOpen && setHistoryDialog(null)} projectId={projectId} model={shown} channel={syncChannel} versions={versionEntries} onSelectQuantitySource={(id) => {
+          const element = currentModel()?.elements[id]
+          const session = sessionRef.current
+          if (!element || !session) {
+            toast.info('That element is not available in the current model. Use the earlier revision for evidence.')
+            return false
+          }
+          setHistoryDialog(null)
+          openItem({ kind: 'model', mode: '3d' })
+          void session.selectElement(element.id).catch((err: unknown) => {
+            console.error('[BuildingModelSurface] selecting a quantity contributor failed', { id, err })
+            toast.error('That element could not be selected in the current model.')
+          })
+          return true
+        }} />}</ModelFromStore>
       ) : null}
       {historyDialog === 'copies' && syncChannel ? (
         <CopiesDialog open onOpenChange={(isOpen) => !isOpen && setHistoryDialog(null)} projectId={projectId} ask={askCopies} />

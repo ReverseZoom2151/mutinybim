@@ -475,6 +475,19 @@ export type GraphElement = DeterminationElement | RuleElement | RequirementState
 /** How long an impact or why list is before "and N more" (product owner decision 6). */
 export const GRAPH_ANSWER_LIMIT = 5;
 
+/** The measured element accounting for part of a quantity change. */
+export interface QuantityContributor {
+  readonly elementId: string;
+  /** Amount in this row's group and unit at each end. */
+  readonly before: number;
+  readonly after: number;
+  /** An element may still exist even if it leaves this group. */
+  readonly existsBefore: boolean;
+  readonly existsAfter: boolean;
+  /** Changed hosted elements that caused this element to be remeasured. */
+  readonly changedHostedIds: readonly string[];
+}
+
 /** A quantity change a "what re-opens" answer carries ("+42 ft of 1-hour wall"). No money. */
 export interface QuantityDelta {
   /** `qto.*` measure key ("qto.length"). */
@@ -485,6 +498,8 @@ export interface QuantityDelta {
   /** bim-units code. */
   readonly unit: string;
   readonly label: string;
+  /** Included only when the caller asks for a quantity explanation. */
+  readonly contributors?: readonly QuantityContributor[];
 }
 
 export interface RankedItem {
