@@ -90,7 +90,9 @@ describe("core reads see circuits (#302)", () => {
   it("the reference's worked example lists the devices on each circuit of LP-1 through ctx.model, changing nothing", async () => {
     const recipe = KIT_RECIPES.find((r) => r.name === "What is on each circuit of a panel");
     if (!recipe) throw new Error("no recipe");
-    const answer = await call("bim_run_script", { model_id: "er", script: { source: recipe.example, reads: declaredReads(recipe.example) } });
+    const reads = declaredReads(recipe.example);
+    expect(reads.kinds).toContain("service_catalog");
+    const answer = await call("bim_run_script", { model_id: "er", script: { source: recipe.example, reads } });
     expect(answer).toMatchObject({ status: "reported", nothing_changed: true });
     const [circuits, total] = answer.report as { label: string; value: unknown }[];
     expect(circuits?.value).toEqual([
@@ -98,5 +100,33 @@ describe("core reads see circuits (#302)", () => {
       expect.objectContaining({ slots: "3", devices: 6, connectedVa: 1080 }),
     ]);
     expect(total).toEqual({ label: "LP-1 connected load, VA", value: 1980 });
+  }, 120_000);
+
+  it("the recipe includes service_catalog so catalog-backed loads without instance VA resolve accurately", async () => {
+    const recipe = KIT_RECIPES.find((r) => r.name === "What is on each circuit of a panel");
+    if (!recipe) throw new Error("no recipe");
+    const cloned: ModelState = { ...model, modelId: "er-cat", elements: { ...model.elements } };
+    const [firstLink] = Object.values(cloned.elements).filter((e) => e.kind === "service_link");
+    if (firstLink?.kind !== "service_link") throw new Error("no circuit");
+    const firstDeviceId = firstLink.members[0]?.elementId ?? "";
+    const firstDevice = cloned.elements[firstDeviceId];
+    if (firstDevice?.kind !== "part") throw new Error("no device");
+    // Clear instance/type load on this receptacle so its load comes solely from the connection_type catalog entry.
+    cloned.elements[firstDeviceId] = { ...firstDevice, values: { ...firstDevice.values, load_va: 0, connection_type: "E.05" } };
+    cloned.elements["etype:connection:E.05"] = {
+      id: "etype:connection:E.05",
+      kind: "service_catalog",
+      version: 1,
+      authoredRev: {},
+      partition: { level: "*", zone: "*", discipline: "general" },
+      trade: "electrical",
+      entry: { type: "connection_type", designator: "E.05", description: "Reach-in freezer", connection: "5-20R", loadVa: 1320, voltage: 120, poles: 1, loadClass: "kitchen", continuous: false, comments: "" },
+    } as ModelState["elements"][string];
+    await models.seed(cloned);
+    const answer = await call("bim_run_script", { model_id: "er-cat", script: { source: recipe.example, reads: declaredReads(recipe.example) } });
+    expect(answer).toMatchObject({ status: "reported", nothing_changed: true });
+    const [, total] = answer.report as { label: string; value: unknown }[];
+    // 10 unchanged 180 VA receptacles (1,800 VA) + 1 catalog-backed E.05 device (1,320 VA) = 3,120 VA.
+    expect(total).toEqual({ label: "LP-1 connected load, VA", value: 3120 });
   }, 120_000);
 });
