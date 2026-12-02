@@ -201,7 +201,7 @@ describe("only turns a fitting can make", () => {
   it("refuses when the leg after the riser is too short for the transition back", () => {
     const res = executeCommand(empty(), route(RECT, [{ x: 0, y: 0 }, { x: 10 * FT, y: 0, elevationMm: 14 * FT }, { x: 10 * FT, y: 2.5 * FT }]));
     expect(res.ok).toBe(false);
-    if (!res.ok) expect(res.error.message).toMatch(/Leg 3 is 0\.5 ft long, but the transition there needs/);
+    if (!res.ok) expect(res.error.message).toMatch(/Leg 3 is 0'-6" long, but the transition there needs/);
   });
 
   it("frame planning: plan turns bend the width and keep it level", () => {

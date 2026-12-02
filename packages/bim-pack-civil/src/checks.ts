@@ -1,4 +1,5 @@
-import { qty, to, type Quantity } from "@permitzip/bim-units";
+import { lengthText } from "@permitzip/bim-kernel";
+import { to, type Quantity } from "@permitzip/bim-units";
 import { CIVIL_CLASS } from "./ids";
 import type { StormNetworkResult } from "./network";
 
@@ -22,7 +23,6 @@ export interface CivilFinding {
 }
 
 const cfs = (q: Quantity<"flow_liquid">): string => to(q, "cfs").toFixed(2);
-const feet = (mm: number): string => to(qty("length", mm, "mm"), "ft").toFixed(2);
 
 function clip(text: string): string {
   return text.length <= 160 ? text : `${text.slice(0, 157)}...`;
@@ -58,7 +58,7 @@ export function slopeFindings(net: StormNetworkResult): CivilFinding[] {
       rule: SLOPE_BELOW_MINIMUM_RULE,
       severity: "warning",
       elementIds: [p.id, p.from, p.to],
-      message: clip(`Storm pipe ${p.id} runs at ${slopePct} slope; it needs at least ${(g.minSlope * 100).toFixed(2)} % (${feet(g.shortfallMm ?? 0)} ft more fall)`),
+      message: clip(`Storm pipe ${p.id} runs at ${slopePct} slope; it needs at least ${(g.minSlope * 100).toFixed(2)} % (${lengthText(g.shortfallMm ?? 0, net.units, { round: "up" })} more fall)`),
       fix: `Lower the invert at ${p.to} or raise it at ${p.from}`,
     });
   }

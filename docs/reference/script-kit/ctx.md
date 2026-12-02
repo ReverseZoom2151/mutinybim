@@ -6,7 +6,7 @@ What a script's `run(ctx)` gets: reading the model slice it declared, sending ed
 
 Every example below is a complete script that passes the kit's checks; the kit's tests run each one.
 
-- [`ctx.model`](#ctxmodel): The model as far as the script's reads go: get(id), levels, elements of a kind, the selection.
+- [`ctx.model`](#ctxmodel): The model as far as the script's reads go.
 - [`ctx.id`](#ctxid): A new id, the same on every run with the same script, values and model revision.
 - [`ctx.random`](#ctxrandom): Seeded randomness in [0, 1): use it, never Math.random, so every run gives the same result.
 - [`ctx.edit`](#ctxedit): One kernel command, applied at once to the script's working copy (later steps see it).
@@ -33,13 +33,13 @@ Every example below is a complete script that passes the kit's checks; the kit's
 
 ## ctx.model
 
-The model as far as the script's reads go: get(id), levels, elements of a kind, the selection. Edits the script made are visible to later reads.
+The model as far as the script's reads go. Elements: `ctx.model.ofKind("part")` lists every element of a kind the script read (reads.kinds); pick from it with the list's find or filter: `ctx.model.ofKind("part").find((p) => p.mark === "LP-1")`. One element by id: `get(id)` (stops the run when it isn't there) or `find(id)` (undefined). Also `levels()`, `selection()` and `partTypes(pattern)`. There is no `ctx.model.elements`. Edits the script made are visible to later reads.
 
 ```ts
 readonly model: SliceReader
 ```
 
-Topics: read, model, levels, selection, find
+Topics: read, model, levels, selection, find, ofKind, of kind, elements, all elements, elements of a kind, query, filter, get, by id
 
 <details><summary>Example script</summary>
 
@@ -47,13 +47,12 @@ Topics: read, model, levels, selection, find
 import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical } from "@permitzip/bim-script";
 export default defineScript({
   kind: "layout",
-  reads: { levels: true },
+  reads: { levels: true, kinds: ["part"] },
   parameters: {},
   run(ctx) {
-    const levels = ctx.model.levels();
-    const top = levels[levels.length - 1];
-    if (!top) throw new Error("The model has no levels.");
-    ctx.edit({ type: "create_level", levelId: ctx.id("level"), name: "Roof", elevationMm: Number(top.elevationMm) + 4000 });
+    const parts = ctx.model.ofKind("part");
+    const panel = parts.find((p) => p.mark === "LP-1");
+    ctx.report("Parts the script read", { count: parts.length, panel: panel?.id ?? null, levels: ctx.model.levels().map((l) => l.id) });
   },
 });
 ```

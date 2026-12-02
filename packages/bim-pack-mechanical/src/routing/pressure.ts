@@ -5,6 +5,7 @@ import {
   frictionFactor,
   isSource,
   len3,
+  lengthText,
   loadOf,
   loadPointLoad,
   partLabelOf,
@@ -17,11 +18,13 @@ import {
   tableSource,
   transitionShape,
   unit3,
+  unitSystemOf,
   widthAxisFor,
   LINER_ROUGHNESS_MM,
   ductAirway,
   linerSurface,
   type BimElement,
+  type UnitSystem,
   type CoefficientQuery,
   type CoefficientRole,
   type CoefficientSource,
@@ -323,7 +326,7 @@ export interface PressureEngineOptions {
 
 export class PressureEngine {
   private readonly anchors = new Map<string, ElementId>();
-  private readonly reports = new Map<string, { readonly system: MepSystem; readonly members: ReadonlyArray<readonly [ElementId, BimElement]>; readonly report: SystemPressureReport }>();
+  private readonly reports = new Map<string, { readonly system: MepSystem; readonly units: UnitSystem; readonly members: ReadonlyArray<readonly [ElementId, BimElement]>; readonly report: SystemPressureReport }>();
   /** Reports reused from cache vs computed, for tests and perf counters. */
   readonly stats = { computed: 0, reused: 0, scans: 0 };
 
@@ -334,15 +337,16 @@ export class PressureEngine {
     const elements = model.elements;
     const system = elements[systemId];
     if (system?.kind !== "mep_system") return null;
+    const units = unitSystemOf(model);
     const cached = this.reports.get(systemId);
-    if (cached && cached.system === system && cached.members.every(([id, el]) => elements[id] === el) && this.noNewMembers(elements, cached.members, hint, systemId)) {
+    if (cached && cached.system === system && cached.units === units && cached.members.every(([id, el]) => elements[id] === el) && this.noNewMembers(elements, cached.members, hint, systemId)) {
       this.stats.reused += 1;
       return cached.report;
     }
     const anchor = this.anchorFor(elements, systemId, hint);
-    const report = computeReport(elements, system, anchor, this.options.sources ?? []);
+    const report = computeReport(elements, system, anchor, this.options.sources ?? [], units);
     this.stats.computed += 1;
-    this.reports.set(systemId, { system, members: report.memberIds.map((id) => [id, elements[id] as BimElement] as const).filter(([, el]) => el !== undefined), report });
+    this.reports.set(systemId, { system, units, members: report.memberIds.map((id) => [id, elements[id] as BimElement] as const).filter(([, el]) => el !== undefined), report });
     if (report.memberIds[0]) this.anchors.set(systemId, report.memberIds[0]);
     return report;
   }
@@ -412,7 +416,7 @@ function round(v: number, d = 3): number {
   return Math.round(v * k) / k;
 }
 
-function computeReport(elements: Elements, system: MepSystem, anchor: ElementId | null, hostSources: readonly CoefficientSource[]): SystemPressureReport {
+function computeReport(elements: Elements, system: MepSystem, anchor: ElementId | null, hostSources: readonly CoefficientSource[], units: UnitSystem): SystemPressureReport {
   const design = system.design ?? {};
   const material = design.material ?? "galvanized";
   const frictionMethod = design.frictionMethod ?? "colebrook";
@@ -488,7 +492,7 @@ function computeReport(elements: Elements, system: MepSystem, anchor: ElementId 
       const seg = el;
       const total = len3(sub3(seg.end, seg.start));
       const piece = straightPiece(elements, seg);
-      if (piece.lengthMm < -0.5) warnings.push(`The fittings at the ends of ${runLabel(elements, seg)} overlap by ${Math.round(-piece.lengthMm)} mm; it is too short for them`);
+      if (piece.lengthMm < -0.5) warnings.push(`The fittings at the ends of ${runLabel(elements, seg)} overlap by ${lengthText(-piece.lengthMm, units)}; it is too short for them`);
       const parent = walk.parent.get(n) ?? null;
       const positionOf = (other: RunGraphNode | null): number => {
         if (other === null) return 0;

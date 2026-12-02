@@ -286,12 +286,17 @@ function trianglePlane(a: PointMm, b: PointMm, c: PointMm): { readonly z1: numbe
   };
 }
 
-function gradingSolid(el: BimElement, elements: Readonly<Record<string, BimElement>>): KindSolidShape | null {
+/**
+ * The surface as one tilted prism per triangle, down to a flat base below its lowest point.
+ * `whole` (a file, not a view): every surface and every triangle. A view leaves out the existing
+ * surface when a proposed one is loaded, and any surface past `MAX_SOLID_FACES` triangles.
+ */
+function gradingSolid(el: BimElement, elements: Readonly<Record<string, BimElement>>, whole = false): KindSolidShape | null {
   const decoded = decodeGradingRecord(el);
   if (!decoded.ok) return null;
   const surface = decoded.surface;
   // When both existing and proposed TINs are loaded, draw proposed in 3D so the two meshes don't Z-fight.
-  if (surface.role === "existing") {
+  if (surface.role === "existing" && !whole) {
     const hasProposed = Object.values(elements).some((other) => {
       if (other.id === el.id || String(other.kind) !== GRADING_SURFACE_KIND) return false;
       const d = decodeGradingRecord(other);
@@ -299,7 +304,7 @@ function gradingSolid(el: BimElement, elements: Readonly<Record<string, BimEleme
     });
     if (hasProposed) return null;
   }
-  if (surface.faces.length > MAX_SOLID_FACES) return null;
+  if (surface.faces.length > MAX_SOLID_FACES && !whole) return null;
   const pts = surfacePointsMm(surface);
   let minZ = Infinity;
   for (const p of pts) if (p.z < minZ) minZ = p.z;
@@ -499,5 +504,5 @@ export const GRADING_SURFACE_KIND_ROW: ElementKindItem = {
     return outline ? { form: "outline", points: outline } : null;
   },
   planGraphics: (el, ctx) => gradingPlanGraphics(el, ctx.discipline, ctx.lookingUp),
-  solid: (el, ctx) => gradingSolid(el, ctx.elements),
+  solid: (el, ctx) => gradingSolid(el, ctx.elements, ctx.whole === true),
 };

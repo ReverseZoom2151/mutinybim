@@ -1,6 +1,7 @@
 export * from "./types";
 export * from "./store";
 export * from "./geometry";
+export * from "./display-units";
 export * from "./model";
 export * from "./topology";
 export * from "./derived";

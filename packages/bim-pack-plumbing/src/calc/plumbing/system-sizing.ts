@@ -1,6 +1,7 @@
-import { connectionTypeOf, elementsOfKind, inPerFtLabel, isVerticalLeg, mergePipeDesign, minSlopeFor, PIPE_DESIGN_DEFAULTS, serviceOf, slopeInPerFt, specOfSize, type ElementId, type MepSystem, type ModelState, type PartInstance, type RunSegment, type SystemKind } from "@permitzip/bim-kernel";
+import { elementsOfKind, inPerFtLabel, isVerticalLeg, mergePipeDesign, minSlopeFor, PIPE_DESIGN_DEFAULTS, serviceOf, slopeInPerFt, specOfSize, type ElementId, type MepSystem, type ModelState, type PartInstance, type RunSegment, type SystemKind } from "@permitzip/bim-kernel";
 import { resolvePlumbingCodeRulesFromEntry, sizingInputs } from "../../routing/pipe/plumbing-settings";
 import {
+  branchCappedFlow,
   DHWR_DEFAULT_AMBIENT_TEMP_F,
   DHWR_DEFAULT_DELTA_T_F,
   DHWR_DEFAULT_FITTING_ALLOWANCE_PCT,
@@ -8,9 +9,10 @@ import {
   evaluateDevicePressureDrop,
   extractBufferTankMetadata,
   extractRecircPumpPart,
+  fixtureFlowCeilings,
+  fixtureNameOf,
   flowTestSupplyPsi,
   hazenWilliamsPsiPer100Ft,
-  hunterStyleGpm,
   pipeLoadWalk,
   pipeNodeId,
   pipeSegmentHeatLossBtuh,
@@ -144,8 +146,6 @@ export const WATER_FITTING_ALLOWANCE_PCT = 30;
 /** Table 604.3's least flow pressure for a fixture: used only when the system says nothing, and said so. */
 const LEAST_FIXTURE_PSI = Math.min(...TABLE_604_3.map((r) => r.psi));
 const WATER_CLOSET = /water\s*closet|toilet|\bw\.?c\.?\b/i;
-/** The most water supply fixture units one fixture carries in the code's fixture tables (a public flushometer water closet). */
-const SINGLE_FIXTURE_MAX_WSFU = 10;
 /** Table 604.5's usual fixture supply minimum, for a fixture the table can't be read for by name. */
 const USUAL_FIXTURE_MIN_IN = 0.5;
 const SIZED_WATER: ReadonlySet<SystemKind> = new Set(["domestic_cold_water", "domestic_hot_water"]);
@@ -207,21 +207,33 @@ function walks(model: ModelState, system: MepSystem, findings: PipeSizingFinding
 
 /** What a fixture node is called: a part's fixture type name, or a load point's connection type ("Water closet"). */
 function partNameOf(model: ModelState, n: string): string | null {
-  const el = model.elements[n];
-  if (el?.kind === "load_point") {
-    const attached = el.attachedPartId ? model.elements[el.attachedPartId] : undefined;
-    const type = attached?.kind === "part" ? model.elements[attached.typeId] : undefined;
-    if (type?.kind === "part_type") return type.definition.familyName;
-    return connectionTypeOf(model.elements, el.connectionType)?.description ?? null;
-  }
-  if (!n.includes("#")) return null;
-  const part = model.elements[pipeNodeId(n)];
-  if (part?.kind !== "part") return null;
-  const type = model.elements[part.typeId];
-  return type?.kind === "part_type" ? type.definition.familyName : null;
+  return fixtureNameOf(model.elements, n);
 }
 
-export type SizingOutcome = { ok: true; sizing: PipeSystemSizing; steps: CalcStep[]; cites: Citation[] } | { ok: false; reason: string };
+/**
+ * For each node of a water walk, the one fixture or load point it serves, when it serves exactly one (a node with
+ * its own load is one); null when it serves none or several. A pipe whose value is set is that fixture's own branch.
+ */
+function soleFixtureOf(lw: PipeLoadWalk): Map<string, string | null> {
+  const MANY = "\u0000many";
+  const served = new Map<string, string | null>();
+  for (let i = lw.walk.order.length - 1; i >= 0; i--) {
+    const n = lw.walk.order[i];
+    if (n === undefined) continue;
+    let one: string | null = (lw.own.get(n) ?? 0) > 0 ? n : null;
+    for (const k of lw.walk.children.get(n) ?? []) {
+      const below = served.get(k) ?? null;
+      if (below === null) continue;
+      one = one === null || one === below ? below : MANY;
+    }
+    served.set(n, one);
+  }
+  const out = new Map<string, string | null>();
+  for (const [n, v] of served) out.set(n, v === MANY ? null : v);
+  return out;
+}
+
+export type SizingOutcome ={ ok: true; sizing: PipeSystemSizing; steps: CalcStep[]; cites: Citation[] } | { ok: false; reason: string };
 
 // ------------------------------------------------------------------ water
 
@@ -334,17 +346,9 @@ function sizeWater(model: ModelState, system: MepSystem, ipc: IpcEdition, settin
   let mainCurveCount = 0;
   for (const lw of pieces) {
     // The most a pipe can carry is every fixture it serves running at once: each fixture's Table 604.3 flow, or its own units on the Hunter fit.
-    const most = new Map<string, number>();
-    for (let i = lw.walk.order.length - 1; i >= 0; i--) {
-      const n = lw.walk.order[i];
-      if (n === undefined) continue;
-      const own = lw.own.get(n) ?? 0;
-      const name = own > 0 ? partNameOf(model, n) : null;
-      const row = name ? findFixtureRow(TABLE_604_3, name) : null;
-      // More units than any one fixture has is a lump (a heater's hot side, a whole kitchen on one point): no ceiling below the curve.
-      const mine = own > SINGLE_FIXTURE_MAX_WSFU && !row ? Number.POSITIVE_INFINITY : own > 0 ? (row?.gpm ?? hunterStyleGpm(own)) : 0;
-      most.set(n, mine + (lw.walk.children.get(n) ?? []).reduce((sum, k) => sum + (most.get(k) ?? 0), 0));
-    }
+    // plumbing.pipe_system checks velocity on the same flows (fixtureFlowCeilings / branchCappedFlow), so the two agree.
+    const most = fixtureFlowCeilings(model.elements, lw);
+    const sole = soleFixtureOf(lw);
     for (const n of lw.walk.order) {
       const seg = segOf(model, n);
       if (!seg) continue;
@@ -353,7 +357,7 @@ function sizeWater(model: ModelState, system: MepSystem, ipc: IpcEdition, settin
       const reading = readCurve(curve, wsfu);
       if (reading.beyondRange) beyond = true;
       const ceiling = most.get(n) ?? Number.POSITIVE_INFINITY;
-      const byFixtures = ceiling > 0 && ceiling < reading.gpm;
+      const byFixtures = branchCappedFlow(reading.gpm, ceiling) < reading.gpm;
       if (byFixtures) {
         capped = true;
         branchCappedCount += 1;
@@ -374,7 +378,12 @@ function sizeWater(model: ModelState, system: MepSystem, ipc: IpcEdition, settin
       const named = fixtureNames.length === 1 && fixtureNames[0] ? findFixtureRow(TABLE_604_5, fixtureNames[0]) : null;
       // A pipe ending at one fixture or load point is its fixture supply: Table 604.5 by name, else the table's usual 1/2 in.
       const endsAtFixture = childKids.length > 0 && childKids.every((k) => segOf(model, k) === null && (lw.walk.children.get(k) ?? []).length === 0);
-      const minRow = named ?? (endsAtFixture ? { fixture: "fixture supply", minIn: USUAL_FIXTURE_MIN_IN } : null);
+      // So is every pipe that serves that one fixture alone, back to the main it tees off: 604.5 has the supply at the
+      // table's size reach to within 30 in. of the fixture, so no piece between the main and the fixture is smaller.
+      const only = sole.get(n);
+      const soleName = only ? partNameOf(model, only) : null;
+      const soleRow = only ? ((soleName ? findFixtureRow(TABLE_604_5, soleName) : null) ?? { fixture: "fixture supply", minIn: USUAL_FIXTURE_MIN_IN }) : null;
+      const minRow = named ?? soleRow ?? (endsAtFixture ? { fixture: "fixture supply", minIn: USUAL_FIXTURE_MIN_IN } : null);
       const sizes = [...spec.sizes].sort((a, b) => a.nominalIn - b.nominalIn);
       const fits = (s: (typeof sizes)[number]) => {
         const idIn = s.idMm / MM_PER_IN;

@@ -2,21 +2,26 @@ import {
   add3,
   asElementId,
   builtinPartType,
+  chooseFitting,
+  elbowTakeoffMm,
   elementsOfKind,
   executeCommand,
   fittingFamilies,
   insertPartOnRun,
   len3,
+  lengthText,
   levelElevationOf,
   nominalInOf,
   partClearances,
   partConnector,
   partFootprint,
+  resolveFitting,
   runNeighbours,
   scale3,
   segmentAxis,
   serviceOf,
   sub3,
+  unitSystemOf,
   type Command,
   type GhostPlacement,
   type MepSystem,
@@ -33,6 +38,7 @@ import {
   type RunSegment,
   type RunSize,
   type SystemKind,
+  type UnitSystem,
 } from "@permitzip/bim-kernel";
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
@@ -128,6 +134,7 @@ function resolveStationMm(
   seg: RunSegment,
   spec: { readonly at?: Measure | number; readonly fromEnd?: Measure | number; readonly fraction?: number },
   what: string,
+  units: UnitSystem,
 ): number {
   const totalMm = len3(sub3(seg.end, seg.start));
   if (spec.at !== undefined) return lengthMm(spec.at, `${what} station (at)`);
@@ -135,7 +142,7 @@ function resolveStationMm(
     const dist = lengthMm(spec.fromEnd, `${what} offset from end (fromEnd)`);
     const station = Math.round((totalMm - dist) * 1000) / 1000;
     if (!(station > 0 && station < totalMm)) {
-      throw new ScriptRunError(`${what} fromEnd (${Math.round(dist)} mm) falls outside segment ${seg.id} (length ${Math.round(totalMm)} mm).`);
+      throw new ScriptRunError(`${what} fromEnd (${lengthText(dist, units)}) falls outside segment ${seg.id} (length ${lengthText(totalMm, units)}).`);
     }
     return station;
   }
@@ -1010,24 +1017,49 @@ function besideEquipmentMm(
   return { x: origin.x + dir.x * t, y: origin.y + dir.y * t };
 }
 
+/** Shortest level leg between two 90° elbows that satisfies both `minStraightMm` and the elbows' takeoffs. */
+function minLevelLegMm(
+  system: MepSystem,
+  domain: RunDomain,
+  size: RunSize,
+  minStraightMm: number,
+): number {
+  const planeDim =
+    size.shape === "round"
+      ? size.diameter
+      : size.shape === "rect" || size.shape === "oval"
+        ? Math.max(size.width, size.height)
+        : size.shape === "pipe"
+          ? size.nominalMm
+          : size.tradeSizeMm;
+  const choice = chooseFitting(system, "elbow", domain, [size], 90, undefined);
+  const rf = resolveFitting(null, { fittingType: "elbow", ports: [], domain, angleDeg: 90, ...choice.fields });
+  const elbow = rf ? elbowTakeoffMm(rf, planeDim, 90) : planeDim;
+  return Math.max(minStraightMm, 2 * elbow);
+}
+
 /**
  * Moves `start` further out along `dir` (never back toward the equipment) so the level leg from it to
- * `target` is either gone (the start is under the target) or at least `minStraightMm` long.
+ * `target` is either gone (the start is under the target) or at least `minLegMm` long.
  */
 function clearOfShortLegMm(
   start: { readonly x: number; readonly y: number },
   dir: { readonly x: number; readonly y: number },
   target: { readonly x: number; readonly y: number },
-  minStraightMm: number,
+  minLegMm: number,
 ): { x: number; y: number } {
   const vx = target.x - start.x;
   const vy = target.y - start.y;
   const dist = Math.hypot(vx, vy);
-  if (dist <= 10 || dist >= minStraightMm) return { x: start.x, y: start.y };
+  if (dist <= 0.01 || dist >= minLegMm) return { x: start.x, y: start.y };
   const along = vx * dir.x + vy * dir.y;
   const perp = Math.abs(vx * dir.y - vy * dir.x);
-  // The target is further out on the same line: start right under it, so the run rises straight to it.
-  const t = along > 0 && perp <= 10 ? along : along + Math.sqrt(Math.max(0, minStraightMm * minStraightMm - perp * perp));
+  // The target is already past the equipment on the same line: start directly under it so the riser is plumb.
+  if (along >= 0 && perp <= 10) return { x: target.x, y: target.y };
+  // Push further out along `dir` (never back toward the equipment) with a small rounding margin so the
+  // horizontal leg stays at or above `minLegMm` after coordinate rounding, even when non-axis-aligned.
+  const need = minLegMm + 0.5;
+  const t = along + Math.sqrt(Math.max(0, need * need - perp * perp));
   return { x: start.x + dir.x * t, y: start.y + dir.y * t };
 }
 
@@ -1459,7 +1491,7 @@ export const plumbing = {
       if (seg?.kind !== "run_segment" || seg.domain !== "pipe") {
         throw new ScriptRunError(`"${spec.segment}" is not a straight pipe segment in the working model.`);
       }
-      const atMm = resolveStationMm(seg, spec, "plumbing.placeAccessory");
+      const atMm = resolveStationMm(seg, spec, "plumbing.placeAccessory", unitSystemOf(m));
 
       // Inline part mode: explicit partTypeId OR inline device kind (RPZ/DCVA/PVB/water_meter)
       const inlinePartId = spec.partTypeId ?? (spec.kind ? INLINE_BACKFLOW_PART_MAP[spec.kind] : undefined);
@@ -2324,9 +2356,28 @@ export const plumbing = {
         const dy = termYMm - lengthMm(spec.termination.y, "Termination y");
         const d = Math.hypot(dx, dy);
         const dir = d > 1 ? { x: dx / d, y: dy / d } : { x: 1, y: 0 };
+        const systemKind: SystemKind = system.kind ?? (domain === "duct" ? (isIntake ? "outside_air" : "exhaust_air") : "vent");
+        const minLeg = onWorking(ctx, "plumbing.connectCombustionVent", (m) => {
+          const el = m.elements[system.id];
+          const sys: MepSystem =
+            el?.kind === "mep_system"
+              ? el
+              : {
+                  id: asElementId(system.id),
+                  kind: "mep_system",
+                  version: 0,
+                  authoredRev: {},
+                  partition: { level: "", zone: "Z1", discipline: "mechanical" },
+                  name: system.name ?? system.id,
+                  systemKind,
+                  domain,
+                  entryId: asElementId(""),
+                };
+          return minLevelLegMm(sys, domain, size, resolved.minStraightMm);
+        });
         const place = (): void => {
           const beside = besideEquipmentMm(resolved.partPosition, dir, resolved.obstacles, radiusMm, startZMm, lengthMm(horizHeight, "Intake height"));
-          const start = clearOfShortLegMm(beside, dir, target, resolved.minStraightMm);
+          const start = clearOfShortLegMm(beside, dir, target, minLeg);
           startXMm = start.x;
           startYMm = start.y;
         };

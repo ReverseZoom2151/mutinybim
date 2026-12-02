@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { lengthText, unitSystemOf } from "../display-units";
 import { finish, refuse, type ExecuteResult } from "../command-core";
 import { TrackedReader, requireKind } from "../model";
 import { draftElements } from "../store";
@@ -54,9 +55,6 @@ export function isFlexCommand(command: { readonly type: string }): command is Fl
   return command.type === "route_flex";
 }
 
-function feet(mm: number): string {
-  return `${Math.round((mm / MM_PER_FT) * 10) / 10} ft`;
-}
 
 /** A point on the cubic from `a` (leaving along `da`) to `b` (arriving against `db`). */
 function bezier(a: RunPoint, c1: RunPoint, c2: RunPoint, b: RunPoint, t: number): RunPoint {
@@ -209,13 +207,13 @@ function routeFlex(model: ModelState, cmd: FlexCommand): ExecuteResult {
   if (neckDia === null) refuse("profile_incompatible", `${neckName} is ${neckSize ? sizeLabel(neckSize) : "unsized"}; flex is round, so it needs a round neck`, [part.id]);
   const endDia = roundSize(from.size);
   if (endDia === null || Math.abs(endDia - neckDia) > 0.5) {
-    refuse("profile_incompatible", `Flex is sized to ${neckName} (${neckDia / 25.4}" round), but the end it leaves is ${from.size ? sizeLabel(from.size) : "unsized"}; make that branch ${neckDia / 25.4}" round, or add a transition, then run the flex`, [fromEl.id, part.id]);
+    refuse("profile_incompatible", `Flex is sized to ${neckName} (${sizeLabel({ shape: "round", diameter: neckDia })}), but the end it leaves is ${from.size ? sizeLabel(from.size) : "unsized"}; make that branch ${sizeLabel({ shape: "round", diameter: neckDia })}, or add a transition, then run the flex`, [fromEl.id, part.id]);
   }
   // Heights from the flex's own floor (the duct it leaves); the neck may be on the floor below.
   const shift = frameShiftMm(working, part.levelId, fromEl.levelId);
   const neckAt = round3(p3(neck.position.x, neck.position.y, neck.position.z + shift));
   const span = len3(sub3(neckAt, from.position));
-  if (span < model.settings.minStraightMm) refuse("min_straight_length", `${neckName} is ${Math.round(span)} mm from the end; flex needs at least ${model.settings.minStraightMm} mm`, [fromEl.id, part.id]);
+  if (span < model.settings.minStraightMm) refuse("min_straight_length", `${neckName} is ${lengthText(span, unitSystemOf(model))} from the end; flex needs at least ${lengthText(model.settings.minStraightMm, unitSystemOf(model), { round: "up" })}`, [fromEl.id, part.id]);
   // The flex has to leave the end out of it and come into the neck from outside it, not double back through either.
   if (dot3(sub3(neckAt, from.position), from.direction) <= 0) refuse("unsupported_geometry", `${neckName} is behind the end the flex would leave; run the branch toward it first`, [fromEl.id, part.id]);
   if (dot3(sub3(from.position, neckAt), neck.direction) <= 0) refuse("unsupported_geometry", `The end is behind ${neckName}; flex has to come into the neck from the side it faces`, [fromEl.id, part.id]);
@@ -243,7 +241,7 @@ function routeFlex(model: ModelState, cmd: FlexCommand): ExecuteResult {
     flex: { path },
   };
   const length = flexLengthMm(seg);
-  if (length > FLEX_LENGTH_LIMIT_MM) refuse("unsupported_geometry", `That flex would be ${feet(length)} long; past ${feet(FLEX_LENGTH_LIMIT_MM)} route duct closer to ${neckName} and run a short flex from it`, [fromEl.id, part.id]);
+  if (length > FLEX_LENGTH_LIMIT_MM) refuse("unsupported_geometry", `That flex would be ${lengthText(length, unitSystemOf(model))} long; past ${lengthText(FLEX_LENGTH_LIMIT_MM, unitSystemOf(model), { round: "down" })} route duct closer to ${neckName} and run a short flex from it`, [fromEl.id, part.id]);
   working[id] = seg;
   const linkedFrom = withLink(fromEl, cmd.from.port, { elementId: id, port: "start" });
   const linkedPart = withLink(part, cmd.to.connectorId, { elementId: id, port: "end" });
@@ -251,8 +249,8 @@ function routeFlex(model: ModelState, cmd: FlexCommand): ExecuteResult {
   working[linkedFrom.id] = linkedFrom;
   working[linkedPart.id] = linkedPart;
   const touched: ElementId[] = [id, linkedFrom.id, linkedPart.id];
-  const summary = [`${neckDia / 25.4}" flex, ${feet(length)}, from ${runLabel(working, fromEl)} to ${neckName}`];
-  if (length > FLEX_LENGTH_WARNING_MM) summary.push(`Longer than ${feet(FLEX_LENGTH_WARNING_MM)}: flex runs are usually held to 5 to 6 ft; check the project's specification, or route duct closer`);
+  const summary = [`${sizeLabel({ shape: "round", diameter: neckDia })} flex, ${lengthText(length, unitSystemOf(model))}, from ${runLabel(working, fromEl)} to ${neckName}`];
+  if (length > FLEX_LENGTH_WARNING_MM) summary.push(`Longer than ${lengthText(FLEX_LENGTH_WARNING_MM, unitSystemOf(model), { round: "down" })}: flex runs are usually held to 5 to 6 ft; check the project's specification, or route duct closer`);
   return finish(reader, working, touched, [{ elementId: id, field: "size", value: size }], () => [], { summary });
 }
 

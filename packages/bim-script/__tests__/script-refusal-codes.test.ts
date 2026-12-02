@@ -117,7 +117,7 @@ describe("script-refusal-codes: a step the kernel refuses carries its code and e
       wallId = walls.element(1);
       building.door(ctx, { wall: wallId, along: units.ft(9.5), width: units.in(36) });
     });
-    expect(got.message).toBe("Step 2 (create_hosted) was refused: The door is 914 mm wide and doesn't fit there: the wall is 3048 mm long. Move it along the wall or make it narrower");
+    expect(got.message).toBe(`Step 2 (create_hosted) was refused: The door is 3'-0" wide and doesn't fit there: the wall is 10'-0" long. Move it along the wall or make it narrower`);
     expect(got.refusal).toEqual({ kernel_code: "invalid_value", element_ids: [wallId] });
     expect(wallId).not.toBe("");
   });

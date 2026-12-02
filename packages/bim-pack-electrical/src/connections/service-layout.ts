@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { guard, type ExecuteResult, executeSteps, builtinPartType, executePartCommand, type PartCommand, partTypeDefinitionSchema, type PartConnector, type PartTypeDefinition, elementsOfKind, type ModelState, type Room, executeServiceLinkCommand, type ServiceLinkCommand } from "@permitzip/bim-kernel";
+import { guard, type ExecuteResult, executeSteps, builtinPartType, executePartCommand, type PartCommand, partTypeDefinitionSchema, type PartConnector, type PartTypeDefinition, elementsOfKind, lengthText, unitSystemOf, type ModelState, type Room, executeServiceLinkCommand, type ServiceLinkCommand } from "@permitzip/bim-kernel";
 import { distributionOf, hotConductors, voltageSystemLabel, type VoltageSystem } from "./systems";
 
 /**
@@ -282,7 +282,6 @@ const WALL_CLEAR_MM = 6 * IN;
 const WORKING_DEPTH_MM = 36 * IN;
 
 const roomLabel = (r: Room) => [r.number, r.name].filter((s) => s.trim() !== "").join(" ") || r.id;
-const ftText = (mm: number) => `${Math.round((mm / 304.8) * 10) / 10} ft`;
 
 /**
  * Rooms the service could go in, electrical rooms first (by name: ELEC,
@@ -351,7 +350,9 @@ function pieces(req: Request): Piece[] | string {
  * Electrical tab's Service layout dialog and `bim_place_service_layout` both
  * build it here and send `command` unchanged.
  */
-export function planServiceLayout(model: Pick<ModelState, "elements">, input: ServiceLayoutRequest): ServiceLayoutResult {
+export function planServiceLayout(model: Pick<ModelState, "elements"> & Partial<Pick<ModelState, "settings">>, input: ServiceLayoutRequest): ServiceLayoutResult {
+  const units = unitSystemOf(model);
+  const len = (mm: number): string => lengthText(mm, units);
   const parsed = serviceLayoutRequestSchema.safeParse(input);
   if (!parsed.success) return { ok: false, reason: parsed.error.issues.map((i) => `${i.path.join(".") || "request"}: ${i.message}`).join("; ") };
   const req = parsed.data;
@@ -426,7 +427,7 @@ export function planServiceLayout(model: Pick<ModelState, "elements">, input: Se
   const lengthMm = typed.reduce((sum, t) => sum + widthOf(t.definition), 0) + GAP_MM * Math.max(0, typed.length - 1);
   const deepest = Math.max(0, ...typed.map((t) => depthOf(t.definition)));
   let origin = req.origin ?? { x: 0, y: 0 };
-  let where = req.planOnly ? `not placed yet: each waits in Not placed yet until you place it on ${level.name}` : req.origin ? `in a row from the picked point (${ftText(req.origin.x)} east, ${ftText(req.origin.y)} north)` : "in a row from the level origin";
+  let where = req.planOnly ? `not placed yet: each waits in Not placed yet until you place it on ${level.name}` : req.origin ? `in a row from the picked point (${len(req.origin.x)} east, ${len(req.origin.y)} north)` : "in a row from the level origin";
   if (room) {
     const xs = room.outline.map((v) => v.x);
     const ys = room.outline.map((v) => v.y);
@@ -436,8 +437,8 @@ export function planServiceLayout(model: Pick<ModelState, "elements">, input: Se
     const depth = Math.max(...ys) - minY;
     origin = { x: Math.round(minX + WALL_CLEAR_MM), y: Math.round(minY + WALL_CLEAR_MM + deepest / 2) };
     where = `in ${roomLabel(room)}, along its south wall`;
-    if (lengthMm + 2 * WALL_CLEAR_MM > width) notes.push(`The lineup is ${ftText(lengthMm)} long and ${roomLabel(room)} is ${ftText(width)} wide; it runs past the east wall. Pick a bigger room or a point in the plan.`);
-    if (depth - WALL_CLEAR_MM - deepest < WORKING_DEPTH_MM) notes.push(`${roomLabel(room)} leaves less than 3 ft of working space in front of the gear (NEC 110.26(A)(1)).`);
+    if (lengthMm + 2 * WALL_CLEAR_MM > width) notes.push(`The lineup is ${len(lengthMm)} long and ${roomLabel(room)} is ${len(width)} wide; it runs past the east wall. Pick a bigger room or a point in the plan.`);
+    if (depth - WALL_CLEAR_MM - deepest < WORKING_DEPTH_MM) notes.push(`${roomLabel(room)} leaves less than ${lengthText(WORKING_DEPTH_MM, units, { round: "up" })} of working space in front of the gear (NEC 110.26(A)(1)).`);
   }
   let x = origin.x;
   for (const { p, typeId, definition } of typed) {

@@ -427,7 +427,8 @@ export function checkIslandVenting(model: Pick<ModelState, "elements">, rulesOve
       }
     }
 
-    const walkLocal = (seeds: readonly string[], maxHops: number, onNode: (el: BimElement) => void) => {
+    /** `onNode` returns false to stop the walk going on past that element. */
+    const walkLocal = (seeds: readonly string[], maxHops: number, onNode: (el: BimElement) => boolean | void) => {
       const seen = new Set<string>([part.id, ...seeds]);
       const queue: Array<{ id: string; depth: number }> = seeds.map((id) => ({ id, depth: 0 }));
       while (queue.length > 0) {
@@ -435,7 +436,7 @@ export function checkIslandVenting(model: Pick<ModelState, "elements">, rulesOve
         const cleanId = id.includes("#") ? id.slice(0, id.indexOf("#")) : id;
         const el = els[cleanId];
         if (!el) continue;
-        onNode(el);
+        if (onNode(el) === false) continue;
         if (depth >= maxHops) continue;
         for (const nb of runNeighbours(els, id)) {
           if (seen.has(nb)) continue;
@@ -457,12 +458,25 @@ export function checkIslandVenting(model: Pick<ModelState, "elements">, rulesOve
         const z2 = levelElevationOf(els, el.levelId) + el.end.z;
         maxVentZ = Math.max(maxVentZ, z1, z2);
         if (Math.min(z1, z2) < fixtureBaseZ - 150) ventDropsBelowBase = true;
-        if (Math.max(z1, z2) >= fixtureRimZ + 150) ventRisesAboveRim = true;
+        if (Math.max(z1, z2) >= fixtureRimZ + 150) {
+          // Once the fixture's vent has risen 6 in. above its rim it is an ordinary dry vent: where the
+          // vent system goes past that (a vent stack down to the floor below) is not this fixture's loop.
+          ventRisesAboveRim = true;
+          return false;
+        }
       }
+      return true;
     });
     if (ventDropsBelowBase && ventSeedNodes.length > 0) hasLoopVent = true;
     const isIslandFixture = taggedIsland || hasLoopVent || ventTaggedIsland;
     if (!isIslandFixture) continue;
+
+    // For confirmed island fixtures, continue cleanout discovery past the 6 in. above-rim cutoff along the return/foot vent.
+    if (!hasCleanoutNearby) {
+      walkLocal(ventSeedNodes, 12, (el) => {
+        if (isCleanoutPart(els, el) || isCleanoutFitting(el)) hasCleanoutNearby = true;
+      });
+    }
 
     // Also inspect local drain segments and nearby cleanout parts (within 6 ft horizontally) for cleanouts (IPC 916.2 / 916.3)
     walkLocal(drainSeedNodes, 6, (el) => {
@@ -528,6 +542,51 @@ export function checkIslandVenting(model: Pick<ModelState, "elements">, rulesOve
 
 // ------------------------------------------------------------------ 3. Stack Venting (IPC 910 / 913)
 
+/** A vertical drain shorter than this is not a story-high stack (the same height the trap check takes for a stack). */
+const STACK_MIN_RISE_MM = 1800;
+
+/**
+ * A short vertical drain that starts at a fixture's own drain connector is that fixture's tail
+ * (the drop from its trap down to the branch), not a soil or waste stack: a fixture discharges
+ * into a stack through its branch. Without this, a lavatory's 1-1/4" tail was taken as a stack
+ * and given the DFU of every fixture on its branch.
+ */
+function isFixtureTail(els: Elements, group: ReadonlySet<string>, stackSegs: readonly RunSegment[]): boolean {
+  let lo = Infinity;
+  let hi = -Infinity;
+  const segIds = new Set<string>();
+  for (const s of stackSegs) {
+    segIds.add(s.id);
+    for (const z of [worldZ(els, s.levelId, s.start.z), worldZ(els, s.levelId, s.end.z)]) {
+      lo = Math.min(lo, z);
+      hi = Math.max(hi, z);
+    }
+  }
+  if (hi - lo >= STACK_MIN_RISE_MM) return false;
+  // A fixture tail serves only its single originating fixture and receives no other drainage branches.
+  const fixtures = new Set<string>();
+  const externalDrainSegs = new Set<string>();
+  for (const id of group) {
+    const el = els[id];
+    if (el?.kind === "run_fitting" && el.host && segIds.has(el.host.segmentId) && (el.fittingType === "wye" || el.fittingType === "tee" || el.fittingType === "tap")) {
+      return false;
+    }
+    for (const nb of runNeighbours(els, id)) {
+      if (group.has(nb)) continue;
+      const hash = nb.indexOf("#");
+      if (hash >= 0) {
+        const partId = nb.slice(0, hash);
+        const part = els[partId];
+        if (part?.kind === "part" && isPlumbingFixturePart(els, part)) fixtures.add(partId);
+        continue;
+      }
+      const nbEl = els[nb];
+      if (isDrainSegment(els, nbEl)) externalDrainSegs.add(nbEl.id);
+    }
+  }
+  return fixtures.size === 1 && externalDrainSegs.size <= 1;
+}
+
 /**
  * Checks stack-vented vertical soil/waste stacks (IPC 910 / Waste Stack Vent IPC 913):
  *  - Detects stacks explicitly marked `vent_method: "stack"` / `stack_vent: true` / `waste_stack_vent: true`,
@@ -572,6 +631,7 @@ export function checkStackVenting(model: Pick<ModelState, "elements">, rulesOver
       }
     }
     if (stackSegs.length === 0) continue;
+    if (isFixtureTail(els, localStack, stackSegs)) continue;
 
     // Find connected stack vent(s) above the stack and unvented fixtures feeding the stack directly (within short branch hops, no branch vent).
     const stackVentSegs = new Map<string, RunSegment>();

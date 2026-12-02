@@ -98,7 +98,7 @@ describe("j9 join_parts: direct part joins", () => {
   });
 
   it("refuses only a join that can't exist, in plain words", () => {
-    expect(refusal(pieces({}, {}, 310), JOIN)).toBe("A's out and B's in are 10 mm apart; move one onto the other, or route a run between them");
+    expect(refusal(pieces({}, {}, 310), JOIN)).toBe(`A's out and B's in are 0'-0 3/8" apart; move one onto the other, or route a run between them`);
     expect(refusal(pieces({}, {}, 450, 90), { ...JOIN, b: { elementId: "B", port: "a" } })).toMatch(/apart|don't face each other/);
     const joined = commit(pieces({}, {}), JOIN).model;
     expect(refusal(joined, JOIN)).toBe("A's out is already joined; disconnect it first");

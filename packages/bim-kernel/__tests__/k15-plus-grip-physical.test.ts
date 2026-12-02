@@ -36,7 +36,7 @@ describe("the + grip on a closet and a diffuser", () => {
       expect(answer.candidates.map((c) => c.sourceId)).toEqual(["main-s1"]);
       const nearest = answer.candidates[0];
       if (!nearest) throw new Error("no candidate");
-      expect(nearest.note).toMatch(/, 8 ft$/);
+      expect(nearest.note).toMatch(/, 8'-0"$/);
       const plan = connectToSource(m.head, { elementId: asElementId("wc-1") }, nearest, "grip1");
       if (!plan.ok) throw new Error(plan.reason);
       expect(plan.labels[0]).toMatch(/^Connect WC-1's waste into the /);
