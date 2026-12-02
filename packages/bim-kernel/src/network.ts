@@ -1505,12 +1505,12 @@ export function markKnownGood(model: ModelState): void {
   f.issues = [];
 }
 
-/** Record that `model` was produced fully derived, with exactly these issues (checked under `factsPackSet(model)`). */
-export function markKnownIssues(model: ModelState, issues: readonly ValidationIssue[]): void {
-  if (issues.length === 0) return markKnownGood(model);
+/** Record this model's known validation and derivation facts (checked under `factsPackSet(model)`). */
+export function markKnownIssues(model: ModelState, issues: readonly ValidationIssue[], consistent = true): void {
+  if (consistent && issues.length === 0) return markKnownGood(model);
   const f = markedFacts(model);
-  f.consistent = true;
-  f.valid = false;
+  f.consistent = consistent;
+  f.valid = issues.length === 0;
   f.issues = issues;
 }
 

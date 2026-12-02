@@ -2,7 +2,7 @@ import { fineLengthText, lengthText, unitSystemOf, type UnitSystem } from "./dis
 import { lineJoinRow } from "./joins/contract";
 import { distance, planWidth } from "./geometry";
 import { KernelError, anchorOf, connectorPointUnlessKept, wallLength } from "./model";
-import { deriveNetwork, establishedFacts, factsPackSet, knownConsistent, knownIssues, knownNetworkOf, knownValid, networkOf, registerColdFacts, registerFactsTranslation, sameTopology, sortBy, type NetworkIndex } from "./network";
+import { deriveNetwork, establishedFacts, factsPackSet, knownConsistent, knownIssues, knownNetworkOf, knownValid, markKnownIssues, networkOf, registerColdFacts, registerFactsTranslation, sameTopology, sortBy, type NetworkIndex } from "./network";
 import { buildLedger, carryPointReads, detachedPointIndex, hasPointReads, hasUsablePointReads, installPointIndex, noteColdPass, recordInto, seedSparseLedger, settlePointReads, updateLedger, validLedger, withoutPackSetRecorder, type DetachedPointIndex, type Ledger, type UnitChecks } from "./validate-ledger";
 import { registerRevisionCarry } from "./revision-carry";
 import type { PackSet } from "./packs/set";
@@ -726,6 +726,34 @@ const UNIT_CHECKS: UnitChecks<ValidationIssue> = {
 
 /** Each known issue list's ledger: what produced it, check by check (keyed by the list a model's facts hold). */
 const ledgers = new WeakMap<readonly ValidationIssue[], Ledger<ValidationIssue>>();
+
+/** Refresh the open issue messages after changing reporting settings only, preserving derivation facts. */
+export function refreshValidationMessages(prior: ModelState, after: ModelState): readonly ValidationIssue[] {
+  const known = issuesOf(prior);
+  const consistent = knownConsistent(prior, () => isFullyDerived(prior));
+  let issues = known;
+  if (known.length > 0) {
+    const ledger = ledgers.get(known);
+    const refreshed = ledger && ledger.connections === prior.connections && ledger.settings === prior.settings
+      ? seedSparseLedger(after, UNIT_CHECKS, {
+        elements: [...ledger.byElement.keys()],
+        connectionsAt: [...ledger.byConnection.keys()].map((connection) => connection.a.elementId),
+        allConnections: false,
+        groups: [...ledger.byGroup.keys()],
+        allGroups: false,
+        whole: ledger.whole !== null,
+      })
+      : null;
+    if (refreshed) {
+      ledgers.set(refreshed.issues, refreshed);
+      issues = refreshed.issues;
+    } else {
+      issues = issuesOf(after);
+    }
+  }
+  markKnownIssues(after, issues, consistent);
+  return issues;
+}
 
 /** `sparse`: a sparse ledger may answer (an edit made by a command, which `firstIssueAfter`'s rule bounds). */
 function ledgerOf(model: ModelState, sparse: boolean): Ledger<ValidationIssue> {

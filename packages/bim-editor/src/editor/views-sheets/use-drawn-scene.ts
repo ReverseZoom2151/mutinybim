@@ -1,5 +1,6 @@
 import { useMemo } from 'react'
-import { buildSheetSceneFor, buildViewScene, withCategoryRegistry, type CategoryRegistry, type ModelState, type SheetScene, type ViewBackgrounds, type ViewFrame } from '@permitzip/bim-kernel'
+import { buildSheetSceneFor, buildViewScene, documentIndex, withCategoryRegistry, type CategoryRegistry, type ModelState, type SheetScene, type ViewBackgrounds, type ViewFrame } from '@permitzip/bim-kernel'
+import { fadeAppliedMarkups } from './redline-review'
 import type { SheetTitle } from '../../contracts/building-model/sheet-title'
 
 export type DrawingTarget = { readonly kind: 'sheet'; readonly sheetId: string } | { readonly kind: 'detail'; readonly viewId: string }
@@ -38,7 +39,7 @@ export function useDrawnScene(
           includeMarkups,
           includeResolvedMarkups,
         })
-        return { scene, frame: null, error: null }
+        return { scene: includeMarkups ? fadeAppliedMarkups(scene, documentIndex(model).markupsBySheet.get(id) ?? []) : scene, frame: null, error: null }
       }
       const { scene, frame } = buildViewScene(model, id, backgrounds?.[id] ?? [])
       return { scene, frame, error: null }
