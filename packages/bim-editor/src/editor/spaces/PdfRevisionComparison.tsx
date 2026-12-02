@@ -8,58 +8,78 @@ import { normalizedToSource } from '../../contracts/bim/underlays/formats'
 import { Alert, AlertDescription, AlertTitle } from '../../ui/alert'
 import { Button } from '../../ui/button'
 import { Input } from '../../ui/input'
-import { alignPdfRevisionAnchors, onPdfPage, pdfRevisionSourceReceipt, pinnedPdfRevisions, readPinnedPdfRevision, revisionPairProblem, revisionSvgMatrix, type PinnedPdfRevision } from './pdf-revision-pair'
+import { adjacentSheetViewBox, checkSheetSeam, SHEET_SEAM_ANCHOR_CLEARANCE_PT, SHEET_SEAM_TOLERANCE_PT } from './pdf-adjacent-seam'
+import { alignPdfRevisionAnchors, onPdfPage, pdfRevisionSourceReceipt, pinnedPdfRevisions, readPinnedPdfRevision, revisionPairProblem, revisionSvgMatrix, type PdfPairMode, type PinnedPdfRevision } from './pdf-revision-pair'
 
-export function PdfRevisionComparison({ projectId, underlays }: { readonly projectId: string; readonly underlays: readonly DrawingUnderlay[] }) {
+export function PdfRevisionComparison({ projectId, underlays, mode = 'revision' }: {
+  readonly projectId: string; readonly underlays: readonly DrawingUnderlay[]; readonly mode?: PdfPairMode
+}) {
+  const adjacent = mode === 'adjacent'
   const choices = useMemo(() => pinnedPdfRevisions(underlays), [underlays])
   const [earlierKey, chooseEarlier] = useState('')
   const [laterKey, chooseLater] = useState('')
   const earlier = choices.find((r) => r.key === earlierKey), later = choices.find((r) => r.key === laterKey)
-  const problem = earlier && later ? revisionPairProblem(earlier, later) : undefined
+  const problem = earlier && later ? revisionPairProblem(earlier, later, mode) : undefined
   const options = choices.map(({ key, source }) => <option key={key} value={key}>{source.name} · page {source.page} · {source.sourceDigest.slice(-10)}</option>)
-  return <section aria-label="Compare pinned PDF revisions" className="space-y-3">
-    <h3 className="font-medium">Compare pinned PDF revisions</h3>
-    <p className="text-sm text-muted-foreground">Choose the earlier and later page yourself. Pick the same two features, in the same order, on each page. The preview does not edit the PDFs or carry measurements forward.</p>
-    {choices.length < 2 ? <p className="text-sm">Pin two PDF revisions first. Previously accepted measurement sources can also be chosen if the host still serves them.</p> : <>
+  const label = adjacent ? 'Check adjacent PDF sheets' : 'Compare pinned PDF revisions'
+  const firstLabel = adjacent ? 'First pinned sheet' : 'Earlier pinned page'
+  const secondLabel = adjacent ? 'Second pinned sheet' : 'Later pinned page'
+  return <section aria-label={label} className="space-y-3">
+    <h3 className="font-medium">{label}</h3>
+    <p className="text-sm text-muted-foreground">{adjacent
+      ? 'Choose two adjoining sheets yourself. Pick the same two alignment features, in order, then one other matching feature to check near the join. This is a preview only.'
+      : 'Choose the earlier and later page yourself. Pick the same two features, in the same order, on each page. The preview does not edit the PDFs or carry measurements forward.'}</p>
+    {adjacent && (!earlier || !later || problem) && <p role="status" className="text-sm">Seam not checked. Choose two verified pinned sheets.</p>}
+    {choices.length < 2 ? <p className="text-sm">{adjacent
+      ? 'Pin two PDF pages first. They can come from the same PDF.'
+      : 'Pin two PDF revisions first. Previously accepted measurement sources can also be chosen if the host still serves them.'}</p> : <>
       <div className="flex flex-wrap gap-2">
-        <NativeSelect aria-label="Earlier pinned page" value={earlier?.key ?? ''} onChange={(e) => chooseEarlier(e.target.value)}>
-          <option value="">Choose earlier pinned page</option>{options}
+        <NativeSelect aria-label={firstLabel} value={earlier?.key ?? ''} onChange={(e) => chooseEarlier(e.target.value)}>
+          <option value="">Choose {firstLabel.toLowerCase()}</option>{options}
         </NativeSelect>
-        <NativeSelect aria-label="Later pinned page" value={later?.key ?? ''} onChange={(e) => chooseLater(e.target.value)}>
-          <option value="">Choose later pinned page</option>{options}
+        <NativeSelect aria-label={secondLabel} value={later?.key ?? ''} onChange={(e) => chooseLater(e.target.value)}>
+          <option value="">Choose {secondLabel.toLowerCase()}</option>{options}
         </NativeSelect>
       </div>
       {problem && <p role="alert" className="text-sm text-destructive">{problem}</p>}
-      {earlier && later && !problem && <ComparePair key={JSON.stringify([projectId, earlier.key, earlier.pageSize, later.key, later.pageSize])}
-        projectId={projectId} earlier={earlier} later={later} />}
+      {earlier && later && !problem && <ComparePair key={JSON.stringify([mode, projectId, earlier.key, earlier.pageSize, later.key, later.pageSize])}
+        projectId={projectId} earlier={earlier} later={later} adjacent={adjacent} />}
     </>}
   </section>
 }
 
 type OpenPage = { readonly url: string; readonly pageSize: Vec2 }
+type PageSide = 'Earlier' | 'Later' | 'First' | 'Second'
 type Loaded = { readonly state: 'loading' } | { readonly state: 'unavailable'; readonly reason: string } |
   { readonly state: 'ready'; readonly earlier: OpenPage; readonly later: OpenPage }
 
-function ComparePair({ projectId, earlier, later }: {
+function ComparePair({ projectId, earlier, later, adjacent }: {
   readonly projectId: string; readonly earlier: PinnedPdfRevision; readonly later: PinnedPdfRevision
+  readonly adjacent: boolean
 }) {
   const port = useEditorHost().data.underlays
   const [loaded, setLoaded] = useState<Loaded>({ state: 'loading' })
   const [earlierAnchors, setEarlierAnchors] = useState<readonly Vec2[]>([])
   const [laterAnchors, setLaterAnchors] = useState<readonly Vec2[]>([])
+  const [firstSeam, setFirstSeam] = useState<Vec2>()
+  const [secondSeam, setSecondSeam] = useState<Vec2>()
   const [layer, setLayer] = useState<'blend' | 'earlier' | 'later'>('blend')
+  const firstSide = adjacent ? 'First' : 'Earlier'
+  const secondSide = adjacent ? 'Second' : 'Later'
   useEffect(() => {
     const request = new AbortController()
     const urls: string[] = []
     setLoaded({ state: 'loading' })
     setEarlierAnchors([])
     setLaterAnchors([])
-    function open(revision: PinnedPdfRevision, side: 'Earlier' | 'Later') {
+    setFirstSeam(undefined)
+    setSecondSeam(undefined)
+    function open(revision: PinnedPdfRevision, side: PageSide) {
       return readPinnedPdfRevision(port, projectId, revision, request.signal).catch((err: unknown) => {
-        throw new Error(`${side} revision unavailable. ${err instanceof Error ? err.message : 'Its pinned preview could not be verified.'}`)
+        throw new Error(`${side} ${adjacent ? 'sheet' : 'revision'} unavailable. ${err instanceof Error ? err.message : 'Its pinned preview could not be verified.'}`)
       })
     }
-    void Promise.all([open(earlier, 'Earlier'), open(later, 'Later')]).then(([a, b]) => {
+    void Promise.all([open(earlier, firstSide), open(later, secondSide)]).then(([a, b]) => {
       if (request.signal.aborted) return
       function image(page: typeof a): OpenPage {
         const url = URL.createObjectURL(page.blob)
@@ -71,57 +91,94 @@ function ComparePair({ projectId, earlier, later }: {
       if (!request.signal.aborted) setLoaded({ state: 'unavailable', reason: err instanceof Error ? err.message : 'One pinned page could not be opened.' })
     })
     return () => { request.abort(); for (const url of urls) URL.revokeObjectURL(url) }
-  }, [port, projectId, earlier, later])
+  }, [port, projectId, earlier, later, firstSide, secondSide, adjacent])
 
-  if (loaded.state === 'loading') return <p role="status" className="text-sm">Verifying the two saved revisions…</p>
+  if (loaded.state === 'loading') return <p role="status" className="text-sm">{adjacent ? 'Seam not checked. Verifying the two saved sheets…' : 'Verifying the two saved revisions…'}</p>
   if (loaded.state === 'unavailable') return <Alert variant="destructive">
-    <AlertTitle>Comparison unavailable</AlertTitle><AlertDescription>{loaded.reason} No other source was substituted.</AlertDescription>
+    <AlertTitle>Comparison unavailable</AlertTitle><AlertDescription>{adjacent && 'Seam not checked. '}{loaded.reason} No other source was substituted.</AlertDescription>
   </Alert>
   const ea = { anchors: earlierAnchors, pageSize: loaded.earlier.pageSize }, la = { anchors: laterAnchors, pageSize: loaded.later.pageSize }
   const alignment = alignPdfRevisionAnchors(ea, la)
+  const seam = adjacent && typeof alignment !== 'string'
+    ? checkSheetSeam({ ...ea, seam: firstSeam }, { ...la, seam: secondSeam }, alignment) : undefined
   const { x: width, y: height } = loaded.earlier.pageSize
-  function failedImage(side: 'Earlier' | 'Later') {
-    setLoaded({ state: 'unavailable', reason: `${side} revision unavailable. Its verified preview could not be displayed.` })
+  function failedImage(side: PageSide) {
+    setLoaded({ state: 'unavailable', reason: `${side} ${adjacent ? 'sheet' : 'revision'} unavailable. Its verified preview could not be displayed.` })
+  }
+  function pageName({ source }: PinnedPdfRevision) {
+    return adjacent ? `${source.name} · page ${source.page}` : source.name
+  }
+  function fitAgain(side: PageSide, points: readonly Vec2[]) {
+    if (side === firstSide) setEarlierAnchors(points)
+    else setLaterAnchors(points)
+    setFirstSeam(undefined)
+    setSecondSeam(undefined)
   }
   function download() {
     if (typeof alignment === 'string') return
     // This is a local review record, never accepted model or measurement evidence.
-    const receipt = {
-      schema: 'mutiny.pdf-revision-alignment/1', status: 'comparison-only', units: 'PDF points from lower left',
+    const pair = {
       earlier: { source: pdfRevisionSourceReceipt(earlier.source), ...ea },
-      later: { source: pdfRevisionSourceReceipt(later.source), ...la }, laterToEarlier: alignment,
+      later: { source: pdfRevisionSourceReceipt(later.source), ...la },
+    }
+    const receipt = adjacent ? {
+      schema: 'mutiny.pdf-adjacent-sheet-seam/1', status: 'comparison-only', units: 'PDF points from lower left',
+      first: { ...pair.earlier, seamPoint: firstSeam }, second: { ...pair.later, seamPoint: secondSeam },
+      secondToFirst: alignment, seam, seamTolerancePt: SHEET_SEAM_TOLERANCE_PT,
+    } : {
+      schema: 'mutiny.pdf-revision-alignment/1', status: 'comparison-only', units: 'PDF points from lower left',
+      ...pair, laterToEarlier: alignment,
     }
     const url = URL.createObjectURL(new Blob([JSON.stringify(receipt, null, 2) + '\n'], { type: 'application/json' }))
     const link = document.createElement('a')
     link.href = url
-    link.download = 'pdf-revision-alignment.json'
+    link.download = adjacent ? 'pdf-adjacent-sheet-seam.json' : 'pdf-revision-alignment.json'
     link.click()
     window.setTimeout(() => URL.revokeObjectURL(url), 1000)
   }
+  const matrix = typeof alignment === 'string' ? '' : `matrix(${revisionSvgMatrix(alignment, height, la.pageSize.y).join(' ')})`
+  const viewBox = adjacent && typeof alignment !== 'string'
+    ? adjacentSheetViewBox(ea.pageSize, la.pageSize, alignment).join(' ') : `0 0 ${width} ${height}`
   return <>
     <div className="grid gap-3 sm:grid-cols-2">
-      <AnchorPage side="Earlier" page={loaded.earlier} name={earlier.source.name} anchors={earlierAnchors} onAnchors={setEarlierAnchors} onImageError={() => failedImage('Earlier')} />
-      <AnchorPage side="Later" page={loaded.later} name={later.source.name} anchors={laterAnchors} onAnchors={setLaterAnchors} onImageError={() => failedImage('Later')} />
+      <AnchorPage side={firstSide} page={loaded.earlier} name={pageName(earlier)} anchors={earlierAnchors}
+        onAnchors={(points) => fitAgain(firstSide, points)} onImageError={() => failedImage(firstSide)}
+        seam={seam ? { point: firstSeam, setPoint: setFirstSeam } : undefined} />
+      <AnchorPage side={secondSide} page={loaded.later} name={pageName(later)} anchors={laterAnchors}
+        onAnchors={(points) => fitAgain(secondSide, points)} onImageError={() => failedImage(secondSide)}
+        seam={seam ? { point: secondSeam, setPoint: setSecondSeam } : undefined} />
     </div>
-    {typeof alignment === 'string' ? <p role="status" className="text-sm">{alignment}</p> : <>
+    {typeof alignment === 'string' ? <p role="status" className="text-sm">{alignment}{adjacent && ' Seam not checked.'}</p> : <>
       <div className="flex flex-wrap items-center gap-2">
         <NativeSelect aria-label="Aligned preview layers" value={layer} onChange={(e) => {
           const value = e.target.value
           if (value === 'blend' || value === 'earlier' || value === 'later') setLayer(value)
         }}>
-          <option value="blend">Blend both revisions</option><option value="earlier">Earlier only</option><option value="later">Later only</option>
+          <option value="blend">{adjacent ? 'Both sheets' : 'Blend both revisions'}</option>
+          <option value="earlier">{firstSide} only</option><option value="later">{secondSide} only</option>
         </NativeSelect>
-        <Button size="sm" variant="outline" onClick={download}>Download alignment review</Button>
+        <Button size="sm" variant="outline" onClick={download}>{adjacent ? 'Download seam review' : 'Download alignment review'}</Button>
       </div>
-      <svg role="img" aria-label="Aligned PDF revision preview" viewBox={`0 0 ${width} ${height}`} className="block h-auto max-h-[45vh] w-full overflow-hidden rounded-md border">
-        {layer !== 'later' && <image href={loaded.earlier.url} width={width} height={height} preserveAspectRatio="none" onError={() => failedImage('Earlier')} />}
+      <svg role="img" aria-label={adjacent ? 'Stitched PDF sheet preview' : 'Aligned PDF revision preview'} viewBox={viewBox} className="block h-auto max-h-[45vh] w-full overflow-hidden rounded-md border">
+        {layer !== 'later' && <image href={loaded.earlier.url} width={width} height={height} preserveAspectRatio="none" onError={() => failedImage(firstSide)} />}
         {layer !== 'earlier' && <image href={loaded.later.url} width={loaded.later.pageSize.x} height={loaded.later.pageSize.y}
-          preserveAspectRatio="none" transform={`matrix(${revisionSvgMatrix(alignment, height, loaded.later.pageSize.y).join(' ')})`}
-          opacity={layer === 'blend' ? 0.5 : 1} onError={() => failedImage('Later')} />}
+          preserveAspectRatio="none" transform={matrix} opacity={!adjacent && layer === 'blend' ? 0.5 : 1} onError={() => failedImage(secondSide)} />}
         <AnchorMarks anchors={ea.anchors} page={ea.pageSize} />
+        {adjacent && <>
+          {layer !== 'later' && <rect width={width} height={height} fill="none" stroke="var(--mutiny-selection)" vectorEffect="non-scaling-stroke" />}
+          {layer !== 'earlier' && <rect width={la.pageSize.x} height={la.pageSize.y} transform={matrix} fill="none" stroke="var(--mutiny-selection)" strokeDasharray="4 2" vectorEffect="non-scaling-stroke" />}
+          {layer !== 'later' && firstSeam && <SeamMark point={firstSeam} page={ea.pageSize} label="S1" />}
+          {layer !== 'earlier' && secondSeam && <g transform={matrix}><SeamMark point={secondSeam} page={la.pageSize} label="S2" /></g>}
+        </>}
       </svg>
-      <p className="text-sm">Later to earlier: {alignment.angleDeg.toFixed(2)}° rotation · {alignment.translation.x.toFixed(2)}, {alignment.translation.y.toFixed(2)} PDF points from the lower left. Second anchor offset {alignment.secondAnchorResidual.toFixed(2)} points.</p>
-      <p className="text-xs text-muted-foreground">The overlay is clipped to the earlier page. Two matching anchors only guide inspection. They do not prove that the rest of the pages match.</p>
+      <p className="text-sm">{adjacent ? 'Alignment fit, second to first' : 'Later to earlier'}: {alignment.angleDeg.toFixed(2)}° rotation · {alignment.translation.x.toFixed(2)}, {alignment.translation.y.toFixed(2)} PDF points from the lower left. Second alignment anchor offset {alignment.secondAnchorResidual.toFixed(2)} points.</p>
+      {seam ? <>
+        <p role="status" className="text-sm">{seam.status === 'not-checked' ? `Seam not checked. ${seam.reason === 'near-fit-points'
+          ? `Pick a seam feature at least ${SHEET_SEAM_ANCHOR_CLEARANCE_PT} PDF points from both fit anchors on each sheet.`
+          : seam.reason === 'outside-page' ? 'The seam points must be on their own sheets.' : 'Pick the same independent seam feature on both sheets.'}`
+          : `${seam.status === 'mismatch' ? 'Seam mismatch' : 'Seam point within tolerance'}. Offset ${seam.offsetPt.toFixed(2)} PDF points (rounded). Tolerance ${SHEET_SEAM_TOLERANCE_PT} PDF point.`}</p>
+        <p className="text-xs text-muted-foreground">This tests one corresponding feature, not the whole seam or page. The preview does not join source PDFs or change measurements.</p>
+      </> : <p className="text-xs text-muted-foreground">The overlay is clipped to the earlier page. Two matching anchors only guide inspection. They do not prove that the rest of the pages match.</p>}
     </>}
   </>
 }
@@ -134,16 +191,32 @@ function AnchorMarks({ anchors, page }: { readonly anchors: readonly Vec2[]; rea
   </g>)}</>
 }
 
-function AnchorPage({ side, page, name, anchors, onAnchors, onImageError }: {
-  readonly side: 'Earlier' | 'Later'; readonly page: OpenPage; readonly name: string; readonly anchors: readonly Vec2[]
+function SeamMark({ point, page, label }: { readonly point: Vec2; readonly page: Vec2; readonly label: string }) {
+  const radius = Math.min(page.x, page.y) / 35
+  const { x, y } = point
+  return <g>
+    <path d={`M${x - radius} ${page.y - y}h${radius * 2}M${x} ${page.y - y - radius}v${radius * 2}`}
+      fill="none" stroke="var(--mutiny-selection)" strokeWidth={2} vectorEffect="non-scaling-stroke" />
+    <text x={x + radius} y={page.y - y - radius} fill="var(--mutiny-selection)" fontSize={radius * 1.6}>{label}</text>
+  </g>
+}
+
+function AnchorPage({ side, page, name, anchors, onAnchors, onImageError, seam }: {
+  readonly side: PageSide; readonly page: OpenPage; readonly name: string; readonly anchors: readonly Vec2[]
   readonly onAnchors: (points: readonly Vec2[]) => void; readonly onImageError: () => void
+  readonly seam?: { readonly point?: Vec2; readonly setPoint: (point?: Vec2) => void }
 }) {
   const [x, setX] = useState('')
   const [y, setY] = useState('')
   const point = { x: Number(x), y: Number(y) }
   const filled = anchors.length >= 2
+  const pickingSeam = filled && Boolean(seam && !seam.point)
+  const picking = !filled || pickingSeam
   function pick(p: Vec2) {
-    if (!filled && onPdfPage(p, page.pageSize)) onAnchors([...anchors, p])
+    if (!onPdfPage(p, page.pageSize)) return
+    if (!filled) onAnchors([...anchors, p])
+    else if (pickingSeam) seam?.setPoint(p)
+    if (picking && (side === 'First' || side === 'Second')) { setX(''); setY('') }
   }
   function click(event: MouseEvent<HTMLImageElement>) {
     const b = event.currentTarget.getBoundingClientRect()
@@ -154,16 +227,20 @@ function AnchorPage({ side, page, name, anchors, onAnchors, onImageError }: {
     <p className="text-sm font-medium">{side} · {name}</p>
     <div className="relative overflow-hidden rounded-md border">
       {/* eslint-disable-next-line @next/next/no-img-element -- exact verified preview bytes */}
-      <img className={`block w-full ${filled ? '' : 'cursor-crosshair'}`} src={page.url} alt={`${side} verified PDF preview`} onClick={click} onError={onImageError} draggable={false} />
+      <img className={`block w-full ${picking ? 'cursor-crosshair' : ''}`} src={page.url} alt={`${side} verified PDF preview`} onClick={click} onError={onImageError} draggable={false} />
       <svg aria-hidden className="pointer-events-none absolute inset-0 h-full w-full" viewBox={`0 0 ${page.pageSize.x} ${page.pageSize.y}`} preserveAspectRatio="none">
         <AnchorMarks anchors={anchors} page={page.pageSize} />
+        {seam?.point && <SeamMark point={seam.point} page={page.pageSize} label="S" />}
       </svg>
     </div>
-    <p className="text-xs text-muted-foreground">{filled ? 'Both anchors picked.' : `Pick anchor ${anchors.length + 1} in the preview or enter PDF points from the lower left.`}</p>
+    <p className="text-xs text-muted-foreground">{pickingSeam ? 'Pick the independent seam point in the preview or enter PDF points from the lower left.'
+      : seam?.point ? 'Seam point picked.'
+        : filled ? 'Both anchors picked.' : `Pick anchor ${anchors.length + 1} in the preview or enter PDF points from the lower left.`}</p>
     <div className="flex flex-wrap items-center gap-2">
-      <Input aria-label={`${side} anchor x`} type="number" step="any" placeholder="Page x" className="w-24" value={x} onChange={(e) => setX(e.target.value)} />
-      <Input aria-label={`${side} anchor y`} type="number" step="any" placeholder="Page y" className="w-24" value={y} onChange={(e) => setY(e.target.value)} />
-      <Button size="sm" variant="outline" aria-label={`Add ${side.toLowerCase()} anchor`} disabled={filled || !x || !y || !onPdfPage(point, page.pageSize)} onClick={() => pick(point)}>Add anchor</Button>
+      <Input aria-label={`${side} ${pickingSeam ? 'seam point' : 'anchor'} x`} type="number" step="any" placeholder="Page x" className="w-24" value={x} onChange={(e) => setX(e.target.value)} />
+      <Input aria-label={`${side} ${pickingSeam ? 'seam point' : 'anchor'} y`} type="number" step="any" placeholder="Page y" className="w-24" value={y} onChange={(e) => setY(e.target.value)} />
+      <Button size="sm" variant="outline" aria-label={`Add ${side.toLowerCase()} ${pickingSeam ? 'seam point' : 'anchor'}`} disabled={!picking || !x || !y || !onPdfPage(point, page.pageSize)} onClick={() => pick(point)}>{pickingSeam ? 'Add seam point' : 'Add anchor'}</Button>
+      {seam?.point && <Button size="sm" variant="ghost" aria-label={`Clear ${side.toLowerCase()} seam point`} onClick={() => seam.setPoint(undefined)}>Clear seam point</Button>}
       <Button size="sm" variant="ghost" aria-label={`Undo ${side.toLowerCase()} anchor`} disabled={!anchors.length} onClick={() => onAnchors(anchors.slice(0, -1))}>Undo anchor</Button>
     </div>
   </div>

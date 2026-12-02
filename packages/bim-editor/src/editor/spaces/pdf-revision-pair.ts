@@ -4,6 +4,7 @@ import { readReferencePdf } from './reference-pdf'
 import { underlayPageInfoFrom } from './use-underlays'
 
 type Source = ReferenceMeasurement['source']
+export type PdfPairMode = 'revision' | 'adjacent'
 export interface PinnedPdfRevision {
   readonly key: string
   readonly source: Source
@@ -37,11 +38,18 @@ export function pinnedPdfRevisions(underlays: readonly DrawingUnderlay[]): Pinne
   return [...saved.values()]
 }
 
-export function revisionPairProblem(earlier: PinnedPdfRevision, later: PinnedPdfRevision): string | undefined {
+export function revisionPairProblem(earlier: PinnedPdfRevision, later: PinnedPdfRevision, mode: PdfPairMode = 'revision'): string | undefined {
   const a = earlier.source, b = later.source
-  if (a.sourceDigest === b.sourceDigest) return 'Choose two different pinned revisions. These choices do not establish two revisions.'
-  if (a.ref === b.ref && a.page === b.page && a.sourceDigest.startsWith('sha256:') !== b.sourceDigest.startsWith('sha256:'))
-    return 'These pins for the same page use different kinds of evidence. They do not establish two revisions.'
+  if (mode === 'adjacent') {
+    if (a.page === b.page && (a.ref === b.ref || a.sourceDigest === b.sourceDigest))
+      return 'Choose two different pinned pages. These choices do not establish two sheets.'
+    if (a.ref === b.ref && a.sourceDigest.startsWith('sha256:') && b.sourceDigest.startsWith('sha256:') && a.sourceDigest !== b.sourceDigest)
+      return 'These sheets pin different versions of the same PDF. Choose pages from the same version.'
+  } else {
+    if (a.sourceDigest === b.sourceDigest) return 'Choose two different pinned revisions. These choices do not establish two revisions.'
+    if (a.ref === b.ref && a.page === b.page && a.sourceDigest.startsWith('sha256:') !== b.sourceDigest.startsWith('sha256:'))
+      return 'These pins for the same page use different kinds of evidence. They do not establish two revisions.'
+  }
   if (earlier.conflictingDimensions || later.conflictingDimensions) return 'A selected revision has conflicting saved page sizes. It cannot be placed reliably.'
   return undefined
 }
@@ -118,7 +126,7 @@ export function alignPdfRevisionAnchors(earlier: AnchoredPage, later: AnchoredPa
 }
 
 /** Apply the PDF y-up transform to the top-left, y-down page images in SVG. */
-export function revisionSvgMatrix(alignment: PdfRigidAlignment, earlierHeight: number, laterHeight: number): readonly number[] {
+export function revisionSvgMatrix(alignment: PdfRigidAlignment, earlierHeight: number, laterHeight: number): readonly [number, number, number, number, number, number] {
   const { cos, sin, translation: t } = alignment
   return [cos, -sin, sin, cos, t.x - sin * laterHeight, earlierHeight - cos * laterHeight - t.y]
 }

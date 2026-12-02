@@ -32,7 +32,7 @@ function QuantityHandoffDialog({ model, projectId, submit, editBlocked, onClose 
   const host = useEditorHost()
   const allUnderlays = useMemo(() => elementsOfKind(model.elements, 'drawing_underlay'), [model.elements])
   const underlays = useMemo(() => allUnderlays.filter((u) => u.source.format === 'pdf'), [allUnderlays])
-  const [tab, setTab] = useState<'handoff' | 'reference' | 'compare'>('handoff')
+  const [tab, setTab] = useState<'handoff' | 'reference' | 'compare' | 'adjacent'>('handoff')
   const [underlayId, setUnderlayId] = useState('')
   const [scope, setScope] = useState<readonly HandoffScopeItem[]>([])
   const [checked, setChecked] = useState<{ readonly underlays: typeof underlays; readonly digests: ReadonlyMap<string, string> } | null>(null)
@@ -115,9 +115,11 @@ function QuantityHandoffDialog({ model, projectId, submit, editBlocked, onClose 
         <Button size="sm" variant={tab === 'handoff' ? 'default' : 'outline'} aria-pressed={tab === 'handoff'} onClick={() => setTab('handoff')}>Preflight and export</Button>
         <Button size="sm" variant={tab === 'reference' ? 'default' : 'outline'} aria-pressed={tab === 'reference'} onClick={() => setTab('reference')}>PDF measurements</Button>
         <Button size="sm" variant={tab === 'compare' ? 'default' : 'outline'} aria-pressed={tab === 'compare'} onClick={() => setTab('compare')}>Compare PDF revisions</Button>
+        <Button size="sm" variant={tab === 'adjacent' ? 'default' : 'outline'} aria-pressed={tab === 'adjacent'} onClick={() => setTab('adjacent')}>Check adjacent sheets</Button>
       </div>
       <div className="max-h-[65vh] space-y-3 overflow-y-auto p-1">
-        {tab === 'compare' ? <PdfRevisionComparison projectId={projectId} underlays={allUnderlays} /> : tab === 'reference' ? selected ? <>
+        {tab === 'compare' || tab === 'adjacent' ? <PdfRevisionComparison key={tab} projectId={projectId} underlays={allUnderlays}
+          mode={tab === 'adjacent' ? 'adjacent' : 'revision'} /> : tab === 'reference' ? selected ? <>
           <NativeSelect aria-label="Reference PDF page" value={selected.id} onChange={(e) => setUnderlayId(e.target.value)}>
             {underlays.map((u) => <option key={u.id} value={u.id}>{u.source.name} · page {u.source.page}</option>)}
           </NativeSelect>
