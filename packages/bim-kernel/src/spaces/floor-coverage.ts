@@ -125,7 +125,7 @@ export function floorRoomCoverage(find: (id: string) => BimElement | undefined, 
   if (slab.kind !== "slab") return notChecked("Choose one slab to check.");
   if (slab.placement && slab.placement.kind !== "area") return notChecked("The slab's placement is not a plan area.");
   const placement = slab.placement?.kind === "area" ? slab.placement : undefined;
-  // Legacy architecture rooms name their level, while a slab or space stores
+  // Legacy room records name their level, while a slab or space stores
   // an ID. Only a unique exact name is evidence of that ID. Don't apply view
   // matching heuristics, which can deliberately conflate different levels.
   const levelIdsByName = new Map<string, string | undefined>();
