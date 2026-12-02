@@ -1,23 +1,27 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import type { ReferenceMeasurement } from '@permitzip/bim-kernel'
+import type { DrawingUnderlay, ReferenceMeasurement, Vec2 } from '@permitzip/bim-kernel'
 import { useEditorHost } from '@permitzip/bim-editor/host'
 import { Alert, AlertDescription, AlertTitle } from '../../ui/alert'
 import { Badge } from '../../ui/badge'
 import { Button } from '../../ui/button'
-import { readReferenceCitation } from './reference-citation'
+import { isPinnedReferencePdf, readPlacedReferencePdf, readReferenceCitation, samePinnedReferencePage, type PinnedReferencePdf } from './reference-citation'
 
 type Load = { readonly kind: 'loading' } | { readonly kind: 'ready'; readonly url: string } | { readonly kind: 'unavailable'; readonly reason: string }
 
-export function ReferenceCitation({ projectId, row, onBack }: {
+export function ReferenceCitation({ projectId, row, placedSource, onBack }: {
   readonly projectId: string
   readonly row: ReferenceMeasurement
+  readonly placedSource: DrawingUnderlay['source']
   readonly onBack: () => void
 }) {
   const port = useEditorHost().data.underlays
   const [load, setLoad] = useState<Load>({ kind: 'loading' })
   const [fullPage, setFullPage] = useState(false)
+  const [splitPin, setSplitPin] = useState<PinnedReferencePdf>()
+  const isPlacedPin = isPinnedReferencePdf(placedSource)
+  const canSplit = isPlacedPin && !samePinnedReferencePage(placedSource, row.source)
   useEffect(() => {
     const request = new AbortController()
     let url: string | undefined
@@ -45,9 +49,59 @@ export function ReferenceCitation({ projectId, row, onBack }: {
       <AlertDescription>{load.reason} No other PDF revision was opened.</AlertDescription>
     </Alert>}
     {load.kind === 'ready' && <>
-      <Button size="sm" variant="outline" onClick={() => setFullPage(!fullPage)}>{fullPage ? 'Focus saved region' : 'Show full page'}</Button>
-      <CitedPage row={row} url={load.url} fullPage={fullPage} onImageError={() => setLoad({ kind: 'unavailable', reason: 'The cited page image could not be displayed.' })} />
-      <p className="text-xs text-muted-foreground">The outline shows the saved measurement. Viewing the citation does not change it or its review.</p>
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" variant="outline" onClick={() => setFullPage(!fullPage)}>{fullPage ? 'Focus saved region' : 'Show full page'}</Button>
+        {splitPin ? <Button size="sm" variant="outline" onClick={() => setSplitPin(undefined)}>Close split view</Button>
+          : canSplit ? <Button size="sm" variant="outline" onClick={() => setSplitPin({ ...placedSource })}>Split with placed page</Button> : null}
+      </div>
+      {!splitPin && !isPlacedPin && <p className="text-xs text-muted-foreground">The placed page has no saved PDF pin to open in split view.</p>}
+      {splitPin && !samePinnedReferencePage(splitPin, placedSource) &&
+        <p role="status" className="text-sm">The placed pin changed. Close and reopen the split to inspect it. This split keeps the page it opened with.</p>}
+      <div className={splitPin ? 'grid gap-3 sm:grid-cols-2' : undefined}>
+        <div className="min-w-0 space-y-1">
+          {splitPin && <h4 className="text-sm font-medium">Cited measurement</h4>}
+          <CitedPage row={row} url={load.url} fullPage={fullPage} onImageError={() => setLoad({ kind: 'unavailable', reason: 'The cited page image could not be displayed.' })} />
+        </div>
+        {splitPin && <PlacedPage projectId={projectId} source={splitPin} />}
+      </div>
+      {splitPin && <p className="text-xs text-muted-foreground">The panes are not aligned. The saved marks belong only to the cited page.</p>}
+      <p className="text-xs text-muted-foreground">The outline shows the saved measurement. Viewing these pages does not change the measurement, review, or calibration.</p>
+    </>}
+  </section>
+}
+
+function PlacedPage({ projectId, source }: { readonly projectId: string; readonly source: PinnedReferencePdf }) {
+  const port = useEditorHost().data.underlays
+  const [load, setLoad] = useState<Exclude<Load, { kind: 'ready' }> | { readonly kind: 'ready'; readonly url: string; readonly pageSize: Vec2 }>({ kind: 'loading' })
+  useEffect(() => {
+    const request = new AbortController()
+    let url: string | undefined
+    setLoad({ kind: 'loading' })
+    void readPlacedReferencePdf(port, projectId, source, request.signal).then(({ blob, pageSize }) => {
+      if (request.signal.aborted) return
+      url = URL.createObjectURL(blob)
+      setLoad({ kind: 'ready', url, pageSize })
+    }).catch((err: unknown) => {
+      if (!request.signal.aborted) setLoad({ kind: 'unavailable', reason: err instanceof Error ? err.message : 'The exact placed page could not be verified.' })
+    })
+    return () => { request.abort(); if (url) URL.revokeObjectURL(url) }
+  }, [port, projectId, source])
+
+  return <section aria-label="Placed PDF pin" className="min-w-0 space-y-1">
+    <h4 className="text-sm font-medium">Placed page at split opening</h4>
+    <p className="break-words text-sm">{source.name} · page {source.page} · {source.sourceDigest.slice(-10)}</p>
+    {load.kind === 'loading' && <p role="status" className="text-sm">Verifying the placed pin…</p>}
+    {load.kind === 'unavailable' && <Alert variant="destructive">
+      <AlertTitle>Placed source unavailable</AlertTitle>
+      <AlertDescription>{load.reason} No other PDF revision was opened.</AlertDescription>
+    </Alert>}
+    {load.kind === 'ready' && <>
+      <Badge variant="secondary">{source.sourceDigest.startsWith('preview-') ? 'Placed preview verified' : 'Placed PDF pin verified'}</Badge>
+      <svg role="img" aria-label="Verified placed PDF full page" viewBox={`0 0 ${load.pageSize.x} ${load.pageSize.y}`}
+        className="block h-auto max-h-[45vh] w-full overflow-hidden rounded-md border">
+        <image href={load.url} width={load.pageSize.x} height={load.pageSize.y} preserveAspectRatio="none"
+          onError={() => setLoad({ kind: 'unavailable', reason: 'The placed page image could not be displayed.' })} />
+      </svg>
     </>}
   </section>
 }

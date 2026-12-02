@@ -1,7 +1,7 @@
 /** @jest-environment jsdom */
 import { Blob as NodeBlob } from 'node:buffer'
 import { createHash, webcrypto } from 'node:crypto'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MutinyThemeProvider } from '@permitzip/bim-ui'
 import { asElementId, type DrawingUnderlay, type ReferenceMeasurement } from '@permitzip/bim-kernel'
 import type { EditorUnderlaysPort } from '@permitzip/bim-editor-host'
@@ -9,7 +9,7 @@ import { EditorHostProvider } from '../src/host'
 import { createLocalEditorHost, jsonAnswer } from '../src/host/local'
 import type { UnderlayPageInfo } from '../src/contracts/bim/underlays/formats'
 import { ReferenceMeasurements } from '../src/editor/spaces/ReferenceMeasurements'
-import { readReferenceCitation } from '../src/editor/spaces/reference-citation'
+import { readPlacedReferencePdf, readReferenceCitation } from '../src/editor/spaces/reference-citation'
 
 const digest = `sha256:${'a'.repeat(64)}`
 const changed = `sha256:${'b'.repeat(64)}`
@@ -40,7 +40,7 @@ beforeEach(() => {
 })
 afterAll(() => { globalThis.fetch = originalFetch })
 
-function info(source: typeof pinnedSource | typeof replacement): UnderlayPageInfo {
+function info(source: ReferenceMeasurement['source']): UnderlayPageInfo {
   return {
     fileId: source.ref, name: source.name, page: source.page, pageCount: 4, format: 'pdf', width: pageSize.x, height: pageSize.y,
     sourceDigest: source.sourceDigest, lineworkUrl: null, imageUrl: `/${source.ref}.png`,
@@ -73,12 +73,91 @@ it.each(['light', 'dark'] as const)('opens the saved revision even when a differ
   expect(preview.getAttribute('viewBox')).not.toBe('0 0 120 100')
   fireEvent.click(screen.getByRole('button', { name: 'Show full page' }))
   expect(preview.getAttribute('viewBox')).toBe('0 0 120 100')
+  expect(screen.queryByRole('region', { name: 'Placed PDF pin' })).toBeNull()
+  const placedReads = pageInfo.mock.calls.filter(([input]) => input.fileId === 'replacement').length
+  fireEvent.click(screen.getByRole('button', { name: 'Split with placed page' }))
+  const placed = await screen.findByRole('img', { name: 'Verified placed PDF full page' })
+  expect(pageInfo.mock.calls.filter(([input]) => input.fileId === 'replacement').slice(placedReads)).toEqual([
+    [{ projectId: 'demo', fileId: 'replacement', page: 3 }], [{ projectId: 'demo', fileId: 'replacement', page: 3 }],
+  ])
+  expect(placed.getAttribute('viewBox')).toBe('0 0 120 100')
+  expect(placed.querySelector('polyline, circle, [data-testid="citation-focus-bounds"]')).toBeNull()
+  expect(preview.querySelector('polyline')?.getAttribute('points')).toBe('20,90 50,80')
+  fireEvent.click(screen.getByRole('button', { name: 'Focus saved region' }))
+  expect(preview.getAttribute('viewBox')).not.toBe('0 0 120 100')
+  expect(placed.getAttribute('viewBox')).toBe('0 0 120 100')
+  fireEvent.click(screen.getByRole('button', { name: 'Close split view' }))
+  expect(screen.queryByRole('img', { name: 'Verified placed PDF full page' })).toBeNull()
+  expect(screen.getByRole('img', { name: 'Verified PDF page with the saved measurement highlighted' })).toBe(preview)
   fireEvent.error(preview.querySelector('image')!)
   expect(screen.getByText('Cited source unavailable')).toBeTruthy()
   expect(screen.queryByRole('img')).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'Back to PDF measurements' }))
   await waitFor(() => expect(revokeUrl).toHaveBeenCalledWith('blob:page-3'))
   expect(screen.getByRole('button', { name: 'Open cited page' })).toBeTruthy()
+  expect(submit).not.toHaveBeenCalled()
+})
+
+it('keeps the original source and highlight if the placed pin cannot be verified', async () => {
+  const submit = jest.fn(() => null)
+  const host = createLocalEditorHost({ authorityUrl: 'ws://localhost:3095/sync', underlays: port(async ({ fileId }) =>
+    jsonAnswer(fileId === 'historical' ? info(pinnedSource) : { ...info(replacement), sourceDigest: digest })) })
+  render(<MutinyThemeProvider><EditorHostProvider host={host}>
+    <ReferenceMeasurements projectId="demo" underlay={underlay} submit={submit} editBlocked="Read only" />
+  </EditorHostProvider></MutinyThemeProvider>)
+  fireEvent.click(screen.getByRole('button', { name: 'Open cited page' }))
+  const preview = await screen.findByRole('img', { name: 'Verified PDF page with the saved measurement highlighted' })
+  fireEvent.click(screen.getByRole('button', { name: 'Split with placed page' }))
+  expect(await screen.findByText('Placed source unavailable')).toBeTruthy()
+  expect(screen.queryByRole('img', { name: 'Verified placed PDF full page' })).toBeNull()
+  expect(preview.querySelector('polyline')?.getAttribute('points')).toBe('20,90 50,80')
+  expect(within(screen.getByRole('region', { name: 'Placed PDF pin' })).getByText(/No other PDF revision was opened/)).toBeTruthy()
+  expect(submit).not.toHaveBeenCalled()
+})
+
+it('holds the original split pin across an active placement change until the user reopens it', async () => {
+  const third = { ...replacement, ref: 'third', name: 'Third plan.pdf', page: 4, sourceDigest: `sha256:${'c'.repeat(64)}` }
+  const submit = jest.fn(() => null)
+  const host = createLocalEditorHost({ authorityUrl: 'ws://localhost:3095/sync', underlays: port(async ({ fileId }) =>
+    jsonAnswer(info(fileId === 'historical' ? pinnedSource : fileId === 'third' ? third : replacement))) })
+  const fixture = (placed: DrawingUnderlay) => <MutinyThemeProvider><EditorHostProvider host={host}>
+    <ReferenceMeasurements projectId="demo" underlay={placed} submit={submit} editBlocked="Read only" />
+  </EditorHostProvider></MutinyThemeProvider>
+  const snapshots = JSON.stringify([underlay.source, underlay.referenceMeasurements, third])
+  const view = render(fixture(underlay))
+  fireEvent.click(screen.getByRole('button', { name: 'Open cited page' }))
+  const citation = await screen.findByRole('img', { name: 'Verified PDF page with the saved measurement highlighted' })
+  fireEvent.click(screen.getByRole('button', { name: 'Split with placed page' }))
+  const second = await screen.findByRole('img', { name: 'Verified placed PDF full page' })
+  view.rerender(fixture({ ...underlay, source: third }))
+  const pane = within(screen.getByRole('region', { name: 'Placed PDF pin' }))
+  expect(pane.getByText(/Revised plan.pdf · page 3/)).toBeTruthy()
+  expect(screen.getByText(/The placed pin changed/)).toBeTruthy()
+  expect(pane.queryByText(/Third plan.pdf/)).toBeNull()
+  expect(pane.getByRole('img')).toBe(second)
+  fireEvent.click(screen.getByRole('button', { name: 'Close split view' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Split with placed page' }))
+  expect(screen.getByText(/Third plan.pdf · page 4/)).toBeTruthy()
+  expect(await screen.findByRole('img', { name: 'Verified placed PDF full page' })).not.toBe(second)
+  expect(screen.getByRole('img', { name: 'Verified PDF page with the saved measurement highlighted' })).toBe(citation)
+  expect(JSON.stringify([underlay.source, underlay.referenceMeasurements, third])).toBe(snapshots)
+  expect(submit).not.toHaveBeenCalled()
+})
+
+it('does not open a split onto an unpinned page or duplicate the current citation', async () => {
+  const host = createLocalEditorHost({ authorityUrl: 'ws://localhost:3095/sync', underlays: port(async ({ fileId }) =>
+    jsonAnswer(info(fileId === 'historical' ? pinnedSource : replacement))) })
+  const submit = jest.fn(() => null)
+  const fixture = (source: DrawingUnderlay['source']) => <MutinyThemeProvider><EditorHostProvider host={host}>
+    <ReferenceMeasurements projectId="demo" underlay={{ ...underlay, source }} submit={submit} editBlocked="Read only" />
+  </EditorHostProvider></MutinyThemeProvider>
+  const view = render(fixture({ ...replacement, sourceDigest: 'invalid' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Open cited page' }))
+  expect(await screen.findByText(/no saved PDF pin to open in split view/)).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'Split with placed page' })).toBeNull()
+  view.rerender(fixture(pinnedSource))
+  expect(screen.queryByText(/no saved PDF pin to open in split view/)).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Split with placed page' })).toBeNull()
   expect(submit).not.toHaveBeenCalled()
 })
 
@@ -109,6 +188,14 @@ it('refuses a source whose host digest changes between obtaining metadata and ve
     .mockResolvedValueOnce(jsonAnswer({ ...info(pinnedSource), sourceDigest: changed }))
   await expect(readReferenceCitation(port(pageInfo), 'demo', row, new AbortController().signal)).rejects.toThrow(/changed while/)
   expect(pageInfo).toHaveBeenCalledTimes(2)
+})
+
+it('independently rejects wrong placed page dimensions or a pin change during the picture read', async () => {
+  for (const revised of [{ width: 121 }, { sourceDigest: digest }, { fileId: 'alias' }, { page: 2 }]) {
+    const pageInfo = jest.fn().mockResolvedValueOnce(jsonAnswer(info(replacement))).mockResolvedValueOnce(jsonAnswer({ ...info(replacement), ...revised }))
+    await expect(readPlacedReferencePdf(port(pageInfo), 'demo', replacement, new AbortController().signal)).rejects.toThrow(/changed while/)
+    expect(pageInfo).toHaveBeenCalledTimes(2)
+  }
 })
 
 it('allows preview-pinned evidence only when the exact returned picture bytes match', async () => {

@@ -108,7 +108,7 @@ export function ReferenceMeasurements({ projectId, underlay, submit, editBlocked
     if (!refused) setNote('')
   }
 
-  if (citation) return <ReferenceCitation projectId={projectId} row={citation} onBack={() => setCitation(null)} />
+  if (citation) return <ReferenceCitation projectId={projectId} row={citation} placedSource={underlay.source} onBack={() => setCitation(null)} />
 
   return (
     <section aria-label="PDF reference measurements" className="flex flex-col gap-3">
