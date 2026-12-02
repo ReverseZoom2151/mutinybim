@@ -947,6 +947,43 @@ describe("#277 / #271: the worked examples pass their own checks", () => {
     expect(dhw.issues.filter((i) => /go up a size/.test(i.message))).toEqual([]);
   });
 
+  it("domestic-water-recirc-pressure-loss: waterReport's issues name their elements, and a pipe really over 5 ft/s is flagged with its id where the sizer goes up a size", async () => {
+    const readHot = defineScript({
+      kind: "layout",
+      parameters: {},
+      reads: { levels: true, kinds: ["run_segment", "run_fitting", "part", "part_type", "mep_system"], calc: ["plumbing.size_system", "plumbing.pipe_system"] },
+      run(ctx) {
+        const report = plumbing.waterReport(ctx, "dhw-1", { plumbingEdition: "2021" });
+        ctx.report("issues", report.issues);
+        ctx.report("proposals", report.proposals.map((p) => ({ segmentId: p.segmentId, change: p.change })));
+        ctx.label("Read the hot water report");
+      },
+    });
+    type Issue = { severity: string; message: string; elementIds?: readonly string[] };
+    const { model } = await execScript(emptyModel("ex-water-ids", false), domesticWaterRecircExample, { skipSelfClash: true });
+    const before = await execScript(model, readHot, { skipSelfClash: true });
+    const issuesBefore = reportValue(before.output!, "issues") as Issue[];
+    // As built, no hot pipe is over its limit, and every issue the report does give carries its ids.
+    expect(issuesBefore.filter((i) => /ft\/s/.test(i.message))).toEqual([]);
+    for (const i of issuesBefore) expect(Array.isArray(i.elementIds)).toBe(true);
+
+    // Neck the hot main's first pipe from 3/4" to 1/2": 5.7 gpm through it runs well over 5 ft/s.
+    const main = Object.values(model.elements)
+      .filter((e): e is RunSegment => e.kind === "run_segment" && e.systemId === "dhw-1" && e.size.shape === "pipe" && Math.abs(e.size.nominalMm - 19.05) < 0.5)
+      .sort((a, b) => String(a.id).localeCompare(String(b.id)))[0];
+    expect(main).toBeDefined();
+    const necked = applyOutput(model, { kind: "edits", batches: [{ label: "neck", commands: [{ type: "set_pipe_sizes", idPrefix: "neck", systemId: "dhw-1", sizes: [{ segmentId: main!.id, nominalIn: 0.5 }] }] }] } as unknown as ScriptOutput);
+    const after = await execScript(necked, readHot, { skipSelfClash: true });
+    const fast = (reportValue(after.output!, "issues") as Issue[]).filter((i) => /ft\/s, over the 5 ft\/s limit/.test(i.message));
+    expect(fast.map((i) => i.elementIds)).toContainEqual([main!.id]);
+    for (const i of fast) {
+      const id = i.elementIds?.[0];
+      expect(id).toBeDefined();
+      // The sizer agrees: every pipe the report flags as too fast is one it would make bigger.
+      expect((reportValue(after.output!, "proposals") as { segmentId: string; change: string }[]).find((p) => p.segmentId === id)?.change).toBe("up");
+    }
+  });
+
   it("plumbing-riser: every fixture is vented, the stack check reads the 3\" stack (not a lavatory's tail), and the model has no check errors", async () => {
     const { output, model } = await execScript(emptyModel("ex-riser-own", false), plumbingRiserExample, { skipSelfClash: true });
     expect((output?.report ?? []).filter((r) => /not all connected/.test(r.label))).toEqual([]);

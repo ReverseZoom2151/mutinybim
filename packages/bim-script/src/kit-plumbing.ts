@@ -644,7 +644,8 @@ export interface WaterSystemReport {
     readonly values: readonly { readonly key: string; readonly label: string; readonly value: unknown; readonly unit: string | null }[];
     readonly issues: readonly { readonly severity: string; readonly message: string }[];
   } | null;
-  readonly issues: readonly { readonly severity: string; readonly message: string }[];
+  /** The sizer's and the hydraulics report's issues; `elementIds` names the pipe, part or system each is about (empty when it is about none). */
+  readonly issues: readonly { readonly severity: string; readonly message: string; readonly elementIds: readonly string[] }[];
   readonly sizingRaw: unknown;
   readonly hydraulicsRaw: unknown;
 }
@@ -931,6 +932,25 @@ function parseFindingsFromDetail(detail: unknown): Array<{ readonly code?: strin
     });
   }
   return out;
+}
+
+/** A calc's detail list of `{ elementId, message }` (sizer findings, hydraulics warnings), as message → the ids in order. */
+function elementIdsByMessage(list: unknown): Map<string, Array<string | null>> {
+  const byMessage = new Map<string, Array<string | null>>();
+  for (const item of Array.isArray(list) ? list : []) {
+    const rec = asRecord(item);
+    if (!rec || typeof rec.message !== "string") continue;
+    const ids = byMessage.get(rec.message) ?? [];
+    ids.push(typeof rec.elementId === "string" ? rec.elementId : null);
+    byMessage.set(rec.message, ids);
+  }
+  return byMessage;
+}
+
+/** The element id of the next detail entry with this message (repeated messages are matched in order). */
+function takeElementIds(byMessage: Map<string, Array<string | null>>, message: string): readonly string[] {
+  const id = byMessage.get(message)?.shift();
+  return typeof id === "string" ? [id] : [];
 }
 
 function findMatchingConnectorId(
@@ -1938,9 +1958,12 @@ export const plumbing = {
       }
     }
 
-    const issues: Array<{ readonly severity: string; readonly message: string }> = [
-      ...(sizing.ok ? sizing.run.issues.map((i) => ({ severity: i.severity, message: i.message })) : [{ severity: "error", message: sizing.reason }]),
-      ...(hydraulics.ok ? hydraulics.run.issues.map((i) => ({ severity: i.severity, message: i.message })) : [{ severity: "error", message: hydraulics.reason }]),
+    // Each issue names the element it is about (the sizer's findings and the hydraulics report's warnings carry it).
+    const sizingIds = elementIdsByMessage(sizingDetail?.findings);
+    const hydIds = elementIdsByMessage(hydDetail?.warnings);
+    const issues: WaterSystemReport["issues"] = [
+      ...(sizing.ok ? sizing.run.issues.map((i) => ({ severity: i.severity, message: i.message, elementIds: takeElementIds(sizingIds, i.message) })) : [{ severity: "error", message: sizing.reason, elementIds: [] }]),
+      ...(hydraulics.ok ? hydraulics.run.issues.map((i) => ({ severity: i.severity, message: i.message, elementIds: takeElementIds(hydIds, i.message) })) : [{ severity: "error", message: hydraulics.reason, elementIds: [] }]),
     ];
 
     const hydMethodRec = asRecord(hydDetail?.method);
