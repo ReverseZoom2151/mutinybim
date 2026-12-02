@@ -37,6 +37,7 @@ import { ModelSession, isNudgeKey, type CatalogEntry, type PlusHandle, type Prop
 import { LayoutPrefsProviderFrom } from '@permitzip/bim-editor/editor/layout/LayoutPrefsProvider'
 import { SurfaceRail, type SurfaceRailProps } from './SurfaceRail'
 import { ModelStore, selectElement, shallowArrayEqual, type ModelSelector } from './model-store'
+import { RunEndMeasurement, type RunEndPins } from './RunEndMeasurement'
 import { createModelForIdsSelector, createSurfaceChromeSelector } from './surface-selectors-chrome'
 import { createCatalogSelector, createSystemsSelector, sameCounts, selectAddons, selectModelLevelNames, selectPlannedCounts, selectSite } from './state/surface-selectors'
 import { useModelSelector } from './use-model-selector'
@@ -396,6 +397,9 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   const [modelStore] = useState(() => new ModelStore())
   /** The session's committed view (no drag preview): the part and run properties in the Inspector read it. */
   const [viewStore] = useState(() => new ModelStore())
+  // Saved geometry only. Inspector predictions and drag previews must not become measure pins.
+  const [measureStore] = useState(() => new ModelStore())
+  const [runEndPins, setRunEndPins] = useState<RunEndPins | null>(null)
   /** Edits paused, the branch and merge availability from the session, updated on its events (not on re-renders). */
   const [sessionChromeStore] = useState(() => new SessionChromeStore<SurfaceSyncChannel, BranchRef>())
   const sessionChrome = useSessionChrome(sessionChromeStore)
@@ -593,10 +597,11 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
       onPhase: setPhase,
       onReferenceLoaded: (info) => setReferences((prev) => [...prev.filter((r) => r.id !== info.id), info]),
       onReferenceRemoved: (id) => setReferences((prev) => prev.filter((r) => r.id !== id)),
-      onModel: (_accepted, current, changedIds) => {
+      onModel: (accepted, current, changedIds) => {
         loadsLayer.noteChanged(changedIds)
         modelStore.publish(current, changedIds)
         viewStore.publish(session.currentView(), null)
+        measureStore.publish(accepted, null)
         setLive(session)
         sessionChromeStore.notify()
       },
@@ -649,8 +654,9 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
       sessionRef.current = null
       sessionChromeStore.setSource(null)
       setViewer(null)
+      measureStore.publish(null, null)
     }
-  }, [openConfig, addOnsReady, actor, statsFeed, autoSize, loadsLayer, modelStore, viewStore, sessionChromeStore, getAccessToken, referencesPort, hostCapabilities])
+  }, [openConfig, addOnsReady, actor, statsFeed, autoSize, loadsLayer, modelStore, viewStore, measureStore, sessionChromeStore, getAccessToken, referencesPort, hostCapabilities])
 
   // Route checks read the firm's and the project's design limits (clearances); until they load, the add-ons' defaults.
   useEffect(() => {
@@ -701,7 +707,6 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   const [placedFigure, setPlacedFigure] = useState<{ readonly id: string } | null>(null)
   // Detail views are only a drawing; ALL schedule views (scheduleV2, legacy list schedules, and form schedules such as panel / gas / lighting controls) open directly in the unified interactive schedule viewer unless the user switches to Print Preview (`viewDisplay === 'drawing'`).
   const showDrawing = open.kind === 'sheet' || (openView !== null && (openView.viewType === 'detail' || viewDisplay === 'drawing'))
-  const propertiesOpen = selection !== null || (!showDrawing && openView !== null)
   /** A schedule view on its live side opens as the editable grid. */
   const scheduleGridOpen = openView !== null && openView.viewType === 'schedule' && !showDrawing
   useEffect(() => {
@@ -725,6 +730,8 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   const drawingSection = verticalViewTool !== null && planOpen
   /** A 3D camera (the free model, a 3D view or a section's live model) fills the canvas. */
   const live3dOpen = !showDrawing && !planOpen && !(open.kind === 'model' && open.mode === 'plan')
+  const canShowRunMeasure = live3dOpen && !scheduleGridOpen
+  const propertiesOpen = selection !== null || (!showDrawing && openView !== null) || (canShowRunMeasure && runEndPins !== null)
   const livePlanOpen = !showDrawing && (planOpen || (open.kind === 'model' && open.mode === 'plan'))
   // A saved 3D view keeps its projection; the free model and sections use this tab's choice.
   const viewItemKey = open.kind === 'model' ? null : `${open.kind}:${open.id}`
@@ -4265,11 +4272,23 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
               className={`absolute inset-y-0 right-0 border-l shadow-sm ${propertiesSurfaceClass(showDrawing, scheduleGridOpen)}`}
               bodyClassName="gap-3 p-3"
             >
+              {canShowRunMeasure && (runEndPins || (selection?.kind === 'authored' && selection.element.kind === 'run_segment')) && (
+                <RunEndMeasurement
+                  savedStore={measureStore}
+                  selectedRunId={selection?.kind === 'authored' && selection.element.kind === 'run_segment' ? selection.element.id : null}
+                  unready={connection !== 'live' ? 'Reconnect to the model server to confirm the saved revision.' : save.pending > 0 ? 'Wait for pending edits to finish.' : null}
+                  pins={runEndPins}
+                  onPins={setRunEndPins}
+                />
+              )}
               {selection ? (
                 <>
                   <div className="flex items-start justify-between gap-2">
                     <span className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Properties</span>
-                    <Button variant="ghost" size="icon-sm" aria-label="Close properties" onClick={() => void sessionRef.current?.clearSelection()}>
+                    <Button variant="ghost" size="icon-sm" aria-label="Close properties" onClick={() => {
+                      setRunEndPins(null)
+                      void sessionRef.current?.clearSelection()
+                    }}>
                       <X />
                     </Button>
                   </div>
