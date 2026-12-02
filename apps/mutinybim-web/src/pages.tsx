@@ -167,14 +167,15 @@ export function loginPage(config: WebConfig, options: { email?: string; returnTo
       </CardContent>
       <CardFooter className="justify-between text-sm text-(--mutiny-muted)">
         <a href="/forgot">Forgot your password?</a>
-        {config.signupOpen ? <a href="/signup">Create a free account</a> : null}
+        {config.signupOpen ? <a href={options.returnTo === "/models" ? "/signup" : `/signup?return_to=${encodeURIComponent(options.returnTo)}`}>Create a free account</a> : null}
       </CardFooter>
     </Card>,
     { title: "Log in", user: null, quote: null, flash: options.flash ?? null, narrow: true },
   );
 }
 
-export function signupPage(config: WebConfig, options: { email?: string; name?: string; flash?: Flash }): string {
+export function signupPage(config: WebConfig, options: { email?: string; name?: string; returnTo: string; flash?: Flash }): string {
+  const loginHref = options.returnTo === "/models" ? "/login" : `/login?return_to=${encodeURIComponent(options.returnTo)}`;
   if (!config.signupOpen) {
     return page(
       <Card>
@@ -184,7 +185,7 @@ export function signupPage(config: WebConfig, options: { email?: string; name?: 
         </CardHeader>
         <CardFooter>
           <Button asChild>
-            <a href="/login">Log in to an existing account</a>
+            <a href={loginHref}>Log in to an existing account</a>
           </Button>
         </CardFooter>
       </Card>,
@@ -198,8 +199,9 @@ export function signupPage(config: WebConfig, options: { email?: string; name?: 
         <CardDescription>Free models, shared with whoever you choose.</CardDescription>
       </CardHeader>
       <CardContent>
-        <GoogleAuthButton config={config} returnTo="/models" />
+        <GoogleAuthButton config={config} returnTo={options.returnTo} />
         <form method="post" action="/signup" className="flex flex-col gap-3">
+          <input type="hidden" name="return_to" value={options.returnTo} />
           <TextField label="Your name" hint="People editing with you see it." name="name" autoComplete="name" required maxLength={80} defaultValue={options.name ?? ""} />
           <TextField label="Email" name="email" type="email" autoComplete="email" required defaultValue={options.email ?? ""} />
           <TextField label="Password" hint="At least 8 characters." name="password" type="password" autoComplete="new-password" required minLength={8} />
@@ -213,10 +215,10 @@ export function signupPage(config: WebConfig, options: { email?: string; name?: 
             Create account
           </Button>
         </form>
-        <OrgProviderButtons providers={config.providers} returnTo="/models" mode="signup" />
+        <OrgProviderButtons providers={config.providers} returnTo={options.returnTo} mode="signup" />
       </CardContent>
       <CardFooter className="text-sm text-(--mutiny-muted)">
-        Already have one?&nbsp;<a href="/login">Log in</a>
+        Already have one?&nbsp;<a href={loginHref}>Log in</a>
       </CardFooter>
     </Card>,
     { title: "Sign up", user: null, quote: null, flash: options.flash ?? null, narrow: true },

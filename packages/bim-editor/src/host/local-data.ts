@@ -1,6 +1,7 @@
 import type {
   EditorDataAnswer,
   EditorDataHost,
+  EditorDrawingSetsPort,
   EditorFirmLibraryPort,
   EditorLayoutPrefsPort,
   EditorRouteDefaultsPort,
@@ -173,9 +174,10 @@ function memoryViewPrefs(): EditorViewPrefsPort {
 }
 
 /** The standalone app's server requests: what one computer and the local model server can answer. */
-export function createLocalDataHost(parts?: LocalFirmPartsPort): EditorDataHost {
+export function createLocalDataHost(parts?: LocalFirmPartsPort, drawingSets?: EditorDrawingSetsPort): EditorDataHost {
   return {
     firmLibrary: localFirmLibrary(parts),
+    ...(drawingSets && { drawingSets }),
     titleBlocks: localTitleBlocks,
     layoutPrefs: memoryLayoutPrefs(),
     schedulePrefs: memorySchedulePrefs(),
