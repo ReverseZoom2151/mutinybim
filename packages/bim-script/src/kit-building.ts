@@ -15,6 +15,7 @@ import {
   lengthText,
   nearestWallFace,
   planLevelSync,
+  previewGroupAssignment,
   querySurfaceElevation,
   siteOf,
   surfacesAt,
@@ -26,6 +27,7 @@ import {
   type Ceiling,
   type CeilingGrid,
   type Command,
+  type GroupAssignmentReview,
   type LevelSyncPlan,
   type MaterialLayer,
   type PartHost,
@@ -44,7 +46,7 @@ import { measure, measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { existingLevel, levelOf } from "./levels";
 import { ScriptReadError } from "./slice";
-import { hasSliceFeature, onWorking, onWorkingIfAny } from "./working";
+import { hasSliceFeature, onWorking, onWorkingIfAny, sliceOf } from "./working";
 
 /**
  * `building` and `equipment`: the kit's helpers for the building and what
@@ -742,6 +744,11 @@ export const building = {
   levelSyncPlan(ctx: ScriptContext, spec: LevelSyncSpec): LevelSyncPlan {
     const storeys = storeysOf(ctx, spec);
     return onWorking(ctx, "building.levelSyncPlan", (model) => planLevelSync(model, spec.reference, storeys));
+  },
+  /** One review of assigning the eligible selected ids to one existing group; does not write. */
+  groupAssignmentReview(ctx: ScriptContext, spec: { readonly ids: readonly string[]; readonly group: string }): GroupAssignmentReview {
+    if (sliceOf(ctx)?.complete !== true) return { ok: false, message: "Include all model kinds before reviewing group assignment, so the review sees the current group, category and element locks." };
+    return onWorking(ctx, "building.groupAssignmentReview", (model) => previewGroupAssignment(model, spec.ids, spec.group));
   },
   /** Makes the model's levels match the storeys, as one edit (levels are matched by name and height first). */
   syncLevels(ctx: ScriptContext, spec: LevelSyncSpec): void {
