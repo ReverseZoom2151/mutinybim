@@ -90,7 +90,8 @@ export interface EditorRouter {
 export type EditorDestination =
   | { readonly kind: "price_books" }
   | { readonly kind: "connect_source_model"; readonly modelRef: string }
-  | { readonly kind: "model_home"; readonly modelRef: string };
+  | { readonly kind: "model_home"; readonly modelRef: string }
+  | { readonly kind: "saved_snapshot_share"; readonly modelRef: string; readonly versionId: string; readonly revision: number };
 
 export interface EditorLinks {
   /** The host's address for a destination, or null when it has no such page (the editor then shows words, not a link). */

@@ -2,10 +2,12 @@
 
 import type { ReactNode } from 'react'
 import { GitBranchIcon } from 'lucide-react'
+import { Button as SharedButton } from '@permitzip/bim-ui'
 import { Badge } from '../../ui/badge'
 import { Button } from '../../ui/button'
 import { Item, ItemActions, ItemContent, ItemDescription, ItemTitle } from '../../ui/item'
 import type { VersionEntry } from '../../contracts/building-model/branch-versions'
+import { useOptionalEditorHost } from '../../host'
 
 export interface VersionRowProps {
   readonly entry: VersionEntry
@@ -19,6 +21,10 @@ export interface VersionRowProps {
 const KIND_LABEL: Record<Exclude<VersionEntry['kind'], 'now'>, string> = { saved: 'Saved', issued: 'Issued set' }
 
 export function VersionRow({ entry, onNewBranch, cantStartReason, renderExtra }: VersionRowProps) {
+  const host = useOptionalEditorHost()
+  const shareHref = entry.kind === 'saved' && entry.revision === entry.version.revision ? host?.links.hrefFor({
+    kind: 'saved_snapshot_share', modelRef: entry.version.modelId, versionId: entry.version.versionId, revision: entry.revision,
+  }) : null
   return (
     <Item variant="outline" size="sm" className="flex-wrap">
       <ItemContent>
@@ -29,6 +35,7 @@ export function VersionRow({ entry, onNewBranch, cantStartReason, renderExtra }:
         <ItemDescription>{entry.detail}</ItemDescription>
       </ItemContent>
       <ItemActions>
+        {shareHref ? <SharedButton asChild size="sm" variant="outline"><a href={shareHref} target="_blank" rel="noopener noreferrer">Share saved snapshot</a></SharedButton> : null}
         <Button size="sm" variant="outline" disabled={!onNewBranch} title={onNewBranch ? undefined : (cantStartReason ?? undefined)} onClick={() => onNewBranch?.(entry)}>
           <GitBranchIcon aria-hidden />
           New branch from this version
