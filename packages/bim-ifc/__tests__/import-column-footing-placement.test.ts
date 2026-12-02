@@ -121,6 +121,27 @@ describe("an imported column or footing keeps its height, turn and height above 
     }
   });
 
+  it("reads length properties generically for any entity and add-on property set, and caps long column materials", () => {
+    const file = IfcText.start("ft");
+    file.storey("Level 1", 0);
+    const col = file.product("Level 1", "IFCCOLUMN", "Custom column", [0, 0, 0],
+      file.body([file.extrude(file.rect(1, 1), 10)]), ".COLUMN.");
+    const lengthProp = file.add("IFCPROPERTYSINGLEVALUE", "'AnchorEmbedment',$,IFCLENGTHMEASURE(2.),$");
+    const plainProp = file.add("IFCPROPERTYSINGLEVALUE", "'PlainNumber',$,IFCREAL(42.),$");
+    const set = file.add("IFCPROPERTYSET", `${file.guid()},$,'OutsideAddon_Props',$,(#${lengthProp},#${plainProp})`);
+    file.add("IFCRELDEFINESBYPROPERTIES", `${file.guid()},$,$,$,(#${col}),#${set}`);
+    const longMat = "A".repeat(120);
+    const mat = file.add("IFCMATERIAL", `'${longMat}',$,$`);
+    file.add("IFCRELASSOCIATESMATERIAL", `${file.guid()},$,$,$,(#${col}),#${mat}`);
+    const src = readIfcSource(file.text(), READ);
+    const prod = src.products.find((p) => p.entity === "IfcColumn");
+    expect(prod?.lengths?.OutsideAddon_Props?.AnchorEmbedment).toBeCloseTo(0.6096, 6);
+    expect(prod?.lengths?.OutsideAddon_Props?.PlainNumber).toBeUndefined();
+    const plan = planIfcImport(src, { model: emptyModel(), referenceId: "ref", sourceKey: "outside" });
+    const got = plan.records.find((r) => r.kind === "column");
+    expect(got?.kind === "column" ? got.material : "").toBe("A".repeat(80));
+  });
+
   it("lands every showcase column and footing at its original's height and turn, drawn where its original is", () => {
     const source = createShowcaseDemoModel("import-column-footing-placement-showcase");
     const { after, of } = roundTrip(source);

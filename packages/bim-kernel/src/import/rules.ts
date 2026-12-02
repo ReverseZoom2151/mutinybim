@@ -237,7 +237,7 @@ const column: ImportRuleDef = {
     if (!prism) return fail(p.geometry.unread ? `its shape is ${p.geometry.unread}` : "it isn't one straight, upright piece");
     const turn = rectangularTurn(p, prism.outline);
     if (!turn) return fail("its section isn't a rectangle");
-    const material = p.material?.trim();
+    const material = p.material?.trim().slice(0, 80);
     const position = roundPlan(outlineCentre(prism.outline));
     const top = p.topStoreyId ? ctx.levelForStorey?.(p.topStoreyId) : null;
     const record: Column = {

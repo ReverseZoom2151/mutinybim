@@ -1,5 +1,5 @@
 import { MATERIAL_ID_KEY, OUTLINE_WITH_HOLES, paramUnitBinding, type ImportGroup, type ImportGroupLink, type ImportGroupStated, type ImportPort, type ImportPortSize, type ImportProduct, type ImportSource, type ImportStorey, type ImportValue, type ImportValueParameter, type ImportValueSets, type ParamValue } from "@permitzip/bim-kernel";
-import { fromCanonical, fromSI, isUnitCode, toSI, unitAllowed, type UnitCode } from "@permitzip/bim-units";
+import { fromCanonical, fromSI, isUnitCode, toSI, unitAllowed, type Quantity, type UnitCode } from "@permitzip/bim-units";
 import { generalEntitiesOf } from "../mapping";
 import { readStep, type ReadEntity, type StepFile, type StepToken } from "../read";
 import { isParameterKeysSet, parameterKeys, type KeyCandidate } from "../parameter-keys";
@@ -551,6 +551,29 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     }
     return out;
   };
+  /** Every length property in some sets whose unit the file settles, in SI metres. Later sets override earlier ones. */
+  const readLengths = (setIds: readonly number[]): Record<string, Record<string, Quantity<"length">>> | undefined => {
+    if (setIds.length === 0) return undefined;
+    let out: Record<string, Record<string, Quantity<"length">>> | undefined;
+    for (const measured of readValues(setIds)) {
+      if (!measured.property) continue;
+      const unit = measured.unit?.unit;
+      if (typeof measured.value === "number" && measured.unit && unit && isUnitCode(unit) && unitAllowed("length", unit)) {
+        const si = toSI(measured.value * measured.unit.scale, unit);
+        if (Number.isFinite(si)) {
+          out ??= {};
+          (out[measured.set] ??= {})[measured.name] = fromCanonical("length", si);
+          continue;
+        }
+      }
+      const existing = out?.[measured.set];
+      if (existing && Object.hasOwn(existing, measured.name)) {
+        delete existing[measured.name];
+        if (Object.keys(existing).length === 0 && out) delete out[measured.set];
+      }
+    }
+    return out && Object.keys(out).length > 0 ? out : undefined;
+  };
   /**
    * What one object's sets say of parameters: each value the file names a parameter for (by the key beside it, else
    * by the standard home it sits in), a number with its unit, and how many property values it names none for.
@@ -781,16 +804,7 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     const lineFace = lineFaceOf(sets[PLACEMENT_SET]);
     const topStorey = sets[PLACEMENT_SET]?.TopStorey;
     const materialId = sets[UNMAPPED_PARAMETER_SET]?.[MATERIAL_ID_KEY] ?? sets.MutinyBIM_Type?.[MATERIAL_ID_KEY];
-    let lengths: ImportProduct["lengths"];
-    if (entity === "IfcFooting" && typeof sets.MutinyBIM_Structural?.FootingThickness === "number") {
-      const measured = readValues([...(type ? refs(type.args[5]) : []), ...(psetsOf.get(e.id) ?? [])])
-        .reverse().find((v) => v.set === "MutinyBIM_Structural" && v.name === "FootingThickness");
-      const unit = measured?.unit?.unit;
-      if (typeof measured?.value === "number" && measured.value > 0 && measured.unit && unit && isUnitCode(unit) && unitAllowed("length", unit)) {
-        const si = toSI(measured.value * measured.unit.scale, unit);
-        if (Number.isFinite(si)) lengths = { MutinyBIM_Structural: { FootingThickness: fromCanonical("length", si) } };
-      }
-    }
+    const lengths = readLengths([...(type ? refs(type.args[5]) : []), ...(psetsOf.get(e.id) ?? [])]);
     const statedClassId = statedClassOf(sets[ELEMENT_SET]);
     const runSizing = nominalMm !== undefined || storedRun ? {
       ...(nominalMm !== undefined ? { nominalMm } : {}),
