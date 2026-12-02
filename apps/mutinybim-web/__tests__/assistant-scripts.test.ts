@@ -274,3 +274,73 @@ test("a previewed script lands by its id after a restart, in a new session, and 
   expect((await app?.models.head(modelId))?.elements["level-2"]).toMatchObject({ kind: "level", name: "Level 2" });
   await again.close();
 }, 120_000);
+
+test("an invited reviewer can read the shared change note but not its internal rationale, and unsharing ends the existing assistant's access", async () => {
+  const authorEmail = "engineer@firm-a.example";
+  const reviewerEmail = "coordinator@firm-b.example";
+  const publicNote = "Moved the coordination datum above the beam.";
+  const privateNote = "PILOT-INTERNAL-RATIONALE: Firm A is checking a field measurement.";
+  const author = await signUp(authorEmail, "Firm A Engineer");
+  const reviewer = await signUp(reviewerEmail, "Firm B Coordinator");
+  const modelId = await makeModel(author, "Sample Coordination Building");
+  const target = { project_id: HOSTED_PROJECT_ID, model_id: modelId };
+  const authorAssistant = await connect(await signInAssistant(author), () => "accept");
+  let reviewerAssistant: Client | undefined;
+  try {
+    const source = LEVEL_SCRIPT("coordination-datum", "Coordination datum", 4000)
+      .replace("  run(ctx) {", "  run(ctx) {\n    ctx.note(" + JSON.stringify({ publicNote, privateNote }) + ");");
+    const preview = await call(authorAssistant, "bim_run_script", { ...target, script: { source, reads: { levels: true } } });
+    expect(preview).toMatchObject({ status: "previewed" });
+    expect(JSON.stringify(preview)).not.toContain(privateNote);
+    const applied = await call(authorAssistant, "bim_apply_output", (preview.apply_with as { args: Body }).args);
+    expect(applied).toMatchObject({ status: "saved" });
+    expect(JSON.stringify(applied)).not.toContain(privateNote);
+
+    // Check what really landed, so a failed seed or dropped note cannot pass the privacy assertions.
+    const head = await app?.models.head(modelId);
+    const note = Object.values(head?.elements ?? {}).find((e) => e.kind === "determination" && e.determination.publicNote === publicNote);
+    expect(note).toMatchObject({ kind: "determination", determination: { privateNote, publicNote } });
+
+    reviewerAssistant = await connect(await signInAssistant(reviewer));
+    expect(JSON.stringify(await call(reviewerAssistant, "bim_model_summary", target))).toContain("isn't in your account or shared with you");
+    await shareByInvitation(base, dataDir, { owner: author, recipient: reviewer, modelId, email: reviewerEmail, role: "view" });
+
+    const reads = { kinds: ["determination"] };
+    const readSource = [
+      'import { defineScript } from "@permitzip/bim-script";',
+      'export default defineScript({ kind: "layout", reads: { kinds: ["determination"] }, parameters: {},',
+      '  run(ctx) {',
+      '    ctx.report("notes", ctx.decisions.storybook({ key: "script.change_note", includePublicNotes: true, includePrivateNotes: true }).entries);',
+      '  }',
+      '});',
+    ].join("\n");
+    const summary = await call(reviewerAssistant, "bim_model_summary", target);
+    expect(summary).toMatchObject({ provenance: { entries: [expect.objectContaining({ id: note?.id, hasPublicNote: true })] } });
+    expect(JSON.stringify(summary)).not.toContain(privateNote);
+    expect(JSON.stringify(summary.provenance)).not.toContain('"privateNote"');
+    const viewed = await call(reviewerAssistant, "bim_run_script", { ...target, script: { source: readSource, reads } });
+    expect(viewed).toMatchObject({ status: "reported", report: [
+      { label: "notes", value: [expect.objectContaining({ id: note?.id, publicNote })] },
+    ] });
+    expect(JSON.stringify(viewed)).not.toContain(privateNote);
+    expect(JSON.stringify(viewed.report)).not.toContain('"privateNote"');
+
+    const reviewerId = (await app?.db.userByEmail(reviewerEmail))?.id;
+    expect(reviewerId).toBeTruthy();
+    const removed = await post("/models/" + modelId + "/share/" + reviewerId + "/delete", {}, author);
+    expect(removed.status).toBe(200);
+    expect(await removed.text()).toContain("They no longer have access.");
+    const denied = await call(reviewerAssistant, "bim_model_summary", target);
+    expect(JSON.stringify(denied)).toContain("isn't in your account or shared with you");
+    expect(denied.provenance).toBeUndefined();
+    const deniedRun = await call(reviewerAssistant, "bim_run_script", { ...target, script: { source: readSource, reads } });
+    expect(JSON.stringify(deniedRun)).toContain("isn't in your account or shared with you");
+    expect(deniedRun.report).toBeUndefined();
+    // Sharing never removed the underlying note or the owner's ability to read the model.
+    const authorSummary = await call(authorAssistant, "bim_model_summary", target);
+    expect(authorSummary).toMatchObject({ provenance: { entries: [expect.objectContaining({ id: note?.id })] } });
+    expect((await app?.models.head(modelId))?.elements[note?.id ?? ""]).toMatchObject({ determination: { privateNote } });
+  } finally {
+    await Promise.all([authorAssistant.close(), reviewerAssistant?.close()]);
+  }
+}, 120_000);
