@@ -1,5 +1,5 @@
-import { OUTLINE_WITH_HOLES, paramUnitBinding, type ImportGroup, type ImportGroupLink, type ImportPort, type ImportPortSize, type ImportProduct, type ImportSource, type ImportStorey, type ImportValue, type ImportValueParameter, type ImportValueSets, type ParamValue } from "@permitzip/bim-kernel";
-import { fromSI, type UnitCode } from "@permitzip/bim-units";
+import { MATERIAL_ID_KEY, OUTLINE_WITH_HOLES, paramUnitBinding, type ImportGroup, type ImportGroupLink, type ImportGroupStated, type ImportPort, type ImportPortSize, type ImportProduct, type ImportSource, type ImportStorey, type ImportValue, type ImportValueParameter, type ImportValueSets, type ParamValue } from "@permitzip/bim-kernel";
+import { fromCanonical, fromSI, isUnitCode, toSI, unitAllowed, type Quantity, type UnitCode } from "@permitzip/bim-units";
 import { generalEntitiesOf } from "../mapping";
 import { readStep, type ReadEntity, type StepFile, type StepToken } from "../read";
 import { fittingMakeOf } from "../fitting-params";
@@ -214,6 +214,20 @@ function unstatedUnit(parameter: ImportValueParameter): string | null {
   if (!unit) return null;
   const type = measureOf(1, unit).unitType;
   return type === null || type === "COUNTUNIT" ? unit : null;
+}
+
+/** The set the exporter writes on a distribution system: which of the model's system kinds and classes it is (`Kind`, `Class`). */
+const SYSTEM_SET = "MutinyBIM_System";
+
+/** What that set says of a group, or null when it says nothing (a file another tool wrote). */
+function groupStated(set: Readonly<Record<string, ParamValue>> | undefined): ImportGroupStated | null {
+  const text = (key: string): string | null => {
+    const v = set?.[key];
+    return typeof v === "string" && v.trim() !== "" ? v.trim() : null;
+  };
+  const systemKind = text("Kind");
+  const classId = text("Class");
+  return systemKind || classId ? { systemKind, classId } : null;
 }
 
 /** The set the exporter writes on a group that is a served-from link: which member feeds the rest, from which output and positions. */
@@ -538,6 +552,29 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     }
     return out;
   };
+  /** Every length property in some sets whose unit the file settles, in SI metres. Later sets override earlier ones. */
+  const readLengths = (setIds: readonly number[]): Record<string, Record<string, Quantity<"length">>> | undefined => {
+    if (setIds.length === 0) return undefined;
+    let out: Record<string, Record<string, Quantity<"length">>> | undefined;
+    for (const measured of readValues(setIds)) {
+      if (!measured.property) continue;
+      const unit = measured.unit?.unit;
+      if (typeof measured.value === "number" && measured.unit && unit && isUnitCode(unit) && unitAllowed("length", unit)) {
+        const si = toSI(measured.value * measured.unit.scale, unit);
+        if (Number.isFinite(si)) {
+          out ??= {};
+          (out[measured.set] ??= {})[measured.name] = fromCanonical("length", si);
+          continue;
+        }
+      }
+      const existing = out?.[measured.set];
+      if (existing && Object.hasOwn(existing, measured.name)) {
+        delete existing[measured.name];
+        if (Object.keys(existing).length === 0 && out) delete out[measured.set];
+      }
+    }
+    return out && Object.keys(out).length > 0 ? out : undefined;
+  };
   /**
    * What one object's sets say of parameters: each value the file names a parameter for (by the key beside it, else
    * by the standard home it sits in), a number with its unit, and how many property values it names none for.
@@ -585,6 +622,7 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     const sets = properties(id, undefined);
     const measured = quantities(id);
     const link = groupLink(sets[LINK_SET]);
+    const stated = groupStated(sets[SYSTEM_SET]);
     return [
       {
         sourceId,
@@ -596,6 +634,7 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
         ...(Object.keys(measured).length > 0 ? { quantities: measured } : {}),
         memberIds: [...(membersOf.get(id) ?? [])],
         ...(link ? { link } : {}),
+        ...(stated ? { stated } : {}),
       },
     ];
   });
@@ -760,11 +799,18 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     const typeSets = type ? typeValues(type) : null;
     const ownSets = valueSets(psetsOf.get(e.id) ?? []);
     const sets = properties(e.id, type);
+    const section = entity === "IfcBeam" || general.includes("IfcBeam")
+      ? sets[ELEMENT_SET]?.SectionName ?? sets.MutinyBIM_Structural?.Section
+      : undefined;
+    const sectionName = typeof section === "string" && section.trim() ? section.trim() : undefined;
     const pipe = entity === "IfcPipeSegment" || general.includes("IfcPipeSegment");
     const nominalMm = pipe ? runNominalMm(e.id, type) : undefined;
     const storedRun = pipe ? sets.MutinyBIM_Run : undefined;
     const fittingMake = fittingMakeOf(sets, ownSets?.values ?? []);
     const lineFace = lineFaceOf(sets[PLACEMENT_SET]);
+    const topStorey = sets[PLACEMENT_SET]?.TopStorey;
+    const materialId = sets[UNMAPPED_PARAMETER_SET]?.[MATERIAL_ID_KEY] ?? sets.MutinyBIM_Type?.[MATERIAL_ID_KEY];
+    const lengths = readLengths([...(type ? refs(type.args[5]) : []), ...(psetsOf.get(e.id) ?? [])]);
     const statedClassId = statedClassOf(sets[ELEMENT_SET]);
     const runSizing = nominalMm !== undefined || storedRun ? {
       ...(nominalMm !== undefined ? { nominalMm } : {}),
@@ -785,13 +831,16 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
       typeId: type ? globalIdOf(type) : null,
       typeName: type ? str(type.args[2]) : null,
       hostId: hostId !== undefined ? gid(hostId) : null,
+      ...(sectionName ? { sectionName } : {}),
       ...(openings > 0 ? { openings } : {}),
       groupIds: groupsOf.get(e.id) ?? [],
       geometry: { extrusions: shape.extrusions, bounds: boundsOf(shape.points), unread: shape.unread ?? (shape.holed ? OUTLINE_WITH_HOLES : null) },
       placement: local ? { origin: frame.o, xAxis: frame.x, zAxis: frame.z, bounds: boundsIn(frame, shape.points) } : null,
       ...(lineFace ? { lineFace } : {}),
+      ...(entity === "IfcColumn" && typeof topStorey === "string" && topStorey ? { topStoreyId: topStorey } : {}),
       ...(statedClassId ? { statedClassId } : {}),
       properties: sets,
+      ...(lengths ? { lengths } : {}),
       ...(typeSets ? { typeValues: typeSets } : {}),
       ...(ownSets ? { ownValues: ownSets } : {}),
       ...(fittingMake ? { fittingMake } : {}),
@@ -800,6 +849,7 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
         height: heightIndex !== null ? numberOf(e.args[heightIndex], scale) : null,
       },
       material: materialOf.get(e.id) ?? (type ? (materialOf.get(type.id) ?? null) : null),
+      ...(typeof materialId === "string" && materialId.trim() ? { materialId: materialId.trim() } : {}),
       ...(runSizing ? { runSizing } : {}),
       ports,
     });
