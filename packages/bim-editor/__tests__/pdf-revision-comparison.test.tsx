@@ -31,7 +31,7 @@ beforeEach(() => {
 })
 afterAll(() => { globalThis.fetch = previousFetch })
 
-function show(theme: 'light' | 'dark', changedEarlier?: 'before' | 'during') {
+function show(theme: 'light' | 'dark', changedEarlier?: 'before' | 'during', referenceMeasurements = drawing.referenceMeasurements) {
   let earlierReads = 0
   const pageInfo = jest.fn(async ({ fileId, page }: Parameters<EditorUnderlaysPort['pageInfo']>[0]) => {
     const source = fileId === earlier.ref ? earlier : later
@@ -44,7 +44,7 @@ function show(theme: 'light' | 'dark', changedEarlier?: 'before' | 'during') {
     pageInfo, candidates: async () => jsonAnswer({ files: [] }), linework: async () => jsonAnswer({ segments: [] }),
   } })
   render(<MutinyThemeProvider colorScheme={theme} data-testid="alignment-theme"><EditorHostProvider host={host}>
-    <PdfRevisionComparison projectId="demo" underlays={[drawing]} />
+    <PdfRevisionComparison projectId="demo" underlays={[{ ...drawing, referenceMeasurements }]} />
   </EditorHostProvider></MutinyThemeProvider>)
   return pageInfo
 }
@@ -112,5 +112,57 @@ it.each(['before', 'during'] as const)('does not open a replacement when a pinne
   expect(await screen.findByText('Comparison unavailable')).toBeTruthy()
   expect(screen.getByText(/Earlier revision unavailable.*No other source was substituted/)).toBeTruthy()
   expect(screen.queryByLabelText('Earlier anchor x')).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Use this alignment to review changes' })).toBeNull()
   expect(objectUrl).not.toHaveBeenCalled()
+})
+
+it.each(['light', 'dark'] as const)('flags only matching earlier measurements after an explicit alignment and change mark in %s', async (scheme) => {
+  const missed = { ...history, id: 'missed', label: 'Other length', points: [{ x: 40, y: 75 }, { x: 40, y: 85 }] }
+  const rows = [history, missed, { ...history, id: 'new', label: 'Already on later page', source: later }]
+  const original = JSON.stringify(rows)
+  show(scheme, undefined, rows)
+  expect(screen.getByTestId('alignment-theme').getAttribute('data-mutiny-scheme')).toBe(scheme)
+  choose('Earlier', earlier.sourceDigest)
+  choose('Later', later.sourceDigest)
+  await screen.findByRole('img', { name: 'Earlier verified PDF preview' })
+  anchor('Earlier', '30', '40'); anchor('Earlier', '30', '80')
+  anchor('Later', '10', '20'); anchor('Later', '50', '20')
+  const impact = within(screen.getByRole('region', { name: 'Review measurement impact' }))
+  expect(impact.queryByLabelText('Change corner x')).toBeNull()
+  fireEvent.click(impact.getByRole('button', { name: 'Use this alignment to review changes' }))
+  expect(impact.getByText(/Measurement impact not checked/)).toBeTruthy()
+  function corner(x: string, y: string) {
+    fireEvent.change(impact.getByLabelText('Change corner x'), { target: { value: x } })
+    fireEvent.change(impact.getByLabelText('Change corner y'), { target: { value: y } })
+    fireEvent.click(impact.getByRole('button', { name: 'Pick change corner' }))
+  }
+  corner('25', '18')
+  expect(impact.queryByText('Fresh review needed')).toBeNull()
+  corner('35', '22')
+  expect(impact.getByText('Reviewed length').closest('li')?.textContent).toContain('Fresh review needed')
+  expect(impact.getByText('Other length').closest('li')?.textContent).toContain('No marked overlap · not cleared')
+  expect(impact.queryByText('Already on later page')).toBeNull()
+  const click = jest.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined)
+  try {
+    fireEvent.click(impact.getByRole('button', { name: 'Download measurement impact review' }))
+    const blob = objectUrl.mock.calls.find(([b]) => b.type === 'application/json')?.[0]
+    const receipt = await new Promise<unknown>((resolve, reject) => {
+      const read = new FileReader()
+      read.onload = () => resolve(JSON.parse(String(read.result)))
+      read.onerror = reject
+      read.readAsText(blob!)
+    })
+    expect(receipt).toMatchObject({ schema: 'mutiny.pdf-revision-impact/1', status: 'comparison-only',
+      earlier: { source: earlier }, later: { source: later }, impact: { approvedAlignment: true, coordinatePage: 'later',
+        coverage: 'marked-regions-only', regions: [{ min: { x: 25, y: 18 }, max: { x: 35, y: 22 } }],
+        review: { rows: [{ measurementId: 'm', status: 'fresh-review', regions: [1] }, { measurementId: 'missed', status: 'no-marked-overlap' }] },
+      },
+    })
+  } finally { click.mockRestore() }
+  expect(JSON.stringify(rows)).toBe(original)
+  fireEvent.click(screen.getByRole('button', { name: 'Undo later anchor' }))
+  anchor('Later', '50', '20')
+  const replacement = within(screen.getByRole('region', { name: 'Review measurement impact' }))
+  expect(replacement.getByRole('button', { name: 'Use this alignment to review changes' })).toBeTruthy()
+  expect(replacement.queryByText('Fresh review needed')).toBeNull()
 })

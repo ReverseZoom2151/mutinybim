@@ -4,6 +4,10 @@ import { readReferencePdf } from './reference-pdf'
 import { underlayPageInfoFrom } from './use-underlays'
 
 type Source = ReferenceMeasurement['source']
+
+export function pdfRevisionKey(source: Source): string {
+  return JSON.stringify([source.provider, source.ref, source.page, source.sourceDigest])
+}
 export interface PinnedPdfRevision {
   readonly key: string
   readonly source: Source
@@ -24,7 +28,7 @@ export function pinnedPdfRevisions(underlays: readonly DrawingUnderlay[]): Pinne
   const saved = new Map<string, PinnedPdfRevision>()
   function add(source: DrawingUnderlay['source'], pageSize?: Vec2) {
     if (!pinned(source)) return
-    const key = JSON.stringify([source.provider, source.ref, source.page, source.sourceDigest])
+    const key = pdfRevisionKey(source)
     const existing = saved.get(key)
     if (!existing) saved.set(key, { key, source, pageSize })
     else if (!existing.pageSize && pageSize) saved.set(key, { ...existing, pageSize })
