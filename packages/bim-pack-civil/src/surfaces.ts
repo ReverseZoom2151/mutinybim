@@ -1,7 +1,7 @@
 import { qty, to, unitAllowed, type Quantity, type UnitFor } from "@permitzip/bim-units";
 import type { BimElement, ElementId, ElementKindItem, KindSolidShape, PlanGraphic, SurfaceBoundsMm, SurfaceEvaluator, SurfaceSlope, Tilt, Vec2 } from "@permitzip/bim-kernel";
 import { CIVIL_CLASS } from "./ids";
-import { extractGradingContours } from "./grading-annotations";
+import { extractGradingContours } from "./contours";
 
 /**
  * A grading TIN owned by the civil add-on.
