@@ -105,10 +105,11 @@ describe("script-refusal-codes: bim_run_script says what kind of refusal stopped
 
   it("preserves kernel details for an edit refused on the script slice", async () => {
     const c = await connect();
-    // The script reads no levels, so its slice has no level-1; the kernel, deciding on the slice, says it doesn't exist.
+    // The script reads no levels, so its slice has no level-1: the kernel, deciding on the slice, doesn't find it, and the words say what to add to reads rather than that it doesn't exist.
     const stopped = await run(c, script('    ctx.edit({ type: "delete_elements", ids: ["level-1"], policy: "refuse" });', "{}"), {});
     expect(stopped).toMatchObject({ status: "stopped", code: "step_refused", kernel_code: "element_not_found", element_ids: ["level-1"] });
-    expect(String(stopped.message)).toContain("was refused: Element level-1 does not exist");
+    expect(String(stopped.message)).toContain(`was refused: level-1 isn't in what this script reads`);
+    expect(String(stopped.message)).toContain('Add "level-1" to reads.ids');
     await c.close();
   }, 180_000);
 

@@ -202,6 +202,17 @@ export function sliceModel(model: ModelState, reads: ScriptReads, selection: rea
       }
     }
   }
+  // A part in the slice brings its level (and the level it is planned for), so an edit on it isn't
+  // refused for an open "is hosted on level L1, which does not exist" issue the slice made up
+  // (MutinyBench v3.3 LT-01, DL-02: the scripts read parts but not levels).
+  for (const el of Object.values(elements)) {
+    if (el.kind !== "part") continue;
+    for (const levelId of [el.levelId, el.planned?.levelHint]) {
+      if (levelId === undefined || elements[levelId]) continue;
+      const level = model.elements[levelId];
+      if (level?.kind === "level") elements[level.id] = level;
+    }
+  }
   // A run in the slice brings its system, so a kernel edit on it never reads the run as having
   // "no system" just because the caller omitted `"mep_system"` (MutinyBench trace review, #256).
   for (const el of Object.values(elements)) {

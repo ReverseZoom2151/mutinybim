@@ -543,7 +543,7 @@ export default defineScript({
 
 ## ctx.decisions.storybook
 
-Progressive, token-bounded reader for the model's Provenance Storybook (public-safe, never exposes `privateNote`, capped at <= 25 chapters). Filter by `subjectId`, `elementIds`, or `key` to drill down incrementally from `bim_model_summary.provenance`.
+Progressive, token-bounded reader for the model's Provenance Storybook (public-safe, never exposes `privateNote`, capped at <= 25 chapters). Filter by `subjectId`, `elementIds`, or `key` to drill down incrementally from `bim_model_summary.provenance`. The script reads the decisions in force on what its `reads` name, plus the code of record; a subject outside them, a `key` across the whole model or superseded versions need `"determination"` in `reads.kinds` (the call stops and says so).
 
 ```ts
 decisions.storybook(filter?: { subjectId?: string; elementIds?: readonly string[]; key?: string; includeSuperseded?: boolean; includePublicNotes?: boolean; limit?: number }): StorybookIndex
@@ -679,7 +679,7 @@ export default defineScript({
 
 ## ctx.decisions.query
 
-Queries active determinations, local rules, and requirement states matching element/system ids or keys (low-token summaries without `privateNote`).
+Queries active determinations, local rules, and requirement states matching element/system ids or keys (low-token summaries without `privateNote`). A subject outside the script's `reads`, or a `key` across the whole model, needs `"determination"` in `reads.kinds` (the call stops and says so).
 
 ```ts
 decisions.query(filter?: DecisionQueryFilter): readonly DecisionImpactSummary[]

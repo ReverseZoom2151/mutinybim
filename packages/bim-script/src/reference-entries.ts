@@ -1374,7 +1374,7 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
   },
   {
     name: "ctx.decisions.storybook",
-    summary: "Progressive, token-bounded reader for the model's Provenance Storybook (public-safe, never exposes `privateNote`, capped at <= 25 chapters). Filter by `subjectId`, `elementIds`, or `key` to drill down incrementally from `bim_model_summary.provenance`.",
+    summary: "Progressive, token-bounded reader for the model's Provenance Storybook (public-safe, never exposes `privateNote`, capped at <= 25 chapters). Filter by `subjectId`, `elementIds`, or `key` to drill down incrementally from `bim_model_summary.provenance`. The script reads the decisions in force on what its `reads` name, plus the code of record; a subject outside them, a `key` across the whole model or superseded versions need `\"determination\"` in `reads.kinds` (the call stops and says so).",
     signature: "decisions.storybook(filter?: { subjectId?: string; elementIds?: readonly string[]; key?: string; includeSuperseded?: boolean; includePublicNotes?: boolean; limit?: number }): StorybookIndex",
     example: layout(`    const story = ctx.decisions.storybook({ limit: 8 });\n    ctx.report("storybook", { active: story.activeCount, more: story.more, entries: story.entries });`),
     topics: ["storybook", "provenance", "decisions", "incremental context", "design basis", "history"],
@@ -1409,7 +1409,7 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
   },
   {
     name: "ctx.decisions.query",
-    summary: "Queries active determinations, local rules, and requirement states matching element/system ids or keys (low-token summaries without `privateNote`).",
+    summary: "Queries active determinations, local rules, and requirement states matching element/system ids or keys (low-token summaries without `privateNote`). A subject outside the script's `reads`, or a `key` across the whole model, needs `\"determination\"` in `reads.kinds` (the call stops and says so).",
     signature: "decisions.query(filter?: DecisionQueryFilter): readonly DecisionImpactSummary[]",
     example: layout(`    ctx.report("decisions", ctx.decisions.query({ includeModelWide: true, limit: 10 }));`),
     topics: ["query decisions", "provenance", "determinations", "rules"],
