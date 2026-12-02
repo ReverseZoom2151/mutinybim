@@ -79,7 +79,7 @@ describe("an imported system keeps its system kind and class (#286 part B)", () 
     expect(kindOf(planned(model, restate({ systemKind: "civil.storm", classId: "civil.storm_pipe" })).of("sys-site"))).toEqual({ systemKind: "civil.storm", classId: null, values: {} });
   });
 
-  it("lands the showcase's site storm system as a civil storm system with its design intensity and minimum slope, and its pipes as storm pipes", () => {
+  it("lands the showcase's site storm system as a civil storm system with its design intensity and minimum slope, and its pipes in it", () => {
     const source = createShowcaseDemoModel("import-system-kind-showcase");
     const out = exportIfc({ model: source, project: PROJECT, timeStamp: "2026-12-02T00:00:00" });
     const back = importIfc(out.text, { model: emptyModel(), referenceId: "ref", sourceKey: "rt", ...READ });
@@ -100,9 +100,11 @@ describe("an imported system keeps its system kind and class (#286 part B)", () 
     }
     const pipes = Object.values(source.elements).filter((el) => el.kind === "run_segment" && el.systemId === "sys-storm");
     expect(pipes.length).toBeGreaterThan(0);
+    // Each pipe is in the landed site storm system, as the class its original is: it names no class of its own, so
+    // it isn't given one, and what it is follows its system.
     for (const pipe of pipes) {
       const got = of(pipe.id);
-      expect([pipe.id, got ? classOf(after, got) : null]).toEqual([pipe.id, "civil.storm_pipe"]);
+      expect([pipe.id, got?.kind === "run_segment" ? got.systemId : null, got ? classOf(after, got) : null]).toEqual([pipe.id, site?.id, classOf(source, pipe)]);
     }
   }, 180_000);
 });
