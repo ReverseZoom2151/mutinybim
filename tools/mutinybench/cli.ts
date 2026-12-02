@@ -10,6 +10,7 @@
  *   npm run mutinybench -- check <run-id> [--requests <file>] evaluate the drafted checks (diagnostic only; writes checks.json)
  *   npm run mutinybench -- list [--requests <file.jsonl>]     the requests
  *   npm run mutinybench -- gate controls [--only <id,id>]     every known-wrong control must fail every request it targets
+ *   npm run mutinybench -- paraphrase <run-a> <run-b>         scores of reworded requests side by side
  *   npm run mutinybench -- scan <path...>                     files that hold the request set's canary GUID
  *
  * See README.md here.
@@ -19,6 +20,7 @@ import path from "node:path";
 import { ECHO_REPLY } from "./agents/builtin";
 import { CANARY_GUID, scanForCanary } from "./canary";
 import { GATE_USAGE, gateControls } from "./gate";
+import { paraphraseCommand } from "./paraphrase";
 import { checkReport, checkRunFolder, passKOf } from "./check-run";
 import { RUN_USAGE, parseRequestSet, parseRunArgs, validFolderName, type BenchRequest } from "./plan";
 import { attributionLine, readerData, serveReader, writeReader } from "./reader";
@@ -82,6 +84,7 @@ async function main(argv: readonly string[]): Promise<number> {
     for (const r of requests) say(`${r.id}\t${r.task}\t${r.model}${r.setup_script ? "+setup" : ""}\t${r.reference_script ? "ref" : "-"}\t${r.request.replace(/\s+/g, " ").slice(0, 100)}`);
     return 0;
   }
+  if (first === "paraphrase") return paraphraseCommand(rest, { out: path.resolve(DEFAULT_OUT), rewordings: path.join(REPO_ROOT, "tools", "mutinybench", "requests", "rewordings.json") }, say);
   if (first === "gate") {
     if (rest[0] !== "controls") {
       say(GATE_USAGE);
@@ -161,7 +164,7 @@ async function main(argv: readonly string[]): Promise<number> {
   }
   if (first === undefined || first === "--help" || first === "-h") {
     say(RUN_USAGE);
-    say("Other commands: report <run-id>, read <run-id> [--port N], selftest <run-id> [--requests <file.jsonl>], check <run-id> [--requests <file.jsonl>], list [--requests <file.jsonl>], scan <path...>, gate controls [options].");
+    say("Other commands: report <run-id>, read <run-id> [--port N], selftest <run-id> [--requests <file.jsonl>], check <run-id> [--requests <file.jsonl>], list [--requests <file.jsonl>], scan <path...>, gate controls [options], paraphrase <run-a> <run-b> [options].");
     return first === undefined ? 2 : 0;
   }
   const options = parseRunArgs(first === "run" ? rest : argv);
