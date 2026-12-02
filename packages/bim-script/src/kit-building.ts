@@ -45,6 +45,8 @@ import { ScriptRunError, type ScriptContext } from "./context";
 import { existingLevel, levelOf } from "./levels";
 import { ScriptReadError } from "./slice";
 import { hasSliceFeature, onWorking, onWorkingIfAny } from "./working";
+import { storeyPartCopy, type StoreyPartCopyReport, type StoreyPartCopySpec } from "./storey-part-copy";
+export type { StoreyCopyReference, StoreyCopyRow, StoreyPartCopyReport, StoreyPartCopySpec } from "./storey-part-copy";
 
 /**
  * `building` and `equipment`: the kit's helpers for the building and what
@@ -676,6 +678,10 @@ export interface SurfaceElevationSpec {
 }
 
 export const building = {
+  /** Map explicitly named unhosted native parts to another level. Read-only unless stage is true. */
+  storeyPartCopy(ctx: ScriptContext, spec: StoreyPartCopySpec): StoreyPartCopyReport {
+    return storeyPartCopy(ctx, spec);
+  },
   /** Sets projected CRS, horizontal/vertical datum, linear unit (`m`, `ft`, `ftUS`), grid scale factor, and survey benchmarks on the project site. Pass `null` to clear. */
   setSiteCrs(ctx: ScriptContext, spec: SiteCrsSpec | null): void {
     if (spec === null) {

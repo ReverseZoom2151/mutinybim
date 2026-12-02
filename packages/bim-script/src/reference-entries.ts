@@ -516,6 +516,13 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
     topics: ["draft"],
   },
   {
+    name: "building.storeyPartCopy",
+    summary: "Preview copying explicitly named unhosted, unphased native parts between two existing levels. The copies keep plan positions, their shared types and height above the destination level. They leave marks, selected parts' known connector neighbors, service links and groups behind, and do not inherit source provenance. Does not read every dependent or copy the whole storey. Supply new IDs for up to 16 selected parts. Default is read only. stage: true adds the same copy command to the script preview, which still requires the usual approval.",
+    signature: "storeyPartCopy(ctx: ScriptContext, spec: StoreyPartCopySpec): StoreyPartCopyReport",
+    example: layout(`    const lower = building.level(ctx, { name: "Level 1", elevation: units.ft(0) });\n    const upper = building.level(ctx, { name: "Level 2", elevation: units.ft(12) });\n    const r = equipment.place(ctx, { level: lower, type: "builtin:duplex-receptacle@1", at: { x: units.ft(2), y: units.ft(3) }, height: units.in(18), mark: "R-1" });\n    const spec = { sourceLevelId: lower, targetLevelId: upper, pairs: [{ sourceId: r.id, copyId: ctx.id("part") }] };\n    const preview = building.storeyPartCopy(ctx, spec);\n    if (preview.status !== "previewed") throw new Error("The selected copy did not pass its preview");\n    const staged = building.storeyPartCopy(ctx, { ...spec, stage: true });\n    ctx.report("Storey copy mapping for approval", staged);`),
+    topics: ["copy storey", "copy level", "duplicate selected parts", "copy mapping", "references not copied", "preview"],
+  },
+  {
     name: "building.walls",
     summary:
       'Walls along the points, one per leg; `closed` joins the last point to the first. A fixed `height`, or a `top`: `{ level, offset }` (up to a level; `topLevel` / `topOffset` say the same), "structure above" (the underside of the slab or deck over it), "ceiling", "roof" (sloped under a pitched roof), or `{ to, offset }`. The height then follows it. `base`: "slab below" (the top of the floor under it) or `{ offset }` off the level. Returns the chain (element(1) is the first wall).',

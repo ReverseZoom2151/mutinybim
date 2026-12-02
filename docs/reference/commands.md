@@ -395,6 +395,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - ids: string[]
 - newIds: string[]
 - delta: { x: number; y: number }
+- storey?: { sourceLevelId: string; targetLevelId: string }
 
 ## create_3d_view
 

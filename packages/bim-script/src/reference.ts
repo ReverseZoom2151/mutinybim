@@ -684,6 +684,33 @@ export function searchReference(query: string, limit = 8): readonly ReferenceHit
 const KIT_PRELUDE = `/** A quantity with its kind; build one with units.* (stored in SI). */
 export interface Measure { readonly kind: string; readonly value: number }
 export interface PlanPoint { readonly x: Measure; readonly y: Measure }
+export interface StoreyPartCopySpec {
+  readonly sourceLevelId: string;
+  readonly targetLevelId: string;
+  readonly pairs: readonly { readonly sourceId: string; readonly copyId: string }[];
+  readonly stage?: boolean;
+}
+export interface StoreyCopyReference { readonly id: string; readonly kind: "connector_neighbor" | "service_link" | "group" }
+export interface StoreyCopyRow {
+  readonly sourceId: string;
+  readonly copyId: string;
+  readonly sharedTypeId: string;
+  readonly position: PlanPoint;
+  readonly heightAboveLevel: Measure;
+  readonly markCleared: boolean;
+  readonly omittedReferenceCount: number;
+  readonly omittedReferences: readonly StoreyCopyReference[];
+}
+export type StoreyPartCopyReport =
+  | { readonly status: "not_checked" | "refused"; readonly reason: string; readonly elementIds?: readonly string[] }
+  | {
+      readonly status: "previewed" | "staged";
+      readonly sourceLevelId: string;
+      readonly targetLevelId: string;
+      readonly scope: "supplied_native_parts_only";
+      readonly readCoverage: "complete_native_model" | "script_slice_only";
+      readonly copies: readonly StoreyCopyRow[];
+    };
 export interface SheetPoint { readonly x: Measure; readonly y: Measure }
 export type Dim = number | { param: string; scale?: number; add?: number } | { formula: string };
 export type Length = Measure | Dim;

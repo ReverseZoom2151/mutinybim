@@ -6,6 +6,7 @@ Levels, grids, walls, doors, windows, floors, ceilings, roofs, stairs, rooms and
 
 Every example below is a complete script that passes the kit's checks; the kit's tests run each one.
 
+- [`building.storeyPartCopy`](#buildingstoreypartcopy): Preview copying explicitly named unhosted, unphased native parts between two existing levels.
 - [`building.walls`](#buildingwalls): Walls along the points, one per leg; `closed` joins the last point to the first.
 - [`building.wall`](#buildingwall): One wall from `from` to `to`; returns its id. `height`, `top` and `base` as for building.walls: a partition run to the ceiling, an exterior wall up to the structure above.
 - [`building.floor`](#buildingfloor): A floor or structural deck slab with this outline (and optional stairwell/atrium `holes`, one-way `spanDirectionDeg`, live-load `occupancy`, `classId`, and `material`); returns its id.
@@ -44,6 +45,39 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.surfacesAt`](#buildingsurfacesat): The floor or roof under an element or point, the ceiling and roof over it, and the structure above, each with its elevation and height above the floor (mm).
 - [`building.levelSyncPlan`](#buildinglevelsyncplan): What matching the model's levels to a linked model's storeys would do (add, update, match, unchanged), changing nothing.
 - [`building.syncLevels`](#buildingsynclevels): Makes the model's levels match a linked model's storeys as one edit: levels already at that height are matched and keep their names, new storeys become levels.
+
+## building.storeyPartCopy
+
+Preview copying explicitly named unhosted, unphased native parts between two existing levels. The copies keep plan positions, their shared types and height above the destination level. They leave marks, selected parts' known connector neighbors, service links and groups behind, and do not inherit source provenance. Does not read every dependent or copy the whole storey. Supply new IDs for up to 16 selected parts. Default is read only. stage: true adds the same copy command to the script preview, which still requires the usual approval.
+
+```ts
+storeyPartCopy(ctx: ScriptContext, spec: StoreyPartCopySpec): StoreyPartCopyReport
+```
+
+Topics: copy storey, copy level, duplicate selected parts, copy mapping, references not copied, preview
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const lower = building.level(ctx, { name: "Level 1", elevation: units.ft(0) });
+    const upper = building.level(ctx, { name: "Level 2", elevation: units.ft(12) });
+    const r = equipment.place(ctx, { level: lower, type: "builtin:duplex-receptacle@1", at: { x: units.ft(2), y: units.ft(3) }, height: units.in(18), mark: "R-1" });
+    const spec = { sourceLevelId: lower, targetLevelId: upper, pairs: [{ sourceId: r.id, copyId: ctx.id("part") }] };
+    const preview = building.storeyPartCopy(ctx, spec);
+    if (preview.status !== "previewed") throw new Error("The selected copy did not pass its preview");
+    const staged = building.storeyPartCopy(ctx, { ...spec, stage: true });
+    ctx.report("Storey copy mapping for approval", staged);
+  },
+});
+```
+
+</details>
 
 ## building.walls
 
