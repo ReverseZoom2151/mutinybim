@@ -156,9 +156,9 @@ Close the far end of a duct or pipe run with a cap: `capEnd: true` on the route 
 1. Draw the run with `capEnd: true`; its last point gets a cap. A branch: routes.branch({ …, capEnd: true }).
 2. There is no separate command or kit function that places a cap. The caps routes.fittingTypes lists (duct.cap.flat) are what capEnd places; ctx.edit's route_run takes the same capEnd.
 3. A run already in the model that ends open: continue it from that end with routes.along({ from: routes.atRunEnd(segmentId, "end"), points: […], capEnd: true }).
-4. bim_validation_issues doesn't list an open end, so say in your reply which ends you left open.
+4. bim_validation_issues doesn't list open ends. Run checks.clashes(ctx, { ruleset: "issue" }) for informational open-run-end findings, and say which ends are intentionally open.
 
-Uses: `routes.along`, `routes.branch`, `routes.drop`, `routes.atRunEnd`
+Uses: `routes.along`, `routes.branch`, `routes.drop`, `routes.atRunEnd`, `checks.clashes`
 
 ## Pipe routing
 
