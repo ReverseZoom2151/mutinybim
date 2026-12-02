@@ -4,6 +4,7 @@ import { referenceMeasurementStatus, type ReferenceMeasurementStatus } from "../
 import { elementsOfKind } from "../store";
 import type { ModelState } from "../types";
 import { takeoffWithContributors } from "./takeoff";
+import type { SuppliedQuantityCsv } from "./supplied-csv";
 
 /** Explicit scope only. The model cannot infer what the estimator expected to find. */
 export interface HandoffScopeItem {
@@ -32,6 +33,7 @@ function difference(native: { kind: string; unit: string; value: number }, pdf: 
 export function quantityHandoff(model: ModelState, options: {
   readonly observedDigests?: ReadonlyMap<string, string>;
   readonly scope?: readonly HandoffScopeItem[];
+  readonly suppliedCsv?: SuppliedQuantityCsv;
 } = {}) {
   const modelQuantities = takeoffWithContributors(model.elements)
     .map((row) => ({
@@ -104,6 +106,7 @@ export function quantityHandoff(model: ModelState, options: {
     referenceCounts,
     modelQuantities,
     pdfMeasurements,
+    ...(options.suppliedCsv ? { suppliedCsv: options.suppliedCsv } : {}),
   };
 }
 
