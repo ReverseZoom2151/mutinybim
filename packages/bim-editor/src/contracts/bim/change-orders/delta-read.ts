@@ -5,6 +5,7 @@ import {
   type BimElement,
   type ChangeTarget,
   type QuantityDelta,
+  type QuantityDeltaEvidence,
 } from "@permitzip/bim-kernel"
 import { STATE_AT_MAX_IDS } from "@permitzip/bim-sync/branch-limits"
 
@@ -26,7 +27,7 @@ export interface QuantityDeltaRead {
   readonly changedIds: readonly string[]
   readonly deltas: readonly QuantityDelta[]
   /** The review can also show non-primary measures without changing the order's signed quantity digest. */
-  readonly reviewDeltas: readonly QuantityDelta[]
+  readonly reviewDeltas: readonly QuantityDeltaEvidence[]
   readonly evidence: { readonly from: number; readonly to: number } | null
   readonly digest: string
   /** The changed elements at the later end (removed ones at the earlier), for the coverage check. */

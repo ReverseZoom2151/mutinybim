@@ -20,6 +20,24 @@ import type { MeasureDef } from "./types";
 
 type Elements = Readonly<Record<string, BimElement>>;
 
+/** The measured element accounting for part of a quantity change. */
+export interface QuantityContributor {
+  readonly elementId: string;
+  /** Amount in this row's group and unit at each end. */
+  readonly before: number;
+  readonly after: number;
+  /** An element may still exist even if it leaves this group. */
+  readonly existsBefore: boolean;
+  readonly existsAfter: boolean;
+  /** Changed hosted elements that caused this element to be remeasured. */
+  readonly changedHostedIds: readonly string[];
+}
+
+/** Separate from graph answers and their script declarations, which don't carry contributor details. */
+export interface QuantityDeltaEvidence extends QuantityDelta {
+  readonly contributors?: readonly QuantityContributor[];
+}
+
 export interface QuantityDeltaOptions {
   /** Include the measured elements that account for each row, without changing its digest. */
   readonly explain?: boolean;
@@ -107,7 +125,7 @@ function addMeasured(acc: Map<string, Acc>, elements: Elements, el: BimElement, 
 }
 
 /** Quantity changes between two records of a model over the elements `ids` (and the hosts they name). */
-export function quantityDeltasBetween(before: Readonly<Record<string, BimElement>>, after: Readonly<Record<string, BimElement>>, ids: readonly string[], options: QuantityDeltaOptions = {}): QuantityDelta[] {
+export function quantityDeltasBetween(before: Readonly<Record<string, BimElement>>, after: Readonly<Record<string, BimElement>>, ids: readonly string[], options: QuantityDeltaOptions = {}): QuantityDeltaEvidence[] {
   const touched = new Set<string>(ids);
   /** Hosts named by a changed element: re-measured even when their own record is unchanged (a door removed changes its wall's net area). */
   const hosts = new Set<string>();
@@ -135,7 +153,7 @@ export function quantityDeltasBetween(before: Readonly<Record<string, BimElement
     if (a) addMeasured(acc, after, a, 1, options);
   }
   const display = options.display ?? "us";
-  const out: QuantityDelta[] = [];
+  const out: QuantityDeltaEvidence[] = [];
   for (const { def, group, delta, byElement } of acc.values()) {
     if (Math.abs(delta) < 1e-9) continue;
     const contributors = byElement && [...byElement]

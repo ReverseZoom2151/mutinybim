@@ -2,7 +2,7 @@
 
 import { RotateCwIcon } from 'lucide-react'
 import { useState } from 'react'
-import type { QuantityDelta } from '@permitzip/bim-kernel'
+import type { QuantityDeltaEvidence } from '@permitzip/bim-kernel'
 import { Alert, AlertDescription, AlertTitle } from '../../ui/alert'
 import { Button } from '../../ui/button'
 import { Spinner } from '../../ui/spinner'
@@ -72,7 +72,7 @@ export function QuantityDeltaList({ state, onRetry, onSelect, versions, projectI
 
 const CONTRIBUTOR_PAGE = 30
 
-function QuantityReviewRow({ row, onSelect }: { readonly row: QuantityDelta; readonly onSelect?: (id: string) => boolean }) {
+function QuantityReviewRow({ row, onSelect }: { readonly row: QuantityDeltaEvidence; readonly onSelect?: (id: string) => boolean }) {
   const [open, setOpen] = useState(false)
   const [limit, setLimit] = useState(CONTRIBUTOR_PAGE)
   const contributors = row.contributors ?? []
