@@ -9,6 +9,9 @@
  *   node --import tsx packages/bim-devserver/src/server.ts   # the same, from any checkout
  *   BIM_DEV_PORT=3096 node --import tsx packages/bim-devserver/src/server.ts
  *
+ * BIM_DEV_MODEL_FILE opens a plain model head, binds to loopback, and saves
+ * changes to Main before acknowledging them. Branches and history are session-local.
+ *
  * Routes: `/` and `/m/<model>` the editor, `/dist/*` its bundle, `/sync`
  * the model, `/feasibility` the feasibility viewer, `/metrics`, `/export.pdf`
  * and `/issue` as before. Host app APIs the editor asks for answer 501 in
@@ -24,6 +27,7 @@
  * the page which.
  */
 import { createHash, randomUUID } from "node:crypto";
+import { readFile as readLocalFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -33,6 +37,7 @@ import { asRevision, branchModelId, buildSheetScene, buildSheetSceneFor, definit
 import { createDemoModel, createPlacedDemoModel } from "@permitzip/bim-pack-mechanical/seed";
 import { captureSnapshot, issueFromSnapshot, renderSheetPdf } from "@permitzip/bim-sheets";
 import { InMemoryBranchHost, type SyncHub } from "@permitzip/bim-sync";
+import { modelFileText, parseModelFile, writeLocalFile } from "@permitzip/bim-sync/local-model-file";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
 import { buildSampleMarketGas } from "../../bim-kernel/__tests__/fixtures/sample-market-gas";
@@ -92,8 +97,14 @@ function firmPartsDemo(id: "firm-parts-a" | "firm-parts-b"): ModelState {
   return model;
 }
 
+const modelFile = process.env.BIM_DEV_MODEL_FILE || null;
+// A CLI-launched file editor exits if its parent is closed.
+if (modelFile && process.channel) process.once("disconnect", () => process.exit(0));
+const initialBytes = modelFile ? await readLocalFile(modelFile) : null;
 const startingModel =
-  process.env.BIM_DEV_MODEL === "showcase"
+  modelFile && initialBytes
+    ? parseModelFile(initialBytes.toString("utf8"), modelFile)
+    : process.env.BIM_DEV_MODEL === "showcase"
     ? createShowcaseDemoModel("showcase-demo")
     : process.env.BIM_DEV_MODEL === "arch-overhaul"
       ? createArchOverhaulDemoModel("arch-overhaul-demo")
@@ -112,22 +123,30 @@ const startingModel =
                   : process.env.BIM_DEV_MODEL === "firm-parts-a" || process.env.BIM_DEV_MODEL === "firm-parts-b"
                     ? firmPartsDemo(process.env.BIM_DEV_MODEL)
                     : createDemoModel("f-a-demo");
-// Main plus branches, versions and copies, all in memory (bim-sync's in-memory branch host).
-const models = await InMemoryBranchHost.start(startingModel);
+// Main plus branches, versions and copies. An explicitly opened file keeps only Main's head on disk.
+let backedUp = false;
+const persistMainHead = modelFile && initialBytes ? async (head: ModelState) => {
+  if (!backedUp) {
+    await writeLocalFile(`${modelFile}.bak`, initialBytes);
+    backedUp = true;
+  }
+  await writeLocalFile(modelFile, modelFileText(head));
+} : undefined;
+const models = await InMemoryBranchHost.start(startingModel, {}, null, {}, undefined, persistMainHead);
 const { sequencer, hub } = models.main;
 const mainModelId = startingModel.modelId;
 
 /**
  * The hub a connection's first hello names. Main, or a branch or copy made on
  * this server. A plain model id this server doesn't know (a host app's
- * project model, or no id at all) gets Main, as this server always did; an
- * unknown branch gets null.
+ * project model, or no id at all) gets Main in demo mode. A file server
+ * refuses any named model that it doesn't have. An unknown branch gets null.
  */
 async function hubFor(modelId: string | null): Promise<SyncHub | null> {
   if (modelId === null) return hub;
   const served = await models.open(modelId);
   if (served) return served.hub;
-  return parseBranchModelId(modelId) ? null : hub;
+  return modelFile || parseBranchModelId(modelId) ? null : hub;
 }
 
 /** The model id a connection's first message asks for: undefined when it is not a hello, null when the hello names none. */
@@ -145,6 +164,7 @@ if (!["eager", "lazy", "off"].includes(editorMode)) {
 }
 
 const externalAuthority = process.env.BIM_DEV_AUTHORITY_URL ?? null;
+if (modelFile && externalAuthority) throw new Error("Open a model file or an external authority, one at a time.");
 const signInUrl = process.env.BIM_DEV_SIGNIN_URL ?? null;
 const nativeSignIn = process.env.BIM_DEV_NATIVE_SIGNIN === "1";
 if (nativeSignIn && (!externalAuthority || signInUrl)) throw new Error("Native sign-in needs BIM_DEV_AUTHORITY_URL and its own OIDC provider");
@@ -474,7 +494,12 @@ async function main() {
     });
   });
 
-  const wss = new WebSocketServer({ server, path: "/sync" });
+  const wss = new WebSocketServer({
+    server,
+    path: "/sync",
+    ...(modelFile ? { verifyClient: ({ origin }: { origin: string }) =>
+      !origin || origin === `http://127.0.0.1:${port}` || origin === `http://localhost:${port}` } : {}),
+  });
   wss.on("connection", (socket) => {
     const conn = { id: randomUUID(), send: (data: string) => socket.send(data) };
     // One address serves Main and every branch (as the model server does): the first hello names the model.
@@ -489,8 +514,11 @@ async function main() {
         }
         const target = await hubFor(modelId);
         if (!target) {
-          console.error("[bim-devserver] a connection asked for a branch this server doesn't have", { id: conn.id, modelId });
-          conn.send(JSON.stringify({ type: "denied", reason: "This branch isn't on the local dev server (it keeps branches only until it restarts). Switch back to Main." }));
+          console.error("[bim-devserver] a connection asked for a model this server doesn't have", { id: conn.id, modelId });
+          const reason = modelFile && modelId && !parseBranchModelId(modelId)
+            ? `This editor opened the model "${mainModelId}". Switch to that model.`
+            : "This branch isn't on the local dev server (it keeps branches only until it restarts). Switch back to Main.";
+          conn.send(JSON.stringify({ type: "denied", reason }));
           return;
         }
         joined = target;
@@ -525,7 +553,7 @@ async function main() {
 
   server.on("close", () => firmParts?.close());
   // Docker forwards the host's loopback port to the editor's container interface.
-  const listenHost = process.env.BIM_DEV_BIND_HOST ?? (nativeSignIn || firmParts ? "127.0.0.1" : undefined);
+  const listenHost = modelFile ? "127.0.0.1" : process.env.BIM_DEV_BIND_HOST ?? (nativeSignIn || firmParts ? "127.0.0.1" : undefined);
   server.listen({ port, host: listenHost }, () => {
     const address = server.address();
     const listenPort = typeof address === "object" && address ? address.port : port;

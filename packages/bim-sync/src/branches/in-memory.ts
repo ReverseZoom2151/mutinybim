@@ -103,9 +103,9 @@ export class InMemoryBranchHost {
     private readonly lineageOptions: InMemoryLineageOptions,
   ) {}
 
-  /** `restored`: a `snapshot()` saved earlier; `initial` is then ignored. */
-  static async start(initial: ModelState, hubOptions: Omit<HubOptions, "branches"> = {}, mergeSource: MergeApprovalSource | null = null, lineageOptions: InMemoryLineageOptions = {}, restored?: InMemoryHostSnapshot): Promise<InMemoryBranchHost> {
-    const store = restored ? new InMemoryCommitStore(restored.main.head, restored.main.history) : new InMemoryCommitStore(initial);
+  /** `restored`: a `snapshot()` saved earlier; `initial` is then ignored. A file host may save Main's head before each commit. */
+  static async start(initial: ModelState, hubOptions: Omit<HubOptions, "branches"> = {}, mergeSource: MergeApprovalSource | null = null, lineageOptions: InMemoryLineageOptions = {}, restored?: InMemoryHostSnapshot, persistMainHead?: (model: ModelState) => Promise<void>): Promise<InMemoryBranchHost> {
+    const store = new InMemoryCommitStore(restored?.main.head ?? initial, restored?.main.history, persistMainHead);
     const sequencer = await Sequencer.start(store);
     const registry = new InMemoryBranchRegistry(undefined, restored?.registry);
     const modelId = restored ? restored.main.head.modelId : initial.modelId;

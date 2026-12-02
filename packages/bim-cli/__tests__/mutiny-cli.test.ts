@@ -5,11 +5,13 @@
  * way the bin runs it (runMutiny with node:fs), with the real local script
  * runner, the real IFC writer and the real tool server.
  */
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
@@ -18,6 +20,7 @@ import { asRevision, executeCommand, type Command, type ModelState, type RunSegm
 import { CORE_TOOL_BUDGET } from "@permitzip/bim-mcp";
 import { starterModel } from "@permitzip/bim-mcp/local";
 import { KIT_EXAMPLES } from "@permitzip/bim-script";
+import { AgentSession, agentActor } from "@permitzip/bim-sync";
 import { runMutiny, type MutinyIo } from "../src/cli";
 import { modelIdForPath, parseModelFile } from "../src/model-file";
 
@@ -336,3 +339,61 @@ describe("mutiny mcp: the tool server on a model file", () => {
     expect((await mutiny("mcp", at("served.model.json"), "--model", "other")).code).toBe(2);
   });
 });
+
+it("mutiny serve opens the editor on a model file and saves Main before acknowledging an edit", async () => {
+  const file = at("served-editor.model.json");
+  expect((await mutiny("new", file)).code).toBe(0);
+  const before = readFileSync(file, "utf8");
+  const reservation = createServer();
+  await new Promise<void>((resolve, reject) => {
+    reservation.once("error", reject);
+    reservation.listen(0, "127.0.0.1", resolve);
+  });
+  const address = reservation.address();
+  if (!address || typeof address === "string") throw new Error("Missing test port");
+  const { port } = address;
+  await new Promise<void>((resolve, reject) => reservation.close((err) => err ? reject(err) : resolve()));
+
+  const bin = path.join(REPO_ROOT, "packages/bim-cli/bin/mutiny.mjs");
+  const proc = spawn(process.execPath, [bin, "serve", file, "--port", String(port), "--json"], { cwd: REPO_ROOT, windowsHide: true });
+  const stopped = new Promise((resolve) => proc.once("close", resolve));
+  let stdout = "";
+  let stderr = "";
+  proc.stdout.on("data", (chunk: Buffer) => { stdout += chunk.toString(); });
+  proc.stderr.on("data", (chunk: Buffer) => { stderr += chunk.toString(); });
+  const base = `http://127.0.0.1:${port}`;
+  try {
+    const deadline = Date.now() + 45_000;
+    for (;;) {
+      const response = await fetch(`${base}/debug/head`, { signal: AbortSignal.timeout(1_000) }).catch(() => null);
+      if (response?.ok) {
+        expect(await response.json()).toMatchObject({ modelId: "served-editor", revision: 0 });
+        break;
+      }
+      if (proc.exitCode !== null || Date.now() > deadline) throw new Error(`The editor did not start: ${stderr}`);
+      await delay(50);
+    }
+    expect(JSON.parse(stdout)).toEqual({ status: "starting", file, url: `${base}/m/served-editor` });
+    const connection = {
+      token: "local",
+      url: `ws://127.0.0.1:${port}/sync`,
+      actor: agentActor("test-person", "test-run", "Test agent"),
+    };
+    await expect(AgentSession.open({ ...connection, modelId: "other-model" })).rejects.toThrow('This editor opened the model "served-editor"');
+    const session = await AgentSession.open({ ...connection, modelId: "served-editor" });
+    try {
+      const applied = await session.edit(
+        { type: "create_level", levelId: "added-level", name: "Roof", elevationMm: 3000 },
+        { idempotencyKey: "serve-test-save" },
+      );
+      expect(applied).toMatchObject({ status: "saved", revision: 1 });
+      expect(modelAt(file).elements["added-level"]).toMatchObject({ kind: "level", name: "Roof" });
+      expect(readFileSync(`${file}.bak`, "utf8")).toBe(before);
+    } finally {
+      session.close();
+    }
+  } finally {
+    proc.kill();
+    await stopped;
+  }
+}, 90_000);
