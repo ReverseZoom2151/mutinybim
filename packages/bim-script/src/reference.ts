@@ -712,6 +712,34 @@ export type PinnedSpaceUse = NonNullable<Extract<EditCommand, { type: "create_sp
 export type SpaceUseInput = string | PinnedSpaceUse;
 export interface SpaceUseSummary { readonly id: string; readonly name: string; readonly category: string; readonly occupantsPer1000Ft2?: number }
 export interface SpaceEditSpec { readonly number?: string; readonly name?: string; readonly level?: string; readonly outline?: readonly PlanPoint[]; readonly use?: SpaceUseInput | null; readonly occupants?: number | null; readonly ceilingHeight?: Measure | null; readonly slabToSlab?: Measure | null; readonly note?: string | null }
+export interface RoomProgramUse { readonly libraryId: string; readonly useId: string }
+export interface RoomProgramTarget { readonly use: RoomProgramUse; readonly requiredCount?: number; readonly targetAreaPerSpace?: Measure }
+export interface RoomProgramSpec { readonly name: string; readonly targets: readonly RoomProgramTarget[]; readonly actualSpaceIds: readonly string[] }
+export type RoomProgramSpaceEvidence =
+  | { readonly spaceId: string; readonly status: "measured"; readonly use: RoomProgramUse; readonly planArea: Measure; readonly differenceFromTarget: Measure | null }
+  | { readonly spaceId: string; readonly status: "outside_program"; readonly use: RoomProgramUse }
+  | { readonly spaceId: string; readonly status: "not_checked"; readonly use?: RoomProgramUse; readonly reason: "unread" | "not_a_space" | "no_use" | "unplaced" | "unreviewed_detection" | "open_boundary" | "unsupported_bounds" | "invalid_outline" };
+export interface RoomProgramRow {
+  readonly use: RoomProgramUse;
+  readonly requiredCount: number | null;
+  readonly targetAreaPerSpace: Measure | null;
+  readonly measuredCount: number;
+  readonly measuredPlanArea: Measure | null;
+  readonly actualCount: number | null;
+  readonly countDifference: number | null;
+  readonly uncheckedForUse: number;
+}
+export interface RoomProgramComparison {
+  readonly name: string;
+  readonly scope: "supplied_spaces_only";
+  readonly status: "compared" | "partial";
+  readonly suppliedCount: number;
+  readonly unclassifiedCount: number;
+  readonly outsideProgramCount: number;
+  readonly rows: readonly RoomProgramRow[];
+  readonly spaces: readonly RoomProgramSpaceEvidence[];
+  readonly omittedSpaceDetails: number;
+}
 export type CreateTagStyleFields = Omit<Extract<EditCommand, { type: "create_tag_style" }>, "type" | "styleId">;
 export type TagStyleSpec = (CreateTagStyleFields & { readonly preset?: undefined; readonly id?: string }) | (Partial<CreateTagStyleFields> & { readonly preset: string; readonly id?: string });
 export interface TagStylePresetSummary {

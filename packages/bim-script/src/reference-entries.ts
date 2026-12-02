@@ -701,6 +701,13 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
     topics: ["room", "space", "number", "occupancy", "occupants", "space use"],
   },
   {
+    name: "building.roomProgramComparison",
+    summary: "Read-only comparison of a named room program with up to 16 reviewed targets and 64 supplied native space IDs. Match by space-use library and ID, not room name. Count placed, measured spaces and compare each plan area to its target. Missing requirements or unread, open, undrawn, or aggregate spaces remain partial rather than a false shortfall. The script supplies the reviewed targets. No approval or model record is created. Use reads.ids or pass IDs already read (including the selection with reads.ids: 'selection'). The result covers only those spaces, not the whole project.",
+    signature: "roomProgramComparison(ctx: ScriptContext, spec: RoomProgramSpec): RoomProgramComparison",
+    example: layout(`    const level = building.level(ctx, { name: "Level 1", elevation: units.m(0) });\n    const rect = (x0: number, x1: number, y1: number) => [{ x: units.m(x0), y: units.m(0) }, { x: units.m(x1), y: units.m(0) }, { x: units.m(x1), y: units.m(y1) }, { x: units.m(x0), y: units.m(y1) }];\n    const office = building.space(ctx, { level, number: "101", name: "Office", use: "office_space", outline: rect(0, 5, 4) });\n    const meeting = building.space(ctx, { level, number: "102", name: "Meeting room", use: "conference_meeting", outline: rect(5, 9, 3) });\n    const libraryId = "builtin:space-uses";\n    const report = building.roomProgramComparison(ctx, {\n      name: "Annex brief, reviewed", actualSpaceIds: [office, meeting],\n      targets: [\n        { use: { libraryId, useId: "office_space" }, requiredCount: 2, targetAreaPerSpace: units.of("area", 18, "m2") },\n        { use: { libraryId, useId: "conference_meeting" }, requiredCount: 1, targetAreaPerSpace: units.of("area", 15, "m2") },\n      ],\n    });\n    // One fewer office than requested. The meeting room is 12 m² against 15 m².\n    ctx.report("Reviewed room program", report);`),
+    topics: ["room program", "space program", "scope receipt", "brief", "planned versus modeled counts", "target area"],
+  },
+  {
     name: "building.editSpace",
     summary: "Edits an existing space's `number`, `name`, `level`, `outline`, `use` (catalog id, `PinnedSpaceUse`, or `null` to clear), `occupants` (integer override or `null` to revert to the use's default density), `ceilingHeight`, `slabToSlab`, or `note`.",
     signature: "editSpace(ctx: ScriptContext, spaceId: string, changes: SpaceEditSpec): void",

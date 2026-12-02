@@ -32,6 +32,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.window`](#buildingwindow): A window in a wall, its centre `along` the wall from its start, its bottom `sill` above the wall's floor (the type's sill, else 900 mm, when left out; the kernel refuses a sill that puts the head above the wall); supports `partitioning` (`SINGLE_PANEL`, `DOUBLE_PANEL_VERTICAL`, `DOUBLE_PANEL_HORIZONTAL`/`"double_hung"`, `TRIPLE_PANEL_VERTICAL`, etc.), `frameDepth`, and `external`; returns its id.
 - [`building.spaceUses`](#buildingspaceuses): Lists the built-in and add-on space uses (`office_space`, `conference_meeting`, `restaurant_dining`, `toilet_public`, …) with default occupant density per 1,000 ft² where defined.
 - [`building.space`](#buildingspace): A space (room) with its number, name, optional `use` (catalog id like `"office_space"` / `"conference_meeting"` or explicit `PinnedSpaceUse`), and explicit `occupants` override on a level; returns its id.
+- [`building.roomProgramComparison`](#buildingroomprogramcomparison): Read-only comparison of a named room program with up to 16 reviewed targets and 64 supplied native space IDs.
 - [`building.editSpace`](#buildingeditspace): Edits an existing space's `number`, `name`, `level`, `outline`, `use` (catalog id, `PinnedSpaceUse`, or `null` to clear), `occupants` (integer override or `null` to revert to the use's default density), `ceilingHeight`, `slabToSlab`, or `note`.
 - [`building.level`](#buildinglevel): A level at an elevation; returns its id.
 - [`building.spaceInWalls`](#buildingspaceinwalls): A room found from the walls around a point: the kernel traces the enclosure and refuses an open room in words; returns the space's id.
@@ -741,6 +742,45 @@ export default defineScript({
   parameters: {},
   run(ctx) {
     building.space(ctx, { level: "L1", number: "101", name: "Conference", use: "conference_meeting", outline: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(18), y: units.ft(0) }, { x: units.ft(18), y: units.ft(20) }, { x: units.ft(0), y: units.ft(20) }], ceilingHeight: units.ft(9) });
+  },
+});
+```
+
+</details>
+
+## building.roomProgramComparison
+
+Read-only comparison of a named room program with up to 16 reviewed targets and 64 supplied native space IDs. Match by space-use library and ID, not room name. Count placed, measured spaces and compare each plan area to its target. Missing requirements or unread, open, undrawn, or aggregate spaces remain partial rather than a false shortfall. The script supplies the reviewed targets. No approval or model record is created. Use reads.ids or pass IDs already read (including the selection with reads.ids: 'selection'). The result covers only those spaces, not the whole project.
+
+```ts
+roomProgramComparison(ctx: ScriptContext, spec: RoomProgramSpec): RoomProgramComparison
+```
+
+Topics: room program, space program, scope receipt, brief, planned versus modeled counts, target area
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const level = building.level(ctx, { name: "Level 1", elevation: units.m(0) });
+    const rect = (x0: number, x1: number, y1: number) => [{ x: units.m(x0), y: units.m(0) }, { x: units.m(x1), y: units.m(0) }, { x: units.m(x1), y: units.m(y1) }, { x: units.m(x0), y: units.m(y1) }];
+    const office = building.space(ctx, { level, number: "101", name: "Office", use: "office_space", outline: rect(0, 5, 4) });
+    const meeting = building.space(ctx, { level, number: "102", name: "Meeting room", use: "conference_meeting", outline: rect(5, 9, 3) });
+    const libraryId = "builtin:space-uses";
+    const report = building.roomProgramComparison(ctx, {
+      name: "Annex brief, reviewed", actualSpaceIds: [office, meeting],
+      targets: [
+        { use: { libraryId, useId: "office_space" }, requiredCount: 2, targetAreaPerSpace: units.of("area", 18, "m2") },
+        { use: { libraryId, useId: "conference_meeting" }, requiredCount: 1, targetAreaPerSpace: units.of("area", 15, "m2") },
+      ],
+    });
+    // One fewer office than requested. The meeting room is 12 m² against 15 m².
+    ctx.report("Reviewed room program", report);
   },
 });
 ```
