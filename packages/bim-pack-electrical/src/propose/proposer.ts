@@ -1,5 +1,5 @@
 import { densityReceptacleRules, NEC_EDITIONS, receptaclePlacementRules, resolveNecEdition, type NecEditionYear } from "@permitzip/bim-calc";
-import type { GhostPlacement, ModelState, ProposerAnswer, ProposerDef, ProposerRequest, RoomGeometry } from "@permitzip/bim-kernel";
+import { unitSystemOf, type GhostPlacement, type ModelState, type ProposerAnswer, type ProposerDef, type ProposerRequest, type RoomGeometry } from "@permitzip/bim-kernel";
 import { receptacleRoomGeometries } from "./accept";
 import { DENSITY_PRESETS, type DensityPreset, type ReceptacleProposal } from "./types";
 import { proposeReceptacles, wallMountsFor, type ReceptacleRequest } from "./receptacles";
@@ -51,7 +51,7 @@ export function receptacleRequestFor(model: ModelState, request: ProposerRequest
     rules = receptaclePlacementRules(nec.edition);
   }
   const devices = { wall: request.typeId, ...(o.countertopTypeId ? { countertop: o.countertopTypeId } : {}), ...(o.bathroomTypeId ? { bathroom: o.bathroomTypeId } : {}) };
-  return { mode: o.mode, ...(o.preset ? { preset: o.preset } : {}), rules, devices, mounts: wallMountsFor(model, [devices.wall, devices.countertop, devices.bathroom]) };
+  return { mode: o.mode, ...(o.preset ? { preset: o.preset } : {}), rules, devices, mounts: wallMountsFor(model, [devices.wall, devices.countertop, devices.bathroom]), units: unitSystemOf(model) };
 }
 
 /** The rooms as the proposer reads them and the proposal along them, in one call (the agent tool shows both). */

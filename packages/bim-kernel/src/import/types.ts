@@ -177,6 +177,11 @@ export interface ImportProduct {
    * exporter wrote says it for a beam). Absent: the file doesn't say.
    */
   readonly lineFace?: VerticalJustification;
+  /**
+   * The class the file says it is, in this model's own words (a file this exporter wrote says it for an element
+   * that names its class). Absent: the file doesn't say.
+   */
+  readonly statedClassId?: string;
   /** Property and quantity sets, by set name then property name. */
   readonly properties: Readonly<Record<string, Readonly<Record<string, ParamValue>>>>;
   /**
@@ -197,6 +202,12 @@ export interface ImportProduct {
     readonly spec?: string;
   };
   readonly ports: readonly ImportPort[];
+  /**
+   * A fitting's make as the file names it (the library family's id) and the values of its settings, each with the
+   * setting it is of (`parameter.name` is the family's key, `parameter.unit` the unit it stores a number in). Absent:
+   * the file names no make.
+   */
+  readonly fittingMake?: { readonly family: string; readonly values: readonly ImportValue[] };
 }
 
 export interface ImportStorey {
