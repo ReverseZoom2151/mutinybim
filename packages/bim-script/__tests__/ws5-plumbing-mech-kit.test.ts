@@ -657,6 +657,51 @@ describe("plumbing.connectCombustionVent intake start (#287)", () => {
     await expect(execScript(emptyModel("cv-collar"), script)).rejects.toThrow(/WH-1 has an intake connector "intake".*Remove intake\.start/);
   });
 
+  function ventAt(termination: { x: number; y: number }, intake: Parameters<typeof plumbing.connectCombustionVent>[1]["intake"]): ScriptDefinition {
+    return defineScript({
+      kind: "layout",
+      parameters: {},
+      reads: { levels: true },
+      run(ctx) {
+        const wh = equipment.place(ctx, { level: "L1", type: TANK, at: { x: units.ft(8), y: units.ft(8) }, mark: "WH-1" });
+        plumbing.connectCombustionVent(ctx, {
+          equipment: wh,
+          level: "L1",
+          termination: { x: units.ft(termination.x), y: units.ft(termination.y), height: units.ft(14) },
+          exhaust: { diameter: units.in(4), material: "pvc" },
+          intake,
+        });
+      },
+    });
+  }
+
+  it("routes an intake whose termination is just past its start without a leg shorter than the shortest straight piece", async () => {
+    // The intake terminates 600 mm south of the tank's centre: the start beside the tank on that side would leave a level run of only ~120 mm.
+    const { result, model } = await execScript(emptyModel("cv-short-leg"), ventAt({ x: 8, y: 14 }, { offset: { x: units.ft(0), y: units.mm(-(6 * 304.8 + 600)) } }));
+    expect(result.ok ? "ok" : result.message).toBe("ok");
+    expect(clearanceFindings(model)).toEqual([]);
+    const min = model.settings.minStraightMm;
+    for (const s of intakeSegments(model)) expect(Math.hypot(s.end.x - s.start.x, s.end.y - s.start.y, s.end.z - s.start.z)).toBeGreaterThanOrEqual(min - 1e-3);
+    const wh = heaterOf(model);
+    const open = intakeOpenEnd(model);
+    // It starts under its termination and rises straight to it, past the tank on the south.
+    expect(wh.position.y - open.y).toBeCloseTo(600, 0);
+    expect(Math.abs(open.x - wh.position.x)).toBeLessThan(1);
+  });
+
+  it("keeps the intake's level run off the flue's when the intake terminates along the flue's line", async () => {
+    const { result, model } = await execScript(emptyModel("cv-inline"), ventAt({ x: 8, y: 14 }, { offset: { x: units.ft(0), y: units.ft(2) } }));
+    expect(result.ok ? "ok" : result.message).toBe("ok");
+    const level = (systemId: string) =>
+      Object.values(model.elements).filter((e): e is RunSegment => e.kind === "run_segment" && e.systemId === systemId && Math.abs(e.end.z - e.start.z) < 1 && Math.hypot(e.end.x - e.start.x, e.end.y - e.start.y) > 1);
+    const flue = level("flue-1");
+    const intake = level("comb-air-1");
+    expect(flue.length).toBeGreaterThan(0);
+    expect(intake.length).toBeGreaterThan(0);
+    // 4 in. flue and 4 in. intake: their level runs, both along x = 8 ft, sit at least a diameter apart in height.
+    for (const f of flue) for (const i of intake) expect(Math.abs(i.start.z - f.start.z)).toBeGreaterThanOrEqual(4 * 25.4);
+  });
+
   it("builds the fuel-gas-hybrid-pressure example with nothing in WH-1's clearances", async () => {
     const { result, model } = await execScript(emptyModel("cv-example", false), fuelGasHybridExample);
     expect(result.ok ? "ok" : result.message).toBe("ok");
