@@ -11,7 +11,7 @@
  * file's, and its size is along its own axes.
  */
 import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
-import { DEFAULT_SETTINGS, asRevision, elementsAabb, landImport, planIfcImport, withUpgradePolicy, type BimElement, type ModelState } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, asRevision, elementTypeValue, elementsAabb, landImport, planIfcImport, withUpgradePolicy, type BimElement, type ModelState } from "@permitzip/bim-kernel";
 import { twoLevels } from "../../bim-kernel/__tests__/a13a-fixtures";
 import { exportIfc, importIfc, readIfcSource } from "../src";
 import { IfcText } from "./i9-fixtures";
@@ -27,8 +27,10 @@ function synthetic(): ModelState {
     () => true,
     () => {
       m.ok({ type: "create_element", elementId: "col-turned", levelId: "L1", kind: "column", placement: { kind: "point", position: { x: 4000, y: 0 }, rotationDeg: 90 }, baseOffsetMm: 300, size: { widthMm: 300, depthMm: 500, heightMm: 3000 } });
-      m.ok({ type: "create_element", elementId: "col-steel", levelId: "L1", kind: "column", classId: "struct.column_steel", material: "steel", placement: { kind: "point", position: { x: 0, y: 0 }, rotationDeg: 90 }, size: { widthMm: 254, depthMm: 254, heightMm: 3500 }, values: { "struct.section": "W10x33" } });
-      m.ok({ type: "create_element", elementId: "ftg-pad", levelId: "L1", kind: "component", category: "footing", classId: "struct.footing_pad", placement: { kind: "point", position: { x: 8000, y: 2000 }, rotationDeg: 30 }, baseOffsetMm: -203, size: { widthMm: 1500, depthMm: 1000 } });
+      m.ok({ type: "create_element", elementId: "col-steel", levelId: "L1", kind: "column", classId: "struct.column_steel", material: "steel", placement: { kind: "point", position: { x: 0, y: 0 }, rotationDeg: 90 }, size: { widthMm: 254, depthMm: 254 }, topLevelId: "L2", topOffsetMm: -125, values: { "struct.section": "W10x33", mark: "C-1" } });
+      m.ok({ type: "create_element_type", typeId: "ftg-type", name: "Deep footing", forKinds: ["component"], classId: "struct.footing_pad", values: { "struct.footing_thickness_mm": 600, "material.id": "architecture.concrete_slab" } });
+      m.ok({ type: "create_element", elementId: "ftg-pad", levelId: "L1", kind: "component", category: "footing", classId: "struct.footing_pad", typeId: "ftg-type", placement: { kind: "point", position: { x: 8000, y: 2000 }, rotationDeg: 30 }, baseOffsetMm: -203, size: { widthMm: 1500, depthMm: 1000 }, values: { mark: "F-1" } });
+      m.ok({ type: "create_element", elementId: "beam", levelId: "L2", kind: "beam", classId: "struct.beam_steel", placement: { kind: "line", start: { x: 0, y: 3000 }, end: { x: 6000, y: 3000 } }, values: { "struct.section": "W16X26", "material.id": "architecture.charcoal_metal", mark: "B-1" } });
     },
   );
   return m.head;
@@ -99,6 +101,26 @@ describe("an imported column or footing keeps its height, turn and height above 
     expect(pointOf(got)).toMatchObject({ offsetMm: 0 });
   });
 
+  it("keeps the explicit column top-storey tie, footing thickness, material and mark values", () => {
+    const { after, of } = roundTrip(model);
+    const col = of("col-steel");
+    const top = after.elements[pointOf(col)?.topLevelId ?? ""];
+    expect(top).toMatchObject({ kind: "level", name: "Level 2" });
+    expect(pointOf(col)?.topOffsetMm).toBe(-125);
+    expect(pointOf(of("col-turned"))?.topLevelId).toBeUndefined();
+    expect(col).toMatchObject({ kind: "column", material: "steel", values: { mark: "C-1" } });
+    expect(of("ftg-pad")).toMatchObject({ values: { mark: "F-1", "material.id": "architecture.concrete_slab", "struct.footing_thickness_mm": 600 } });
+    expect(of("beam")).toMatchObject({ values: { mark: "B-1", "material.id": "architecture.charcoal_metal" } });
+    const second = exportIfc({ model: after, project: PROJECT, timeStamp: "2026-12-02T00:00:00" });
+    const products = readIfcSource(second.text, READ).products;
+    for (const id of ["beam", "ftg-pad"]) {
+      const el = of(id)!;
+      const p = products.find((p) => p.sourceId === second.report.globalIds[el.id]);
+      expect(p?.material).toBeTruthy();
+      expect(p?.materialId).toBe(elementTypeValue(after.elements, el, "material.id"));
+    }
+  });
+
   it("lands every showcase column and footing at its original's height and turn, drawn where its original is", () => {
     const source = createShowcaseDemoModel("import-column-footing-placement-showcase");
     const { after, of } = roundTrip(source);
@@ -109,9 +131,7 @@ describe("an imported column or footing keeps its height, turn and height above 
       if (!got) continue;
       const want = pointOf(el);
       expect([el.id, pointOf(got)?.offsetMm, pointOf(got)?.rotationDeg ?? 0]).toEqual([el.id, want?.offsetMm ?? 0, want?.rotationDeg ?? 0]);
-      // A footing's thickness is its type's, and its type isn't brought in yet: its plan and its top are compared.
-      const box = (m: ModelState, id: string) => (el.kind === "component" ? drawn(m, id)?.filter((_, i) => i !== 2) : drawn(m, id));
-      expect([el.id, box(after, got.id)]).toEqual([el.id, box(source, el.id)]);
+      expect([el.id, drawn(after, got.id)]).toEqual([el.id, drawn(source, el.id)]);
       checked += 1;
     }
     // 24 steel columns and 15 pad footings.

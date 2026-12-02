@@ -2,6 +2,8 @@ import { fromSI } from "@permitzip/bim-units";
 import { DEFAULT_SETTINGS, asElementId, asRevision } from "../types";
 import { activeClassRegistry } from "../registry";
 import { withPackParameters } from "../fields/pack-parameters";
+import { MATERIAL_ID_KEY } from "../materials/contract";
+import { materialOf } from "../materials/registry";
 import { lengthText } from "../display-units";
 import { GLOBAL_PARTITION } from "../partition";
 import type { Beam, BimElement, Column, Component, ElementId, Level, MepSystem, Opening, ParamValue, PartInstance, PartTypeElement, Room, RunDomain, RunFitting, RunSegment, RunSize, Slab, Vec2, Wall } from "../types";
@@ -58,6 +60,16 @@ function base(ctx: ImportRuleContext, p: ImportProduct, level: Level, suffix?: s
     ...(ctx.cls.source === "builtin" ? {} : { classId: ctx.cls.id }),
     ...(Object.keys(values).length > 0 ? { values } : {}),
   };
+}
+
+/** A member's IFC tag and material key belong to its own editable values. */
+function memberBase(ctx: ImportRuleContext, p: ImportProduct, level: Level) {
+  const record = base(ctx, p, level);
+  const mark = p.tag?.trim().slice(0, 255);
+  const materialId = p.materialId ?? materialOf(p.material)?.id;
+  return mark || materialId
+    ? { ...record, values: { ...record.values, ...(mark ? { mark } : {}), ...(materialId ? { [MATERIAL_ID_KEY]: materialId } : {}) } }
+    : record;
 }
 
 function needLevel(ctx: ImportRuleContext, p: ImportProduct): Level | string {
@@ -222,16 +234,20 @@ const column: ImportRuleDef = {
     if (!prism) return fail(p.geometry.unread ? `its shape is ${p.geometry.unread}` : "it isn't one straight, upright piece");
     const turn = rectangularTurn(p, prism.outline);
     if (!turn) return fail("its section isn't a rectangle");
-    const material = (p.material ?? "").trim().toLowerCase();
+    const material = p.material?.trim();
     const position = roundPlan(outlineCentre(prism.outline));
+    const top = p.topStoreyId ? ctx.levelForStorey?.(p.topStoreyId) : null;
     const record: Column = {
-      ...base(ctx, p, level),
+      ...memberBase(ctx, p, level),
       kind: "column",
-      material: material ? (material.match(/[a-z]+/)?.[0] ?? material).slice(0, 40) : "unspecified",
+      material: material || "unspecified",
       position,
       size: turn.size,
       height: round(prism.top - prism.bottom),
-      placement: { kind: "point", levelId: level.id, position, offsetMm: round(prism.bottom - level.elevationMm), rotationDeg: turn.rotationDeg },
+      placement: {
+        kind: "point", levelId: level.id, position, offsetMm: round(prism.bottom - level.elevationMm), rotationDeg: turn.rotationDeg,
+        ...(top ? { topLevelId: top.id, topOffsetMm: round(prism.top - top.elevationMm) } : {}),
+      },
     };
     return { ok: true, records: [record] };
   },
@@ -256,7 +272,7 @@ const beam: ImportRuleDef = {
     const start = roundPlan(sweep.start);
     const end = roundPlan(sweep.end);
     const plain: Beam = {
-      ...base(ctx, p, level),
+      ...memberBase(ctx, p, level),
       kind: "beam",
       sectionName: typeNameOf(p, sweep.section.shape === "round" ? `Ø${Math.round(sweep.section.diameter)}` : `${Math.round(sweep.section.width)}×${Math.round(sweep.section.height)}`),
       start,
@@ -1234,7 +1250,7 @@ const component: ImportRuleDef = {
     const turn = (prism && rectangularTurn(p, prism.outline)) ?? uprightTurn(p);
     const z = footing ? b.max.z : turn ? p.placement?.origin.z : undefined;
     const record: Component = {
-      ...base(ctx, p, level),
+      ...(footing ? memberBase(ctx, p, level) : base(ctx, p, level)),
       kind: "component",
       category,
       typeName: typeNameOf(p, nameOf(p)),

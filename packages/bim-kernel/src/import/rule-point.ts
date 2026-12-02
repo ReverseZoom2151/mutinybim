@@ -31,6 +31,8 @@ export interface ImportRuleContext {
   idFor(sourceId: string, suffix?: string): ElementId;
   /** The level the product's storey maps to (the nearest level when it has none). */
   level(product: ImportProduct): Level | null;
+  /** The mapped level of a stated storey, without a fallback to the product's own level. */
+  levelForStorey?(sourceId: string): Level | null;
   /** Where a record of this class on that level lives. */
   partition(level: Level): Partition;
   /** A record another product already became in this import (a door's host wall), or an element of the model. */

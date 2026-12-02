@@ -1,5 +1,6 @@
 import {
   BUILDING_FALLBACK_CLASS_ID,
+  MATERIAL_ID_KEY,
   DERIVED_ZONE_RULE_POINT,
   ZONE_PURPOSE_POINT,
   activeClassRegistry,
@@ -26,6 +27,7 @@ import {
   ifcOrganizationProperties,
   linkAdapterId,
   loadAnchorOf,
+  materialOf,
   hostedPoints,
   localBounds,
   mountPoint,
@@ -832,7 +834,7 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
 
   // ---------------------------------------------------------------- building elements
   const products = new Map<string, Product>();
-  const pipeMaterialMembers = new Map<string, StepRef[]>();
+  const materialMembers = new Map<string, StepRef[]>();
   const contained = new Map<string, { readonly structure: StepRef; readonly structureGuid: string; readonly items: StepRef[] }>();
   const contain = (structureKey: string, structure: StepRef, structureGuid: string, item: StepRef) => {
     const c = contained.get(structureKey) ?? { structure, structureGuid, items: [] };
@@ -1091,6 +1093,9 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
       const baseLevel = levelId ? els[levelId] : undefined;
       const floorMm = baseLevel?.kind === "level" ? baseLevel.elevationMm : 0;
       const span = columnVerticalSpan(els, el, floorMm);
+      const topTie = el.placement?.kind === "point" || el.placement?.kind === "line" ? el.placement.topLevelId : undefined;
+      const topStorey = topTie && topTie === span.topLevelId ? storeys.get(topTie) : undefined;
+      if (topStorey) bag.set("MutinyBIM_Placement", { kind: "text", name: "TopStorey", value: topStorey.guid });
       const rotation = el.placement?.kind === "point" && el.placement.rotationDeg ? el.placement.rotationDeg : 0;
       const placement = geo.placement(frame, geo.turned({ x: el.position.x, y: el.position.y, z: span.baseZMm - floorMm }, rotation));
       const body = el.size.x > 0 && el.size.y > 0 && span.heightMm > 0 ? geo.box({ x: -el.size.x / 2, y: -el.size.y / 2, z: 0 }, { x: el.size.x / 2, y: el.size.y / 2, z: span.heightMm }) : null;
@@ -1202,11 +1207,15 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
     // model doesn't have is named too, as the proxy it is written as can't say.
     const ownClass = "classId" in el && typeof el.classId === "string" && el.classId !== "" ? el.classId : cls.classId;
     if (ownClass && (registry.getClass(ownClass)?.parent !== undefined || !registry.getClass(ownClass))) bag.set("MutinyBIM_Element", { kind: "text", name: "Class", value: ownClass });
-    let pipeMaterialName: string | undefined;
+    let materialName: string | undefined;
     if (el.kind === "run_segment" && el.size.shape === "pipe" && cls.entity === "IfcPipeSegment") {
       const material = pipeMaterialOf(el.size);
       const spec = specOfSize(el.size);
-      pipeMaterialName = spec?.materialId === material.id ? spec.name : material.label;
+      materialName = spec?.materialId === material.id ? spec.name : material.label;
+    } else if (el.kind === "column" || el.kind === "beam" || (el.kind === "component" && el.category === "footing")) {
+      const materialId = elementTypeValue(els, el, MATERIAL_ID_KEY);
+      if (el.kind === "column" && el.material !== "unspecified") materialName = el.material;
+      else if (typeof materialId === "string" && materialId.trim()) materialName = materialOf(materialId)?.name ?? materialId;
     }
     attachSets(product.ref, product.guid, el.id, bag);
     // Nothing below can throw: an element that fails above is in no list, so leaving it out leaves no trace of it.
@@ -1218,7 +1227,7 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
       typicalMembers.set(typical.groupId, t);
     } else containIn(levelId, planned ? spaceHint : hostSpace, product.ref);
     if (groupName) push(groupMembers, groupName, product.ref);
-    if (pipeMaterialName) push(pipeMaterialMembers, pipeMaterialName, product.ref);
+    if (materialName) push(materialMembers, materialName, product.ref);
   };
   const productKinds = new Map<string, boolean>();
   for (const el of elements) {
@@ -1249,7 +1258,7 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
     }
   }
 
-  for (const [name, members] of pipeMaterialMembers) {
+  for (const [name, members] of materialMembers) {
     const material = g.add("IFCMATERIAL", [str255(name), $, $]);
     g.add("IFCRELASSOCIATESMATERIAL", [str(guids.rel("IfcRelAssociatesMaterial", [name])), $, $, $, list(members), material]);
   }

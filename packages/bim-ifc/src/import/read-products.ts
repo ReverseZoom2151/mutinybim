@@ -1,5 +1,5 @@
-import { OUTLINE_WITH_HOLES, paramUnitBinding, type ImportGroup, type ImportGroupLink, type ImportGroupStated, type ImportPort, type ImportPortSize, type ImportProduct, type ImportSource, type ImportStorey, type ImportValue, type ImportValueParameter, type ImportValueSets, type ParamValue } from "@permitzip/bim-kernel";
-import { fromSI, type UnitCode } from "@permitzip/bim-units";
+import { MATERIAL_ID_KEY, OUTLINE_WITH_HOLES, paramUnitBinding, type ImportGroup, type ImportGroupLink, type ImportGroupStated, type ImportPort, type ImportPortSize, type ImportProduct, type ImportSource, type ImportStorey, type ImportValue, type ImportValueParameter, type ImportValueSets, type ParamValue } from "@permitzip/bim-kernel";
+import { fromCanonical, fromSI, isUnitCode, toSI, unitAllowed, type UnitCode } from "@permitzip/bim-units";
 import { generalEntitiesOf } from "../mapping";
 import { readStep, type ReadEntity, type StepFile, type StepToken } from "../read";
 import { isParameterKeysSet, parameterKeys, type KeyCandidate } from "../parameter-keys";
@@ -779,6 +779,18 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     const nominalMm = pipe ? runNominalMm(e.id, type) : undefined;
     const storedRun = pipe ? sets.MutinyBIM_Run : undefined;
     const lineFace = lineFaceOf(sets[PLACEMENT_SET]);
+    const topStorey = sets[PLACEMENT_SET]?.TopStorey;
+    const materialId = sets[UNMAPPED_PARAMETER_SET]?.[MATERIAL_ID_KEY] ?? sets.MutinyBIM_Type?.[MATERIAL_ID_KEY];
+    let lengths: ImportProduct["lengths"];
+    if (entity === "IfcFooting" && typeof sets.MutinyBIM_Structural?.FootingThickness === "number") {
+      const measured = readValues([...(type ? refs(type.args[5]) : []), ...(psetsOf.get(e.id) ?? [])])
+        .reverse().find((v) => v.set === "MutinyBIM_Structural" && v.name === "FootingThickness");
+      const unit = measured?.unit?.unit;
+      if (typeof measured?.value === "number" && measured.value > 0 && measured.unit && unit && isUnitCode(unit) && unitAllowed("length", unit)) {
+        const si = toSI(measured.value * measured.unit.scale, unit);
+        if (Number.isFinite(si)) lengths = { MutinyBIM_Structural: { FootingThickness: fromCanonical("length", si) } };
+      }
+    }
     const statedClassId = statedClassOf(sets[ELEMENT_SET]);
     const runSizing = nominalMm !== undefined || storedRun ? {
       ...(nominalMm !== undefined ? { nominalMm } : {}),
@@ -804,8 +816,10 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
       geometry: { extrusions: shape.extrusions, bounds: boundsOf(shape.points), unread: shape.unread ?? (shape.holed ? OUTLINE_WITH_HOLES : null) },
       placement: local ? { origin: frame.o, xAxis: frame.x, zAxis: frame.z, bounds: boundsIn(frame, shape.points) } : null,
       ...(lineFace ? { lineFace } : {}),
+      ...(entity === "IfcColumn" && typeof topStorey === "string" && topStorey ? { topStoreyId: topStorey } : {}),
       ...(statedClassId ? { statedClassId } : {}),
       properties: sets,
+      ...(lengths ? { lengths } : {}),
       ...(typeSets ? { typeValues: typeSets } : {}),
       ...(ownSets ? { ownValues: ownSets } : {}),
       overall: {
@@ -813,6 +827,7 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
         height: heightIndex !== null ? numberOf(e.args[heightIndex], scale) : null,
       },
       material: materialOf.get(e.id) ?? (type ? (materialOf.get(type.id) ?? null) : null),
+      ...(typeof materialId === "string" && materialId.trim() ? { materialId: materialId.trim() } : {}),
       ...(runSizing ? { runSizing } : {}),
       ports,
     });

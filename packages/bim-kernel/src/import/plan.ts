@@ -268,6 +268,7 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
       options: choice.options,
       idFor: (sourceId, suffix) => importElementId(opts.sourceKey, sourceId, suffix),
       level: levelFor,
+      levelForStorey: (id) => storeyLevel.get(id) ?? null,
       partition: (level) => ({ level: level.name, zone: "Z1", discipline: cls.discipline }),
       converted: convertedRecord,
       joinedTo,
@@ -420,8 +421,8 @@ function writtenValues(cls: ObjectClass, group: ImportGroup, command: string): I
 }
 
 /**
- * Values the registry maps from property sets onto the class's text, yes/no and choice fields (numbers wait for unit
- * checks), the installed add-ons' parameters among them, as the export writes them.
+ * Values the registry maps from property sets onto the class's fields. A length is used only when the reader could
+ * settle its unit.
  */
 function mappedValues(registry: Registry, classId: string, p: ImportProduct): Record<string, ParamValue> {
   const out: Record<string, ParamValue> = {};
@@ -429,7 +430,11 @@ function mappedValues(registry: Registry, classId: string, p: ImportProduct): Re
     if (!f.key || !f.ifc || !("pset" in f.ifc) || f.binding !== "instance") continue;
     const v = p.properties[f.ifc.pset]?.[f.ifc.property];
     if (v === undefined) continue;
-    if (f.valueType === "text" && typeof v === "string") out[f.key] = v.slice(0, 400);
+    if (f.valueType === "quantity" && f.kind === "length") {
+      const si = p.lengths?.[f.ifc.pset]?.[f.ifc.property];
+      const unit = f.storedUnit ?? f.unit;
+      if (si !== undefined && unit) out[f.key] = Number(fromSI(si, unit).toPrecision(12));
+    } else if (f.valueType === "text" && typeof v === "string") out[f.key] = v.slice(0, 400);
     else if (f.valueType === "boolean" && typeof v === "boolean") out[f.key] = v;
     // A choice as the file spells it, when it is one of the field's choices but for letter case.
     else if (f.valueType === "choice" && typeof v === "string" && (!f.choices || f.choices.some((c) => c.toLowerCase() === v.toLowerCase()))) out[f.key] = v;
