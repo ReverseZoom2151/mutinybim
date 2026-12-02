@@ -2,7 +2,7 @@
 
 # Edit commands (ctx.edit)
 
-Every single edit a script may send with `ctx.edit`, read from the kernel's own schemas and those of the add-ons in force: 219 commands. The kit functions build these for you; reach for a command directly only when no kit function fits.
+Every single edit a script may send with `ctx.edit`, read from the kernel's own schemas and those of the add-ons in force: 220 commands. The kit functions build these for you; reach for a command directly only when no kit function fits.
 
 | Command | From |
 | --- | --- |
@@ -85,6 +85,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 | [`edit_load_point`](#edit_load_point) | kernel |
 | [`edit_local_rule`](#edit_local_rule) | kernel |
 | [`edit_question`](#edit_question) | kernel |
+| [`edit_reference_measurement_regions`](#edit_reference_measurement_regions) | kernel |
 | [`edit_schedule`](#edit_schedule) | kernel |
 | [`edit_service_link`](#edit_service_link) | kernel |
 | [`edit_space`](#edit_space) | kernel |
@@ -817,6 +818,13 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - answeredBy?: { elementId: string; field: string } | null
 - externalRefs?: { provider: string; ref: string }[]
 
+## edit_reference_measurement_regions
+
+- underlayId: string
+- expectedDigest: string
+- pageSize: { x: number; y: number }
+- edit: { action: "add"; regionId: string; label: string; bounds: { min: {…}; max: {…} }; basis: { method: "two_points"; a: {…}; b: {…}; distanceMm: number } | { method: "stated_scale"; scale: string } } | { action: "remove"; regionId: string }
+
 ## edit_schedule
 
 - viewId: string
@@ -1170,6 +1178,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - expectedMmPerUnit: number
 - kind: "count"|"length"|"area"
 - pageSize: { x: number; y: number }
+- expectedRegionKey?: string
 - points: { x: number; y: number }[]
 
 ## remove_link_members

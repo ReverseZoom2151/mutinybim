@@ -221,11 +221,12 @@ Task: quantity handoff
 Capture count, length and area from one calibrated PDF page as evidence separate from model quantities.
 
 1. A person opens the reference page and confirms its content digest and scale. Do not invent a hash or reuse one from a different page.
-2. Use documents.recordReferenceMeasurement with that exact digest, scale, page size and points. Page points are measured from the lower left. It remains pending.
-3. Use documents.reviewReferenceMeasurement to accept verified current evidence or omit it with a reason. Run and check the preview and wait for approval before applying.
-4. documents.takeoffSchedule creates the standard model takeoff. In its Quantity handoff dialog a person can compare selected rows and download the quantity-only snapshot.
+2. Use documents.recordReferenceMeasurement with that exact digest, whole-page scale or named region id, page size and points. Page points are measured from the lower left. It remains pending.
+3. For a mixed-scale page, add verified rectangles with documents.editReferenceMeasurementRegions and measure within exactly one. Do not select a scale for an unclear or not-to-scale detail.
+4. Use documents.reviewReferenceMeasurement to accept verified current evidence or omit it with a reason. Run and check the preview and wait for approval before applying.
+5. documents.takeoffSchedule creates the standard model takeoff. In its Quantity handoff dialog a person can compare selected rows and download the quantity-only snapshot.
 
-Uses: `documents.recordReferenceMeasurement`, `documents.reviewReferenceMeasurement`, `documents.takeoffSchedule`
+Uses: `documents.editReferenceMeasurementRegions`, `documents.recordReferenceMeasurement`, `documents.reviewReferenceMeasurement`, `documents.takeoffSchedule`
 
 ## IFC export and import (app steps)
 

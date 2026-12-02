@@ -943,9 +943,22 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
     topics: ["takeoff", "quantity schedule", "quantity handoff", "model quantities", "cost code"],
   },
   {
+    name: "documents.editReferenceMeasurementRegions",
+    summary: "Add a named rectangular PDF measurement region or remove it while preserving its historical evidence. Verify the pinned page first.",
+    signature: "editReferenceMeasurementRegions(ctx: ScriptContext, input: { underlayId: string; expectedDigest: string; pageSize: { x: number; y: number }; edit: { action: \"add\"; regionId: string; label: string; bounds: { min: { x: number; y: number }; max: { x: number; y: number } }; basis: { method: \"stated_scale\"; scale: string } | { method: \"two_points\"; a: { x: number; y: number }; b: { x: number; y: number }; distanceMm: number } } | { action: \"remove\"; regionId: string } }): void",
+    example: layout(`${REFERENCE_PDF}
+    const regionId = ctx.id("detail-region");
+    documents.editReferenceMeasurementRegions(ctx, {
+      underlayId, expectedDigest: digest, pageSize: measurement.pageSize,
+      edit: { action: "add", regionId, label: "Detail", bounds: { min: { x: 10, y: 10 }, max: { x: 140, y: 100 } }, basis: { method: "stated_scale", scale: "1:50" } },
+    });
+    documents.recordReferenceMeasurement(ctx, { underlayId, expectedDigest: digest, pageSize: measurement.pageSize, points: measurement.points, kind: "length", label: "Detail length", regionId });`),
+    topics: ["PDF", "drawings", "underlay", "takeoff", "regional scale", "mixed scales"],
+  },
+  {
     name: "documents.recordReferenceMeasurement",
     summary: "Records source points from a calibrated PDF as pending evidence. Supply the verified digest, scale and page size. Points are PDF page points from the lower left. Does not add to model takeoff.",
-    signature: "recordReferenceMeasurement(ctx: ScriptContext, input: { underlayId: string; measurementId?: string; label: string; expectedDigest: string; expectedMmPerUnit: number; kind: \"count\" | \"length\" | \"area\"; pageSize: { x: number; y: number }; points: { x: number; y: number }[] }): string",
+    signature: "recordReferenceMeasurement(ctx: ScriptContext, input: { underlayId: string; measurementId?: string; label: string; expectedDigest: string; kind: \"count\" | \"length\" | \"area\"; pageSize: { x: number; y: number }; points: { x: number; y: number }[] } & ({ expectedMmPerUnit: number; regionId?: never } | { expectedMmPerUnit?: never; regionId: string })): string",
     example: layout(`${REFERENCE_PDF}\n    documents.recordReferenceMeasurement(ctx, measurement);`),
     topics: ["PDF", "drawings", "underlay", "takeoff", "count", "length", "area", "record reference measurement"],
   },
@@ -2166,11 +2179,12 @@ export const KIT_RECIPES: readonly KitRecipe[] = [
     summary: "Capture count, length and area from one calibrated PDF page as evidence separate from model quantities.",
     steps: [
       "A person opens the reference page and confirms its content digest and scale. Do not invent a hash or reuse one from a different page.",
-      "Use documents.recordReferenceMeasurement with that exact digest, scale, page size and points. Page points are measured from the lower left. It remains pending.",
+      "Use documents.recordReferenceMeasurement with that exact digest, whole-page scale or named region id, page size and points. Page points are measured from the lower left. It remains pending.",
+      "For a mixed-scale page, add verified rectangles with documents.editReferenceMeasurementRegions and measure within exactly one. Do not select a scale for an unclear or not-to-scale detail.",
       "Use documents.reviewReferenceMeasurement to accept verified current evidence or omit it with a reason. Run and check the preview and wait for approval before applying.",
       "documents.takeoffSchedule creates the standard model takeoff. In its Quantity handoff dialog a person can compare selected rows and download the quantity-only snapshot.",
     ],
-    uses: ["documents.recordReferenceMeasurement", "documents.reviewReferenceMeasurement", "documents.takeoffSchedule"],
+    uses: ["documents.editReferenceMeasurementRegions", "documents.recordReferenceMeasurement", "documents.reviewReferenceMeasurement", "documents.takeoffSchedule"],
     topics: ["takeoff", "PDF", "quantity", "handoff", "reference measurement", "preflight"],
     example: layout('    documents.takeoffSchedule(ctx, { name: "Quantity handoff" });'),
   },
