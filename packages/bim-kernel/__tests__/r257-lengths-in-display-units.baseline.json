@@ -1,6 +1,9 @@
 {
   "comment": "Shrink-only. Lower only; see the test's header.",
   "files": {
+    "bim-pack-mechanical/calc/mechanical/plugins.ts": 1,
+    "bim-pack-plumbing/calc/plumbing/drainage-checks.ts": 8,
+    "bim-pack-plumbing/routing/pipe/products.ts": 1,
     "kernel/ceilings/commands.ts": 1,
     "kernel/commands/levels.ts": 1,
     "kernel/commands/views.ts": 3,

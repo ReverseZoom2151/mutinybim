@@ -5,12 +5,13 @@
  * `display-units.ts` (`lengthText`, `paperSizeText`, …), in the model's
  * units, not as `${…} mm` or through a file's own feet/inches helper.
  *
- * Counted: every `.ts` file under packages/bim-kernel/src and
- * packages/bim-script/src except tests and generated files. A hit is a
- * template that prints `${…} mm`, or one that calls a private `feet(`,
- * `inches(`, `ftIn(` or `feetInches(` inside `${…}`. Some hits are not
- * refusals (a drawing's level label, a nominal size callout, a part
- * definition's own mm); they are counted all the same, so a new one is
+ * Counted: every `.ts` file under packages/bim-kernel/src,
+ * packages/bim-script/src and each add-on's packages/bim-pack-<name>/src, except
+ * tests and generated files. A hit is a template that prints `${…} mm`, or
+ * one that calls a private `feet(`, `inches(`, `ftIn(`, `feetInches(`, `ft(`
+ * or `ftText(` inside `${…}`. Some hits are not refusals (a drawing's level
+ * label, a nominal size callout, a part definition's own mm, a calc that
+ * echoes its input in feet); they are counted all the same, so a new one is
  * a choice someone makes on purpose.
  *
  * Fails when a file's count rises, or when a file the baseline doesn't list
@@ -22,11 +23,21 @@
 import { readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
-const ROOTS = { kernel: path.join(__dirname, "..", "src"), kit: path.join(__dirname, "..", "..", "bim-script", "src") } as const;
+const PACKAGES = path.join(__dirname, "..", "..");
+/** The kernel, the kit, and every add-on's sources (keyed by package name). */
+const ROOTS: Readonly<Record<string, string>> = {
+  kernel: path.join(PACKAGES, "bim-kernel", "src"),
+  kit: path.join(PACKAGES, "bim-script", "src"),
+  ...Object.fromEntries(
+    readdirSync(PACKAGES)
+      .filter((name) => name.startsWith("bim-pack-") && statSync(path.join(PACKAGES, name, "src"), { throwIfNoEntry: false })?.isDirectory())
+      .map((name) => [name, path.join(PACKAGES, name, "src")]),
+  ),
+};
 const BASELINE_FILE = path.join(__dirname, "r257-lengths-in-display-units.baseline.json");
 /** `${…} mm`, allowing one level of braces inside the placeholder. */
 const MM = /\$\{(?:[^{}`]|\{[^{}`]*\})*\}\s?mm\b/g;
-const HELPER = /\$\{\s*(?:feet|inches|ftIn|feetInches)\(/g;
+const HELPER = /\$\{\s*(?:feet|inches|ftIn|feetInches|ft|ftText)\(/g;
 const GENERATED = new Set(["examples.generated.ts"]);
 
 function sources(dir: string): string[] {
@@ -53,7 +64,7 @@ function counts(): Record<string, number> {
 }
 
 describe("r257 lengths in display units", () => {
-  it("no kernel or kit file prints more raw-mm or private-imperial lengths than the baseline allows", () => {
+  it("no kernel, kit or add-on file prints more raw-mm or private-imperial lengths than the baseline allows", () => {
     const now = counts();
     if (process.env.R257_LENGTHS_WRITE === "1") {
       writeFileSync(BASELINE_FILE, `${JSON.stringify({ comment: "Shrink-only. Lower only; see the test's header.", files: now }, null, 2)}\n`);
@@ -69,6 +80,7 @@ describe("r257 lengths in display units", () => {
     const hits = (s: string) => (s.match(MM) ?? []).length + (s.match(HELPER) ?? []).length;
     expect(hits("`is ${Math.round(w)} mm wide`")).toBe(1);
     expect(hits("`at ${feet(at)} and ${inches(d)}`")).toBe(2);
+    expect(hits("`${ft(drop)} ft below, invert ${ftText(invertFt)}`")).toBe(2);
     expect(hits("`is ${lengthText(w, units)} wide`")).toBe(0);
   });
 });
