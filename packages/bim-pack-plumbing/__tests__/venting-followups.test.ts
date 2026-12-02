@@ -73,13 +73,19 @@ class TwoStoreyBuilding extends DrainageBuilding {
  * drop from their traps inside the wall and run over into the stack, 1-1/2 ft and 1 ft above the floor. With `ventToRoof`, a full-size 3" vent
  * carries on from the top of the stack up through the roof at 16 ft.
  */
-function stackVentedRoom(b: { ok(command: Command): ModelState }, topFt: number, ventToRoof: boolean): void {
+function stackVentedRoom(
+  b: { ok(command: Command): ModelState },
+  topFt: number,
+  ventToRoof: boolean,
+  { ventSizeIn = 3, includeKitchen = true } = {},
+): void {
   b.ok({ type: "route_run", idPrefix: "stk", levelId: "lvl-1", domain: "pipe", size: PVC(3), elevationMm: topFt * FT, flow: "with_points", system: SAN, points: [{ x: 0, y: 0, elevationMm: topFt * FT }, { x: 0, y: 0, elevationMm: -2 * FT }, { x: 20 * FT, y: 0, elevationMm: -2 * FT }] });
   if (ventToRoof) {
-    b.ok({ type: "route_run", idPrefix: "vtr", levelId: "lvl-1", domain: "pipe", size: PVC(3), elevationMm: topFt * FT, system: VENT, points: [{ x: 0, y: 0, elevationMm: topFt * FT }, { x: 0, y: 0, elevationMm: 16 * FT }] });
+    b.ok({ type: "route_run", idPrefix: "vtr", levelId: "lvl-1", domain: "pipe", size: PVC(ventSizeIn), elevationMm: topFt * FT, system: VENT, points: [{ x: 0, y: 0, elevationMm: topFt * FT }, { x: 0, y: 0, elevationMm: 16 * FT }] });
   }
   b.ok({ type: "place_part", partId: "lav-1", typeId: "pt-lav", partType: fixtureType("Lavatory", 1, 1.25), levelId: "lvl-1", position: { x: -4 * FT, y: 0 }, offsetMm: 2.5 * FT, rotationDeg: 0, mark: "L-1", values: {} });
   b.ok({ type: "route_run", idPrefix: "lav-br", levelId: "lvl-1", domain: "pipe", size: PVC(1.5), elevationMm: 1.5 * FT, system: SAN, from: { kind: "part", partId: "lav-1", connectorId: "waste" }, points: [{ x: -4 * FT, y: 0, elevationMm: 1.5 * FT }, { x: 0, y: 0, elevationMm: 1.5 * FT }], to: { kind: "run_branch", segmentId: "stk-s1" } });
+  if (!includeKitchen) return;
   b.ok({ type: "place_part", partId: "ks-1", typeId: "pt-ks", partType: fixtureType("Kitchen Sink", 2, 1.5), levelId: "lvl-1", position: { x: 0, y: 4 * FT }, offsetMm: 2.5 * FT, rotationDeg: 0, mark: "KS-1", values: {} });
   b.ok({ type: "route_run", idPrefix: "ks-br", levelId: "lvl-1", domain: "pipe", size: PVC(2), elevationMm: 1 * FT, system: SAN, from: { kind: "part", partId: "ks-1", connectorId: "waste" }, points: [{ x: 0, y: 4 * FT, elevationMm: 1 * FT }, { x: 0, y: 0, elevationMm: 1 * FT }], to: { kind: "run_branch", segmentId: "stk-s1" } });
 }
@@ -109,6 +115,20 @@ describe("trap-vent-check: a one-storey stack vent through the roof vents the fi
     const b = new OneStoreyBuilding();
     stackVentedRoom(b, 6, false);
     expect(trapFindingsOn(b.head)).toEqual(["ks-1", "lav-1"]);
+  });
+
+  it("does not vent a fixture that only joins the building drain downstream of the stack foot", () => {
+    const b = new OneStoreyBuilding();
+    stackVentedRoom(b, 6, true);
+    b.ok({ type: "place_part", partId: "remote-lav", typeId: "pt-lav", levelId: "lvl-1", position: { x: 10 * FT, y: 4 * FT }, offsetMm: 2.5 * FT, rotationDeg: 0, mark: "REMOTE", values: {} });
+    b.ok({ type: "route_run", idPrefix: "remote-br", levelId: "lvl-1", domain: "pipe", size: PVC(1.5), elevationMm: -2 * FT, system: SAN, from: { kind: "part", partId: "remote-lav", connectorId: "waste" }, points: [{ x: 10 * FT, y: 4 * FT, elevationMm: -2 * FT }, { x: 10 * FT, y: 0, elevationMm: -2 * FT }], to: { kind: "run_branch", segmentId: "stk-s2" } });
+    expect(trapFindingsOn(b.head)).toEqual(["remote-lav"]);
+  });
+
+  it("does not exempt a single fixture on a stack with an undersized vent continuation", () => {
+    const b = new OneStoreyBuilding();
+    stackVentedRoom(b, 6, true, { ventSizeIn: 1.25, includeKitchen: false });
+    expect(trapFindingsOn(b.head)).toEqual(["lav-1"]);
   });
 
   it("a stack vent over a stack that also takes a floor above does not vent the lower floor's fixtures", () => {
