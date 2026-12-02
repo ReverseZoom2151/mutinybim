@@ -6,6 +6,7 @@ Pack-decoupled plumbing & fuel-gas design, sizing, reports, cleanouts, vertical 
 
 Every example below is a complete script that passes the kit's checks; the kit's tests run each one.
 
+- [`plumbing.previewPipeGrade`](#plumbingpreviewpipegrade): Rehearse the native pipe slope command with an explicit fixed end.
 - [`plumbing.setSystemDesign`](#plumbingsetsystemdesign): Configures design inputs on a pipe system via `set_system_design`: fuel gas (inlet pressure, allowable drop, `longest_length` vs `branch_length`, natural gas/propane, heating value), domestic water (static pressure, WS-1 `flowTest` curve, demand curve, fixed losses), DHWR (`dhwr` loop settings), storm (`rainfallInPerHr`), and drainage slopes/rules.
 - [`plumbing.sizeSystem`](#plumbingsizesystem): Runs `plumbing.gas_system` (for fuel gas) or `plumbing.size_system` (for water, sanitary, vent, storm, DHWR), optionally applies `set_pipe_sizes` (`apply: true`, `allowSmaller`), and returns structured before/after pipe size changes and findings.
 - [`plumbing.placeAccessory`](#plumbingplaceaccessory): Places a typed inline plumbing/gas accessory on a straight pipe segment (`place_run_accessory` for gas regulators with outlet/drop/vent params, shutoff/ball/gate/check/balancing valves, cleanouts, drip legs, P-traps; or inline `insertPartOnRun` for backflow devices `rpz`/`dcva`/`pvb`) using typed length units for `at` or `fromEnd`.
@@ -18,6 +19,34 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`plumbing.connectCombustionVent`](#plumbingconnectcombustionvent): Routes combustion exhaust (flue) and optional combustion-air intake from a gas-fired water heater, boiler, or furnace to a roof or sidewall termination point.
 - [`plumbing.getCodeRules`](#plumbinggetcoderules): Return the active project/jurisdiction plumbing code rule thresholds (cleanouts, wet/circuit/island/stack venting, water velocities & PRV, drainage slopes).
 - [`plumbing.configureCodeRules`](#plumbingconfigurecoderules): Configure project/jurisdiction plumbing code rule overrides on the `plumbing_settings` catalog entry (non-IPC/UPC or firm standards).
+
+## plumbing.previewPipeGrade
+
+Rehearse the native pipe slope command with an explicit fixed end. Returns typed before/after model elevations, listed-bore inverts, and the changed IDs. Only stage:true adds an edit preview for approval.
+
+```ts
+previewPipeGrade(ctx: ScriptContext, spec: PipeGradePreviewSpec): PipeGradePreview
+```
+
+Topics: plumbing, pipe slope, pipe grade, fixed end, invert
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "route",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const pipe = routes.along(ctx, { level: "L1", domain: "pipe", size: routes.pipe(units.in(1), "copper"), system: { id: "sample-water", kind: "domestic_cold_water", name: "Sample water" }, height: units.ft(5), points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(10), y: units.ft(0) }] });
+    const grade = plumbing.previewPipeGrade(ctx, { segmentId: pipe.segment(1), slope: units.of("slope", 0.25, "in/ft"), fallToward: "end", fixedEnd: "end" });
+    ctx.report("Fixed end grade preview", grade);
+  },
+});
+```
+
+</details>
 
 ## plumbing.setSystemDesign
 
