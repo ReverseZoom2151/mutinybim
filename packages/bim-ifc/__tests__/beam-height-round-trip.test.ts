@@ -1,0 +1,174 @@
+/**
+ * @jest-environment node
+ *
+ * A level beam keeps its height through an IFC round trip (#258, PR #282
+ * review). Once a level beam's body was swept along the beam, the importer
+ * took it as a beam, but wrote only its plan line: no placement, so its
+ * offsets above the storey read 0 and its alignment `top`. A top-aligned beam
+ * 1,000 mm above its storey came back 1,000 mm lower, and a centre- or
+ * bottom-aligned one moved too. The importer now places the beam from the
+ * sweep's height above its storey, and the exporter states which face of the
+ * section the beam's line is (`MutinyBIM_Placement.Vertical`) so the
+ * alignment comes back as well. A file that doesn't say is placed by the top
+ * of its section; a section turned about the beam's own length stays linked.
+ *
+ * Its section came back as a name only: the importer didn't read the add-ons'
+ * parameters (`struct.section` in `MutinyBIM_Structural`), so a steel beam
+ * landed with the 400 mm fallback body, up to 90 mm off at the bottom on the
+ * showcase. It now reads them, and a beam whose body here wouldn't be as deep
+ * as the file's (a section this model's library doesn't know) stays linked.
+ */
+import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
+import { DEFAULT_SETTINGS, asRevision, elementTypeValue, elementsAabb, landImport, planIfcImport, type Beam, type BimElement, type ImportProduct, type ImportSource, type Level, type ModelState } from "@permitzip/bim-kernel";
+import { exportIfc, importIfc, readIfcSource } from "../src";
+import { twoLevels } from "../../bim-kernel/__tests__/a13a-fixtures";
+
+const PROJECT = { id: "6c1f0a52-7d3e-4b89-9a60-1e2d3c4b5a69", name: "Synthetic beam heights" };
+const READ = { sourceId: "rt", label: "Round trip", disciplines: ["architecture", "structure"] } as const;
+const emptyModel = (): ModelState => ({ modelId: "readback", revision: asRevision(0), elements: {}, connections: [], settings: DEFAULT_SETTINGS });
+
+type Vertical = "top" | "center" | "bottom";
+
+/** On Level 2 (4 m): level steel beams at the given offsets and alignments, and one with no class (the kernel's own body). */
+function framing(): ModelState {
+  const m = twoLevels("beam-height-round-trip");
+  const beam = (id: string, y: number, offsetMm: number, vertical: Vertical, steel = true, section = "W16x26") => {
+    const start = { x: 0, y };
+    const end = { x: 6000, y };
+    m.ok({ type: "create_element", elementId: id, levelId: "L2", kind: "beam", ...(steel ? { classId: "struct.beam_steel", values: { "struct.section": section, mark: id.toUpperCase() } } : {}), label: section, placement: { kind: "line", start, end } });
+    m.ok({ type: "set_element_placement", elementId: id, placement: { kind: "line", levelId: "L2", start, end, startOffsetMm: offsetMm, endOffsetMm: offsetMm, lateral: "center", vertical } });
+  };
+  beam("top1000", 0, 1000, "top");
+  beam("centre750", 2000, 750, "center");
+  beam("bottom-300", 4000, -300, "bottom");
+  beam("plain500", 6000, 500, "top", false);
+  beam("w12", 8000, 0, "top", true, "W12x26");
+  return m.head;
+}
+
+const beamOf = (m: ModelState, id: string): Beam => {
+  const el = m.elements[id];
+  if (el?.kind !== "beam") throw new Error(`no beam ${id}`);
+  return el;
+};
+
+function levelOf(m: ModelState, el: Beam): Level {
+  const p = el.placement?.kind === "line" ? el.placement : null;
+  const level = p ? m.elements[p.levelId] : undefined;
+  if (level?.kind !== "level") throw new Error(`${el.id} has no level`);
+  return level;
+}
+
+/** Each end of the beam's line in 3D, above project zero, and which face of the section the line is. */
+function line3d(m: ModelState, el: Beam) {
+  const p = el.placement?.kind === "line" ? el.placement : null;
+  const floor = p ? levelOf(m, el).elevationMm : 0;
+  return {
+    start: { ...el.start, z: floor + (p?.startOffsetMm ?? 0) },
+    end: { ...el.end, z: floor + (p?.endOffsetMm ?? 0) },
+    vertical: p?.vertical ?? "top",
+  };
+}
+
+/** The bottom and top of the beam's body as the 3D view draws it, above project zero. */
+function bodyHeights(m: ModelState, el: Beam): { readonly bottom: number; readonly top: number } {
+  const box = elementsAabb(m, [el.id]);
+  if (!box) throw new Error(`${el.id} has no body`);
+  return { bottom: box.min.z, top: box.max.z };
+}
+
+function exported(model: ModelState): string {
+  return exportIfc({ model, project: PROJECT, timeStamp: "2026-12-01T00:00:00" }).text;
+}
+
+/** Imports the file and lands what comes in; each original beam's landed copy, by its id. */
+function landed(model: ModelState, text: string) {
+  const out = exportIfc({ model, project: PROJECT, timeStamp: "2026-12-01T00:00:00" });
+  const back = importIfc(text, { model: emptyModel(), referenceId: "ref", sourceKey: "rt", ...READ });
+  const after = landImport(emptyModel(), back.records).model;
+  const byGuid = new Map<string, BimElement>();
+  for (const r of Object.values(after.elements)) if ("provenance" in r && r.provenance?.ifcGlobalId) byGuid.set(r.provenance.ifcGlobalId, r);
+  return { back, after, of: (id: string) => beamOf(after, byGuid.get(out.report.globalIds[id] ?? "")?.id ?? "") };
+}
+
+describe("a level beam keeps its height through an IFC round trip (#258)", () => {
+  const model = framing();
+
+  it.each(["top1000", "centre750", "bottom-300", "plain500"])("lands %s at the same 3D line, with the same alignment", (id) => {
+    const { after, of } = landed(model, exported(model));
+    const before = beamOf(model, id);
+    const got = line3d(after, of(id));
+    const want = line3d(model, before);
+    expect(got.vertical).toBe(want.vertical);
+    for (const end of ["start", "end"] as const) {
+      expect(got[end].x).toBeCloseTo(want[end].x, 1);
+      expect(got[end].y).toBeCloseTo(want[end].y, 1);
+      expect(got[end].z).toBeCloseTo(want[end].z, 1);
+    }
+  });
+
+  it.each(["top1000", "centre750", "bottom-300", "plain500", "w12"])("draws %s's body at the same heights after landing, with the same section", (id) => {
+    const { after, of } = landed(model, exported(model));
+    const got = of(id);
+    const before = beamOf(model, id);
+    expect(Math.abs(bodyHeights(after, got).top - bodyHeights(model, before).top)).toBeLessThan(1);
+    expect(Math.abs(bodyHeights(after, got).bottom - bodyHeights(model, before).bottom)).toBeLessThan(1);
+    expect(elementTypeValue(after.elements, got, "struct.section")).toBe(elementTypeValue(model.elements, before, "struct.section"));
+  });
+
+  it("places a beam whose file doesn't say its alignment by the top of its section", () => {
+    // As another tool writes it: no MutinyBIM placement set.
+    const text = exported(model).replace(/IFCPROPERTYSINGLEVALUE\('Vertical'/g, "IFCPROPERTYSINGLEVALUE('Unread'");
+    const { after, of } = landed(model, text);
+    const got = of("centre750");
+    expect(line3d(after, got).vertical).toBe("top");
+    const want = bodyHeights(model, beamOf(model, "centre750"));
+    expect(line3d(after, got).start.z).toBeCloseTo(want.top, 1);
+    expect(Math.abs(bodyHeights(after, got).top - want.top)).toBeLessThan(1);
+    expect(Math.abs(bodyHeights(after, got).bottom - want.bottom)).toBeLessThan(1);
+  });
+
+  it("keeps a beam whose section this model's library doesn't know on the linked model, and says why", () => {
+    // A W12x26 (310 mm deep) named as a section no add-on here has: its body here would be the 400 mm fallback.
+    const text = exported(model).replace(/IFCLABEL\('W12x26'\)/g, "IFCLABEL('X12x99')");
+    const back = importIfc(text, { model: emptyModel(), referenceId: "ref", sourceKey: "rt", ...READ });
+    const line = back.report.classes.find((c) => c.label === "Steel beams");
+    expect(line?.converted).toBe(3);
+    expect(line?.linked).toEqual([{ reason: `its section isn't one this model's library knows, so it would come in 1'-3 3/4" deep instead of 1'-0 3/16"`, count: 1 }]);
+  });
+
+  it("keeps a beam whose section is turned about its own length on the linked model, and says why", () => {
+    const source = readIfcSource(exported(model), READ);
+    // Turn the top1000 beam's section 30 degrees about its axis (along x): its profile's points rotate in y and z.
+    const turned = source.products.map((p): ImportProduct => {
+      if (p.entity !== "IfcBeam" || p.tag !== "TOP1000") return p;
+      const [only] = p.geometry.extrusions;
+      if (!only) throw new Error("no body");
+      const n = only.base.length;
+      const c = { y: only.base.reduce((s, q) => s + q.y, 0) / n, z: only.base.reduce((s, q) => s + q.z, 0) / n };
+      const cos = Math.cos(Math.PI / 6);
+      const sin = Math.sin(Math.PI / 6);
+      const base = only.base.map((q) => ({ x: q.x, y: c.y + (q.y - c.y) * cos - (q.z - c.z) * sin, z: c.z + (q.y - c.y) * sin + (q.z - c.z) * cos }));
+      return { ...p, geometry: { ...p.geometry, extrusions: [{ ...only, base }] } };
+    });
+    expect(turned).not.toEqual(source.products);
+    const plan = planIfcImport({ ...source, products: turned } satisfies ImportSource, { model: emptyModel(), referenceId: "ref", sourceKey: "rt" });
+    const line = plan.report.classes.find((c) => c.label === "Steel beams");
+    expect(line?.converted).toBe(3);
+    expect(line?.linked).toEqual([{ reason: "its section is turned about its own length", count: 1 }]);
+  });
+
+  it("lands every showcase beam with its section, its top and its bottom where they were", () => {
+    const showcase = createShowcaseDemoModel("beam-height-showcase");
+    const originals = Object.values(showcase.elements).filter((e): e is Beam => e.kind === "beam");
+    expect(originals).toHaveLength(34);
+    const { back, after, of } = landed(showcase, exported(showcase));
+    expect(back.report.classes.find((c) => c.label === "Steel beams")).toMatchObject({ converted: 34, linked: [] });
+    for (const before of originals) {
+      const got = of(before.id);
+      expect(elementTypeValue(after.elements, got, "struct.section")).toBe(elementTypeValue(showcase.elements, before, "struct.section"));
+      expect(Math.abs(bodyHeights(after, got).top - bodyHeights(showcase, before).top)).toBeLessThan(1);
+      expect(Math.abs(bodyHeights(after, got).bottom - bodyHeights(showcase, before).bottom)).toBeLessThan(1);
+    }
+  }, 120_000);
+});

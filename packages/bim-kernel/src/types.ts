@@ -552,6 +552,12 @@ export interface ModelSettings {
    * passes explicit `overrideDeterminationIds`. Default false.
    */
   readonly strictProvenance?: boolean;
+  /**
+   * The units the model's sentences (refusals, problems) print lengths in:
+   * feet and inches to 1/16" or whole millimetres (`display-units.ts`).
+   * Absent: feet and inches. Values stay in mm either way.
+   */
+  readonly unitSystem?: "imperial" | "metric";
 }
 
 export const DEFAULT_PARTITION: Partition = { level: "L1", zone: "Z1", discipline: "mechanical" };
@@ -591,11 +597,14 @@ export function readModelSettings(raw: unknown): ModelSettings {
   const requirementsSources = readRequirementsSourcePins((value as Record<string, unknown>).requirementsSources);
   const rawStrictProvenance = (value as Record<string, unknown>).strictProvenance;
   const strictProvenance = typeof rawStrictProvenance === "boolean" ? rawStrictProvenance : undefined;
+  const rawUnitSystem = (value as Record<string, unknown>).unitSystem;
+  const unitSystem = rawUnitSystem === "imperial" || rawUnitSystem === "metric" ? rawUnitSystem : undefined;
   return {
     ...out,
     ...(packs ? { packs } : {}),
     ...(requirementsSources ? { requirementsSources } : {}),
     ...(strictProvenance !== undefined ? { strictProvenance } : {}),
+    ...(unitSystem !== undefined ? { unitSystem } : {}),
   };
 }
 

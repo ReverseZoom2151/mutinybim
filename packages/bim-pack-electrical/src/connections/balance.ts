@@ -87,7 +87,7 @@ export function phaseState(elements: Elements, panelId: string, except?: string)
 export function membersVa(elements: Elements, members: readonly { readonly part: PartInstance; readonly connector: string }[], role: ServiceLink["role"], loadClass?: string): number {
   if (role === "feeder") return members.reduce((a, m) => a + connectedInventory(elements, m.part.id).va, 0);
   const pseudo = { electrical: loadClass ? { loadClass } : undefined };
-  return members.reduce((a, m) => a + electricalLoadOf(elements, pseudo, { elementId: m.part.id, connector: m.connector }, electricalName(elements, m.part)).va, 0);
+  return members.reduce((a, m) => a + memberInventory(electricalLoadOf(elements, pseudo, { elementId: m.part.id, connector: m.connector }, electricalName(elements, m.part)), []).va, 0);
 }
 
 /** How far a phase state is from even: the VA spread first, then the pole spread. */

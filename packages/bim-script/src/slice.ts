@@ -202,6 +202,13 @@ export function sliceModel(model: ModelState, reads: ScriptReads, selection: rea
       }
     }
   }
+  // A run in the slice brings its system, so a kernel edit on it never reads the run as having
+  // "no system" just because the caller omitted `"mep_system"` (MutinyBench trace review, #256).
+  for (const el of Object.values(elements)) {
+    if (!("systemId" in el) || typeof el.systemId !== "string" || elements[el.systemId]) continue;
+    const system = model.elements[el.systemId];
+    if (system?.kind === "mep_system") elements[system.id] = system;
+  }
   // Always hydrate model-level Code Study / jurisdiction determinations (so calcs honor adopted
   // editions automatically) plus active determinations anchored to elements or systems already
   // present in the slice (so strict provenance, storybook(), why(), and dependsOn() stay complete

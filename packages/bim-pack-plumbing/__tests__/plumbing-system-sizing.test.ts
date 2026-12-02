@@ -11,8 +11,8 @@
  * 9.8 (fixed) − 25 (critical fixture) − static = the pressure for friction;
  * the sanitary main runs 20 → 26 → 59 → 88 DFU to the outfall.
  */
-import { DEFAULT_SETTINGS, executeCommand, planCommit, type Command, type ModelState, type RunSegment } from "@permitzip/bim-kernel";
-import { hunterStyleGpm } from "../src";
+import { DEFAULT_SETTINGS, executeCommand, planCommit, type BimElement, type Command, type ModelState, type RunSegment } from "@permitzip/bim-kernel";
+import { PLUMBING_SETTINGS_NAME, flowTestSupplyPsi, hunterStyleGpm, waterReportOf } from "../src";
 import { sampleMarketLoadPointCommand, sampleMarket } from "../../bim-kernel/__tests__/fixtures/sample-market";
 import { builtinCalcRegistry } from "@permitzip/bim-calc";
 import { hunterChart, isAutoSizeExempt, planAutoSize, plumbingAdoptionFrom, systemsTouched, type PipeSystemSizing } from "../src";
@@ -92,6 +92,39 @@ describe("domestic water sizing (plumbing.size_system)", () => {
     const s = size(m, "sys-cw");
     expect(s.proposals).toEqual([]);
     expect(s.findings[0]).toMatchObject({ code: "no_demand_curve", severity: "error" });
+  });
+});
+
+describe("the pressure report (plumbing.pipe_system) checks velocity on the flow the sizer sizes on", () => {
+  // The system names ASHRAE Curve A, so the report and the sizer read the same curve; what is left is the branch ceiling.
+  const model = commit(sampleMarketModel(), { type: "set_system_design", systemId: "sys-cw", design: { pipe: { supplyPressurePsi: 50, fixedLossesPsi: 14.58, minFixturePressurePsi: 25, demandCurve: "ashrae_a" } } });
+  const sizing = size(model, "sys-cw");
+  const report = waterReportOf(model.elements, "sys-cw");
+
+  it("worked example: the hand sink's 1.5 WSFU branch carries the ~2 gpm its fixture can draw, not Curve A's building-level reading, and its velocity is Q / A", () => {
+    const proposal = sizing.proposals.find((p) => p.segmentId === "cw-K01-1-s1");
+    expect(proposal?.carries).toBe("1.5 WSFU, 2 gpm (all its fixtures at once)");
+    const seg = report?.segments.find((s) => s.elementId === "cw-K01-1-s1");
+    expect(seg?.fixtureUnits).toBe(1.5);
+    // A hand sink has no Table 604.3 row by that name, so its own 1.5 units go on the Hunter-style fit
+    // the code cites: Q = 1.47 x 1.5^0.735 = 1.98 gpm (the sizer prints it to 0.1 gpm: "2 gpm").
+    const q = 1.47 * 1.5 ** 0.735;
+    expect(q).toBeCloseTo(1.98, 2);
+    expect(seg?.gpm).toBeCloseTo(q, 3);
+    // V = Q / (448.831 gpm per cfs x A), A from the pipe's bore.
+    const areaFt2 = (Math.PI * ((seg?.idIn ?? 0) / 12) ** 2) / 4;
+    expect(seg?.velocityFps).toBeCloseTo(q / 448.831 / areaFt2, 2);
+    expect(seg?.overVelocity).toBe(false);
+  });
+
+  it("every branch the sizer holds at its fixtures' flow carries that flow in the report, and the report says why", () => {
+    const capped = sizing.proposals.filter((p) => p.demandBasis === "fixture_sum_branch");
+    expect(capped.length).toBeGreaterThan(0);
+    for (const p of capped) {
+      const gpm = Number(/, ([\d.]+) gpm/.exec(p.carries)?.[1]);
+      expect(report?.segments.find((s) => s.elementId === p.segmentId)?.gpm).toBeCloseTo(gpm, 1);
+    }
+    expect(report?.basis.some((line) => /carry what their fixtures draw at once/.test(line))).toBe(true);
   });
 });
 
@@ -202,5 +235,115 @@ describe("Hunter curve chart", () => {
       { systemId: "sys-hw", systemName: "Domestic Hot Water", curveId: "ashrae_a", wsfu: 15.75, gpm: 30.9 },
     ]);
     expect(chart.missing).toEqual([]);
+  });
+});
+
+describe("fixture flow ceiling edge cases (typical groups and root flow cap)", () => {
+  const FT = 304.8;
+  const IN = 25.4;
+  const copper = (inches: number) => ({ shape: "pipe" as const, nominalMm: inches * IN, material: "copper" as const });
+  const lavEntry = { designator: "LAV", trade: "plumbing" as const, description: "Hand sink", quantities: { wsfu_cold: 1 } };
+
+  it("caps root peakGpm and hydrant flow-test supply pressure at the fixture ceiling on Curve A", () => {
+    let m: ModelState = { modelId: "small-cw", revision: 0 as ModelState["revision"], elements: {}, connections: [], settings: DEFAULT_SETTINGS };
+    const flowTest = { staticPsi: 65, residualPsi: 45, testGpm: 300 };
+    m = commit(m, { type: "create_level", levelId: "lvl-1", name: "Level 1", elevationMm: 0 });
+    m = commit(m, { type: "save_connection_type", entry: lavEntry });
+    m = commit(m, {
+      type: "save_catalog_entry",
+      entry: { type: "plumbing_settings", name: PLUMBING_SETTINGS_NAME, sizingMode: "check", buildingType: "restaurant", flowTests: { "sys-cw": flowTest } },
+    });
+    m = commit(m, {
+      type: "route_run",
+      idPrefix: "cw",
+      levelId: "lvl-1",
+      domain: "pipe",
+      size: copper(0.75),
+      elevationMm: 2 * FT,
+      system: { id: "sys-cw", kind: "domestic_cold_water", name: "Cold Water" },
+      points: [{ x: 0, y: 0 }, { x: 20 * FT, y: 0 }],
+    });
+    m = commit(m, { type: "set_system_design", systemId: "sys-cw", design: { pipe: { demandCurve: "ashrae_a", minFixturePressurePsi: 15 } } });
+    m = commit(m, { type: "create_load_point", points: [{ hostId: "cw-s1", port: "end", connectionType: "LAV", mark: "L-1" }] });
+
+    const rep = waterReportOf(m.elements, "sys-cw");
+    expect(rep).not.toBeNull();
+    // 1 WSFU on Curve A is > 20 gpm, but the single fixture's ceiling caps root peakGpm well below Curve A.
+    const cappedGpm = hunterStyleGpm(1);
+    expect(rep!.peakGpm).toBeCloseTo(cappedGpm, 1);
+    expect(rep!.peakGpm).toBeLessThan(3);
+    expect(rep!.flowTest).toBeDefined();
+    const expectedSupply = flowTestSupplyPsi(flowTest, cappedGpm, 2).availableAtDesignPsi;
+    expect(rep!.supplyPsi).toBeCloseTo(expectedSupply, 2);
+  });
+
+  /** A 2" main outside a 24-instance typical unit whose 3/4" branch serves one lavatory. `teeInUnit` puts the branch's tee on the main inside the unit too. */
+  function typicalUnitsOnMain(teeInUnit: boolean): Record<string, BimElement> {
+    let m: ModelState = { modelId: "typ-cw", revision: 0 as ModelState["revision"], elements: {}, connections: [], settings: DEFAULT_SETTINGS };
+    m = commit(m, { type: "create_level", levelId: "lvl-1", name: "Level 1", elevationMm: 0 });
+    m = commit(m, { type: "save_connection_type", entry: lavEntry });
+    m = commit(m, { type: "save_catalog_entry", entry: { type: "plumbing_settings", name: PLUMBING_SETTINGS_NAME, sizingMode: "check", buildingType: "restaurant" } });
+    // Main outside the typical group feeding a branch inside the 24-instance typical group.
+    m = commit(m, {
+      type: "route_run",
+      idPrefix: "main",
+      levelId: "lvl-1",
+      domain: "pipe",
+      size: copper(2),
+      elevationMm: 2 * FT,
+      system: { id: "sys-cw", kind: "domestic_cold_water", name: "Cold Water" },
+      points: [{ x: 0, y: 0 }, { x: 20 * FT, y: 0 }],
+    });
+    m = commit(m, { type: "set_system_design", systemId: "sys-cw", design: { pipe: { demandCurve: "ashrae_a", supplyPressurePsi: 60, minFixturePressurePsi: 15 } } });
+    m = commit(m, {
+      type: "route_run",
+      idPrefix: "unit",
+      levelId: "lvl-1",
+      domain: "pipe",
+      size: copper(0.75),
+      elevationMm: 2 * FT,
+      system: { id: "sys-cw", kind: "domestic_cold_water", name: "Cold Water" },
+      points: [{ x: 10 * FT, y: 10 * FT }, { x: 10 * FT, y: 0 }],
+      to: { kind: "run_branch", segmentId: "main-s1" },
+    });
+    m = commit(m, { type: "create_load_point", points: [{ hostId: "unit-s1", port: "start", connectionType: "LAV", mark: "L-1" }] });
+    const lpId = Object.keys(m.elements).find((k) => m.elements[k]?.kind === "load_point")!;
+    const copies = Array.from({ length: 23 }, (_, i) => ({ id: `g-unit:${i + 2}`, mark: String(i + 2).padStart(3, "0"), offset: { x: (i + 1) * 6000, y: 0 }, rotationDeg: 0 }));
+    const groupEl = {
+      id: "g-unit",
+      kind: "organization",
+      entry: { type: "group", name: "Typical Unit 001", color: "#336699", description: "", locked: false, defaultVisibility: "show", order: 1, typical: { label: "Unit", mark: "001", basePoint: { x: 10 * FT, y: 0 }, copies } },
+    } as unknown as BimElement;
+    const elements: Record<string, BimElement> = {
+      ...m.elements,
+      "g-unit": groupEl,
+      "unit-s1": { ...m.elements["unit-s1"]!, groupId: "g-unit" } as BimElement,
+      [lpId]: { ...m.elements[lpId]!, groupId: "g-unit" } as BimElement,
+    };
+    if (teeInUnit) {
+      const tee = Object.values(m.elements).find((e) => e.kind === "run_fitting" && e.host?.segmentId === "main-s1");
+      expect(tee).toBeDefined();
+      elements[tee!.id] = { ...tee!, groupId: "g-unit" } as BimElement;
+    }
+    return elements;
+  }
+
+  it("multiplies fixture flow ceilings across typical-group boundaries so a trunk serving 24 copies is not capped at one unit", () => {
+    const rep = waterReportOf(typicalUnitsOnMain(false), "sys-cw");
+    expect(rep).not.toBeNull();
+    // 24 instances * 1 WSFU = 24 WSFU on Curve A (~37.7 gpm), well below 24 * 2 gpm = 48 gpm — must NOT be capped at 2 gpm!
+    expect(rep!.peakGpm).toBeGreaterThan(30);
+    const mainSeg = rep!.segments.find((s) => s.elementId === "main-s1");
+    expect(mainSeg?.gpm).toBeGreaterThan(30);
+  });
+
+  it("a main whose branch tee belongs to the typical unit carries all 24 copies, not one unit's flow", () => {
+    const rep = waterReportOf(typicalUnitsOnMain(true), "sys-cw");
+    expect(rep).not.toBeNull();
+    // The tee sits on the main but inside the unit, so the main splits its flow at a unit's own fitting:
+    // that exit draws 24 copies' load (24 WSFU, the same as peakGpm), not one copy's (1 WSFU, ~22 gpm on Curve A).
+    const mainSeg = rep!.segments.find((s) => s.elementId === "main-s1");
+    expect(rep!.peakGpm).toBeGreaterThan(30);
+    expect(mainSeg?.gpm).toBeCloseTo(rep!.peakGpm, 2);
   });
 });

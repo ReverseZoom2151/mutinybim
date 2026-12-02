@@ -1,9 +1,11 @@
 import { z } from "zod";
 import { finish, guard, refuse, type ExecuteResult } from "../command-core";
+import { lengthText, unitSystemOf } from "../display-units";
 import { roundVec } from "../geometry";
 import { activeClassRegistry } from "../registry";
 import { builtinRegistry } from "../registry/builtin";
 import { recognizes } from "../registry/recognition";
+import { kindRowOf } from "../kinds/rows";
 import { withPackParameters } from "../fields/pack-parameters";
 import { PACK_PARAMETER_KEY, PARAM_TEXT_DEFAULT_MAX, PARAM_TEXT_LONG_MAX, PARTS_LONG_TEXT_VALUES_FEATURE, PARTS_PACK_VALUES_FEATURE } from "../parts";
 import "../part-model/unit-gate";
@@ -266,6 +268,44 @@ function packPartValueRefusal(model: ModelState, part: PartInstance, key: string
   }
 }
 
+const OPENING_WIDTH_KEYS = new Set(["width", "widthMm", "width_mm", "opening.width", "opening.width_mm"]);
+const OPENING_HEIGHT_KEYS = new Set(["height", "heightMm", "height_mm", "opening.height", "opening.height_mm"]);
+const OPENING_OFFSET_KEYS = new Set(["offset", "offsetMm", "offset_mm", "opening.offset", "opening.offset_mm"]);
+const WALL_THICKNESS_KEYS = new Set(["thickness", "thicknessMm", "thickness_mm", "wall.thickness"]);
+const WALL_HEIGHT_KEYS = new Set(["height", "heightMm", "height_mm", "wall.height"]);
+const SLAB_THICKNESS_KEYS = new Set(["thickness", "thicknessMm", "thickness_mm", "slab.thickness"]);
+
+/**
+ * Refuse `set_element_values` writes to keys that shadow geometry-owned fields
+ * (which would otherwise be stored in `values` and silently ignored), and run
+ * any pack-kind `validateValues` guard registered on `kernel.element_kind`.
+ */
+function geometryValueRefusal(el: BimElement, incoming: Readonly<Record<string, ParamValue | null>>, elements: Readonly<Record<string, BimElement>>): string | null {
+  const keys = Object.keys(incoming);
+  if (el.kind === "opening") {
+    for (const k of keys) {
+      if (OPENING_WIDTH_KEYS.has(k)) return `${k} is a geometry field on an opening, not a stored value — set_element_values will not resize it; recreate the opening with the new width`;
+      if (OPENING_HEIGHT_KEYS.has(k)) return `${k} is a geometry field on an opening, not a stored value — set_element_values will not resize it; recreate the opening with the new height`;
+      if (OPENING_OFFSET_KEYS.has(k)) return `${k} is a geometry field on an opening, not a stored value — set_element_values will not move it; recreate the opening at the new position`;
+    }
+    return null;
+  }
+  if (el.kind === "wall") {
+    for (const k of keys) {
+      if (WALL_THICKNESS_KEYS.has(k)) return `${k} is a geometry field on a wall — use set_element_thickness instead of set_element_values`;
+      if (WALL_HEIGHT_KEYS.has(k)) return `${k} is a geometry field on a wall — use set_element_placement with heightMm instead of set_element_values`;
+    }
+    return null;
+  }
+  if (el.kind === "slab") {
+    for (const k of keys) {
+      if (SLAB_THICKNESS_KEYS.has(k)) return `${k} is a geometry field on a slab — use set_element_thickness instead of set_element_values`;
+    }
+    return null;
+  }
+  return kindRowOf(el.kind)?.validateValues?.(el, incoming, elements) ?? null;
+}
+
 /** The record as it is about to be written: upgraded (class recognised) and at the current version, so the edit and the upgrade are one change. */
 function current<T extends CoreElement | ClassifiedElement>(el: T): T;
 function current(el: CoreElement | ClassifiedElement): CoreElement | ClassifiedElement {
@@ -402,7 +442,7 @@ function checkPlacement(reader: TrackedReader, el: CoreElement, p: GeometricPlac
     for (let i = 1; i < p.profile.length; i++) {
       const a = p.profile[i - 1];
       const b = p.profile[i];
-      if (a && b && b.stationMm <= a.stationMm) refuse("invalid_value", `${name}'s profile stations must go up along the path (${b.stationMm} mm comes after ${a.stationMm} mm)`, [el.id]);
+      if (a && b && b.stationMm <= a.stationMm) refuse("invalid_value", `${name}'s profile stations must go up along the path (${lengthText(b.stationMm, unitSystemOf(reader.model))} comes after ${lengthText(a.stationMm, unitSystemOf(reader.model))})`, [el.id]);
     }
   }
   if (p.kind === "area" && areaOf(p).planAreaMm2 <= 0) refuse("invalid_value", `${name}'s outline, less its holes, has no area`, [el.id]);
@@ -588,6 +628,8 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
             continue;
           }
           if (!isCoreElement(el) && !isClassifiedElement(el)) {
+            const geomWhy = geometryValueRefusal(el, command.values, model.elements);
+            if (geomWhy) refuse("invalid_value", geomWhy, [el.id]);
             const raw = el as BimElement & { readonly values?: Record<string, ParamValue> };
             const values: Record<string, ParamValue> = { ...(raw.values ?? {}) };
             for (const [k, v] of Object.entries(command.values)) {
@@ -600,6 +642,8 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
             continue;
           }
           const base = current(el);
+          const geomWhy = geometryValueRefusal(base, command.values, model.elements);
+          if (geomWhy) refuse("invalid_value", geomWhy, [base.id]);
           const values: Record<string, ParamValue> = { ...(base.values ?? {}) };
           for (const [k, v] of Object.entries(command.values)) {
             if (typeof v === "string" && v.length > PARAM_TEXT_DEFAULT_MAX) refuse("invalid_value", `${k} must be at most ${PARAM_TEXT_DEFAULT_MAX} characters`, [el.id]);
@@ -611,7 +655,7 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
           if (base.kind === "opening" && sill !== undefined && sill !== null) {
             const host = reader.find(asElementId(base.hostId));
             const what = `${base.openingType.replace(/_/g, " ")}${base.mark ? ` ${base.mark}` : ""}`;
-            const why = typeof sill === "number" ? openingSillProblem(what, sill, base.height, host && (isCoreElement(host) || isClassifiedElement(host)) ? elementName(host) : "its wall", host?.kind === "wall" ? host.height : null) : `The ${what}'s sill height is a length in mm`;
+            const why = typeof sill === "number" ? openingSillProblem(what, sill, base.height, host && (isCoreElement(host) || isClassifiedElement(host)) ? elementName(host) : "its wall", host?.kind === "wall" ? host.height : null, unitSystemOf(model)) : `The ${what}'s sill height is a length in mm`;
             if (why) refuse("invalid_value", why, [base.id]);
           }
           write(el, Object.keys(values).length === 0 ? without(base, "values") : { ...base, values });

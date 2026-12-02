@@ -290,7 +290,7 @@ describe("systems the examples group stay as they were", () => {
   it("imports the rooftop-unit and plumbing-riser systems", async () => {
     for (const [name, def, systems, notes] of [
       ["rooftop-unit", rooftopUnit, 2, []],
-      ["plumbing-riser", plumbingRiser, 1, []],
+      ["plumbing-riser", plumbingRiser, 2, []], // sanitary, and the vents (#271)
     ] as const) {
       const model = await build(def);
       const plan = importIfc(exported(model), { model: empty(), referenceId: "ref", sourceKey: "rt", sourceId: "rt", label: "Round trip", disciplines: ["mechanical"] });

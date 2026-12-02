@@ -70,6 +70,8 @@ export interface StraightSweep {
   readonly start: ImportPoint;
   readonly end: ImportPoint;
   readonly section: SweepSection;
+  /** A rectangle's sides run up and across, not turned about the line. Always true for a circle. */
+  readonly upright: boolean;
 }
 
 /** The solid as a rectangle or circle pushed along a straight line (its centre line), or null. */
@@ -79,7 +81,7 @@ export function straightSweep(geometry: ImportGeometry): StraightSweep | null {
   const centre = only.circle?.centre ?? centroid3(only.base);
   const end = { x: centre.x + only.along.x, y: centre.y + only.along.y, z: centre.z + only.along.z };
   if (len(only.along) < 1) return null;
-  if (only.circle) return { start: centre, end, section: { shape: "round", diameter: only.circle.radius * 2 } };
+  if (only.circle) return { start: centre, end, section: { shape: "round", diameter: only.circle.radius * 2 }, upright: true };
   if (!only.rectangle) return null;
   // Width across in plan, height up: the profile side closer to vertical is the height.
   const [a, b, c] = only.base;
@@ -89,7 +91,9 @@ export function straightSweep(geometry: ImportGeometry): StraightSweep | null {
   const l1 = len(side1);
   const l2 = len({ x: c.x - b.x, y: c.y - b.y, z: c.z - b.z });
   const [width, height] = side1Up > 0.5 ? [l2, l1] : [l1, l2];
-  return { start: centre, end, section: { shape: "rect", width, height } };
+  // Within about half a degree of up (or of level, for the side across).
+  const upright = side1Up > 0.99996 || side1Up < 0.009;
+  return { start: centre, end, section: { shape: "rect", width, height }, upright };
 }
 
 export interface PlanAxis {

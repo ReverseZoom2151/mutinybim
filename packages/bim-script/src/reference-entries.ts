@@ -137,10 +137,10 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
   },
   {
     name: "ctx.model",
-    summary: "The model as far as the script's reads go: get(id), levels, elements of a kind, the selection. Edits the script made are visible to later reads.",
+    summary: "The model as far as the script's reads go. Elements: `ctx.model.ofKind(\"part\")` lists every element of a kind the script read (reads.kinds); pick from it with the list's find or filter: `ctx.model.ofKind(\"part\").find((p) => p.mark === \"LP-1\")`. One element by id: `get(id)` (stops the run when it isn't there) or `find(id)` (undefined). Also `levels()`, `selection()` and `partTypes(pattern)`. There is no `ctx.model.elements`. Edits the script made are visible to later reads.",
     signature: "readonly model: SliceReader",
-    example: layout(`    const levels = ctx.model.levels();\n    const top = levels[levels.length - 1];\n    if (!top) throw new Error("The model has no levels.");\n    ctx.edit({ type: "create_level", levelId: ctx.id("level"), name: "Roof", elevationMm: Number(top.elevationMm) + 4000 });`),
-    topics: ["read", "model", "levels", "selection", "find"],
+    example: layout(`    const parts = ctx.model.ofKind("part");\n    const panel = parts.find((p) => p.mark === "LP-1");\n    ctx.report("Parts the script read", { count: parts.length, panel: panel?.id ?? null, levels: ctx.model.levels().map((l) => l.id) });`, '{ levels: true, kinds: ["part"] }'),
+    topics: ["read", "model", "levels", "selection", "find", "ofKind", "of kind", "elements", "all elements", "elements of a kind", "query", "filter", "get", "by id"],
   },
   {
     name: "ctx.id",
@@ -235,10 +235,10 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
   },
   {
     name: "routes.along",
-    summary: "A duct, pipe, conduit or tray run through the points in order; the kernel places elbows, and `slope` makes a drain fall along it. A height change between two points rises straight up (`riseStyle: \"vertical\"`, the default) or on a slope of 60°, 45° or 22½° (`riseStyle: \"60\" | \"45\" | \"22.5\"`) where the run's fittings make that bend (PVC and cast iron drains have 1/6 and 1/16 bends; the kernel refuses an angle the fittings don't make, in words).",
+    summary: "A duct or pipe run through the points in order; the kernel places elbows, and `slope` makes a drain fall along it. `capEnd: true` closes the run's free end with a cap (an end cap). Conduit isn't routed yet: the kernel refuses a conduit run. A height change between two points rises straight up (`riseStyle: \"vertical\"`, the default) or on a slope of 60°, 45° or 22½° (`riseStyle: \"60\" | \"45\" | \"22.5\"`) where the run's fittings make that bend (PVC and cast iron drains have 1/6 and 1/16 bends; the kernel refuses an angle the fittings don't make, in words).",
     signature: "along(ctx: ScriptContext, spec: RouteSpec): RouteHandle",
     example: route(`    routes.along(ctx, { level: "L1", domain: "pipe", size: routes.pipe(units.in(3), "pvc"), system: { id: "san-1", kind: "sanitary" }, height: units.ft(-1), slope: { rise: units.in(0.25), per: units.ft(1) }, points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(40), y: units.ft(0) }] });`),
-    topics: ["route", "duct", "pipe", "run", "slope", "drain", "sanitary", "gravity", "conduit", "rise", "60 degree", "22.5 degree", "offset"],
+    topics: ["route", "duct", "pipe", "run", "slope", "drain", "sanitary", "gravity", "conduit", "rise", "60 degree", "22.5 degree", "offset", "cap", "end cap", "close the end"],
   },
   {
     name: "routes.branch",
@@ -521,8 +521,8 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
   {
     name: "building.stair",
     summary: "A stair (`architecture.stair`) supporting straight runs, 90° L-shape, and 180° U-shape switchbacks with landings; returns its id.",
-    signature: "stair(ctx: ScriptContext, spec: { readonly level: string; readonly from: PlanPoint; readonly to: PlanPoint; readonly width?: Measure; readonly topLevel?: string; readonly risers?: number; readonly form?: 'straight' | 'l_shape' | 'u_shape'; readonly turn?: 'left' | 'right'; readonly landingDepth?: Measure; readonly wellGap?: Measure; readonly material?: string; readonly id?: string }): string",
-    example: layout(`    building.stair(ctx, { level: "L1", topLevel: "L2", form: "u_shape", turn: "right", from: { x: units.ft(4), y: units.ft(4) }, to: { x: units.ft(14), y: units.ft(4) }, width: units.in(44), landingDepth: units.ft(4) });`),
+    signature: "stair(ctx: ScriptContext, spec: { readonly level: string; readonly from: PlanPoint; readonly to: PlanPoint; readonly width?: Measure; readonly topLevel?: string; readonly risers?: number; readonly flightRisers?: readonly [number, number]; readonly flight1Risers?: number; readonly form?: 'straight' | 'l_shape' | 'u_shape'; readonly turn?: 'left' | 'right'; readonly landingDepth?: Measure; readonly wellGap?: Measure; readonly material?: string; readonly id?: string }): string",
+    example: layout(`    building.stair(ctx, { level: "L1", topLevel: "L2", form: "u_shape", turn: "right", flightRisers: [14, 9], from: { x: units.ft(4), y: units.ft(4) }, to: { x: units.ft(14), y: units.ft(4) }, width: units.in(44), landingDepth: units.ft(4) });`),
     topics: ["stair", "stairs", "circulation", "architecture"],
   },
   {
@@ -1444,7 +1444,7 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
   },
   {
     name: "routes.fittingTypes",
-    summary: "The fitting library routing places (the model's add-ons' families included): id, what it fits, shapes, parameters, and for pipe its services and joints. Use an id with swap_fitting or a system's design.",
+    summary: "The fitting library routing places (the model's add-ons' families included): id, what it fits, shapes, parameters, and for pipe its services and joints. Use an id with swap_fitting or a system's design. A cap (duct.cap.flat) isn't placed on its own: `capEnd: true` on routes.along, routes.branch or routes.drop closes the route's last point with one.",
     signature: "fittingTypes(ctx: ScriptContext, filter?: { domain?: \"duct\" | \"pipe\"; service?: \"water\" | \"drainage\" | \"vent\" | \"gas\" }): readonly FittingFamily[]",
     example: layout(`    const elbows = routes.fittingTypes(ctx, { domain: "duct" }).filter((f) => f.fittingTypes.includes("elbow"));\n    ctx.label(\`Duct elbows: \${elbows.map((f) => f.name).join(", ")}\`);\n${ROOF}`),
     topics: ["fitting types", "fitting library", "elbows", "takeoffs", "pipe fittings", "catalogue"],
@@ -1993,6 +1993,20 @@ export const KIT_RECIPES: readonly KitRecipe[] = [
     example: route(`    const check = ctx.calc({ calc: "mech.duct_friction", inputs: { cfm: 400, diameter_in: 10, material: "galvanized" } });\n    if (!check.ok) throw new Error(check.reason);\n    const main = routes.along(ctx, { level: "L1", domain: "duct", size: routes.round(units.in(10)), system: { id: "sa-1", kind: "supply_air" }, height: units.ft(10), points: [{ x: units.ft(0), y: units.ft(10) }, { x: units.ft(40), y: units.ft(10) }] });\n    routes.branch(ctx, { level: "L1", domain: "duct", size: routes.round(units.in(6)), system: { id: "sa-1", kind: "supply_air" }, trunk: main.segment(1), points: [{ x: units.ft(20), y: units.ft(10) }, { x: units.ft(20), y: units.ft(20) }] });`),
   },
   {
+    name: "Cap an open duct or pipe end",
+    task: "cap an open end",
+    summary: "Close the far end of a duct or pipe run with a cap: `capEnd: true` on the route that draws it (routes.along, routes.branch, routes.drop). The kernel places the system's cap fitting (duct: duct.cap.flat, the End cap).",
+    steps: [
+      "Draw the run with `capEnd: true`; its last point gets a cap. A branch: routes.branch({ …, capEnd: true }).",
+      "There is no separate command or kit function that places a cap. The caps routes.fittingTypes lists (duct.cap.flat) are what capEnd places; ctx.edit's route_run takes the same capEnd.",
+      "A run already in the model that ends open: continue it from that end with routes.along({ from: routes.atRunEnd(segmentId, \"end\"), points: […], capEnd: true }).",
+      "bim_validation_issues doesn't list an open end, so say in your reply which ends you left open.",
+    ],
+    uses: ["routes.along", "routes.branch", "routes.drop", "routes.atRunEnd"],
+    topics: ["cap", "caps", "end cap", "capped", "cap end", "capEnd", "open end", "close end", "closed end", "blank off", "plug", "duct.cap.flat", "cap fitting", "place cap", "place fitting", "fitting at end", "end of run", "terminate"],
+    example: route(`    const main = routes.along(ctx, { level: "L1", domain: "duct", size: routes.rect(units.in(24), units.in(12)), system: { id: "sa-1", kind: "supply_air" }, height: units.ft(11), points: [{ x: units.ft(0), y: units.ft(15) }, { x: units.ft(40), y: units.ft(15) }], capEnd: true });\n    routes.branch(ctx, { trunk: main.segment(1), level: "L1", domain: "duct", size: routes.round(units.in(14)), system: { id: "sa-1", kind: "supply_air" }, points: [{ x: units.ft(12), y: units.ft(15) }, { x: units.ft(12), y: units.ft(23) }], capEnd: true });`),
+  },
+  {
     name: "Pipe routing",
     task: "pipe routing",
     summary: "A drain sized by the plumbing code, then routed with its slope.",
@@ -2024,7 +2038,7 @@ export const KIT_RECIPES: readonly KitRecipe[] = [
     task: "lint and checks",
     summary: "Find what is wrong with bim_validation_issues (a core read), then fix it in one script; a calculation can check a design before it is drawn.",
     steps: [
-      "bim_validation_issues lists the model's own checks (an open end, a missing size, a slope below the minimum).",
+      "bim_validation_issues lists the model's own checks (a run not connected to equipment, a missing size, a slope below the minimum). It doesn't list an open duct or pipe end: to close one, route it with `capEnd: true` (bim_script_reference({ search: \"cap\" })).",
       "One script fixes them (ctx.edit with the command that corrects each); ctx.calc checks a size or a slope before the script draws it.",
       "checks.clashes runs the coordination check (clashes, clearances) on the model as the script has it, so a script can route, check and move in one run.",
       "Accepting a coordination finding and lint settings are kept by the host app: not a script's job.",
@@ -2044,6 +2058,20 @@ export const KIT_RECIPES: readonly KitRecipe[] = [
     uses: ["ctx.edit"],
     topics: ["import", "underlay", "pdf", "trace", "linked model", "ifc"],
     example: layout(`    ctx.edit({ type: "place_underlay", underlayId: ctx.id("underlay"), levelId: "L1", source: { format: "pdf", provider: "host.workspace", ref: "file-a101", page: 1, name: "A-101 Floor Plan.pdf" } });`),
+  },
+  {
+    name: "IFC export and import (app steps)",
+    task: "ifc export",
+    summary: "IFC export and import are steps the person takes in the app, not script calls: a script can't write or read a file. Export IFC writes the last saved model as IFC 4.3 (IFC4X3_ADD2) only; there is no IFC2X3 or IFC4 output.",
+    steps: [
+      "Make and apply the model changes with a script first: Export IFC writes the last saved model, so a preview that wasn't applied isn't in the file.",
+      "Then tell the person to run Export IFC in the app (the Sheets tab, Issue group). It writes IFC 4.3 (IFC4X3_ADD2) only; if they need IFC2X3 or IFC4, say the app doesn't write it.",
+      "To bring an IFC model in, the person uses Link a model in the app; a script then reads and edits around the linked reference.",
+      "A script can report what the export will carry (levels, element counts) with ctx.report, but it can't make the file.",
+    ],
+    uses: ["ctx.model", "ctx.report"],
+    topics: ["ifc", "ifc export", "export ifc", "export", "ifc 4.3", "ifc4x3", "ifc2x3", "ifc4", "open bim", "file", "download", "write a file", "link a model", "import ifc", "coordination model"],
+    example: layout(`    const levels = ctx.model.levels();\n    ctx.report("What Export IFC will carry from the saved model", { levels: levels.map((l) => l.name), parts: ctx.model.ofKind("part").length });`, '{ levels: true, kinds: ["part"] }'),
   },
   {
     name: "Calculations",

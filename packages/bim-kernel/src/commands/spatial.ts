@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { lengthText, unitSystemOf, type UnitSystem } from "../display-units";
 import { canonicalJson } from "../canonical";
 import { round } from "../geometry";
 import { TrackedReader, requireKind } from "../model";
@@ -133,7 +134,7 @@ function setPartHost(model: ModelState, command: Extract<SpatialCommand, { type:
       const before = new Set(touched);
       carryConnectedRuns(runs, part, { x: dx, y: dy, z: dz }, (link, why) => {
         const stuck = why.elementIds.find((id) => working[id]?.kind === "run_segment" || working[id]?.kind === "run_fitting") ?? link.elementId;
-        return refuse(why.code, seatRefusal(working, part, dz, stuck, why.message), [part.id, ...why.elementIds]);
+        return refuse(why.code, seatRefusal(working, part, dz, stuck, why.message, unitSystemOf(reader.model)), [part.id, ...why.elementIds]);
       });
       carried.push({ part, dz, ids: new Set([...touched].filter((id) => !before.has(id))) });
     }
@@ -143,15 +144,15 @@ function setPartHost(model: ModelState, command: Extract<SpatialCommand, { type:
   // A carried run that followed but no longer checks out (a piece now too short): say which seat did it.
   for (const c of carried) {
     const runId = result.error.elementIds.find((id) => c.ids.has(id));
-    if (runId) return { ok: false, error: { ...result.error, message: seatRefusal(working, c.part, c.dz, runId, result.error.message) } };
+    if (runId) return { ok: false, error: { ...result.error, message: seatRefusal(working, c.part, c.dz, runId, result.error.message, unitSystemOf(reader.model)) } };
   }
   return result;
 }
 
 /** Why a seat was refused, in terms of the seat: the part, how far it moved, the run that couldn't follow, and what to do instead. */
-function seatRefusal(elements: Readonly<Record<string, BimElement>>, part: PartInstance, dz: number, runId: string, why: string): string {
+function seatRefusal(elements: Readonly<Record<string, BimElement>>, part: PartInstance, dz: number, runId: string, why: string, units: UnitSystem): string {
   const name = partLabelOf(elements, part);
-  const how = `${dz > 0 ? "up" : "down"} ${Math.round(Math.abs(dz))} mm (${Math.round(Math.abs(dz) / 25.4)}")`;
+  const how = `${dz > 0 ? "up" : "down"} ${lengthText(Math.abs(dz), units)}`;
   return `Seating ${name} moves it ${how}, and its connected run ${runId} can't follow: ${why}. Instead, move ${name} and the run together (then set the host with seat off), disconnect the run, or re-route it`;
 }
 

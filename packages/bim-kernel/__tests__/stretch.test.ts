@@ -135,7 +135,7 @@ describe("split_run", () => {
     expect(head.links.end).toEqual({ elementId: "cut-s1", port: "start" });
     expect(tail.links.start).toEqual({ elementId: "main-s1", port: "end" });
     expect(tail.size).toEqual(TRUNK);
-    expect(predicted.ok ? predicted.summary?.[0] : "").toMatch(/Split the .* at 15 ft/);
+    expect(predicted.ok ? predicted.summary?.[0] : "").toMatch(/Split the .* at 15'-0"/);
     expectSymmetricLinks(m.head);
     expect(validateModel(m.head)).toEqual([]);
   });

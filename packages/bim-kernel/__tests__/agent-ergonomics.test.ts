@@ -146,6 +146,6 @@ describe("routing onto a down-facing connector (#25)", () => {
     const rtu = lib("builtin:rtu-5-ton@1");
     m = commit(m, { type: "place_part", partId: "rtu", typeId: rtu.id, partType: rtu.definition, levelId: "lvl-1", position: { x: 0, y: 20 * FT }, offsetMm: 12 * FT, mark: "RTU-1" });
     const err = refused(m, { type: "route_run", idPrefix: "bad", levelId: "lvl-1", domain: "duct", size: DUCT, elevationMm: 12 * FT, system: SA, points: [{ x: 10 * FT, y: 20 * FT }], from: { kind: "part", partId: "rtu", connectorId: "supply" } });
-    expect(err.message).toMatch(/RTU-1's supply faces down, so the run has to be below it \(it is at 12 ft\) by about [\d.]+ ft or more for a 90° elbow plus the shortest straight piece: at [\d.]+ ft or lower/);
+    expect(err.message).toMatch(/RTU-1's supply faces down, so the run has to be below it \(it is at 12'-0"\) by about \d+'-[\d /]+" or more for a 90° elbow plus the shortest straight piece: at \d+'-[\d /]+" or lower/);
   });
 });

@@ -63,7 +63,7 @@ describe("connect fixtures to the drain", () => {
     const plan = planConnectInto(m.head, { from: [...wastes, { elementId: "wc-1", port: "cw" }], into: "nearest", idPrefix: "ci" });
     const refused = plan.sources.filter(isConnectIntoRefusal);
     expect(refused).toHaveLength(1);
-    expect(refused[0]?.refused).toMatch(/WC-1's cold water.*No run of the same system is within 100 ft|No run of the same system is within 100 ft of WC-1's cold water/);
+    expect(refused[0]?.refused).toMatch(/WC-1's cold water.*No run of the same system is within 100'-0"|No run of the same system is within 100'-0" of WC-1's cold water/);
     const r = withUpgradePolicy(() => true, () => executeCommand(m.head, { type: "connect_into", from: [...wastes, { elementId: "wc-1", port: "cw" }], into: "nearest", idPrefix: "ci" }));
     if (!r.ok) throw new Error(r.error.message);
     expect(r.summary?.[0]).toBe("Connected 3 of 4; 1 not connected");

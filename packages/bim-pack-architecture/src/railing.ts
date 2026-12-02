@@ -1,4 +1,6 @@
 import {
+  DEFAULT_UNIT_SYSTEM,
+  lengthText,
   type BimElement,
   type ClassSolidPart,
   type ElementKindItem,
@@ -6,6 +8,7 @@ import {
   type KindSolidShape,
   type PlanGraphic,
   type SectionGraphic,
+  type UnitSystem,
   type Vec2,
 } from "@permitzip/bim-kernel";
 import { valueOf } from "./values";
@@ -193,20 +196,23 @@ export function railingSpec(r: RailingRecord, elements: Elements): RailingSpec {
   return { path, lengthMm, heightMm, baseOffsetMm, style, postSpacingMm, balusterSpacingMm, handrail, postCount };
 }
 
-/** IBC 1015.3 (42" commercial guard height) + IBC 1015.4 (4" sphere opening rule) check. */
-export function railingCompliance(r: RailingRecord, elements: Elements): RailingCompliance {
+/** IBC 1015.3 (42" commercial guard height) + IBC 1015.4 (4" sphere opening rule) check. `issues` print lengths in `units` (the model's). */
+export function railingCompliance(r: RailingRecord, elements: Elements, units: UnitSystem = DEFAULT_UNIT_SYSTEM): RailingCompliance {
+  const len = (mm: number): string => lengthText(mm, units);
   const spec = railingSpec(r, elements);
   const issues: string[] = [];
   const commercialGuardOk = spec.heightMm >= IBC_COMMERCIAL_GUARD_MM - 2;
   if (!commercialGuardOk) {
-    issues.push(`Guard height ${Math.round(spec.heightMm)} mm is below IBC 1015.3 commercial minimum (${IBC_COMMERCIAL_GUARD_MM} mm / 42")`);
+    // Printed to the nearest step on purpose: 1 067 mm stands for 42", and the check takes 2 mm under it, so a guard
+    // as high as the text says (3'-6" or 1 067 mm) passes. Rounding up would print 3'-6 1/16", not the code's figure.
+    issues.push(`Guard height ${len(spec.heightMm)} is below the IBC 1015.3 commercial minimum (${len(IBC_COMMERCIAL_GUARD_MM)})`);
   }
   // Glass & solid guards are continuous panels; picket, cable, and horizontal_bar must obey the 4" sphere opening rule.
   const barThicknessMm = spec.style === "cable" ? 5 : spec.style === "horizontal_bar" ? 16 : 18;
   const clearOpeningMm = spec.balusterSpacingMm - barThicknessMm;
   const sphereRuleOk = spec.style === "glass" || spec.style === "solid" || clearOpeningMm <= IBC_MAX_OPENING_MM;
   if (!sphereRuleOk) {
-    issues.push(`Clear opening ${Math.round(clearOpeningMm)} mm exceeds IBC 1015.4 4" sphere limit (${IBC_MAX_OPENING_MM} mm)`);
+    issues.push(`Clear opening ${len(clearOpeningMm)} exceeds the IBC 1015.4 4" sphere limit (${lengthText(IBC_MAX_OPENING_MM, units, { round: "down" })})`);
   }
   return { commercialGuardOk, sphereRuleOk, compliant: commercialGuardOk && sphereRuleOk, issues };
 }
