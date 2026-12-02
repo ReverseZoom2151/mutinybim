@@ -103,6 +103,14 @@ describe("core-only-tasks: an agent with only the core tools does each job with 
     expect((await client.listTools()).tools.map((t) => t.name)).toEqual([...CORE_TOOLS]);
   });
 
+  it("uses the local-rule recipe to derive and verify a room requirement", async () => {
+    const m = await apply(recipe("Write and verify a local requirement rule"));
+    expect(elementsOf(m, "rule")).toHaveLength(1);
+    expect(elementsOf(m, "requirement_state")).toEqual([
+      expect.objectContaining({ state: expect.objectContaining({ status: "verified", by: "Example reviewer" }) }),
+    ]);
+  }, 120_000);
+
   it("creates a sheet with a floor plan placed on it", async () => {
     const m = await apply(recipe("Sheets per level"));
     const sheets = elementsOf(m, "sheet");
@@ -144,6 +152,13 @@ describe("core-only-tasks: an agent with only the core tools does each job with 
     // The supply duct starts on the unit's supply connector, the return duct on its return connector.
     const starts = ducts.map((d) => ("links" in d ? (d.links as { start?: { elementId: string; port: string } }).start : undefined)).filter((l) => l?.elementId === unit?.id);
     expect(starts.map((l) => l?.port).sort()).toEqual(["return", "supply"]);
+  }, 120_000);
+
+  it("caps the open ends of a duct main and its branch (MutinyBench RJ-01)", async () => {
+    const m = await apply(recipe("Cap an open duct or pipe end"));
+    const caps = Object.values(m?.elements ?? {}).filter((e) => e.kind === "run_fitting" && "fittingType" in e && e.fittingType === "cap");
+    expect(caps).toHaveLength(2);
+    expect(caps.every((c) => "family" in c && c.family === "duct.cap.flat")).toBe(true);
   }, 120_000);
 
   it("routes a drain, sized by the plumbing code, that falls along its run", async () => {

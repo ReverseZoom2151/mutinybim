@@ -155,7 +155,14 @@ export function frictionLossChart(
   const maxPointGpm = points.reduce((m, p) => Math.max(m, p.gpm), 0);
   const maxPointPsi = points.reduce((m, p) => Math.max(m, p.psiPer100Ft), 0);
   const xMax = niceCeil(Math.max(40, maxPointGpm * 1.6), 10);
-  const yMax = niceCeil(Math.max(12, maxPointPsi * 1.4), 4);
+  // The velocity limit's friction on each plotted pipe size (where its flow is on the chart), so the
+  // velocity envelope stays in view when the operating points sit low (small branches at their fixtures' flow).
+  const limitPsi = points.reduce((m, p) => {
+    const idIn = pipeDims({ shape: "pipe", nominalMm: p.nominalIn * 25.4, material }).idMm / 25.4;
+    const q = gpmAtVelocity(maxVelLimit, idIn);
+    return q > 0 && q <= xMax ? Math.max(m, hazenWilliamsPsiPer100Ft(q, cFactor, idIn)) : m;
+  }, 0);
+  const yMax = niceCeil(Math.max(12, maxPointPsi * 1.4, limitPsi), 4);
 
   const sampleCount = 24;
   const curves: FrictionSizeCurve[] = [];

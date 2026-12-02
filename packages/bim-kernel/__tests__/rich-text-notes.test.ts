@@ -124,6 +124,19 @@ describe("text note commands", () => {
     expect(noteText(note(m, "n-1").note?.paragraphs ?? [])).toBe("CASEY'S WORDS");
   });
 
+  test("an expectedContent that is not a fingerprint at all is refused as such, not as someone else's save", () => {
+    let m = withSheet();
+    m = commit(m, { type: "create_text_note", itemId: "n-1", ownerId: "s-m101", at: { x: 40, y: 50 }, width: 80, paragraphs: [p("DRAFT")] });
+    for (const wrong of ["DRAFT", "unknown", "v1"]) {
+      const r = refusal(m, { type: "edit_text_note", itemId: "n-1", expectedContent: wrong, paragraphs: [p("NEW WORDS")] });
+      expect(r.code).not.toBe("conflict");
+      expect(r.message).not.toMatch(/while you were editing it/);
+      expect(r.message).toMatch(/isn't a note fingerprint/);
+      expect(r.message).toMatch(/drafting\.editNote/);
+    }
+    expect(noteText(note(m, "n-1").note?.paragraphs ?? [])).toBe("DRAFT");
+  });
+
   test("your own back-to-back edits chain (each names what the last wrote), and someone else's resize meanwhile merges", () => {
     let m = withSheet();
     m = commit(m, { type: "create_text_note", itemId: "n-1", ownerId: "s-m101", at: { x: 40, y: 50 }, width: 80, paragraphs: [p("ONE")] });

@@ -185,7 +185,7 @@ function refererPath(req: IncomingMessage): string | null {
 
 /** Only addresses inside this app may be a return target (no open redirect). */
 function safeReturn(value: string | null | undefined, fallback = "/models"): string {
-  if (!value || !value.startsWith("/") || value.startsWith("//") || value.startsWith("/\\")) return fallback;
+  if (!value || !value.startsWith("/") || value.startsWith("//") || /[^!-~]|\\/.test(value)) return fallback;
   return value;
 }
 
@@ -677,7 +677,11 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
     if (method === "GET" && pathname === "/") return user ? redirect(res, "/models") : html(res, 200, landingPage(config));
 
     if (pathname === "/login") {
-      if (method === "GET") return user ? redirect(res, safeReturn(url.searchParams.get("return_to"))) : html(res, 200, loginPage(config, { returnTo: safeReturn(url.searchParams.get("return_to")) }));
+      if (method === "GET") {
+        const returnTo = safeReturn(url.searchParams.get("return_to"));
+        const headers = returnTo.startsWith("/invitations/") ? TOKEN_PAGE : {};
+        return user ? redirect(res, returnTo, headers) : html(res, 200, loginPage(config, { returnTo }), headers);
+      }
       if (method === "POST") {
         const form = await readForm(req);
         const email = (form.get("email") ?? "").trim().toLowerCase();
@@ -793,14 +797,21 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
     if (method === "GET" && pathname === "/privacy") return html(res, 200, privacyPage());
 
     if (pathname === "/signup") {
-      if (method === "GET") return user ? redirect(res, "/models") : html(res, 200, signupPage(config, {}));
+      if (method === "GET") {
+        const returnTo = safeReturn(url.searchParams.get("return_to"));
+        const headers = returnTo.startsWith("/invitations/") ? TOKEN_PAGE : {};
+        return user ? redirect(res, returnTo, headers) : html(res, 200, signupPage(config, { returnTo }), headers);
+      }
       if (method === "POST") {
-        if (!config.signupOpen) return html(res, 403, signupPage(config, {}));
         const form = await readForm(req);
+        const returnTo = safeReturn(form.get("return_to"));
+        const headers = returnTo.startsWith("/invitations/") ? TOKEN_PAGE : {};
+        if (!config.signupOpen) return html(res, 403, signupPage(config, { returnTo }), headers);
+        const destination = returnTo === "/models" ? "/models?welcome=1" : returnTo;
         const email = (form.get("email") ?? "").trim().toLowerCase();
         const name = (form.get("name") ?? "").trim().slice(0, 80);
         const password = form.get("password") ?? "";
-        const fail = (text: string, status = 400) => html(res, status, signupPage(config, { email, name, flash: { kind: "error", text } }));
+        const fail = (text: string, status = 400) => html(res, status, signupPage(config, { email, name, returnTo, flash: { kind: "error", text } }), headers);
         if (!throttle.allow(`signup:${ipOf(req)}`)) return fail("Too many sign-ups from here. Wait ten minutes, then try again.", 429);
         if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return fail("Enter a full email address, like name@example.com.");
         if (!name) return fail("Enter your name; it's what people editing with you see.");
@@ -813,12 +824,13 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
         if (config.supabase) {
           const { verifier, challenge } = pkcePair();
           const state = randomToken();
-          await db.saveOAuthState({ state, provider: "supabase-signup", codeVerifier: verifier, returnTo: "/models" });
+          await db.saveOAuthState({ state, provider: "supabase-signup", codeVerifier: verifier, returnTo });
           try {
             const signedUp = await signUpWithPassword(config.supabase, { email, password, displayName: name, redirectTo: supabaseCallbackUri(), codeChallenge: challenge }, options.fetchImpl);
             if (signedUp.alreadyExists) return fail("An account with that email already exists. Log in instead.", 409);
             if (signedUp.needsConfirmation) {
-              return html(res, 200, loginPage(config, { email, returnTo: "/models", flash: { kind: "ok", text: `Check your email — we sent a confirmation link to ${email}. Open it to finish creating your account.` } }), {
+              return html(res, 200, loginPage(config, { email, returnTo, flash: { kind: "ok", text: `Check your email — we sent a confirmation link to ${email}. Open it to finish creating your account.` } }), {
+                ...headers,
                 "set-cookie": makeCookie(SUPABASE_PKCE_COOKIE, state, 900, "/auth/supabase/callback"),
               });
             }
@@ -826,7 +838,7 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
             if (synced === "email_in_use") return fail("An account with that email already exists. Log in instead.", 409);
             if (!synced) return fail("New accounts can't be made on this server right now.", 403);
             console.log("[mutinybim-web] account made", { userId: synced.user.id, auth: "supabase" });
-            return redirect(res, "/models?welcome=1", { "set-cookie": await startSession(synced.user.id, "password") });
+            return redirect(res, destination, { "set-cookie": await startSession(synced.user.id, "password") });
           } catch (err) {
             if (!(err instanceof SupabaseAuthError)) throw err;
             return fail(err.words, err.status);
@@ -835,7 +847,9 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
         if (await db.userByEmail(email)) return fail("An account with that email already exists. Log in instead.", 409);
         const created = await db.createUser({ id: randomUUID(), email, displayName: name, passwordHash: await hashPassword(password) });
         console.log("[mutinybim-web] account made", { userId: created.id });
-        return redirect(res, "/models?welcome=1", { "set-cookie": await startSession(created.id, "password") });
+        redirect(res, destination, { "set-cookie": await startSession(created.id, "password") });
+        if (mailer) afterReplying(() => mailConfirmation(created));
+        return;
       }
     }
 
@@ -1081,6 +1095,9 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
       const model = await ownModel(user, shareRoute[1]);
       if (method === "GET") return html(res, 200, await shareView(user, model));
       if (method === "POST") {
+        if (!user.email_confirmed_at) {
+          return html(res, 403, await shareView(user, model, { flash: { kind: "error", text: "Confirm your email before sending invitations." } }));
+        }
         const form = await readForm(req);
         const email = normalizeInviteEmail(form.get("email") ?? "");
         const role: ShareRole = form.get("role") === "view" ? "view" : "edit";
@@ -1173,7 +1190,7 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
 
     const inviteLink = pathname.match(/^\/invitations\/([A-Za-z0-9_-]{20,80})$/);
     if (inviteLink?.[1] && method === "GET") {
-      if (!user) return redirect(res, `/login?return_to=${encodeURIComponent(pathname)}`);
+      if (!user) return redirect(res, `/login?return_to=${encodeURIComponent(pathname)}`, TOKEN_PAGE);
       const card = await db.invitations.byToken(digest(inviteLink[1]));
       // The link points at an invitation; it isn't the proof. Only the invited address, confirmed, can answer.
       if (!card || card.email !== normalizeInviteEmail(user.email) || card.invited_by === user.id) {
@@ -1194,8 +1211,8 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
       }
       console.log("[mutinybim-web] model invitation answered", { modelId: card.model_id, userId: user.id, invitationId: card.id, answer });
       if (answer === "declined") return redirect(res, "/models?invitation=declined");
-      await refreshMemberAccess(card.model_id, user.id);
-      return redirect(res, `/models?joined=${encodeURIComponent(card.model_name)}`);
+      const access = await refreshMemberAccess(card.model_id, user.id);
+      return redirect(res, access ? `/m/${encodeURIComponent(card.model_id)}?view=plan` : "/models");
     }
 
     const confirmLink = pathname.match(/^\/confirm\/([A-Za-z0-9_-]{20,80})$/);

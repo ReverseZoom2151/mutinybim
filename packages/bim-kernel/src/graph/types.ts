@@ -527,7 +527,8 @@ export type DecisionImpactKind = "determination" | "rule" | "requirement_state";
 
 /**
  * Low-token title-only summary of an active decision, local rule, or review
- * record impacted by touching/deleting model elements. Never carries `privateNote`.
+ * record impacted by touching/deleting model elements. Omits `privateNote`
+ * by default (fail-closed) unless the caller explicitly passes `includePrivateNotes: true`.
  */
 export interface DecisionImpactSummary {
   readonly id: ElementId;
@@ -537,13 +538,17 @@ export interface DecisionImpactSummary {
   readonly key: string;
   readonly title: string;
   readonly status: string;
-  /** Included when present; org-scoped `privateNote` is never exposed here. */
+  /** Included when present. */
   readonly publicNote?: string;
+  /** Org/team-scoped internal note; omitted unless caller explicitly opted in with `includePrivateNotes: true`. */
+  readonly privateNote?: string;
 }
 
 export interface DecisionImpactOptions {
   /** Also include active model-wide determinations (default false). */
   readonly includeModelWide?: boolean;
-  /** Maximum number of summaries returned (default 50). */
+  /** Maximum number of summaries returned (default 50; pass Infinity for uncapped enforcement). */
   readonly limit?: number;
+  /** Host-controlled opt-in to include org/team-scoped `privateNote` fields (default false, fail-closed). */
+  readonly includePrivateNotes?: boolean;
 }

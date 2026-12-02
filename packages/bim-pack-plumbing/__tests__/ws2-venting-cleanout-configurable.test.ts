@@ -159,7 +159,7 @@ describe("WS-2 (#206) close-out: cleanout lint, IPC venting checks, water source
     expect(findingsDefault.length).toBeGreaterThanOrEqual(3);
     expect(findingsDefault.some((f) => /base of/i.test(f.message))).toBe(true);
     expect(findingsDefault.some((f) => /cumulative direction change|45°/i.test(f.message))).toBe(true);
-    expect(findingsDefault.some((f) => /100 ft/i.test(f.message))).toBe(true);
+    expect(findingsDefault.some((f) => /100'-0"/.test(f.message))).toBe(true);
 
     // Configure non-IPC rules (e.g. 200 ft spacing, 135° turns allowed, no stack-base/exit requirements)
     b.ok({

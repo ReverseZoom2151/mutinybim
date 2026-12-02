@@ -336,7 +336,7 @@ export async function runOne(options: RunOneOptions): Promise<RunSummary> {
       timed_out: exit?.timed_out ?? false,
       exit_nonzero: exit !== null && !exit.timed_out && exit.code !== 0,
       harness_fault: fault !== null,
-      runner_down: envFault !== null,
+      runner_down: environment !== null,
     },
   };
   emit({ type: "run_end", t_ms: now(), attribution, reply: summary.reply, usage: summary.usage, flags: summary.flags });

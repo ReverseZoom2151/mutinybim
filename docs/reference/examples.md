@@ -182,8 +182,9 @@ Run it: `npm run example -- plumbing-riser`, or paste it to an assistant connect
  * units (WSFU) for the fixtures it places, sizes the floor branches, the
  * stack and the building drain with the code's drain sizing calc (2021
  * plumbing code tables), and the water demand with the Hunter curve. Then it
- * routes the piping with its fall, connects the fixtures, and tags the drain
- * and branches with their size and slope.
+ * routes the piping with its fall, connects the fixtures, vents every fixture
+ * into a 2 in. vent stack, and tags the drain and
+ * branches with their size and slope.
  *
  * Run it: paste it to an assistant connected to the MutinyBIM tool server
  * ("run this script"), or `npm run example -- plumbing-riser`.
@@ -238,7 +239,8 @@ export default defineScript({
 
     // Level 2: a branch under the floor, falling west to the stack at x = 1 ft.
     const branch = routes.along(ctx, { level: upper, domain: "pipe", size: pipe(branchIn), system: sanitary, height: ft(-1), slope: SLOPE, flow: "with_points", points: [at(17, 2), at(2, 2)] });
-    routes.connectInto(ctx, { from: fixturesOn(upper, 2).map((p) => ({ elementId: p.id, port: "w" })), into: branch.segment(1) });
+    const upperFixtures = fixturesOn(upper, 2);
+    routes.connectInto(ctx, { from: upperFixtures.map((p) => ({ elementId: p.id, port: "w" })), into: branch.segment(1) });
 
     // The stack: drawn on Level 1, where it ends. It leaves the branch end straight (1 ft on), then drops
     // to 18 in under the Level 1 floor. The first point takes the branch end's height, after its fall.
@@ -248,7 +250,21 @@ export default defineScript({
     const drain = routes.along(ctx, { level: ground, domain: "pipe", size: pipe(drainIn), system: sanitary, from: routes.atRunEnd(lastPiece(stack), "end"), height: ft(-2.5), slope: SLOPE, flow: "with_points", points: [at(2, 2), at(60, 2)] });
 
     // Level 1's fixtures drain straight into the building drain under them.
-    routes.connectInto(ctx, { from: fixturesOn(ground, 1).map((p) => ({ elementId: p.id, port: "w" })), into: lastPiece(drain) });
+    const groundFixtures = fixturesOn(ground, 1);
+    routes.connectInto(ctx, { from: groundFixtures.map((p) => ({ elementId: p.id, port: "w" })), into: lastPiece(drain) });
+
+    // Vents: every fixture's trap is vented. A vent stack at x = 1 ft rises from Level 1's vent header up
+    // through Level 2 and out above the roof; a header on each floor runs 2 ft behind the fixtures (y = 6 ft),
+    // 4.5 ft up (clear of their rims), and each fixture's vent rises and turns into it at its own connection
+    // size. The stack and headers are 2 in., at least half the 3 in. drain they vent.
+    const vent = { id: "vent-1", kind: "vent", name: "Vent" } as const;
+    // Level 1's header, then the vent stack up to 2 ft above the Level 2 floor; it goes on as Level 2's part,
+    // to 14 ft above that floor, and Level 2's header tees off it (a branch joins a run on its own level).
+    const lowerVent = routes.along(ctx, { level: ground, domain: "pipe", size: pipe(2), system: vent, height: ft(4.5), points: [at(17, 6), at(1, 6), { ...at(1, 6), height: ft(14) }] });
+    const ventStack = routes.along(ctx, { level: upper, domain: "pipe", size: pipe(2), system: vent, height: ft(14), from: routes.atRunEnd(lastPiece(lowerVent), "end"), points: [{ ...at(1, 6), height: ft(14) }] });
+    const upperVent = routes.branch(ctx, { trunk: ventStack.segment(1), level: upper, domain: "pipe", size: pipe(2), system: vent, height: ft(4.5), points: [at(1, 6), at(17, 6)] });
+    routes.connectInto(ctx, { from: upperFixtures.map((p) => ({ elementId: p.id, port: "v" })), into: upperVent.segment(1) });
+    routes.connectInto(ctx, { from: groundFixtures.map((p) => ({ elementId: p.id, port: "v" })), into: lowerVent.segment(1) });
 
     // Water demand for every fixture, from the Hunter curve.
     const demand = ctx.calc({ calc: "plumbing.hunter_demand", inputs: { wsfu: floorWsfu * floors.length, building_type: "office" } });
@@ -721,18 +737,19 @@ export default defineScript({
 });
 ```
 
-## Civil site grading
+## Civil site grading, CRS & storm profile
 
-Imports existing and proposed LandXML 1.2 TIN surfaces onto a Site level, computes prismoidal cut, fill, net earthwork and overlap area, and places a Site Grading Plan on sheet C-101.
+Sets projected NAD83/NAVD88 CRS (US survey feet), imports existing and proposed LandXML 1.2 TIN surfaces onto a Site level, samples terrain elevation, computes prismoidal cut/fill earthwork, and lays out a Site Grading Plan (C-101, 1" = 20') and 10x vertically exaggerated Storm Sewer Profile (C-301, 1" = 50' H, 1" = 5' V).
 
 Run it: `npm run example -- civil-site`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/civil-site.ts`](../../packages/bim-script/examples/civil-site.ts).
 
 ```ts
 /**
- * Civil site grading and storm drainage: imports existing and proposed
- * LandXML 1.2 TIN surfaces, computes prismoidal cut and fill in cubic yards
- * and cubic metres, inspects the imported surfaces via `civil.grading_surfaces`,
- * and reports the earthwork takeoff.
+ * Civil site grading, CRS georeferencing, and storm profile: sets projected
+ * NAD83/NAVD88 CRS (US survey feet), imports existing and proposed LandXML 1.2
+ * TIN surfaces, computes prismoidal cut and fill, samples terrain elevation,
+ * and places both a grading plan (C-101, 1" = 20') and a 10x vertically
+ * exaggerated storm sewer profile (C-301, 1" = 50' H, 1" = 5' V).
  *
  * Run it: paste it to an assistant connected to the MutinyBIM tool server
  * ("run this script"), or `npm run example -- civil-site`.
@@ -788,9 +805,20 @@ export default defineScript({
   reads: { levels: true, calc: ["civil.surface_cut_fill"] },
   parameters: {},
   run(ctx) {
-    ctx.label("Civil site grading: import Existing and Proposed LandXML TINs, compute prismoidal cut/fill, and create sheet C-101");
+    ctx.label("Civil site grading, CRS, and storm sewer profile: import TINs, compute earthwork, and lay out C-101 & C-301");
 
     const siteLevel = building.level(ctx, { name: "Site", elevation: ft(0) });
+
+    // Record projected CRS, vertical datum, US survey feet, grid factor, and benchmark.
+    building.setSiteCrs(ctx, {
+      crsCode: "EPSG:2283",
+      crsLabel: "NAD83 / State Plane North (ftUS)",
+      horizontalDatum: "NAD83",
+      verticalDatum: "NAVD88",
+      linearUnit: "ftUS",
+      gridScaleFactor: 0.99995,
+      benchmarks: [{ id: "bm-1", name: "BM-1", elevation: ft(100), description: "Synthetic benchmark" }],
+    });
 
     // Import both LandXML 1.2 TIN surfaces onto the Site level.
     ctx.edit({ type: "civil.import_landxml_surfaces", landXml: SITE_LANDXML, levelId: siteLevel });
@@ -801,12 +829,52 @@ export default defineScript({
       inputs: { existingId: "gs-existing-grade", proposedId: "gs-proposed-pad" },
     });
 
-    // Place a civil site grading plan on Sheet C-101.
-    const sheet = documents.sheet(ctx, { number: "C-101", name: "Civil Site Grading Plan" });
-    const plan = documents.planView(ctx, { level: siteLevel, name: "Site Grading Plan", scale: 120 });
-    documents.place(ctx, sheet, plan, { x: units.mm(260), y: units.mm(260) });
+    // Sample proposed elevation at pad center via kernel terrain query.
+    const padCenter = building.surfaceElevation(ctx, { x: ft(40), y: ft(50), elementId: "gs-proposed-pad" });
 
-    ctx.report("Earthwork cut and fill", earthwork);
+    // Place Civil Site Grading Plan on Sheet C-101 at engineering scale 1" = 20' (scale 240).
+    const c101 = documents.sheet(ctx, { number: "C-101", name: "Civil Site Grading Plan", discipline: "civil", group: "Civil" });
+    const plan = documents.planView(ctx, { level: siteLevel, name: "Site Grading Plan", scale: 240, discipline: "civil" });
+    documents.place(ctx, c101, plan, { x: units.mm(260), y: units.mm(260) });
+
+    // Place 10x vertically exaggerated Storm Sewer Profile (1" = 50' H, 1" = 5' V) on Sheet C-301.
+    const c301 = documents.sheet(ctx, { number: "C-301", name: "Storm Sewer Profile", discipline: "civil", group: "Civil" });
+    const profile = documents.profileView(ctx, {
+      name: "Storm Line A Profile",
+      discipline: "civil",
+      horizontalScale: 600,
+      verticalScale: 60,
+      startStation: ft(0),
+      endStation: ft(100),
+      minElevation: ft(90),
+      maxElevation: ft(104),
+      stationMajorStep: ft(25),
+      elevationMajorStep: ft(2),
+      series: [
+        { id: "eg", label: "EXISTING GRADE", style: "dashed", points: [{ station: ft(0), elevation: ft(100.0) }, { station: ft(50), elevation: ft(99.75) }, { station: ft(100), elevation: ft(98.5) }] },
+        { id: "fg", label: "PROPOSED GRADE", style: "solid", points: [{ station: ft(0), elevation: ft(100.0) }, { station: ft(50), elevation: ft(100.0) }, { station: ft(100), elevation: ft(99.2) }] },
+        { id: "hgl", label: "10-YR HGL", style: "halftone", points: [{ station: ft(10), elevation: ft(97.1) }, { station: ft(60), elevation: ft(96.4) }, { station: ft(95), elevation: ft(95.8) }] },
+      ],
+      structures: [
+        { id: "ci-1", label: "CI-1", station: ft(10), top: ft(100.0), bottom: ft(95.5), width: ft(4), inverts: [{ label: "INV OUT 15\"", elevation: ft(95.6) }] },
+        { id: "smh-1", label: "SMH-1", station: ft(60), top: ft(100.0), bottom: ft(94.8), width: ft(4), inverts: [{ label: "INV IN 15\"", elevation: ft(95.1) }, { label: "INV OUT 18\"", elevation: ft(94.9) }] },
+        { id: "of-1", label: "OF-1", station: ft(95), top: ft(99.2), bottom: ft(94.4), width: ft(4), inverts: [{ label: "INV IN 18\"", elevation: ft(94.55) }] },
+      ],
+      runs: [
+        { id: "st-1", label: "50 LF 15\" RCP", startStation: ft(10), startInvert: ft(95.6), endStation: ft(60), endInvert: ft(95.1), diameter: units.in(15), slopeLabel: "1.00%" },
+        { id: "st-2", label: "35 LF 18\" RCP", startStation: ft(60), startInvert: ft(94.9), endStation: ft(95), endInvert: ft(94.55), diameter: units.in(18), slopeLabel: "1.00%" },
+      ],
+      crossings: [
+        { id: "xing-san", label: "8\" SAN CROSSING", station: ft(38), elevation: ft(93.4), diameter: units.in(8) },
+      ],
+      bands: [
+        { label: "PROPOSED", values: [{ station: ft(0), text: "100.00" }, { station: ft(50), text: "100.00" }, { station: ft(100), text: "99.20" }] },
+        { label: "EXISTING", values: [{ station: ft(0), text: "100.00" }, { station: ft(50), text: "99.75" }, { station: ft(100), text: "98.50" }] },
+      ],
+    });
+    documents.place(ctx, c301, profile, { x: units.mm(360), y: units.mm(290) });
+
+    ctx.report("Earthwork cut and fill", { earthwork, padCenterElevationFt: padCenter ? Number((padCenter.elevationMm / 304.8).toFixed(2)) : null });
   },
 });
 ```
@@ -928,8 +996,8 @@ export default defineScript({
 
     // Black-steel natural gas overhead main (10'-6" AFF, clearing the 9'-6"
     // partition wall in the ceiling plenum). Medium-pressure (2 psi) from GM-1
-    // to the line regulator at x=12 ft, stepping down to 7 in. w.c. for the
-    // commercial kitchen manifold.
+    // to the line regulator just past the service shutoff (x = 6.6 ft), stepping
+    // down to 7 in. w.c. for the water heater and the commercial kitchen manifold.
     const gasSystem = { id: "gas-1", kind: "natural_gas" as const, name: "Natural Gas (2 psi / 7 in. w.c.)" };
     const main = routes.along(ctx, {
       level: L1,
@@ -997,9 +1065,12 @@ export default defineScript({
       kind: "gas_shutoff",
       mark: "GV-MAIN",
     });
+    // `at` is measured along the main from GM-1's outlet (x = 2.6 ft): the
+    // regulator sits at x = 6.6 ft, upstream of WH-1's drop (x = 8.5 ft), so
+    // every appliance is on the 7 in. w.c. side.
     plumbing.placeAccessory(ctx, {
       segment: main.segment(1),
-      at: ft(12),
+      at: ft(4),
       kind: "gas_regulator",
       regulator: {
         role: "line",
@@ -1010,14 +1081,29 @@ export default defineScript({
       mark: "REG-1",
     });
 
-    // Route Category IV PVC combustion exhaust + intake from the tank water heater
-    // straight up through the roof, offset well clear of the overhead gas header.
+    // Route Category IV PVC combustion exhaust from the tank water heater's flue
+    // collar straight up through the roof, offset well clear of the overhead gas header.
     plumbing.connectCombustionVent(ctx, {
       equipment: wh,
       level: L1,
       termination: { x: ft(6), y: ft(18), height: ft(16) },
       exhaust: { diameter: inch(4), material: "pvc" },
-      intake: { diameter: inch(4), material: "pvc", offset: { x: ft(2), y: ft(0) } },
+    });
+    // Combustion-air intake: this heater has no intake collar, so the intake's open
+    // end sits beside it (2 ft east of its centre, outside the 18 in. clearance to
+    // combustibles above the 30 in. tank) and runs parallel to the flue to the roof.
+    routes.along(ctx, {
+      level: L1,
+      domain: "duct",
+      size: routes.round(inch(4)),
+      system: { id: "comb-air-1", kind: "outside_air", name: "Combustion Air Intake" },
+      height: ft(4),
+      points: [
+        { x: ft(8), y: ft(6), height: ft(4) },
+        { x: ft(8), y: ft(6), height: ft(8) },
+        { x: ft(8), y: ft(18), height: ft(8) },
+        { x: ft(8), y: ft(18), height: ft(16) },
+      ],
     });
 
     // Run IFGC 2021 zone-by-zone gas sizing and apply the proposed nominal sizes.
@@ -1199,7 +1285,10 @@ export default defineScript({
       mark: "RPZ-1",
     });
 
-    // Domestic Hot Water (DHW) header at 9'-8" AFF along y=14 ft.
+    // Domestic Hot Water (DHW) header at 9'-8" AFF along y=14 ft. Draw it east
+    // to west so the branch from WH-1's north-facing hot outlet turns west
+    // before doubling back into the header, away from the adjacent cold-water
+    // riser. The west end leaves room for the branch and its tee.
     const dhwMain = routes.along(ctx, {
       level: L1,
       domain: "pipe",
@@ -1207,8 +1296,8 @@ export default defineScript({
       system: { id: "dhw-1", kind: "domestic_hot_water", name: "Domestic Hot Water" },
       height: ft(9.67),
       points: [
-        { x: ft(8), y: ft(14) },
         { x: ft(44), y: ft(14) },
+        { x: ft(2), y: ft(14) },
       ],
     });
     routes.connectInto(ctx, {
@@ -1221,7 +1310,8 @@ export default defineScript({
       into: dhwMain.segment(1),
     });
 
-    // Domestic Hot Water Return (DHWR) loop at 9'-0" AFF along y=16 ft back toward WH-1.
+    // Domestic Hot Water Return (DHWR) loop at 9'-0" AFF along y=16 ft back to
+    // WH-1, past its west-facing return inlet (x=4.6 ft), which joins it.
     const dhwrMain = routes.along(ctx, {
       level: L1,
       domain: "pipe",
@@ -1230,9 +1320,10 @@ export default defineScript({
       height: ft(9.0),
       points: [
         { x: ft(42), y: ft(16) },
-        { x: ft(8), y: ft(16) },
+        { x: ft(2), y: ft(16) },
       ],
     });
+    routes.connectInto(ctx, { from: [{ elementId: wh.id, port: "hwr" }], into: dhwrMain.segment(1) });
 
     // Balancing valve and check valve on the DHWR loop near the water heater.
     plumbing.placeAccessory(ctx, {
@@ -1418,6 +1509,9 @@ Run it: `npm run example -- commercial-kitchen-dwv-grease`, or paste it to an as
  *  - Dedicated indirect / clear-water waste (`cw-waste-1`) serving the
  *    ice-maker / prep floor drain kept separate from grease-laden piping per
  *    IPC 802.1
+ *  - A vent (`vent-1`) on every fixture's trap, the floor sinks and floor drain
+ *    too (IPC 901.2): a 2" header along the wall behind each group, rising
+ *    through the roof
  *  - Automatic IPC 708 cleanout spacing (`plumbing.proposeCleanouts`) applied
  *    to both sanitary and grease mains
  *  - Under-slab plumbing plan (`viewBottom: ft(-4), viewDepth: ft(0)` — never
@@ -1576,6 +1670,32 @@ export default defineScript({
       ],
       into: clearMain.segment(1),
     });
+
+    // 4. Vents: every fixture's trap is vented (IPC 901.2), the floor sinks and floor drain too.
+    // Each group has a 2" vent header along the wall behind it, 4.5 ft up (clear of every rim),
+    // that rises at its end to 2 ft above the roof (14 ft); each fixture's vent turns into it
+    // at its own connection size.
+    const vent = { id: "vent-1", kind: "vent", name: "Vent" } as const;
+    const ventHeader = (points: readonly [number, number][]) => {
+      const [x, y] = points[points.length - 1] ?? [0, 0];
+      return routes.along(ctx, {
+        level: L1,
+        domain: "pipe",
+        size: routes.pipe(inch(2), "pvc"),
+        system: vent,
+        height: ft(4.5),
+        points: [...points.map(([px, py]) => ({ x: ft(px), y: ft(py) })), { x: ft(x), y: ft(y), height: ft(16) }],
+      });
+    };
+    // Restrooms: along the south wall (y = 1.5 ft), up 3 ft in from the west wall.
+    const restroomVent = ventHeader([[20, 1.5], [3, 1.5]]);
+    // Kitchen grease fixtures: along the south wall, up beside the partition (x = 24 ft).
+    const greaseVent = ventHeader([[46, 1.5], [24, 1.5]]);
+    // Clear-water receptors: along the north wall (y = 29 ft), up at x = 32 ft.
+    const clearVent = ventHeader([[48, 29], [32, 29]]);
+    routes.connectInto(ctx, { from: [wc1, wc2, lav1].map((p) => ({ elementId: p.id, port: "v" })), into: restroomVent.segment(1) });
+    routes.connectInto(ctx, { from: [sink3, fsGrease, mop].map((p) => ({ elementId: p.id, port: "v" })), into: greaseVent.segment(1) });
+    routes.connectInto(ctx, { from: [fsClear, fdClear].map((p) => ({ elementId: p.id, port: "v" })), into: clearVent.segment(1) });
 
     // Configure drainage slopes & apply IPC 708 cleanout spacing + drain sizing.
     plumbing.setSystemDesign(ctx, "san-1", {

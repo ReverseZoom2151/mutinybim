@@ -62,6 +62,12 @@ async function signUp(email: string, name: string): Promise<string> {
   return raw.split(";")[0] ?? "";
 }
 
+async function signUpOwner(email: string, name: string): Promise<string> {
+  const cookie = await signUp(email, name);
+  confirmAddress(dataDir, email);
+  return cookie;
+}
+
 async function makeModel(cookie: string, name: string): Promise<string> {
   const response = await post("/models", { name, start: "blank" }, cookie);
   const id = response.headers.get("location")?.match(/^\/m\/([a-z0-9-]+)/)?.[1];
@@ -114,10 +120,46 @@ afterEach(async () => {
 });
 
 describe("the owner's reply", () => {
+  test.each([false, true])("blocks invitation creation until the owner confirms the address (mail on: %s)", async (mailOn) => {
+    const mailer = mailOn ? recordingMailer() : null;
+    const a = await start({}, { mailer });
+    const ownerEmail = "alex@example.test";
+    const alex = await signUp(ownerEmail, "Alex");
+    const id = "shared-plant";
+    await a.db.createModel({ id, ownerId: await idOf(ownerEmail), name: "Plant room" });
+    for (const scheme of ["light", "dark"]) {
+      expect((await post("/settings/scheme", { scheme }, alex)).status).toBe(303);
+      const page = await (await get(`/models/${id}/share`, alex)).text();
+      expect(page).toContain(`data-mutiny-scheme="${scheme}"`);
+      expect(page).toContain(mailOn ? "Send a confirmation link from Settings" : "Ask whoever runs it to confirm your address");
+      expect(page).not.toContain('name="email"');
+    }
+    const reply = await post(`/models/${id}/share`, { email: "person@example.test", role: "view" }, alex);
+    expect(reply.status).toBe(403);
+    expect(await reply.text()).toContain("Confirm your email before sending invitations.");
+    await a.settled();
+    expect(rows("SELECT * FROM model_invitations")).toEqual([]);
+    expect(mailer?.sent.filter((m) => m.purpose === "invite") ?? []).toHaveLength(0);
+
+    if (mailer) {
+      expect(mailer.sent.map((mail) => mail.purpose)).toEqual(["confirm"]);
+      const confirmation = mailer.sent[0]?.text.match(/(\/confirm\/[A-Za-z0-9_-]{20,80})$/m)?.[1];
+      if (!confirmation) throw new Error("signup sent no confirmation link");
+      expect((await post(confirmation, {}, alex)).status).toBe(303);
+    } else {
+      confirmAddress(dataDir, ownerEmail);
+    }
+    const sent = await post(`/models/${id}/share`, { email: "person@example.test", role: "view" }, alex);
+    expect(sent.status).toBe(200);
+    await a.settled();
+    expect(rows("SELECT email, state FROM model_invitations")).toEqual([{ email: "person@example.test", state: "open" }]);
+    if (mailer) expect(mailer.sent.map((mail) => mail.purpose)).toEqual(["confirm", "invite"]);
+  });
+
   test("is the same whether or not an account uses the address, and nothing is shared until someone accepts (mail off)", async () => {
     const logs = jest.spyOn(console, "log");
     await start();
-    const alex = await signUp("alex@example.test", "Alex");
+    const alex = await signUpOwner("alex@example.test", "Alex");
     await signUp("bea@example.test", "Bea");
     const first = await makeModel(alex, "Plant room");
     const second = await makeModel(alex, "Plant room");
@@ -152,7 +194,7 @@ describe("the owner's reply", () => {
   test("with mail on, every address gets the same reply and an email whose link's digest is the only copy kept", async () => {
     const mailer = recordingMailer();
     await start({}, { mailer });
-    const alex = await signUp("alex@example.test", "Alex\nBcc: evil@example.test");
+    const alex = await signUpOwner("alex@example.test", "Alex\nBcc: evil@example.test");
     await signUp("bea@example.test", "Bea");
     const first = await makeModel(alex, "Plant room");
     const second = await makeModel(alex, "Plant room");
@@ -163,11 +205,12 @@ describe("the owner's reply", () => {
     expect(shape(known, "bea@example.test", first)).toBe(shape(unknown, "nobody@example.test", second));
 
     await app?.settled();
-    expect(mailer.sent.map((m) => [m.to, m.purpose, m.subject])).toEqual([
+    const invites = mailer.sent.filter((m) => m.purpose === "invite");
+    expect(invites.map((m) => [m.to, m.purpose, m.subject])).toEqual([
       ["bea@example.test", "invite", "You're invited to a model on MutinyBIM"],
       ["nobody@example.test", "invite", "You're invited to a model on MutinyBIM"],
     ]);
-    const mail = mailer.sent[0]?.text ?? "";
+    const mail = invites[0]?.text ?? "";
     expect(mail).toContain('to view the model "Plant room"');
     expect(mail.split("\n").some((line) => line.startsWith("Bcc:"))).toBe(false);
     const token = mail.match(/\/invitations\/([A-Za-z0-9_-]{20,80})$/m)?.[1] ?? "";
@@ -177,20 +220,20 @@ describe("the owner's reply", () => {
   test("invitation emails to one address stop at three an hour, and the replies never change", async () => {
     const mailer = recordingMailer();
     await start({}, { mailer });
-    const alex = await signUp("alex@example.test", "Alex");
+    const alex = await signUpOwner("alex@example.test", "Alex");
     const id = await makeModel(alex, "Plant room");
     const replies: string[] = [];
     for (let i = 0; i < 4; i++) replies.push(shape(await (await post(`/models/${id}/share`, { email: "bea@example.test", role: "view" }, alex)).text(), id));
     await app?.settled();
     expect(new Set(replies).size).toBe(1);
-    expect(mailer.sent).toHaveLength(3);
+    expect(mailer.sent.filter((m) => m.purpose === "invite")).toHaveLength(3);
     // Each new invitation replaced the last, so one stays open.
     expect(rows("SELECT state, count(*) AS n FROM model_invitations GROUP BY state")).toEqual([{ state: "cancelled", n: 3 }, { state: "open", n: 1 }]);
   });
 
   test("refuses an owner's own address or a malformed one, and someone else's model, a shared editor or a linked alias takes none", async () => {
     const a = await start();
-    const alex = await signUp("alex@example.test", "Alex");
+    const alex = await signUpOwner("alex@example.test", "Alex");
     const cam = await signUp("cam@example.test", "Cam");
     const id = await makeModel(alex, "Plant room");
     expect((await post(`/models/${id}/share`, { email: "ALEX@example.test", role: "edit" }, alex)).status).toBe(400);
@@ -217,9 +260,56 @@ describe("the owner's reply", () => {
 });
 
 describe("answering an invitation", () => {
+  test("a new invitee returns through signup and opens the shared model only after accepting", async () => {
+    await start();
+    const owner = await signUpOwner("alex@example.test", "Alex");
+    const model = "shared-plant";
+    await app!.db.createModel({ id: model, ownerId: await idOf("alex@example.test"), name: "Shared plant" });
+    const token = linkToken(await (await post(`/models/${model}/share`, { email: "new@example.test", role: "view" }, owner)).text());
+    const invitePage = `/invitations/${token}`;
+    const returnQuery = `return_to=${encodeURIComponent(invitePage)}`;
+    const signedOut = await get(invitePage);
+    expect(signedOut.headers.get("location")).toBe(`/login?${returnQuery}`);
+    const login = await get(signedOut.headers.get("location") ?? "");
+    expect(login.headers.get("referrer-policy")).toBe("strict-origin");
+    expect(await login.text()).toContain(`href="/signup?${returnQuery}"`);
+    const signup = await get(`/signup?${returnQuery}`);
+    const render = await signup.text();
+    expect(render).toContain(`name="return_to" value="${invitePage}"`);
+    expect(render).toContain(`href="/login?${returnQuery}"`);
+    const fields = { email: "new@example.test", name: "New invitee", return_to: invitePage };
+    const failed = await post("/signup", { ...fields, password: "short" });
+    expect(failed.status).toBe(400);
+    expect(await failed.text()).toContain(`name="return_to" value="${invitePage}"`);
+    const complete = await post("/signup", { ...fields, password: "correct-horse" });
+    expect(complete.status).toBe(303);
+    expect(complete.headers.get("location")).toBe(invitePage);
+    const cookie = (complete.headers.getSetCookie().find((c) => c.startsWith("mutinybim_session=")) ?? "").split(";")[0] ?? "";
+    expect(await (await get(invitePage, cookie)).text()).toContain("Confirm your email first");
+    expect(await app?.db.accessTo(await idOf(fields.email), model)).toBeNull();
+
+    confirmAddress(dataDir, fields.email);
+    const opened = await (await get(invitePage, cookie)).text();
+    const accept = opened.match(/action="(\/invitations\/[0-9a-f-]{36}\/accept)"/)?.[1];
+    if (!accept) throw new Error("the confirmed invitee was not offered the invitation");
+    const accepted = await post(accept, { return_to: "//outside.example.test" }, cookie);
+    expect(accepted.status).toBe(303);
+    expect(accepted.headers.get("location")).toBe(`/m/${model}?view=plan`);
+    expect((await app?.db.accessTo(await idOf(fields.email), model))?.access).toBe("view");
+  });
+
+  test.each(["https://outside.example.test", "//outside.example.test", "/\\outside.example.test", "/\t/outside.example.test"])("rejects unsafe signup return path %p", async (destination) => {
+    await start();
+    const page = await get(`/signup?return_to=${encodeURIComponent(destination)}`);
+    expect(await page.text()).toContain('name="return_to" value="/models"');
+    const signup = await post("/signup", { email: "new@example.test", name: "New account", password: "correct-horse", return_to: destination });
+    expect(signup.status).toBe(303);
+    expect(signup.headers.get("location")).toBe("/models?welcome=1");
+  });
+
   test("only a confirmed account with the invited address can accept, once", async () => {
     await start();
-    const alex = await signUp("alex@example.test", "Alex");
+    const alex = await signUpOwner("alex@example.test", "Alex");
     const bea = await signUp("bea@example.test", "Bea");
     const pat = await signUp("pat@example.test", "Pat");
     confirmAddress(dataDir, "pat@example.test");
@@ -264,8 +354,8 @@ describe("answering an invitation", () => {
     expect(await (await get(`/invitations/${token}`, bea)).text()).toContain("Join “East plant”?");
     const accepted = await post(`/invitations/${invitationId}/accept`, {}, bea);
     expect(accepted.status).toBe(303);
-    expect(accepted.headers.get("location")).toBe(`/models?joined=${encodeURIComponent("East plant")}`);
-    expect(await (await get(accepted.headers.get("location") ?? "", bea)).text()).toContain("Accepted. “East plant” is under Shared with you.");
+    expect(accepted.headers.get("location")).toBe(`/m/${id}?view=plan`);
+    expect(await (await get(`/m/${id}?view=plan`, bea)).text()).toContain("The editor is off");
     expect((await app?.db.accessTo(beaId, id))?.access).toBe("edit");
     expect((await post(`/invitations/${invitationId}/accept`, {}, bea)).status).toBe(410);
     expect((await get(`/invitations/${token}`, bea)).status).toBe(404);
@@ -276,7 +366,7 @@ describe("answering an invitation", () => {
 
   test("declining shares nothing and clears the owner's list", async () => {
     await start();
-    const alex = await signUp("alex@example.test", "Alex");
+    const alex = await signUpOwner("alex@example.test", "Alex");
     const bea = await signUp("bea@example.test", "Bea");
     confirmAddress(dataDir, "bea@example.test");
     const id = await makeModel(alex, "East plant");
@@ -291,7 +381,7 @@ describe("answering an invitation", () => {
 
   test("the owner cancels or replaces an invitation, and an expired one can't be accepted", async () => {
     await start();
-    const alex = await signUp("alex@example.test", "Alex");
+    const alex = await signUpOwner("alex@example.test", "Alex");
     const bea = await signUp("bea@example.test", "Bea");
     confirmAddress(dataDir, "bea@example.test");
     const id = await makeModel(alex, "East plant");
@@ -372,7 +462,7 @@ describe("answering an invitation", () => {
 
   test("an ownership handover leaves the earlier owner's invitations unusable", async () => {
     const a = await start();
-    const alex = await signUp("alex@example.test", "Alex");
+    const alex = await signUpOwner("alex@example.test", "Alex");
     const bea = await signUp("bea@example.test", "Bea");
     const cam = await signUp("cam@example.test", "Cam");
     confirmAddress(dataDir, "bea@example.test");
@@ -452,7 +542,7 @@ describe("the operator command", () => {
 
   test("confirms an address on a server with no email and no sign-in provider, so its invitation can be accepted", async () => {
     await start();
-    const alex = await signUp("alex@example.test", "Alex");
+    const alex = await signUpOwner("alex@example.test", "Alex");
     const bea = await signUp("bea@example.test", "Bea");
     const id = await makeModel(alex, "East plant");
     const token = linkToken(await (await post(`/models/${id}/share`, { email: "bea@example.test", role: "edit" }, alex)).text());
@@ -477,7 +567,7 @@ describe("the operator command", () => {
     // An unknown address or a missing one changes nothing.
     expect(await confirmEmail("nobody@example.test")).toMatchObject({ code: 1, stderr: expect.stringContaining("No account uses nobody@example.test") });
     expect(await confirmEmail()).toMatchObject({ code: 2, stderr: expect.stringContaining("npm run web:confirm-email -- person@example.com") });
-    expect(rows("SELECT count(*) AS n FROM users WHERE email_confirmed_at IS NOT NULL")).toEqual([{ n: 1 }]);
+    expect(rows("SELECT email FROM users WHERE email_confirmed_at IS NOT NULL ORDER BY email")).toEqual([{ email: "alex@example.test" }, { email: "bea@example.test" }]);
   }, 60_000);
 });
 

@@ -25,6 +25,7 @@
  */
 import { createHash, randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
@@ -42,6 +43,7 @@ import { createArchOverhaulDemoModel } from "./arch-overhaul-demo";
 import { enlargedPlansDemoModel } from "./enlarged-plans-demo";
 import { createMechanicalDetailsDemoModel } from "./mechanical-details-demo";
 import type { LocalFirmParts } from "./firm-parts";
+import type { localDrawingSets } from "./drawing-sets";
 
 // The kernel carries no trade: gas, plumbing and air systems are first-party add-ons, installed before any model is built.
 installFirstPartyAddOns();
@@ -228,9 +230,9 @@ async function exportPdf(res: ServerResponse) {
 }
 
 /** Which model server the editor page opens, and the sign-in it presents there. */
-async function demoConfig(res: ServerResponse, url: URL, firmParts: LocalFirmParts | null): Promise<void> {
+async function demoConfig(res: ServerResponse, url: URL, firmParts: LocalFirmParts | null, drawingSets: boolean): Promise<void> {
   if (nativeSignIn) return send(res, 200, "application/json", JSON.stringify({ authority: "native", authorityUrl: externalAuthority }));
-  if (!externalAuthority || !signInUrl) return send(res, 200, "application/json", JSON.stringify({ authority: "in-process", firmPartsId: firmParts?.id }));
+  if (!externalAuthority || !signInUrl) return send(res, 200, "application/json", JSON.stringify({ authority: "in-process", firmPartsId: firmParts?.id, drawingSets }));
   const name = (url.searchParams.get("name") ?? "You").slice(0, 60);
   const answer = await fetch(`${signInUrl}/token?name=${encodeURIComponent(name)}`);
   if (!answer.ok) {
@@ -275,7 +277,7 @@ async function serveFirmParts(req: IncomingMessage, res: ServerResponse, url: UR
   return json(result.status, result.body);
 }
 
-async function handle(req: IncomingMessage, res: ServerResponse, clientJs: () => Promise<string>, css: string, firmParts: LocalFirmParts | null) {
+async function handle(req: IncomingMessage, res: ServerResponse, clientJs: () => Promise<string>, css: string, firmParts: LocalFirmParts | null, drawingSets: ReturnType<typeof localDrawingSets> | null) {
   const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`);
   if (nativeSignIn && req.method === "GET" && url.pathname === "/auth/native/callback" && editor) {
     res.setHeader("referrer-policy", "no-referrer");
@@ -298,8 +300,9 @@ async function handle(req: IncomingMessage, res: ServerResponse, clientJs: () =>
     req.pipe(forward);
     return;
   }
-  if (req.method === "GET" && url.pathname === "/demo-config.json") return demoConfig(res, url, firmParts);
+  if (req.method === "GET" && url.pathname === "/demo-config.json") return demoConfig(res, url, firmParts, drawingSets !== null);
   if (firmParts && url.pathname === "/api/bim/library/part-types") return serveFirmParts(req, res, url, firmParts);
+  if (drawingSets && await drawingSets(req, res, url)) return;
   if (req.method === "GET" && url.pathname === "/feasibility") return send(res, 200, "text/html; charset=utf-8", INDEX_HTML);
   if (req.method === "GET" && url.pathname === "/feasibility/client.js") return send(res, 200, "text/javascript", await clientJs());
   if (req.method === "GET" && url.pathname === "/feasibility/viewer.css") return send(res, 200, "text/css", css);
@@ -467,8 +470,13 @@ async function main() {
 
   const catalogPath = process.env.BIM_DEV_FIRM_PARTS_DB;
   const firmParts = catalogPath && !externalAuthority ? new (await import("./firm-parts")).LocalFirmParts(catalogPath) : null;
+  // Keep the standalone project's saved sets across starts, separate from other checkouts' demos.
+  const drawingSetsDir = process.env.BIM_DEV_DRAWING_SETS_DIR ?? path.join(tmpdir(), "mutinybim-drawing-sets", createHash("sha256").update(root).digest("hex").slice(0, 16));
+  const drawingSets = editor && !externalAuthority
+    ? (await import("./drawing-sets")).localDrawingSets(drawingSetsDir, mainModelId, async (id) => Boolean(await models.open(id)))
+    : null;
   const server = createServer((req, res) => {
-    handle(req, res, clientJs, css, firmParts).catch((err) => {
+    handle(req, res, clientJs, css, firmParts, drawingSets).catch((err) => {
       console.error("[bim-devserver] request failed", { path: req.url?.split("?")[0], err });
       send(res, 500, "text/plain", "Server error: see devserver log");
     });
