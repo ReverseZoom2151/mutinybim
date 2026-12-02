@@ -90,7 +90,16 @@ describe("c5x the Structural pack goes through the contract", () => {
       service: serviceById("struct.gravity_load")?.regime ?? null,
       rule: derivedZoneRule("struct.tributary")?.label ?? null,
     });
-    expect(inPack(seen)).toEqual({ cls: { entity: "IfcBeam", predefinedType: "BEAM", typeEntity: "IfcBeamType" }, service: "structural", rule: "Tributary area" });
+    expect(inPack(seen)).toEqual({
+      cls: {
+        entity: "IfcBeam",
+        predefinedType: "BEAM",
+        typeEntity: "IfcBeamType",
+        import: { rule: "kernel.beam", options: { sectionNameField: "struct.section" } },
+      },
+      service: "structural",
+      rule: "Tributary area",
+    });
     expect(seen()).toEqual({ cls: null, service: null, rule: null });
     expect(addedBy(CLASS_POINT, (c) => c.id)).toEqual([...STRUCTURAL_CLASSES, ...STRUCT_CLASSES].map((c) => c.id));
     expect(addedBy(SERVICE_POINT, (r) => r.id)).toEqual(["struct.gravity_load"]);

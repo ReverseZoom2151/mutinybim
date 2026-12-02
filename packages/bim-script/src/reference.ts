@@ -1002,6 +1002,11 @@ export interface DraftNoteSpec {
   width?: Measure; textHeight?: Measure; align?: NoteAlign; bold?: boolean; italic?: boolean; underline?: boolean;
   mask?: boolean; textStyleId?: string; leaders?: readonly DraftLeaderSpec[]; id?: string;
 }
+export interface DraftEditNoteSpec {
+  /** The text note's id (what drafting.note returned, or its id in the model). */
+  note: string; text?: string; paragraphs?: DraftNoteSpec["paragraphs"];
+  textHeight?: Measure; align?: NoteAlign; bold?: boolean; italic?: boolean; underline?: boolean; mask?: boolean;
+}
 export interface CalloutStackEntry { text: string; to?: PlanPoint | readonly PlanPoint[]; arrow?: NoteLeaderArrow; bold?: boolean; id?: string }
 export interface DraftCalloutStackSpec {
   view: string; side: "left" | "right"; x: Measure; topY: Measure;
@@ -1291,7 +1296,7 @@ export interface PlumbingSizeSystemResult {
   readonly changes: readonly PlumbingPipeSizeChange[]; readonly proposals: readonly PlumbingPipeSizeChange[];
   readonly skipped: readonly { readonly segmentId: string; readonly reason: string }[];
   readonly findings: readonly { readonly code?: string; readonly severity: string; readonly message: string; readonly elementId?: string }[];
-  readonly issues: readonly { readonly severity: string; readonly message: string }[]; readonly summary: string;
+  readonly issues: readonly { readonly severity: string; readonly message: string; readonly elementIds: readonly string[] }[]; readonly summary: string;
   readonly totalMbh?: number; readonly totalLoad?: number; readonly designGpm?: number | null; readonly allowablePsiPer100Ft?: number | null;
   readonly zones?: readonly unknown[]; readonly reason?: string; readonly raw: unknown;
 }
@@ -1415,7 +1420,7 @@ export interface WaterSystemReport {
   readonly proposals: readonly PlumbingPipeSizeChange[];
   readonly findings: readonly { readonly code?: string; readonly severity: string; readonly message: string; readonly elementId?: string }[];
   readonly pressureReport: { readonly ok: boolean; readonly availablePsi: number | null; readonly allowablePsiPer100Ft: number | null; readonly values: readonly unknown[]; readonly issues: readonly { readonly severity: string; readonly message: string }[] } | null;
-  readonly issues: readonly { readonly severity: string; readonly message: string }[];
+  readonly issues: readonly { readonly severity: string; readonly message: string; readonly elementIds: readonly string[] }[];
   readonly sizingRaw: unknown; readonly hydraulicsRaw: unknown;
 }
 export interface CombustionVentBranchSpec {
@@ -1424,7 +1429,7 @@ export interface CombustionVentBranchSpec {
   readonly points?: readonly { readonly x: Measure; readonly y: Measure; readonly height?: Measure }[]; readonly height?: Measure;
   readonly termination?: { readonly x: Measure; readonly y: Measure; readonly height?: Measure };
   readonly offset?: { readonly x?: Measure; readonly y?: Measure }; readonly riseStyle?: "vertical" | "45" | "60" | "22.5"; readonly capEnd?: boolean; readonly id?: string;
-  /** Open end for equipment without this connector (default: an intake starts beside the equipment, clear of its clearance zones). */
+  /** Open end for equipment without this connector (default: an intake starts beside the equipment, clear of its clearance zones; an exhaust on its top, or beside it toward its termination when a clearance zone covers the top). */
   readonly start?: { readonly x: Measure; readonly y: Measure; readonly height?: Measure };
 }
 export interface ConnectCombustionVentSpec {

@@ -8,7 +8,7 @@ import type { BimElement, ElementId, ModelState } from "../types";
 import { GRAPH_OWN_ANCHOR_KINDS, anchorKindTable } from "./anchors";
 import { GraphAux, isLocatedKind, slot, subjectKeyOf } from "./auxiliary";
 import { compileRule, compileSnapshot, readRuleOnce, ruleKeyOf, type CompiledRule } from "./compile";
-import { evaluateRuleFormula, parameterInputs, quantityInput, scalarInput, valueInUnit, type InputValue } from "./formula";
+import { evaluateRuleFormula, parameterInputs, quantityInput, scalarInput, unitCodeOf, valueInUnit, type InputValue } from "./formula";
 import { anchorKeyOf, determinationWords, InputReader, ReadNote, type AnchorRef, type Delivered } from "./inputs";
 import { nameOf, valueWords } from "./names";
 import { PreviewAux } from "./preview-aux";
@@ -766,10 +766,11 @@ function causeOf(elements: Elements, rule: RuleRecord, anchorLabel: string, ev: 
 
 function numberIn(v: InputValue, unit: string): number | null {
   if (v.type !== "quantity") return null;
-  if (isUnitCode(unit) && unitAllowed(v.kind, unit)) return fromSI(v.si, unit);
-  if (isUnitCode(unit) && isUnitCode(v.unit)) {
+  const code = unitCodeOf(unit);
+  if (code && unitAllowed(v.kind, code)) return fromSI(v.si, code);
+  if (code && isUnitCode(v.unit)) {
     try {
-      return convert(fromSI(v.si, v.unit), v.unit, unit);
+      return convert(fromSI(v.si, v.unit), v.unit, code);
     } catch (err) {
       console.error(`[bim-kernel/graph] can't compare ${v.unit} with ${unit}`, err);
       return null;

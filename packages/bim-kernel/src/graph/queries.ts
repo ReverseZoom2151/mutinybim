@@ -121,14 +121,40 @@ function anchorName(elements: Elements, r: Requirement): string {
   return r.anchor.id === null ? "the model" : nameOf(elements[r.anchor.id], r.anchor.id);
 }
 
+function hasCanonicalRule(state: GraphState, node: NodeRef): boolean {
+  if (node.provider) return state.compiled.rules.has(ruleKeyOf(node.provider, node.id));
+  for (const compiled of state.compiled.rules.values()) {
+    if (compiled.rule.ruleId === node.id) return true;
+  }
+  return false;
+}
+
+/**
+ * A rule named by its record's element id ("rule:firm.exits", as a model read
+ * lists it) is the rule node of its rule id when no canonical rule already
+ * carries that id: requirements name the rule id.
+ */
+function asRuleNode(state: GraphState, elements: Elements, node: NodeRef): NodeRef {
+  if (node.kind !== "rule" || hasCanonicalRule(state, node)) return node;
+  const el = elements[node.id];
+  if (!isRuleRecordElement(el)) return node;
+  if (node.provider && el.rule.provider !== node.provider) return node;
+  return { kind: "rule", id: el.rule.ruleId, provider: el.rule.provider };
+}
+
 // ── why ────────────────────────────────────────────────────────────────────
 
 /** Why a node is in the model: the requirements it fulfils, the rules that produced them, the determinations and inputs they were decided from. */
-export function why(model: ModelState, node: NodeRef, options: GraphQueryOptions = {}): RankedAnswer {
+export function why(model: ModelState, asked: NodeRef, options: GraphQueryOptions = {}): RankedAnswer {
   const limit = options.limit ?? GRAPH_ANSWER_LIMIT;
   return withModelStatePacks(model, () => {
     const state = graphStateIn(model);
     const elements = model.elements;
+    // A rule's record asked about as an element is asked about as the rule.
+    const askedEl = asked.kind === "element" ? elements[asked.id] : undefined;
+    const node = isRuleRecordElement(askedEl)
+      ? { kind: "rule" as const, id: askedEl.rule.ruleId, provider: askedEl.rule.provider }
+      : asRuleNode(state, elements, asked);
     const items = new Map<string, RankedItem>();
     const put = (key: string, item: RankedItem) => {
       const prior = items.get(key);
@@ -207,6 +233,18 @@ export function why(model: ModelState, node: NodeRef, options: GraphQueryOptions
         }
         const target: NodeRef = { kind: "element", id: el.id };
         for (const a of anchorsAround(state, elements, el.id)) for (const r of state.requirementsAt(a)) if (r.fulfilment.elementIds.includes(el.id)) explain(r, target);
+        // Model-wide requirements reach an element it counts toward, or whose rule names one of its classes. One that names no class is about the model, not this element.
+        let classes: ReadonlySet<string> | null = null;
+        for (const r of state.requirementsAt({ kind: "model", id: null })) {
+          if (r.fulfilment.elementIds.includes(el.id)) {
+            explain(r, target);
+            continue;
+          }
+          const named = state.compiled.rules.get(ruleKeyOf(r.provider, r.ruleId))?.rule.applies.classes;
+          if (!named || named.length === 0) continue;
+          classes ??= new Set(state.aux.classesWithAncestors(el.id));
+          if (named.some((c) => classes?.has(c))) explain(r, null);
+        }
       }
     }
     return rankAndCut([...items.values()], limit, WHY_EMPTY);
@@ -363,7 +401,8 @@ export function dependsOn(model: ModelState, target: DependsOnTarget, options: G
     if (isNodeRef(target)) {
       if (target.kind === "requirement" || target.kind === "rule") {
         // What a requirement or rule moves: its fulfilments, listed by why's walk the other way.
-        const reqs = target.kind === "requirement" ? [requirementById(model, target.id)].filter((r): r is Requirement => r !== null) : allAnchors(state).flatMap((a) => state.requirementsAt(a)).filter((r) => r.ruleId === target.id && (!target.provider || r.provider === target.provider));
+        const rule = asRuleNode(state, model.elements, target);
+        const reqs = target.kind === "requirement" ? [requirementById(model, target.id)].filter((r): r is Requirement => r !== null) : allAnchors(state).flatMap((a) => state.requirementsAt(a)).filter((r) => r.ruleId === rule.id && (!rule.provider || r.provider === rule.provider));
         const items: RankedItem[] = reqs.map((r) => ({ node: reqNode(r), label: `${r.title} in ${anchorName(model.elements, r)}`, cause: r.fulfilment.summary ?? r.cause, weight: 1 + r.fulfilment.elementIds.length }));
         return { ...rankAndCut(items, limit, DEPENDS_ON_EMPTY), quantityDeltas: [] };
       }

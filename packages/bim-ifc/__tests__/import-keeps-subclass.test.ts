@@ -22,6 +22,7 @@ import { Log, twoLevels } from "../../bim-kernel/__tests__/a13a-fixtures";
 import { sectionById } from "../../bim-pack-structural/src/sections";
 import electricalRoom from "../../bim-script/examples/electrical-room";
 import { exportIfc, importIfc, readIfcSource } from "../src";
+import { IfcText } from "./i9-fixtures";
 
 const PROJECT = { id: "3f4e2a10-8b6c-4d71-9e05-c1b2a3d4e5f7", name: "Synthetic subclasses" };
 const READ = { sourceId: "rt", label: "Round trip", disciplines: ["architecture", "structure", "mechanical", "plumbing", "electrical", "civil", "fire"] } as const;
@@ -231,5 +232,86 @@ describe("an imported element takes a subclass only when the file says it is one
     const { after, of } = landed(model, otherTool("FLOOR"));
     const got = of("ftg-plain");
     expect(got ? classOf(after, got) : null).toBe("struct.footing");
+  });
+
+  /**
+   * A steel beam is IfcBeam BEAM, which other tools write for every beam. The beam rule wrote the steel class on
+   * every one, so a concrete beam took a steel body from a section it doesn't name, failed the depth check and stayed
+   * on the linked model instead of landing as a plain beam.
+   */
+  describe("beams", () => {
+    /** On Level 2: a beam with no class (the kernel's own rectangular body) and a steel beam with its section. */
+    function framing(): ModelState {
+      const m = twoLevels("import-keeps-subclass-beams");
+      withUpgradePolicy(
+        () => true,
+        () => {
+          m.ok({ type: "create_element", elementId: "beam-concrete", levelId: "L2", kind: "beam", label: "Concrete beam", placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: 6000, y: 0 } } });
+          m.ok({ type: "create_element", elementId: "beam-steel", levelId: "L2", kind: "beam", classId: "struct.beam_steel", values: { "struct.section": "W16x26" }, label: "W16x26", placement: { kind: "line", start: { x: 0, y: 3000 }, end: { x: 6000, y: 3000 } } });
+        },
+      );
+      return m.head;
+    }
+    const beams = framing();
+    /** Another tool's file: no class named, and BEAM on every IfcBeam (what such a tool writes for any beam). */
+    const otherToolBeams = (s: ImportSource): ImportSource => ({
+      ...s,
+      products: s.products.map(({ statedClassId: _drop, ...p }) => ({ ...p, predefinedType: p.entity === "IfcBeam" ? "BEAM" : p.predefinedType })),
+    });
+    /** Each beam's body as drawn, across and up: [width, depth] in mm. */
+    const body = (m: ModelState, id: string) => {
+      const box = elementsAabb(m, [id]);
+      return box ? [Math.round(box.max.y - box.min.y), Math.round(box.max.z - box.min.z)] : null;
+    };
+
+    it("lands a concrete IfcBeam BEAM from another tool as a plain beam with its rectangular body, and counts it as one", () => {
+      const { plan, after, of } = landed(beams, otherToolBeams);
+      const got = of("beam-concrete");
+      expect(got ? classOf(after, got) : null).toBe("struct.beam");
+      expect(got ? body(after, got.id) : null).toEqual(body(beams, "beam-concrete"));
+      expect(plan.report.classes.find((c) => c.classId === "struct.beam")?.converted).toBe(1);
+      expect(plan.report.classes.find((c) => c.classId === "struct.beam_steel")?.converted).toBe(1);
+    });
+
+    it("keeps a steel beam whose file names no class but carries its section, with its section's body", () => {
+      const { after, of } = landed(beams, otherToolBeams);
+      const got = of("beam-steel");
+      expect(got ? classOf(after, got) : null).toBe("struct.beam_steel");
+      expect(got ? body(after, got.id) : null).toEqual(body(beams, "beam-steel"));
+    });
+
+    it("keeps a steel beam the file names as one, with its section's body", () => {
+      const { after, of } = landed(beams, (s) => s);
+      const got = of("beam-steel");
+      expect(got ? classOf(after, got) : null).toBe("struct.beam_steel");
+      expect(got ? body(after, got.id) : null).toEqual(body(beams, "beam-steel"));
+    });
+
+    it("re-exports a steel beam by its stated section, not the measured dimensions", () => {
+      const { after, of } = landed(beams, (s) => s);
+      const got = of("beam-steel");
+      expect(got?.kind === "beam" ? got.sectionName : null).toBe("W16x26");
+      const second = exportIfc({ model: after, project: PROJECT, timeStamp: "2026-12-01T00:00:00" });
+      const product = readIfcSource(second.text, READ).products.find((p) => p.sourceId === second.report.globalIds[got!.id]);
+      expect(product).toMatchObject({ entity: "IfcBeam", name: "W16x26", sectionName: "W16x26" });
+    });
+
+    it.each(["type name", "object type"])("recognizes a catalogue section in the IFC %s without MutinyBIM property sets", (home) => {
+      const file = IfcText.start();
+      file.storey("Level 1", 0);
+      const section = sectionById("W12x26")!;
+      const depth = to(section.depth, "mm");
+      const profile = file.rect(to(section.flangeWidth, "mm"), depth);
+      const solid = file.extrude(profile, 6000, file.axis3([0, 0, 0], [1, 0, 0], [0, 1, 0]));
+      const member = file.product("Level 1", "IFCBEAM", "Beam B-1", [0, 0, 3000], file.body([solid]), ".BEAM.",
+        home === "object type" ? { objectType: "W12x26" } : {});
+      if (home === "type name") file.type("IFCBEAMTYPE", "W12x26", [member], "BEAM");
+      const plan = importIfc(file.text(), { model: emptyModel(), referenceId: "ref", sourceKey: "outside", ...READ });
+      const after = withUpgradePolicy(() => true, () => landImport(emptyModel(), plan.records)).model;
+      const got = Object.values(after.elements).find((r) => r.kind === "beam");
+      expect(got).toMatchObject({ classId: "struct.beam_steel", sectionName: "W12x26" });
+      const box = elementsAabb(after, [got!.id])!;
+      expect(box.max.z - box.min.z).toBeCloseTo(depth, 1);
+    });
   });
 });

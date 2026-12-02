@@ -53,6 +53,18 @@ A panelboard, receptacles by code spacing, circuits from a room template, and th
 
 Uses: `equipment.place`, `ctx.propose`, `ctx.acceptGhosts`, `ctx.read`, `ctx.editSteps`, `documents.place`
 
+## What is on each circuit of a panel
+
+Task: electrical
+
+A read-only script: the circuits a panel feeds, the devices on each (by id), and each circuit's connected load. Nothing changes.
+
+1. A circuit is a service link: source.elementId is the panel, source.positions its slots, members the devices it serves. Read them with reads: { kinds: ["part", "service_link", "service_catalog"] } and ctx.model.ofKind("service_link") (include service_catalog so catalog-backed loads resolve).
+2. ctx.read("electrical.loads", { panel, nec_edition }) gives each circuit's connected load (links[].inventory.va) and the panel's (connectedVa).
+3. ctx.report each answer; with no edits the run reports and changes nothing. Without a script, bim_model_summary lists the same circuits under serviceLinks and bim_query_elements reads one circuit's members.
+
+Uses: `ctx.model`, `ctx.read`, `ctx.report`
+
 ## Drains with slope
 
 Task: pipe routing
@@ -156,9 +168,9 @@ Close the far end of a duct or pipe run with a cap: `capEnd: true` on the route 
 1. Draw the run with `capEnd: true`; its last point gets a cap. A branch: routes.branch({ …, capEnd: true }).
 2. There is no separate command or kit function that places a cap. The caps routes.fittingTypes lists (duct.cap.flat) are what capEnd places; ctx.edit's route_run takes the same capEnd.
 3. A run already in the model that ends open: continue it from that end with routes.along({ from: routes.atRunEnd(segmentId, "end"), points: […], capEnd: true }).
-4. bim_validation_issues doesn't list an open end, so say in your reply which ends you left open.
+4. bim_validation_issues doesn't list open ends. Run checks.clashes(ctx, { ruleset: "issue" }) for informational open-run-end findings, and say which ends are intentionally open.
 
-Uses: `routes.along`, `routes.branch`, `routes.drop`, `routes.atRunEnd`
+Uses: `routes.along`, `routes.branch`, `routes.drop`, `routes.atRunEnd`, `checks.clashes`
 
 ## Pipe routing
 
@@ -468,6 +480,18 @@ Write valid `documents.schedule` columns and formula expressions on the first tr
 4. For simple single-category lists (`plumbing_fixture`, `mechanical_equipment`, `pipe`, `duct`), pass `{ name, category, columns: ["mark", "type_name", "level"] }` with plain string column names.
 
 Uses: `documents.scheduleFields`, `documents.schedule`, `documents.scheduleRows`
+
+## Write and verify a local requirement rule
+
+Task: local rule and requirement state
+
+Use a model input such as measured room area in a project-specific rule, then record a person's review against the derived requirement.
+
+1. Use `bim_script_reference({ command: "add_local_rule" })` for the whole rule shape. The script's `reads` loads model records. The rule's `reads` names input keys such as `space.area`, `space.occupants` and `space.use`. Formulas write these as `{space.area}`; a `delivered` field takes the bare key.
+2. Use `appliesAt.anchors` to name the exact room. Put your own project basis in `citation` and type every quantity in `parameters` or `produces` with its unit.
+3. Find the derived requirement's id in `ctx.decisions.why(roomId).requirements.items`. After a named person confirms the check, use `set_requirement_state` with that id, `status: "verified"` and `by`. An override also needs the replacement value and the person's reason.
+
+Uses: `building.space`, `ctx.edit`, `ctx.decisions.why`, `ctx.note`
 
 ## Provenance, locked decisions and detail staleness
 

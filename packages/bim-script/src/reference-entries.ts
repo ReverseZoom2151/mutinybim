@@ -1402,14 +1402,14 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
   },
   {
     name: "ctx.decisions.storybook",
-    summary: "Progressive, token-bounded reader for the model's Provenance Storybook (omits `privateNote` by default unless host authorized `includePrivateNotes: true`; capped at <= 25 chapters). Filter by `subjectId`, `elementIds`, or `key` to drill down incrementally from `bim_model_summary.provenance`.",
+    summary: "Progressive, token-bounded reader for the model's Provenance Storybook (omits `privateNote` by default unless host authorized `includePrivateNotes: true`; capped at <= 25 chapters). Filter by `subjectId`, `elementIds`, or `key` to drill down incrementally from `bim_model_summary.provenance`. The script reads the decisions in force on what its `reads` name, plus the code of record; a subject outside them, a `key` across the whole model or superseded versions need `\"determination\"` in `reads.kinds` (the call stops and says so).",
     signature: "decisions.storybook(filter?: { subjectId?: string; elementIds?: readonly string[]; key?: string; includeSuperseded?: boolean; includePublicNotes?: boolean; includePrivateNotes?: boolean; limit?: number }): StorybookIndex",
     example: layout(`    const story = ctx.decisions.storybook({ limit: 8 });\n    ctx.report("storybook", { active: story.activeCount, more: story.more, entries: story.entries });`),
     topics: ["storybook", "provenance", "decisions", "incremental context", "design basis", "history"],
   },
   {
     name: "ctx.decisions.why",
-    summary: "Backward knowledge-graph query: explains why an element, system, space, zone, or determination exists by traversing requirements, rules, and matching Storybook chapters (bounded to <= 15 items).",
+    summary: "Backward knowledge-graph query: explains why an element, system, space, zone, or determination exists by traversing requirements, rules, and matching Storybook chapters (bounded to <= 15 items). For an element it lists the requirements of its space and its own, plus the model-wide ones it counts toward or whose rule names one of its classes. A requirement item's `node.id` is the id `set_requirement_state` takes; a rule's record id (`rule:<ruleId>`) answers with the requirements its rule makes. The target must be in the script's reads (add `space` to `reads.kinds` to ask about a room).",
     signature: "decisions.why(target: string | NodeRef, opts?: { limit?: number; includePrivateNotes?: boolean }): ScriptWhyResult",
     example: layout(`    const ans = ctx.decisions.why("L1", { limit: 5 });\n    ctx.report("why", ans);`),
     topics: ["knowledge graph", "why", "provenance", "requirements graph", "storybook", "traceability"],
@@ -1437,7 +1437,7 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
   },
   {
     name: "ctx.decisions.query",
-    summary: "Queries active determinations, local rules, and requirement states matching element/system ids or keys (low-token summaries; omits `privateNote` by default unless host authorized `includePrivateNotes: true`).",
+    summary: "Queries active determinations, local rules, and requirement states matching element/system ids or keys (low-token summaries; omits `privateNote` by default unless host authorized `includePrivateNotes: true`). A subject outside the script's `reads`, or a `key` across the whole model, needs `\"determination\"` in `reads.kinds` (the call stops and says so).",
     signature: "decisions.query(filter?: DecisionQueryFilter): readonly DecisionImpactSummary[]",
     example: layout(`    ctx.report("decisions", ctx.decisions.query({ includeModelWide: true, limit: 10 }));`),
     topics: ["query decisions", "provenance", "determinations", "rules"],
@@ -1744,6 +1744,14 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
     signature: "note(ctx: ScriptContext, spec: DraftNoteSpec): string",
     example: layout(`    const detail = drafting.view(ctx, { name: "Note Example", scale: 16 });\n    drafting.rect(ctx, { view: detail, at: { x: units.in(0), y: units.in(0) }, width: units.in(36), height: units.in(20), lineStyle: "wide" });\n    drafting.note(ctx, { view: detail, at: { x: units.in(48), y: units.in(18) }, text: "14\\" INSULATED ROOF CURB\\nW/ CANT STRIP & FLASHING", leaders: [{ to: { x: units.in(36), y: units.in(14) } }] });`),
     topics: ["note", "sheet note", "general notes", "callout", "leader", "text note", "mask", "arrow", "annotation"],
+  },
+  {
+    name: "drafting.editNote",
+    summary:
+      "Changes a text note's words (`edit_text_note`) on a view or sheet: new `text` or `paragraphs`, and optionally its text height or background mask. It reads the note's content fingerprint from the script's model for you, so a note drafted earlier in the run can be edited too; to edit a note already in the model, put `\"drawing_item\"` and its sheet or view in the script's reads. If someone changes the note before the run is applied, the apply is refused as a conflict.",
+    signature: "editNote(ctx: ScriptContext, spec: DraftEditNoteSpec): void",
+    example: layout(`    const detail = drafting.view(ctx, { name: "Edit Note Example", scale: 16 });\n    const n = drafting.note(ctx, { view: detail, at: { x: units.in(0), y: units.in(0) }, text: "SEAL JOINTS" });\n    drafting.editNote(ctx, { note: n, text: "SEAL ALL SUPPLY JOINTS\\nTEST TO 2 IN. WG" });`),
+    topics: ["edit note", "edit note text", "change note", "reword note", "text note", "fingerprint", "expectedContent", "edit_text_note", "annotation"],
   },
   {
     name: "drafting.calloutStack",
@@ -2054,6 +2062,20 @@ export const KIT_RECIPES: readonly KitRecipe[] = [
     topics: ["electrical panel", "panelboard", "panel schedule", "circuits", "circuit", "panel loads", "receptacles"],
   },
   {
+    name: "What is on each circuit of a panel",
+    task: "electrical",
+    example: layout(`    type Circuit = { id: string; description: string; source: { elementId: string; positions: number[] }; members: { elementId: string; connector: string }[] };\n    const panel = ctx.model.ofKind("part").find((p) => p.mark === "LP-1");\n    if (!panel) throw new Error("No panel LP-1 in this model.");\n    const circuits = (ctx.model.ofKind("service_link") as unknown as Circuit[]).filter((l) => l.source.elementId === panel.id);\n    const loads = ctx.read<{ connectedVa: number; links: readonly { linkId: string; inventory: { va: number } }[] }>("electrical.loads", { panel: "LP-1", nec_edition: "2023" });\n    ctx.report("LP-1 circuits", circuits.map((c) => ({ slots: c.source.positions.join(", "), description: c.description, devices: c.members.length, deviceIds: c.members.map((m) => m.elementId), connectedVa: Math.round(loads.links.find((x) => x.linkId === c.id)?.inventory.va ?? 0) })));\n    ctx.report("LP-1 connected load, VA", Math.round(loads.connectedVa));`, '{ levels: true, kinds: ["part", "service_link", "service_catalog"] }'),
+    needsModelContent: true,
+    summary: "A read-only script: the circuits a panel feeds, the devices on each (by id), and each circuit's connected load. Nothing changes.",
+    steps: [
+      "A circuit is a service link: source.elementId is the panel, source.positions its slots, members the devices it serves. Read them with reads: { kinds: [\"part\", \"service_link\", \"service_catalog\"] } and ctx.model.ofKind(\"service_link\") (include service_catalog so catalog-backed loads resolve).",
+      "ctx.read(\"electrical.loads\", { panel, nec_edition }) gives each circuit's connected load (links[].inventory.va) and the panel's (connectedVa).",
+      "ctx.report each answer; with no edits the run reports and changes nothing. Without a script, bim_model_summary lists the same circuits under serviceLinks and bim_query_elements reads one circuit's members.",
+    ],
+    uses: ["ctx.model", "ctx.read", "ctx.report"],
+    topics: ["circuits on a panel", "what is on a circuit", "devices on each circuit", "receptacles on each circuit", "circuit members", "list circuits", "connected load per circuit", "service link"],
+  },
+  {
     name: "Drains with slope",
     task: "pipe routing",
     example: route(`    routes.along(ctx, { level: "L1", domain: "pipe", size: routes.pipe(units.in(3), "pvc"), system: { id: "san-1", kind: "sanitary" }, height: units.ft(1), slope: { rise: units.in(0.25), per: units.ft(1) }, flow: "with_points", points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(40), y: units.ft(0) }] });`),
@@ -2148,9 +2170,9 @@ export const KIT_RECIPES: readonly KitRecipe[] = [
       "Draw the run with `capEnd: true`; its last point gets a cap. A branch: routes.branch({ …, capEnd: true }).",
       "There is no separate command or kit function that places a cap. The caps routes.fittingTypes lists (duct.cap.flat) are what capEnd places; ctx.edit's route_run takes the same capEnd.",
       "A run already in the model that ends open: continue it from that end with routes.along({ from: routes.atRunEnd(segmentId, \"end\"), points: […], capEnd: true }).",
-      "bim_validation_issues doesn't list an open end, so say in your reply which ends you left open.",
+      "bim_validation_issues doesn't list open ends. Run checks.clashes(ctx, { ruleset: \"issue\" }) for informational open-run-end findings, and say which ends are intentionally open.",
     ],
-    uses: ["routes.along", "routes.branch", "routes.drop", "routes.atRunEnd"],
+    uses: ["routes.along", "routes.branch", "routes.drop", "routes.atRunEnd", "checks.clashes"],
     topics: ["cap", "caps", "end cap", "capped", "cap end", "capEnd", "open end", "close end", "closed end", "blank off", "plug", "duct.cap.flat", "cap fitting", "place cap", "place fitting", "fitting at end", "end of run", "terminate"],
     example: route(`    const main = routes.along(ctx, { level: "L1", domain: "duct", size: routes.rect(units.in(24), units.in(12)), system: { id: "sa-1", kind: "supply_air" }, height: units.ft(11), points: [{ x: units.ft(0), y: units.ft(15) }, { x: units.ft(40), y: units.ft(15) }], capEnd: true });\n    routes.branch(ctx, { trunk: main.segment(1), level: "L1", domain: "duct", size: routes.round(units.in(14)), system: { id: "sa-1", kind: "supply_air" }, points: [{ x: units.ft(12), y: units.ft(15) }, { x: units.ft(12), y: units.ft(23) }], capEnd: true });`),
   },
@@ -2503,6 +2525,41 @@ export const KIT_RECIPES: readonly KitRecipe[] = [
     uses: ["documents.scheduleFields", "documents.schedule", "documents.scheduleRows"],
     topics: ["schedule", "schedule columns", "schedule formula", "formula syntax", "curly braces", "documents.schedule", "schedule error", "aggregate"],
     example: layout(`${UNIT}\n    const fields = documents.scheduleFields(ctx, ["arch.room"])[0]?.fields.map((f) => f.path) ?? [];\n    const sched = documents.schedule(ctx, { name: "Room Area Schedule", classes: ["arch.room"], columns: ["number", "name", { id: "area", kind: "field", path: "area", heading: "Area", total: true }, { id: "area_double", kind: "formula", expression: "{area} * 2", heading: "2x Area" }], sort: ["number"], totals: true });\n    ctx.report("Schedule", { sched, fieldCount: fields.length });`),
+  },
+  {
+    name: "Write and verify a local requirement rule",
+    task: "local rule and requirement state",
+    summary: "Use a model input such as measured room area in a project-specific rule, then record a person's review against the derived requirement.",
+    steps: [
+      "Use `bim_script_reference({ command: \"add_local_rule\" })` for the whole rule shape. The script's `reads` loads model records. The rule's `reads` names input keys such as `space.area`, `space.occupants` and `space.use`. Formulas write these as `{space.area}`; a `delivered` field takes the bare key.",
+      "Use `appliesAt.anchors` to name the exact room. Put your own project basis in `citation` and type every quantity in `parameters` or `produces` with its unit.",
+      "Find the derived requirement's id in `ctx.decisions.why(roomId).requirements.items`. After a named person confirms the check, use `set_requirement_state` with that id, `status: \"verified\"` and `by`. An override also needs the replacement value and the person's reason.",
+    ],
+    uses: ["building.space", "ctx.edit", "ctx.decisions.why", "ctx.note"],
+    topics: ["local rule", "rule reads", "input keys", "requirements", "requirement state", "verify requirement"],
+    example: layout(`    // Synthetic example. Use the actual target id and the person's confirmed review in a real model.
+    const roomId = building.space(ctx, { level: "L1", number: "QA-1", name: "Demo room",
+      outline: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(12), y: units.ft(0) },
+        { x: units.ft(12), y: units.ft(12) }, { x: units.ft(0), y: units.ft(12) }] });
+    const ruleId = "demo.room-area";
+    ctx.edit({ type: "add_local_rule", rule: {
+      ruleId, title: "Demo room area", discipline: "architecture",
+      summary: "The demo room needs at least 100 square feet.",
+      citation: { instrument: "Synthetic project brief", edition: "1", section: "QA-1" },
+      appliesAt: { anchors: [{ kind: "space", id: roomId }] },
+      reads: ["space.area"], parameters: { minimum: { value: 100, unit: "ft2" } },
+      produces: [{ key: "demo.room_area", anchor: "space", value: "{param.minimum}",
+        unit: "ft2", compare: "at_least", delivered: "space.area" }],
+      verification: { status: "proposed" },
+    } });
+    const requirement = ctx.decisions.why(roomId).requirements.items.find(
+      (item) => item.node.kind === "requirement" && item.node.id.startsWith("local:" + ruleId + ":"),
+    );
+    if (!requirement) throw new Error("The area requirement did not apply to the demo room.");
+    ctx.edit({ type: "set_requirement_state", requirementId: requirement.node.id, status: "verified",
+      by: "Example reviewer", publicNote: "Reviewed the modeled 12-by-12-foot demo room against the 100-square-foot brief." });
+    ctx.note({ publicNote: "Record the demo room's area review." });
+    ctx.report("Requirement", requirement);`, '{ levels: true, kinds: ["space", "rule", "requirement_state"] }'),
   },
   {
     name: "Provenance, locked decisions and detail staleness",
