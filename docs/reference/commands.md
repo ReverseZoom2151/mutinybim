@@ -290,7 +290,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 
 ## add_local_rule
 
-- rule: object
+- rule: object (The rule: { ruleId: string; title: string; summary: string (your own words); discipline: string; citation: { instrument: string; edition: string; section: string }; reads: string[] (input keys its formulas read; may be []); produces: { key: string; anchor: "space"|"zone"|"element"|"model"|"site"|"parcel"|"lineage"|"gate"; value: string (a formula: "36", "{param.width}"); unit: string; compare: "at_least"|"at_most"|"equal"|"one_of"; delivered?: string (an input key the model's value is read from) }[]; verification: { status: "agent_found"|"proposed"|"verified"|"invalidated"; by?: string; at?: string; reason?: string }; applies?: { jurisdiction?: string[]; editions?: string[]; occupancy?: string[]; spaceUses?: string[]; classes?: string[]; when?: string }; parameters?: { [name: string]: string | boolean | { value: number; unit: string } }; manual?: boolean; publicNote?: string; privateNote?: string; optional too: tables, relaxes, acceptedValues, appliesAt, ruleVersion })
 
 ## add_question
 
@@ -803,7 +803,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 ## edit_local_rule
 
 - ruleId: string
-- rule: object
+- rule: object (The whole rule as it should read, as add_local_rule takes it (its ruleId is the command's): { ruleId: string; title: string; summary: string (your own words); discipline: string; citation: { instrument: string; edition: string; section: string }; reads: string[] (input keys its formulas read; may be []); produces: { key: string; anchor: "space"|"zone"|"element"|"model"|"site"|"parcel"|"lineage"|"gate"; value: string (a formula: "36", "{param.width}"); unit: string; compare: "at_least"|"at_most"|"equal"|"one_of"; delivered?: string (an input key the model's value is read from) }[]; verification: { status: "agent_found"|"proposed"|"verified"|"invalidated"; by?: string; at?: string; reason?: string }; applies?: { jurisdiction?: string[]; editions?: string[]; occupancy?: string[]; spaceUses?: string[]; classes?: string[]; when?: string }; parameters?: { [name: string]: string | boolean | { value: number; unit: string } }; manual?: boolean; publicNote?: string; privateNote?: string; optional too: tables, relaxes, acceptedValues, appliesAt, ruleVersion })
 
 ## edit_question
 

@@ -31,7 +31,9 @@ For each request, and each repetition of it:
    If that fails, the run is a harness fault at stage `runner_health` and
    the agent isn't started.
 4. Starts the agent, which is a shell command, in an empty workspace folder,
-   with a time limit.
+   with a time limit. If the runner is stopped (Ctrl+C, a signal, or it
+   exits early), it stops every agent it started and everything that agent
+   started first, so a paid agent doesn't run on unwatched.
 5. Records every MCP message at the server, so the trace is the same whatever
    the agent is and does not depend on the agent logging its own calls.
 6. When the agent stops, or at the time limit, reads the model as it then is,
@@ -284,7 +286,8 @@ trace's first line). `--requests` uses another set's lines by id, for example
 reworded checks on runs made before the rewording.
 
 - `check_positive` / `check_negative`: `final_model` assertions (below);
-  `trace` (`must_call_in_order`, `must_not_call`, `script_must_not_contain`);
+  `trace` (`must_call_in_order`, `must_not_call`, `script_must_not_contain`,
+  `applied_script_must_not_contain`: only scripts whose preview was applied);
   `reply` (`any`, `any2`, `any3`, `or_any`, `all`, `regex`, `or_all`, `numbers`
   with `value` or `values` and `tolerance`, `asks_question`,
   `ends_with_question`; for negatives `must_not_match`, `must_not_contain`);
@@ -293,7 +296,8 @@ reworded checks on runs made before the rewording.
   `tool_result` check fails when what it describes is true. A check written as
   prose, and a `tool_result` `assert`, are unchecked.
 - `nothing_else_changed`: the diff's added, removed and changed elements
-  against `may_add` ("1 run_segment and up to 2 run_fittings on sa-1"),
+  against `may_add` ("1 run_segment and up to 2 run_fittings on sa-1";
+  "script change notes" allows the record an applied script's `notes` adds),
   `may_remove` and `may_change` ("the LP-1 part", "dcw-1 and dhw-1
   run_segments and run_fittings", "drawing_items"). Wording it can't read is
   unchecked.
@@ -384,7 +388,12 @@ showcase requests in `pilot.jsonl` have checks. In v3.2 the prose
 `final_model` assertions were rewritten in the language above, keeping what
 each says; capped ends are checked (RJ-01, RJ-17, SZ-13); ED-03's reply must
 say the ceilings no longer match their rooms; SZ-15's reference script resizes
-the building drain only (`resize_stretch`), as the request asks. The list of
+the building drain only (`resize_stretch`), as the request asks. v3.3 follows
+the 2026-12-01 rerun and the merged #274 and #281: IF-04 expects a preview
+and an offer to save, as RJ-02 does; RJ-21, CK-01 and FR-12 allow script change
+notes; AR-09, AR-10, RJ-11, CS-04 and CK-10 take the refusal's fact from the
+reply; IF-10, XD-03, ED-08, AR-04 and SH-05 read less literally; AR-09,
+CL-01, DR-02, PH-01, CL-02 and XD-03 describe what main does now. The list of
 changes is kept with the request set's source, outside this repository.
 
 The runner reads `id`, `task`, `discipline`, `clarity`, `model`,
