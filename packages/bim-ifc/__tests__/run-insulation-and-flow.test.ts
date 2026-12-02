@@ -203,20 +203,104 @@ it("counts the coverings among the file's elements", () => {
   expect(out.report.byEntity.IfcCovering).toBe(4);
 });
 
-it("writes a flex duct's insulation with its thickness and no straight shape, and says so", () => {
-  const flexRecords: BimElement[] = [
-    system("sys-supply", "supply_air", "duct"),
-    segment("flex-wrapped", "sys-supply", "duct", { shape: "round", diameter: 200 }, 0, {
-      end: { x: 1500, y: 600, z: 2500 },
-      flow: 150,
-      flex: { path: [{ x: 600, y: 0, z: 0 }, { x: 1100, y: 400, z: 0 }] },
-      insulation: { kind: "wrap", thicknessMm: 25.4, material: "fiberglass blanket" },
-    }),
-  ];
-  const flexOut = exportIfc({ model: syntheticModel(flexRecords), project: { id: PROJECT_ID, name: "Synthetic flex insulation" }, timeStamp: TIME_STAMP });
+describe("a flex duct's insulation follows its curve", () => {
+  const T = 25.4;
+  const R = 100;
+  const START = { x: 0, y: 0, z: 2500 };
+  const curve = { end: { x: 1500, y: 600, z: 2200 }, flex: { path: [{ x: 600, y: 0, z: 2500 }, { x: 1100, y: 400, z: 2400 }] } };
+  const shifted = (dy: number) => ({ end: { ...curve.end, y: curve.end.y + dy }, flex: { path: curve.flex.path.map((q) => ({ ...q, y: q.y + dy })) } });
+  const flexOut = exportIfc({
+    model: syntheticModel([
+      system("sys-supply", "supply_air", "duct"),
+      segment("flex-wrapped", "sys-supply", "duct", { shape: "round", diameter: 2 * R }, 0, { ...curve, flow: 150, insulation: { kind: "wrap", thicknessMm: T, material: "fiberglass blanket" } }),
+      segment("flex-lined", "sys-supply", "duct", { shape: "round", diameter: 2 * R }, 2000, { ...shifted(2000), flow: 150, insulation: { kind: "liner", thicknessMm: T } }),
+    ]),
+    project: { id: PROJECT_ID, name: "Synthetic flex insulation" },
+    timeStamp: TIME_STAMP,
+  });
   const flexFile = readStep(flexOut.text);
-  const [covering] = ofType(flexFile, "IFCCOVERING");
-  if (!covering) throw new Error("the wrapped flex duct has no covering");
-  expect(covering.args[6]).toEqual({ kind: "null" });
-  expect(flexOut.report.warnings.some((w) => w.startsWith("flex-wrapped: it is flex, so its insulation is in the file"))).toBe(true);
+  const at = (i: number): ReadEntity => {
+    const e = flexFile.entities.get(i);
+    if (!e) throw new Error(`no #${i}`);
+    return e;
+  };
+  type P = { readonly x: number; readonly y: number; readonly z: number };
+  /** A body's triangulated face set and its points, in its product's own frame. */
+  const faceSet = (product: ReadEntity): { readonly set: ReadEntity; readonly points: P[] } => {
+    const rep = at(refs(at(ref(product, 6)), 2)[0] ?? -1);
+    const set = at(refs(rep, 3)[0] ?? -1);
+    expect(set.type).toBe("IFCTRIANGULATEDFACESET");
+    const list = at(ref(set, 0)).args[0];
+    const points = (list?.kind === "list" ? list.items : []).map((p): P => {
+      const [x, y, z] = p.kind === "list" ? p.items.map((n) => (n.kind === "number" ? n.value : NaN)) : [];
+      return { x: x ?? NaN, y: y ?? NaN, z: z ?? NaN };
+    });
+    return { set, points };
+  };
+  const box = (pts: readonly P[]) => ({
+    min: { x: Math.min(...pts.map((p) => p.x)), y: Math.min(...pts.map((p) => p.y)), z: Math.min(...pts.map((p) => p.z)) },
+    max: { x: Math.max(...pts.map((p) => p.x)), y: Math.max(...pts.map((p) => p.y)), z: Math.max(...pts.map((p) => p.z)) },
+  });
+  /** The flex's own points (start, path, end): the body is drawn as a ring round each, and so is its insulation. */
+  const curvePoints = (dy: number): P[] => {
+    const { end, flex } = shifted(dy);
+    return [{ ...START, y: START.y + dy }, ...flex.path, end];
+  };
+  /** How far a point is from the nearer of its insulation's two faces, at whichever of the flex's points it rings. */
+  const offFaces = (p: P, dy: number, inner: number, outer: number): number =>
+    Math.min(...curvePoints(dy).map((c) => {
+      const r = Math.hypot(p.x - c.x, p.y - c.y, p.z - c.z);
+      return Math.min(Math.abs(r - inner), Math.abs(r - outer));
+    }));
+  const ductOf = (sid: string): ReadEntity => {
+    const guid = flexOut.report.globalIds[sid];
+    const e = ofType(flexFile, "IFCDUCTSEGMENT").find((x) => text(x, 0) === guid);
+    if (!e) throw new Error(`${sid} is not in the file`);
+    return e;
+  };
+  const coveringOf = (product: ReadEntity): ReadEntity => {
+    const rel = ofType(flexFile, "IFCRELCOVERSBLDGELEMENTS").find((r) => ref(r, 4) === product.id);
+    if (!rel) throw new Error("it has no covering");
+    return at(refs(rel, 5)[0] ?? -1);
+  };
+
+  it.each([
+    ["flex-wrapped", 0, R, R + T],
+    ["flex-lined", 2000, R - T, R],
+  ] as const)("%s: a closed tube along the curve, between its inside and its outside", (sid, dy, inner, outer) => {
+    const duct = ductOf(sid);
+    const wrap = faceSet(coveringOf(duct));
+    // Closed: an inside, an outside and both ends.
+    expect(wrap.set.args[2]).toEqual({ kind: "enum", value: "T" });
+    // Every point of it rings one of the flex's points at its inside or its outside radius (the file keeps 0.01 mm),
+    // and every one of the flex's points is ringed: it follows the curve, not a straight line from end to end.
+    expect(wrap.points.filter((p) => offFaces(p, dy, inner, outer) > 0.05)).toEqual([]);
+    for (const c of curvePoints(dy)) expect(wrap.points.filter((p) => Math.abs(Math.hypot(p.x - c.x, p.y - c.y, p.z - c.z) - outer) < 0.05).length).toBeGreaterThanOrEqual(32);
+    // A wrap encloses the flex's own body; a liner sits within it.
+    const body = box(faceSet(duct).points);
+    const ins = box(wrap.points);
+    const [big, small] = sid === "flex-wrapped" ? [ins, body] : [body, ins];
+    for (const k of ["x", "y", "z"] as const) {
+      expect(big.min[k]).toBeLessThanOrEqual(small.min[k] + 0.01);
+      expect(big.max[k]).toBeGreaterThanOrEqual(small.max[k] - 0.01);
+    }
+    // It runs the curve's length, not a straight piece from end to end.
+    expect(ins.max.x - ins.min.x).toBeGreaterThan(1500);
+    expect(ins.max.z - ins.min.z).toBeGreaterThan(300);
+  });
+
+  it("says nothing about a flex's insulation in the report when its shape is written", () => {
+    expect(flexOut.report.warnings.filter((w) => w.startsWith("flex-"))).toEqual([]);
+  });
+
+  it("writes no shape for a liner as thick as the flex is wide, and says so", () => {
+    const thick = exportIfc({
+      model: syntheticModel([system("sys-supply", "supply_air", "duct"), segment("flex-liner-thick", "sys-supply", "duct", { shape: "round", diameter: 2 * R }, 0, { ...curve, flow: 150, insulation: { kind: "liner", thicknessMm: R } })]),
+      project: { id: PROJECT_ID, name: "Synthetic flex insulation" },
+      timeStamp: TIME_STAMP,
+    });
+    const [covering] = ofType(readStep(thick.text), "IFCCOVERING");
+    expect(covering?.args[6]).toEqual({ kind: "null" });
+    expect(thick.report.warnings.some((w) => w.startsWith("flex-liner-thick: its insulation is in the file with its thickness but no shape"))).toBe(true);
+  });
 });
