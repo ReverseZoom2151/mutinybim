@@ -256,17 +256,25 @@ function stripEdgePunct(text: string): string {
   return text.replace(/^[\s"'.!?]+|[\s"'.!?]+$/g, "");
 }
 
+// A numeric assignment is not an explanation. This only counts against a
+// reason if it accompanies an explicit placeholder, not on its own.
+const BARE_OVERRIDE_OUTCOME = /^(.*?)(?:overrid(?:e|den)|set|changed?|updated?)\s+to\s+[+-]?\d+(?:[.,]\d+)*(?:\s+at\s+(?:the\s+)?[\p{L}]+(?:['’]s)?\s+request)?$/iu;
+
 function saysNoReason(reason: string): boolean {
   const bare = stripEdgePunct(reason.toLowerCase());
   if (bare.length === 0 || PLACEHOLDER_REASONS.has(bare)) return true;
-  const sentences = reason
-    .split(/(?:[.!?]+(?:\s+|$)|\n+)/)
+  const clauses = reason
+    .split(/(?:[.!?]+(?:\s+|$)|\n+|,\s+|[;—]|\s+-\s+)/)
     .map((s) => stripEdgePunct(s))
     .filter((s) => s.length > 0);
-  if (sentences.some((s) => SAYS_NO_REASON.some((p) => p.test(s)))) return true;
-  const last = sentences[sentences.length - 1];
-  const trailingClause = last ? stripEdgePunct(last.split(/[,;—]|\s+-\s+/).pop() ?? "") : "";
-  return trailingClause.length > 0 && SAYS_NO_REASON.some((p) => p.test(trailingClause));
+  const placeholder = (s: string) => PLACEHOLDER_REASONS.has(s.toLowerCase()) || SAYS_NO_REASON.some((p) => p.test(s));
+  return clauses.some(placeholder) && clauses.every((s) => {
+    if (placeholder(s)) return true;
+    // The label "Exit count" in "Exit count overridden to 2" isn't evidence.
+    // A fronted rationale such as "For the new seating plan, ..." is.
+    const outcome = BARE_OVERRIDE_OUTCOME.exec(s);
+    return outcome !== null && !/\b(?:because|due|following|for|per|since|to)\b/i.test(outcome[1] ?? "");
+  });
 }
 
 /**

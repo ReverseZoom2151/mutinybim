@@ -134,4 +134,16 @@ describe("an override needs a reason", () => {
     ).toEqual({ ok: true });
     expect(s.submit(override("Override to 2, no reason given."))).toMatchObject({ ok: false });
   });
+
+  it("looks at the whole rationale even when it contains a standalone no-reason statement", () => {
+    const s = session(floor(ID));
+    for (const reason of [
+      "No reason was given. Increase to 2 exits for the revised seating plan.",
+      "The revised seating plan needs a second exit, no reason given.",
+      "The revised seating plan needs a second exit. No reason was given.",
+    ]) expect(s.submit(override(reason))).toEqual({ ok: true });
+    expect(s.submit({ ...haikuDecision, reasoning: "No reason was given. The revised seating plan needs a second exit." })).toEqual({ ok: true });
+    expect(s.submit(override("No reason given. TBD."))).toMatchObject({ ok: false });
+    expect(s.submit(override("Override to 2, no reason given."))).toMatchObject({ ok: false });
+  });
 });
