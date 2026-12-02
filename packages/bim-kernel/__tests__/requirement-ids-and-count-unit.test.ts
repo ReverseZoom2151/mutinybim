@@ -77,4 +77,49 @@ describe("requirement ids and the count unit", () => {
   it("a guess that matches nothing keeps the plain refusal", () => {
     expect(refusal(model(), { type: "set_requirement_state", requirementId: "nothing.like.it", status: "verified", by: "K. Example" })).toBe("There is no requirement nothing.like.it on this model now; its rule may no longer apply");
   });
+
+  it("canonical rule ids take precedence over record-id aliases when both exist", () => {
+    let m = floor(ID);
+    m = run(m, {
+      type: "add_local_rule",
+      rule: {
+        ruleId: "foo",
+        title: "Foo limit",
+        summary: "Synthetic rule stored under element id rule:foo.",
+        discipline: "architecture",
+        citation,
+        applies: {},
+        appliesAt: { anchors: [{ kind: "space", id: "S102" }] },
+        reads: [],
+        parameters: { n: { value: 1, unit: "count" } },
+        produces: [{ key: "test.foo", anchor: "space", value: "{param.n}", unit: "count", compare: "at_least" }],
+        verification: { status: "draft" },
+      },
+    });
+    m = run(m, {
+      type: "add_local_rule",
+      rule: {
+        ruleId: "rule:foo",
+        title: "Colon-prefixed rule limit",
+        summary: "Synthetic rule whose canonical ruleId collides with rule:foo element id.",
+        discipline: "architecture",
+        citation,
+        applies: {},
+        appliesAt: { anchors: [{ kind: "space", id: "S104" }] },
+        reads: [],
+        parameters: { n: { value: 2, unit: "count" } },
+        produces: [{ key: "test.rule_foo", anchor: "space", value: "{param.n}", unit: "count", compare: "at_least" }],
+        verification: { status: "draft" },
+      },
+    });
+    const fooReq = "local:foo:test.foo:S102";
+    const ruleFooReq = "local:rule:foo:test.rule_foo:S104";
+    const whyIds = (node: Parameters<typeof why>[1]) => why(m, node).items.filter((i) => i.node.kind === "requirement").map((i) => i.node.id);
+    expect(whyIds({ kind: "rule", id: "rule:foo", provider: "local" })).toEqual([ruleFooReq]);
+    expect(whyIds({ kind: "rule", id: "rule:foo" })).toEqual([ruleFooReq]);
+    expect(dependsOn(m, { kind: "rule", id: "rule:foo", provider: "local" }).items.map((i) => i.node.id)).toEqual([ruleFooReq]);
+    expect(dependsOn(m, { kind: "rule", id: "rule:foo" }).items.map((i) => i.node.id)).toEqual([ruleFooReq]);
+    expect(whyIds({ kind: "rule", id: "foo", provider: "local" })).toEqual([fooReq]);
+    expect(whyIds({ kind: "element", id: "rule:foo" })).toEqual([fooReq]);
+  });
 });
