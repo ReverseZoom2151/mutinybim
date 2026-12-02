@@ -6,7 +6,7 @@ import { GLOBAL_PARTITION } from "../partition";
 import { draftElements, elementsOfKind } from "../store";
 import { asElementId, type BimElement, type ElementId, type ModelState } from "../types";
 import { checkRuleWords } from "./conformance";
-import { requirementById } from "./engine";
+import { anchorOfElementId, requirementById, requirementsAt } from "./engine";
 import { nameOf } from "./names";
 import { decisionImpactsFor, STORYBOOK_CHANGE_NOTE_KEY } from "./queries";
 import { determinationsWritable, isDeterminationRecord, readRuleRecord, requirementStatesWritable, rulesWritable } from "./records";
@@ -214,9 +214,10 @@ function recordDetermination(model: ModelState, c: Extract<GraphCommand, { type:
   const rid = asElementId(c.determinationId);
   if (existing(e, rid)) refuse("already_exists", `${c.determinationId} already exists; choose a new id for the determination`, [rid]);
   const subject = subjectOf(e, c.subject);
+  const where = subject.id ? nameOf(existing(e, asElementId(subject.id)), subject.id) : "the model";
+  guardDecisionThatOverrides(model, subject, c.key, c.reasoning, where);
   const d = determinationRecord(rid, bodyOf(subject, c.key, c, c.status ?? "recorded"));
   put(e, d, "determination");
-  const where = subject.id ? nameOf(existing(e, asElementId(subject.id)), subject.id) : "the model";
   e.summary.push(`Recorded ${c.key.replace(/[._]/g, " ")} for ${where}`);
   return done(e);
 }
@@ -231,11 +232,46 @@ function supersedeDetermination(model: ModelState, c: Extract<GraphCommand, { ty
   if (old.determination.status === "superseded") refuse("invalid_value", `${c.determinationId} was already replaced; supersede the one in force instead`, [oldId]);
   const nid = asElementId(c.newDeterminationId);
   if (existing(e, nid)) refuse("already_exists", `${c.newDeterminationId} already exists; choose a new id for the new determination`, [nid]);
+  const where = old.determination.subject.id ? nameOf(existing(e, asElementId(old.determination.subject.id)), old.determination.subject.id) : "the model";
+  guardDecisionThatOverrides(model, old.determination.subject, old.determination.key, c.reasoning, where);
   put(e, { ...old, determination: { ...old.determination, status: "superseded" } }, "determination");
   put(e, determinationRecord(nid, bodyOf(old.determination.subject, old.determination.key, c, "recorded", old.id)), "determination");
-  const where = old.determination.subject.id ? nameOf(existing(e, asElementId(old.determination.subject.id)), old.determination.subject.id) : "the model";
   e.summary.push(`Replaced the ${old.determination.key.replace(/[._]/g, " ")} determination for ${where}`);
   return done(e);
+}
+
+// ---------------------------------------------------------------- reasons
+
+/** Whole reasons that only stand in for one ("n/a", "TBD"), compared without case or end punctuation. */
+const PLACEHOLDER_REASONS: ReadonlySet<string> = new Set(["n/a", "na", "n.a", "none", "nil", "null", "tbd", "tba", "todo", "unknown", "no reason", "reason", "-", "--", "x"]);
+
+/** Sentences that say no reason was given ("No reason given.", "overridden without a reason"). */
+const SAYS_NO_REASON = [/\bno reasons?\s+(?:was\s+|is\s+|were\s+)?(?:given|provided|stated|supplied|offered)\b/i, /\bwithout\s+(?:a|any)\s+reasons?\b/i, /\breasons?\s+(?:was\s+|is\s+)?(?:not|never)\s+(?:given|provided|stated|supplied)\b/i];
+
+function saysNoReason(reason: string): boolean {
+  const bare = reason.toLowerCase().replace(/^[\s"'.!?]+|[\s"'.!?]+$/g, "");
+  return bare.length === 0 || PLACEHOLDER_REASONS.has(bare) || SAYS_NO_REASON.some((p) => p.test(reason));
+}
+
+/**
+ * An override (of a requirement, or by a decision under a requirement's own
+ * key) needs a reason in words: an empty one, a placeholder, or a sentence
+ * saying there is none is refused, and the refusal says what to write.
+ */
+function requireReason(reason: string, sayWhy: string): void {
+  const text = reason.trim();
+  if (text.length === 0) refuse("invalid_value", `${sayWhy}: a reason is required`);
+  if (!saysNoReason(text)) return;
+  const quoted = text.length > 80 ? `${text.slice(0, 77)}...` : text;
+  refuse("invalid_value", `${sayWhy}: a reason is required. "${quoted}" doesn't give one. Write the reason the person gave; if they gave none, ask them for it`);
+}
+
+/** A decision recorded under the key of a requirement its subject carries overrides that requirement: it needs a reason too. */
+function guardDecisionThatOverrides(model: ModelState, subject: DeterminationBody["subject"], key: string, reasoning: string, where: string): void {
+  const reqs = requirementsAt(model, anchorOfElementId(subject.id ?? null, model.elements)).filter((r) => r.key === key);
+  const req = reqs.find((r) => r.standing === "governing") ?? reqs[0];
+  if (!req) return;
+  requireReason(reasoning, `Recording ${key} for ${where} overrides the requirement ${req.title}, so say why`);
 }
 
 // ---------------------------------------------------------------- requirement states
@@ -267,7 +303,7 @@ function setRequirementState(model: ModelState, c: Extract<GraphCommand, { type:
   }
   if (!req) refuse("element_not_found", `There is no requirement ${c.requirementId} on this model now; its rule may no longer apply`);
   const reason = c.reason ?? "";
-  if ((c.status === "overridden" || c.status === "withdrawn") && reason.length === 0) refuse("invalid_value", `Say why you ${c.status === "overridden" ? "override" : "withdraw"} ${req.title}: a reason is required`);
+  if (c.status === "overridden" || c.status === "withdrawn") requireReason(reason, `Say why you ${c.status === "overridden" ? "override" : "withdraw"} ${req.title}`);
   if (c.status === "overridden" && c.value === undefined) refuse("invalid_value", `Give the value that replaces ${req.title}'s`);
   if (c.status !== "overridden" && c.value !== undefined) refuse("invalid_value", "Only an override carries a value");
   const body: RequirementStateBody = {
