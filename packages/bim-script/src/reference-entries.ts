@@ -1803,6 +1803,13 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
     topics: ["detail audit", "check detail", "overlap", "text collision", "legibility", "qa", "crop check"],
   },
   {
+    name: "plumbing.previewPipeGrade",
+    summary: "Rehearse the native pipe slope command with an explicit fixed end. Returns typed before/after model elevations, listed-bore inverts, and the changed IDs. Only stage:true adds an edit preview for approval.",
+    signature: "previewPipeGrade(ctx: ScriptContext, spec: PipeGradePreviewSpec): PipeGradePreview",
+    example: route(`    const pipe = routes.along(ctx, { level: "L1", domain: "pipe", size: routes.pipe(units.in(1), "copper"), system: { id: "sample-water", kind: "domestic_cold_water", name: "Sample water" }, height: units.ft(5), points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(10), y: units.ft(0) }] });\n    const grade = plumbing.previewPipeGrade(ctx, { segmentId: pipe.segment(1), slope: units.of("slope", 0.25, "in/ft"), fallToward: "end", fixedEnd: "end" });\n    ctx.report("Fixed end grade preview", grade);`),
+    topics: ["plumbing", "pipe slope", "pipe grade", "fixed end", "invert"],
+  },
+  {
     name: "plumbing.setSystemDesign",
     summary: "Configures design inputs on a pipe system via `set_system_design`: fuel gas (inlet pressure, allowable drop, `longest_length` vs `branch_length`, natural gas/propane, heating value), domestic water (static pressure, WS-1 `flowTest` curve, demand curve, fixed losses), DHWR (`dhwr` loop settings), storm (`rainfallInPerHr`), and drainage slopes/rules.",
     signature: "setSystemDesign(ctx: ScriptContext, systemRef: string, spec: PlumbingSystemDesignSpec): { readonly systemId: string }",

@@ -46,6 +46,8 @@ import type { PlacedPart, PlanPoint } from "./kit-building";
 import { routes, type RouteHandle, type RoutePoint } from "./kit-routes";
 import { levelOf } from "./levels";
 import { onWorking } from "./working";
+import { previewPipeGrade, type PipeGradePreview, type PipeGradePreviewSpec } from "./pipe-grade-preview";
+export type { PipeGradeFrame, PipeGradePreview, PipeGradePreviewSpec } from "./pipe-grade-preview";
 
 /**
  * `plumbing`: commercial & residential plumbing and fuel-gas scripting helpers.
@@ -1143,6 +1145,10 @@ function levelElevationMm(model: ModelState, levelId: string): number {
 // ------------------------------------------------------------------ public API
 
 export const plumbing = {
+  /** Rehearse the native slope command with an explicit downstream end and fixed end. */
+  previewPipeGrade(ctx: ScriptContext, spec: PipeGradePreviewSpec): PipeGradePreview {
+    return previewPipeGrade(ctx, spec);
+  },
   /**
    * Configures design parameters on a pipe system via `set_system_design`:
    * fuel gas (inlet pressure, allowable drop, longest vs branch length, natural gas / propane, heating value),
