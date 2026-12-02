@@ -122,5 +122,75 @@ describe("importIfc: inline items on a pipe come back on their pipe (#258, item 
       const plan = await planWith((s, inline) => ({ ...s, products: s.products.map((p) => (inline.has(p.sourceId) ? { ...p, ports: p.ports.slice(0, 1) } : p)) }));
       expect(fittingLine(plan)?.linked).toContainEqual({ reason: "it sits inline on a run, and the file joins only one of its faces to that run", count: 6 });
     });
+
+    it("when an extra unconnected third opening is present on the fitting", async () => {
+      const plan = await planWith((s, inline) => ({
+        ...s,
+        products: s.products.map((p) =>
+          inline.has(p.sourceId)
+            ? { ...p, ports: [...p.ports, { id: `${p.sourceId}:extra`, name: "c", position: null, flow: null, direction: null, size: null, connectedTo: [] }] }
+            : p,
+        ),
+      }));
+      expect(fittingLine(plan)?.linked).toContainEqual({ reason: "the file gives it more than two openings, and an inline item has two", count: 6 });
+    });
+
+    it("when two joins sit on one opening and the other opening is unjoined", async () => {
+      const plan = await planWith((s, inline) => ({
+        ...s,
+        products: s.products.map((p) => {
+          if (!inline.has(p.sourceId)) return p;
+          const [first, second] = p.ports;
+          if (!first || !second) return p;
+          return {
+            ...p,
+            ports: [
+              { ...first, connectedTo: [...first.connectedTo, ...second.connectedTo] },
+              { ...second, connectedTo: [] },
+            ],
+          };
+        }),
+      }));
+      expect(fittingLine(plan)?.linked).toContainEqual({ reason: "one of its openings joins more than one thing", count: 6 });
+    });
+
+    it("when resolved default length overflows the host pipe, leaving only the item linked so the pipe still lands", () => {
+      const m = new Log({ modelId: "short-takeout", revision: asRevision(0), elements: {}, connections: [], settings: DEFAULT_SETTINGS });
+      m.ok({ type: "create_level", levelId: "L1", name: "Level 1", elevationMm: 0 });
+      m.ok({
+        type: "route_run",
+        idPrefix: "cw",
+        levelId: "L1",
+        domain: "pipe",
+        size: { shape: "pipe", nominalMm: 25.4, material: "copper" },
+        elevationMm: 2400,
+        system: { id: "sys-cw", kind: "domestic_cold_water", name: "Domestic Cold Water" },
+        points: [{ x: 0, y: 0 }, { x: 1000, y: 0 }],
+      });
+      // Ball valve default laying length on 1 in copper is ~74 mm (half ~37 mm), so takeout_mm: 50 at 30 mm fits on export
+      // (faces at 5 and 55 mm) but its defaulted length would overflow the start of the pipe on import.
+      m.ok({
+        type: "place_run_accessory",
+        accessoryId: "val-1",
+        segmentId: "cw-s1",
+        family: "pipe.valve.ball",
+        atMm: 30,
+        params: { takeout_mm: 50 },
+      });
+      expect(validateModel(m.head)).toEqual([]);
+
+      const { plan, twin } = roundTrip(m.head);
+      expect(twin("val-1")).toBeUndefined();
+      expect(fittingLine(plan)?.linked).toContainEqual({ reason: "its default length doesn't fit on the run where the file places it", count: 1 });
+      const pipe = twin("cw-s1");
+      expect(pipe?.kind).toBe("run_segment");
+      if (pipe?.kind !== "run_segment") throw new Error("expected host pipe to convert");
+      expect(pipe.branches).toEqual([]);
+
+      const landed = landImport(empty(), plan.records);
+      expect(landed.dropped).toEqual([]);
+      expect(landed.model.elements[pipe.id]?.kind).toBe("run_segment");
+      expect(validateModel(landed.model)).toEqual([]);
+    });
   });
 });
