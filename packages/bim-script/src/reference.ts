@@ -1563,6 +1563,22 @@ export interface SiteCrs {
   }[];
 }
 export interface SurfaceElevationSpec { readonly x: Measure; readonly y: Measure; readonly surfaceId?: string }
+export interface SurveyControlSource {
+  readonly label: string; readonly crsCode: string; readonly horizontalDatum: string; readonly verticalDatum: string; readonly linearUnit: "m" | "ft" | "ftUS";
+}
+export type SurveyControlSpec = { readonly csv: string; readonly source: SurveyControlSource; readonly select: string } & (
+  { readonly mode?: "preview" } | { readonly mode: "stage"; readonly expectedReceipt: string });
+export interface SurveyControlComparison {
+  readonly status: "compared" | "not_checked"; readonly rowsRead: number; readonly checked: number;
+  readonly missingSavedPoint: number; readonly incompleteSavedPoint: number;
+  readonly rows: readonly { readonly id: string; readonly line: number; readonly horizontal: Measure; readonly vertical: Measure }[];
+  readonly maxHorizontal?: Measure; readonly maxVerticalMagnitude?: Measure;
+}
+export type SurveyControlResult = { readonly status: "refused"; readonly reason: string } | {
+  readonly status: "preview" | "staged"; readonly sourceHash: string; readonly source: SurveyControlSource; readonly receipt: string; readonly revision: number;
+  readonly selected: { readonly id: string; readonly line: number; readonly easting: Measure; readonly northing: Measure; readonly elevation: Measure };
+  readonly comparisons: SurveyControlComparison;
+};
 export interface SurfaceSample {
   readonly elevationMm: number; readonly surfaceId: string;
   readonly slope?: { readonly dx: number; readonly dy: number; readonly grade: number; readonly aspectDeg: number };

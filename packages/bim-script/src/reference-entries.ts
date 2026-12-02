@@ -1457,6 +1457,21 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
     topics: ["site", "crs", "datum", "read site", "benchmark", "civil"],
   },
   {
+    name: "building.surveyControlReceipt",
+    summary: "Review supplied control-point CSV against the saved site's exact CRS and both datums, using explicit m, ft or ftUS. Compares shared coordinates with complete native benchmarks of the same id, without fitting or changing a transform. The receipt pins the received text and site state. After review, mode 'stage' with that receipt appends one new native benchmark with its text hash and line number; the normal script approval is still required. No file is fetched, attached, or reprojected.",
+    signature: "surveyControlReceipt(ctx: ScriptContext, spec: SurveyControlSpec): SurveyControlResult",
+    example: layout(`    const source = { label: "Reviewed control list", crsCode: "LOCAL:SITE-1", horizontalDatum: "Site 1 Grid", verticalDatum: "Site 1 Level", linearUnit: "m" as const };
+    building.setSiteCrs(ctx, { ...source, benchmarks: [
+      { id: "CP-1", name: "Existing control", easting: units.m(124), northing: units.m(240), elevation: units.m(10) },
+    ] });
+    const intake = { source, csv: ["id,easting,northing,elevation", "CP-1,124.01,240,10.02", "CP-2,126,247,11.5"].join("\\n"), select: "CP-2" };
+    const review = building.surveyControlReceipt(ctx, intake);
+    ctx.report("Review control coordinates and residuals", review);
+    // On a real site, review the receipt before staging it. Approval still happens outside the script.
+    if (review.status === "preview") building.surveyControlReceipt(ctx, { ...intake, mode: "stage", expectedReceipt: review.receipt });`, '{ kinds: ["site"] }'),
+    topics: ["survey", "control points", "benchmark", "datum", "CSV", "alignment residual"],
+  },
+  {
     name: "building.surfaceElevation",
     summary: "Samples elevation and slope at plan coordinates `(x, y)` on registered terrain/grading surfaces (`null` outside coverage).",
     signature: "surfaceElevation(ctx: ScriptContext, spec: SurfaceElevationSpec): SurfaceSample | null",
