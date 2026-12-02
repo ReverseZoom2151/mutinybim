@@ -782,23 +782,6 @@ const EXISTING_LANDXML = `<?xml version="1.0"?>
         </Faces>
       </Definition>
     </Surface>
-    <Surface name="Proposed Pad">
-      <Definition surfType="TIN">
-        <Pnts>
-          <P id="1">0 0 100.0</P>
-          <P id="2">0 100 100.0</P>
-          <P id="3">80 100 100.0</P>
-          <P id="4">80 0 100.0</P>
-          <P id="5">40 50 100.0</P>
-        </Pnts>
-        <Faces>
-          <F>1 2 5</F>
-          <F>2 3 5</F>
-          <F>3 4 5</F>
-          <F>4 1 5</F>
-        </Faces>
-      </Definition>
-    </Surface>
   </Surfaces>
 </LandXML>`;
 
