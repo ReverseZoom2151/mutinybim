@@ -29,4 +29,6 @@ it.each(['light', 'dark'] as const)('preflights declared scope and reports an un
   expect(screen.getByText('uncovered')).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: 'PDF measurements' }))
   expect(screen.getByText(/No PDF underlays/)).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Compare PDF revisions' }))
+  expect(screen.getByText(/Pin two PDF revisions first/)).toBeTruthy()
 })
