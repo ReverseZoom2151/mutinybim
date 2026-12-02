@@ -155,4 +155,56 @@ describe("scripts never read a stored privateNote (#275)", () => {
     expect(out.report?.find((r) => r.label === "has")?.value).toBe(false);
     expect(out.report?.find((r) => r.label === "public")?.value).toBe("Centered over structural framing line.");
   });
+
+  it("stays fail-closed even if a script asks for includePrivateNotes: true on a default slice", async () => {
+    const model = fixtureModel();
+    const out = await run(
+      defineScript({
+        kind: "layout",
+        reads: READS,
+        parameters: {},
+        run(ctx) {
+          ctx.report("query", ctx.decisions.query({ elementIds: ["RTU-1"], includePrivateNotes: true }));
+          ctx.report("storybook", ctx.decisions.storybook({ elementIds: ["RTU-1"], includePrivateNotes: true }));
+          ctx.report("why", ctx.decisions.why("RTU-1", { includePrivateNotes: true }));
+          ctx.report("dependsOn", ctx.decisions.dependsOn("RTU-1", { includePrivateNotes: true }));
+        },
+      }),
+      model,
+    );
+    expect(JSON.stringify(out)).not.toContain(STORED_PRIVATE);
+  });
+
+  it("exposes stored privateNote across ctx.model and ctx.decisions when the host authorizes includePrivateNotes: true", async () => {
+    const model = fixtureModel();
+    const authorizedSlice = sliceModel(model, READS, [], FEATURES, {}, { includePrivateNotes: true });
+    expect(authorizedSlice.includePrivateNotes).toBe(true);
+    expect(JSON.stringify(authorizedSlice)).toContain(STORED_PRIVATE);
+
+    const def = defineScript({
+      kind: "layout",
+      reads: READS,
+      parameters: {},
+      run(ctx) {
+        const raw = ctx.model.get("DET-RTU-1") as unknown as { determination: Record<string, unknown> };
+        ctx.report("get", raw.determination.privateNote);
+        ctx.report("query", ctx.decisions.query({ elementIds: ["RTU-1"] })[0]?.privateNote);
+        ctx.report("queryPublicOnly", ctx.decisions.query({ elementIds: ["RTU-1"], includePrivateNotes: false })[0]?.privateNote ?? null);
+        ctx.report("storybook", ctx.decisions.storybook({ elementIds: ["RTU-1"] }).entries[0]?.privateNote);
+        ctx.report("storybookPublicOnly", ctx.decisions.storybook({ elementIds: ["RTU-1"], includePrivateNotes: false }).entries[0]?.privateNote ?? null);
+        ctx.report("why", ctx.decisions.why("RTU-1").storybook[0]?.privateNote);
+        ctx.report("dependsOn", ctx.decisions.dependsOn("RTU-1").decisions[0]?.privateNote);
+      },
+    });
+    const out = await runScript(def, { slice: authorizedSlice, values: {}, scriptHash: "private-notes-auth" });
+    if (out.kind !== "edits") throw new Error("expected edits");
+    const byLabel = (label: string) => out.report?.find((r) => r.label === label)?.value;
+    expect(byLabel("get")).toBe(STORED_PRIVATE);
+    expect(byLabel("query")).toBe(STORED_PRIVATE);
+    expect(byLabel("queryPublicOnly")).toBeNull();
+    expect(byLabel("storybook")).toBe(STORED_PRIVATE);
+    expect(byLabel("storybookPublicOnly")).toBeNull();
+    expect(byLabel("why")).toBe(STORED_PRIVATE);
+    expect(byLabel("dependsOn")).toBe(STORED_PRIVATE);
+  });
 });

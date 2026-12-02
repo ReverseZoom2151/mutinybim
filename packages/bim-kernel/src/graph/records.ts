@@ -124,10 +124,10 @@ export function publicDeterminationElement(el: DeterminationElement): Determinat
 }
 
 /**
- * The element as a script or an agent may read it: a determination, rule or
- * requirement state without its org-scoped `privateNote` (the same element
- * when it has none, or is another kind). The stored element keeps the note;
- * the host and the people who open the model read it there.
+ * Returns a determination, rule, or requirement state without its org-scoped
+ * `privateNote` (or the same element when it has none, or is another kind).
+ * Used by default (fail-closed) when building slices or public views unless
+ * a host explicitly authorizes `includePrivateNotes: true`.
  */
 export function withoutPrivateNote(el: BimElement): BimElement {
   const raw = el as unknown as Raw;

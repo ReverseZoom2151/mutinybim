@@ -22,14 +22,14 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`ctx.proposers`](#ctxproposers): The proposers the model's add-ons offer: devices placed by a code's spacing or coverage (electrical.receptacles, plumbing.cleanouts…), each with what it places on.
 - [`ctx.propose`](#ctxpropose): Runs a proposer on rooms: ghost placements, each with the requirement it meets and the code clause, and a summary that says whether the rooms pass.
 - [`ctx.acceptGhosts`](#ctxacceptghosts): Places the ghosts kept (all, or a filtered list) as one edit on their level, each type pinned from the starter library when the model lacks it.
-- [`ctx.note`](#ctxnote): Attaches a concise two-layer Storybook work note (`publicNote` rides on public outputs and is auto-recorded as an advisory `script.change_note` chapter when modifying the model; `privateNote` is saved on that change note, even in a run that also records or supersedes a decision; a run that saves no edits stops if given one; only the host and the people who open the model read a stored `privateNote`, never a script's reads or the agent's).
+- [`ctx.note`](#ctxnote): Attaches a concise two-layer Storybook work note (`publicNote` rides on public outputs and is auto-recorded as an advisory `script.change_note` chapter when modifying the model; `privateNote` is saved on that change note, even in a run that also records or supersedes a decision; a run that saves no edits stops if given one; stored `privateNote` fields stay omitted from script/read surfaces by default unless the host explicitly authorizes `includePrivateNotes: true`).
 - [`ctx.decisions`](#ctxdecisions): Typed decision-provenance & knowledge-graph helpers (`record`, `supersede`, `query`, `storybook`, `why`, `dependsOn`) for reading and recording engineering determinations in the model's Provenance Storybook.
-- [`ctx.decisions.storybook`](#ctxdecisionsstorybook): Progressive, token-bounded reader for the model's Provenance Storybook (public-safe, never exposes `privateNote`, capped at <= 25 chapters).
+- [`ctx.decisions.storybook`](#ctxdecisionsstorybook): Progressive, token-bounded reader for the model's Provenance Storybook (omits `privateNote` by default unless host authorized `includePrivateNotes: true`; capped at <= 25 chapters).
 - [`ctx.decisions.why`](#ctxdecisionswhy): Backward knowledge-graph query: explains why an element, system, space, zone, or determination exists by traversing requirements, rules, and matching Storybook chapters (bounded to <= 15 items).
 - [`ctx.decisions.dependsOn`](#ctxdecisionsdependson): Forward knowledge-graph blast-radius query: shows what requirements, governing determinations, linked detail views, and electrical/service links depend on an element, system, or proposed edit before you mutate it.
 - [`ctx.decisions.record`](#ctxdecisionsrecord): Records an engineering determination in the model's Provenance Storybook and knowledge graph (`record_determination`) and returns its deterministic id.
 - [`ctx.decisions.supersede`](#ctxdecisionssupersede): Supersedes an active determination (`supersede_determination`) with updated value, reasoning, and publicNote, authorizing edits to the governed system/element within the same script run.
-- [`ctx.decisions.query`](#ctxdecisionsquery): Queries active determinations, local rules, and requirement states matching element/system ids or keys (low-token summaries without `privateNote`).
+- [`ctx.decisions.query`](#ctxdecisionsquery): Queries active determinations, local rules, and requirement states matching element/system ids or keys (low-token summaries; omits `privateNote` by default unless host authorized `includePrivateNotes: true`).
 
 ## ctx.model
 
@@ -489,7 +489,7 @@ export default defineScript({
 
 ## ctx.note
 
-Attaches a concise two-layer Storybook work note (`publicNote` rides on public outputs and is auto-recorded as an advisory `script.change_note` chapter when modifying the model; `privateNote` is saved on that change note, even in a run that also records or supersedes a decision; a run that saves no edits stops if given one; only the host and the people who open the model read a stored `privateNote`, never a script's reads or the agent's). Required on mutating scripts when `strictProvenance` is enabled unless calling `ctx.decisions.record` or `supersede`.
+Attaches a concise two-layer Storybook work note (`publicNote` rides on public outputs and is auto-recorded as an advisory `script.change_note` chapter when modifying the model; `privateNote` is saved on that change note, even in a run that also records or supersedes a decision; a run that saves no edits stops if given one; stored `privateNote` fields stay omitted from script/read surfaces by default unless the host explicitly authorizes `includePrivateNotes: true`). Required on mutating scripts when `strictProvenance` is enabled unless calling `ctx.decisions.record` or `supersede`.
 
 ```ts
 note(notes: { publicNote?: string; privateNote?: string }): void
@@ -543,10 +543,10 @@ export default defineScript({
 
 ## ctx.decisions.storybook
 
-Progressive, token-bounded reader for the model's Provenance Storybook (public-safe, never exposes `privateNote`, capped at <= 25 chapters). Filter by `subjectId`, `elementIds`, or `key` to drill down incrementally from `bim_model_summary.provenance`.
+Progressive, token-bounded reader for the model's Provenance Storybook (omits `privateNote` by default unless host authorized `includePrivateNotes: true`; capped at <= 25 chapters). Filter by `subjectId`, `elementIds`, or `key` to drill down incrementally from `bim_model_summary.provenance`.
 
 ```ts
-decisions.storybook(filter?: { subjectId?: string; elementIds?: readonly string[]; key?: string; includeSuperseded?: boolean; includePublicNotes?: boolean; limit?: number }): StorybookIndex
+decisions.storybook(filter?: { subjectId?: string; elementIds?: readonly string[]; key?: string; includeSuperseded?: boolean; includePublicNotes?: boolean; includePrivateNotes?: boolean; limit?: number }): StorybookIndex
 ```
 
 Topics: storybook, provenance, decisions, incremental context, design basis, history
@@ -570,10 +570,10 @@ export default defineScript({
 
 ## ctx.decisions.why
 
-Backward knowledge-graph query: explains why an element, system, space, zone, or determination exists by traversing requirements, rules, and matching Storybook chapters (bounded to <= 15 items). For an element it lists the requirements of its space and its own, plus the model-wide ones it counts toward or whose rule names one of its classes.
+Backward knowledge-graph query: explains why an element, system, space, zone, or determination exists by traversing requirements, rules, and matching Storybook chapters (bounded to <= 15 items). For an element it lists the requirements of its space and its own, plus the model-wide ones it counts toward or whose rule names one of its classes. A requirement item's `node.id` is the id `set_requirement_state` takes; a rule's record id (`rule:<ruleId>`) answers with the requirements its rule makes. The target must be in the script's reads (add `space` to `reads.kinds` to ask about a room).
 
 ```ts
-decisions.why(target: string | NodeRef, opts?: { limit?: number }): ScriptWhyResult
+decisions.why(target: string | NodeRef, opts?: { limit?: number; includePrivateNotes?: boolean }): ScriptWhyResult
 ```
 
 Topics: knowledge graph, why, provenance, requirements graph, storybook, traceability
@@ -600,7 +600,7 @@ export default defineScript({
 Forward knowledge-graph blast-radius query: shows what requirements, governing determinations, linked detail views, and electrical/service links depend on an element, system, or proposed edit before you mutate it.
 
 ```ts
-decisions.dependsOn(target: string | NodeRef | ProposedEdit, opts?: { limit?: number }): ScriptDependsOnResult
+decisions.dependsOn(target: string | NodeRef | ProposedEdit, opts?: { limit?: number; includePrivateNotes?: boolean }): ScriptDependsOnResult
 ```
 
 Topics: knowledge graph, dependsOn, blast radius, impact analysis, stale details, provenance
@@ -679,7 +679,7 @@ export default defineScript({
 
 ## ctx.decisions.query
 
-Queries active determinations, local rules, and requirement states matching element/system ids or keys (low-token summaries without `privateNote`).
+Queries active determinations, local rules, and requirement states matching element/system ids or keys (low-token summaries; omits `privateNote` by default unless host authorized `includePrivateNotes: true`).
 
 ```ts
 decisions.query(filter?: DecisionQueryFilter): readonly DecisionImpactSummary[]

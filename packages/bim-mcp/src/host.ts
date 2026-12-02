@@ -179,6 +179,12 @@ export interface ScriptToolHost {
   drawingEngine?(): Promise<void>;
   /** Optional host-side rasterizer for `ctx.render` / `markups.renderSheet` requests (attaches PNG image blocks to `bim_run_script` responses). */
   readonly renderImages?: ScriptImageRenderer;
+  /**
+   * Host-controlled opt-in: return true only when the host verified the caller
+   * (and agent acting on their behalf) is authorized to read org/team-scoped
+   * `privateNote` fields in script slices. Fail-closed: absent or false strips `privateNote`.
+   */
+  includePrivateNotes?(extra: unknown, projectId: string): boolean | Promise<boolean>;
   now?(): Date;
 }
 
@@ -197,6 +203,12 @@ export interface ReadExtensions {
   classRegistry?(extra: unknown, projectId: string): Promise<{ readonly registry: Registry; readonly warning?: string }>;
   /** The host's requirements, bound while `why` / `if_removed` ask; default the model's own. */
   requirements?(extra: unknown, projectId: string): Promise<RequirementsBinding>;
+  /**
+   * Host-controlled opt-in: return true only when the caller (and agent acting on
+   * their behalf) is authorized to read org/team-scoped `privateNote` fields in
+   * core read/search tool responses (default `false`, fail-closed).
+   */
+  includePrivateNotes?(extra: unknown, projectId: string): boolean | Promise<boolean>;
 }
 
 /** What the read tools need from a host. */

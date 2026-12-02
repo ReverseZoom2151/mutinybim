@@ -56,6 +56,22 @@ export interface ModelSlice {
   readonly calcs?: readonly string[];
   /** Every element and connection of this snapshot was sent. Older slices omit this proof. */
   readonly complete?: true;
+  /**
+   * Host-controlled opt-in: true only when the host verified that the caller
+   * (and agent acting on their behalf) is authorized to read org/team-scoped
+   * `privateNote` fields. Absent/false (default, fail-closed) strips `privateNote`.
+   */
+  readonly includePrivateNotes?: boolean;
+}
+
+/** Options controlling how `sliceModel` builds a script's model slice. */
+export interface SliceModelOptions {
+  /**
+   * Host-controlled opt-in to keep org/team-scoped `privateNote` fields in the
+   * slice for authorized internal users and agents acting on their behalf
+   * (default `false`, fail-closed).
+   */
+  readonly includePrivateNotes?: boolean;
 }
 
 /** The calculation registry scripts run (pure: no files, no network). */
@@ -102,6 +118,7 @@ export const modelSliceSchema = z.object({
     .optional(),
   calcs: z.array(z.string().min(1).max(120)).max(50).optional(),
   complete: z.literal(true).optional(),
+  includePrivateNotes: z.boolean().optional(),
 });
 
 export class ScriptReadError extends Error {
@@ -158,8 +175,22 @@ export function calcReadIssue(slice: ModelSlice, calc: Pick<CalcInfo, "id" | "mo
  * The slice of `model` that `reads` names (one pass over the elements). A
  * model-reading calc in `reads.calc` adds every element of the kinds it
  * declares, or the whole model when it declares none.
+ *
+ * By default (`options.includePrivateNotes` omitted or `false`, fail-closed),
+ * org/team-scoped `privateNote` fields are stripped from determinations, rules,
+ * and requirement states. Pass `{ includePrivateNotes: true }` only when the
+ * host has verified the caller (and agent acting on their behalf) is authorized
+ * to read internal notes.
  */
-export function sliceModel(model: ModelState, reads: ScriptReads, selection: readonly string[] = [], features: readonly string[] = [], library: Readonly<Record<string, PartTypeDefinition>> = {}): ModelSlice {
+export function sliceModel(
+  model: ModelState,
+  reads: ScriptReads,
+  selection: readonly string[] = [],
+  features: readonly string[] = [],
+  library: Readonly<Record<string, PartTypeDefinition>> = {},
+  options: SliceModelOptions = {},
+): ModelSlice {
+  const includePrivateNotes = options.includePrivateNotes === true;
   const ids = new Set<string>(reads.ids === "selection" ? selection : (reads.ids ?? []));
   const calcs = modelCalcs(model, reads);
   const whole = calcs.some((c) => c.modelKinds === undefined);
@@ -172,33 +203,37 @@ export function sliceModel(model: ModelState, reads: ScriptReads, selection: rea
     modelElementCount++;
     if (whole || calcKinds.has(el.kind) || inReads(el, reads, ids)) elements[id] = el;
   }
-  // Auto-hydrate referenced `part_type` elements whenever parts or run elements are in the slice,
-  // so kernel edits (`resize_stretch`, `set_pipe_sizes`, `place_run_accessory`, etc.) never fail
-  // with "Element <partTypeId> does not exist" just because the caller omitted `"part_type"`.
+  // Auto-hydrate referenced `part` instances, `part_type` definitions, and `service_link`s whenever
+  // parts or run elements are in the slice, so kernel edits (`resize_stretch`, `set_pipe_sizes`,
+  // `set_run_insulation`, `place_run_accessory`, etc.) never fail with missing part/type/link errors
+  // just because the caller omitted `"part"` or `"part_type"`.
   const hydratePartTypes =
     reads.kinds?.includes("part") ||
     reads.kinds?.includes("run_segment") ||
     reads.kinds?.includes("run_fitting") ||
-    Object.values(elements).some((e) => e.kind === "part");
+    Object.values(elements).some((e) => e.kind === "part" || e.kind === "run_segment" || e.kind === "run_fitting");
   if (hydratePartTypes) {
-    const addTypeOf = (partId: string) => {
+    const addPartAndDeps = (partId: string, includeInstance: boolean) => {
       const part = model.elements[partId];
       if (part?.kind !== "part") return;
+      if (includeInstance && !elements[part.id]) elements[part.id] = part;
       const pt = model.elements[part.typeId];
       if (pt?.kind === "part_type" && !elements[pt.id]) elements[pt.id] = pt;
-    };
-    for (const el of Object.values(elements)) {
-      if (el.kind === "part") {
-        addTypeOf(el.id);
-        for (const linkId of Object.values(el.served ?? {})) {
+      if (includeInstance || elements[part.id]) {
+        for (const linkId of Object.values(part.served ?? {})) {
           const link = model.elements[linkId];
           if (link?.kind === "service_link" && !elements[link.id]) elements[link.id] = link;
         }
+      }
+    };
+    for (const el of Object.values(elements)) {
+      if (el.kind === "part") {
+        addPartAndDeps(el.id, false);
       } else if (el.kind === "run_segment") {
-        if (el.links.start) addTypeOf(el.links.start.elementId);
-        if (el.links.end) addTypeOf(el.links.end.elementId);
+        if (el.links.start) addPartAndDeps(el.links.start.elementId, true);
+        if (el.links.end) addPartAndDeps(el.links.end.elementId, true);
       } else if (el.kind === "run_fitting") {
-        for (const p of el.ports) if (p.link) addTypeOf(p.link.elementId);
+        for (const p of el.ports) if (p.link) addPartAndDeps(p.link.elementId, true);
       }
     }
   }
@@ -208,6 +243,14 @@ export function sliceModel(model: ModelState, reads: ScriptReads, selection: rea
     if (!("systemId" in el) || typeof el.systemId !== "string" || elements[el.systemId]) continue;
     const system = model.elements[el.systemId];
     if (system?.kind === "mep_system") elements[system.id] = system;
+  }
+  // Runs and linked parts in the slice bring their level too, so an edit on them isn't refused for
+  // an open "on level L1, which does not exist" issue the slice made up (MutinyBench ED-13: the
+  // script read only mep_system, run_segment and run_fitting).
+  for (const el of Object.values(elements)) {
+    if ((el.kind !== "run_segment" && el.kind !== "run_fitting" && el.kind !== "part") || !("levelId" in el) || typeof el.levelId !== "string" || elements[el.levelId]) continue;
+    const level = model.elements[el.levelId];
+    if (level?.kind === "level") elements[level.id] = level;
   }
   // Always hydrate model-level Code Study / jurisdiction determinations (so calcs honor adopted
   // editions automatically) plus active determinations anchored to elements or systems already
@@ -228,11 +271,13 @@ export function sliceModel(model: ModelState, reads: ScriptReads, selection: rea
       elements[el.id] = el;
     }
   }
-  // A decision's, rule's or requirement state's `privateNote` is org-scoped: the host and the people
-  // who open the model read it there; a script (and through it the agent) never does (#275).
-  for (const id in elements) {
-    const el = elements[id];
-    if (el) elements[id] = withoutPrivateNote(el);
+  // Strip org/team-scoped `privateNote` by default (fail-closed) unless the host explicitly
+  // authorized internal notes for this caller/agent via `options.includePrivateNotes: true` (#275).
+  if (!includePrivateNotes) {
+    for (const id in elements) {
+      const el = elements[id];
+      if (el) elements[id] = withoutPrivateNote(el);
+    }
   }
   const connections = whole ? [...model.connections] : model.connections.filter((c) => elements[c.a.elementId] !== undefined && elements[c.b.elementId] !== undefined);
   const partLibrary: Record<string, PartTypeDefinition> = {};
@@ -256,6 +301,7 @@ export function sliceModel(model: ModelState, reads: ScriptReads, selection: rea
     ...(Object.keys(partLibrary).length > 0 ? { partLibrary } : {}),
     ...(calcs.length > 0 ? { calcs: calcs.map((c) => c.id) } : {}),
     ...(Object.keys(elements).length === modelElementCount && connections.length === model.connections.length ? { complete: true } : {}),
+    ...(includePrivateNotes ? { includePrivateNotes: true } : {}),
   };
 }
 

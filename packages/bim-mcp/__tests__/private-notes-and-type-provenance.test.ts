@@ -47,11 +47,11 @@ ${body}
   };
 }
 
-async function openShowcase() {
+async function openShowcase(opts: { readonly includePrivateNotes?: boolean } = {}) {
   const models = startInMemoryModelServer();
   const showcase = createShowcaseDemoModel();
   await models.seed(showcase);
-  const host = createLocalHost({ server: models, repoRoot: process.cwd(), approve: "auto" });
+  const host = createLocalHost({ server: models, repoRoot: process.cwd(), approve: "auto", ...(opts.includePrivateNotes ? { includePrivateNotes: true } : {}) });
   const server = createBimToolServer({ host, schemas: LOCAL_SCHEMAS, runsWhere: LOCAL_RUNS_WHERE });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   const client = new Client({ name: "private-notes-test", version: "1.0.0" });
@@ -128,6 +128,30 @@ describe("#275 private notes and strict provenance through the core tools", () =
       const head = await env.models.head(env.modelId);
       const rpz = head?.elements["det-rpz-selection"];
       expect(rpz?.kind === "determination" ? rpz.determination.privateNote : undefined).toContain(RPZ_PRIVATE);
+    } finally {
+      await env.close();
+    }
+  });
+
+  it("exposes stored privateNote to authorized scripts and core reads when the host opts in via includePrivateNotes: true", async () => {
+    const env = await openShowcase({ includePrivateNotes: true });
+    try {
+      const { text: runText, body: run } = await callJson(env.client, "bim_run_script", {
+        model_id: env.modelId,
+        script: layoutScript(`    const raw: any = ctx.model.get("det-rpz-selection");
+    ctx.report("get", raw.determination.privateNote ?? null);
+    ctx.report("storybook", ctx.decisions.storybook({ elementIds: ["rpz-1"] }).entries[0]?.privateNote ?? null);
+    ctx.report("query", ctx.decisions.query({ elementIds: ["rpz-1"] })[0]?.privateNote ?? null);`),
+      });
+      expect(run.status).toBe("reported");
+      expect(runText).toContain(RPZ_PRIVATE);
+      const reports = run.report as Array<{ label: string; value: unknown }>;
+      expect(String(reports.find((r) => r.label === "get")?.value)).toContain(RPZ_PRIVATE);
+      expect(String(reports.find((r) => r.label === "storybook")?.value)).toContain(RPZ_PRIVATE);
+      expect(String(reports.find((r) => r.label === "query")?.value)).toContain(RPZ_PRIVATE);
+
+      const { text: summaryText } = await callJson(env.client, "bim_model_summary", { model_id: env.modelId });
+      expect(summaryText).toContain("Internal QA:");
     } finally {
       await env.close();
     }
