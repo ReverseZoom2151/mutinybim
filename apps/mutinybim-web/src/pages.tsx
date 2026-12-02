@@ -362,7 +362,7 @@ export function invitationPage(user: UserRow, view: { readonly state: "open"; re
           <CardTitle className="text-2xl">Confirm your email first</CardTitle>
           <CardDescription>
             {view.mail
-              ? `Invitations open for a confirmed address. In Settings, send a confirmation link to ${user.email}, open it, then open this invitation again.`
+              ? `Invitations open for a confirmed address. Check ${user.email} for a confirmation link, or send a new one in Settings. Confirm your email, then open this invitation again.`
               : `Invitations open for a confirmed address, and ${user.email} isn't confirmed yet. This server sends no email, so ask whoever runs this server to confirm it, or link a sign-in provider that vouches for it in Settings.`}
           </CardDescription>
         </CardHeader>
@@ -1010,9 +1010,11 @@ export function sharePage(config: WebConfig, user: UserRow, model: ModelRow, sha
       <Card>
         <CardHeader>
           <CardTitle>Invite someone</CardTitle>
-          <CardDescription>“Can edit” lets them change the model, make branches and save versions. A personal “View only” share can coexist with edit access through a team.</CardDescription>
+          <CardDescription>{user.email_confirmed_at
+            ? "“Can edit” lets them change the model, make branches and save versions. A personal “View only” share can coexist with edit access through a team."
+            : "Confirm your email before sending invitations."}</CardDescription>
         </CardHeader>
-        <form method="post" action={`/models/${model.id}/share`} className="flex flex-wrap items-end gap-2">
+        {user.email_confirmed_at ? <form method="post" action={`/models/${model.id}/share`} className="flex flex-wrap items-end gap-2">
           <Field className="min-w-60 flex-1">
             <Label htmlFor="share-email">Their email</Label>
             <Input id="share-email" name="email" type="email" required defaultValue={options.email ?? ""} placeholder="colleague@example.com" />
@@ -1027,7 +1029,7 @@ export function sharePage(config: WebConfig, user: UserRow, model: ModelRow, sha
           <Button type="submit" size="lg">
             Invite
           </Button>
-        </form>
+        </form> : <CardContent><Button asChild><a href="/settings">Go to Settings</a></Button></CardContent>}
       </Card>
       {options.offer ? (
         <Card>
