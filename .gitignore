@@ -12,3 +12,4 @@ dist/
 .perf-results/
 .fixtures-cache/
 mutinybim-examples/
+.mutinybench/
