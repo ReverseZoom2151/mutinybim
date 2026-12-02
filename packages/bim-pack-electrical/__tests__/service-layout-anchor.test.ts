@@ -78,7 +78,7 @@ describe("service layout anchor", () => {
     const p = planServiceLayout(b.head, { levelId: "lvl-1", roomId: "rm-closet", ...REQUEST });
     if (!p.ok) throw new Error(p.reason);
     expect(p.notes.some((n) => /runs past the east wall/.test(n))).toBe(true);
-    expect(p.notes.some((n) => /less than 3 ft of working space/.test(n))).toBe(true);
+    expect(p.notes.some((n) => /less than 3'-0" of working space/.test(n))).toBe(true);
   });
 
   it("starts the lineup at a picked point, which wins over a room", () => {

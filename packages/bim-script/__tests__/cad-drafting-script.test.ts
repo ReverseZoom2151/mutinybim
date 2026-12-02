@@ -71,7 +71,7 @@ describe("CAD drafting scripting API", () => {
   it("exposes DRAFTING_CAD_STANDARDS_FEATURE in PROTOCOL_FEATURES and full drafting namespace in kitDeclarations + reference", () => {
     expect(FEATURES).toContain(DRAFTING_CAD_STANDARDS_FEATURE);
     const dts = kitDeclarations();
-    expect(dts).toContain("export declare const drafting:");
+    expect(dts).toContain("export const drafting:");
     for (const fn of [
       "drafting.view",
       "drafting.fitCrop",

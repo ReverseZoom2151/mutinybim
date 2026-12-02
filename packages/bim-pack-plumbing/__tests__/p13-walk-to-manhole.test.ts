@@ -70,7 +70,7 @@ describe("p13-walk-to-manhole", () => {
     const r = outfallWalk(s.model(), first);
     const low = s.segments[s.segments.length - 1];
     expect(r.findings).toEqual([
-      { code: "below_invert", message: "Building sewer reaches MH-1 0.4 ft below its invert: it can't drain by gravity", selectIds: [low], fix: { label: "Add an ejector here", places: "ejector", at: low } },
+      { code: "below_invert", message: `Building sewer reaches MH-1 0'-4 13/16" below its invert: it can't drain by gravity`, selectIds: [low], fix: { label: "Add an ejector here", places: "ejector", at: low } },
     ]);
   });
 

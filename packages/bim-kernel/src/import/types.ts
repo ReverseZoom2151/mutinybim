@@ -177,6 +177,11 @@ export interface ImportProduct {
    * exporter wrote says it for a beam). Absent: the file doesn't say.
    */
   readonly lineFace?: VerticalJustification;
+  /**
+   * The class the file says it is, in this model's own words (a file this exporter wrote says it for an element
+   * that names its class). Absent: the file doesn't say.
+   */
+  readonly statedClassId?: string;
   /** Property and quantity sets, by set name then property name. */
   readonly properties: Readonly<Record<string, Readonly<Record<string, ParamValue>>>>;
   /**

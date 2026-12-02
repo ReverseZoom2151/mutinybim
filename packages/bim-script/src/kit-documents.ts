@@ -51,8 +51,11 @@ import {
   type Aabb3,
   type AutoTagCategory,
   type Command,
+  type CategoryOverrides,
   type CropBox3d,
   type DetailLevel,
+  type Discipline,
+  type ElementId,
   type LinkedDetailElementRef,
   type LinkedDetailRef,
   type DiagramHints,
@@ -71,7 +74,9 @@ import {
   type ViewElement,
   type ViewProjection,
   type ViewTemplateElement,
+  type ViewCategory,
   type ViewTemplateLockKey,
+  type ViewTopRef,
   type ViewType,
   type ViewportTitle,
   type VisualStyle,
@@ -1021,6 +1026,51 @@ export interface SheetLayoutInspection {
   readonly outOfBounds: readonly { readonly id: string; readonly reason: string }[];
 }
 
+/** One view template in the model (`documents.viewTemplates`): what it controls and the views bound to it. */
+export interface ViewTemplateSummary {
+  readonly id: ElementId;
+  readonly name: string;
+  readonly description: string | null;
+  /** View types it applies to; empty: any. */
+  readonly viewTypes: readonly ViewType[];
+  readonly locks: readonly ViewTemplateLockKey[];
+  readonly sourceLibraryId: string | null;
+  readonly boundViewIds: readonly ElementId[];
+}
+
+/** A view's effective settings after its view template (`documents.viewSettings`). `null`: not set. Heights in mm. */
+export interface ViewSettingsReport {
+  readonly id: ElementId;
+  readonly name: string;
+  readonly viewType: ViewType;
+  readonly viewTemplateId: ElementId | null;
+  readonly viewTemplateName: string | null;
+  readonly lockedGroups: readonly ViewTemplateLockKey[];
+  readonly level: string | null;
+  readonly discipline: Discipline | null;
+  readonly scale: number | null;
+  readonly browserGroup: string | null;
+  readonly sortOrder: number | null;
+  readonly viewRange: {
+    readonly viewTopRef: ViewTopRef | null;
+    readonly viewTopMm: number | null;
+    readonly cutHeightMm: number | null;
+    readonly viewBottomMm: number | null;
+    readonly viewDepthMm: number | null;
+    readonly effectiveLowMm: number | null;
+    readonly effectiveHighMm: number | null;
+    readonly autoTopDescription: string | null;
+  };
+  readonly detailLevel: DetailLevel | null;
+  readonly visualStyle: VisualStyle | null;
+  readonly hiddenCategories: readonly ViewCategory[];
+  readonly hiddenElementIds: readonly string[];
+  readonly categoryOverrides: CategoryOverrides;
+}
+
+/** One standard general-notes set (`documents.listStandardNoteSets`). */
+export type StandardNoteSetSummary = ReturnType<typeof listStandardNoteSets>[number];
+
 function resolveSheetElement(model: ModelState, sheetRef: string): Extract<ModelState["elements"][string], { kind: "sheet" }> {
   const trimmed = sheetRef.trim();
   const direct = model.elements[trimmed];
@@ -1362,7 +1412,7 @@ export const documents = {
     }
   },
   /** Lists all active view templates in the model along with their locked groups and bound views. */
-  viewTemplates(ctx: ScriptContext) {
+  viewTemplates(ctx: ScriptContext): readonly ViewTemplateSummary[] {
     return onWorking(ctx, "documents.viewTemplates", (m) => {
       const views = Object.values(m.elements).filter((e): e is ViewElement => e.kind === "view" && !e.deleted);
       return Object.values(m.elements)
@@ -1380,7 +1430,7 @@ export const documents = {
     });
   },
   /** Inspects a view's effective settings (resolved through any bound `view_template`, including view range in mm, locked groups, browser group/sortOrder, and overrides). */
-  viewSettings(ctx: ScriptContext, viewRef: string) {
+  viewSettings(ctx: ScriptContext, viewRef: string): ViewSettingsReport {
     return onWorking(ctx, "documents.viewSettings", (m) => {
       const v = viewIn(m, viewRef, "view");
       const resolved = resolveViewProps(m.elements, v);
@@ -2177,7 +2227,7 @@ export const documents = {
     ctx.edit({ type: "set_element_values", elementIds: [...elementIds], values: { [KEYNOTE_FIELD]: key } });
   },
   /** Lists the reusable standard general-notes & specification sets available by discipline so scripts never rewrite boilerplate from scratch. */
-  listStandardNoteSets(discipline?: string) {
+  listStandardNoteSets(discipline?: string): readonly StandardNoteSetSummary[] {
     return listStandardNoteSets(discipline);
   },
   /** Places a formatted, code-grounded standard general-notes block from the reusable library onto a sheet or view. */

@@ -10,6 +10,7 @@ import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { KIT_ENTRIES, KIT_RECIPES, nearCommandNames, nearTopicNames, searchReference, type ReferenceHit } from "../src/reference";
 
 const names = (hits: readonly ReferenceHit[]) => hits.map((h) => h.name);
+const CAP_RECIPE = "Cap an open duct or pipe end";
 const summaryOf = (hit: ReferenceHit | undefined) => (hit && "summary" in hit ? hit.summary : "");
 const optionsOf =(hits: readonly ReferenceHit[], name: string) => {
   const hit = hits.find((h) => h.name === name);
@@ -21,15 +22,16 @@ describe("reference-finds-options", () => {
 
   it('"cap" finds the capEnd option on routes.along and route_run, and says which option matched', () => {
     const hits = searchReference("cap");
-    expect(names(hits)[0]).toBe("routes.along");
+    // The cap recipe (it points at routes.along's capEnd) may lead; routes.along comes next.
+    expect(names(hits).filter((n) => n !== CAP_RECIPE)[0]).toBe("routes.along");
     expect(optionsOf(hits, "routes.along")).toContain("capEnd");
     expect(optionsOf(hits, "route_run")).toEqual(["capEnd"]);
     expect(summaryOf(hits.find((h) => h.name === "route_run"))).toContain("takes capEnd");
   });
 
-  it('"end cap" and "capEnd" put routes.along first', () => {
-    expect(names(searchReference("end cap"))[0]).toBe("routes.along");
-    expect(names(searchReference("capEnd"))[0]).toBe("routes.along");
+  it('"end cap" and "capEnd" put routes.along first, after the cap recipe', () => {
+    expect(names(searchReference("end cap")).filter((n) => n !== CAP_RECIPE)[0]).toBe("routes.along");
+    expect(names(searchReference("capEnd")).filter((n) => n !== CAP_RECIPE)[0]).toBe("routes.along");
   });
 
   it('"mark" finds set_parameters, the command whose mark field sets a part\'s mark', () => {
