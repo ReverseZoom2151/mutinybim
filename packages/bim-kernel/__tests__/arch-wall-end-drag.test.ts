@@ -81,7 +81,7 @@ describe("arch drag one wall end", () => {
 
   it("refuses a too-short wall, a no-op, and a kind with no line, in plain words", () => {
     const m = room();
-    expect(m.refused({ type: "move_line_end", elementId: "w-1", end: "end", to: { x: 50, y: 0 } })).toMatch(/shorter than 100 mm/);
+    expect(m.refused({ type: "move_line_end", elementId: "w-1", end: "end", to: { x: 50, y: 0 } })).toMatch(/shorter than 0'-3 15\/16"/);
     expect(m.refused({ type: "move_line_end", elementId: "w-1", end: "end", to: { x: 6000, y: 0 } })).toMatch(/already there/);
     expect(m.refused({ type: "move_line_end", elementId: "L1", end: "end", to: { x: 1, y: 1 } })).toMatch(/isn't drawn on a line/);
   });

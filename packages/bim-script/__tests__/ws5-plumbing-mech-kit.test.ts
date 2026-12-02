@@ -11,11 +11,13 @@
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
+import { activeLintRules, DEFAULT_LINT_CONFIG, LintEngine, type Finding } from "@permitzip/bim-lint";
 import { SERVER_FEATURES } from "@permitzip/bim-sync";
 import {
   builtinPartType,
   DEFAULT_SETTINGS,
   executeCommand,
+  runNeighbours,
   withUpgradePolicy,
   type MepSystem,
   type ModelState,
@@ -48,10 +50,10 @@ import {
   type ScriptRunner,
   type ScriptRunResult,
 } from "@permitzip/bim-script";
-import { activeLintRules, DEFAULT_LINT_CONFIG, LintEngine, type Finding } from "@permitzip/bim-lint";
 import fuelGasHybridExample from "../examples/fuel-gas-hybrid-pressure";
 import domesticWaterRecircExample from "../examples/domestic-water-recirc-pressure-loss";
 import commercialKitchenDwvExample from "../examples/commercial-kitchen-dwv-grease";
+import plumbingRiserExample from "../examples/plumbing-riser";
 
 installFirstPartyAddOns();
 
@@ -691,6 +693,73 @@ describe("plumbing.connectCombustionVent intake start (#287)", () => {
     expect(Math.abs(open.x - wh.position.x)).toBeLessThan(1);
   });
 
+  it("routes a straight-up roof vent with default intake offset when the intake start would leave an off-axis short leg", async () => {
+    // Exhaust terminates directly above the tank heater's flue collar (80 mm south of tank centre),
+    // so the default +2 ft intake termination is ~82 mm east and 80 mm south of the beside point (~115 mm < 150 mm).
+    const script = defineScript({
+      kind: "layout",
+      parameters: {},
+      reads: { levels: true },
+      run(ctx) {
+        const wh = equipment.place(ctx, { level: "L1", type: TANK, at: { x: units.ft(8), y: units.ft(8) }, mark: "WH-1" });
+        plumbing.connectCombustionVent(ctx, {
+          equipment: wh,
+          level: "L1",
+          termination: { x: units.ft(8), y: units.mm(8 * 304.8 - 80), height: units.ft(14) },
+          exhaust: { diameter: units.in(4), material: "pvc" },
+          intake: true,
+        });
+      },
+    });
+    const { result, model } = await execScript(emptyModel("cv-straight-up"), script);
+    expect(result.ok ? "ok" : result.message).toBe("ok");
+    expect(clearanceFindings(model)).toEqual([]);
+    const min = model.settings.minStraightMm;
+    for (const s of intakeSegments(model)) {
+      expect(Math.hypot(s.end.x - s.start.x, s.end.y - s.start.y, s.end.z - s.start.z)).toBeGreaterThanOrEqual(min - 1e-3);
+    }
+  });
+
+  it("keeps the tank's flue collar and the requested roof point when the point is directly above the tank centre", async () => {
+    const { result, model } = await execScript(emptyModel("cv-offset-collar"), ventAt({ x: 8, y: 8 }, true));
+    expect(result.ok ? "ok" : result.message).toBe("ok");
+    const heater = heaterOf(model);
+    const flue = Object.values(model.elements).filter((e): e is RunSegment => e.kind === "run_segment" && e.systemId === "flue-1");
+    const first = flue.find((e) => e.links.start?.elementId === heater.id);
+    const last = flue.find((e) => !e.links.end);
+    expect(first?.start.y).toBeCloseTo(8 * 304.8 - 80, 1);
+    expect(last?.end).toEqual({ x: 8 * 304.8, y: 8 * 304.8, z: 14 * 304.8 });
+    expect(last?.start.x).toBe(last?.end.x);
+    expect(last?.start.y).toBe(last?.end.y);
+    expect(clearanceFindings(model)).toEqual([]);
+  });
+
+  it("snaps a slightly off-line intake termination within 10 mm onto a plumb riser instead of producing a slanted leg", async () => {
+    const script = defineScript({
+      kind: "layout",
+      parameters: {},
+      reads: { levels: true },
+      run(ctx) {
+        const wh = equipment.place(ctx, { level: "L1", type: TANK, at: { x: units.ft(8), y: units.ft(8) }, mark: "WH-1" });
+        plumbing.connectCombustionVent(ctx, {
+          equipment: wh,
+          level: "L1",
+          termination: { x: units.mm(8 * 304.8 + 5), y: units.ft(14), height: units.ft(14) },
+          exhaust: { diameter: units.in(4), material: "pvc" },
+          intake: {
+            offset: { x: units.ft(0), y: units.mm(-(6 * 304.8 + 600)) },
+          },
+        });
+      },
+    });
+    const { result, model } = await execScript(emptyModel("cv-off-line-plumb"), script);
+    expect(result.ok ? "ok" : result.message).toBe("ok");
+    expect(clearanceFindings(model)).toEqual([]);
+    const open = intakeOpenEnd(model);
+    expect(open.x).toBeCloseTo(8 * 304.8 + 5, 1);
+    expect(open.y).toBeCloseTo(8 * 304.8 - 600, 1);
+  });
+
   it("keeps the intake's level run off the flue's when the intake terminates along the flue's line", async () => {
     const { result, model } = await execScript(emptyModel("cv-inline"), ventAt({ x: 8, y: 14 }, { offset: { x: units.ft(0), y: units.ft(2) } }));
     expect(result.ok ? "ok" : result.message).toBe("ok");
@@ -1144,5 +1213,117 @@ describe("WS-5 worked commercial plumbing examples", () => {
     const gw = model.elements["gw-1"] as MepSystem | undefined;
     expect(san?.kind).toBe("mep_system");
     expect(gw?.kind).toBe("mep_system");
+  });
+});
+
+/** The model checks an editor runs (lint, "issue" ruleset): their errors. */
+function checkErrors(model: ModelState): string[] {
+  const engine = new LintEngine(activeLintRules());
+  engine.build(model);
+  return engine
+    .check({ config: { ...DEFAULT_LINT_CONFIG, ruleset: "issue" } })
+    .filter((f) => f.severity === "error")
+    .map((f) => `${f.rule}: ${f.message}`);
+}
+
+/** Reads the example's own calcs on the model it built, as a person would after it ran. */
+const readCalcs = defineScript({
+  kind: "layout",
+  parameters: {},
+  reads: { levels: true, kinds: ["run_segment", "run_fitting", "part", "part_type", "mep_system", "vertical_run", "service_link", "service_catalog"], calc: ["plumbing.gas_system", "plumbing.size_system", "plumbing.pipe_system"] },
+  run(ctx) {
+    const systems = new Set(ctx.model.ofKind("mep_system").map((s) => String(s.id)));
+    if (systems.has("gas-1")) ctx.report("gas-1", { findings: plumbing.gasReport(ctx, "gas-1", { fuelGasEdition: "2021" }).findings });
+    for (const id of ["dcw-1", "dhw-1", "dhwr-1"]) {
+      if (!systems.has(id)) continue;
+      const report = plumbing.waterReport(ctx, id, { plumbingEdition: "2021" });
+      const sized = plumbing.sizeSystem(ctx, { system: id, apply: false, plumbingEdition: "2021" });
+      ctx.report(id, { issues: report.issues, sized: sized.changes.length });
+    }
+    ctx.report("systems", [...systems].sort());
+    ctx.label("Read the example's calcs");
+  },
+});
+
+describe("#277 / #271: the worked examples pass their own checks", () => {
+  it("fuel-gas-hybrid-pressure: every appliance is downstream of the line regulator, and the model has no check errors", async () => {
+    const { output, model } = await execScript(emptyModel("ex-gas-own", false), fuelGasHybridExample, { skipSelfClash: true });
+    expect((output?.report ?? []).filter((r) => /not all connected/.test(r.label))).toEqual([]);
+    const read = await execScript(model, readCalcs, { skipSelfClash: true });
+    const gas = reportValue(read.output!, "gas-1") as { findings: { severity: string; message: string }[] };
+    expect(gas.findings.filter((f) => f.severity === "error").map((f) => f.message)).toEqual([]);
+    expect(checkErrors(model)).toEqual([]);
+  });
+
+  it("domestic-water-recirc-pressure-loss: the heater feeds the hot water main and takes the return, no pipe is over its velocity limit, and the model has no check errors", async () => {
+    const { output, model } = await execScript(emptyModel("ex-water-own", false), domesticWaterRecircExample, { skipSelfClash: true });
+    expect((output?.report ?? []).filter((r) => /not all connected/.test(r.label))).toEqual([]);
+    const wh = Object.values(model.elements).find((e): e is PartInstance => e.kind === "part" && e.mark === "WH-1");
+    // Each of the heater's water connectors has a pipe or fitting on it.
+    for (const port of ["cw", "hw", "hwr"]) expect({ port, joined: runNeighbours(model.elements, `${wh?.id}#${port}`).length > 0 }).toEqual({ port, joined: true });
+    const read = await execScript(model, readCalcs, { skipSelfClash: true });
+    for (const id of ["dcw-1", "dhw-1", "dhwr-1"]) {
+      const sys = reportValue(read.output!, id) as { issues: { severity: string; message: string }[] };
+      expect({ id, issues: sys.issues.filter((i) => /No water source|over the .* limit/.test(i.message)).map((i) => i.message) }).toEqual({ id, issues: [] });
+      expect(sys.issues.filter((i) => i.severity === "error")).toEqual([]);
+    }
+    expect(checkErrors(model)).toEqual([]);
+  });
+
+  it("domestic-water-recirc-pressure-loss: the report and the sizer agree on the branches (the sizer changes nothing, and the report finds no pipe too fast)", async () => {
+    const { model } = await execScript(emptyModel("ex-water-agree", false), domesticWaterRecircExample, { skipSelfClash: true });
+    const read = await execScript(model, readCalcs, { skipSelfClash: true });
+    const dhw = reportValue(read.output!, "dhw-1") as { issues: { message: string }[]; sized: number };
+    expect(dhw.sized).toBe(0);
+    expect(dhw.issues.filter((i) => /go up a size/.test(i.message))).toEqual([]);
+  });
+
+  it("plumbing-riser: every fixture is vented, the stack check reads the 3\" stack (not a lavatory's tail), and the model has no check errors", async () => {
+    const { output, model } = await execScript(emptyModel("ex-riser-own", false), plumbingRiserExample, { skipSelfClash: true });
+    expect((output?.report ?? []).filter((r) => /not all connected/.test(r.label))).toEqual([]);
+    const errors = checkErrors(model);
+    expect(errors.filter((e) => /stack-vent-check/.test(e))).toEqual([]);
+    expect(errors).toEqual([]);
+  });
+
+  it("commercial-kitchen-dwv-grease: every fixture's trap is vented, the floor sinks and floor drain too, and the model has no check errors", async () => {
+    const { output, model } = await execScript(emptyModel("ex-kitchen-own", false), commercialKitchenDwvExample, { skipSelfClash: true });
+    expect((output?.report ?? []).filter((r) => /not all connected/.test(r.label))).toEqual([]);
+    const fixtures = Object.values(model.elements).filter((e): e is PartInstance => e.kind === "part" && /^(WC|L|SK|FS|MS|FD)-/.test(e.mark));
+    expect(fixtures.map((f) => f.mark).sort()).toEqual(["FD-CW1", "FS-CW1", "FS-G1", "L-1", "MS-1", "SK-3", "WC-1", "WC-2"]);
+    // Each fixture's vent connector has a vent pipe or fitting on it.
+    for (const f of fixtures) {
+      const onVent = runNeighbours(model.elements, `${f.id}#v`).some((nb) => {
+        const el = model.elements[nb];
+        return (el?.kind === "run_segment" || el?.kind === "run_fitting") && el.systemId === "vent-1";
+      });
+      expect({ fixture: f.mark, vented: onVent }).toEqual({ fixture: f.mark, vented: true });
+    }
+    const errors = checkErrors(model);
+    expect(errors.filter((e) => /unvented-fixture-trap/.test(e))).toEqual([]);
+    expect(errors).toEqual([]);
+  });
+});
+
+describe("routes.connectInto: a source that can't join is named in the preview", () => {
+  it("connects the ones that fit and reports the one left out, with the kernel's reason", async () => {
+    const script = defineScript({
+      kind: "route",
+      parameters: {},
+      reads: { levels: true },
+      run(ctx) {
+        const L1 = building.level(ctx, { name: "Level 1", elevation: units.ft(0) });
+        const lav = equipment.place(ctx, { level: L1, type: "builtin:plumbing-lavatory@1", at: { x: units.ft(20), y: units.ft(3) }, mark: "L-1" });
+        const wh = equipment.place(ctx, { level: L1, type: "builtin:plumbing-water-heater-tank@1", at: { x: units.ft(6), y: units.ft(20) }, mark: "WH-1" });
+        const main = routes.along(ctx, { level: L1, domain: "pipe", size: routes.pipe(units.in(1), "copper"), system: { id: "dhw-1", kind: "domestic_hot_water", name: "Domestic Hot Water" }, height: units.ft(9.67), points: [{ x: units.ft(8), y: units.ft(14) }, { x: units.ft(30), y: units.ft(14) }] });
+        // WH-1's hot water outlet is west of where the main starts: it can't tee in square.
+        routes.connectInto(ctx, { from: [{ elementId: wh.id, port: "hw" }, { elementId: lav.id, port: "hw" }], into: main.segment(1) });
+        ctx.label("Hot water main");
+      },
+    });
+    const { output } = await execScript(emptyModel("partial-into", false), script, { skipSelfClash: true });
+    const note = output?.report?.find((r) => /not all connected/.test(r.label));
+    expect(note?.label).toMatch(/^Step \d+ \(connect_into\): not all connected$/);
+    expect(String(note?.value)).toMatch(/^Connected 1 of 2; 1 not connected\. WH-1's hot water can't join/);
   });
 });

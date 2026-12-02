@@ -1,8 +1,10 @@
 import {
   add3,
+  DEFAULT_UNIT_SYSTEM,
   elementsOfKind,
   insertPartOnRun,
   len3,
+  lengthText,
   levelElevationOf,
   nominalInOf,
   runLabel,
@@ -12,6 +14,7 @@ import {
   serviceOf,
   straightPiece,
   sub3,
+  unitSystemOf,
   type BimElement,
   type Command,
   type EditBatchCommand,
@@ -23,6 +26,7 @@ import {
   type ProposerDef,
   type ProposerRequest,
   type RunSegment,
+  type UnitSystem,
 } from "@permitzip/bim-kernel";
 import { builtinPartType, executeCommand } from "@permitzip/bim-kernel";
 import { isPackRefusal } from "@permitzip/bim-kernel/packs";
@@ -246,11 +250,10 @@ export function cleanoutInlineType(nominalIn: number): { readonly typeId: string
   };
 }
 
-const feet = (mm: number) => `${Math.round((mm / FT) * 10) / 10} ft`;
-
 /** Propose cleanouts on the drain the selection is on. `roomIds` are the selected pieces (the proposer point's "where"). */
 export function proposeCleanouts(model: Pick<ModelState, "elements" | "settings">, request: Pick<ProposerRequest, "roomIds" | "options">): CleanoutAnswer | { readonly refused: string } {
   const elements = model.elements;
+  const units = unitSystemOf(model);
   const line = drainLine(elements, request.roomIds);
   if (line.length === 0) return { refused: "Select a level drain pipe to propose cleanouts on" };
   const projectSettings = projectPlumbingSettings(elements);
@@ -304,7 +307,7 @@ export function proposeCleanouts(model: Pick<ModelState, "elements" | "settings"
     if (at < CLEAR_MM && sinceMm >= pieceSpacingMm - 1e-6) at = CLEAR_MM;
     let lastAt = -sinceMm;
     while (at < total) {
-      raw.push({ piece: p, fromHeadMm: at, spot: "spacing", reason: `${pieceSpacingFt} ft along the drain since the last cleanout` });
+      raw.push({ piece: p, fromHeadMm: at, spot: "spacing", reason: `${lengthText(pieceSpacingMm, units)} along the drain since the last cleanout` });
       lastAt = at;
       at += pieceSpacingMm;
     }
@@ -343,7 +346,7 @@ export function proposeCleanouts(model: Pick<ModelState, "elements" | "settings"
     const worldPoint = { x: point.x, y: point.y, z: levelElevationOf(elements, seg.levelId) + point.z };
     if (isNearExistingCleanout(existing, worldPoint, nearExistingMm)) continue;
     if (hi < lo) {
-      notes.push(`The ${feet(total)} ${name(r.piece)} is too short for a cleanout at ${r.reason}; put one on the pipe beside it`);
+      notes.push(`The ${lengthText(total, units)} ${name(r.piece)} is too short for a cleanout at ${r.reason}; put one on the pipe beside it`);
       continue;
     }
     const minGhostGap = Math.max(CLEANOUT_OVERLAP_CLEARANCE_MM, 2 * half + 2 * min);
@@ -491,7 +494,7 @@ export interface CleanoutMissingFinding {
  *  - Cumulative horizontal direction changes > configured max angle (IPC 708.1.4, default 45°)
  *  - Building drain exit / sewer connection (IPC 708.1.2)
  */
-export function missingCleanoutFindings(elements: Elements, systemId: ElementId): readonly CleanoutMissingFinding[] {
+export function missingCleanoutFindings(elements: Elements, systemId: ElementId, units: UnitSystem = DEFAULT_UNIT_SYSTEM): readonly CleanoutMissingFinding[] {
   const sys = elements[systemId];
   if (sys?.kind !== "mep_system" || (sys.systemKind !== "sanitary" && sys.systemKind !== "grease_waste")) return [];
   const settings = projectPlumbingSettings(elements);
@@ -551,7 +554,7 @@ export function missingCleanoutFindings(elements: Elements, systemId: ElementId)
           elementId: seg.id,
           levelId: seg.levelId,
           at: basePt,
-          message: `Base of drainage stack ${runLabel(elements, seg)} has no cleanout within ${Math.round(stackNearMm / FT)} ft (${code} / IPC 708.1.5)`,
+          message: `Base of drainage stack ${runLabel(elements, seg)} has no cleanout within ${lengthText(stackNearMm, units, { round: "down" })} (${code} / IPC 708.1.5)`,
         });
       }
     }
@@ -627,7 +630,7 @@ export function missingCleanoutFindings(elements: Elements, systemId: ElementId)
             elementId: seg.id,
             levelId: seg.levelId,
             at: midPt,
-            message: `Horizontal drain ${runLabel(elements, seg)} runs ${Math.round((sinceMm / FT) * 10) / 10} ft without a cleanout (max ${maxSpacingFt} ft for ${Math.round(nominalInOf(seg.size) * 100) / 100}" drain; ${code} / IPC 708.1)`,
+            message: `Horizontal drain ${runLabel(elements, seg)} runs ${lengthText(sinceMm, units)} without a cleanout (max ${lengthText(maxSpacingMm, units)} for ${Math.round(nominalInOf(seg.size) * 100) / 100}" drain; ${code} / IPC 708.1)`,
           });
         }
         sinceMm = 0;
@@ -644,7 +647,7 @@ export function missingCleanoutFindings(elements: Elements, systemId: ElementId)
               elementId: seg.id,
               levelId: seg.levelId,
               at: seg[tailEnd],
-              message: `Building drain exit at ${runLabel(elements, seg)} entering sewer connection lacks a cleanout within ${Math.round(exitNearMm / FT)} ft (${code} / IPC 708.1.2)`,
+              message: `Building drain exit at ${runLabel(elements, seg)} entering sewer connection lacks a cleanout within ${lengthText(exitNearMm, units, { round: "down" })} (${code} / IPC 708.1.2)`,
             });
           }
         }

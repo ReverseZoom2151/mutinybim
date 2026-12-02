@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { lengthText, unitSystemOf } from "../display-units";
 import { finish, refuse, type ExecuteResult, type IntentPredicate } from "../command-core";
 import { jointIntegrityIssues, integrityPortsOf } from "../connections/integrity";
 import { peerReads } from "../elements/feature";
@@ -88,7 +89,7 @@ export function joinParts(model: ModelState, cmd: Pick<JoinPartsCommand, "a" | "
     const ib = portInfoIn(working, rb, heightFrameOf(a));
     if (!ia || !ib) refuse("element_not_found", "One of those connectors doesn't exist", [a.id, b.id]);
     const gap = len3(sub3(ia.position, ib.position));
-    if (gap > model.settings.connectorToleranceMm) refuse("disconnected", `${wa} and ${wb} are ${Math.round(gap)} mm apart; move one onto the other, or route a run between them`, [a.id, b.id]);
+    if (gap > model.settings.connectorToleranceMm) refuse("disconnected", `${wa} and ${wb} are ${lengthText(gap, unitSystemOf(model))} apart; move one onto the other, or route a run between them`, [a.id, b.id]);
     if (dot3(ia.direction, ib.direction) > -0.999) refuse("unsupported_geometry", `${wa} and ${wb} don't face each other; turn one, or route between them with an elbow`, [a.id, b.id]);
   }
 
