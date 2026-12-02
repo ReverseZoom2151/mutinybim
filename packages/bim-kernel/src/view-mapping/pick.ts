@@ -630,7 +630,7 @@ export function pickAt(index: ViewPickIndex, p: Vec2, toleranceMm: number): stri
   const j1 = Math.floor((p.y + toleranceMm) / CELL_MM);
   for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) for (const id of index.cells.get(cellKey(i, j)) ?? []) consider(id);
   for (const id of index.big) consider(id);
-  hits.sort((a, b) => Number(a.f.background) - Number(b.f.background) || Number(a.d > 0) - Number(b.d > 0) || b.f.depth - a.f.depth || area(a.f.poly) - area(b.f.poly) || a.d - b.d || (a.f.id < b.f.id ? -1 : a.f.id > b.f.id ? 1 : 0));
+  hits.sort((a, b) => Number(a.f.background) - Number(b.f.background) || Number(a.d > 0) - Number(b.d > 0) || b.f.depth - a.f.depth || area(a.f.poly) - area(b.f.poly) || a.d - b.d);
   return hits.map((h) => h.f.id);
 }
 
