@@ -2457,6 +2457,41 @@ export const KIT_RECIPES: readonly KitRecipe[] = [
     example: layout(`${UNIT}\n    const fields = documents.scheduleFields(ctx, ["arch.room"])[0]?.fields.map((f) => f.path) ?? [];\n    const sched = documents.schedule(ctx, { name: "Room Area Schedule", classes: ["arch.room"], columns: ["number", "name", { id: "area", kind: "field", path: "area", heading: "Area", total: true }, { id: "area_double", kind: "formula", expression: "{area} * 2", heading: "2x Area" }], sort: ["number"], totals: true });\n    ctx.report("Schedule", { sched, fieldCount: fields.length });`),
   },
   {
+    name: "Write and verify a local requirement rule",
+    task: "local rule and requirement state",
+    summary: "Use a model input such as measured room area in a project-specific rule, then record a person's review against the derived requirement.",
+    steps: [
+      "Use `bim_script_reference({ command: \"add_local_rule\" })` for the whole rule shape. The script's `reads` loads model records. The rule's `reads` names input keys such as `space.area`, `space.occupants` and `space.use`. Formulas write these as `{space.area}`; a `delivered` field takes the bare key.",
+      "Use `appliesAt.anchors` to name the exact room. Put your own project basis in `citation` and type every quantity in `parameters` or `produces` with its unit.",
+      "Find the derived requirement's id in `ctx.decisions.why(roomId).requirements.items`. After a named person confirms the check, use `set_requirement_state` with that id, `status: \"verified\"` and `by`. An override also needs the replacement value and the person's reason.",
+    ],
+    uses: ["building.space", "ctx.edit", "ctx.decisions.why", "ctx.note"],
+    topics: ["local rule", "rule reads", "input keys", "requirements", "requirement state", "verify requirement"],
+    example: layout(`    // Synthetic example. Use the actual target id and the person's confirmed review in a real model.
+    const roomId = building.space(ctx, { level: "L1", number: "QA-1", name: "Demo room",
+      outline: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(12), y: units.ft(0) },
+        { x: units.ft(12), y: units.ft(12) }, { x: units.ft(0), y: units.ft(12) }] });
+    const ruleId = "demo.room-area";
+    ctx.edit({ type: "add_local_rule", rule: {
+      ruleId, title: "Demo room area", discipline: "architecture",
+      summary: "The demo room needs at least 100 square feet.",
+      citation: { instrument: "Synthetic project brief", edition: "1", section: "QA-1" },
+      appliesAt: { anchors: [{ kind: "space", id: roomId }] },
+      reads: ["space.area"], parameters: { minimum: { value: 100, unit: "ft2" } },
+      produces: [{ key: "demo.room_area", anchor: "space", value: "{param.minimum}",
+        unit: "ft2", compare: "at_least", delivered: "space.area" }],
+      verification: { status: "proposed" },
+    } });
+    const requirement = ctx.decisions.why(roomId).requirements.items.find(
+      (item) => item.node.kind === "requirement" && item.node.id.startsWith("local:" + ruleId + ":"),
+    );
+    if (!requirement) throw new Error("The area requirement did not apply to the demo room.");
+    ctx.edit({ type: "set_requirement_state", requirementId: requirement.node.id, status: "verified",
+      by: "Example reviewer", publicNote: "Reviewed the modeled 12-by-12-foot demo room against the 100-square-foot brief." });
+    ctx.note({ publicNote: "Record the demo room's area review." });
+    ctx.report("Requirement", requirement);`, '{ levels: true, kinds: ["space", "rule", "requirement_state"] }'),
+  },
+  {
     name: "Provenance, locked decisions and detail staleness",
     task: "provenance and decisions",
     summary: "Inspect prior design decisions and blast radius before editing, attach client-safe publicNote vs. org-scoped privateNote, supersede locked decisions only after engineer confirmation, and react to linked detail staleness.",

@@ -2,13 +2,13 @@
  * Upstream guardrail mirroring the host app's `d15-kit-reference`:
  * every entry/recipe example in `@permitzip/bim-script` must pass `lintScript`,
  * type-check cleanly against `kitDeclarations()` with strict TypeScript, and
- * execute + pass `checkScriptOutput` with the current `PROTOCOL_FEATURES`.
+ * execute + pass `checkScriptOutput` with current protocol and record features.
  */
 import { runInNewContext } from "node:vm";
 import ts from "typescript";
 import { DEFAULT_SETTINGS, type BimElement, type ModelState, type Revision } from "@permitzip/bim-kernel";
 import * as kit from "@permitzip/bim-script";
-import { PROTOCOL_FEATURES } from "@permitzip/bim-sync";
+import { PROTOCOL_FEATURES, serverProtocol } from "@permitzip/bim-sync";
 
 const { KIT_ENTRIES, KIT_RECIPES, kitDeclarations, lintScript } = kit;
 
@@ -90,9 +90,10 @@ describe("kit reference declarations and examples", () => {
     expect(Object.fromEntries(errors)).toEqual({});
   }, 120_000);
 
-  it("every standalone example runs and passes checkScriptOutput with PROTOCOL_FEATURES", async () => {
+  it("every standalone example runs and passes checkScriptOutput with current protocol and record features", async () => {
     const m = head();
-    const features = Object.values(PROTOCOL_FEATURES);
+    // Include registered record gates as well as the protocol flags used by older examples.
+    const features = [...new Set([...Object.values(PROTOCOL_FEATURES), ...serverProtocol().features])];
     const failures: { name: string; error: string }[] = [];
     for (const e of [...KIT_ENTRIES, ...KIT_RECIPES]) {
       if (NEEDS_MODEL_CONTENT.has(e.name) || ("needsModelContent" in e && e.needsModelContent)) continue;
