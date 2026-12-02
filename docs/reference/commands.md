@@ -2,7 +2,7 @@
 
 # Edit commands (ctx.edit)
 
-Every single edit a script may send with `ctx.edit`, read from the kernel's own schemas and those of the add-ons in force: 215 commands. The kit functions build these for you; reach for a command directly only when no kit function fits.
+Every single edit a script may send with `ctx.edit`, read from the kernel's own schemas and those of the add-ons in force: 217 commands. The kit functions build these for you; reach for a command directly only when no kit function fits.
 
 | Command | From |
 | --- | --- |
@@ -22,6 +22,8 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 | [`auto_connect_runs`](#auto_connect_runs) | kernel |
 | [`calibrate_underlay`](#calibrate_underlay) | kernel |
 | [`change_elevation`](#change_elevation) | kernel |
+| [`civil.build_grading_surface`](#civilbuild_grading_surface) | add-on |
+| [`civil.create_feature_line`](#civilcreate_feature_line) | add-on |
 | [`civil.import_landxml_surfaces`](#civilimport_landxml_surfaces) | add-on |
 | [`clear_classification`](#clear_classification) | kernel |
 | [`clear_group_typical`](#clear_group_typical) | kernel |
@@ -256,7 +258,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - points: { x: number; y: number }[]
 - text?: string
 - textSize?: number
-- dim?: { kind: "linear"|"aligned"|"angular"|"radial"|"diameter"|"arc_length"|"spot_elevation"|"spot_coordinate"; direction?: "horizontal"|"vertical"; chain?: "continuous"|"baseline"; refs?: { elementId: string; anchor: "start"|"end"|"mid"|"center"|"insertion"|"edge_left"|"edge_right"; index?: number } | null[]; offsetMm: number; textOverride?: string; prefix?: string; suffix?: string; style?: { units?: "ft_in"|"in"|"mm"|"m"; roundTo?: number; terminator?: "tick"|"arrow"|"dot"; textSizeMm?: number } }
+- dim?: { kind: "linear"|"aligned"|"angular"|"radial"|"diameter"|"arc_length"|"spot_elevation"|"spot_coordinate"; direction?: "horizontal"|"vertical"; chain?: "continuous"|"baseline"; refs?: { elementId: string; anchor: "start"|"end"|"mid"|"center"|"insertion"|"edge_left"|"edge_right"; index?: number } | null[]; offsetMm: number; textOverride?: string; prefix?: string; suffix?: string; style?: { units?: "ft_in"|"ft"|"in"|"mm"|"m"; roundTo?: number; terminator?: "tick"|"arrow"|"dot"; textSizeMm?: number } }
 - tag?: { elementId: string; template: "auto"|"duct_size"|"duct_size_insulation"|"pipe_size"|"pipe_size_insulation"|"mark"|"air_terminal"|"equipment"|"fixture"|"fields"|"gas_pipe"|"name_number"; fields?: string[]; leader: boolean; leaderOverride?: boolean; mask?: boolean; textSizeMm?: number; styleId?: string; elbow?: "auto" | { x: number; y: number }; anchorT?: number; anchorPoint?: { x: number; y: number }; showDetailRef?: boolean; detailViewId?: string }
 - callout?: { viewId: string; label?: string; boundary?: { x: number; y: number }[]; showLabel?: boolean }
 - lineStyle?: { weight?: "thin"|"medium"|"wide"|"heavy"; pattern?: "solid"|"dashed"|"hidden"|"center"|"phantom"|"dotted" }
@@ -350,6 +352,34 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - toMm?: number
 - elevationMm: number
 - style: "45"|"90"
+
+## civil.build_grading_surface
+
+- id?: string
+- name: string
+- role?: "existing"|"proposed"|"unassigned"
+- linearUnit?: "ft"|"m"|"mm"|"in"
+- featureLineIds?: string[]
+- spotPoints?: { id?: string; xMm: number; yMm: number; elevationMm: number; priority?: number }[]
+- padExclusions?: { x: number; y: number }[][]
+- outerBoundary?: { x: number; y: number }[]
+- hideBoundaries?: { x: number; y: number }[][]
+- compositeBaseSurfaceId?: string
+- levelId?: string
+
+## civil.create_feature_line
+
+- id?: string
+- name: string
+- role: "building_pad"|"curb_top"|"curb_bottom"|"gutter"|"sidewalk"|"swale"|"retaining_wall_top"|"retaining_wall_bottom"|"daylight"|"breakline"|"ada_route"|"ada_stall"|"ada_ramp"|"parcel_boundary"
+- closed?: boolean
+- vertices: { xMm: number; yMm: number; elevationMm?: number; gradePctFromPrev?: number; relativeToSurfaceId?: string; offsetMm?: number; label?: string }[]
+- site?: string
+- priority?: number
+- crossSlopePct?: number
+- parentFeatureLineId?: string
+- targetSurfaceId?: string
+- levelId?: string
 
 ## civil.import_landxml_surfaces
 
@@ -1711,7 +1741,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - itemId: string
 - points?: { x: number; y: number }[]
 - text?: string
-- dim?: { kind: "linear"|"aligned"|"angular"|"radial"|"diameter"|"arc_length"|"spot_elevation"|"spot_coordinate"; direction?: "horizontal"|"vertical"; chain?: "continuous"|"baseline"; refs?: { elementId: string; anchor: "start"|"end"|"mid"|"center"|"insertion"|"edge_left"|"edge_right"; index?: number } | null[]; offsetMm: number; textOverride?: string; prefix?: string; suffix?: string; style?: { units?: "ft_in"|"in"|"mm"|"m"; roundTo?: number; terminator?: "tick"|"arrow"|"dot"; textSizeMm?: number } }
+- dim?: { kind: "linear"|"aligned"|"angular"|"radial"|"diameter"|"arc_length"|"spot_elevation"|"spot_coordinate"; direction?: "horizontal"|"vertical"; chain?: "continuous"|"baseline"; refs?: { elementId: string; anchor: "start"|"end"|"mid"|"center"|"insertion"|"edge_left"|"edge_right"; index?: number } | null[]; offsetMm: number; textOverride?: string; prefix?: string; suffix?: string; style?: { units?: "ft_in"|"ft"|"in"|"mm"|"m"; roundTo?: number; terminator?: "tick"|"arrow"|"dot"; textSizeMm?: number } }
 - tag?: { elementId: string; template: "auto"|"duct_size"|"duct_size_insulation"|"pipe_size"|"pipe_size_insulation"|"mark"|"air_terminal"|"equipment"|"fixture"|"fields"|"gas_pipe"|"name_number"; fields?: string[]; leader: boolean; leaderOverride?: boolean; mask?: boolean; textSizeMm?: number; styleId?: string; elbow?: "auto" | { x: number; y: number }; anchorT?: number; anchorPoint?: { x: number; y: number }; showDetailRef?: boolean; detailViewId?: string }
 - callout?: { viewId: string; label?: string; boundary?: { x: number; y: number }[]; showLabel?: boolean }
 - lineStyle?: { weight?: "thin"|"medium"|"wide"|"heavy"; pattern?: "solid"|"dashed"|"hidden"|"center"|"phantom"|"dotted" }

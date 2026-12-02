@@ -31,7 +31,20 @@ const ADDED_PLUMBING_WS2 = [
 const ADDED_PHOTOMETRICS = ["photometrics-normal-illuminance", "photometrics-egress-compliance", "equipment-missing-disconnect"];
 
 /** Civil storm drainage & site grading rules (first-party Civil add-on, run last after Structural). */
-const ADDED_CIVIL = ["civil.inlet_overloaded", "civil.slope_below_minimum", "civil.rim_grade_mismatch"];
+const ADDED_CIVIL = [
+  "civil.inlet_overloaded",
+  "civil.slope_below_minimum",
+  "civil.rim_grade_mismatch",
+  "civil.paved_slope_too_flat",
+  "civil.turf_slope_too_flat",
+  "civil.slope_too_steep",
+  "civil.ada_slope_violation",
+  "civil.pad_drainage_toward_building",
+  "civil.daylight_outside_parcel",
+  "civil.hgl_surcharge",
+  "civil.velocity_out_of_range",
+  "civil.pipe_undersized",
+];
 
 /** WS-6 (#210) kernel-neutral governance lint rules: stale linked details and equipment requirements drift. */
 const ADDED_WS6 = ["linked-detail-stale", "equipment-requirements-drift"];
@@ -73,7 +86,7 @@ describe("c6x-lint-order", () => {
     const ids = activeLintRules().map((r) => r.id);
     const tempering = ids.indexOf("makeup-air-tempering-unknown");
     expect(ids.slice(tempering + 1, tempering + 3)).toEqual(["duct-rated-crossing", "duct-ceiling-clearance"]);
-    expect(ids.slice(-4)).toEqual(["struct.footing_unsupported", "civil.inlet_overloaded", "civil.slope_below_minimum", "civil.rim_grade_mismatch"]);
+    expect(ids.slice(-(1 + ADDED_CIVIL.length))).toEqual(["struct.footing_unsupported", ...ADDED_CIVIL]);
   });
 
   it("ranks never decrease along the run", () => {
