@@ -176,7 +176,7 @@ const NEW_NOTE_WIDTH_MM = 76
 interface Props {
   readonly target: Target
   readonly model: ModelState
-  /** Existing history channel, for named targets of this sheet’s accepted redline. */
+  /** Existing history channel, for named targets of this sheet's accepted redline. */
   readonly historyChannel?: BranchChannel | null
   /** Title-block fallbacks: the project's name and number and the firm. */
   readonly sheetTitle: SheetTitle
