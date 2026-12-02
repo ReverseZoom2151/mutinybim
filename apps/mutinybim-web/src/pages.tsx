@@ -1012,7 +1012,9 @@ export function sharePage(config: WebConfig, user: UserRow, model: ModelRow, sha
           <CardTitle>Invite someone</CardTitle>
           <CardDescription>{user.email_confirmed_at
             ? "“Can edit” lets them change the model, make branches and save versions. A personal “View only” share can coexist with edit access through a team."
-            : "Confirm your email before sending invitations."}</CardDescription>
+            : options.mail
+              ? "Send a confirmation link from Settings to confirm your address before inviting someone."
+              : "This server sends no email. Ask whoever runs it to confirm your address, or link a sign-in provider in Settings before inviting someone."}</CardDescription>
         </CardHeader>
         {user.email_confirmed_at ? <form method="post" action={`/models/${model.id}/share`} className="flex flex-wrap items-end gap-2">
           <Field className="min-w-60 flex-1">

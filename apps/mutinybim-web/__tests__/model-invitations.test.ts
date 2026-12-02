@@ -128,11 +128,11 @@ describe("the owner's reply", () => {
     const id = "shared-plant";
     await a.db.createModel({ id, ownerId: await idOf(ownerEmail), name: "Plant room" });
     const page = await (await get(`/models/${id}/share`, alex)).text();
-    expect(page).toContain("Confirm your email before sending invitations.");
+    expect(page).toContain(mailOn ? "Send a confirmation link from Settings" : "Ask whoever runs it to confirm your address");
     expect(page).not.toContain('name="email"');
     const reply = await post(`/models/${id}/share`, { email: "person@example.test", role: "view" }, alex);
     expect(reply.status).toBe(403);
-    expect(await reply.text()).toContain("Confirm your email in Settings before inviting someone.");
+    expect(await reply.text()).toContain("Confirm your email before sending invitations.");
     await a.settled();
     expect(rows("SELECT * FROM model_invitations")).toEqual([]);
     expect(mailer?.sent.filter((m) => m.purpose === "invite") ?? []).toHaveLength(0);
@@ -563,7 +563,7 @@ describe("the operator command", () => {
     // An unknown address or a missing one changes nothing.
     expect(await confirmEmail("nobody@example.test")).toMatchObject({ code: 1, stderr: expect.stringContaining("No account uses nobody@example.test") });
     expect(await confirmEmail()).toMatchObject({ code: 2, stderr: expect.stringContaining("npm run web:confirm-email -- person@example.com") });
-    expect(rows("SELECT count(*) AS n FROM users WHERE email_confirmed_at IS NOT NULL")).toEqual([{ n: 1 }]);
+    expect(rows("SELECT email FROM users WHERE email_confirmed_at IS NOT NULL ORDER BY email")).toEqual([{ email: "alex@example.test" }, { email: "bea@example.test" }]);
   }, 60_000);
 });
 

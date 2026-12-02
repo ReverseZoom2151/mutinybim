@@ -2,23 +2,29 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { ShareRole } from "../src/db";
 
+const CONFIRMED_AT = "2026-11-27T00:00:00.000Z";
+
 /** Marks an account's current address confirmed, as a confirmation link or a verified sign-in would. */
 export function confirmAddress(dataDir: string, email: string): void {
   const db = new DatabaseSync(path.join(dataDir, "accounts.sqlite"));
   try {
-    db.prepare("UPDATE users SET email_confirmed_at = '2026-11-27T00:00:00.000Z' WHERE email = ? AND email_confirmed_at IS NULL").run(email);
+    db.prepare("UPDATE users SET email_confirmed_at = ? WHERE email = ? AND email_confirmed_at IS NULL").run(CONFIRMED_AT, email);
   } finally { db.close(); }
 }
 
 /**
  * Gives an account a personal share the way people do: the owner invites its
  * address on the Share page, and the account accepts the card on My models.
- * The account's address is confirmed first.
+ * Both accounts have confirmed addresses before sharing.
  */
 export async function shareByInvitation(base: string, dataDir: string, input: {
   readonly owner: string; readonly recipient: string; readonly modelId: string; readonly email: string; readonly role: ShareRole;
 }): Promise<void> {
-  confirmAddress(dataDir, input.email);
+  const accounts = new DatabaseSync(path.join(dataDir, "accounts.sqlite"));
+  try {
+    accounts.prepare(`UPDATE users SET email_confirmed_at = ? WHERE email_confirmed_at IS NULL
+      AND (email = ? OR id = (SELECT owner_id FROM models WHERE id = ?))`).run(CONFIRMED_AT, input.email.toLowerCase(), input.modelId);
+  } finally { accounts.close(); }
   const form = (body: Record<string, string>) => ({ method: "POST", redirect: "manual" as const,
     headers: { origin: base, "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams(body).toString() });
   const invited = await fetch(`${base}/models/${input.modelId}/share`, { ...form({ email: input.email, role: input.role }), headers: { ...form({}).headers, cookie: input.owner } });

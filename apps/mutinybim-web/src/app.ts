@@ -1096,7 +1096,7 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
       if (method === "GET") return html(res, 200, await shareView(user, model));
       if (method === "POST") {
         if (!user.email_confirmed_at) {
-          return html(res, 403, await shareView(user, model, { flash: { kind: "error", text: "Confirm your email in Settings before inviting someone." } }));
+          return html(res, 403, await shareView(user, model, { flash: { kind: "error", text: "Confirm your email before sending invitations." } }));
         }
         const form = await readForm(req);
         const email = normalizeInviteEmail(form.get("email") ?? "");
