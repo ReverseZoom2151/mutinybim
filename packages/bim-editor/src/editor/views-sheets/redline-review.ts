@@ -1,4 +1,4 @@
-import { canonicalJson, draftElements, drawView, frameForViewport, freezeElements, sheetViewports, viewCropAndWindow, type BimElement, type DrawingItem, type ModelState, type Primitive, type SheetScene, type Vec2 } from '@permitzip/bim-kernel'
+import { canonicalJson, carryRevision, draftElements, drawView, frameForViewport, freezeElements, lineJoinsOf, resolveViewElement, sheetViewports, viewCropAndWindow, type BimElement, type DrawingItem, type ModelState, type Primitive, type SheetScene, type Vec2 } from '@permitzip/bim-kernel'
 
 export function appliedRevision(item: DrawingItem | null, revision: number): number | undefined {
   const spec = item?.markup
@@ -19,6 +19,16 @@ export function fadeAppliedMarkups(scene: SheetScene, markups: readonly DrawingI
 }
 
 type RecordsAt = Readonly<Record<string, BimElement | null>>
+
+export interface RedlineHistory {
+  readonly at: number
+  /** All records touched from immediately before acceptance through the displayed revision. */
+  readonly before: RecordsAt
+  /** The named targets as of the application revision. */
+  readonly after: RecordsAt
+  readonly changed: readonly string[]
+  readonly verifiedThrough: number
+}
 type Outline = Extract<Primitive, { kind: 'line' | 'circle' | 'rect' }>
 export type RedlineLinework = { readonly before: readonly Outline[]; readonly after: readonly Outline[] }
 export const NO_REVIEW_LINES: RedlineLinework = { before: [], after: [] }
@@ -49,17 +59,28 @@ function outlines(prims: readonly Primitive[]): Map<string, Outline> {
   return map
 }
 
-/**
- * Project an accepted change through the open sheet's existing drawing pipeline. Restore only the named
- * target rows, so an unrelated edit from the same commit is not presented as part of this redline. The
- * rest of the model and the viewport frames are the same in all three projections. If a target has
- * changed again or is missing from the loaded model, don't label a stale position as the current one.
- */
-export function projectRedlineChange(model: ModelState, sheetId: string, ids: readonly string[], before: RecordsAt, after: RecordsAt): RedlineLinework {
-  const sheet = model.elements[sheetId]
-  if (sheet?.kind !== 'sheet' || sheet.deleted) return NO_REVIEW_LINES
+/** Restore just the supplied records, carrying the live drawing indexes across those writes. */
+function restoreRows(model: ModelState, rows: ReadonlyMap<string, BimElement | null>): ModelState {
   const draft = draftElements(model.elements)
-  let changed = false
+  for (const [id, row] of rows) {
+    if (row) draft[id] = row
+    else delete draft[id]
+  }
+  const elements = freezeElements(draft)
+  carryRevision(model.elements, elements, rows.keys())
+  return { ...model, elements }
+}
+
+/**
+ * Propose the redline by rewinding only its named targets. Then verify that every proposed old line
+ * actually appears in a projection with the rest of the changed records restored too. A join that
+ * moved a neighbour, for example, cannot pass this check with a fictional free end cap.
+ */
+export function projectRedlineChange(model: ModelState, sheetId: string, ids: readonly string[], history: RedlineHistory): RedlineLinework {
+  const { before, after, changed, verifiedThrough, at } = history
+  const sheet = model.elements[sheetId]
+  if (sheet?.kind !== 'sheet' || sheet.deleted || verifiedThrough !== model.revision || at > verifiedThrough) return NO_REVIEW_LINES
+  const targetRows = new Map<string, BimElement | null>()
   for (const id of ids) {
     if (!Object.hasOwn(before, id) || !Object.hasOwn(after, id)) return NO_REVIEW_LINES
     const a = before[id]
@@ -67,32 +88,64 @@ export function projectRedlineChange(model: ModelState, sheetId: string, ids: re
     if (!a && !b) continue
     const kind = a?.kind ?? b?.kind ?? ''
     if (!SUPPORTED_TARGETS.has(kind) || (a && a.id !== id) || (b && b.id !== id) || (a && b && a.kind !== b.kind)) continue
-    const live = model.elements[id]
-    if (canonicalJson(liveRecord(live)) !== canonicalJson(liveRecord(b))) return NO_REVIEW_LINES
-    if (canonicalJson(a ?? null) === canonicalJson(b ?? null)) continue
-    if (a) draft[id] = a
-    else delete draft[id]
-    changed = true
+    if (canonicalJson(liveRecord(model.elements[id])) !== canonicalJson(liveRecord(b))) return NO_REVIEW_LINES
+    if (canonicalJson(a ?? null) !== canonicalJson(b ?? null)) targetRows.set(id, a ?? null)
   }
-  if (!changed) return NO_REVIEW_LINES
-  const prior = { ...model, elements: freezeElements(draft) }
+  if (targetRows.size === 0) return NO_REVIEW_LINES
+  const earlierRows = new Map(targetRows)
+  for (const id of changed) {
+    if (earlierRows.has(id)) continue
+    if (!Object.hasOwn(before, id)) return NO_REVIEW_LINES
+    const row = before[id] ?? null
+    if (row && row.id !== id) return NO_REVIEW_LINES
+    const now = model.elements[id] ?? null
+    // Sheet ink is outside the viewport projection, so acceptance/backcheck itself is not a dependency.
+    const markupOrAbsent = (el: BimElement | null) => el === null || (el.kind === 'drawing_item' && el.shape === 'markup')
+    if (markupOrAbsent(row) && markupOrAbsent(now)) continue
+    if (canonicalJson(row) !== canonicalJson(now)) earlierRows.set(id, row)
+  }
+  const viewports = sheetViewports(model, sheet).filter(({ view }) => SUPPORTED_VIEWS.has(view.viewType))
+  if (viewports.length === 0) return NO_REVIEW_LINES
+  // The live sheet usually warmed this index already. A removed wall can be absent from today's
+  // drawing, so ensure there is a source index to carry even when no live viewport drew a join.
+  const [first] = targetRows.keys()
+  if (first) lineJoinsOf(model.elements, first)
+  const prior = restoreRows(model, targetRows)
+  const earlier = earlierRows.size === targetRows.size ? prior : restoreRows(model, earlierRows)
   const oldLines: Outline[] = []
   const currentLines: Outline[] = []
-  for (const { viewport, view } of sheetViewports(model, sheet)) {
-    if (!SUPPORTED_VIEWS.has(view.viewType)) continue
-    // Auto-fit can reframe everything on a view. Don't present the crop's unrelated changes as an edit.
-    if (canonicalJson(viewCropAndWindow(prior, view).crop) !== canonicalJson(viewCropAndWindow(model, view).crop)) continue
-    const frame = frameForViewport(model, viewport, view)
-    const beforePrimitives: Primitive[] = []
-    const afterPrimitives: Primitive[] = []
-    drawView(beforePrimitives, [], prior, view, frame)
-    drawView(afterPrimitives, [], model, view, frame)
-    const removed = outlines(beforePrimitives)
-    const added = outlines(afterPrimitives)
-    for (const [k, line] of removed) if (!added.has(k)) oldLines.push(line)
-    for (const [k, line] of added) if (!removed.has(k)) currentLines.push(line)
+  const projected = (inModel: ModelState, view: (typeof viewports)[number]['view'], frame: ReturnType<typeof frameForViewport>) => {
+    const primitives: Primitive[] = []
+    drawView(primitives, [], inModel, view, frame)
+    return outlines(primitives)
   }
-  return { before: oldLines, after: currentLines }
+  for (const { viewport, view } of viewports) {
+    const frame = frameForViewport(model, viewport, view)
+    if (earlier !== prior) {
+      const earlierView = earlier.elements[view.id]
+      const earlierViewport = earlier.elements[viewport.id]
+      // A moved viewport or changed view/template/derived frame cannot identify an element-only change.
+      if (earlierView?.kind !== 'view' || earlierViewport?.kind !== 'viewport' || earlierView.deleted || earlierViewport.deleted
+        || canonicalJson(resolveViewElement(earlier.elements, earlierView)) !== canonicalJson(resolveViewElement(model.elements, view))
+        || canonicalJson(frameForViewport(earlier, earlierViewport, earlierView)) !== canonicalJson(frame)) continue
+    }
+    // Auto-fit can reframe everything on a view. Don't present the crop's unrelated changes as an edit.
+    const crop = canonicalJson(viewCropAndWindow(model, view).crop)
+    if (canonicalJson(viewCropAndWindow(prior, view).crop) !== crop) continue
+    const previous = projected(prior, view, frame)
+    const live = projected(model, view, frame)
+    const removed = [...previous].filter(([key]) => !live.has(key))
+    const added = [...live].filter(([key]) => !previous.has(key))
+    if (removed.length === 0 && added.length === 0) continue
+    if (earlier !== prior) {
+      if (canonicalJson(viewCropAndWindow(earlier, view).crop) !== crop) continue
+      const actual = projected(earlier, view, frame)
+      if (removed.some(([key]) => !actual.has(key)) || added.some(([key]) => actual.has(key))) continue
+    }
+    for (const [, line] of removed) oldLines.push(line)
+    for (const [, line] of added) currentLines.push(line)
+  }
+  return oldLines.length || currentLines.length ? { before: oldLines, after: currentLines } : NO_REVIEW_LINES
 }
 
 export function outlinePath(p: Outline): string {
