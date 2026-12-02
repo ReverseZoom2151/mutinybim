@@ -31,4 +31,7 @@ it.each(['light', 'dark'] as const)('preflights declared scope and reports an un
   expect(screen.getByText(/No PDF underlays/)).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: 'Compare PDF revisions' }))
   expect(screen.getByText(/Pin two PDF revisions first/)).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Check adjacent sheets' }))
+  expect(screen.getByText(/Pin two PDF pages first/)).toBeTruthy()
+  expect(screen.getByText(/Seam not checked/)).toBeTruthy()
 })
