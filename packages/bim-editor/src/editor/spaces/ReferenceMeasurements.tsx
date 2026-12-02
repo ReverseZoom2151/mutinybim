@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useState, type MouseEvent } from 'react'
-import { isCalibrated, measureReferencePoints, referenceMeasurementStatus, REFERENCE_MEASUREMENT_MAX_POINTS, type DrawingUnderlay, type ReferenceMeasurementKind, type ReferenceMeasurementReview, type Vec2 } from '@permitzip/bim-kernel'
+import { isCalibrated, measureReferencePoints, referenceMeasurementStatus, REFERENCE_MEASUREMENT_MAX_POINTS, type DrawingUnderlay, type ReferenceMeasurement, type ReferenceMeasurementKind, type ReferenceMeasurementReview, type Vec2 } from '@permitzip/bim-kernel'
 import { formatMeasure, PROFILE_METRIC_MM } from '@permitzip/bim-units'
 import { useEditorHost } from '@permitzip/bim-editor/host'
 import { Button } from '../../ui/button'
@@ -13,6 +13,7 @@ import { newElementId } from '../placement'
 import type { SubmitCommand } from '../views-sheets/types'
 import { CalibrateUnderlayDialog } from './CalibrateUnderlayDialog'
 import { readReferencePdf } from './reference-pdf'
+import { ReferenceCitation } from './ReferenceCitation'
 
 export function ReferenceMeasurements({ projectId, underlay, submit, editBlocked }: {
   readonly projectId: string
@@ -32,6 +33,7 @@ export function ReferenceMeasurements({ projectId, underlay, submit, editBlocked
   const [verifying, setVerifying] = useState(false)
   const [calibrating, setCalibrating] = useState(false)
   const [highlight, setHighlight] = useState<string | null>(null)
+  const [citation, setCitation] = useState<ReferenceMeasurement | null>(null)
   const [reload, setReload] = useState(0)
   const [coordinates, setCoordinates] = useState({ x: '', y: '' })
   useEffect(() => {
@@ -106,6 +108,8 @@ export function ReferenceMeasurements({ projectId, underlay, submit, editBlocked
     if (!refused) setNote('')
   }
 
+  if (citation) return <ReferenceCitation projectId={projectId} row={citation} onBack={() => setCitation(null)} />
+
   return (
     <section aria-label="PDF reference measurements" className="flex flex-col gap-3">
       {editBlocked && <p className="text-sm text-muted-foreground">{editBlocked}</p>}
@@ -154,7 +158,8 @@ export function ReferenceMeasurements({ projectId, underlay, submit, editBlocked
           const status = referenceMeasurementStatus(underlay, row, page?.digest)
           return <li key={row.id} className="flex flex-wrap items-center gap-2 rounded-md border p-2 text-sm">
             <span>{row.label} · {formatMeasure(row.quantity, PROFILE_METRIC_MM)}</span><Badge variant="secondary">{status}</Badge>
-            {row.source.sourceDigest === page?.digest && row.source.ref === ref && row.source.page === pageNo ? <Button variant="link" size="sm" onClick={() => setHighlight(row.id)}>Show on page</Button> : null}
+            {row.review === 'accepted' ? <Button variant="link" size="sm" onClick={() => setCitation(row)}>Open cited page</Button> :
+              row.source.sourceDigest === page?.digest && row.source.ref === ref && row.source.page === pageNo ? <Button variant="link" size="sm" onClick={() => setHighlight(row.id)}>Show on page</Button> : null}
             {!editBlocked && status === 'pending' ? <Button variant="outline" size="sm" onClick={() => void review(row.id, 'accepted')} disabled={!ready || !note.trim() || verifying}>Accept</Button> : null}
             {!editBlocked && status !== 'omitted' ? <Button variant="ghost" size="sm" onClick={() => void review(row.id, 'omitted')} disabled={!note.trim() || verifying}>Omit</Button> : null}
             {!editBlocked && status === 'omitted' ? <Button variant="ghost" size="sm" onClick={() => void review(row.id, 'pending')} disabled={!note.trim() || verifying}>Reopen</Button> : null}
