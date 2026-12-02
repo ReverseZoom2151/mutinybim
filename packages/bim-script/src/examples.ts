@@ -22,6 +22,12 @@ export const KIT_EXAMPLES_PATH = "packages/bim-script/examples";
 
 const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
+    name: "pdf-area-deduction",
+    title: "Calibrated PDF area with one explicit deduction",
+    builds: "One calibrated synthetic PDF area with a separately traced opening. The review row records the gross, deduction and net area with both outlines.",
+    topics: ["PDF", "takeoff", "reference measurement", "net area", "deduction"],
+  },
+  {
     name: "quantity-handoff",
     title: "Quantity handoff with PDF reference evidence",
     builds: "A model wall, a takeoff schedule and count, length and area from a synthetic calibrated PDF page. The length is reviewed and the other measurements stay pending.",

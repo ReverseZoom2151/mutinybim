@@ -945,7 +945,7 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
   {
     name: "documents.recordReferenceMeasurement",
     summary: "Records source points from a calibrated PDF as pending evidence. Supply the verified digest, scale and page size. Points are PDF page points from the lower left. Does not add to model takeoff.",
-    signature: "recordReferenceMeasurement(ctx: ScriptContext, input: { underlayId: string; measurementId?: string; label: string; expectedDigest: string; expectedMmPerUnit: number; kind: \"count\" | \"length\" | \"area\"; pageSize: { x: number; y: number }; points: { x: number; y: number }[] }): string",
+    signature: "recordReferenceMeasurement(ctx: ScriptContext, input: { underlayId: string; measurementId?: string; label: string; expectedDigest: string; expectedMmPerUnit: number; kind: \"count\" | \"length\" | \"area\"; pageSize: { x: number; y: number }; points: { x: number; y: number }[]; deductionPoints?: { x: number; y: number }[] }): string",
     example: layout(`${REFERENCE_PDF}\n    documents.recordReferenceMeasurement(ctx, measurement);`),
     topics: ["PDF", "drawings", "underlay", "takeoff", "count", "length", "area", "record reference measurement"],
   },
@@ -2167,6 +2167,7 @@ export const KIT_RECIPES: readonly KitRecipe[] = [
     steps: [
       "A person opens the reference page and confirms its content digest and scale. Do not invent a hash or reuse one from a different page.",
       "Use documents.recordReferenceMeasurement with that exact digest, scale, page size and points. Page points are measured from the lower left. It remains pending.",
+      "For an area only, deductionPoints can describe one separate, wholly interior opening. It closes itself, cannot touch the outer outline, and is recorded with gross, deduction and net areas.",
       "Use documents.reviewReferenceMeasurement to accept verified current evidence or omit it with a reason. Run and check the preview and wait for approval before applying.",
       "documents.takeoffSchedule creates the standard model takeoff. In its Quantity handoff dialog a person can compare selected rows and download the quantity-only snapshot.",
     ],

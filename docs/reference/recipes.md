@@ -222,8 +222,9 @@ Capture count, length and area from one calibrated PDF page as evidence separate
 
 1. A person opens the reference page and confirms its content digest and scale. Do not invent a hash or reuse one from a different page.
 2. Use documents.recordReferenceMeasurement with that exact digest, scale, page size and points. Page points are measured from the lower left. It remains pending.
-3. Use documents.reviewReferenceMeasurement to accept verified current evidence or omit it with a reason. Run and check the preview and wait for approval before applying.
-4. documents.takeoffSchedule creates the standard model takeoff. In its Quantity handoff dialog a person can compare selected rows and download the quantity-only snapshot.
+3. For an area only, deductionPoints can describe one separate, wholly interior opening. It closes itself, cannot touch the outer outline, and is recorded with gross, deduction and net areas.
+4. Use documents.reviewReferenceMeasurement to accept verified current evidence or omit it with a reason. Run and check the preview and wait for approval before applying.
+5. documents.takeoffSchedule creates the standard model takeoff. In its Quantity handoff dialog a person can compare selected rows and download the quantity-only snapshot.
 
 Uses: `documents.recordReferenceMeasurement`, `documents.reviewReferenceMeasurement`, `documents.takeoffSchedule`
 

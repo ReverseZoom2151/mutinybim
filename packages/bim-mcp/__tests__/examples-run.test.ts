@@ -41,6 +41,16 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(named.map((l) => l.id)).toEqual(["level-1"]);
   }, 120_000);
 
+  it("pdf-area-deduction: one approved script operation preserves gross and deduction in its pending net-area evidence", async () => {
+    const { model } = await run("pdf-area-deduction");
+    const drawing = ofKind(model, "drawing_underlay")[0];
+    if (drawing?.kind !== "drawing_underlay") throw new Error("Missing synthetic PDF reference");
+    expect(drawing.referenceMeasurements).toEqual([expect.objectContaining({
+      kind: "area", review: "pending", quantity: { kind: "area", value: 11 },
+      deduction: expect.objectContaining({ gross: { kind: "area", value: 12 }, excluded: { kind: "area", value: 1 } }),
+    })]);
+  }, 120_000);
+
   it("small-office: two floors of walls, doors, windows, rooms from the walls, and a plan sheet each", async () => {
     const { model: m, label } = await run("small-office");
     expect(ofKind(m, "level")).toHaveLength(2);
