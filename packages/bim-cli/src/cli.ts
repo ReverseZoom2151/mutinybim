@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { exportIfc } from "@permitzip/bim-ifc";
-import { buildSheetSceneFor, canonicalJson, elementValues, sceneToSvg, type ElementKind, type ModelState } from "@permitzip/bim-kernel";
+import { exportIfc, importIfc } from "@permitzip/bim-ifc";
+import { buildSheetSceneFor, canonicalJson, elementValues, landImport, sceneToSvg, type ElementKind, type ModelState } from "@permitzip/bim-kernel";
 import { RULESETS, type Ruleset } from "@permitzip/bim-lint";
 import { renderScriptRequests } from "@permitzip/bim-mcp";
 import { runExample, runScriptThroughCoreTools, type CoreToolRun } from "@permitzip/bim-mcp/examples";
@@ -50,6 +50,8 @@ export const USAGE = `usage: mutiny <command> [options]   (add --json to any com
   check <file> [--ruleset ${RULESETS.join("|")}] [--strict] [--max n]
                                                 model checks and the coordination check; exit 1 when something fails
   export ifc <file> --out <file.ifc> [--name <project name>] [--time <iso>]
+  import ifc <source.ifc> --into <file> [--apply]
+                                                preview an IFC import; --apply adds its converted records
   render sheet <number | id> --model <file> --out <file.svg | .png | .pdf> [--dpi n]
   mcp <file> [mutinybim-mcp options: --http --port --approve --read-only --no-scripts --packs]
                                                 the tool server on this file; each saved change is written to it
@@ -316,6 +318,43 @@ async function cmdExport(io: MutinyIo, p: Parsed, out: Out): Promise<number> {
   return 0;
 }
 
+async function cmdImport(io: MutinyIo, p: Parsed, out: Out): Promise<number> {
+  const [format, source] = p.positional;
+  const file = p.named.get("into");
+  if (format !== "ifc" || !source || !file) throw new UsageError("mutiny import ifc <source.ifc> --into <file> [--apply]");
+  const model = await readModel(io, file);
+  const bytes = await io.readFileIfExists(source);
+  if (!bytes) throw new Refusal(`There is no IFC file ${source}.`);
+  const label = source.split(/[\\/]/).pop() ?? source;
+  const sourceId = createHash("sha256").update(bytes).digest("hex");
+  if (elementValues(model.elements).some((el) =>
+    ("provenance" in el && el.provenance?.source === sourceId) || (el.kind === "level" && el.source?.referenceId === sourceId))) {
+    out({ status: "unchanged", source, file, records: 0 }, `${file} already contains records from this IFC. Nothing changed.`);
+    return 0;
+  }
+  const plan = importIfc(decode(bytes), { model, referenceId: sourceId, sourceKey: sourceId, sourceId, label, disciplines: [] });
+  const landed = landImport(model, plan.records);
+  const setAside = [...landed.dropped, ...landed.dependents];
+  const count = plan.records.length - setAside.length;
+  const apply = p.on.has("apply") && landed.revisions > 0;
+  const backup = apply ? await saveModel(io, file, landed.model) : undefined;
+  const summary = apply
+    ? `Imported ${plural(count, "record")} into ${file}. Backup: ${backup}.`
+    : count > 0
+      ? `${plural(count, "record")} can be imported into ${file}. Give --apply to write the model.`
+      : `No records can be imported into ${file}. Nothing changed.`;
+  out(
+    { status: apply ? "saved" : count > 0 ? "previewed" : "unchanged", source, file, records: count, report: plan.report, set_aside: setAside, ...(backup ? { backup } : {}) },
+    [
+      summary,
+      ...plan.report.classes.flatMap((line) => line.linked.map((entry) => `  ${entry.count} ${line.label} left in the source IFC: ${entry.reason}`)),
+      ...setAside.map((entry) => `  ${entry.id} left in the source IFC: ${entry.reason}`),
+      ...plan.report.notes.map((note) => `  ${note}`),
+    ].join("\n"),
+  );
+  return 0;
+}
+
 async function cmdRender(io: MutinyIo, p: Parsed, out: Out): Promise<number> {
   const [what, which] = p.positional;
   const file = p.named.get("model");
@@ -417,6 +456,8 @@ export async function runMutiny(argv: readonly string[], io: MutinyIo): Promise<
         return await cmdCheck(io, parsed, out);
       case "export":
         return await cmdExport(io, parsed, out);
+      case "import":
+        return await cmdImport(io, parsed, out);
       case "render":
         return await cmdRender(io, parsed, out);
       case "examples":
