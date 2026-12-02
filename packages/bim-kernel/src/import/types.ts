@@ -292,6 +292,8 @@ export interface ImportSource {
   }[];
   /** Bounded product details from readers that opt in to an object receipt, even when none were unreadable. */
   readonly unreadableObjects?: readonly ImportUnreadableObject[];
+  /** The source names one supported metre-based length unit, without any default. Evidence only. */
+  readonly explicitMetricLength?: true;
 }
 
 interface ImportObjectIdentity {
@@ -314,11 +316,22 @@ export interface ImportFieldCheck {
   readonly branchValue: ImportFieldValue | null;
 }
 
-export type ImportFieldProbe = Pick<ImportFieldCheck, "label" | "sourceField" | "sourceValue">
-  & ({ readonly kind: "wall-thickness" } | { readonly kind: "flag"; readonly key: string });
+export type ImportFieldProbe = (Pick<ImportFieldCheck, "label" | "sourceField" | "sourceValue">
+  & ({ readonly kind: "wall-thickness" } | { readonly kind: "flag"; readonly key: string }))
+  | { readonly kind: "wall-base-elevation"; readonly sourceElevation: Extract<ImportFieldValue, { kind: "length" }> };
+
+export interface ImportWallBaseRepairPreview {
+  readonly kind: "wall-base";
+  readonly branchModelId: string;
+  readonly revision: number;
+  readonly unit: Extract<UnitFor<"length">, "mm">;
+  readonly currentElevation: number;
+  readonly sourceElevation: number;
+  readonly offsetAboveLevel: number;
+}
 
 export type ImportObjectEvidenceRow = ImportUnreadableObject | (ImportObjectIdentity & (
-  | { readonly outcome: "converted"; readonly elementId: ElementId; readonly classLabel: string; readonly fieldChecks?: readonly ImportFieldCheck[] }
+  | { readonly outcome: "converted"; readonly elementId: ElementId; readonly classLabel: string; readonly fieldChecks?: readonly ImportFieldCheck[]; readonly repairPreview?: ImportWallBaseRepairPreview }
   | { readonly outcome: "linked"; readonly reason: string }
 ));
 

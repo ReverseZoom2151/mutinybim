@@ -5,7 +5,7 @@ import type { ImportFieldCheck, ImportFieldProbe, ImportFieldValue, ImportProduc
 import { evidenceText } from "./object-evidence";
 
 /** Comparisons are opt-in and limited to fields with a corresponding source read and a known native field. */
-export function wallFieldProbes(product: ImportProduct, fields: readonly FieldDef[]): ImportFieldProbe[] {
+export function wallFieldProbes(product: ImportProduct, fields: readonly FieldDef[], explicitMetricLength = false): ImportFieldProbe[] {
   const out: ImportFieldProbe[] = [];
   const [solid] = product.geometry.extrusions;
   const prism = solid?.rectangle && !solid.outerBound ? verticalPrism(product.geometry) : null;
@@ -28,6 +28,9 @@ export function wallFieldProbes(product: ImportProduct, fields: readonly FieldDe
       sourceValue: typeof value === "boolean" ? { kind: "boolean", value } : null,
     });
   }
+  if (explicitMetricLength && prism && thickness !== undefined && Number.isFinite(prism.bottom) && !product.openings) {
+    out.push({ kind: "wall-base-elevation", sourceElevation: lengthValue(prism.bottom) });
+  }
   return out;
 }
 
@@ -35,7 +38,7 @@ export function wallFieldProbes(product: ImportProduct, fields: readonly FieldDe
 export function checkImportFields(probes: readonly ImportFieldProbe[], landed: BimElement | undefined): ImportFieldCheck[] | undefined {
   if (!landed || landed.kind !== "wall") return undefined;
   const values = landed.values;
-  return probes.map((probe) => {
+  return probes.filter((probe) => probe.kind !== "wall-base-elevation").map((probe) => {
     const { label, sourceField, sourceValue } = probe;
     const read = probe.kind === "flag" && values && Object.hasOwn(values, probe.key) ? values[probe.key] : undefined;
     const branchValue: ImportFieldValue | null = probe.kind === "wall-thickness" && Number.isFinite(landed.thickness)
@@ -49,6 +52,6 @@ export function checkImportFields(probes: readonly ImportFieldProbe[], landed: B
 }
 
 /** Ignore floating-point noise below one millionth of a millimetre. */
-function lengthValue(value: number): ImportFieldValue {
+function lengthValue(value: number): Extract<ImportFieldValue, { kind: "length" }> {
   return { kind: "length", unit: "mm", value: Number(value.toFixed(6)) };
 }

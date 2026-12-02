@@ -52,8 +52,17 @@ const fieldCheckSchema = z.object({
   sourceValue: fieldValueSchema.nullable(),
   branchValue: fieldValueSchema.nullable(),
 })
+const repairPreviewSchema = z.object({
+  kind: z.literal("wall-base"),
+  branchModelId: z.string(),
+  revision: z.number().int().nonnegative(),
+  unit: z.literal("mm"),
+  currentElevation: z.number().finite(),
+  sourceElevation: z.number().finite(),
+  offsetAboveLevel: z.number().finite(),
+})
 const objectEvidenceRowSchema = z.discriminatedUnion("outcome", [
-  z.object({ ...objectIdentity, outcome: z.literal("converted"), elementId: z.string(), classLabel: z.string(), fieldChecks: z.array(fieldCheckSchema).optional() }),
+  z.object({ ...objectIdentity, outcome: z.literal("converted"), elementId: z.string(), classLabel: z.string(), fieldChecks: z.array(fieldCheckSchema).optional(), repairPreview: repairPreviewSchema.optional() }),
   z.object({ ...objectIdentity, outcome: z.literal("linked"), reason: z.string() }),
   z.object({ ...objectIdentity, outcome: z.literal("unreadable"), reason: z.string() }),
 ])
