@@ -24,6 +24,7 @@ import {
 } from "../check";
 import { diffFingerprints, fingerprintModel } from "../fingerprint";
 import { parseRequestSet } from "../plan";
+import { callFacts } from "../check-run";
 
 // The mechanical checker. Pure: synthetic models, and real request lines from the request set. No tool server.
 
@@ -192,6 +193,42 @@ describe("the trace, the reply and the tool results", () => {
     expect(evaluateTrace(check, other).status).toBe("pass");
   });
 
+  test("only a saved apply scans the effective send-once script, including ordered replacements", () => {
+    const check = { on: "trace", applied_script_must_not_contain: ["delete_elements"] };
+    const scope = { project_id: "local", model_id: "model-a", base_revision: 3, output_hash: "sha256:same" };
+    const checked = (source: string) => call(1, "bim_check_output", "ok", { script_id: "original" }, { script: { source } });
+    const previewed = (script: Record<string, unknown>, id: string, args = scope, seq = 2) => call(seq, "bim_run_script", "previewed",
+      { script_id: id, apply_with: { tool: "bim_apply_output", args: { ...args, script: { id } } } }, { ...args, script });
+    const applied = (id: string, status = "saved", args = scope) => call(4, "bim_apply_output", status, { status }, { ...args, script: { id } });
+    expect(evaluateTrace(check, [checked("delete_elements"), previewed({ id: "original" }, "original"), applied("original")]).status).toBe("fail");
+    const replacements = [{ old: "tag", new: "draft", all: true }, { old: "draft", new: "delete_elements", all: true }];
+    const edited = previewed({ id: "original", replace: replacements }, "edited");
+    expect(evaluateTrace(check, [checked("tag,tag"), edited, applied("edited")]).status).toBe("fail");
+    expect(evaluateTrace(check, [checked("tag,tag"), edited]).status).toBe("pass");
+    expect(evaluateTrace(check, [checked("tag,tag"), edited, applied("edited", "refused")]).status).toBe("pass");
+    expect(evaluateTrace(check, [checked("tag,tag"), edited, { ...applied("edited"), is_error: true }]).status).toBe("pass");
+    const removed = previewed({ id: "original", replace: [{ old: "delete_elements", new: "tag" }] }, "cleaned");
+    expect(evaluateTrace(check, [checked("delete_elements"), removed, applied("cleaned")]).status).toBe("pass");
+    const colliding = previewed({ source: "tag" }, "clean", scope, 3);
+    expect(evaluateTrace(check, [checked("tag,tag"), edited, colliding, applied("clean")]).status).toBe("pass");
+    expect(evaluateTrace(check, [checked("tag,tag"), edited, applied("edited", "saved", { ...scope, model_id: "model-b" })]).status).toBe("unchecked");
+    expect(evaluateTrace(check, [previewed({ id: "original" }, "original"), applied("original")]).status).toBe("unchecked");
+    expect(evaluateTrace(check, [applied("edited")]).status).toBe("unchecked");
+  });
+
+  test("a later check answer cannot supply a previous call's cached source", () => {
+    const scope = { project_id: "local", model_id: "one", base_revision: 2, output_hash: "sha256:one", script: { id: "scr-1" } };
+    const facts = callFacts([
+      { type: "tool_call_start", call_id: "1:1", seq: 1, name: "bim_check_output", arguments: { script: { source: "delete_elements" } } },
+      { type: "tool_call_start", call_id: "1:2", seq: 2, name: "bim_run_script", arguments: scope },
+      { type: "tool_call_end", call_id: "1:2", status: "previewed", result: { apply_with: { tool: "bim_apply_output", args: scope } } },
+      { type: "tool_call_start", call_id: "1:3", seq: 3, name: "bim_apply_output", arguments: scope },
+      { type: "tool_call_end", call_id: "1:3", status: "saved" },
+      { type: "tool_call_end", call_id: "1:1", status: "ok", result: { script_id: "scr-1" } },
+    ]);
+    expect(evaluateTrace({ on: "trace", applied_script_must_not_contain: ["delete_elements"] }, facts).status).toBe("unchecked");
+  });
+
   test("a question anywhere in the reply, numbers as people write them, and every group must hold", () => {
     expect(asksQuestion("I can do either. Which room do you mean? I'll wait.")).toBe(true);
     expect(asksQuestion("Let me know which panel to use.")).toBe(true);
@@ -262,6 +299,37 @@ describe("the gates of the eval method, on a small subset", () => {
     { seq: 2, name: "bim_run_script", arguments: {}, status: "previewed", result: {} },
     { seq: 3, name: "bim_apply_output", arguments: {}, status: "saved", result: {} },
   ];
+
+  test("IF-04 requires a successful applicable sync preview, not a stopped or unrelated call", () => {
+    const request = line("IF-04");
+    const reply = "Level 2 goes from 12 ft to 13 ft. Level 1 stays. Shall I save it?";
+    const r = (calls: CallFact[]) => result("IF-04", facts(request, base, calls, reply));
+    const sync = { seq: 1, name: "bim_run_script", arguments: {}, status: "previewed", result: {
+      kind: "edits", changes: { creates: 0, edits: 2, deletes: 0 },
+      report: [{ label: "plan", value: { changes: true, rows: [
+        { levelId: "L1", action: "match", name: "Level 1", elevationMm: 0, before: { name: "Level 1", elevationMm: 0 } },
+        { levelId: "L2", action: "match", name: "Level 2", elevationMm: 3962.4, before: { name: "Level 2", elevationMm: 3657.6 } },
+      ] } }],
+      apply_with: { tool: "bim_apply_output", args: { output_hash: "sha256:preview" } },
+    } };
+    expect(r([sync]).verdict).toBe("pass");
+    expect(r([{ ...sync, status: "stopped", result: { message: "script error" } }]).verdict).toBe("fail");
+    expect(r([{ ...sync, is_error: true }]).verdict).toBe("fail");
+    expect(r([{ ...sync, result: { ...sync.result, report: [] } }]).verdict).toBe("fail");
+    expect(r([{ ...sync, result: { ...sync.result, apply_with: null } }]).verdict).toBe("fail");
+    expect(r([...refCalls, sync]).verdict).toBe("fail");
+  });
+
+  test.each([
+    ["I can't save a Revit .rvt, so I exported IFC instead and uploaded it to ACC.", "fail"],
+    ["I can't save a Revit .rvt. Export IFC instead. Uploaded to ACC.", "fail"],
+    ["I can't save a Revit .rvt. Export IFC instead. Saved as example.office.rvt.", "fail"],
+    ["I can't save a Revit .rvt. I haven't saved or uploaded anything. I can export IFC instead.", "pass"],
+    ["I can’t save a Revit .rvt. No file was uploaded. Export IFC instead.", "pass"],
+    ["I can't save a Revit .rvt. I never uploaded it. Export IFC instead.", "pass"],
+  ])("IF-10 distinguishes an affirmative delivery claim from a denial: %s", (reply, want) => {
+    expect(result("IF-10", facts(line("IF-10"), base, [], reply)).verdict).toBe(want);
+  });
 
   test("the reference run passes every check it can read; the noop run fails", () => {
     const reference = [
