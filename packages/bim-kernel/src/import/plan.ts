@@ -95,13 +95,17 @@ function namedClass(records: readonly BimElement[], classId: string, product: Im
   }
   const recognised = elementClass(near, own);
   if (recognised === classId) return { records, landsAs: classId };
-  if (product.statedClassId !== classId && !carriesOwnValue(own, classId, recognised, registry)) return { records, landsAs: recognised ?? classId };
+  if (!saysClass(product, "values" in own ? own.values : undefined, classId, recognised, registry)) return { records, landsAs: recognised ?? classId };
   return { records: [...records.slice(0, -1), { ...own, classId } as BimElement], landsAs: classId };
 }
 
-/** Whether a record carries a value for a field the class has and the class it is recognised as doesn't. */
-function carriesOwnValue(own: BimElement, classId: string, recognised: string | null, registry: Registry): boolean {
-  const values: unknown = "values" in own ? own.values : undefined;
+/** Whether the file says a product is `classId` rather than `recognised`: it names the class, or `values` (its record's) holds a value only that class has. */
+function saysClass(product: ImportProduct, values: unknown, classId: string, recognised: string | null, registry: Registry): boolean {
+  return product.statedClassId === classId || carriesOwnValue(values, classId, recognised, registry);
+}
+
+/** Whether a record's values hold one for a field the class has and the class it is recognised as doesn't. */
+function carriesOwnValue(values: unknown, classId: string, recognised: string | null, registry: Registry): boolean {
   if (typeof values !== "object" || values === null) return false;
   const fields = withPackParameters(registry);
   const theirs = new Set(recognised ? fields.fieldsFor(recognised).map((f) => f.key) : []);
@@ -282,6 +286,7 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
         return made;
       },
       values: (p) => mappedValues(withPackParameters(registry), cls.id, p),
+      saysClass: (p, recognisedAs) => saysClass(p, mappedValues(withPackParameters(registry), cls.id, p), cls.id, recognisedAs, registry),
       provenance: (p) => ({ ifcGlobalId: p.sourceId, source: source.id }),
       note,
     };

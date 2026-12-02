@@ -232,4 +232,58 @@ describe("an imported element takes a subclass only when the file says it is one
     const got = of("ftg-plain");
     expect(got ? classOf(after, got) : null).toBe("struct.footing");
   });
+
+  /**
+   * A steel beam is IfcBeam BEAM, which other tools write for every beam. The beam rule wrote the steel class on
+   * every one, so a concrete beam took a steel body from a section it doesn't name, failed the depth check and stayed
+   * on the linked model instead of landing as a plain beam.
+   */
+  describe("beams", () => {
+    /** On Level 2: a beam with no class (the kernel's own rectangular body) and a steel beam with its section. */
+    function framing(): ModelState {
+      const m = twoLevels("import-keeps-subclass-beams");
+      withUpgradePolicy(
+        () => true,
+        () => {
+          m.ok({ type: "create_element", elementId: "beam-concrete", levelId: "L2", kind: "beam", label: "Concrete beam", placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: 6000, y: 0 } } });
+          m.ok({ type: "create_element", elementId: "beam-steel", levelId: "L2", kind: "beam", classId: "struct.beam_steel", values: { "struct.section": "W16x26" }, label: "W16x26", placement: { kind: "line", start: { x: 0, y: 3000 }, end: { x: 6000, y: 3000 } } });
+        },
+      );
+      return m.head;
+    }
+    const beams = framing();
+    /** Another tool's file: no class named, and BEAM on every IfcBeam (what such a tool writes for any beam). */
+    const otherToolBeams = (s: ImportSource): ImportSource => ({
+      ...s,
+      products: s.products.map(({ statedClassId: _drop, ...p }) => ({ ...p, predefinedType: p.entity === "IfcBeam" ? "BEAM" : p.predefinedType })),
+    });
+    /** Each beam's body as drawn, across and up: [width, depth] in mm. */
+    const body = (m: ModelState, id: string) => {
+      const box = elementsAabb(m, [id]);
+      return box ? [Math.round(box.max.y - box.min.y), Math.round(box.max.z - box.min.z)] : null;
+    };
+
+    it("lands a concrete IfcBeam BEAM from another tool as a plain beam with its rectangular body, and counts it as one", () => {
+      const { plan, after, of } = landed(beams, otherToolBeams);
+      const got = of("beam-concrete");
+      expect(got ? classOf(after, got) : null).toBe("struct.beam");
+      expect(got ? body(after, got.id) : null).toEqual(body(beams, "beam-concrete"));
+      expect(plan.report.classes.find((c) => c.classId === "struct.beam")?.converted).toBe(1);
+      expect(plan.report.classes.find((c) => c.classId === "struct.beam_steel")?.converted).toBe(1);
+    });
+
+    it("keeps a steel beam whose file names no class but carries its section, with its section's body", () => {
+      const { after, of } = landed(beams, otherToolBeams);
+      const got = of("beam-steel");
+      expect(got ? classOf(after, got) : null).toBe("struct.beam_steel");
+      expect(got ? body(after, got.id) : null).toEqual(body(beams, "beam-steel"));
+    });
+
+    it("keeps a steel beam the file names as one, with its section's body", () => {
+      const { after, of } = landed(beams, (s) => s);
+      const got = of("beam-steel");
+      expect(got ? classOf(after, got) : null).toBe("struct.beam_steel");
+      expect(got ? body(after, got.id) : null).toEqual(body(beams, "beam-steel"));
+    });
+  });
 });

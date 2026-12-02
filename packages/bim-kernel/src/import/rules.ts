@@ -240,8 +240,12 @@ const beam: ImportRuleDef = {
       },
     };
     // A beam is only recognised as its kind's own class: a class an add-on gives it (one whose body comes from a
-    // section it names) is written on it, or it lands as a plain beam.
-    const record: Beam = plain.classId === undefined && elementClass({}, plain) !== ctx.cls.id ? { ...plain, classId: ctx.cls.id } : plain;
+    // section it names) is written on it, or it lands as a plain beam. Such a class can share the plain beam's IFC
+    // entity and predefined type, which other tools write for every beam, so it is written only when the file says
+    // the beam is one (it names the class, or the beam carries a value only that class has, its section).
+    const recognised = plain.classId === undefined ? elementClass({}, plain) : null;
+    const says = (cls: string | null) => (ctx.saysClass ? ctx.saysClass(p, cls) : p.statedClassId === ctx.cls.id);
+    const record: Beam = plain.classId === undefined && recognised !== ctx.cls.id && says(recognised) ? { ...plain, classId: ctx.cls.id } : plain;
     // Its body here comes from its class and values (a section it names), not from the file: one that wouldn't be as
     // deep as the file's stays linked rather than landing a different shape.
     const drawn = drawnDepth(record, level);
