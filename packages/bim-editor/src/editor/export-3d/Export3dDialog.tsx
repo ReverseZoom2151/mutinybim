@@ -34,6 +34,8 @@ interface LastExportSummary {
   readonly meshCount: number
   readonly triangleCount: number
   readonly warningCount: number
+  readonly skippedParts: readonly string[]
+  readonly warnings: readonly string[]
 }
 
 function formatBytes(bytes: number): string {
@@ -146,12 +148,16 @@ export function Export3dDialog({
       const meshCount = counts.objects ?? 0
       const triangleCount = counts.triangles ?? 0
       const warningCount = res.row.warnings.length
+      const skippedParts: string[] = []
+      if ((counts.skipped_planned ?? 0) > 0) skippedParts.push(`${counts.skipped_planned} planned`)
+      if ((counts.skipped_no_geometry ?? 0) > 0) skippedParts.push(`${counts.skipped_no_geometry} no geometry`)
+      if ((counts.skipped_no_provider ?? 0) > 0) skippedParts.push(`${counts.skipped_no_provider} no provider`)
       if (meshCount === 0 || triangleCount === 0) {
         setError('No 3D geometry matched the selected scope. Select a placed part, wall, slab, or duct/pipe run, or export the entire model.')
         return
       }
       triggerDownload(bytes, res.row.mediaType, fileName)
-      setLastSummary({ fileName, sizeBytes: bytes.byteLength, meshCount, triangleCount, warningCount })
+      setLastSummary({ fileName, sizeBytes: bytes.byteLength, meshCount, triangleCount, warningCount, skippedParts, warnings: res.row.warnings })
       toast.success(`Exported ${fileName} (${triangleCount.toLocaleString()} triangles, ${formatBytes(bytes.byteLength)}).`)
     } catch (err) {
       console.error('[Export3dDialog] 3D export failed', err)
@@ -292,11 +298,23 @@ export function Export3dDialog({
           )}
 
           {lastSummary && (
-            <div className="flex flex-wrap items-center gap-2 rounded-md border border-border bg-muted/40 px-3 py-2 text-xs">
-              <Badge variant="secondary">{lastSummary.fileName}</Badge>
-              <span className="text-muted-foreground">
-                {lastSummary.meshCount} {lastSummary.meshCount === 1 ? 'object' : 'objects'} · {lastSummary.triangleCount.toLocaleString()} triangles · {formatBytes(lastSummary.sizeBytes)}
-              </span>
+            <div className="flex flex-col gap-1.5 rounded-md border border-border bg-muted/40 px-3 py-2 text-xs">
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge variant="secondary">{lastSummary.fileName}</Badge>
+                <span className="text-muted-foreground">
+                  {lastSummary.meshCount} {lastSummary.meshCount === 1 ? 'object' : 'objects'} · {lastSummary.triangleCount.toLocaleString()} triangles · {formatBytes(lastSummary.sizeBytes)}
+                </span>
+              </div>
+              {lastSummary.skippedParts.length > 0 && (
+                <span className="text-muted-foreground">
+                  Skipped: {lastSummary.skippedParts.join(', ')}
+                </span>
+              )}
+              {lastSummary.warnings.length > 0 && (
+                <span className="text-muted-foreground">
+                  {lastSummary.warnings[0]}
+                </span>
+              )}
             </div>
           )}
         </div>

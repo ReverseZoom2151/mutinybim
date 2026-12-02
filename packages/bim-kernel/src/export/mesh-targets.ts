@@ -58,8 +58,13 @@ function summaryFor(formatLabel: string, scene: ExportMeshScene): string {
   const tris = `${scene.triangleCount.toLocaleString("en-US")} triangle${scene.triangleCount === 1 ? "" : "s"}`;
   const mats = scene.materials.length > 0 ? `, ${scene.materials.length} material${scene.materials.length === 1 ? "" : "s"}` : "";
   const centered = scene.centered ? ", centered at origin" : "";
+  const skippedParts: string[] = [];
+  if (scene.skipped.planned > 0) skippedParts.push(`${scene.skipped.planned} planned`);
+  if (scene.skipped.noGeometry > 0) skippedParts.push(`${scene.skipped.noGeometry} no geometry`);
+  if (scene.skipped.noProvider > 0) skippedParts.push(`${scene.skipped.noProvider} no provider`);
+  const skippedNote = skippedParts.length > 0 ? `; skipped ${skippedParts.join(", ")}` : "";
   const warnNote = scene.warnings.length > 0 ? `; ${scene.warnings.length} note${scene.warnings.length === 1 ? "" : "s"}` : "";
-  return `${formatLabel}: ${objects}, ${tris}${mats}${centered}${warnNote}`;
+  return `${formatLabel}: ${objects}, ${tris}${mats}${centered}${skippedNote}${warnNote}`;
 }
 
 function countsFor(scene: ExportMeshScene): Readonly<Record<string, number>> {
@@ -68,6 +73,9 @@ function countsFor(scene: ExportMeshScene): Readonly<Record<string, number>> {
     triangles: scene.triangleCount,
     vertices: scene.vertexCount,
     materials: scene.materials.length,
+    ...(scene.skipped.planned > 0 ? { skipped_planned: scene.skipped.planned } : {}),
+    ...(scene.skipped.noGeometry > 0 ? { skipped_no_geometry: scene.skipped.noGeometry } : {}),
+    ...(scene.skipped.noProvider > 0 ? { skipped_no_provider: scene.skipped.noProvider } : {}),
   };
 }
 

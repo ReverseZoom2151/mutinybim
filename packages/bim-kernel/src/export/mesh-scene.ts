@@ -76,10 +76,22 @@ export interface ExportMeshNode {
   readonly indices: Uint32Array;
 }
 
+export interface ExportSkippedCounts {
+  /** Planned parts skipped on purpose (not yet placed as built geometry). */
+  readonly planned: number;
+  /** Physical or explicitly requested elements whose type or definition produced no 3D mesh. */
+  readonly noGeometry: number;
+  /** Add-on / extension elements skipped because no 3D geometry provider is registered for their kind. */
+  readonly noProvider: number;
+  /** Sorted unique element kinds counted under `noProvider`. */
+  readonly noProviderKinds: readonly string[];
+}
+
 export interface ExportMeshScene {
   readonly nodes: readonly ExportMeshNode[];
   readonly materials: readonly ExportMaterial[];
   readonly warnings: readonly string[];
+  readonly skipped: ExportSkippedCounts;
   readonly boundsMm: { readonly min: readonly [number, number, number]; readonly max: readonly [number, number, number] } | null;
   readonly triangleCount: number;
   readonly vertexCount: number;
@@ -876,6 +888,38 @@ function resolveMaterialForExport(model: ModelState, el: BimElement): Omit<Expor
   };
 }
 
+const NON_GEOMETRIC_KERNEL_KINDS: ReadonlySet<string> = new Set([
+  "level",
+  "grid",
+  "room",
+  "space",
+  "zone",
+  "mounting_plane",
+  "view",
+  "view_template",
+  "sheet",
+  "tag",
+  "dimension",
+  "viewport",
+  "drawing_item",
+  "drawing_underlay",
+  "element_type",
+  "mep_system",
+  "organization",
+  "site",
+  "service_link",
+  "service_catalog",
+  "question",
+  "determination",
+  "rule",
+  "requirement_state",
+  "observation",
+  "construction_stage",
+  "riser_segment",
+]);
+
+type AppendOutcome = "handled" | "planned" | "bare_opening" | "non_geometric" | "no_provider";
+
 function appendElementGeometry(
   builder: MeshBuilder,
   model: ModelState,
@@ -884,36 +928,41 @@ function appendElementGeometry(
   radialSegments: number,
   creaseAngleDeg: number,
   warn: (msg: string) => void,
-): void {
+): AppendOutcome {
   const floorMm = levelElevation(model, "levelId" in el && typeof el.levelId === "string" ? el.levelId : undefined);
 
   if (el.kind === "part_type") {
     appendPartTypeDefinition(builder, el, detail, radialSegments, creaseAngleDeg, warn);
-    return;
+    return "handled";
+  }
+
+  if (el.kind === "part" && el.planned !== undefined) {
+    return "planned";
   }
 
   if (hasClassSolids()) {
     const byClass = classSolidsOf(el, { elements: model.elements, floorMm }, activeClassRegistry());
     if (byClass && byClass.length > 0) {
       appendClassSolidParts(builder, byClass, radialSegments, creaseAngleDeg);
-      return;
+      return "handled";
     }
   }
 
-  const kindSolidFace = kindRowOf(el.kind)?.solid;
+  const kindRow = kindRowOf(el.kind);
+  const kindSolidFace = kindRow?.solid;
   if (kindSolidFace) {
     const shape = kindSolidFace(el, { elements: model.elements, floorMm });
     if (shape) appendKindSolidShape(builder, shape, radialSegments, creaseAngleDeg);
-    return;
+    return "handled";
   }
 
   switch (el.kind) {
     case "part":
       appendPartInstance(builder, model, el, detail, radialSegments, creaseAngleDeg, warn);
-      return;
+      return "handled";
     case "wall": {
       const d = sub(el.end, el.start);
-      if (Math.hypot(d.x, d.y) < 1e-6) return;
+      if (Math.hypot(d.x, d.y) < 1e-6) return "handled";
       const n = perp(unit(d));
       const half = el.thickness / 2;
       const height = el.height > 0 ? el.height : DEFAULT_WALL_HEIGHT_MM;
@@ -932,17 +981,17 @@ function appendElementGeometry(
         ];
         appendPrism(builder, outline, [], floorMm, floorMm + height);
       }
-      return;
+      return "handled";
     }
     case "slab": {
-      if (el.outline.length < 3 || !(el.thickness > 0)) return;
+      if (el.outline.length < 3 || !(el.thickness > 0)) return "handled";
       const holes = el.placement?.kind === "area" && el.placement.holes ? el.placement.holes : [];
       appendPrism(builder, el.outline, holes, floorMm - el.thickness, floorMm);
-      return;
+      return "handled";
     }
     case "ceiling": {
       const c = asCeiling(el);
-      if (!c || c.outline.length < 3) return;
+      if (!c || c.outline.length < 3) return "handled";
       const zBase = levelElevation(model, c.levelId) + c.heightMm;
       const slope = ceilingSlope(c);
       const tilt: Tilt | undefined = slope
@@ -955,7 +1004,7 @@ function appendElementGeometry(
           }
         : undefined;
       appendPrism(builder, c.outline, c.holes ?? [], zBase, zBase + CEILING_THICKNESS_MM, tilt, tilt);
-      return;
+      return "handled";
     }
     case "column": {
       const hx = el.size.x / 2;
@@ -967,12 +1016,12 @@ function appendElementGeometry(
       const sin = Math.sin(rad);
       const rot = (dx: number, dy: number): Vec2 => ({ x: c.x + dx * cos - dy * sin, y: c.y + dx * sin + dy * cos });
       appendPrism(builder, [rot(-hx, -hy), rot(hx, -hy), rot(hx, hy), rot(-hx, hy)], [], span.baseZMm, span.topZMm);
-      return;
+      return "handled";
     }
     case "beam": {
       const d = sub(el.end, el.start);
       const len = Math.hypot(d.x, d.y);
-      if (len < 1e-6) return;
+      if (len < 1e-6) return "handled";
       const u = { x: d.x / len, y: d.y / len };
       const n = perp(u);
       const halfW = 100;
@@ -992,7 +1041,7 @@ function appendElementGeometry(
         { x: el.start.x - n.x * halfW, y: el.start.y - n.y * halfW },
       ];
       appendPrism(builder, outline, [], zTopStart - depth, zTopStart, tilt, tilt);
-      return;
+      return "handled";
     }
     case "run_segment": {
       const z = levelElevation(model, el.levelId);
@@ -1003,26 +1052,26 @@ function appendElementGeometry(
           const b = rings[i];
           if (a && b) appendLoft(builder, a, b, radialSegments, i === 1, i === rings.length - 1);
         }
-        return;
+        return "handled";
       }
       const a = lift(el.start, z);
       const b = lift(el.end, z);
       const along = sub3(b, a);
-      if (len3(along) < 1e-6) return;
+      if (len3(along) < 1e-6) return "handled";
       const fromLibrary = [el.links.start, el.links.end].some((l) => {
         const f = l ? model.elements[l.elementId] : undefined;
         return f?.kind === "run_fitting" && f.family !== undefined;
       });
       const isHollowShape = el.size.shape === "rect" || el.size.shape === "oval" || el.size.shape === "round" || el.size.shape === "pipe";
       const piece = isHollowShape && fromLibrary ? straightPiece(model.elements, el) : null;
-      if (piece && piece.lengthMm <= 0) return;
+      if (piece && piece.lengthMm <= 0) return "handled";
       const s = piece ? lift(piece.start, z) : a;
       const e = piece ? lift(piece.end, z) : b;
       const rings = el.size.shape === "rect" || el.size.shape === "oval" || el.size.shape === "round" ? segmentRings(model.elements, el) : null;
       const end0 = rings ? { ...rings.start, center: s } : sizeRing(s, along, el.size);
       const end1 = rings ? { ...rings.end, center: e } : sizeRing(e, along, el.size);
       appendLoft(builder, end0, end1, radialSegments, true, true);
-      return;
+      return "handled";
     }
     case "run_fitting": {
       const z = levelElevation(model, el.levelId);
@@ -1050,11 +1099,11 @@ function appendElementGeometry(
           appendLoft(builder, sizeRing(p, along, port.size), sizeRing(center, along, port.size), radialSegments, true, false);
         }
       }
-      return;
+      return "handled";
     }
     case "load_point": {
       const at = loadPointPosition(model.elements, el);
-      if (!at) return;
+      if (!at) return "handled";
       const z = levelElevation(model, at.levelId) + at.point.z;
       const r = 60;
       const outline = Array.from({ length: 8 }, (_, i) => ({
@@ -1062,7 +1111,7 @@ function appendElementGeometry(
         y: at.point.y + r * Math.sin((i * Math.PI) / 4),
       }));
       appendPrism(builder, outline, [], z - r, z + r);
-      return;
+      return "handled";
     }
     case "component": {
       const height = 900;
@@ -1073,10 +1122,18 @@ function appendElementGeometry(
       const sin = Math.sin(rad);
       const rot = (dx: number, dy: number): Vec2 => ({ x: el.position.x + dx * cos - dy * sin, y: el.position.y + dx * sin + dy * cos });
       appendPrism(builder, [rot(-hx, -hy), rot(hx, -hy), rot(hx, hy), rot(-hx, hy)], [], floorMm, floorMm + height);
-      return;
+      return "handled";
     }
-    default:
-      return;
+    case "opening": {
+      const hasFillType = "typeId" in el && typeof el.typeId === "string" && el.typeId.trim().length > 0;
+      if (!hasFillType) return "bare_opening";
+      return hasClassSolids() ? "handled" : "no_provider";
+    }
+    default: {
+      if (NON_GEOMETRIC_KERNEL_KINDS.has(el.kind)) return "non_geometric";
+      if (kindRow && kindRow.nature !== "physical") return "non_geometric";
+      return "no_provider";
+    }
   }
 }
 
@@ -1149,6 +1206,10 @@ export function extractExportScene(model: ModelState, scope: ExportScope, option
   };
 
   const nodes: ExportMeshNode[] = [];
+  let skippedPlanned = 0;
+  let skippedNoGeometry = 0;
+  let skippedNoProvider = 0;
+  const noProviderKindSet = new Set<string>();
   let minX = Infinity;
   let minY = Infinity;
   let minZ = Infinity;
@@ -1158,9 +1219,22 @@ export function extractExportScene(model: ModelState, scope: ExportScope, option
 
   for (const el of selected) {
     const builder = new MeshBuilder();
-    appendElementGeometry(builder, model, el, detail, radialSegments, creaseAngleDeg, warn);
+    const outcome = appendElementGeometry(builder, model, el, detail, radialSegments, creaseAngleDeg, warn);
     const built = builder.build();
-    if (!built) continue;
+    if (!built) {
+      if (outcome === "planned") {
+        skippedPlanned += 1;
+      } else if (outcome === "no_provider") {
+        skippedNoProvider += 1;
+        noProviderKindSet.add(el.kind);
+      } else if (outcome === "handled") {
+        skippedNoGeometry += 1;
+      } else if (scope.kind === "elements") {
+        // An element the caller explicitly named produced no 3D mesh.
+        skippedNoGeometry += 1;
+      }
+      continue;
+    }
     const materialIndex = getMaterialIndex(el);
     for (let i = 0; i < built.positions.length; i += 3) {
       const x = built.positions[i] ?? 0;
@@ -1183,6 +1257,20 @@ export function extractExportScene(model: ModelState, scope: ExportScope, option
       indices: built.indices,
     });
   }
+
+  const noProviderKinds = [...noProviderKindSet].sort();
+  if (skippedNoProvider > 0) {
+    warn(
+      `Skipped ${skippedNoProvider} element${skippedNoProvider === 1 ? "" : "s"} (${noProviderKinds.join(", ")}) because no 3D geometry provider is registered for ${noProviderKinds.length === 1 ? "that kind" : "those kinds"} (install/enable the add-on to include them).`,
+    );
+  }
+
+  const skipped: ExportSkippedCounts = {
+    planned: skippedPlanned,
+    noGeometry: skippedNoGeometry,
+    noProvider: skippedNoProvider,
+    noProviderKinds,
+  };
 
   const hasPartType = selected.some((el) => el.kind === "part_type");
   const shouldCenter =
@@ -1226,6 +1314,7 @@ export function extractExportScene(model: ModelState, scope: ExportScope, option
     nodes: finalNodes,
     materials,
     warnings,
+    skipped,
     boundsMm,
     triangleCount,
     vertexCount,

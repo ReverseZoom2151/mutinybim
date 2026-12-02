@@ -20,6 +20,8 @@ import {
   withUpgradePolicy,
   type Command,
   type ModelState,
+  type PartInstance,
+  type PartTypeElement,
   type Slab,
 } from "../src";
 import {
@@ -310,5 +312,91 @@ describe("3D mesh export targets (glb, obj, stl)", () => {
     expect(new TextDecoder().decode(objInches.bytes)).toContain("# Units: inches");
     const stlFeet = exportStl(model, { kind: "elements", ids: [asElementId("rtu-1")] }, { unit: "ft" });
     expect(new TextDecoder().decode(stlFeet.bytes.subarray(0, 40))).toContain("feet");
+  });
+
+  it("reports skipped element counts by reason (planned, no_geometry, no_provider) and warns on unregistered add-on kinds", async () => {
+    setPartMeshProvider(new MeshCache(await nodeManifoldEngine()));
+    const base = buildModel();
+    const emptyType: PartTypeElement = {
+      id: asElementId("pt-empty"),
+      kind: "part_type",
+      version: 1,
+      authoredRev: {},
+      partition: { level: "*", zone: "*", discipline: "mechanical" },
+      definition: {
+        familyName: "Placeholder",
+        typeName: "Empty Geometry Device",
+        category: "mechanical_equipment",
+        typeParams: [],
+        typeValues: {},
+        instanceParams: [],
+        connectors: [],
+        geometry: [],
+        symbol: [],
+        tagFields: ["mark"],
+        source: { kind: "builtin", libraryVersion: "1.0.0" },
+      },
+    };
+    const emptyPart: PartInstance = {
+      id: asElementId("part-empty-1"),
+      kind: "part",
+      version: 1,
+      authoredRev: {},
+      partition: { level: "Level 1", zone: "*", discipline: "mechanical" },
+      typeId: asElementId("pt-empty"),
+      levelId: asElementId("L1"),
+      position: { x: 1000, y: 1000 },
+      offsetMm: 0,
+      rotationDeg: 0,
+      mark: "EMP-1",
+      values: {},
+    };
+    const plannedPart: PartInstance = {
+      ...emptyPart,
+      id: asElementId("part-planned-1"),
+      typeId: asElementId("pt-rtu"),
+      mark: "RTU-PLANNED",
+      planned: { note: "Future phase" },
+    };
+    const unknownAddonEl = {
+      id: asElementId("addon-custom-1"),
+      kind: "zz.unregistered_solid",
+      version: 1,
+      authoredRev: {},
+      partition: { level: "Level 1", zone: "*", discipline: "architecture" },
+    } as unknown as ModelState["elements"][string];
+
+    const model: ModelState = {
+      ...base,
+      elements: {
+        ...base.elements,
+        "pt-empty": emptyType,
+        "part-empty-1": emptyPart,
+        "part-planned-1": plannedPart,
+        "addon-custom-1": unknownAddonEl,
+      },
+    };
+
+    const artifact = exportTo("glb", {
+      model,
+      project: PROJECT,
+      timeStamp: TIME_STAMP,
+      scope: { kind: "model" },
+    });
+
+    // Levels and bare wall openings (already subtracted from host wall) must not be miscounted as missing.
+    expect(artifact.row.counts.skipped_planned).toBe(1);
+    expect(artifact.row.counts.skipped_no_geometry).toBe(1);
+    expect(artifact.row.counts.skipped_no_provider).toBe(1);
+    expect(artifact.row.summary).toContain("skipped 1 planned, 1 no geometry, 1 no provider");
+    expect(artifact.row.warnings.some((w) => w.includes("zz.unregistered_solid") && w.includes("no 3D geometry provider"))).toBe(true);
+
+    const scene = extractExportScene(model, { kind: "model" });
+    expect(scene.skipped).toEqual({
+      planned: 1,
+      noGeometry: 1,
+      noProvider: 1,
+      noProviderKinds: ["zz.unregistered_solid"],
+    });
   });
 });
