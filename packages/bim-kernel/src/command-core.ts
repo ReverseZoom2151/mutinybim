@@ -5,17 +5,18 @@ import { KernelError, type KernelErrorCode, type TrackedReader } from "./model";
 import { recomputeDerivedAfter } from "./derived";
 import { markKnownIssues } from "./network";
 import { canonicalJson } from "./canonical";
-import { checkEdit, type ValidationIssue } from "./validate";
+import { checkEdit, refreshValidationMessages, type ValidationIssue } from "./validate";
 import { documentFieldValue } from "./document-fields";
 import { organizationFieldValue } from "./organization/fields";
 import { lockRefusal, stampNewElements } from "./organization/rules";
 import { carryOrganization } from "./organization/model";
 import { carryClassIndexes } from "./registry/recognition";
 import { carryRevision } from "./revision-carry";
+import { draftElements } from "./store";
 import { serviceFingerprint } from "./connections/links";
 import { authoredShapeField, kindFieldValue, storedField } from "./kinds";
 import { connectorEndsTable } from "./kinds/ends";
-import type { BimElement, Connection, ElementId, ModelState, Profile, RunSize, Vec2 } from "./types";
+import type { BimElement, Connection, ElementId, ModelSettings, ModelState, Profile, RunSize, Vec2 } from "./types";
 import type { SharedCoordinates, SitePoint } from "./site";
 import type { Command } from "./commands";
 
@@ -275,6 +276,19 @@ export function finish(
   if (derived.model.elements === working) ownedRecords.set(result, working);
   directTouched.set(result, touchedIds);
   return result;
+}
+
+/** Attach reporting-only settings without deriving or editing any records. */
+export function withReportingSettings(result: ExecuteOk, settings: ModelSettings): ExecuteOk {
+  const { model: prior, openIssues: _priorIssues, ...unchanged } = result;
+  // A distinct element record keeps the prior revision's facts (whose words use the prior units).
+  const elements = draftElements(prior.elements);
+  carryRevision(prior.elements, elements, []);
+  const model = { ...prior, elements, settings };
+  const openIssues = refreshValidationMessages(prior, model);
+  const next = { ...unchanged, model, ...(openIssues.length > 0 ? { openIssues } : {}) };
+  const direct = directTouchedIdsOf(result);
+  return direct ? recordDirectTouched(next, direct) : next;
 }
 
 const directTouched = new WeakMap<ExecuteOk, readonly ElementId[]>();

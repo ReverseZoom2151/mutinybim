@@ -10,7 +10,7 @@ import { isKernelElementKind } from "./registry/element-kinds";
 import { connectorEndsTable } from "./kinds/ends";
 import { hostedAt } from "./kinds/hosted";
 import { asElementId, type ModelState } from "./types";
-import { directTouchedIdsOf, finish, guard, recordDirectTouched, registerCommandParser, type AuthoredWrite, type ExecuteResult, type SlideLimit } from "./command-core";
+import { directTouchedIdsOf, finish, guard, recordDirectTouched, registerCommandParser, withReportingSettings, type AuthoredWrite, type ExecuteResult, type SlideLimit } from "./command-core";
 import { executePartCommand, partCommandSchemas, type CommandContext, type PartCommand } from "./part-commands";
 import { executeViewCommand, isViewCommand, viewCommandSchemas } from "./commands/views";
 import { executeRoutingCommand, isRoutingCommand, resizeRoutedRun, routingCommandSchemas, slideRoutedBranch } from "./routing/commands";
@@ -567,13 +567,13 @@ function executeCommandInScope(model: ModelState, command: KernelCommand, contex
     if (current === command.unitSystem) {
       return { ok: false, error: { code: "invalid_value", message: "The model already uses those display units.", elementIds: [] } };
     }
-    return {
+    return guard(() => withReportingSettings({
       ok: true,
-      model: { ...model, settings: { ...model.settings, unitSystem: command.unitSystem } },
+      model,
       changedIds: [], removedIds: [], addedConnections: [], removedConnections: [],
       readSet: {}, authored: [], intents: [],
       summary: [command.unitSystem === "metric" ? "Use metric length messages" : "Use feet and inches in length messages"],
-    };
+    }, { ...model.settings, unitSystem: command.unitSystem }));
   }
   if (command.type === "merge_branch_part") {
     const landing = context.mergeLanding;

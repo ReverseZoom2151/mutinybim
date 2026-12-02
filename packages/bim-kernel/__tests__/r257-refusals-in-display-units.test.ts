@@ -11,7 +11,7 @@
  * - a split 100 mm from a duct's end: "… at 0.33 ft leaves a piece shorter than 150 mm …"
  * - two fittings 49 mm over each other on a pipe: "… overlap on the … by 49 mm …"
  */
-import { DEFAULT_SETTINGS, applyChangeset, executeCommand, lengthText, paperSizeText, planCommit, readModelSettings, unitSystemOf, withUpgradePolicy, type Changeset, type Command, type ModelSettings, type ModelState } from "../src";
+import { DEFAULT_SETTINGS, applyChangeset, buildPointReads, executeCommand, incrementalValidationStats, issuesOf, lengthText, offerValidationState, paperSizeText, planCommit, readModelSettings, unitSystemOf, validationStateOf, validationStateStats, withUpgradePolicy, type Changeset, type Command, type ModelSettings, type ModelState } from "../src";
 import { FT, IN, K15Model, PVC, SA, SAN, WC } from "./k15-fixtures";
 
 const METRIC: ModelSettings = { ...DEFAULT_SETTINGS, unitSystem: "metric" };
@@ -81,6 +81,70 @@ describe("r257 refusals in display units", () => {
     expect(refusedOn(replica, DOOR)).toContain("The door is 1 829 mm wide");
     expect(decide(saved.model, METRIC_COMMAND)).toMatchObject({ ok: false, error: { code: "conflict" } });
     expect(decide(before, { type: "set_model_unit_system", expected: "imperial", unitSystem: "imperial" })).toMatchObject({ ok: false, error: { code: "invalid_value" } });
+  });
+
+  it("preserves, rewords and persists existing issues without a full recheck of a warm model", () => {
+    const m = wallModel();
+    m.ok({ type: "create_element", kind: "wall", elementId: "w-2", levelId: "lvl-1",
+      placement: { kind: "line", start: { x: 0, y: 1_000 }, end: { x: 2_000, y: 1_000 } } } as Command);
+    const before = m.head;
+    const wall = before.elements["w-1"];
+    if (wall?.kind !== "wall") throw new Error("expected a wall");
+    // A previous import left this wall short. Changing the wording must not repair or hide it.
+    const shortWall = { ...wall, end: { ...wall.end, x: 20 } };
+    const broken = { ...before, elements: { ...before.elements, [wall.id]: shortWall } };
+    const imperial = issuesOf(broken);
+    expect(imperial).toEqual([expect.objectContaining({ code: "min_straight_length", message: expect.stringContaining(`0'-0 13/16"`) })]);
+    expect(buildPointReads(broken)).toBe(true);
+    const start = incrementalValidationStats();
+    const saved = committed(decide(broken, METRIC_COMMAND));
+    expect(saved.changeset.elements).toEqual([]);
+    expect(saved.model.elements[wall.id]).toEqual(shortWall);
+
+    const metric = issuesOf(saved.model);
+    expect(metric).toEqual([{ ...imperial[0], message: expect.stringContaining("20 mm long") }]);
+    expect(issuesOf(broken)).toBe(imperial);
+    expect(validationStateOf(saved.model, "check-units")).toMatchObject({ issues: metric, units: { elements: [wall.id] } });
+    expect(incrementalValidationStats()).toMatchObject({ coldPasses: start.coldPasses, fullPasses: start.fullPasses });
+
+    const reopened = JSON.parse(JSON.stringify(saved.model)) as ModelState;
+    const persisted = JSON.parse(JSON.stringify(validationStateOf(saved.model, "check-units"))) as unknown;
+    const adoption = validationStateStats().adopted;
+    offerValidationState(reopened, persisted, "check-units");
+    expect(issuesOf(reopened)).toEqual(metric);
+    expect(validationStateStats().adopted).toBe(adoption + 1);
+    const incremental = incrementalValidationStats();
+    const unrelated = committed(decide(reopened, { type: "move_wall", wallId: "w-2", delta: { x: 0, y: 500 } }));
+    expect(issuesOf(unrelated.model)).toEqual(metric);
+    expect(refusalOn(unrelated.model, { type: "move_wall", wallId: wall.id, delta: { x: 0, y: 500 } }).message).toContain('an open issue');
+    expect(incrementalValidationStats()).toMatchObject({ coldPasses: incremental.coldPasses, fullPasses: incremental.fullPasses });
+
+    const undo = committed(decide(unrelated.model, { type: "undo", revision: saved.model.revision }, "designer", [saved.changeset, unrelated.changeset]));
+    expect(issuesOf(undo.model)).toEqual(imperial);
+    expect(validationStateOf(undo.model, "check-units")).toMatchObject({ issues: imperial });
+    const redo = committed(decide(undo.model, { type: "undo", revision: undo.model.revision }, "designer", [saved.changeset, unrelated.changeset, undo.changeset]));
+    expect(issuesOf(redo.model)).toEqual(metric);
+    const strict = committed(decide(redo.model, { type: "set_strict_provenance", enabled: true }));
+    expect(issuesOf(strict.model)).toEqual(metric);
+    expect(incrementalValidationStats()).toMatchObject({ coldPasses: incremental.coldPasses, fullPasses: incremental.fullPasses });
+    const replica = applyChangeset(broken, saved.changeset);
+    expect(issuesOf(replica)).toEqual(metric);
+  });
+
+  it("does not claim the settings command repaired stale derived geometry", () => {
+    const m = wallModel();
+    m.ok({ ...DOOR, s: 8 * FT } as Command);
+    const door = m.head.elements["d-1"];
+    if (door?.kind !== "opening") throw new Error("expected a door");
+    const staleDoor = { ...door, position: { x: 0, y: 0 } };
+    const stale = { ...m.head, elements: { ...m.head.elements, [door.id]: staleDoor } };
+    expect(issuesOf(stale)).toEqual([]);
+    expect(buildPointReads(stale)).toBe(true);
+    expect(validationStateOf(stale, "check-units")).toMatchObject({ consistent: false });
+    const saved = committed(decide(stale, METRIC_COMMAND));
+    expect(saved.changeset.elements).toEqual([]);
+    expect(saved.model.elements[door.id]).toEqual(staleDoor);
+    expect(validationStateOf(saved.model, "check-units")).toMatchObject({ consistent: false, issues: [] });
   });
 
   it("undo restores legacy feet and inches without reverting someone else's provenance setting", () => {

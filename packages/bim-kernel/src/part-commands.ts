@@ -17,7 +17,7 @@ import {
 } from "./parts";
 import { GLOBAL_PARTITION, disciplineSchema } from "./partition";
 import { downgradeShippedBuiltinEndTypes } from "./services/write-gate";
-import { authoredFieldValue, finish, refuse, type AuthoredWrite, type ExecuteResult, type IntentPredicate } from "./command-core";
+import { authoredFieldValue, finish, refuse, withReportingSettings, type AuthoredWrite, type ExecuteResult, type IntentPredicate } from "./command-core";
 import { elementKindTable, type ElementKindItem, type ElementKindValue } from "./registry/element-kind-point";
 import { kindRowOf, storedField, writeKindValue } from "./kinds";
 import { isEmptyStarterLevel } from "./commands/levels";
@@ -1071,7 +1071,9 @@ function undo(model: ModelState, command: Extract<PartCommand, { type: "undo" }>
       ...Object.entries(result.model.settings).filter(([key]) => !settingsKeys.has(key)),
       ...Object.entries(target.beforeSettings).filter(([key]) => settingsKeys.has(key)),
     ]));
-    return { ...result, model: { ...result.model, settings } };
+    return target.settings && [...settingsKeys].every((key) => key === "unitSystem" || key === "strictProvenance")
+      ? withReportingSettings(result, settings)
+      : { ...result, model: { ...result.model, settings } };
   }
   return result;
 }
