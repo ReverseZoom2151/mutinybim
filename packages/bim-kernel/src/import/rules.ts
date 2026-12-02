@@ -1,4 +1,7 @@
+import { fromSI } from "@permitzip/bim-units";
 import { DEFAULT_SETTINGS, asElementId, asRevision } from "../types";
+import { activeClassRegistry } from "../registry";
+import { withPackParameters } from "../fields/pack-parameters";
 import { lengthText } from "../display-units";
 import { GLOBAL_PARTITION } from "../partition";
 import type { Beam, BimElement, Column, Component, ElementId, Level, MepSystem, Opening, ParamValue, PartInstance, PartTypeElement, Room, RunDomain, RunFitting, RunSegment, RunSize, Slab, Vec2, Wall } from "../types";
@@ -329,12 +332,19 @@ function isRunDomain(v: unknown): v is RunDomain {
 
 type ServiceRow = ReturnType<typeof activeServiceRegistry>["rows"][number];
 
-/** The registered system kind a file group reads as: the one whose IFC home and words match it best. `connector`: only among the kinds that connector carries. */
+/**
+ * The registered system kind a file group reads as: the one the file names, when this model has it; else the one
+ * whose IFC home and words match it best (two kinds can share one IFC home). `connector`: only among the kinds that
+ * connector carries.
+ */
 function systemRowOf(group: ImportGroup, connector: string | null): ServiceRow | null {
   const words = `${group.name ?? ""} ${group.objectType ?? ""}`.toLowerCase();
+  const fits = (row: ServiceRow): boolean => row.asSystem && (connector === null || row.connector === connector);
+  const named = group.stated?.systemKind ? activeServiceRegistry().rows.find((row) => row.id === group.stated?.systemKind && fits(row)) : undefined;
+  if (named) return named;
   let best: { row: ServiceRow; score: number } | null = null;
   for (const row of activeServiceRegistry().rows) {
-    if (!row.asSystem || (connector !== null && row.connector !== connector)) continue;
+    if (!fits(row)) continue;
     let score = 0;
     if (group.predefinedType && row.ifc.predefinedType === group.predefinedType) score += 2;
     if (group.objectType && row.ifc.objectType && row.ifc.objectType.toLowerCase() === group.objectType.toLowerCase()) score += 2;
@@ -352,6 +362,7 @@ function systemFor(ctx: ImportRuleContext, p: ImportProduct, domain: RunDomain):
   return ctx.shared<MepSystem>(`system:${groupId}`, () => {
     const best = systemRowOf(group, connectorDomainOf(domain));
     if (!best) return `no registered system kind matches its system "${group.name ?? groupId}"`;
+    const stated = statedSystemClass(group);
     const record: MepSystem = {
       id: ctx.idFor(groupId),
       kind: "mep_system",
@@ -362,9 +373,42 @@ function systemFor(ctx: ImportRuleContext, p: ImportProduct, domain: RunDomain):
       systemKind: best.id,
       domain,
       provenance: { ifcGlobalId: groupId, source: ctx.provenance(p).source },
+      ...(stated ? { classId: stated.classId } : {}),
+      ...(stated && Object.keys(stated.values).length > 0 ? { values: stated.values } : {}),
     };
     return record;
   });
+}
+
+/**
+ * The class a file group says it is, when this model has that class for systems, with the values its fields take
+ * from the group's own property sets: text, yes/no and choices as the file spells them, a number in the unit the file
+ * settles for it. Null when the group names no class, or one this model can't put on a system.
+ */
+function statedSystemClass(group: ImportGroup): { readonly classId: string; readonly values: Record<string, ParamValue> } | null {
+  const classId = group.stated?.classId;
+  if (!classId) return null;
+  const registry = withPackParameters(activeClassRegistry());
+  const cls = registry.getClass(classId);
+  if (!cls || cls.abstract || !cls.recognize?.elementKinds?.includes("mep_system")) return null;
+  const values: Record<string, ParamValue> = {};
+  for (const f of registry.fieldsFor(classId)) {
+    if (!f.key || !f.ifc || !("pset" in f.ifc) || f.binding !== "instance") continue;
+    const v = group.properties?.[f.ifc.pset]?.[f.ifc.property];
+    if (v === undefined) continue;
+    if (f.valueType === "quantity") {
+      const si = group.quantities?.[f.ifc.pset]?.[f.ifc.property];
+      const unit = f.storedUnit ?? f.unit;
+      // To a billionth of the stored unit: the conversion's float noise is not a different value. A number the file
+      // settles no unit for is as the field stores it: the file names this model's class, and this model's export
+      // writes a number as it is stored when IFC has no measure for its unit (a percentage, inches an hour).
+      if (si !== undefined && unit) values[f.key] = Math.round(fromSI(si, unit) * 1e9) / 1e9;
+      else if (si === undefined && typeof v === "number" && Number.isFinite(v)) values[f.key] = v;
+    } else if (f.valueType === "text" && typeof v === "string") values[f.key] = v.slice(0, 400);
+    else if (f.valueType === "boolean" && typeof v === "boolean") values[f.key] = v;
+    else if (f.valueType === "choice" && typeof v === "string" && (!f.choices || f.choices.some((c) => c.toLowerCase() === v.toLowerCase()))) values[f.key] = v;
+  }
+  return { classId, values };
 }
 
 /** A straight run segment of the class's run domain, in the system the file puts it in. */

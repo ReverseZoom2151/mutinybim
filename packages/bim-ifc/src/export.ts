@@ -1831,6 +1831,12 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
     if (!row) warn(`${sys.id}: system kind "${sys.systemKind}" is not in the service registry; written as a USERDEFINED distribution system`);
     const ref = writeSystem(guid, sys.name, row, rawRegistryWords(sys.systemKind), false);
     counts.systems++;
+    // Which of this model's system kinds and classes it is: two kinds can share one IFC system type (a site storm
+    // network and a building's storm drainage are both STORMWATER). Its own values go with it, in their homes.
+    const bag = new PropertyBag();
+    bag.set("MutinyBIM_System", { kind: "text", name: "Kind", value: sys.systemKind });
+    if (typeof sys.classId === "string" && sys.classId !== "") bag.set("MutinyBIM_System", { kind: "text", name: "Class", value: sys.classId });
+    attachSets(ref, guid, sys.id, bag);
     const runs = runsBySystem.get(sys.id) ?? [];
     const memberIds = new Set<string>([...runs, ...runs.flatMap((r) => partsByRun.get(r) ?? [])]);
     const members = [...memberIds].sort().map((id) => products.get(id)?.ref).filter((r): r is StepRef => !!r);

@@ -242,6 +242,16 @@ export interface ImportGroup {
   readonly memberIds?: readonly string[];
   /** Set when the file says the group is a served-from link. */
   readonly link?: ImportGroupLink;
+  /** What the file says the group is in this model's own words (a MutinyBIM export writes them). Absent: it doesn't say. */
+  readonly stated?: ImportGroupStated;
+}
+
+/** A group's kind as the file names it in this model's own words, each null when the file doesn't say. */
+export interface ImportGroupStated {
+  /** The registered system kind it is (a service row's id). */
+  readonly systemKind: string | null;
+  /** The class it is, with the values the class's fields take from its property sets. */
+  readonly classId: string | null;
 }
 
 export interface ImportSource {

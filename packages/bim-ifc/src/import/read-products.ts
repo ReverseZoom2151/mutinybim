@@ -1,4 +1,4 @@
-import { OUTLINE_WITH_HOLES, paramUnitBinding, type ImportGroup, type ImportGroupLink, type ImportPort, type ImportPortSize, type ImportProduct, type ImportSource, type ImportStorey, type ImportValue, type ImportValueParameter, type ImportValueSets, type ParamValue } from "@permitzip/bim-kernel";
+import { OUTLINE_WITH_HOLES, paramUnitBinding, type ImportGroup, type ImportGroupLink, type ImportGroupStated, type ImportPort, type ImportPortSize, type ImportProduct, type ImportSource, type ImportStorey, type ImportValue, type ImportValueParameter, type ImportValueSets, type ParamValue } from "@permitzip/bim-kernel";
 import { fromSI, type UnitCode } from "@permitzip/bim-units";
 import { generalEntitiesOf } from "../mapping";
 import { readStep, type ReadEntity, type StepFile, type StepToken } from "../read";
@@ -213,6 +213,20 @@ function unstatedUnit(parameter: ImportValueParameter): string | null {
   if (!unit) return null;
   const type = measureOf(1, unit).unitType;
   return type === null || type === "COUNTUNIT" ? unit : null;
+}
+
+/** The set the exporter writes on a distribution system: which of the model's system kinds and classes it is (`Kind`, `Class`). */
+const SYSTEM_SET = "MutinyBIM_System";
+
+/** What that set says of a group, or null when it says nothing (a file another tool wrote). */
+function groupStated(set: Readonly<Record<string, ParamValue>> | undefined): ImportGroupStated | null {
+  const text = (key: string): string | null => {
+    const v = set?.[key];
+    return typeof v === "string" && v.trim() !== "" ? v.trim() : null;
+  };
+  const systemKind = text("Kind");
+  const classId = text("Class");
+  return systemKind || classId ? { systemKind, classId } : null;
 }
 
 /** The set the exporter writes on a group that is a served-from link: which member feeds the rest, from which output and positions. */
@@ -575,6 +589,7 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     const sets = properties(id, undefined);
     const measured = quantities(id);
     const link = groupLink(sets[LINK_SET]);
+    const stated = groupStated(sets[SYSTEM_SET]);
     return [
       {
         sourceId,
@@ -586,6 +601,7 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
         ...(Object.keys(measured).length > 0 ? { quantities: measured } : {}),
         memberIds: [...(membersOf.get(id) ?? [])],
         ...(link ? { link } : {}),
+        ...(stated ? { stated } : {}),
       },
     ];
   });
