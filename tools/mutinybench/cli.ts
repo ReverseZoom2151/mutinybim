@@ -3,7 +3,7 @@
  *
  *   npm run mutinybench -- --agent noop                       every request, the agent that does nothing
  *   npm run mutinybench -- --agent reference --only RJ-01     one request, its reference script replayed
- *   npm run mutinybench -- --agent my-agent --agent-command '<shell command>' --repeat 3 --jobs 2
+ *   npm run mutinybench -- --agent my-agent --agent-command '<shell command>' --reps 3 --jobs 2
  *   npm run mutinybench -- report <run-id>                    write index.json and reader.html again
  *   npm run mutinybench -- read <run-id>                      open the reader and save notes to the run folder
  *   npm run mutinybench -- selftest <run-id>                  check a built-in agent's run against what it must do
@@ -14,12 +14,12 @@
  *
  * See README.md here.
  */
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { ECHO_REPLY } from "./agents/builtin";
 import { CANARY_GUID, scanForCanary } from "./canary";
 import { GATE_USAGE, gateControls } from "./gate";
-import { checkReport, checkRunFolder } from "./check-run";
+import { checkReport, checkRunFolder, passKOf } from "./check-run";
 import { RUN_USAGE, parseRequestSet, parseRunArgs, validFolderName, type BenchRequest } from "./plan";
 import { attributionLine, readerData, serveReader, writeReader } from "./reader";
 import type { RunSummary } from "./run-one";
@@ -129,6 +129,7 @@ async function main(argv: readonly string[]): Promise<number> {
         lines.set(r.request_id, set?.find((x) => x.id === r.request_id) ?? ((JSON.parse(first) as { request?: Record<string, unknown> }).request ?? {}));
       }
       const report = checkReport(results, { name: manifest.agent_name, builtin: manifest.agent_builtin }, lines);
+      writeFileSync(path.join(dir, "pass_k.json"), `${JSON.stringify(passKOf(results, lines), null, 2)}\n`);
       for (const line of report.lines) say(line);
       writeReader(dir);
       return report.gateProblems.length > 0 ? 1 : 0;

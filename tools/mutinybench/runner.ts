@@ -1,7 +1,7 @@
 import type { ModelState } from "@permitzip/bim-kernel";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -11,6 +11,7 @@ import { CONTROL_KINDS, controlAgent, controlKindOf, controlTarget, defaultContr
 import { classifyRun, parseRequestSet, planRuns, resumeProblems, runKeys, selectRequests, type BenchRequest, type RunIdentity, type RunKey, type RunOptions } from "./plan";
 import { writeReader } from "./reader";
 import { runFolder, runOne, type RunSummary } from "./run-one";
+import { repetitionRecords, type RepetitionRecord } from "./reps";
 import { requestSetRecord, sealedRunProblem, type RequestSetRecord } from "./sealed";
 import { buildModel, servedTools } from "./session";
 
@@ -104,6 +105,8 @@ interface Manifest extends RunIdentity {
   readonly selected: readonly string[];
   /** Requests left out because this agent can't do them (the reference agent needs a reference script). */
   readonly not_applicable: readonly string[];
+  /** One record per repetition on disk, kept up to date as runs finish. */
+  readonly runs: readonly RepetitionRecord[];
 }
 
 function sha256(text: string | Buffer): string {
@@ -247,8 +250,16 @@ export async function runCommand(options: RunOptions, log: (line: string) => voi
     repeat: Math.max(options.repeat, earlier.repeat),
     selected: all.map((r) => r.id).filter((id) => earlier.selected.includes(id) || requests.some((r) => r.id === id)),
     not_applicable: all.map((r) => r.id).filter((id) => earlier.not_applicable.includes(id) || notApplicable.includes(id)),
+    runs: [],
   };
-  writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
+  const order = all.map((r) => r.id);
+  // The manifest keeps one record per repetition: rewritten from the summaries on disk as each run finishes.
+  const writeManifest = () => {
+    const text = `${JSON.stringify({ ...manifest, updated_at: new Date().toISOString(), runs: repetitionRecords(readSummaries(runDir), order) }, null, 2)}\n`;
+    writeFileSync(`${manifestPath}.tmp`, text);
+    renameSync(`${manifestPath}.tmp`, manifestPath);
+  };
+  writeManifest();
 
   const stateOf = (key: RunKey) => {
     const dir = runFolder(runDir, key.requestId, key.rep);
@@ -313,6 +324,7 @@ export async function runCommand(options: RunOptions, log: (line: string) => voi
         stdioCommand,
         ...((script) => (script ? { extraEnv: { MUTINYBENCH_REFERENCE_SCRIPT: script.file, ...(script.previewOnly ? { MUTINYBENCH_REFERENCE_PREVIEW_ONLY: "1" } : {}) } } : {}))(scriptOf(request)),
       });
+      writeManifest();
       log(`[${++done}/${todo.length}] ${request.id} #${item.key.rep} ${(summary.wall_ms / 1000).toFixed(1)} s: ${flagWords(summary)}`);
     }
   };
