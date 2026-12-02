@@ -136,7 +136,7 @@ export function registerBimSummaryReadTools(server: McpServer, host: ReadToolHos
         discipline: z.enum(DISCIPLINES).optional(),
         ids: z.array(z.string().min(1).max(200)).max(200).optional(),
         limit: z.number().int().min(1).max(500).optional(),
-        why: z.boolean().optional().describe("Also why each listed element is here: the code requirements it serves, with citations (first 25)."),
+        why: z.boolean().optional().describe("Also why each listed element is here: the code requirements it serves, with citations and each requirement's id (first 25)."),
         if_removed: z.array(z.string().min(1).max(200)).max(50).optional().describe("Element ids: what code requirements re-open, and the quantity changes, if they were taken out. Nothing changes."),
       },
     },

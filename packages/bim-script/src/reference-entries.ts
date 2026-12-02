@@ -1381,7 +1381,7 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
   },
   {
     name: "ctx.decisions.why",
-    summary: "Backward knowledge-graph query: explains why an element, system, space, zone, or determination exists by traversing requirements, rules, and matching Storybook chapters (bounded to <= 15 items).",
+    summary: "Backward knowledge-graph query: explains why an element, system, space, zone, or determination exists by traversing requirements, rules, and matching Storybook chapters (bounded to <= 15 items). A requirement item's `node.id` is the id `set_requirement_state` takes; a rule's record id (`rule:<ruleId>`) answers with the requirements its rule makes. The target must be in the script's reads (add `space` to `reads.kinds` to ask about a room).",
     signature: "decisions.why(target: string | NodeRef, opts?: { limit?: number }): ScriptWhyResult",
     example: layout(`    const ans = ctx.decisions.why("L1", { limit: 5 });\n    ctx.report("why", ans);`),
     topics: ["knowledge graph", "why", "provenance", "requirements graph", "storybook", "traceability"],

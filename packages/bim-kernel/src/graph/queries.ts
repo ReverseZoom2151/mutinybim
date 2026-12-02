@@ -120,11 +120,22 @@ function anchorName(elements: Elements, r: Requirement): string {
   return r.anchor.id === null ? "the model" : nameOf(elements[r.anchor.id], r.anchor.id);
 }
 
+/**
+ * A rule named by its record's element id ("rule:firm.exits", as a model read
+ * lists it) is the rule node of its rule id: requirements name the rule id.
+ */
+function asRuleNode(elements: Elements, node: NodeRef): NodeRef {
+  const el = node.kind === "rule" ? elements[node.id] : undefined;
+  return isRuleRecordElement(el) ? { kind: "rule", id: el.rule.ruleId, provider: el.rule.provider } : node;
+}
+
 // ── why ────────────────────────────────────────────────────────────────────
 
 /** Why a node is in the model: the requirements it fulfils, the rules that produced them, the determinations and inputs they were decided from. */
-export function why(model: ModelState, node: NodeRef, options: GraphQueryOptions = {}): RankedAnswer {
+export function why(model: ModelState, asked: NodeRef, options: GraphQueryOptions = {}): RankedAnswer {
   const limit = options.limit ?? GRAPH_ANSWER_LIMIT;
+  // A rule's record asked about as an element is asked about as the rule.
+  const node = asRuleNode(model.elements, asked.kind === "element" && isRuleRecordElement(model.elements[asked.id]) ? { kind: "rule", id: asked.id } : asked);
   return withModelStatePacks(model, () => {
     const state = graphStateIn(model);
     const elements = model.elements;
@@ -362,7 +373,8 @@ export function dependsOn(model: ModelState, target: DependsOnTarget, options: G
     if (isNodeRef(target)) {
       if (target.kind === "requirement" || target.kind === "rule") {
         // What a requirement or rule moves: its fulfilments, listed by why's walk the other way.
-        const reqs = target.kind === "requirement" ? [requirementById(model, target.id)].filter((r): r is Requirement => r !== null) : allAnchors(state).flatMap((a) => state.requirementsAt(a)).filter((r) => r.ruleId === target.id && (!target.provider || r.provider === target.provider));
+        const rule = asRuleNode(model.elements, target);
+        const reqs = target.kind === "requirement" ? [requirementById(model, target.id)].filter((r): r is Requirement => r !== null) : allAnchors(state).flatMap((a) => state.requirementsAt(a)).filter((r) => r.ruleId === rule.id && (!rule.provider || r.provider === rule.provider));
         const items: RankedItem[] = reqs.map((r) => ({ node: reqNode(r), label: `${r.title} in ${anchorName(model.elements, r)}`, cause: r.fulfilment.summary ?? r.cause, weight: 1 + r.fulfilment.elementIds.length }));
         return { ...rankAndCut(items, limit, DEPENDS_ON_EMPTY), quantityDeltas: [] };
       }

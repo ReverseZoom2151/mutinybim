@@ -404,7 +404,8 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
       why(target, opts = {}) {
         const limit = Math.max(1, Math.min(opts.limit ?? 5, 15));
         const node = resolveGraphNode(working, target);
-        const requirements = withPackSet(input.packs, () => why(working, node, { limit }));
+        const unread = typeof target === "string" && !working.elements[target];
+        const requirements = unread ? { items: [], more: 0, empty: notReadWords(target) } : withPackSet(input.packs, () => why(working, node, { limit }));
         const story = withPackSet(input.packs, () =>
           storybookIndex(working, {
             ...(node.kind === "determination" ? { includeSuperseded: true } : {}),
@@ -795,6 +796,11 @@ const GRAPH_ONLY_COMMAND_TYPES: ReadonlySet<string> = new Set([
   "delete_local_rules",
   "set_strict_provenance",
 ]);
+
+/** What `ctx.decisions.why` says about an id the script's reads leave out: the requirements graph only sees what the script reads. */
+function notReadWords(id: string): string {
+  return `${id} isn't in what this script reads, so nothing can be said about it. Add its kind to the script's reads (reads.kinds, such as "space" for a room) and run it again.`;
+}
 
 function resolveGraphNode(model: ModelState, target: string | NodeRef): NodeRef {
   if (typeof target !== "string") return target;

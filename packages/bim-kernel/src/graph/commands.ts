@@ -6,7 +6,7 @@ import { GLOBAL_PARTITION } from "../partition";
 import { draftElements, elementsOfKind } from "../store";
 import { asElementId, type BimElement, type ElementId, type ModelState } from "../types";
 import { checkRuleWords } from "./conformance";
-import { requirementById } from "./engine";
+import { requirementById, requirementsOf } from "./engine";
 import { nameOf } from "./names";
 import { decisionImpactsFor, STORYBOOK_CHANGE_NOTE_KEY } from "./queries";
 import { determinationsWritable, isDeterminationRecord, readRuleRecord, requirementStatesWritable, rulesWritable } from "./records";
@@ -252,6 +252,21 @@ export function requirementStateElementId(requirementId: string): string {
   return `requirement_state:${h1.toString(16).padStart(8, "0")}${h2.toString(16).padStart(8, "0")}`;
 }
 
+/**
+ * The requirement ids a wrong one may have meant: those whose rule id or key
+ * is one of its colon-separated parts ("rule:firm.exits", "firm.exits:S1"),
+ * narrowed to an anchor it names. Empty when nothing matches.
+ */
+function didYouMean(model: ModelState, wrong: string): string {
+  const parts = new Set(wrong.split(":").map((p) => p.trim()).filter((p) => p.length > 0));
+  const near = requirementsOf(model).filter((r) => parts.has(r.ruleId) || parts.has(r.key));
+  const here = near.filter((r) => r.anchor.id !== null && parts.has(r.anchor.id));
+  const ids = [...new Set((here.length > 0 ? here : near).map((r) => r.id))].sort();
+  if (ids.length === 0) return "";
+  const shown = ids.slice(0, 3).join(" or ");
+  return `. Did you mean ${shown}${ids.length > 3 ? ` (${ids.length - 3} more match)` : ""}?`;
+}
+
 function setRequirementState(model: ModelState, c: Extract<GraphCommand, { type: "set_requirement_state" }>): ExecuteResult {
   if (!requirementStatesWritable()) refuse("invalid_value", `Requirement checks can't be saved yet: ${SERVER_OLD}`);
   const e = begin(model);
@@ -265,7 +280,7 @@ function setRequirementState(model: ModelState, c: Extract<GraphCommand, { type:
     e.summary.push(`Back to proposed: ${req?.title ?? c.requirementId}`);
     return done(e);
   }
-  if (!req) refuse("element_not_found", `There is no requirement ${c.requirementId} on this model now; its rule may no longer apply`);
+  if (!req) refuse("element_not_found", `There is no requirement ${c.requirementId} on this model now; its rule may no longer apply${didYouMean(model, c.requirementId)}`);
   const reason = c.reason ?? "";
   if ((c.status === "overridden" || c.status === "withdrawn") && reason.length === 0) refuse("invalid_value", `Say why you ${c.status === "overridden" ? "override" : "withdraw"} ${req.title}: a reason is required`);
   if (c.status === "overridden" && c.value === undefined) refuse("invalid_value", `Give the value that replaces ${req.title}'s`);
