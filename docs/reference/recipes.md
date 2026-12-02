@@ -507,6 +507,19 @@ Inspect prior design decisions and blast radius before editing, attach client-sa
 
 Uses: `ctx.decisions.why`, `ctx.decisions.dependsOn`, `ctx.decisions.storybook`, `ctx.decisions.record`, `ctx.decisions.supersede`, `ctx.note`, `documents.linkedDetails`
 
+## Export 3D objects and models (GLB, OBJ, STL, IFC)
+
+Task: export 3d
+
+Export one placed part, a part type, a single level, or the entire building model to high-detail GLB (glTF 2.0 binary with PBR materials), OBJ, STL, or IFC for SketchUp, Blender, Rhino, or CAD tools.
+
+1. Read the elements you want to export (`reads: { levels: true, kinds: ["part", "part_type"] }` or `kinds: "all"` for a full-building export).
+2. Call `documents.exportModel(ctx, { format: "glb", scope: { elements: ["RTU-1"] }, detail: "fine" })` — `scope.elements` accepts element IDs, part type IDs, or part marks, and single-object exports automatically center at `(0, 0, 0)` resting on the ground plane.
+3. Use `format: "glb"` (default, industry-standard metres with PBR materials and clean SketchUp/Blender/Rhino/Three.js import), `format: "obj"` (with optional `unit: "in" | "ft" | "mm" | "m"` and `upAxis: "y" | "z"`), `format: "stl"` (3D printing/CAD), or `format: "ifc"` (whole-model BIM).
+4. Export-only scripts work with no edits: `bim_run_script` executes the export with the solid geometry engine loaded and returns download links or file paths in `exported_files`.
+
+Uses: `documents.exportModel`, `ctx.export`
+
 ## Connector end types
 
 Task: connector end types
