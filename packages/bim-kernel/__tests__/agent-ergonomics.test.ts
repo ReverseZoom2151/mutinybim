@@ -123,6 +123,21 @@ function levelWithTrunk(): ModelState {
   return commit(m, { type: "route_run", idPrefix: "trunk", levelId: "lvl-1", domain: "duct", size: DUCT, elevationMm: 10 * FT, system: SA, points: [{ x: 0, y: 0 }, { x: 20 * FT, y: 0 }] });
 }
 
+test("move_equipment points a script at move_elements for a plumbing part", () => {
+  const lav = lib("builtin:plumbing-lavatory@1");
+  const m = commit(levelWithTrunk(), {
+    type: "place_part", partId: "lav", typeId: lav.id, partType: lav.definition,
+    levelId: "lvl-1", position: { x: 0, y: 0 }, mark: "L-1",
+  });
+  const delta = { x: 100, y: 0 };
+  expect(refused(m, { type: "move_equipment", equipmentId: "lav", delta })).toEqual({
+    code: "wrong_kind", message: "Use move_elements to move L-1. It checks whether the connected runs can follow", elementIds: ["lav"],
+  });
+  expect(commit(m, { type: "move_elements", ids: ["lav"], delta }).elements.lav).toMatchObject({
+    kind: "part", position: delta,
+  });
+});
+
 describe("pressure with no terminals (#13)", () => {
   test("a connected duct with nothing drawing air is not calculable, and says why", () => {
     const report = systemPressure(levelWithTrunk(), "sys-sa");

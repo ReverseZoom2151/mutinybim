@@ -1,0 +1,92 @@
+/**
+ * @jest-environment node
+ *
+ * MutinyBench FR-15: "Check cleanout spacing on the sanitary, 50 ft max
+ * between cleanouts, and add whatever's missing" on the plumbing-riser
+ * example. `plumbing.proposeCleanouts(ctx, { system: "san-1", spacing: 50 ft })`
+ * proposed one cleanout at the upper end of the Level 2 branch and none on
+ * the 59 ft building drain, which the model check flags. After the proposer
+ * applies its cleanouts, the check has nothing left to flag, and no cleanout
+ * lands on a fixture's own short drain (its trap is the way in).
+ */
+import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
+import { activeLintRules, DEFAULT_LINT_CONFIG, LintEngine } from "@permitzip/bim-lint";
+import { SERVER_FEATURES } from "@permitzip/bim-sync";
+import { DEFAULT_SETTINGS, executeCommand, withUpgradePolicy, type ModelState, type PartInstance, type RunSegment } from "@permitzip/bim-kernel";
+import { defineScript, plumbing, runScript, sliceModel, units, type ScriptDefinition, type ScriptOutput } from "@permitzip/bim-script";
+import plumbingRiserExample from "../examples/plumbing-riser";
+
+installFirstPartyAddOns();
+
+const FT = 304.8;
+
+function applyOutput(model: ModelState, output: ScriptOutput): ModelState {
+  if (output.kind !== "edits") return model;
+  let current = model;
+  withUpgradePolicy(
+    () => true,
+    () => {
+      for (const batch of output.batches) {
+        for (const cmd of batch.commands) {
+          const res = executeCommand(current, cmd);
+          if (!res.ok) throw new Error(`Command ${cmd.type} failed: ${res.error.message}`);
+          current = res.model;
+        }
+      }
+    },
+  );
+  return current;
+}
+
+async function run(model: ModelState, script: ScriptDefinition): Promise<{ output: ScriptOutput; model: ModelState }> {
+  const output = (await runScript(script, { slice: sliceModel(model, script.manifest.reads, [], SERVER_FEATURES), values: {}, scriptHash: "sha256:cleanout-system" })) as ScriptOutput;
+  return { output, model: applyOutput(model, output) };
+}
+
+function cleanoutChecks(model: ModelState): string[] {
+  const engine = new LintEngine(activeLintRules());
+  engine.build(model);
+  return engine
+    .check({ config: { ...DEFAULT_LINT_CONFIG, ruleset: "issue" } })
+    .filter((f) => f.rule === "cleanout-required-missing")
+    .map((f) => f.message);
+}
+
+const proposeOnSanitary = defineScript({
+  kind: "route",
+  reads: { levels: true, kinds: ["run_segment", "run_fitting", "mep_system", "part", "part_type"], partTypes: ["*"] },
+  parameters: {},
+  run(ctx) {
+    const res = plumbing.proposeCleanouts(ctx, { system: "san-1", spacing: units.ft(50), apply: true });
+    ctx.report("Cleanouts", { spots: res.spots, placed: res.placedIds, notes: res.notes });
+  },
+});
+
+describe("FR-15: plumbing.proposeCleanouts on a system proposes what the cleanout check flags", () => {
+  it("plumbing-riser: the 59 ft building drain gets its cleanout, the stack its base one, and the check is then clear", async () => {
+    const empty: ModelState = { modelId: "fr15", revision: 0 as ModelState["revision"], elements: {}, connections: [], settings: DEFAULT_SETTINGS };
+    const { model: riser } = await run(empty, plumbingRiserExample);
+    const before = cleanoutChecks(riser);
+    // The check flags the 59 ft drain, and the base of the stack (drawn in pieces across the Level 1 floor).
+    expect(before.some((m) => /runs 59'-[\d /"]+ without a cleanout/.test(m))).toBe(true);
+    expect(before.some((m) => /Base of drainage stack/.test(m))).toBe(true);
+
+    const { output, model } = await run(riser, proposeOnSanitary);
+    const report = output.report?.find((r) => r.label === "Cleanouts")?.value as { spots: { spot: string; segmentId: string }[]; placed: string[]; notes: string[] };
+    expect(report.spots.map((s) => s.spot)).toContain("spacing");
+    // Every cleanout proposed went in, none skipped.
+    expect(report.notes).toEqual([]);
+    expect(cleanoutChecks(model)).toEqual([]);
+
+    // Every cleanout placed is on the branch or the building drain (y = 2 ft), none on a fixture's drain (they run from y = 4 ft).
+    const placed = Object.values(model.elements).filter((e): e is PartInstance => e.kind === "part" && /cleanout/i.test(e.typeId));
+    expect(placed.length).toBe(report.placed.length);
+    expect(placed.length).toBeLessThanOrEqual(3);
+    // All in line on the pipe (plumbing.cleanout_inline), none as the hosted wye accessory the kit falls back to.
+    for (const p of placed) expect(p.typeId).toMatch(/^plumbing\.cleanout_inline\./);
+    for (const p of placed) expect({ id: p.id, y: Math.round(p.position.y) }).toEqual({ id: p.id, y: Math.round(2 * FT) });
+    // The building drain is still one system end to end.
+    const drainEnd = Object.values(model.elements).find((e): e is RunSegment => e.kind === "run_segment" && e.systemId === "san-1" && Math.abs(Math.max(e.start.x, e.end.x) - 60 * FT) < 30);
+    expect(drainEnd).toBeDefined();
+  }, 120_000);
+});
