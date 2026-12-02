@@ -61,6 +61,8 @@ export interface CalcIssue {
   readonly severity: "error" | "warning" | "info";
   readonly message: string;
   readonly cite: readonly Citation[];
+  /** Model elements that the issue names, when there are any. */
+  readonly elementIds?: readonly string[];
 }
 
 export interface CalcOutput<D> {

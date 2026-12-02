@@ -1291,7 +1291,7 @@ export interface PlumbingSizeSystemResult {
   readonly changes: readonly PlumbingPipeSizeChange[]; readonly proposals: readonly PlumbingPipeSizeChange[];
   readonly skipped: readonly { readonly segmentId: string; readonly reason: string }[];
   readonly findings: readonly { readonly code?: string; readonly severity: string; readonly message: string; readonly elementId?: string }[];
-  readonly issues: readonly { readonly severity: string; readonly message: string }[]; readonly summary: string;
+  readonly issues: readonly { readonly severity: string; readonly message: string; readonly elementIds: readonly string[] }[]; readonly summary: string;
   readonly totalMbh?: number; readonly totalLoad?: number; readonly designGpm?: number | null; readonly allowablePsiPer100Ft?: number | null;
   readonly zones?: readonly unknown[]; readonly reason?: string; readonly raw: unknown;
 }

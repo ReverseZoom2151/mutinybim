@@ -312,7 +312,7 @@ export interface PlumbingSizeSystemResult {
   /** Segments that could not be resized (e.g. short stubs between fittings) when `apply: true` and `strict` is not set. */
   readonly skipped: readonly { readonly segmentId: string; readonly reason: string }[];
   readonly findings: readonly { readonly code?: string; readonly severity: string; readonly message: string; readonly elementId?: string }[];
-  readonly issues: readonly { readonly severity: string; readonly message: string }[];
+  readonly issues: readonly { readonly severity: string; readonly message: string; readonly elementIds: readonly string[] }[];
   readonly summary: string;
   readonly totalMbh?: number;
   readonly totalLoad?: number;
@@ -1145,7 +1145,7 @@ export const plumbing = {
         proposals: [],
         skipped: [],
         findings: [],
-        issues: [{ severity: "error", message: calcResult.reason }],
+        issues: [{ severity: "error", message: calcResult.reason, elementIds: [] }],
         summary: calcResult.reason,
         reason: calcResult.reason,
         raw: calcResult,
@@ -1156,9 +1156,10 @@ export const plumbing = {
     const detailRec = asRecord(detail);
     const proposals = parseProposalsFromDetail(detail);
     const findings = parseFindingsFromDetail(detail);
-    const issues: Array<{ readonly severity: string; readonly message: string }> = calcResult.run.issues.map((i) => ({
+    const issues = calcResult.run.issues.map((i) => ({
       severity: i.severity,
       message: i.message,
+      elementIds: i.elementIds ?? [],
     }));
     const skipped: Array<{ readonly segmentId: string; readonly reason: string }> = [];
     const allowSmaller = spec.allowSmaller !== false;
@@ -1281,7 +1282,7 @@ export const plumbing = {
             if (stretch.items.length === 1) {
               const only = stretch.items[0]!;
               skipped.push({ segmentId: only.segmentId, reason: stretchErrMsg });
-              issues.push({ severity: "warning", message: `Skipped ${only.label} (${only.segmentId}): ${stretchErrMsg}` });
+              issues.push({ severity: "warning", message: `Skipped ${only.label} (${only.segmentId}): ${stretchErrMsg}`, elementIds: [only.segmentId] });
               continue;
             }
             // Try longest-first individually (and also downstream-first on drains, where enlarging downstream avoids shrinking in flow direction).
@@ -1299,7 +1300,7 @@ export const plumbing = {
               if (!r.ok) {
                 const reason = r.reason;
                 skipped.push({ segmentId: item.segmentId, reason });
-                issues.push({ severity: "warning", message: `Skipped ${item.label} (${item.segmentId}): ${reason}` });
+                issues.push({ severity: "warning", message: `Skipped ${item.label} (${item.segmentId}): ${reason}`, elementIds: [item.segmentId] });
               }
             }
           }

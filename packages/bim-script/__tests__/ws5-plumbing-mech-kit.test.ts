@@ -915,6 +915,30 @@ const readCalcs = defineScript({
 });
 
 describe("#277 / #271: the worked examples pass their own checks", () => {
+  it("names the undersized pipe in sizeSystem issues", async () => {
+    const { model } = await execScript(emptyModel("size-issue-ids", false), domesticWaterRecircExample, { skipSelfClash: true });
+    const main = Object.values(model.elements)
+      .filter((e): e is RunSegment => e.kind === "run_segment" && e.systemId === "dhw-1" && e.size.shape === "pipe" && Math.abs(e.size.nominalMm - 19.05) < 0.5)
+      .sort((a, b) => a.id.localeCompare(b.id))[0];
+    if (!main) throw new Error("Missing hot-water main");
+    const necked = applyOutput(model, {
+      kind: "edits",
+      batches: [{ label: "Neck the hot-water main", commands: [{
+        type: "set_pipe_sizes", idPrefix: "neck", systemId: "dhw-1", sizes: [{ segmentId: main.id, nominalIn: 0.5 }],
+      }] }],
+    } as unknown as ScriptOutput);
+    const read = defineScript({
+      kind: "layout",
+      parameters: {},
+      reads: { calc: ["plumbing.size_system"] },
+      run(ctx) {
+        ctx.report("issues", plumbing.sizeSystem(ctx, { system: "dhw-1", plumbingEdition: "2021" }).issues);
+      },
+    });
+    const { output } = await execScript(necked, read, { skipSelfClash: true });
+    expect(reportValue(output!, "issues")).toContainEqual(expect.objectContaining({ elementIds: [main.id] }));
+  });
+
   it("fuel-gas-hybrid-pressure: every appliance is downstream of the line regulator, and the model has no check errors", async () => {
     const { output, model } = await execScript(emptyModel("ex-gas-own", false), fuelGasHybridExample, { skipSelfClash: true });
     expect((output?.report ?? []).filter((r) => /not all connected/.test(r.label))).toEqual([]);
