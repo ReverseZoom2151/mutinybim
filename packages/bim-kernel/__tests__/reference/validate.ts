@@ -55,7 +55,7 @@ export function validateModel(model: ModelState): ValidationIssue[] {
       if (len < settings.minStraightMm) {
         issues.push({
           code: "min_straight_length",
-          message: `${el.id} would be ${len.toFixed(1)} mm, shorter than the ${settings.minStraightMm} mm minimum straight length`,
+          message: `${el.id} would be ${lengthText(len, unitSystemOf(settings))}, shorter than the ${lengthText(settings.minStraightMm, unitSystemOf(settings), { round: "up" })} minimum straight length`,
           elementIds: [el.id],
         });
       }

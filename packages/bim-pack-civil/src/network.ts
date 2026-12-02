@@ -1,5 +1,6 @@
 import { fromCanonical, qty, type Quantity } from "@permitzip/bim-units";
 import { IncrementalTotals, networkTotals, sumMonoid, type BimElement, type ModelState, type NetworkAdapter, type NetworkAdapterItem, type NetworkQuantities } from "@permitzip/bim-pack/runtime";
+import { DEFAULT_UNIT_SYSTEM, type UnitSystem } from "@permitzip/bim-kernel";
 import { gravityNetworkOf, walkGravity, type GravityEdgeResult, type GravityModelNetwork, type GravityNetwork } from "@permitzip/bim-kernel/connections";
 import { CIVIL_CLASS, CIVIL_PARAM, CIVIL_RUNOFF, CIVIL_STORM_ADAPTER, CIVIL_STORM_SERVICE } from "./ids";
 import { manningFullFlow, manningNFor } from "./manning";
@@ -32,6 +33,8 @@ export interface StormOptions {
   /** The design intensity. Absent: the storm system's `civil.design_intensity`. */
   readonly intensity?: Quantity<"rainfall_intensity">;
   readonly minSlope?: Quantity<"slope">;
+  /** The units findings print lengths in: the model's (`unitSystemOf(model)`); feet and inches when absent. */
+  readonly units?: UnitSystem;
 }
 
 /** The storm network as a graph: who drains where, and what each structure takes in from the surface. */
@@ -54,6 +57,12 @@ export interface StormGraph {
 
 const graphs = new WeakMap<Elements, WeakMap<StormOptions, StormGraph>>();
 const NO_OPTIONS: StormOptions = {};
+const OPTIONS_IN: Readonly<Record<UnitSystem, StormOptions>> = { imperial: NO_OPTIONS, metric: { units: "metric" } };
+
+/** Options that only name the units messages print lengths in: one object per unit system, so the graph cache keeps working. */
+export function stormOptionsIn(units: UnitSystem): StormOptions {
+  return OPTIONS_IN[units];
+}
 
 /** The storm graph of a model state, built once per elements record (and options object). */
 export function stormGraph(elements: Elements, opts: StormOptions = NO_OPTIONS): StormGraph {
@@ -189,6 +198,8 @@ export interface StormNetworkResult extends StormGraph {
   readonly totalRunoff: ReadonlyMap<string, Quantity<"flow_liquid">>;
   readonly pipes: readonly StormPipeResult[];
   readonly gravity: GravityNetwork;
+  /** The units its findings print lengths in. */
+  readonly units: UnitSystem;
   /** Totals kept current one catchment edit at a time: O(depth to the outfall), never a re-walk. */
   incremental(): StormIncrementalTotals;
 }
@@ -229,7 +240,8 @@ export function solveStormNetwork(elements: Elements, opts: StormOptions = NO_OP
 
   const pipeById = new Map(site.pipes.map((p) => [p.id, p]));
   const gravity = graph.runs.network;
-  const walked = walkGravity(gravity, { minSlope: () => graph.minSlope });
+  const units = opts.units ?? DEFAULT_UNIT_SYSTEM;
+  const walked = walkGravity(gravity, { minSlope: () => graph.minSlope }, undefined, units);
   problems.push(...walked.problems);
   const findingOf = new Map(walked.edges.map((e) => [e.edgeId, e]));
 
@@ -252,6 +264,7 @@ export function solveStormNetwork(elements: Elements, opts: StormOptions = NO_OP
     totalRunoff,
     pipes,
     gravity,
+    units,
     incremental: () => {
       if (site.structures.length === 0) throw new Error("This model has no storm structures to total");
       return new StormIncrementalTotals(IncrementalTotals.build(numeric, parentOf), graph.drainsTo, new Map([...graph.catchmentRunoff]));
