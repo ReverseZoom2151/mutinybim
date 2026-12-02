@@ -5,6 +5,7 @@
  * way the bin runs it (runMutiny with node:fs), with the real local script
  * runner, the real IFC writer and the real tool server.
  */
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -122,6 +123,25 @@ describe("mutiny new, info, query and examples", () => {
     expect(json(r).rows).toHaveLength(3);
   });
 
+  it("writes a whole JSON response to a pipe through the bin", () => {
+    const office = modelAt(at("office.model.json"));
+    const wall = Object.values(office.elements).find((element) => element.kind === "wall");
+    if (!wall) throw new Error("Missing test wall");
+    const walls = Object.fromEntries(Array.from({ length: 500 }, (_, i) => {
+      const id = `wall-${i}`;
+      return [id, { ...wall, id }];
+    }));
+    const file = at("many-walls.model.json");
+    writeFileSync(file, JSON.stringify({ ...office, elements: { ...office.elements, ...walls } }));
+    const result = spawnSync(process.execPath, [
+      path.join(REPO_ROOT, "packages/bim-cli/bin/mutiny.mjs"),
+      "query", file, "--kind", "wall", "--limit", "500", "--json",
+    ], { cwd: REPO_ROOT, encoding: "utf8", timeout: 45_000 });
+    expect(result.error).toBeUndefined();
+    expect(result.status).toBe(0);
+    expect(JSON.parse(result.stdout).rows).toHaveLength(500);
+  }, 60_000);
+
   it("examples lists the kit's examples", async () => {
     const r = await mutiny("examples", "--json");
     expect((JSON.parse(r.out) as { name: string }[]).map((e) => e.name)).toEqual(KIT_EXAMPLES.map((e) => e.name));
@@ -143,7 +163,7 @@ describe("mutiny new, info, query and examples", () => {
 describe("mutiny run: check, preview, then --apply", () => {
   it("previews by default and writes nothing", async () => {
     await mutiny("new", at("run.model.json"));
-    writeFileSync(at("one-wall.ts"), ONE_WALL);
+    writeFileSync(at("one-wall.ts"), ONE_WALL.replace("{ levels: true }", "{ levels: true, kinds: ['wall'], }"));
     const before = readFileSync(at("run.model.json"), "utf8");
     const r = await mutiny("run", at("one-wall.ts"), "--model", at("run.model.json"), "--json");
     expect(r.code).toBe(0);
@@ -242,13 +262,20 @@ describe("mutiny export ifc and render sheet", () => {
 });
 
 describe("mutiny mcp: the tool server on a model file", () => {
-  it("serves the core tools only, and writes each saved change to the file", async () => {
+  it("serves one model and retries its file write before acknowledging a save", async () => {
     await mutiny("new", at("served.model.json"));
     const before = readFileSync(at("served.model.json"), "utf8");
     let stop: () => void = () => {};
     const stopped = new Promise<void>((resolve) => (stop = resolve));
     const err: string[] = [];
-    const serving = runMutiny(["mcp", at("served.model.json"), "--http", "--port", "0", "--approve", "auto"], io({ untilStopped: () => stopped }, { out: [], err }));
+    let writes = 0;
+    const serving = runMutiny(["mcp", at("served.model.json"), "--http", "--port", "0", "--approve", "auto"], io({
+      untilStopped: () => stopped,
+      async writeFile(file, bytes) {
+        if (file === at("served.model.json") && ++writes === 1) throw new Error("file temporarily unavailable");
+        await writeFile(file, bytes);
+      },
+    }, { out: [], err }));
     const started = Date.now();
     while (!err.some((l) => /serving .* at http/.test(l))) {
       if (Date.now() - started > 30_000) throw new Error(`mutiny mcp didn't start: ${err.join("\n")}`);
@@ -260,12 +287,16 @@ describe("mutiny mcp: the tool server on a model file", () => {
       await client.connect(new StreamableHTTPClientTransport(new URL(url)));
       const tools = (await client.listTools()).tools.map((t) => t.name);
       expect(tools.length).toBeLessThanOrEqual(CORE_TOOL_BUDGET);
+      const other = await client.callTool({ name: "bim_model_summary", arguments: { model_id: "demo" } });
+      expect(other).toMatchObject({ isError: true, content: [{ text: 'There is no model "demo" on this server. Use "served".' }] });
+      expect(readFileSync(at("served.model.json"), "utf8")).toBe(before);
       const call = async (name: string, args: Record<string, unknown>) => JSON.parse(((await client.callTool({ name, arguments: args })) as { content: { text: string }[] }).content[0]?.text ?? "{}") as Record<string, unknown>;
       const preview = await call("bim_run_script", { model_id: "served", script: { source: ONE_WALL, reads: { levels: true } } });
       expect(preview.status).toBe("previewed");
       expect(readFileSync(at("served.model.json"), "utf8")).toBe(before);
       const applied = await call("bim_apply_output", (preview.apply_with as { args: Record<string, unknown> }).args);
       expect(applied.status).toBe("saved");
+      expect(writes).toBe(2);
     } finally {
       await client.close();
       stop();

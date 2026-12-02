@@ -101,7 +101,7 @@ export async function runScriptThroughCoreTools(
     const [a, b] = InMemoryTransport.createLinkedPair();
     await Promise.all([server.connect(b), client.connect(a)]);
     const call = async (name: string, args: Body) => bodyOf(await client.callTool({ name, arguments: args }));
-    const script = { source, reads: declaredReads(source) };
+    const script = { source };
     const head = async () => {
       const model = await models.head(modelId);
       if (!model) throw new ExampleRunError("model", "The model server has no model after the run.");

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { DEFAULT_SETTINGS, type ModelState } from "@permitzip/bim-kernel";
-import { InMemoryCommitStore, Sequencer, SyncHub, builtinWebSocketFactory, type AgentSocketFactory, type CommitStore, type HubConnection } from "@permitzip/bim-sync";
+import { InMemoryCommitStore, Sequencer, SyncHub, builtinWebSocketFactory, type AgentSocketFactory, type HubConnection } from "@permitzip/bim-sync";
 
 /**
  * Where the local tool server finds models: an in-memory model server in this
@@ -14,6 +14,8 @@ export interface LocalModelServer {
   readonly socketFactory: AgentSocketFactory;
   /** Model ids this server is known to hold (in memory: the ones created so far). */
   models(): readonly string[];
+  /** Refuses a model outside a server limited to the ones it has seeded. */
+  assertModel?(modelId: string): void;
   /** Puts a model in (in memory only; refused for a remote server). */
   seed(model: ModelState): Promise<void>;
   /** The committed head (in memory only): what a test asserts against. */
@@ -33,30 +35,22 @@ function emptyModel(modelId: string): ModelState {
 }
 
 export interface InMemoryModelServerOptions {
-  /** Called with the new head after each edit lands (not on a replay or a refusal): the cue to save it, as `mutiny mcp` saves its model file. */
+  /** Only sessions on seeded models can open. File-backed servers use this to hold one model. */
+  readonly seededModelsOnly?: boolean;
+  /** Saves a decided head before the model or the committed answer becomes visible. */
   readonly onCommit?: (model: ModelState) => void | Promise<void>;
-}
-
-/** The store, telling `onCommit` the head after each edit it commits. */
-function watchedStore(store: InMemoryCommitStore, onCommit: (model: ModelState) => void | Promise<void>): CommitStore {
-  return {
-    acquireLease: () => store.acquireLease(),
-    head: () => store.head(),
-    changesSince: (revision) => store.changesSince(revision),
-    async transact(...args) {
-      const result = await store.transact(...args);
-      if (!result.replayed && result.changeset) await onCommit(await store.head());
-      return result;
-    },
-  };
 }
 
 export function startInMemoryModelServer(options: InMemoryModelServerOptions = {}): LocalModelServer {
   const hosted = new Map<string, Promise<Hosted>>();
+  function assertModel(modelId: string): void {
+    if (!options.seededModelsOnly || hosted.has(modelId)) return;
+    throw new Error(`There is no model "${modelId}" on this server. Use ${[...hosted.keys()].map((id) => JSON.stringify(id)).join(" or ") || "a model seeded on this server"}.`);
+  }
   const host = (model: ModelState): Promise<Hosted> => {
     const started = (async () => {
-      const store = new InMemoryCommitStore(model);
-      const sequencer = await Sequencer.start(options.onCommit ? watchedStore(store, options.onCommit) : store);
+      const store = new InMemoryCommitStore(model, [], options.onCommit);
+      const sequencer = await Sequencer.start(store);
       return { sequencer, hub: new SyncHub(sequencer) };
     })();
     hosted.set(model.modelId, started);
@@ -69,6 +63,7 @@ export function startInMemoryModelServer(options: InMemoryModelServerOptions = {
     let closed = false;
     const ready = (async () => {
       if (!modelId) throw new Error("the sync address names no model");
+      assertModel(modelId);
       const { hub } = await of(modelId);
       // Delivered on a later turn, as a socket would: the client never receives inside its own send.
       const conn: HubConnection = { id: randomUUID(), send: (data) => setTimeout(() => !closed && handlers.onMessage(data), 0) };
@@ -95,6 +90,7 @@ export function startInMemoryModelServer(options: InMemoryModelServerOptions = {
     url: IN_MEMORY_URL,
     socketFactory,
     models: () => [...hosted.keys()],
+    ...(options.seededModelsOnly ? { assertModel } : {}),
     async seed(model) {
       if (hosted.has(model.modelId)) throw new Error(`Model ${model.modelId} is already on this server.`);
       await host(model);

@@ -3,7 +3,8 @@
 // Scripts run in a local process with your own permissions, as mutinybim-script
 // and `npm run example` run them: run only scripts you trust. Nothing here is a
 // sealed runner for other people's scripts.
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { register } from "tsx/esm/api";
@@ -29,8 +30,15 @@ const io = {
     }
   },
   writeFile: async (file, bytes) => {
-    await mkdir(path.dirname(path.resolve(file)), { recursive: true });
-    await writeFile(file, bytes);
+    const dir = path.dirname(path.resolve(file));
+    await mkdir(dir, { recursive: true });
+    const temp = path.join(dir, `.${randomUUID()}.tmp`);
+    try {
+      await writeFile(temp, bytes, { flag: "wx", flush: true });
+      await rename(temp, file);
+    } finally {
+      await rm(temp, { force: true });
+    }
   },
   stdout: (text) => process.stdout.write(`${text}\n`),
   stderr: (text) => process.stderr.write(`${text}\n`),
@@ -43,4 +51,8 @@ const io = {
 
 process.exitCode = await runMutiny(process.argv.slice(2), io);
 // The tool server and the script runner leave handles open; the command is done.
+// Wait for both pipes to flush before exiting, including a large JSON answer.
+await Promise.all([process.stdout, process.stderr].map((stream) =>
+  new Promise((resolve, reject) => stream.write("", (err) => err ? reject(err) : resolve())),
+));
 process.exit(process.exitCode);

@@ -354,8 +354,9 @@ async function cmdMcp(io: MutinyIo, rest: readonly string[]): Promise<number> {
   let backedUp = false;
   let writing: Promise<void> = Promise.resolve();
   const server = startInMemoryModelServer({
+    seededModelsOnly: true,
     onCommit: (head) => {
-      writing = writing.then(async () => {
+      const saved = (async () => {
         if (!backedUp) {
           const before = await io.readFileIfExists(file);
           if (before) await io.writeFile(`${file}.bak`, before);
@@ -363,8 +364,10 @@ async function cmdMcp(io: MutinyIo, rest: readonly string[]): Promise<number> {
         }
         await io.writeFile(file, encode(modelFileText(head)));
         io.stderr(`[mutiny] saved ${file} at revision ${head.revision}`);
-      });
-      return writing;
+      })();
+      // The sequencer sees a failed write and may retry. Shutdown only waits for I/O.
+      writing = saved.catch(() => {});
+      return saved;
     },
   });
   await server.seed(model);
