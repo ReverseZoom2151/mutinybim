@@ -11,12 +11,14 @@ import { NativeSelect } from '@permitzip/bim-ui'
 import type { SubmitCommand } from '../views-sheets/types'
 import { ReferenceMeasurements } from '../spaces/ReferenceMeasurements'
 import { observeReferencePdfs } from '../spaces/reference-pdf'
+import { SavedQuantityReceiptPanel } from './SavedQuantityReceipt'
 
 type Props = {
   readonly model: ModelState
   readonly projectId: string
   readonly submit: SubmitCommand
   readonly editBlocked: string | null
+  readonly readConfirmed?: () => ModelState | null
 }
 
 export function QuantityHandoffButton(props: Props) {
@@ -27,10 +29,10 @@ export function QuantityHandoffButton(props: Props) {
   </>
 }
 
-function QuantityHandoffDialog({ model, projectId, submit, editBlocked, onClose }: Props & { readonly onClose: () => void }) {
+function QuantityHandoffDialog({ model, projectId, submit, editBlocked, readConfirmed, onClose }: Props & { readonly onClose: () => void }) {
   const host = useEditorHost()
   const underlays = useMemo(() => elementsOfKind(model.elements, 'drawing_underlay').filter((u) => u.source.format === 'pdf'), [model.elements])
-  const [tab, setTab] = useState<'handoff' | 'reference'>('handoff')
+  const [tab, setTab] = useState<'handoff' | 'reference' | 'receipt'>('handoff')
   const [underlayId, setUnderlayId] = useState('')
   const [scope, setScope] = useState<readonly HandoffScopeItem[]>([])
   const [checked, setChecked] = useState<{ readonly underlays: typeof underlays; readonly digests: ReadonlyMap<string, string> } | null>(null)
@@ -107,14 +109,16 @@ function QuantityHandoffDialog({ model, projectId, submit, editBlocked, onClose 
     <DialogContent className="sm:max-w-3xl">
       <DialogHeader>
         <DialogTitle>Quantity handoff</DialogTitle>
-        <DialogDescription>Check the working model and traced PDF evidence separately. The download freezes what you see, including any unsaved edits. It is not an issued record and contains no rates or prices.</DialogDescription>
+        <DialogDescription>Check model and PDF quantities separately. Working snapshots may include unsaved edits. Saved-revision receipts exclude them. Neither download issues anything or carries rates or prices.</DialogDescription>
       </DialogHeader>
       <div className="flex flex-wrap gap-2">
         <Button size="sm" variant={tab === 'handoff' ? 'default' : 'outline'} aria-pressed={tab === 'handoff'} onClick={() => setTab('handoff')}>Preflight and export</Button>
         <Button size="sm" variant={tab === 'reference' ? 'default' : 'outline'} aria-pressed={tab === 'reference'} onClick={() => setTab('reference')}>PDF measurements</Button>
+        <Button size="sm" variant={tab === 'receipt' ? 'default' : 'outline'} aria-pressed={tab === 'receipt'} onClick={() => setTab('receipt')}>Saved revision receipt</Button>
       </div>
       <div className="max-h-[65vh] space-y-3 overflow-y-auto p-1">
-        {tab === 'reference' ? selected ? <>
+        {tab === 'receipt' ? <SavedQuantityReceiptPanel key={JSON.stringify([projectId, model.modelId])} modelId={model.modelId} projectId={projectId}
+          readConfirmed={readConfirmed} /> : tab === 'reference' ? selected ? <>
           <NativeSelect aria-label="Reference PDF page" value={selected.id} onChange={(e) => setUnderlayId(e.target.value)}>
             {underlays.map((u) => <option key={u.id} value={u.id}>{u.source.name} · page {u.source.page}</option>)}
           </NativeSelect>

@@ -161,7 +161,8 @@ export function ModelSchedulePane({ projectId, session, connected, view, actor, 
       )}
       {isTakeoffSchedule(definition) && <div className="flex flex-wrap items-center gap-2">
         <PriceWith projectId={projectId} model={model} />
-        {model && <QuantityHandoffButton model={model} projectId={projectId} submit={submit} editBlocked={editBlocked} />}
+        {model && <QuantityHandoffButton model={model} projectId={projectId} submit={submit} editBlocked={editBlocked}
+          readConfirmed={() => session?.confirmedQuantityModel() ?? null} />}
       </div>}
       <ShowMainBeside channel={branchChannel} model={model} viewId={view.id} onShowInModel={onShowInModel} />
       {prefs.loaded ? (

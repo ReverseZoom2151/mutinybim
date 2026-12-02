@@ -4823,6 +4823,13 @@ export class ModelSession {
     return this.client?.confirmedModel() ?? null
   }
 
+  /** A quantity receipt cannot silently count an interested subset or a model still catching up. */
+  confirmedQuantityModel(): ModelState | null {
+    const client = this.client
+    if (!client || this.deviceOffline || this.status !== 'live' || client.currentInterest() !== undefined) return null
+    return client.confirmedModel()
+  }
+
   /** Elements your not-yet-saved edits change, judged against the last saved model. */
   pendingChanges(): Array<{ id: string; element: BimElement | undefined }> {
     const kernel = this.kernel
