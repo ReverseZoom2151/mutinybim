@@ -55,6 +55,13 @@ it("refuses overlapping rectangles, invalid bounds, outside calibration points a
   expect(tryCommit(m, add("Overlap", bounds(70, 5, 40, 50), 200))).toMatchObject({ ok: false, message: expect.stringMatching(/must not overlap/) });
   expect(tryCommit(m, add("Off page", bounds(110, 100, 50, 50), 200))).toMatchObject({ ok: false, message: expect.stringMatching(/entirely on the PDF/) });
   expect(tryCommit(m, add("Too narrow", bounds(85, 10, 3, 10), 200))).toMatchObject({ ok: false, message: expect.stringMatching(/both known-distance points/) });
+  if (left.edit.action !== "add") throw new Error("Invalid region fixture");
+  for (const scale of ["1:0", "NTS", '1/0" = 1\'']) {
+    const invalid = { ...left, edit: { ...left.edit, basis: { method: "stated_scale", scale } } } as const;
+    expect(tryCommit(original, invalid)).toMatchObject({ ok: false, message: expect.stringMatching(/valid printed scale/) });
+  }
+  const printed = commit(original, { ...left, edit: { ...left.edit, basis: { method: "stated_scale", scale: "1:50" } } });
+  expect(view(printed).referenceRegions?.regions[0]?.mmPerUnit).toBeCloseTo(50 * 25.4 / 72);
   expect(tryCommit(original, left, (f) => f === REFERENCE_MEASUREMENTS_FEATURE)).toMatchObject({ ok: false, message: expect.stringMatching(/does not store PDF measurement regions/) });
 });
 

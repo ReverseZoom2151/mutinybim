@@ -1124,7 +1124,7 @@ function editReferenceMeasurementRegions(model: ModelState, c: Extract<SpaceDesi
     mmPerUnit = cal.mmPerUnit;
   } else {
     const ratio = parseDrawingScale(basis.scale);
-    if (ratio === null) refuse("invalid_value", "Enter a valid printed scale for the region, such as 1:50", [u.id]);
+    if (ratio === null || !Number.isFinite(ratio) || ratio <= 0) refuse("invalid_value", "Enter a valid printed scale for the region, such as 1:50", [u.id]);
     const value = statedScaleMmPerUnit("pdf", ratio);
     if (typeof value === "string") refuse("invalid_value", value, [u.id]);
     mmPerUnit = value;
