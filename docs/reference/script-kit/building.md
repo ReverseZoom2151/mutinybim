@@ -35,6 +35,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.window`](#buildingwindow): A window in a wall, its centre `along` the wall from its start, its bottom `sill` above the wall's floor (the type's sill, else 900 mm, when left out; the kernel refuses a sill that puts the head above the wall); supports `partitioning` (`SINGLE_PANEL`, `DOUBLE_PANEL_VERTICAL`, `DOUBLE_PANEL_HORIZONTAL`/`"double_hung"`, `TRIPLE_PANEL_VERTICAL`, etc.), `frameDepth`, and `external`; returns its id.
 - [`building.spaceUses`](#buildingspaceuses): Lists the built-in and add-on space uses (`office_space`, `conference_meeting`, `restaurant_dining`, `toilet_public`, …) with default occupant density per 1,000 ft² where defined.
 - [`building.space`](#buildingspace): A space (room) with its number, name, optional `use` (catalog id like `"office_space"` / `"conference_meeting"` or explicit `PinnedSpaceUse`), and explicit `occupants` override on a level; returns its id.
+- [`building.passageBottleneckEvidence`](#buildingpassagebottleneckevidence): Compare up to 32 explicitly selected plan sections by modeled width.
 - [`building.editSpace`](#buildingeditspace): Edits an existing space's `number`, `name`, `level`, `outline`, `use` (catalog id, `PinnedSpaceUse`, or `null` to clear), `occupants` (integer override or `null` to revert to the use's default density), `ceilingHeight`, `slabToSlab`, or `note`.
 - [`building.level`](#buildinglevel): A level at an elevation; returns its id.
 - [`building.groupAssignmentReview`](#buildinggroupassignmentreview): Preview assigning eligible selected elements to an existing group.
@@ -849,6 +850,41 @@ export default defineScript({
   parameters: {},
   run(ctx) {
     building.space(ctx, { level: "L1", number: "101", name: "Conference", use: "conference_meeting", outline: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(18), y: units.ft(0) }, { x: units.ft(18), y: units.ft(20) }, { x: units.ft(0), y: units.ft(20) }], ceilingHeight: units.ft(9) });
+  },
+});
+```
+
+</details>
+
+## building.passageBottleneckEvidence
+
+Compare up to 32 explicitly selected plan sections by modeled width. Give an exact level id, a square cross-section of a drawn axis-aligned rectangular space, or a native door with its host wall in the read slice. Widths are typed lengths. Every tying section is listed. If any selection can't be measured, the limiting width is not checked. This does not find a path or check actual clear width, leaf swing, frames, fixtures, obstructions, height, or code compliance.
+
+```ts
+passageBottleneckEvidence(ctx: ScriptContext, spec: PassageBottleneckSpec): PassageBottleneckEvidence
+```
+
+Topics: passage, bottleneck, corridor, modeled width, door opening, plan section
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["space", "wall", "opening"] },
+  parameters: {},
+  run(ctx) {
+    const pt = (x: number, y: number) => ({ x: units.mm(x), y: units.mm(y) });
+    const level = building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+    const corridor = building.space(ctx, { level, number: "C-1", name: "Main passage",
+      outline: [pt(0, 0), pt(6000, 0), pt(6000, 1200), pt(0, 1200)] });
+    const endWall = building.wall(ctx, { level, from: pt(0, 0), to: pt(0, 1200), thickness: units.mm(150), height: units.mm(3000) });
+    const door = building.door(ctx, { wall: endWall, along: units.mm(600), width: units.mm(900), mark: "C-01" });
+    ctx.report("Modeled passage widths", building.passageBottleneckEvidence(ctx, { level, sections: [
+      { kind: "space_section", space: corridor, from: pt(3000, 0), to: pt(3000, 1200) },
+      { kind: "door_opening", opening: door },
+    ] }));
   },
 });
 ```
