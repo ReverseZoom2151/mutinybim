@@ -1,7 +1,7 @@
 /** @jest-environment jsdom */
 import { fireEvent, render, screen } from '@testing-library/react'
 import { DEFAULT_SETTINGS, asRevision, type ModelState } from '@permitzip/bim-kernel'
-import { MutinyThemeProvider } from '@permitzip/bim-ui'
+import { MutinyThemeProvider, mutinyDarkTheme, mutinyDefaultTheme } from '@permitzip/bim-ui'
 import { MessageUnitsDialog } from '../src/editor/organization/MessageUnitsDialog'
 
 const model: ModelState = { modelId: 'message-units-test', revision: asRevision(0), elements: {}, connections: [], settings: DEFAULT_SETTINGS }
@@ -13,6 +13,15 @@ describe('Message units dialog', () => {
     render(<MutinyThemeProvider colorScheme={colorScheme}>
       <MessageUnitsDialog model={model} canEdit blockedReason="" submit={submit} onClose={close} />
     </MutinyThemeProvider>)
+    const dialog = screen.getByRole('dialog', { name: 'Message units' })
+    const themeRoot = dialog.closest<HTMLElement>('[data-mutiny-root]')
+    const backdrop = themeRoot?.querySelector('[data-slot="dialog-backdrop"]')
+    const theme = colorScheme === 'dark' ? mutinyDarkTheme : mutinyDefaultTheme
+    expect(themeRoot?.dataset.mutinyScheme).toBe(colorScheme)
+    expect(themeRoot?.style.getPropertyValue('--mutiny-surface')).toBe(theme.colors.surface)
+    expect(themeRoot?.style.getPropertyValue('--mutiny-panel')).toBe(theme.colors.panel)
+    expect(backdrop?.className).toContain('bg-(--mutiny-surface)/80')
+    expect(dialog.className).toContain('bg-(--mutiny-panel)')
     const select = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Lengths in messages' })
     expect(select.value).toBe('imperial')
     const save = screen.getByRole<HTMLButtonElement>('button', { name: 'Save changes' })
@@ -30,6 +39,14 @@ describe('Message units dialog', () => {
     expect(select.value).toBe('metric')
     expect(select.disabled).toBe(true)
     expect(screen.queryByRole('button', { name: 'Save changes' })).toBeNull()
+  })
+
+  it('can dismiss the shared dialog with Escape or the close button', () => {
+    const close = jest.fn()
+    render(<MutinyThemeProvider><MessageUnitsDialog model={model} canEdit blockedReason="" submit={jest.fn()} onClose={close} /></MutinyThemeProvider>)
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
+    fireEvent.click(screen.getByRole('button', { name: 'Close dialog' }))
+    expect(close).toHaveBeenCalledTimes(2)
   })
 
   it('reports a refused write and keeps the dialog open', () => {

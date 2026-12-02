@@ -2,8 +2,8 @@
 
 import { useId, useState } from 'react'
 import { unitSystemOf, type ModelState, type UnitSystem } from '@permitzip/bim-kernel'
-import { Alert, AlertDescription, Button, Field, Label, NativeSelect } from '@permitzip/bim-ui'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../../ui/dialog'
+import { Alert, AlertDescription, Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, Field, Label, NativeSelect } from '@permitzip/bim-ui'
+import { usePortalContainer } from '../../ui/overlay-boundary'
 import type { SubmitCommand } from '../views-sheets/types'
 
 interface Props {
@@ -16,13 +16,14 @@ interface Props {
 
 export function MessageUnitsDialog({ model, canEdit, blockedReason, submit, onClose }: Props) {
   const selectId = useId()
+  const portal = usePortalContainer()
   const current = unitSystemOf(model)
   const [draft, setDraft] = useState<{ unitSystem: UnitSystem; expected: UnitSystem } | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent>
+      <DialogContent container={portal}>
         <DialogHeader>
           <DialogTitle>Message units</DialogTitle>
           <DialogDescription>Choose how this model reports lengths in refusals and findings. This does not change model measurements or units on drawings.</DialogDescription>
