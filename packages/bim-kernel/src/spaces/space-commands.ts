@@ -27,7 +27,7 @@ import { pinnedSpaceUseSchema, SPACES_PARAMETER_RATES_FEATURE } from "./space-us
 import { ALLOCATION_POLICY_LABELS } from "../requirements/policy";
 import { DEDICATED_SPACE_RULE, derivedZoneRule, resolveDerivedZone } from "./derived-zones";
 import { activePackSet } from "../packs/scope";
-import { ZONE_PURPOSE_POINT, type DrawingUnderlay, type ReferenceMeasurementRegion, type Space, type SpaceBounds, type SpaceSeparator, type SpaceOrigin, type UnderlayCalibration, type Zone, type ZoneBounds, type ZonePurpose } from "./types";
+import { ZONE_PURPOSE_POINT, type DrawingUnderlay, type ReferenceMeasurementAxes, type ReferenceMeasurementRegion, type Space, type SpaceBounds, type SpaceSeparator, type SpaceOrigin, type UnderlayCalibration, type Zone, type ZoneBounds, type ZonePurpose } from "./types";
 import "./boundaries/follow";
 import "./boundaries/open-findings";
 import { roomAt } from "./boundaries/room-at";
@@ -43,9 +43,9 @@ import { plannedSpaces, spaceAt, spacesOnLevel } from "./space-index";
 import { loadIndexOf } from "../requirements/load-index";
 import { isSpacesZone, KNOWN_ZONE_PURPOSES, withZoneSpaceIds, zoneBoundsOf, zoneBoundsWritable, zonePurposeWords, zoneSpaceIds, ZONE_BOUNDS_NOT_YET } from "./zone-bounds";
 import {
-  measureReferencePoints, referenceBoundsOverlap, referenceMeasurementStatus, referencePointInBounds, referenceRegionFor, referenceRegionKey, validReferenceRegionBounds,
+  calibrateReferenceAxes, measureReferencePoints, referenceAxesKey, referenceBoundsOverlap, referenceMeasurementStatus, referencePointInBounds, referenceRegionFor, referenceRegionKey, validReferenceRegionBounds,
   REFERENCE_MEASUREMENT_MAX_POINTS, REFERENCE_MEASUREMENT_MAX_ROWS, REFERENCE_MEASUREMENT_MAX_REGIONS,
-  REFERENCE_MEASUREMENTS_FEATURE, REFERENCE_MEASUREMENT_REGIONS_FEATURE, REFERENCE_SOURCE_DIGEST,
+  REFERENCE_MEASUREMENTS_FEATURE, REFERENCE_MEASUREMENT_REGIONS_FEATURE, REFERENCE_MEASUREMENT_AXES_FEATURE, REFERENCE_SOURCE_DIGEST,
 } from "./reference-measurement";
 
 /**
@@ -66,6 +66,7 @@ const pdfSource = z.object({
   page: z.number().int().min(1).max(10_000), name: text(200).min(1), sourceDigest,
 }).strict();
 const pdfPageSize = z.object({ x: z.number().finite().positive().max(1e9), y: z.number().finite().positive().max(1e9) }).strict();
+const knownSpan = z.object({ a: vec2, b: vec2, distanceMm: z.number().finite().positive().max(10_000_000) }).strict();
 const regionEdit = z.discriminatedUnion("action", [
   z.object({
     action: z.literal("add"), regionId: id, label: text(120).min(1),
@@ -265,14 +266,16 @@ export const spaceCommandSchemas = [
   z.object({ type: z.literal("delete_underlays"), underlayIds: z.array(id).min(1).max(100) }).strict(),
   z.object({ type: z.literal("replace_reference_pdf"), underlayId: id, source: pdfSource }).strict(),
   z.object({ type: z.literal("edit_reference_measurement_regions"), underlayId: id, expectedDigest: sourceDigest, pageSize: pdfPageSize, edit: regionEdit }).strict(),
+  z.object({ type: z.literal("calibrate_reference_measurement_axes"), underlayId: id, calibrationId: id, expectedDigest: sourceDigest, pageSize: pdfPageSize, horizontal: knownSpan, vertical: knownSpan }).strict(),
   z.object({
     type: z.literal("record_reference_measurement"), underlayId: id, measurementId: id, label: text(120).min(1),
     expectedDigest: sourceDigest,
-    expectedMmPerUnit: z.number().finite().positive(),
+    expectedMmPerUnit: z.number().finite().positive().optional(),
     kind: z.enum(["count", "length", "area"]),
     pageSize: pdfPageSize,
     /** Pinned named region evidence from the preview; never inferred by the writing command. */
     expectedRegionKey: z.string().min(1).max(2000).optional(),
+    expectedAxesKey: z.string().min(1).max(2000).optional(),
     points: z.array(vec2).min(1).max(REFERENCE_MEASUREMENT_MAX_POINTS),
   }).strict(),
   z.object({
@@ -1084,6 +1087,31 @@ function requireReferenceMeasurementRegions(): void {
   if (!peerReadsServiceFeature(REFERENCE_MEASUREMENT_REGIONS_FEATURE)) refuse("invalid_value", "This model server does not store PDF measurement regions yet.");
 }
 
+function requireReferenceMeasurementAxes(): void {
+  if (!peerReadsServiceFeature(REFERENCE_MEASUREMENT_AXES_FEATURE)) refuse("invalid_value", "This model server does not store independent PDF axis scales yet.");
+}
+
+function calibrateReferenceMeasurementAxes(model: ModelState, c: Extract<SpaceDesignCommand, { type: "calibrate_reference_measurement_axes" }>): ExecuteResult {
+  requireReferenceMeasurements();
+  requireReferenceMeasurementAxes();
+  const e = begin(model);
+  const u = current(e, c.underlayId, "drawing_underlay", "underlay");
+  if (u.source.format !== "pdf" || u.source.page === undefined || u.source.sourceDigest !== c.expectedDigest)
+    refuse("invalid_value", "Open the current pinned PDF page before adjusting its axes", [u.id]);
+  if (u.locked) lockedRefusal(u);
+  if (u.referenceRegions) refuse("invalid_value", "Independent X/Y calibration is for a whole stretched page, not regional scales", [u.id]);
+  const scales = calibrateReferenceAxes(c.pageSize, c.horizontal, c.vertical);
+  if (typeof scales === "string") refuse("invalid_value", scales, [u.id]);
+  const axes = { ...scales, calibrationId: c.calibrationId };
+  if (u.referenceAxes && referenceAxesKey(u.referenceAxes) === referenceAxesKey({ ...axes, calibrationId: u.referenceAxes.calibrationId }))
+    refuse("invalid_value", "The X and Y calibrations haven't changed", [u.id]);
+  if (u.referenceAxes?.calibrationId === axes.calibrationId || u.referenceMeasurements?.some((r) => r.axes?.calibrationId === axes.calibrationId))
+    refuse("already_exists", "This X/Y calibration id is in use or attached to past measurements", [u.id]);
+  put(e, { ...u, referenceAxes: axes });
+  e.summary.push(`Corrected horizontal and vertical measurement scales on ${u.source.name}. The overlay and model quantities didn't change`);
+  return done(e);
+}
+
 function editReferenceMeasurementRegions(model: ModelState, c: Extract<SpaceDesignCommand, { type: "edit_reference_measurement_regions" }>): ExecuteResult {
   requireReferenceMeasurements();
   requireReferenceMeasurementRegions();
@@ -1092,6 +1120,7 @@ function editReferenceMeasurementRegions(model: ModelState, c: Extract<SpaceDesi
   if (u.source.format !== "pdf" || u.source.page === undefined || u.source.sourceDigest !== c.expectedDigest)
     refuse("invalid_value", "Open the current pinned PDF page before changing regions", [u.id]);
   if (u.locked) lockedRefusal(u);
+  if (u.referenceAxes) refuse("invalid_value", "This PDF page uses separate X/Y corrections, not regional scales", [u.id]);
   const { edit, pageSize } = c;
   const prior = u.referenceRegions;
   if (prior && (prior.pageSize.x !== pageSize.x || prior.pageSize.y !== pageSize.y))
@@ -1144,7 +1173,7 @@ function replaceReferencePdf(model: ModelState, command: Extract<SpaceDesignComm
   const s = command.source;
   if (u.source.provider === s.provider && u.source.ref === s.ref && u.source.page === s.page && u.source.sourceDigest === s.sourceDigest)
     refuse("invalid_value", "This PDF page is already the reference", [u.id]);
-  const { calibration: _old, referenceRegions: _oldRegions, ...base } = u;
+  const { calibration: _old, referenceRegions: _oldRegions, referenceAxes: _oldAxes, ...base } = u;
   put(e, { ...base, source: s });
   e.summary.push(`Replaced ${u.source.name} with ${s.name} page ${s.page}. Set its scale before taking new measurements`);
   return done(e);
@@ -1157,27 +1186,38 @@ function recordReferenceMeasurement(model: ModelState, c: Extract<SpaceDesignCom
   const { source } = u;
   if (source.format !== "pdf" || source.page === undefined || source.sourceDigest !== c.expectedDigest)
     refuse("invalid_value", "Use the same version of a PDF page as the underlay before measuring", [u.id]);
-  let scale: { calibration: UnderlayCalibration } | { region: ReferenceMeasurementRegion };
-  if (u.referenceRegions || c.expectedRegionKey !== undefined) {
+  let evidence: { calibration: UnderlayCalibration } | { region: ReferenceMeasurementRegion } | { axes: ReferenceMeasurementAxes };
+  let scale: number | ReferenceMeasurementAxes;
+  if (u.referenceAxes || c.expectedAxesKey !== undefined) {
+    requireReferenceMeasurementAxes();
+    const axes = u.referenceAxes;
+    if (!axes || u.referenceRegions || c.expectedRegionKey !== undefined || c.expectedMmPerUnit !== undefined ||
+        axes.pageSize.x !== c.pageSize.x || axes.pageSize.y !== c.pageSize.y || referenceAxesKey(axes) !== c.expectedAxesKey)
+      refuse("invalid_value", "The separate X/Y scale has changed. Check both axes and draw the measurement again", [u.id]);
+    scale = axes;
+    evidence = { axes };
+  } else if (u.referenceRegions || c.expectedRegionKey !== undefined) {
     requireReferenceMeasurementRegions();
     const region = referenceRegionFor(u.referenceRegions, c.kind, c.points, c.pageSize);
     if (typeof region === "string") refuse("invalid_value", region, [u.id]);
     if (region.mmPerUnit !== c.expectedMmPerUnit || referenceRegionKey(region) !== c.expectedRegionKey)
       refuse("invalid_value", "The PDF measurement region has changed. Check its scale and draw the measurement again", [u.id]);
-    scale = { region };
+    scale = region.mmPerUnit;
+    evidence = { region };
   } else {
     if (!isCalibrated(u) || u.calibration.mmPerUnit !== c.expectedMmPerUnit)
       refuse("invalid_value", "The page scale has changed or isn't set. Check the scale and draw the measurement again", [u.id]);
-    scale = { calibration: u.calibration };
+    scale = u.calibration.mmPerUnit;
+    evidence = { calibration: u.calibration };
   }
   const prior = u.referenceMeasurements ?? [];
   if (prior.some((r) => r.id === c.measurementId)) refuse("already_exists", "This measurement was already recorded", [u.id]);
   if (prior.length >= REFERENCE_MEASUREMENT_MAX_ROWS) refuse("invalid_value", "This reference page already has the maximum number of measurement records", [u.id]);
-  const quantity = measureReferencePoints(c.kind, c.points, c.pageSize, c.expectedMmPerUnit);
+  const quantity = measureReferencePoints(c.kind, c.points, c.pageSize, scale);
   if (typeof quantity === "string") refuse("invalid_value", quantity, [u.id]);
   put(e, { ...u, referenceMeasurements: [...prior, {
     id: c.measurementId, label: c.label, kind: c.kind, source: { ...source, format: "pdf", page: source.page, sourceDigest: c.expectedDigest },
-    ...scale, pageSize: c.pageSize, points: c.points, quantity, review: "pending",
+    ...evidence, pageSize: c.pageSize, points: c.points, quantity, review: "pending",
   }] });
   e.summary.push(`Recorded ${c.label} from ${source.name} for review. Model quantities didn't change`);
   return done(e);
@@ -1191,6 +1231,7 @@ function reviewReferenceMeasurement(model: ModelState, c: Extract<SpaceDesignCom
   const row = rows.find((r) => r.id === c.measurementId);
   if (!row) refuse("element_not_found", "That reference measurement isn't on this underlay", [u.id]);
   if (row.region) requireReferenceMeasurementRegions();
+  if (row.axes) requireReferenceMeasurementAxes();
   const status = referenceMeasurementStatus(u, { ...row, review: "accepted" }, c.observedDigest);
   if (c.review === "accepted" && status !== "accepted")
     refuse("invalid_value", "Verify the current page and scale before accepting this measurement. Measure again if either changed", [u.id]);
@@ -1282,6 +1323,8 @@ export function executeSpaceDesignCommand(model: ModelState, command: SpaceDesig
         return replaceReferencePdf(model, command);
       case "edit_reference_measurement_regions":
         return editReferenceMeasurementRegions(model, command);
+      case "calibrate_reference_measurement_axes":
+        return calibrateReferenceMeasurementAxes(model, command);
       case "record_reference_measurement":
         return recordReferenceMeasurement(model, command);
       case "review_reference_measurement":

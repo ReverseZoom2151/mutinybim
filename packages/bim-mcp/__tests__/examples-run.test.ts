@@ -41,6 +41,18 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(named.map((l) => l.id)).toEqual(["level-1"]);
   }, 120_000);
 
+  it("pdf-axis-correction: a stretched scan measures a 4 m square and its diagonal through the script tools", async () => {
+    const { model } = await run("pdf-axis-correction");
+    const drawing = ofKind(model, "drawing_underlay")[0];
+    expect(drawing?.kind).toBe("drawing_underlay");
+    if (drawing?.kind !== "drawing_underlay") throw new Error("Missing synthetic PDF reference");
+    expect(drawing.referenceAxes).toMatchObject({ mmPerXUnit: 40, mmPerYUnit: 100 });
+    expect(drawing.referenceMeasurements?.map((row) => row.quantity)).toEqual([
+      { kind: "length", value: expect.closeTo(4 * Math.SQRT2) },
+      { kind: "area", value: 16 },
+    ]);
+  }, 120_000);
+
   it("small-office: two floors of walls, doors, windows, rooms from the walls, and a plan sheet each", async () => {
     const { model: m, label } = await run("small-office");
     expect(ofKind(m, "level")).toHaveLength(2);
