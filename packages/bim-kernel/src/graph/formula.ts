@@ -1,5 +1,5 @@
 import { compileFormula, evaluateRow, formulaDependencies, type CellValue, type CompiledFormula, type FormulaSchema, type FormulaType, type FormulaValue, type LookupTableSignature } from "@permitzip/bim-formula";
-import { fromCanonical, fromSI, isUnitCode, kindsOfUnit, toSI, unitAllowed, type Kind, type UnitCode } from "@permitzip/bim-units";
+import { findUnit, fromCanonical, fromSI, isUnitCode, kindsOfUnit, toSI, unitAllowed, type Kind, type UnitCode } from "@permitzip/bim-units";
 import type { RuleRecord, RuleTable } from "./types";
 
 /**
@@ -25,12 +25,18 @@ export type InputValue =
   | { readonly type: "text"; readonly value: string }
   | { readonly type: "boolean"; readonly value: boolean };
 
-/** A number in `unit` as an input value; null when the unit isn't a bim-units code. */
+/** A rule's unit as a bim-units code: the code itself, or a spelling bim-units knows ("count" is "ea"); null otherwise. */
+export function unitCodeOf(unit: string): UnitCode | null {
+  return isUnitCode(unit) ? unit : findUnit(unit);
+}
+
+/** A number in `unit` as an input value; null when bim-units doesn't know the unit. */
 export function quantityInput(value: number, unit: string): InputValue | null {
-  if (!isUnitCode(unit)) return null;
-  const kind = kindsOfUnit(unit)[0];
+  const code = unitCodeOf(unit);
+  if (!code) return null;
+  const kind = kindsOfUnit(code)[0];
   if (!kind) return null;
-  return { type: "quantity", kind, unit, si: toSI(value, unit) };
+  return { type: "quantity", kind, unit: code, si: toSI(value, code) };
 }
 
 /** A stored scalar with an optional unit as an input value (a number with no unit is a plain number). */
@@ -135,9 +141,10 @@ export function parameterInputs(rule: RuleRecord): ReadonlyMap<string, InputValu
 
 /** The type a template's unit asks a formula to produce, so an ambiguous quotient (a count or an occupant load) resolves. */
 export function expectedType(unit: string): FormulaType | undefined {
-  if (!isUnitCode(unit)) return undefined;
-  const kind = kindsOfUnit(unit)[0];
-  return kind ? { type: "quantity", kind, unit } : undefined;
+  const code = unitCodeOf(unit);
+  if (!code) return undefined;
+  const kind = kindsOfUnit(code)[0];
+  return kind ? { type: "quantity", kind, unit: code } : undefined;
 }
 
 type Handle = { readonly ok: true; readonly formula: CompiledFormula } | { readonly ok: false; readonly problem: string };
@@ -202,9 +209,10 @@ export function valueInUnit(value: FormulaValue, unit: string): { readonly ok: t
     case "boolean":
       return { ok: true, value: value.value };
     case "quantity": {
-      if (isUnitCode(unit) && unitAllowed(value.kind, unit)) return { ok: true, value: tidy(fromSI(value.value, unit)) };
+      const code = unitCodeOf(unit);
+      if (code && unitAllowed(value.kind, code)) return { ok: true, value: tidy(fromSI(value.value, code)) };
       const plain = value.kind === "dimensionless";
-      const wanted = isUnitCode(unit) ? kindsOfUnit(unit)[0] : undefined;
+      const wanted = code ? kindsOfUnit(code)[0] : undefined;
       if (plain && (wanted === "count" || wanted === "dimensionless" || wanted === "ratio" || wanted === undefined)) return { ok: true, value: tidy(value.value) };
       return { ok: false, problem: `it gives a ${value.kind.replace(/_/g, " ")}, but the requirement is in ${unit}` };
     }

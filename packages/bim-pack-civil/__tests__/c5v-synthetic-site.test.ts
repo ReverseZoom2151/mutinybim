@@ -98,7 +98,7 @@ describe("synthetic storm site", () => {
     const findings = slopeFindings(net);
     expect(findings).toHaveLength(1);
     expect(findings[0]?.elementIds.slice(1)).toEqual(["MH1", "OF1"]);
-    expect(findings[0]?.message).toMatch(/runs at 0\.05 % slope; it needs at least 0\.50 % \(0\.88 ft more fall\)$/);
+    expect(findings[0]?.message).toMatch(/runs at 0\.05 % slope; it needs at least 0\.50 % \(0'-10 5\/8" more fall\)$/);
     // Full-flow capacity at that slope (18 in RCP, n 0.013): about 2.35 cfs, under the 4.50 it carries.
     expect(cfs(p103?.capacity)).toBeLessThan(4.5);
   });

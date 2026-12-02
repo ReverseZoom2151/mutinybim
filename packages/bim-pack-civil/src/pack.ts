@@ -1,15 +1,15 @@
 import { qty, to } from "@permitzip/bim-units";
 import { CALC_POINT, CLASS_POINT, COMMAND_POINT, ELEMENT_KIND_POINT, FIELD_PROVIDER_POINT, LIBRARY_ROWS_POINT, LINT_RULE_POINT, NETWORK_ADAPTER_POINT, PACK_READ_POINT, PARAMETER_SET_POINT, SERVICE_POINT, contribute, defineCalc, definePack, type BimElement, type Pack, type RuleContext, type RuleDef } from "@permitzip/bim-pack/runtime";
-import { PIPE_MATERIAL_POINT } from "@permitzip/bim-kernel";
+import { PIPE_MATERIAL_POINT, unitSystemOf, type ModelState, type UnitSystem } from "@permitzip/bim-kernel";
 import { CIVIL_MANIFEST } from "@permitzip/bim-kernel/packs";
 import { IMPORT_LANDXML_SURFACES_COMMAND, SURFACE_CUT_FILL_CALC } from "./grading-command";
 import { GRADING_SURFACE_KIND_ROW } from "./surfaces";
 import { MANNING_CAPACITY_EXAMPLE, manningCapacityInput, RATIONAL_RUNOFF_EXAMPLE, rationalRunoffInput, runManningCapacity, runRationalRunoff } from "./calcs";
-import { inletOverloadFindings, INLET_OVERLOADED_RULE, slopeFindings, SLOPE_BELOW_MINIMUM_RULE, type CivilFinding } from "./checks";
+import { inletOverloadFindings, INLET_OVERLOADED_RULE, rimGradeFindings, RIM_GRADE_MISMATCH_RULE, slopeFindings, SLOPE_BELOW_MINIMUM_RULE, type CivilFinding } from "./checks";
 import { CIVIL_CLASSES, CIVIL_PIPE_MATERIALS, CIVIL_STORM_SERVICE_ROW } from "./classes";
 import { CIVIL_FIELD_PROVIDER } from "./fields";
 import { CIVIL_CLASS, CIVIL_PACK_ID, CIVIL_PARAM } from "./ids";
-import { CIVIL_STORM_NETWORK, solveStormNetwork, type StormNetworkResult } from "./network";
+import { CIVIL_STORM_NETWORK, solveStormNetwork, stormOptionsIn, type StormNetworkResult } from "./network";
 import { CIVIL_PACK_READS } from "./pack-reads";
 import { CIVIL_PARAMETER_SETS } from "./parameters";
 import { CIVIL_SCHEDULE_TEMPLATES } from "./schedules";
@@ -33,15 +33,17 @@ interface Linted {
   readonly findings: ReadonlyMap<string, readonly CivilFinding[]>;
 }
 
-/** One solve per model state the runner lints (its elements record is replaced on every edit). */
+/** One solve per model state the runner lints (its elements record is replaced on every edit), and per unit system its messages print in. */
 const solved = new WeakMap<Elements, Linted>();
 
-function lintedOf(elements: Elements): Linted {
+function lintedOf(model: Pick<ModelState, "elements" | "settings">): Linted {
+  const elements = model.elements;
+  const units: UnitSystem = unitSystemOf(model);
   const hit = solved.get(elements);
-  if (hit) return hit;
-  const net = solveStormNetwork(elements);
+  if (hit && hit.net.units === units) return hit;
+  const net = solveStormNetwork(elements, stormOptionsIn(units));
   const findings = new Map<string, CivilFinding[]>();
-  for (const f of [...inletOverloadFindings(net), ...slopeFindings(net)]) {
+  for (const f of [...inletOverloadFindings(net), ...slopeFindings(net), ...rimGradeFindings(net, elements)]) {
     const id = f.elementIds[0];
     if (id === undefined) continue;
     const list = findings.get(id);
@@ -69,7 +71,7 @@ export const INLET_OVERLOADED: RuleDef = {
   kinds: ["part"],
   run(ctx, el) {
     if (el.kind !== "part" || el.classId !== CIVIL_CLASS.stormInlet) return;
-    const { findings } = lintedOf(ctx.model.elements);
+    const { findings } = lintedOf(ctx.model);
     const rim = el.values[CIVIL_PARAM.rimElevation];
     const at = { x: el.position.x, y: el.position.y, z: typeof rim === "number" ? rim : 0 };
     for (const f of findings.get(el.id) ?? []) if (f.rule === INLET_OVERLOADED_RULE) emit(ctx, el, f, at);
@@ -86,9 +88,26 @@ export const SLOPE_BELOW_MINIMUM: RuleDef = {
   kinds: ["run_segment"],
   run(ctx, el) {
     if (el.kind !== "run_segment") return;
-    const { findings } = lintedOf(ctx.model.elements);
+    const { findings } = lintedOf(ctx.model);
     const at = { x: (el.start.x + el.end.x) / 2, y: (el.start.y + el.end.y) / 2, z: (el.start.z + el.end.z) / 2 };
     for (const f of findings.get(el.id) ?? []) if (f.rule === SLOPE_BELOW_MINIMUM_RULE) emit(ctx, el, f, at);
+  },
+};
+
+export const RIM_GRADE_MISMATCH: RuleDef = {
+  id: RIM_GRADE_MISMATCH_RULE,
+  version: 1,
+  pack: CIVIL_PACK_ID,
+  severity: "warning",
+  title: "Storm structure rim does not match proposed grade",
+  scope: "element",
+  kinds: ["part"],
+  run(ctx, el) {
+    if (el.kind !== "part" || (el.classId !== CIVIL_CLASS.manhole && el.classId !== CIVIL_CLASS.stormInlet)) return;
+    const { findings } = lintedOf(ctx.model);
+    const rim = el.values[CIVIL_PARAM.rimElevation];
+    const at = { x: el.position.x, y: el.position.y, z: typeof rim === "number" ? rim : 0 };
+    for (const f of findings.get(el.id) ?? []) if (f.rule === RIM_GRADE_MISMATCH_RULE) emit(ctx, el, f, at);
   },
 };
 
@@ -126,7 +145,7 @@ export const CIVIL_PACK: Pack = definePack(CIVIL_MANIFEST, [
   contribute(FIELD_PROVIDER_POINT, [{ id: "civil.site", provider: CIVIL_FIELD_PROVIDER, rank: 10 }]),
   contribute(PARAMETER_SET_POINT, CIVIL_PARAMETER_SETS),
   contribute(PIPE_MATERIAL_POINT, CIVIL_PIPE_MATERIALS),
-  contribute(LINT_RULE_POINT, [INLET_OVERLOADED, SLOPE_BELOW_MINIMUM]),
+  contribute(LINT_RULE_POINT, [INLET_OVERLOADED, SLOPE_BELOW_MINIMUM, RIM_GRADE_MISMATCH]),
   contribute(CALC_POINT, [RATIONAL_RUNOFF_CALC, MANNING_CAPACITY_CALC, SURFACE_CUT_FILL_CALC]),
   contribute(COMMAND_POINT, [IMPORT_LANDXML_SURFACES_COMMAND]),
   contribute(LIBRARY_ROWS_POINT, CIVIL_SCHEDULE_TEMPLATES),

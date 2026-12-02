@@ -174,7 +174,7 @@ test("a server that never answers gives up within the timeout", async () => {
   expect(Date.now() - started).toBeLessThan(5_000);
 });
 
-describe("Forgot password with MUTINYBIM_WEB_MAIL=smtp", () => {
+describe("Account mail with MUTINYBIM_WEB_MAIL=smtp", () => {
   let dataDir = "";
   let app: App | null = null;
   afterEach(async () => {
@@ -183,7 +183,7 @@ describe("Forgot password with MUTINYBIM_WEB_MAIL=smtp", () => {
     if (dataDir) await rm(dataDir, { recursive: true, force: true });
   });
 
-  test("the configured server receives one link that works once", async () => {
+  test("the configured server receives one signup and one reset link, each usable once", async () => {
     const smtp = await fakeSmtp();
     servers.push(smtp);
     dataDir = await mkdtemp(path.join(os.tmpdir(), "mutinybim-web-smtp-"));
@@ -197,17 +197,27 @@ describe("Forgot password with MUTINYBIM_WEB_MAIL=smtp", () => {
     app = createApp(config(address.port), { editor: false });
     await app.listen();
     const base = `http://127.0.0.1:${address.port}`;
-    const post = (pathname: string, form: Record<string, string>) =>
-      fetch(`${base}${pathname}`, { method: "POST", redirect: "manual", headers: { origin: base, "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams(form).toString() });
+    const post = (pathname: string, form: Record<string, string>, cookie = "") =>
+      fetch(`${base}${pathname}`, { method: "POST", redirect: "manual", headers: { origin: base, cookie, "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams(form).toString() });
 
     expect(await (await fetch(`${base}/forgot`)).text()).toContain("Send reset link");
-    expect((await post("/signup", { name: "Bea Example", email: "bea@example.test", password: "correct-horse" })).status).toBe(303);
+    const signup = await post("/signup", { name: "Bea Example", email: "bea@example.test", password: "correct-horse" });
+    expect(signup.status).toBe(303);
+    const session = signup.headers.getSetCookie().find((c) => c.startsWith("mutinybim_session="))?.split(";")[0];
+    if (!session) throw new Error("signup returned no session cookie");
+    await app.settled();
+    expect(smtp.received.map((m) => m.to)).toEqual([["bea@example.test"]]);
+    const confirmation = parseMessage(smtp.received[0]?.data ?? "").body.match(/(\/confirm\/[A-Za-z0-9_-]{20,80})/)?.[1];
+    if (!confirmation) throw new Error("the email held no signup confirmation link");
+    expect((await post(confirmation, {}, session)).status).toBe(303);
+    expect((await post(confirmation, {}, session)).status).toBe(410);
+
     const reply = await post("/forgot", { email: "bea@example.test" });
     expect(reply.status).toBe(200);
     await app.settled();
 
-    expect(smtp.received.map((m) => m.to)).toEqual([["bea@example.test"]]);
-    const token = parseMessage(smtp.received[0]?.data ?? "").body.match(new RegExp(`${base.replace(/\./g, "\\.")}/reset/([A-Za-z0-9_-]{20,80})`))?.[1];
+    expect(smtp.received.map((m) => m.to)).toEqual([["bea@example.test"], ["bea@example.test"]]);
+    const token = parseMessage(smtp.received[1]?.data ?? "").body.match(new RegExp(`${base.replace(/\./g, "\\.")}/reset/([A-Za-z0-9_-]{20,80})`))?.[1];
     if (!token) throw new Error("the email held no reset link for this server");
     expect((await post(`/reset/${token}`, { password: "new-password-2" })).status).toBe(303);
     expect((await post(`/reset/${token}`, { password: "new-password-3" })).status).toBe(410);

@@ -126,6 +126,9 @@ function fingerprint(text: string): string {
   return a.toString(16).padStart(8, "0") + b.toString(16).padStart(8, "0");
 }
 
+/** What every `fingerprint` looks like: 16 lowercase hex digits. */
+const FINGERPRINT_SHAPE = /^[0-9a-f]{16}$/;
+
 /** What a note says (paragraphs, or a one-line note's text, plus its default size and line spacing), as a short fingerprint. */
 export function noteContentFingerprint(el: DrawingItem): string {
   return fingerprint(noteFieldValue(el, NOTE_FIELDS.content) ?? "");
@@ -259,6 +262,10 @@ export function executeTextNoteCommand(ctx: NoteCommandContext, command: TextNot
       const item = liveNote(reader, command.itemId);
       if (noteContentFingerprint(item) !== command.expectedContent) {
         const label = noteLabel(item.note?.paragraphs ?? [{ runs: [{ text: item.text ?? "" }] }], 30);
+        // Not the shape of any fingerprint: a wrong value was sent, nobody saved anything meanwhile.
+        if (!FINGERPRINT_SHAPE.test(command.expectedContent)) {
+          fail(`expectedContent "${command.expectedContent.slice(0, 20)}" isn't a note fingerprint, so the edit to "${label}" wasn't saved. Send the fingerprint of the note as you read it (noteContentFingerprint); from a script, edit the note with drafting.editNote, which reads it for you.`, [item.id]);
+        }
         return { code: "conflict", message: `Someone saved a change to "${label}" while you were editing it, so your edit wasn't saved. Your text is still in the editor: copy it, then edit the note again.`, elementIds: [item.id] };
       }
       const { space, scale } = ownerOf(reader, item.ownerId);

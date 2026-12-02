@@ -17,12 +17,13 @@ import {
 } from "./parts";
 import { GLOBAL_PARTITION, disciplineSchema } from "./partition";
 import { downgradeShippedBuiltinEndTypes } from "./services/write-gate";
-import { authoredFieldValue, finish, refuse, type AuthoredWrite, type ExecuteResult, type IntentPredicate } from "./command-core";
+import { authoredFieldValue, finish, refuse, withReportingSettings, type AuthoredWrite, type ExecuteResult, type IntentPredicate } from "./command-core";
 import { elementKindTable, type ElementKindItem, type ElementKindValue } from "./registry/element-kind-point";
 import { kindRowOf, storedField, writeKindValue } from "./kinds";
 import { isEmptyStarterLevel } from "./commands/levels";
 import {
   asElementId,
+  readModelSettings,
   type BimElement,
   type Connection,
   type ElementId,
@@ -977,10 +978,22 @@ function standingSince(history: readonly Changeset[], revision: number): Changes
   return standing;
 }
 
+function changedSettingsKeys(change: Changeset): string[] {
+  if (!change.settings || !change.beforeSettings) return [];
+  const before = new Map(Object.entries(change.beforeSettings));
+  const after = new Map(Object.entries(change.settings));
+  return [...new Set([...before.keys(), ...after.keys()])].filter((key) => {
+    const prior: unknown = before.get(key);
+    const next: unknown = after.get(key);
+    // Pin arrays in the two snapshots may not share identity after storage.
+    return prior !== next && JSON.stringify(prior) !== JSON.stringify(next);
+  });
+}
+
 /**
  * Collaborative undo: apply the inverse of one of your own changes against the
  * current revision. Refused, and nothing changes, when anyone has changed any
- * of the same elements since.
+ * of the same elements or settings since.
  */
 function undo(model: ModelState, command: Extract<PartCommand, { type: "undo" }>, context: CommandContext): ExecuteResult {
   const reader = new TrackedReader(model);
@@ -993,7 +1006,11 @@ function undo(model: ModelState, command: Extract<PartCommand, { type: "undo" }>
   const before = target.before;
   if (!before) refuse("undo_refused", `Revision ${target.revision} was saved before undo was available, so it can't be undone`);
   const affected = new Set(Object.keys(before));
+  const settingsKeys = new Set(changedSettingsKeys(target));
   for (const cs of standingSince(history, target.revision)) {
+    if (settingsKeys.size > 0 && changedSettingsKeys(cs).some((key) => settingsKeys.has(key))) {
+      refuse("undo_refused", `Model settings changed again in revision ${cs.revision}; undo that change first`);
+    }
     const overlap = touchedBy(cs).filter((id) => affected.has(id));
     if (overlap.length === 0) continue;
     const message =
@@ -1048,7 +1065,15 @@ function undo(model: ModelState, command: Extract<PartCommand, { type: "undo" }>
     addedConnections: target.removedConnections ?? [],
   });
   if (result.ok && target.beforeSettings) {
-    return { ...result, model: { ...result.model, settings: target.beforeSettings } };
+    // Older history may only carry the before snapshot. New records restore
+    // only the setting keys this revision changed.
+    const settings = !target.settings ? target.beforeSettings : readModelSettings(Object.fromEntries([
+      ...Object.entries(result.model.settings).filter(([key]) => !settingsKeys.has(key)),
+      ...Object.entries(target.beforeSettings).filter(([key]) => settingsKeys.has(key)),
+    ]));
+    return target.settings && [...settingsKeys].every((key) => key === "unitSystem" || key === "strictProvenance")
+      ? withReportingSettings(result, settings)
+      : { ...result, model: { ...result.model, settings } };
   }
   return result;
 }

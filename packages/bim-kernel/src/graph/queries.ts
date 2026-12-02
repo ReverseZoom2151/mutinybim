@@ -1,3 +1,4 @@
+import { canonicalJson } from "../canonical";
 import { withModelStatePacks } from "../packs/scope";
 import type { ScenarioOverlay } from "../requirements/scenario";
 import { spaceOf, spacesOfZone } from "../spaces/space-index";
@@ -120,14 +121,40 @@ function anchorName(elements: Elements, r: Requirement): string {
   return r.anchor.id === null ? "the model" : nameOf(elements[r.anchor.id], r.anchor.id);
 }
 
+function hasCanonicalRule(state: GraphState, node: NodeRef): boolean {
+  if (node.provider) return state.compiled.rules.has(ruleKeyOf(node.provider, node.id));
+  for (const compiled of state.compiled.rules.values()) {
+    if (compiled.rule.ruleId === node.id) return true;
+  }
+  return false;
+}
+
+/**
+ * A rule named by its record's element id ("rule:firm.exits", as a model read
+ * lists it) is the rule node of its rule id when no canonical rule already
+ * carries that id: requirements name the rule id.
+ */
+function asRuleNode(state: GraphState, elements: Elements, node: NodeRef): NodeRef {
+  if (node.kind !== "rule" || hasCanonicalRule(state, node)) return node;
+  const el = elements[node.id];
+  if (!isRuleRecordElement(el)) return node;
+  if (node.provider && el.rule.provider !== node.provider) return node;
+  return { kind: "rule", id: el.rule.ruleId, provider: el.rule.provider };
+}
+
 // ── why ────────────────────────────────────────────────────────────────────
 
 /** Why a node is in the model: the requirements it fulfils, the rules that produced them, the determinations and inputs they were decided from. */
-export function why(model: ModelState, node: NodeRef, options: GraphQueryOptions = {}): RankedAnswer {
+export function why(model: ModelState, asked: NodeRef, options: GraphQueryOptions = {}): RankedAnswer {
   const limit = options.limit ?? GRAPH_ANSWER_LIMIT;
   return withModelStatePacks(model, () => {
     const state = graphStateIn(model);
     const elements = model.elements;
+    // A rule's record asked about as an element is asked about as the rule.
+    const askedEl = asked.kind === "element" ? elements[asked.id] : undefined;
+    const node = isRuleRecordElement(askedEl)
+      ? { kind: "rule" as const, id: askedEl.rule.ruleId, provider: askedEl.rule.provider }
+      : asRuleNode(state, elements, asked);
     const items = new Map<string, RankedItem>();
     const put = (key: string, item: RankedItem) => {
       const prior = items.get(key);
@@ -206,6 +233,18 @@ export function why(model: ModelState, node: NodeRef, options: GraphQueryOptions
         }
         const target: NodeRef = { kind: "element", id: el.id };
         for (const a of anchorsAround(state, elements, el.id)) for (const r of state.requirementsAt(a)) if (r.fulfilment.elementIds.includes(el.id)) explain(r, target);
+        // Model-wide requirements reach an element it counts toward, or whose rule names one of its classes. One that names no class is about the model, not this element.
+        let classes: ReadonlySet<string> | null = null;
+        for (const r of state.requirementsAt({ kind: "model", id: null })) {
+          if (r.fulfilment.elementIds.includes(el.id)) {
+            explain(r, target);
+            continue;
+          }
+          const named = state.compiled.rules.get(ruleKeyOf(r.provider, r.ruleId))?.rule.applies.classes;
+          if (!named || named.length === 0) continue;
+          classes ??= new Set(state.aux.classesWithAncestors(el.id));
+          if (named.some((c) => classes?.has(c))) explain(r, null);
+        }
       }
     }
     return rankAndCut([...items.values()], limit, WHY_EMPTY);
@@ -362,7 +401,8 @@ export function dependsOn(model: ModelState, target: DependsOnTarget, options: G
     if (isNodeRef(target)) {
       if (target.kind === "requirement" || target.kind === "rule") {
         // What a requirement or rule moves: its fulfilments, listed by why's walk the other way.
-        const reqs = target.kind === "requirement" ? [requirementById(model, target.id)].filter((r): r is Requirement => r !== null) : allAnchors(state).flatMap((a) => state.requirementsAt(a)).filter((r) => r.ruleId === target.id && (!target.provider || r.provider === target.provider));
+        const rule = asRuleNode(state, model.elements, target);
+        const reqs = target.kind === "requirement" ? [requirementById(model, target.id)].filter((r): r is Requirement => r !== null) : allAnchors(state).flatMap((a) => state.requirementsAt(a)).filter((r) => r.ruleId === rule.id && (!rule.provider || r.provider === rule.provider));
         const items: RankedItem[] = reqs.map((r) => ({ node: reqNode(r), label: `${r.title} in ${anchorName(model.elements, r)}`, cause: r.fulfilment.summary ?? r.cause, weight: 1 + r.fulfilment.elementIds.length }));
         return { ...rankAndCut(items, limit, DEPENDS_ON_EMPTY), quantityDeltas: [] };
       }
@@ -379,6 +419,30 @@ export function dependsOn(model: ModelState, target: DependsOnTarget, options: G
     }
     return analyse(model, state, [...new Set([...removed, ...changed])], after, target.label, limit);
   });
+}
+
+// ── Shared part types ──────────────────────────────────────────────────────
+
+/**
+ * The placed parts an edit reaches through their shared type: for each of
+ * `ids` that was a part type in `before` and that the edit changed (or
+ * removed) in `after`, every part of that type in `before`. A type's values
+ * are each of its parts' values, so a decision on any of those parts governs
+ * the type edit too (#275). Re-saving a type unchanged reaches none.
+ */
+export function partsOfChangedTypes(before: ModelState, after: ModelState, ids: readonly string[]): string[] {
+  const changed = new Set<string>();
+  for (const id of ids) {
+    const was = before.elements[id];
+    if (was?.kind !== "part_type") continue;
+    const now = after.elements[id];
+    if (now?.kind === "part_type" && canonicalJson(now.definition) === canonicalJson(was.definition)) continue;
+    changed.add(id);
+  }
+  if (changed.size === 0) return [];
+  return elementsOfKind(before.elements, "part")
+    .filter((p) => changed.has(p.typeId))
+    .map((p) => p.id);
 }
 
 // ── decisionImpactsFor ─────────────────────────────────────────────────────
@@ -399,10 +463,12 @@ function shortTitle(text: string): string {
 /**
  * Finds active determinations, local rules, and requirement review records
  * anchored to or referencing any touched/deleted element ids. Returns concise
- * low-token title-only summaries (`privateNote` is never exposed).
+ * low-token title-only summaries (`privateNote` is omitted by default unless
+ * `options.includePrivateNotes === true`).
  */
 export function decisionImpactsFor(model: ModelState, elementIds: readonly string[], options: DecisionImpactOptions = {}): DecisionImpactSummary[] {
   const includeModelWide = options.includeModelWide === true;
+  const includePrivateNotes = options.includePrivateNotes === true;
   const limit = Math.max(0, options.limit ?? DEFAULT_DECISION_IMPACT_LIMIT);
   if (limit === 0 || (elementIds.length === 0 && !includeModelWide)) return [];
 
@@ -479,6 +545,7 @@ export function decisionImpactsFor(model: ModelState, elementIds: readonly strin
       title: shortTitle(body.title?.trim() || determinationWords(elements, d)),
       status: body.status,
       ...(body.publicNote ? { publicNote: body.publicNote } : {}),
+      ...(includePrivateNotes && body.privateNote ? { privateNote: body.privateNote } : {}),
     });
   }
 
@@ -512,6 +579,7 @@ export function decisionImpactsFor(model: ModelState, elementIds: readonly strin
       title: shortTitle(title),
       status: rule.verification.status,
       ...(rule.publicNote ? { publicNote: rule.publicNote } : {}),
+      ...(includePrivateNotes && rule.privateNote ? { privateNote: rule.privateNote } : {}),
     });
   }
 
@@ -534,6 +602,7 @@ export function decisionImpactsFor(model: ModelState, elementIds: readonly strin
       title: shortTitle(title),
       status: s.state.status,
       ...(s.state.publicNote ? { publicNote: s.state.publicNote } : {}),
+      ...(includePrivateNotes && s.state.privateNote ? { privateNote: s.state.privateNote } : {}),
     });
   }
 
@@ -563,7 +632,7 @@ export const STORYBOOK_CHANGE_NOTE_KEY = "script.change_note";
 /** Hard ceiling for progressive Storybook pagination so responses remain token-bounded. */
 export const MAX_STORYBOOK_LIMIT = 25;
 
-/** Public-safe Storybook chapter entry. Never carries `privateNote`. */
+/** Storybook chapter entry. Omits `privateNote` by default (fail-closed) unless `includePrivateNotes: true` is passed. */
 export interface StorybookEntry {
   readonly id: string;
   readonly subjectId: string;
@@ -575,6 +644,7 @@ export interface StorybookEntry {
   readonly decidedAt: string;
   readonly hasPublicNote: boolean;
   readonly publicNote?: string;
+  readonly privateNote?: string;
   readonly supersedes?: string;
   readonly supersededBy?: string;
 }
@@ -590,6 +660,8 @@ export interface StorybookIndexOptions {
   readonly includeSuperseded?: boolean;
   /** Include clipped `publicNote` text on each entry (default `true`; set `false` for ultra-compact table-of-contents). */
   readonly includePublicNotes?: boolean;
+  /** Host-controlled opt-in to include clipped org/team-scoped `privateNote` text on each entry (default `false`, fail-closed). */
+  readonly includePrivateNotes?: boolean;
   /** Max entries to return (default `8`, hard ceiling `25`). */
   readonly limit?: number;
 }
@@ -611,9 +683,9 @@ function clipText(raw: string, maxChars: number): string {
 
 /**
  * Progressive, token-bounded view of the model's Provenance Storybook.
- * Strips all `privateNote` fields and caps returned chapters (`limit <= 25`)
- * so large projects expose a compact index first and let agents drill down by
- * `subjectId`, `elementIds`, or `key`.
+ * Omits `privateNote` fields by default (fail-closed) unless `options.includePrivateNotes === true`,
+ * and caps returned chapters (`limit <= 25`) so large projects expose a compact index first and let
+ * callers drill down by `subjectId`, `elementIds`, or `key`.
  */
 export function storybookIndex(model: ModelState, options: StorybookIndexOptions = {}): StorybookIndex {
   const elements = model.elements;
@@ -634,12 +706,13 @@ export function storybookIndex(model: ModelState, options: StorybookIndexOptions
   // Optional elementIds expansion via `decisionImpactsFor` (matches direct + system/space/zone anchors).
   let matchedByElements: ReadonlySet<string> | null = null;
   if (options.elementIds && options.elementIds.length > 0) {
-    const impacts = decisionImpactsFor(model, options.elementIds, { includeModelWide: false, limit: 200 });
+    const impacts = decisionImpactsFor(model, options.elementIds, { includeModelWide: false, limit: Number.POSITIVE_INFINITY });
     matchedByElements = new Set(impacts.filter((i) => i.kind === "determination").map((i) => i.id));
   }
 
   const includeSuperseded = options.includeSuperseded ?? false;
   const includePublicNotes = options.includePublicNotes ?? true;
+  const includePrivateNotes = options.includePrivateNotes === true;
   const limit = Math.max(1, Math.min(options.limit ?? 8, MAX_STORYBOOK_LIMIT));
 
   const filtered: StorybookEntry[] = [];
@@ -655,6 +728,7 @@ export function storybookIndex(model: ModelState, options: StorybookIndexOptions
     if (options.key !== undefined && body.key !== options.key && !body.key.startsWith(options.key)) continue;
 
     const cleanNote = body.publicNote?.trim();
+    const cleanPrivateNote = body.privateNote?.trim();
     filtered.push({
       id: d.id,
       subjectId,
@@ -666,6 +740,7 @@ export function storybookIndex(model: ModelState, options: StorybookIndexOptions
       decidedAt: body.decidedAt ?? "",
       hasPublicNote: Boolean(cleanNote),
       ...(includePublicNotes && cleanNote ? { publicNote: clipText(cleanNote, 200) } : {}),
+      ...(includePrivateNotes && cleanPrivateNote ? { privateNote: clipText(cleanPrivateNote, 200) } : {}),
       ...(body.supersedes ? { supersedes: body.supersedes } : {}),
       ...(supBy ? { supersededBy: supBy } : {}),
     });

@@ -2,6 +2,7 @@ import { OUTLINE_WITH_HOLES, paramUnitBinding, type ImportGroup, type ImportGrou
 import { fromSI, type UnitCode } from "@permitzip/bim-units";
 import { generalEntitiesOf } from "../mapping";
 import { readStep, type ReadEntity, type StepFile, type StepToken } from "../read";
+import { fittingMakeOf } from "../fitting-params";
 import { isParameterKeysSet, parameterKeys, type KeyCandidate } from "../parameter-keys";
 import { UNMAPPED_PARAMETER_SET, baselinePartParameter } from "../properties";
 import { fileUnitCode, isRatioMeasure, measureOf, unitTypeOfMeasure } from "../units";
@@ -236,6 +237,15 @@ const PLACEMENT_SET = "MutinyBIM_Placement";
 function lineFaceOf(set: Readonly<Record<string, ParamValue>> | undefined): "top" | "center" | "bottom" | null {
   const v = set?.Vertical;
   return v === "top" || v === "center" || v === "bottom" ? v : null;
+}
+
+/** The set the exporter writes on an element that names its class: which of the model's classes it is (`Class`). */
+const ELEMENT_SET = "MutinyBIM_Element";
+
+/** The class that set names, or null when it names none (a file another tool wrote). */
+function statedClassOf(set: Readonly<Record<string, ParamValue>> | undefined): string | null {
+  const v = set?.Class;
+  return typeof v === "string" && v.trim() !== "" ? v.trim() : null;
 }
 
 /** A predefined type that says nothing: left out, or NOTDEFINED. */
@@ -714,7 +724,7 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     // A user-defined kind named on the type is named in the type's ElementType.
     const objectType = str(e.args[4]) ?? (typed === "USERDEFINED" ? str(type?.args[TYPE_OWN_START - 1]) : null);
     const name = str(e.args[2]);
-    const general = generalEntitiesOf(entity);
+    const general = generalEntitiesOf(entity, predefinedType);
     if (!placed) {
       const label = name ? `${name} (${sourceId})` : sourceId;
       let reason = `${label} has no placement reference in the file`;
@@ -753,7 +763,9 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     const pipe = entity === "IfcPipeSegment" || general.includes("IfcPipeSegment");
     const nominalMm = pipe ? runNominalMm(e.id, type) : undefined;
     const storedRun = pipe ? sets.MutinyBIM_Run : undefined;
+    const fittingMake = fittingMakeOf(sets, ownSets?.values ?? []);
     const lineFace = lineFaceOf(sets[PLACEMENT_SET]);
+    const statedClassId = statedClassOf(sets[ELEMENT_SET]);
     const runSizing = nominalMm !== undefined || storedRun ? {
       ...(nominalMm !== undefined ? { nominalMm } : {}),
       ...(typeof storedRun?.material === "string" ? { material: storedRun.material } : {}),
@@ -778,9 +790,11 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
       geometry: { extrusions: shape.extrusions, bounds: boundsOf(shape.points), unread: shape.unread ?? (shape.holed ? OUTLINE_WITH_HOLES : null) },
       placement: local ? { origin: frame.o, xAxis: frame.x, zAxis: frame.z, bounds: boundsIn(frame, shape.points) } : null,
       ...(lineFace ? { lineFace } : {}),
+      ...(statedClassId ? { statedClassId } : {}),
       properties: sets,
       ...(typeSets ? { typeValues: typeSets } : {}),
       ...(ownSets ? { ownValues: ownSets } : {}),
+      ...(fittingMake ? { fittingMake } : {}),
       overall: {
         width: widthIndex !== null ? numberOf(e.args[widthIndex], scale) : null,
         height: heightIndex !== null ? numberOf(e.args[heightIndex], scale) : null,
