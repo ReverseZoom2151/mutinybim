@@ -214,7 +214,7 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
   },
   {
     name: "ctx.export",
-    summary: "Queues a 3D or file export (up to 6 per run) through EXPORT_TARGET_POINT (`glb`, `obj`, `stl`, `ifc`, or any add-on target). The host runs the export with the solid geometry engine loaded and returns download links or file paths in `bim_run_script`'s `exported_files` field. A script that only exports (no edits) still runs. Prefer `documents.exportModel` for resolving level names and part marks.",
+    summary: "Queues up to 6 file exports (GLB, OBJ, STL, IFC, or registered format). The host returns links or paths in `exported_files`, with `metadata.mesh_manifest` for meshes. The writer reports effective coordinates, exact counts, and sampled IDs in scope. No edits are needed. `documents.exportModel` resolves level names and part marks.",
     signature: "export(request: ScriptExportRequest): void",
     example: layout(`    ctx.export({ target: "glb", scope: { kind: "model" }, label: "Full model GLB", detail: "fine" });`),
     topics: ["export", "glb", "gltf", "obj", "stl", "ifc", "3d", "sketchup", "cad", "mesh", "download", "part"],
