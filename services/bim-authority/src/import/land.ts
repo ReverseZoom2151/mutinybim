@@ -165,7 +165,7 @@ function withObjectEvidence(plan: IfcImportPlan, report: IfcImportReport, refuse
       if (reason !== undefined) recordImportObjectEvidence(linked, row, { outcome: "linked", reason });
       else if (landed) {
         const probes = plan.fieldProbes?.get(row.elementId);
-        const fieldChecks = probes ? checkImportFields(probes, branchElements?.[row.elementId]) : undefined;
+        const fieldChecks = probes ? checkImportFields(probes, branchElements?.[row.elementId], branchElements) : undefined;
         rows.push(fieldChecks ? { ...row, fieldChecks } : row);
       }
     }

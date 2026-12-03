@@ -14,6 +14,7 @@ const formatLength = new Intl.NumberFormat(undefined, { maximumFractionDigits: 6
 function fieldValue(value: FieldCheck['sourceValue'], whenMissing: string): string {
   if (value === null) return whenMissing
   if (value.kind === 'boolean') return value.value ? 'Yes' : 'No'
+  if (value.kind === 'global-id') return value.value
   return `${formatLength.format(value.value)} ${value.unit}`
 }
 
@@ -34,8 +35,8 @@ function FieldChecks({ fields }: { readonly fields: readonly FieldCheck[] | unde
                 {field.label}
                 <span className="block break-words font-normal text-(--mutiny-muted)">{field.sourceField}</span>
               </th>
-              <td className="py-1 pr-1">{fieldValue(field.sourceValue, 'Not read')}</td>
-              <td className="py-1 pr-1">{fieldValue(field.branchValue, 'Not stored')}</td>
+              <td className="break-all py-1 pr-1">{fieldValue(field.sourceValue, 'Not read')}</td>
+              <td className="break-all py-1 pr-1">{fieldValue(field.branchValue, 'Not stored')}</td>
               <td className="py-1">{FIELD_OUTCOME[field.outcome]}</td>
             </tr>
           ))}
