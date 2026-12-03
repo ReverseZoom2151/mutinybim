@@ -1178,7 +1178,7 @@ export const documents = {
   reviewReferenceMeasurement(ctx: ScriptContext, input: Omit<Extract<Command, { type: "review_reference_measurement" }>, "type">): void {
     ctx.edit({ ...input, type: "review_reference_measurement" });
   },
-  /** Records a newly accepted simple area after its two pinned pages and unchanged outline have been reviewed. */
+  /** Records a newly accepted PDF area after its two pinned pages and every contour have been reviewed. */
   carryForwardReferenceArea(ctx: ScriptContext, input: Omit<Extract<Command, { type: "carry_forward_reference_area" }>, "type" | "measurementId"> & { readonly measurementId?: string }): string {
     const measurementId = input.measurementId ?? ctx.id("measurement");
     ctx.edit({ ...input, type: "carry_forward_reference_area", measurementId });

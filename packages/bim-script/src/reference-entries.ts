@@ -963,9 +963,10 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
   },
   {
     name: "documents.carryForwardReferenceArea",
-    summary: "After a person compares two freshly verified original PDF pins and approves one unchanged simple outline, record the newly accepted area against the calibrated later page. Supply the saved model id and revision actually reviewed, both verified pins, two matching anchors per page, marked changes, and the person's reason. Do not fetch or guess evidence from a script. The source row and native model takeoff are unchanged.",
+    summary: "After a person compares two freshly verified original PDF pins and reviews every region and deduction of one unchanged area, record the newly accepted area against the calibrated later page. Supply the saved model id and revision actually reviewed, both verified pins, two matching anchors per page, marked changes, and the person's reason. The kernel recalculates every contour. Do not fetch or guess evidence from a script. The source row and native model takeoff are unchanged.",
     signature: "carryForwardReferenceArea(ctx: ScriptContext, input: { expectedModelId: string; expectedRevision: number; fromUnderlayId: string; fromMeasurementId: string; fromSource: { provider: string; ref: string; page: number; sourceDigest: string }; underlayId: string; measurementId?: string; toSource: { provider: string; ref: string; page: number; sourceDigest: string }; pageSize: { x: number; y: number }; expectedMmPerUnit: number; earlierAnchors: { x: number; y: number }[]; laterAnchors: { x: number; y: number }[]; changedRegions: { min: { x: number; y: number }; max: { x: number; y: number } }[]; note: string }): string",
-    example: layout(`    // Synthetic example of the inputs collected by a person on a saved model.
+    example: layout(`    // Synthetic example: the saved floor has two regions and three deductions.
+    // The command checks those exact saved contours, rather than taking new points from the script.
     // On a real model use the exact confirmed revision and verified original PDF digests.
     documents.carryForwardReferenceArea(ctx, {
       expectedModelId: "carry-demo", expectedRevision: 12,

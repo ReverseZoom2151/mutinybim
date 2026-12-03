@@ -57,9 +57,14 @@ export function ReviewedPdfCarryForward(props: Props) {
   const blocked = context.editBlocked ||
     (!confirmed ? 'Save the current model before reviewing carry-forward.' :
       !exactDigests ? 'Both original PDF digests are required. Preview-only pins cannot carry areas forward.' :
-        !eligible.length ? 'No simple area is available for carry-forward in this comparison.' :
+        !eligible.length ? 'No fully checked area is available for carry-forward in this comparison.' :
           !targets.length ? 'Pin and calibrate the later page in the model before reviewing carry-forward.' : '')
   const stale = draft && (!confirmed || confirmed.modelId !== draft.command.expectedModelId || confirmed.revision !== draft.command.expectedRevision)
+  const outlines = draft ? draft.row.compoundArea?.regions.map((r) => ({ points: r.points, holes: r.deductions.map((d) => d.points) })) ??
+    [{ points: draft.row.points, holes: draft.row.deduction ? [draft.row.deduction.points] : [] }] : []
+  const balance = draft?.row.compoundArea ?? draft?.row.deduction
+  const deductions = outlines.reduce((total, row) => total + row.holes.length, 0)
+  const svgPoints = (points: readonly Vec2[]) => points.map((p) => `${p.x},${later.pageSize.y - p.y}`).join(' ')
 
   function preview() {
     const snapshot = context.readConfirmed()
@@ -109,7 +114,7 @@ export function ReviewedPdfCarryForward(props: Props) {
 
   return <section aria-label="Review one area to carry forward" className="space-y-2 border-t pt-3">
     <h4 className="text-sm font-medium">Carry one reviewed area to the later drawing</h4>
-    <p className="text-xs text-muted-foreground">No marked overlap is not clearance. Inspect the entire area against the later page and record why it is still correct. This makes new evidence, not a change to the original.</p>
+    <p className="text-xs text-muted-foreground">No marked overlap is not clearance. Inspect every region and deduction on the later page and record why the area is still correct. This makes new evidence, not a change to the original.</p>
     {blocked && <p className="text-sm text-muted-foreground">{blocked}</p>}
     {!draft ? <>
       <div className="flex flex-wrap gap-2">
@@ -132,12 +137,18 @@ export function ReviewedPdfCarryForward(props: Props) {
       <p className="break-all text-xs">Earlier {earlier.source.name} · page {earlier.source.page} · {earlier.source.sourceDigest}</p>
       <p className="break-all text-xs">Later {later.source.name} · page {later.source.page} · {later.source.sourceDigest}</p>
       <p className="text-sm">Earlier {formatMeasure(draft.row.carriedFrom.previousQuantity, PROFILE_METRIC_MM)} · Later {formatMeasure(draft.row.quantity, PROFILE_METRIC_MM)}</p>
+      {balance ? <p className="text-sm">{outlines.length} {outlines.length === 1 ? 'region' : 'regions'} · {deductions} {deductions === 1 ? 'deduction' : 'deductions'}.
+        Gross {formatMeasure(balance.gross, PROFILE_METRIC_MM)} · Net {formatMeasure(draft.row.quantity, PROFILE_METRIC_MM)}.
+        {deductions > 0 ? ' Dashed outlines are deductions.' : ''}</p> : null}
       <p className="text-sm">{draft.row.reviewNote}</p>
       <svg role="img" aria-label="Reviewed area on the later drawing" viewBox={`0 0 ${later.pageSize.x} ${later.pageSize.y}`}
         className="block h-auto max-h-[45vh] w-full rounded-md border">
         <image href={later.url} width={later.pageSize.x} height={later.pageSize.y} preserveAspectRatio="none" />
-        <polygon points={draft.row.points.map((p) => `${p.x},${later.pageSize.y - p.y}`).join(' ')}
-          fill="none" stroke="var(--mutiny-selection)" strokeWidth={2} vectorEffect="non-scaling-stroke" />
+        {outlines.map((r, i) => <g key={i}>
+          <polygon points={svgPoints(r.points)} fill="none" stroke="var(--mutiny-selection)" strokeWidth={2} vectorEffect="non-scaling-stroke" />
+          {r.holes.map((d, j) => <polygon key={j} points={svgPoints(d)} fill="none" stroke="var(--mutiny-selection)" strokeWidth={2}
+            strokeDasharray="5 3" vectorEffect="non-scaling-stroke" />)}
+        </g>)}
       </svg>
       {stale && !sent && <p role="status" className="text-sm">The saved model changed. Preview again before applying.</p>}
       {!sent && <div className="flex flex-wrap gap-2">
