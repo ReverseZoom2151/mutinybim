@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useState, type MouseEvent } from 'react'
-import { isCalibrated, measureReferenceAreaDeduction, measureReferencePoints, referenceMeasurementStatus, REFERENCE_MEASUREMENT_MAX_POINTS, type DrawingUnderlay, type ReferenceMeasurementKind, type ReferenceMeasurementReview, type Vec2 } from '@permitzip/bim-kernel'
+import { isCalibrated, measureReferenceCompoundArea, measureReferencePoints, referenceMeasurementStatus, REFERENCE_AREA_MAX_DEDUCTIONS, REFERENCE_AREA_MAX_REGIONS, REFERENCE_MEASUREMENT_MAX_POINTS, type DrawingUnderlay, type ReferenceAreaRegion, type ReferenceMeasurementKind, type ReferenceMeasurementReview, type Vec2 } from '@permitzip/bim-kernel'
 import { formatMeasure, PROFILE_METRIC_MM } from '@permitzip/bim-units'
 import { useEditorHost } from '@permitzip/bim-editor/host'
 import { Button } from '../../ui/button'
@@ -14,6 +14,21 @@ import type { SubmitCommand } from '../views-sheets/types'
 import { CalibrateUnderlayDialog } from './CalibrateUnderlayDialog'
 import { readReferencePdf } from './reference-pdf'
 
+const EMPTY_REGION: ReferenceAreaRegion = { points: [], deductions: [] }
+const FIRST_OUTLINE = { region: 0, deduction: null }
+
+function MeasureOutline({ points, pageSize, closed, dashed, connect = true }: {
+  points: readonly Vec2[]; pageSize: Vec2; closed?: boolean; dashed?: boolean; connect?: boolean
+}) {
+  const xy = points.map((p) => `${p.x},${pageSize.y - p.y}`).join(' ')
+  const style = { fill: 'none', stroke: 'var(--mutiny-selection)', strokeWidth: 2, strokeDasharray: dashed ? '5 3' : undefined, vectorEffect: 'non-scaling-stroke' as const }
+  return <g>
+    {closed && points.length >= 3 ? <polygon points={xy} {...style} /> : connect && points.length >= 2 ? <polyline points={xy} {...style} /> : null}
+    {points.map((p, i) => <circle key={i} cx={p.x} cy={pageSize.y - p.y} r={Math.max(pageSize.x, pageSize.y) / 160}
+      fill={dashed ? 'none' : 'var(--mutiny-selection)'} stroke={dashed ? 'var(--mutiny-selection)' : undefined} vectorEffect="non-scaling-stroke" />)}
+  </g>
+}
+
 export function ReferenceMeasurements({ projectId, underlay, submit, editBlocked }: {
   readonly projectId: string
   readonly underlay: DrawingUnderlay
@@ -21,14 +36,16 @@ export function ReferenceMeasurements({ projectId, underlay, submit, editBlocked
   readonly editBlocked: string | null
 }) {
   const port = useEditorHost().data.underlays
-  const { provider, ref, page: pageNo, format } = underlay.source
+  const { provider, ref, page: pageNo, format, sourceDigest: pinnedDigest } = underlay.source
+  const calibrated = isCalibrated(underlay) ? underlay.calibration : null
+  const mmPerUnit = calibrated?.mmPerUnit ?? 0
   const [page, setPage] = useState<(Awaited<ReturnType<typeof readReferencePdf>> & { href: string }) | null>(null)
   const [failure, setFailure] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [kind, setKind] = useState<ReferenceMeasurementKind>('count')
   const [points, setPoints] = useState<readonly Vec2[]>([])
-  const [deductionPoints, setDeductionPoints] = useState<readonly Vec2[]>([])
-  const [drawingDeduction, setDrawingDeduction] = useState(false)
+  const [regions, setRegions] = useState<readonly ReferenceAreaRegion[]>([EMPTY_REGION])
+  const [active, setActive] = useState<{ region: number; deduction: number | null }>(FIRST_OUTLINE)
   const [label, setLabel] = useState('')
   const [note, setNote] = useState('')
   const [verifying, setVerifying] = useState(false)
@@ -41,8 +58,9 @@ export function ReferenceMeasurements({ projectId, underlay, submit, editBlocked
     let href: string | undefined
     setPage(null)
     setPoints([])
-    setDeductionPoints([])
-    setDrawingDeduction(false)
+    setRegions([EMPTY_REGION])
+    setActive(FIRST_OUTLINE)
+    setHighlight(null)
     setFailure('')
     void readReferencePdf(port, projectId, { provider, ref, page: pageNo, format, name: '' }, controller.signal).then((value) => {
       if (controller.signal.aborted) return
@@ -52,26 +70,41 @@ export function ReferenceMeasurements({ projectId, underlay, submit, editBlocked
       if (!controller.signal.aborted) setFailure(err instanceof Error ? err.message : 'The PDF could not be verified.')
     })
     return () => { controller.abort(); if (href) URL.revokeObjectURL(href) }
-  }, [port, projectId, provider, ref, pageNo, format, reload])
+  }, [port, projectId, provider, ref, pageNo, format, pinnedDigest, mmPerUnit, reload])
 
-  const calibrated = isCalibrated(underlay) ? underlay.calibration : null
-  const ready = Boolean(page && calibrated && underlay.source.sourceDigest === page.digest)
+  const ready = Boolean(page && calibrated && pinnedDigest === page.digest)
   const pageSize = { x: page?.info.width ?? 0, y: page?.info.height ?? 0 }
-  const gross = measureReferencePoints(kind, points, pageSize, calibrated?.mmPerUnit ?? 0)
-  const areaBalance = kind === 'area' && (drawingDeduction || deductionPoints.length) ?
-    measureReferenceAreaDeduction(points, deductionPoints, pageSize, calibrated?.mmPerUnit ?? 0) : null
-  const value = typeof areaBalance === 'object' && areaBalance ? areaBalance.net : areaBalance ?? gross
+  const areaBalance = kind === 'area' ? measureReferenceCompoundArea(regions, pageSize, mmPerUnit) : null
+  const value = typeof areaBalance === 'object' && areaBalance ? areaBalance.net : areaBalance ?? measureReferencePoints(kind, points, pageSize, mmPerUnit)
+  const activeRegion = regions[active.region] ?? EMPTY_REGION
+  const activePoints = kind !== 'area' ? points : active.deduction === null ? activeRegion.points : activeRegion.deductions[active.deduction] ?? []
+  const pointCount = kind !== 'area' ? points.length : regions.reduce((total, region) =>
+    total + region.points.length + region.deductions.reduce((sum, loop) => sum + loop.length, 0), 0)
+  const canDraw = ready && !editBlocked && !verifying && pointCount < REFERENCE_MEASUREMENT_MAX_POINTS
+  const canAddOutline = canDraw && typeof value !== 'string' && pointCount <= REFERENCE_MEASUREMENT_MAX_POINTS - 3
   const rows = underlay.referenceMeasurements ?? []
-  const selected = rows.find((row) => row.id === highlight && row.source.sourceDigest === page?.digest && row.source.ref === ref && row.source.page === pageNo)
-  const displayPoints = selected?.points ?? points
-  const displayDeduction = selected ? selected.deduction?.points ?? [] : deductionPoints
-  const displayKind = selected?.kind ?? kind
-  const canDraw = ready && !editBlocked && points.length + deductionPoints.length < REFERENCE_MEASUREMENT_MAX_POINTS
+  const isOnPage = (row: typeof rows[number]) => row.source.sourceDigest === page?.digest && row.source.provider === provider && row.source.ref === ref && row.source.page === pageNo
+  const selected = rows.find((row) => row.id === highlight && isOnPage(row))
+  const displayRegions = selected
+    ? selected.kind !== 'area' ? null : selected.compoundArea?.regions.map((r) => ({ points: r.points, deductions: r.deductions.map((d) => d.points) })) ??
+      [{ points: selected.points, deductions: selected.deduction ? [selected.deduction.points] : [] }]
+    : kind === 'area' ? regions : null
+  function resetDraft() {
+    setPoints([])
+    setRegions([EMPTY_REGION])
+    setActive(FIRST_OUTLINE)
+    setHighlight(null)
+  }
+  function updateOutline(change: (p: readonly Vec2[]) => readonly Vec2[]) {
+    setHighlight(null)
+    if (kind !== 'area') { setPoints(change); return }
+    setRegions((current) => current.map((region, i) => i !== active.region ? region : active.deduction === null
+      ? { ...region, points: change(region.points) }
+      : { ...region, deductions: region.deductions.map((loop, j) => j === active.deduction ? change(loop) : loop) }))
+  }
   function addPoint(point: Vec2) {
     if (!canDraw || !Number.isFinite(point.x) || !Number.isFinite(point.y) || point.x < 0 || point.y < 0 || point.x > pageSize.x || point.y > pageSize.y) return
-    setHighlight(null)
-    if (drawingDeduction) setDeductionPoints((ps) => [...ps, point])
-    else setPoints((ps) => [...ps, point])
+    updateOutline((ps) => [...ps, point])
   }
   function pick(event: MouseEvent<HTMLImageElement>) {
     const box = event.currentTarget.getBoundingClientRect()
@@ -103,12 +136,22 @@ export function ReferenceMeasurements({ projectId, underlay, submit, editBlocked
     if (!ready || !calibrated || typeof value === 'string') return
     const digest = await checkCurrent()
     if (digest === null) return
+    const first = regions[0] ?? EMPTY_REGION
+    const extra = regions.slice(1)
+    const shape = kind !== 'area' ? { points: [...points] } :
+      extra.length > 0 || first.deductions.length > 1 ? {
+        points: [...first.points],
+        compoundArea: {
+          primaryDeductions: first.deductions.map((loop) => [...loop]),
+          additionalRegions: extra.map((region) => ({ points: [...region.points], deductions: region.deductions.map((loop) => [...loop]) })),
+        },
+      } : { points: [...first.points], ...(first.deductions[0] ? { deductionPoints: [...first.deductions[0]] } : {}) }
     const refused = submit({
       type: 'record_reference_measurement', underlayId: underlay.id, measurementId: newElementId('measurement'), label, kind, expectedDigest: digest,
-      expectedMmPerUnit: calibrated.mmPerUnit, pageSize, points: [...points], ...(areaBalance ? { deductionPoints: [...deductionPoints] } : {}),
+      expectedMmPerUnit: calibrated.mmPerUnit, pageSize, ...shape,
     }, 'Record PDF measurement')
     setError(refused)
-    if (!refused) { setPoints([]); setDeductionPoints([]); setDrawingDeduction(false); setLabel('') }
+    if (!refused) { resetDraft(); setLabel('') }
   }
   async function review(measurementId: string, review: ReferenceMeasurementReview) {
     const digest = review === 'accepted' ? await checkCurrent() : null
@@ -135,38 +178,50 @@ export function ReferenceMeasurements({ projectId, underlay, submit, editBlocked
             {/* eslint-disable-next-line @next/next/no-img-element -- exact verified page bytes */}
             <img className={`block w-full select-none ${canDraw ? 'cursor-crosshair' : ''}`} src={page.href} alt={`${underlay.source.name} page ${page.info.page}`} onClick={pick} draggable={false} />
             <svg aria-hidden className="pointer-events-none absolute inset-0 h-full w-full" viewBox={`0 0 ${pageSize.x} ${pageSize.y}`} preserveAspectRatio="none">
-              {displayKind === 'area' && displayPoints.length >= 3
-                ? <polygon points={displayPoints.map((p) => `${p.x},${pageSize.y - p.y}`).join(' ')} fill="none" stroke="var(--mutiny-selection)" strokeWidth={2} vectorEffect="non-scaling-stroke" />
-                : displayKind !== 'count' && <polyline points={displayPoints.map((p) => `${p.x},${pageSize.y - p.y}`).join(' ')} fill="none" stroke="var(--mutiny-selection)" strokeWidth={2} vectorEffect="non-scaling-stroke" />}
-              {displayPoints.map((p, i) => <circle key={i} cx={p.x} cy={pageSize.y - p.y} r={Math.max(pageSize.x, pageSize.y) / 160} fill="var(--mutiny-selection)" />)}
-              {displayDeduction.length >= 3 && <polygon points={displayDeduction.map((p) => `${p.x},${pageSize.y - p.y}`).join(' ')} fill="none" stroke="var(--mutiny-selection)" strokeWidth={2} strokeDasharray="5 3" vectorEffect="non-scaling-stroke" />}
-              {displayDeduction.map((p, i) => <circle key={i} cx={p.x} cy={pageSize.y - p.y} r={Math.max(pageSize.x, pageSize.y) / 160} fill="none" stroke="var(--mutiny-selection)" vectorEffect="non-scaling-stroke" />)}
+              {displayRegions ? displayRegions.map((region, i) => <g key={i}>
+                <MeasureOutline points={region.points} pageSize={pageSize} closed />
+                {region.deductions.map((loop, j) => <MeasureOutline key={j} points={loop} pageSize={pageSize} closed dashed />)}
+              </g>) : <MeasureOutline points={selected?.points ?? points} pageSize={pageSize} connect={(selected?.kind ?? kind) !== 'count'} />}
             </svg>
           </div>
         </div>
         {ready && !editBlocked ? <>
           <div className="flex flex-wrap items-center gap-2">
-            <NativeSelect aria-label="Measurement type" value={kind} onChange={(event) => { setKind(event.target.value as ReferenceMeasurementKind); setPoints([]); setDeductionPoints([]); setDrawingDeduction(false); setHighlight(null) }}>
+            <NativeSelect aria-label="Measurement type" value={kind} onChange={(event) => { setKind(event.target.value as ReferenceMeasurementKind); resetDraft() }}>
               <option value="count">Count</option><option value="length">Length</option><option value="area">Area</option>
             </NativeSelect>
             <Input aria-label="Measurement name" className="w-44" maxLength={120} value={label} onChange={(e) => setLabel(e.target.value)} placeholder="Measurement name" />
-            <Button size="sm" variant="outline" onClick={() => {
-              if (drawingDeduction) setDeductionPoints((ps) => ps.slice(0, -1))
-              else setPoints((ps) => ps.slice(0, -1))
-              setHighlight(null)
-            }} disabled={(drawingDeduction ? deductionPoints : points).length === 0 || verifying}>Undo point</Button>
+            <Button size="sm" variant="outline" onClick={() => updateOutline((ps) => ps.slice(0, -1))} disabled={activePoints.length === 0 || verifying}>Undo point</Button>
             <Button size="sm" onClick={() => void record()} disabled={!label.trim() || typeof value === 'string' || verifying}>Record for review</Button>
             <span className="text-xs text-muted-foreground" role="status">{typeof value === 'string' ? value : areaBalance && typeof areaBalance === 'object' ?
-              `Net ${formatMeasure(value, PROFILE_METRIC_MM)} · gross ${formatMeasure(areaBalance.gross, PROFILE_METRIC_MM)} · deduction ${formatMeasure(areaBalance.excluded, PROFILE_METRIC_MM)}` : formatMeasure(value, PROFILE_METRIC_MM)}</span>
+              `Net ${formatMeasure(value, PROFILE_METRIC_MM)} · gross ${formatMeasure(areaBalance.gross, PROFILE_METRIC_MM)} · deducted ${formatMeasure(areaBalance.excluded, PROFILE_METRIC_MM)}` : formatMeasure(value, PROFILE_METRIC_MM)}</span>
           </div>
           {kind === 'area' && <div className="flex flex-wrap items-center gap-2">
-            <Button size="sm" variant="outline" disabled={verifying || (!drawingDeduction && (typeof gross === 'string' || (deductionPoints.length === 0 && !canDraw)))} onClick={() => {
-              setDrawingDeduction(!drawingDeduction); setHighlight(null)
-            }}>{drawingDeduction ? 'Edit outer outline' : deductionPoints.length ? 'Edit deduction outline' : 'Draw one deduction'}</Button>
-            {(drawingDeduction || deductionPoints.length > 0) && <>
-              <Button size="sm" variant="ghost" disabled={verifying} onClick={() => { setDrawingDeduction(false); setDeductionPoints([]); setHighlight(null) }}>Clear deduction</Button>
-              <span className="text-xs text-muted-foreground">{drawingDeduction ? 'Pick the deduction’s corners inside the outer outline.' : 'Picking the outer outline. The deduction is dashed.'}</span>
-            </>}
+            <NativeSelect aria-label="Outline to draw or edit" disabled={verifying} value={`${active.region}:${active.deduction ?? 'outer'}`} onChange={(event) => {
+              const [region, loop] = event.target.value.split(':')
+              setActive({ region: Number(region), deduction: loop === 'outer' ? null : Number(loop) }); setHighlight(null)
+            }}>
+              {regions.flatMap((region, i) => [
+                <option key={`${i}:outer`} value={`${i}:outer`}>Region {i + 1} outline</option>,
+                ...region.deductions.map((_, j) => <option key={`${i}:${j}`} value={`${i}:${j}`}>Region {i + 1} deduction {j + 1}</option>),
+              ])}
+            </NativeSelect>
+            <Button size="sm" variant="outline" disabled={!canAddOutline || regions.length >= REFERENCE_AREA_MAX_REGIONS} onClick={() => {
+              setRegions([...regions, EMPTY_REGION]); setActive({ region: regions.length, deduction: null }); setHighlight(null)
+            }}>Add separate region</Button>
+            <Button size="sm" variant="outline" disabled={!canAddOutline || activeRegion.deductions.length >= REFERENCE_AREA_MAX_DEDUCTIONS} onClick={() => {
+              setRegions(regions.map((r, i) => i === active.region ? { ...r, deductions: [...r.deductions, []] } : r))
+              setActive({ region: active.region, deduction: activeRegion.deductions.length }); setHighlight(null)
+            }}>Add deduction</Button>
+            {active.deduction !== null || active.region > 0 ? <Button size="sm" variant="ghost" disabled={verifying} onClick={() => {
+              if (active.deduction === null) { setRegions(regions.filter((_, i) => i !== active.region)); setActive(FIRST_OUTLINE) }
+              else {
+                setRegions(regions.map((r, i) => i === active.region ? { ...r, deductions: r.deductions.filter((_, j) => j !== active.deduction) } : r))
+                setActive({ region: active.region, deduction: null })
+              }
+              setHighlight(null)
+            }}>{active.deduction === null ? 'Remove region and its deductions' : 'Remove deduction'}</Button> : null}
+            <span className="text-xs text-muted-foreground">Regions must be separate. Dashed deductions stay inside their region.</span>
           </div>}
           <div className="flex flex-wrap items-center gap-2">
             <Input aria-label="Page x in points" type="number" placeholder="Page x" className="w-24" value={coordinates.x} onChange={(e) => setCoordinates((c) => ({ ...c, x: e.target.value }))} />
@@ -180,14 +235,19 @@ export function ReferenceMeasurements({ projectId, underlay, submit, editBlocked
       <ul className="space-y-1">
         {rows.map((row) => {
           const status = referenceMeasurementStatus(underlay, row, page?.digest)
+          const balance = row.compoundArea ?? row.deduction
           return <li key={row.id} className="flex flex-wrap items-center gap-2 rounded-md border p-2 text-sm">
-            <span>{row.label} · {row.deduction ? 'Net ' : ''}{formatMeasure(row.quantity, PROFILE_METRIC_MM)}</span><Badge variant="secondary">{status}</Badge>
-            {row.source.sourceDigest === page?.digest && row.source.ref === ref && row.source.page === pageNo ? <Button variant="link" size="sm" onClick={() => setHighlight(row.id)}>Show on page</Button> : null}
+            <span>{row.label} · {balance ? 'Net ' : ''}{formatMeasure(row.quantity, PROFILE_METRIC_MM)}</span><Badge variant="secondary">{status}</Badge>
+            {isOnPage(row) ? <Button variant="link" size="sm" onClick={() => setHighlight(row.id)}>Show on page</Button> : null}
             {!editBlocked && status === 'pending' ? <Button variant="outline" size="sm" onClick={() => void review(row.id, 'accepted')} disabled={!ready || !note.trim() || verifying}>Accept</Button> : null}
             {!editBlocked && status !== 'omitted' ? <Button variant="ghost" size="sm" onClick={() => void review(row.id, 'omitted')} disabled={!note.trim() || verifying}>Omit</Button> : null}
             {!editBlocked && status === 'omitted' ? <Button variant="ghost" size="sm" onClick={() => void review(row.id, 'pending')} disabled={!note.trim() || verifying}>Reopen</Button> : null}
-            <span className="basis-full text-xs text-muted-foreground">{row.source.name} · page {row.source.page}{row.deduction ?
-              ` · Gross ${formatMeasure(row.deduction.gross, PROFILE_METRIC_MM)} · deduction ${formatMeasure(row.deduction.excluded, PROFILE_METRIC_MM)}` : ''}{row.reviewNote ? ` · ${row.reviewNote}` : ''}</span>
+            <span className="basis-full text-xs text-muted-foreground">{row.source.name} · page {row.source.page}{balance ?
+              ` · Gross ${formatMeasure(balance.gross, PROFILE_METRIC_MM)} · deductions ${formatMeasure(balance.excluded, PROFILE_METRIC_MM)}` : ''}{row.reviewNote ? ` · ${row.reviewNote}` : ''}</span>
+            {row.compoundArea ? <ol aria-label="Area by region" className="basis-full text-xs text-muted-foreground">
+              {row.compoundArea.regions.map((region, i) => <li key={i}>Region {i + 1} · Gross {formatMeasure(region.gross, PROFILE_METRIC_MM)} · Net {formatMeasure(region.net, PROFILE_METRIC_MM)}
+                {region.deductions.map((d, j) => <span key={j}> · Deduction {j + 1} {formatMeasure(d.excluded, PROFILE_METRIC_MM)}</span>)}</li>)}
+            </ol> : null}
           </li>
         })}
       </ul>

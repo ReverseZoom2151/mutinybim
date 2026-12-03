@@ -60,6 +60,13 @@ export function quantityHandoff(model: ModelState, options: {
       pageSize: r.pageSize,
       points: r.points,
       ...(r.deduction ? { areaDeduction: { points: r.deduction.points, gross: r.deduction.gross.value, excluded: r.deduction.excluded.value, unit: "m2" as const } } : {}),
+      ...(r.compoundArea ? { compoundArea: {
+        gross: r.compoundArea.gross.value, excluded: r.compoundArea.excluded.value, net: r.compoundArea.net.value, unit: "m2" as const,
+        regions: r.compoundArea.regions.map((region) => ({
+          points: region.points, gross: region.gross.value, excluded: region.excluded.value, net: region.net.value,
+          deductions: region.deductions.map((d) => ({ points: d.points, excluded: d.excluded.value })),
+        })),
+      } } : {}),
       kind: r.kind,
       value: r.quantity.value,
       unit: r.kind === "count" ? "ea" as const : r.kind === "length" ? "m" as const : "m2" as const,

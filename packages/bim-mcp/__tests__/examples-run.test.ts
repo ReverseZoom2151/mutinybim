@@ -51,6 +51,18 @@ describe("examples: every showcase script runs through the core tools", () => {
     })]);
   }, 120_000);
 
+  it("pdf-compound-area: one approved script operation keeps both regions and all three deductions", async () => {
+    const { model } = await run("pdf-compound-area");
+    const drawing = ofKind(model, "drawing_underlay")[0];
+    if (drawing?.kind !== "drawing_underlay") throw new Error("Missing synthetic PDF reference");
+    const row = drawing.referenceMeasurements?.[0];
+    expect(row).toMatchObject({
+      review: "pending", quantity: { kind: "area", value: 16 },
+      compoundArea: { gross: { value: 18 }, excluded: { value: 2 }, net: { value: 16 } },
+    });
+    expect(row?.compoundArea?.regions.map((r) => r.deductions.map((d) => d.excluded.value))).toEqual([[1, 0.5], [0.5]]);
+  }, 120_000);
+
   it("small-office: two floors of walls, doors, windows, rooms from the walls, and a plan sheet each", async () => {
     const { model: m, label } = await run("small-office");
     expect(ofKind(m, "level")).toHaveLength(2);

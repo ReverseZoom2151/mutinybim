@@ -778,13 +778,13 @@ export default defineScript({
 
 ## documents.recordReferenceMeasurement
 
-Records source points from a calibrated PDF as pending evidence. Supply the verified digest, scale and page size. Points are PDF page points from the lower left. Does not add to model takeoff.
+Records source points from a calibrated PDF as pending evidence. Supply the verified digest, scale and page size. Points are PDF page points from the lower left. One area may have several separate regions and interior deductions. Does not add to model takeoff.
 
 ```ts
-recordReferenceMeasurement(ctx: ScriptContext, input: { underlayId: string; measurementId?: string; label: string; expectedDigest: string; expectedMmPerUnit: number; kind: "count" | "length" | "area"; pageSize: { x: number; y: number }; points: { x: number; y: number }[]; deductionPoints?: { x: number; y: number }[] }): string
+recordReferenceMeasurement(ctx: ScriptContext, input: { underlayId: string; measurementId?: string; label: string; expectedDigest: string; expectedMmPerUnit: number; kind: "count" | "length" | "area"; pageSize: { x: number; y: number }; points: { x: number; y: number }[]; deductionPoints?: { x: number; y: number }[]; compoundArea?: { primaryDeductions: { x: number; y: number }[][]; additionalRegions: { points: { x: number; y: number }[]; deductions: { x: number; y: number }[][] }[] } }): string
 ```
 
-Topics: PDF, drawings, underlay, takeoff, count, length, area, record reference measurement
+Topics: PDF, drawings, underlay, takeoff, count, length, area, compound area, deduction, record reference measurement
 
 <details><summary>Example script</summary>
 
