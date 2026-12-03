@@ -18,6 +18,7 @@ type Props = {
   readonly projectId: string
   readonly submit: SubmitCommand
   readonly editBlocked: string | null
+  readonly readConfirmed?: () => ModelState | null
 }
 
 export function QuantityHandoffButton(props: Props) {
@@ -28,7 +29,7 @@ export function QuantityHandoffButton(props: Props) {
   </>
 }
 
-function QuantityHandoffDialog({ model, projectId, submit, editBlocked, onClose }: Props & { readonly onClose: () => void }) {
+function QuantityHandoffDialog({ model, projectId, submit, editBlocked, readConfirmed, onClose }: Props & { readonly onClose: () => void }) {
   const host = useEditorHost()
   const allUnderlays = useMemo(() => elementsOfKind(model.elements, 'drawing_underlay'), [model.elements])
   const underlays = useMemo(() => allUnderlays.filter((u) => u.source.format === 'pdf'), [allUnderlays])
@@ -117,7 +118,7 @@ function QuantityHandoffDialog({ model, projectId, submit, editBlocked, onClose 
         <Button size="sm" variant={tab === 'compare' ? 'default' : 'outline'} aria-pressed={tab === 'compare'} onClick={() => setTab('compare')}>Compare PDF revisions</Button>
       </div>
       <div className="max-h-[65vh] space-y-3 overflow-y-auto p-1">
-        {tab === 'compare' ? <PdfRevisionComparison projectId={projectId} underlays={allUnderlays} /> : tab === 'reference' ? selected ? <>
+        {tab === 'compare' ? <PdfRevisionComparison projectId={projectId} underlays={allUnderlays} carry={readConfirmed ? { readConfirmed, submit, editBlocked } : undefined} /> : tab === 'reference' ? selected ? <>
           <NativeSelect aria-label="Reference PDF page" value={selected.id} onChange={(e) => setUnderlayId(e.target.value)}>
             {underlays.map((u) => <option key={u.id} value={u.id}>{u.source.name} · page {u.source.page}</option>)}
           </NativeSelect>

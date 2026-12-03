@@ -64,6 +64,7 @@ export function quantityHandoff(model: ModelState, options: {
       unit: r.kind === "count" ? "ea" as const : r.kind === "length" ? "m" as const : "m2" as const,
       status: referenceMeasurementStatus(u, r, options.observedDigests?.get(u.id)),
       ...(r.reviewNote ? { reviewNote: r.reviewNote } : {}),
+      ...(r.carriedFrom ? { carriedFrom: r.carriedFrom } : {}),
     })))
     .sort((a, b) => a.underlayId.localeCompare(b.underlayId) || a.id.localeCompare(b.id));
   const nativeByKey = new Map(modelQuantities.map((row) => [row.key, row]));

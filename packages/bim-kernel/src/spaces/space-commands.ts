@@ -43,6 +43,7 @@ import { plannedSpaces, spaceAt, spacesOnLevel } from "./space-index";
 import { loadIndexOf } from "../requirements/load-index";
 import { isSpacesZone, KNOWN_ZONE_PURPOSES, withZoneSpaceIds, zoneBoundsOf, zoneBoundsWritable, zonePurposeWords, zoneSpaceIds, ZONE_BOUNDS_NOT_YET } from "./zone-bounds";
 import { measureReferencePoints, referenceMeasurementStatus, REFERENCE_MEASUREMENT_MAX_POINTS, REFERENCE_MEASUREMENT_MAX_ROWS, REFERENCE_MEASUREMENTS_FEATURE, REFERENCE_SOURCE_DIGEST } from "./reference-measurement";
+import { MAX_PDF_CHANGE_REGIONS, previewReferenceAreaCarryForward, REFERENCE_AREA_CARRY_FORWARD_FEATURE, REFERENCE_PDF_BYTES_DIGEST } from "./reference-pdf-revision";
 
 /**
  * Space, zone and drawing-underlay edits: the one path the Spaces panel, the
@@ -61,6 +62,8 @@ const pdfSource = z.object({
   format: z.literal("pdf"), provider: text(40).min(1), ref: text(400).min(1),
   page: z.number().int().min(1).max(10_000), name: text(200).min(1), sourceDigest,
 }).strict();
+const pdfCarryPin = pdfSource.omit({ format: true, name: true }).extend({ sourceDigest: z.string().regex(REFERENCE_PDF_BYTES_DIGEST) });
+const referencePageSize = z.object({ x: z.number().finite().positive().max(1e9), y: z.number().finite().positive().max(1e9) }).strict();
 
 const originInput = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("drawn") }).strict(),
@@ -253,13 +256,21 @@ export const spaceCommandSchemas = [
     expectedDigest: sourceDigest,
     expectedMmPerUnit: z.number().finite().positive(),
     kind: z.enum(["count", "length", "area"]),
-    pageSize: z.object({ x: z.number().finite().positive().max(1e9), y: z.number().finite().positive().max(1e9) }).strict(),
+    pageSize: referencePageSize,
     points: z.array(vec2).min(1).max(REFERENCE_MEASUREMENT_MAX_POINTS),
   }).strict(),
   z.object({
     type: z.literal("review_reference_measurement"), underlayId: id, measurementId: id,
     review: z.enum(["accepted", "omitted", "pending"]),
     observedDigest: sourceDigest.optional(), note: text(400).min(1),
+  }).strict(),
+  z.object({
+    type: z.literal("carry_forward_reference_area"), expectedModelId: id, expectedRevision: z.number().int().min(0),
+    fromUnderlayId: id, fromMeasurementId: id, fromSource: pdfCarryPin, underlayId: id, measurementId: id, toSource: pdfCarryPin,
+    pageSize: referencePageSize, expectedMmPerUnit: z.number().finite().positive(),
+    earlierAnchors: z.array(vec2).length(2), laterAnchors: z.array(vec2).length(2),
+    changedRegions: z.array(z.object({ min: vec2, max: vec2 }).strict()).min(1).max(MAX_PDF_CHANGE_REGIONS),
+    note: text(400).min(1),
   }).strict(),
   z
     .object({
@@ -1114,6 +1125,18 @@ function reviewReferenceMeasurement(model: ModelState, c: Extract<SpaceDesignCom
   return done(e);
 }
 
+function carryForwardReferenceArea(model: ModelState, c: Extract<SpaceDesignCommand, { type: "carry_forward_reference_area" }>): ExecuteResult {
+  requireReferenceMeasurements();
+  if (!peerReadsServiceFeature(REFERENCE_AREA_CARRY_FORWARD_FEATURE)) refuse("invalid_value", "This model server does not store reviewed PDF carry-forwards yet.");
+  const reviewed = previewReferenceAreaCarryForward(model, c);
+  if (typeof reviewed === "string") refuse("invalid_value", reviewed, [asElementId(c.fromUnderlayId), asElementId(c.underlayId)]);
+  const edit = begin(model);
+  const target = current(edit, c.underlayId, "drawing_underlay", "underlay");
+  put(edit, { ...target, referenceMeasurements: [...(target.referenceMeasurements ?? []), reviewed] });
+  edit.summary.push(`Recorded the reviewed area on ${target.source.name}. The earlier evidence and model quantities didn't change`);
+  return done(edit);
+}
+
 // ---------------------------------------------------------------- ceilings from a stated height
 
 /** The id a ceiling made from a space's stated height gets (the space's nth outline after the first adds `:n`). */
@@ -1198,6 +1221,8 @@ export function executeSpaceDesignCommand(model: ModelState, command: SpaceDesig
         return recordReferenceMeasurement(model, command);
       case "review_reference_measurement":
         return reviewReferenceMeasurement(model, command);
+      case "carry_forward_reference_area":
+        return carryForwardReferenceArea(model, command);
       case "make_ceiling_from_space_height":
         return makeCeilingFromSpaceHeight(model, command);
       case "place_space_in_walls":

@@ -1,7 +1,9 @@
-import { REFERENCE_SOURCE_DIGEST, type DrawingUnderlay, type ReferenceMeasurement, type Vec2 } from '@permitzip/bim-kernel'
+import { validPdfPageSize, REFERENCE_SOURCE_DIGEST, type DrawingUnderlay, type PdfRigidAlignment, type ReferenceMeasurement, type Vec2 } from '@permitzip/bim-kernel'
 import type { EditorDataHost } from '@permitzip/bim-editor-host'
 import { readReferencePdf } from './reference-pdf'
 import { underlayPageInfoFrom } from './use-underlays'
+
+export { alignPdfRevisionAnchors, onPdfPage, type PdfRigidAlignment } from '@permitzip/bim-kernel'
 
 type Source = ReferenceMeasurement['source']
 
@@ -64,7 +66,7 @@ export async function readPinnedPdfRevision(port: EditorDataHost['underlays'], p
     return info.format === 'pdf' && info.fileId === source.ref && info.page === source.page &&
       sameSize(pageSize, { x: info.width, y: info.height })
   }
-  if (!matches(found.info) || found.digest !== source.sourceDigest || !validSize(pageSize) ||
+  if (!matches(found.info) || found.digest !== source.sourceDigest || !validPdfPageSize(pageSize) ||
       (revision.pageSize && !sameSize(revision.pageSize, pageSize)))
     throw new Error('The available drawing does not match the saved revision, page and dimensions.')
   if (source.sourceDigest.startsWith('sha256:')) {
@@ -74,51 +76,6 @@ export async function readPinnedPdfRevision(port: EditorDataHost['underlays'], p
       throw new Error('The drawing changed while its pinned preview was being verified.')
   }
   return { blob: found.blob, pageSize }
-}
-
-export interface PdfRigidAlignment {
-  readonly cos: number
-  readonly sin: number
-  readonly angleDeg: number
-  readonly translation: Vec2
-  readonly secondAnchorResidual: number
-}
-
-interface AnchoredPage {
-  readonly pageSize: Vec2
-  /** PDF points from the lower left. Each pair is ordered by the same two features. */
-  readonly anchors: readonly Vec2[]
-}
-
-function validSize(page: Vec2): boolean {
-  return [page.x, page.y].every((v) => Number.isFinite(v) && v > 0 && v <= 1e9)
-}
-
-export function onPdfPage(point: Vec2, page: Vec2): boolean {
-  return validSize(page) && Number.isFinite(point.x) && Number.isFinite(point.y) &&
-    point.x >= 0 && point.x <= page.x && point.y >= 0 && point.y <= page.y
-}
-
-/** Rigid map from the later page to the earlier one. Never fits by size, scaling or reflection. */
-export function alignPdfRevisionAnchors(earlier: AnchoredPage, later: AnchoredPage): PdfRigidAlignment | string {
-  if (earlier.anchors.length !== 2 || later.anchors.length !== 2) return 'Pick two corresponding anchors on each page.'
-  if (earlier.anchors.some((p) => !onPdfPage(p, earlier.pageSize)) || later.anchors.some((p) => !onPdfPage(p, later.pageSize)))
-    return 'Both anchors must be on their own verified page.'
-  const [a, b] = earlier.anchors as readonly [Vec2, Vec2]
-  const [c, d] = later.anchors as readonly [Vec2, Vec2]
-  const ea = { x: b.x - a.x, y: b.y - a.y }, la = { x: d.x - c.x, y: d.y - c.y }
-  const eLen = Math.hypot(ea.x, ea.y), lLen = Math.hypot(la.x, la.y)
-  if (Math.min(eLen, lLen) < 8) return 'Choose two anchors at least 8 PDF points apart on each page.'
-  const secondAnchorResidual = Math.abs(eLen - lLen)
-  if (secondAnchorResidual > Math.max(0.1, 0.01 * Math.max(eLen, lLen)))
-    return 'The anchor spans do not agree. Check the matching points. This comparison does not stretch either drawing.'
-  const cos = (la.x * ea.x + la.y * ea.y) / (eLen * lLen)
-  const sin = (la.x * ea.y - la.y * ea.x) / (eLen * lLen)
-  return {
-    cos, sin, angleDeg: Math.atan2(sin, cos) * 180 / Math.PI,
-    translation: { x: a.x - (cos * c.x - sin * c.y), y: a.y - (sin * c.x + cos * c.y) },
-    secondAnchorResidual,
-  }
 }
 
 /** Apply the PDF y-up transform to the top-left, y-down page images in SVG. */
