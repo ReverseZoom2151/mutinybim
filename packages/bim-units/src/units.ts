@@ -9,6 +9,7 @@ import type { Dimension, IfcUnitRef, IfcUnitType, UnitCode, UnitDefinition } fro
  */
 
 const FT = 0.3048;
+const FT_US = 1200 / 3937;
 const IN = 0.0254;
 const LB = 0.45359237;
 const LBF = 4.4482216152605;
@@ -52,7 +53,12 @@ const CURRENCY = dim({ $: 1 });
 const POWER_PER_AREA = dim({ M: 1, T: -3 });
 const THERMAL_RESISTANCE = dim({ M: -1, L: -2, T: 3, Th: 1 });
 const THERMAL_RESISTANCE_AREA = dim({ M: -1, T: 3, Th: 1 });
+const THERMAL_TRANSMITTANCE = dim({ M: 1, T: -3, Th: -1 });
+const THERMAL_CONDUCTIVITY = dim({ M: 1, L: 1, T: -3, Th: -1 });
 const SPECIFIC_HEAT = dim({ L: 2, T: -2, Th: -1 });
+const SPECIFIC_ENTHALPY = dim({ L: 2, T: -2 });
+const SPECIFIC_VOLUME = dim({ L: 3, M: -1 });
+const ENERGY_PER_AREA = dim({ M: 1, T: -2 });
 const FLOW_PER_COUNT = dim({ L: 3, T: -1, C: -1 });
 
 interface Options {
@@ -81,6 +87,7 @@ const LIST: readonly UnitDefinition[] = [
   unit("1", "Unitless", DIMENSIONLESS, 1, "", { ucum: "1", aliases: ["none", "ratio"] }),
   unit("%", "Percent", DIMENSIONLESS, 0.01, "%", { ucum: "%", aliases: ["pct", "percent"] }),
   unit("in/ft", "Inches per foot", DIMENSIONLESS, 1 / 12, "in/ft", { aliases: ["in per ft", "\"/ft", "in_per_ft"] }),
+  unit("ft/ft", "Feet per foot", DIMENSIONLESS, 1, "ft/ft", { ucum: "[ft_i]/[ft_i]", aliases: ["ft per ft", "ft_per_ft", "m/m"] }),
   unit("ea", "Each", COUNT, 1, "ea", { ucum: "{each}", ifc: ["COUNTUNIT", "EACH"], aliases: ["EA", "each", "count", "no."] }),
   unit("ls", "Lump sum", COUNT, 1, "LS", { aliases: ["LS", "lump sum"] }),
   unit("occ", "Occupants", COUNT, 1, "occ", { aliases: ["occupants", "persons", "people"] }),
@@ -93,6 +100,7 @@ const LIST: readonly UnitDefinition[] = [
   unit("ft", "Feet", LENGTH, FT, "ft", { ucum: "[ft_i]", ifc: ["LENGTHUNIT", "FOOT"], aliases: ["'", "foot", "feet", "ft."] }),
   unit("yd", "Yards", LENGTH, 0.9144, "yd", { ucum: "[yd_i]", ifc: ["LENGTHUNIT", "YARD"], aliases: ["yard", "yards"] }),
   unit("mi", "Miles", LENGTH, 1609.344, "mi", { ucum: "[mi_i]", ifc: ["LENGTHUNIT", "MILE"], aliases: ["mile", "miles"] }),
+  unit("ftUS", "US survey feet", LENGTH, FT_US, "ftUS", { ucum: "[ft_us]", ifc: ["LENGTHUNIT", "US SURVEY FOOT"], aliases: ["usft", "US ft", "survey ft", "survey foot", "survey feet", "ft_us", "ft_survey", "USSurveyFoot"] }),
 
   unit("m2", "Square metres", AREA, 1, "m²", { ucum: "m2", ifc: ["AREAUNIT", "SQUARE_METRE"], aliases: ["m^2", "m²", "sq m", "sqm"] }),
   unit("mm2", "Square millimetres", AREA, 1e-6, "mm²", { ucum: "mm2", ifc: ["AREAUNIT", "MILLI SQUARE_METRE"], aliases: ["mm^2", "mm²"] }),
@@ -110,6 +118,7 @@ const LIST: readonly UnitDefinition[] = [
   unit("ft3", "Cubic feet", VOLUME, FT3, "ft³", { ucum: "[cft_i]", ifc: ["VOLUMEUNIT", "CUBIC FOOT"], aliases: ["ft^3", "ft³", "cf", "CF", "cu ft"] }),
   unit("yd3", "Cubic yards", VOLUME, 0.9144 ** 3, "CY", { ucum: "[cyd_i]", ifc: ["VOLUMEUNIT", "CUBIC YARD"], aliases: ["yd^3", "yd³", "cy", "CY", "cu yd"] }),
   unit("gal", "US gallons", VOLUME, GAL, "gal", { ucum: "[gal_us]", ifc: ["VOLUMEUNIT", "US GALLON"], aliases: ["gallon", "gallons", "gals"] }),
+  unit("ac_ft", "Acre-feet", VOLUME, 43560 * FT3, "ac-ft", { ucum: "[acr_us].[ft_i]", aliases: ["ac-ft", "acft", "af", "acre-ft", "acre-foot", "acre-feet", "acre ft", "acre foot", "acre feet"] }),
   unit("mm3", "Cubic millimetres", VOLUME, 1e-9, "mm³", { ucum: "mm3", aliases: ["mm^3", "mm³"] }),
   unit("cm3", "Cubic centimetres", VOLUME, 1e-6, "cm³", { ucum: "cm3", aliases: ["cm^3", "cm³", "cc"] }),
   unit("mm4", "Millimetres to the fourth", SECOND_MOMENT, 1e-12, "mm⁴", { ucum: "mm4", aliases: ["mm^4", "mm⁴"] }),
@@ -258,6 +267,28 @@ const LIST: readonly UnitDefinition[] = [
   unit("J/kg.K", "Joules per kilogram kelvin", SPECIFIC_HEAT, 1, "J/(kg·K)", { aliases: ["J/(kg*K)", "J/kg/K", "J/kgK"] }),
   unit("kJ/kg.K", "Kilojoules per kilogram kelvin", SPECIFIC_HEAT, 1000, "kJ/(kg·K)", { aliases: ["kJ/(kg*K)", "kJ/kg/K", "kJ/kgK"] }),
   unit("Btu/lb.degF", "Btu per pound Fahrenheit degree", SPECIFIC_HEAT, BTU / (LB * 5 / 9), "Btu/(lb·°F)", { aliases: ["Btu/(lb*F)", "BTU/lb/F", "Btu/lbF"] }),
+  unit("W/m2.K", "Watts per square metre kelvin", THERMAL_TRANSMITTANCE, 1, "W/(m²·K)", { ucum: "W/(m2.K)", aliases: ["W/(m2*K)", "W/m2K", "W/(m2.K)", "W/m²·K", "W/(m²*K)"] }),
+  unit("Btu/h.ft2.degF", "Btu per hour square foot Fahrenheit degree", THERMAL_TRANSMITTANCE, BTU / (3600 * FT2 * 5 / 9), "Btu/(h·ft²·°F)", { aliases: ["Btu/(hr*ft2*F)", "BTU/h/ft2/F", "Btu/(h*ft2*F)", "Btu/hr.ft2.degF"] }),
+  unit("W/m.K", "Watts per metre kelvin", THERMAL_CONDUCTIVITY, 1, "W/(m·K)", { ucum: "W/(m.K)", aliases: ["W/(m*K)", "W/mK", "W/(m.K)", "W/m·K"] }),
+  unit("Btu.in/h.ft2.degF", "Btu inch per hour square foot Fahrenheit degree", THERMAL_CONDUCTIVITY, (BTU * IN) / (3600 * FT2 * 5 / 9), "Btu·in/(h·ft²·°F)", { aliases: ["Btu*in/(h*ft2*F)", "BTU.in/hr.ft2.F", "Btu.in/(h.ft2.F)"] }),
+  unit("Btu/h.ft.degF", "Btu per hour foot Fahrenheit degree", THERMAL_CONDUCTIVITY, BTU / (3600 * FT * 5 / 9), "Btu/(h·ft·°F)", { aliases: ["Btu/(h*ft*F)", "BTU/h/ft/F", "Btu/hr.ft.degF"] }),
+  // psychrometrics: humidity ratio (kg_w/kg_da), specific enthalpy, specific volume
+  unit("kg/kg", "Kilograms water per kilogram dry air", DIMENSIONLESS, 1, "kg/kg", { ucum: "kg/kg", aliases: ["kg_w/kg_da"] }),
+  unit("g/kg", "Grams water per kilogram dry air", DIMENSIONLESS, 1e-3, "g/kg", { ucum: "g/kg", aliases: ["g_w/kg_da"] }),
+  unit("lb/lb", "Pounds water per pound dry air", DIMENSIONLESS, 1, "lb/lb", { aliases: ["lb_w/lb_da"] }),
+  unit("gr/lb", "Grains water per pound dry air", DIMENSIONLESS, 1 / 7000, "gr/lb", { aliases: ["grains/lb", "gr/lb_da"] }),
+  unit("J/kg", "Joules per kilogram", SPECIFIC_ENTHALPY, 1, "J/kg", { ucum: "J/kg" }),
+  unit("kJ/kg", "Kilojoules per kilogram", SPECIFIC_ENTHALPY, 1000, "kJ/kg", { ucum: "kJ/kg" }),
+  unit("Btu/lb", "Btu per pound", SPECIFIC_ENTHALPY, BTU / LB, "Btu/lb", { aliases: ["BTU/lb", "Btu/lb_da"] }),
+  unit("m3/kg", "Cubic metres per kilogram", SPECIFIC_VOLUME, 1, "m³/kg", { ucum: "m3/kg", aliases: ["m³/kg"] }),
+  unit("ft3/lb", "Cubic feet per pound", SPECIFIC_VOLUME, FT3 / LB, "ft³/lb", { aliases: ["ft³/lb", "cf/lb"] }),
+  // building energy use intensity (annual energy per floor area, coherent SI = J/m² per year)
+  unit("J/m2.yr", "Joules per square metre per year", ENERGY_PER_AREA, 1, "J/(m²·yr)", { aliases: ["J/(m2*yr)"] }),
+  unit("kWh/m2.yr", "Kilowatt-hours per square metre per year", ENERGY_PER_AREA, 3.6e6, "kWh/(m²·yr)", { aliases: ["kWh/(m2*yr)", "kWh/m²·yr"] }),
+  unit("kBtu/ft2.yr", "Thousand Btu per square foot per year", ENERGY_PER_AREA, (1000 * BTU) / FT2, "kBtu/(ft²·yr)", { aliases: ["kBtu/(ft2*yr)", "kBtu/ft²·yr", "kBtu/sf/yr"] }),
+  // air change rate (1/s coherent SI; 1 ACH = 1/3600 s⁻¹)
+  unit("ACH", "Air changes per hour", FREQUENCY, 1 / 3600, "ACH", { aliases: ["ach", "1/h", "1/hr"] }),
+  unit("1/s", "Reciprocal seconds", FREQUENCY, 1, "1/s", { ucum: "s-1", aliases: ["s-1"] }),
 ];
 
 export const UNITS: Readonly<Record<UnitCode, UnitDefinition>> = Object.freeze(Object.fromEntries(LIST.map((u) => [u.code, u])) as Record<UnitCode, UnitDefinition>);

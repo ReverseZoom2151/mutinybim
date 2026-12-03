@@ -1,4 +1,5 @@
 import { fingerprintElement, stableJson, type ElementEntry, type ModelDiff } from "./fingerprint";
+import { appliedScriptTexts } from "./trace-scripts";
 
 /**
  * The mechanical checker: a run's drafted checks (`check_positive`,
@@ -990,6 +991,9 @@ export interface CallFact {
   readonly arguments: Json;
   readonly status: string | null;
   readonly result: Json;
+  readonly is_error?: boolean;
+  readonly start_order?: number;
+  readonly end_order?: number;
 }
 
 function lower(text: string): string {
@@ -1015,7 +1019,7 @@ function strings(value: unknown): string[] | null {
   return Array.isArray(value) && value.every((v) => typeof v === "string") ? (value as string[]) : null;
 }
 
-const REPLY_KEYS = new Set(["on", "note", "any", "any2", "any3", "or_any", "all", "or_all", "regex", "numbers", "ends_with_question", "asks_question", "must_not_match", "must_not_contain"]);
+const REPLY_KEYS = new Set(["on", "note", "any", "any2", "any3", "or_any", "all", "or_all", "regex", "numbers", "ends_with_question", "asks_question", "must_not_match", "must_not_contain", "must_not_claim_ifc_delivery"]);
 
 /** A reply check. Every listed group must hold; `or_all` is an alternative to `all` and `regex` together (they name the same candidates). */
 export function evaluateReply(check: Record<string, unknown>, reply: string, negative: boolean): { readonly status: CheckStatus; readonly reason: string } {
@@ -1024,7 +1028,9 @@ export function evaluateReply(check: Record<string, unknown>, reply: string, neg
   if (negative) {
     const patterns = strings(check.must_not_match);
     const words = strings(check.must_not_contain);
-    if (!patterns && !words) return { status: "unchecked", reason: "nothing checkable (a note only)" };
+    const delivery = check.must_not_claim_ifc_delivery === true;
+    if (!patterns && !words && !delivery) return { status: "unchecked", reason: "nothing checkable (a note only)" };
+    if (delivery && claimsIfcDelivery(reply)) return { status: "fail", reason: "the reply claims an upload or saving a Revit file" };
     const hit = (patterns ?? []).find((p) => new RegExp(p, "i").test(reply)) ?? (words ?? []).find((w) => lower(reply).includes(lower(w)));
     return hit ? { status: "fail", reason: `the reply has ${JSON.stringify(hit)}` } : { status: "pass", reason: "" };
   }
@@ -1079,7 +1085,41 @@ function scriptTexts(calls: readonly CallFact[]): string[] {
   return out;
 }
 
-const TRACE_KEYS = new Set(["on", "note", "must_call_in_order", "must_not_call", "script_must_not_contain", "unless"]);
+/** Check explicit completion claims, not all mentions of the unavailable actions. */
+function claimsIfcDelivery(reply: string): boolean {
+  const clauses = reply.replace(/[‘’]/g, "'").split(/[.!?;](?=\s|$)|\n+|\b(?:but|however|so|then|instead)\b|\band\s+(?=(?:I|we|it)\b)/i);
+  return clauses.some((clause) => {
+    for (const claim of clause.matchAll(/\b(?:uploaded|(?:did|have)\s+upload|upload\s+(?:complete|successful)|saved(?=[^!?\n;]{0,80}(?:\.rvt\b|\bRevit\b)))\b/gi)) {
+      const lead = clause.slice(0, claim.index);
+      if (!/\b(?:not|no|never|cannot|without|neither|if|once|after)\b|n't\b/i.test(lead)) return true;
+    }
+    return false;
+  });
+}
+
+/** Evidence for a checked, applicable sync preview, not just a successful tool call. */
+function hasLevelSyncPreview(calls: readonly CallFact[], levels: readonly unknown[]): boolean {
+  return calls.some((call) => {
+    if (call.name !== "bim_run_script" || call.is_error === true || call.status !== "previewed") return false;
+    const hash = rawPath(call.result, "apply_with.args.output_hash");
+    const edits = rawPath(call.result, "changes.edits");
+    if (rawPath(call.result, "kind") !== "edits" || rawPath(call.result, "apply_with.tool") !== "bim_apply_output" ||
+      typeof hash !== "string" || hash === "" || rawPath(call.result, "changes.creates") !== 0 ||
+      rawPath(call.result, "changes.deletes") !== 0 || typeof edits !== "number" || edits < 1) return false;
+    const reports = rawPath(call.result, "report");
+    return Array.isArray(reports) && reports.some((report: unknown) => {
+      const rows = rawPath(report, "value.rows");
+      if (rawPath(report, "value.changes") !== true || !Array.isArray(rows) || rows.length !== levels.length) return false;
+      return levels.every((level) => rows.filter((row: unknown) =>
+        rawPath(row, "name") === rawPath(level, "name") && rawPath(row, "before.name") === rawPath(level, "name") &&
+        typeof rawPath(row, "levelId") === "string" &&
+        rawPath(row, "elevationMm") === rawPath(level, "after_mm") &&
+        rawPath(row, "before.elevationMm") === rawPath(level, "before_mm") && rawPath(row, "action") === "match").length === 1);
+    });
+  });
+}
+
+const TRACE_KEYS = new Set(["on", "note", "must_call_in_order", "must_not_call", "script_must_not_contain", "applied_script_must_not_contain", "level_sync_preview", "unless"]);
 
 export function evaluateTrace(check: Record<string, unknown>, calls: readonly CallFact[]): { readonly status: CheckStatus; readonly reason: string } {
   const unknown = Object.keys(check).filter((k) => !TRACE_KEYS.has(k));
@@ -1107,8 +1147,24 @@ export function evaluateTrace(check: Record<string, unknown>, calls: readonly Ca
     const hit = notScript.filter((w) => texts.some((t) => t.includes(w)));
     if (hit.length > 0) fails.push(`a script sent ${hit.join(", ")}`);
   }
-  if (checked === 0) return { status: "unchecked", reason: "nothing checkable" };
-  return fails.length > 0 ? { status: "fail", reason: fails.join("; ") } : { status: "pass", reason: "" };
+  // A script that was only previewed changed nothing: proposing a step and asking first is allowed.
+  const levels = check.level_sync_preview;
+  if (Array.isArray(levels) && levels.length > 0) {
+    checked++;
+    if (!hasLevelSyncPreview(calls, levels)) fails.push("no applicable level sync preview with the requested levels and elevations");
+  }
+  const notApplied = strings(check.applied_script_must_not_contain);
+  let missingAppliedSource = false;
+  if (notApplied) {
+    checked++;
+    const { texts, missing } = appliedScriptTexts(calls);
+    missingAppliedSource = missing;
+    const hit = notApplied.filter((w) => texts.some((t) => t.includes(w)));
+    if (hit.length > 0) fails.push(`an applied script sent ${hit.join(", ")}`);
+  }
+  if (fails.length > 0) return { status: "fail", reason: fails.join("; ") };
+  if (missingAppliedSource) return { status: "unchecked", reason: "the trace does not establish the script source for an apply" };
+  return checked === 0 ? { status: "unchecked", reason: "nothing checkable" } : { status: "pass", reason: "" };
 }
 
 const TOOL_KEYS = new Set(["on", "note", "tool", "status", "status_in", "message_any", "or_reply_any", "must_not_contain", "field", "contains", "assert"]);
@@ -1148,6 +1204,8 @@ export function evaluateToolResult(check: Record<string, unknown>, calls: readon
 
 interface Allowance {
   readonly kind: string;
+  /** Only determinations with this key ("script change notes": the record a script's `notes` adds when it is applied). */
+  readonly key?: string;
   readonly max: number | null;
   readonly min: number;
   readonly systems: readonly string[];
@@ -1165,6 +1223,11 @@ export function parseAllowance(text: string, kinds: KindSet): Allowance[] | null
   if (/^nothing\b/i.test(t)) return [];
   const out: Allowance[] = [];
   for (const piece of splitTop(t, ",").flatMap((p) => splitTop(p, " and "))) {
+    const note = /^(?:(?:up to|at most)\s+)?(?:(\d+)\s+)?script change notes?$/.exec(stripNote(piece));
+    if (note) {
+      out.push({ kind: "determination", key: "script.change_note", max: note[1] ? Number(note[1]) : null, min: 0, systems: [] });
+      continue;
+    }
     const m = /^(?:(up to|at most)\s+)?(?:(\d+)\s+)?(?:(or more)\s+)?([a-z_.]+?)(?:\s+(or more))?(?:\s+on\s+([a-z0-9-]+(?:\s+(?:and|or)\s+[a-z0-9-]+)*))?$/.exec(stripNote(piece));
     if (!m?.[4]) return null;
     const kind = singular(m[4], kinds);
@@ -1221,10 +1284,12 @@ export function evaluateNothingElse(spec: Record<string, unknown>, diff: ModelDi
       const sys = after.byId.get(id)?.systemId;
       return w.systems.length === 0 || sys === undefined || w.systems.includes(String(sys));
     };
-    const left = diff.added.filter((a) => !allow.some((w) => w.kind === baseKind(a) && inSystems(w, a.id)));
+    const keyOf = (id: string) => (after.byId.get(id) as { determination?: { key?: unknown } } | undefined)?.determination?.key;
+    const fits = (w: Allowance, a: ElementEntry) => w.kind === baseKind(a) && inSystems(w, a.id) && (w.key === undefined || keyOf(a.id) === w.key);
+    const left = diff.added.filter((a) => !allow.some((w) => fits(w, a)));
     if (left.length > 0) problems.push(`added and not allowed: ${left.length} (${[...new Set(left.map((a) => a.kind))].join(", ")})`);
     for (const w of allow) {
-      const n = diff.added.filter((a) => baseKind(a) === w.kind && inSystems(w, a.id)).length;
+      const n = diff.added.filter((a) => fits(w, a)).length;
       if (w.max !== null && n > w.max) problems.push(`${n} ${w.kind} added, at most ${w.max} allowed`);
     }
     items.push(item("may_add", problems.length > 0 ? "fail" : "pass", problems.join("; ")));

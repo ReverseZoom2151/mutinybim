@@ -53,6 +53,18 @@ A panelboard, receptacles by code spacing, circuits from a room template, and th
 
 Uses: `equipment.place`, `ctx.propose`, `ctx.acceptGhosts`, `ctx.read`, `ctx.editSteps`, `documents.place`
 
+## What is on each circuit of a panel
+
+Task: electrical
+
+A read-only script: the circuits a panel feeds, the devices on each (by id), and each circuit's connected load. Nothing changes.
+
+1. A circuit is a service link: source.elementId is the panel, source.positions its slots, members the devices it serves. Read them with reads: { kinds: ["part", "service_link", "service_catalog"] } and ctx.model.ofKind("service_link") (include service_catalog so catalog-backed loads resolve).
+2. ctx.read("electrical.loads", { panel, nec_edition }) gives each circuit's connected load (links[].inventory.va) and the panel's (connectedVa).
+3. ctx.report each answer; with no edits the run reports and changes nothing. Without a script, bim_model_summary lists the same circuits under serviceLinks and bim_query_elements reads one circuit's members.
+
+Uses: `ctx.model`, `ctx.read`, `ctx.report`
+
 ## Drains with slope
 
 Task: pipe routing
@@ -156,9 +168,9 @@ Close the far end of a duct or pipe run with a cap: `capEnd: true` on the route 
 1. Draw the run with `capEnd: true`; its last point gets a cap. A branch: routes.branch({ …, capEnd: true }).
 2. There is no separate command or kit function that places a cap. The caps routes.fittingTypes lists (duct.cap.flat) are what capEnd places; ctx.edit's route_run takes the same capEnd.
 3. A run already in the model that ends open: continue it from that end with routes.along({ from: routes.atRunEnd(segmentId, "end"), points: […], capEnd: true }).
-4. bim_validation_issues doesn't list an open end, so say in your reply which ends you left open.
+4. bim_validation_issues doesn't list open ends. Run checks.clashes(ctx, { ruleset: "issue" }) for informational open-run-end findings, and say which ends are intentionally open.
 
-Uses: `routes.along`, `routes.branch`, `routes.drop`, `routes.atRunEnd`
+Uses: `routes.along`, `routes.branch`, `routes.drop`, `routes.atRunEnd`, `checks.clashes`
 
 ## Pipe routing
 
@@ -410,13 +422,14 @@ Uses: `markups.sheetsWithMarkups`, `markups.list`, `markups.renderSheet`, `marku
 
 Task: civil grading
 
-Import existing and proposed LandXML 1.2 TIN surfaces into a civil-enabled model and compute prismoidal cut, fill, net earthwork, and overlap area in cubic yards and cubic metres.
+Author feature lines, build Constrained Delaunay TIN grading surfaces, compute shrink/swell earthwork balance, run TR-55/Kirpich Tc, FHWA HEC-22 HGL/EGL backwater, inlet capacity, detention routing, and place printable inlet charts & storm profiles.
 
-1. Send `civil.import_landxml_surfaces` through `ctx.edit` with the LandXML 1.2 XML string (and optional `roles` map by surface name); each TIN lands as a `civil.grading_surface` element (`gs-<slug>`).
-2. Call `ctx.calc({ calc: "civil.surface_cut_fill", inputs: { existingId, proposedId } })` to compute prismoidal cut, fill, net (`fill - cut`), and overlap area in `yd3`/`m3` and `ft2`/`m2`.
-3. Report the earthwork quantities and any review/overlap issues with `ctx.report`.
+1. Record projected CRS/datum/grid factor with `building.setSiteCrs` (supporting `ftUS` US survey feet and survey benchmarks).
+2. Import existing terrain with `civil.importLandXml`, author proposed pads/curbs/swales/ADA routes with `civil.featureLine`, and triangulate breaklines into a proposed TIN with `civil.buildGradingSurface`.
+3. Compute prismoidal earthwork with topsoil strip and shrink/swell via `civil.earthwork`, inspect grading/ADA compliance via `civil.gradingDiagnostics`, and verify cover depth & utility crossings via `civil.siteDiagnostics`.
+4. Run `civil.timeOfConcentration`, `civil.stormHydraulics`, `civil.hec22Hgl`, `civil.inletCapacity`, and `civil.detentionRouting`, then place differential H:V storm profiles (`documents.profileView`) and live inlet curves (`civil.placeInletChart`).
 
-Uses: `ctx.edit`, `ctx.calc`, `ctx.report`
+Uses: `building.setSiteCrs`, `building.surfaceElevation`, `civil.importLandXml`, `civil.featureLine`, `civil.buildGradingSurface`, `civil.earthwork`, `civil.gradingDiagnostics`, `civil.timeOfConcentration`, `civil.stormHydraulics`, `civil.hec22Hgl`, `civil.inletCapacity`, `civil.detentionRouting`, `civil.placeInletChart`, `documents.profileView`
 
 ## Commercial plumbing and fuel gas kit
 
@@ -468,6 +481,18 @@ Write valid `documents.schedule` columns and formula expressions on the first tr
 
 Uses: `documents.scheduleFields`, `documents.schedule`, `documents.scheduleRows`
 
+## Write and verify a local requirement rule
+
+Task: local rule and requirement state
+
+Use a model input such as measured room area in a project-specific rule, then record a person's review against the derived requirement.
+
+1. Use `bim_script_reference({ command: "add_local_rule" })` for the whole rule shape. The script's `reads` loads model records. The rule's `reads` names input keys such as `space.area`, `space.occupants` and `space.use`. Formulas write these as `{space.area}`; a `delivered` field takes the bare key.
+2. Use `appliesAt.anchors` to name the exact room. Put your own project basis in `citation` and type every quantity in `parameters` or `produces` with its unit.
+3. Find the derived requirement's id in `ctx.decisions.why(roomId).requirements.items`. After a named person confirms the check, use `set_requirement_state` with that id, `status: "verified"` and `by`. An override also needs the replacement value and the person's reason.
+
+Uses: `building.space`, `ctx.edit`, `ctx.decisions.why`, `ctx.note`
+
 ## Provenance, locked decisions and detail staleness
 
 Task: provenance and decisions
@@ -476,9 +501,10 @@ Inspect prior design decisions and blast radius before editing, attach client-sa
 
 1. Read determinations, views, sheets, and viewports alongside model elements (`reads: { levels: true, kinds: ["part", "determination", "view", "sheet", "viewport"] }`).
 2. Inspect why an element or system is designed as-is with `ctx.decisions.why(id)` / `ctx.decisions.storybook()` and check blast radius (governed decisions, linked details, service links) with `ctx.decisions.dependsOn(id)` or `documents.linkedDetails(ctx, id)`.
-3. When `strictProvenance` is enabled, attach a rationale to every mutating script with `ctx.note({ publicNote, privateNote? })` or `ctx.decisions.record(...)` / `supersede(...)`. Keep client-facing rationale in `publicNote`; keep internal QA notes in `privateNote` (stripped from public output).
-4. If `bim_run_script` stops with `blocking_decisions`, surface the locked decision's `publicNote` and confirm with the engineer before calling `ctx.decisions.supersede({ determinationId, value, reasoning, publicNote, decidedBy })` in the same script as the edit.
-5. When a preview reports `detail_impacts`, review the flagged detail views (`linkedElementIds`), update their callouts/linework if needed, and advance `lastReviewedRevision` via `set_view_properties`.
+3. When `strictProvenance` is enabled, attach a rationale to every mutating script with `ctx.note({ publicNote, privateNote? })` or `ctx.decisions.record(...)` / `supersede(...)`. Keep client-facing rationale in `publicNote`; keep internal QA notes in `privateNote` (saved in the model on the run's change note; omitted from script/read surfaces by default unless the host explicitly authorizes `includePrivateNotes: true` for the caller).
+4. An edit to a shared part type (`set_parameters` with `scope: "type"`, or saving a changed type) counts as an edit to every placed part of that type: a decision on any of them blocks it under `strictProvenance` until superseded in the same script.
+5. If `bim_run_script` stops with `blocking_decisions`, surface the locked decision's `publicNote` and confirm with the engineer before calling `ctx.decisions.supersede({ determinationId, value, reasoning, publicNote, decidedBy })` in the same script as the edit.
+6. When a preview reports `detail_impacts`, review the flagged detail views (`linkedElementIds`), update their callouts/linework if needed, and advance `lastReviewedRevision` via `set_view_properties`.
 
 Uses: `ctx.decisions.why`, `ctx.decisions.dependsOn`, `ctx.decisions.storybook`, `ctx.decisions.record`, `ctx.decisions.supersede`, `ctx.note`, `documents.linkedDetails`
 

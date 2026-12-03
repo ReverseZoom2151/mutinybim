@@ -1,4 +1,4 @@
-import { documentIndex, elementValues, evaluateDiagram, recordsOfKinds, type BimElement, type ModelState } from "@permitzip/bim-kernel";
+import { documentIndex, elementValues, evaluateDiagram, levelElevationOf, loadPointPosition, recordsOfKinds, type BimElement, type ModelState } from "@permitzip/bim-kernel";
 import { aabbOverlap, growAabb, p3, unionAabb, type Aabb } from "./geometry/convex";
 import { IndexState, pointInPolygon, type BodyRecord, type Surface } from "./index-state";
 import { findingId, rulesFor, type RuleContext, type RuleDef } from "./rules/registry";
@@ -147,6 +147,15 @@ export class LintEngine {
     for (const id of ids) {
       const el = model.elements[id];
       if (!el) continue;
+      // Loads at run ends have no solid but can change the finding at their host's port.
+      if (el.kind === "load_point") {
+        const at = loadPointPosition(model.elements, el);
+        if (at) {
+          const point = p3(at.point.x, at.point.y, at.point.z + levelElevationOf(model.elements, at.levelId));
+          out.push({ min: point, max: point });
+        }
+        continue;
+      }
       const s = elementShape(model.elements, el, levelElevation);
       if (s) out.push(s.box);
     }
@@ -230,8 +239,15 @@ export class LintEngine {
       let unknownKind = false;
       for (const id of scope.changed) {
         const kind = (model.elements[id] ?? opts.previous?.elements[id])?.kind;
-        if (kind === undefined) unknownKind = true;
-        else changedKinds.add(kind);
+        if (kind === undefined) {
+          // On a pre-edit `was` check (`opts.previous === null`), an id absent from `model.elements`
+          // is newly created by the upcoming edit — not a deleted element of unknown kind.
+          // When `opts.previous === undefined` (standalone scoped run after a deletion without passing `previous`),
+          // keep `unknownKind = true` so cross-kind `reads` rules still re-run (e.g. deleting a footing re-flags its column).
+          if (opts.previous !== null) unknownKind = true;
+        } else {
+          changedKinds.add(kind);
+        }
       }
       const ran = new Set(ids);
       for (const r of readers) {

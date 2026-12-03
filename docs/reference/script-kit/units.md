@@ -10,6 +10,10 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`units.m`](#unitsm): A length in metres.
 - [`units.in`](#unitsin): A length in inches.
 - [`units.ft`](#unitsft): A length in feet.
+- [`units.ftUS`](#unitsftus): A length in US survey feet (exact 1200/3937 m) for State Plane coordinates, parcels, and survey tie-ins.
+- [`units.acFt`](#unitsacft): A volume in acre-feet for stormwater detention and site earthwork storage.
+- [`units.formatSlopeRatio`](#unitsformatsloperatio): Formats a dimensionless rise/run slope as an embankment/grading ratio (`0.25` -> `"4:1"`, `1/3` -> `"3:1"`).
+- [`units.formatBearingDms`](#unitsformatbearingdms): Formats an azimuth in degrees clockwise from north as a quadrant DMS survey bearing (`N 88°14'22" E`).
 - [`units.of`](#unitsof): A quantity of any kind in any unit the unit library knows (an airflow, a load, a pressure).
 - [`units.in_`](#unitsin_): A measure's value in a unit (`units.in_(width, "in")` is 24 for a 24 in width).
 
@@ -26,7 +30,7 @@ Topics: units, metric, millimetre
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical } from "@permitzip/bim-script";
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
 export default defineScript({
   kind: "layout",
   reads: { levels: true },
@@ -52,7 +56,7 @@ Topics: units, metric, metre
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical } from "@permitzip/bim-script";
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
 export default defineScript({
   kind: "layout",
   reads: { levels: true },
@@ -78,7 +82,7 @@ Topics: units, imperial, inch
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical } from "@permitzip/bim-script";
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
 export default defineScript({
   kind: "layout",
   reads: { levels: true },
@@ -104,13 +108,119 @@ Topics: units, imperial, foot, feet
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical } from "@permitzip/bim-script";
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
 export default defineScript({
   kind: "layout",
   reads: { levels: true },
   parameters: {},
   run(ctx) {
     building.walls(ctx, { level: "L1", points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(20), y: units.ft(0) }], thickness: units.in(8) });
+  },
+});
+```
+
+</details>
+
+## units.ftUS
+
+A length in US survey feet (exact 1200/3937 m) for State Plane coordinates, parcels, and survey tie-ins.
+
+```ts
+ftUS(value: number): Measure
+```
+
+Topics: units, survey, us survey foot, ftus, civil, state plane
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const easting = units.ftUS(11765400.25);
+    ctx.report("Easting (m)", units.in_(easting, "m"));
+  },
+});
+```
+
+</details>
+
+## units.acFt
+
+A volume in acre-feet for stormwater detention and site earthwork storage.
+
+```ts
+acFt(value: number): Measure
+```
+
+Topics: units, volume, acre-foot, ac_ft, detention, stormwater, civil
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const detention = units.acFt(0.35);
+    ctx.report("Detention (ft3)", Math.round(units.in_(detention, "ft3")));
+  },
+});
+```
+
+</details>
+
+## units.formatSlopeRatio
+
+Formats a dimensionless rise/run slope as an embankment/grading ratio (`0.25` -> `"4:1"`, `1/3` -> `"3:1"`).
+
+```ts
+formatSlopeRatio(slope: number, opts?: SlopeRatioFormatOptions): string
+```
+
+Topics: units, slope, ratio, grading, civil, embankment
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    ctx.report("Embankment slope", units.formatSlopeRatio(0.25));
+  },
+});
+```
+
+</details>
+
+## units.formatBearingDms
+
+Formats an azimuth in degrees clockwise from north as a quadrant DMS survey bearing (`N 88°14'22" E`).
+
+```ts
+formatBearingDms(azimuthDeg: number, opts?: BearingDmsFormatOptions): string
+```
+
+Topics: units, bearing, dms, azimuth, survey, parcel, metes and bounds, civil
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    ctx.report("Parcel bearing", units.formatBearingDms(88.2394));
   },
 });
 ```
@@ -130,7 +240,7 @@ Topics: units, airflow, cfm, quantity
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical } from "@permitzip/bim-script";
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
 export default defineScript({
   kind: "layout",
   reads: { levels: true },
@@ -157,7 +267,7 @@ Topics: units, convert, number
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical } from "@permitzip/bim-script";
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
 export default defineScript({
   kind: "part",
   reads: {},
