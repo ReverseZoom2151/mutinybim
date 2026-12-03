@@ -6,10 +6,8 @@ import { building, checkScriptOutput, defineScript, runScript, sliceModel, units
 const execute = (model: ModelState, script: ScriptDefinition) =>
   runScript(script, { slice: sliceModel(model, script.manifest.reads, [], SERVER_FEATURES), values: {}, scriptHash: "sample" });
 
-const rect = (x0: number, x1: number, y0 = 0, y1 = 2000) => [
-  { x: units.mm(x0), y: units.mm(y0) }, { x: units.mm(x1), y: units.mm(y0) },
-  { x: units.mm(x1), y: units.mm(y1) }, { x: units.mm(x0), y: units.mm(y1) },
-];
+const ring = (points: readonly [number, number][]) => points.map(([x, y]) => ({ x: units.mm(x), y: units.mm(y) }));
+const rect = (x0: number, x1: number, y0 = 0, y1 = 2000) => ring([[x0, y0], [x1, y0], [x1, y1], [x0, y1]]);
 
 async function seed(): Promise<ModelState> {
   const empty: ModelState = { modelId: "coverage", revision: 0 as Revision, elements: {}, connections: [], settings: DEFAULT_SETTINGS };
@@ -28,6 +26,13 @@ async function seed(): Promise<ModelState> {
       building.room(ctx, { id: "only-touches", level, name: "Outside", number: "103", outline: rect(10000, 12000) });
       building.room(ctx, { id: "triangle", level, name: "Triangle", number: "104", outline: rect(0, 4000).slice(0, 3) });
       building.space(ctx, { id: "space-c", level, name: "Zone", number: "105", outline: rect(4500, 5500) });
+      building.floor(ctx, { id: "l-floor", level, points: ring([[0, 0], [10000, 0], [10000, 2000], [6000, 2000], [6000, 4000], [0, 4000]]),
+        holes: [rect(4500, 5500, 500, 1500)], thickness: units.mm(200) });
+      building.room(ctx, { id: "l-a", level, name: "Full depth", number: "106", outline: rect(0, 6000, 0, 4000) });
+      building.space(ctx, { id: "l-b", level, name: "South bar", number: "107", outline: rect(4000, 8000) });
+      building.room(ctx, { id: "in-notch", level, name: "In notch", number: "108", outline: rect(7000, 9000, 2500, 3500) });
+      building.room(ctx, { id: "in-hole", level, name: "In opening", number: "109", outline: rect(4650, 5350, 650, 1350) });
+      building.room(ctx, { id: "l-room", level, name: "L room", number: "110", outline: ring([[0, 0], [4000, 0], [4000, 2000], [2000, 2000], [2000, 4000], [0, 4000]]) });
     },
   });
   let built: ModelState | undefined;
@@ -85,12 +90,70 @@ it("only reports full unclaimed area when all named rooms can be ruled out", asy
   expect(missing).not.toHaveProperty("unclaimed");
 });
 
-it("does not substitute rectangles for triangular rooms or slab voids", async () => {
+it("uses the net L-shaped slab footprint for coverage, overlap and exclusions", async () => {
+  const result = await run(model, "l-floor", ["l-b", "in-notch", "l-a", "in-hole"]);
+  expect(result).toMatchObject({
+    status: "checked", checkedRoomIds: ["l-a", "l-b"], excluded: [
+      { roomId: "in-hole", code: "outside" }, { roomId: "in-notch", code: "outside" },
+    ],
+    floorArea: { kind: "area", value: 31 }, coveredArea: { kind: "area", value: 27 },
+    unclaimed: { area: { kind: "area", value: 4 } }, overlap: { area: { kind: "area", value: 3 } },
+  });
+  if (result.status !== "checked") throw new Error(result.reason);
+  const overlaps = result.overlap.regions;
+  expect(overlaps.every((r) => r.roomIds.join() === "l-a,l-b" && r.max.y.value <= 2)).toBe(true);
+  expect(overlaps.some((r) => r.min.x.value < 5.5 && r.max.x.value > 4.5 && r.min.y.value < 1.5 && r.max.y.value > 0.5)).toBe(false);
+  expect(overlaps.reduce((sum, r) => sum + r.area.value, 0)).toBe(3);
+  const holeOnly = await run(model, "with-hole", ["room-a"]);
+  if (holeOnly.status !== "checked") throw new Error(holeOnly.reason);
+  expect(holeOnly.floorArea.value).toBeCloseTo(18.85);
+  expect(holeOnly.unclaimed.area.value).toBeCloseTo(6.85);
+});
+
+it("uses the concave room outline without filling its interior notch or snapping its edges", async () => {
+  expect(await run(model, "l-floor", ["l-room"])).toMatchObject({
+    status: "checked", floorArea: { value: 31 }, coveredArea: { value: 12 }, unclaimed: { area: { value: 19 } },
+  });
   expect(await run(model, "floor", ["room-a", "triangle"])).toMatchObject({
     status: "not_checked", excluded: [{ roomId: "triangle", code: "unsupported" }],
   });
-  expect(await run(model, "with-hole", ["room-a"])).toMatchObject({
-    status: "not_checked", reason: expect.stringContaining("without holes"),
+});
+
+it("leaves sloped, diagonal and invalid stored slab rings unmeasured", async () => {
+  const slab = model.elements["l-floor"];
+  if (slab?.kind !== "slab" || slab.placement?.kind !== "area") throw new Error("Missing perforated slab.");
+  const placement = slab.placement;
+  const variant = (patch: Partial<typeof placement>): ModelState => ({
+    ...model, elements: { ...model.elements, [slab.id]: { ...slab, placement: { ...placement, ...patch } } },
+  });
+  const a = await run(variant({ slope: { directionDeg: 0, rise: 0.05 } }), slab.id, ["l-a"]);
+  expect(a).toMatchObject({ status: "not_checked", reason: expect.stringContaining("flat") });
+  expect(a).not.toHaveProperty("coveredArea");
+  const diagonal = placement.outline.map((p, i) => i === 1 ? { ...p, y: p.y + 0.001 } : p);
+  expect(await run(variant({ outline: diagonal }), slab.id, ["l-a"])).toMatchObject({ status: "not_checked", reason: expect.stringContaining("X or Y") });
+  const holeAtEdge = [[{ x: 0, y: 200 }, { x: 1000, y: 200 }, { x: 1000, y: 1000 }, { x: 0, y: 1000 }]];
+  expect(await run(variant({ holes: holeAtEdge }), slab.id, ["l-a"])).toMatchObject({ status: "not_checked", reason: expect.stringContaining("strictly inside") });
+});
+
+it("keeps the same net areas when ring winding and model origin change", () => {
+  const slab = model.elements["l-floor"];
+  const room = model.elements["l-a"];
+  const space = model.elements["l-b"];
+  if (slab?.kind !== "slab" || slab.placement?.kind !== "area" || room?.kind !== "room" ||
+    space?.kind !== "space" || space.bounds.kind !== "outline") throw new Error("Missing floor fixture.");
+  const shift = (points: readonly { readonly x: number; readonly y: number }[]) =>
+    [...points].reverse().map(({ x, y }) => ({ x: x + 1_000_000_000, y: y - 2_000_000_000 }));
+  const shifted: ModelState = { ...model, elements: {
+    ...model.elements,
+    [slab.id]: { ...slab, outline: shift(slab.outline), placement: { ...slab.placement, outline: shift(slab.placement.outline), holes: slab.placement.holes?.map(shift) } },
+    [room.id]: { ...room, outline: shift(room.outline) },
+    [space.id]: { ...space, bounds: { kind: "outline", outline: shift(space.bounds.outline) } },
+  } };
+  const lookup = (id: string) => shifted.elements[id];
+  const levels = Object.values(shifted.elements).filter((el) => el.kind === "level");
+  expect(floorRoomCoverage(lookup, slab.id, [space.id, room.id], levels)).toMatchObject({
+    status: "checked", floorArea: { value: 31 }, coveredArea: { value: 27 },
+    unclaimed: { area: { value: 4 } }, overlap: { area: { value: 3 } },
   });
 });
 
@@ -141,4 +204,7 @@ it("keeps totals beyond the region sample limit and refuses an oversized room re
   expect(result.unclaimed.regions).toHaveLength(64);
   expect(result.unclaimed.area.value).toBeCloseTo(13.6);
   expect(floorRoomCoverage(find, "floor", [...ids, "one-too-many"], levels)).toMatchObject({ status: "not_checked", reason: expect.stringContaining("64") });
+  const oversized = { ...room, outline: Array.from({ length: 510 }, (_, i) => ({ x: i * 10, y: 0 })) };
+  expect(floorRoomCoverage((id) => id === slab.id ? slab : oversized, slab.id, [room.id], levels))
+    .toMatchObject({ status: "not_checked", reason: expect.stringContaining("512") });
 });
