@@ -15,8 +15,19 @@ export class ModelFileError extends Error {
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
+interface ModelRead {
+  readonly model: ModelState;
+  readonly legacySettings: boolean;
+  readonly omittedSettings: boolean;
+}
+
 /** Reads a model from a file's text; throws a ModelFileError that says what is wrong and what to do. */
 export function parseModelFile(text: string, path: string): ModelState {
+  return readModelFile(text, path).model;
+}
+
+/** Uses the same reader as info. The doctor keeps only read facts and never logs discarded values. */
+export function readModelFile(text: string, path: string, quiet = false): ModelRead {
   let raw: unknown;
   try {
     raw = JSON.parse(text);
@@ -29,19 +40,25 @@ export function parseModelFile(text: string, path: string): ModelState {
   }
   const missing = [
     typeof raw.modelId === "string" && raw.modelId.length > 0 ? null : "modelId",
-    typeof raw.revision === "number" && Number.isInteger(raw.revision) && raw.revision >= 0 ? null : "revision",
+    typeof raw.revision === "number" && Number.isSafeInteger(raw.revision) && raw.revision >= 0 ? null : "revision",
     isRecord(raw.elements) ? null : "elements",
     Array.isArray(raw.connections) ? null : "connections",
-    isRecord(raw.settings) ? null : "settings",
+    isRecord(raw.settings) || typeof raw.settings === "string" ? null : "settings",
   ].filter((k): k is string => k !== null);
   if (missing.length > 0) throw new ModelFileError(`${path} isn't a model: it has no ${missing.join(", ")}. Make one with \`mutiny new ${path}\`.`);
   let settings: ModelState["settings"];
+  const legacySettings = typeof raw.settings === "string";
+  let omittedSettings = false;
   try {
-    settings = readModelSettings(raw.settings);
+    settings = readModelSettings(raw.settings, quiet ? () => { omittedSettings = true; } : undefined);
+    if (quiet) {
+      const offered: unknown = typeof raw.settings === "string" ? JSON.parse(raw.settings) : raw.settings;
+      if (isRecord(offered)) omittedSettings ||= Object.keys(offered).some((key) => !Object.hasOwn(settings, key));
+    }
   } catch (err) {
     throw new ModelFileError(`${path}: ${err instanceof Error ? err.message : String(err)}.`);
   }
-  return { ...(raw as unknown as ModelState), revision: asRevision(raw.revision as number), settings };
+  return { model: { ...(raw as unknown as ModelState), revision: asRevision(raw.revision as number), settings }, legacySettings, omittedSettings };
 }
 
 /** A model as its file holds it: indented JSON and a final newline, as `npm run example` writes it. */

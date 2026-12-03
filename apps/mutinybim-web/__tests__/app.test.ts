@@ -582,13 +582,13 @@ test("redeeming a reset link refuses an expired or used link and then changes no
   expect((await fetch(`${base}/models`, { headers: { cookie }, redirect: "manual" })).status).toBe(303);
 });
 
-/** An in-memory mailer: keeps every message so tests can read the links. */
+/** Records the mail under test, ignoring signup confirmation mail. */
 function recordingMailer(): Mailer & { readonly sent: Mail[] } {
   const sent: Mail[] = [];
   return {
     sent,
     async send(mail) {
-      sent.push(mail);
+      if (mail.purpose === "reset") sent.push(mail);
     },
   };
 }
@@ -741,6 +741,7 @@ test("a failed send preserves the previous reset link, gives the same reply, and
   const attempts: Mail[] = [];
   const failing: Mailer = {
     async send(mail) {
+      if (mail.purpose !== "reset") return;
       attempts.push(mail);
       throw Object.assign(new Error(`relay refused: ${mail.text}`), { code: "EENVELOPE" });
     },

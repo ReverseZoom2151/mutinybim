@@ -36,6 +36,8 @@ import { PROPERTIES_DEFAULT_WIDTH_PX, PROPERTIES_SURFACE, ResizableSideRail } fr
 import { KeynotePicker } from './KeynotePicker'
 import { cleanKey, keynoteCommand } from './keynotes'
 import { useDrawnScene, type DrawingTarget } from './use-drawn-scene'
+import type { ScalarHeatmapOverlay } from '@permitzip/bim-viewer-3d'
+import { PlanScalarHeatmapLayer } from './PlanScalarHeatmapLayer'
 import type { ModelEditBridge } from '../view-input/bridge'
 import { ModelDrawingLayer } from '../view-input/ModelDrawingLayer'
 import { LevelLinesLayer } from '../view-input/LevelLinesLayer'
@@ -89,6 +91,9 @@ import { annotationGrips, calloutBoundaryAfterGrip, gripCommand, type Grip } fro
 import { dragGhost, dragMoveCommand, dragStarted, dragTo } from './draft/drag-move'
 import { MarkupBar } from './MarkupBar'
 import { MarkupProperties } from './MarkupProperties'
+import { RedlineGeometry } from './RedlineGeometry'
+import { useRedlineReview } from './use-redline-review'
+import type { BranchChannel } from '../branches/useBranches'
 import { DEFAULT_MARKUP_BRUSH, SHEET_MARKUP_SHORTCUT, applyMarkupShortcut, hitTestMarkupStroke, recognizeSmartShape, simplifyMarkupStroke, type MarkupBrushState } from './markup-tools'
 import { printSheetPdf } from './print-sheet'
 
@@ -173,6 +178,8 @@ const NEW_NOTE_WIDTH_MM = 76
 interface Props {
   readonly target: Target
   readonly model: ModelState
+  /** Existing history channel, for named targets of this sheet's accepted redline. */
+  readonly historyChannel?: BranchChannel | null
   /** Title-block fallbacks: the project's name and number and the firm. */
   readonly sheetTitle: SheetTitle
   readonly canEdit: boolean
@@ -234,6 +241,8 @@ interface Props {
   readonly onAddView?: () => void
   /** A floor or ceiling plan opened on the sheet: screen ↔ plan points through the paper, so plan tools draw in it (null: none open). */
   readonly onPlanPointer?: (pointer: PlanPointer | null) => void
+  /** Active trade-agnostic scalar heatmap overlay (space density, pressurization, velocity, critical path, or illuminance) projected onto 2D plan views. */
+  readonly scalarHeatmap?: ScalarHeatmapOverlay | null
 }
 
 /** Detailing: drawn the same on a sheet, in a detail view and over a plan or section. */
@@ -310,7 +319,7 @@ interface PlacedFrame {
 }
 
 /** Sheet editor and detail-view drafting canvas: the printed drawing underneath, interaction on top. */
-export function DrawingCanvas({ target, model, sheetTitle, canEdit, blockedReason, submit, onOpenView, onOpenSheet, onEditSheet, viewProperties, propertiesShortcut, tool: controlledTool, onToolChange, onToolsAvailable, backgrounds, printedPreview = false, people, selfActorId, onActivity, draft: sharedDraft, modelEdit, onActiveViewChange, onOpenTagStyles, viewportProperties, sheetImages = null, focusItem = null, placing = null, onPlaced, onPlacingCancel, spaces = null, ceilings = null, questions = null, blockFreshness, onCreateSimilar, onAutoMarkTagSimilarChange, onAddView, onPlanPointer }: Props) {
+export function DrawingCanvas({ target, model, historyChannel = null, sheetTitle, canEdit, blockedReason, submit, onOpenView, onOpenSheet, onEditSheet, viewProperties, propertiesShortcut, tool: controlledTool, onToolChange, onToolsAvailable, backgrounds, printedPreview = false, people, selfActorId, onActivity, draft: sharedDraft, modelEdit, onActiveViewChange, onOpenTagStyles, viewportProperties, sheetImages = null, focusItem = null, placing = null, onPlaced, onPlacingCancel, spaces = null, ceilings = null, questions = null, blockFreshness, onCreateSimilar, onAutoMarkTagSimilarChange, onAddView, onPlanPointer, scalarHeatmap = null }: Props) {
   const overlayRef = useRef<SVGSVGElement | null>(null)
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const paperRef = useRef<HTMLDivElement | null>(null)
@@ -1897,6 +1906,7 @@ export function DrawingCanvas({ target, model, sheetTitle, canEdit, blockedReaso
   const selectedViewport = selection?.kind === 'viewport' ? placed.find((v) => v.viewport.id === selection.id) ?? null : null
   const selectedItem = selection?.kind === 'item' ? items.find((i) => i.id === selection.id) ?? null : null
   const selectedMarkup = selection?.kind === 'item' ? sheetMarkups.find((m) => m.id === selection.id) ?? null : null
+  const reviewedLines = useRedlineReview(model, target.kind === 'sheet' ? target.sheetId : null, !active && selectedMarkup && visibleSheetMarkups.includes(selectedMarkup) && alsoPicked.length === 0 ? selectedMarkup : null, historyChannel)
   const selectedLock = selectedItem ? (locks.get(selectedItem.id) ?? null) : null
 
   /** The open, resizing, or dragging note, laid out from the live position/box by the same engine that prints it. */
@@ -2463,6 +2473,20 @@ export function DrawingCanvas({ target, model, sheetTitle, canEdit, blockedReaso
               role="application"
               aria-label={active ? `Editing ${active.view.name} on the sheet` : target.kind === 'sheet' ? 'Sheet. Drop views here.' : 'Detail view drawing area'}
             >
+              <RedlineGeometry lines={reviewedLines} paper={paper} />
+              {scalarHeatmap && (
+                <PlanScalarHeatmapLayer
+                  model={model}
+                  overlay={scalarHeatmap}
+                  viewports={
+                    target.kind === 'sheet'
+                      ? placed.map((entry) => ({ view: entry.view, frame: entry.frame }))
+                      : modelView
+                        ? [{ view: modelView.view, frame: modelView.frame }]
+                        : []
+                  }
+                />
+              )}
               {placed.filter((entry) => entry.viewport.id !== active?.viewport.id).map(renderFrame)}
               {active && (
                 <path
@@ -3511,6 +3535,7 @@ export function DrawingCanvas({ target, model, sheetTitle, canEdit, blockedReaso
         ) : selectedMarkup && alsoPicked.length === 0 ? (
           <MarkupProperties
             item={selectedMarkup}
+            geometry={{ before: reviewedLines.before.length > 0, after: reviewedLines.after.length > 0 }}
             canEdit={canEdit}
             blockedReason={blockedReason}
             onUpdate={(patch) =>

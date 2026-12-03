@@ -19,6 +19,7 @@ import { CORE_TOOL_BUDGET } from "@permitzip/bim-mcp";
 import { starterModel } from "@permitzip/bim-mcp/local";
 import { KIT_EXAMPLES } from "@permitzip/bim-script";
 import { runMutiny, type MutinyIo } from "../src/cli";
+import { inspectLocalInstall } from "../src/doctor";
 import { modelIdForPath, parseModelFile } from "../src/model-file";
 
 const REPO_ROOT = path.resolve(__dirname, "../../..");
@@ -182,6 +183,15 @@ describe("mutiny run: check, preview, then --apply", () => {
     expect(after.revision).toBe(1);
     expect(kinds(after).filter((k) => k === "wall")).toHaveLength(1);
     expect(readFileSync(at("run.model.json.bak"), "utf8")).toBe(before);
+    const savedBytes = readFileSync(at("run.model.json"));
+    const backupBytes = readFileSync(at("run.model.json.bak"));
+    const checks = await inspectLocalInstall((file) => readFile(file), at("run.model.json"));
+    expect(checks[1]).toMatchObject({
+      status: "ok",
+      receipt: { file: { revision: 1 }, backup: { state: "earlier-same-model", revision: 0 }, autosave: "unavailable" },
+    });
+    expect(readFileSync(at("run.model.json"))).toEqual(savedBytes);
+    expect(readFileSync(at("run.model.json.bak"))).toEqual(backupBytes);
   }, 60_000);
 
   it("a script the kernel refuses exits 1 and leaves the file as it was", async () => {

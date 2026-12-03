@@ -1,19 +1,29 @@
 import { z } from "zod";
+import { canonicalJson } from "../canonical";
+import { peerReads } from "../elements/feature";
 import { round } from "../geometry";
 import { TrackedReader } from "../model";
 import { GLOBAL_PARTITION } from "../partition";
 import { draftElements } from "../store";
 import {
   DEFAULT_SITE,
+  SITE_CRS_FEATURE,
   SITE_ID,
+  SITE_LINEAR_UNITS,
+  SITE_LOCATION_FEATURE,
   bearingDeg,
   modelToShared,
   normalizeAngleDeg,
   sharedToModel,
   siteOf,
   type SharedCoordinates,
+  type SiteBenchmark,
+  type SiteCrs,
+  type SiteClimateRef,
+  type SiteDesignCondition,
   type SiteElement,
   type SiteFrame,
+  type SiteLocation,
   type SitePoint,
 } from "../site";
 import { asElementId, type ModelState } from "../types";
@@ -46,6 +56,68 @@ const point3 = z.object({ x: coord, y: coord, z: coord });
 const shared = z.object({ eastWest: coord, northSouth: coord, elevation: coord });
 const vec2 = z.object({ x: coord, y: coord });
 const mode = z.enum(["move_point", "relocate_project"]);
+
+const siteBenchmarkSchema = z
+  .object({
+    id: z.string().trim().min(1).max(120),
+    name: z.string().trim().min(1).max(200),
+    elevationMm: coord,
+    eastingMm: coord.optional(),
+    northingMm: coord.optional(),
+    description: z.string().trim().max(400).optional(),
+  })
+  .strict();
+
+const siteCrsFields = {
+  crsCode: z.string().trim().min(1).max(120).nullable().optional(),
+  crsLabel: z.string().trim().min(1).max(240).nullable().optional(),
+  horizontalDatum: z.string().trim().min(1).max(120).nullable().optional(),
+  verticalDatum: z.string().trim().min(1).max(120).nullable().optional(),
+  linearUnit: z.enum(SITE_LINEAR_UNITS).nullable().optional(),
+  gridScaleFactor: z.number().finite().positive().nullable().optional(),
+  benchmarks: z.array(siteBenchmarkSchema).max(200).nullable().optional(),
+} as const;
+
+const siteCrsInputSchema = z.object(siteCrsFields).strict();
+const siteLocationSchema = z
+  .object({
+    latitudeDeg: z.number().finite().min(-90).max(90),
+    longitudeDeg: z.number().finite().min(-180).max(180),
+    elevationMm: z.number().finite().min(-500_000).max(9_000_000).optional(),
+    timeZoneOffsetHours: z.number().finite().min(-12).max(14).optional(),
+    label: z.string().trim().min(1).max(160).optional(),
+  })
+  .strict();
+
+const siteClimateSchema = z
+  .object({
+    climateZone: z.string().trim().min(1).max(32).optional(),
+    weatherAssetRef: z.string().trim().min(1).max(240).optional(),
+    stationId: z.string().trim().min(1).max(64).optional(),
+    stationName: z.string().trim().min(1).max(160).optional(),
+    source: z.string().trim().min(1).max(120).optional(),
+  })
+  .strict();
+
+const siteDesignConditionSchema = z
+  .object({
+    id: z.string().trim().min(1).max(64),
+    label: z.string().trim().min(1).max(120),
+    season: z.string().trim().min(1).max(32),
+    basis: z.string().trim().min(1).max(48).optional(),
+    dryBulbC: z.number().finite().min(-90).max(70),
+    wetBulbC: z.number().finite().min(-90).max(60).optional(),
+    dewPointC: z.number().finite().min(-90).max(60).optional(),
+    enthalpyKJPerKg: z.number().finite().min(-120).max(500).optional(),
+    relativeHumidity: z.number().finite().min(0).max(1).optional(),
+    dailyRangeC: z.number().finite().min(0).max(50).optional(),
+    month: z.number().int().min(1).max(12).optional(),
+    day: z.number().int().min(1).max(31).optional(),
+    windSpeedMPerS: z.number().finite().min(0).max(100).optional(),
+    windDirectionDeg: z.number().finite().min(0).max(360).optional(),
+    skyClearness: z.number().finite().min(0).max(1.2).optional(),
+  })
+  .strict();
 
 export const siteCommandSchemas = [
   z.object({
@@ -80,6 +152,21 @@ export const siteCommandSchemas = [
     /** The survey point's new shared coordinates (relocate_project only). */
     shared: shared.optional(),
   }),
+  z.object({
+    type: z.literal("set_site_crs"),
+    /** Full or partial CRS patch, or null to clear the site CRS metadata. */
+    crs: siteCrsInputSchema.nullable().optional(),
+    ...siteCrsFields,
+  }),
+  z.object({
+    type: z.literal("set_site_location"),
+    /** Geographic coordinates (WGS84) and elevation. Pass `null` to clear. */
+    location: siteLocationSchema.nullable().optional(),
+    /** Pinned climate zone and weather reference. Pass `null` to clear. */
+    climate: siteClimateSchema.nullable().optional(),
+    /** Design-day weather conditions (max 12). Pass `null` or `[]` to clear. */
+    designConditions: z.array(siteDesignConditionSchema).max(12).nullable().optional(),
+  }),
 ] as const;
 
 export type SiteCommand = z.infer<(typeof siteCommandSchemas)[number]>;
@@ -101,6 +188,46 @@ function surveyFollowsSite(before: SiteFrame, after: Omit<SiteFrame, "surveyPoin
   return roundPoint(sharedToModel({ ...after, surveyPoint: before.surveyPoint }, modelToShared(before, before.surveyPoint)));
 }
 
+type SiteCrsPatch = z.infer<typeof siteCrsInputSchema>;
+
+function normalizeBenchmarks(list: readonly z.infer<typeof siteBenchmarkSchema>[]): readonly SiteBenchmark[] {
+  const seen = new Set<string>();
+  const out: SiteBenchmark[] = [];
+  for (const b of list) {
+    if (seen.has(b.id)) refuse("invalid_value", `Duplicate benchmark id "${b.id}": each site benchmark needs a unique id`);
+    seen.add(b.id);
+    out.push({
+      id: b.id,
+      name: b.name,
+      elevationMm: round(b.elevationMm),
+      ...(b.eastingMm !== undefined ? { eastingMm: round(b.eastingMm) } : {}),
+      ...(b.northingMm !== undefined ? { northingMm: round(b.northingMm) } : {}),
+      ...(b.description !== undefined && b.description !== "" ? { description: b.description } : {}),
+    });
+  }
+  return out;
+}
+
+function mergeSiteCrs(before: SiteCrs | undefined, patch: SiteCrsPatch): SiteCrs | undefined {
+  const crsCode = patch.crsCode === undefined ? before?.crsCode : patch.crsCode === null ? undefined : patch.crsCode;
+  const crsLabel = patch.crsLabel === undefined ? before?.crsLabel : patch.crsLabel === null ? undefined : patch.crsLabel;
+  const horizontalDatum = patch.horizontalDatum === undefined ? before?.horizontalDatum : patch.horizontalDatum === null ? undefined : patch.horizontalDatum;
+  const verticalDatum = patch.verticalDatum === undefined ? before?.verticalDatum : patch.verticalDatum === null ? undefined : patch.verticalDatum;
+  const linearUnit = patch.linearUnit === undefined ? before?.linearUnit : patch.linearUnit === null ? undefined : patch.linearUnit;
+  const gridScaleFactor = patch.gridScaleFactor === undefined ? before?.gridScaleFactor : patch.gridScaleFactor === null ? undefined : patch.gridScaleFactor;
+  const benchmarks = patch.benchmarks === undefined ? before?.benchmarks : patch.benchmarks === null ? undefined : normalizeBenchmarks(patch.benchmarks);
+  const next: SiteCrs = {
+    ...(crsCode !== undefined ? { crsCode } : {}),
+    ...(crsLabel !== undefined ? { crsLabel } : {}),
+    ...(horizontalDatum !== undefined ? { horizontalDatum } : {}),
+    ...(verticalDatum !== undefined ? { verticalDatum } : {}),
+    ...(linearUnit !== undefined ? { linearUnit } : {}),
+    ...(gridScaleFactor !== undefined ? { gridScaleFactor } : {}),
+    ...(benchmarks !== undefined ? { benchmarks } : {}),
+  };
+  return Object.keys(next).length > 0 ? next : undefined;
+}
+
 export function executeSiteCommand(model: ModelState, command: SiteCommand): ExecuteResult {
   return guard(() => {
     const reader = new TrackedReader(model);
@@ -119,7 +246,7 @@ export function executeSiteCommand(model: ModelState, command: SiteCommand): Exe
         } else {
           if (!command.position && !command.shared) refuse("invalid_value", "Give the project base point's new coordinates or its new position");
           const moved = { basePoint: roundPoint(command.position ?? before.basePoint), basePointShared: roundShared(command.shared ?? before.basePointShared), trueNorthDeg: before.trueNorthDeg };
-          next = { ...moved, surveyPoint: surveyFollowsSite(before, moved) };
+          next = { ...before, ...moved, surveyPoint: surveyFollowsSite(before, moved) };
         }
         break;
       }
@@ -137,7 +264,7 @@ export function executeSiteCommand(model: ModelState, command: SiteCommand): Exe
           deg = command.angleDeg;
         }
         const turned = { basePoint: before.basePoint, basePointShared: before.basePointShared, trueNorthDeg: normalizeAngleDeg(deg) };
-        next = { ...turned, surveyPoint: surveyFollowsSite(before, turned) };
+        next = { ...before, ...turned, surveyPoint: surveyFollowsSite(before, turned) };
         break;
       }
       case "set_working_angle": {
@@ -176,6 +303,133 @@ export function executeSiteCommand(model: ModelState, command: SiteCommand): Exe
         }
         break;
       }
+      case "set_site_crs": {
+        if (!peerReads(SITE_CRS_FEATURE)) {
+          refuse(
+            "invalid_value",
+            "Site coordinate reference system settings can't be saved yet: the model server this model is open on is an older version. Try again once the server is updated",
+            [id],
+          );
+        }
+        const topPatch: SiteCrsPatch = {
+          ...(command.crsCode !== undefined ? { crsCode: command.crsCode } : {}),
+          ...(command.crsLabel !== undefined ? { crsLabel: command.crsLabel } : {}),
+          ...(command.horizontalDatum !== undefined ? { horizontalDatum: command.horizontalDatum } : {}),
+          ...(command.verticalDatum !== undefined ? { verticalDatum: command.verticalDatum } : {}),
+          ...(command.linearUnit !== undefined ? { linearUnit: command.linearUnit } : {}),
+          ...(command.gridScaleFactor !== undefined ? { gridScaleFactor: command.gridScaleFactor } : {}),
+          ...(command.benchmarks !== undefined ? { benchmarks: command.benchmarks } : {}),
+        };
+        const hasTopPatch = Object.keys(topPatch).length > 0;
+        if (command.crs !== undefined && hasTopPatch) {
+          refuse("invalid_value", "Give either a crs object or top-level CRS fields, not both", [id]);
+        }
+        if (command.crs === undefined && !hasTopPatch) {
+          refuse("invalid_value", "Give at least one coordinate reference system field to update, or pass crs: null to clear it", [id]);
+        }
+        if (command.crs === null) {
+          const { crs: _removed, ...rest } = before;
+          next = rest;
+        } else {
+          const patch = command.crs ?? topPatch;
+          if (Object.keys(patch).length === 0) {
+            refuse("invalid_value", "Give at least one coordinate reference system field to update, or pass crs: null to clear it", [id]);
+          }
+          const merged = mergeSiteCrs(before.crs, patch);
+          if (merged === undefined) {
+            const { crs: _removed, ...rest } = before;
+            next = rest;
+          } else {
+            next = { ...before, crs: merged };
+          }
+        }
+        break;
+      }
+      case "set_site_location": {
+        if (!peerReads(SITE_LOCATION_FEATURE)) {
+          refuse(
+            "invalid_value",
+            "Site geographic location and climate conditions can't be saved yet: the model server this model is open on is an older version. Try again once the server is updated.",
+            [id],
+          );
+        }
+        if (command.location === undefined && command.climate === undefined && command.designConditions === undefined) {
+          refuse("invalid_value", "Give a site location, climate reference, or design conditions to set (or null to clear)");
+        }
+        const normalizeLocation = (loc: SiteLocation): SiteLocation => ({
+          latitudeDeg: Math.round(loc.latitudeDeg * 1e6) / 1e6,
+          longitudeDeg: Math.round(loc.longitudeDeg * 1e6) / 1e6,
+          ...(loc.elevationMm !== undefined ? { elevationMm: round(loc.elevationMm) } : {}),
+          ...(loc.timeZoneOffsetHours !== undefined ? { timeZoneOffsetHours: Math.round(loc.timeZoneOffsetHours * 100) / 100 } : {}),
+          ...(loc.label !== undefined ? { label: loc.label } : {}),
+        });
+        const normalizeClimate = (c: SiteClimateRef): SiteClimateRef => ({
+          ...(c.climateZone !== undefined ? { climateZone: c.climateZone } : {}),
+          ...(c.weatherAssetRef !== undefined ? { weatherAssetRef: c.weatherAssetRef } : {}),
+          ...(c.stationId !== undefined ? { stationId: c.stationId } : {}),
+          ...(c.stationName !== undefined ? { stationName: c.stationName } : {}),
+          ...(c.source !== undefined ? { source: c.source } : {}),
+        });
+        const normalizeConditions = (list: readonly SiteDesignCondition[]): SiteDesignCondition[] => {
+          const seen = new Set<string>();
+          return list.map((d) => {
+            if (seen.has(d.id)) refuse("invalid_value", `Duplicate design condition id "${d.id}"`);
+            seen.add(d.id);
+            if (d.wetBulbC !== undefined && d.wetBulbC > d.dryBulbC + 1e-6) {
+              refuse("invalid_value", `Design condition "${d.id}": wet-bulb temperature (${d.wetBulbC} °C) cannot exceed dry-bulb (${d.dryBulbC} °C)`);
+            }
+            if (d.dewPointC !== undefined && d.dewPointC > d.dryBulbC + 1e-6) {
+              refuse("invalid_value", `Design condition "${d.id}": dew-point temperature (${d.dewPointC} °C) cannot exceed dry-bulb (${d.dryBulbC} °C)`);
+            }
+            return {
+              id: d.id,
+              label: d.label,
+              season: d.season,
+              ...(d.basis !== undefined ? { basis: d.basis } : {}),
+              dryBulbC: Math.round(d.dryBulbC * 100) / 100,
+              ...(d.wetBulbC !== undefined ? { wetBulbC: Math.round(d.wetBulbC * 100) / 100 } : {}),
+              ...(d.dewPointC !== undefined ? { dewPointC: Math.round(d.dewPointC * 100) / 100 } : {}),
+              ...(d.enthalpyKJPerKg !== undefined ? { enthalpyKJPerKg: Math.round(d.enthalpyKJPerKg * 100) / 100 } : {}),
+              ...(d.relativeHumidity !== undefined ? { relativeHumidity: Math.round(d.relativeHumidity * 10000) / 10000 } : {}),
+              ...(d.dailyRangeC !== undefined ? { dailyRangeC: Math.round(d.dailyRangeC * 100) / 100 } : {}),
+              ...(d.month !== undefined ? { month: d.month } : {}),
+              ...(d.day !== undefined ? { day: d.day } : {}),
+              ...(d.windSpeedMPerS !== undefined ? { windSpeedMPerS: Math.round(d.windSpeedMPerS * 100) / 100 } : {}),
+              ...(d.windDirectionDeg !== undefined ? { windDirectionDeg: Math.round(d.windDirectionDeg * 100) / 100 } : {}),
+              ...(d.skyClearness !== undefined ? { skyClearness: Math.round(d.skyClearness * 1000) / 1000 } : {}),
+            };
+          });
+        };
+        const nextLocation = command.location === undefined ? before.location : command.location === null ? undefined : normalizeLocation(command.location);
+        const nextClimate =
+          command.climate === undefined
+            ? before.climate
+            : command.climate === null
+              ? undefined
+              : (() => {
+                  const norm = normalizeClimate(command.climate);
+                  return Object.keys(norm).length > 0 ? norm : undefined;
+                })();
+        const nextConditions =
+          command.designConditions === undefined
+            ? before.designConditions
+            : command.designConditions === null || command.designConditions.length === 0
+              ? undefined
+              : normalizeConditions(command.designConditions);
+        const base: SiteFrame = {
+          basePoint: before.basePoint,
+          basePointShared: before.basePointShared,
+          trueNorthDeg: before.trueNorthDeg,
+          surveyPoint: before.surveyPoint,
+          ...(before.workingAngleDeg !== undefined ? { workingAngleDeg: before.workingAngleDeg } : {}),
+          ...(before.crs !== undefined ? { crs: before.crs } : {}),
+          ...(nextLocation !== undefined ? { location: nextLocation } : {}),
+          ...(nextClimate !== undefined ? { climate: nextClimate } : {}),
+          ...(nextConditions !== undefined ? { designConditions: nextConditions } : {}),
+        };
+        next = base;
+        break;
+      }
     }
     const authored: AuthoredWrite[] = [];
     if (!samePoint(next.basePoint, before.basePoint)) authored.push({ elementId: id, field: "basePoint", value: next.basePoint });
@@ -183,11 +437,42 @@ export function executeSiteCommand(model: ModelState, command: SiteCommand): Exe
     if (next.trueNorthDeg !== before.trueNorthDeg) authored.push({ elementId: id, field: "trueNorthDeg", value: next.trueNorthDeg });
     if (!samePoint(next.surveyPoint, before.surveyPoint)) authored.push({ elementId: id, field: "surveyPoint", value: next.surveyPoint });
     if ((next.workingAngleDeg ?? 0) !== (before.workingAngleDeg ?? 0)) authored.push({ elementId: id, field: "workingAngleDeg", value: next.workingAngleDeg ?? 0 });
-    if (authored.length === 0) refuse("invalid_value", command.type === "set_working_angle" ? "Nothing would change: the working angle is already that" : "Nothing would change: the coordinates are already that");
+    const nextCrsJson = canonicalJson(next.crs ?? null);
+    if (nextCrsJson !== canonicalJson(before.crs ?? null)) authored.push({ elementId: id, field: "crs", value: nextCrsJson });
+    if (canonicalJson(next.location ?? null) !== canonicalJson(before.location ?? null)) {
+      authored.push({ elementId: id, field: "location", value: canonicalJson(next.location ?? null) });
+    }
+    if (canonicalJson(next.climate ?? null) !== canonicalJson(before.climate ?? null)) {
+      authored.push({ elementId: id, field: "climate", value: canonicalJson(next.climate ?? null) });
+    }
+    if (canonicalJson(next.designConditions ?? null) !== canonicalJson(before.designConditions ?? null)) {
+      authored.push({ elementId: id, field: "designConditions", value: canonicalJson(next.designConditions ?? null) });
+    }
+    if (authored.length === 0) {
+      const msg =
+        command.type === "set_working_angle"
+          ? "Nothing would change: the working angle is already that"
+          : command.type === "set_site_crs"
+            ? "Nothing would change: the site coordinate reference system is already that"
+            : command.type === "set_site_location"
+              ? "Nothing would change: the site location and climate are already that"
+              : "Nothing would change: the coordinates are already that";
+      refuse("invalid_value", msg);
+    }
     const working = draftElements(model.elements);
-    const site: SiteElement = existing?.kind === "site"
-      ? { ...existing, ...next }
-      : { ...DEFAULT_SITE, ...next, id, version: 0, authoredRev: {}, partition: GLOBAL_PARTITION };
+    const siteBase: SiteElement =
+      existing?.kind === "site"
+        ? { ...existing, basePoint: next.basePoint, basePointShared: next.basePointShared, trueNorthDeg: next.trueNorthDeg, surveyPoint: next.surveyPoint }
+        : { ...DEFAULT_SITE, basePoint: next.basePoint, basePointShared: next.basePointShared, trueNorthDeg: next.trueNorthDeg, surveyPoint: next.surveyPoint, id, version: 0, authoredRev: {}, partition: GLOBAL_PARTITION };
+    const { workingAngleDeg: _w, crs: _crs, location: _l, climate: _c, designConditions: _d, ...restSite } = siteBase;
+    const site: SiteElement = {
+      ...restSite,
+      ...(next.workingAngleDeg !== undefined ? { workingAngleDeg: next.workingAngleDeg } : {}),
+      ...(next.crs !== undefined ? { crs: next.crs } : {}),
+      ...(next.location !== undefined ? { location: next.location } : {}),
+      ...(next.climate !== undefined ? { climate: next.climate } : {}),
+      ...(next.designConditions !== undefined ? { designConditions: next.designConditions } : {}),
+    };
     working[id] = site;
     return finish(reader, working, [id], authored, () => authored.map((a) => ({ kind: "field_equals" as const, elementId: a.elementId, field: a.field, value: a.value })));
   });
