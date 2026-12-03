@@ -1,6 +1,7 @@
 /** @jest-environment node */
 import { unzipSync } from "fflate";
 import { payloadDigest } from "@permitzip/bim-kernel";
+import { qty } from "@permitzip/bim-units";
 import { DEFAULT_LINT_CONFIG, LintEngine } from "@permitzip/bim-lint";
 import { Model, RETURN, SUPPLY } from "../../bim-lint/__tests__/fixtures";
 import { exportIfc, readStep, rootedEntities } from "../src";
@@ -64,4 +65,41 @@ test("refuses a changed or differently stamped IFC and withholds linked or missi
   const paired = pairReviewIfc(input, file.bytes, input.fileName);
   expect(() => paired.selectionOnlyZip({ ...finding, elementIds: ["not-in-ifc"] })).toThrow(/matching object/);
   expect(() => paired.selectionOnlyZip({ ...finding, linked: [{ globalId: "foreign" }] })).toThrow(/linked objects/);
+});
+
+test("uses a supplied orthogonal camera for the exact IFC in BCF metres and gives changed views new ids", () => {
+  const { input, file, finding } = fixture();
+  const paired = pairReviewIfc(input, file.bytes, input.fileName);
+  const plain = paired.selectionOnlyZip(finding);
+  const camera = {
+    ifcDigest: plain.digest,
+    point: [qty("length", 1000, "mm"), qty("length", -2, "m"), qty("length", 6500, "mm")],
+    direction: [0, 0, -2],
+    up: [0, 3, 0],
+    viewToWorldScale: qty("length", 5000, "mm"),
+  } as const;
+  const archive = paired.orthogonalViewZip(finding, camera);
+  expect(paired.orthogonalViewZip(finding, camera).bytes).toEqual(archive.bytes);
+  expect(archive.topicId).toBe(plain.topicId);
+  expect(archive.componentGlobalIds).toEqual(plain.componentGlobalIds);
+  const text = (value: Uint8Array, name: string) => new TextDecoder().decode(unzipSync(value)[`${archive.topicId}/${name}`]);
+  const view = text(archive.bytes, "viewpoint.bcfv");
+  expect(view).toContain("<OrthogonalCamera>");
+  expect(view).toContain("<CameraViewPoint><X>1</X><Y>-2</Y><Z>6.5</Z></CameraViewPoint>");
+  expect(view).toContain("<CameraDirection><X>0</X><Y>0</Y><Z>-1</Z></CameraDirection>");
+  expect(view).toContain("<CameraUpVector><X>0</X><Y>1</Y><Z>0</Z></CameraUpVector>");
+  expect(view).toContain("<ViewToWorldScale>5</ViewToWorldScale>");
+  expect(view).not.toMatch(/PerspectiveCamera|Snapshot|ClippingPlane/);
+
+  const changed = paired.orthogonalViewZip(finding, { ...camera, viewToWorldScale: qty("length", 6000, "mm") });
+  const viewId = (bytes: Uint8Array) => text(bytes, "markup.bcf").match(/<Viewpoints Guid="([^"]+)"/)?.[1];
+  expect(viewId(archive.bytes)).toBeTruthy();
+  expect(viewId(archive.bytes)).not.toBe(viewId(changed.bytes));
+  expect(viewId(archive.bytes)).not.toBe(viewId(plain.bytes));
+  expect(paired.selectionOnlyZip(finding).bytes).toEqual(plain.bytes);
+
+  expect(() => paired.orthogonalViewZip(finding, { ...camera, ifcDigest: "other-companion" })).toThrow(/exact companion/);
+  expect(() => paired.orthogonalViewZip(finding, { ...camera, direction: [0, 0, 0] })).toThrow(/non-zero/);
+  expect(() => paired.orthogonalViewZip(finding, { ...camera, up: [0, 0, 1] })).toThrow(/perpendicular/);
+  expect(() => paired.orthogonalViewZip(finding, { ...camera, viewToWorldScale: qty("length", 0, "m") })).toThrow(/positive/);
 });

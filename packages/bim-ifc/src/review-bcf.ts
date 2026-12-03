@@ -1,5 +1,6 @@
 import { zipSync } from "fflate";
 import { canonicalJson, payloadDigest } from "@permitzip/bim-kernel";
+import { to, type Quantity } from "@permitzip/bim-units";
 import { exportIfc, type IfcExportOptions } from "./export";
 import { projectNamespace, uuidV5 } from "./guid";
 import { readStep, rootedEntities } from "./read";
@@ -19,6 +20,40 @@ export interface ReviewFinding {
   readonly message: string;
   readonly elementIds: readonly string[];
   readonly linked?: readonly unknown[];
+}
+
+type Triple = readonly [number, number, number];
+
+/** A captured camera already expressed in the exact companion IFC's world axes, not viewer-local axes. */
+export interface ReviewOrthogonalCamera {
+  readonly ifcDigest: string;
+  readonly point: readonly [Quantity<"length">, Quantity<"length">, Quantity<"length">];
+  readonly direction: Triple;
+  readonly up: Triple;
+  readonly viewToWorldScale: Quantity<"length">;
+}
+
+function unitDirection([x, y, z]: Triple): Triple {
+  const size = Math.hypot(x, y, z);
+  if (!Number.isFinite(size) || size === 0) throw new Error("The BCF camera needs finite, non-zero direction and up vectors.");
+  return [x / size, y / size, z / size];
+}
+
+function checkedCamera(camera: ReviewOrthogonalCamera, digest: string) {
+  if (camera.ifcDigest !== digest) throw new Error("The camera was not captured for this exact companion IFC.");
+  const point: Triple = [to(camera.point[0], "m"), to(camera.point[1], "m"), to(camera.point[2], "m")];
+  const scale = to(camera.viewToWorldScale, "m");
+  if (point.some((value) => !Number.isFinite(value)) || !Number.isFinite(scale) || scale <= 0)
+    throw new Error("The BCF camera needs a finite position and a positive view-to-world scale.");
+  const direction = unitDirection(camera.direction);
+  const up = unitDirection(camera.up);
+  const alignment = direction[0] * up[0] + direction[1] * up[1] + direction[2] * up[2];
+  if (Math.abs(alignment) > 1e-8) throw new Error("Use a captured BCF camera with perpendicular direction and up vectors.");
+  return { point, direction, up, scale };
+}
+
+function cameraPointXml(name: string, [x, y, z]: Triple): string {
+  return `<${name}><X>${x}</X><Y>${y}</Y><Z>${z}</Z></${name}>`;
 }
 
 /**
@@ -55,17 +90,18 @@ export function pairReviewIfc(input: IfcExportOptions, suppliedIfc: Uint8Array, 
     });
   }
 
-  function selectionOnlyZip(finding: ReviewFinding) {
+  function reviewZip(finding: ReviewFinding, camera?: ReturnType<typeof checkedCamera>) {
     const selected = components(finding);
     const topicId = uuidV5(projectNamespace(input.project.id), canonicalJson(["lint", input.model.modelId, finding.rule, finding.ruleVersion ?? "1", finding.id]));
-    const viewId = uuidV5(topicId, "component-selection");
+    const viewId = uuidV5(topicId, camera ? canonicalJson(["orthogonal-camera", camera]) : "component-selection");
     const description = [
       finding.message,
       `Finding ${finding.id} (rule ${finding.rule}).`,
       `MutinyBIM model ${input.model.modelId}, revision ${input.model.revision}.`,
       `Saved snapshot digest ${snapshotDigest}. Paired IFC digest ${digest}.`,
       `IFC GlobalIds: ${selected.map((item) => item.globalId).join(", ")}.`,
-      "Component selection only. No camera, clipping, or image is included.",
+      camera ? "Includes a captured orthogonal camera in the paired IFC's world axes. No clipping or image is included."
+        : "Component selection only. No camera, clipping, or image is included.",
     ].join("\n");
     const markup = `${XML}
 <Markup>
@@ -79,10 +115,17 @@ export function pairReviewIfc(input: IfcExportOptions, suppliedIfc: Uint8Array, 
 </Markup>`;
     const selection = selected.map(({ globalId, id }) =>
       `<Component IfcGuid="${globalId}"><OriginatingSystem>MutinyBIM</OriginatingSystem><AuthoringToolId>${escape(id)}</AuthoringToolId></Component>`).join("");
+    const orthogonal = camera ? `
+<OrthogonalCamera>
+  ${cameraPointXml("CameraViewPoint", camera.point)}
+  ${cameraPointXml("CameraDirection", camera.direction)}
+  ${cameraPointXml("CameraUpVector", camera.up)}
+  <ViewToWorldScale>${camera.scale}</ViewToWorldScale>
+</OrthogonalCamera>` : "";
     const viewpoint = `${XML}
 <VisualizationInfo Guid="${viewId}"><Components>
   <Selection>${selection}</Selection><Visibility DefaultVisibility="true"/>
-</Components></VisualizationInfo>`;
+</Components>${orthogonal}</VisualizationInfo>`;
     const encode = (s: string) => new TextEncoder().encode(s);
     // Let viewers use the existing scene. With no trustworthy scene, never make up a camera or image.
     const bytes = zipSync({
@@ -91,5 +134,9 @@ export function pairReviewIfc(input: IfcExportOptions, suppliedIfc: Uint8Array, 
     }, { level: 0, mtime: new Date(1980, 0, 1) });
     return { bytes, topicId, digest, revision: input.model.revision, componentGlobalIds: selected.map((c) => c.globalId) };
   }
-  return { components, selectionOnlyZip };
+  return {
+    components,
+    selectionOnlyZip: (finding: ReviewFinding) => reviewZip(finding),
+    orthogonalViewZip: (finding: ReviewFinding, camera: ReviewOrthogonalCamera) => reviewZip(finding, checkedCamera(camera, digest)),
+  };
 }
