@@ -4798,6 +4798,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
             modelId={config?.authority?.modelId ?? null}
             model={shown}
             sheets={index?.sheets ?? []}
+            selectedIds={selectedIds}
             save={setSaveState}
             canEdit={canEdit}
             blockedReason={blockedReason}
