@@ -42,7 +42,7 @@ import { SPACES_BOUNDED_FEATURE } from "./boundary-facts";
 import { plannedSpaces, spaceAt, spacesOnLevel } from "./space-index";
 import { loadIndexOf } from "../requirements/load-index";
 import { isSpacesZone, KNOWN_ZONE_PURPOSES, withZoneSpaceIds, zoneBoundsOf, zoneBoundsWritable, zonePurposeWords, zoneSpaceIds, ZONE_BOUNDS_NOT_YET } from "./zone-bounds";
-import { measureReferencePoints, referenceMeasurementStatus, REFERENCE_MEASUREMENT_MAX_POINTS, REFERENCE_MEASUREMENT_MAX_ROWS, REFERENCE_MEASUREMENTS_FEATURE, REFERENCE_SOURCE_DIGEST } from "./reference-measurement";
+import { measureReferenceAreaDeduction, measureReferenceCompoundArea, measureReferencePoints, referenceMeasurementStatus, REFERENCE_AREA_DEDUCTION_FEATURE, REFERENCE_AREA_MAX_DEDUCTIONS, REFERENCE_AREA_MAX_REGIONS, REFERENCE_COMPOUND_AREA_FEATURE, REFERENCE_MEASUREMENT_MAX_POINTS, REFERENCE_MEASUREMENT_MAX_ROWS, REFERENCE_MEASUREMENTS_FEATURE, REFERENCE_SOURCE_DIGEST } from "./reference-measurement";
 import { MAX_PDF_CHANGE_REGIONS, previewReferenceAreaCarryForward, REFERENCE_AREA_CARRY_FORWARD_FEATURE, REFERENCE_PDF_BYTES_DIGEST } from "./reference-pdf-revision";
 
 /**
@@ -55,6 +55,8 @@ import { MAX_PDF_CHANGE_REGIONS, previewReferenceAreaCarryForward, REFERENCE_ARE
 const id = z.string().trim().min(1).max(200);
 const vec2 = z.object({ x: z.number().finite().min(-1e9).max(1e9), y: z.number().finite().min(-1e9).max(1e9) }).strict();
 const outline = z.array(vec2).min(3).max(2000);
+const measurementOutline = z.array(vec2).min(3).max(REFERENCE_MEASUREMENT_MAX_POINTS);
+const measurementDeductions = z.array(measurementOutline).max(REFERENCE_AREA_MAX_DEDUCTIONS);
 const text = (max: number) => z.string().trim().max(max);
 const mm = z.number().finite().min(0).max(1_000_000);
 const sourceDigest = z.string().regex(REFERENCE_SOURCE_DIGEST, "Use a content digest for the drawing");
@@ -258,6 +260,11 @@ export const spaceCommandSchemas = [
     kind: z.enum(["count", "length", "area"]),
     pageSize: referencePageSize,
     points: z.array(vec2).min(1).max(REFERENCE_MEASUREMENT_MAX_POINTS),
+    deductionPoints: measurementOutline.optional(),
+    compoundArea: z.object({
+      primaryDeductions: measurementDeductions,
+      additionalRegions: z.array(z.object({ points: measurementOutline, deductions: measurementDeductions }).strict()).max(REFERENCE_AREA_MAX_REGIONS - 1),
+    }).strict().optional(),
   }).strict(),
   z.object({
     type: z.literal("review_reference_measurement"), underlayId: id, measurementId: id,
@@ -1072,6 +1079,14 @@ function requireReferenceMeasurements(): void {
   if (!peerReadsServiceFeature(REFERENCE_MEASUREMENTS_FEATURE)) refuse("invalid_value", "This model server does not store reference measurements yet.");
 }
 
+function requireReferenceAreaDeduction(): void {
+  if (!peerReadsServiceFeature(REFERENCE_AREA_DEDUCTION_FEATURE)) refuse("invalid_value", "This model server does not store PDF area deductions yet.");
+}
+
+function requireReferenceCompoundArea(): void {
+  if (!peerReadsServiceFeature(REFERENCE_COMPOUND_AREA_FEATURE)) refuse("invalid_value", "This model server does not store compound PDF areas yet.");
+}
+
 function replaceReferencePdf(model: ModelState, command: Extract<SpaceDesignCommand, { type: "replace_reference_pdf" }>): ExecuteResult {
   requireReferenceMeasurements();
   const e = begin(model);
@@ -1099,11 +1114,32 @@ function recordReferenceMeasurement(model: ModelState, c: Extract<SpaceDesignCom
   const prior = u.referenceMeasurements ?? [];
   if (prior.some((r) => r.id === c.measurementId)) refuse("already_exists", "This measurement was already recorded", [u.id]);
   if (prior.length >= REFERENCE_MEASUREMENT_MAX_ROWS) refuse("invalid_value", "This reference page already has the maximum number of measurement records", [u.id]);
-  const quantity = measureReferencePoints(c.kind, c.points, c.pageSize, u.calibration.mmPerUnit);
+  let deduction;
+  let compoundArea;
+  if (c.compoundArea) {
+    requireReferenceCompoundArea();
+    if (c.kind !== "area") refuse("invalid_value", "Only an area can have regions and deductions", [u.id]);
+    if (c.deductionPoints) refuse("invalid_value", "Use either one deduction outline or compound area outlines, not both", [u.id]);
+    const measured = measureReferenceCompoundArea([
+      { points: c.points, deductions: c.compoundArea.primaryDeductions }, ...c.compoundArea.additionalRegions,
+    ], c.pageSize, u.calibration.mmPerUnit);
+    if (typeof measured === "string") refuse("invalid_value", measured, [u.id]);
+    compoundArea = measured;
+  }
+  if (c.deductionPoints) {
+    requireReferenceAreaDeduction();
+    if (c.kind !== "area") refuse("invalid_value", "Only an area can have a deduction outline", [u.id]);
+    const measured = measureReferenceAreaDeduction(c.points, c.deductionPoints, c.pageSize, u.calibration.mmPerUnit);
+    if (typeof measured === "string") refuse("invalid_value", measured, [u.id]);
+    deduction = measured;
+  }
+  const quantity = compoundArea?.net ?? deduction?.net ?? measureReferencePoints(c.kind, c.points, c.pageSize, u.calibration.mmPerUnit);
   if (typeof quantity === "string") refuse("invalid_value", quantity, [u.id]);
   put(e, { ...u, referenceMeasurements: [...prior, {
     id: c.measurementId, label: c.label, kind: c.kind, source: { ...source, format: "pdf", page: source.page, sourceDigest: c.expectedDigest },
     calibration: u.calibration, pageSize: c.pageSize, points: c.points, quantity, review: "pending",
+    ...(deduction && c.deductionPoints ? { deduction: { points: c.deductionPoints, gross: deduction.gross, excluded: deduction.excluded } } : {}),
+    ...(compoundArea ? { compoundArea } : {}),
   }] });
   e.summary.push(`Recorded ${c.label} from ${source.name} for review. Model quantities didn't change`);
   return done(e);
@@ -1116,6 +1152,8 @@ function reviewReferenceMeasurement(model: ModelState, c: Extract<SpaceDesignCom
   const rows = u.referenceMeasurements ?? [];
   const row = rows.find((r) => r.id === c.measurementId);
   if (!row) refuse("element_not_found", "That reference measurement isn't on this underlay", [u.id]);
+  if (row.deduction) requireReferenceAreaDeduction();
+  if (row.compoundArea) requireReferenceCompoundArea();
   const status = referenceMeasurementStatus(u, { ...row, review: "accepted" }, c.observedDigest);
   if (c.review === "accepted" && status !== "accepted")
     refuse("invalid_value", "Verify the current page and scale before accepting this measurement. Measure again if either changed", [u.id]);

@@ -20,7 +20,7 @@ import { BRANCHES_SESSIONS_FEATURE, BRANCHES_STATE_BROADCAST_FEATURE, HISTORY_RE
 import { HISTORY_COVERAGE_READ_FEATURE } from "./branches/coverage";
 import { MERGE_FEATURE } from "./merge/messages";
 import { QUANTITY_DELTA_FEATURE } from "./delta/messages";
-import { REFERENCE_AREA_CARRY_FORWARD_FEATURE, REFERENCE_MEASUREMENTS_FEATURE } from "@permitzip/bim-kernel";
+import { REFERENCE_AREA_CARRY_FORWARD_FEATURE, REFERENCE_AREA_DEDUCTION_FEATURE, REFERENCE_COMPOUND_AREA_FEATURE, REFERENCE_MEASUREMENTS_FEATURE } from "@permitzip/bim-kernel";
 
 /**
  * Wire protocol version and features (MIGRATION-PLAN §3, "Protocol").
@@ -162,6 +162,8 @@ export const PROTOCOL_FEATURES = {
   /** Calibrated underlays carry reviewed reference-only measurements and a source digest. */
   spacesReferenceMeasurements: REFERENCE_MEASUREMENTS_FEATURE,
   spacesReferenceAreaCarryForward: REFERENCE_AREA_CARRY_FORWARD_FEATURE,
+  spacesReferenceAreaDeduction: REFERENCE_AREA_DEDUCTION_FEATURE,
+  spacesReferenceCompoundArea: REFERENCE_COMPOUND_AREA_FEATURE,
   /** Round 13 wave 0: `space_separator` records (imaginary lines that split a space into sub-rooms). */
   spacesSeparators: SPACES_SEPARATORS_FEATURE,
   /** Round 13 wave 0: spaces and zones nested inside a parent of the same kind (`parentId`). */
@@ -289,12 +291,15 @@ export const CLIENT_FEATURES: readonly string[] = [PROTOCOL_FEATURES.modelWriteA
 /** Features a model server of this release stores and forwards. */
 export const SERVER_FEATURES: readonly string[] = [PROTOCOL_FEATURES.unknownMessageAck, PROTOCOL_FEATURES.recordSchemaVersion, PROTOCOL_FEATURES.servicesRegistry, PROTOCOL_FEATURES.linksDesign, PROTOCOL_FEATURES.partsConnectorValues, PROTOCOL_FEATURES.packsPins, PROTOCOL_FEATURES.elementsCore, PROTOCOL_FEATURES.spacesParameterRates, PROTOCOL_FEATURES.partsPackValues, PROTOCOL_FEATURES.partsUnitCodes, PROTOCOL_FEATURES.partsLineHost, PROTOCOL_FEATURES.elementTypes, PROTOCOL_FEATURES.partitionClassDisciplines, PROTOCOL_FEATURES.disciplinesRegistry, PROTOCOL_FEATURES.organizationSetup, PROTOCOL_FEATURES.questionsAnswers, PROTOCOL_FEATURES.questionsThreads, PROTOCOL_FEATURES.questionsCustody, PROTOCOL_FEATURES.questionsForwardPerson, PROTOCOL_FEATURES.submittalsRecords, PROTOCOL_FEATURES.submittalsDivergence, PROTOCOL_FEATURES.validityReliance, PROTOCOL_FEATURES.kindsAddonOwned, PROTOCOL_FEATURES.partsConnectorEndTypes, PROTOCOL_FEATURES.partsDirectJoins, PROTOCOL_FEATURES.actorsProvider, PROTOCOL_FEATURES.pipesAddonProducts, PROTOCOL_FEATURES.kindsAddonShapes, PROTOCOL_FEATURES.signoffsCheckingContext, PROTOCOL_FEATURES.signoffsDispositions, PROTOCOL_FEATURES.typicalsMirror, PROTOCOL_FEATURES.blocksCalc, PROTOCOL_FEATURES.viewsHashMarks, PROTOCOL_FEATURES.diagramsFaultCurrent, PROTOCOL_FEATURES.spacesBounded, PROTOCOL_FEATURES.spacesSeparators, PROTOCOL_FEATURES.spacesNested, PROTOCOL_FEATURES.elementsCreate, PROTOCOL_FEATURES.viewsTypLabels, PROTOCOL_FEATURES.pipesOpenSpecs, PROTOCOL_FEATURES.routingTapFaces, PROTOCOL_FEATURES.libraryAddonRows, PROTOCOL_FEATURES.routingTapOffset, PROTOCOL_FEATURES.routingInsertPart, PROTOCOL_FEATURES.diagramsOpenKinds, PROTOCOL_FEATURES.routingConnectInto, PROTOCOL_FEATURES.geometrySolidProgram2, PROTOCOL_FEATURES.schedulesEditSteps, PROTOCOL_FEATURES.tagsMaskLeader, PROTOCOL_FEATURES.schedulesColumnWidths, PROTOCOL_FEATURES.projectParameters, PROTOCOL_FEATURES.routingPlusEveryRun, PROTOCOL_FEATURES.tagsSlopeArrow, PROTOCOL_FEATURES.wallsTopConstraint, PROTOCOL_FEATURES.wallsSurfaceBinding, PROTOCOL_FEATURES.annotationLinkedAnchors, PROTOCOL_FEATURES.elementsLinkedCopy, PROTOCOL_FEATURES.levelsStarter, PROTOCOL_FEATURES.documentsPrintBlackOnly, PROTOCOL_FEATURES.partsWallFaceHost, PROTOCOL_FEATURES.viewSymbolScale, PROTOCOL_FEATURES.annotationTextStyles, PROTOCOL_FEATURES.viewLinkRouting, PROTOCOL_FEATURES.partsLongTextValues,  PROTOCOL_FEATURES.viewAnalysisOverlay, PROTOCOL_FEATURES.viewportNorthArrowOffset, PROTOCOL_FEATURES.viewportTitle, PROTOCOL_FEATURES.draftingCadStandards, PROTOCOL_FEATURES.viewsHiddenElements, PROTOCOL_FEATURES.diagramsFilters, PROTOCOL_FEATURES.diagramsLinkLoads, PROTOCOL_FEATURES.organizationElementLocks, PROTOCOL_FEATURES.viewsRangeAndBrowser, PROTOCOL_FEATURES.viewsTemplates, PROTOCOL_FEATURES.documentsSheetMarkups, PROTOCOL_FEATURES.graphDeterminations, PROTOCOL_FEATURES.siteCrs, PROTOCOL_FEATURES.viewProfile];
 
+const REFERENCE_DRAWING_FEATURES = [PROTOCOL_FEATURES.spacesReferenceMeasurements, PROTOCOL_FEATURES.spacesReferenceAreaDeduction,
+  PROTOCOL_FEATURES.spacesReferenceCompoundArea, PROTOCOL_FEATURES.spacesReferenceAreaCarryForward];
+
 /** This client's protocol: the release's features plus every gated record shape its kernel registered (it reads them). */
 export function clientProtocol(extra: readonly string[] = []): Protocol {
-  return { version: PROTOCOL_VERSION, features: [...new Set([...CLIENT_FEATURES, PROTOCOL_FEATURES.spacesReferenceMeasurements, PROTOCOL_FEATURES.spacesReferenceAreaCarryForward, ...gatedRecordFeatures(), ...extra])] };
+  return { version: PROTOCOL_VERSION, features: [...new Set([...CLIENT_FEATURES, ...REFERENCE_DRAWING_FEATURES, ...gatedRecordFeatures(), ...extra])] };
 }
 
 /** This server's protocol: the release's features plus every gated record shape its kernel registered (it stores and forwards them). */
 export function serverProtocol(extra: readonly string[] = []): Protocol {
-  return { version: PROTOCOL_VERSION, features: [...new Set([...SERVER_FEATURES, PROTOCOL_FEATURES.spacesReferenceMeasurements, PROTOCOL_FEATURES.spacesReferenceAreaCarryForward, ...gatedRecordFeatures(), ...extra])] };
+  return { version: PROTOCOL_VERSION, features: [...new Set([...SERVER_FEATURES, ...REFERENCE_DRAWING_FEATURES, ...gatedRecordFeatures(), ...extra])] };
 }

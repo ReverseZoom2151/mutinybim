@@ -234,6 +234,27 @@ export interface ReferenceCarryForwardReceipt {
   readonly previousQuantity: import("@permitzip/bim-units").Measure;
 }
 
+/** A simple outer outline and its wholly interior holes in page points, y up. */
+export interface ReferenceAreaRegion {
+  readonly points: readonly Vec2[];
+  readonly deductions: readonly (readonly Vec2[])[];
+}
+
+export interface MeasuredReferenceAreaRegion {
+  readonly points: readonly Vec2[];
+  readonly gross: import("@permitzip/bim-units").Measure;
+  readonly excluded: import("@permitzip/bim-units").Measure;
+  readonly net: import("@permitzip/bim-units").Measure;
+  readonly deductions: readonly { readonly points: readonly Vec2[]; readonly excluded: import("@permitzip/bim-units").Measure }[];
+}
+
+export interface ReferenceCompoundArea {
+  readonly gross: import("@permitzip/bim-units").Measure;
+  readonly excluded: import("@permitzip/bim-units").Measure;
+  readonly net: import("@permitzip/bim-units").Measure;
+  readonly regions: readonly MeasuredReferenceAreaRegion[];
+}
+
 /** Separate evidence, not native model quantities. Page coordinates are points with y up. */
 export interface ReferenceMeasurement {
   readonly id: string;
@@ -244,6 +265,14 @@ export interface ReferenceMeasurement {
   readonly kind: ReferenceMeasurementKind;
   readonly points: readonly Vec2[];
   readonly quantity: import("@permitzip/bim-units").Measure;
+  /** One explicitly drawn interior hole. In this case quantity is the net area. */
+  readonly deduction?: {
+    readonly points: readonly Vec2[];
+    readonly gross: import("@permitzip/bim-units").Measure;
+    readonly excluded: import("@permitzip/bim-units").Measure;
+  };
+  /** All explicitly drawn regions and deductions on the same calibrated PDF page. Quantity is their net area. */
+  readonly compoundArea?: ReferenceCompoundArea;
   readonly review: ReferenceMeasurementReview;
   readonly reviewNote?: string;
   readonly carriedFrom?: ReferenceCarryForwardReceipt;

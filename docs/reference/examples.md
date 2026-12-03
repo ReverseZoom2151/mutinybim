@@ -4,6 +4,83 @@
 
 Whole scripts that each build something complete. Copy the closest one and change it.
 
+## Calibrated PDF area across two separate regions
+
+One calibrated synthetic PDF with two separate regions and three deductions. The audit keeps the outlines and the 18 m² gross, 2 m² deducted, and 16 m² net area.
+
+Run it: `npm run example -- pdf-compound-area`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/pdf-compound-area.ts`](../../packages/bim-script/examples/pdf-compound-area.ts).
+
+```ts
+/** A synthetic 16 m² net area across two regions on a single calibrated PDF page. */
+import { building, defineScript, documents, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const levelId = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+    const underlayId = ctx.id("reference");
+    const expectedDigest = "sha256:" + "3".repeat(64);
+    const box = (x: number, y: number, w: number, h: number) => [{ x, y }, { x: x + w, y }, { x: x + w, y: y + h }, { x, y: y + h }];
+    ctx.label("PDF area: 18 m² gross, 2 m² deducted, 16 m² net");
+    ctx.edit({
+      type: "place_underlay", underlayId, levelId, opacityPct: 0,
+      source: { format: "pdf", provider: "example.synthetic", ref: "reference-compound", name: "Synthetic separated floors", page: 1, sourceDigest: expectedDigest },
+    });
+    ctx.edit({
+      type: "calibrate_underlay", underlayId, expectedDigest,
+      calibration: { method: "two_points", a: { x: 10, y: 10 }, b: { x: 50, y: 10 }, distanceMm: 4000 },
+    });
+    documents.recordReferenceMeasurement(ctx, {
+      underlayId, expectedDigest, expectedMmPerUnit: 100, pageSize: { x: 100, y: 80 },
+      label: "Net floor area", kind: "area", points: box(10, 10, 40, 30),
+      compoundArea: {
+        primaryDeductions: [box(20, 20, 10, 10), box(35, 20, 5, 10)],
+        additionalRegions: [{ points: box(65, 10, 30, 20), deductions: [box(70, 15, 10, 5)] }],
+      },
+    });
+  },
+});
+```
+
+## Calibrated PDF area with one explicit deduction
+
+One calibrated synthetic PDF area with a separately traced opening. The review row records the gross, deduction and net area with both outlines.
+
+Run it: `npm run example -- pdf-area-deduction`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/pdf-area-deduction.ts`](../../packages/bim-script/examples/pdf-area-deduction.ts).
+
+```ts
+/** A verified synthetic PDF area and one inner opening, not a way to verify a live file from a script. */
+import { building, defineScript, documents, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const levelId = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+    const underlayId = ctx.id("reference");
+    const expectedDigest = "sha256:" + "2".repeat(64);
+    ctx.label("PDF area: 12 m² less an explicit 1 m² opening");
+    ctx.edit({
+      type: "place_underlay", underlayId, levelId, opacityPct: 0,
+      source: { format: "pdf", provider: "example.synthetic", ref: "reference-deduction", name: "Synthetic floor opening", page: 1, sourceDigest: expectedDigest },
+    });
+    ctx.edit({
+      type: "calibrate_underlay", underlayId, expectedDigest,
+      calibration: { method: "two_points", a: { x: 10, y: 10 }, b: { x: 50, y: 10 }, distanceMm: 4000 },
+    });
+    documents.recordReferenceMeasurement(ctx, {
+      underlayId, expectedDigest, expectedMmPerUnit: 100, pageSize: { x: 100, y: 80 },
+      label: "Floor minus opening", kind: "area",
+      points: [{ x: 10, y: 10 }, { x: 50, y: 10 }, { x: 50, y: 40 }, { x: 10, y: 40 }],
+      deductionPoints: [{ x: 20, y: 20 }, { x: 30, y: 20 }, { x: 30, y: 30 }, { x: 20, y: 30 }],
+    });
+  },
+});
+```
+
 ## Quantity handoff with PDF reference evidence
 
 A model wall, a takeoff schedule and count, length and area from a synthetic calibrated PDF page. The length is reviewed and the other measurements stay pending.
