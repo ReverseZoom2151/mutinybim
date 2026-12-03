@@ -77,8 +77,8 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   },
   {
     name: "export-3d-object",
-    title: "Export 3D (GLB & OBJ)",
-    builds: "A packaged air handler placed in a room, with fine-detail GLB and OBJ exports of the isolated unit (centered) and full room.",
+    title: "Export 3D",
+    builds: "Air handler in a room with fine GLB/OBJ exports (isolated unit + room).",
     topics: ["export", "export 3d", "3d export", "exportmodel", "3d", "glb", "gltf", "obj", "stl", "sketchup", "blender", "rhino", "cad", "mesh", "part"],
   },
 ];

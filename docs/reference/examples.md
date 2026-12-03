@@ -1875,9 +1875,9 @@ export default defineScript({
 });
 ```
 
-## Export 3D (GLB & OBJ)
+## Export 3D
 
-A packaged air handler placed in a room, with fine-detail GLB and OBJ exports of the isolated unit (centered) and full room.
+Air handler in a room with fine GLB/OBJ exports (isolated unit + room).
 
 Run it: `npm run example -- export-3d-object`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/export-3d-object.ts`](../../packages/bim-script/examples/export-3d-object.ts).
 

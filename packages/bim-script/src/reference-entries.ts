@@ -2649,9 +2649,9 @@ export const KIT_RECIPES: readonly KitRecipe[] = [
     example: layout(`    const part = parts.part("Water Heater", { type: "50 gal", category: "mechanical_equipment" });\n    part.cylinder({ diameter: units.in(22), length: units.in(58), axis: "z" });\n    ctx.edit({ type: "save_part_types", label: "Water heater type", types: [{ typeId: "example.wh.50", definition: part.build() }] });\n    const wh = equipment.place(ctx, { level: "L1", type: "example.wh.50", at: { x: units.ft(6), y: units.ft(6) }, mark: "WH-1" });\n    const detId = ctx.decisions.record({ subject: { kind: "element", id: wh.id }, key: "sizing_basis", value: "50 gal electric", title: "WH-1 capacity basis", reasoning: "Sized for fixture peak demand.", publicNote: "50 gal electric basis per fixture demand.", privateNote: "Internal QA: confirm submittal clearance.", decidedBy: "K. Engineer, PE", confidence: "high" });\n    ctx.note({ publicNote: "Placed WH-1 and recorded initial sizing basis.", privateNote: "Internal QA: follow up on electrical feed." });\n    ctx.report("Provenance", { detId, whyCount: ctx.decisions.why(wh.id).storybook.length, linkedDetails: documents.linkedDetails(ctx, wh.id) });\n    ctx.label("Place WH-1 with decision provenance");`, '{ levels: true, kinds: ["part", "determination", "view", "sheet", "viewport"] }'),
   },
   {
-    name: "Export 3D (GLB, OBJ, STL, IFC)",
+    name: "Export 3D",
     task: "export 3d",
-    summary: "Export one part, a part type, a level, or the whole model to GLB, OBJ, STL, or IFC.",
+    summary: "Export a part, type, level, or model to GLB/OBJ/STL/IFC.",
     steps: [
       "Read the elements you want to export (`reads: { levels: true, kinds: [\"part\", \"part_type\"] }` or `kinds: \"all\"` for a full-building export).",
       "Call `documents.exportModel(ctx, { format: \"glb\", scope: { elements: [\"RTU-1\"] }, detail: \"fine\" })` — `scope.elements` accepts element IDs, part type IDs, or part marks, and single-object exports automatically center at `(0, 0, 0)` resting on the ground plane.",
