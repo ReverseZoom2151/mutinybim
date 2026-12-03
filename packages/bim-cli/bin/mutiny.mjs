@@ -4,7 +4,7 @@
 // and `npm run example` run them: run only scripts you trust. Nothing here is a
 // sealed runner for other people's scripts.
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, open, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { doctorReport, runtimeCheck } from "./doctor-report.mjs";
@@ -25,10 +25,10 @@ async function doctor(args) {
     try {
       const { register } = await import("tsx/esm/api");
       register();
-      const { inspectLocalInstall } = await import(new URL("../src/doctor.ts", import.meta.url).href);
+      const { inspectLocalInstall, MAX_DOCTOR_MODEL_BYTES } = await import(new URL("../src/doctor.ts", import.meta.url).href);
       // Check the main CLI, too, not just the doctor's imports.
       await import(new URL("../src/cli.ts", import.meta.url).href);
-      checks = await inspectLocalInstall(readOptional, files[0]);
+      checks = await inspectLocalInstall((file) => readDoctorFile(file, MAX_DOCTOR_MODEL_BYTES), files[0]);
     } catch {
       checks = [
         { id: "cli", status: "failed", message: "The local CLI dependencies could not load. Reinstall the workspace dependencies or the CLI package and its peers." },
@@ -86,6 +86,29 @@ async function readOptional(file) {
     if (err && (err.code === "ENOENT" || err.code === "EISDIR")) return null;
     throw err;
   }
+}
+/** Bound the read of both the selected model and the local writer's previous-save sidecar. */
+async function readDoctorFile(file, limit) {
+  let handle;
+  try { handle = await open(file, "r"); }
+  catch (err) {
+    if (err?.code === "ENOENT" || err?.code === "EISDIR") return null;
+    throw err;
+  }
+  try {
+    const info = await handle.stat();
+    if (!info.isFile()) return null;
+    if (info.size > limit) throw new RangeError("model inspection byte limit");
+    const bytes = new Uint8Array(info.size + 1);
+    let size = 0;
+    while (size < bytes.length) {
+      const { bytesRead } = await handle.read(bytes, size, bytes.length - size, size);
+      if (bytesRead === 0) break;
+      size += bytesRead;
+    }
+    if (size !== info.size) throw new Error("model changed while it was read");
+    return bytes.subarray(0, size);
+  } finally { await handle.close(); }
 }
 process.exitCode = await main();
 // The tool server and the script runner leave handles open; the command is done.

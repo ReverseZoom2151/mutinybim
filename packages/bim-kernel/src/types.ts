@@ -577,7 +577,7 @@ const SETTING_KEYS = ["minStraightMm", "tapEndClearanceMm", "minTapSpacingMm", "
  * an undefined tolerance then fails, and each drag refused as "pulled back
  * past the elbow". Throws when the value isn't settings at all.
  */
-export function readModelSettings(raw: unknown): ModelSettings {
+export function readModelSettings(raw: unknown, warn: (message: string, details: object) => void = console.error): ModelSettings {
   let value: unknown = raw;
   if (typeof value === "string") {
     try {
@@ -593,8 +593,8 @@ export function readModelSettings(raw: unknown): ModelSettings {
     if (typeof v !== "number" || !Number.isFinite(v) || v < 0) throw new Error(`Model setting ${key} must be a number of mm, got ${JSON.stringify(v)}`);
     out[key] = v;
   }
-  const packs = readPackPins((value as Record<string, unknown>).packs);
-  const requirementsSources = readRequirementsSourcePins((value as Record<string, unknown>).requirementsSources);
+  const packs = readStoredPackPins((value as Record<string, unknown>).packs, warn);
+  const requirementsSources = readRequirementsSourcePins((value as Record<string, unknown>).requirementsSources, warn);
   const rawStrictProvenance = (value as Record<string, unknown>).strictProvenance;
   const strictProvenance = typeof rawStrictProvenance === "boolean" ? rawStrictProvenance : undefined;
   const rawUnitSystem = (value as Record<string, unknown>).unitSystem;
@@ -609,17 +609,12 @@ export function readModelSettings(raw: unknown): ModelSettings {
 }
 
 /** Stored requirements-source pins, kept for sources this host lacks; a malformed list is reported and dropped, never half-read. */
-function readRequirementsSourcePins(raw: unknown): readonly RequirementsSourcePin[] | undefined {
+function readRequirementsSourcePins(raw: unknown, warn: (message: string, details: object) => void): readonly RequirementsSourcePin[] | undefined {
   if (raw === undefined) return undefined;
   const valid = Array.isArray(raw) && raw.every((p: unknown) => typeof p === "object" && p !== null && typeof (p as { discipline?: unknown }).discipline === "string" && Array.isArray((p as { sources?: unknown }).sources) && ((p as { sources: unknown[] }).sources).every((s) => typeof s === "string"));
   if (!valid) {
-    console.error("[bim-kernel] model settings `requirementsSources` is not a list of { discipline, sources }; ignoring it", { requirementsSources: raw });
+    warn("[bim-kernel] model settings `requirementsSources` is not a list of { discipline, sources }; ignoring it", { requirementsSources: raw });
     return undefined;
   }
   return (raw as readonly { discipline: string; sources: readonly string[] }[]).map((p) => ({ discipline: p.discipline, sources: [...p.sources] }));
-}
-
-/** Stored pack pins, kept for packs this release lacks, with their digest and trust tier (round 11 A11); one unreadable pin is reported and left out. */
-function readPackPins(raw: unknown): readonly PackPin[] | undefined {
-  return readStoredPackPins(raw);
 }

@@ -106,17 +106,17 @@ export function readStoredPackPin(value: unknown): PinRead {
  * reported and dropped (`undefined`); a single unreadable pin is reported and
  * left out, never half-read.
  */
-export function readStoredPackPins(raw: unknown): readonly PackPin[] | undefined {
+export function readStoredPackPins(raw: unknown, warn: (message: string, details: object) => void = console.error): readonly PackPin[] | undefined {
   if (raw === undefined) return undefined;
   if (!Array.isArray(raw)) {
-    console.error("[bim-kernel/packs] model settings `packs` is not a list of pins; ignoring it", { packs: raw });
+    warn("[bim-kernel/packs] model settings `packs` is not a list of pins; ignoring it", { packs: raw });
     return undefined;
   }
   const out: PackPin[] = [];
   for (const value of raw) {
     const read = readStoredPackPin(value);
     if (!read.ok) {
-      console.error("[bim-kernel/packs] an add-on pin can't be read; leaving it out", { reason: read.reason, pin: value });
+      warn("[bim-kernel/packs] an add-on pin can't be read; leaving it out", { reason: read.reason, pin: value });
       continue;
     }
     out.push(read.pin);
