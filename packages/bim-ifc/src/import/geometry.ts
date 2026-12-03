@@ -56,9 +56,14 @@ export interface ShapeReading {
   holed?: boolean;
 }
 
+function tripleOfNumbers(token: StepToken | undefined): token is { readonly kind: "list"; readonly items: readonly Extract<StepToken, { kind: "number" }>[] } {
+  return token?.kind === "list" && token.items.length === 3 && token.items.every((v) => v.kind === "number" && Number.isFinite(v.value));
+}
+
 /** Reads entity graph geometry in file units times `scale` (mm per file unit). */
 export class GeometryReader {
   private readonly placements = new Map<number, Frame>();
+  private readonly measuredPlacements = new Map<number, boolean>();
 
   constructor(
     private readonly file: StepFile,
@@ -119,6 +124,31 @@ export class GeometryReader {
     const world = compose(rel, this.axis2(e.args[1]));
     this.placements.set(e.id, world);
     return world;
+  }
+
+  /** Evidence only: do not attest a centre if reading the placement could have substituted an identity or default frame. */
+  readsLocalPlacement(t: StepToken | undefined): boolean {
+    const local = this.entity(t);
+    if (local?.type !== "IFCLOCALPLACEMENT") return false;
+    const measured = this.measuredPlacements.get(local.id);
+    if (measured !== undefined) return measured;
+    this.measuredPlacements.set(local.id, false);
+    const axis = this.entity(local.args[1]);
+    if (axis?.type !== "IFCAXIS2PLACEMENT3D" || axis.args.length !== 3) return false;
+    const point = this.entity(axis.args[0]);
+    if (point?.type !== "IFCCARTESIANPOINT" || !tripleOfNumbers(point.args[0])) return false;
+    for (const dir of axis.args.slice(1)) {
+      if (dir.kind === "null") continue;
+      const direction = this.entity(dir);
+      const ratios = direction?.args[0];
+      if (direction?.type !== "IFCDIRECTION" || !tripleOfNumbers(ratios) || !ratios.items.some((v) => v.value !== 0)) return false;
+    }
+    const z = this.direction(axis.args[1], { x: 0, y: 0, z: 1 });
+    const x = this.direction(axis.args[2], Math.abs(z.x) > 0.9 ? { x: 0, y: 1, z: 0 } : { x: 1, y: 0, z: 0 });
+    if (Math.abs(dot(x, z)) > 1 - 1e-12) return false;
+    const placed = local.args[0]?.kind === "null" || this.readsLocalPlacement(local.args[0]);
+    this.measuredPlacements.set(local.id, placed);
+    return placed;
   }
 
   /** Read a product's (or a type's) representation items under `frame`. */

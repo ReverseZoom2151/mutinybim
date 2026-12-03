@@ -13,7 +13,9 @@
  */
 import { IMPORT_SERVER_ONLY_REFUSAL, executeCommand, type Actor, type ModelState } from "@permitzip/bim-kernel";
 import { InMemoryBranchHost } from "@permitzip/bim-sync";
-import { readIfcSource } from "@permitzip/bim-ifc";
+import { exportIfc, readIfcSource, readStep } from "@permitzip/bim-ifc";
+import { twoLevels } from "../../../../packages/bim-kernel/__tests__/a13a-fixtures";
+import { ofType, ref } from "../../../../packages/bim-ifc/__tests__/a13a-ifc-support";
 import { architectureAndStructure, hostModel, IfcText } from "../../../../packages/bim-ifc/__tests__/i9-fixtures";
 import { ImportService, InMemoryImportRuns, landImportOnBranch, proposalOwnerCanWrite, type ImportLandDeps, type RunningConvert } from "../import";
 
@@ -140,6 +142,66 @@ describe("i9-import-on-branch", () => {
       fieldChecks: [expect.objectContaining({ label: "Wall thickness", outcome: "changed", sourceValue: { kind: "length", unit: "mm", value: 200.04 }, branchValue: { kind: "length", unit: "mm", value: 200 } })],
     });
   });
+});
+
+it.each(["untouched", "turned-window", "offset", "ambiguous", "unread-placement", "no-host"] as const)("checks opening centres and host separately against the landed branch (%s)", async (variant) => {
+  const turned = variant === "turned-window";
+  const expected = turned ? { x: 0, y: 1500 } : { x: 1500, y: 0 };
+  const native = twoLevels("opening-fidelity");
+  native.ok({ type: "create_element", elementId: "w1", levelId: "L1", kind: "wall", size: { thicknessMm: 200, heightMm: 3000 }, placement: { kind: "line", start: { x: 0, y: 0 }, end: turned ? { x: 0, y: 6000 } : { x: 6000, y: 0 } } });
+  native.ok({ type: "create_hosted", elementId: "fill1", kind: "opening", openingType: turned ? "window" : "door", mark: "O-1", hostId: "w1", s: 1500, side: 1, size: { widthMm: 900, heightMm: 1200 } });
+  const exported = exportIfc({ model: native.head, project: { id: "opening-fidelity", name: "Synthetic opening" }, timeStamp: "2026-11-25T00:00:00" });
+  const file = readStep(exported.text);
+  const [opening] = ofType(file, turned ? "IFCWINDOW" : "IFCDOOR");
+  const [fill] = ofType(file, "IFCRELFILLSELEMENT");
+  if (!opening || !fill) throw new Error("the fixture must export the filler and its relationship");
+  const placement = file.entities.get(ref(opening, 5));
+  const axis = placement && file.entities.get(ref(placement, 1));
+  if (!axis || !placement) throw new Error("the fixture must export the opening's placement");
+  const wallGuid = exported.report.globalIds.w1;
+  const openingGuid = exported.report.globalIds.fill1;
+  const rewrite = (id: number, replacement: string) => {
+    const line = new RegExp(`^#${id}=.*;\r?$`, "m");
+    if (!line.test(exported.text)) throw new Error(`no STEP row #${id}`);
+    return exported.text.replace(line, () => replacement);
+  };
+  const text = variant === "offset" ? rewrite(ref(axis, 0), `#${ref(axis, 0)}=IFCCARTESIANPOINT((1500.,50.,0.));`)
+    : variant === "ambiguous" ? rewrite(fill.id, `#${fill.id}=IFCRELFILLSELEMENT('0000000000000000000001',$,$,$,#${ref(fill, 4)},#${opening.id});\n#999999=IFCRELFILLSELEMENT('0000000000000000000002',$,$,$,#${ref(fill, 4)},#${opening.id});`)
+    : variant === "unread-placement" ? rewrite(placement.id, `#${placement.id}=IFCLOCALPLACEMENT(#999999,#${axis.id});`)
+    : variant === "no-host" ? rewrite(fill.id, "")
+    : exported.text;
+  const opts = { sourceId: "ver-opening", label: "Synthetic opening", disciplines: ["architecture"] };
+  const measured = readIfcSource(text, { ...opts, collectObjectEvidence: true });
+  const ordinaryOpening = readIfcSource(text, opts).products.find((p) => p.sourceId === openingGuid);
+  expect(ordinaryOpening).toBeDefined();
+  expect(ordinaryOpening).not.toHaveProperty("verifiedOpeningHostId");
+  expect(ordinaryOpening).not.toHaveProperty("measuredOpeningPlacement");
+  const host = await InMemoryBranchHost.start(main());
+  const starting = await host.main.store.head();
+  const result = await landImportOnBranch(depsFor(host), { main: starting, source: measured, referenceId: "ref-opening", sourceKey: "v1", branchName: "Proposal: opening", actor: rao });
+  expect(result.status).toBe("done");
+  if (result.status !== "done") throw new Error("no proposal");
+  const row = result.report.objectEvidence?.rows.find((item) => item.sourceId === openingGuid);
+  expect((await host.main.store.head()).revision).toBe(starting.revision);
+  if (variant === "no-host") {
+    expect(row).toMatchObject({ outcome: "linked", reason: "the file doesn't say which wall it is in" });
+    expect(row).not.toHaveProperty("fieldChecks");
+    return;
+  }
+  if (row?.outcome !== "converted") throw new Error("expected a converted opening");
+  const mm = (value: number) => ({ kind: "length", unit: "mm", value });
+  const guid = { kind: "global-id", value: wallGuid };
+  const branch = await host.open(result.branch.modelId);
+  const onBranch = (await branch?.store.head())?.elements[row.elementId];
+  expect(onBranch).toMatchObject({ kind: "opening", position: expected, provenance: { ifcGlobalId: openingGuid } });
+  const wall = result.report.objectEvidence?.rows.find((item) => item.sourceId === wallGuid);
+  if (wall?.outcome !== "converted") throw new Error("expected a converted wall");
+  expect(onBranch).toHaveProperty("hostId", wall.elementId);
+  expect(row.fieldChecks).toEqual([
+    expect.objectContaining({ label: "Host wall", outcome: variant === "ambiguous" ? "unread" : "preserved", sourceValue: variant === "ambiguous" ? null : guid, branchValue: guid }),
+    expect.objectContaining({ label: "Plan centre X", outcome: variant === "unread-placement" ? "unread" : "preserved", sourceValue: variant === "unread-placement" ? null : mm(expected.x), branchValue: mm(expected.x) }),
+    expect.objectContaining({ label: "Plan centre Y", outcome: variant === "unread-placement" ? "unread" : variant === "offset" ? "changed" : "preserved", sourceValue: variant === "unread-placement" ? null : mm(variant === "offset" ? 50 : expected.y), branchValue: mm(expected.y) }),
+  ]);
 });
 
 describe("i9-import-is-server-only", () => {
