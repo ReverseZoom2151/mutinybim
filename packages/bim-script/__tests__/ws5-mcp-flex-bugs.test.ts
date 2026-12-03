@@ -991,12 +991,14 @@ describe("WS-5 (#209): 7 live MCP flex bugs + configurable code rules", () => {
     });
     const { output: out1, model: afterNote1 } = await execScript(strictModel, withNoteScript);
     expect(out1.kind).toBe("edits");
-    expect(JSON.stringify(out1)).not.toContain("PRIVATE-SCRIPT-NOTE");
+    if (out1.kind === "edits") expect(out1.publicNote).not.toContain("PRIVATE-SCRIPT-NOTE");
     const changeNotes = elementsOfKind(afterNote1.elements, "determination").filter(
       (d) => d.determination.key === "script.change_note",
     );
     expect(changeNotes.length).toBeGreaterThanOrEqual(2);
     expect(changeNotes.some((d) => d.determination.publicNote?.includes("breakroom"))).toBe(true);
+    // #275: the private note is saved with the change note in the model.
+    expect(changeNotes.some((d) => d.determination.privateNote === "PRIVATE-SCRIPT-NOTE")).toBe(true);
 
     // 5. Follow-up script on the SAME DCW system MUST NOT be deadlocked by the advisory `script.change_note`
     const followUpScript = defineScript({

@@ -94,7 +94,7 @@ export const pipeSystemCalc = defineCalc({
   run: (input, ctx) => {
     const report = ctx.model ? pipeSystemReport(ctx.model, input.system_id, { hint: input.element_id }) : null;
     if (!report) return { values: [], steps: [], issues: [{ severity: "error", message: `No system ${input.system_id} in this model.`, cite: [] }], detail: null };
-    const issues: CalcIssue[] = [...(report.kind === "not_calculated" ? [{ severity: "error" as const, message: report.reason, cite: [] }] : []), ...report.warnings.map((w): CalcIssue => ({ severity: "warning", message: w.message, cite: [] }))];
+    const issues: CalcIssue[] = [...(report.kind === "not_calculated" ? [{ severity: "error" as const, message: report.reason, cite: [] }] : []), ...report.warnings.map((w): CalcIssue => ({ severity: "warning", message: w.message, cite: [], ...(w.elementId ? { elementIds: [w.elementId] } : {}) }))];
     return { values: summary(report), steps: report.basis.map((b) => ({ label: "Basis", detail: b, cite: [] })), issues, detail: report };
   },
 });

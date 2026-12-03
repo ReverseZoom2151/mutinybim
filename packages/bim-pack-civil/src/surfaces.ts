@@ -1,6 +1,7 @@
 import { qty, to, unitAllowed, type Quantity, type UnitFor } from "@permitzip/bim-units";
-import type { BimElement, ElementId, ElementKindItem, KindSolidShape, PlanGraphic, Tilt, Vec2 } from "@permitzip/bim-kernel";
+import type { BimElement, ElementId, ElementKindItem, KindSolidShape, PlanGraphic, SurfaceBoundsMm, SurfaceEvaluator, SurfaceSlope, Tilt, Vec2 } from "@permitzip/bim-kernel";
 import { CIVIL_CLASS } from "./ids";
+import { extractGradingContours } from "./contours";
 
 /**
  * A grading TIN owned by the civil add-on.
@@ -264,8 +265,6 @@ function centroidMm(el: BimElement): Vec2 | null {
   return gradingSurfaceStats(decoded.surface)?.centroidMm ?? null;
 }
 
-/** Max triangles turned into individual 3D prism solids (keeps large 8k-face TINs responsive in WebGL). */
-const MAX_SOLID_FACES = 320;
 const TERRAIN_BASE_DEPTH_MM = 300;
 const DEGENERATE_AREA_MM2 = 1;
 
@@ -287,9 +286,12 @@ function trianglePlane(a: PointMm, b: PointMm, c: PointMm): { readonly z1: numbe
 }
 
 /**
- * The surface as one tilted prism per triangle, down to a flat base below its lowest point.
- * `whole` (a file, not a view): every surface and every triangle. A view leaves out the existing
- * surface when a proposed one is loaded, and any surface past `MAX_SOLID_FACES` triangles.
+ * The surface as a 3D solid. Interactive 3D views (`whole === false`) emit an
+ * indexed triangle mesh (`form: "mesh"`) so large site TINs render in WebGL
+ * without a per-prism face cap, hiding existing grade when a proposed one is
+ * loaded so they don't Z-fight. Export (`whole === true`) emits one closed
+ * tilted prism per triangle down to a flat base below the lowest point so IFC
+ * consumers receive closed watertight shells (and swept solids on level pads).
  */
 function gradingSolid(el: BimElement, elements: Readonly<Record<string, BimElement>>, whole = false): KindSolidShape | null {
   const decoded = decodeGradingRecord(el);
@@ -304,81 +306,166 @@ function gradingSolid(el: BimElement, elements: Readonly<Record<string, BimEleme
     });
     if (hasProposed) return null;
   }
-  if (surface.faces.length > MAX_SOLID_FACES && !whole) return null;
   const pts = surfacePointsMm(surface);
-  let minZ = Infinity;
-  for (const p of pts) if (p.z < minZ) minZ = p.z;
-  if (!Number.isFinite(minZ)) return null;
-  const z0 = minZ - TERRAIN_BASE_DEPTH_MM;
-  const blocks: { readonly outline: readonly Vec2[]; readonly z0: number; readonly z1: number; readonly tilt1: Tilt }[] = [];
+  if (pts.length === 0 || surface.faces.length === 0) return null;
+  if (whole) {
+    let minZ = Infinity;
+    for (const p of pts) if (p.z < minZ) minZ = p.z;
+    if (!Number.isFinite(minZ)) return null;
+    const z0 = minZ - TERRAIN_BASE_DEPTH_MM;
+    const blocks: { readonly outline: readonly Vec2[]; readonly z0: number; readonly z1: number; readonly tilt1: Tilt }[] = [];
+    for (const f of surface.faces) {
+      const a = pts[f.a];
+      const b = pts[f.b];
+      const c = pts[f.c];
+      if (!a || !b || !c) continue;
+      const plane = trianglePlane(a, b, c);
+      if (!plane) continue;
+      blocks.push({
+        outline: [{ x: a.x, y: a.y }, { x: b.x, y: b.y }, { x: c.x, y: c.y }],
+        z0,
+        z1: plane.z1,
+        tilt1: plane.tilt1,
+      });
+    }
+    if (blocks.length === 0) return null;
+    return { form: "prisms", blocks, category: "structure", role: "architecture" };
+  }
+  const positionsMm: number[] = [];
+  for (const p of pts) positionsMm.push(p.x, p.y, p.z);
+  const indices: number[] = [];
   for (const f of surface.faces) {
     const a = pts[f.a];
     const b = pts[f.b];
     const c = pts[f.c];
     if (!a || !b || !c) continue;
-    const plane = trianglePlane(a, b, c);
-    if (!plane) continue;
-    blocks.push({
-      outline: [{ x: a.x, y: a.y }, { x: b.x, y: b.y }, { x: c.x, y: c.y }],
-      z0,
-      z1: plane.z1,
-      tilt1: plane.tilt1,
-    });
+    const det = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+    if (Math.abs(det) <= DEGENERATE_AREA_MM2) continue;
+    // Counter-clockwise winding in XY so surface normals point upward (+Z).
+    if (det > 0) indices.push(f.a, f.b, f.c);
+    else indices.push(f.a, f.c, f.b);
   }
-  if (blocks.length === 0) return null;
-  return { form: "prisms", blocks, category: "structure", role: "architecture" };
+  if (indices.length === 0) return null;
+  return { form: "mesh", positionsMm, indices, category: "structure", role: "architecture" };
 }
 
-function boundaryEdges(pts: readonly PointMm[], faces: readonly TinFace[]): readonly [Vec2, Vec2][] {
-  const counts = new Map<string, { readonly a: number; readonly b: number; count: number }>();
-  const addEdge = (u: number, v: number) => {
-    const lo = Math.min(u, v);
-    const hi = Math.max(u, v);
-    const key = `${lo}:${hi}`;
-    const hit = counts.get(key);
-    if (hit) hit.count += 1;
-    else counts.set(key, { a: lo, b: hi, count: 1 });
-  };
-  for (const f of faces) {
-    addEdge(f.a, f.b);
-    addEdge(f.b, f.c);
-    addEdge(f.c, f.a);
-  }
-  const out: [Vec2, Vec2][] = [];
-  for (const e of counts.values()) {
-    if (e.count !== 1) continue;
-    const a = pts[e.a];
-    const b = pts[e.b];
-    if (a && b) out.push([{ x: a.x, y: a.y }, { x: b.x, y: b.y }]);
-  }
-  return out;
+interface IndexedTinTri {
+  readonly ax: number;
+  readonly ay: number;
+  readonly az: number;
+  readonly bx: number;
+  readonly by: number;
+  readonly bz: number;
+  readonly cx: number;
+  readonly cy: number;
+  readonly cz: number;
+  readonly det: number;
+  readonly riseX: number;
+  readonly riseY: number;
+  readonly minX: number;
+  readonly minY: number;
+  readonly maxX: number;
+  readonly maxY: number;
 }
 
-function contourSegments(pts: readonly PointMm[], faces: readonly TinFace[], zLevel: number): readonly [Vec2, Vec2][] {
-  const out: [Vec2, Vec2][] = [];
-  const interp = (p: PointMm, q: PointMm): Vec2 | null => {
-    const dp = p.z - zLevel;
-    const dq = q.z - zLevel;
-    if ((dp > 0 && dq > 0) || (dp < 0 && dq < 0)) return null;
-    const denom = q.z - p.z;
-    if (Math.abs(denom) < 1e-6) return null;
-    const t = (zLevel - p.z) / denom;
-    if (t < 0 || t > 1) return null;
-    return { x: p.x + t * (q.x - p.x), y: p.y + t * (q.y - p.y) };
-  };
-  for (const f of faces) {
+/**
+ * Spatially-indexed `SurfaceEvaluator` for a `civil.grading_surface` TIN:
+ * answers `elevationAt(xMm, yMm)` and `slopeAt(xMm, yMm)` in O(1) average time
+ * via a uniform 2D triangle grid, powering kernel `querySurfaceElevation`,
+ * `sampleSurfaceAlongPath`, and `"terrain"` surface binding.
+ */
+export function gradingSurfaceQuery(el: BimElement): SurfaceEvaluator | null {
+  const decoded = decodeGradingRecord(el);
+  if (!decoded.ok) return null;
+  const pts = surfacePointsMm(decoded.surface);
+  if (pts.length === 0 || decoded.surface.faces.length === 0) return null;
+
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  const tris: IndexedTinTri[] = [];
+  for (const f of decoded.surface.faces) {
     const a = pts[f.a];
     const b = pts[f.b];
     const c = pts[f.c];
     if (!a || !b || !c) continue;
-    const hits: Vec2[] = [];
-    for (const [p, q] of [[a, b], [b, c], [c, a]] as const) {
-      const h = interp(p, q);
-      if (h && !hits.some((prev) => Math.hypot(prev.x - h.x, prev.y - h.y) < 1e-3)) hits.push(h);
-    }
-    if (hits.length === 2 && hits[0] && hits[1]) out.push([hits[0], hits[1]]);
+    const ux = b.x - a.x;
+    const uy = b.y - a.y;
+    const vx = c.x - a.x;
+    const vy = c.y - a.y;
+    const det = ux * vy - uy * vx;
+    if (Math.abs(det) <= DEGENERATE_AREA_MM2) continue;
+    const dz1 = b.z - a.z;
+    const dz2 = c.z - a.z;
+    const riseX = (dz1 * vy - dz2 * uy) / det;
+    const riseY = (ux * dz2 - vx * dz1) / det;
+    const tMinX = Math.min(a.x, b.x, c.x);
+    const tMinY = Math.min(a.y, b.y, c.y);
+    const tMaxX = Math.max(a.x, b.x, c.x);
+    const tMaxY = Math.max(a.y, b.y, c.y);
+    if (tMinX < minX) minX = tMinX;
+    if (tMinY < minY) minY = tMinY;
+    if (tMaxX > maxX) maxX = tMaxX;
+    if (tMaxY > maxY) maxY = tMaxY;
+    tris.push({ ax: a.x, ay: a.y, az: a.z, bx: b.x, by: b.y, bz: b.z, cx: c.x, cy: c.y, cz: c.z, det, riseX, riseY, minX: tMinX, minY: tMinY, maxX: tMaxX, maxY: tMaxY });
   }
-  return out;
+  if (tris.length === 0 || !Number.isFinite(minX)) return null;
+
+  const spanX = Math.max(1, maxX - minX);
+  const spanY = Math.max(1, maxY - minY);
+  const gridN = Math.max(1, Math.min(64, Math.ceil(Math.sqrt(tris.length))));
+  const cellW = spanX / gridN;
+  const cellH = spanY / gridN;
+  const cells = new Map<number, IndexedTinTri[]>();
+  const clampCell = (v: number): number => Math.max(0, Math.min(gridN - 1, v));
+  for (const t of tris) {
+    const ix0 = clampCell(Math.floor((t.minX - minX) / cellW));
+    const ix1 = clampCell(Math.floor((t.maxX - minX) / cellW));
+    const iy0 = clampCell(Math.floor((t.minY - minY) / cellH));
+    const iy1 = clampCell(Math.floor((t.maxY - minY) / cellH));
+    for (let ix = ix0; ix <= ix1; ix++) {
+      for (let iy = iy0; iy <= iy1; iy++) {
+        const key = iy * gridN + ix;
+        const bucket = cells.get(key);
+        if (bucket) bucket.push(t);
+        else cells.set(key, [t]);
+      }
+    }
+  }
+
+  const BARY_EPS = -1e-6;
+  const hitTriangle = (xMm: number, yMm: number): { readonly tri: IndexedTinTri; readonly zMm: number } | null => {
+    if (xMm < minX - 1e-3 || xMm > maxX + 1e-3 || yMm < minY - 1e-3 || yMm > maxY + 1e-3) return null;
+    const ix = clampCell(Math.floor((xMm - minX) / cellW));
+    const iy = clampCell(Math.floor((yMm - minY) / cellH));
+    const bucket = cells.get(iy * gridN + ix);
+    if (!bucket) return null;
+    for (const t of bucket) {
+      if (xMm < t.minX - 1e-3 || xMm > t.maxX + 1e-3 || yMm < t.minY - 1e-3 || yMm > t.maxY + 1e-3) continue;
+      const px = xMm - t.ax;
+      const py = yMm - t.ay;
+      const u = (px * (t.cy - t.ay) - py * (t.cx - t.ax)) / t.det;
+      const v = ((t.bx - t.ax) * py - (t.by - t.ay) * px) / t.det;
+      if (u >= BARY_EPS && v >= BARY_EPS && u + v <= 1 - BARY_EPS) {
+        const zMm = t.az + u * (t.bz - t.az) + v * (t.cz - t.az);
+        return { tri: t, zMm };
+      }
+    }
+    return null;
+  };
+
+  const bounds: SurfaceBoundsMm = { minX, minY, maxX, maxY };
+  return {
+    boundsMm: () => bounds,
+    elevationAt: (xMm, yMm) => hitTriangle(xMm, yMm)?.zMm ?? null,
+    slopeAt: (xMm, yMm): SurfaceSlope | null => {
+      const hit = hitTriangle(xMm, yMm);
+      if (!hit) return null;
+      const { riseX, riseY } = hit.tri;
+      return { riseX, riseY, magnitude: Math.hypot(riseX, riseY) };
+    },
+  };
 }
 
 function gradingPlanGraphics(el: BimElement, discipline: string | undefined, lookingUp: boolean): readonly PlanGraphic[] | null {
@@ -387,56 +474,7 @@ function gradingPlanGraphics(el: BimElement, discipline: string | undefined, loo
   if (discipline !== undefined && discipline !== "civil" && discipline !== "site") return [];
   const decoded = decodeGradingRecord(el);
   if (!decoded.ok) return null;
-  const surface = decoded.surface;
-  const pts = surfacePointsMm(surface);
-  const stats = gradingSurfaceStats(surface);
-  if (!stats) return null;
-
-  const isExisting = surface.role === "existing";
-  const graphics: PlanGraphic[] = [];
-  // Outer perimeter of the TIN
-  for (const [a, b] of boundaryEdges(pts, surface.faces)) {
-    graphics.push({
-      form: "line",
-      a,
-      b,
-      pen: isExisting ? "thin" : "medium",
-      ...(isExisting ? { dash: "dashed", tone: "halftone" as const } : {}),
-    });
-  }
-  // Exact triangle-plane elevation contours (1 ft interval for imperial surfaces, 0.5 m for metric)
-  const stepMm = surface.linearUnit === "ft" || surface.linearUnit === "in" ? 304.8 : 500;
-  const first = Math.ceil((stats.minElevationMm + 1) / stepMm) * stepMm;
-  const last = Math.floor((stats.maxElevationMm - 1) / stepMm) * stepMm;
-  const maxLines = 24;
-  let count = 0;
-  for (let z = first; z <= last + 1e-6 && count < maxLines; z += stepMm, count++) {
-    const segs = contourSegments(pts, surface.faces, z);
-    for (const [a, b] of segs) {
-      graphics.push({
-        form: "line",
-        a,
-        b,
-        pen: "thin",
-        ...(isExisting ? { dash: "dashed", tone: "halftone" as const } : {}),
-      });
-    }
-    const mid = segs[Math.floor(segs.length / 2)];
-    if (mid) {
-      const label = surface.linearUnit === "ft" || surface.linearUnit === "in"
-        ? `${isExisting ? "EG" : "FG"} ${(z / 304.8).toFixed(1)}'`
-        : `${isExisting ? "EG" : "FG"} ${(z / 1000).toFixed(2)}m`;
-      graphics.push({
-        form: "text",
-        at: { x: (mid[0].x + mid[1].x) / 2, y: (mid[0].y + mid[1].y) / 2 },
-        text: label,
-        heightMm: 1.7,
-        rotationDeg: 0,
-        anchor: "middle",
-      });
-    }
-  }
-  return graphics;
+  return extractGradingContours(decoded.surface);
 }
 
 function gradingBoundsOutline(el: BimElement): readonly Vec2[] | null {
@@ -505,4 +543,5 @@ export const GRADING_SURFACE_KIND_ROW: ElementKindItem = {
   },
   planGraphics: (el, ctx) => gradingPlanGraphics(el, ctx.discipline, ctx.lookingUp),
   solid: (el, ctx) => gradingSolid(el, ctx.elements, ctx.whole === true),
+  surfaceQuery: (el) => gradingSurfaceQuery(el),
 };

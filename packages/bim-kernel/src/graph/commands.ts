@@ -1,19 +1,22 @@
 import { z } from "zod";
 import { canonicalJson } from "../canonical";
-import { directTouchedIdsOf, finish, guard, refuse, type AuthoredWrite, type ExecuteResult } from "../command-core";
+import { directTouchedIdsOf, finish, guard, refuse, withReportingSettings, type AuthoredWrite, type ExecuteResult } from "../command-core";
 import { TrackedReader } from "../model";
 import { GLOBAL_PARTITION } from "../partition";
 import { draftElements, elementsOfKind } from "../store";
 import { asElementId, type BimElement, type ElementId, type ModelState } from "../types";
 import { checkRuleWords } from "./conformance";
-import { requirementById } from "./engine";
+import { anchorOfElementId, requirementById, requirementsAt, requirementsOf } from "./engine";
 import { nameOf } from "./names";
-import { decisionImpactsFor, STORYBOOK_CHANGE_NOTE_KEY } from "./queries";
-import { determinationsWritable, isDeterminationRecord, readRuleRecord, requirementStatesWritable, rulesWritable } from "./records";
+import { decisionImpactsFor, partsOfChangedTypes, STORYBOOK_CHANGE_NOTE_KEY } from "./queries";
+import { determinationsWritable, isDeterminationRecord, readRuleRecord, requirementStatesWritable, ruleRecordProblems, rulesWritable } from "./records";
 import { LOCAL_SOURCE_ID, localRuleElementId } from "./sources/local";
 import {
   KNOWN_DETERMINATION_CONFIDENCES,
   KNOWN_DETERMINATION_SUBJECTS,
+  KNOWN_REQUIREMENT_ANCHORS,
+  KNOWN_REQUIREMENT_COMPARES,
+  KNOWN_RULE_VERIFICATIONS,
   type DeterminationBody,
   type DeterminationElement,
   type RequirementStateBody,
@@ -38,6 +41,24 @@ import {
 const id = z.string().trim().min(1).max(200);
 const words = (max: number) => z.string().trim().min(1).max(max);
 const scalar = z.union([z.number().finite(), z.string().trim().max(400), z.boolean()]);
+
+const oneOf = (values: readonly string[]) => values.map((v) => `"${v}"`).join("|");
+
+/**
+ * What a local rule holds, as a TypeScript type, for the reference a script
+ * writer reads (`bim_script_reference({ command: "add_local_rule" })`): the
+ * command takes the rule as a free object, checked whole when it runs
+ * (`ruleRecordProblems`), so the schema alone would say only "object".
+ */
+const LOCAL_RULE_SHAPE =
+  "{ ruleId: string; title: string; summary: string (your own words); discipline: string; " +
+  "citation: { instrument: string; edition: string; section: string }; " +
+  "reads: string[] (input keys its formulas read; may be []); " +
+  `produces: { key: string; anchor: ${oneOf(KNOWN_REQUIREMENT_ANCHORS)}; value: string (a formula: "36", "{param.width}"); unit: string; compare: ${oneOf(KNOWN_REQUIREMENT_COMPARES)}; delivered?: string (an input key the model's value is read from) }[]; ` +
+  `verification: { status: ${oneOf(KNOWN_RULE_VERIFICATIONS)}; by?: string; at?: string; reason?: string }; ` +
+  "applies?: { jurisdiction?: string[]; editions?: string[]; occupancy?: string[]; spaceUses?: string[]; classes?: string[]; when?: string }; " +
+  "parameters?: { [name: string]: string | boolean | { value: number; unit: string } }; manual?: boolean; publicNote?: string; privateNote?: string; " +
+  "optional too: tables, relaxes, acceptedValues, appliesAt, ruleVersion }";
 const unitCode = z.string().trim().min(1).max(40);
 const isoDate = z.string().trim().min(4).max(40);
 
@@ -112,8 +133,8 @@ export const graphCommandSchemas = [
       at: isoDate.optional(),
     })
     .strict(),
-  z.object({ type: z.literal("add_local_rule"), rule: z.record(z.string(), z.unknown()) }).strict(),
-  z.object({ type: z.literal("edit_local_rule"), ruleId: id, rule: z.record(z.string(), z.unknown()) }).strict(),
+  z.object({ type: z.literal("add_local_rule"), rule: z.record(z.string(), z.unknown()).describe(`The rule: ${LOCAL_RULE_SHAPE}`) }).strict(),
+  z.object({ type: z.literal("edit_local_rule"), ruleId: id, rule: z.record(z.string(), z.unknown()).describe(`The whole rule as it should read, as add_local_rule takes it (its ruleId is the command's): ${LOCAL_RULE_SHAPE}`) }).strict(),
   z.object({ type: z.literal("delete_local_rules"), ruleIds: z.array(id).min(1).max(200) }).strict(),
   z.object({ type: z.literal("set_strict_provenance"), enabled: z.boolean() }).strict(),
 ] as const;
@@ -214,9 +235,10 @@ function recordDetermination(model: ModelState, c: Extract<GraphCommand, { type:
   const rid = asElementId(c.determinationId);
   if (existing(e, rid)) refuse("already_exists", `${c.determinationId} already exists; choose a new id for the determination`, [rid]);
   const subject = subjectOf(e, c.subject);
+  const where = subject.id ? nameOf(existing(e, asElementId(subject.id)), subject.id) : "the model";
+  guardDecisionThatOverrides(model, subject, c.key, c.reasoning, where);
   const d = determinationRecord(rid, bodyOf(subject, c.key, c, c.status ?? "recorded"));
   put(e, d, "determination");
-  const where = subject.id ? nameOf(existing(e, asElementId(subject.id)), subject.id) : "the model";
   e.summary.push(`Recorded ${c.key.replace(/[._]/g, " ")} for ${where}`);
   return done(e);
 }
@@ -231,11 +253,70 @@ function supersedeDetermination(model: ModelState, c: Extract<GraphCommand, { ty
   if (old.determination.status === "superseded") refuse("invalid_value", `${c.determinationId} was already replaced; supersede the one in force instead`, [oldId]);
   const nid = asElementId(c.newDeterminationId);
   if (existing(e, nid)) refuse("already_exists", `${c.newDeterminationId} already exists; choose a new id for the new determination`, [nid]);
+  const where = old.determination.subject.id ? nameOf(existing(e, asElementId(old.determination.subject.id)), old.determination.subject.id) : "the model";
+  guardDecisionThatOverrides(model, old.determination.subject, old.determination.key, c.reasoning, where);
   put(e, { ...old, determination: { ...old.determination, status: "superseded" } }, "determination");
   put(e, determinationRecord(nid, bodyOf(old.determination.subject, old.determination.key, c, "recorded", old.id)), "determination");
-  const where = old.determination.subject.id ? nameOf(existing(e, asElementId(old.determination.subject.id)), old.determination.subject.id) : "the model";
   e.summary.push(`Replaced the ${old.determination.key.replace(/[._]/g, " ")} determination for ${where}`);
   return done(e);
+}
+
+// ---------------------------------------------------------------- reasons
+
+/** Whole reasons that only stand in for one ("n/a", "TBD"), compared without case or end punctuation. */
+const PLACEHOLDER_REASONS: ReadonlySet<string> = new Set(["n/a", "na", "n.a", "none", "nil", "null", "tbd", "tba", "todo", "unknown", "no reason", "reason", "-", "--", "x"]);
+
+/** Standalone statements that say no reason was given ("No reason given.", "Overridden without a reason"). */
+const SAYS_NO_REASON = [
+  /^(?:there\s+(?:was|is)\s+)?no\s+reasons?\s+(?:was\s+|is\s+|were\s+)?(?:given|provided|stated|supplied|offered)$/i,
+  /^(?:a\s+|the\s+)?reasons?\s+(?:was\s+|is\s+)?(?:not|never)\s+(?:given|provided|stated|supplied)$/i,
+  /^(?:(?:overridden|withdrawn|changed|updated|recorded|applied|done|set(?:\s+to\s+\S+)?)\s+)?without\s+(?:a|any)\s+reasons?$/i,
+];
+
+function stripEdgePunct(text: string): string {
+  return text.replace(/^[\s"'.!?]+|[\s"'.!?]+$/g, "");
+}
+
+// A numeric assignment is not an explanation. This only counts against a
+// reason if it accompanies an explicit placeholder, not on its own.
+const BARE_OVERRIDE_OUTCOME = /^(.*?)(?:overrid(?:e|den)|set|changed?|updated?)\s+to\s+[+-]?\d+(?:[.,]\d+)*(?:\s+at\s+(?:the\s+)?[\p{L}]+(?:['’]s)?\s+request)?$/iu;
+
+function saysNoReason(reason: string): boolean {
+  const bare = stripEdgePunct(reason.toLowerCase());
+  if (bare.length === 0 || PLACEHOLDER_REASONS.has(bare)) return true;
+  const clauses = reason
+    .split(/(?:[.!?]+(?:\s+|$)|\n+|,\s+|[;—]|\s+-\s+)/)
+    .map((s) => stripEdgePunct(s))
+    .filter((s) => s.length > 0);
+  const placeholder = (s: string) => PLACEHOLDER_REASONS.has(s.toLowerCase()) || SAYS_NO_REASON.some((p) => p.test(s));
+  return clauses.some(placeholder) && clauses.every((s) => {
+    if (placeholder(s)) return true;
+    // The label "Exit count" in "Exit count overridden to 2" isn't evidence.
+    // A fronted rationale such as "For the new seating plan, ..." is.
+    const outcome = BARE_OVERRIDE_OUTCOME.exec(s);
+    return outcome !== null && !/\b(?:because|due|following|for|per|since|to)\b/i.test(outcome[1] ?? "");
+  });
+}
+
+/**
+ * An override (of a requirement, or by a decision under a requirement's own
+ * key) needs a reason in words: an empty one, a placeholder, or a sentence
+ * saying there is none is refused, and the refusal says what to write.
+ */
+function requireReason(reason: string, sayWhy: string): void {
+  const text = reason.trim();
+  if (text.length === 0) refuse("invalid_value", `${sayWhy}: a reason is required`);
+  if (!saysNoReason(text)) return;
+  const quoted = text.length > 80 ? `${text.slice(0, 77)}...` : text;
+  refuse("invalid_value", `${sayWhy}: a reason is required. "${quoted}" doesn't give one. Write the reason the person gave; if they gave none, ask them for it`);
+}
+
+/** A decision recorded under the key of a requirement its subject carries overrides that requirement: it needs a reason too. */
+function guardDecisionThatOverrides(model: ModelState, subject: DeterminationBody["subject"], key: string, reasoning: string, where: string): void {
+  const reqs = requirementsAt(model, anchorOfElementId(subject.id ?? null, model.elements)).filter((r) => r.key === key);
+  const req = reqs.find((r) => r.standing === "governing") ?? reqs[0];
+  if (!req) return;
+  requireReason(reasoning, `Recording ${key} for ${where} overrides the requirement ${req.title}, so say why`);
 }
 
 // ---------------------------------------------------------------- requirement states
@@ -252,6 +333,21 @@ export function requirementStateElementId(requirementId: string): string {
   return `requirement_state:${h1.toString(16).padStart(8, "0")}${h2.toString(16).padStart(8, "0")}`;
 }
 
+/**
+ * The requirement ids a wrong one may have meant: those whose rule id or key
+ * is one of its colon-separated parts ("rule:firm.exits", "firm.exits:S1"),
+ * narrowed to an anchor it names. Empty when nothing matches.
+ */
+function didYouMean(model: ModelState, wrong: string): string {
+  const parts = new Set(wrong.split(":").map((p) => p.trim()).filter((p) => p.length > 0));
+  const near = requirementsOf(model).filter((r) => parts.has(r.ruleId) || parts.has(r.key));
+  const here = near.filter((r) => r.anchor.id !== null && parts.has(r.anchor.id));
+  const ids = [...new Set((here.length > 0 ? here : near).map((r) => r.id))].sort();
+  if (ids.length === 0) return "";
+  const shown = ids.slice(0, 3).join(" or ");
+  return `. Did you mean ${shown}${ids.length > 3 ? ` (${ids.length - 3} more match)` : ""}?`;
+}
+
 function setRequirementState(model: ModelState, c: Extract<GraphCommand, { type: "set_requirement_state" }>): ExecuteResult {
   if (!requirementStatesWritable()) refuse("invalid_value", `Requirement checks can't be saved yet: ${SERVER_OLD}`);
   const e = begin(model);
@@ -265,9 +361,9 @@ function setRequirementState(model: ModelState, c: Extract<GraphCommand, { type:
     e.summary.push(`Back to proposed: ${req?.title ?? c.requirementId}`);
     return done(e);
   }
-  if (!req) refuse("element_not_found", `There is no requirement ${c.requirementId} on this model now; its rule may no longer apply`);
+  if (!req) refuse("element_not_found", `There is no requirement ${c.requirementId} on this model now; its rule may no longer apply${didYouMean(model, c.requirementId)}`);
   const reason = c.reason ?? "";
-  if ((c.status === "overridden" || c.status === "withdrawn") && reason.length === 0) refuse("invalid_value", `Say why you ${c.status === "overridden" ? "override" : "withdraw"} ${req.title}: a reason is required`);
+  if (c.status === "overridden" || c.status === "withdrawn") requireReason(reason, `Say why you ${c.status === "overridden" ? "override" : "withdraw"} ${req.title}`);
   if (c.status === "overridden" && c.value === undefined) refuse("invalid_value", `Give the value that replaces ${req.title}'s`);
   if (c.status !== "overridden" && c.value !== undefined) refuse("invalid_value", "Only an override carries a value");
   const body: RequirementStateBody = {
@@ -290,8 +386,19 @@ function setRequirementState(model: ModelState, c: Extract<GraphCommand, { type:
 
 // ---------------------------------------------------------------- local rules
 
+/**
+ * A local rule from what a command sent, or a refusal that names every
+ * missing or wrong field at once, by its path (`citation.section`,
+ * `verification.status`), so one answer says all there is to fix.
+ */
 function localRuleFrom(raw: Readonly<Record<string, unknown>>): RuleRecord {
-  const r = readRuleRecord({ ...raw, provider: LOCAL_SOURCE_ID });
+  const sent = { ...raw, provider: LOCAL_SOURCE_ID };
+  const problems = ruleRecordProblems(sent);
+  if (problems.length > 0) {
+    const fields = problems.map((p) => `${p.path} (${p.need})`).join("; ");
+    refuse("invalid_value", `That rule can't be stored. ${problems.length === 1 ? "This field is" : `These ${problems.length} fields are`} missing or wrong: ${fields}`);
+  }
+  const r = readRuleRecord(sent);
   if (!r.ok) refuse("invalid_value", `That rule can't be stored: ${r.reason}`);
   const findings = checkRuleWords(r.value);
   if (findings.length > 0) refuse("invalid_value", findings.map((f) => f.message).join(". "));
@@ -355,7 +462,8 @@ export interface StrictProvenanceOptions {
 /**
  * Enforces `model.settings.strictProvenance`: refuses edits touching any
  * pre-existing element or system governed by an active un-superseded
- * determination unless the determination was superseded in the same
+ * determination (an edit to a shared part type touches every part of that
+ * type) unless the determination was superseded in the same
  * command/batch or explicitly listed in `overrideDeterminationIds`.
  */
 export function strictProvenanceRefusal(
@@ -364,15 +472,20 @@ export function strictProvenanceRefusal(
   options: StrictProvenanceOptions = {},
 ): ExecuteResult {
   if (!result.ok || beforeModel.settings.strictProvenance !== true) return result;
-  const touched: string[] = [];
+  const touchedSet = new Set<string>();
   const candidateIds = directTouchedIdsOf(result) ?? result.changedIds;
   for (const eid of [...candidateIds, ...result.removedIds]) {
     const prior = beforeModel.elements[eid];
     if (!prior) continue;
     if (prior.kind === "determination" || prior.kind === "rule" || prior.kind === "requirement_state") continue;
-    touched.push(eid);
+    touchedSet.add(eid);
   }
-  if (touched.length === 0) return result;
+  // An edit to a shared part type changes every placed part of that type (#275).
+  for (const partId of partsOfChangedTypes(beforeModel, result.model, [...touchedSet])) {
+    touchedSet.add(partId);
+  }
+  if (touchedSet.size === 0) return result;
+  const touched = [...touchedSet];
 
   const covered = new Set<string>([
     ...(options.overrideDeterminationIds ?? []),
@@ -386,7 +499,9 @@ export function strictProvenanceRefusal(
     }
   }
 
-  const blocking = decisionImpactsFor(beforeModel, touched).filter(
+  // Evaluate all active governing determinations without the default 50-item cap so
+  // advisory change notes cannot crowd out a real lock; the message caps display to 3.
+  const blocking = decisionImpactsFor(beforeModel, touched, { limit: Number.POSITIVE_INFINITY }).filter(
     (impact) => impact.kind === "determination" && impact.key !== STORYBOOK_CHANGE_NOTE_KEY && !covered.has(impact.id),
   );
   if (blocking.length === 0) return result;
@@ -414,15 +529,9 @@ export function strictProvenanceRefusal(
 }
 
 function setStrictProvenance(model: ModelState, c: Extract<GraphCommand, { type: "set_strict_provenance" }>): ExecuteResult {
-  return {
+  return withReportingSettings({
     ok: true,
-    model: {
-      ...model,
-      settings: {
-        ...model.settings,
-        strictProvenance: c.enabled,
-      },
-    },
+    model,
     changedIds: [],
     removedIds: [],
     removedConnections: [],
@@ -431,7 +540,7 @@ function setStrictProvenance(model: ModelState, c: Extract<GraphCommand, { type:
     authored: [],
     intents: [],
     summary: [c.enabled ? "Enabled strict provenance enforcement" : "Disabled strict provenance enforcement"],
-  };
+  }, { ...model.settings, strictProvenance: c.enabled });
 }
 
 export function executeGraphCommand(model: ModelState, command: GraphCommand): ExecuteResult {

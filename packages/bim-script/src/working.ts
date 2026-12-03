@@ -1,6 +1,7 @@
 import type { ModelState } from "@permitzip/bim-kernel";
 import { withPackSet, type PackSet } from "@permitzip/bim-kernel/packs";
 import type { ScriptContext } from "./context";
+import type { ModelSlice } from "./slice";
 
 /**
  * The working copy behind a running script's context, for the kit's own
@@ -14,6 +15,7 @@ interface Working {
   readonly packs: PackSet | undefined;
   readonly touchedIds?: () => readonly string[];
   readonly features?: ReadonlySet<string>;
+  readonly slice?: ModelSlice;
 }
 
 const WORKING = new WeakMap<ScriptContext, Working>();
@@ -52,4 +54,9 @@ export function onWorkingIfAny<T>(ctx: ScriptContext, read: (model: ModelState) 
 /** Whether the server/slice backing this script advertises a protocol feature. */
 export function hasSliceFeature(ctx: ScriptContext, feature: string): boolean {
   return WORKING.get(ctx)?.features?.has(feature) ?? false;
+}
+
+/** The input slice backing this script, when run through `runScript`. */
+export function sliceOf(ctx: ScriptContext): ModelSlice | undefined {
+  return WORKING.get(ctx)?.slice;
 }

@@ -130,7 +130,9 @@ function flagWords(s: RunSummary): string {
     s.attribution === "harness_fault"
       ? `HARNESS FAULT (${s.harness_fault?.stage}): ${s.harness_fault?.message.slice(0, 160)}`
       : s.attribution === "environment"
-        ? `ENVIRONMENT: the script runner didn't start (${s.environment?.tool} #${s.environment?.seq})`
+        ? s.environment?.source === "agent_service"
+          ? `ENVIRONMENT: ${s.environment.message.slice(0, 160)}`
+          : `ENVIRONMENT: the script runner didn't start (${s.environment?.tool} #${s.environment?.seq})`
         : s.attribution === "timeout"
           ? "timeout"
           : `exit ${s.agent_exit?.code}`,
@@ -286,7 +288,7 @@ export async function runCommand(options: RunOptions, log: (line: string) => voi
   const reader = writeReader(runDir);
   const count = (test: (s: RunSummary) => boolean) => summaries.filter(test).length;
   log(
-    `Done in ${((Date.now() - startedAll) / 1000).toFixed(1)} s. ${summaries.length} runs on disk: ${count((s) => s.attribution === "agent")} ended by the agent, ${count((s) => s.attribution === "timeout")} at the time limit, ${count((s) => s.attribution === "environment")} met a script runner that didn't start, ${count((s) => s.attribution === "harness_fault")} harness faults; ` +
+    `Done in ${((Date.now() - startedAll) / 1000).toFixed(1)} s. ${summaries.length} runs on disk: ${count((s) => s.attribution === "agent")} ended by the agent, ${count((s) => s.attribution === "timeout")} at the time limit, ${count((s) => s.attribution === "environment")} met a fault of the environment (a script runner that didn't start, or the agent's model service stopping it), ${count((s) => s.attribution === "harness_fault")} harness faults; ` +
       `${count((s) => s.flags.applied)} applied a change, ${count((s) => s.flags.model_changed)} changed the model, ${count((s) => s.flags.replied)} replied.`,
   );
   log(`Read the traces: ${reader}   (to save notes next to them: npm run mutinybench -- read ${runId})`);

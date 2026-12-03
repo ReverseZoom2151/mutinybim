@@ -3,7 +3,7 @@
 This is the public plan. It is ordered, not dated beyond rough weeks, and it
 will change as contributors join. Open an issue to propose or claim work.
 
-## Now: the engine
+## Now
 
 In this repository today:
 
@@ -26,6 +26,9 @@ In this repository today:
   in `packages/bim-mcp-packs` (`--packs all`).
 - **Demo.** `npm install && npm run demo`: the editor on an in-memory dev
   server. No database, no Docker.
+- **The hosted app.** [app.mutinybim.com](https://app.mutinybim.com) offers
+  separate accounts, usage limits, and support for bringing your own AI
+  assistant.
 - **One-command local stack.** `docker compose up`: Postgres, the model server
   on its real store, a local sign-in and the editor pointed at that server.
 - **Performance gate.** Measured budgets at 250,000 elements and the
@@ -57,8 +60,6 @@ In this repository today:
 
 - **A standalone web app** that runs the editor against the model server,
   beyond the local demo page.
-- **A hosted free app.** Separate accounts, usage limits, and bring your own AI
-  assistant.
 - **Public npm packages** under `@mutinybim/*`.
 
 ## Good places to start
