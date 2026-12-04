@@ -90,12 +90,19 @@ function inside(root, file) {
   return !tail || (!isAbsolute(tail) && tail !== ".." && !tail.startsWith(`..${sep}`));
 }
 
-function assertResults(plan, arm, result) {
+export function assertResults(plan, arm, result) {
   const names = Array.isArray(result.tasks) ? result.tasks.map(({ id }) => id) : null;
   requireThat(result.submission === `mutiny-ple-${arm}` && result.model === plan.model && result.judge_model === plan.judge && result.tasks_repo === plan.dataset.repo &&
     result.tasks_revision === plan.dataset.revision && Array.isArray(names) && names.length === plan.taskIds.length &&
     JSON.stringify([...names].sort()) === JSON.stringify([...plan.taskIds].sort()),
     "The official results do not match the model, judge, dataset revision and exact task IDs in the plan. No comparison was written.");
+}
+
+async function capturedManifestDigest(run) {
+  const folder = join(run, "artifacts"), manifest = join(folder, "manifest.json");
+  const info = await lstat(manifest).catch((error) => { if (error.code === "ENOENT") return null; throw error; });
+  if (!info?.isFile() || info.size > 4 * 1024 * 1024 || !(await lstat(folder)).isDirectory()) return null;
+  return digest(await readFile(manifest));
 }
 
 function official(cwd, args) {
@@ -171,7 +178,8 @@ export async function executePair({ planPath, organizer, baseline, mutiny, envPa
       exportRecord.harness?.name === result.submission && exportRecord.harness?.model_api === plan.model &&
       /^[0-9a-f]{64}$/u.test(exportRecord.dev_set ?? ""), "The organizer export receipt does not identify this exact clean entry.");
     const diagnostics = await collectRunDiagnostics(summaryPath, result);
-    results.set(arm, { result, diagnostics, organizerExit, digest: digest(bytes), exportDigest: digest(exportBytes), organizerDevSet: exportRecord.dev_set });
+    results.set(arm, { result, diagnostics, organizerExit, digest: digest(bytes), exportDigest: digest(exportBytes), organizerDevSet: exportRecord.dev_set,
+      manifestDigest: await capturedManifestDigest(path) });
   }
   const a = results.get("baseline"), b = results.get("mutiny");
   requireThat(a.organizerDevSet === b.organizerDevSet, "The organizer export receipts used different cohort specs.");
@@ -181,7 +189,8 @@ export async function executePair({ planPath, organizer, baseline, mutiny, envPa
     organizerExit: { baseline: a.organizerExit, mutiny: b.organizerExit },
     rateCardDigest: rateBytes ? digest(rateBytes) : null,
     sourceDigests: { baseline: a.digest, mutiny: b.digest },
-    exportDigests: { baseline: a.exportDigest, mutiny: b.exportDigest } };
+    exportDigests: { baseline: a.exportDigest, mutiny: b.exportDigest },
+    artifactManifestDigests: { baseline: a.manifestDigest, mutiny: b.manifestDigest } };
   await privateCopy(join(out, "paired.json"), comparison);
   return comparison;
 }
