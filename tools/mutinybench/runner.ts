@@ -143,8 +143,8 @@ function flagWords(s: RunSummary): string {
 
 export async function runCommand(options: RunOptions, log: (line: string) => void = (line) => process.stdout.write(`${line}\n`)): Promise<number> {
   const requestsFile = path.resolve(options.requests ?? DEFAULT_REQUESTS);
-  const requestsText = readFileSync(requestsFile, "utf8");
-  const all = parseRequestSet(requestsText);
+  const requestBytes = readFileSync(requestsFile);
+  const all = parseRequestSet(new TextDecoder("utf-8", { fatal: true }).decode(requestBytes));
   const requestsDir = path.dirname(requestsFile);
 
   const builtin = options.agentCommand === null && BUILTIN_AGENTS.includes(options.agent);
@@ -178,7 +178,7 @@ export async function runCommand(options: RunOptions, log: (line: string) => voi
   const identity: RunIdentity = {
     agent_name: options.agent,
     agent_command: commandTemplate,
-    request_set_sha256: sha256Bytes(requestsText),
+    request_set_sha256: sha256Bytes(requestBytes),
     repo_commit: String(v.repo_commit),
     time_limit_s: options.timeLimitS,
     approve: options.approve,
@@ -242,8 +242,8 @@ export async function runCommand(options: RunOptions, log: (line: string) => voi
       return 2;
     }
   }
-  const cases = { ...evidence.cases };
-  const planned = { ...evidence.planned };
+  const cases = new Map(Object.entries(evidence.cases));
+  const planned = new Map(Object.entries(evidence.planned));
   const sources = new Map<string, { readonly setup: Buffer | null; readonly reference: Buffer | null }>();
   const sourceBytes = (file: unknown) => typeof file === "string" ? readFileSync(path.resolve(requestsDir, file)) : null;
   for (const request of requests) {
@@ -252,15 +252,15 @@ export async function runCommand(options: RunOptions, log: (line: string) => voi
     const fixtureKey = request.setup_script ? `${request.model}+setup-${request.id}` : request.model;
     const pin: CasePins = { request_sha256: sha256Value(request), fixture_key: fixtureKey,
       setup_source_sha256: setup && sha256Bytes(setup), reference_source_sha256: reference && sha256Bytes(reference) };
-    if (Object.hasOwn(cases, request.id) && sha256Value(cases[request.id]) !== sha256Value(pin)) {
+    if (cases.has(request.id) && sha256Value(cases.get(request.id)) !== sha256Value(pin)) {
       log(`Run ${runId} has changed request or script bytes for ${request.id}. Use a new --run-id.`);
       return 2;
     }
-    Object.defineProperty(cases, request.id, { value: pin, writable: true, enumerable: true, configurable: true });
-    Object.defineProperty(planned, request.id, { value: Math.max(options.repeat, Object.hasOwn(planned, request.id) ? planned[request.id]! : 0), writable: true, enumerable: true, configurable: true });
+    cases.set(request.id, pin);
+    planned.set(request.id, Math.max(options.repeat, planned.get(request.id) ?? 0));
     sources.set(request.id, { setup, reference });
   }
-  evidence = { ...evidence, cases, planned };
+  evidence = { ...evidence, cases: Object.fromEntries(cases), planned: Object.fromEntries(planned) };
   const manifest: Manifest = {
     schema: MANIFEST_SCHEMA,
     run_id: runId,
@@ -343,7 +343,7 @@ export async function runCommand(options: RunOptions, log: (line: string) => voi
       const item = todo[next++];
       if (!item) return;
       const request = byId.get(item.key.requestId) as BenchRequest;
-      const pin = cases[request.id]!;
+      const pin = cases.get(request.id)!;
       let fixtureHash: string | null = null;
       const reference = sources.get(request.id)?.reference;
       const referenceFile = path.join(modelsDir, `reference-${request.id}.ts`);
