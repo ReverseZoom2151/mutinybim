@@ -25,6 +25,29 @@ semantic authority, or approval. These tools run in the ordinary task context
 and appear identically in both arms. No host paths, evaluation material or
 permanent inventory artifacts are added to the entry.
 
+## Check the exact requested IFC delivery
+
+Use the exact task output path and schema in `task_verify_artifact`.
+Pass an `expectedSha256` from the prepared transfer if exact bytes are known.
+An `ifcExpect` declaration independently reopens the artifact with IfcOpenShell
+in the task environment. It can check class/count, exact GlobalIds or names,
+declared length units, named placements and bounds in project millimetres,
+and specified relationships. Explicitly request schema and EXPRESS checks
+where needed. If the task lacks IfcOpenShell, the independent check is
+unavailable, not a pass. A STEP header check alone makes no geometry claim.
+
+`task_replay_generator` accepts the same checks for the new output, including
+an expected digest for a deterministic generator. It uses only explicitly
+copied inputs in a fresh working directory, not a separate filesystem sandbox.
+
+`mutiny_export` checks the pinned CLI's capability before requesting IFC4.
+The default pin only writes IFC4.3. To exercise the bounded native IFC4
+writer, generate both entries with an exact IFC4-capable public Mutiny commit,
+such as `07b863dd0276cdff7df2aa057c11bcfcf25cd0ec` from the IFC4 services
+and surveyed-site draft. Both arms still use the same runtime pin and
+deliverable checks. Only the treatment can generate content with Mutiny.
+Neither runtime changes a STEP header to imitate a different IFC schema.
+
 ## Prepare a pair for the official checker
 
 ```bash
@@ -116,7 +139,7 @@ An optional third argument is a JSON rate card with `model`, `currency` (`USD`),
 ## Evidence boundaries
 
 - The workspace inventory only reads ordinary file metadata, suggests revision clues, and makes no authority decision. Verification reopens headers, text and package members as applicable. It does not validate IFC EXPRESS, geometry, PDF page appearance, compatibility or professional engineering compliance.
-- Mutiny's existing CLI writes IFC4X3_ADD2. This pinned build refuses IFC4 instead of changing the header. Check a target schema and expected topology with an independent reader before claiming a task is complete.
+- The default Mutiny pin refuses IFC4; only a pinned IFC4-capable CLI can write requested IFC4. The independent IFC checks cover declared facts, not model equivalence, all geometry, or professional compliance.
 - The local Mutiny operation accepts native commands as data, then uses the existing preview/apply path on a fresh isolated session. It does not run model-authored arbitrary source on the relay host. Transfers verify bytes on the task side and use a separate stage, leaving an already existing file alone unless replacement was requested.
 - Generator replay copies explicitly named inputs into a fresh working directory inside the evaluator task container. It checks that a new artifact was created. It is not a second filesystem sandbox and does not prove that the generator never read an absolute path elsewhere in the task environment.
 - The harness does not write private traces, prompts, model requests or hidden task files to disk. Use only the evaluator's permitted output collection and summary. Development artifact handling and scoring stay under the official runner.
