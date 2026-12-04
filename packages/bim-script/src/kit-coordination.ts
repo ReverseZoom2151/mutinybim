@@ -1,13 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
-  acceptedCoordinationOpenings, buildSourceReconciliation, copyCoordinationSourceRef, previewCoordinationRegisterImpact, reviewAlignedDrawingRevisions, reviewDrawingCoordinates,
+  acceptedCoordinationOpenings, buildSourceReconciliation, copyCoordinationSourceRef, draftPenetrationRequest, previewCoordinationRegisterImpact, reviewAlignedDrawingRevisions, reviewDrawingCoordinates,
   type AlignedDrawingReviewInput, type ClarificationDecision, type ClarificationRound, type CoordinationInput, type CoordinationRegisterItem,
-  type CoordinationSource, type CoordinationSourceRef, type DrawingCoordinateSetup, type DrawingImpactTarget, type DrawingIntakeReceipt,
+  type CoordinationSource, type CoordinationSourceRef, type DrawingCoordinateSetup, type DrawingImpactTarget, type DrawingIntakeReceipt, type PenetrationRequestSpec,
 } from "@permitzip/bim-kernel";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { onWorking } from "./working";
 
 export const coordination = {
+  /** Draft an opening with native pins and requester evidence. The script does not add it to the register or approve it. */
+  penetrationRequest(ctx: ScriptContext, input: PenetrationRequestSpec) {
+    ctx.model.get(input.levelId);
+    ctx.model.get(input.hostId);
+    ctx.model.get(input.equipmentId);
+    ctx.model.get(input.inlet.elementId);
+    if ((input.drawingInputs?.length ?? 0) > 32) throw new ScriptRunError("Pin at most 32 source drawings for one penetration request.");
+    return onWorking(ctx, "documents.penetrationRequest", (model) => draftPenetrationRequest(model, structuredClone(input)));
+  },
+
   /** Inspect explicit pins only. The host resolves bytes and people approve actions. */
   reviewDrawingBasis(receipt: DrawingIntakeReceipt, setup: DrawingCoordinateSetup) {
     return reviewDrawingCoordinates(receipt, setup);
