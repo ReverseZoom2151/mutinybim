@@ -88,7 +88,7 @@ not a fresh measurement of arbitrary IFC geometry.
 
 To generate and compare real receipts, use a worktree containing
 [#443's import evidence](https://github.com/permitzip/mutinybim/pull/443), pinned
-for this pilot to `ef30e6f76122b6b819eaec52f5db98512cecdc8c`, together with the
+for this pilot to `ef30e6f76122b6f9572601ffab29165f0c80d845`, together with the
 verification changes. Run:
 
 ```sh
@@ -119,3 +119,56 @@ end-to-end result. Both fixture runners emit `evidence.json` beside their
 input/output artifacts and identify the checkout revision, scope, result,
 tool version and file hashes. These are fixture-level results, not formal
 proofs about the full application or about building-code compliance.
+
+
+## Scoped exchange rehearsal (backlog items 68, 69, 72 and 73)
+
+Run the pair checker, the synthetic controls, or the real import–land–export
+suite after the repository's normal Node setup:
+
+    node --import tsx tools/formal-verification/ifc/exchange-semantics.mts source.ifc result.ifc
+    node --import tsx --test tools/formal-verification/ifc/exchange.test.mts
+    node --import tsx tools/formal-verification/ifc/exchange-run.mts proof-exchange
+
+The pair checker retains product GlobalId, class, name, and PredefinedType for
+walls, slabs, doors, and windows. It checks direct, single-value occurrence
+properties by set and property name including their typed values and supported
+explicit SI units, containment endpoints, host/filler pairs, and hosted unfilled
+openings. Relationship and property-set STEP handles are not identifiers.
+The checker does not compare the GlobalIds of regenerated fill, void or property
+set records. The integrity checker still validates identities and references on
+each side. Unsupported property shapes, quantities and inheritance are not
+compared. It reports scoped skips and refuses unsupported single-value unit syntax,
+ambiguous duplicate facts, failed integrity and empty applicability. Exit 0 means
+the projected facts match, exit 1 means they differ, and exit 2 means the scoped
+comparison could not run. This does not substitute for IFC schema validation,
+geometry comparison or full graph equivalence.
+
+The exchange suite writes hashed IFC and JSON artifacts in a new directory. It
+runs actual MutinyBIM authoring/export, read/plan/land and re-export without an
+intervening edit. The handwritten metre fixture is not derived from a MutinyBIM
+export. It retains its wall's GlobalId, origin and axes after converting to
+millimetres, while its unrecognized occurrence property is lost. The native
+wall/door fixture retains its 14 projected facts and measured placements. Those
+are deliberately separate results, not a global success score. Up to ten
+user-supplied paths can follow the new output directory to try further local
+files within the profile. Do not commit client data or publish such artifacts.
+
+The placement observer composes supported IfcLocalPlacement and
+IfcAxis2Placement3D chains from STEP with no import geometry or kernel transform
+helper. It reads one 3D Model context, the project's metre or millimetre unit,
+TrueNorth and supported IfcMapConversion coordinates. The exported 90-degree
+fixture compares independently specified metres and directions. Altering the
+true-north direction or map scale fails the pinned expectations. The report
+does not claim site georeference round-trip support, grid or linear placement,
+geodetic conversion or arbitrary body fidelity.
+
+The account checker compares raw in-scope occurrence IDs to the reader,
+conversion plan, real landed state and independently observed landing refusals.
+Reader aggregate totals reconcile classes when unreadable details are capped.
+A missing receipt row is never evidence by itself that the product was unread.
+The authority fixtures include 183 occurrences with 180 displayed and an actual
+sequencer refusal after a synthetic id collision on an isolated proposal branch.
+The refused row is displayed as linked in the product receipt, and the verifier
+keeps those distinct. Main is not changed. This does not report completeness
+across classes outside the stated IFC occurrence profile.
