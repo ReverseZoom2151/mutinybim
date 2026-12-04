@@ -7,6 +7,7 @@ import { artifactExpectations, collectArtifacts, type ArtifactEvidence } from ".
 import { agentEnv, readAgentReport, renderCommand, renderPrompt, type AgentUsage, type AgentVars } from "./command";
 import { diffFingerprints, fingerprintModel, type ModelDiff } from "./fingerprint";
 import type { BenchRequest } from "./plan";
+import { digestFile, sha256Bytes, writeEvidenceJson, type AttemptEvidence, type AttemptPinInput } from "./run-evidence";
 import { startSession, type Session } from "./session";
 import { WireRecorder, type ToolCallRecord, type TraceEvent } from "./wire";
 
@@ -113,6 +114,7 @@ export interface RunOneOptions {
   readonly model: () => Promise<ModelState>;
   /** Extra variables for this agent only (the reference agent's script path). */
   readonly extraEnv?: Readonly<Record<string, string>>;
+  readonly evidence?: AttemptPinInput;
   /** The command line that serves `url` on stdio. */
   readonly stdioCommand: (url: string) => { readonly command: string; readonly args: readonly string[]; readonly line: string };
 }
@@ -179,6 +181,7 @@ export async function runOne(options: RunOneOptions): Promise<RunSummary> {
   let exit: AgentExit | null = null;
   let command = "";
   let after: ModelState | null = null;
+  let promptHash: string | null = null;
 
   let mark = now();
   try {
@@ -218,6 +221,7 @@ export async function runOne(options: RunOneOptions): Promise<RunSummary> {
     try {
       const stdio = options.stdioCommand(session.url);
       const prompt = renderPrompt(options.promptTemplate, request.request, before.modelId);
+      promptHash = sha256Bytes(prompt);
       const vars: AgentVars = {
         request: request.request,
         prompt,
@@ -347,6 +351,15 @@ export async function runOne(options: RunOneOptions): Promise<RunSummary> {
     },
   };
   emit({ type: "run_end", t_ms: now(), attribution, reply: summary.reply, usage: summary.usage, flags: summary.flags });
-  writeAtomic(path.join(dir, "summary.json"), `${JSON.stringify(summary, null, 2)}\n`);
+  const summaryText = `${JSON.stringify(summary, null, 2)}\n`;
+  if (options.evidence) {
+    const modelAfter = path.join(dir, "model-after.json");
+    const proof: AttemptEvidence = { schema: "mutinybench.attempt-pins/1", identity_sha256: options.evidence.identity_sha256,
+      case: options.evidence.case, fixture_sha256: options.evidence.fixtureSha256(), prompt_sha256: promptHash,
+      trace_sha256: digestFile(tracePath), summary_sha256: sha256Bytes(summaryText),
+      model_after_sha256: existsSync(modelAfter) ? digestFile(modelAfter) : null };
+    writeEvidenceJson(path.join(dir, "attempt-pins.json"), proof);
+  }
+  writeAtomic(path.join(dir, "summary.json"), summaryText);
   return summary;
 }
