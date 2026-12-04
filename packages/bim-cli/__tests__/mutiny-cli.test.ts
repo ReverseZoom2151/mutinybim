@@ -346,6 +346,48 @@ describe("mutiny export ifc and render sheet", () => {
     }
   }, 120_000);
 
+  it("exports typed and mounted native equipment, preserving six ports and three reciprocal connections", async () => {
+    const source = at("equipment-ifc4.model.json");
+    const target = at("equipment-native.ifc");
+    expect((await mutiny("new", source, "--example", "ifc-interchange-equipment")).code).toBe(0);
+    const model = modelAt(source);
+    expect(model.elements["b08-equip-source"]).toMatchObject({ mount: "on_side", links: { face: { elementId: "b08-equip-duct-s1", port: "start" } } });
+    expect(model.elements["b08-equip-round-terminal"]).toMatchObject({ levelId: "b08-equip-mezzanine", links: { face: { elementId: "b08-equip-round-source", port: "face" } } });
+    const output = await mutiny("export", "ifc", source, "--schema", "IFC4", "--out", target, "--json");
+    expect(output.err).toBe("");
+    expect(output.code).toBe(0);
+    expect(json(output)).toMatchObject({ status: "written", report: { schema: "IFC4", counts: { elements: 5, ports: 6, types: 4, systems: 1 }, warnings: [] } });
+    const graph = readStep(readFileSync(target, "utf8"));
+    expect(graph.schemas).toEqual(["IFC4"]);
+    expect(danglingReferences(graph)).toEqual([]);
+    expect(entityCounts(graph)).toMatchObject({
+      IFCUNITARYEQUIPMENT: 2, IFCUNITARYEQUIPMENTTYPE: 2, IFCAIRTERMINAL: 2, IFCAIRTERMINALTYPE: 2,
+      IFCRELCONNECTSPORTS: 3, IFCRELNESTS: 5, IFCRELDEFINESBYTYPE: 4, IFCDISTRIBUTIONPORT: 6,
+    });
+  }, 120_000);
+
+  it("refuses a lost equipment port link or incompatible authored profile without replacing existing IFC", async () => {
+    const source = at("equipment-ifc4.model.json");
+    if (!existsSync(source)) expect((await mutiny("new", source, "--example", "ifc-interchange-equipment")).code).toBe(0);
+    const model = modelAt(source);
+    const part = model.elements["b08-equip-terminal"];
+    const type = model.elements["b08.rect-terminal"];
+    if (part?.kind !== "part" || type?.kind !== "part_type") throw new Error("Missing synthetic equipment.");
+    for (const [i, change] of [
+      { [part.id]: { ...part, links: {} } },
+      { [type.id]: { ...type, definition: { ...type.definition, connectors: type.definition.connectors.map((c) => ({ ...c, width: 120 })) } } },
+    ].entries()) {
+      const bad = at(`equipment-ifc4-refused-${i}.model.json`);
+      const target = at(`equipment-ifc4-refused-${i}.ifc`);
+      writeFileSync(bad, JSON.stringify({ ...model, elements: { ...model.elements, ...change } }));
+      writeFileSync(target, "previous report");
+      const result = await mutiny("export", "ifc", bad, "--schema", "IFC4", "--out", target);
+      expect(result.code).toBe(1);
+      expect(result.err).toContain("not a reciprocal, coincident and opposed same-size joint");
+      expect(readFileSync(target, "utf8")).toBe("previous report");
+    }
+  }, 120_000);
+
   it("renders a sheet, by number or id, to SVG, PNG and PDF", async () => {
     expect((await mutiny("render", "sheet", "A-101", "--model", at("office.model.json"), "--out", at("a101.svg"))).code).toBe(0);
     expect(readFileSync(at("a101.svg"), "utf8")).toMatch(/^<svg[\s\S]*A-101[\s\S]*<\/svg>\s*$/);
