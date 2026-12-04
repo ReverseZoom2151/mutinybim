@@ -60,6 +60,43 @@ npm run mutinybench -- check artifact-noop
 Both runs must leave the native model unchanged. Only the writer passes the
 artifact check. Neither example requires model-provider credentials.
 
+## Check saved native outcomes
+
+Opt-in `outcome_expectations` are checks on pinned ModelState snapshots, not
+on the tool calls or wording used to get there. Use an exact element id and
+kind, or a label that is unique within that kind. The following checks are
+available:
+
+- `point` and `length` read a specified canonical millimetre field with a
+  declared expected unit and tolerance. Do not use these against fields that
+  store non-length values or non-canonical units.
+- `reciprocal_join` requires each named route end, fitting port or part
+  connector to name the other exact endpoint.
+- `rect_run_clearance` measures two straight, level, axis-aligned rectangular
+  runs with native geometry. Flex, insulation and unresolved bodies remain
+  unchecked. This is a geometric minimum, not a code-clearance check.
+- `untouched` checks the before/after record change set against exact
+  allowed additions, deletions and changes. Settings and connection-ledger
+  changes must be explicitly permitted. An allowance need not be used.
+
+All declared outcomes must be checkable for an overall pass. An absent
+snapshot or unsupported body cannot pass because another outcome passed. The
+optional examples move one saved partition in two unrelated models without
+touching other records. They use the normal reference, no-op and echo agents:
+
+```bash
+npm run mutinybench -- --requests tools/mutinybench/requests/native-outcome-examples.jsonl --agent reference --run-id native-outcomes
+npm run mutinybench -- check native-outcomes
+npm run mutinybench -- --requests tools/mutinybench/requests/native-outcome-examples.jsonl --agent noop --run-id native-noop
+npm run mutinybench -- check native-noop
+```
+
+`native-outcome-controls.jsonl` is separate from the benchmark request set.
+Its reference scripts intentionally preview without saving, move the wrong
+wall, or use the wrong unit, so the first three cases must fail and produce a
+nonzero reference-gate exit. The fourth uses two endpoint edits instead of a
+whole-wall move and must pass.
+
 ## What it does
 
 For each request, and each repetition of it:
