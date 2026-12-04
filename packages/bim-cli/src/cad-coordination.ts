@@ -1,11 +1,11 @@
 import { createHash } from "node:crypto";
 import { resolve } from "node:path";
 import {
-  acceptedCoordinationOpenings, asElementId, canonicalJson, commandSchema, coordinationElementInput, coordinationStanding,
-  decideCoordinationItem, drawingBytesMatch, drawingReceiptMatches, planAcceptedDrawingReplacement, planAlignedDrawingUnderlay, previewCoordinationRegisterImpact,
+  acceptedCoordinationOpenings, asElementId, canonicalJson, commandSchema, coordinationElementInput, coordinationPortInput, coordinationStanding,
+  decideCoordinationItem, draftPenetrationRequest, drawingBytesMatch, drawingReceiptMatches, planAcceptedDrawingReplacement, planAlignedDrawingUnderlay, previewCoordinationRegisterImpact,
   planCommit, reopenCoordinationItem, restoreDrawingCoordinates, reviewAlignedDrawingRevisions, trackCoordinationItem, withUpgradePolicy,
   type AlignedDrawingReviewInput, type CoordinationInput, type CoordinationItemDraft, type CoordinationRegisterItem, type DrawingImpactEnvelope,
-  type DrawingImpactTarget, type DrawingIntakeReceipt, type DrawingReplacementState, type DrawingRevisionPin, type DrawingRevisionReview, type ModelState,
+  type DrawingImpactTarget, type DrawingIntakeReceipt, type DrawingReplacementState, type DrawingRevisionPin, type DrawingRevisionReview, type ModelState, type PenetrationRequestSpec,
 } from "@permitzip/bim-kernel";
 import { calibrateTwoPoints } from "@permitzip/bim-kernel/spaces";
 import { SERVER_FEATURES } from "@permitzip/bim-sync";
@@ -19,8 +19,9 @@ export const CAD_COORDINATION_USAGE = `mutiny cad coord <action> <project.cad.js
   replace --accept <review-id> --by <name> --note <reason> --underlay <new-id>
   refresh --model <newer-model-file>             use the same local model's newer head
   track --item <draft.json>                       save a finding or opening proposal
+  track --penetration <request.json>             pin a provisional request to the current native model
   decide --id <id> --basis <id> --version <n> --decision <accepted|rejected> --by <name> --note <reason>
-  reopen --id <id> --basis <id> --version <n> --item <draft.json> --by <name> --note <reason>
+  reopen --id <id> --basis <id> --version <n> (--item <draft.json> | --penetration <request.json>) --by <name> --note <reason>
   status                                        detailed register and pending review
   schedule [--out <file.json>]                   only current accepted openings
   model --out <file.model.json>                  export the project's saved model head
@@ -69,9 +70,9 @@ const flags = {
   init: ["model", "receipt", "coordinates", "bytes", "stored-drawing", "underlay", "pdf-drawing", "pdf-coordinates", "pdf-underlay"],
   review: ["receipt", "coordinates", "bytes", "stored-drawing", "grid-mm", "targets", "pdf-drawing", "pdf-coordinates"],
   replace: ["accept", "by", "note", "underlay", "pdf-underlay"],
-  refresh: ["model"], track: ["item"],
+  refresh: ["model"], track: ["item", "penetration"],
   decide: ["id", "basis", "version", "decision", "by", "note"],
-  reopen: ["id", "basis", "version", "item", "by", "note"],
+  reopen: ["id", "basis", "version", "item", "penetration", "by", "note"],
   status: [], schedule: ["out"], model: ["out"],
 } as const;
 type Action = keyof typeof flags;
@@ -273,7 +274,8 @@ function currentEvidence(project: CoordinationProject, items = project.register)
   for (const { basis } of items) for (const input of basis.inputs) {
     if (input.kind === "element") {
       if (input.modelId !== project.model.modelId || input.lineageId !== "main") continue;
-      const ref = coordinationElementInput(project.model, "main", input.elementId);
+      const ref = input.port ? coordinationPortInput(project.model, "main", input.elementId, input.port)
+        : coordinationElementInput(project.model, "main", input.elementId);
       if (ref) add(ref);
     } else {
       const active = input.pin.source.format === "pdf" && project.companion ? project.companion.input : project.active;
@@ -300,6 +302,18 @@ function registerImpactOf(project: CoordinationProject, active: AlignedDrawingRe
 function checkedDraft(value: unknown): CoordinationItemDraft {
   if (!isRecord(value) || (value.kind !== "finding" && value.kind !== "opening") || !isRecord(value.location) || !Array.isArray(value.inputs)) throw new Error("An item file must contain one finding or opening with a model location and pinned inputs.");
   return value as unknown as CoordinationItemDraft;
+}
+
+async function readRegisterBasis(io: Io, project: CoordinationProject, itemPath?: string, penetrationPath?: string): Promise<CoordinationRegisterItem> {
+  if (Boolean(itemPath) === Boolean(penetrationPath)) throw new Error("Provide either --item or --penetration.");
+  if (itemPath) return trackCoordinationItem(checkedDraft(await readJson(io, itemPath)));
+  const raw = await readJson(io, penetrationPath!);
+  if (!isRecord(raw) || raw.lineageId !== "main" || (raw.pinActiveDrawing !== undefined && typeof raw.pinActiveDrawing !== "boolean") ||
+      (raw.drawingInputs !== undefined && !Array.isArray(raw.drawingInputs))) throw new Error("Use a penetration request for this local main model and choose whether to pin its current drawing.");
+  const spec = raw as unknown as PenetrationRequestSpec;
+  const activeInputs: CoordinationInput[] = raw.pinActiveDrawing ? [{ kind: "drawing", pin: pinOf(project.active) },
+    ...(project.companion ? [{ kind: "drawing" as const, pin: pinOf(project.companion.input) }] : [])] : [];
+  return draftPenetrationRequest(project.model, { ...spec, drawingInputs: [...(spec.drawingInputs ?? []), ...activeInputs.filter((pin) => pin.kind === "drawing")] });
 }
 
 /** Local, single-writer project workflow. The bin supplies atomic file replacement. */
@@ -413,10 +427,12 @@ export async function runCadCoordinationCommand(args: readonly string[], io: Io)
         return out({ modelId: model.modelId, revision: model.revision }, `Read model revision ${model.revision}. Review dependencies are checked against this head.`);
       }
       case "track": {
-        const draft = checkedDraft(await readJson(io, get("item")));
-        const item = trackCoordinationItem(draft);
+        const item = await readRegisterBasis(io, project, optional("item"), optional("penetration"));
         if (item.basis.location.modelId !== project.model.modelId || project.model.elements[item.basis.location.levelId]?.kind !== "level") throw new Error("Locate the item on a level of this local project.");
         if (project.register.some((entry) => entry.basis.id === item.basis.id)) throw new Error(`Coordination item ${item.basis.id} already exists.`);
+        if (item.basis.kind === "opening" && item.basis.opening.interfaceRequest && coordinationStanding(item, currentEvidence(project, [item])).status !== "open") {
+          throw new Error("Use current native geometry and verified drawing pins when tracking a penetration request.");
+        }
         await write({ ...project, register: [...project.register, item] });
         return out(item, `Tracked ${item.basis.id} for ${item.basis.ownerId} (${item.basis.discipline}), basis ${item.basisId}, version ${item.version}.`);
       }
@@ -434,10 +450,9 @@ export async function runCadCoordinationCommand(args: readonly string[], io: Io)
           if (kind !== "accepted" && kind !== "rejected") throw new Error("Choose accepted or rejected for the coordination decision.");
           next = decideCoordinationItem(item, { ...decision, kind }, currentEvidence(project));
         } else {
-          const draft = checkedDraft(await readJson(io, get("item")));
-          const proposed = trackCoordinationItem(draft);
+          const proposed = await readRegisterBasis(io, project, optional("item"), optional("penetration"));
           if (proposed.basis.location.modelId !== project.model.modelId || project.model.elements[proposed.basis.location.levelId]?.kind !== "level") throw new Error("Locate the reopened item on a level of this local project.");
-          next = reopenCoordinationItem(item, draft, decision, currentEvidence(project, [proposed]));
+          next = reopenCoordinationItem(item, proposed.basis, decision, currentEvidence(project, [proposed]));
         }
         await write({ ...project, register: project.register.map((row) => row.basis.id === id ? next : row) });
         return out(next, `${id} ${next.decisions.at(-1)?.kind}. Basis ${next.basisId}, version ${next.version}.`);
@@ -460,7 +475,9 @@ export async function runCadCoordinationCommand(args: readonly string[], io: Io)
         const content = { modelId: project.model.modelId, revision: project.model.revision, drawing: project.drawing.current, rows };
         const target = optional("out");
         if (target) await exportFile(target, jsonText(content));
-        return out(content, [`${rows.length} current accepted openings.`, ...rows.map(({ mark, location, ownerId, profile }) => `  ${mark} · ${location.levelId} · ${profile.kind === "circle" ? `Ø${profile.diameterMm}` : `${profile.widthMm} × ${profile.heightMm}`} mm · ${ownerId}`)].join("\n"));
+        return out(content, [`${rows.length} current accepted openings.`, ...rows.map(({ mark, location, ownerId, profile, interfaceRequest }) =>
+          `  ${mark} · ${location.levelId} · ${profile.kind === "circle" ? `Ø${profile.diameterMm}` : `${profile.widthMm} × ${profile.heightMm}`} mm · ${ownerId}` +
+          (interfaceRequest ? ` · sleeve: ${interfaceRequest.sleeveOwnerId} · firestop: ${interfaceRequest.firestopOwnerId}` : ""))].join("\n"));
       }
       case "model": {
         const target = get("out");

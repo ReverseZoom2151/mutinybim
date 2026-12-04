@@ -109,6 +109,7 @@ import {
 import { drafting, type DetailViewSpec } from "./kit-drafting";
 import { onWorking } from "./working";
 import { coordination } from "./kit-coordination";
+export type { PenetrationRequestSpec } from "@permitzip/bim-kernel";
 
 /**
  * `documents`: sheets, views and schedules, each one of the

@@ -22,6 +22,12 @@ export const KIT_EXAMPLES_PATH = "packages/bim-script/examples";
 
 const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
+    name: "penetration-request",
+    title: "Provisional equipment penetration",
+    builds: "A sample host and equipment with a named inlet. Drafts a measured penetration request with separate sleeve and firestop owners; nothing is approved or scheduled.",
+    topics: ["coordination", "openings", "equipment", "inlet", "sleeve", "firestop", "tolerance"],
+  },
+  {
     name: "coordination-review",
     title: "Discipline handoff and clarification review",
     builds: "Two synthetic coordination plans and one clarification round. Reports a scoped handoff and a pinned source-to-decision ledger without issuing files.",

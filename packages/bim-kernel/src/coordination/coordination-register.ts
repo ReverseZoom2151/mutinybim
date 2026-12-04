@@ -1,6 +1,8 @@
 import { canonicalize as canonicalJson, sha256HexOf } from "../authorship/canonical";
 import { findingRefId, findingSubjects, findingWords, type FindingRef } from "../findings/ref";
+import { heightFrameOf, portInfoIn } from "../routing/levels-across";
 import type { ElementId, ModelState } from "../types";
+import type { Measure } from "@permitzip/bim-units";
 import type { DrawingFeatureRef, DrawingReviewFrame, DrawingReviewPoint, DrawingRevisionPin } from "./drawing-diff";
 
 export interface CoordinationElementRef {
@@ -9,8 +11,25 @@ export interface CoordinationElementRef {
   readonly elementId: ElementId;
 }
 
+export interface CoordinationPortLocator {
+  readonly id: string;
+  readonly levelId: string;
+}
+
+export interface CoordinationPortPin extends CoordinationPortLocator {
+  readonly atMm: DrawingReviewPoint;
+  readonly direction: DrawingReviewPoint;
+}
+
+export type CoordinationNativeInput = CoordinationElementRef & {
+  readonly kind: "element";
+  readonly modelRevision: number;
+  readonly elementVersion: number;
+  readonly port?: CoordinationPortPin;
+};
+
 export type CoordinationInput =
-  | ({ readonly kind: "element"; readonly modelRevision: number; readonly elementVersion: number } & CoordinationElementRef)
+  | CoordinationNativeInput
   | { readonly kind: "drawing"; readonly pin: DrawingRevisionPin; readonly feature?: DrawingFeatureRef };
 
 export interface CoordinationLocation extends DrawingReviewFrame {
@@ -21,6 +40,20 @@ export interface CoordinationOpening {
   readonly mark: string;
   readonly host: CoordinationElementRef;
   readonly profile: { readonly kind: "rectangle"; readonly widthMm: number; readonly heightMm: number } | { readonly kind: "circle"; readonly diameterMm: number };
+  /** The containing location and profile are provisional until this exact request is accepted. */
+  readonly interfaceRequest?: CoordinationPenetrationInterface;
+}
+
+export interface CoordinationPenetrationInterface {
+  readonly equipment: CoordinationElementRef;
+  readonly inlet: CoordinationElementRef & { readonly port: CoordinationPortLocator };
+  /** Requested placement tolerance, not a design standard or automatic acceptance band. */
+  readonly tolerance: Measure;
+  readonly sleeveOwnerId: string;
+  readonly firestopOwnerId: string;
+  readonly requestedBy: string;
+  readonly requestedAt: string;
+  readonly reason: string;
 }
 
 interface CoordinationItemFields {
@@ -71,14 +104,12 @@ export interface CoordinationStanding {
   readonly latest?: CoordinationDecision;
 }
 
-export interface CoordinationOpeningRow {
+export interface CoordinationOpeningRow extends CoordinationOpening {
   readonly id: string;
   readonly mark: string;
   readonly location: CoordinationLocation;
   readonly ownerId: string;
   readonly discipline: string;
-  readonly host: CoordinationElementRef;
-  readonly profile: CoordinationOpening["profile"];
   readonly basisId: string;
   readonly acceptedBy: string;
   readonly acceptedAt: string;
@@ -86,12 +117,13 @@ export interface CoordinationOpeningRow {
 }
 
 const cmp = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
-const required = (...words: string[]) => words.every((word) => word.trim());
+const required = (...words: string[]) => words.every((word) => typeof word === "string" && word.trim());
 const nativeKey = (ref: CoordinationElementRef) => [ref.modelId, ref.lineageId, ref.elementId];
+const pointFinite = (point: DrawingReviewPoint) => point && [point.x, point.y, point.z].every(Number.isFinite);
 const snapshot = <T>(value: T): T => JSON.parse(canonicalJson(value)) as T;
 
 function inputKey(ref: CoordinationInput): string {
-  if (ref.kind === "element") return canonicalJson([ref.kind, ...nativeKey(ref)]);
+  if (ref.kind === "element") return canonicalJson([ref.kind, ...nativeKey(ref), ...(ref.port ? ["port", ref.port.id, ref.port.levelId] : [])]);
   const { pin, feature } = ref;
   // An anonymous parser ordinal isn't the same feature in a replacement receipt.
   const featureKey = feature ? (feature.handle ? ["handle", feature.handle.toUpperCase()] : ["record", feature.receiptId, feature.featureId]) : null;
@@ -100,19 +132,35 @@ function inputKey(ref: CoordinationInput): string {
 
 function inputVersion(ref: CoordinationInput): string {
   // A different model head alone is not a change to this input. The reviewed revision is still kept in the decision.
-  return ref.kind === "element" ? String(ref.elementVersion) : canonicalJson([ref.pin, ref.feature?.featureId ?? null]);
+  return ref.kind === "element" ? (ref.port ? canonicalJson([ref.elementVersion, ref.port.atMm, ref.port.direction]) : String(ref.elementVersion))
+    : canonicalJson([ref.pin, ref.feature?.featureId ?? null]);
 }
 
 /** Use the native record version rather than treating an unrelated model edit as a change to this input. */
-export function coordinationElementInput(model: Pick<ModelState, "modelId" | "revision" | "elements">, lineageId: string, elementId: ElementId): (CoordinationInput & { readonly kind: "element" }) | null {
+export function coordinationElementInput(model: Pick<ModelState, "modelId" | "revision" | "elements">, lineageId: string, elementId: ElementId): CoordinationNativeInput | null {
   const record = model.elements[elementId];
   if (!record || ("deleted" in record && record.deleted)) return null;
   return { kind: "element", modelId: model.modelId, lineageId, modelRevision: model.revision, elementId, elementVersion: record.version };
 }
 
+/** Pin actual connector geometry in the request's level frame, including changes driven by its type or level. */
+export function coordinationPortInput(model: Pick<ModelState, "modelId" | "revision" | "elements">, lineageId: string,
+  elementId: ElementId, port: CoordinationPortLocator): CoordinationNativeInput | null {
+  const native = coordinationElementInput(model, lineageId, elementId);
+  const ownLevel = heightFrameOf(model.elements[elementId]);
+  const refLevel = model.elements[port.levelId];
+  if (!native || !ownLevel || model.elements[ownLevel]?.kind !== "level" || refLevel?.kind !== "level" || !port.id.trim()) return null;
+  const found = portInfoIn(model.elements, { elementId, port: port.id }, port.levelId);
+  if (!found || !pointFinite(found.position) || !pointFinite(found.direction)) return null;
+  const { x, y, z } = found.position;
+  const { x: dx, y: dy, z: dz } = found.direction;
+  return { ...native, port: { id: port.id, levelId: port.levelId, atMm: { x, y, z }, direction: { x: dx, y: dy, z: dz } } };
+}
+
 function validateInput(ref: CoordinationInput): void {
   if (ref.kind === "element") {
     if (!required(...nativeKey(ref)) || ![ref.modelRevision, ref.elementVersion].every((v) => Number.isSafeInteger(v) && v >= 0)) throw new Error("Pin the model copy, revision and element version for every coordination input.");
+    if (ref.port && (!required(ref.port.id, ref.port.levelId) || !pointFinite(ref.port.atMm) || !pointFinite(ref.port.direction))) throw new Error("Pin the inlet name and its measured geometry in a model level.");
   } else {
     const { pin, feature } = ref;
     if (!required(pin.source.key, pin.source.revision, pin.source.digest, pin.receiptId, pin.coordinateSetupId, pin.frame.modelId, pin.frame.levelId)
@@ -137,10 +185,24 @@ function prepareBasis(draft: CoordinationItemDraft): CoordinationItemDraft {
     keys.add(key);
   });
   if (draft.kind === "opening") {
-    const { mark, host, profile } = draft.opening;
+    const { mark, host, profile, interfaceRequest } = draft.opening;
     const measured = profile.kind === "rectangle" ? [profile.widthMm, profile.heightMm] : [profile.diameterMm];
     if (!required(mark, ...nativeKey(host)) || !measured.every((mm) => Number.isFinite(mm) && mm > 0) || host.modelId !== location.modelId
-      || !inputs.some((input) => input.kind === "element" && canonicalJson(nativeKey(input)) === canonicalJson(nativeKey(host)))) throw new Error("Give the opening a mark, positive dimensions and a pinned host in its model.");
+      || !inputs.some((input) => input.kind === "element" && !input.port && canonicalJson(nativeKey(input)) === canonicalJson(nativeKey(host)))) throw new Error("Give the opening a mark, positive dimensions and a pinned host in its model.");
+    if (interfaceRequest !== undefined) {
+      const { equipment, inlet, tolerance, sleeveOwnerId, firestopOwnerId, requestedBy, requestedAt, reason } = interfaceRequest;
+      if (!required(sleeveOwnerId, firestopOwnerId, requestedBy, requestedAt, reason)
+          || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(requestedAt) || !Number.isFinite(Date.parse(requestedAt))) {
+        throw new Error("Name both sleeve and firestop owners and record who requested the interface, when, and why.");
+      }
+      if (tolerance?.kind !== "length" || !Number.isFinite(tolerance.value) || tolerance.value < 0) throw new Error("Declare a non-negative requested placement tolerance as a length.");
+      if (!equipment || !inlet?.port || inlet.port.levelId !== location.levelId || [equipment, inlet].some((ref) => ref.modelId !== location.modelId || ref.lineageId !== host.lineageId)
+          || !inputs.some((ref) => ref.kind === "element" && !ref.port && canonicalJson(nativeKey(ref)) === canonicalJson(nativeKey(equipment)))
+          || !inputs.some((ref) => ref.kind === "element" && ref.port?.id === inlet.port.id && ref.port.levelId === inlet.port.levelId
+            && canonicalJson(nativeKey(ref)) === canonicalJson(nativeKey(inlet)))) {
+        throw new Error("Pin the related equipment and the named inlet in the host's model and request level.");
+      }
+    }
   }
   return snapshot({ ...draft, inputs: [...inputs].sort((a, b) => cmp(inputKey(a), inputKey(b))) });
 }
@@ -217,7 +279,16 @@ export function decideCoordinationItem(item: CoordinationRegisterItem, action: C
 export function reopenCoordinationItem(item: CoordinationRegisterItem, next: CoordinationItemDraft, action: CoordinationAction, current: readonly CoordinationInput[]): CoordinationRegisterItem {
   checkAction(item, action);
   if (next.id !== item.basis.id || next.kind !== item.basis.kind) throw new Error("Reopening keeps the same coordination item and kind.");
+  if (item.basis.kind === "opening" && item.basis.opening.interfaceRequest && (next.kind !== "opening" || !next.opening.interfaceRequest)) {
+    throw new Error("Reopen the penetration with its equipment, inlet, ownership, tolerance and requester evidence.");
+  }
   const basis = prepareBasis(next);
+  if (item.basis.kind === "opening" && item.basis.opening.interfaceRequest) {
+    const updated = new Set(basis.inputs.map(inputKey));
+    if (item.basis.inputs.some((ref) => ref.kind === "drawing" && !updated.has(inputKey(ref)))) {
+      throw new Error("Keep the penetration's reviewed source drawings pinned when reopening it.");
+    }
+  }
   const reopened: CoordinationRegisterItem = { basis, basisId: basisIdOf(basis), version: item.version + 1, decisions: [...item.decisions, { ...action, kind: "reopened", basis: snapshot(basis) }] };
   if (coordinationStanding(reopened, current).status !== "open") throw new Error("Reopen the item using current, unambiguous coordination evidence.");
   return reopened;

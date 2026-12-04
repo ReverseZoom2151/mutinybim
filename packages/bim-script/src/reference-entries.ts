@@ -1484,6 +1484,13 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
     topics: ["cad", "revision", "drawing diff", "coordination", "underlay"],
   },
   {
+    name: "documents.penetrationRequest",
+    summary: "Drafts a provisional opening from the working model with a pinned host, equipment and named inlet, explicitly requested size, position, tolerance, owners and provenance. Does not cut the host, save a register item or approve an opening.",
+    signature: "penetrationRequest(ctx: ScriptContext, input: PenetrationRequestSpec): PenetrationRequestPreview",
+    example: KIT_EXAMPLE_SOURCES["penetration-request"]!,
+    topics: ["coordination", "penetration", "openings", "equipment", "inlet", "sleeve", "firestop", "tolerance"],
+  },
+  {
     name: "documents.coordinatedOpenings",
     summary: "Reports current accepted openings from a supplied coordination register and its current exact inputs. Open, rejected and stale items stay out of the report.",
     signature: "coordinatedOpenings(register: readonly unknown[], current: readonly unknown[]): readonly { readonly id: string; readonly mark: string; readonly ownerId: string; readonly basisId: string }[]",

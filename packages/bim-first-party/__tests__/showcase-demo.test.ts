@@ -12,13 +12,14 @@
  * - Renders all 12 Arch D construction sheets cleanly via `buildSheetSceneFor`
  * - Leaves the legacy `createDemoModel("f-a-demo")` mechanical fixture untouched
  */
-import { buildSheetSceneFor, buildViewScene, calloutHead, ceilingGridCellCenter, checkDetailView, columnVerticalSpan, documentIndex, elementValues, evaluateDiagram, planAutoPartMarks, resolveElementMaterial, resolveViewProps, sceneToSvg, scheduleV2Paper, tagLines, TILE_2FT_MM, TILE_4FT_MM, validateModel, visiblePlanParts } from "@permitzip/bim-kernel";
+import { buildSheetSceneFor, buildViewScene, calloutHead, ceilingGridCellCenter, checkDetailView, columnVerticalSpan, documentIndex, draftPenetrationRequest, elementValues, evaluateDiagram, planAutoPartMarks, resolveElementMaterial, resolveViewProps, sceneToSvg, scheduleV2Paper, tagLines, TILE_2FT_MM, TILE_4FT_MM, validateModel, visiblePlanParts } from "@permitzip/bim-kernel";
 import { asRailing, asStair, railingCompliance, railingSpec, stairGeometry, stairLayout } from "@permitzip/bim-pack-architecture";
 import { circuitHomeRunsOnPaper, circuitJoinsOnPaper, evaluateEgressPhotometrics, evaluateNormalPhotometrics } from "@permitzip/bim-pack-electrical";
 import { createDemoModel } from "@permitzip/bim-pack-mechanical/seed";
 import { plumbingDiagramGraph } from "@permitzip/bim-pack-plumbing";
 import { BEAM_SCHEDULE, COLUMN_SCHEDULE, beamStrips, footingUnsupportedAll, frameOf, structuralLoadPath } from "@permitzip/bim-pack-structural";
 import { createShowcaseDemoModel } from "../src/seed";
+import { showcasePenetrationSpec } from "../src/seed/showcase-penetration";
 
 describe("createShowcaseDemoModel", () => {
   const model = createShowcaseDemoModel("showcase-test");
@@ -276,6 +277,7 @@ describe("createShowcaseDemoModel", () => {
       "P-103",
       "P-501",
       "Q-208",
+      "Q-209",
       "S-101",
       "S-102",
       "S-201",
@@ -297,7 +299,7 @@ describe("createShowcaseDemoModel", () => {
       const scene = buildSheetSceneFor(model, sh.id, { projectName: "MutinyBIM Showcase" });
       if (sh.number === "E-001") {
         expect(scene.textBlocks?.length ?? 0).toBeGreaterThanOrEqual(2);
-      } else if (sh.number !== "Q-208") {
+      } else if (sh.number !== "Q-208" && sh.number !== "Q-209") {
         expect(scene.primitives.length).toBeGreaterThan(200);
       }
       const svg = sceneToSvg(scene);
@@ -307,6 +309,16 @@ describe("createShowcaseDemoModel", () => {
         const plainSvg = svg.replace(/\u00a0/g, " ");
         expect(plainSvg).toContain("DRAWING COORDINATION");
         expect(plainSvg).toContain("A planned finish never implies a site observation.");
+      }
+      if (sh.number === "Q-209") {
+        expect(svg.replace(/\u00a0/g, " ")).toContain("PROVISIONAL, NOT SCHEDULED");
+        expect(sh.viewIds).toHaveLength(1);
+        const request = draftPenetrationRequest(model, showcasePenetrationSpec());
+        expect(request).toMatchObject({ version: 0, decisions: [], basis: { kind: "opening", opening: {
+          mark: "PN-SAMPLE-01", host: { elementId: "deck-roof-east" }, interfaceRequest: {
+            equipment: { elementId: "rtu-1" }, inlet: { port: { id: "return", levelId: "L2" } },
+          },
+        } } });
       }
       if (sh.number === "C-100") {
         const plainSvg = svg.replace(/\u00a0/g, " ");

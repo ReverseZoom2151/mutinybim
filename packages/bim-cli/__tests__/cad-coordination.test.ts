@@ -2,9 +2,10 @@
 import { mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { measure } from "@permitzip/bim-units";
 import {
   acceptDrawingCoordinates, asElementId, asRevision, coordinationElementInput, DEFAULT_SETTINGS, drawingSiteAlignment,
-  intakeDrawing, planCommit, siteOf, withUpgradePolicy, type Command, type DrawingCoordinateSetup, type ModelState,
+  intakeDrawing, planCommit, siteOf, withUpgradePolicy, type Command, type DrawingCoordinateSetup, type ModelState, type PenetrationRequestSpec,
 } from "@permitzip/bim-kernel";
 import { runCadCoordinationCommand } from "../src/cad-coordination";
 import { modelFileText } from "../src/model-file";
@@ -40,6 +41,16 @@ test("local CLI persists exact review, native replacement and accepted-only sche
     let m: ModelState = { modelId: frame.modelId, revision: asRevision(0), elements: {}, connections: [], settings: DEFAULT_SETTINGS };
     m = edit(m, { type: "create_level", levelId: "L1", name: "Level 1", elevationMm: 0 });
     m = edit(m, { type: "create_element", elementId: "wall", kind: "wall", levelId: "L1", placement: { kind: "line", start: { x: 100, y: 40 }, end: { x: 800, y: 40 } }, size: { thicknessMm: 20 } });
+    m = edit(m, { type: "save_part_types", label: "Sample inlet", types: [{ typeId: "fixture-unit-type", definition: {
+      familyName: "Sample unit", typeName: "Training only", category: "generic", typeParams: [], typeValues: {}, instanceParams: [],
+      connectors: [{ id: "in", label: "Inlet", shape: "rect", domain: "duct", systemKind: "return_air",
+        width: 300, height: 200, position: [10, 0, 100], direction: [1, 0, 0] }],
+      geometry: [{ kind: "box", center: [0, 0, 150], size: [400, 400, 300] }],
+      symbol: [{ kind: "rect", center: [0, 0], size: [400, 400] }],
+      tagFields: [], source: { kind: "builtin", libraryVersion: "test" },
+    } }] });
+    m = edit(m, { type: "place_part", partId: "fixture-unit", typeId: "fixture-unit-type", levelId: "L1",
+      position: { x: 260, y: 1400 }, offsetMm: 500, mark: "UNIT-01" });
     await writeFile(plain, modelFileText(m));
     const original = await text(plain);
     const setup: DrawingCoordinateSetup = { frame, sourceUnit: "mm", sourceOrigin: point(0, 0), modelOriginMm: point(0, 0), rotationDeg: 0,
@@ -154,6 +165,58 @@ test("local CLI persists exact review, native replacement and accepted-only sche
     await ok("model", "--out", modelExport);
     expect(JSON.parse(await text(modelExport))).toEqual(store.model);
     expect(await text(plain)).toBe(original);
+
+    const requestFile = file("penetration-request.json");
+    const mm = (value: number) => measure("length", value, "mm");
+    const request: PenetrationRequestSpec & { pinActiveDrawing: boolean } = {
+      id: "asset-inlet", mark: "PN-01", title: "Unit inlet interface", ownerId: "lead", discipline: "mechanical",
+      lineageId: "main", levelId: "L1", hostId: "wall", equipmentId: "fixture-unit", inlet: { elementId: "fixture-unit", portId: "in" },
+      at: { x: mm(250), y: mm(41), z: mm(100) }, size: { kind: "circle", diameter: mm(120) },
+      tolerance: mm(15), requestedBy: "Sample supplier", requestedAt: at, reason: "Confirm the provisional positions.",
+      sleeveOwnerId: "sleeve-owner", firestopOwnerId: "firestop-owner", pinActiveDrawing: true,
+    };
+    await put(requestFile, request);
+    const provisional = await ok("track", "--penetration", requestFile);
+    expect(provisional.basis.inputs).toEqual(expect.arrayContaining([
+      expect.objectContaining({ kind: "element", elementId: "fixture-unit", port: expect.objectContaining({ id: "in", atMm: point(270, 1400, 600) }) }),
+      expect.objectContaining({ kind: "drawing", pin: expect.objectContaining({ source: expect.objectContaining({ revision: "02" }) }) }),
+    ]));
+    const scheduled = async () => (await ok("schedule")).rows.map((entry: { mark: string }) => entry.mark);
+    expect(await scheduled()).toEqual(["O-01"]);
+    const accept = (item: { basisId: string; version: number }) => ok("decide", "--id", "asset-inlet", "--basis", item.basisId, "--version", String(item.version),
+      "--decision", "accepted", "--by", "reviewer", "--note", "Accepted this pinned inlet and host.");
+    const approved = await accept(provisional);
+    expect(await scheduled()).toEqual(["O-01", "PN-01"]);
+
+    const inletMoved = edit(store.model, { type: "move_elements", ids: ["fixture-unit"], delta: { x: 4, y: 0 } });
+    await writeFile(modelUpdate, modelFileText(inletMoved));
+    await ok("refresh", "--model", modelUpdate);
+    expect(await scheduled()).toEqual(["O-01"]);
+    expect((await ok("status")).items.find((row: { basis: { id: string } }) => row.basis.id === "asset-inlet").standing).toMatchObject({
+      status: "stale", problems: expect.arrayContaining([expect.objectContaining({ reason: "changed", input: expect.objectContaining({ port: expect.objectContaining({ id: "in" }) }) })]),
+    });
+    await put(requestFile, { ...request, pinActiveDrawing: false });
+    expect(await run("reopen", "--id", "asset-inlet", "--basis", approved.basisId, "--version", String(approved.version),
+      "--penetration", requestFile, "--by", "reviewer", "--note", "Try without the structural drawing.")).toMatchObject({
+      code: 1, err: expect.stringContaining("reviewed source drawings pinned"),
+    });
+    await put(requestFile, request);
+    const reopenedInlet = await ok("reopen", "--id", "asset-inlet", "--basis", approved.basisId, "--version", String(approved.version),
+      "--penetration", requestFile, "--by", "reviewer", "--note", "Review the moved inlet even inside tolerance.");
+    expect(await scheduled()).toEqual(["O-01"]);
+    await accept(reopenedInlet);
+    expect(await scheduled()).toEqual(["O-01", "PN-01"]);
+
+    const hostReissue = await ok("review", ...(await drawing("03", 62)), "--grid-mm", "0.001", "--targets", targets);
+    expect(hostReissue.registerImpact.scheduleWouldExclude).toEqual(expect.arrayContaining([
+      expect.objectContaining({ openingMark: "PN-01", afterReplacement: "stale" }),
+    ]));
+    expect(await scheduled()).toEqual(["O-01", "PN-01"]);
+    await ok("replace", "--accept", hostReissue.approvalId, "--by", "reviewer", "--note", "Accept local host drawing only.", "--underlay", "third");
+    expect(await scheduled()).toEqual([]);
+    expect((await ok("status")).items.find((row: { basis: { id: string } }) => row.basis.id === "asset-inlet").standing).toMatchObject({
+      status: "stale", problems: [{ reason: "changed", input: { kind: "drawing", pin: { source: { revision: "02" } } } }],
+    });
   } finally {
     if (path.dirname(dir) === temp && path.basename(dir).startsWith("mutiny-cad-coord-")) await rm(dir, { recursive: true, force: true });
   }
