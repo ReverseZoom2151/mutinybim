@@ -165,8 +165,12 @@ function withObjectEvidence(plan: IfcImportPlan, report: IfcImportReport, refuse
       if (reason !== undefined) recordImportObjectEvidence(linked, row, { outcome: "linked", reason });
       else if (landed) {
         const probes = plan.fieldProbes?.get(row.elementId);
-        const fieldChecks = probes ? checkImportFields(probes, branchElements?.[row.elementId], branchElements) : undefined;
-        rows.push(fieldChecks ? { ...row, fieldChecks } : row);
+        const element = branchElements?.[row.elementId];
+        const openingGeometry = probes?.filter((p) => p.kind === "opening-bottom" || p.kind === "opening-width-axis");
+        const fields = openingGeometry?.length ? probes?.filter((p) => p.kind !== "opening-bottom" && p.kind !== "opening-width-axis") : probes;
+        const fieldChecks = fields ? checkImportFields(fields, element, branchElements) : undefined;
+        const openingGeometryChecks = openingGeometry?.length ? checkImportFields(openingGeometry, element, branchElements) : undefined;
+        rows.push({ ...row, ...(fieldChecks ? { fieldChecks } : {}), ...(openingGeometryChecks ? { openingGeometryChecks } : {}) });
       }
     }
   }
