@@ -220,6 +220,19 @@ export function drawingBytesMatch(receipt: DrawingIntakeReceipt, bytes: Uint8Arr
   return bytes.byteLength === receipt.source.byteLength && bytes.byteLength <= MAX_DRAWING_BYTES && digestOf(bytes) === receipt.source.digest;
 }
 
+/** Re-read exactly the original DXF to establish the materializable features, ignoring external reference contents. */
+export function assertPinnedDxfLinework(receipt: DrawingIntakeReceipt, bytes: Uint8Array): void {
+  if (receipt.source.format !== "dxf" || !drawingReceiptMatches(receipt) || !drawingBytesMatch(receipt, bytes)) {
+    throw new Error("The drawing and original bytes do not match an intact DXF receipt.");
+  }
+  const parsed = readDxf(bytes);
+  const features = receipt.features.map(({ id: _id, ...feature }) => feature);
+  if (parsed.units !== receipt.source.units || canonicalJson(parsed.features) !== canonicalJson(features)
+    || canonicalJson(parsed.layers) !== canonicalJson(receipt.layers)) {
+    throw new Error("The pinned linework or units disagree with the original DXF. Take in and review the exact drawing again.");
+  }
+}
+
 /** Verifies the JSON snapshot and its per-entity identities after storage. */
 export function drawingReceiptMatches(receipt: DrawingIntakeReceipt): boolean {
   if (receipt.version !== 1 || receipt.source.ref !== receipt.id || receipt.features.length > MAX_DRAWING_FEATURES) return false;
