@@ -7,49 +7,87 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { register } from "tsx/esm/api";
+import { doctorReport, runtimeCheck } from "./doctor-report.mjs";
 
-register();
-
+const argv = process.argv.slice(2);
 const repoRoot = fileURLToPath(new URL("../../..", import.meta.url));
-const { runMutiny } = await import(new URL("../src/cli.ts", import.meta.url).href);
-// The add-on tool families are on the `mutiny mcp` server but off unless --packs names them, as in mutinybim-mcp.
-const packs = await import(new URL("../../bim-mcp-packs/src/local.ts", import.meta.url).href).catch(() => null);
-const packsFor = packs?.localToolPacks ? (host, dir) => [packs.localToolPacks(host, dir)] : undefined;
-
-const io = {
-  repoRoot,
-  packsFor,
-  readFile: async (file) => new Uint8Array(await readFile(file)),
-  readFileIfExists: async (file) => {
+async function doctor(args) {
+  const json = args.includes("--json");
+  const files = args.filter((arg) => arg !== "--json");
+  if (files.length > 1 || files.some((arg) => arg.startsWith("--"))) {
+    process.stderr.write("usage: mutiny doctor [<file>] [--json]\n");
+    return 2;
+  }
+  const node = runtimeCheck(process.versions.node);
+  /** @type {Awaited<ReturnType<import("../src/doctor.ts").inspectLocalInstall>>} */
+  let checks;
+  if (node.status === "ok") {
     try {
-      return new Uint8Array(await readFile(file));
-    } catch (err) {
-      if (err && (err.code === "ENOENT" || err.code === "EISDIR")) return null;
-      throw err;
+      const { register } = await import("tsx/esm/api");
+      register();
+      const { inspectLocalInstall } = await import(new URL("../src/doctor.ts", import.meta.url).href);
+      // Check the main CLI, too, not just the doctor's imports.
+      await import(new URL("../src/cli.ts", import.meta.url).href);
+      checks = await inspectLocalInstall(readOptional, files[0]);
+    } catch {
+      checks = [
+        { id: "cli", status: "failed", message: "The local CLI dependencies could not load. Reinstall the workspace dependencies or the CLI package and its peers." },
+        { id: "model", status: "skipped", message: "The CLI could not start." },
+      ];
     }
-  },
-  writeFile: async (file, bytes) => {
-    const dir = path.dirname(path.resolve(file));
-    await mkdir(dir, { recursive: true });
-    const temp = path.join(dir, `.${randomUUID()}.tmp`);
-    try {
-      await writeFile(temp, bytes, { flag: "wx", flush: true });
-      await rename(temp, file);
-    } finally {
-      await rm(temp, { force: true });
-    }
-  },
-  stdout: (text) => process.stdout.write(`${text}\n`),
-  stderr: (text) => process.stderr.write(`${text}\n`),
-  untilStopped: () =>
-    new Promise((resolve) => {
-      process.once("SIGINT", resolve);
-      process.once("SIGTERM", resolve);
-    }),
-};
+  } else {
+    checks = [
+      { id: "cli", status: "skipped", message: "Not loaded on this Node version." },
+      { id: "model", status: "skipped", message: "The CLI could not start." },
+    ];
+  }
+  const result = doctorReport([node, ...checks], json);
+  process.stdout.write(`${result.text}\n`);
+  return result.code;
+}
 
-process.exitCode = await runMutiny(process.argv.slice(2), io);
+async function main() {
+  if (argv[0] === "doctor") return doctor(argv.slice(1));
+  const { register } = await import("tsx/esm/api");
+  register();
+  const { runMutiny } = await import(new URL("../src/cli.ts", import.meta.url).href);
+  // The add-on tool families are off unless --packs names them.
+  const packs = await import(new URL("../../bim-mcp-packs/src/local.ts", import.meta.url).href).catch(() => null);
+  const packsFor = packs?.localToolPacks ? (host, dir) => [packs.localToolPacks(host, dir)] : undefined;
+  return runMutiny(argv, {
+    repoRoot,
+    packsFor,
+    readFile: async (file) => new Uint8Array(await readFile(file)),
+    readFileIfExists: readOptional,
+    writeFile: async (file, bytes) => {
+      const dir = path.dirname(path.resolve(file));
+      await mkdir(dir, { recursive: true });
+      const temp = path.join(dir, `.${randomUUID()}.tmp`);
+      try {
+        await writeFile(temp, bytes, { flag: "wx", flush: true });
+        await rename(temp, file);
+      } finally {
+        await rm(temp, { force: true });
+      }
+    },
+    stdout: (text) => process.stdout.write(`${text}\n`),
+    stderr: (text) => process.stderr.write(`${text}\n`),
+    untilStopped: () =>
+      new Promise((resolve) => {
+        process.once("SIGINT", resolve);
+        process.once("SIGTERM", resolve);
+      }),
+  });
+}
+async function readOptional(file) {
+  try {
+    return new Uint8Array(await readFile(file));
+  } catch (err) {
+    if (err && (err.code === "ENOENT" || err.code === "EISDIR")) return null;
+    throw err;
+  }
+}
+process.exitCode = await main();
 // The tool server and the script runner leave handles open; the command is done.
 // Wait for both pipes to flush before exiting, including a large JSON answer.
 await Promise.all([process.stdout, process.stderr].map((stream) =>
