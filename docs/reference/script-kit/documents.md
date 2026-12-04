@@ -31,6 +31,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`documents.schedule`](#documentsschedule): A schedule view; returns its id.
 - [`documents.takeoffSchedule`](#documentstakeoffschedule): Creates the standard takeoff schedule and returns its view id.
 - [`documents.recordReferenceMeasurement`](#documentsrecordreferencemeasurement): Records source points from a calibrated PDF as pending evidence.
+- [`documents.recordCrossPageReferenceArea`](#documentsrecordcrosspagereferencearea): Combines two accepted single-page areas on distinct pages of one pinned PDF revision.
 - [`documents.reviewReferenceMeasurement`](#documentsreviewreferencemeasurement): Accept, omit, or reopen a reference PDF measurement with a reason.
 - [`documents.tag`](#documentstag): A tag on one element in a plan view (its mark, size or the right text for its kind), with a leader, optional segment attachment fraction (`anchorT`) / `anchorPoint` avoiding inline codes, and optional `showDetailRef` (`SEE DETAIL X/P-501`); returns the tag's id.
 - [`documents.updateTag`](#documentsupdatetag): Reconfigures or reassigns an existing tag in place: swap its `styleId` (`null` clears), change `template`/`fields`, retarget `element`, move `at`/`elbow`/`anchorT`/`anchorPoint`, or toggle `leader`, `mask`, and `showDetailRef` (`SEE DETAIL`).
@@ -813,12 +814,64 @@ export default defineScript({
 
 </details>
 
-## documents.reviewReferenceMeasurement
+## documents.recordCrossPageReferenceArea
 
-Accept, omit, or reopen a reference PDF measurement with a reason. Accept requires a current, independently verified source digest and matching scale. Model quantities are unchanged.
+Combines two accepted single-page areas on distinct pages of one pinned PDF revision. Supply two current host observations. Leaves the result pending with separate page evidence.
 
 ```ts
-reviewReferenceMeasurement(ctx: ScriptContext, input: { underlayId: string; measurementId: string; review: "accepted" | "omitted" | "pending"; observedDigest?: string; note: string }): void
+recordCrossPageReferenceArea(ctx: ScriptContext, input: { underlayId: string; firstMeasurementId: string; secondUnderlayId: string; secondMeasurementId: string; measurementId?: string; label: string; observedPages: [{ underlayId: string; digest: string; pageSize: { x: number; y: number } }, { underlayId: string; digest: string; pageSize: { x: number; y: number } }] }): string
+```
+
+Topics: PDF, cross-page area, takeoff
+
+<details><summary>Example script</summary>
+
+```ts
+/** Synthetic two-page takeoff: 12 + 11 gross, 1 + 1.5 deducted, 20.5 m² net. */
+import { building, defineScript, documents, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const levelId = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+    // Synthetic example only. Real project observations come from an authorized host read.
+    const digest = "sha256:" + "3".repeat(64);
+    const box = (x: number, y: number, w: number, h: number) => [{ x, y }, { x: x + w, y }, { x: x + w, y: y + h }, { x, y: y + h }];
+    const add = (page: number, scale: number, pageSize: { x: number; y: number }, points: ReturnType<typeof box>, deductionPoints: ReturnType<typeof box>) => {
+      const underlayId = ctx.id("reference");
+      const source = { format: "pdf", provider: "example.synthetic", ref: "floor-set", name: "Synthetic floors", page, sourceDigest: digest } as const;
+      ctx.edit({ type: "place_underlay", underlayId, levelId, source, opacityPct: 0 });
+      ctx.edit({ type: "calibrate_underlay", underlayId, expectedDigest: digest,
+        calibration: { method: "two_points", a: { x: 10, y: 10 }, b: { x: 50, y: 10 }, distanceMm: 40 * scale } });
+      const measurementId = documents.recordReferenceMeasurement(ctx, {
+        underlayId, label: "Floor section " + page, expectedDigest: digest, expectedMmPerUnit: scale,
+        kind: "area", pageSize, points, deductionPoints,
+      });
+      documents.reviewReferenceMeasurement(ctx, { underlayId, measurementId, review: "accepted", observedDigest: digest, note: "Synthetic outline and opening verified." });
+      return { measurementId, observation: { underlayId, digest, pageSize } };
+    };
+    const first = add(1, 100, { x: 100, y: 80 }, box(10, 10, 40, 30), box(20, 20, 10, 10));
+    const second = add(2, 50, { x: 120, y: 90 }, box(10, 5, 55, 80), box(20, 20, 20, 30));
+    ctx.label("Two separate PDF pages: 23 m² gross less 2.5 m², 20.5 m² net");
+    documents.recordCrossPageReferenceArea(ctx, {
+      underlayId: first.observation.underlayId, firstMeasurementId: first.measurementId,
+      secondUnderlayId: second.observation.underlayId, secondMeasurementId: second.measurementId,
+      label: "Combined floor area", observedPages: [first.observation, second.observation],
+    });
+  },
+});
+```
+
+</details>
+
+## documents.reviewReferenceMeasurement
+
+Accept, omit, or reopen a reference PDF measurement with a reason. Accept requires the current verified source and scale. For a cross-page area, supply both observations. Model quantities are unchanged.
+
+```ts
+reviewReferenceMeasurement(ctx: ScriptContext, input: { underlayId: string; measurementId: string; review: "accepted" | "omitted" | "pending"; observedDigest?: string; observedPages?: [{ underlayId: string; digest: string; pageSize: { x: number; y: number } }, { underlayId: string; digest: string; pageSize: { x: number; y: number } }]; note: string }): void
 ```
 
 Topics: PDF, takeoff, review reference measurement, pending, accepted, omitted

@@ -236,10 +236,11 @@ Capture count, length and area from one calibrated PDF page as evidence separate
 2. Use documents.recordReferenceMeasurement with that exact digest, scale, page size and points. Page points are measured from the lower left. It remains pending.
 3. For an area only, add one interior opening with deductionPoints, or use compoundArea for multiple openings or separate regions. The primary region is points. Separate regions and deductions must not touch or overlap. Each deduction must stay entirely inside its region.
 4. For compound areas the handoff reports gross, deducted and net square metres for every region, with the original outlines. Use the pdf-compound-area example to see a synthetic 18 m² gross less 2 m² of deductions.
-5. Use documents.reviewReferenceMeasurement to accept verified current evidence or omit it with a reason. Run and check the preview and wait for approval before applying.
-6. documents.takeoffSchedule creates the standard model takeoff. In its Quantity handoff dialog a person can compare selected rows and download the quantity-only snapshot.
+5. To combine two accepted areas of one pinned PDF revision, use documents.recordCrossPageReferenceArea with both verified page observations. Each page keeps its own scale and deductions. Do not count the combined area and its separate page rows together. Check for duplicate physical scope yourself. See pdf-cross-page-area.
+6. Use documents.reviewReferenceMeasurement to accept verified current evidence or omit it with a reason. Run and check the preview and wait for approval before applying.
+7. documents.takeoffSchedule creates the standard model takeoff. In its Quantity handoff dialog a person can compare selected rows and download the quantity-only snapshot.
 
-Uses: `documents.recordReferenceMeasurement`, `documents.reviewReferenceMeasurement`, `documents.takeoffSchedule`
+Uses: `documents.recordReferenceMeasurement`, `documents.recordCrossPageReferenceArea`, `documents.reviewReferenceMeasurement`, `documents.takeoffSchedule`
 
 ## IFC export and import (app steps)
 

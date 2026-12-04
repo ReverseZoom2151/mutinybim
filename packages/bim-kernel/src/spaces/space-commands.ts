@@ -42,7 +42,7 @@ import { SPACES_BOUNDED_FEATURE } from "./boundary-facts";
 import { plannedSpaces, spaceAt, spacesOnLevel } from "./space-index";
 import { loadIndexOf } from "../requirements/load-index";
 import { isSpacesZone, KNOWN_ZONE_PURPOSES, withZoneSpaceIds, zoneBoundsOf, zoneBoundsWritable, zonePurposeWords, zoneSpaceIds, ZONE_BOUNDS_NOT_YET } from "./zone-bounds";
-import { measureReferenceAreaDeduction, measureReferenceCompoundArea, measureReferencePoints, referenceMeasurementStatus, REFERENCE_AREA_DEDUCTION_FEATURE, REFERENCE_AREA_MAX_DEDUCTIONS, REFERENCE_AREA_MAX_REGIONS, REFERENCE_COMPOUND_AREA_FEATURE, REFERENCE_MEASUREMENT_MAX_POINTS, REFERENCE_MEASUREMENT_MAX_ROWS, REFERENCE_MEASUREMENTS_FEATURE, REFERENCE_SOURCE_DIGEST } from "./reference-measurement";
+import { CROSS_PAGE_REFERENCE_AREA_FEATURE, measureCrossPageReferenceArea, referencePagesMatch, measureReferenceAreaDeduction, measureReferenceCompoundArea, measureReferencePoints, referenceMeasurementStatus, REFERENCE_AREA_DEDUCTION_FEATURE, REFERENCE_AREA_MAX_DEDUCTIONS, REFERENCE_AREA_MAX_REGIONS, REFERENCE_COMPOUND_AREA_FEATURE, REFERENCE_MEASUREMENT_MAX_POINTS, REFERENCE_MEASUREMENT_MAX_ROWS, REFERENCE_MEASUREMENTS_FEATURE, REFERENCE_SOURCE_DIGEST } from "./reference-measurement";
 
 /**
  * Space, zone and drawing-underlay edits: the one path the Spaces panel, the
@@ -59,6 +59,9 @@ const measurementDeductions = z.array(measurementOutline).max(REFERENCE_AREA_MAX
 const text = (max: number) => z.string().trim().max(max);
 const mm = z.number().finite().min(0).max(1_000_000);
 const sourceDigest = z.string().regex(REFERENCE_SOURCE_DIGEST, "Use a content digest for the drawing");
+const referencePageSize = z.object({ x: z.number().finite().positive().max(1e9), y: z.number().finite().positive().max(1e9) }).strict();
+const referencePageObservation = z.object({ underlayId: id, digest: sourceDigest, pageSize: referencePageSize }).strict();
+const referencePageObservations = z.tuple([referencePageObservation, referencePageObservation]);
 const pdfSource = z.object({
   format: z.literal("pdf"), provider: text(40).min(1), ref: text(400).min(1),
   page: z.number().int().min(1).max(10_000), name: text(200).min(1), sourceDigest,
@@ -255,7 +258,7 @@ export const spaceCommandSchemas = [
     expectedDigest: sourceDigest,
     expectedMmPerUnit: z.number().finite().positive(),
     kind: z.enum(["count", "length", "area"]),
-    pageSize: z.object({ x: z.number().finite().positive().max(1e9), y: z.number().finite().positive().max(1e9) }).strict(),
+    pageSize: referencePageSize,
     points: z.array(vec2).min(1).max(REFERENCE_MEASUREMENT_MAX_POINTS),
     deductionPoints: measurementOutline.optional(),
     compoundArea: z.object({
@@ -264,9 +267,13 @@ export const spaceCommandSchemas = [
     }).strict().optional(),
   }).strict(),
   z.object({
+    type: z.literal("record_cross_page_reference_area"), underlayId: id, measurementId: id, label: text(120).min(1),
+    firstMeasurementId: id, secondUnderlayId: id, secondMeasurementId: id, observedPages: referencePageObservations,
+  }).strict(),
+  z.object({
     type: z.literal("review_reference_measurement"), underlayId: id, measurementId: id,
     review: z.enum(["accepted", "omitted", "pending"]),
-    observedDigest: sourceDigest.optional(), note: text(400).min(1),
+    observedDigest: sourceDigest.optional(), observedPages: referencePageObservations.optional(), note: text(400).min(1),
   }).strict(),
   z
     .object({
@@ -1134,6 +1141,35 @@ function recordReferenceMeasurement(model: ModelState, c: Extract<SpaceDesignCom
   return done(e);
 }
 
+function requireCrossPageReferenceArea(): void {
+  if (!peerReadsServiceFeature(CROSS_PAGE_REFERENCE_AREA_FEATURE)) refuse("invalid_value", "This model server does not store PDF areas across pages yet.");
+}
+
+function recordCrossPageReferenceArea(model: ModelState, c: Extract<SpaceDesignCommand, { type: "record_cross_page_reference_area" }>): ExecuteResult {
+  requireReferenceMeasurements();
+  requireCrossPageReferenceArea();
+  const e = begin(model);
+  const a = current(e, c.underlayId, "drawing_underlay", "first underlay");
+  const b = current(e, c.secondUnderlayId, "drawing_underlay", "second underlay");
+  const prior = a.referenceMeasurements ?? [];
+  if (prior.some((r) => r.id === c.measurementId)) refuse("already_exists", "This measurement was already recorded", [a.id]);
+  if (prior.length >= REFERENCE_MEASUREMENT_MAX_ROWS) refuse("invalid_value", "This reference page already has the maximum number of measurement records", [a.id]);
+  const first = prior.find((r) => r.id === c.firstMeasurementId);
+  const second = b.referenceMeasurements?.find((r) => r.id === c.secondMeasurementId);
+  if (!first || !second) refuse("element_not_found", "Choose a saved area from each PDF page", [a.id, b.id]);
+  const measured = measureCrossPageReferenceArea(a, first, b, second);
+  if (typeof measured === "string") refuse("invalid_value", measured, [a.id, b.id]);
+  if (!referencePagesMatch(measured.sections, c.observedPages))
+    refuse("invalid_value", "Read both exact PDF pages at their saved sizes before recording this area", [a.id, b.id]);
+  const { source, calibration, pageSize } = measured.sections[0];
+  put(e, { ...a, referenceMeasurements: [...prior, {
+    id: c.measurementId, label: c.label, kind: "area", source, calibration, pageSize, points: [],
+    quantity: measured.net, crossPageArea: measured, review: "pending",
+  }] });
+  e.summary.push(`Recorded ${c.label} from PDF pages ${source.page} and ${measured.sections[1].source.page} for review. Model quantities didn't change`);
+  return done(e);
+}
+
 function reviewReferenceMeasurement(model: ModelState, c: Extract<SpaceDesignCommand, { type: "review_reference_measurement" }>): ExecuteResult {
   requireReferenceMeasurements();
   const e = begin(model);
@@ -1143,9 +1179,23 @@ function reviewReferenceMeasurement(model: ModelState, c: Extract<SpaceDesignCom
   if (!row) refuse("element_not_found", "That reference measurement isn't on this underlay", [u.id]);
   if (row.deduction) requireReferenceAreaDeduction();
   if (row.compoundArea) requireReferenceCompoundArea();
-  const status = referenceMeasurementStatus(u, { ...row, review: "accepted" }, c.observedDigest);
-  if (c.review === "accepted" && status !== "accepted")
+  if (row.crossPageArea) {
+    requireCrossPageReferenceArea();
+    if (c.review === "accepted") {
+      const observedPages = c.observedPages ?? [];
+      const [, b] = row.crossPageArea.sections;
+      const second = current(e, b.underlayId, "drawing_underlay", "second underlay");
+      const status = referenceMeasurementStatus(u, { ...row, review: "accepted" }, undefined, {
+        getUnderlay: (id) => id === second.id ? second : undefined,
+        observedDigests: new Map(observedPages.map((seen) => [seen.underlayId, seen.digest])),
+        observedPageSizes: new Map(observedPages.map((seen) => [seen.underlayId, seen.pageSize])),
+      });
+      if (status !== "accepted" || !referencePagesMatch(row.crossPageArea.sections, observedPages))
+        refuse("invalid_value", "Verify both pages and their saved scales before accepting this area. Measure again if either changed", [u.id, second.id]);
+    }
+  } else if (c.review === "accepted" && referenceMeasurementStatus(u, { ...row, review: "accepted" }, c.observedDigest) !== "accepted") {
     refuse("invalid_value", "Verify the current page and scale before accepting this measurement. Measure again if either changed", [u.id]);
+  }
   if (row.review === c.review && row.reviewNote === c.note) refuse("invalid_value", "The review hasn't changed", [u.id]);
   put(e, { ...u, referenceMeasurements: rows.map((r) => r.id === c.measurementId ? { ...r, review: c.review, reviewNote: c.note } : r) });
   e.summary.push(`Set ${row.label} to ${c.review}. Model quantities didn't change`);
@@ -1234,6 +1284,8 @@ export function executeSpaceDesignCommand(model: ModelState, command: SpaceDesig
         return replaceReferencePdf(model, command);
       case "record_reference_measurement":
         return recordReferenceMeasurement(model, command);
+      case "record_cross_page_reference_area":
+        return recordCrossPageReferenceArea(model, command);
       case "review_reference_measurement":
         return reviewReferenceMeasurement(model, command);
       case "make_ceiling_from_space_height":

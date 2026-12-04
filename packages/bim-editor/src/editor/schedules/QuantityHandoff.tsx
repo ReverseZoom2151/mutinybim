@@ -9,6 +9,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Input } from '../../ui/input'
 import { NativeSelect } from '@permitzip/bim-ui'
 import type { SubmitCommand } from '../views-sheets/types'
+import { CrossPageAreaMeasurements } from '../spaces/CrossPageAreaMeasurements'
 import { ReferenceMeasurements } from '../spaces/ReferenceMeasurements'
 import { observeReferencePdfs } from '../spaces/reference-pdf'
 
@@ -33,7 +34,7 @@ function QuantityHandoffDialog({ model, projectId, submit, editBlocked, onClose 
   const [tab, setTab] = useState<'handoff' | 'reference'>('handoff')
   const [underlayId, setUnderlayId] = useState('')
   const [scope, setScope] = useState<readonly HandoffScopeItem[]>([])
-  const [checked, setChecked] = useState<{ readonly underlays: typeof underlays; readonly digests: ReadonlyMap<string, string> } | null>(null)
+  const [checked, setChecked] = useState<{ readonly underlays: typeof underlays; readonly observations: Awaited<ReturnType<typeof observeReferencePdfs>> } | null>(null)
   const [downloading, setDownloading] = useState(false)
   const [notice, setNotice] = useState('')
   const [label, setLabel] = useState('')
@@ -44,13 +45,13 @@ function QuantityHandoffDialog({ model, projectId, submit, editBlocked, onClose 
   const latest = useRef(model)
   latest.current = model
   const port = host.data.underlays
-  const report = useMemo(() => quantityHandoff(model, { scope, observedDigests: checked?.underlays === underlays ? checked.digests : undefined }), [checked, model, scope, underlays])
+  const report = useMemo(() => quantityHandoff(model, { scope, ...(checked?.underlays === underlays ? checked.observations : undefined) }), [checked, model, scope, underlays])
   const checking = checked?.underlays !== underlays
   const selected = underlays.find((u) => u.id === underlayId) ?? underlays[0]
   useEffect(() => {
     const controller = new AbortController()
-    void observeReferencePdfs(port, projectId, underlays, controller.signal).then((digests) => {
-      if (!controller.signal.aborted) setChecked({ digests, underlays })
+    void observeReferencePdfs(port, projectId, underlays, controller.signal).then((observations) => {
+      if (!controller.signal.aborted) setChecked({ observations, underlays })
     })
     return () => { controller.abort(); active.current?.abort() }
   }, [port, projectId, underlays])
@@ -76,15 +77,15 @@ function QuantityHandoffDialog({ model, projectId, submit, editBlocked, onClose 
     setDownloading(true)
     setNotice('')
     try {
-      const observedDigests = await observeReferencePdfs(port, projectId, underlays, controller.signal)
+      const observations = await observeReferencePdfs(port, projectId, underlays, controller.signal)
       if (latest.current !== model) {
         setNotice('The model changed during this check. Review the current snapshot before downloading.')
         return
       }
       if (controller.signal.aborted) return
-      const fresh = freezeQuantityHandoff(quantityHandoff(model, { scope, observedDigests }))
+      const fresh = freezeQuantityHandoff(quantityHandoff(model, { scope, ...observations }))
       if (fresh !== freezeQuantityHandoff(report)) {
-        setChecked({ digests: observedDigests, underlays })
+        setChecked({ observations, underlays })
         setNotice('A source changed or could not be verified. Review the new status, then download again.')
         return
       }
@@ -119,12 +120,14 @@ function QuantityHandoffDialog({ model, projectId, submit, editBlocked, onClose 
             {underlays.map((u) => <option key={u.id} value={u.id}>{u.source.name} · page {u.source.page}</option>)}
           </NativeSelect>
           <ReferenceMeasurements key={selected.id} projectId={projectId} underlay={selected} submit={submit} editBlocked={editBlocked} />
+          <CrossPageAreaMeasurements key={`cross:${selected.id}`} projectId={projectId} first={selected} underlays={underlays}
+            observations={checked?.underlays === underlays ? checked.observations : undefined} submit={submit} editBlocked={editBlocked} />
         </> : <p className="text-sm">No PDF underlays. Add a PDF page from the Spaces panel on a floor plan.</p> : <>
           <p className="text-sm">{report.modelQuantities.length} model quantity rows · revision {report.capture.revision} plus any working edits.</p>
           <div className="flex flex-wrap gap-1">
             {Object.entries(report.referenceCounts).map(([status, count]) => <Badge key={status} variant="secondary">{count} PDF {status}</Badge>)}
           </div>
-          <p className="text-sm text-muted-foreground">PDF measurements never add to model totals. Pending, stale, omitted, and unverified rows are included as evidence only.</p>
+          <p className="text-sm text-muted-foreground">PDF measurements never add to model totals. A derived cross-page area already includes its separate page rows. Scope that selects both is flagged as shared evidence, not reconciled.</p>
           <h3 className="font-medium">Scope to check</h3>
           <p className="text-sm text-muted-foreground">
             {report.scopeDeclared ? 'Results apply only to the scope below.' : 'No scope declared. This snapshot cannot certify that everything is measured.'} Name an expected item and pick its evidence. Leave both blank to flag missing scope. To compare a PDF measurement with a model row, pick both.
@@ -137,13 +140,13 @@ function QuantityHandoffDialog({ model, projectId, submit, editBlocked, onClose 
             </NativeSelect>
             <NativeSelect aria-label="PDF quantity" className="max-w-60" value={referenceKey} onChange={(e) => setReferenceKey(e.target.value)}>
               <option value="">No PDF measurement</option>
-              {report.pdfMeasurements.map((r) => <option key={referenceValue(r)} value={referenceValue(r)}>{r.label} · {r.value} {r.unit} · {r.status}</option>)}
+              {report.pdfMeasurements.map((r) => <option key={referenceValue(r)} value={referenceValue(r)}>{r.label} · {r.value} {r.unit} · {r.status}{r.crossPageArea ? ' · derived, not additive' : ''}</option>)}
             </NativeSelect>
             {modelKey && referenceKey && <Input type="number" min={0} step="any" aria-label="Tolerance in model row units" placeholder="Tolerance (0)" className="w-36" value={tolerance} onChange={(e) => setTolerance(e.target.value)} />}
             <Button size="sm" variant="outline" disabled={!label.trim() || scope.length === 100 || downloading} onClick={addScope}>Add scope item</Button>
           </div>
           <ul className="space-y-1">
-            {report.scope.map((row, i) => <li key={i} className="flex flex-wrap items-center gap-2 rounded-md border p-2 text-sm"><span>{row.label}</span><Badge variant="secondary">{row.status}</Badge>{row.variance !== undefined ? <span>Difference {row.variance} {row.unit}</span> : null}<Button size="sm" variant="ghost" aria-label={`Remove ${row.label}`} onClick={() => setScope(scope.filter((_, n) => i !== n))} disabled={downloading}>Remove</Button></li>)}
+            {report.scope.map((row, i) => <li key={i} className="flex flex-wrap items-center gap-2 rounded-md border p-2 text-sm"><span>{row.label}</span><Badge variant="secondary">{row.status === 'shared-evidence' ? 'Shared PDF evidence' : row.status}</Badge>{row.sharedPdfEvidence && row.status !== 'shared-evidence' && <Badge variant="secondary">Shared PDF evidence</Badge>}{row.variance !== undefined ? <span>Difference {row.variance} {row.unit}</span> : null}<Button size="sm" variant="ghost" aria-label={`Remove ${row.label}`} onClick={() => setScope(scope.filter((_, n) => i !== n))} disabled={downloading}>Remove</Button></li>)}
           </ul>
           {notice && <p role="status" className="text-sm">{notice}</p>}
           <Button size="sm" onClick={() => void download()} disabled={checking || downloading}>{checking || downloading ? 'Checking PDF sources…' : 'Download quantity snapshot (JSON)'}</Button>

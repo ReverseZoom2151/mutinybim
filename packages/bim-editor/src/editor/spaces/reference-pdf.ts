@@ -1,4 +1,4 @@
-import type { DrawingUnderlay } from '@permitzip/bim-kernel'
+import type { DrawingUnderlay, ReferencePageObservation, Vec2 } from '@permitzip/bim-kernel'
 import type { EditorDataHost } from '@permitzip/bim-editor-host'
 import { underlayPageInfoFrom } from './use-underlays'
 
@@ -25,6 +25,16 @@ export async function readReferencePdf(
   return { digest: `preview-sha256:${hash}`, blob, info }
 }
 
+export async function observeReferencePage(
+  port: EditorDataHost['underlays'],
+  projectId: string,
+  underlay: DrawingUnderlay,
+  signal: AbortSignal,
+): Promise<ReferencePageObservation> {
+  const { digest, info } = await readReferencePdf(port, projectId, underlay.source, signal)
+  return { underlayId: underlay.id, digest, pageSize: { x: info.width, y: info.height } }
+}
+
 /** A missing or unreadable source never upgrades a measurement to accepted. */
 export async function observeReferencePdfs(
   port: EditorDataHost['underlays'],
@@ -32,17 +42,21 @@ export async function observeReferencePdfs(
   underlays: readonly DrawingUnderlay[],
   signal: AbortSignal,
 ) {
-  const result = new Map<string, string>()
+  const observedDigests = new Map<string, string>()
+  const observedPageSizes = new Map<string, Vec2>()
   const toRead = underlays.filter((u) => u.referenceMeasurements?.some((r) => r.review !== 'omitted'))
   for (let i = 0; i < toRead.length && !signal.aborted; i += 4) {
     await Promise.all(toRead.slice(i, i + 4).map(async (u) => {
       try {
-        const { digest } = await readReferencePdf(port, projectId, u.source, signal)
-        if (!signal.aborted) result.set(u.id, digest)
+        const { digest, pageSize } = await observeReferencePage(port, projectId, u, signal)
+        if (!signal.aborted) {
+          observedDigests.set(u.id, digest)
+          observedPageSizes.set(u.id, pageSize)
+        }
       } catch (err) {
         if (!signal.aborted) console.warn('[quantity handoff] a PDF could not be verified', { underlayId: u.id, err })
       }
     }))
   }
-  return result
+  return { observedDigests, observedPageSizes }
 }
