@@ -75,10 +75,21 @@ describe("k14-stand-ins-gone", () => {
       const row = JSON.parse(json) as { id: string };
       return row.id === "other" ? JSON.stringify({ ...row, discipline: "general" }) : json;
     });
-    // `struct.gravity_load` (Structural, first-party since round 14) and `civil.storm` (Civil, first-party) are namespaced pack rows after them.
+    // Round-13 rows stay byte for byte, in order; process piping rows (`compressed_air`, `vacuum`, `process_water`) follow them,
+    // and namespaced pack rows (`struct.gravity_load`, `civil.*`) come after.
     const builtins = base.rows.filter((r) => !/[.:]/.test(r.id));
-    expect(builtins.map((r) => JSON.stringify(r))).toEqual(want);
-    expect(base.rows.slice(builtins.length).map((r) => r.id)).toEqual(["struct.gravity_load", "civil.storm"]);
+    expect(builtins.slice(0, want.length).map((r) => JSON.stringify(r))).toEqual(want);
+    expect(builtins.slice(want.length).map((r) => r.id)).toEqual(["compressed_air", "vacuum", "process_water"]);
+    expect(base.rows.slice(builtins.length).map((r) => r.id)).toEqual([
+      "struct.gravity_load",
+      "civil.storm",
+      "civil.water",
+      "civil.fire_water",
+      "civil.sanitary",
+      "civil.gas_site",
+      "civil.electric_site",
+      "civil.telecom",
+    ]);
     expect(systemKindIds(base).slice(0, 28)).toEqual(FROZEN.services.map((j) => JSON.parse(j) as { id: string; asSystem: boolean }).filter((r) => r.asSystem).map((r) => r.id));
     expect(loadServiceIds(base).slice(0, 10)).toEqual(["power", "cold_water", "hot_water", "sanitary", "grease_waste", "gas", "supply_air", "outside_air", "exhaust_air", "heat_gain"]);
     expect(connectorDomainIds(base)).toEqual(["duct", "pipe", "electrical"]);

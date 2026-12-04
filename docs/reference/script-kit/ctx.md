@@ -13,7 +13,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`ctx.label`](#ctxlabel): What the edits do, in words, for the Approve card ("Receptacles every 12 ft, Level 2").
 - [`ctx.report`](#ctxreport): Shows a value the script read or worked out to the agent: it comes back as `report` in bim_run_script's answer, beside the preview.
 - [`ctx.render`](#ctxrender): Queues a sheet or view PNG image (up to 6 per run) to be rasterized by the host and attached directly to bim_run_script's response so a vision-capable agent can inspect rendered sheets and human markups.
-- [`ctx.export`](#ctxexport): Queues a 3D or file export (up to 6 per run) through EXPORT_TARGET_POINT (`glb`, `obj`, `stl`, `ifc`, or any add-on target).
+- [`ctx.export`](#ctxexport): Queues up to 6 file exports (GLB, OBJ, STL, IFC, or registered format).
 - [`ctx.parts.define`](#ctxpartsdefine): Part scripts only (kind: "part"): one part type (one size of the part) saved under its type id.
 - [`ctx.calcs`](#ctxcalcs): The engineering calculations a script can run: code calcs (NEC, plumbing, fuel gas), duct friction and system pressure, pipe system reports, service size, beams.
 - [`ctx.calc`](#ctxcalc): Runs one calculation on the model as the script has it so far, and returns its values (each with key, value, unit and citations) or the reason it can't.
@@ -34,7 +34,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 
 ## ctx.model
 
-The model as far as the script's reads go. Elements: `ctx.model.ofKind("part")` lists every element of a kind the script read (reads.kinds); pick from it with the list's find or filter: `ctx.model.ofKind("part").find((p) => p.mark === "LP-1")`. One element by id: `get(id)` (stops the run when it isn't there) or `find(id)` (undefined). Also `levels()`, `selection()` and `partTypes(pattern)`. There is no `ctx.model.elements`. Edits the script made are visible to later reads.
+The model as far as the script's reads go. Elements: `ctx.model.ofKind("part")` lists every element of a kind the script read (reads.kinds); pick from it with the list's find or filter: `ctx.model.ofKind("part").find((p) => p.mark === "LP-1")`. Note: view tags created by `documents.tag` / `documents.autoTag` are stored under `kind: "drawing_item"` (`shape: "tag"`, with `tag.elementId`), not `kind: "tag"`. One element by id: `get(id)` (stops the run when it isn't there) or `find(id)` (undefined). Also `levels()`, `selection()` and `partTypes(pattern)`. There is no `ctx.model.elements`. Edits the script made are visible to later reads.
 
 ```ts
 readonly model: SliceReader
@@ -222,7 +222,7 @@ export default defineScript({
 
 ## ctx.export
 
-Queues a 3D or file export (up to 6 per run) through EXPORT_TARGET_POINT (`glb`, `obj`, `stl`, `ifc`, or any add-on target). The host runs the export with the solid geometry engine loaded and returns download links or file paths in `bim_run_script`'s `exported_files` field. A script that only exports (no edits) still runs. Prefer `documents.exportModel` for resolving level names and part marks.
+Queues up to 6 file exports (GLB, OBJ, STL, IFC, or registered format). The host returns links or paths in `exported_files`, with `metadata.mesh_manifest` for meshes. The writer reports effective coordinates, exact counts, and sampled IDs in scope. No edits are needed. `documents.exportModel` resolves level names and part marks.
 
 ```ts
 export(request: ScriptExportRequest): void

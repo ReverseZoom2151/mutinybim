@@ -1,7 +1,4 @@
 import { createHash } from "node:crypto";
-import { mkdir, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import path from "node:path";
 import { asElementId, type ModelState } from "@permitzip/bim-kernel";
 import {
   exportTo,
@@ -9,7 +6,7 @@ import {
   type ExportScope,
 } from "@permitzip/bim-kernel/formats";
 import type { ScriptExportRequest } from "@permitzip/bim-script";
-import type { ScriptExportedFile, ScriptFileExporter } from "../host";
+import type { ScriptExportedFile } from "../host";
 
 export interface ExportArtifactToPersist {
   readonly request: ScriptExportRequest;
@@ -157,31 +154,10 @@ export async function exportScriptRequests(
       metadata: {
         summary: artifact.row.summary,
         counts: artifact.row.counts,
+        ...(artifact.row.meshManifest ? { mesh_manifest: artifact.row.meshManifest } : {}),
         ...(artifact.row.warnings.length > 0 ? { warnings: artifact.row.warnings } : {}),
       },
     });
   }
   return out;
-}
-
-/**
- * Local MCP host exporter: writes exported 3D/BIM files under `outDir/<modelId>/`
- * and returns the absolute file path in `bim_run_script`'s `exported_files` field.
- */
-export function localScriptFileExporter(outDir: string = path.join(tmpdir(), "mutinybim-exports")): ScriptFileExporter {
-  const root = path.resolve(outDir);
-  return async (_extra, args, model, requests) => {
-    const safeModel = (args.model_id || model.modelId || "model").replace(/[^A-Za-z0-9._-]/g, "_");
-    const dir = path.join(root, safeModel);
-    await mkdir(dir, { recursive: true });
-    return exportScriptRequests(model, requests, {
-      project: { id: args.project_id || safeModel, name: args.model_id || model.modelId || "Building Model" },
-      async persist(artifact) {
-        const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-        const filePath = path.join(dir, `${stamp}-${artifact.fileName}`);
-        await writeFile(filePath, artifact.bytes);
-        return { filePath };
-      },
-    });
-  };
 }

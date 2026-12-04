@@ -993,6 +993,54 @@ export default defineScript({
       { title: "HEC-22 INLET CAPACITY CURVE", designHeadFt: 0.35, designFlowCfs: 2.2 },
     );
 
+    // 7. Site utilities & LandXML 1.2 <PipeNetworks> round-trip (#317 / #44):
+    //    import a gravity sanitary network, evaluate ISO fire flow, GPD demand,
+    //    Hazen-Williams + AWWA M41 thrust restraint, sanitary partial-flow hydraulics,
+    //    read live site-utility diagnostics, and export back to LandXML 1.2.
+    const pipeNetworkXml = `<?xml version="1.0" encoding="utf-8"?>
+<LandXML version="1.2">
+  <Units><Imperial linearUnit="foot" diameterUnit="inch" /></Units>
+  <PipeNetworks>
+    <PipeNetwork name="Site Sanitary" pipeNetType="sanitary">
+      <Structs>
+        <Struct name="SAN-CO-1"><Center>20 20</Center><Invert elev="95.0"/><StructGeom><CircStruct diameter="1" rimElev="100.0"/></StructGeom></Struct>
+        <Struct name="SAN-MH-1"><Center>20 80</Center><Invert elev="93.75"/><StructGeom><CircStruct diameter="4" rimElev="99.8"/></StructGeom></Struct>
+      </Structs>
+      <Pipes>
+        <Pipe name="SAN-1" refStart="SAN-CO-1" refEnd="SAN-MH-1">
+          <CircPipe diameter="6" material="PVC SDR-26" slope="0.0208" />
+        </Pipe>
+      </Pipes>
+    </PipeNetwork>
+  </PipeNetworks>
+</LandXML>`;
+    civil.importLandXmlPipeNetworks(ctx, { landXml: pipeNetworkXml, level: siteLevel, idPrefix: "lxml-" });
+    const fireFlow = civil.fireFlow(ctx, { areaFt2: 18_000, constructionType: "IIB", sprinklerReductionPct: 50 });
+    const utilityDemand = civil.utilityDemand(ctx, {
+      uses: [
+        { label: "Commercial Suite", useType: "office", areaFt2: 12_000 },
+        { label: "Service Bay", useType: "warehouse", areaFt2: 6_000 },
+      ],
+    });
+    const fireHydraulics = civil.pressureHydraulics(ctx, {
+      length: ft(120),
+      diameter: units.in(8),
+      flowGpm: 1500,
+      material: "civil.dip",
+      inletPressurePsi: 65,
+      fitting: "bend_90",
+      testPressurePsi: 150,
+    });
+    const sanitaryHydraulics = civil.sanitaryHydraulics(ctx, {
+      diameter: units.in(6),
+      slopePct: 2.08,
+      peakFlowGpm: 45,
+      material: "civil.pvc_sdr26",
+      pipeRole: "lateral",
+    });
+    const siteUtilities = civil.siteUtilities(ctx);
+    const landXmlExport = civil.exportLandXml(ctx, { linearUnit: "foot", includeSurfaces: true });
+
     ctx.report("Civil engineering summary", {
       proposedId,
       padCenterElevationFt: padCenter ? Number((padCenter.elevationMm / 304.8).toFixed(2)) : null,
@@ -1001,6 +1049,12 @@ export default defineScript({
       hgl,
       inlet,
       detention,
+      fireFlow,
+      utilityDemand,
+      fireHydraulics,
+      sanitaryHydraulics,
+      siteUtilities,
+      landXmlExport,
     });
   },
 });
@@ -2018,6 +2072,147 @@ export default defineScript({
       publicNote: "Built AHU-1 in the mechanical room and exported fine-detail GLB and OBJ files for external 3D coordination.",
     });
     ctx.label("Built AHU-1 and queued fine-detail GLB and OBJ exports");
+  },
+});
+```
+
+## Sheet table graphics (keynotes, schedules & legends)
+
+A mechanical sheet M-101 demonstrating unified SheetTableGraphics across Plan Reference Notes (hex key badges, column headers, groups, zebra striping), an equipment schedule, and a live model legend.
+
+Run it: `npm run example -- sheet-table-graphics`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/sheet-table-graphics.ts`](../../packages/bim-script/examples/sheet-table-graphics.ts).
+
+```ts
+/**
+ * Sheet table graphics: a single mechanical sheet combining styled Plan
+ * Reference Notes (hex key badges, column headers, box border, light header
+ * fill, zebra striping), a styled equipment schedule, and a styled live
+ * model legend using the shared `SheetTableGraphics` contract.
+ *
+ * Run it: paste it to an assistant connected to the MutinyBIM tool server
+ * ("run this script"), or `npm run example -- sheet-table-graphics`.
+ */
+import { defineScript, units, building, equipment, routes, documents } from "@permitzip/bim-script";
+
+const ft = units.ft;
+const mm = units.mm;
+const at = (x: number, y: number) => ({ x: ft(x), y: ft(y) });
+
+export default defineScript({
+  kind: "route",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const level = building.level(ctx, { name: "Level 1", elevation: ft(0) });
+
+    // Simple 36 ft x 24 ft studio suite
+    building.walls(ctx, {
+      level,
+      points: [at(0, 0), at(36, 0), at(36, 24), at(0, 24)],
+      closed: true,
+      thickness: units.in(8),
+      height: ft(12),
+    });
+    building.spaceInWalls(ctx, { level, inside: at(18, 12), number: "101", name: "Studio" });
+
+    // Equipment, air terminals, and a main supply duct so plan, schedule, keynotes, and legend all populate live
+    const rtu = equipment.place(ctx, { level, type: "builtin:rtu-5-ton@1", at: at(6, 12), height: ft(0), mark: "RTU-1" });
+    const sd1 = equipment.place(ctx, { level, type: "builtin:supply-diffuser-24@1", at: at(16, 12), height: ft(9), mark: "SD-1" });
+    const sd2 = equipment.place(ctx, { level, type: "builtin:supply-diffuser-24@1", at: at(28, 12), height: ft(9), mark: "SD-2" });
+    routes.along(ctx, {
+      level,
+      domain: "duct",
+      size: routes.rect(units.in(18), units.in(10)),
+      system: { id: "sa-1", kind: "supply_air", name: "Supply Air" },
+      height: ft(10),
+      points: [at(10, 12), at(28, 12)],
+    });
+
+    const plan = documents.planView(ctx, {
+      level,
+      name: "Level 1 - Mechanical Plan",
+      scale: 48,
+      cutHeight: ft(11),
+      discipline: "mechanical",
+    });
+
+    // Assign plan reference note keys and place keynote callout tags
+    documents.keynoteTag(ctx, { view: plan, element: rtu.id, key: "M1", at: at(6, 18) });
+    documents.keynoteTag(ctx, { view: plan, element: sd1.id, key: "M2", at: at(16, 18) });
+    documents.keynote(ctx, [sd2.id], "M2");
+
+    const sheet = documents.sheet(ctx, {
+      number: "M-101",
+      name: "Mechanical Plan & Styled Tables",
+      discipline: "mechanical",
+    });
+    documents.place(ctx, sheet, plan, { x: mm(230), y: mm(190) });
+
+    // 1. Styled Plan Reference Notes with hex badges, column headers, light header tint, and zebra striping
+    documents.keynoteList(
+      ctx,
+      sheet,
+      { x: mm(45), y: mm(360) },
+      {
+        title: "PLAN REFERENCE NOTES (KEYNOTES)",
+        keyBadge: "hex",
+        showGroups: true,
+        showColumnHeaders: true,
+        graphics: {
+          border: "box",
+          rowDivider: "hairline",
+          columnDivider: "hairline",
+          headerFill: "light",
+          zebraStripe: true,
+          titleAlign: "left",
+          maxWidthMm: 165,
+        },
+        keynotes: [
+          {
+            key: "M1",
+            text: "Mount packaged unit on 14 in. insulated roof curb; coordinate structural framing and condensate trap.",
+            group: "Equipment",
+          },
+          {
+            key: "M2",
+            text: "Provide manual balancing damper at branch takeoff; balance supply diffuser to scheduled CFM.",
+            group: "Air Distribution",
+          },
+        ],
+      },
+    );
+
+    // 2. Styled Equipment Schedule using the same shared SheetTableGraphics contract
+    const equipmentSchedule = documents.schedule(ctx, {
+      name: "Mechanical Equipment Schedule",
+      category: "mechanical_equipment",
+      columns: ["mark", "type_name", "level"],
+      graphics: {
+        border: "box",
+        headerFill: "light",
+        zebraStripe: true,
+        titleAlign: "left",
+      },
+    });
+    documents.place(ctx, sheet, equipmentSchedule, { x: mm(560), y: mm(150) });
+
+    // 3. Styled Live Model Legend using the same shared SheetTableGraphics contract
+    documents.placeLegend(
+      ctx,
+      sheet,
+      { x: mm(420), y: mm(360) },
+      {
+        discipline: "mechanical",
+        title: "MECHANICAL LEGEND",
+        graphics: {
+          border: "box",
+          rowDivider: "hairline",
+          headerFill: "light",
+        },
+      },
+    );
+
+    ctx.label("M-101 with styled hex-badge keynotes, zebra-striped equipment schedule, and live legend");
   },
 });
 ```
