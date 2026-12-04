@@ -22,6 +22,12 @@ export const KIT_EXAMPLES_PATH = "packages/bim-script/examples";
 
 const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
+    name: "design-variance",
+    title: "Feasibility and detailed-design variance review",
+    builds: "Synthetic design facts and an exact-source variance preview. Reports changes and outstanding facts without approving a deviation or rewriting the baseline.",
+    topics: ["coordination", "variance", "feasibility", "detailed design", "determination", "provenance"],
+  },
+  {
     name: "coordination-review",
     title: "Discipline handoff and clarification review",
     builds: "Two synthetic coordination plans and one clarification round. Reports a scoped handoff and a pinned source-to-decision ledger without issuing files.",

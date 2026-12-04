@@ -72,6 +72,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`documents.coordinatedOpenings`](#documentscoordinatedopenings): Reports current accepted openings from a supplied coordination register and its current exact inputs.
 - [`documents.handoffScope`](#documentshandoffscope): Proposes exact sheet ids and source revision pins for a discipline-targeted package.
 - [`documents.reviewSources`](#documentsreviewsources): Creates a portable, unsigned clarification ledger from the native question and determinations in the slice plus exact source revisions.
+- [`documents.reviewDesignVariances`](#documentsreviewdesignvariances): Compare explicitly selected native determinations and exact downstream sources between feasibility and detailed design.
 - [`documents.scheduleRows`](#documentsschedulerows): A schedule's rows as numbers and words, on the model as the script has it so far: cells by column id (quantities in SI), grand totals, the row count.
 - [`documents.scheduleFields`](#documentsschedulefields): What a schedule can list and show: every class (no argument), or each named class's fields (path, label, type, unit, how it totals) and relationships for aggregate columns.
 - [`documents.autoTag`](#documentsautotag): Tag every untagged element of `categories` (`duct`, `pipe`, `air_terminal`, `equipment`, `fixture`, `part`, `room`, `space`, `opening`) in a view as movable `DrawingItem` tags placed clear of linework and other tags.
@@ -1995,6 +1996,71 @@ export default defineScript({
     }], [original, revised]);
     ctx.report("Review scope only", scope);
     ctx.report("Unsigned source-to-decision ledger", ledger);
+  },
+});
+```
+
+</details>
+
+## documents.reviewDesignVariances
+
+Compare explicitly selected native determinations and exact downstream sources between feasibility and detailed design. An absent detailed fact is unresolved, not deleted. This reports a draft review only; the local host verifies the baseline and the reviewer.
+
+```ts
+reviewDesignVariances(ctx: ScriptContext, input: { feasibility: readonly ClarificationRound[]; detailed: readonly ClarificationRound[]; discipline: string; reviewed: readonly DesignFactSelection[]; sources: readonly CoordinationSource[] }): Promise<DesignVariancePreview>
+```
+
+Topics: coordination, feasibility, detailed design, determination, variance, revision, provenance
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/** A synthetic register preview. Real approval requires the local host's reviewed source bytes and authorized person. */
+import { building, defineScript, documents, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["determination", "question"] },
+  parameters: {},
+  async run(ctx) {
+    ctx.label("Review feasibility and detailed design without editing the baseline");
+    const level = building.level(ctx, { name: "Synthetic design review", elevation: units.ft(0) });
+    const questionId = ctx.id("variance-question");
+    ctx.edit({ type: "add_question", questions: [{ questionId, text: "Which design facts changed between the two sample revisions?",
+      askOf: "Design reviewer", anchor: { elementIds: [level] } }] });
+    // These are illustrative pins only. A host must check real source and artifact bytes.
+    const feasibility = { key: "sample-feasibility", revision: "F1", digest: "sha256:" + "a".repeat(64), page: 1,
+      discipline: "mechanical", name: "Synthetic feasibility notes", classification: "coordination" as const };
+    const detailed = { key: "sample-detail", revision: "D1", digest: "sha256:" + "b".repeat(64), page: 1,
+      discipline: "mechanical", name: "Synthetic design sketch", classification: "coordination" as const };
+    const record = (key: string, value: string | number, phase: string, unit?: "mm" | "m") => ctx.decisions.record({
+      subject: { kind: "model" }, key, value, unit, decidedBy: "Synthetic engineer", reasoning: "Read the explicitly selected " + phase + " revision.",
+    });
+    const before = [
+      record("variance.clearance", 1000, "feasibility", "mm"),
+      record("variance.access", 800, "feasibility", "mm"),
+      record("variance.temp_opening", "included", "feasibility"),
+      record("variance.fire_rating", "pending", "feasibility"),
+    ];
+    const after = [
+      record("variance.clearance", 1100, "detailed", "mm"),
+      record("variance.access", 0.8, "detailed", "m"),
+      record("variance.sleeve", "required", "detailed"),
+    ];
+    const drawings = [{ kind: "drawing" as const, ref: detailed }];
+    const preview = await documents.reviewDesignVariances(ctx, {
+      discipline: "mechanical", sources: [feasibility, detailed],
+      feasibility: [{ id: "sample-f1", questionId, evidence: [{ stage: "filing", ref: feasibility }],
+        decisions: before.map((determinationId) => ({ determinationId, source: feasibility })) }],
+      detailed: [{ id: "sample-d1", questionId, evidence: [{ stage: "revised_drawing", ref: detailed }],
+        decisions: after.map((determinationId) => ({ determinationId, source: detailed })) }],
+      reviewed: [
+        { fact: { subjectKind: "model", subjectId: null, key: "variance.clearance" }, affected: drawings },
+        { fact: { subjectKind: "model", subjectId: null, key: "variance.temp_opening" }, affected: drawings, deletion: detailed },
+      ],
+    });
+    ctx.report("Design variance review only", { ...preview, rows: preview.rows.map(({ fact, state, affected }) => ({ fact, state, affected })) });
   },
 });
 ```

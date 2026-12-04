@@ -64,3 +64,20 @@ mutiny handoff inspect clarification-ledger.json --receipt <ledger-receipt> --tr
 ```
 
 The ledger links exact original source revisions, hashes, pages, marks, and native decision IDs. It retains and shows incompatible signed claims without selecting a value or changing the model. `inspect` with the original receipt and roster verifies the archived signatures and recomputes the conflicts. Without a roster it checks the file contents only and reports signature standing as recorded, not independently verified. Rerun `ledger` with the current request, files, model and reviewed roster to check live source and model pins.
+
+## 4. Review feasibility and detailed design without editing the basis
+
+Make separate ledger requests for the selected feasibility and detailed model snapshots. The selected recorded feasibility determinations each need their original signature. Create a variance request with `feasibility` and `detailed` paths to those ledger requests, a reviewing `discipline`, a `sources` inventory of any affected artifacts or deletion sources, and `reviewed` annotations. Each annotation names the native `fact` as `{ "subjectKind": "model", "subjectId": null, "key": "variance.clearance" }`, and lists `affected` entries of `{ "kind": "drawing", "ref": <exact source reference> }`. Other artifact kinds are schedule, specification, estimate, and model. The same document bytes must be available to the local reviewer; internal and commercial sources do not enter the register.
+
+The register distinguishes added, changed, explicitly deleted, unchanged, and unresolved. An unmentioned original fact is unresolved. To report a deletion, explicitly include its exact `deletion` source reference, cited as a `revised_drawing` in the detailed ledger. This is a human review selection, not an automatic interpretation of drawing text. Incompatible units and multiple conflicting claims also stay unresolved.
+
+```sh
+mutiny handoff variance-preview variance-request.json --trust roster.json --out register.json
+mutiny handoff variance-payload variance-request.json --trust roster.json --receipt <register-digest> --row <row-id> --reason "Confirm the coordinated access clearance" --out review.json
+mutiny handoff variance-sign variance-request.json --trust roster.json --receipt <review-digest> --review review.json --signer reviewer --key reviewer.pem --out deviation-signature.json
+mutiny handoff variance-verify variance-request.json --trust roster.json --receipt <review-digest> --review review.json --approval deviation-signature.json --out variance-approval.json
+```
+
+Open the register and the exact review payload before signing. An approval binds one resolved deviation, its rationale, the two selected reconciliation receipts and the downstream artifact bytes. An unchanged or unresolved fact cannot be approved as a deviation. The local host rereads the source bytes and verifies the recorded feasibility signatures and the reviewer's discipline authority. Both model snapshots and their original signatures remain unchanged. Keep the register, review payload, signature and verified receipt with the existing Storybook records. The workflow does not issue artifacts, implement the change, establish completeness of unselected facts, or make a hosted approval.
+
+See G-020 in Showcase and request `bim_script_reference({ example: "design-variance" })` for a synthetic, script-only preview. Applying that example records its sample determinations. It does not sign or approve either design.
