@@ -25,6 +25,51 @@ scope, tool version, and hashes of the model, configuration, and result files.
 Each lane keeps the TLC log. Replay also keeps the extracted event tuples and
 the sequencer result. Clean up the generated directory when no longer needed.
 
+## Replay and keep a regression without Java
+
+The [replay registry](trace-registry.json) pins four TLC event sequences for
+the save/retry claim. Run them against the TypeScript in this checkout, then
+check whether the resulting receipt still applies:
+
+```sh
+node tools/formal-verification/protocol/trace-workflow.mjs run --out /path/to/new-trace-receipt.json
+node tools/formal-verification/protocol/trace-workflow.mjs status --evidence /path/to/new-trace-receipt.json
+```
+
+The receipt records actual results and hashes the registered code, TLA+
+specification, fixtures and checker inputs, including the dependency lockfile.
+It also records the running Node and tsx versions. A missing or changed input
+marks it stale even when the previous result was passing. Changing an
+unregistered file does not. This checks only the declared dependencies and
+does not attest the build or every transitive input. Use `verify.mjs` with TLC
+to check an edited model or regenerate witnesses before repinning them.
+
+For a schedule that reaches a specific implementation mismatch:
+
+```sh
+node tools/formal-verification/protocol/trace-workflow.mjs minimize --input /path/to/failure.json --out /path/to/reduced.json
+node tools/formal-verification/protocol/trace-workflow.mjs pin --input /path/to/reduced.json --out tools/formal-verification/protocol/regressions/new-case --name recovered-write
+node --import tsx --test tools/formal-verification/protocol/regressions/new-case/recovered-write.test.mts
+```
+
+Supply repeatable `--keep <zero-based-row>` options when particular events
+matter to the failure, such as a takeover or a retry. The reducer removes
+rows only if a fresh replay reaches the same assertion **at the same original
+row**. It does not repair expectations, and a bad schedule, timeout or unrelated
+failure is never evidence. The result is minimal against further single-row
+deletions under these rules, not necessarily the shortest possible witness.
+
+Pinning creates a TypeScript test plus a hashed JSON fixture in a new directory.
+The test asserts the expected behavior and is meant to fail until that behavior
+works. Review both before adding them to the suite. The checked-in
+`committed-before-reply` regression is the six-row TLC durable-retry witness,
+also recovered after reducing an eight-row synthetic control with a deliberately
+incorrect expectation. The incorrect expectation is not checked in as truth.
+
+```sh
+node --import tsx --test tools/formal-verification/protocol/trace-workflow.test.mjs tools/formal-verification/protocol/regressions/recovered-save/committed-before-reply.test.mts
+```
+
 ## What was checked
 
 | Lane | What it says | What it does not say |

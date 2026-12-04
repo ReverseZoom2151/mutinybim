@@ -1,4 +1,5 @@
 {
   "extends": "../../../packages/tsconfig.bim.json",
-  "include": ["replay.mts"]
+  "compilerOptions": { "allowImportingTsExtensions": true },
+  "include": ["replay.mts", "regressions/**/*.mts"]
 }
