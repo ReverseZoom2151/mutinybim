@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import secrets
 import shutil
+import signal
 import socket
 import subprocess
 import tempfile
@@ -14,8 +15,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--pg-bin", type=Path, help="directory with initdb, pg_ctl and psql")
     parser.add_argument("--tmp-dir", type=Path, help="parent for the disposable cluster")
-    parser.add_argument("--case", choices=("durable-replay", "journal-parity", "failed-batch"),
-                        help="run only one recovery drill (default: all three)")
+    parser.add_argument("--case", choices=("durable-replay", "journal-parity", "failed-batch",
+                                          "authority-restart", "checkpoint-parity"),
+                        help="run only one recovery drill (default: all cases)")
     args = parser.parse_args()
     tools = {}
     for name in ("initdb", "pg_ctl", "psql", "node"):
@@ -70,8 +72,23 @@ def main():
             psql("-c", "create schema formal_recovery_fixture")
             psql("-c", "select version()")
             case = [args.case] if args.case else []
-            subprocess.run([tools["node"], "--import", "tsx", "drills/group-commit-recovery.ts", *case],
-                           env=drillenv, cwd=authority, check=True, timeout=120)
+            command = [tools["node"], "--import", "tsx", "drills/group-commit-recovery.ts", *case]
+            grouped = os.name == "posix"
+            with subprocess.Popen(command, env=drillenv, cwd=authority, start_new_session=grouped) as drill:
+                try:
+                    code = drill.wait(timeout=180)
+                    if code:
+                        raise subprocess.CalledProcessError(code, command)
+                finally:
+                    # The group contains only the drill and the authority processes it started.
+                    # Tear it down even if the driver timed out before it could close its server.
+                    if grouped:
+                        try:
+                            os.killpg(drill.pid, signal.SIGKILL)
+                        except ProcessLookupError:
+                            pass
+                    elif drill.poll() is None:
+                        drill.kill()
         except Exception:
             if log.is_file():
                 print(log.read_text(encoding="utf-8", errors="replace"), flush=True)

@@ -6,10 +6,14 @@ import { once } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { applyChangeset, canonicalJson, type Changeset, type ModelState } from "@permitzip/bim-kernel";
+import { applyChangeset, asBranchState, canonicalJson, type Changeset, type ModelState } from "@permitzip/bim-kernel";
 import { createDemoModel } from "@permitzip/bim-pack-mechanical/seed";
 import { KEY_REUSED_MESSAGE, PipelineBrokenError, Sequencer, withoutCommandDigest, type CommitOutcome, type DecidedCommit } from "@permitzip/bim-sync";
+import { openLineageHead } from "@permitzip/bim-sync/lineages";
+import { lineageCheckpointer, PgLineageCheckpointStore } from "../src/lineages/checkpoints";
+import { PgBranchRegistry } from "../src/pg-branches";
 import { connect, PostgresCommitStore, toJson, type Sql } from "../src/pg-store";
+import { replayThroughLiveAuthority } from "./group-commit-recovery-live";
 
 type Request = Parameters<Sequencer["submit"]>[0];
 type Call =
@@ -314,6 +318,93 @@ async function journalParity(sql: Sql): Promise<string> {
   }
 }
 
+async function liveAuthorityRestart(sql: Sql): Promise<string> {
+  const model = await seed(sql, "formal-authority");
+  return replayThroughLiveAuthority({
+    dbUrl: fixtureUrl(), seed: model, durable: () => durable(sql, model.modelId),
+    leaseGeneration: async () => {
+      const [row] = await sql<{ generation: string }[]>`
+        select lease_generation::text as generation from bim.models where id = ${model.modelId}`;
+      assert(row);
+      return Number(row.generation);
+    },
+  });
+}
+
+async function checkpointParity(sql: Sql): Promise<string> {
+  const seedModel = await seed(sql, "formal-checkpoint-base");
+  const branch = await new PgBranchRegistry(sql).create({
+    baseModelId: seedModel.modelId, baseRevision: seedModel.revision, name: "Synthetic checkpoint copy", createdBy: "formal-editor-a",
+  });
+  const store = (connection: Sql) => new PostgresCommitStore(connection, {
+    modelId: branch.modelId, owner: randomUUID(), ownerMachine: null, leaseTtlMs: TTL_MS,
+    branch: {
+      baseRevision: branch.baseRevision,
+      // The parent is also opened from persisted rows on a separate connection pool.
+      base: new PostgresCommitStore(sql, { modelId: seedModel.modelId, owner: "parent-reader", ownerMachine: null, leaseTtlMs: TTL_MS }),
+    },
+  });
+  const checkpoints = new PgLineageCheckpointStore(sql);
+  const writer = store(sql);
+  const seq = await Sequencer.start(writer);
+  const fork = asBranchState(seedModel, branch.modelId);
+  const takenAt = fork.revision + 1;
+  const expected = fork.revision + 2;
+  try {
+    await seq.head();
+    const first = await seq.submit(level(fork.revision, "k0", "a"));
+    assert(first.status === "committed" && first.revision === takenAt);
+    // Same checkpointer as the live authority, with a shorter cadence for this two-edit fixture.
+    const checkpoint = lineageCheckpointer({
+      store: checkpoints, modelId: branch.modelId, lineageId: branch.modelId, forkRevision: fork.revision,
+      head: () => seq.head(), ownChanges: since => seq.changesSince(since), every: 1,
+    });
+    checkpoint(takenAt);
+    const deadline = performance.now() + 5_000;
+    while (!(await checkpoints.latest(branch.modelId, takenAt))) {
+      assert(performance.now() < deadline, "Production checkpointer did not persist the non-initial checkpoint");
+      await delay(25);
+    }
+    const later = await seq.submit(level(takenAt, "k1", "b"));
+    assert(later.status === "committed" && later.revision === expected);
+    // Leave the checkpoint at revision 1. The next production read must load the later journal suffix.
+  } finally {
+    assert(await writer.releaseLease());
+  }
+
+  const journal = (await durable(sql, branch.modelId)).journal;
+  assert.deepEqual(journal.map(cs => cs.revision), [takenAt, expected]);
+  const full = canonicalJson(journal.reduce(applyChangeset, fork));
+  const persisted = await checkpoints.latest(branch.modelId, expected);
+  assert(persisted && persisted.checkpoint.revision === takenAt && persisted.forkRevision === fork.revision);
+  const later = journal.filter(cs => cs.revision > persisted.checkpoint.revision);
+  assert.deepEqual(later.map(cs => cs.revision), [expected]);
+  const withDelta = openLineageHead({ fork, checkpoint: persisted, own: later });
+  const withoutDelta = openLineageHead({ fork, checkpoint: persisted, own: [] });
+  assert.equal(withDelta.fromCheckpoint, takenAt);
+  assert.equal(withDelta.replayed, 1);
+  assert.equal(withoutDelta.model.revision, takenAt);
+  assert.equal(canonicalJson(withDelta.model), full, "Production checkpoint replay disagrees with a full replay from the fork");
+  assert.notEqual(canonicalJson(withoutDelta.model), full, "Omitting the post-checkpoint edit was not detected");
+
+  const freshSql = connect(fixtureUrl(), 1);
+  try {
+    const reopened = store(freshSql);
+    const owner = await Sequencer.start(reopened);
+    try {
+      const snapshot = await owner.exportSnapshot();
+      assert.equal(snapshot.revision, expected);
+      assert.equal(snapshot.canonical, full, "The reopened branch snapshot disagrees with independent full replay");
+    } finally {
+      await reopened.releaseLease();
+    }
+  } finally {
+    await freshSql.end({ timeout: 5 });
+  }
+  return "branch checkpoint at revision " + takenAt + " + persisted delta at " + expected +
+    " equals full replay and reopened snapshot, omitted-delta control differs";
+}
+
 async function failedBatch(sql: Sql): Promise<string> {
   const seedModel = await seed(sql, "formal-atomicity");
   const a = level(seedModel.revision, "atomic-a", "a");
@@ -380,6 +471,7 @@ async function main(): Promise<void> {
   }
   const cases = new Map([
     ["durable-replay", durableReplay], ["journal-parity", journalParity], ["failed-batch", failedBatch],
+    ["authority-restart", liveAuthorityRestart], ["checkpoint-parity", checkpointParity],
   ]);
   const only = process.argv[2];
   assert(process.argv.length <= 3 && (!only || cases.has(only)), "Unrecognized recovery drill case");

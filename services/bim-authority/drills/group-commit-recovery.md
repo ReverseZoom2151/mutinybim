@@ -32,10 +32,21 @@ no deployed service, real project data, or model-provider account.
 - **Snapshot and journal agreement.** Replay `WitnessTwoRevisions` and restart
   the owner. Its snapshot must equal the original synthetic model plus the
   persisted journal. Dropping the last journal entry must differ.
+- **Live authority restart.** Start the real authority server, save from the
+  editor's sync client over WebSocket, and shut down the process. Reconnect to
+  a different server process at the saved revision. Replaying the original
+  request returns the same answer and does not change any durable rows. The
+  test signs in through the shipping single-user host with an ephemeral
+  loopback key server so it also uses the production group commit path.
+- **Checkpoint and journal suffix.** The shipping lineage checkpointer writes
+  a branch checkpoint after its first edit. Commit another edit without
+  checkpointing it. Replaying just the later delta on top of the stored
+  checkpoint must match a full replay from the original fork, and the reopened
+  store must return that same state. Leaving out the later delta must differ.
 
-The child process runs the shipping sequencer and Postgres store. Private IPC
-holds the real write and reply boundaries without a timing guess. The drill
-does not launch the WebSocket server, stop PostgreSQL mid-transaction, model
-disk loss, assess checkpoints or purging, or prove untested schedules safe.
-The earlier `group-commit-store.ts` drill already covers the old owner's
-**unwritten** batch.
+The exact commit-before-reply crash uses private IPC around the shipping
+sequencer and Postgres store. The WebSocket restart case uses an ordinary
+server shutdown after a save, not an instrumented server. Neither stops
+PostgreSQL mid-transaction, models disk loss, assesses history purging, or
+proves untested schedules safe. The earlier `group-commit-store.ts` drill
+already covers the old owner's **unwritten** batch.
