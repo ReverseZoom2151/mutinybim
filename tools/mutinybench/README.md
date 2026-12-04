@@ -563,10 +563,63 @@ A set whose file is outside this checkout is treated as sealed:
 - `selftest` can't find a sealed set from the manifest: give it again with
   `selftest <run-id> --requests <file>`.
 
-What this does not do: hide the set from the agent. The agent runs with your
-permissions and could read any file you can; run it where it reaches only the
-MCP URL (see "Not built yet" below: isolation). Nor does it choose who writes the holdout,
-where it lives or when the gate runs: those are the maintainers' decisions.
+The command above is the host-process path. It does not isolate a custom agent
+from your machine. It also does not assign ownership of the holdout or decide
+when a gate runs.
+
+### Offline isolated worker for trusted controls
+
+Use this optional path to verify a privately staged set with a trusted built-in
+control or reference replay. Build the image first from an explicitly reviewed
+clean checkout, with no sealed inputs or credentials present in the build
+context. The lockfile and the Node base digest pin the build inputs. The local
+image ID then pins which build is actually run.
+
+```sh
+docker build -f tools/mutinybench/isolated.Dockerfile \
+  --build-arg SOURCE_REVISION="$(git rev-parse HEAD)" -t mutinybench-worker:reviewed .
+worker_image="$(docker image inspect --format '{{.Id}}' mutinybench-worker:reviewed)"
+npm run mutinybench -- isolate --image "$worker_image" \
+  --input /secure/sealed-input --out /secure/private-results --agent reference --reps 2
+```
+
+On PowerShell, use `$workerImage = docker image inspect --format '{{.Id}}' mutinybench-worker:reviewed`
+and a direct single-line `npm run mutinybench -- isolate ...` invocation. Use a
+local Linux Docker Engine or Docker Desktop context, not a remote daemon,
+host override, or mutable image tag. Linux requires a non-root launcher and
+owner-only input/output directories. On Windows, use directories whose ACLs
+grant access only to your user, SYSTEM, and local Administrators. Prepare them
+under the existing private storage policy. Do not mount a home or repository
+as either directory.
+
+Put `requests.jsonl` and only its approved scripts into the input directory.
+Use portable relative names for setup and reference scripts. The worker opens
+each as a bounded ordinary file and copies only these exact bytes into
+container scratch before running. It reports an aggregate snapshot digest and
+request SHA-256 without naming the original files. The input and result trees
+must be disjoint and outside Git worktrees. Every launch creates a separate
+private output directory. Maximum 40 requests, 2 MiB per file, 16 MiB total,
+three repetitions, one job at a time, and 30 minutes per worker instance.
+The ordinary runner builds a fresh in-memory model copy for each repetition.
+
+The worker uses a read-only container root, read-only input, a separate writable
+result directory, a bounded temporary filesystem, no container network except
+loopback, a non-root identity with capabilities dropped, and a clean process
+environment. The launcher neither streams the worker or agent output to the
+terminal nor uses persistent Docker logs. The full trace still goes to private
+results. It may contain task text, linked evidence and reply content, so don't
+post the run folder or share it as a status report. Read `worker.json` there
+for completion and image/source pins. A failure receipt gives a fixed stage,
+not the task, path or exception text. The source revision identifies the build
+operator's declared checkout. It is not a maintainer signature.
+
+Only `noop`, `echo`, `reference`, and `reference-stdio` are admitted. This
+trusted offline path does not isolate an untrusted agent from a full suite
+inside the same container. It cannot run external commands or call a model
+provider. Do not run a real holdout through an unreviewed image or give an
+untrusted agent access to the private runner. The maintainers still own the
+holdout, access policy, external agent/broker choice and release schedule. No
+CI or scheduled gate is enabled.
 
 ## Not built yet, on purpose
 

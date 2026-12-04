@@ -161,7 +161,8 @@ function flagWords(s: RunSummary): string {
   ].join(", ");
 }
 
-export async function runCommand(options: RunOptions, log: (line: string) => void = (line) => process.stdout.write(`${line}\n`)): Promise<number> {
+export async function runCommand(options: RunOptions, log: (line: string) => void = (line) => process.stdout.write(`${line}\n`),
+  isolation?: { readonly imageId: string; readonly sourceRevision: string }): Promise<number> {
   const requestsFile = path.resolve(options.requests ?? DEFAULT_REQUESTS);
   const requestsText = readFileSync(requestsFile, "utf8");
   const all = parseRequestSet(requestsText);
@@ -211,7 +212,7 @@ export async function runCommand(options: RunOptions, log: (line: string) => voi
   const modelsDir = path.join(runDir, "_models");
   mkdirSync(modelsDir, { recursive: true });
 
-  const v = versions();
+  const v = isolation ? { ...versions(), repo_commit: isolation.sourceRevision, repo_dirty: null, isolated_image: isolation.imageId } : versions();
   const identity: RunIdentity = {
     agent_name: options.agent,
     agent_command: commandTemplate,
