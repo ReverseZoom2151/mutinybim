@@ -70,6 +70,30 @@ The authoring fixture and two control exports were independently checked with
 IfcTester 0.9.0. IfcTester is LGPL and was used for external corroboration only.
 It isn't needed or installed by this repository.
 
+### Richer IDS profile
+
+The named `wall-exchange.ids` profile runs with the independent IfcTester
+0.9.0. It is not supported by the deliberately narrow local Boolean checker.
+Install IfcTester and IfcOpenShell 0.9.0 in a disposable virtual environment,
+then run against the synthetic exporter fixture:
+
+```sh
+/path/to/ifc-verification-env/bin/python -m pip install ifctester==0.9.0 ifcopenshell==0.9.0
+node --import tsx tools/formal-verification/ifc/fixture.mts false > synthetic-wall.ifc
+/path/to/ifc-verification-env/bin/python tools/formal-verification/ifc/rich-ids-fixtures.py synthetic-wall.ifc proof-rich-ids
+```
+
+Use the equivalent `Scripts/python.exe` path on Windows and a shell that
+preserves the UTF-8 bytes from the exporter. The output directory must not
+exist. The runner validates the IDS XML against IfcTester's IDS 1.0 schema and
+requires the same wall to match applicability in every case. The good wall
+passes every requirement. Four negative fixtures change only its inherited
+predefined type, classification, material, or Boolean property datatype.
+Each must fail its corresponding facet and still pass the other three.
+The type value, classification, and material are synthetic overlays, not a
+claim that MutinyBIM authors or exports those values. The saved IFC files and
+per-facet report are pinned in `evidence.json`.
+
 ## Fidelity of one import proposal receipt
 
 The optional checker accepts a JSON report from an import and a separately
