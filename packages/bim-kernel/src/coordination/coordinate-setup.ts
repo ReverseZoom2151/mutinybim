@@ -5,7 +5,7 @@ import { canonicalJson } from "../canonical";
 import { INTERNAL_ORIGIN, modelToShared, siteOf, type SharedCoordinates, type SiteFrame, type SitePoint } from "../site";
 import type { SpaceDesignCommand } from "../spaces/space-commands";
 import { sourceToModel } from "../spaces/space-geometry";
-import type { UnderlayCalibration } from "../spaces/types";
+import { PINNED_DRAWING_PROVIDER, type UnderlayCalibration } from "../spaces/types";
 import type { ModelState } from "../types";
 import { drawingReceiptMatches, type DrawingIntakeReceipt, type PinnedDrawingFeature } from "./drawing-intake";
 
@@ -176,7 +176,7 @@ export function planAlignedDrawingUnderlay(model: Pick<ModelState, "modelId" | "
   const remote = input.controlPoints.reduce((best, cp) => distanceFromOrigin(cp.source) > distanceFromOrigin(best.source) ? cp : best);
   const b = { x: remote.source.x, y: remote.source.y };
   return [
-    { type: "place_underlay", underlayId, levelId, source: { format: receipt.source.format, provider: "pinned-drawing", ref: `${receipt.id}/${accepted.id}`,
+    { type: "place_underlay", underlayId, levelId, source: { format: receipt.source.format, provider: PINNED_DRAWING_PROVIDER, ref: `${receipt.id}/${accepted.id}`,
       name: receipt.source.name, ...(receipt.source.page === null ? {} : { page: receipt.source.page }) } },
     { type: "calibrate_underlay", underlayId, modelAt: { x: cal.modelOrigin.x, y: cal.modelOrigin.y }, rotationDeg: cal.rotationDeg,
       calibration: { method: "two_points", a, b, distanceMm: distanceFromOrigin(remote.source) * cal.mmPerUnit } },
