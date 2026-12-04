@@ -5502,6 +5502,17 @@ function buildShowcase(modelId: string): ModelState {
     { type: "set_view_properties", viewId: "view-detail-vtr", props: { lastReviewedRevision: reviewedAtRev } },
     { type: "set_parameters", id: "et-1", scope: "instance", values: { room: "MEP / Electrical 101 (Precharge 65 psi Verified)" } },
     ...showcaseCoordinationPlate(),
+    { type: "create_sheet", sheetId: "sheet-g027-verification", number: "G-027", name: "INDEPENDENT SIGNATURE REVIEW",
+      discipline: "general", group: "Coordination", sortOrder: 814 },
+    { type: "create_text_note", itemId: "note-g027-verification", ownerId: "sheet-g027-verification", at: { x: 41, y: 58 }, width: 650,
+      paragraphs: [
+        { runs: [{ text: "SYNTHETIC ORIGINAL VERIFICATION • UNSIGNED", bold: true }] },
+        { runs: [{ text: "1. Preserve and pin the original bytes, exact revision and scope. The author signs that particular evidence." }] },
+        { runs: [{ text: "2. Attach the independent reviewer's report as separate evidence. A report is not a signature." }] },
+        { runs: [{ text: "3. The selected independent reviewer signs the exact report and original. A superseding original cannot inherit approval." }] },
+        { runs: [{ text: "Use the original-verification example to plan the sequence. That script does not identify a real person or sign anything." }] },
+      ],
+    },
     // Enable strict provenance by default on Showcase so governance & Storybook transparency are live out of the box
     { type: "set_strict_provenance", enabled: true },
   ]);

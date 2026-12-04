@@ -63,6 +63,7 @@ ${COORDINATION_HANDOFF_USAGE}
   cad coord help                                 review and replace drawings, record decisions, schedule accepted openings
   mcp <file> [mutinybim-mcp options: --http --port --approve --read-only --no-scripts --packs]
                                                 the tool server on this file; each saved change is written to it
+  verification --help                           local original and independent signature sequence
   examples                                      the example scripts \`new --example\` and \`run\` take`;
 
 /** The command was not understood: the usage follows. */
@@ -412,6 +413,7 @@ export async function runMutiny(argv: readonly string[], io: MutinyIo): Promise<
     installFirstPartyAddOns();
     if (command === "mcp") return await cmdMcp(io, rest);
     if (command === "handoff") return await runCoordinationHandoff(rest, io);
+    if (command === "verification") return await (await import("./original-verification")).runOriginalVerification(rest, io);
     if (command === "cad" && rest[0] === "coord") {
       if (!rest[1] || rest[1] === "help" || rest[1] === "--help") {
         io.stdout(CAD_COORDINATION_USAGE);

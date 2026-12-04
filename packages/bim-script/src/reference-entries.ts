@@ -1498,6 +1498,13 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
     topics: ["coordination", "openings", "schedule", "review", "stale evidence"],
   },
   {
+    name: "documents.originalVerification",
+    summary: "Plan the original author signature, separate report and independent verifier signature for one exact original and scope. This is an unsigned preview using supplied pins, not proof that a document is signed or a reviewer is qualified.",
+    signature: "originalVerification(scope: OriginalVerificationScope): OriginalVerificationPreview",
+    example: KIT_EXAMPLE_SOURCES["original-verification"]!,
+    topics: ["verification", "approval", "signature sequence", "source revision", "evidence"],
+  },
+  {
     name: "documents.handoffScope",
     summary: "Proposes exact sheet ids and source revision pins for a discipline-targeted package. The host still prepares and a person must approve the actual files. This helper never issues or exports them.",
     signature: "handoffScope(ctx: ScriptContext, input: { targetDiscipline: string; sheets: readonly string[]; sources: readonly CoordinationSourceRef[] }): CoordinationReviewScope",
