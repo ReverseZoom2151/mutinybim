@@ -73,6 +73,8 @@ node --test tools/formal-verification/geometry/proof-integrity.test.mjs
 node tools/formal-verification/geometry/verify.mjs /path/to/geometry-evidence --numerical
 ```
 
+The newer checks go in `geometry-extension-evidence.json`. The separate `geometry-evidence.json` remains compatible with the original pilot report, which knows claims #1–#11 only.
+
 - **#53** compares 2,048 actual kernel determinant results against `BigInt` products. Its conservative binary64 bound assumes integer coordinates at most `2^51 mm` in magnitude, so the coordinate differences are exact. Three cancellation controls show where that bound cannot settle the sign and the exact answer is still nonzero.
 - **#54** uses Lean to prove that interpolating from a strictly positive to a strictly negative signed line value has a boundary crossing in the open segment. Separately, the shipping clipper is checked on fractional crossings, on-line vertices, tangent contact and no contact in both subject windings. The proof does not cover the polygon algorithm or its floating-point tolerance.
 - **#55** reconciles covered, unclaimed and overlapping area on a flat concave slab with a square hole. All eight subsets of three rooms are compared using the rational partition, a separate grid-triangle count, and a combination of the shipping clipping primitives. Inclusion-exclusion is in the verification harness, not a second production implementation.

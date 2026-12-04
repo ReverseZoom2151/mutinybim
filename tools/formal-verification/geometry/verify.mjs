@@ -112,7 +112,12 @@ for (const [option, checkout] of optional) {
       "Only supplied, flat, valid same-level outlines and the numeric tolerance in the attached result."],
     nodeTool, "floor-" + mode + ".json", result);
 }
-const manifest = { format: "mutinybim-verification/v1", sourceRevision, checks,
-  sourceFiles: sources.map((file) => ({ path: file, sha256: takeHash(readFileSync(join(here, file))) })) };
+const sourceFiles = sources.map((file) => ({ path: file, sha256: takeHash(readFileSync(join(here, file))) }));
+const packet = (selected) => ({ format: "mutinybim-verification/v1", sourceRevision, checks: selected, sourceFiles });
+// The current aggregate reporter knows the original eleven claims only.
+// Keep its input compatible, and emit the subsequent claims separately.
+const original = ({ item }) => item === 5 || item === 6;
+const manifest = packet(checks.filter(original));
 console.log(JSON.stringify(manifest, null, 2));
 store("geometry-evidence.json", JSON.stringify(manifest, null, 2) + "\n");
+store("geometry-extension-evidence.json", JSON.stringify(packet(checks.filter((entry) => !original(entry))), null, 2) + "\n");
