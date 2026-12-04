@@ -7,6 +7,7 @@
 import { artifactExpectations, type ArtifactExpectation } from "./artifacts";
 import { outcomeExpectations, type OutcomeExpectation } from "./outcomes";
 import { recoveryExpectations, type RecoveryExpectation } from "./recovery";
+import { sourceRecovery, type SourceRecovery } from "./source-recovery";
 
 /** One line of the request set. Fields the runner doesn't read are carried as they are. */
 export interface BenchRequest {
@@ -27,6 +28,7 @@ export interface BenchRequest {
   readonly require_unchanged_model?: boolean;
   readonly outcome_expectations?: readonly OutcomeExpectation[];
   readonly recovery_expectations?: readonly RecoveryExpectation[];
+  readonly source_recovery?: SourceRecovery;
   readonly [field: string]: unknown;
 }
 
@@ -67,6 +69,10 @@ export function parseRequestSet(text: string): BenchRequest[] {
     catch (error) { throw new RequestSetError(`Line ${i + 1} has invalid outcome expectations: ${error instanceof Error ? error.message : String(error)}`); }
     try { recoveryExpectations(r.recovery_expectations); }
     catch (error) { throw new RequestSetError(`Line ${i + 1} has invalid recovery expectations: ${error instanceof Error ? error.message : String(error)}`); }
+    try {
+      const recovery = sourceRecovery(r.source_recovery);
+      if (recovery?.type === "partial_ifc" && (typeof r.setup_script !== "string" || r.model !== "empty")) throw new Error("The synthetic partial import requires its own setup on an empty model.");
+    } catch (error) { throw new RequestSetError(`Line ${i + 1} has invalid source recovery evidence: ${error instanceof Error ? error.message : String(error)}`); }
     if (r.require_unchanged_model !== undefined && typeof r.require_unchanged_model !== "boolean") {
       throw new RequestSetError(`Line ${i + 1}: require_unchanged_model must be true or false.`);
     }

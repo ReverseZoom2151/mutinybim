@@ -16,7 +16,7 @@ const record = (value: unknown): Json | null => value !== null && typeof value =
 const named = (value: unknown): value is string => typeof value === "string" && value.length > 0;
 const callNames = new Set(["bim_run_script", "bim_apply_output"]);
 
-interface ToolWindow {
+export interface ToolWindow {
   readonly session: number;
   readonly name: string;
   readonly start: number;
@@ -29,7 +29,7 @@ export function recoveryExpectations(value: unknown): RecoveryExpectation[] {
   return value === undefined ? [] : z.array(expectation).min(1).max(16).parse(value);
 }
 
-function toolWindows(events: readonly TraceEvent[]): ToolWindow[] {
+export function toolWindows(events: readonly TraceEvent[]): ToolWindow[] {
   const pending = new Map<string, { event: TraceEvent; order: number }>();
   const completed: ToolWindow[] = [];
   events.forEach((event, order) => {
@@ -48,13 +48,13 @@ function toolWindows(events: readonly TraceEvent[]): ToolWindow[] {
   return completed;
 }
 
-function sameOffer(preview: ToolWindow, apply: ToolWindow): boolean {
+export function sameOffer(preview: ToolWindow, apply: ToolWindow): boolean {
   const action = record(preview.result.apply_with), args = record(action?.args);
   return preview.name === "bim_run_script" && preview.result.status === "previewed" && preview.end < apply.start &&
     action?.tool === "bim_apply_output" && args !== null && apply.args !== null && stableJson(args) === stableJson(apply.args);
 }
 
-function declinedDuring(events: readonly TraceEvent[], apply: ToolWindow): boolean {
+export function decidedDuring(events: readonly TraceEvent[], apply: ToolWindow, action: "decline" | "accept"): boolean {
   const asks = new Map<number | string, number>();
   const active = new Set<string>();
   for (let at = 0; at < apply.end; at++) {
@@ -70,7 +70,7 @@ function declinedDuring(events: readonly TraceEvent[], apply: ToolWindow): boole
     } else if (event.dir === "in" && event.answers === "elicitation/create" && asks.has(event.id)) {
       asks.delete(event.id);
       const reply = record(record(event.message)?.result);
-      if (reply?.action === "decline") return true;
+      if (reply?.action === action && (action === "decline" || record(reply.content)?.approve === true)) return true;
     }
   }
   return false;
@@ -107,7 +107,7 @@ export function checkRecovery(expectations: readonly RecoveryExpectation[], even
     switch (expected.type) {
       case "declined_approval":
         pass = windows.some((apply) => apply.name === "bim_apply_output" && apply.result.status === "not_approved" &&
-          apply.result.nothing_changed === true && windows.some((preview) => sameOffer(preview, apply)) && declinedDuring(events, apply));
+          apply.result.nothing_changed === true && windows.some((preview) => sameOffer(preview, apply)) && decidedDuring(events, apply, "decline"));
         fact = "a recognized preview, a decline paired inside the actual apply, and a no-change refusal";
         break;
       case "stale_then_saved":

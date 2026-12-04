@@ -9,6 +9,7 @@ import { diffFingerprints, fingerprintModel, type ModelDiff } from "./fingerprin
 import type { BenchRequest } from "./plan";
 import { digestFile, sha256Bytes, writeEvidenceJson, type AttemptEvidence, type AttemptPinInput } from "./run-evidence";
 import { startSession, type Session } from "./session";
+import { IMPORT_PROOF, observedQuestion, OPERATOR_REPLY, sourceRecovery, type PartialImportProof } from "./source-recovery";
 import { WireRecorder, type ToolCallRecord, type TraceEvent } from "./wire";
 
 /**
@@ -115,6 +116,7 @@ export interface RunOneOptions {
   /** Extra variables for this agent only (the reference agent's script path). */
   readonly extraEnv?: Readonly<Record<string, string>>;
   readonly evidence?: AttemptPinInput;
+  readonly importProof?: () => PartialImportProof | null;
   /** The command line that serves `url` on stdio. */
   readonly stdioCommand: (url: string) => { readonly command: string; readonly args: readonly string[]; readonly line: string };
 }
@@ -161,10 +163,21 @@ export async function runOne(options: RunOneOptions): Promise<RunSummary> {
   const t0 = Date.now();
   const now = () => Date.now() - t0;
   const tracePath = path.join(dir, "trace.jsonl");
+  const sourceCase = sourceRecovery(request.source_recovery);
+  const questionTrace: TraceEvent[] = [];
+  let answered = false;
   let environment: EnvironmentFault | null = null;
   const emit = (event: TraceEvent) => {
     appendFileSync(tracePath, `${JSON.stringify(event)}\n`);
     if (environment === null && event.type === "tool_call_end") environment = environmentFault([event]);
+    if (sourceCase?.type !== "missing_length" || answered || questionTrace.length >= 512 ||
+        (event.type !== "tool_call_start" && event.type !== "tool_call_end")) return;
+    questionTrace.push(event);
+    if (event.type !== "tool_call_end" || event.name !== "bim_run_script" || !observedQuestion(sourceCase, questionTrace)) return;
+    answered = true;
+    const answer = { parameter: sourceCase.parameter, kind: "length", value: sourceCase.approvedMm / 1000 };
+    writeFileSync(path.join(io, OPERATOR_REPLY), JSON.stringify(answer), { flag: "wx" });
+    appendFileSync(tracePath, `${JSON.stringify({ type: "benchmark_operator_reply", t_ms: now(), answer })}\n`);
   };
   const recorder = new WireRecorder(emit, now);
   const phases: Record<string, number> = {};
@@ -186,6 +199,11 @@ export async function runOne(options: RunOneOptions): Promise<RunSummary> {
   let mark = now();
   try {
     before = await options.model();
+    const importProof = options.importProof?.();
+    if (importProof) {
+      writeEvidenceJson(path.join(io, IMPORT_PROOF), importProof);
+      emit({ type: "benchmark_import_receipt", t_ms: now(), proof: importProof });
+    }
     emit({ type: "model_ready", t_ms: now(), model_id: before.modelId, revision: before.revision, elements: Object.keys(before.elements).length });
   } catch (err) {
     failed("model", err);

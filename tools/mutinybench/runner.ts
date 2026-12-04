@@ -8,7 +8,9 @@ import { DEFAULT_PROMPT_TEMPLATE } from "./command";
 import { classifyRun, parseRequestSet, planRuns, resumeProblems, runKeys, selectRequests, type BenchRequest, type RunIdentity, type RunKey, type RunOptions } from "./plan";
 import { writeReader } from "./reader";
 import { runFolder, runOne, type RunSummary } from "./run-one";
+import { recoveryDrawing } from "./recovery-drawings";
 import { digestFile, newRunEvidence, runPinChanges, sha256Bytes, sha256Value, validFixtureKey, writeEvidenceJson, type CasePins, type RunEvidence } from "./run-evidence";
+import { SOURCE_RECOVERY_IDS, type PartialImportProof } from "./source-recovery";
 import { buildModel, servedTools } from "./session";
 
 /**
@@ -26,7 +28,8 @@ export const BENCH_DIR = __dirname;
 export const DEFAULT_OUT = path.join(REPO_ROOT, ".mutinybench", "runs");
 export const DEFAULT_REQUESTS = path.join(BENCH_DIR, "requests", "requests.v3.jsonl");
 export const MANIFEST_SCHEMA = "mutinybench.manifest/1";
-export const BUILTIN_AGENTS: readonly string[] = ["noop", "echo", "reference", "reference-stdio"];
+export const SOURCE_CONTROLS: readonly string[] = ["source-recovery", "source-recovery-shortcut"];
+export const BUILTIN_AGENTS: readonly string[] = ["noop", "echo", "reference", "reference-stdio", ...SOURCE_CONTROLS];
 export const DEFAULT_JOBS = 2;
 
 function quoted(text: string): string {
@@ -43,7 +46,7 @@ function commandLine(parts: { readonly command: string; readonly args: readonly 
 }
 
 export function builtinCommand(name: string): string {
-  const base = nodeTsx(path.join(BENCH_DIR, "agents", "builtin.ts"));
+  const base = nodeTsx(path.join(BENCH_DIR, "agents", SOURCE_CONTROLS.includes(name) ? "source-recovery-control.ts" : "builtin.ts"));
   return commandLine({ command: base.command, args: [...base.args, name] });
 }
 
@@ -161,7 +164,8 @@ export async function runCommand(options: RunOptions, log: (line: string) => voi
   const usesReference = builtin && options.agent.startsWith("reference");
 
   const selected = selectRequests(all, { only: options.only, task: options.task });
-  const notApplicable = usesReference ? selected.filter((r) => !r.reference_script).map((r) => r.id) : [];
+  const notApplicable = usesReference ? selected.filter((r) => !r.reference_script).map((r) => r.id)
+    : builtin && SOURCE_CONTROLS.includes(options.agent) ? selected.filter((r) => !r.source_recovery || !SOURCE_RECOVERY_IDS.includes(r.id)).map((r) => r.id) : [];
   const requests = selected.filter((r) => !notApplicable.includes(r.id));
   if (requests.length === 0) {
     log("No request to run with this selection.");
@@ -172,6 +176,16 @@ export async function runCommand(options: RunOptions, log: (line: string) => voi
   const outDir = path.resolve(options.out ?? DEFAULT_OUT);
   const runDir = path.join(outDir, runId);
   const modelsDir = path.join(runDir, "_models");
+  const importReceiptFile = (id: string) => path.join(modelsDir, `import-${id}.json`);
+  const importBytesFile = (id: string) => path.join(modelsDir, `import-${id}.ifc`);
+  function readImportProof(id: string): PartialImportProof {
+    if (!/^[\w.-]+$/.test(id)) throw new Error("The native fixture receipt id is invalid.");
+    const file = importReceiptFile(id);
+    if (digestFile(file) !== evidence.native_import_receipts?.[id]) throw new Error("The native fixture receipt no longer matches its saved digest.");
+    const receipt = JSON.parse(readFileSync(file, "utf8")) as PartialImportProof;
+    if (digestFile(importBytesFile(id)) !== receipt.source_sha256) throw new Error("The synthetic IFC no longer matches its reviewed byte digest.");
+    return receipt;
+  }
   mkdirSync(modelsDir, { recursive: true });
 
   const v = versions();
@@ -234,6 +248,7 @@ export async function runCommand(options: RunOptions, log: (line: string) => voi
       }
     }
     evidence = saved;
+    for (const id of Object.keys(saved.native_import_receipts ?? {})) readImportProof(id);
   }
   const toolFile = path.join(modelsDir, "tool-definitions.json");
   if (earlier) {
@@ -259,6 +274,16 @@ export async function runCommand(options: RunOptions, log: (line: string) => voi
     cases.set(request.id, pin);
     planned.set(request.id, Math.max(options.repeat, planned.get(request.id) ?? 0));
     sources.set(request.id, { setup, reference });
+    const recovery = request.source_recovery;
+    if (recovery?.type === "superseded_drawing") {
+      for (const [release, sha] of [["R01", recovery.priorSha256], ["R02", recovery.currentSha256]] as const) {
+        const bytes = recoveryDrawing(release);
+        const artifact = path.join(modelsDir, `drawing-${request.id}-${release}.dxf`);
+        if (sha256Bytes(bytes) !== sha) throw new Error("The authored drawing no longer matches the recovery case pin.");
+        if (!existsSync(artifact)) writeFileSync(artifact, bytes, { flag: "wx" });
+        if (digestFile(artifact) !== sha) throw new Error("The archived drawing no longer matches the recovery case pin.");
+      }
+    }
   }
   evidence = { ...evidence, cases: Object.fromEntries(cases), planned: Object.fromEntries(planned) };
   const manifest: Manifest = {
@@ -306,7 +331,7 @@ export async function runCommand(options: RunOptions, log: (line: string) => voi
   const todo = plan.filter((p) => p.action !== "skip");
   // Two at a time by default: at 3 and more on Windows, script-runner processes stopped starting (0xC0000142); see README.md.
   log(`MutinyBench run ${runId}: agent ${options.agent}, ${requests.length} requests x ${options.repeat}, ${todo.length} to run (${plan.length - todo.length} finished already, ${plan.filter((p) => p.action === "restart").length} restarted from clean), ${jobs} at a time, ${options.timeLimitS} s each.`);
-  if (notApplicable.length > 0) log(`Left out (no reference script): ${notApplicable.join(", ")}`);
+  if (notApplicable.length > 0) log(`Not applicable to this control: ${notApplicable.join(", ")}`);
   log(`Folder: ${runDir}`);
 
   // Each starting model is built once from nothing and saved; every run gets its own copy of it.
@@ -323,7 +348,16 @@ export async function runCommand(options: RunOptions, log: (line: string) => voi
           return bytes.toString("utf8");
         }
         const setup = sources.get(request.id)?.setup?.toString("utf8") ?? null;
-        const json = JSON.stringify(await buildModel(request.model, setup, REPO_ROOT, path.join(modelsDir, "files")));
+        let model = await buildModel(request.model, setup, REPO_ROOT, path.join(modelsDir, "files"));
+        if (request.source_recovery?.type === "partial_ifc") {
+          const { buildPartialStudio } = await import("./native-recovery-fixture");
+          const native = await buildPartialStudio(model);
+          model = native.model;
+          writeFileSync(importBytesFile(request.id), native.ifc, { flag: "wx" });
+          writeEvidenceJson(importReceiptFile(request.id), native.proof);
+          evidence = { ...evidence, native_import_receipts: { ...evidence.native_import_receipts, [request.id]: digestFile(importReceiptFile(request.id)) } };
+        }
+        const json = JSON.stringify(model);
         writeFileSync(file, json, { flag: "wx" });
         evidence = { ...evidence, fixtures: { ...evidence.fixtures, [key]: sha256Bytes(json) } };
         writeManifest();
@@ -364,6 +398,7 @@ export async function runCommand(options: RunOptions, log: (line: string) => voi
           return JSON.parse(bytes) as ModelState;
         },
         evidence: { identity_sha256: evidence.identity_sha256, case: pin, fixtureSha256: () => fixtureHash },
+        ...(request.source_recovery?.type === "partial_ifc" ? { importProof: () => readImportProof(request.id) } : {}),
         stdioCommand,
         ...(reference
           ? { extraEnv: { MUTINYBENCH_REFERENCE_SCRIPT: referenceFile, ...(request.reference_preview_only === true ? { MUTINYBENCH_REFERENCE_PREVIEW_ONLY: "1" } : {}) } }

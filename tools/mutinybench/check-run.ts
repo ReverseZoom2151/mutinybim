@@ -6,6 +6,7 @@ import { CHECKS_SCHEMA, counts, evaluateRun, noopGateProblems, referenceGateProb
 import { fingerprintModel } from "./fingerprint";
 import { checkOutcomes, outcomeExpectations } from "./outcomes";
 import { checkRecovery, recoveryExpectations } from "./recovery";
+import { checkSourceRecovery, sourceRecovery } from "./source-recovery";
 import type { RunSummary } from "./run-one";
 import type { TraceEvent } from "./wire";
 
@@ -108,9 +109,11 @@ export function checkRun(runDir: string, requestDir: string, options: CheckRunOp
     } satisfies CheckItem);
   }
   const transitions = checkRecovery(recoveryExpectations(request.recovery_expectations), events);
-  const items = [...modelItems, ...artifactItems, ...outcomes, ...transitions];
+  const sourceTransitions = checkSourceRecovery(sourceRecovery(request.source_recovery), events,
+    pinned(base, summary.model.before_fp, summary.model.diff?.revision[0]), pinned(after, summary.model.after_fp, summary.model.diff?.revision[1]));
+  const items = [...modelItems, ...artifactItems, ...outcomes, ...transitions, ...sourceTransitions];
   const ordinaryVerdict = verdictOf(items);
-  const requiredUnread = [...artifactItems, ...outcomes].some((item) => item.status === "unchecked") ||
+  const requiredUnread = [...artifactItems, ...outcomes, ...sourceTransitions].some((item) => item.status === "unchecked") ||
     modelItems.some((item) => item.status === "unchecked" && (item.id === "model.unchanged" ||
       (artifactItems.length > 0 && item.group === "nothing_else_changed")));
   return {
