@@ -32,6 +32,40 @@ uv run python eval/run.py ../ple-baseline --env-file local.env --tasks data-hall
 uv run python eval/run.py ../ple-with-mutiny --env-file local.env --tasks data-hall-mep-routing --no-export --out /path/to/private/mutiny-one
 ```
 
+Before configuring a model or accessing the gated dataset, the organizer's
+`kit validate` and `kit build` work independently. They check the manifest and
+build the exact serve images without invoking a model. From the organizer
+checkout:
+
+```bash
+uv run python -m kit validate ../ple-baseline
+uv run python -m kit build ../ple-baseline --rebuild
+uv run python -m kit validate ../ple-with-mutiny
+uv run python -m kit build ../ple-with-mutiny --rebuild
+```
+
+To check the generated executable in either built image, set `image` to the
+printed serve image tag, `mode` to the entry's `baseline` or `mutiny`, and
+`test_dir` to the absolute `tools/ple-adapter/test` directory in this repo.
+Use the exact `MUTINY_REVISION` from the generated manifest:
+
+```bash
+docker run --rm --network none --read-only --user 1000:1000 \
+  --cpus 2 --memory 4g --pids-limit 512 \
+  --tmpfs '/tmp:rw,mode=1777,size=1g' \
+  --tmpfs '/home/runner:rw,uid=1000,gid=1000,mode=0700,size=1g' \
+  -e HOME=/home/runner -e MUTINY_MODE="$mode" \
+  -e PLE_TEST_MUTINY_REPO=/opt/harness/mutiny \
+  -e PLE_TEST_INSTALLED_REVISION="$revision" \
+  --mount "type=bind,source=$test_dir,target=/opt/harness/src/test,readonly" \
+  --workdir /opt/harness/src --entrypoint node "$image" --test test/entrypoint.test.mjs
+```
+
+This boots `serve.mjs` exactly as generated, drives it using only an in-container
+simulated evaluator and model, and checks that the two modes advertise the
+intended tools. Neither image can reach an external provider in this test.
+It is not a pass from `kit check` or a scored development task.
+
 Match dataset revision, judge, model, expected outputs and budget across the two runs. Keep `local.env` outside entries and checkout. After the same first task runs successfully in both arms, add `data-hall-mep-routing-offset`, `data-center-site-model` and `eor-review-corrections`. These are evaluator selectors, not branches in the agent. Only official `eval/run.py` may create competition artifacts. Follow the [submission kit](https://github.com/google-research/ple/tree/main/kit) and use the actual pinned entry if preparing a submission.
 
 Read safe paired metadata without copying large or gated artifacts:
