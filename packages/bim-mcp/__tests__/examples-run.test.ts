@@ -41,6 +41,14 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(named.map((l) => l.id)).toEqual(["level-1"]);
   }, 120_000);
 
+  it("coordination issue exchange adds only a synthetic local review sheet and its notes", async () => {
+    const { model, label } = await run("coordination-issue-exchange");
+    expect(ofKind(model, "sheet").map((row) => field<string>(row, "number"))).toEqual(["Q-989"]);
+    expect(Object.values(model.elements).map((row) => row.kind).sort()).toEqual(["determination", "drawing_item", "sheet"]);
+    expect(ofKind(model, "determination").map((row) => field<{ key: string }>(row, "determination")?.key)).toEqual(["script.change_note"]);
+    expect(label).toMatch(/without deciding it/);
+  }, 120_000);
+
   it("small-office: two floors of walls, doors, windows, rooms from the walls, and a plan sheet each", async () => {
     const { model: m, label } = await run("small-office");
     expect(ofKind(m, "level")).toHaveLength(2);

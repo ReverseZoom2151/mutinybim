@@ -15,6 +15,7 @@ export function showcaseCoordinationPlate(): readonly Command[] {
         { runs: [{ text: "2. Review drawing R02 against R01. The coordination register keeps locations and owners, marks affected inputs stale, and lists only current accepted openings." }] },
         { runs: [{ text: "3. Prepare the selected sheet and cited revisions as a local handoff. Compare the exact receipt and then approve or decline. Keep competing signed claims visible in the clarification ledger." }] },
         { runs: [{ text: "4. Under Manage → Coordination playback, open the pinned native snapshots. Review the current and prior milestones in the common frame. A planned finish never implies a site observation." }] },
+        { runs: [{ text: "5. Try the coordination-issue-exchange script for sample sleeve EX-17. Share only the selected evidence in the local issue packet. A returned proposal attaches to the same register item, without adding it to the accepted openings schedule." }] },
       ],
     },
     { type: "add_question", questions: [{ questionId: "showcase-drawing-coordination-question", text: "Are the current source, structural and services reviews all pinned to the same opening location?",

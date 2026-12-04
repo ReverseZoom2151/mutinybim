@@ -3,7 +3,9 @@ import { resolve } from "node:path";
 import {
   acceptedCoordinationOpenings, asElementId, canonicalJson, commandSchema, coordinationElementInput, coordinationStanding,
   decideCoordinationItem, drawingBytesMatch, drawingReceiptMatches, planAcceptedDrawingReplacement, planAlignedDrawingUnderlay, previewCoordinationRegisterImpact,
-  planCommit, reopenCoordinationItem, restoreDrawingCoordinates, reviewAlignedDrawingRevisions, trackCoordinationItem, withUpgradePolicy,
+  planCommit, prepareCoordinationIssuePacket, prepareCoordinationIssueResponse, readCoordinationExchangeArchive, receiveCoordinationIssueResponse,
+  rememberCoordinationIssuePacket, reopenCoordinationItem, restoreDrawingCoordinates, reviewAlignedDrawingRevisions, trackCoordinationItem, withUpgradePolicy,
+  type CoordinationExchangeArchive,
   type AlignedDrawingReviewInput, type CoordinationInput, type CoordinationItemDraft, type CoordinationRegisterItem, type DrawingImpactEnvelope,
   type DrawingImpactTarget, type DrawingIntakeReceipt, type DrawingReplacementState, type DrawingRevisionPin, type DrawingRevisionReview, type ModelState,
 } from "@permitzip/bim-kernel";
@@ -23,6 +25,9 @@ export const CAD_COORDINATION_USAGE = `mutiny cad coord <action> <project.cad.js
   reopen --id <id> --basis <id> --version <n> --item <draft.json> --by <name> --note <reason>
   status                                        detailed register and pending review
   schedule [--out <file.json>]                   only current accepted openings
+  issue-packet --id <item> --spec <selection.json> --out <new-packet.json>
+  issue-response <packet.json> --spec <reply.json> --out <new-response.json>
+  issue-receive --response <response.json>        link a response to its original item without deciding it
   model --out <file.model.json>                  export the project's saved model head
 
   Use --stored-drawing <drawing-*.json> in place of --receipt and --bytes to read local editor pins.
@@ -31,7 +36,7 @@ export const CAD_COORDINATION_USAGE = `mutiny cad coord <action> <project.cad.js
   A review saves evidence, not edits. Replace applies the exact reviewed revision to the local project.
   The original model and drawing files are never overwritten.`;
 
-type Io = Pick<MutinyIo, "readFileIfExists" | "writeFile" | "stdout" | "stderr" | "now">;
+type Io = Pick<MutinyIo, "readFileIfExists" | "writeFile" | "writeNewFile" | "stdout" | "stderr" | "now">;
 type Json = Record<string, unknown>;
 type TargetSpec = { readonly elementId: string; readonly role: DrawingImpactTarget["role"]; readonly envelope?: DrawingImpactEnvelope; readonly drawingFeatureIds?: readonly string[] };
 
@@ -59,6 +64,7 @@ interface CoordinationProject {
   readonly underlayId: string;
   readonly drawing: DrawingReplacementState;
   readonly register: readonly CoordinationRegisterItem[];
+  readonly issueExchange?: CoordinationExchangeArchive;
   readonly prior: readonly AlignedDrawingReviewInput[];
   readonly companion?: CompanionDrawing;
   readonly previousCompanions?: readonly CompanionDrawing[];
@@ -73,6 +79,7 @@ const flags = {
   decide: ["id", "basis", "version", "decision", "by", "note"],
   reopen: ["id", "basis", "version", "item", "by", "note"],
   status: [], schedule: ["out"], model: ["out"],
+  "issue-packet": ["id", "spec", "out"], "issue-response": ["spec", "out"], "issue-receive": ["response"],
 } as const;
 type Action = keyof typeof flags;
 
@@ -222,7 +229,8 @@ function parseProject(text: string, file: string): CoordinationProject {
   const companion = project.companion && { underlayId: project.companion.underlayId,
     input: { receipt: checkedReceipt(project.companion.input.receipt),
       coordinates: restoreDrawingCoordinates(project.companion.input.receipt, project.companion.input.coordinates) } };
-  const complete = { ...project, active, companion, model: parseModelFile(JSON.stringify(value.model), file) };
+  const complete = { ...project, active, companion, model: parseModelFile(JSON.stringify(value.model), file),
+    ...(value.issueExchange !== undefined ? { issueExchange: readCoordinationExchangeArchive(value.issueExchange) } : {}) };
   assertActiveUnderlay(complete);
   return complete;
 }
@@ -309,6 +317,17 @@ export async function runCadCoordinationCommand(args: readonly string[], io: Io)
     const { action, file, get, optional, json } = parseArgs(args);
     const out = (data: unknown, words: string): number => { io.stdout(json ? JSON.stringify(data) : words); return 0; };
     const now = () => io.now?.() ?? new Date().toISOString();
+    async function exportFile(path: string, text: string): Promise<void> {
+      if (await io.readFileIfExists(path)) throw new Error(`${path} already exists. Write to a new export file.`);
+      const bytes = encode(text);
+      if (io.writeNewFile) return io.writeNewFile(path, bytes);
+      await io.writeFile(path, bytes);
+    }
+    if (action === "issue-response") {
+      const response = prepareCoordinationIssueResponse(await readJson(io, file), await readJson(io, get("spec")));
+      await exportFile(get("out"), jsonText(response));
+      return out(response, `Prepared a response for ${response.itemId}. This response does not approve any work.`);
+    }
     if (action === "init") {
       if (await io.readFileIfExists(file)) throw new Error(`${file} already exists. Name a new coordination project.`);
       const modelFile = get("model");
@@ -334,11 +353,6 @@ export async function runCadCoordinationCommand(args: readonly string[], io: Io)
       if (await readText(io, file) !== stored) throw new Error("The coordination project changed while working. Reopen it and try again.");
       await io.writeFile(file, encode(jsonText(next)));
     }
-    async function exportFile(path: string, text: string): Promise<void> {
-      if (await io.readFileIfExists(path)) throw new Error(`${path} already exists. Write to a new export file.`);
-      await io.writeFile(path, encode(text));
-    }
-
     switch (action) {
       case "review": {
         const next = await readAligned(io, get, optional);
@@ -449,11 +463,51 @@ export async function runCadCoordinationCommand(args: readonly string[], io: Io)
         const pendingStale = project.pending !== undefined && (project.pending.modelDigest !== digest(project.model) || project.pending.registerDigest !== digest(project.register));
         const pendingApprovalId = project.pending?.registerDigest ? approvalId(project.pending.review, project.pending.registerDigest, project.pending.matchingPdf) : null;
         const pendingRegisterImpact = project.pending && !pendingStale ? registerImpactOf(project, project.pending.next, project.pending.matchingPdf) : null;
+        const byItemId = new Map(items.map((item) => [item.basis.id, item]));
+        const responseCounts = new Map<string, { current: number; prior: number }>();
+        const responseStanding = project.issueExchange?.responses.map((response) => {
+          const item = byItemId.get(response.itemId);
+          const currentBasis = item?.basisId === response.basis && item.version === response.itemVersion && item.standing.status !== "stale";
+          const count = responseCounts.get(response.itemId) ?? { current: 0, prior: 0 };
+          count[currentBasis ? "current" : "prior"]++;
+          responseCounts.set(response.itemId, count);
+          return { sha256: response.sha256, itemId: response.itemId, freshness: currentBasis ? "current_basis" : "prior_or_stale_basis" };
+        }) ?? [];
         return out({ revision: project.model.revision, underlayId: project.underlayId, drawing: project.drawing,
-          companion: project.companion ? pinOf(project.companion.input) : null, pending, pendingApprovalId, pendingStale, pendingRegisterImpact, items },
+          companion: project.companion ? pinOf(project.companion.input) : null, pending, pendingApprovalId, pendingStale, pendingRegisterImpact, items,
+          ...(project.issueExchange ? { issueExchange: { ...project.issueExchange, responseStanding } } : {}) },
           [`Drawing ${project.drawing.current.source.revision}, model revision ${project.model.revision}.`,
             ...(pendingApprovalId ? [`  Pending review ${pendingApprovalId}${pendingStale ? " is stale. Review the replacement again." : " awaits acceptance."}`] : []),
-            ...items.map(({ basis, standing, basisId, version }) => `  ${basis.id}: ${standing.status} · ${basis.ownerId} (${basis.discipline}) · ${basisId} · version ${version}`)].join("\n"));
+            ...items.map(({ basis, standing, basisId, version }) => {
+              const count = responseCounts.get(basis.id);
+              return `  ${basis.id}: ${standing.status} · ${basis.ownerId} (${basis.discipline}) · ${basisId} · version ${version}${count ? ` · ${count.current} current replies · ${count.prior} prior or stale replies` : ""}`;
+            })].join("\n"));
+      }
+      case "issue-packet": {
+        const id = get("id");
+        const item = project.register.find((row) => row.basis.id === id);
+        if (!item) throw new Error(`No coordination item ${id}.`);
+        const packet = prepareCoordinationIssuePacket(item, currentEvidence(project, [item]), await readJson(io, get("spec")));
+        if (packet.view.kind === "page") {
+          const source = packet.evidence[packet.view.evidenceIndex];
+          const stored = [project.companion, ...(project.previousCompanions ?? [])]
+            .find((entry) => entry && source?.kind === "drawing" && canonicalJson(pinOf(entry.input)) === canonicalJson(source.pin));
+          if (!stored || stored.input.receipt.source.page !== packet.view.page) {
+            throw new Error("Select the exact page pinned by the project's current or prior matching PDF receipt.");
+          }
+        }
+        const archive = readCoordinationExchangeArchive(project.issueExchange);
+        const next = rememberCoordinationIssuePacket(archive, packet);
+        await exportFile(get("out"), jsonText(packet));
+        if (next !== archive) await write({ ...project, issueExchange: next });
+        return out(packet, `Prepared packet ${packet.sha256} for ${id}. No item standing was changed.`);
+      }
+      case "issue-receive": {
+        const archive = readCoordinationExchangeArchive(project.issueExchange);
+        const { archive: next, ...result } = receiveCoordinationIssueResponse(archive, project.register,
+          currentEvidence(project), await readJson(io, get("response")));
+        if (next !== archive) await write({ ...project, issueExchange: next });
+        return out(result, `${result.itemId}: ${result.status === "recorded" ? "response attached" : "response already attached"}. ${result.freshness === "prior_or_stale_basis" ? "Prior or stale basis. " : ""}No opening approval was changed.`);
       }
       case "schedule": {
         const rows = acceptedCoordinationOpenings(project.register, currentEvidence(project));

@@ -70,6 +70,8 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`documents.reviewDrawingBasis`](#documentsreviewdrawingbasis): Review shared-coordinate control residuals for one exact drawing receipt.
 - [`documents.reviewDrawingChange`](#documentsreviewdrawingchange): Compare two exact aligned drawing inputs and report changed vectors, affected native references and coverage.
 - [`documents.coordinatedOpenings`](#documentscoordinatedopenings): Reports current accepted openings from a supplied coordination register and its current exact inputs.
+- [`documents.coordinationIssuePacket`](#documentscoordinationissuepacket): Preview a scoped issue packet with exact selected references, current standing, owner, and one camera or cited PDF page.
+- [`documents.coordinationIssueResponse`](#documentscoordinationissueresponse): Prepare a reply linked to an exact coordination issue packet.
 - [`documents.coordinationRegisterImpact`](#documentscoordinationregisterimpact): Preview proposed source evidence against a coordination register.
 - [`documents.handoffScope`](#documentshandoffscope): Proposes exact sheet ids and source revision pins for a discipline-targeted package.
 - [`documents.reviewSources`](#documentsreviewsources): Creates a portable, unsigned clarification ledger from the native question and determinations in the slice plus exact source revisions.
@@ -1890,6 +1892,92 @@ export default defineScript({
     // An empty register has no accepted openings. Supply the saved records and their exact current inputs.
     ctx.report("Accepted openings", documents.coordinatedOpenings([], []));
     ctx.label("Read the coordination openings register");
+  },
+});
+```
+
+</details>
+
+## documents.coordinationIssuePacket
+
+Preview a scoped issue packet with exact selected references, current standing, owner, and one camera or cited PDF page. It does not publish or edit.
+
+```ts
+coordinationIssuePacket(input: { readonly item: unknown; readonly current: readonly unknown[]; readonly selection: unknown } | { readonly example: 'synthetic-sleeve' }): { readonly sha256: string; readonly publicTitle: string; readonly publicNote: string; readonly item: { readonly id: string; readonly status: 'open' | 'stale' | 'accepted' | 'rejected' }; readonly evidence: readonly object[] }
+```
+
+Topics: coordination, issue exchange, camera, page, opening, evidence
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/** Preview a synthetic issue and portable response, and optionally keep a local review-only sheet. */
+import { defineScript, documents } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    ctx.label("Review the synthetic EX-17 issue and proposed response without deciding it");
+    const packet = documents.coordinationIssuePacket({ example: "synthetic-sleeve" });
+    const reply = documents.coordinationIssueResponse(packet, {
+      responseId: "synthetic-ex17-reply-1", assertedResponder: "Sample Structure Reviewer", respondedAt: "2026-01-01T11:00:00Z",
+      disposition: "proposed_resolution", publicMessage: "Position proposed on the cited host revision. Local coordination approval is still needed.",
+    });
+    ctx.report("Scoped issue packet", packet);
+    ctx.report("Proposed response only", reply);
+    ctx.report("Current accepted openings for the empty example register", documents.coordinatedOpenings([], []));
+
+    // Applying this script saves only a practice sheet. The original issue and opening stay untouched.
+    ctx.note({ publicNote: "Save a synthetic coordination review sheet. No issues, responses, or opening approvals are changed." });
+    const sheet = documents.sheet(ctx, { number: "Q-989", name: "Synthetic EX-17 issue packet — review only" });
+    ctx.edit({ type: "create_text_note", itemId: ctx.id("ex17-note"), ownerId: sheet, at: { x: 41, y: 52 }, width: 580,
+      paragraphs: [packet.publicTitle, packet.publicNote, "Response: proposed resolution only. No current opening was accepted."].map((text) => ({ runs: [{ text }] })) });
+  },
+});
+```
+
+</details>
+
+## documents.coordinationIssueResponse
+
+Prepare a reply linked to an exact coordination issue packet. A proposed resolution does not approve any opening.
+
+```ts
+coordinationIssueResponse(packet: unknown, draft: { readonly responseId: string; readonly assertedResponder: string; readonly respondedAt: string; readonly disposition: 'acknowledged' | 'needs_changes' | 'proposed_resolution'; readonly publicMessage: string }): object
+```
+
+Topics: coordination, issue exchange, response, opening, schedule
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/** Preview a synthetic issue and portable response, and optionally keep a local review-only sheet. */
+import { defineScript, documents } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    ctx.label("Review the synthetic EX-17 issue and proposed response without deciding it");
+    const packet = documents.coordinationIssuePacket({ example: "synthetic-sleeve" });
+    const reply = documents.coordinationIssueResponse(packet, {
+      responseId: "synthetic-ex17-reply-1", assertedResponder: "Sample Structure Reviewer", respondedAt: "2026-01-01T11:00:00Z",
+      disposition: "proposed_resolution", publicMessage: "Position proposed on the cited host revision. Local coordination approval is still needed.",
+    });
+    ctx.report("Scoped issue packet", packet);
+    ctx.report("Proposed response only", reply);
+    ctx.report("Current accepted openings for the empty example register", documents.coordinatedOpenings([], []));
+
+    // Applying this script saves only a practice sheet. The original issue and opening stay untouched.
+    ctx.note({ publicNote: "Save a synthetic coordination review sheet. No issues, responses, or opening approvals are changed." });
+    const sheet = documents.sheet(ctx, { number: "Q-989", name: "Synthetic EX-17 issue packet — review only" });
+    ctx.edit({ type: "create_text_note", itemId: ctx.id("ex17-note"), ownerId: sheet, at: { x: 41, y: 52 }, width: 580,
+      paragraphs: [packet.publicTitle, packet.publicNote, "Response: proposed resolution only. No current opening was accepted."].map((text) => ({ runs: [{ text }] })) });
   },
 });
 ```

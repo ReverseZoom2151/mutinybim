@@ -22,6 +22,12 @@ export const KIT_EXAMPLES_PATH = "packages/bim-script/examples";
 
 const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
+    name: "coordination-issue-exchange",
+    title: "Scoped coordination issue and response",
+    builds: "Reviews a portable sleeve issue packet, one pinned model reference, and a proposed response. Applying saves only a sample review sheet, without editing the register or approving any opening.",
+    topics: ["coordination", "issue exchange", "response", "opening", "schedule", "review"],
+  },
+  {
     name: "coordination-review",
     title: "Discipline handoff and clarification review",
     builds: "Two synthetic coordination plans and one clarification round. Reports a scoped handoff and a pinned source-to-decision ledger without issuing files.",
