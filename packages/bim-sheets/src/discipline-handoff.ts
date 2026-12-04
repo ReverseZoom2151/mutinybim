@@ -7,6 +7,7 @@ import { reissueCheck, type SheetApproval } from "./reissue-check";
 import { renderDrawingSet, resolveSetSheets, type RenderSetOptions } from "./set-issue";
 
 export interface HandoffSelection {
+  readonly packageName?: string;
   readonly targetDiscipline: string;
   readonly sheets: readonly string[];
   readonly sources: readonly CoordinationSourceRef[];
@@ -22,6 +23,7 @@ type SourceEntry = CoordinationSourceRef & { readonly discipline: string; readon
 
 export interface HandoffManifest {
   readonly schema: "discipline-handoff/v1";
+  readonly packageName?: string;
   readonly modelId: string;
   readonly modelRevision: number;
   readonly snapshotDigest: string;
@@ -80,9 +82,11 @@ export async function prepareDisciplineHandoff(
   currentApprovals: readonly SheetApproval[],
   options: PrintOptions,
 ): Promise<PreparedHandoff> {
-  const { targetDiscipline } = selection;
+  const { packageName, targetDiscipline } = selection;
   if (!safeWord(targetDiscipline) || selection.sheets.length === 0 || selection.sheets.length > 256 ||
-      selection.sources.length === 0 || selection.sources.length > 256) throw new Error("Select a target discipline, sheets and exact coordination source references.");
+      selection.sources.length === 0 || selection.sources.length > 256 || (packageName !== undefined && !safeWord(packageName))) {
+    throw new Error("Select a target discipline, sheets and exact coordination source references; give any package name as one line.");
+  }
   const snap = canonicalBytes(model);
   const frozen = JSON.parse(new TextDecoder().decode(snap)) as ModelState;
   const { sheets, missing } = resolveSetSheets(frozen, selection.sheets);
@@ -93,7 +97,7 @@ export async function prepareDisciplineHandoff(
   const { projectName, projectNumber, firmName, renderer, noteFonts, images, backgrounds } = options;
   const rendered = await renderDrawingSet(frozen, {
     projectName, projectNumber, firmName, renderer, noteFonts, images, backgrounds, sheets: sheets.map((sheet) => sheet.id),
-    title: `${targetDiscipline} coordination handoff`, snapshotSha256: snapshot.replace(/^sha256:/, ""),
+    title: packageName ?? `${targetDiscipline} coordination handoff`, snapshotSha256: snapshot.replace(/^sha256:/, ""),
   });
   const includedSourceKeys = new Set(sources.map((source) => source.key));
   if (rendered.references.some((link) => !includedSourceKeys.has(link.id))) throw new Error("A selected sheet shows a linked drawing that isn't pinned in the handoff. Review its references first.");
@@ -101,7 +105,7 @@ export async function prepareDisciplineHandoff(
   const packagePdf = { name: "handoff.pdf", bytes: rendered.pdf.bytes };
   const manifest: HandoffManifest = {
     schema: "discipline-handoff/v1", modelId: frozen.modelId, modelRevision: frozen.revision, snapshotDigest: snapshot,
-    targetDiscipline, sources,
+    ...(packageName === undefined ? {} : { packageName }), targetDiscipline, sources,
     sheets: rendered.sheetPdfs.map((page, i) => ({ id: page.sheetId, number: page.number, title: page.title, page: rendered.sheets[i]!.page, pdf: fileRef(pages[i]!) })),
     packagePdf: fileRef(packagePdf), exclusions,
   };
@@ -125,8 +129,8 @@ export async function releaseDisciplineHandoff(
   review: { readonly signature: SignatureEnvelope; readonly identities: Pick<IdentityProviderRegistry, "verifyEnvelope">;
     readonly canApprove: (signer: SignatureEnvelope["signer"], manifest: HandoffManifest) => boolean },
 ): Promise<readonly HandoffFile[]> {
-  const bytes = prepared.manifestBytes.slice();
-  const files = prepared.reviewFiles.map((file) => ({ name: file.name, bytes: file.bytes.slice() }));
+  const bytes = Uint8Array.from(prepared.manifestBytes);
+  const files = prepared.reviewFiles.map((file) => ({ name: file.name, bytes: Uint8Array.from(file.bytes) }));
   const manifestDigest = payloadDigest(bytes);
   if (manifestDigest !== prepared.manifestDigest) throw new Error("The review manifest changed. Prepare and review it again.");
   const manifest = JSON.parse(new TextDecoder().decode(bytes)) as HandoffManifest;
