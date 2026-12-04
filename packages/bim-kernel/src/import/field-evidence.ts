@@ -1,5 +1,9 @@
+import { hostVoidRow } from "../hosting/contract";
+import { hostLineOf } from "../hosting/rows";
+import { wallBaseAtMm } from "../placement/surface-bind";
 import type { FieldDef } from "../registry/types";
-import type { BimElement, ModelState } from "../types";
+import { elementLevel } from "../surfaces/faces";
+import type { BimElement, ModelState, Opening } from "../types";
 import { rectangleAxis, verticalPrism } from "./shape";
 import type { ImportFieldCheck, ImportFieldProbe, ImportFieldValue, ImportProduct } from "./types";
 import { evidenceText } from "./object-evidence";
@@ -31,10 +35,24 @@ export function wallFieldProbes(product: ImportProduct, fields: readonly FieldDe
   return out;
 }
 
-/** A narrow plan-geometry and relationship comparison, not IFC placement or full body fidelity. */
+/** A narrow body-geometry and relationship comparison, not IFC placement or full body fidelity. */
 export function openingFieldProbes(product: ImportProduct): ImportFieldProbe[] {
   const [solid] = product.geometry.extrusions;
-  const bounds = product.measuredOpeningPlacement && solid?.rectangle && !solid.outerBound && verticalPrism(product.geometry) ? product.geometry.bounds : null;
+  const prism = product.measuredOpeningPlacement && solid?.rectangle && !solid.outerBound ? verticalPrism(product.geometry) : null;
+  const bounds = prism ? product.geometry.bounds : null;
+  // The conversion prism accepts slightly tilted bodies. This independent reading does not.
+  const upright = prism && solid && product.measuredOpeningBody && Math.hypot(solid.along.x, solid.along.y) <= 1e-6
+    && solid.base.every((point) => Math.abs(point.z - (solid.base[0]?.z ?? NaN)) <= 1e-6) ? prism : null;
+  const sourceWidth = product.overall.width;
+  const box = solid?.rectangle;
+  let axis: ImportFieldValue | null = null;
+  if (upright && box && sourceWidth !== null && Number.isFinite(sourceWidth) && sourceWidth > 0) {
+    const onX = Math.abs(box.x - sourceWidth) <= 1e-6;
+    const onY = Math.abs(box.y - sourceWidth) <= 1e-6;
+    // The width can be either edge, and a square profile doesn't identify one.
+    const [a, b, c] = upright.outline;
+    if (onX !== onY && a && b && c) axis = onX ? axisAngle(b.x - a.x, b.y - a.y) : axisAngle(c.x - b.x, c.y - b.y);
+  }
   return [
     { kind: "opening-host", label: "Host wall", sourceField: "Wall GlobalId from one IFC fill and void relationship", sourceValue: globalIdValue(product.verifiedOpeningHostId) },
     ...(["x", "y"] as const).map((axis) => ({
@@ -44,6 +62,8 @@ export function openingFieldProbes(product: ImportProduct): ImportFieldProbe[] {
       sourceField: "Centre of the decoded IFC rectangular body bounds in proposal coordinates",
       sourceValue: bounds ? finiteLengthValue((bounds.min[axis] + bounds.max[axis]) / 2) : null,
     })),
+    { kind: "opening-bottom", label: "Bottom elevation", sourceField: "Bottom of the upright IFC rectangular body in proposal coordinates", sourceValue: upright ? finiteLengthValue(upright.bottom) : null },
+    { kind: "opening-width-axis", label: "Width axis in plan", sourceField: "Rectangle edge matching IFC OverallWidth, in degrees from +X, modulo 180", sourceValue: axis },
   ];
 }
 
@@ -62,6 +82,8 @@ export function checkImportFields(probes: readonly ImportFieldProbe[], landed: B
       } else return [];
     } else if (probe.kind === "opening-centre") {
       branchValue = finiteLengthValue(landed.position[probe.axis]);
+    } else if (probe.kind === "opening-bottom" || probe.kind === "opening-width-axis") {
+      branchValue = elements ? nativeOpeningGeometry(landed, elements, probe.kind) : null;
     } else if (probe.kind === "opening-host") {
       const host = elements?.[landed.hostId];
       branchValue = host?.kind === "wall" && landed.provenance?.source && host.provenance?.source === landed.provenance.source
@@ -74,6 +96,27 @@ export function checkImportFields(probes: readonly ImportFieldProbe[], landed: B
     return [{ label, sourceField, sourceValue, branchValue, outcome }];
   });
   return verified.length > 0 ? verified : undefined;
+}
+
+function axisAngle(dx: number, dy: number): ImportFieldValue | null {
+  if (!(Number.isFinite(dx) && Number.isFinite(dy)) || (dx === 0 && dy === 0)) return null;
+  const angle = (((Math.atan2(dy, dx) * 180) / Math.PI) + 360) % 180;
+  return { kind: "angle", unit: "deg", value: Number(angle.toFixed(6)) % 180 };
+}
+
+function nativeOpeningGeometry(opening: Opening, elements: ModelState["elements"], kind: "opening-bottom" | "opening-width-axis"): ImportFieldValue | null {
+  const host = elements[opening.hostId];
+  if (host?.kind !== "wall") return null;
+  if (kind === "opening-width-axis") {
+    const line = hostLineOf(host, elements);
+    return line ? axisAngle(line.end.x - line.start.x, line.end.y - line.start.y) : null;
+  }
+  const level = elementLevel(elements, opening);
+  // Read only this opening's void from the native row, not every opening on the wall.
+  const profile = hostVoidRow(opening.kind)?.voidOf(opening, host, elements)?.profile;
+  if (!level || !profile?.length) return null;
+  const sill = Math.min(...profile.map((p) => p.y));
+  return finiteLengthValue(level.elevationMm + wallBaseAtMm(host, opening.offset) + sill);
 }
 
 /** Ignore floating-point noise below one millionth of a millimetre. */

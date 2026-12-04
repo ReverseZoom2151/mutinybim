@@ -15,7 +15,7 @@ import { IMPORT_SERVER_ONLY_REFUSAL, executeCommand, type Actor, type ModelState
 import { InMemoryBranchHost } from "@permitzip/bim-sync";
 import { exportIfc, readIfcSource, readStep } from "@permitzip/bim-ifc";
 import { twoLevels } from "../../../../packages/bim-kernel/__tests__/a13a-fixtures";
-import { ofType, ref } from "../../../../packages/bim-ifc/__tests__/a13a-ifc-support";
+import { ofType, ref, refs } from "../../../../packages/bim-ifc/__tests__/a13a-ifc-support";
 import { architectureAndStructure, hostModel, IfcText } from "../../../../packages/bim-ifc/__tests__/i9-fixtures";
 import { ImportService, InMemoryImportRuns, landImportOnBranch, proposalOwnerCanWrite, type ImportLandDeps, type RunningConvert } from "../import";
 
@@ -144,11 +144,14 @@ describe("i9-import-on-branch", () => {
   });
 });
 
-it.each(["untouched", "turned-window", "offset", "ambiguous", "unread-placement", "no-host"] as const)("checks opening centres and host separately against the landed branch (%s)", async (variant) => {
-  const turned = variant === "turned-window";
+it.each([
+  "untouched", "turned-window", "offset", "ambiguous", "unread-placement", "no-host",
+  "upper-storey", "raised-bottom", "rotated-body", "reversed-axis", "width-not-longer", "square-body", "unread-body",
+] as const)("checks independent opening geometry and host against the landed branch (%s)", async (variant) => {
+  const turned = variant === "turned-window" || variant === "upper-storey";
   const expected = turned ? { x: 0, y: 1500 } : { x: 1500, y: 0 };
   const native = twoLevels("opening-fidelity");
-  native.ok({ type: "create_element", elementId: "w1", levelId: "L1", kind: "wall", size: { thicknessMm: 200, heightMm: 3000 }, placement: { kind: "line", start: { x: 0, y: 0 }, end: turned ? { x: 0, y: 6000 } : { x: 6000, y: 0 } } });
+  native.ok({ type: "create_element", elementId: "w1", levelId: variant === "upper-storey" ? "L2" : "L1", kind: "wall", size: { thicknessMm: variant === "width-not-longer" ? 1200 : 200, heightMm: 3000 }, placement: { kind: "line", start: { x: 0, y: 0 }, end: turned ? { x: 0, y: 6000 } : { x: 6000, y: 0 } } });
   native.ok({ type: "create_hosted", elementId: "fill1", kind: "opening", openingType: turned ? "window" : "door", mark: "O-1", hostId: "w1", s: 1500, side: 1, size: { widthMm: 900, heightMm: 1200 } });
   const exported = exportIfc({ model: native.head, project: { id: "opening-fidelity", name: "Synthetic opening" }, timeStamp: "2026-11-25T00:00:00" });
   const file = readStep(exported.text);
@@ -158,6 +161,11 @@ it.each(["untouched", "turned-window", "offset", "ambiguous", "unread-placement"
   const placement = file.entities.get(ref(opening, 5));
   const axis = placement && file.entities.get(ref(placement, 1));
   if (!axis || !placement) throw new Error("the fixture must export the opening's placement");
+  const shape = file.entities.get(ref(opening, 6));
+  const rep = shape && file.entities.get(refs(shape, 2)[0] ?? -1);
+  const solid = rep && file.entities.get(refs(rep, 3)[0] ?? -1);
+  const profile = solid && file.entities.get(ref(solid, 0));
+  if (!solid || !profile) throw new Error("the fixture must export a rectangular opening body");
   const wallGuid = exported.report.globalIds.w1;
   const openingGuid = exported.report.globalIds.fill1;
   const rewrite = (id: number, replacement: string) => {
@@ -166,6 +174,10 @@ it.each(["untouched", "turned-window", "offset", "ambiguous", "unread-placement"
     return exported.text.replace(line, () => replacement);
   };
   const text = variant === "offset" ? rewrite(ref(axis, 0), `#${ref(axis, 0)}=IFCCARTESIANPOINT((1500.,50.,0.));`)
+    : variant === "raised-bottom" ? rewrite(ref(axis, 0), `#${ref(axis, 0)}=IFCCARTESIANPOINT((1500.,0.,75.));`)
+    : variant === "rotated-body" || variant === "reversed-axis" ? rewrite(axis.id, `#${axis.id}=IFCAXIS2PLACEMENT3D(#${ref(axis, 0)},$,#999998);\n#999998=IFCDIRECTION((${variant === "rotated-body" ? "1.,1." : "-1.,0."},0.));`)
+    : variant === "square-body" ? rewrite(profile.id, `#${profile.id}=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,900.,900.);`)
+    : variant === "unread-body" ? rewrite(solid.id, `#${solid.id}=IFCEXTRUDEDAREASOLID(#${profile.id},#999999,#${ref(solid, 2)},1200.);`)
     : variant === "ambiguous" ? rewrite(fill.id, `#${fill.id}=IFCRELFILLSELEMENT('0000000000000000000001',$,$,$,#${ref(fill, 4)},#${opening.id});\n#999999=IFCRELFILLSELEMENT('0000000000000000000002',$,$,$,#${ref(fill, 4)},#${opening.id});`)
     : variant === "unread-placement" ? rewrite(placement.id, `#${placement.id}=IFCLOCALPLACEMENT(#999999,#${axis.id});`)
     : variant === "no-host" ? rewrite(fill.id, "")
@@ -176,6 +188,7 @@ it.each(["untouched", "turned-window", "offset", "ambiguous", "unread-placement"
   expect(ordinaryOpening).toBeDefined();
   expect(ordinaryOpening).not.toHaveProperty("verifiedOpeningHostId");
   expect(ordinaryOpening).not.toHaveProperty("measuredOpeningPlacement");
+  expect(ordinaryOpening).not.toHaveProperty("measuredOpeningBody");
   const host = await InMemoryBranchHost.start(main());
   const starting = await host.main.store.head();
   const result = await landImportOnBranch(depsFor(host), { main: starting, source: measured, referenceId: "ref-opening", sourceKey: "v1", branchName: "Proposal: opening", actor: rao });
@@ -186,6 +199,7 @@ it.each(["untouched", "turned-window", "offset", "ambiguous", "unread-placement"
   if (variant === "no-host") {
     expect(row).toMatchObject({ outcome: "linked", reason: "the file doesn't say which wall it is in" });
     expect(row).not.toHaveProperty("fieldChecks");
+    expect(row).not.toHaveProperty("openingGeometryChecks");
     return;
   }
   if (row?.outcome !== "converted") throw new Error("expected a converted opening");
@@ -201,6 +215,15 @@ it.each(["untouched", "turned-window", "offset", "ambiguous", "unread-placement"
     expect.objectContaining({ label: "Host wall", outcome: variant === "ambiguous" ? "unread" : "preserved", sourceValue: variant === "ambiguous" ? null : guid, branchValue: guid }),
     expect.objectContaining({ label: "Plan centre X", outcome: variant === "unread-placement" ? "unread" : "preserved", sourceValue: variant === "unread-placement" ? null : mm(expected.x), branchValue: mm(expected.x) }),
     expect.objectContaining({ label: "Plan centre Y", outcome: variant === "unread-placement" ? "unread" : variant === "offset" ? "changed" : "preserved", sourceValue: variant === "unread-placement" ? null : mm(variant === "offset" ? 50 : expected.y), branchValue: mm(expected.y) }),
+  ]);
+  const bottom = variant === "upper-storey" ? 4900 : turned ? 900 : 0;
+  const unreadGeometry = variant === "unread-placement" || variant === "unread-body";
+  const axisUnread = unreadGeometry || variant === "square-body";
+  const deg = (value: number) => ({ kind: "angle", unit: "deg", value });
+  const nativeAngle = turned ? 90 : 0;
+  expect(row.openingGeometryChecks).toEqual([
+    expect.objectContaining({ label: "Bottom elevation", outcome: unreadGeometry ? "unread" : variant === "raised-bottom" ? "changed" : "preserved", sourceValue: unreadGeometry ? null : mm(variant === "raised-bottom" ? 75 : bottom), branchValue: mm(bottom) }),
+    expect.objectContaining({ label: "Width axis in plan", outcome: axisUnread ? "unread" : variant === "rotated-body" ? "changed" : "preserved", sourceValue: axisUnread ? null : deg(variant === "rotated-body" ? 45 : nativeAngle), branchValue: deg(nativeAngle) }),
   ]);
 });
 

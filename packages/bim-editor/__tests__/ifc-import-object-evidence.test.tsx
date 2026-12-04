@@ -84,16 +84,22 @@ it('shows field-level comparisons without treating conversion as a fidelity clai
   expect(screen.getByText(/Only the fields listed here were checked/)).toBeVisible()
 })
 
-it.each(['light', 'dark'] as const)('shows a relationship ID and a changed coordinate separately in %s', (colorScheme) => {
+it.each(['light', 'dark'] as const)('shows separate relationship, coordinates and width angle in %s', (colorScheme) => {
   const guid = { kind: 'global-id', value: rows[1].sourceId }
   const fieldChecks = [
     { label: 'Host wall', sourceField: 'Wall GlobalId from one IFC fill and void relationship', outcome: 'preserved', sourceValue: guid, branchValue: guid },
     { label: 'Plan centre Y', sourceField: 'Centre of the decoded IFC rectangular body bounds in proposal coordinates', outcome: 'changed', sourceValue: { kind: 'length', unit: 'mm', value: 50 }, branchValue: { kind: 'length', unit: 'mm', value: 0 } },
   ]
-  render(<MutinyThemeProvider colorScheme={colorScheme}><ImportReport report={importReportSchema.parse({ ...summary, objectEvidence: { rows: [{ ...rows[0], entity: 'IfcDoor', fieldChecks }], total: 1 } })} /></MutinyThemeProvider>)
+  const openingGeometryChecks = [
+    { label: 'Bottom elevation', sourceField: 'Bottom of the upright IFC rectangular body in proposal coordinates', outcome: 'changed', sourceValue: { kind: 'length', unit: 'mm', value: 75 }, branchValue: { kind: 'length', unit: 'mm', value: 0 } },
+    { label: 'Width axis in plan', sourceField: 'Rectangle edge matching IFC OverallWidth, in degrees from +X, modulo 180', outcome: 'changed', sourceValue: { kind: 'angle', unit: 'deg', value: 45 }, branchValue: { kind: 'angle', unit: 'deg', value: 0 } },
+  ]
+  render(<MutinyThemeProvider colorScheme={colorScheme}><ImportReport report={importReportSchema.parse({ ...summary, objectEvidence: { rows: [{ ...rows[0], entity: 'IfcDoor', fieldChecks, openingGeometryChecks }], total: 1 } })} /></MutinyThemeProvider>)
   fireEvent.click(screen.getByRole('button', { name: 'Inspect IFC objects' }))
   fireEvent.click(screen.getByRole('button', { name: `${rows[0].sourceId} Converted` }))
   expect(screen.getAllByText(guid.value)).toHaveLength(2)
   expect(screen.getByRole('row', { name: /Host wall.*Preserved/ })).toBeVisible()
   expect(screen.getByRole('row', { name: /Plan centre Y.*50 mm.*0 mm.*Changed/ })).toBeVisible()
+  expect(screen.getByRole('row', { name: /Bottom elevation.*75 mm.*0 mm.*Changed/ })).toBeVisible()
+  expect(screen.getByRole('row', { name: /Width axis in plan.*45°.*0°.*Changed/ })).toBeVisible()
 })
