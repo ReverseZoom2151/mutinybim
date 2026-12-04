@@ -14,6 +14,7 @@ it("carries a real saved drawing pair through replacement, accepted opening sche
     retainedUnderlays: 2,
     impacts: ["bearing-wall", "service-point"],
     acceptedOpenings: 1,
+    previewedAffectedOpening: "OPEN-01",
     rejectedChangedPdf: true,
     independentSharedGridsMatch: true,
     approvedArchiveVerified: true,

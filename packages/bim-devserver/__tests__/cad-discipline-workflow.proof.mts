@@ -205,6 +205,8 @@ try {
   assert.deepEqual(impacts, ["bearing-wall", "service-point"]);
   assert.equal((await read(project)).model.revision, headA.revision);
   assert.equal(reviewed.applied, false);
+  assert.deepEqual(reviewed.registerImpact.scheduleWouldExclude.map((row: { openingMark: string }) => row.openingMark), ["OPEN-01"]);
+  assert.equal((await coord("schedule")).value.rows.length, 1);
   assert.notEqual(reviewed.review.id, reviewed.approvalId);
   const replace = (approval: string, failure = false) => coord("replace", ["--accept", approval, "--by", stageOwner,
     "--note", "Both files reviewed", "--underlay", "v2-dxf", "--pdf-underlay", "v2-pdf"], failure);
@@ -291,6 +293,7 @@ try {
     reviewedNotApplied: reviewed.applied === false, revisedUnderlays: ["v2-dxf","v2-pdf"].filter((id) => acceptedHead.elements[id]?.kind === "drawing_underlay" && !acceptedHead.elements[id].hidden).length,
     retainedUnderlays: placed.underlayIds.filter((id: string) => acceptedHead.elements[id]?.hidden).length,
     impacts, acceptedOpenings: schedule.rows.length, rejectedChangedPdf: refusedChanged.code === 1,
+    previewedAffectedOpening: reviewed.registerImpact.scheduleWouldExclude[0].openingMark,
     independentSharedGridsMatch: grids.length === 4, approvedArchiveVerified: inspected.value.approval === "verified",
     handoffPages: (await PDFDocument.load(await readFile(file("out/handoff.pdf")))).getPageCount(),
     handoffBytesMatch: (await readFile(file("out/handoff.pdf"))).equals(await readFile(file("review/handoff.pdf"))),

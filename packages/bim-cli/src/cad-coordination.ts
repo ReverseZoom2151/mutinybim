@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { resolve } from "node:path";
 import {
   acceptedCoordinationOpenings, asElementId, canonicalJson, commandSchema, coordinationElementInput, coordinationStanding,
-  decideCoordinationItem, drawingBytesMatch, drawingReceiptMatches, planAcceptedDrawingReplacement, planAlignedDrawingUnderlay,
+  decideCoordinationItem, drawingBytesMatch, drawingReceiptMatches, planAcceptedDrawingReplacement, planAlignedDrawingUnderlay, previewCoordinationRegisterImpact,
   planCommit, reopenCoordinationItem, restoreDrawingCoordinates, reviewAlignedDrawingRevisions, trackCoordinationItem, withUpgradePolicy,
   type AlignedDrawingReviewInput, type CoordinationInput, type CoordinationItemDraft, type CoordinationRegisterItem, type DrawingImpactEnvelope,
   type DrawingImpactTarget, type DrawingIntakeReceipt, type DrawingReplacementState, type DrawingRevisionPin, type DrawingRevisionReview, type ModelState,
@@ -38,6 +38,7 @@ type TargetSpec = { readonly elementId: string; readonly role: DrawingImpactTarg
 interface PendingReview {
   readonly next: AlignedDrawingReviewInput;
   readonly modelDigest: string;
+  readonly registerDigest: string;
   readonly targets: readonly TargetSpec[];
   readonly review: DrawingRevisionReview;
   readonly coverage: ReturnType<typeof reviewAlignedDrawingRevisions>["coverage"];
@@ -207,8 +208,8 @@ async function readMatchingPdf(io: Io, get: (name: string) => string, optional: 
   return input;
 }
 
-function approvalId(review: DrawingRevisionReview, matchingPdf?: AlignedDrawingReviewInput): string {
-  return matchingPdf ? `drawing-pair-review:${digest([review.id, pinOf(matchingPdf)])}` : review.id;
+function approvalId(review: DrawingRevisionReview, registerDigest: string, matchingPdf?: AlignedDrawingReviewInput): string {
+  return `drawing-replacement-review:${digest([review.id, registerDigest, matchingPdf ? pinOf(matchingPdf) : null])}`;
 }
 
 function parseProject(text: string, file: string): CoordinationProject {
@@ -291,6 +292,11 @@ function currentEvidence(project: CoordinationProject, items = project.register)
   return [...found.values()];
 }
 
+function registerImpactOf(project: CoordinationProject, active: AlignedDrawingReviewInput, companion?: AlignedDrawingReviewInput) {
+  const revised = { ...project, active, companion: companion && project.companion ? { ...project.companion, input: companion } : undefined };
+  return previewCoordinationRegisterImpact(project.register, currentEvidence(project), currentEvidence(revised));
+}
+
 function checkedDraft(value: unknown): CoordinationItemDraft {
   if (!isRecord(value) || (value.kind !== "finding" && value.kind !== "opening") || !isRecord(value.location) || !Array.isArray(value.inputs)) throw new Error("An item file must contain one finding or opening with a model location and pinned inputs.");
   return value as unknown as CoordinationItemDraft;
@@ -345,20 +351,26 @@ export async function runCadCoordinationCommand(args: readonly string[], io: Io)
           const value = optional(key);
           return value ? [[key, resolve(value)]] : [];
         }));
-        await write({ ...project, pending: { next, matchingPdf, files, modelDigest: digest(project.model), targets, ...result } });
+        const registerDigest = digest(project.register);
+        const registerImpact = registerImpactOf(project, next, matchingPdf);
+        await write({ ...project, pending: { next, matchingPdf, files, modelDigest: digest(project.model), registerDigest, targets, ...result } });
         const { review, coverage } = result;
-        const id = approvalId(review, matchingPdf);
+        const id = approvalId(review, registerDigest, matchingPdf);
         const changes = review.changes.flatMap((row) => [
           `  ${row.kind}: ${[...row.before, ...row.after].map((feature) => feature.handle ?? feature.localKey).join(", ")} (${row.evidence})`,
           ...row.impacts.map(({ ref, reasons }) => `    ${ref.elementId} (${ref.role}) — ${reasons.join(", ")}`),
         ]);
         const notes = ([coverage.before, coverage.after]).flatMap((side) => [...side.warnings, ...side.referencesNotCompared.map((ref) => `Referenced ${ref.name} (${ref.state}) was not compared.`)]);
-        return out({ ...result, approvalId: id, matchingPdf: matchingPdf ? pinOf(matchingPdf) : null, modelRevision: project.model.revision, applied: false }, [`Review ${id}`, ...changes, ...notes.map((note) => `  Note: ${note}`), "Nothing in the model changed. Use replace --accept with this exact review ID to apply it."].join("\n"));
+        return out({ ...result, approvalId: id, matchingPdf: matchingPdf ? pinOf(matchingPdf) : null, registerImpact, modelRevision: project.model.revision, applied: false },
+          [`Review ${id}`, ...changes, ...notes.map((note) => `  Note: ${note}`),
+            ...registerImpact.scheduleWouldExclude.map((row) => `  Opening ${row.openingMark} would leave the accepted schedule after replacement (${row.ownerId}).`),
+            "Nothing in the model changed. Use replace --accept with this exact review ID to apply it."].join("\n"));
       }
       case "replace": {
         const { pending } = project;
-        if (!pending || get("accept") !== approvalId(pending.review, pending.matchingPdf)) throw new Error("Accept the exact review ID most recently shown by coord review.");
+        if (!pending || !pending.registerDigest || get("accept") !== approvalId(pending.review, pending.registerDigest, pending.matchingPdf)) throw new Error("Accept the exact review ID most recently shown by coord review.");
         if (digest(project.model) !== pending.modelDigest) throw new Error("The model changed after this review. Review the replacement again.");
+        if (digest(project.register) !== pending.registerDigest) throw new Error("The coordination register changed after this review. Review the replacement again.");
         const priorFile = (name: string) => pending.files?.[name];
         const mustFile = (name: string) => {
           const fileName = priorFile(name);
@@ -368,7 +380,7 @@ export async function runCadCoordinationCommand(args: readonly string[], io: Io)
         const pinnedDrawing = await readAligned(io, mustFile, priorFile);
         const pinnedPdf = await readMatchingPdf(io, mustFile, priorFile, pinnedDrawing);
         const recomputed = reviewAlignedDrawingRevisions(project.active, pinnedDrawing, { gridMm: pending.review.gridMm, targets: reviewTargets(project, pending.targets) });
-        if (approvalId(recomputed.review, pinnedPdf) !== get("accept")) throw new Error("The reviewed evidence changed. Run coord review again before accepting.");
+        if (approvalId(recomputed.review, pending.registerDigest, pinnedPdf) !== get("accept")) throw new Error("The reviewed evidence changed. Run coord review again before accepting.");
         const underlayId = get("underlay");
         const decidedBy = get("by");
         const decidedAt = now();
@@ -434,10 +446,11 @@ export async function runCadCoordinationCommand(args: readonly string[], io: Io)
         const evidence = currentEvidence(project);
         const items = project.register.map((item) => ({ ...item, standing: coordinationStanding(item, evidence) }));
         const pending = project.pending?.review ?? null;
-        const pendingStale = project.pending !== undefined && project.pending.modelDigest !== digest(project.model);
-        const pendingApprovalId = pending ? approvalId(pending, project.pending?.matchingPdf) : null;
+        const pendingStale = project.pending !== undefined && (project.pending.modelDigest !== digest(project.model) || project.pending.registerDigest !== digest(project.register));
+        const pendingApprovalId = project.pending?.registerDigest ? approvalId(project.pending.review, project.pending.registerDigest, project.pending.matchingPdf) : null;
+        const pendingRegisterImpact = project.pending && !pendingStale ? registerImpactOf(project, project.pending.next, project.pending.matchingPdf) : null;
         return out({ revision: project.model.revision, underlayId: project.underlayId, drawing: project.drawing,
-          companion: project.companion ? pinOf(project.companion.input) : null, pending, pendingApprovalId, pendingStale, items },
+          companion: project.companion ? pinOf(project.companion.input) : null, pending, pendingApprovalId, pendingStale, pendingRegisterImpact, items },
           [`Drawing ${project.drawing.current.source.revision}, model revision ${project.model.revision}.`,
             ...(pendingApprovalId ? [`  Pending review ${pendingApprovalId}${pendingStale ? " is stale. Review the replacement again." : " awaits acceptance."}`] : []),
             ...items.map(({ basis, standing, basisId, version }) => `  ${basis.id}: ${standing.status} · ${basis.ownerId} (${basis.discipline}) · ${basisId} · version ${version}`)].join("\n"));

@@ -96,7 +96,10 @@ test("local CLI persists exact review, native replacement and accepted-only sche
     expect((await ok("schedule")).rows[0]).toMatchObject({ mark: "O-01", ownerId: "casey", location: { atMm: { x: 220 } } });
 
     const preview = await ok("review", ...second, "--grid-mm", "0.001", "--targets", targets);
-    expect(preview).toMatchObject({ applied: false, review: { changes: [{ kind: "moved", impacts: [{ ref: { elementId: "wall" }, reasons: ["intersects_after"] }] }] } });
+    expect(preview).toMatchObject({ applied: false, review: { changes: [{ kind: "moved", impacts: [{ ref: { elementId: "wall" }, reasons: ["intersects_after"] }] }] },
+      registerImpact: { scheduleWouldExclude: [{ id: "sleeve", openingMark: "O-01", current: "accepted", afterReplacement: "stale" }] } });
+    expect((await ok("status")).pendingRegisterImpact).toEqual(preview.registerImpact);
+    expect((await ok("schedule")).rows).toHaveLength(1);
     expect((await saved()).model).toEqual(baseline);
     const beforeWrong = await text(project);
     expect(await run("replace", "--accept", "wrong", "--by", "reviewer", "--note", "Reviewed.", "--underlay", "after")).toMatchObject({ code: 1, err: expect.stringContaining("exact review ID") });
@@ -120,9 +123,16 @@ test("local CLI persists exact review, native replacement and accepted-only sche
     await ok("refresh", "--model", modelUpdate);
     expect((await ok("schedule")).rows).toEqual([]);
     expect(await ok("status")).toMatchObject({ pendingStale: true, items: [{ basis: { ownerId: "casey", origin: { changeId: "frame-shift" } }, standing: { status: "stale", problems: [{ reason: "changed" }] } }] });
-    expect(await run("replace", "--accept", preview.review.id, "--by", "reviewer", "--note", "Reviewed.", "--underlay", "after")).toMatchObject({ code: 1, err: expect.stringContaining("model changed after this review") });
+    expect(await run("replace", "--accept", preview.approvalId, "--by", "reviewer", "--note", "Reviewed.", "--underlay", "after")).toMatchObject({ code: 1, err: expect.stringContaining("model changed after this review") });
+    const beforeNewItem = await ok("review", ...second, "--grid-mm", "0.001", "--targets", targets);
+    const priorDraft = opening(moved, initial.pin, 220);
+    await put(itemFile, { ...priorDraft, id: "another-opening", opening: { ...priorDraft.opening, mark: "O-02" } });
+    await ok("track", "--item", itemFile);
+    expect(await run("replace", "--accept", beforeNewItem.approvalId, "--by", "reviewer", "--note", "Reviewed.", "--underlay", "after")).toMatchObject({
+      code: 1, err: expect.stringContaining("coordination register changed after this review"),
+    });
     const verified = await ok("review", ...second, "--grid-mm", "0.001", "--targets", targets);
-    const landed = await ok("replace", "--accept", verified.review.id, "--by", "reviewer", "--note", "Reviewed the new underlay.", "--underlay", "after");
+    const landed = await ok("replace", "--accept", verified.approvalId, "--by", "reviewer", "--note", "Reviewed the new underlay.", "--underlay", "after");
     expect(landed).toMatchObject({ applied: true, revision: Number(moved.revision) + 1, previousUnderlay: "before" });
     const store = await saved();
     expect(store.model.elements.before).toMatchObject({ hidden: true });

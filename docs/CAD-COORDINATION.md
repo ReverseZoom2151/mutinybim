@@ -50,8 +50,11 @@ element IDs and roles (`structural` or `installation`). A target can name
 reviewed drawing feature IDs and a `min`/`max` envelope in model millimetres.
 Intersections are candidate impacts, not a clash certification.
 
-Use the paired `approvalId`, not the component drawing's diff ID, after
-the reviewer sees the suggested changes. Both original files and their
+The preview names affected findings and accepted opening rows that would
+leave the schedule. It does not change current standings or schedule rows.
+Use the `approvalId`, not the component drawing's diff ID, after the
+reviewer sees the suggested changes. A register edit after this review
+requires a new review. Both original files and their
 accepted coordinate evidence are checked again. One native revision places
 the new pair and hides the old one. The local project retains both prior
 underlays and the decision history. It never writes the original model input.

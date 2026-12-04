@@ -70,6 +70,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`documents.reviewDrawingBasis`](#documentsreviewdrawingbasis): Review shared-coordinate control residuals for one exact drawing receipt.
 - [`documents.reviewDrawingChange`](#documentsreviewdrawingchange): Compare two exact aligned drawing inputs and report changed vectors, affected native references and coverage.
 - [`documents.coordinatedOpenings`](#documentscoordinatedopenings): Reports current accepted openings from a supplied coordination register and its current exact inputs.
+- [`documents.coordinationRegisterImpact`](#documentscoordinationregisterimpact): Preview proposed source evidence against a coordination register.
 - [`documents.handoffScope`](#documentshandoffscope): Proposes exact sheet ids and source revision pins for a discipline-targeted package.
 - [`documents.reviewSources`](#documentsreviewsources): Creates a portable, unsigned clarification ledger from the native question and determinations in the slice plus exact source revisions.
 - [`documents.scheduleRows`](#documentsschedulerows): A schedule's rows as numbers and words, on the model as the script has it so far: cells by column id (quantities in SI), grand totals, the row count.
@@ -1889,6 +1890,34 @@ export default defineScript({
     // An empty register has no accepted openings. Supply the saved records and their exact current inputs.
     ctx.report("Accepted openings", documents.coordinatedOpenings([], []));
     ctx.label("Read the coordination openings register");
+  },
+});
+```
+
+</details>
+
+## documents.coordinationRegisterImpact
+
+Preview proposed source evidence against a coordination register. Reports affected findings and accepted opening rows that would leave the schedule. The current report and decisions remain unchanged.
+
+```ts
+coordinationRegisterImpact(register: readonly unknown[], current: readonly unknown[], proposed: readonly unknown[]): { readonly affected: readonly object[]; readonly scheduleWouldExclude: readonly object[] }
+```
+
+Topics: coordination, openings, schedule, review, stale evidence
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    // Supply the saved register and its exact current and proposed inputs.
+    ctx.report("Projected register and schedule impact", documents.coordinationRegisterImpact([], [], []));
+    ctx.label("Read the prospective schedule without applying an edit");
   },
 });
 ```

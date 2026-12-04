@@ -181,6 +181,26 @@ export function coordinationStanding(item: CoordinationRegisterItem, current: re
   return standingOf(item, evidenceIndex(current));
 }
 
+/** Project register and schedule consequences without applying the proposed inputs. */
+export function previewCoordinationRegisterImpact(
+  items: readonly CoordinationRegisterItem[], current: readonly CoordinationInput[], proposed: readonly CoordinationInput[],
+) {
+  const before = evidenceIndex(current), after = evidenceIndex(proposed);
+  const affected = items.flatMap((item) => {
+    const previous = standingOf(item, before), next = standingOf(item, after);
+    if (previous.status === next.status && canonicalJson(previous.problems) === canonicalJson(next.problems)) return [];
+    return [{
+      id: item.basis.id, title: item.basis.title, ownerId: item.basis.ownerId, discipline: item.basis.discipline,
+      openingMark: item.basis.kind === "opening" ? item.basis.opening.mark : null,
+      current: previous.status, afterReplacement: next.status, inputsToReview: next.problems,
+    }];
+  });
+  return {
+    affected,
+    scheduleWouldExclude: affected.filter((row) => row.openingMark !== null && row.current === "accepted" && row.afterReplacement !== "accepted"),
+  };
+}
+
 function checkAction(item: CoordinationRegisterItem, action: CoordinationAction): void {
   if (!required(action.decidedBy, action.decidedAt, action.note)) throw new Error("Record a person, time and reason for the coordination decision.");
   if (action.expectedVersion !== item.version || action.expectedBasisId !== item.basisId || item.basisId !== basisIdOf(item.basis)) throw new Error("That coordination item changed. Review it again before recording a decision.");

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
-  acceptedCoordinationOpenings, buildSourceReconciliation, copyCoordinationSourceRef, reviewAlignedDrawingRevisions, reviewDrawingCoordinates,
+  acceptedCoordinationOpenings, buildSourceReconciliation, copyCoordinationSourceRef, previewCoordinationRegisterImpact, reviewAlignedDrawingRevisions, reviewDrawingCoordinates,
   type AlignedDrawingReviewInput, type ClarificationDecision, type ClarificationRound, type CoordinationInput, type CoordinationRegisterItem,
   type CoordinationSource, type CoordinationSourceRef, type DrawingCoordinateSetup, type DrawingImpactTarget, type DrawingIntakeReceipt,
 } from "@permitzip/bim-kernel";
@@ -19,7 +19,13 @@ export const coordination = {
 
   coordinatedOpenings(register: readonly CoordinationRegisterItem[], current: readonly CoordinationInput[]) {
     if (register.length > 2000 || current.length > 10_000) throw new ScriptRunError("Review at most 2,000 openings and 10,000 current inputs at once.");
-    return acceptedCoordinationOpenings(register, current);
+    // The kernel canonicalizer intentionally rejects objects whose prototype is not local to its realm.
+    return acceptedCoordinationOpenings(structuredClone(register), structuredClone(current));
+  },
+
+  coordinationRegisterImpact(register: readonly CoordinationRegisterItem[], current: readonly CoordinationInput[], proposed: readonly CoordinationInput[]) {
+    if (register.length > 2000 || current.length > 10_000 || proposed.length > 10_000) throw new ScriptRunError("Review at most 2,000 coordination items and 10,000 inputs per revision at once.");
+    return previewCoordinationRegisterImpact(structuredClone(register), structuredClone(current), structuredClone(proposed));
   },
 
   /** Propose the scope for a human review, never issue a file or approve a selection. */

@@ -1491,6 +1491,13 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
     topics: ["coordination", "openings", "schedule", "stale dependencies"],
   },
   {
+    name: "documents.coordinationRegisterImpact",
+    summary: "Preview proposed source evidence against a coordination register. Reports affected findings and accepted opening rows that would leave the schedule. The current report and decisions remain unchanged.",
+    signature: "coordinationRegisterImpact(register: readonly unknown[], current: readonly unknown[], proposed: readonly unknown[]): { readonly affected: readonly object[]; readonly scheduleWouldExclude: readonly object[] }",
+    example: layout('    // Supply the saved register and its exact current and proposed inputs.\n    ctx.report("Projected register and schedule impact", documents.coordinationRegisterImpact([], [], []));\n    ctx.label("Read the prospective schedule without applying an edit");', '{}'),
+    topics: ["coordination", "openings", "schedule", "review", "stale evidence"],
+  },
+  {
     name: "documents.handoffScope",
     summary: "Proposes exact sheet ids and source revision pins for a discipline-targeted package. The host still prepares and a person must approve the actual files. This helper never issues or exports them.",
     signature: "handoffScope(ctx: ScriptContext, input: { targetDiscipline: string; sheets: readonly string[]; sources: readonly CoordinationSourceRef[] }): CoordinationReviewScope",
