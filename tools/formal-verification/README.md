@@ -64,3 +64,18 @@ node tools/formal-verification/report.mjs --markdown=review.md --at-revision=FUL
 The detached signature covers the exact packet bytes, including the recorded revision, tool versions, input hashes if present and output digests. Both signing and verification recheck the packet's output files. Verification needs a trusted public key supplied separately from the evidence. Keep private keys outside the repository. This authenticates the packet as signed by that key, not how it was produced, who owns the key, whether it covers all inputs, or whether the claim is true. Run the evidence reporter separately to evaluate registered claim coverage.
 
 The Markdown receipt is for the original registered pilot claims. It distinguishes proofs, finite model checking, implementation tests, failures, not checked and stale evidence. The optional target marks evidence from any other revision stale for this view. This is intentionally conservative and does not infer that a code change invalidated a check. Artifact links are relative to the receipt directory. Move the receipt with its evidence tree if you want to share it. The CLI will not overwrite a receipt or a signature file.
+
+## Reproducible, opt-in runs (#106 and #107)
+
+```text
+node tools/formal-verification/run-tier.mjs --tier quick --out /path/to/quick-run
+node tools/formal-verification/run-tier.mjs --tier review --out /path/to/review-run
+node tools/formal-verification/run-tier.mjs --tier deep --alloy-jar /path/to/alloy-6.2.0.jar --out /path/to/deep-run
+node tools/formal-verification/run-tier.mjs --replay /path/to/review-run/run.json --out /path/to/replayed-run
+```
+
+- **Quick** runs the Node packet, attestation and runner tests without extra dependencies.
+- **Review** also creates an evidence packet and reads it back through the report tool. This is the command to run for an optional review check and attach its complete output directory.
+- **Deep** adds the pinned Alloy/SAT4J checks. Supply the matching Alloy release jar for both a new run and a replay. The project does not download tools, schedule jobs or change required checks here.
+
+Use a clean tracked checkout. `run.json` pins the Git revision and tree, exact bytes of every tracked formal-tool input, Node/V8/platform, and for deep runs the Alloy jar digest and Java version. It records each executed job with its log digest. Replay checks those pins and the old job logs before running the same fixed tier again in a new directory. It compares test counts, job outcomes and reported claim statuses, not elapsed times or byte-identical solver witness ordering. It never uses a command from a receipt. A failed or unavailable job stops the run and cannot be reported as a successful tier.
