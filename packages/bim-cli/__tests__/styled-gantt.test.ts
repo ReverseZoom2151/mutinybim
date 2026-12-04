@@ -1,6 +1,11 @@
+/** @jest-environment node */
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { deflateRawSync } from "node:zlib";
 import { reviewStyledGantt, type StyledGanttEvidence, type StyledGanttLayout } from "@permitzip/bim-kernel/schedules";
+import { documents, kitExample } from "@permitzip/bim-script";
+import { runMutiny } from "../src/cli";
 import { runStyledGanttCommand } from "../src/styled-gantt";
 import { readXlsxGanttEvidence } from "../src/xlsx-gantt-workbook";
 
@@ -122,11 +127,11 @@ test("rejects unverifiable package parts and ambiguous review inputs without ope
 test("the CLI handler writes separate review and replay evidence and never changes inputs", async () => {
   const bytes = monthFixture(), layoutBytes = Buffer.from(JSON.stringify(monthly)), out: string[] = [], err: string[] = [], writes: string[] = [];
   const files = new Map<string, Uint8Array>([["program.xlsx", bytes], ["layout.json", layoutBytes]]);
-  const io = { readFileIfExists: async (path: string) => files.get(path) ?? null,
+  const io = { repoRoot: ".", readFile: async (path: string) => files.get(path)!, readFileIfExists: async (path: string) => files.get(path) ?? null,
     writeFile: async (path: string, value: Uint8Array) => { writes.push(path); files.set(path, value); },
     stdout: (text: string) => { out.push(text); }, stderr: (text: string) => { err.push(text); } };
   const json = (path: string) => JSON.parse(new TextDecoder().decode(files.get(path)!));
-  expect(await runStyledGanttCommand(["program.xlsx", "--layout", "layout.json", "--out", "review.json", "--evidence", "cells.json", "--json"], io)).toBe(0);
+  expect(await runMutiny(["schedule", "gantt", "program.xlsx", "--layout", "layout.json", "--out", "review.json", "--evidence", "cells.json", "--json"], io)).toBe(0);
   expect(writes).toEqual(["review.json", "cells.json"]);
   expect(reviewStyledGantt(json("cells.json") as StyledGanttEvidence, monthly)).toEqual(json("review.json"));
   expect(JSON.parse(out[0]!)).toEqual(json("review.json"));
@@ -136,4 +141,16 @@ test("the CLI handler writes separate review and replay evidence and never chang
   expect(writes).toEqual(["review.json", "cells.json"]);
   expect(files.get("program.xlsx")).toBe(bytes);
   expect(files.get("layout.json")).toBe(layoutBytes);
+});
+
+test("the actual synthetic workbook agrees with the script kit and its reference's default evidence", () => {
+  const dir = join(__dirname, "fixtures");
+  const bytes = readFileSync(join(dir, "styled-gantt-program.xlsx"));
+  const layout = JSON.parse(readFileSync(join(dir, "styled-gantt-layout.json"), "utf8")) as StyledGanttLayout;
+  const cells = readXlsxGanttEvidence(bytes, layout);
+  expect(kitExample("styled-gantt-review")?.source).toContain(cells.workbookSha256);
+  const report = documents.reviewStyledGantt(JSON.parse(JSON.stringify(cells)), layout);
+  expect(report).toEqual(reviewStyledGantt(cells, layout));
+  expect(report.rows[0]!.bands.map((band) => band.sourceCells)).toEqual([["B5", "C5"], ["E5"]]);
+  expect(() => documents.reviewStyledGantt(report, layout)).toThrow("workbook cell evidence JSON");
 });

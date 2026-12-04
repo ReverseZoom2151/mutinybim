@@ -55,6 +55,60 @@ const MAX_EXCEL_ROW = 1_048_576;
 const MAX_EXCEL_COL = 16_384;
 const MAX_CELLS = 25_000;
 const blank = { value: { kind: "blank" }, fill: { kind: "unfilled" } } as const;
+const object = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
+
+/** Decode the same explicit JSON layout at both the file and script boundaries. */
+export function readStyledGanttLayout(value: unknown): StyledGanttLayout {
+  if (!object(value) || typeof value.sheet !== "string" || typeof value.range !== "string" || typeof value.labelColumn !== "string"
+    || typeof value.dateRow !== "number" || (value.period !== "week" && value.period !== "month") || !Array.isArray(value.legend)) {
+    throw new Error("Supply a JSON layout with sheet, range, labelColumn, dateRow, period and a legend of RGB values with labels.");
+  }
+  const expected = new Set(["sheet", "range", "labelColumn", "dateRow", "period", "legend", "stageByRow"]);
+  if (Object.keys(value).some((key) => !expected.has(key))) throw new Error("The Gantt layout has an unknown setting.");
+  const legend = value.legend.map((item: unknown) => {
+    if (!object(item) || typeof item.rgb !== "string" || typeof item.label !== "string") throw new Error("Each legend entry needs an rgb string and a label string.");
+    return { rgb: item.rgb, label: item.label };
+  });
+  let stageByRow: Record<string, string> | undefined;
+  if (value.stageByRow !== undefined) {
+    if (!object(value.stageByRow)) throw new Error("Stage links must map selected row numbers to explicit stage IDs.");
+    stageByRow = Object.fromEntries(Object.entries(value.stageByRow).map(([row, id]) => {
+      if (typeof id !== "string") throw new Error("Stage links must map selected row numbers to explicit stage IDs.");
+      return [row, id];
+    }));
+  }
+  return { sheet: value.sheet, range: value.range, labelColumn: value.labelColumn, dateRow: value.dateRow, period: value.period, legend, ...(stageByRow ? { stageByRow } : {}) };
+}
+
+/** Read exported evidence structurally. This does not reverify the original digest without the workbook. */
+export function readStyledGanttCells(data: unknown): StyledGanttEvidence {
+  if (!object(data) || data.format !== "mutiny-styled-gantt-cells-v1" || typeof data.workbookSha256 !== "string" || typeof data.byteLength !== "number"
+    || typeof data.sheet !== "string" || typeof data.sheetPart !== "string" || !(data.dateSystem === "1900" || data.dateSystem === "1904")
+    || !object(data.scope) || typeof data.scope.range !== "string" || typeof data.scope.labelColumn !== "number" || typeof data.scope.dateRow !== "number"
+    || !object(data.cells)) throw new Error("Supply the workbook cell evidence JSON produced by --evidence, not a review report.");
+  const cells: Record<string, { readonly value: GanttCellValue; readonly fill: GanttCellFill }> = {};
+  const entries = Object.entries(data.cells);
+  if (entries.length > MAX_CELLS + MAX_EXCEL_COL * 2) throw new Error("The workbook evidence contains too many cells.");
+  for (const [address, entry] of entries) {
+    const position = ganttCellPosition(address);
+    if (!position || ganttCellAddress(position.column, position.row) !== address || !object(entry) || !object(entry.value) || !object(entry.fill)) throw new Error("A workbook evidence cell has an invalid address or shape.");
+    const { value, fill } = entry;
+    let read: GanttCellValue;
+    if ((value.kind === "text" || value.kind === "date" || value.kind === "number") && typeof value.raw === "string") read = { kind: value.kind, raw: value.raw };
+    else if (value.kind === "formula" || value.kind === "unknown" || value.kind === "blank") read = { kind: value.kind };
+    else throw new Error(`Evidence for ${address} has an invalid cell value.`);
+    let color: GanttCellFill;
+    if (fill.kind === "solid" && typeof fill.argb === "string" && /^(?:00|FF)[\dA-F]{6}$/.test(fill.argb) && fill.rgb === fill.argb.slice(2)
+      && typeof fill.style === "number" && Number.isSafeInteger(fill.style) && fill.style >= 0) color = { kind: "solid", rgb: fill.argb.slice(2), argb: fill.argb, style: fill.style };
+    else if (fill.kind === "unfilled") color = { kind: "unfilled" };
+    else if (fill.kind === "unsupported" || fill.kind === "inherited" || fill.kind === "conditional" || fill.kind === "merged") {
+      color = { kind: fill.kind, ...(typeof fill.style === "number" && Number.isSafeInteger(fill.style) && fill.style >= 0 ? { style: fill.style } : {}) };
+    } else throw new Error(`Evidence for ${address} has an invalid fill.`);
+    cells[address] = { value: read, fill: color };
+  }
+  const { workbookSha256, byteLength, sheet, sheetPart, dateSystem, scope } = data;
+  return { format: "mutiny-styled-gantt-cells-v1", workbookSha256, byteLength, sheet, sheetPart, dateSystem, scope: { range: scope.range as string, labelColumn: scope.labelColumn as number, dateRow: scope.dateRow as number }, cells };
+}
 
 export function ganttCellAddress(column: number, row: number): string {
   let name = "";

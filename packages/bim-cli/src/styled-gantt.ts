@@ -1,5 +1,5 @@
 import { resolve } from "node:path";
-import { reviewStyledGantt, type StyledGanttLayout } from "@permitzip/bim-kernel/schedules";
+import { readStyledGanttLayout, reviewStyledGantt } from "@permitzip/bim-kernel/schedules";
 import type { MutinyIo } from "./cli";
 import { readXlsxGanttEvidence } from "./xlsx-gantt-workbook";
 
@@ -7,32 +7,7 @@ export const STYLED_GANTT_USAGE = "schedule gantt <file.xlsx> --layout <file.jso
 
 type GanttIo = Pick<MutinyIo, "readFileIfExists" | "writeFile" | "stdout" | "stderr">;
 
-const object = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
 const encode = (value: unknown) => new TextEncoder().encode(`${JSON.stringify(value, null, 2)}\n`);
-
-function parseLayout(bytes: Uint8Array): StyledGanttLayout {
-  if (bytes.length > 1024 * 1024) throw new Error("The Gantt layout exceeds 1 MiB.");
-  const value: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
-  if (!object(value) || typeof value.sheet !== "string" || typeof value.range !== "string" || typeof value.labelColumn !== "string"
-    || typeof value.dateRow !== "number" || (value.period !== "week" && value.period !== "month") || !Array.isArray(value.legend)) {
-    throw new Error("Supply a JSON layout with sheet, range, labelColumn, dateRow, period and a legend of RGB values with labels.");
-  }
-  const legend = value.legend.map((item: unknown) => {
-    if (!object(item) || typeof item.rgb !== "string" || typeof item.label !== "string") throw new Error("Each legend entry needs an rgb string and a label string.");
-    return { rgb: item.rgb, label: item.label };
-  });
-  const expected = new Set(["sheet", "range", "labelColumn", "dateRow", "period", "legend", "stageByRow"]);
-  if (Object.keys(value).some((key) => !expected.has(key))) throw new Error("The Gantt layout has an unknown setting.");
-  let stageByRow: Record<string, string> | undefined;
-  if (value.stageByRow !== undefined) {
-    if (!object(value.stageByRow)) throw new Error("Stage links must map selected row numbers to explicit stage IDs.");
-    stageByRow = Object.fromEntries(Object.entries(value.stageByRow).map(([row, id]) => {
-      if (typeof id !== "string") throw new Error("Stage links must map selected row numbers to explicit stage IDs.");
-      return [row, id];
-    }));
-  }
-  return { sheet: value.sheet, range: value.range, labelColumn: value.labelColumn, dateRow: value.dateRow, period: value.period, legend, ...(stageByRow ? { stageByRow } : {}) };
-}
 
 function parseArgs(args: readonly string[]) {
   const positional: string[] = [];
@@ -59,7 +34,8 @@ export async function runStyledGanttCommand(args: readonly string[], io: GanttIo
     const [xlsxBytes, layoutBytes] = await Promise.all([io.readFileIfExists(paths.workbook), io.readFileIfExists(paths.layout)]);
     if (!xlsxBytes) throw new Error(`There is no workbook ${paths.workbook}.`);
     if (!layoutBytes) throw new Error(`There is no layout ${paths.layout}.`);
-    const layout = parseLayout(layoutBytes);
+    if (layoutBytes.length > 1024 * 1024) throw new Error("The Gantt layout exceeds 1 MiB.");
+    const layout = readStyledGanttLayout(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(layoutBytes)));
     const evidence = readXlsxGanttEvidence(xlsxBytes, layout);
     const review = reviewStyledGantt(evidence, layout);
     const outputs = [[paths.report, review], [paths.evidence, evidence]] as const;
