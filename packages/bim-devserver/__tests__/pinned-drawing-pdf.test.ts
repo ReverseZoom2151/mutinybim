@@ -35,7 +35,7 @@ test("the opt-in local workflow places both reviewed drawings in one revision on
     import { localPinnedDrawingSession } from "./packages/bim-devserver/src/pinned-drawing-session.ts";
     import { openPinnedDrawingFiles } from "./packages/bim-devserver/src/pinned-drawing-files.ts";
     const pdf = Buffer.from(readFileSync(0, "utf8"), "base64");
-    const cad = [0,"SECTION",2,"HEADER",9,"$INSUNITS",70,4,0,"ENDSEC",0,"SECTION",2,"ENTITIES",0,"LINE",5,"10",8,"A-WALL",10,0,20,0,11,2540,21,0,0,"ENDSEC",0,"EOF", ""].join("\\n");
+    const cad = [0,"SECTION",2,"HEADER",9,"$INSUNITS",70,4,0,"ENDSEC",0,"SECTION",2,"ENTITIES",0,"LINE",5,"10",8,"A-WALL",10,-40,20,-20,11,2540,21,0,0,"ENDSEC",0,"EOF", ""].join("\\n");
     const initial = executeCommand({ modelId: "local-test", revision: asRevision(0), elements: {}, connections: [], settings: DEFAULT_SETTINGS },
       { type: "create_level", levelId: "L1", name: "Ground", elevationMm: 0 });
     if (!initial.ok) throw new Error(initial.error.message);
@@ -90,7 +90,11 @@ test("the opt-in local workflow places both reviewed drawings in one revision on
       const pdfUnderlay = placed.find((el) => el.source.format === "pdf");
       const page = await fetch(base + "/api/bim/pinned-drawings/page?ref=" + encodeURIComponent(pdfUnderlay.source.ref)).then((r) => r.json());
       const lines = await fetch(base + page.lineworkUrl).then((r) => r.json());
-      console.log(JSON.stringify({ refused, no, stale, stagedRevision, stagedPage, landed, repeated, revision: head.revision, placed, page, lines }));
+      const dxfUnderlay = placed.find((el) => el.source.format === "dxf");
+      const dxfPage = await fetch(base + "/api/bim/pinned-drawings/page?ref=" + encodeURIComponent(dxfUnderlay.source.ref)).then((r) => r.json());
+      const dxfSvg = await fetch(base + dxfPage.imageUrl).then((r) => r.text());
+      const dxfLines = await fetch(base + dxfPage.lineworkUrl).then((r) => r.json());
+      console.log(JSON.stringify({ refused, no, stale, stagedRevision, stagedPage, landed, repeated, revision: head.revision, placed, page, lines, dxfPage, dxfSvg, dxfLines }));
     } finally {
       await new Promise((resolve) => http.close(resolve));
       for (const name of await readdir(dir)) await unlink(path.join(dir, name));
@@ -114,6 +118,10 @@ test("the opt-in local workflow places both reviewed drawings in one revision on
   ]);
   expect(result.page).toMatchObject({ page: 2, format: "pdf" });
   expect(result.lines).toEqual({ segments: [[15, 26, 115, 26]] });
+  expect(result.dxfPage).toMatchObject({ format: "dxf", width: 2580, height: 21, sourceBottomLeft: { x: -40, y: -20 } });
+  expect(result.dxfLines).toEqual({ segments: [[-40, -20, 2540, 0]] });
+  expect(result.dxfSvg).toContain('viewBox="0 0 2580 21"');
+  expect(result.dxfSvg).toContain("M0 21 L2580 1");
 }, 50_000);
 
 test("pins actual PDF bytes and reads the requested page with the installed PDF.js", () => {

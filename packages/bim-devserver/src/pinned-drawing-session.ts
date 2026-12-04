@@ -208,20 +208,19 @@ export function localPinnedDrawingSession(directory: string, open: (id: string) 
           { modelAt: planned.modelAt, rotationDeg: planned.rotationDeg }) : null;
         if (typeof expected === "string" || canonicalJson(placed.calibration) !== canonicalJson(expected)) throw new Error("The placed drawing no longer matches the reviewed alignment.");
         const points = receipt.features.flatMap(({ points }) => points);
-        let maxX = 1, maxY = 1;
-        for (const p of points) { maxX = Math.max(maxX, p.x); maxY = Math.max(maxY, p.y); }
-        // The current underlay canvas anchors its image at source (0,0). Negative DXF points still snap via the raw linework.
-        const width = maxX, height = maxY;
+        let minX = 0, minY = 0, maxX = 1, maxY = 1;
+        for (const p of points) { minX = Math.min(minX, p.x); minY = Math.min(minY, p.y); maxX = Math.max(maxX, p.x); maxY = Math.max(maxY, p.y); }
+        const width = maxX - minX, height = maxY - minY;
         const segments = receipt.features.flatMap(({ points, closed }) => points.flatMap((p, i) => {
           const end = points[i + 1] ?? (closed ? points[0] : undefined);
           return end ? [[p.x, p.y, end.x, end.y]] : [];
         }));
         const link = (part: string) => `${ROUTE}${part}?ref=${encodeURIComponent(ref)}`;
         if (action === "page") json(res, 200, { fileId: ref, name: receipt.source.name, format: receipt.source.format, page: receipt.source.page ?? 1,
-          pageCount: receipt.source.page ?? 1, width, height, imageUrl: link("image"), lineworkUrl: link("lines") });
+          pageCount: receipt.source.page ?? 1, width, height, sourceBottomLeft: { x: minX, y: minY }, imageUrl: link("image"), lineworkUrl: link("lines") });
         else if (action === "lines") json(res, 200, { segments });
         else {
-          const shapes = segments.map(([x, y, xx, yy]) => `M${x} ${height - y!} L${xx} ${height - yy!}`).join(" ");
+          const shapes = segments.map(([x, y, xx, yy]) => `M${x! - minX} ${maxY - y!} L${xx! - minX} ${maxY - yy!}`).join(" ");
           res.writeHead(200, { "content-type": "image/svg+xml", "cache-control": "private, no-store" });
           res.end(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}"><path d="${shapes}" fill="none" stroke="currentColor" stroke-width="${Math.max(width,height)/1000}"/></svg>`);
         }

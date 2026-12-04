@@ -3,6 +3,9 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { EditorDataAnswer } from '@permitzip/bim-editor-host'
 import { MutinyThemeProvider } from '@permitzip/bim-ui'
 import { PinnedDrawingIntake } from '../src/editor/spaces/PinnedDrawingIntake'
+import { underlayCorners } from '../src/editor/spaces/trace-geometry'
+import { normalizedToSource } from '../src/contracts/bim/underlays/formats'
+import { calibrateTwoPoints } from '@permitzip/bim-kernel/spaces'
 
 const answer = (body: unknown): EditorDataAnswer => ({ ok: true, status: 200, json: async () => body, text: async () => JSON.stringify(body) })
 
@@ -37,4 +40,17 @@ it.each(['light', 'dark'] as const)('shows both exact receipt hashes and require
   fireEvent.click(confirm)
   await waitFor(() => expect(done).toHaveBeenCalledTimes(1))
   expect(approve).toHaveBeenCalledWith('approved-only-when-clicked')
+})
+
+it('keeps negative drawing coordinates aligned in the picture and in the pointer transform', () => {
+  const origin = { x: -40, y: -20 }
+  const calibration = calibrateTwoPoints({ x: 0, y: 0 }, { x: 10, y: 0 }, 20, { modelAt: { x: 100, y: 50 }, rotationDeg: 90 })
+  if (typeof calibration === 'string') throw new Error(calibration)
+  const [bl, , , tl] = underlayCorners(calibration, 41, 22, origin)
+  expect(bl.x).toBeCloseTo(140)
+  expect(bl.y).toBeCloseTo(-30)
+  expect(tl.x).toBeCloseTo(96)
+  expect(tl.y).toBeCloseTo(-30)
+  expect(normalizedToSource({ x: 0, y: 1 }, 41, 22, origin)).toEqual(origin)
+  expect(normalizedToSource({ x: 1, y: 0 }, 41, 22, origin)).toEqual({ x: 1, y: 2 })
 })
