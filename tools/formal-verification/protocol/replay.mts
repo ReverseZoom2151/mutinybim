@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { resolve } from "node:path";
 import { setImmediate } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import type { Actor } from "@permitzip/bim-kernel";
 import { createDemoModel } from "@permitzip/bim-pack-mechanical/seed";
@@ -18,7 +20,10 @@ const replyStep = z.tuple([z.literal("reply"), clientId, keyValue, payloadValue,
 const trace = z.array(z.union([idleStep, submitStep, replyStep])).min(2).max(40);
 
 type Client = z.infer<typeof clientId>;
+export type Schedule = z.infer<typeof trace>;
+export type ReplaySummary = { steps: number; finalRevision: number; writes: number };
 type Result = { outcome: CommitOutcome } | { error: unknown };
+type Pending = { key: string; payload: string; settled: Promise<Result> };
 type Batch = {
   readonly keys: readonly string[];
   readonly release: () => void;
@@ -44,15 +49,31 @@ class PausedWrites extends GroupCommitMemoryStore {
   }
 }
 
-async function replay(steps: z.infer<typeof trace>): Promise<{ steps: number; finalRevision: number; writes: number }> {
+/** An observation of implementation behavior, as distinct from an unusable schedule. */
+export class ReplayMismatch extends Error {
+  constructor(readonly index: number, readonly assertion: string, label: string, cause: unknown) {
+    super(label + ": " + (cause instanceof Error ? cause.message : String(cause)), { cause });
+  }
+}
+
+export function parseSchedule(input: unknown): Schedule {
+  const steps = trace.parse(input);
   assert.equal(steps[0]?.[0], "init", "start from the initial state");
+  assert.equal(steps[0]?.[6], 0, "start with no durable changes");
+  assert.equal(steps.at(-1)?.[0], "reply", "end with an observed reply");
+  return steps;
+}
+
+export async function replayWitness(input: unknown): Promise<ReplaySummary> {
+  const steps = parseSchedule(input);
+  installFirstPartyAddOns();
   const demo = createDemoModel();
   const log = new DurableLog(demo);
   const base = demo.revision;
   let previous: PausedWrites | undefined;
   let current = new PausedWrites(log);
   let sequencer = await Sequencer.start(current);
-  const outcomes = new Map<Client, Promise<Result>>();
+  const outcomes = new Map<Client, Pending>();
   const detached: Array<Promise<Result>> = [];
   const actors: Record<Client, Actor> = {
     a: { kind: "human", id: "formal-editor-a", name: "Test Editor A" },
@@ -64,6 +85,14 @@ async function replay(steps: z.infer<typeof trace>): Promise<{ steps: number; fi
   for (const [offset, step] of steps.slice(1).entries()) {
     const [kind, client, key, payload, answer, rev, count] = step;
     const label = "step " + String(offset + 2) + " " + kind;
+    const observed = (assertion: string, check: () => void) => {
+      try {
+        check();
+      } catch (error) {
+        if (!(error instanceof assert.AssertionError)) throw error;
+        throw new ReplayMismatch(offset + 1, assertion, label, error);
+      }
+    };
     if (kind === "submit") {
       assert(!outcomes.has(client), label + ": one open request per client");
       const saveKey = "formal-save-" + key;
@@ -81,23 +110,24 @@ async function replay(steps: z.infer<typeof trace>): Promise<{ steps: number; fi
       }).then<Result, Result>(
         (outcome) => {
           if (outcome.status === "committed") {
-            assert(log.model.revision >= outcome.revision, label + ": reported saved before durability");
-            assert.equal(log.outcomes.get(saveKey)?.status, "committed", label + ": no durable answer");
+            observed("ack-before-durability", () => assert(log.model.revision >= outcome.revision, "reported saved before durability"));
+            observed("ack-without-durable-answer", () => assert.equal(log.outcomes.get(saveKey)?.status, "committed", "no durable answer"));
           }
           return { outcome };
         },
         (error: unknown) => ({ error }),
       ).catch<Result>((error: unknown) => ({ error }));
-      outcomes.set(client, settled);
+      outcomes.set(client, { key, payload, settled });
     } else if (kind === "takeover") {
       assert(!previous, label + ": only one takeover is modeled");
       previous = current;
       current = new PausedWrites(log);
       sequencer = await Sequencer.start(current);
-      assert.equal((await sequencer.head()).revision, log.model.revision, label + ": reopened an undurable head");
+      const head = await sequencer.head();
+      observed("takeover-head", () => assert.equal(head.revision, log.model.revision, "reopened an undurable head"));
       // Clients lose their connection to the dead process, including any pending replies.
       // Keep observing old promises so a false acknowledgement is still detected below.
-      for (const pending of outcomes.values()) detached.push(pending);
+      for (const pending of outcomes.values()) detached.push(pending.settled);
       outcomes.clear();
     } else if (kind === "write" || kind === "old-write") {
       const holder = kind === "write" ? current : previous;
@@ -107,42 +137,49 @@ async function replay(steps: z.infer<typeof trace>): Promise<{ steps: number; fi
       batch.release();
       const completion = await batch.done;
       if (kind === "old-write") {
-        assert(completion.error instanceof PipelineBrokenError, label + ": old write not fenced");
-        assert(completion.error.reason instanceof StaleLeaseError, label + ": old write failed for the wrong reason");
-        assert.equal(log.changesets.length, before, label + ": old write advanced the log");
+        const error = completion.error;
+        observed("fence-old-write", () => assert(error instanceof PipelineBrokenError, "old write not fenced"));
+        observed("fence-reason", () => assert(error instanceof PipelineBrokenError && error.reason instanceof StaleLeaseError, "old write failed for the wrong reason"));
+        observed("old-write-advanced-log", () => assert.equal(log.changesets.length, before, "old write advanced the log"));
       } else {
-        assert.equal(completion.error, undefined, label + ": current write failed");
-        assert.equal(log.changesets.length, before + batch.keys.length, label + ": batch did not fully land");
+        observed("current-write-failed", () => assert.equal(completion.error, undefined, "current write failed"));
+        observed("partial-batch", () => assert.equal(log.changesets.length, before + batch.keys.length, "batch did not fully land"));
       }
     } else if (kind === "reply") {
       const pending = outcomes.get(client);
       assert(pending, label + ": no request waiting for this answer");
-      const result = await pending;
-      if ("error" in result) throw new Error(label + ": save request failed", { cause: result.error });
+      assert.equal(pending.key, key, label + ": reply is for a different key");
+      assert.equal(pending.payload, payload, label + ": reply is for a different payload");
+      const result = await pending.settled;
+      if ("error" in result) {
+        if (result.error instanceof ReplayMismatch) throw result.error;
+        throw new Error(label + ": save request failed", { cause: result.error });
+      }
       const outcome = result.outcome;
       if (answer === "saved") {
-        assert(outcome.status === "committed", label + ": did not replay the accepted save");
-        assert.equal(outcome.revision, base + rev, label + ": different committed revision");
+        observed("reply-not-committed", () => assert(outcome.status === "committed", "did not replay the accepted save"));
+        observed("committed-revision", () => assert(outcome.status === "committed" && outcome.revision === base + rev, "different committed revision"));
         const level = log.model.elements["formal-level-" + key];
-        assert(level?.kind === "level", label + ": saved level is missing");
-        assert.equal(level.name, "Test level " + key + " " + payload, label + ": different saved payload");
+        observed("committed-level-missing", () => assert(level?.kind === "level", "saved level is missing"));
+        observed("committed-payload", () => {
+          assert(level?.kind === "level", "saved level is missing");
+          assert.equal(level.name, "Test level " + key + " " + payload, "different saved payload");
+        });
       } else {
-        assert(outcome.status === "rejected", label + ": wrong payload was accepted");
-        assert.equal(outcome.error.message, KEY_REUSED_MESSAGE, label + ": wrong refusal reason");
+        observed("conflicting-payload-accepted", () => assert(outcome.status === "rejected", "wrong payload was accepted"));
+        observed("conflict-reason", () => assert(outcome.status === "rejected" && outcome.error.message === KEY_REUSED_MESSAGE, "wrong refusal reason"));
       }
       outcomes.delete(client);
     } else {
       throw new Error(label + ": unexpected second initial state");
     }
     await setImmediate();
-    assert.equal(log.changesets.length, count, label + ": durable revision count differs from model");
-    assert.equal(log.model.revision, base + count, label + ": durable head differs from model");
-    assert.equal(log.outcomes.size, count, label + ": one durable answer per committed command");
-    assert.equal(new Set(log.changesets.map(c => c.idempotencyKey)).size, count, label + ": duplicate durable key");
+    observed("durable-revision-count", () => assert.equal(log.changesets.length, count, "durable revision count differs from model"));
+    observed("durable-head", () => assert.equal(log.model.revision, base + count, "durable head differs from model"));
+    observed("durable-answer-count", () => assert.equal(log.outcomes.size, count, "one durable answer per committed command"));
+    observed("duplicate-durable-key", () => assert.equal(new Set(log.changesets.map(c => c.idempotencyKey)).size, count, "duplicate durable key"));
   }
 
-  // At least the reply which is the subject of the witness must have settled.
-  assert.equal(steps.at(-1)?.[0], "reply");
   // A trace may leave another client waiting. Break its connection like teardown
   // would, completing any controlled writes at the now-obsolete lease.
   const finalRevision = log.model.revision;
@@ -158,9 +195,10 @@ async function replay(steps: z.infer<typeof trace>): Promise<{ steps: number; fi
     batch.release();
     await batch.done;
   }
-  for (const pending of [...detached, ...outcomes.values()]) {
+  for (const pending of [...detached, ...[...outcomes.values()].map(item => item.settled)]) {
     const result = await pending;
     if ("error" in result && !(result.error instanceof PipelineBrokenError)) {
+      if (result.error instanceof ReplayMismatch) throw result.error;
       throw new Error("detached or unobserved request violated the replay contract", { cause: result.error });
     }
   }
@@ -168,14 +206,20 @@ async function replay(steps: z.infer<typeof trace>): Promise<{ steps: number; fi
   return { steps: steps.length, finalRevision: finalRevision - base, writes };
 }
 
-const file = process.argv[2];
-if (!file || process.argv.length !== 3) throw new Error("usage: node --import tsx replay.mts <witness.json>");
-installFirstPartyAddOns();
-const schedule = trace.parse(JSON.parse(await readFile(file, "utf8")));
-try {
-  const result = await replay(schedule);
-  process.stdout.write(JSON.stringify(result) + "\n");
-} catch (error) {
-  console.error(error);
-  process.exitCode = 1;
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const [file, option] = process.argv.slice(2);
+  if (!file || (option && option !== "--diagnostic") || process.argv.length > 4) {
+    throw new Error("usage: node --import tsx replay.mts <witness.json> [--diagnostic]");
+  }
+  try {
+    const result = await replayWitness(JSON.parse(await readFile(file, "utf8")));
+    process.stdout.write(JSON.stringify(result) + "\n");
+  } catch (error) {
+    if (option && error instanceof ReplayMismatch) {
+      console.error("MUTINY_TRACE_DIAGNOSTIC " + JSON.stringify({ index: error.index, assertion: error.assertion, message: error.message }));
+    } else {
+      console.error(error);
+    }
+    process.exitCode = 1;
+  }
 }
