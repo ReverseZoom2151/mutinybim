@@ -15,7 +15,7 @@ interface Rect {
   readonly level: typeof levels[number];
 }
 
-function outline({ x, width, height }: Rect): readonly Vec2[] {
+function outline({ x, width, height }: Rect): Vec2[] {
   return [{ x, y: 0 }, { x: x + width, y: 0 }, { x: x + width, y: height }, { x, y: height }];
 }
 
