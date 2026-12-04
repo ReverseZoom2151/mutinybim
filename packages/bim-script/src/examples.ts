@@ -22,6 +22,12 @@ export const KIT_EXAMPLES_PATH = "packages/bim-script/examples";
 
 const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
+    name: "drawing-bundle-review",
+    title: "Drawing bundle dependency review",
+    builds: "A synthetic notes sheet showing the exact missing nested file in a drawing bundle and its independent PDF fallback.",
+    topics: ["drawing dependency", "xref", "cad", "control", "pdf", "intake"],
+  },
+  {
     name: "coordination-review",
     title: "Discipline handoff and clarification review",
     builds: "Two synthetic coordination plans and one clarification round. Reports a scoped handoff and a pinned source-to-decision ledger without issuing files.",

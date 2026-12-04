@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
-  acceptedCoordinationOpenings, buildSourceReconciliation, copyCoordinationSourceRef, previewCoordinationRegisterImpact, reviewAlignedDrawingRevisions, reviewDrawingCoordinates,
+  acceptedCoordinationOpenings, buildSourceReconciliation, copyCoordinationSourceRef, drawingBundleSlotPath, parseDrawingBundleManifest,
+  previewCoordinationRegisterImpact, reviewAlignedDrawingRevisions, reviewDrawingBundle, reviewDrawingCoordinates,
   type AlignedDrawingReviewInput, type ClarificationDecision, type ClarificationRound, type CoordinationInput, type CoordinationRegisterItem,
   type CoordinationSource, type CoordinationSourceRef, type DrawingCoordinateSetup, type DrawingImpactTarget, type DrawingIntakeReceipt,
 } from "@permitzip/bim-kernel";
@@ -15,6 +16,31 @@ export const coordination = {
 
   reviewDrawingChange(before: AlignedDrawingReviewInput, after: AlignedDrawingReviewInput, options: { readonly gridMm: number; readonly targets?: readonly DrawingImpactTarget[] }) {
     return reviewAlignedDrawingRevisions(before, after, options);
+  },
+
+  /** Inspect only explicitly supplied content, with no filesystem or model write. */
+  inspectDrawingBundle(manifest: unknown, supplied: readonly { readonly path: string; readonly encoding: "utf8" | "base64"; readonly content: string }[]) {
+    const parsed = parseDrawingBundleManifest(manifest);
+    if (!Array.isArray(supplied) || supplied.length !== parsed.files.length) throw new ScriptRunError("Supply the contents of every drawing bundle slot exactly once.");
+    const contents = new Map<string, Uint8Array>();
+    let total = 0;
+    for (const input of supplied) {
+      if (!input || typeof input.path !== "string" || typeof input.content !== "string"
+        || !["utf8", "base64"].includes(input.encoding)) throw new ScriptRunError("Supply each slot as exact UTF-8 text or Base64 bytes.");
+      const path = drawingBundleSlotPath(input.path);
+      if (contents.has(path)) throw new ScriptRunError(`The drawing slot ${path} was supplied more than once.`);
+      if ((total += input.content.length) > 2 * 1024 * 1024) throw new ScriptRunError("Preview at most 2 MiB of explicitly encoded drawing content in a script. Use the local CAD bundle command for larger packages.");
+      let bytes: Uint8Array;
+      try {
+        bytes = input.encoding === "utf8" ? new TextEncoder().encode(input.content) : Uint8Array.from(atob(input.content), (char) => char.charCodeAt(0));
+      } catch { throw new ScriptRunError(`The encoded drawing content for ${input.path} isn't valid Base64.`); }
+      contents.set(path, bytes);
+    }
+    return reviewDrawingBundle({ ...parsed, files: parsed.files.map((file) => {
+      const original = contents.get(file.path);
+      if (!original) throw new ScriptRunError(`Supply the exact contents matching drawing slot ${file.path}.`);
+      return { ...file, original };
+    }) });
   },
 
   coordinatedOpenings(register: readonly CoordinationRegisterItem[], current: readonly CoordinationInput[]) {

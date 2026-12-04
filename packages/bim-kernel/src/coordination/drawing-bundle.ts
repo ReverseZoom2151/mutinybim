@@ -99,8 +99,7 @@ function assertSlots(slots: z.output<typeof savedSlot>[]): void {
   if (!slots.some((slot) => slot.role === "drawing")) throw new Error("Name at least one DXF drawing slot. A fallback PDF is not the CAD source.");
 }
 
-/** Writes originals only after validating every logical slot. The same bytes can fill different slots or bundles. */
-export async function pinDrawingBundle(input: DrawingBundleInput, store: DrawingBundleStore): Promise<DrawingBundleReceipt> {
+function prepareDrawingBundle(input: DrawingBundleInput) {
   if (!input.files.length || input.files.length > fileLimit) throw new Error(`Provide between 1 and ${fileLimit} drawing package files.`);
   let total = 0;
   const blobs = new Map<Digest, Uint8Array>();
@@ -117,6 +116,12 @@ export async function pinDrawingBundle(input: DrawingBundleInput, store: Drawing
   const body = savedBundle.parse({ schema: "mutiny-drawing-bundle/v1", bundleId: input.bundleId, revision: input.revision, slots });
   assertSlots(body.slots);
   const receipt = { ...body, digest: payloadDigest(canonicalBytes(body)) };
+  return { receipt, blobs };
+}
+
+/** Writes originals only after validating every logical slot. The same bytes can fill different slots or bundles. */
+export async function pinDrawingBundle(input: DrawingBundleInput, store: DrawingBundleStore): Promise<DrawingBundleReceipt> {
+  const { receipt, blobs } = prepareDrawingBundle(input);
   for (const [digest, original] of blobs) {
     const existing = await store.getBlob(digest);
     if (existing === null) await store.putBlob(digest, original);
@@ -156,9 +161,9 @@ export interface DrawingDependencyEvidence {
   readonly cycle?: readonly string[];
 }
 
-/** Replay only verified bundle originals. The fallback is reported separately and never upgrades CAD coverage. */
-export async function inspectDrawingBundle(wanted: Digest, store: DrawingBundleStore) {
-  const { receipt, files } = await reopenDrawingBundle(wanted, store);
+type BundleFile = DrawingBundleReceipt["slots"][number] & { readonly original: Uint8Array };
+
+function analyzeDrawingBundle(receipt: DrawingBundleReceipt, files: readonly BundleFile[]) {
   const bySlot = new Map(files.map((file) => [slotKey(file.path), file]));
   const dependencies: DrawingDependencyEvidence[] = [];
   const uninspectableDrawings = new Set<string>();
@@ -198,4 +203,17 @@ export async function inspectDrawingBundle(wanted: Digest, store: DrawingBundleS
     dependencies,
     fallbackPdfs: receipt.slots.filter((slot) => slot.role === "pdf-fallback"),
   };
+}
+
+/** Preview an exact proposed bundle in memory without saving, opening, or placing files. */
+export function reviewDrawingBundle(input: DrawingBundleInput) {
+  const { receipt, blobs } = prepareDrawingBundle(input);
+  const files = receipt.slots.map((slot) => ({ ...slot, original: blobs.get(slot.digest)! }));
+  return { pinned: false as const, proposedReceipt: receipt, ...analyzeDrawingBundle(receipt, files) };
+}
+
+/** Replay only verified bundle originals. The fallback is reported separately and never upgrades CAD coverage. */
+export async function inspectDrawingBundle(wanted: Digest, store: DrawingBundleStore) {
+  const { receipt, files } = await reopenDrawingBundle(wanted, store);
+  return analyzeDrawingBundle(receipt, files);
 }
