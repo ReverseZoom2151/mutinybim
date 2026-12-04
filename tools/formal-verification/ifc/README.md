@@ -4,6 +4,37 @@ This is an opt-in developer check. It changes no editor, production IFC write,
 MCP tool, CI job or runtime dependency. The fixture is a synthetic wall with a
 door, written by the ordinary MutinyBIM export path.
 
+## GlobalId and reference integrity
+
+Run the standalone read-only check on a local export:
+
+```sh
+node --import tsx tools/formal-verification/ifc/fixture.mts false > wall.ifc
+node --import tsx tools/formal-verification/ifc/check-integrity.mts wall.ifc
+node --import tsx --test tools/formal-verification/ifc/check-integrity.test.mts
+```
+
+The check covers valid, unique GlobalIds on IfcRoot instances and closure of
+local STEP references, including references inside lists and typed values.
+GlobalIds are compared case-sensitively across objects, property definitions,
+and relationships. STEP numbers are not object identities. They are used
+only to resolve local references and identify offending records in diagnostics.
+
+The checker uses the repository's STEP reader and the installed web-ifc
+IFC4X3 class metadata. It does not initialize WASM or add a dependency.
+It accepts UTF-8 STEP files declaring IFC4X3_ADD2, up to 32 MiB, with one
+plain DATA section and simple entity instances. It refuses incomplete input,
+unsupported syntax or entity classes, duplicate STEP instance numbers, and
+files with no IfcRoot instances. It does not validate IFC attribute types,
+reference target classes, geometry, or schema WHERE rules.
+
+Exit 0 means the scoped checks pass. Exit 1 means they found an invalid or
+duplicate GlobalId or a missing local reference target. Exit 2 means the file
+could not be checked. The JSON result has the source SHA-256, instance counts,
+and explicit findings. Tests use the actual exporter and independently change
+GlobalIds or references, including inside typed aggregates. A reordered and
+renumbered version of the same export still passes.
+
 ## Delivery requirements (IDS)
 
 After the repo's normal `npm ci`, use local Node 22+ and Python 3.11+ with its
