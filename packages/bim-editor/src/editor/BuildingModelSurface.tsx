@@ -35,7 +35,8 @@ import { loadsBreakdown } from './loads/loads-breakdown'
 import { announceModelSchedules } from './schedules/use-model-schedule-tree'
 import { ModelSession, isNudgeKey, type CatalogEntry, type PlusHandle, type ProposalGhost, type DeletePlan, type ReferenceInfo, type RouteCheck, type Selection, type SlideDrag, type UndoState, type UnplacedState } from './model-session'
 import { LayoutPrefsProviderFrom } from '@permitzip/bim-editor/editor/layout/LayoutPrefsProvider'
-import { SurfaceRail, type SurfaceRailProps } from './SurfaceRail'
+import { SurfaceRail, RAIL_DEFAULT_WIDTH_PX, type SurfaceRailProps } from './SurfaceRail'
+import { SIDE_RAIL_STRIP_PX } from './layout/ResizableSideRail'
 import { ModelStore, selectElement, shallowArrayEqual, type ModelSelector } from './model-store'
 import { createModelForIdsSelector, createSurfaceChromeSelector } from './surface-selectors-chrome'
 import { createCatalogSelector, createSystemsSelector, sameCounts, selectAddons, selectModelLevelNames, selectPlannedCounts, selectSite } from './state/surface-selectors'
@@ -137,7 +138,7 @@ import { isVerticalDirection, verticalStubElevationMm } from './plus-tee'
 import { isElementPinnedInModel, resolve3dPinCommands } from './views-sheets/pin-commands'
 import { ANGLE_SNAP_OPTIONS, angleSnapLabel, setAngleSnap, setSnapGridMm, useAngleSnap, useSnapGridMm } from './snap-grid'
 import { getSelectionLocks, setSelectionLocks } from './selection-locks'
-import { readLastOpenItem, writeLastOpenItem } from './views-sheets/last-open-view'
+import { readLastOpenItem, readOpenTabs, writeLastOpenItem, writeOpenTabs } from './views-sheets/last-open-view'
 import { routeSlope, slopeChoiceOf } from './route-slope'
 import type { ClickHandler, InheritPick } from './model-session'
 import type { DrawingTool } from './views-sheets/DrawingCanvas'
@@ -156,13 +157,16 @@ import { isDetailShape, type DetailShape } from './ribbon/annotate-tab'
 import type { PrintChoice } from './views-sheets/ViewsSheetsDialogs'
 import { DrawingSetRequests } from './views-sheets/DrawingSetRequests'
 import type { PanelRequest } from './views-sheets/ViewsSheetsPanel'
+import { sheetCategoryCommandFields } from './views-sheets/sheet-category'
 import { besidePropertiesRight, propertiesSurfaceClass } from './layout/properties-cover'
 import type { ViewDisplay } from './views-sheets/ViewPropertiesPanel'
 import { newViewDisplay, useViewDisplayPrefsFrom } from './views-sheets/use-view-display-prefs'
 import { useViewCameraMemoryFrom } from './views-sheets/use-view-camera-memory'
 import { CameraPlacement, cameraMemoryKey, framingSignature } from './views-sheets/view-camera-memory'
 import { FREE_3D_KEY } from '../contracts/building-model/view-camera-prefs'
-import { VIEW_TYPE_LABEL, newId, type CreatableViewType, type OpenItem, type SubmitCommand } from './views-sheets/types'
+import { VIEW_TYPE_LABEL, newId, sameOpen, type CreatableViewType, type OpenItem, type SubmitCommand } from './views-sheets/types'
+import { DocumentTabBar } from './views-sheets/DocumentTabBar'
+import { closeOpenTab, documentTabText, restoredTabSession, retainOpenTabs, sameTabList, tabStillThere, withOpenedTab } from './views-sheets/document-tabs'
 import { useSheetImagesFrom } from '@permitzip/bim-editor/editor/views-sheets/use-sheet-images'
 import { addOns, loadAddOns } from '../contracts/building-model/add-ons'
 
@@ -325,7 +329,12 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   const sessionRef = useRef<ModelSession | null>(null)
   const autoSize = useAutoSize(projectId, (command, label) => (sessionRef.current ? sessionRef.current.submitCommand(command, label) : "Live editing isn't connected, so changes can't be saved."))
   const dragRef = useRef<{ drag: SlideDrag; s: number | null } | null>(null)
-  const [requested, setOpen] = useState<OpenItem>({ kind: 'model', mode: initialView === 'plan' ? 'plan' : '3d' })
+  const startingOpen: OpenItem = { kind: 'model', mode: initialView === 'plan' ? 'plan' : '3d' }
+  const [requested, setOpen] = useState<OpenItem>(startingOpen)
+  const [tabs, setTabs] = useState<readonly OpenItem[]>([startingOpen])
+  const tabsRef = useRef(tabs)
+  tabsRef.current = tabs
+  const [railWidth, setRailWidth] = useState(RAIL_DEFAULT_WIDTH_PX)
   const [viewDisplay, setViewDisplay] = useState<ViewDisplay>('model')
   const viewDisplayPrefs = useViewDisplayPrefsFrom(host.data.viewPrefs, projectId)
   const cameraMemory = useViewCameraMemoryFrom(host.data.viewPrefs, projectId)
@@ -343,10 +352,17 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
     setLightingPresetState(next)
     viewer?.setLightingPreset(next)
   }, [viewer])
+  const [activeScalarHeatmap, setActiveScalarHeatmap] = useState<Parameters<ModelViewer3D['setScalarHeatmap']>[0]>(null)
   const setViewerScalarHeatmap = useCallback(
-    (overlay: Parameters<ModelViewer3D['setScalarHeatmap']>[0]) => viewer?.setScalarHeatmap(overlay),
+    (overlay: Parameters<ModelViewer3D['setScalarHeatmap']>[0]) => {
+      setActiveScalarHeatmap(overlay)
+      viewer?.setScalarHeatmap(overlay)
+    },
     [viewer],
   )
+  useEffect(() => {
+    viewer?.setScalarHeatmap(activeScalarHeatmap)
+  }, [viewer, activeScalarHeatmap])
   const setViewerLightEmitters = useCallback(
     (emitters: Parameters<ModelViewer3D['setLightEmitters']>[0]) => viewer?.setLightEmitters(emitters),
     [viewer],
@@ -693,6 +709,9 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   /** The open view or sheet was removed (by someone else, or deleted here): show the 3D model; undo brings it back open. */
   const vanished = index !== null && ((requested.kind === 'view' && !requestedView) || (requested.kind === 'sheet' && !requestedSheet))
   const open: OpenItem = useMemo(() => (vanished ? { kind: 'model', mode: '3d' } : requested), [vanished, requested])
+  /** The drawing a click just asked for. Effects read this, because `open` is still the previous one until the next render. */
+  const shownRef = useRef(open)
+  shownRef.current = open
   const openView = vanished ? null : requestedView
   const openSheet = vanished ? null : requestedSheet
   const sheetImages = useSheetImagesFrom(host.data.sheetImages, projectId, documentsModel)
@@ -1010,8 +1029,16 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   const openItem = useCallback(
     (item: OpenItem, display?: ViewDisplay) => {
       const from = requested.kind === 'view' ? index?.views.find((v) => v.id === requested.id) : undefined
+      shownRef.current = item
       setOpen(item)
-      writeLastOpenItem({ projectId, modelId: authorityModelId, userId }, item)
+      const scope = { projectId, modelId: authorityModelId, userId }
+      writeLastOpenItem(scope, item)
+      const nextTabs = withOpenedTab(tabsRef.current, item)
+      if (!sameTabList(nextTabs, tabsRef.current)) {
+        tabsRef.current = nextTabs
+        setTabs(nextTabs)
+        writeOpenTabs(scope, nextTabs)
+      }
       const view = item.kind === 'view' ? index?.views.find((v) => v.id === item.id) : undefined
       displayChosenRef.current = display !== undefined
       setViewDisplay(display ?? (view ? viewDisplayPrefs.displayFor(view) : 'model'))
@@ -1024,21 +1051,47 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
     [index, viewDisplayPrefs, requested, projectId, authorityModelId, userId],
   )
 
-  // Restore the user's last-open view or sheet for this model once the document index arrives (unless an explicit target was passed in props).
+  // Restore open tabs once the document index arrives. A link to one view skips this. A plan opening stays on the plan and brings a saved strip back around it.
   const restoredOpenScopeRef = useRef<string | null>(null)
   useEffect(() => {
-    if (!index || openViewId || initialView === 'plan') return
+    if (!index || openViewId) return
     const scopeKey = `${projectId}:${authorityModelId ?? 'default'}`
     if (restoredOpenScopeRef.current === scopeKey) return
     restoredOpenScopeRef.current = scopeKey
-    const saved = readLastOpenItem({ projectId, modelId: authorityModelId, userId })
-    if (!saved) return
-    const exists =
-      saved.kind === 'model' ||
-      (saved.kind === 'view' && index.views.some((v) => v.id === saved.id)) ||
-      (saved.kind === 'sheet' && index.sheets.some((s) => s.id === saved.id))
-    if (exists) openItem(saved)
+    const scope = { projectId, modelId: authorityModelId, userId }
+    const savedTabs = (readOpenTabs(scope) ?? []).filter((item) => tabStillThere(item, index))
+    const saved = readLastOpenItem(scope)
+    const session = restoredTabSession(savedTabs, saved !== null && tabStillThere(saved, index) ? saved : null, initialView === 'plan')
+    if (!session) return
+    tabsRef.current = session.tabs
+    setTabs(session.tabs)
+    writeOpenTabs(scope, session.tabs)
+    openItem(session.active)
   }, [index, openViewId, initialView, projectId, authorityModelId, userId, openItem])
+
+  const closeTab = useCallback(
+    (item: OpenItem) => {
+      const result = closeOpenTab(tabsRef.current, item, open)
+      if (!result.closed) return
+      tabsRef.current = result.tabs
+      setTabs(result.tabs)
+      writeOpenTabs({ projectId, modelId: authorityModelId, userId }, result.tabs)
+      if (!sameOpen(result.active, open)) openItem(result.active)
+    },
+    [open, openItem, projectId, authorityModelId, userId],
+  )
+
+  // A deleted view or sheet leaves the tab strip. Runs after the restore above has had its turn for this model.
+  useEffect(() => {
+    if (!index) return
+    const scopeKey = `${projectId}:${authorityModelId ?? 'default'}`
+    if (!openViewId && restoredOpenScopeRef.current !== scopeKey) return
+    const next = retainOpenTabs(tabsRef.current, index, shownRef.current)
+    if (sameTabList(next, tabsRef.current)) return
+    tabsRef.current = next
+    setTabs(next)
+    writeOpenTabs({ projectId, modelId: authorityModelId, userId }, next)
+  }, [index, open, projectId, authorityModelId, userId, openViewId])
 
   // Sync the user's configurable snap grid increment and angle snap mode to the live ModelSession.
   const snapGridMm = useSnapGridMm(userId)
@@ -1278,6 +1331,9 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
         const refusal = submitWithUndo({ type: 'duplicate_view', viewId: r.view.id, newViewId: id }, `duplicate ${r.view.name}`)
         if (refusal) toast.error(refusal)
         else openItem({ kind: 'view', id })
+      } else if (r.kind === 'set_sheet_discipline') {
+        const refusal = submitWithUndo({ type: 'set_sheet_properties', sheetId: r.sheet.id, discipline: r.discipline }, r.discipline ? `categorize sheet ${r.sheet.number}` : `clear sheet ${r.sheet.number} category`)
+        if (refusal) toast.error(refusal)
       } else setRequest(r)
     },
     [startVerticalView, submitWithUndo, openItem, openDiagram],
@@ -2635,6 +2691,8 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
               return `${ids.length} in the box.`
             },
             moveBy: (ids, delta) => (sessionRef.current ? sessionRef.current.moveGroupBy(ids, { x: delta.x, y: delta.y }, delta.z) : "Live editing isn't connected, so nothing can be moved."),
+            nudge: (ids, key, big, axis) => (sessionRef.current ? sessionRef.current.nudgeSelection(ids, key, big, axis) : "Live editing isn't connected, so nothing can be nudged."),
+            cancelNudge: () => sessionRef.current?.cancelNudge() ?? false,
             submit: submitWithUndo,
             runDrag: {
               begin: (id, at) => sessionRef.current?.beginRunDragOn(id, at) ?? null,
@@ -3495,6 +3553,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
             levelName: spacesLevelName,
             onSelectSpace: selectSpace,
             onOpenSpaces: () => setSpacesOpen(true),
+            onOpenView: (id: string) => openItem({ kind: 'view', id }, 'model'),
             onClose: () => setOpenRail(null),
             projectId,
           },
@@ -3588,7 +3647,10 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
     onCanEditChange: setCanLink,
     fixtureReferences,
     collapseShortcut: sidebarShortcuts?.left,
+    onWidthChange: (px: number) => setRailWidth((width) => (width === px ? width : px)),
   })
+
+  const documentTabs = <DocumentTabBar tabs={tabs.map((item) => ({ item, ...documentTabText(item, index) }))} active={open} onActivate={openItem} onClose={closeTab} />
 
   return (
     <LayoutPrefsProviderFrom port={host.data.layoutPrefs}>
@@ -3613,40 +3675,46 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
       <CodeStudyModelLinkHost projectId={projectId} modelId={model?.modelId ?? null} session={live} />
       <StaleAnswerNoticesHost store={modelStore} me={questionMe} projectId={projectId} modelId={authorityModelId} />
       {showBranches ? (
-        <div className="border-b border-border px-3 py-1.5" data-testid="building-model-branches">
-          <ModelFromStore store={modelStore}>
-            {(shown) => (
-          <BranchHeader
-            channel={syncChannel}
-            connected={socketLive}
-            canEdit={canEdit}
-            revision={shown?.revision ?? null}
-            versions={versionEntries}
-            startFrom={startFrom}
-            onPersonChose={personChose}
-            trailing={
-              mergeBlocked ? (
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <span tabIndex={0}>
-                      <Button size="sm" variant="outline" disabled data-testid="propose-merge-open">
-                        Propose merge to Main
-                      </Button>
-                    </span>
-                  </TooltipTrigger>
-                  <TooltipContent>{mergeBlocked}</TooltipContent>
-                </Tooltip>
-              ) : (
-                <Button size="sm" variant="outline" onClick={() => setHistoryDialog('propose_merge')} data-testid="propose-merge-open">
-                  Propose merge to Main
-                </Button>
-              )
-            }
-          />
-            )}
-          </ModelFromStore>
+        <ModelFromStore store={modelStore}>
+          {(shown) => (
+            <BranchHeader
+              channel={syncChannel}
+              connected={socketLive}
+              canEdit={canEdit}
+              revision={shown?.revision ?? null}
+              versions={versionEntries}
+              startFrom={startFrom}
+              onPersonChose={personChose}
+              railWidth={railWidth <= SIDE_RAIL_STRIP_PX ? undefined : railWidth}
+              trailing={
+                mergeBlocked ? (
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <span tabIndex={0}>
+                        <Button size="sm" variant="outline" disabled data-testid="propose-merge-open">
+                          Propose merge to Main
+                        </Button>
+                      </span>
+                    </TooltipTrigger>
+                    <TooltipContent>{mergeBlocked}</TooltipContent>
+                  </Tooltip>
+                ) : (
+                  <Button size="sm" variant="outline" onClick={() => setHistoryDialog('propose_merge')} data-testid="propose-merge-open">
+                    Propose merge to Main
+                  </Button>
+                )
+              }
+            >
+              {documentTabs}
+            </BranchHeader>
+          )}
+        </ModelFromStore>
+      ) : (
+        <div className="flex min-w-0 items-end border-b border-border">
+          <div className="shrink-0 border-r border-border" style={{ width: railWidth }} />
+          {documentTabs}
         </div>
-      ) : null}
+      )}
 
       <div className="flex min-h-0 flex-1">
         <SurfaceRail {...rail} />
@@ -3972,7 +4040,8 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                   const form = clickedView?.props?.formSchedule
                   if (form?.kind && form.elementId && openForm?.(form.kind, form.elementId)) return
                   const from = openSheet?.id ?? null
-                  openItem({ kind: 'view', id })
+                  // Double-clicking any schedule viewport or live schedule table on a sheet always opens its interactive spreadsheet grid (not Print Preview).
+                  openItem({ kind: 'view', id }, clickedView?.viewType === 'schedule' ? 'model' : undefined)
                   setReturnSheet(from)
                 }}
                 onOpenSheet={(sheetId) => openItem({ kind: 'sheet', id: sheetId })}
@@ -4004,6 +4073,8 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                 blockFreshness={openSheet ? (itemId) => <SheetFreshness projectId={projectId} modelId={config?.authority?.modelId ?? shownModel.modelId} sheetNumber={openSheet.number} revision={shownModel.revision} blockId={itemId} /> : undefined}
                 onActiveViewChange={setSheetModelView}
                 onPlanPointer={setSheetPlanPointer}
+                suppressHint={Boolean(toolHint || dragHint || blocker)}
+                scalarHeatmap={activeScalarHeatmap}
                 onOpenTagStyles={(styleId, sampleElementId) => setTagStylesOpen({ styleId, sampleElementId })}
                 viewportProperties={(viewId) => {
                   const liveEl = shownModel.elements[viewId]
@@ -4641,11 +4712,11 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
               const old = request.sheet.props?.fields ?? {}
               const fields: Record<string, string> = { ...input.fields }
               for (const key of Object.keys(old)) if (!(key in fields)) fields[key] = ''
-              return submitWithUndo({ type: 'set_sheet_properties', sheetId: request.sheet.id, number: input.number, name: input.name, titleBlock: input.titleBlock, titleBlockRow: input.titleBlockRow, fields }, `update sheet ${input.number}`)
+              return submitWithUndo({ type: 'set_sheet_properties', sheetId: request.sheet.id, number: input.number, name: input.name, titleBlock: input.titleBlock, titleBlockRow: input.titleBlockRow, fields, ...sheetCategoryCommandFields(input, 'edit') }, `update sheet ${input.number}`)
             }
             const id = newId('sheet')
             const fields = Object.fromEntries(Object.entries(input.fields).filter(([, v]) => v.trim() !== ''))
-            const refusal = submitWithUndo({ type: 'create_sheet', sheetId: id, number: input.number, name: input.name, titleBlock: input.titleBlock, ...(input.titleBlockRow ? { titleBlockRow: input.titleBlockRow } : {}), fields }, `create sheet ${input.number}`)
+            const refusal = submitWithUndo({ type: 'create_sheet', sheetId: id, number: input.number, name: input.name, titleBlock: input.titleBlock, ...(input.titleBlockRow ? { titleBlockRow: input.titleBlockRow } : {}), fields, ...sheetCategoryCommandFields(input, 'create') }, `create sheet ${input.number}`)
             if (!refusal) openItem({ kind: 'sheet', id })
             return refusal
           }}
@@ -4790,6 +4861,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
             modelId={config?.authority?.modelId ?? null}
             model={shown}
             sheets={index?.sheets ?? []}
+            selectedIds={selectedIds}
             save={setSaveState}
             canEdit={canEdit}
             blockedReason={blockedReason}

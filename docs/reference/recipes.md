@@ -422,13 +422,14 @@ Uses: `markups.sheetsWithMarkups`, `markups.list`, `markups.renderSheet`, `marku
 
 Task: civil grading
 
-Import existing and proposed LandXML 1.2 TIN surfaces into a civil-enabled model and compute prismoidal cut, fill, net earthwork, and overlap area in cubic yards and cubic metres.
+Author feature lines, build Constrained Delaunay TIN grading surfaces, compute shrink/swell earthwork balance, run TR-55/Kirpich Tc, FHWA HEC-22 HGL/EGL backwater, inlet capacity, detention routing, and place printable inlet charts & storm profiles.
 
 1. Record projected CRS/datum/grid factor with `building.setSiteCrs` (supporting `ftUS` US survey feet and survey benchmarks).
-2. Send `civil.import_landxml_surfaces` through `ctx.edit` with the LandXML 1.2 XML string (and optional `roles` map by surface name); each TIN lands as a `civil.grading_surface` element (`gs-<slug>`) with GPU 3D mesh rendering and live `building.surfaceElevation` queries.
-3. Call `ctx.calc({ calc: "civil.surface_cut_fill", inputs: { existingId, proposedId } })` for prismoidal cut/fill/net earthwork, `ctx.read("civil.site_diagnostics")` for cover depth and 3D utility crossings, and `documents.profileView` for differential H:V storm/utility profiles.
+2. Import existing terrain with `civil.importLandXml`, author proposed pads/curbs/swales/ADA routes with `civil.featureLine`, and triangulate breaklines into a proposed TIN with `civil.buildGradingSurface`.
+3. Compute prismoidal earthwork with topsoil strip and shrink/swell via `civil.earthwork`, inspect grading/ADA compliance via `civil.gradingDiagnostics`, and verify cover depth & utility crossings via `civil.siteDiagnostics`.
+4. Run `civil.timeOfConcentration`, `civil.stormHydraulics`, `civil.hec22Hgl`, `civil.inletCapacity`, and `civil.detentionRouting`, then place differential H:V storm profiles (`documents.profileView`) and live inlet curves (`civil.placeInletChart`).
 
-Uses: `building.setSiteCrs`, `building.surfaceElevation`, `documents.profileView`, `ctx.edit`, `ctx.calc`, `ctx.read`, `ctx.report`
+Uses: `building.setSiteCrs`, `building.surfaceElevation`, `civil.importLandXml`, `civil.featureLine`, `civil.buildGradingSurface`, `civil.earthwork`, `civil.gradingDiagnostics`, `civil.timeOfConcentration`, `civil.stormHydraulics`, `civil.hec22Hgl`, `civil.inletCapacity`, `civil.detentionRouting`, `civil.placeInletChart`, `documents.profileView`
 
 ## Commercial plumbing and fuel gas kit
 
@@ -506,6 +507,19 @@ Inspect prior design decisions and blast radius before editing, attach client-sa
 6. When a preview reports `detail_impacts`, review the flagged detail views (`linkedElementIds`), update their callouts/linework if needed, and advance `lastReviewedRevision` via `set_view_properties`.
 
 Uses: `ctx.decisions.why`, `ctx.decisions.dependsOn`, `ctx.decisions.storybook`, `ctx.decisions.record`, `ctx.decisions.supersede`, `ctx.note`, `documents.linkedDetails`
+
+## Export 3D
+
+Task: export 3d
+
+Export a part, type, level, or model to GLB/OBJ/STL/IFC.
+
+1. Read the elements you want to export (`reads: { levels: true, kinds: ["part", "part_type"] }` or `kinds: "all"` for a full-building export).
+2. Call `documents.exportModel(ctx, { format: "glb", scope: { elements: ["RTU-1"] }, detail: "fine" })` — `scope.elements` accepts element IDs, part type IDs, or part marks, and single-object exports automatically center at `(0, 0, 0)` resting on the ground plane.
+3. Use `format: "glb"` (default, industry-standard metres with PBR materials and clean SketchUp/Blender/Rhino/Three.js import), `format: "obj"` (with optional `unit: "in" | "ft" | "mm" | "m"` and `upAxis: "y" | "z"`), `format: "stl"` (3D printing/CAD), or `format: "ifc"` (whole-model BIM).
+4. Export-only scripts work with no edits: `bim_run_script` executes the export with the solid geometry engine loaded and returns download links or file paths in `exported_files`.
+
+Uses: `documents.exportModel`, `ctx.export`
 
 ## Connector end types
 

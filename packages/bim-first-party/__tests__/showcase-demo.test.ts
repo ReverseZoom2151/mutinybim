@@ -12,7 +12,7 @@
  * - Renders all 12 Arch D construction sheets cleanly via `buildSheetSceneFor`
  * - Leaves the legacy `createDemoModel("f-a-demo")` mechanical fixture untouched
  */
-import { buildSheetSceneFor, buildViewScene, ceilingGridCellCenter, checkDetailView, columnVerticalSpan, documentIndex, elementValues, evaluateDiagram, planAutoPartMarks, resolveElementMaterial, resolveViewProps, sceneToSvg, scheduleV2Paper, tagLines, TILE_2FT_MM, TILE_4FT_MM, validateModel, visiblePlanParts } from "@permitzip/bim-kernel";
+import { buildSheetSceneFor, buildViewScene, calloutHead, ceilingGridCellCenter, checkDetailView, columnVerticalSpan, documentIndex, elementValues, evaluateDiagram, planAutoPartMarks, resolveElementMaterial, resolveViewProps, sceneToSvg, scheduleV2Paper, tagLines, TILE_2FT_MM, TILE_4FT_MM, validateModel, visiblePlanParts } from "@permitzip/bim-kernel";
 import { asRailing, asStair, railingCompliance, railingSpec, stairGeometry, stairLayout } from "@permitzip/bim-pack-architecture";
 import { circuitHomeRunsOnPaper, circuitJoinsOnPaper, evaluateEgressPhotometrics, evaluateNormalPhotometrics } from "@permitzip/bim-pack-electrical";
 import { createDemoModel } from "@permitzip/bim-pack-mechanical/seed";
@@ -23,6 +23,18 @@ import { createShowcaseDemoModel } from "../src/seed";
 describe("createShowcaseDemoModel", () => {
   const model = createShowcaseDemoModel("showcase-test");
   const active = elementValues(model.elements).filter((el) => !("deleted" in el && el.deleted));
+
+  it("hides tags on the overall water plan and keeps the enlarged-plan callout", () => {
+    const overall = model.elements["view-plumb-water-l1"];
+    const enlarged = model.elements["view-plumb-water-enlarged"];
+    expect(overall?.kind === "view" ? overall.props?.hiddenDraftingCategories : undefined).toEqual(["tags"]);
+    expect(enlarged?.kind === "view" ? enlarged.props?.hiddenDraftingCategories : undefined).toBeUndefined();
+    const texts = (id: string) => buildViewScene(model, id).scene.primitives.flatMap((p) => (p.kind === "text" ? [p.text] : []));
+    expect(texts("view-plumb-water-l1")).not.toContain("WH-1");
+    expect(texts("view-plumb-water-enlarged")).toContain("WH-1");
+    expect(calloutHead(model, { viewId: "view-plumb-water-enlarged" })).toMatchObject({ bottom: "P-101", resolved: true });
+    expect(texts("view-plumb-water-l1")).toContain("P-101");
+  });
 
   it("passes model validation cleanly with coordinated architecture and MEP elements", () => {
     expect(model.modelId).toBe("showcase-test");
@@ -228,7 +240,7 @@ describe("createShowcaseDemoModel", () => {
     }
   });
 
-  it("renders all 27 Arch D sheets cleanly (including Civil C-101/C-301 and flagship 5-sheet Plumbing P-001..P-501) with no unresolved callout references and verified passing normal + egress photometrics", () => {
+  it("renders all 36 Arch D sheets cleanly (including M-301/M-302/M-303 HVAC Loads, Thermal Analysis & ASHRAE 90.1 Building Envelope / EnergyPlus Assumptions, Civil C-100..C-105/C-301/C-302 and flagship 5-sheet Plumbing P-001..P-501) with no unresolved callout references and verified passing normal + egress photometrics", () => {
     const sheets = active.filter((el): el is Extract<typeof el, { kind: "sheet" }> => el.kind === "sheet");
     expect(sheets.map((s) => s.number).sort()).toEqual([
       "A-101",
@@ -238,8 +250,14 @@ describe("createShowcaseDemoModel", () => {
       "A-201",
       "A-301",
       "A-302",
+      "C-100",
       "C-101",
+      "C-102",
+      "C-103",
+      "C-104",
+      "C-105",
       "C-301",
+      "C-302",
       "E-001",
       "E-101",
       "E-102",
@@ -248,6 +266,9 @@ describe("createShowcaseDemoModel", () => {
       "E-203",
       "M-101",
       "M-201",
+      "M-301",
+      "M-302",
+      "M-303",
       "M-501",
       "P-001",
       "P-101",
@@ -281,6 +302,17 @@ describe("createShowcaseDemoModel", () => {
       const svg = sceneToSvg(scene);
       expect(svg).toContain("<svg");
       expect(svg).not.toContain("?? DIMENSION REFERENCE MISSING");
+      if (sh.number === "C-100") {
+        const plainSvg = svg.replace(/\u00a0/g, " ");
+        expect(plainSvg).toContain("PARKING BAY SUMMARY SCHEDULE");
+        expect(plainSvg).toContain("South Customer Parking Bay");
+        expect(plainSvg).toContain("SITE EASEMENT SCHEDULE");
+        expect(plainSvg).toContain("10' Public Utility Easement (North)");
+        expect(plainSvg).toContain("SITE PLAN LEGEND");
+        expect(plainSvg).toContain("SITE STATISTICS &amp; ZONING COMPLIANCE SUMMARY");
+        expect(plainSvg).toContain("PARCEL-B1");
+        expect(plainSvg).not.toContain("LOT-7A");
+      }
       if (sh.number === "C-101") {
         const plainSvg = svg.replace(/\u00a0/g, " ");
         expect(plainSvg).toContain("STORM STRUCTURE SCHEDULE");
@@ -294,18 +326,66 @@ describe("createShowcaseDemoModel", () => {
         expect(plainSvg).toContain("CI-1");
         expect(plainSvg).toContain("SMH-1");
         expect(plainSvg).toContain("OF-1");
+        expect(plainSvg).not.toContain("CE-1");
+      }
+      if (sh.number === "C-103") {
+        const plainSvg = svg.replace(/\u00a0/g, " ");
+        expect(plainSvg).toContain("PHASED E&amp;SC QUANTITY TAKEOFF");
+        expect(plainSvg).toContain("E&amp;SC BMP LEGEND");
+        expect(plainSvg).toContain("CI-1 INLET / IP-1 SILT SACK");
+        expect(plainSvg).toContain("PHASE 1");
+        expect(plainSvg).toContain("PHASE 2");
+      }
+      if (sh.number === "C-104") {
+        const plainSvg = svg.replace(/\u00a0/g, " ");
+        expect(plainSvg).toContain("PLANT SCHEDULE");
+        expect(plainSvg).toContain("LANDSCAPE &amp; BUFFER COMPLIANCE SUMMARY");
+        expect(plainSvg).toContain("LANDSCAPE LEGEND");
+      }
+      if (sh.number === "C-105") {
+        const plainSvg = svg.replace(/\u00a0/g, " ");
+        expect(plainSvg).toContain("EXTERIOR SITE LUMINAIRE SCHEDULE");
+        expect(plainSvg).toContain("EXTERIOR SITE PHOTOMETRICS &amp; DARK-SKY SUMMARY");
+        expect(plainSvg).toContain("LP-1");
+        expect(plainSvg).not.toContain("TRESPASS");
+        expect(plainSvg).not.toContain("CHECK");
+        expect(plainSvg).toContain("PASS");
+      }
+      if (sh.number === "C-102") {
+        const plainSvg = svg.replace(/\u00a0/g, " ");
+        expect(plainSvg).toContain("SITE UTILITY LEGEND");
+        expect(plainSvg).toContain("SITE UTILITY PIPE SCHEDULE");
+        expect(plainSvg).toContain("SITE UTILITY APPURTENANCE SCHEDULE");
+        expect(plainSvg).toContain("SITE UTILITIES DESIGN BASIS");
+        expect(plainSvg).toContain("FH-1");
+        expect(plainSvg).toContain("PIV-1");
+        expect(plainSvg).toContain("FDC-1");
+        expect(plainSvg).toContain("SAN MH-1");
+        expect(plainSvg).toContain("1000 GPM");
+        expect(plainSvg).not.toContain("Shallow");
+        expect(plainSvg).not.toContain("No Surface");
       }
       if (sh.number === "C-301") {
         const plainSvg = svg.replace(/\u00a0/g, " ");
         expect(plainSvg).toContain("STORM LINE A PROFILE");
         expect(plainSvg).toContain("STORM BRANCH B PROFILE");
+        expect(plainSvg).toContain("FIRE MAIN PROFILE");
         expect(plainSvg).toContain("SCALE: 1&quot; = 10' H, 1&quot; = 2' V");
         expect(plainSvg).toContain("CI-1");
         expect(plainSvg).toContain("SMH-1");
         expect(plainSvg).toContain("OF-1");
+        expect(plainSvg).toContain("PIV-1");
         expect(plainSvg).toContain("SANITARY CROSSING");
         expect(plainSvg).toContain("EPSG:2283");
         expect(plainSvg).not.toContain("INV INV");
+      }
+      if (sh.number === "C-302") {
+        const plainSvg = svg.replace(/\u00a0/g, " ");
+        expect(plainSvg).toContain("10-YR STORM PIPE CAPACITY COMPUTATIONS");
+        expect(plainSvg).toContain("10-YR HEC-22 HGL / EGL COMPUTATIONS");
+        expect(plainSvg).toContain("FHWA HEC-22 INLET CAPACITY CURVE");
+        expect(plainSvg).toContain("STORMWATER DETENTION ROUTING");
+        expect(plainSvg).toContain("OUTFALL RIPRAP APRON");
       }
       if (sh.number === "E-201") {
         expect(svg.replace(/\u00a0/g, " ")).toContain("AFC 42 KA");
@@ -775,5 +855,19 @@ describe("createShowcaseDemoModel", () => {
         expect(confRow?.[5]).toContain("19");
       }
     }
+  });
+
+  it("showcases Plan Reference Notes (keynotes) on placed mechanical parts and live Keynote List on sheet M-101", () => {
+    for (const [id, expected] of [["ktag-m1", ["M1"]], ["ktag-m2", ["M2"]], ["ktag-m3", ["M3"]]] as const) {
+      const item = model.elements[id];
+      expect(item?.kind).toBe("drawing_item");
+      expect(item?.kind === "drawing_item" && item.tag ? tagLines(model, item.tag) : []).toEqual(expected);
+    }
+    const m101Svg = sceneToSvg(buildSheetSceneFor(model, "sheet-m101", { projectName: "Showcase" })).replace(/\u00a0/g, " ");
+    expect(m101Svg).toContain("PLAN REFERENCE NOTES (KEYNOTES)");
+    expect(m101Svg).toContain("Provide manual balancing damper at branch takeoff");
+    expect(m101Svg).toContain("Center return grille in 2");
+    expect(m101Svg).toContain("Route restroom exhaust duct up through plenum to EF-1");
+    expect(m101Svg).not.toContain(">?<");
   });
 });

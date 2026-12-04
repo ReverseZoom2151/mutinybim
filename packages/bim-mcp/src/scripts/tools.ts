@@ -47,7 +47,8 @@ import { PROTOCOL_FEATURES } from "@permitzip/bim-sync";
 import { CHANGING_TOOL, READ_ONLY_TOOL } from "../annotations";
 import type { ApprovalIo, ApprovalProposal } from "../approvals";
 import { libraryPartTypesFor } from "./library-parts";
-import type { LibrarySaveResult, ModelArgs, ScriptLibrary, ScriptRenderedImage, ScriptToolHost, ToolResult } from "../host";
+import type { LibrarySaveResult, ModelArgs, ScriptExportedFile, ScriptLibrary, ScriptRenderedImage, ScriptToolHost, ToolResult } from "../host";
+import { exportScriptRequests } from "./export-files";
 import { PROJECT_SCHEMAS, type CoreSchemas } from "../schemas";
 import { editsChange, outputHash, partTypesChange, type ScriptChangeRefusal, type ScriptChangeReport } from "./change-summary";
 import { KEPT_SCRIPT_KEEP_MS, SCRIPT_EXPIRED_WORDS, applyReplacements, keepScript, notePreview, previewOf, readKeptScript, type KeptPreview, type KeptScript, type ScriptPreviewStore } from "./previews";
@@ -378,7 +379,8 @@ async function runOn(helpers: ScriptToolHelpers, extra: unknown, projectId: stri
 async function runScriptFor(helpers: ScriptToolHelpers, extra: unknown, args: { project_id: string; model_id?: string; level?: string; zone?: string; selection?: string[] }, script: ResolvedScript, values: Record<string, string | number | boolean>, skip?: Skip): Promise<RunOnModel> {
   if (!args.model_id) {
     if (Object.keys(script.reads).length > 0) throw new ScriptToolRefusal("This script reads the model; give model_id.");
-    return runOn(helpers, extra, args.project_id, script, values, EMPTY_SLICE, sliceAsModel(EMPTY_SLICE), skip);
+    const empty = sliceAsModel(EMPTY_SLICE);
+    return runOn(helpers, extra, args.project_id, script, values, sliceModel(empty, {}, [], []), empty, skip);
   }
   return helpers.withModel(extra, { project_id: args.project_id, model_id: args.model_id, level: args.level, zone: args.zone }, async (session) => {
     const head = session.model();
@@ -772,21 +774,21 @@ const referenceIndex = (keepsScripts: boolean) => ({
   ...(keepsScripts
     ? { send_once: `Send a script's text once. Every answer about it carries script_id: next send script: { id }, and to fix an error script: { id, replace: [{ old: "<exact text>", new: "<fixed text>" }] }. apply_with.args already names the id. Worked example: bim_script_reference({ topic: "${SENDING_SCRIPTS.name}" }).` }
     : {}),
-  read_more: 'search: a topic (the two best matches whole, the rest by name). topic: one function or recipe by its exact name, whole with its example. command: one ctx.edit command\'s fields. example: one whole script.',
-  prefer: "One script for a multi-step layout (connect N parts to a run, place and route equipment, a sheet per level) instead of many single tool calls: one preview, one Approve, one Undo.",
-  module: 'import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical } from "@permitzip/bim-script"; export default defineScript({ kind: "part" | "layout" | "route", reads, parameters, run(ctx, values) { ... } }). Import nothing else; no fetch, files, timers, Date or Math.random.',
+  read_more: 'search: topic (top 2 whole, rest by name). topic: exact function/recipe with example. command: ctx.edit fields. example: whole script.',
+  prefer: "One script for a multi-step layout (connect N parts, place/route equipment, sheets) instead of single calls: one preview, Approve, Undo.",
+  module: 'import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script"; export default defineScript({ kind: "part" | "layout" | "route", reads, parameters, run(ctx, values) { ... } }). Import nothing else; no fetch, files, timers, Date or Math.random.',
   kit: kitByNamespace(),
   /** The jobs an engineer names, each with a worked example: read one with topic (topic: "Schedules") for its steps and script. */
   tasks: Object.fromEntries([...KIT_RECIPES, connectorEndTypesRecipe()].map((r) => [r.task, r.name])),
   rules: {
-    levels: "Level arguments are level ids: building.level returns one, ctx.model.levels() lists them (reads.levels: true). The kit's helpers also take the name of exactly one level the script read; raw ctx.edit commands take only the id.",
-    parts: 'A part script (kind: "part") defines part types: parts.part(name, { type, category }) → box / cylinder / transition bodies → connector(face, { id, label, domain, systemKind, shape, width?, height?, diameter?, endType? }) → ctx.parts.define(typeId, builder.build()). Valid duct/pipe endType IDs: bim_script_reference({ topic: "Connector end types" }). Whole example: bim_script_reference({ topic: "PartBuilder.connector" }).',
-    part_types_in_layouts: 'A layout or route script uses part types by listing their ids in reads.partTypes ("acme.rtu.*" patterns work) and placing them with equipment.place; it never calls ctx.parts.define.',
-    reads: 'Read what a kit function works from: building.spaceInWalls traces walls, so read them (reads.kinds: ["wall"]) unless the script draws them first; editing connected equipment also needs its connected run_segment/run_fitting/mep_system kinds. bim_check_output warns when a call needs data the reads don\'t send.',
-    provenance: 'When strictProvenance is enabled on a model, every mutating script must record its rationale via ctx.note({ publicNote, privateNote? }) (or defineScript({ notes: { publicNote } })) or ctx.decisions.record(...) / supersede(...). If a refusal returns blocking_decisions, review publicNote and confirm with the engineer before calling ctx.decisions.supersede(...); privateNote is saved in the model and omitted from script/read surfaces by default unless the host explicitly authorizes includePrivateNotes: true. Worked example: bim_script_reference({ topic: "Provenance, locked decisions and detail staleness" }).',
-    see_values: "ctx.report(label, value) shows what the script read or worked out in bim_run_script's report (50 reports, 16 KB a run); a script that only reports still runs. Don't throw an error to see a value.",
-    units: 'units.* values are measures, not numbers: give them to kit helpers (building.walls, building.ceiling, equipment.place). A raw ctx.edit command takes plain millimetres: units.in_(length, "mm").',
-    await: "Put await in front of every async call and return from run() when the edits are made: a promise nothing resolves ends the run with no result.",
+    levels: "Level args are level ids (`building.level`, `ctx.model.levels()`, `reads.levels: true`). Kit helpers also accept a unique level name; raw `ctx.edit` takes ids only.",
+    parts: 'Part scripts (`kind: "part"`) build part types: `parts.part` → bodies → `connector` → `ctx.parts.define(typeId, builder.build())`. End types: `bim_script_reference({ topic: "Connector end types" })`. Example: `topic: "PartBuilder.connector"`.',
+    part_types_in_layouts: 'Layout/route scripts list type ids in `reads.partTypes` ("acme.rtu.*" globs work) and place via `equipment.place`; never call `ctx.parts.define`.',
+    reads: 'Declare what calls read (`wall` for `building.spaceInWalls`; `run_segment`/`run_fitting`/`mep_system` when editing connected equipment). `bim_check_output` flags missing reads.',
+    provenance: 'Under `strictProvenance`, mutating scripts record `ctx.note({ publicNote, privateNote? })` or `ctx.decisions.record`. On `blocking_decisions`, confirm before `ctx.decisions.supersede`. Topic: "Provenance, locked decisions and detail staleness".',
+    see_values: "`ctx.report(label, value)` returns values in `bim_run_script` (50 reports, 16 KB/run); read-only scripts still run. Don't throw to inspect values.",
+    units: '`units.*` returns measures for kit helpers; raw `ctx.edit` takes plain mm (`units.in_(len, "mm")`).',
+    await: "Await every async call and return from `run()` when done.",
   },
   limits: "one result ≤ 500 steps (one undo step); 1 GB memory, 30 s, 2 MB output; a run that hits a cap is not run again unchanged.",
   outside_clients: "Agents outside this server may run the open-source kit themselves and send its output to bim_apply_output ({ output, provenance }); the kernel re-checks every step and a person still approves.",
@@ -1064,34 +1066,61 @@ export function registerBimScriptTools(server: McpServer, helpers: ScriptToolHel
         }
         const report = got.output.report ? { report: got.output.report } : {};
         const renderRequests = got.output.renders ?? [];
+        const exportRequests = got.output.exports ?? [];
         let renderedImages: readonly ScriptRenderedImage[] = [];
         let renderNote: string | undefined;
+        let exportedFiles: readonly ScriptExportedFile[] = [];
+        let exportNote: string | undefined;
+        let cachedPreviewModel: ModelState | undefined;
+        const previewModel = (): ModelState => {
+          if (cachedPreviewModel) return cachedPreviewModel;
+          // Replay from `run.head` (the exact validated snapshot) under `run.slice.features`
+          // so rendered previews and 3D exports match reports/checks and include any edits or part types
+          // produced in this same script run.
+          const featureSet = new Set(run.slice.features);
+          cachedPreviewModel = withUpgradePolicy((f) => featureSet.has(f), () => {
+            let m = run.head;
+            const at = new Date().toISOString();
+            if (got.output.kind === "edits" && got.output.steps > 0) {
+              for (const batch of got.output.batches) {
+                const res = executeCommand(m, batch, { actorId: "script-preview", at });
+                if (!res.ok) {
+                  throw new Error(`Preview replay refused: ${res.error.message}`);
+                }
+                m = res.model;
+              }
+            } else if (got.output.kind === "part_types" && got.output.types.length > 0) {
+              const res = executeCommand(
+                m,
+                { type: "save_part_types", label: "Preview part types for export", types: [...got.output.types] },
+                { actorId: "script-preview", at },
+              );
+              if (res.ok) m = res.model;
+            }
+            return m;
+          });
+          return cachedPreviewModel;
+        };
         if (renderRequests.length > 0 && args.model_id) {
           if (helpers.renderImages) {
             try {
-              // Replay from `run.head` (the exact validated snapshot) under `run.slice.features`
-              // so rendered previews match reports/checks and honor feature-gated commands (e.g. markups).
-              const featureSet = new Set(run.slice.features);
-              const targetModel = withUpgradePolicy((f) => featureSet.has(f), () => {
-                let m = run.head;
-                if (got.output.kind === "edits" && got.output.steps > 0) {
-                  const at = new Date().toISOString();
-                  for (const batch of got.output.batches) {
-                    const res = executeCommand(m, batch, { actorId: "script-preview", at });
-                    if (!res.ok) {
-                      throw new Error(`Preview replay refused: ${res.error.message}`);
-                    }
-                    m = res.model;
-                  }
-                }
-                return m;
-              });
-              renderedImages = await helpers.renderImages(extra, { project_id: args.project_id, model_id: args.model_id }, targetModel, renderRequests);
+              renderedImages = await helpers.renderImages(extra, { project_id: args.project_id, model_id: args.model_id }, previewModel(), renderRequests);
             } catch (err) {
               renderNote = `Sheet/view image rendering failed: ${err instanceof Error ? err.message : String(err)}`;
             }
           } else {
             renderNote = "This host has no image renderer configured for ctx.render requests.";
+          }
+        }
+        if (exportRequests.length > 0) {
+          try {
+            await drawingEngine(helpers);
+            const targetModel = previewModel();
+            exportedFiles = helpers.exportFiles
+              ? await helpers.exportFiles(extra, { project_id: args.project_id, model_id: args.model_id }, targetModel, exportRequests)
+              : await exportScriptRequests(targetModel, exportRequests);
+          } catch (err) {
+            exportNote = `File export failed: ${err instanceof Error ? err.message : String(err)}`;
           }
         }
         const withImages = (payload: Record<string, unknown>): ToolResult => {
@@ -1113,6 +1142,25 @@ export function registerBimScriptTools(server: McpServer, helpers: ScriptToolHel
                 }
               : {}),
             ...(renderNote ? { render_note: renderNote } : {}),
+            ...(exportedFiles.length > 0
+              ? {
+                  exported_files: exportedFiles.map((f, i) => ({
+                    index: i + 1,
+                    label: f.label,
+                    target: f.target,
+                    file_name: f.fileName,
+                    mime: f.mime,
+                    size_bytes: f.sizeBytes,
+                    sha256: f.sha256,
+                    revision: f.revision,
+                    scope: f.scope,
+                    ...(f.downloadUrl ? { download_url: f.downloadUrl } : {}),
+                    ...(f.filePath ? { file_path: f.filePath } : {}),
+                    ...(f.metadata ? { metadata: f.metadata } : {}),
+                  })),
+                }
+              : {}),
+            ...(exportNote ? { export_note: exportNote } : {}),
           };
           const full = { ...payload, ...extraMeta };
           if (renderedImages.length === 0) return json(full);
@@ -1124,9 +1172,17 @@ export function registerBimScriptTools(server: McpServer, helpers: ScriptToolHel
           };
         };
         if (got.output.kind === "edits" && got.output.steps === 0) {
+          const parts: string[] = [];
+          if (exportedFiles.length > 0) {
+            const names = exportedFiles.map((f) => f.fileName).join(", ");
+            parts.push(`Exported ${exportedFiles.length} file${exportedFiles.length === 1 ? "" : "s"} (${names}).`);
+          }
+          if (renderedImages.length > 0) {
+            parts.push(`Rendered ${renderedImages.length} image${renderedImages.length === 1 ? "" : "s"} (attached below).`);
+          }
           const msg =
-            renderedImages.length > 0
-              ? `Rendered ${renderedImages.length} image${renderedImages.length === 1 ? "" : "s"} (attached below). The script made no edits, so there is nothing to apply.`
+            parts.length > 0
+              ? `${parts.join(" ")} The script made no edits, so there is nothing to apply.`
               : "The script made no edits, so there is nothing to apply. Its reports are in report.";
           return withImages({ status: "reported", kind: "edits", ...report, message: msg, ...idPart(sid, false), nothing_changed: true, ms: run.result.ok ? run.result.ms : 0 });
         }
@@ -1185,10 +1241,10 @@ export function registerBimScriptTools(server: McpServer, helpers: ScriptToolHel
           ...(warningCount > 0 && got.check.ok ? [`${warningCount} advisory connector warning${warningCount === 1 ? "" : "s"} (listed in checks); saving is still allowed.`] : []),
         ];
         const body = { status: got.check.ok ? "previewed" : "has_issues", kind: "part_types", types: parts.types, ...(notes.length > 0 ? { notes } : {}), checks: checkLines(got.check), ...report, approval, ...idPart(sid, !got.check.ok), ms: run.result.ok ? run.result.ms : 0 };
-        if (!got.check.ok) return json(body);
+        if (!got.check.ok) return withImages(body);
         const byId = await notePreviewQuietly(store, kept, ran);
         const script = byId && kept ? { script: { id: kept.id } } : { script: scriptEcho(resolved.script), values };
-        return json({
+        return withImages({
           ...body,
           apply_with: {
             tool: SCRIPT_SAVE_PART_TYPE_TOOL,
