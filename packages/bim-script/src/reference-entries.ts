@@ -1484,6 +1484,20 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
     topics: ["cad", "revision", "drawing diff", "coordination", "underlay"],
   },
   {
+    name: "documents.responsibilityProposal",
+    summary: "Proposes four role claims and expected deliverables for one pinned native zone and interface. Uses the shared coordination register. Does not resolve claims or approve anyone.",
+    signature: "responsibilityProposal(ctx: ScriptContext, input: ResponsibilityProposalSpec): ResponsibilityDraft",
+    example: KIT_EXAMPLE_SOURCES["interface-responsibility"]!,
+    topics: ["coordination", "responsibility", "supplier", "customer", "zone", "deliverables"],
+  },
+  {
+    name: "documents.responsibilityMatrix",
+    summary: "Shows accepted assignments, proposed assignments, unresolved candidates and missing or received deliverables from current register evidence. Acceptance never chooses among candidates.",
+    signature: "responsibilityMatrix(register: readonly unknown[], current: readonly unknown[]): readonly { readonly itemId: string; readonly standing: string; readonly roles: readonly object[]; readonly deliverables: readonly object[] }[]",
+    example: KIT_EXAMPLE_SOURCES["interface-responsibility"]!,
+    topics: ["coordination", "matrix", "responsibility", "supplier", "customer"],
+  },
+  {
     name: "documents.penetrationRequest",
     summary: "Drafts a provisional opening from the working model with a pinned host, equipment and named inlet, explicitly requested size, position, tolerance, owners and provenance. Does not cut the host, save a register item or approve an opening.",
     signature: "penetrationRequest(ctx: ScriptContext, input: PenetrationRequestSpec): PenetrationRequestPreview",

@@ -5,7 +5,7 @@ import path from "node:path";
 import { measure } from "@permitzip/bim-units";
 import {
   acceptDrawingCoordinates, asElementId, asRevision, coordinationElementInput, DEFAULT_SETTINGS, drawingSiteAlignment,
-  intakeDrawing, planCommit, siteOf, withUpgradePolicy, type Command, type DrawingCoordinateSetup, type ModelState, type PenetrationRequestSpec,
+  draftCoordinationResponsibilities, intakeDrawing, planCommit, siteOf, withUpgradePolicy, type Command, type DrawingCoordinateSetup, type ModelState, type PenetrationRequestSpec,
 } from "@permitzip/bim-kernel";
 import { runCadCoordinationCommand } from "../src/cad-coordination";
 import { modelFileText } from "../src/model-file";
@@ -40,6 +40,8 @@ test("local CLI persists exact review, native replacement and accepted-only sche
   try {
     let m: ModelState = { modelId: frame.modelId, revision: asRevision(0), elements: {}, connections: [], settings: DEFAULT_SETTINGS };
     m = edit(m, { type: "create_level", levelId: "L1", name: "Level 1", elevationMm: 0 });
+    m = edit(m, { type: "create_zone", zoneId: "local-interface-zone", name: "Sample foundation interface", purpose: "structural_load_area",
+      outline: { levelId: "L1", outline: [point(0,0),point(1200,0),point(1200,1000),point(0,1000)] } });
     m = edit(m, { type: "create_element", elementId: "wall", kind: "wall", levelId: "L1", placement: { kind: "line", start: { x: 100, y: 40 }, end: { x: 800, y: 40 } }, size: { thicknessMm: 20 } });
     m = edit(m, { type: "save_part_types", label: "Sample inlet", types: [{ typeId: "fixture-unit-type", definition: {
       familyName: "Sample unit", typeName: "Training only", category: "generic", typeParams: [], typeValues: {}, instanceParams: [],
@@ -217,6 +219,29 @@ test("local CLI persists exact review, native replacement and accepted-only sche
     expect((await ok("status")).items.find((row: { basis: { id: string } }) => row.basis.id === "asset-inlet").standing).toMatchObject({
       status: "stale", problems: [{ reason: "changed", input: { kind: "drawing", pin: { source: { revision: "02" } } } }],
     });
+    const responsibilityHead = (await saved()).model as ModelState;
+    const interfaceHost = coordinationElementInput(responsibilityHead, "main", asElementId("wall"))!;
+    const responsibility = draftCoordinationResponsibilities(responsibilityHead, { kind:"finding", id:"F29", title:"Foundation interface", ownerId:"lead",
+      discipline:"structural",location:{...frame,atMm:point(500,500)},inputs:[interfaceHost] }, {
+      zoneId:"local-interface-zone",lineageId:"main",parties:[{id:"s",name:"Sample supplier"},{id:"c",name:"Sample customer"}],
+      claims:[{role:"supply",state:"unresolved",candidates:["s","c"],note:"Neither was assigned."},
+        {role:"design",state:"named",partyId:"c",note:"Sample design nomination."},
+        {role:"install",state:"unresolved",candidates:[],note:"No installer."},
+        {role:"verify",state:"unresolved",candidates:[],note:"No verifier."}],
+      deliverables:[{id:"reaction-schedule",name:"Equipment reactions",role:"design",state:"missing"}],
+    });
+    const dutyFile = file("responsibility.json");
+    await put(dutyFile,responsibility.basis);
+    const duty = await ok("track","--item",dutyFile);
+    expect((await ok("responsibilities")).rows[0].roles[1]).toMatchObject({status:"needs_review",responsible:null});
+    await ok("decide","--id","F29","--basis",duty.basisId,"--version",String(duty.version),"--decision","accepted","--by","reviewer","--note","Review named design responsibility.");
+    expect((await ok("responsibilities")).rows).toMatchObject([{
+      itemId:"F29",zone:{elementId:"local-interface-zone"},standing:"accepted",
+      roles:[{role:"supply",status:"unresolved",responsible:null,candidates:[{id:"s"},{id:"c"}]},
+        {role:"design",status:"resolved",responsible:{id:"c"}},{role:"install",status:"unresolved"},{role:"verify",status:"unresolved"}],
+      deliverables:[{name:"Equipment reactions",state:"missing"}],
+    }]);
+    expect(await scheduled()).toEqual([]);
   } finally {
     if (path.dirname(dir) === temp && path.basename(dir).startsWith("mutiny-cad-coord-")) await rm(dir, { recursive: true, force: true });
   }

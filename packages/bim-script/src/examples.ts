@@ -21,6 +21,9 @@ export interface KitExample {
 export const KIT_EXAMPLES_PATH = "packages/bim-script/examples";
 
 const ABOUT: readonly Omit<KitExample, "source">[] = [
+  { name: "interface-responsibility", title: "Foundation interface responsibilities",
+    builds: "Pins a synthetic interface and zone. Reports supplier/customer candidates, a proposed designer, and a missing deliverable without choosing anyone.",
+    topics: ["coordination", "foundation", "responsibility", "supplier", "customer", "deliverable"] },
   {
     name: "penetration-request",
     title: "Provisional equipment penetration",

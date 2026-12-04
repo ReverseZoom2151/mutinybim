@@ -44,6 +44,30 @@ export interface CoordinationOpening {
   readonly interfaceRequest?: CoordinationPenetrationInterface;
 }
 
+export const COORDINATION_RESPONSIBILITY_ROLES = ["supply", "design", "install", "verify"] as const;
+export type CoordinationResponsibilityRole = (typeof COORDINATION_RESPONSIBILITY_ROLES)[number];
+export interface CoordinationParty {
+  readonly id: string;
+  readonly name: string;
+}
+
+export type CoordinationResponsibilityClaim = { readonly role: CoordinationResponsibilityRole; readonly note: string } & (
+  | { readonly state: "named"; readonly partyId: string }
+  | { readonly state: "unresolved"; readonly candidates: readonly string[] }
+);
+
+export type CoordinationResponsibilityDeliverable = { readonly id: string; readonly name: string; readonly role: CoordinationResponsibilityRole } & (
+  | { readonly state: "missing" }
+  | { readonly state: "received"; readonly evidence: CoordinationInput }
+);
+
+export interface CoordinationResponsibilityScope {
+  readonly zone: CoordinationElementRef;
+  readonly parties: readonly CoordinationParty[];
+  readonly claims: readonly CoordinationResponsibilityClaim[];
+  readonly deliverables: readonly CoordinationResponsibilityDeliverable[];
+}
+
 export interface CoordinationPenetrationInterface {
   readonly equipment: CoordinationElementRef;
   readonly inlet: CoordinationElementRef & { readonly port: CoordinationPortLocator };
@@ -64,6 +88,7 @@ interface CoordinationItemFields {
   readonly discipline: string;
   readonly inputs: readonly CoordinationInput[];
   readonly origin?: { readonly reviewId: string; readonly changeId: string };
+  readonly responsibilities?: CoordinationResponsibilityScope;
 }
 
 export type CoordinationItemDraft = CoordinationItemFields & (
@@ -184,6 +209,30 @@ function prepareBasis(draft: CoordinationItemDraft): CoordinationItemDraft {
     if (keys.has(key)) throw new Error("Pin each coordination input once.");
     keys.add(key);
   });
+  if (draft.responsibilities) {
+    const { zone, parties, claims, deliverables } = draft.responsibilities;
+    if (!zone || zone.modelId !== location.modelId ||
+        !inputs.some((ref) => ref.kind === "element" && !ref.port && canonicalJson(nativeKey(ref)) === canonicalJson(nativeKey(zone)))) {
+      throw new Error("Pin the native zone this responsibility matrix applies to.");
+    }
+    if (!Array.isArray(parties) || !parties.length || parties.length > 32 || !parties.every((party) => required(party.id, party.name)) ||
+        new Set(parties.map((party) => party.id)).size !== parties.length) throw new Error("Name each party in the responsibility matrix once.");
+    const named = new Set(parties.map((party) => party.id));
+    const roles = COORDINATION_RESPONSIBILITY_ROLES;
+    if (!Array.isArray(claims) || claims.length !== roles.length || new Set(claims.map((claim) => claim.role)).size !== roles.length ||
+        !claims.every((claim) => {
+          if (!roles.includes(claim.role) || !required(claim.note)) return false;
+          if (claim.state === "named") return named.has(claim.partyId);
+          return claim.state === "unresolved" && Array.isArray(claim.candidates) &&
+            claim.candidates.length === new Set(claim.candidates).size && claim.candidates.every((candidate: string) => named.has(candidate));
+        })) throw new Error("Say who is named or still unresolved for supply, design, install and verify.");
+    if (!Array.isArray(deliverables) || deliverables.length > 100 || new Set(deliverables.map((row) => row.id)).size !== deliverables.length ||
+        !deliverables.every((row) => roles.includes(row.role) && required(row.id, row.name) &&
+          (row.state === "missing" || (row.state === "received" && row.evidence !== undefined &&
+            inputs.some((ref) => canonicalJson(ref) === canonicalJson(row.evidence)))))) {
+      throw new Error("Label each expected deliverable missing or cite its exact received input.");
+    }
+  }
   if (draft.kind === "opening") {
     const { mark, host, profile, interfaceRequest } = draft.opening;
     const measured = profile.kind === "rectangle" ? [profile.widthMm, profile.heightMm] : [profile.diameterMm];
@@ -241,6 +290,11 @@ function standingOf(item: CoordinationRegisterItem, current: ReadonlyMap<string,
 
 export function coordinationStanding(item: CoordinationRegisterItem, current: readonly CoordinationInput[]): CoordinationStanding {
   return standingOf(item, evidenceIndex(current));
+}
+
+export function coordinationStandings(items: readonly CoordinationRegisterItem[], current: readonly CoordinationInput[]): readonly CoordinationStanding[] {
+  const index = evidenceIndex(current);
+  return items.map((item) => standingOf(item, index));
 }
 
 /** Project register and schedule consequences without applying the proposed inputs. */

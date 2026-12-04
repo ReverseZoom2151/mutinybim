@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { resolve } from "node:path";
 import {
-  acceptedCoordinationOpenings, asElementId, canonicalJson, commandSchema, coordinationElementInput, coordinationPortInput, coordinationStanding,
+  acceptedCoordinationOpenings, asElementId, canonicalJson, commandSchema, coordinationElementInput, coordinationPortInput, coordinationResponsibilityMatrix, coordinationStanding,
   decideCoordinationItem, draftPenetrationRequest, drawingBytesMatch, drawingReceiptMatches, planAcceptedDrawingReplacement, planAlignedDrawingUnderlay, previewCoordinationRegisterImpact,
   planCommit, reopenCoordinationItem, restoreDrawingCoordinates, reviewAlignedDrawingRevisions, trackCoordinationItem, withUpgradePolicy,
   type AlignedDrawingReviewInput, type CoordinationInput, type CoordinationItemDraft, type CoordinationRegisterItem, type DrawingImpactEnvelope,
@@ -23,6 +23,7 @@ export const CAD_COORDINATION_USAGE = `mutiny cad coord <action> <project.cad.js
   decide --id <id> --basis <id> --version <n> --decision <accepted|rejected> --by <name> --note <reason>
   reopen --id <id> --basis <id> --version <n> (--item <draft.json> | --penetration <request.json>) --by <name> --note <reason>
   status                                        detailed register and pending review
+  responsibilities [--out <file.json>]           report zone and interface responsibilities and missing deliverables
   schedule [--out <file.json>]                   only current accepted openings
   model --out <file.model.json>                  export the project's saved model head
 
@@ -73,7 +74,7 @@ const flags = {
   refresh: ["model"], track: ["item", "penetration"],
   decide: ["id", "basis", "version", "decision", "by", "note"],
   reopen: ["id", "basis", "version", "item", "penetration", "by", "note"],
-  status: [], schedule: ["out"], model: ["out"],
+  status: [], schedule: ["out"], responsibilities: ["out"], model: ["out"],
 } as const;
 type Action = keyof typeof flags;
 
@@ -430,6 +431,8 @@ export async function runCadCoordinationCommand(args: readonly string[], io: Io)
         const item = await readRegisterBasis(io, project, optional("item"), optional("penetration"));
         if (item.basis.location.modelId !== project.model.modelId || project.model.elements[item.basis.location.levelId]?.kind !== "level") throw new Error("Locate the item on a level of this local project.");
         if (project.register.some((entry) => entry.basis.id === item.basis.id)) throw new Error(`Coordination item ${item.basis.id} already exists.`);
+        if (item.basis.responsibilities && (project.model.elements[item.basis.responsibilities.zone.elementId]?.kind !== "zone" ||
+            coordinationStanding(item, currentEvidence(project, [item])).status !== "open")) throw new Error("Use a live project zone and current inputs for the responsibility matrix.");
         if (item.basis.kind === "opening" && item.basis.opening.interfaceRequest && coordinationStanding(item, currentEvidence(project, [item])).status !== "open") {
           throw new Error("Use current native geometry and verified drawing pins when tracking a penetration request.");
         }
@@ -452,6 +455,7 @@ export async function runCadCoordinationCommand(args: readonly string[], io: Io)
         } else {
           const proposed = await readRegisterBasis(io, project, optional("item"), optional("penetration"));
           if (proposed.basis.location.modelId !== project.model.modelId || project.model.elements[proposed.basis.location.levelId]?.kind !== "level") throw new Error("Locate the reopened item on a level of this local project.");
+          if (proposed.basis.responsibilities && project.model.elements[proposed.basis.responsibilities.zone.elementId]?.kind !== "zone") throw new Error("Use a live project zone for the reopened responsibility matrix.");
           next = reopenCoordinationItem(item, proposed.basis, decision, currentEvidence(project, [proposed]));
         }
         await write({ ...project, register: project.register.map((row) => row.basis.id === id ? next : row) });
@@ -478,6 +482,15 @@ export async function runCadCoordinationCommand(args: readonly string[], io: Io)
         return out(content, [`${rows.length} current accepted openings.`, ...rows.map(({ mark, location, ownerId, profile, interfaceRequest }) =>
           `  ${mark} · ${location.levelId} · ${profile.kind === "circle" ? `Ø${profile.diameterMm}` : `${profile.widthMm} × ${profile.heightMm}`} mm · ${ownerId}` +
           (interfaceRequest ? ` · sleeve: ${interfaceRequest.sleeveOwnerId} · firestop: ${interfaceRequest.firestopOwnerId}` : ""))].join("\n"));
+      }
+      case "responsibilities": {
+        const rows = coordinationResponsibilityMatrix(project.register, currentEvidence(project));
+        const content = { modelId: project.model.modelId, revision: project.model.revision, rows };
+        const target = optional("out");
+        if (target) await exportFile(target, jsonText(content));
+        return out(content, rows.map((row) => [`${row.title} · ${row.zone.elementId} · ${row.standing}`,
+          ...row.roles.map((claim) => `  ${claim.role}: ${claim.responsible?.name ?? claim.status}${claim.candidates.length ? ` (${claim.candidates.map((party) => party.name).join(" / ")})` : ""}`),
+          ...row.deliverables.map((item) => `  ${item.name}: ${item.state}`)].join("\n")).join("\n") || "No responsibility matrices.");
       }
       case "model": {
         const target = get("out");
