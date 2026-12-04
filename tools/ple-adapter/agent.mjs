@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { setTimeout as wait } from "node:timers/promises";
 import { EnvHttpProxyAgent, fetch } from "undici";
+import { operationOutcome } from "./diagnostics.mjs";
 import { MAX_FILE, ModelCallFailed, TaskCancelled, wireText } from "./protocol.mjs";
 import { inspectWorkspace, workspaceDefinitions } from "./workspace.mjs";
 
@@ -120,13 +121,24 @@ export async function executeAgent({ task, message, complete, model, mutiny, max
   ];
   for (let turn = 0; turn < maxTurns; turn++) {
     if (task.signal.aborted) throw new TaskCancelled("The task was cancelled.");
-    const { message: answer, usage } = await complete(messages, tools, task.signal);
+    task.modelStarted();
+    let response;
+    try {
+      response = await complete(messages, tools, task.signal);
+      task.modelEnded(true);
+    } catch (error) {
+      if (!task.signal.aborted) task.modelEnded(false);
+      throw error;
+    }
+    const { message: answer, usage } = response;
     if (usage) task.usage(model, usage);
     if (!answer.tool_calls?.length) return answer.content || "No completion summary was returned.";
     messages.push(answer);
     for (const entry of answer.tool_calls) {
       const { name, arguments: text } = entry.function;
       let output;
+      let fault;
+      const started = performance.now();
       try {
         if (!allowed.has(name)) throw new Error("Use a tool listed for this task.");
         const args = JSON.parse(text);
@@ -134,10 +146,13 @@ export async function executeAgent({ task, message, complete, model, mutiny, max
         output = name.startsWith("mutiny_") ? await mutiny.call(name, args) : await generic.call(name, args);
       } catch (error) {
         if (task.signal.aborted) throw task.signal.reason;
+        fault = error;
         output = { ok: false, error: error instanceof Error ? error.message.slice(0, 300) : "This operation did not succeed." };
       }
+      task.toolObserved(name, operationOutcome(name, output, fault), performance.now() - started);
       messages.push({ role: "tool", tool_call_id: entry.id, content: safeResponse(output) });
     }
   }
+  task.turnLimit();
   return "The configured tool-turn limit was reached. Only previously written deliverables are available.";
 }

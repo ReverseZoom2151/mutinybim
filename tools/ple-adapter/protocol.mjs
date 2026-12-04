@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Protocol reference: https://github.com/google-research/ple/blob/main/docs/protocol.md
+import { makeCounters } from "./diagnostics.mjs";
 
 export const MAX_FRAME = 16 * 1024 * 1024;
 export const MAX_FILE = 10_000_000;
@@ -16,7 +17,8 @@ export function wireText(value, field) {
 export function attachTask(socket, run) {
   const abort = new AbortController();
   const pending = new Map();
-  let selected, next = 0, terminal = false, timer;
+  const observed = makeCounters();
+  let selected, next = 0, terminal = false, timer, exhausted = false;
 
   function send(message) {
     const text = JSON.stringify(message);
@@ -30,16 +32,22 @@ export function attachTask(socket, run) {
     pending.clear();
     clearTimeout(timer);
   }
-  function finish(type, value) {
+  function finish(type, value, ending = type === "done" ? "completed" : "harness_error") {
     if (terminal) return;
     terminal = true;
     // Transport failures are not task data and should not echo arbitrary file or prompt text.
+    try { if (selected) send({ type: "log", text: observed.line(exhausted && ending === "completed" ? "turn_limit" : ending) }); }
+    catch { /* Diagnostics are not part of task completion. */ }
     try { send(type === "done" ? { type, final_message: value } : { type, message: value }); }
     catch { /* The coordinator can close before a terminal reply can be sent. */ }
     stop("Task finished.");
   }
   const task = {
     signal: abort.signal,
+    modelStarted: observed.modelStarted,
+    modelEnded: observed.modelEnded,
+    toolObserved: observed.tool,
+    turnLimit() { exhausted = true; },
     request(fields) {
       if (abort.signal.aborted) return Promise.reject(abort.signal.reason);
       if (pending.size >= 8) return Promise.reject(new Error("Wait for a task request to finish first."));
@@ -53,8 +61,10 @@ export function attachTask(socket, run) {
     usage(model, result) {
       if (terminal) return;
       const count = (value) => Number.isSafeInteger(value) && value >= 0 ? value : undefined;
-      send({ type: "usage", model: wireText(model, "Model name"), input_tokens: count(result.prompt_tokens),
-        output_tokens: count(result.completion_tokens), cache_read_tokens: count(result.prompt_tokens_details?.cached_tokens ?? result.cache_read_input_tokens) });
+      const input = count(result.prompt_tokens), output = count(result.completion_tokens);
+      const cached = count(result.prompt_tokens_details?.cached_tokens ?? result.cache_read_input_tokens);
+      observed.usage({ input, output, cached });
+      send({ type: "usage", model: wireText(model, "Model name"), input_tokens: input, output_tokens: output, cache_read_tokens: cached });
     },
   };
 
@@ -66,7 +76,7 @@ export function attachTask(socket, run) {
       message = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
     } catch { finish("error", "Invalid evaluator frame."); return; }
     if (message?.type === "cancel") {
-      finish("done", "The evaluator ended the task. Any completed files were left in place.");
+      finish("done", "The evaluator ended the task. Any completed files were left in place.", "cancelled");
       return;
     }
     if (message?.type === "result") {
@@ -78,12 +88,13 @@ export function attachTask(socket, run) {
       selected = message;
       const seconds = message.limits?.agent_timeout_sec;
       if (Number.isFinite(seconds) && seconds > 0) timer = setTimeout(
-        () => finish("done", "The task time budget ended. Any completed files were left in place."), Math.max(100, seconds * 1000 - 750));
+        () => finish("done", "The task time budget ended. Any completed files were left in place.", "time_budget"), Math.max(100, seconds * 1000 - 750));
       Promise.resolve().then(() => run(task, message)).then(
         (summary) => finish("done", String(summary ?? "No completion summary was returned.")),
         (error) => {
           if (error instanceof TaskCancelled || abort.signal.aborted) return;
-          finish("error", error instanceof ModelCallFailed ? error.message : "Harness error. See the evaluator's request outcomes.");
+          const provider = error instanceof ModelCallFailed;
+          finish("error", provider ? error.message : "Harness error. See the evaluator's request outcomes.", provider ? "model_error" : "harness_error");
         },
       );
       return;

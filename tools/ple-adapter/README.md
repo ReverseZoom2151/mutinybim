@@ -129,10 +129,17 @@ Use `full` instead of `pilot` to prepare a separate 29-task plan. Unlike
 judge. It checks the authorized dataset revision before each arm, runs the
 same task IDs and evaluator settings in separate folders, and rejects mismatched
 official results rather than averaging them. The `paired.json` report includes
-recorded outcomes and the exact input summary hashes. Incomplete measured
-coverage returns exit 2 with the partial report. The runner never copies artifacts
+recorded outcomes and the exact input summary hashes. The organizer's exit 1
+can mean unmeasured tasks or an artifact capture issue. The paired runner
+retains the results only if both exact receipts validate, records that exit
+separately, and returns exit 2 for it or incomplete measured coverage.
+The runner never copies artifacts
 into an entry or submits an entry. Use the organizer's separate artifact command
 only when preparing the authorized full submission candidate.
+
+An optional final `usd-rates.json` argument pins a rate card for `run` and
+adds its digest to the report. This estimates reported model token charges
+only, excluding judge, infrastructure, and any unreported calls.
 
 Read safe paired metadata without copying large or gated artifacts:
 
@@ -141,6 +148,19 @@ node tools/ple-adapter/compare-runs.mjs /path/to/private/baseline-one/results.js
 ```
 
 An optional third argument is a JSON rate card with `model`, `currency` (`USD`), `rateDate` (`YYYY-MM-DD`), `inputPerMillion`, `outputPerMillion`, and `cacheReadPerMillion` if cached usage is priced. The report separates unmeasured tasks from measured scores, leaves unreported usage and hard checks unknown, and does not infer a result from a missing file. The result digest is evidence of the input summary file, not of a re-run.
+
+Both entry modes send a bounded numeric-only diagnostic via the official
+protocol before termination. The local reporter only reads its marker in the
+fixed run-local Harbor agent console identified by `results.json`. It does
+not copy logs, paths, prompts, responses or arguments. Missing, malformed,
+conflicting or escaped observations never fill in measurements.
+
+The report keeps the organizer's task outcome and score separate from
+observed model exits, tool errors and unavailable artifact readers. It
+reports adapter artifact self-check attempts separately from official hard
+gates. The pinned organizer summary does not contain a per-gate verdict.
+An explicit zero cached-token count can fill a field the organizer omits,
+but a provider that didn't report cache use leaves the cost unknown.
 
 ## Evidence boundaries
 

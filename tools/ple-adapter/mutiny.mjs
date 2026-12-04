@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { promisify } from "node:util";
 import { MAX_FILE, wireText } from "./protocol.mjs";
+import { ObservedToolFailure } from "./diagnostics.mjs";
 
 const exec = promisify(execFile);
 const param = (description) => ({ type: "string", description });
@@ -192,7 +193,7 @@ export async function makeMutinySession({ repo, task, commit }) {
               if (!help.ok) throw new Error("The runtime's IFC schema support could not be checked.");
               canWriteIfc4 = /--schema\s+[^\r\n]*\bIFC4\b/u.test(help.data.output ?? "");
             }
-            if (!canWriteIfc4) throw new Error("This Mutiny build does not provide IFC4. The native exporter writes IFC4X3_ADD2.");
+            if (!canWriteIfc4) throw new ObservedToolFailure("This Mutiny build does not provide IFC4. The native exporter writes IFC4X3_ADD2.", "unsupported_artifact");
           }
           const result = await native(["export", "ifc", from, "--out", output, ...(schema === "IFC4" ? ["--schema", schema] : [])]);
           if (!result.ok || !await checkIfcBytes(output, schema)) {

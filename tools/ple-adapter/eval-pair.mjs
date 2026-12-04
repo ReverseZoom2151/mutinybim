@@ -5,8 +5,9 @@ import { lstat, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
-import { compareRuns } from "./compare-runs.mjs";
+import { compareRuns, ratesFor } from "./compare-runs.mjs";
 import { ENTRY_SOURCE_FILES } from "./prepare-entry.mjs";
+import { collectRunDiagnostics } from "./run-diagnostics.mjs";
 
 const git = promisify(execFile);
 const digest = (data) => `sha256:${createHash("sha256").update(data).digest("hex")}`;
@@ -101,7 +102,9 @@ function official(cwd, args) {
   return new Promise((resolve, reject) => {
     const child = spawn("uv", ["run", "python", "eval/run.py", ...args], { cwd, stdio: "inherit", windowsHide: true });
     child.once("error", reject);
-    child.once("exit", (code) => code === 0 ? resolve() : reject(new Error(`The organizer runner stopped with exit ${code ?? "signal"}.`)));
+    // The pinned runner's report returns 1 for unmeasured tasks or artifact capture issues.
+    // Its exact run receipts still have to validate below before we retain any results.
+    child.once("exit", (code) => code === 0 || code === 1 ? resolve(code) : reject(new Error(`The organizer runner stopped with exit ${code ?? "signal"}.`)));
   });
 }
 
@@ -125,7 +128,7 @@ async function officialPreflight(cwd, env, plan) {
 }
 
 /** Run independently in separate directories and stop rather than pairing drifted results. */
-export async function executePair({ planPath, organizer, baseline, mutiny, envPath, output, execute = official, preflight = officialPreflight }) {
+export async function executePair({ planPath, organizer, baseline, mutiny, envPath, output, ratesPath, execute = official, preflight = officialPreflight }) {
   const planned = JSON.parse(await readFile(planPath, "utf8"));
   const { plan, roots } = await inspectPair({ organizer, baseline, mutiny, mode: planned.mode, judge: planned.judge });
   requireThat(JSON.stringify(planned) === JSON.stringify(plan), "The planned sources or settings changed. Make a new pair plan before running.");
@@ -133,6 +136,16 @@ export async function executePair({ planPath, organizer, baseline, mutiny, envPa
   const out = join(await realpath(dirname(resolve(output))), basename(resolve(output)));
   requireThat((await lstat(env)).isFile() && !Object.values(roots).some((root) => inside(root, env) || inside(root, out)),
     "Keep the env file and fresh private run directory outside all three source trees.");
+  let rateBytes;
+  if (ratesPath) {
+    const rateFile = await realpath(ratesPath);
+    const info = await lstat(rateFile);
+    requireThat(info.isFile() && !Object.values(roots).some((root) => inside(root, rateFile)) && info.size < 100_000,
+      "Keep a bounded rate card outside all three source trees.");
+    rateBytes = await readFile(rateFile);
+  }
+  const rateCard = rateBytes ? JSON.parse(rateBytes) : undefined;
+  ratesFor(rateCard, plan.model);
   await mkdir(out, { mode: 0o700 });
   const environmentBytes = digest(await readFile(env));
   const results = [];
@@ -142,9 +155,11 @@ export async function executePair({ planPath, organizer, baseline, mutiny, envPa
     requireThat(digest(await readFile(env)) === environmentBytes, "The private evaluator settings changed between planned runs.");
     await preflight(roots.organizer, env, plan);
     const path = join(out, arm);
-    await execute(roots.organizer, [roots[arm], "--env-file", env, "--tasks", plan.taskIds.join(","), "--trials", String(plan.trials),
-      "--attempts", String(plan.attempts), "--no-export", "--out", path]);
-    const bytes = await readFile(join(path, "results.json"));
+    const organizerExit = await execute(roots.organizer, [roots[arm], "--env-file", env, "--tasks", plan.taskIds.join(","), "--trials", String(plan.trials),
+      "--attempts", String(plan.attempts), "--no-export", "--out", path]) ?? 0;
+    requireThat(organizerExit === 0 || organizerExit === 1, "The organizer did not finish with a known reporting exit.");
+    const summaryPath = join(path, "results.json");
+    const bytes = await readFile(summaryPath);
     requireThat(digest(await readFile(env)) === environmentBytes, "The private evaluator settings changed during a trial.");
     const result = JSON.parse(bytes);
     assertResults(plan, arm, result);
@@ -153,11 +168,15 @@ export async function executePair({ planPath, organizer, baseline, mutiny, envPa
     requireThat(exportRecord.harness?.commit === plan.entries[arm] && exportRecord.harness?.dirty === false &&
       exportRecord.harness?.name === result.submission && exportRecord.harness?.model_api === plan.model &&
       /^[0-9a-f]{64}$/u.test(exportRecord.dev_set ?? ""), "The organizer export receipt does not identify this exact clean entry.");
-    results.push({ result, digest: digest(bytes), exportDigest: digest(exportBytes), organizerDevSet: exportRecord.dev_set });
+    const diagnostics = await collectRunDiagnostics(summaryPath, result);
+    results.push({ result, diagnostics, organizerExit, digest: digest(bytes), exportDigest: digest(exportBytes), organizerDevSet: exportRecord.dev_set });
   }
   requireThat(results[0].organizerDevSet === results[1].organizerDevSet, "The organizer export receipts used different cohort specs.");
-  const comparison = { ...compareRuns(results[0].result, results[1].result), plan,
+  const comparison = { ...compareRuns(results[0].result, results[1].result, rateCard,
+    { baseline: results[0].diagnostics, mutiny: results[1].diagnostics }), plan,
     organizerDevSet: results[0].organizerDevSet,
+    organizerExit: { baseline: results[0].organizerExit, mutiny: results[1].organizerExit },
+    rateCardDigest: rateBytes ? digest(rateBytes) : null,
     sourceDigests: { baseline: results[0].digest, mutiny: results[1].digest },
     exportDigests: { baseline: results[0].exportDigest, mutiny: results[1].exportDigest } };
   await privateCopy(join(out, "paired.json"), comparison);
@@ -171,13 +190,13 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     const { plan } = await inspectPair({ organizer, baseline, mutiny, mode, judge });
     await privateCopy(target, plan);
     process.stdout.write(`Plan pinned for ${plan.taskIds.length} pairs. No tasks ran.\n`);
-  } else if (command === "run" && args.length === 6) {
-    const [planPath, organizer, baseline, mutiny, envPath, output] = args;
-    const report = await executePair({ planPath, organizer, baseline, mutiny, envPath, output });
+  } else if (command === "run" && (args.length === 6 || args.length === 7)) {
+    const [planPath, organizer, baseline, mutiny, envPath, output, ratesPath] = args;
+    const report = await executePair({ planPath, organizer, baseline, mutiny, envPath, output, ratesPath });
     process.stdout.write(`Measured ${report.measuredPairs} / ${report.matchedTotal} pairs.\n`);
-    if (!report.complete) process.exitCode = 2;
+    if (!report.complete || Object.values(report.organizerExit).some((code) => code !== 0)) process.exitCode = 2;
   } else {
     throw new Error("Usage: eval-pair.mjs plan <new-plan.json> <organizer> <baseline> <mutiny> <pilot|full> <judge>\n" +
-      "       eval-pair.mjs run <plan.json> <organizer> <baseline> <mutiny> <private.env> <new-private-run-directory>");
+      "       eval-pair.mjs run <plan.json> <organizer> <baseline> <mutiny> <private.env> <new-private-run-directory> [usd-rates.json]");
   }
 }
