@@ -13,6 +13,7 @@ export function createDemoPinnedDrawings(): EditorUnderlaysPort {
     pinnedDrawings: {
       review: (body) => fetch(`${base}review`, { method: 'POST', body }),
       approve: (reviewId) => fetch(`${base}approve`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ reviewId, approved: true }) }),
+      save: (reviewId) => fetch(`${base}save`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ reviewId, approved: true }) }),
     },
   }
 }

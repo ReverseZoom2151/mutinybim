@@ -258,6 +258,8 @@ export interface EditorUnderlaysPort {
   readonly pinnedDrawings?: {
     review(form: FormData): Promise<EditorDataAnswer>
     approve(reviewId: string): Promise<EditorDataAnswer>
+    /** Persist reviewed coordinates for a future revision review without placing the drawings. */
+    save?(reviewId: string): Promise<EditorDataAnswer>
   }
 }
 

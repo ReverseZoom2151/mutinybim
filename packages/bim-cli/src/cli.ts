@@ -9,6 +9,8 @@ import { parseArgs as parseMcpArgs, startCli, starterModel, startInMemoryModelSe
 import { evaluateClashReport, KIT_EXAMPLES, kitExample } from "@permitzip/bim-script";
 import { renderSheetPdf } from "@permitzip/bim-sheets";
 import { queryElements, summarizeModel, validationIssues } from "@permitzip/bim-sync";
+import { CAD_COORDINATION_USAGE, runCadCoordinationCommand } from "./cad-coordination";
+import { COORDINATION_HANDOFF_USAGE, runCoordinationHandoff } from "./coordination-handoff";
 import { runCoordinationCli } from "./coordination";
 import { ModelFileError, modelFileText, modelIdForPath, parseModelFile } from "./model-file";
 
@@ -57,6 +59,8 @@ export const USAGE = `usage: mutiny <command> [options]   (add --json to any com
   coordinate preview <plan.json> --out <new-milestone.json> [--previous <milestone.json>]
   coordinate frame <milestone.json> --sources <map.json> --date <YYYY-MM-DD> --confirm <sha256> --out <new-frame.glb> [--mode coordination|planned|observed]
   coordinate stages <milestone.json> --sources <map.json> --json
+${COORDINATION_HANDOFF_USAGE}
+  cad coord help                                 review and replace drawings, record decisions, schedule accepted openings
   mcp <file> [mutinybim-mcp options: --http --port --approve --read-only --no-scripts --packs]
                                                 the tool server on this file; each saved change is written to it
   examples                                      the example scripts \`new --example\` and \`run\` take`;
@@ -407,6 +411,14 @@ export async function runMutiny(argv: readonly string[], io: MutinyIo): Promise<
     // The kernel carries no trade: duct, pipe and wire are first-party add-ons, installed before any model is read.
     installFirstPartyAddOns();
     if (command === "mcp") return await cmdMcp(io, rest);
+    if (command === "handoff") return await runCoordinationHandoff(rest, io);
+    if (command === "cad" && rest[0] === "coord") {
+      if (!rest[1] || rest[1] === "help" || rest[1] === "--help") {
+        io.stdout(CAD_COORDINATION_USAGE);
+        return 0;
+      }
+      return await runCadCoordinationCommand(rest.slice(1), io);
+    }
     const parsed = parseFlags(rest);
     const json = parsed.on.has("json");
     const out: Out = (body, text) => io.stdout(json ? JSON.stringify(body, null, 2) : text);

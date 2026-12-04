@@ -7,7 +7,7 @@ export interface DrawingReviewFrame {
 }
 
 export interface DrawingRevisionPin {
-  readonly source: { readonly key: string; readonly revision: string; readonly digest: string };
+  readonly source: { readonly key: string; readonly revision: string; readonly digest: string; readonly format?: "dxf" | "pdf" };
   readonly receiptId: string;
   readonly coordinateSetupId: string;
   readonly frame: DrawingReviewFrame;
@@ -96,7 +96,8 @@ const digest = (value: unknown) => `sha256:${sha256HexOf(canonicalJson(value))}`
 function exactPin(rev: DrawingRevisionPin): DrawingRevisionPin {
   const { key, revision, digest } = rev.source;
   const { modelId, levelId } = rev.frame;
-  return { source: { key, revision, digest }, receiptId: rev.receiptId, coordinateSetupId: rev.coordinateSetupId, frame: { modelId, levelId } };
+  return { source: { key, revision, digest, ...(rev.source.format ? { format: rev.source.format } : {}) },
+    receiptId: rev.receiptId, coordinateSetupId: rev.coordinateSetupId, frame: { modelId, levelId } };
 }
 
 function segments<T>(points: readonly T[], closed: boolean): [T, T][] {

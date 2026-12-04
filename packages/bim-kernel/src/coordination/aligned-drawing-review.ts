@@ -29,7 +29,7 @@ export function reviewAlignedDrawingRevisions(before: AlignedDrawingReviewInput,
 
 function samePin(a: DrawingRevisionPin, b: DrawingRevisionPin): boolean {
   return a.receiptId === b.receiptId && a.coordinateSetupId === b.coordinateSetupId
-    && a.source.key === b.source.key && a.source.revision === b.source.revision && a.source.digest === b.source.digest
+    && a.source.key === b.source.key && a.source.revision === b.source.revision && a.source.digest === b.source.digest && a.source.format === b.source.format
     && a.frame.modelId === b.frame.modelId && a.frame.levelId === b.frame.levelId;
 }
 

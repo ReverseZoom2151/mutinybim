@@ -10,7 +10,8 @@ import { openPinnedDrawingFiles } from "./pinned-drawing-files";
 import { readStraightPdfPage } from "./pinned-drawing-pdf";
 
 const ROUTE = "/api/bim/pinned-drawings/";
-const MAX_UPLOAD = 34 * 1024 * 1024;
+const MAX_SOURCE = 16 * 1024 * 1024;
+const MAX_UPLOAD = 3 * MAX_SOURCE + 2 * 1024 * 1024;
 const MAX_PENDING = 24;
 const REVIEW_MS = 15 * 60 * 1000;
 type PointPair = { readonly expected: SharedCoordinates; readonly dxf: SitePoint; readonly pdf: SitePoint };
@@ -42,10 +43,25 @@ function controls(raw: string): readonly PointPair[] {
 
 async function file(form: FormData, key: "dxf" | "pdf"): Promise<{ readonly name: string; readonly bytes: Uint8Array }> {
   const raw = form.get(key);
-  if (typeof raw !== "object" || !raw || !raw.name.toLowerCase().endsWith(`.${key}`) || raw.size === 0 || raw.size > 16 * 1024 * 1024) {
+  if (typeof raw !== "object" || !raw || !raw.name.toLowerCase().endsWith(`.${key}`) || raw.size === 0 || raw.size > MAX_SOURCE) {
     throw new Error(`Choose the matching ${key.toUpperCase()} file (up to 16 MiB).`);
   }
   return { name: raw.name, bytes: new Uint8Array(await raw.arrayBuffer()) };
+}
+
+async function explicitReferences(form: FormData) {
+  const uploaded = form.getAll("xref").filter((entry) => typeof entry === "object" && entry.size > 0);
+  const raw = form.get("xref paths");
+  if (raw !== null && typeof raw !== "string") throw new Error("Enter the declared paths for any supplied DXF references.");
+  const paths = (raw ?? "").split(/\r?\n/).map((part) => part.trim()).filter(Boolean);
+  if (uploaded.length > 200 || (paths.length > 0 && paths.length !== uploaded.length)) throw new Error("Enter one declared path per selected reference, in file order.");
+  let total = 0;
+  const records = [];
+  for (const [i, entry] of uploaded.entries()) {
+    if (typeof entry !== "object" || !(entry.size > 0) || (total += entry.size) > MAX_SOURCE) throw new Error("The referenced files together must fit within 16 MiB.");
+    records.push({ path: paths[i] ?? entry.name, bytes: new Uint8Array(await entry.arrayBuffer()) });
+  }
+  return records;
 }
 
 function setupFor(head: ModelState, receipt: DrawingIntakeReceipt, points: readonly PointPair[], form: FormData): DrawingCoordinateSetup {
@@ -100,17 +116,18 @@ export function localPinnedDrawingSession(directory: string, open: (id: string) 
     const head = await model.head();
     const key = value(form, "document"), revision = value(form, "revision"), discipline = value(form, "discipline"), pairs = controls(value(form, "controls"));
     const page = number(value(form, "PDF page"));
+    const references = await explicitReferences(form);
     const checked: CheckedDrawing[] = [];
     for (const format of ["dxf", "pdf"] as const) {
       const { name, bytes } = await file(form, format);
       const source: DrawingSourceInput = { key, revision, discipline, name, format, status: "reference" };
-      const receipt = await intakeDrawing({ source, bytes, ...(format === "pdf" ? { page, readPdfPage: readStraightPdfPage } : {}) }, store);
+      const receipt = await intakeDrawing({ source, bytes, ...(format === "pdf" ? { page, readPdfPage: readStraightPdfPage } : { references }) }, store);
       if (receipt.geometry !== "linework") throw new Error(`${name} has no supported straight linework to review.`);
       if (!receipt.source.units) throw new Error(`${name} does not declare supported drawing units. Set its DXF units and export again.`);
       checked.push({ receipt, setup: setupFor(head, receipt, pairs, form) });
     }
     const details = checked.map(({ receipt, setup }) => ({
-      receiptId: receipt.id, source: receipt.source, layers: receipt.layers, warnings: receipt.warnings, alignment: reviewDrawingCoordinates(receipt, setup),
+      receiptId: receipt.id, source: receipt.source, layers: receipt.layers, references: receipt.references, warnings: receipt.warnings, alignment: reviewDrawingCoordinates(receipt, setup),
     }));
     if (details.some(({ alignment }) => !alignment.ok)) return { reviewId: null, details };
     const now = Date.now();
@@ -121,20 +138,29 @@ export function localPinnedDrawingSession(directory: string, open: (id: string) 
     return { reviewId, details };
   }
 
-  async function apply(reviewId: string, item: Review): Promise<CommitAnswer> {
+  async function saveReview(item: Review) {
     const model = await open(item.modelId);
     const head = await model?.head();
     if (!model || !head || head.revision !== item.revision) throw new Error("The local model changed after review. Review the exact files and coordinates again.");
-    const commands = [], underlayIds: string[] = [];
+    const pins = [];
     for (const { receipt, setup } of item.checked) {
       const stored = await store.loadPinnedDrawing(receipt.id);
       const pinned = receiptFrom(stored.receipt);
       const accepted = acceptDrawingCoordinates(pinned, setup, "Local drawing reviewer");
+      await store.saveCoordinates(accepted);
+      pins.push({ pinned, accepted });
+    }
+    return { model, head, pins };
+  }
+
+  async function apply(reviewId: string, item: Review): Promise<CommitAnswer> {
+    const { model, head, pins } = await saveReview(item);
+    const commands = [], underlayIds: string[] = [];
+    for (const { pinned, accepted } of pins) {
       const underlayId = `underlay-${reviewId}-${pinned.source.format}`;
       underlayIds.push(underlayId);
       const [place, calibrate] = planAlignedDrawingUnderlay(head, pinned, accepted, underlayId);
       commands.push({ ...place, opacityPct: pinned.source.format === "pdf" ? 55 : 30 }, calibrate);
-      await store.saveCoordinates(accepted);
     }
     const outcome = await model.submit({ idempotencyKey: `cad-review-${reviewId}`, baseRevision: head.revision,
       actor: { id: "local-drawing-reviewer", name: "Local drawing reviewer", kind: "human" },
@@ -152,14 +178,21 @@ export function localPinnedDrawingSession(directory: string, open: (id: string) 
       const action = url.pathname.slice(ROUTE.length);
       if (req.method === "POST" && action === "review") {
         json(res, 200, await review(req));
-      } else if (req.method === "POST" && action === "approve") {
+      } else if (req.method === "POST" && (action === "approve" || action === "save")) {
         const request: unknown = JSON.parse((await readBody(req, 2048)).toString("utf8"));
         const reviewId = request && typeof request === "object" && "reviewId" in request && typeof request.reviewId === "string" ? request.reviewId : "";
         if (!request || typeof request !== "object" || !("approved" in request) || request.approved !== true) throw new Error("Explicitly approve the reviewed drawing pair before placing it.");
         const item = pending.get(reviewId);
         if (!item || item.expires < Date.now()) throw new Error("This review is no longer available. Review the exact pair again.");
-        item.result ??= apply(reviewId, item);
-        json(res, 200, await item.result);
+        if (action === "save") {
+          const { head, pins } = await saveReview(item);
+          json(res, 200, { revision: head.revision, placed: false, pins: pins.map(({ pinned, accepted }) => ({
+            format: pinned.source.format, receiptId: pinned.id, coordinateSetupId: accepted.id,
+          })) });
+        } else {
+          item.result ??= apply(reviewId, item);
+          json(res, 200, await item.result);
+        }
       } else if (req.method === "GET" && ["page", "image", "lines"].includes(action)) {
         const ref = url.searchParams.get("ref") ?? "", [id, setupId, extra] = ref.split("/");
         if (!id || !setupId || extra !== undefined) throw new Error("Open a placed, reviewed drawing to see its page.");

@@ -95,7 +95,7 @@ function inputKey(ref: CoordinationInput): string {
   const { pin, feature } = ref;
   // An anonymous parser ordinal isn't the same feature in a replacement receipt.
   const featureKey = feature ? (feature.handle ? ["handle", feature.handle.toUpperCase()] : ["record", feature.receiptId, feature.featureId]) : null;
-  return canonicalJson([ref.kind, pin.frame.modelId, pin.frame.levelId, pin.source.key, featureKey]);
+  return canonicalJson([ref.kind, pin.frame.modelId, pin.frame.levelId, pin.source.key, pin.source.format ?? null, featureKey]);
 }
 
 function inputVersion(ref: CoordinationInput): string {
