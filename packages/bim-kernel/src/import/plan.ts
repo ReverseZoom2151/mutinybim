@@ -14,7 +14,8 @@ import { closeLinks } from "./links";
 import { importElementId, importedPartPortId, importedUnnamedValues } from "./rules";
 import { unnamedValuesNote } from "./values";
 import { evidenceText, IMPORT_OBJECT_EVIDENCE_PER_OUTCOME, recordImportObjectEvidence } from "./object-evidence";
-import type { IfcImportPlan, IfcImportReport, ImportClassLine, ImportGroup, ImportJoin, ImportObjectEvidenceRow, ImportPort, ImportProduct, ImportSource } from "./types";
+import { openingFieldProbes, wallFieldProbes } from "./field-evidence";
+import type { IfcImportPlan, IfcImportReport, ImportClassLine, ImportFieldProbe, ImportGroup, ImportJoin, ImportObjectEvidenceRow, ImportPort, ImportProduct, ImportSource } from "./types";
 
 /**
  * Plan an import (round 9 I9): every product of a linked model asks the
@@ -126,6 +127,7 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
   const converted = new Map<string, ElementId>();
   const convertedRows: Extract<ImportObjectEvidenceRow, { outcome: "converted" }>[] | undefined = source.unreadableObjects ? [] : undefined;
   const linkedRows: Extract<ImportObjectEvidenceRow, { outcome: "linked" }>[] | undefined = source.unreadableObjects ? [] : undefined;
+  const fieldProbes = source.unreadableObjects ? new Map<ElementId, readonly ImportFieldProbe[]>() : undefined;
   const linkedEvidence = (product: ImportProduct, reason: string): void => {
     if (linkedRows && linkedRows.length < IMPORT_OBJECT_EVIDENCE_PER_OUTCOME) recordImportObjectEvidence(linkedRows, product, { outcome: "linked", reason });
   };
@@ -320,6 +322,12 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
     const landed = made.landsAs === cls.id ? cls : (registry.getClass(made.landsAs) ?? cls);
     if (own && convertedRows && convertedRows.length < IMPORT_OBJECT_EVIDENCE_PER_OUTCOME) {
       recordImportObjectEvidence(convertedRows, product, { outcome: "converted", elementId: own.id, classLabel: evidenceText(landed.label, 120) });
+      if (fieldProbes && convertedRows[convertedRows.length - 1]?.elementId === own.id) {
+        const probes = choice.rule.id === "kernel.wall" && own.kind === "wall" ? wallFieldProbes(product, withPackParameters(registry).fieldsFor(cls.id))
+          : choice.rule.id === "kernel.opening" && own.kind === "opening" ? openingFieldProbes(product)
+          : [];
+        if (probes.length > 0) fieldProbes.set(own.id, probes);
+      }
     }
     if (!own && linkedRows) linkedEvidence(product, "its conversion did not create an editable element");
     line(landed.id, landed.id, landed.label).converted += 1;
@@ -416,7 +424,7 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
   const objectEvidence = source.unreadableObjects && convertedRows && linkedRows
     ? { total: source.products.length + source.unreadable.reduce((total, entry) => total + entry.count, 0), rows: [...convertedRows, ...linkedRows, ...source.unreadableObjects] }
     : undefined;
-  return { records, converted, report, ...(objectEvidence ? { objectEvidence } : {}) };
+  return { records, converted, report, ...(objectEvidence ? { objectEvidence } : {}), ...(fieldProbes?.size ? { fieldProbes } : {}) };
 }
 
 /**

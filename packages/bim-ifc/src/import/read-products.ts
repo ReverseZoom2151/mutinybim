@@ -1,5 +1,6 @@
 import { IMPORT_OBJECT_EVIDENCE_PER_OUTCOME, MATERIAL_ID_KEY, OUTLINE_WITH_HOLES, paramUnitBinding, recordImportObjectEvidence, type ImportGroup, type ImportGroupLink, type ImportGroupStated, type ImportPort, type ImportPortSize, type ImportProduct, type ImportSource, type ImportStorey, type ImportUnreadableObject, type ImportValue, type ImportValueParameter, type ImportValueSets, type ParamValue } from "@permitzip/bim-kernel";
 import { fromCanonical, fromSI, isUnitCode, toSI, unitAllowed, type Quantity, type UnitCode } from "@permitzip/bim-units";
+import { isIfcGuid } from "../guid";
 import { generalEntitiesOf } from "../mapping";
 import { readStep, type ReadEntity, type StepFile, type StepToken } from "../read";
 import { fittingMakeOf } from "../fitting-params";
@@ -334,16 +335,27 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
   for (const r of all("IFCRELDEFINESBYPROPERTIES")) for (const o of refs(r.args[4])) psetsOf.set(o, [...(psetsOf.get(o) ?? []), ...refs(r.args[5])]);
   const voidHost = new Map<number, number>();
   const openingsIn = new Map<number, number>();
+  const ambiguousOpenings = opts.collectObjectEvidence ? new Set<number>() : undefined;
   for (const r of all("IFCRELVOIDSELEMENT")) {
     const host = refs(r.args[4])[0] ?? -1;
-    voidHost.set(refs(r.args[5])[0] ?? -1, host);
+    const opening = refs(r.args[5])[0] ?? -1;
+    if (ambiguousOpenings && (voidHost.has(opening) || r.args[4]?.kind !== "ref" || r.args[5]?.kind !== "ref")) ambiguousOpenings.add(opening);
+    voidHost.set(opening, host);
     openingsIn.set(host, (openingsIn.get(host) ?? 0) + 1);
   }
   const filledHost = new Map<number, number>();
+  // The conversion keeps its existing tolerant host choice. The receipt only attests an explicit, unambiguous chain.
+  const fillingOpening = opts.collectObjectEvidence ? new Map<number, number | null>() : undefined;
+  const seenFills = opts.collectObjectEvidence ? new Set<number>() : undefined;
   for (const r of all("IFCRELFILLSELEMENT")) {
     const opening = refs(r.args[4])[0] ?? -1;
     const hostId = voidHost.get(opening);
-    if (hostId !== undefined) for (const el of refs(r.args[5])) filledHost.set(el, hostId);
+    if (seenFills?.has(opening)) ambiguousOpenings?.add(opening);
+    seenFills?.add(opening);
+    for (const el of refs(r.args[5])) {
+      if (fillingOpening) fillingOpening.set(el, !fillingOpening.has(el) && r.args[4]?.kind === "ref" && r.args[5]?.kind === "ref" ? opening : null);
+      if (hostId !== undefined) filledHost.set(el, hostId);
+    }
   }
   const groupsOf = new Map<number, string[]>();
   const groupIds = new Set<number>();
@@ -434,6 +446,8 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     }
     return factor;
   };
+  const projectLength = opts.collectObjectEvidence ? projectUnit("LENGTHUNIT") : null;
+  const measuresOpeningPositions = projectLength !== null && Math.abs(projectLength - scale / 1000) < 1e-12;
 
   /** Diameter properties on the pipe or its type, with the pipe's own property taking precedence. */
   const runNominalMm = (id: number, type: ReadEntity | undefined): number | undefined => {
@@ -805,7 +819,14 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     const widthIndex = ownIndex(entity, "OverallWidth");
     const heightIndex = ownIndex(entity, "OverallHeight");
     const ports = (portsOf.get(e.id) ?? []).flatMap(readPort);
-    const hostId = filledHost.get(e.id);
+    const host = filledHost.get(e.id);
+    const hostId = host !== undefined ? gid(host) : null;
+    const filling = fillingOpening?.get(e.id);
+    const openingType = filling != null && !ambiguousOpenings?.has(filling) ? file.entities.get(filling)?.type : undefined;
+    const verifiedOpeningHostId = (openingType === "IFCOPENINGELEMENT" || openingType === "IFCOPENINGSTANDARDCASE") && isIfcGuid(hostId) ? hostId : undefined;
+    const measuredOpeningPlacement = measuresOpeningPositions && (entity === "IfcDoor" || entity === "IfcWindow" || general.includes("IfcDoor") || general.includes("IfcWindow"))
+      && geo.readsLocalPlacement(placementRef);
+    const measuredOpeningBody = measuredOpeningPlacement && geo.readsRectangularBody(e.args[6]);
     const openings = openingsIn.get(e.id) ?? 0;
     const typeSets = type ? typeValues(type) : null;
     const ownSets = valueSets(psetsOf.get(e.id) ?? []);
@@ -841,7 +862,10 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
       storeyId: storeyOf(e.id),
       typeId: type ? globalIdOf(type) : null,
       typeName: type ? str(type.args[2]) : null,
-      hostId: hostId !== undefined ? gid(hostId) : null,
+      hostId,
+      ...(verifiedOpeningHostId ? { verifiedOpeningHostId } : {}),
+      ...(measuredOpeningPlacement ? { measuredOpeningPlacement: true } : {}),
+      ...(measuredOpeningBody ? { measuredOpeningBody: true } : {}),
       ...(sectionName ? { sectionName } : {}),
       ...(openings > 0 ? { openings } : {}),
       groupIds: groupsOf.get(e.id) ?? [],
