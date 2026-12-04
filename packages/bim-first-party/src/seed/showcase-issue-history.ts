@@ -18,6 +18,7 @@ export function showcaseIssueHistoryPlate(): readonly Command[] {
         { runs: [{ text: `Slot ${first.slot} — ${first.scope.issueName}. Distribution scope: ${first.scope.distribution.recipientGroups.join(", ")}.` }] },
         { runs: [{ text: `Slot ${next.slot} — ${next.scope.issueName}. Supersedes exact slot ${first.slot}. The older packet is not overwritten.` }] },
         { runs: [{ text: "A local issuer signs the verified package index. Reopening its archive checks the signed original and independent review." }] },
+        { runs: [{ text: "Changed-sheet scope: use revision-issue-review to see linked sheets. Review each disposition and the changed drawing index with the printable package." }] },
         { runs: [{ text: "This example selects issue scope only. It does not issue, send or grant access to any file." }] },
       ],
     },

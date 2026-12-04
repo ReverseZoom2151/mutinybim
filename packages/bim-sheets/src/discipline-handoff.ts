@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
-  canonicalBytes, copyCoordinationSourceRef, exactCoordinationSource, issueHoldsForSheets, payloadDigest, sheetViewports,
+  assertRevisionIssueScope, canonicalBytes, copyCoordinationSourceRef, exactCoordinationSource, issueHoldsForSheets, payloadDigest,
+  REVISION_ISSUE_INDEX_FILE, revisionIssueIndexSchema, sheetViewports, type RevisionIssueIndex,
   type CoordinationSource, type CoordinationSourceRef, type IdentityProviderRegistry, type ModelState, type Sheet, type SignatureEnvelope,
 } from "@permitzip/bim-kernel";
 import { reissueCheck, type SheetApproval } from "./reissue-check";
@@ -11,6 +12,7 @@ export interface HandoffSelection {
   readonly targetDiscipline: string;
   readonly sheets: readonly string[];
   readonly sources: readonly CoordinationSourceRef[];
+  readonly revisionIssue?: RevisionIssueIndex;
 }
 
 export interface HandoffFile {
@@ -31,6 +33,7 @@ export interface HandoffManifest {
   readonly sources: readonly SourceEntry[];
   readonly sheets: readonly { readonly id: string; readonly number: string; readonly title: string; readonly page: number; readonly pdf: FileRef }[];
   readonly packagePdf: FileRef;
+  readonly revisionIndex?: FileRef;
   readonly exclusions: readonly ["internal notes", "commercial data", "full model snapshot", "unselected sources", "unissued source files"];
 }
 
@@ -47,6 +50,24 @@ const exclusions = ["internal notes", "commercial data", "full model snapshot", 
 const fileRef = (f: HandoffFile): FileRef => ({ name: f.name, bytes: f.bytes.byteLength, digest: payloadDigest(f.bytes) });
 const safeWord = (s: string) => typeof s === "string" && s.trim() === s && s.length > 0 && s.length <= 200 && !/\p{Cc}/u.test(s);
 const snapshotDigest = (model: ModelState) => payloadDigest(canonicalBytes(model));
+function issueIndexFile(index: RevisionIssueIndex): HandoffFile {
+  const bytes = canonicalBytes(revisionIssueIndexSchema.parse(index));
+  if (bytes.byteLength > 512 * 1024) throw new Error("Limit a changed drawing index to 512 KiB before preparing a handoff.");
+  return { name: REVISION_ISSUE_INDEX_FILE, bytes };
+}
+
+export function handoffReviewFilePins(manifest: HandoffManifest): readonly FileRef[] {
+  return [manifest.packagePdf, ...manifest.sheets.map((sheet) => sheet.pdf), ...(manifest.revisionIndex ? [manifest.revisionIndex] : [])];
+}
+
+export function assertHandoffRevisionAttachment(manifest: HandoffManifest, file: HandoffFile): RevisionIssueIndex {
+  const index = revisionIssueIndexSchema.parse(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(file.bytes)));
+  if (file.name !== REVISION_ISSUE_INDEX_FILE || payloadDigest(issueIndexFile(index).bytes) !== payloadDigest(file.bytes)) {
+    throw new Error("The changed drawing index no longer matches its frozen contents.");
+  }
+  assertRevisionIssueScope(index, manifest);
+  return index;
+}
 
 function signaturesPermit(model: ModelState, sheets: readonly Sheet[], currentApprovals: readonly SheetApproval[]): void {
   const held = issueHoldsForSheets(model, sheets.map((sheet) => sheet.id));
@@ -94,6 +115,11 @@ export async function prepareDisciplineHandoff(
   signaturesPermit(frozen, sheets, currentApprovals);
   const sources = selectedSources(selection.sources, currentSources);
   const snapshot = payloadDigest(snap);
+  const issueIndex = selection.revisionIssue && issueIndexFile(selection.revisionIssue);
+  if (selection.revisionIssue) {
+    if (selection.sheets.length !== sheets.length) throw new Error("List each changed issue sheet only once.");
+    assertRevisionIssueScope(selection.revisionIssue, { modelId: frozen.modelId, modelRevision: frozen.revision, snapshotDigest: snapshot, sources, sheets });
+  }
   const { projectName, projectNumber, firmName, renderer, noteFonts, images, backgrounds } = options;
   const pinned = new Map(sources.map((source) => [source.key, source.digest]));
   for (const sheet of sheets) for (const { view } of sheetViewports(frozen, sheet)) {
@@ -118,10 +144,10 @@ export async function prepareDisciplineHandoff(
     schema: "discipline-handoff/v1", modelId: frozen.modelId, modelRevision: frozen.revision, snapshotDigest: snapshot,
     ...(packageName === undefined ? {} : { packageName }), targetDiscipline, sources,
     sheets: rendered.sheetPdfs.map((page, i) => ({ id: page.sheetId, number: page.number, title: page.title, page: rendered.sheets[i]!.page, pdf: fileRef(pages[i]!) })),
-    packagePdf: fileRef(packagePdf), exclusions,
+    packagePdf: fileRef(packagePdf), ...(issueIndex ? { revisionIndex: fileRef(issueIndex) } : {}), exclusions,
   };
   const manifestBytes = canonicalBytes(manifest);
-  return { manifest, manifestBytes, manifestDigest: payloadDigest(manifestBytes), reviewFiles: [packagePdf, ...pages], printNotes: rendered.printNotes };
+  return { manifest, manifestBytes, manifestDigest: payloadDigest(manifestBytes), reviewFiles: [packagePdf, ...pages, ...(issueIndex ? [issueIndex] : [])], printNotes: rendered.printNotes };
 }
 
 /** Existing host identity signs this exact review packet, not a mutable live sheet or an arbitrary approval flag. */
@@ -136,7 +162,7 @@ export function handoffApprovalBytes(manifest: HandoffManifest, manifestDigest: 
  */
 export async function releaseDisciplineHandoff(
   prepared: PreparedHandoff,
-  current: { readonly model: ModelState; readonly sources: readonly CoordinationSource[]; readonly sheetApprovals: readonly SheetApproval[] },
+  current: { readonly model: ModelState; readonly sources: readonly CoordinationSource[]; readonly sheetApprovals: readonly SheetApproval[]; readonly revisionIssue?: RevisionIssueIndex },
   review: { readonly signature: SignatureEnvelope; readonly identities: Pick<IdentityProviderRegistry, "verifyEnvelope">;
     readonly canApprove: (signer: SignatureEnvelope["signer"], manifest: HandoffManifest) => boolean },
 ): Promise<readonly HandoffFile[]> {
@@ -154,12 +180,16 @@ export async function releaseDisciplineHandoff(
   const { sheets, missing } = resolveSetSheets(current.model, manifest.sheets.map((sheet) => sheet.id));
   if (missing.length || sheets.length === 0) throw new Error("A reviewed sheet is no longer available.");
   signaturesPermit(current.model, sheets, current.sheetApprovals);
-  const expected = [manifest.packagePdf, ...manifest.sheets.map((sheet) => sheet.pdf)];
+  if (manifest.revisionIndex?.digest !== (current.revisionIssue ? payloadDigest(issueIndexFile(current.revisionIssue).bytes) : undefined)) {
+    throw new Error("The approved drawing review dispositions or changed sheet index changed. Prepare and review the handoff again.");
+  }
+  const expected = handoffReviewFilePins(manifest);
   if (files.length !== expected.length || files.some((file, i) => {
     const pin = expected[i]!;
-    const name = i === 0 ? "handoff.pdf" : `page-${i}.pdf`;
+    const name = i === 0 ? "handoff.pdf" : i > manifest.sheets.length ? REVISION_ISSUE_INDEX_FILE : `page-${i}.pdf`;
     return file.name !== name || pin.name !== name || pin.bytes !== file.bytes.byteLength || pin.digest !== payloadDigest(file.bytes);
   })) throw new Error("A printable file no longer matches the review. Prepare and review it again.");
+  if (manifest.revisionIndex) assertHandoffRevisionAttachment(manifest, files.at(-1)!);
   const checked = await review.identities.verifyEnvelope(review.signature, handoffApprovalBytes(manifest, manifestDigest));
   if (checked.status !== "valid" || !review.canApprove(checked.signer, manifest)) throw new Error("The exact handoff still needs approval from an authorized person.");
   return [{ name: "manifest.json", bytes }, ...files];

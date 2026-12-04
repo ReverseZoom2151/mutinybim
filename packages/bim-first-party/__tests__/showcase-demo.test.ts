@@ -321,6 +321,7 @@ describe("createShowcaseDemoModel", () => {
         expect(plainSvg).toContain("SYNTHETIC ISSUE HISTORY");
         expect(plainSvg).toContain("Supersedes exact slot 0001");
         expect(plainSvg).toContain("Project reviewers");
+        expect(plainSvg).toContain("revision-issue-review");
       }
       if (sh.number === "C-100") {
         const plainSvg = svg.replace(/\u00a0/g, " ");

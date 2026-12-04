@@ -22,6 +22,12 @@ export const KIT_EXAMPLES_PATH = "packages/bim-script/examples";
 
 const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
+    name: "revision-issue-review",
+    title: "Review changed-sheet scope",
+    builds: "An unissued synthetic drawing sheet and an exact candidate link from a changed source feature through a native target to its authored view.",
+    topics: ["drawing revision", "changed sheets", "handoff", "issue history", "source pins"],
+  },
+  {
     name: "issued-package-history",
     title: "Plan an issue and its superseding package",
     builds: "An unissued synthetic receipt review sheet with separate named slots for the original and its successor. Records no signatures or distribution.",

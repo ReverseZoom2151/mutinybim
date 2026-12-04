@@ -48,3 +48,5 @@ List checks the signed index sequence. Open checks the requested slot's index an
 The source drawings remain exact citations, including revision and SHA-256. The archive does not copy unissued source documents or the full model. Trust is the public-key roster you explicitly select, not a seal or hosted entitlements. Distribution is the reviewed scope, not a delivery receipt. Retain the issue receipt outside the archive to detect replacement or deletion. A local archive alone cannot prove that nobody removed its most recent slot. The local path reads up to 256 slots, with no more than 24 MiB per file or 64 MiB per issue. Original verification itself limits its files to 20 MiB.
 
 Use Showcase G-053 or `bim_script_reference({ example: "issued-package-history" })` for the synthetic planning flow. The script previews issue scope and can draw an unissued review sheet. Sealed files and signatures are verified by the local CLI, never faked by the script.
+
+For an accepted source drawing change, use the [reviewed drawing revision issue workflow](REVISION-ISSUE.md) to bind exact dispositions and the changed sheet index into this same local process.
