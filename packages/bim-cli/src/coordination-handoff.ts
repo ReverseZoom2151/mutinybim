@@ -4,9 +4,11 @@ import { createReadStream } from "node:fs";
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import {
-  buildSourceReconciliation, canonicalBytes, copyCoordinationSourceRef, payloadDigest, readSignatureEnvelope, reconciliationDifferences,
+  buildDesignVarianceRegister, buildSourceReconciliation, canonicalBytes, copyCoordinationSourceRef, designVarianceApprovalBytes, payloadDigest,
+  readSignatureEnvelope, reconciliationDifferences, verifyDesignVarianceApproval,
   sourceDecisionBytes, sourceDecisionContents, type ClarificationDecision, type ClarificationRound, type ClarificationStage,
-  type CoordinationSource, type CoordinationSourceRef, type SignatureEnvelope, type SourceReconciliation,
+  type CoordinationSource, type CoordinationSourceRef, type DesignArtifactKind, type DesignFactSelection, type DesignVarianceDisposition,
+  type SignatureEnvelope, type SourceReconciliation,
 } from "@permitzip/bim-kernel";
 import {
   handoffApprovalBytes, nodeNoteFonts, prepareDisciplineHandoff, releaseDisciplineHandoff, resolveSetSheets,
@@ -22,7 +24,11 @@ export const COORDINATION_HANDOFF_USAGE = `
   handoff release <request.json> --review <review-dir> --receipt <digest> --trust <roster.json> --approval <approval.json> --out <new-package-dir>
   handoff decision-payload <ledger-request.json> --round <id> --decision <determination-id> --out <payload.json>
   handoff sign-decision <payload.json> --receipt <digest> --trust <roster.json> --signer <id> --key <private.pem> --out <signature.json>
-  handoff ledger <ledger-request.json> [--trust <roster.json>] --out <ledger.json>`;
+  handoff ledger <ledger-request.json> [--trust <roster.json>] --out <ledger.json>
+  handoff variance-preview <variance-request.json> --trust <roster.json> --out <register.json>
+  handoff variance-payload <variance-request.json> --trust <roster.json> --receipt <register-digest> --row <row-id> --reason <rationale> --out <review.json>
+  handoff variance-sign <variance-request.json> --trust <roster.json> --receipt <review-digest> --review <review.json> --signer <id> --key <private.pem> --out <signature.json>
+  handoff variance-verify <variance-request.json> --trust <roster.json> --receipt <review-digest> --review <review.json> --approval <signature.json> --out <receipt.json>`;
 
 const APPROVAL = "mutiny-local-handoff-approval/v1";
 const LEDGER = "mutiny-local-source-ledger/v1";
@@ -62,7 +68,7 @@ async function readRequest(path: string) {
 
 type LocalRequest = Awaited<ReturnType<typeof readRequest>>;
 
-async function exactSources(request: LocalRequest, references: readonly CoordinationSourceRef[]): Promise<CoordinationSource[]> {
+async function exactSources(request: Pick<LocalRequest, "raw" | "resolveSource">, references: readonly CoordinationSourceRef[]): Promise<CoordinationSource[]> {
   const available = list(request.raw.sources, "local source files").map((entry) => obj(entry, "A local source"));
   const seen = new Map<string, CoordinationSource>();
   for (const ref of references) {
@@ -205,6 +211,68 @@ async function ledgerRequest(path: string, readSignatures: boolean) {
   return { ...request, rounds, sources: await exactSources(request, references) };
 }
 
+async function buildLocalVariance(path: string, trust: LocalCoordinationTrust) {
+  const raw = obj(await readJson(path), "The design variance request");
+  const base = dirname(resolve(path));
+  const resolveSource = (rawPath: unknown) => resolve(base, str(rawPath, "the local file path"));
+  const [before, after] = await Promise.all([
+    ledgerRequest(resolveSource(raw.feasibility), true), ledgerRequest(resolveSource(raw.detailed), true),
+  ]);
+  const [feasibility, detailed] = await Promise.all([before, after].map((r) =>
+    buildSourceReconciliation(r.model, r.rounds, r.sources, trust.identities)));
+  const references: CoordinationSourceRef[] = [];
+  const remember = (value: unknown) => {
+    const ref = parseRef(value);
+    references.push(ref);
+    return ref;
+  };
+  const reviewed: DesignFactSelection[] = list(raw.reviewed, "reviewed facts").map((item) => {
+    const row = obj(item, "A reviewed fact"), f = obj(row.fact, "The fact key");
+    return { fact: { subjectKind: str(f.subjectKind, "the subject kind"), subjectId: f.subjectId === null ? null : str(f.subjectId, "the subject id"),
+      key: str(f.key, "the fact key") }, affected: list(row.affected, "affected artifacts").map((entry) => {
+      const artifact = obj(entry, "An affected artifact");
+      return { kind: str(artifact.kind, "the artifact kind") as DesignArtifactKind, ref: remember(artifact.ref) };
+    }), ...(row.deletion === undefined ? {} : { deletion: remember(row.deletion) }) };
+  });
+  return buildDesignVarianceRegister(feasibility!, detailed!, str(raw.discipline, "the reviewing discipline"), reviewed,
+    await exactSources({ raw, resolveSource }, references));
+}
+
+async function varianceAction(action: string, path: string, required: (name: string) => string, receipt: () => string) {
+  const trust = await trustAt(required("trust"));
+  const register = await buildLocalVariance(path, trust);
+  if (action === "variance-preview") {
+    await newFile(required("out"), canonicalBytes(register));
+    return { status: "variance_review_saved", register: required("out"), receipt: register.digest, rows: register.rows.length,
+      note: "The register is not an approval. Review both exact source ledgers and the affected artifacts." };
+  }
+  if (action === "variance-payload") {
+    check(register.digest === receipt(), "The live selections no longer match the reviewed register.");
+    const disposition: DesignVarianceDisposition = { rowId: required("row"), decision: "approve_deviation", rationale: required("reason") };
+    const bytes = designVarianceApprovalBytes(register, disposition);
+    await newFile(required("out"), bytes);
+    return { status: "deviation_review_saved", review: required("out"), receipt: payloadDigest(bytes) };
+  }
+  const bytes = await readFile(required("review"));
+  check(payloadDigest(bytes) === receipt(), "Enter the digest of the exact deviation review.");
+  const saved = obj(json(bytes), "The deviation review");
+  const disposition = obj(saved.disposition, "The explicit disposition");
+  check(saved.kind === "design-variance-approval/v1" && disposition.decision === "approve_deviation", "Select an explicit variance approval.");
+  const explicit: DesignVarianceDisposition = {
+    rowId: str(disposition.rowId, "the selected variance"), decision: "approve_deviation", rationale: str(disposition.rationale, "the rationale"),
+  };
+  check(payloadDigest(designVarianceApprovalBytes(register, explicit)) === receipt(),
+    "Either a source, artifact or reviewed disposition no longer matches the original review.");
+  if (action === "variance-sign") {
+    const signature = trust.sign(required("signer"), await readFile(required("key")), bytes, register.discipline);
+    await newFile(required("out"), canonicalBytes(signature));
+    return { status: "variance_signed_locally", receipt: receipt(), signature: required("out") };
+  }
+  const signature = signatureOf(await readJson(required("approval")));
+  const approval = await verifyDesignVarianceApproval(register, explicit, signature, trust.identities, (signer, discipline) => trust.canApprove(signer, discipline));
+  await newFile(required("out"), canonicalBytes({ ...approval, disposition: explicit, signature }));
+  return { status: "variance_approval_verified", file: required("out"), approval };
+}
 function options(args: readonly string[], allowed: readonly string[]): (name: string) => string {
   const flags = new Map<string, string>();
   for (let i = 0; i < args.length; i++) {
@@ -224,12 +292,16 @@ async function perform(args: readonly string[]): Promise<Record<string, unknown>
     prepare: ["out"], inspect: ["receipt", "trust"], approve: ["receipt", "trust", "signer", "key", "out"],
     release: ["review", "receipt", "trust", "approval", "out"], "decision-payload": ["round", "decision", "out"],
     "sign-decision": ["receipt", "trust", "signer", "key", "out"], ledger: ["trust", "out"],
+    "variance-preview": ["trust", "out"], "variance-payload": ["trust", "receipt", "row", "reason", "out"],
+    "variance-sign": ["trust", "receipt", "review", "signer", "key", "out"],
+    "variance-verify": ["trust", "receipt", "review", "approval", "out"],
   };
-  if (!action || !Object.hasOwn(usage, action)) throw new Error("Use handoff prepare, inspect, approve, release, decision-payload, sign-decision or ledger.");
+  if (!action || !Object.hasOwn(usage, action)) throw new Error("Use handoff --help to see the local handoff, source ledger and variance commands.");
   const opt = options(flags, usage[action]!);
   const required = (name: string) => str(opt(name), `--${name}`);
   const receipt = () => plainDigest(required("receipt"), "the reviewed receipt digest");
   const output = () => required("out");
+  if (action.startsWith("variance-")) return varianceAction(action, path, required, receipt);
 
   if (action === "prepare") {
     const r = await handoffRequest(path);

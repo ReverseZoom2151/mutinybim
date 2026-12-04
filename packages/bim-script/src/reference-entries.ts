@@ -1505,6 +1505,13 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
     topics: ["coordination", "clarification", "revision", "questions", "determination"],
   },
   {
+    name: "documents.reviewDesignVariances",
+    summary: "Compare explicitly selected native determinations and exact downstream sources between feasibility and detailed design. An absent detailed fact is unresolved, not deleted. This reports a draft review only; the local host verifies the baseline and the reviewer.",
+    signature: "reviewDesignVariances(ctx: ScriptContext, input: { feasibility: readonly ClarificationRound[]; detailed: readonly ClarificationRound[]; discipline: string; reviewed: readonly DesignFactSelection[]; sources: readonly CoordinationSource[] }): Promise<DesignVariancePreview>",
+    example: KIT_EXAMPLE_SOURCES["design-variance"]!,
+    topics: ["coordination", "feasibility", "detailed design", "determination", "variance", "revision", "provenance"],
+  },
+  {
     name: "ctx.decisions",
     summary: "Typed decision-provenance & knowledge-graph helpers (`record`, `supersede`, `query`, `storybook`, `why`, `dependsOn`) for reading and recording engineering determinations in the model's Provenance Storybook.",
     signature: "readonly decisions: { record(...); supersede(...); query(...); storybook(...); why(...); dependsOn(...) }",

@@ -94,7 +94,7 @@ export function sourceDecisionContents(model: ModelState, decision: Clarificatio
     ...(d.supersedes !== undefined ? { supersedes: d.supersedes } : {}), source: copyCoordinationSourceRef(decision.source) };
 }
 
-function agreement(a: ReconciledValue, b: ReconciledValue): "same" | "different" | "uncomparable" {
+export function coordinationValueAgreement(a: ReconciledValue, b: ReconciledValue): "same" | "different" | "uncomparable" {
   if (typeof a.value !== typeof b.value) return "different";
   if (a.unit === b.unit) return a.value === b.value ? "same" : "different";
   if (typeof a.value !== "number" || typeof b.value !== "number" || !a.unit || !b.unit || !isUnitCode(a.unit) || !isUnitCode(b.unit)) return "uncomparable";
@@ -126,7 +126,7 @@ export function reconciliationDifferences(decisions: readonly ReconciledValue[])
     const left = decisions[i]!;
     if (left.key !== right.key || left.subjectKind !== right.subjectKind || left.subjectId !== right.subjectId ||
         left.status === "superseded" || right.status === "superseded") continue;
-    const same = agreement(left, right);
+    const same = coordinationValueAgreement(left, right);
     if (same === "same") continue;
     differences.push({ left, right, status: same === "uncomparable" ? "uncomparable" :
       left.signature === "valid" && right.signature === "valid" ? "signed_conflict" : "needs_review" });

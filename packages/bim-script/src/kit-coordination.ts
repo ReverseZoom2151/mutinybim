@@ -1,13 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
-  acceptedCoordinationOpenings, buildSourceReconciliation, copyCoordinationSourceRef, reviewAlignedDrawingRevisions, reviewDrawingCoordinates,
+  acceptedCoordinationOpenings, buildDesignVarianceRegister, buildSourceReconciliation, copyCoordinationSourceRef, reviewAlignedDrawingRevisions, reviewDrawingCoordinates,
   type AlignedDrawingReviewInput, type ClarificationDecision, type ClarificationRound, type CoordinationInput, type CoordinationRegisterItem,
-  type CoordinationSource, type CoordinationSourceRef, type DrawingCoordinateSetup, type DrawingImpactTarget, type DrawingIntakeReceipt,
+  type CoordinationSource, type CoordinationSourceRef, type DesignFactSelection, type DrawingCoordinateSetup, type DrawingImpactTarget, type DrawingIntakeReceipt,
 } from "@permitzip/bim-kernel";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { onWorking } from "./working";
 
+type ScriptClarificationRound = Omit<ClarificationRound, "decisions"> & { readonly decisions: readonly Omit<ClarificationDecision, "signature">[] };
+
 export const coordination = {
+  /** Preview selected native design facts. A script cannot verify signatures or approve deviations. */
+  async reviewDesignVariances(ctx: ScriptContext, input: { readonly feasibility: readonly ScriptClarificationRound[];
+    readonly detailed: readonly ScriptClarificationRound[]; readonly discipline: string; readonly reviewed: readonly DesignFactSelection[];
+    readonly sources: readonly CoordinationSource[] }) {
+    const [before, after] = await Promise.all([
+      coordination.reviewSources(ctx, input.feasibility, input.sources), coordination.reviewSources(ctx, input.detailed, input.sources),
+    ]);
+    return { ...buildDesignVarianceRegister(before, after, input.discipline, input.reviewed, input.sources), approval: "host_review_required" as const };
+  },
   /** Inspect explicit pins only. The host resolves bytes and people approve actions. */
   reviewDrawingBasis(receipt: DrawingIntakeReceipt, setup: DrawingCoordinateSetup) {
     return reviewDrawingCoordinates(receipt, setup);
@@ -40,7 +51,7 @@ export const coordination = {
   },
 
   /** Read an unsigned ledger over the slice; only the host can verify a signer's authority. */
-  reviewSources(ctx: ScriptContext, rounds: readonly (Omit<ClarificationRound, "decisions"> & { readonly decisions: readonly Omit<ClarificationDecision, "signature">[] })[], coordinationSources: readonly CoordinationSource[]) {
+  reviewSources(ctx: ScriptContext, rounds: readonly ScriptClarificationRound[], coordinationSources: readonly CoordinationSource[]) {
     for (const round of rounds) {
       ctx.model.get(round.questionId);
       for (const decision of round.decisions) ctx.model.get(decision.determinationId);
