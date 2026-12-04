@@ -27,14 +27,22 @@ test("pins actual PDF bytes and reads the requested page with the installed PDF.
   // PDF.js ships as ESM. Run the same loader the host uses instead of a Jest mock.
   const script = `
     import { readFileSync } from "node:fs";
+    import { mkdtemp, readdir, rmdir, unlink } from "node:fs/promises";
+    import os from "node:os";
+    import path from "node:path";
+    import { openPinnedDrawingFiles } from "./packages/bim-devserver/src/pinned-drawing-files.ts";
     import { readStraightPdfPage } from "./packages/bim-devserver/src/pinned-drawing-pdf.ts";
-    import { intakeDrawing, drawingBytesMatch } from "./packages/bim-kernel/src/coordination/drawing-intake.ts";
-    import { acceptDrawingCoordinates, normalizeDrawingFeatures } from "./packages/bim-kernel/src/coordination/coordinate-setup.ts";
+    import { intakeDrawing, drawingBytesMatch, drawingReceiptMatches } from "./packages/bim-kernel/src/coordination/drawing-intake.ts";
+    import { acceptDrawingCoordinates, normalizeDrawingFeatures, restoreDrawingCoordinates } from "./packages/bim-kernel/src/coordination/coordinate-setup.ts";
     const bytes = Buffer.from(readFileSync(0, "utf8"), "base64");
-    let saved;
-    const receipt = await intakeDrawing({ bytes, page: 2, readPdfPage: readStraightPdfPage,
+    const dir = await mkdtemp(path.join(os.tmpdir(), "mutiny-pinned-cad-"));
+    try {
+    const files = openPinnedDrawingFiles(dir);
+    const input = { bytes, page: 2, readPdfPage: readStraightPdfPage,
       source: { key: "A201", revision: "02", discipline: "architecture", name: "Synthetic overlay", status: "current", format: "pdf" }
-    }, { async savePinnedDrawing(row, original) { saved = drawingBytesMatch(row, original) && Buffer.compare(bytes, original) === 0; } });
+    };
+    const [receipt, duplicate] = await Promise.all([intakeDrawing(input, files), intakeDrawing(input, files)]);
+    if (duplicate.id !== receipt.id) throw new Error("Retry did not keep the same ID");
     const a = { x: 15, y: 26, z: 0 }, b = { x: 115, y: 26, z: 0 };
     const accepted = acceptDrawingCoordinates(receipt, {
       frame: { modelId: "pdf-study", levelId: "L1" }, sourceUnit: "pdf-point", realPerPaper: 72 / 25.4, sourceOrigin: a,
@@ -43,14 +51,24 @@ test("pins actual PDF bytes and reads the requested page with the installed PDF.
       controlPoints: [{ id: "A", source: a, expectedSharedMm: { eastWest: 10700, northSouth: 10500, elevation: 3000 } },
         { id: "B", source: b, expectedSharedMm: { eastWest: 10800, northSouth: 10500, elevation: 3000 } }], tolerance: { value: 0.1, unit: "mm" },
     }, "synthetic-reviewer");
-    console.log(JSON.stringify({ saved, receipt, normalized: normalizeDrawingFeatures(receipt, accepted) }));
+    await files.saveCoordinates(accepted);
+    const reopened = openPinnedDrawingFiles(dir);
+    const artifact = await reopened.loadPinnedDrawing(receipt.id);
+    const restored = restoreDrawingCoordinates(artifact.receipt, await reopened.loadCoordinates(accepted.id));
+    const saved = drawingReceiptMatches(artifact.receipt) && drawingBytesMatch(artifact.receipt, artifact.bytes) && Buffer.compare(bytes, artifact.bytes) === 0;
+    const entries = (await readdir(dir)).length;
+    console.log(JSON.stringify({ saved, entries, receipt: artifact.receipt, normalized: normalizeDrawingFeatures(artifact.receipt, restored) }));
+    } finally {
+      for (const name of await readdir(dir)) await unlink(path.join(dir, name));
+      await rmdir(dir);
+    }
   `;
   const stdout = execFileSync(process.execPath, ["--import", "tsx", "--input-type=module", "--eval", script], {
     cwd: path.resolve(__dirname, "../../.."), input: specimen().toString("base64"), encoding: "utf8", timeout: 30_000,
   });
   const result = JSON.parse(stdout.trim().split("\n").at(-1)!);
   expect(result).toMatchObject({
-    saved: true, receipt: { source: { page: 2, units: "pdf-point" }, geometry: "linework" },
+    saved: true, entries: 2, receipt: { source: { page: 2, units: "pdf-point" }, geometry: "linework" },
     normalized: { features: [{ localKey: "pdf:2:1", points: [{ x: 700, y: 500, z: 3000 }, { x: 800, y: 500, z: 3000 }] }] },
   });
   expect(result.receipt.features).toEqual([expect.objectContaining({ points: [{ x: 15, y: 26, z: 0 }, { x: 115, y: 26, z: 0 }] })]);
