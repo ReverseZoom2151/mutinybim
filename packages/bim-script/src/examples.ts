@@ -90,7 +90,7 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
     name: "drawing-evidence",
     title: "Exact drawing and worksheet evidence",
-    builds: "Two distinct readings pinned to a synthetic PDF page region and worksheet cell. A separate OCR draft remains in the Storybook review queue.",
+    builds: "Two conflicting readings pinned to a synthetic PDF region and XLSX cell. The superseded PDF and unchecked OCR draft stay distinct. Report-only mode reads the saved pins without writing.",
     topics: ["page evidence", "worksheet cell", "pdf region", "ocr review", "decision provenance", "storybook"],
   },
 ];

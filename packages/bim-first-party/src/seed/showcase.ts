@@ -5445,18 +5445,23 @@ function buildShowcase(modelId: string): ModelState {
   const reviewedAtRev = m.revision;
   const syntheticEvidencePage = {
     assetRef: "g19-synthetic-drawing.pdf", digest: "sha256:3aa0540e0bc814c2abc5cba1f3f72d05ce1331b209602f7cffd44862d17d3b35",
-    locator: { kind: "pdf_page", page: 2, region: { left: 0.1, top: 0.2, right: 0.7, bottom: 0.32 } },
+    revisionLabel: "R02", claimGroup: "clearance",
+    locator: { kind: "pdf_page", page: 2, region: { left: 0.1, top: 0.2, right: 0.76, bottom: 0.32 } },
   } as const;
   m = runCmds(m, [
     { type: "create_sheet", sheetId: "sheet-g019-evidence", number: "G-019", name: "DOCUMENT EVIDENCE REVIEW", group: "General", sortOrder: 19 },
     { type: "add_drawing_item", itemId: "note-evidence-review", ownerId: "sheet-g019-evidence", shape: "text", points: [pt(38, 158)], textSize: 4,
-      text: "SYNTHETIC CLEARANCE EVIDENCE\n950 mm — drawing page 2, dimension region\n900 mm — Clearances!B2, competing schedule\n905 mm — OCR draft, not used as a decision\nOpen Provenance Storybook for exact source pins and the OCR review queue.",
+      text: "SYNTHETIC CLEARANCE EVIDENCE\n950 mm — R02 drawing page 2, dimension region\n900 mm — Clearances!B2, competing workbook\n800 mm — superseded R01 drawing\n905 mm — OCR draft, not used as a decision\nOpen each exact source in Provenance Storybook. No current source is chosen.",
     },
-    { type: "record_determination", determinationId: "det-g019-direct", subject: { kind: "model" }, key: "demo.evidence_clearance", value: 950, unit: "mm",
-      title: "Synthetic clearance from drawing", reasoning: "Read the synthetic dimension directly and retained the conflicting schedule as a separate observation.", decidedBy: "Synthetic reviewer", confidence: "medium",
+    { type: "record_determination", determinationId: "det-g019-prior", subject: { kind: "model" }, key: "demo.evidence_clearance", value: 800, unit: "mm",
+      title: "Earlier synthetic clearance", reasoning: "The exercise geometry had a different dimension in the earlier synthetic revision.", decidedBy: "Synthetic reviewer", confidence: "medium",
+      inputs: [{ key: "drawing.prior", value: 800, unit: "mm", evidence: { ...syntheticEvidencePage, digest: "sha256:6ad9d23e69ee61d4c4bf5b2aa6100f465ffe5715ef070b0a8056554d53bf7e8c", revisionLabel: "R01", reading: "direct" } }],
+    },
+    { type: "supersede_determination", determinationId: "det-g019-prior", newDeterminationId: "det-g019-direct", value: "Unresolved source disagreement",
+      title: "Synthetic clearance sources disagree", reasoning: "The current drawing and worksheet disagree. Keep both observations visible for a person to reconcile.", decidedBy: "Synthetic reviewer", confidence: "medium",
       inputs: [
         { key: "drawing.clearance", value: 950, unit: "mm", evidence: { ...syntheticEvidencePage, reading: "direct" } },
-        { key: "schedule.clearance", value: 900, unit: "mm", evidence: { assetRef: "g19-synthetic-clearances.csv", digest: "sha256:939dc5645ced5464625ae4c908b63f5ad0a09ba10953936da8b324b1127f6c92", reading: "direct", locator: { kind: "worksheet_cells", sheet: "Clearances", range: "B2" } } },
+        { key: "schedule.clearance", value: 900, unit: "mm", evidence: { assetRef: "b01-synthetic-clearances.xlsx", digest: "sha256:411e15a6b63924403643b5357fdc8bbd50b7b8f71bc37de6f77ae55ee8e45270", revisionLabel: "Issued 01", claimGroup: "clearance", reading: "direct", locator: { kind: "worksheet_cells", sheet: "Clearances", range: "B2" } } },
       ],
     },
     { type: "record_determination", determinationId: "det-g019-ocr", subject: { kind: "model" }, key: "demo.evidence_clearance", value: 905, unit: "mm", status: "draft",

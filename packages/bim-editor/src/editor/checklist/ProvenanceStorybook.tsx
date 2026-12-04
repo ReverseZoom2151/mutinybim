@@ -3,12 +3,14 @@
 import { useMemo, useState } from 'react'
 import { BookOpen, Globe, History, Lock, Search, ShieldCheck, Sparkles, User } from 'lucide-react'
 import {
+  contradictoryDocumentClaims,
   documentEvidenceOf,
   documentLocatorWords,
   elementValues,
   type BimElement,
   type DeterminationElement,
   type DocumentEvidenceAnchor,
+  type DocumentEvidenceClaim,
   type ModelState,
   type RequirementStateElement,
 } from '@permitzip/bim-kernel'
@@ -18,6 +20,7 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '..
 import { Input } from '../../ui/input'
 import { Item, ItemContent, ItemDescription, ItemGroup, ItemHeader, ItemTitle } from '../../ui/item'
 import { ToggleGroup, ToggleGroupItem } from '../../ui/toggle-group'
+import { DocumentEvidenceDialog, type EvidenceRead } from './DocumentEvidenceDialog'
 
 /**
  * Provenance Storybook: chronological human-readable feed of model engineering
@@ -55,7 +58,7 @@ interface StorybookEntry {
   readonly supersededByIds: readonly string[]
   readonly edition: string | null
   readonly confidence: string | null
-  readonly evidence?: readonly { readonly anchor: DocumentEvidenceAnchor; readonly input: string; readonly observation: string }[]
+  readonly evidence?: readonly (DocumentEvidenceClaim & { readonly input: string; readonly observation: string })[]
 }
 
 const hasPendingEvidence = (entry: StorybookEntry): boolean => entry.status === 'draft' && Boolean(entry.evidence?.some((item) => item.anchor.reading === 'ocr_pending'))
@@ -110,9 +113,15 @@ function buildStorybookEntries(model: ModelState | null): readonly StorybookEntr
       const privateNote = (det.privateNote ?? '').trim() || null
       const valueText = `${String(det.value)}${det.unit ? ` ${det.unit}` : ''}`
       const sortTimeMs = det.decidedAt && Number.isFinite(Date.parse(det.decidedAt)) ? Date.parse(det.decidedAt) : 0
-      const evidence = (det.inputs ?? []).flatMap((source) => {
+      const evidence = (det.inputs ?? []).flatMap((source, position): NonNullable<StorybookEntry['evidence']> => {
         const anchor = documentEvidenceOf(source.evidence)
-        return anchor ? [{ anchor, input: source.key, observation: source.value === undefined ? '' : `${source.value}${source.unit ? ` ${source.unit}` : ''}`.slice(0, 100) }] : []
+        return anchor ? [{
+          id: JSON.stringify([model.modelId, el.id, el.version, position, anchor]), anchor,
+          scope: JSON.stringify([det.subject.kind, det.subject.id ?? null, det.key]),
+          revision: isSuperseded ? 'superseded' : det.status === 'draft' || anchor.reading === 'ocr_pending' ? 'pending' : 'current',
+          input: source.key, value: source.value, unit: source.unit,
+          observation: source.value === undefined ? '' : `${source.value}${source.unit ? ` ${source.unit}` : ''}`.slice(0, 100),
+        }] : []
       })
 
       entries.push({
@@ -220,9 +229,13 @@ function buildStorybookEntries(model: ModelState | null): readonly StorybookEntr
 export function ProvenanceStorybook({ model, onSelect }: ProvenanceStorybookProps) {
   const [filter, setFilter] = useState<StorybookFilter>('all')
   const [query, setQuery] = useState('')
+  const [openEvidence, setOpenEvidence] = useState<{ readonly id: string; readonly anchor: DocumentEvidenceAnchor } | null>(null)
+  const [readStatus, setReadStatus] = useState<ReadonlyMap<string, EvidenceRead>>(() => new Map())
 
   const strictActive = model?.settings.strictProvenance === true
   const entries = useMemo(() => buildStorybookEntries(model), [model])
+  const contradictory = useMemo(() => contradictoryDocumentClaims(entries.flatMap(e => e.evidence ?? [])), [entries])
+  const canShowEvidence = openEvidence !== null && entries.some(e => e.evidence?.some(item => item.id === openEvidence.id))
 
   const activeCount = entries.filter((e) => !e.isSuperseded && e.status !== 'draft').length
   const supersededCount = entries.filter((e) => e.isSuperseded).length
@@ -430,11 +443,20 @@ export function ProvenanceStorybook({ model, onSelect }: ProvenanceStorybookProp
                   ) : null}
 
                   {entry.evidence?.length ? <ul className="space-y-1 text-[11px]" aria-label="Source evidence">
-                    {entry.evidence.filter(({ anchor }) => filter !== 'pending-evidence' || anchor.reading === 'ocr_pending').slice(0, 8).map(({ anchor, input, observation }, index) => <li key={`${input}-${index}`} className="rounded border p-2" data-testid="storybook-source-evidence">
+                    {entry.evidence.filter(({ anchor }) => filter !== 'pending-evidence' || anchor.reading === 'ocr_pending').slice(0, 8).map(({ anchor, input, observation, id, revision }) => <li key={id} className="space-y-1 rounded border p-2" data-testid="storybook-source-evidence">
                       <p className="font-medium">{input}{observation ? ` · ${observation}` : ''}</p>
                       <p className="break-all font-mono">{anchor.assetRef} · {documentLocatorWords(anchor)}</p>
                       <p className="break-all font-mono text-muted-foreground">{anchor.digest}</p>
-                      {anchor.reading === 'ocr_pending' ? <Badge variant="outline">OCR to review</Badge> : null}
+                      <div className="flex flex-wrap items-center gap-1">
+                        {anchor.revisionLabel ? <Badge variant="outline">Source revision {anchor.revisionLabel}</Badge> : null}
+                        <Badge variant="outline">{revision === 'current' ? 'Current claim' : revision === 'superseded' ? 'Superseded claim' : 'Pending claim'}</Badge>
+                        {anchor.reading === 'ocr_pending' ? <Badge variant="outline">OCR to review</Badge> : null}
+                        {contradictory.has(id) ? <Badge variant="outline">Recorded claims disagree</Badge> : null}
+                        <Badge variant="outline">{readStatus.get(id) === 'verified' ? 'Exact source opened locally' :
+                          readStatus.get(id) === 'unreadable' ? 'Unreadable source' : 'Source not opened'}</Badge>
+                        <Button size="sm" variant="outline" aria-label={`Open exact source for ${input}`}
+                          onClick={() => setOpenEvidence({ id, anchor })}>Open exact source</Button>
+                      </div>
                     </li>)}
                   </ul> : null}
 
@@ -477,6 +499,8 @@ export function ProvenanceStorybook({ model, onSelect }: ProvenanceStorybookProp
           })}
         </ItemGroup>
       )}
+      {canShowEvidence && openEvidence ? <DocumentEvidenceDialog key={openEvidence.id} anchor={openEvidence.anchor} onClose={() => setOpenEvidence(null)}
+        onRead={(value) => setReadStatus(previous => new Map(previous).set(openEvidence.id, value))} /> : null}
     </div>
   )
 }
