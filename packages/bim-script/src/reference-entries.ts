@@ -1498,6 +1498,13 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
     topics: ["coordination", "openings", "schedule", "review", "stale evidence"],
   },
   {
+    name: "documents.transmittalDraft",
+    summary: "Plan an unsent local delivery note and exact selected attachment manifest from supplied handoff receipts. The host still verifies the original approved handoff, the recipient selection and bytes before anything is copied locally. This never approves or sends.",
+    signature: "transmittalDraft(source: TransmittalSourcePins, selection: TransmittalSelection): TransmittalDraftPreview",
+    example: KIT_EXAMPLE_SOURCES["transmittal-draft"]!,
+    topics: ["coordination", "handoff", "transmittal", "recipient", "attachments", "receipts"],
+  },
+  {
     name: "documents.handoffScope",
     summary: "Proposes exact sheet ids and source revision pins for a discipline-targeted package. The host still prepares and a person must approve the actual files. This helper never issues or exports them.",
     signature: "handoffScope(ctx: ScriptContext, input: { targetDiscipline: string; sheets: readonly string[]; sources: readonly CoordinationSourceRef[] }): CoordinationReviewScope",

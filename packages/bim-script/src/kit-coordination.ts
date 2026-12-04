@@ -3,11 +3,17 @@ import {
   acceptedCoordinationOpenings, buildSourceReconciliation, copyCoordinationSourceRef, previewCoordinationRegisterImpact, reviewAlignedDrawingRevisions, reviewDrawingCoordinates,
   type AlignedDrawingReviewInput, type ClarificationDecision, type ClarificationRound, type CoordinationInput, type CoordinationRegisterItem,
   type CoordinationSource, type CoordinationSourceRef, type DrawingCoordinateSetup, type DrawingImpactTarget, type DrawingIntakeReceipt,
+  transmittalScope, type TransmittalSelection, type TransmittalSourcePins,
 } from "@permitzip/bim-kernel";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { onWorking } from "./working";
 
 export const coordination = {
+  /** A delivery note and proposed scope, never verification, approval or sending. */
+  transmittalDraft(source: TransmittalSourcePins, selection: TransmittalSelection) {
+    return { ...transmittalScope(structuredClone(source), structuredClone(selection)), evidence: "supplied_pins_only" as const };
+  },
+
   /** Inspect explicit pins only. The host resolves bytes and people approve actions. */
   reviewDrawingBasis(receipt: DrawingIntakeReceipt, setup: DrawingCoordinateSetup) {
     return reviewDrawingCoordinates(receipt, setup);

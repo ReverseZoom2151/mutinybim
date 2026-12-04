@@ -5,7 +5,8 @@ import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import {
   buildSourceReconciliation, canonicalBytes, copyCoordinationSourceRef, payloadDigest, readSignatureEnvelope, reconciliationDifferences,
-  sourceDecisionBytes, sourceDecisionContents, type ClarificationDecision, type ClarificationRound, type ClarificationStage,
+  sourceDecisionBytes, sourceDecisionContents, transmittalApprovalBytes, transmittalScope, transmittalSelectionSchema, utf8Bytes,
+  type ClarificationDecision, type ClarificationRound, type ClarificationStage,
   type CoordinationSource, type CoordinationSourceRef, type SignatureEnvelope, type SourceReconciliation,
 } from "@permitzip/bim-kernel";
 import {
@@ -22,7 +23,10 @@ export const COORDINATION_HANDOFF_USAGE = `
   handoff release <request.json> --review <review-dir> --receipt <digest> --trust <roster.json> --approval <approval.json> --out <new-package-dir>
   handoff decision-payload <ledger-request.json> --round <id> --decision <determination-id> --out <payload.json>
   handoff sign-decision <payload.json> --receipt <digest> --trust <roster.json> --signer <id> --key <private.pem> --out <signature.json>
-  handoff ledger <ledger-request.json> [--trust <roster.json>] --out <ledger.json>`;
+  handoff ledger <ledger-request.json> [--trust <roster.json>] --out <ledger.json>
+  handoff transmittal-prepare <authorized-handoff-dir> --handoff-receipt <digest> --trust <roster.json> --recipient <selection.json> --out <new-review-dir>
+  handoff transmittal-approve <authorized-handoff-dir> --handoff-receipt <digest> --trust <roster.json> --recipient <selection.json> --review <draft-dir> --receipt <digest> --signer <id> --key <private.pem> --out <approval.json>
+  handoff transmittal-export <authorized-handoff-dir> --handoff-receipt <digest> --trust <roster.json> --recipient <selection.json> --review <draft-dir> --receipt <digest> --approval <approval.json> --out <new-local-dir>`;
 
 const APPROVAL = "mutiny-local-handoff-approval/v1";
 const LEDGER = "mutiny-local-source-ledger/v1";
@@ -145,6 +149,60 @@ async function readApproval(path: string, receipt: string): Promise<SignatureEnv
   return signatureOf(approval.signature);
 }
 
+const TRANSMITTAL_APPROVAL = "mutiny-local-transmittal-approval/v1";
+
+/** The archived handoff is valid under the selected current roster, not a check of live model/source freshness. */
+async function verifiedArchivedApproval(path: string, prepared: PreparedHandoff, trust: LocalCoordinationTrust) {
+  const signature = await readApproval(join(path, "approval.json"), prepared.manifestDigest);
+  const checked = await trust.identities.verifyEnvelope(signature, handoffApprovalBytes(prepared.manifest, prepared.manifestDigest));
+  if (checked.status !== "valid" || !trust.canApprove(checked.signer, prepared.manifest.targetDiscipline)) {
+    throw new Error("The archived approval does not verify for this receipt and receiving discipline.");
+  }
+  return { signature, signer: checked.signer };
+}
+
+async function transmittalAction(action: string, path: string, required: (name: string) => string, receipt: () => string) {
+  const trust = await trustAt(required("trust"));
+  const archived = await loadPreview(path, plainDigest(required("handoff-receipt"), "the original handoff receipt"));
+  const { signature: handoffApproval } = await verifiedArchivedApproval(path, archived, trust);
+  const request = transmittalSelectionSchema.parse(await readJson(required("recipient")));
+  const draft = transmittalScope({
+    handoffReceipt: archived.manifestDigest, handoffApprovalDigest: payloadDigest(canonicalBytes(handoffApproval)),
+    discipline: archived.manifest.targetDiscipline,
+    attachments: [archived.manifest.packagePdf, ...archived.manifest.sheets.map(({ pdf }) => pdf)],
+  }, request);
+  const files = [{ name: "transmittal.json", bytes: canonicalBytes(draft.manifest) },
+    { name: draft.manifest.deliveryNote.name, bytes: utf8Bytes(draft.note) }];
+  const output = required("out");
+  if (action === "transmittal-prepare") {
+    await newDirectory(output, files);
+    return { status: "local_transmittal_review", receipt: draft.digest, directory: output, attachments: draft.manifest.attachments,
+      next: "Review these exact selected attachments and recipient. Nothing was copied or sent." };
+  }
+  const exact = receipt();
+  const review = required("review");
+  const [before, note] = await Promise.all([readFile(join(review, "transmittal.json")), readFile(join(review, draft.manifest.deliveryNote.name))]);
+  if (draft.digest !== exact || payloadDigest(before) !== exact || payloadDigest(note) !== draft.manifest.deliveryNote.digest) {
+    throw new Error("The recipient, note or selected attachments no longer match the reviewed transmittal. Prepare a new draft.");
+  }
+  const stamp = transmittalApprovalBytes(draft);
+  if (action === "transmittal-approve") {
+    const signature = trust.sign(required("signer"), await readFile(required("key")), stamp, draft.manifest.source.discipline);
+    await newFile(output, canonicalBytes({ schema: TRANSMITTAL_APPROVAL, receipt: exact, signature }));
+    return { status: "transmittal_signed_locally", receipt: exact, approval: output };
+  }
+  const approval = obj(await readJson(required("approval")), "The transmittal approval");
+  check(approval.schema === TRANSMITTAL_APPROVAL && approval.receipt === exact, "The approval is not for this exact transmittal.");
+  const signature = signatureOf(approval.signature);
+  const verified = await trust.identities.verifyEnvelope(signature, stamp);
+  if (verified.status !== "valid" || !trust.canApprove(verified.signer, draft.manifest.source.discipline)) {
+    throw new Error("An authorized reviewer has not verified this exact transmittal.");
+  }
+  const selected = draft.manifest.attachments.map(({ name }) => archived.reviewFiles.find((file) => file.name === name)!);
+  await newDirectory(output, [...files, ...selected,
+    { name: "transmittal-approval.json", bytes: canonicalBytes({ schema: TRANSMITTAL_APPROVAL, receipt: exact, signature }) }]);
+  return { status: "transmittal_exported_locally_unsent", receipt: exact, directory: output, attachments: selected.map(({ name }) => name) };
+}
 /** Verify the archived signed statements and derive the conflict flags again. This is not a live-file or model freshness check. */
 async function checkPortableLedger(raw: Record<string, unknown>, trust: LocalCoordinationTrust) {
   const ledger = obj(raw.ledger, "The source reconciliation");
@@ -224,12 +282,16 @@ async function perform(args: readonly string[]): Promise<Record<string, unknown>
     prepare: ["out"], inspect: ["receipt", "trust"], approve: ["receipt", "trust", "signer", "key", "out"],
     release: ["review", "receipt", "trust", "approval", "out"], "decision-payload": ["round", "decision", "out"],
     "sign-decision": ["receipt", "trust", "signer", "key", "out"], ledger: ["trust", "out"],
+    "transmittal-prepare": ["handoff-receipt", "trust", "recipient", "out"],
+    "transmittal-approve": ["handoff-receipt", "trust", "recipient", "review", "receipt", "signer", "key", "out"],
+    "transmittal-export": ["handoff-receipt", "trust", "recipient", "review", "receipt", "approval", "out"],
   };
-  if (!action || !Object.hasOwn(usage, action)) throw new Error("Use handoff prepare, inspect, approve, release, decision-payload, sign-decision or ledger.");
+  if (!action || !Object.hasOwn(usage, action)) throw new Error("Use handoff --help to see the local handoff, source ledger and transmittal commands.");
   const opt = options(flags, usage[action]!);
   const required = (name: string) => str(opt(name), `--${name}`);
   const receipt = () => plainDigest(required("receipt"), "the reviewed receipt digest");
   const output = () => required("out");
+  if (action.startsWith("transmittal-")) return transmittalAction(action, path, required, receipt);
 
   if (action === "prepare") {
     const r = await handoffRequest(path);
@@ -247,10 +309,8 @@ async function perform(args: readonly string[]): Promise<Record<string, unknown>
     if ((await stat(path)).isDirectory()) {
       const prepared = await loadPreview(path, wanted);
       if (!trust) return { status: "review_bytes_match", receipt: prepared.manifestDigest, manifest: prepared.manifest, approval: "not_checked" };
-      const signature = await readApproval(join(path, "approval.json"), prepared.manifestDigest);
-      const checked = await trust.identities.verifyEnvelope(signature, handoffApprovalBytes(prepared.manifest, prepared.manifestDigest));
-      if (checked.status !== "valid" || !trust.canApprove(checked.signer, prepared.manifest.targetDiscipline)) throw new Error("The archived approval does not verify for this receipt and receiving discipline.");
-      return { status: "archived_approval_verified", receipt: prepared.manifestDigest, manifest: prepared.manifest, approval: "verified", signer: checked.signer,
+      const { signer } = await verifiedArchivedApproval(path, prepared, trust);
+      return { status: "archived_approval_verified", receipt: prepared.manifestDigest, manifest: prepared.manifest, approval: "verified", signer,
         note: "Verified the archived files and approval against this local roster, not the current model or source files." };
     }
     const bytes = await readFile(path);

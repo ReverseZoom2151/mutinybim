@@ -22,6 +22,12 @@ export const KIT_EXAMPLES_PATH = "packages/bim-script/examples";
 
 const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
+    name: "transmittal-draft",
+    title: "Draft an unsent transmittal for one recipient",
+    builds: "An unissued synthetic review sheet with a recipient-specific note, one exact selected PDF pin and a separate draft receipt. It never approves or sends files.",
+    topics: ["coordination", "transmittal", "recipient", "attachments", "review"],
+  },
+  {
     name: "coordination-review",
     title: "Discipline handoff and clarification review",
     builds: "Two synthetic coordination plans and one clarification round. Reports a scoped handoff and a pinned source-to-decision ledger without issuing files.",

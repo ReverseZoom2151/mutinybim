@@ -64,3 +64,29 @@ mutiny handoff inspect clarification-ledger.json --receipt <ledger-receipt> --tr
 ```
 
 The ledger links exact original source revisions, hashes, pages, marks, and native decision IDs. It retains and shows incompatible signed claims without selecting a value or changing the model. `inspect` with the original receipt and roster verifies the archived signatures and recomputes the conflicts. Without a roster it checks the file contents only and reports signature standing as recorded, not independently verified. Rerun `ledger` with the current request, files, model and reviewed roster to check live source and model pins.
+
+## 4. Prepare an unsent local transmittal
+
+Start from an archived handoff with its original receipt and verified local approval, preferably the directory saved by `handoff release`. The transmittal checks the archived approval and all pinned PDFs against the selected local roster. It does not recheck current model or upstream source files or grant a named recipient access.
+
+Write the local recipient selection. Use an opaque ID and display name, not a delivery address. Choose the exact approved discipline and either the whole `handoff.pdf` or distinct approved page files, not both.
+
+```json
+{
+  "recipient": { "id": "synthetic-consultant-1", "name": "Synthetic Mechanical Reviewer", "discipline": "mechanical" },
+  "purpose": "review",
+  "attachments": ["page-2.pdf"]
+}
+```
+
+Generate `transmittal.json` and `delivery-note.txt`, then open both along with the exact selected PDF files. The first step does not copy any PDF. The separate transmittal signature approves only the exact recipient, selected bytes and delivery note for local copying.
+
+```sh
+mutiny handoff transmittal-prepare ./mechanical-package --handoff-receipt <source-digest> --trust roster.json --recipient recipient.json --out ./transmittal-review
+mutiny handoff transmittal-approve ./mechanical-package --handoff-receipt <source-digest> --trust roster.json --recipient recipient.json --review ./transmittal-review --receipt <transmittal-digest> --signer reviewer --key reviewer.pem --out transmittal-approval.json
+mutiny handoff transmittal-export ./mechanical-package --handoff-receipt <source-digest> --trust roster.json --recipient recipient.json --review ./transmittal-review --receipt <transmittal-digest> --approval transmittal-approval.json --out ./unsent-package
+```
+
+Changing the recipient, selection, note or source bytes requires a new review and approval. Export stages the unchanged selected PDFs plus the reviewed note, draft manifest and separate local approval evidence. It does not copy the full original manifest or unselected PDFs. Nothing sends, emails, publishes, revises the model, or grants access. Use existing authorization and release checks before delivery.
+
+Showcase G-026 and the `transmittal-draft` kit example use illustrative pins. The script plans only and never verifies or approves the original handoff.

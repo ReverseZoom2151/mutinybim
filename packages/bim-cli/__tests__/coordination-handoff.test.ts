@@ -153,3 +153,63 @@ it("writes and inspects a one-round ledger with native IDs, two source files and
   await f.put("changed-ledger.json", corrupted);
   expect((await call("inspect", at("changed-ledger.json"), "--receipt", corrupted.digest, ...trust)).error).toMatch(/disagreements don't match/);
 });
+
+it("drafts and stages only the exact authorized subset and invalidates a prior transmittal when the reviewed recipient or attachments change", async () => {
+  const f = await fixture();
+  const { at } = f;
+  const trust = ["--trust", at("roster.json")];
+  const prepared = await call("prepare", at("handoff-request.json"), "--out", at("base-review"));
+  expect(prepared).toMatchObject({ exit: 0, data: { status: "review" } });
+  const baseReceipt = prepared.data.receipt as string;
+  const to = at("base-approval.json");
+  expect(await call("approve", at("base-review"), "--receipt", baseReceipt, ...trust, "--signer", "mechanical",
+    "--key", at("mechanical.pem"), "--out", to)).toMatchObject({ exit: 0 });
+  const base = at("authorized-handoff");
+  expect(await call("release", at("handoff-request.json"), "--review", at("base-review"), "--receipt", baseReceipt, ...trust,
+    "--approval", to, "--out", base)).toMatchObject({ exit: 0, data: { status: "saved_locally" } });
+  const basePdf = await readFile(join(base, "page-2.pdf"));
+  const recipient = { id: "synthetic-consultant-1", name: "Synthetic Mechanical Reviewer", discipline: "mechanical" };
+  const selection = { recipient, purpose: "review", attachments: ["page-2.pdf"] };
+  await f.put("recipient.json", selection);
+  const scope = [base, "--handoff-receipt", baseReceipt, ...trust, "--recipient", at("recipient.json")];
+  const review = at("transmittal-review");
+  expect(await call("transmittal-prepare", at("base-review"), ...scope.slice(1), "--out", review)).toMatchObject({ exit: 1 });
+  await expect(stat(review)).rejects.toMatchObject({ code: "ENOENT" });
+  const draft = await call("transmittal-prepare", ...scope, "--out", review);
+  expect(draft).toMatchObject({ exit: 0, data: { status: "local_transmittal_review", attachments: [{ name: "page-2.pdf" }] } });
+  const manifest = JSON.parse(await readFile(join(review, "transmittal.json"), "utf8"));
+  expect(manifest).toMatchObject({ circulation: "local_unsent_draft", recipient, source: { handoffReceipt: baseReceipt },
+    attachments: [{ name: "page-2.pdf", digest: payloadDigest(basePdf) }] });
+  expect(await readdir(review)).toEqual(["delivery-note.txt", "transmittal.json"]);
+  const note = await readFile(join(review, "delivery-note.txt"));
+  expect(note.toString("utf8")).toContain("Synthetic Mechanical Reviewer");
+  expect(note.toString("utf8")).not.toMatch(/page-1.pdf|Private estimate|\.pem/);
+  const reviewFlags = ["--review", review, "--receipt", draft.data.receipt as string];
+  const proof = at("transmittal-proof.json");
+  expect(await call("transmittal-approve", ...scope, ...reviewFlags, "--signer", "mechanical", "--key", at("mechanical.pem"), "--out", proof))
+    .toMatchObject({ exit: 0, data: { status: "transmittal_signed_locally" } });
+  const exportDir = at("transmittal-out");
+  const exportDraft = () => call("transmittal-export", ...scope, ...reviewFlags, "--approval", proof, "--out", exportDir);
+  await f.put("recipient.json", { ...selection, recipient: { ...recipient, id: "synthetic-consultant-2" } });
+  expect((await exportDraft()).error).toMatch(/recipient, note or selected attachments no longer match/);
+  await expect(stat(exportDir)).rejects.toMatchObject({ code: "ENOENT" });
+  await f.put("recipient.json", { ...selection, attachments: ["page-1.pdf"] });
+  expect((await exportDraft()).error).toMatch(/recipient, note or selected attachments no longer match/);
+  await f.put("recipient.json", { ...selection, recipient: { ...recipient, discipline: "architecture" } });
+  expect((await exportDraft()).error).toMatch(/approved handoff discipline/);
+  await f.put("recipient.json", selection);
+  await writeFile(join(base, "page-2.pdf"), await syntheticPdf("Second synthetic revision"));
+  expect((await exportDraft()).error).toMatch(/no longer matches its exact bytes/);
+  await writeFile(join(base, "page-2.pdf"), basePdf);
+  await writeFile(join(review, "delivery-note.txt"), "A separate note changed after this approval.");
+  expect((await exportDraft()).error).toMatch(/recipient, note or selected attachments no longer match/);
+  await writeFile(join(review, "delivery-note.txt"), note);
+  await expect(stat(exportDir)).rejects.toMatchObject({ code: "ENOENT" });
+
+  expect(await exportDraft()).toMatchObject({ exit: 0, data: { status: "transmittal_exported_locally_unsent", attachments: ["page-2.pdf"] } });
+  expect((await readdir(exportDir)).sort()).toEqual(["delivery-note.txt", "page-2.pdf", "transmittal-approval.json", "transmittal.json"]);
+  expect(await readFile(join(exportDir, "page-2.pdf"))).toEqual(basePdf);
+  expect(await readFile(join(exportDir, "delivery-note.txt"))).toEqual(note);
+  expect(await readFile(join(exportDir, "transmittal.json"))).toEqual(await readFile(join(review, "transmittal.json")));
+  expect((await exportDraft()).exit).toBe(1);
+}, 30_000);
