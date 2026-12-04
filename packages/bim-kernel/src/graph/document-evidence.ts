@@ -9,25 +9,29 @@ const region = z.object({ left: axis, top: axis, right: axis, bottom: axis }).st
   .refine((p) => p.right > p.left && p.bottom > p.top, "Choose a nonempty region within the displayed page.");
 const sheetName = z.string().trim().min(1).max(80).regex(/^[^\u0000-\u001f]+$/u);
 
-function parseCell(cell: string): { readonly row: number; readonly column: number } | null {
+export function documentEvidenceCell(cell: string): { readonly row: number; readonly column: number } | null {
   const m = /^\$?([A-Za-z]{1,3})\$?([1-9]\d{0,6})$/.exec(cell);
   if (!m) return null;
   const column = [...m[1]!.toUpperCase()].reduce((n, c) => n * 26 + c.charCodeAt(0) - 64, 0), row = Number(m[2]);
   return column <= 16_384 && row <= 1_048_576 ? { row, column } : null;
 }
 
-function parseRange(range: string) {
+export function documentEvidenceRange(range: string) {
   const [a, b = a, extra] = range.split(":");
   if (a === undefined || b === undefined || extra !== undefined) return null;
-  const start = parseCell(a), end = parseCell(b);
+  const start = documentEvidenceCell(a), end = documentEvidenceCell(b);
   return start && end && end.row >= start.row && end.column >= start.column ? { start, end } : null;
 }
 
-const cellRange = z.string().trim().max(31).refine((range) => parseRange(range) !== null, "Use an ordered A1 cell or rectangle in this worksheet, such as B2 or B2:D5.");
+const cellRange = z.string().trim().max(31).refine((range) => documentEvidenceRange(range) !== null, "Use an ordered A1 cell or rectangle in this worksheet, such as B2 or B2:D5.");
 
 export const documentEvidenceSchema = z.object({
   assetRef,
   digest: sha256,
+  /** Source-provided label. Ordering and authority are never inferred from it. */
+  revisionLabel: z.string().trim().min(1).max(48).regex(/^[A-Za-z0-9][A-Za-z0-9 ._()\-]*$/).optional(),
+  /** Compare only independently recorded observations explicitly about the same field in a decision scope. */
+  claimGroup: z.string().trim().min(1).max(80).regex(/^[A-Za-z0-9][A-Za-z0-9_.-]*$/).optional(),
   /** A direct human read, or proposed text from an unverified scan. No extracted text is stored in this locator. */
   reading: z.enum(["direct", "ocr_pending"]),
   locator: z.discriminatedUnion("kind", [
@@ -61,11 +65,18 @@ export type EvidenceDocumentSource = { readonly assetRef: string; readonly bytes
   { readonly kind: "worksheet"; readonly sheets: readonly { readonly name: string; readonly rows: number; readonly columns: number }[] }
 );
 
-/** Refuses stale bytes and out-of-document locators before a host presents the source as verified. */
-export function resolveDocumentEvidence(raw: unknown, source: EvidenceDocumentSource): DocumentEvidenceAnchor {
+export function verifyDocumentEvidenceBytes(raw: unknown, source: { readonly assetRef: string; readonly bytes: Uint8Array }): DocumentEvidenceAnchor {
   const evidence = documentEvidenceOf(raw);
   if (!evidence || evidence.assetRef !== source.assetRef) throw new Error("This is not the referenced project asset.");
-  if (!source.bytes.byteLength || source.bytes.byteLength > 32 * 1024 * 1024 || evidence.digest !== `sha256:${sha256HexOf(source.bytes)}`) throw new Error("The asset does not have the exact bytes recorded as evidence.");
+  if (!source.bytes.byteLength || source.bytes.byteLength > 32 * 1024 * 1024 || evidence.digest !== `sha256:${sha256HexOf(source.bytes)}`) {
+    throw new Error("The asset does not have the exact bytes recorded as evidence.");
+  }
+  return evidence;
+}
+
+/** Refuses stale bytes and out-of-document locators before a host presents the source as verified. */
+export function resolveDocumentEvidence(raw: unknown, source: EvidenceDocumentSource): DocumentEvidenceAnchor {
+  const evidence = verifyDocumentEvidenceBytes(raw, source);
   const loc = evidence.locator;
   switch (loc.kind) {
     case "pdf_page":
@@ -76,7 +87,7 @@ export function resolveDocumentEvidence(raw: unknown, source: EvidenceDocumentSo
       break;
     case "worksheet_cells": {
       const sheet = source.kind === "worksheet" ? source.sheets.find((s) => s.name === loc.sheet) : undefined;
-      const range = parseRange(loc.range);
+      const range = documentEvidenceRange(loc.range);
       if (!sheet || !range || !Number.isInteger(sheet.rows) || !Number.isInteger(sheet.columns) || range.end.row > sheet.rows || range.end.column > sheet.columns) {
         throw new Error("This exact workbook does not contain the evidence range.");
       }
@@ -84,4 +95,32 @@ export function resolveDocumentEvidence(raw: unknown, source: EvidenceDocumentSo
     }
   }
   return evidence;
+}
+
+export interface DocumentEvidenceClaim {
+  readonly id: string;
+  readonly scope: string;
+  readonly anchor: DocumentEvidenceAnchor;
+  readonly revision: "current" | "superseded" | "pending";
+  readonly value?: string | number | boolean;
+  readonly unit?: string;
+}
+
+/**
+ * Marks disagreements among current, directly recorded claims about the same field
+ * in the same scope and stated unit. This is not a finding about the underlying bytes,
+ * a review decision, or permission to reopen an asset.
+ */
+export function contradictoryDocumentClaims(claims: readonly DocumentEvidenceClaim[]): ReadonlySet<string> {
+  const groups = new Map<string, { first: DocumentEvidenceClaim["value"]; disagrees: boolean; ids: string[] }>();
+  for (const claim of claims) {
+    if (claim.revision !== "current" || claim.anchor.reading !== "direct" || !claim.anchor.claimGroup || claim.value === undefined ||
+        (typeof claim.value === "number" && !Number.isFinite(claim.value))) continue;
+    const key = JSON.stringify([claim.scope, claim.anchor.claimGroup, claim.unit ?? "", typeof claim.value]);
+    const group = groups.get(key) ?? { first: claim.value, disagrees: false, ids: [] };
+    group.disagrees ||= group.first !== claim.value;
+    group.ids.push(claim.id);
+    groups.set(key, group);
+  }
+  return new Set([...groups.values()].flatMap((g) => g.disagrees ? g.ids : []));
 }

@@ -1656,6 +1656,7 @@ export type NodeRef = { readonly kind: string; readonly id: string; readonly pro
 export type EvidenceRegion = { readonly left: number; readonly top: number; readonly right: number; readonly bottom: number };
 export interface DocumentEvidenceAnchor {
   readonly assetRef: string; readonly digest: string; readonly reading: "direct" | "ocr_pending";
+  readonly revisionLabel?: string; readonly claimGroup?: string;
   readonly locator: { readonly kind: "pdf_page"; readonly page: number; readonly region?: EvidenceRegion }
     | { readonly kind: "image_region"; readonly region: EvidenceRegion }
     | { readonly kind: "worksheet_cells"; readonly sheet: string; readonly range: string };

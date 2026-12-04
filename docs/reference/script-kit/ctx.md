@@ -651,7 +651,7 @@ export default defineScript({
 
 ## ctx.decisions.record
 
-Records an engineering determination in the model's Provenance Storybook and returns its deterministic id. An input may name an opaque project asset, exact SHA-256 digest and one 1-based PDF page with an optional normalized top-left region, an image region, or worksheet A1 range. Unchecked OCR goes on a draft only. A host must still authorize access to the actual bytes. Under `strictProvenance`, recorded determinations protect their governed subject from unapproved edits.
+Records an engineering determination in the model's Provenance Storybook and returns its deterministic id. An input may name an opaque project asset, exact SHA-256 digest and a PDF page/region, image region, or worksheet A1 range. The optional revision label does not determine precedence. Use a claim group to mark directly recorded measurements comparable within the same decision scope and unit. Unchecked OCR goes on a draft only. Asset bytes still require authorized access. Under `strictProvenance`, recorded determinations protect their governed subject from unapproved edits.
 
 ```ts
 decisions.record(input: RecordDecisionInput): string
