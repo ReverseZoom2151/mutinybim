@@ -119,3 +119,37 @@ end-to-end result. Both fixture runners emit `evidence.json` beside their
 input/output artifacts and identify the checkout revision, scope, result,
 tool version and file hashes. These are fixture-level results, not formal
 proofs about the full application or about building-code compliance.
+
+## Independent schema and reader checks
+
+Run the optional fixture verifier with Python 3.12 and a disposable virtual
+environment containing IfcOpenShell 0.9.0 and pytest 8.3.5. IfcOpenShell uses
+pytest to execute its EXPRESS checks. Neither package is part of the MutinyBIM
+runtime or normal CI. The Node runner uses the repository's locked web-ifc
+0.0.81.
+
+```sh
+python -m venv /path/to/ifc-verification-env
+/path/to/ifc-verification-env/bin/python -m pip install ifcopenshell==0.9.0 pytest==8.3.5
+node --import tsx tools/formal-verification/ifc/schema-reader-fixtures.mts /path/to/ifc-verification-env/bin/python proof-ifc-readers
+```
+
+On Windows, pass `ifc-verification-env/Scripts/python.exe` instead of
+`ifc-verification-env/bin/python`. The output directory must not exist.
+
+- **Schema and EXPRESS (#64).** A freshly exported synthetic wall and hosted
+  door and a translated copy must both pass. A void relationship with an
+  invalid host class must fail attribute validation. A wall with a legal
+  `USERDEFINED` enum but no `ObjectType` must fail its EXPRESS rule. This is
+  separate from a delivery requirement such as IDS.
+- **Reader agreement (#74).** IfcOpenShell and web-ifc must agree on both
+  products' GlobalIds, classes, local placement frames expressed in world
+  coordinates, and tessellated world bounding boxes. Origins and bounds are
+  compared at a 1 mm tolerance. Both products must follow the known parent
+  translation, and comparing snapshots from different inputs must fail.
+
+The runner saves input specimens, each reader's measurements, the schema
+findings, and a hash-pinned `evidence.json`. The coverage is limited to these
+millimetre IFC4X3_ADD2 files with local 3D placements and a wall and hosted door.
+It does not establish full IFC conformance, surface equivalence, or support for
+other placements and coordinate maps.
