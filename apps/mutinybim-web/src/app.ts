@@ -29,6 +29,7 @@ import {
 import { LocalScriptRunner } from "@permitzip/bim-script-runner/local";
 import { readClientMessage, type SyncHub } from "@permitzip/bim-sync";
 import { createEditorDemo, type EditorDemo } from "../../../packages/bim-editor/demo/server";
+import { hostedEditorInputs } from "./editor-inputs";
 import { ApprovalBook, approvalTitle } from "./assistant-approvals";
 import { approveAuthorize, checkAuthorize, errorRedirect, type AssistantAuthOptions } from "./assistant-auth";
 import { createAssistantTools, type AttachModel, type ModelEndpoint } from "./assistant-tools";
@@ -261,7 +262,7 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
     options.editor === false
       ? null
       : createEditorDemo({
-          entry: path.join(APP_DIR, "client/entry.tsx"),
+          ...hostedEditorInputs,
           outDir: process.env.MUTINYBIM_WEB_BUILD ?? path.join(config.dataDir, "editor-build"),
           // The image's sources never change: don't stat every input on each editor request.
           watchSources: process.env.NODE_ENV !== "production",

@@ -53,12 +53,13 @@ describe("oss-local-end-to-end: an MCP client runs a script through the open too
   });
   afterAll(() => models.close());
 
-  async function connect(): Promise<Client> {
+  async function connect(waitForPerson?: () => Promise<void>): Promise<Client> {
     const host = createLocalHost({ server: models, repoRoot: REPO_ROOT, approve: "ask" });
     const server = createBimToolServer({ host, schemas: LOCAL_SCHEMAS, runsWhere: LOCAL_RUNS_WHERE });
     const client = new Client({ name: "oss-e2e", version: "1.0.0" }, { capabilities: { elicitation: {} } });
     client.setRequestHandler(ElicitRequestSchema, async (request) => {
       asked.push(request.params.message);
+      await waitForPerson?.();
       return answer === "approve" ? { action: "accept", content: { approve: true } } : { action: "decline" };
     });
     const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
@@ -74,7 +75,9 @@ describe("oss-local-end-to-end: an MCP client runs a script through the open too
   });
 
   it("reference → check → run (nothing changes) → apply after the person approves → the model has the new level", async () => {
-    const client = await connect();
+    const prompted = Promise.withResolvers<void>();
+    const confirm = Promise.withResolvers<void>();
+    const client = await connect(async () => { prompted.resolve(); await confirm.promise; });
     const call = async (name: string, args: Body) => bodyOf(await client.callTool({ name, arguments: args }));
 
     const reference = await call("bim_script_reference", {});
@@ -91,13 +94,24 @@ describe("oss-local-end-to-end: an MCP client runs a script through the open too
 
     const applyWith = preview.apply_with as { tool: string; args: Body };
     expect(applyWith.tool).toBe("bim_apply_output");
-    const applied = await call(applyWith.tool, applyWith.args);
+    const applying = call(applyWith.tool, applyWith.args);
+    void applying.catch(() => {});
+    try {
+      await prompted.promise;
+      expect(await models.head("demo")).toEqual(before);
+    } finally {
+      confirm.resolve();
+    }
+    const applied = await applying;
     expect(applied).toMatchObject({ status: "saved" });
     expect(asked).toEqual([expect.stringContaining('land "')]);
 
     const after = await models.head("demo");
-    expect(after?.elements["level-2"]).toMatchObject({ kind: "level", name: "Level 2" });
-    expect(Number(after?.revision)).toBe(Number(before?.revision) + 1);
+    if (!before || !after) throw new Error("no model head");
+    expect(after.elements["level-2"]).toMatchObject({ id: "level-2", kind: "level", name: "Level 2", elevationMm: 4000 });
+    expect(Number(after.revision)).toBe(Number(before.revision) + 1);
+    const { "level-2": _created, ...others } = after.elements;
+    expect({ ...after, revision: before.revision, elements: others }).toEqual(before);
     await client.close();
   }, 120_000);
 
