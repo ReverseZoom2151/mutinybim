@@ -52,3 +52,15 @@ Supply any number of `mutinybim-verification/v1` JSON packets from actual runs. 
 This example is illustrative, not evidence. Artifact paths are relative to the packet, with no parent traversal. Check IDs must be unique within an item across packets. A report that omits a registered assertion, provides a different kind of evidence, or omits a matching positive witness leaves that item **not checked**. A failed check is never hidden by a pass. Proof, bounded model checking, tests of the implementation, and validation of one fixture stay separate. `--require-all` checks that all registered assertions for the eleven items have appropriately labeled evidence and their listed positive witnesses. It does not check that every possible claim for any item has been verified.
 
 The reporter returns 1 for a reported failure, 2 for missing evidence when `--require-all` is used, and 3 for unusable input. It never gives a percentage or a formal-verification seal.
+
+## Signed evidence and reviewer receipts (#105 and #110)
+
+```text
+node tools/formal-verification/attest.mjs sign evidence.json /private/location/ed25519-private.pem evidence.attestation.json
+node tools/formal-verification/attest.mjs verify evidence.json /trusted/location/ed25519-public.pem evidence.attestation.json
+node tools/formal-verification/report.mjs --markdown=review.md --at-revision=FULL_GIT_SHA evidence.json
+```
+
+The detached signature covers the exact packet bytes, including the recorded revision, tool versions, input hashes if present and output digests. Both signing and verification recheck the packet's output files. Verification needs a trusted public key supplied separately from the evidence. Keep private keys outside the repository. This authenticates the packet as signed by that key, not how it was produced, who owns the key, whether it covers all inputs, or whether the claim is true. Run the evidence reporter separately to evaluate registered claim coverage.
+
+The Markdown receipt is for the original registered pilot claims. It distinguishes proofs, finite model checking, implementation tests, failures, not checked and stale evidence. The optional target marks evidence from any other revision stale for this view. This is intentionally conservative and does not infer that a code change invalidated a check. Artifact links are relative to the receipt directory. Move the receipt with its evidence tree if you want to share it. The CLI will not overwrite a receipt or a signature file.

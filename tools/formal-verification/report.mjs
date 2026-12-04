@@ -1,6 +1,6 @@
 /** Opt-in evidence reader. Hashes and coverage controls do not authenticate a tool run. */
 import { createHash } from "node:crypto";
-import { readFile, realpath } from "node:fs/promises";
+import { readFile, realpath, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { claims, hasText, safeRelativePath, validId, validMethod } from "./claim-registry.mjs";
@@ -10,6 +10,7 @@ export const items = Object.freeze([...claims]);
 const coveragePaths = new Set(items.flatMap(({ assertions }) => assertions.flatMap(({ witnesses }) =>
   witnesses.flatMap((rule) => [rule.path, rule.trace, rule.negative]))).filter(Boolean));
 const roles = new Set(["assertion", "reachability", "mutation"]);
+const packetLocations = new WeakMap();
 const hex = (value, size) => typeof value === "string" && value.length === size && !/[^0-9a-f]/u.test(value);
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
@@ -59,6 +60,7 @@ export async function readPacket(file) {
       artifacts, sourceRevision: packet.sourceRevision, packetSha256,
     };
     attachCoverageInputs(entry, raw.filter(({ contents }) => contents));
+    packetLocations.set(entry, resolve(file));
     checks.push(entry);
   }
   return checks;
@@ -81,16 +83,69 @@ export function summarize(checks) {
   });
 }
 
+const markdownText = (value) => String(value).replace(/[\r\n]/g, " ")
+  .replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
+  .replace(/[\\`*_\[\]~!|]/g, "\\$&");
+
+function artifactLink(entry, artifact, output) {
+  const packet = packetLocations.get(entry);
+  const label = markdownText(artifact.path);
+  if (!packet) return label;
+  const path = relative(dirname(resolve(output)), resolve(dirname(packet), ...artifact.path.split("/")));
+  // Relative links make the report portable with its evidence tree. Don't
+  // expose an absolute local path for an artifact on another Windows volume.
+  if (!path || isAbsolute(path)) return label + " (other volume)";
+  return `[${label}](./${path.split(/[\\/]/).map(encodeURIComponent).join("/")})`;
+}
+
+export function reviewReceipt(checks, output, targetRevision) {
+  ensure(!targetRevision || hex(targetRevision, 40) || hex(targetRevision, 64), "Expected a full target Git revision");
+  const current = targetRevision ? checks.filter((entry) => entry.sourceRevision === targetRevision) : checks;
+  const report = summarize(current);
+  const lines = ["# Verification receipt", "",
+    targetRevision ? `Target revision: \`${targetRevision}\`` : "No target revision supplied. Results retain their recorded source revisions.",
+    "", "Each result is limited to the named scope and evidence. A hash identifies bytes. It is not approval or a proof.", ""];
+  for (const item of report) {
+    const historical = targetRevision ? checks.filter((entry) => entry.item === item.number && entry.sourceRevision !== targetRevision) : [];
+    const onlyStale = !item.evidence.length && historical.length > 0;
+    lines.push(`## ${item.number}. ${markdownText(item.name)} — ${onlyStale ? "stale for target" : item.status}`, "", markdownText(item.scope), "");
+    for (const assertion of item.coverage.filter(({ status }) => status !== "covered")) {
+      lines.push(`- ${markdownText(assertion.assertion)} — ${markdownText(assertion.status)}`);
+    }
+    for (const entry of [...item.evidence, ...historical]) {
+      const stale = historical.includes(entry) ? "stale for target, recorded as " : "";
+      lines.push(`- ${markdownText(entry.id)} — ${stale}${entry.outcome} · ${entry.method} · \`${entry.sourceRevision}\``);
+      lines.push(`  - Scope: ${markdownText(entry.scope)}`);
+      for (const artifact of entry.artifacts) lines.push(`  - ${artifactLink(entry, artifact, output)} (SHA-256 \`${artifact.sha256}\`)`);
+    }
+    lines.push("");
+  }
+  return { text: lines.join("\n") + "\n", report };
+}
+
 async function main(args) {
   const packetFiles = args.filter((arg) => !arg.startsWith("--"));
   const flags = args.filter((arg) => arg.startsWith("--"));
-  ensure(flags.every((flag) => ["--json", "--require-all"].includes(flag)),
-    "Usage: node tools/formal-verification/report.mjs [--json] [--require-all] [evidence.json ...]");
+  const output = flags.filter((flag) => flag.startsWith("--markdown="));
+  const targets = flags.filter((flag) => flag.startsWith("--at-revision="));
+  ensure(output.length <= 1 && targets.length <= 1 && (!output.length || !flags.includes("--json")) && (!targets.length || output.length) &&
+    flags.every((flag) => ["--json", "--require-all"].includes(flag) || output.includes(flag) || targets.includes(flag)),
+  "Usage: node tools/formal-verification/report.mjs [--json | --markdown=<file> [--at-revision=<full-sha>]] [--require-all] [evidence.json ...]");
   const checks = (await Promise.all(packetFiles.map(readPacket))).flat();
-  const report = summarize(checks);
+  let report;
+  if (output.length) {
+    const file = output[0].slice("--markdown=".length);
+    const target = targets[0]?.slice("--at-revision=".length);
+    ensure(hasText(file) && (!targets.length || hasText(target)), "The receipt path and supplied revision must not be empty");
+    const receipt = reviewReceipt(checks, file, target);
+    await writeFile(file, receipt.text, { flag: "wx" });
+    report = receipt.report;
+  } else {
+    report = summarize(checks);
+  }
   if (flags.includes("--json")) {
     console.log(JSON.stringify({ format: "mutinybim-verification-report/v1", items: report }, null, 2));
-  } else {
+  } else if (!output.length) {
     for (const item of report) {
       console.log(item.number + ". " + item.name + " — " + item.status);
       for (const check of item.coverage.filter(({ status }) => status !== "covered")) {

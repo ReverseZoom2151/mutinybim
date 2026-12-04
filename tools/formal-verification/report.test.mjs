@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, rmdir, unlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rmdir, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { validateRegistry } from "./claim-registry.mjs";
-import { items, readPacket, summarize } from "./report.mjs";
+import { items, readPacket, reviewReceipt, summarize } from "./report.mjs";
 
 const reportFile = fileURLToPath(new URL("./report.mjs", import.meta.url));
 const sha256 = (content) => createHash("sha256").update(content).digest("hex");
@@ -105,6 +105,48 @@ test("CLI has distinct exits for no evidence, check failure and invalid packet",
   assert.equal(spawnSync(process.execPath, [reportFile, failing.file]).status, 1);
   await writeFile(failing.file, "not JSON");
   assert.equal(spawnSync(process.execPath, [reportFile, failing.file]).status, 3);
+});
+
+test("review receipt links to checked evidence and keeps a historical pass visibly stale", async (t) => {
+  const { file, root } = await fixture(t, { scope: "Checked <only> [one] fixture. No other case." });
+  const checks = await readPacket(file);
+  const output = join(root, "receipt.md");
+  const current = reviewReceipt(checks, output, revision);
+  assert.equal(current.report[10].status, "implementation-tested");
+  assert.match(current.text, /\[report-tests\.tap\]\(\.\/report-tests\.tap\)/u);
+  assert.match(current.text, /Checked &lt;only&gt; \\\[one\\\] fixture\. No other case\./u);
+  assert.match(current.text, /— not-checked/u);
+  const other = reviewReceipt(checks, output, "b".repeat(40));
+  assert.equal(other.report[10].status, "not-checked");
+  assert.match(other.text, /^## 11\..*stale for target$/mu);
+  assert.match(other.text, /stale for target, recorded as pass · implementation-tested/u);
+  assert(!other.text.includes(root), "Markdown should not expose absolute folder paths");
+});
+
+test("receipt keeps proof, bounded model checks and a current failure separate", async (t) => {
+  const proof = await fixture(t, { item: 6, id: "geometry-signed-area-rotation", method: "proved" });
+  const model = await packet(t, ...alloyFixture());
+  const failure = await fixture(t, { outcome: "fail" });
+  const checks = (await Promise.all([proof.file, model.file, failure.file].map(readPacket))).flat();
+  const receipt = reviewReceipt(checks, join(failure.root, "receipt.md"), revision);
+  assert.match(receipt.text, /pass · proved/u);
+  assert.match(receipt.text, /pass · model-checked/u);
+  assert.match(receipt.text, /^## 11\..*failed$/mu);
+});
+
+test("receipt CLI refuses to overwrite an existing artifact", async (t) => {
+  const f = await fixture(t);
+  const out = join(f.root, "review.md");
+  const args = [reportFile, f.file, "--markdown=" + out, "--at-revision=" + revision];
+  try {
+    assert.equal(spawnSync(process.execPath, args).status, 0);
+    const original = await readFile(out, "utf8");
+    assert.match(original, /^# Verification receipt/mu);
+    assert.equal(spawnSync(process.execPath, args).status, 3);
+    assert.equal(await readFile(out, "utf8"), original);
+  } finally {
+    await unlink(out);
+  }
 });
 
 const registry = () => ({ format: "mutinybim-claim-registry/v1", claims: structuredClone(items) });
