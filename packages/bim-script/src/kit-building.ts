@@ -58,6 +58,7 @@ import { spaceUseCatalog, spaceUseRateTargets } from "@permitzip/bim-library";
 import { measure, measureIn, type Measure } from "@permitzip/bim-units";
 import { placeAssetMembers } from "./asset-basis-placement";
 import { ScriptRunError, type ScriptContext } from "./context";
+import { units } from "./define";
 import { existingLevel, levelOf } from "./levels";
 import { ScriptReadError } from "./slice";
 import { hasSliceFeature, onWorking, onWorkingIfAny } from "./working";
@@ -696,7 +697,7 @@ export interface SurfaceElevationSpec {
 }
 
 export const building = {
-  /** Checked dimensions, axis slopes, rectangular 3D members and section intersections. No model edit. */
+  /** Checked dimensions, axis slopes, native envelope/section candidates, and rectangular members. No model edit. */
   previewAssetBasis(basis: AssetDesignBasis) {
     return generateAssetBasis(basis);
   },
@@ -704,7 +705,7 @@ export const building = {
   compareAssetBases(previous: AssetDesignBasis, revised: AssetDesignBasis) {
     return compareAssetBases(previous, revised);
   },
-  /** Author fresh native datum lines and specified 3D member candidates; no overwrite or approval of engineering. */
+  /** Author fresh native datum lines, members, floors and supported cover candidates without overwriting existing geometry. */
   placeAssetBasis(ctx: ScriptContext, basis: AssetDesignBasis, spec: { readonly level: string; readonly reviewedSha256: string }) {
     const proof = generateAssetBasis(basis);
     if (proof.sha256 !== spec.reviewedSha256) throw new ScriptRunError("The design basis changed since review. Preview the new revision before placing datum lines.");
@@ -721,7 +722,34 @@ export const building = {
         placement: { kind: "line", start: { x: row.a.x, y: row.a.y }, end: { x: row.b.x, y: row.b.y } }, label: row.label } as CreateElement);
       return row.id;
     });
-    return { gridIds, ...placeAssetMembers(ctx, proof, levelId), proof };
+    const memberPlacement = placeAssetMembers(ctx, proof, levelId);
+    if (!proof.envelopes?.length) return { gridIds, ...memberPlacement, proof };
+    const envelopeIds: string[] = [];
+    const envelopeReferenceOnly: { id: string; reason: string }[] = [];
+    const levelElevation = onWorking(ctx, "placeAssetBasis", (model) => {
+      const row = model.elements[levelId];
+      if (row?.kind !== "level") throw new ScriptRunError("Choose one existing level for the envelope candidates.");
+      return row.elevationMm;
+    });
+    for (const candidate of proof.envelopes) {
+      const native = candidate.native;
+      if (!native) {
+        envelopeReferenceOnly.push({ id: candidate.id, reason: candidate.unavailable ?? "unavailable" });
+        continue;
+      }
+      const points = candidate.outlineMm.map(({ x, y }) => ({ x: units.mm(x), y: units.mm(y) }));
+      const common = { id: candidate.id, label: candidate.label, level: levelId, points, thickness: units.mm(native.thicknessMm) };
+      if (native.kind === "floor") {
+        envelopeIds.push(building.floor(ctx, { ...common, baseOffset: units.mm(native.topMm - levelElevation) }));
+      } else {
+        const { plane } = native;
+        const direction = plane ? (plane.axis === "x" ? 0 : 90) + (plane.toward === "positive" ? 0 : 180) : 0;
+        envelopeIds.push(building.roof(ctx, { ...common, baseOffset: units.mm(native.undersideMm - levelElevation),
+          form: plane ? "shed" : "flat", ...(plane ? { slopeRise: plane.rise, slopeDirectionDeg: direction } : {}),
+        }));
+      }
+    }
+    return { gridIds, ...memberPlacement, envelopeIds, envelopeReferenceOnly, proof };
   },
   /** Sets projected CRS, horizontal/vertical datum, linear unit (`m`, `ft`, `ftUS`), grid scale factor, and survey benchmarks on the project site. Pass `null` to clear. */
   setSiteCrs(ctx: ScriptContext, spec: SiteCrsSpec | null): void {

@@ -2,6 +2,7 @@
 import { convert } from "@permitzip/bim-units";
 import { z } from "zod";
 import { canonicalBytes, payloadDigest } from "../authorship/canonical";
+import { assetEnvelopeHeight, assetEnvelopeSection, generateAssetEnvelope } from "./asset-envelope";
 
 const id = z.string().regex(/^[a-z][a-z0-9-]{0,47}$/);
 const name = z.string().trim().min(1).max(64).refine((value) => [...value].every((c) => c.charCodeAt(0) >= 32), "Labels cannot contain control characters.");
@@ -29,9 +30,19 @@ const datum = z.discriminatedUnion("mode", [
     controls: z.array(z.object({ id, local: point, sharedMm: point }).strict()).min(3).max(30),
   }).strict(),
 ]);
+const envelope = { id, label: name, outline: z.array(z.object({ x: id, y: id }).strict()).min(3).max(64), reference };
+const envelopes = z.array(z.discriminatedUnion("surface", [
+  z.object({ ...envelope, surface: z.literal("floor"), top: amount, thickness: amount.positive() }).strict(),
+  z.object({ ...envelope, surface: z.literal("flat_cover"), underside: amount, thickness: amount.positive() }).strict(),
+  z.object({ ...envelope, surface: z.literal("shed_cover"), underside: amount, thickness: amount.positive(),
+    grade: z.object({ axis: z.enum(["x", "y"]), toward: z.enum(["positive", "negative"]), rise: z.number().positive().max(1000) }).strict(),
+  }).strict(),
+  z.object({ ...envelope, surface: z.literal("multi_plane_cover"), why: name }).strict(),
+])).max(40).optional();
 const basisSchema = z.object({
   assetId: id, revision: id, name, unit: z.enum(["mm", "m", "in", "ft"]),
   datum, grid, zones: z.array(zone).min(1).max(200), members: z.array(member).max(800),
+  envelopes,
   sections: z.array(z.object({ id, axis: z.enum(["x", "y"]), station: id }).strict()).max(24),
 }).strict();
 
@@ -112,6 +123,7 @@ function frameOf(basis: z.output<typeof basisSchema>) {
 export function generateAssetBasis(input: unknown) {
   const basis = basisSchema.parse(input);
   unique(basis.zones, "zone"); unique(basis.members, "member"); unique(basis.sections, "section");
+  unique(basis.envelopes ?? [], "envelope");
   const frame = frameOf(basis), key = basis.assetId;
   const mm = (value: number) => rounded(convert(value, basis.unit, "mm"));
   const p = (x: number, y: number, z = 0): AssetBasisPoint => ({ x, y, z });
@@ -150,7 +162,15 @@ export function generateAssetBasis(input: unknown) {
       slope: runMm === 0 ? null : riseMm / runMm, section,
       reference: item.reference, geometry, body: geometry ? "specified" as const : "reference-line-only" as const };
   });
-  const extents = [...zones.flatMap(({ min, max }) => [min, max]), ...members.flatMap((m) => m.geometry?.verticesMm ?? [m.a, m.b])];
+  const envelopeCandidates = (basis.envelopes ?? []).map((spec) => generateAssetEnvelope(key, spec, lookup, mm));
+  const envelopeExtents = envelopeCandidates.flatMap((candidate) => {
+    const native = candidate.native;
+    return !native ? [] : candidate.outlineMm.flatMap((point) => {
+      const h = assetEnvelopeHeight(native, point);
+      return [p(point.x, point.y, h.bottomMm), p(point.x, point.y, h.topMm)];
+    });
+  });
+  const extents = [...zones.flatMap(({ min, max }) => [min, max]), ...members.flatMap((m) => m.geometry?.verticesMm ?? [m.a, m.b]), ...envelopeExtents];
   const bounds = {
     min: p(Math.min(planBounds.min.x, ...extents.map((v) => v.x)), Math.min(planBounds.min.y, ...extents.map((v) => v.y)), Math.min(...extents.map((v) => v.z))),
     max: p(Math.max(planBounds.max.x, ...extents.map((v) => v.x)), Math.max(planBounds.max.y, ...extents.map((v) => v.y)), Math.max(...extents.map((v) => v.z))),
@@ -159,6 +179,7 @@ export function generateAssetBasis(input: unknown) {
     const atMm = lookup(cut.axis, cut.station), along = cut.axis === "x" ? "y" : "x";
     return {
       id: `${key}-section-${cut.id}`, axis: cut.axis, atMm,
+      ...(envelopeCandidates.length ? { envelopeCuts: envelopeCandidates.flatMap((row) => assetEnvelopeSection(row, cut.axis, atMm)) } : {}),
       outlines: zones.filter((zone) => within(atMm, zone.min[cut.axis], zone.max[cut.axis])).map((zone) => ({
         zoneId: zone.id, leftMm: zone.min[along], rightMm: zone.max[along], floorMm: zone.min.z, topMm: zone.max.z,
       })),
@@ -175,7 +196,8 @@ export function generateAssetBasis(input: unknown) {
   });
   const body = { schema: "reusable-asset-basis/v1" as const, key, revision: basis.revision, name: basis.name,
     basisSha256: payloadDigest(canonicalBytes(basis)), sourceUnit: basis.unit, modelUnit: "mm" as const, frame, planBounds, bounds, grids, zones, members, sections,
-    provisional: [...zones, ...members].filter((item) => item.reference.state === "provisional").map(({ id, reference }) => ({ id, reference })),
+    ...(envelopeCandidates.length ? { envelopes: envelopeCandidates } : {}),
+    provisional: [...zones, ...members, ...envelopeCandidates].filter((item) => item.reference.state === "provisional").map(({ id, reference }) => ({ id, reference })),
     missingMemberSectionIds: members.filter((item) => item.section === null).map((item) => item.id),
   };
   return { ...body, sha256: payloadDigest(canonicalBytes(body)) };
@@ -188,7 +210,7 @@ export function compareAssetBases(previous: AssetDesignBasis, revised: AssetDesi
   const before = generateAssetBasis(previous), after = generateAssetBasis(revised);
   if (before.key !== after.key) throw new Error("To compare revisions, both design bases must identify the same asset.");
   if (before.revision === after.revision && before.basisSha256 !== after.basisSha256) throw new Error("Changed inputs need a distinct revision ID.");
-  const objects = (basis: GeneratedAssetBasis) => new Map([...basis.grids, ...basis.zones, ...basis.members, ...basis.sections].map((row) => [row.id, payloadDigest(canonicalBytes(row))]));
+  const objects = (basis: GeneratedAssetBasis) => new Map([...basis.grids, ...basis.zones, ...basis.members, ...basis.sections, ...(basis.envelopes ?? [])].map((row) => [row.id, payloadDigest(canonicalBytes(row))]));
   const old = objects(before), next = objects(after);
   return { previous: before.sha256, revised: after.sha256,
     frameChanged: payloadDigest(canonicalBytes(before.frame)) !== payloadDigest(canonicalBytes(after.frame)),
