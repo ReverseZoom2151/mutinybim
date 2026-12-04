@@ -766,6 +766,8 @@ export interface SourceReconciliation { readonly schema: "source-reconciliation/
 
 export interface OriginalVerificationScope { readonly projectId: string; readonly modelId: string; readonly documentId: string; readonly revision: string; readonly discipline: string; readonly scope: string; readonly original: { readonly digest: string; readonly bytes: number } }
 export interface OriginalVerificationPreview { readonly manifest: OriginalVerificationScope & { readonly schema: "original-verification/v1" }; readonly digest: string; readonly standing: "unverified_plan"; readonly sequence: readonly ["author_signature", "review_report", "independent_verifier_signature"] }
+export interface IssuedPackageScope { readonly series: string; readonly issueName: string; readonly issuer: string; readonly distribution: { readonly purpose: string; readonly recipientGroups: readonly string[] }; readonly supersedes?: { readonly slot: string; readonly receipt: string } }
+export interface IssuedPackageScopePreview { readonly scope: IssuedPackageScope; readonly slot: string; readonly standing: "scope_only_not_issued" }
 /** A quantity with its kind; build one with units.* (stored in SI). */
 export interface Measure { readonly kind: string; readonly value: number }
 export interface PlanPoint { readonly x: Measure; readonly y: Measure }

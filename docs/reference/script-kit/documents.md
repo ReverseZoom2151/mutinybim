@@ -71,6 +71,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`documents.reviewDrawingChange`](#documentsreviewdrawingchange): Compare two exact aligned drawing inputs and report changed vectors, affected native references and coverage.
 - [`documents.coordinatedOpenings`](#documentscoordinatedopenings): Reports current accepted openings from a supplied coordination register and its current exact inputs.
 - [`documents.coordinationRegisterImpact`](#documentscoordinationregisterimpact): Preview proposed source evidence against a coordination register.
+- [`documents.issuedPackageScope`](#documentsissuedpackagescope): Preview a proposed issue slot and distribution scope.
 - [`documents.originalVerification`](#documentsoriginalverification): Plan the original author signature, separate report and independent verifier signature for one exact original and scope.
 - [`documents.handoffScope`](#documentshandoffscope): Proposes exact sheet ids and source revision pins for a discipline-targeted package.
 - [`documents.reviewSources`](#documentsreviewsources): Creates a portable, unsigned clarification ledger from the native question and determinations in the slice plus exact source revisions.
@@ -1919,6 +1920,54 @@ export default defineScript({
     // Supply the saved register and its exact current and proposed inputs.
     ctx.report("Projected register and schedule impact", documents.coordinationRegisterImpact([], [], []));
     ctx.label("Read the prospective schedule without applying an edit");
+  },
+});
+```
+
+</details>
+
+## documents.issuedPackageScope
+
+Preview a proposed issue slot and distribution scope. To supersede one, provide the exact previous slot and receipt. This does not read or authenticate an archive, write a package, or send documents.
+
+```ts
+issuedPackageScope(scope: IssuedPackageScope): IssuedPackageScopePreview
+```
+
+Topics: prints, coordination, issue history, supersession, distribution
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/** Explore proposed archive scope. The local CLI checks the actual issued bytes and signatures. */
+import { defineScript, documents } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: { preview_sheet: { type: "boolean", label: "Preview the synthetic review sheet", default: true } },
+  run(ctx, { preview_sheet }) {
+    ctx.label("Review proposed slots for two synthetic issues");
+    const first = documents.issuedPackageScope({
+      series: "sample-coordination", issueName: "Coordination Issue R1", issuer: "sample-issuer",
+      distribution: { purpose: "Drawing review", recipientGroups: ["Project reviewers"] },
+    });
+    const successor = documents.issuedPackageScope({
+      ...first.scope, issueName: "Coordination Issue R2",
+      supersedes: { slot: first.slot, receipt: "sha256:" + "a".repeat(64) },
+    });
+    ctx.report("Proposed issue slots (synthetic, no signatures or packages)", { first, successor });
+    if (!preview_sheet) return;
+    ctx.note({ publicNote: "Draft example of how a successor points to the exact earlier receipt without changing it." });
+    const sheet = documents.sheet(ctx, { number: "G-153", name: "ISSUE HISTORY REVIEW", discipline: "general" });
+    ctx.edit({ type: "create_text_note", itemId: ctx.id("issue-history-note"), ownerId: sheet, at: { x: 41, y: 58 }, width: 650,
+      paragraphs: [
+        { runs: [{ text: "SYNTHETIC ISSUE HISTORY • UNISSUED PLAN", bold: true }] },
+        { runs: [{ text: `${first.slot} — ${first.scope.issueName}. ${successor.slot} — ${successor.scope.issueName}.` }] },
+        { runs: [{ text: "A new receipt points back to the original. Nobody signs or sends from this example." }] },
+      ],
+    });
   },
 });
 ```

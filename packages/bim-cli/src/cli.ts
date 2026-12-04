@@ -12,6 +12,7 @@ import { queryElements, summarizeModel, validationIssues } from "@permitzip/bim-
 import { CAD_COORDINATION_USAGE, runCadCoordinationCommand } from "./cad-coordination";
 import { COORDINATION_HANDOFF_USAGE, runCoordinationHandoff } from "./coordination-handoff";
 import { runCoordinationCli } from "./coordination";
+import { ISSUED_PACKAGE_HISTORY_USAGE, runIssuedPackageHistory } from "./issued-package-history";
 import { ModelFileError, modelFileText, modelIdForPath, parseModelFile } from "./model-file";
 
 /**
@@ -60,6 +61,7 @@ export const USAGE = `usage: mutiny <command> [options]   (add --json to any com
   coordinate frame <milestone.json> --sources <map.json> --date <YYYY-MM-DD> --confirm <sha256> --out <new-frame.glb> [--mode coordination|planned|observed]
   coordinate stages <milestone.json> --sources <map.json> --json
 ${COORDINATION_HANDOFF_USAGE}
+${ISSUED_PACKAGE_HISTORY_USAGE}
   cad coord help                                 review and replace drawings, record decisions, schedule accepted openings
   mcp <file> [mutinybim-mcp options: --http --port --approve --read-only --no-scripts --packs]
                                                 the tool server on this file; each saved change is written to it
@@ -412,6 +414,7 @@ export async function runMutiny(argv: readonly string[], io: MutinyIo): Promise<
     // The kernel carries no trade: duct, pipe and wire are first-party add-ons, installed before any model is read.
     installFirstPartyAddOns();
     if (command === "mcp") return await cmdMcp(io, rest);
+    if (command === "handoff" && rest[0] === "history") return await runIssuedPackageHistory(rest.slice(1), io);
     if (command === "handoff") return await runCoordinationHandoff(rest, io);
     if (command === "verification") return await (await import("./original-verification")).runOriginalVerification(rest, io);
     if (command === "cad" && rest[0] === "coord") {

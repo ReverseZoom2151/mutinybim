@@ -1498,6 +1498,13 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
     topics: ["coordination", "openings", "schedule", "review", "stale evidence"],
   },
   {
+    name: "documents.issuedPackageScope",
+    summary: "Preview a proposed issue slot and distribution scope. To supersede one, provide the exact previous slot and receipt. This does not read or authenticate an archive, write a package, or send documents.",
+    signature: "issuedPackageScope(scope: IssuedPackageScope): IssuedPackageScopePreview",
+    example: KIT_EXAMPLE_SOURCES["issued-package-history"]!,
+    topics: ["prints", "coordination", "issue history", "supersession", "distribution"],
+  },
+  {
     name: "documents.originalVerification",
     summary: "Plan the original author signature, separate report and independent verifier signature for one exact original and scope. This is an unsigned preview using supplied pins, not proof that a document is signed or a reviewer is qualified.",
     signature: "originalVerification(scope: OriginalVerificationScope): OriginalVerificationPreview",
