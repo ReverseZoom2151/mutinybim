@@ -6,6 +6,7 @@
 
 import { artifactExpectations, type ArtifactExpectation } from "./artifacts";
 import { outcomeExpectations, type OutcomeExpectation } from "./outcomes";
+import { recoveryExpectations, type RecoveryExpectation } from "./recovery";
 
 /** One line of the request set. Fields the runner doesn't read are carried as they are. */
 export interface BenchRequest {
@@ -25,6 +26,7 @@ export interface BenchRequest {
   readonly artifact_expectations?: readonly ArtifactExpectation[];
   readonly require_unchanged_model?: boolean;
   readonly outcome_expectations?: readonly OutcomeExpectation[];
+  readonly recovery_expectations?: readonly RecoveryExpectation[];
   readonly [field: string]: unknown;
 }
 
@@ -63,6 +65,8 @@ export function parseRequestSet(text: string): BenchRequest[] {
     catch (error) { throw new RequestSetError(`Line ${i + 1} has invalid artifact expectations: ${error instanceof Error ? error.message : String(error)}`); }
     try { outcomeExpectations(r.outcome_expectations); }
     catch (error) { throw new RequestSetError(`Line ${i + 1} has invalid outcome expectations: ${error instanceof Error ? error.message : String(error)}`); }
+    try { recoveryExpectations(r.recovery_expectations); }
+    catch (error) { throw new RequestSetError(`Line ${i + 1} has invalid recovery expectations: ${error instanceof Error ? error.message : String(error)}`); }
     if (r.require_unchanged_model !== undefined && typeof r.require_unchanged_model !== "boolean") {
       throw new RequestSetError(`Line ${i + 1}: require_unchanged_model must be true or false.`);
     }

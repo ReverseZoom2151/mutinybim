@@ -5,7 +5,9 @@ import { artifactExpectations, checkArtifacts } from "./artifacts";
 import { CHECKS_SCHEMA, counts, evaluateRun, noopGateProblems, referenceGateProblems, verdictOf, type CallFact, type CheckItem, type ModelInput, type RunChecks } from "./check";
 import { fingerprintModel } from "./fingerprint";
 import { checkOutcomes, outcomeExpectations } from "./outcomes";
+import { checkRecovery, recoveryExpectations } from "./recovery";
 import type { RunSummary } from "./run-one";
+import type { TraceEvent } from "./wire";
 
 /**
  * `check <run-id>`: the drafted checks of each run in a run folder,
@@ -15,13 +17,14 @@ import type { RunSummary } from "./run-one";
 
 type Event = Record<string, unknown>;
 
-function readEvents(file: string): Event[] {
+function readEvents(file: string): TraceEvent[] {
   if (!existsSync(file)) return [];
-  const out: Event[] = [];
+  const out: TraceEvent[] = [];
   for (const line of readFileSync(file, "utf8").split("\n")) {
     if (!line.trim()) continue;
     try {
-      out.push(JSON.parse(line) as Event);
+      const event: unknown = JSON.parse(line);
+      if (event && typeof event === "object" && "type" in event && typeof event.type === "string") out.push(event as TraceEvent);
     } catch {
       // A torn last line in an interrupted trace.
     }
@@ -104,7 +107,8 @@ export function checkRun(runDir: string, requestDir: string, options: CheckRunOp
       reason: !evidence ? "The before and after models were not both captured." : changed ? "The model or its saved revision changed." : "The saved revision and the full model fingerprint match.",
     } satisfies CheckItem);
   }
-  const items = [...modelItems, ...artifactItems, ...outcomes];
+  const transitions = checkRecovery(recoveryExpectations(request.recovery_expectations), events);
+  const items = [...modelItems, ...artifactItems, ...outcomes, ...transitions];
   const ordinaryVerdict = verdictOf(items);
   const requiredUnread = [...artifactItems, ...outcomes].some((item) => item.status === "unchecked") ||
     modelItems.some((item) => item.status === "unchecked" && (item.id === "model.unchanged" ||
