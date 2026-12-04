@@ -5,7 +5,7 @@ import {
   isFederationDate, prepareFederationMilestone, readFederationMilestone, sha256HexOf,
   type FederationFrameMode, type FederationMilestone,
 } from '@permitzip/bim-kernel'
-import { federationInspectionExample, inspectFederation, prepareFederationInspection, type PreparedFederationInspection } from '@permitzip/bim-lint'
+import { federatedServiceClearanceExample, federationInspectionExample, inspectFederation, prepareFederationInspection, type PreparedFederationInspection } from '@permitzip/bim-lint'
 import {
   Alert, AlertDescription, Badge, Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
   Field, Input, Label, NativeSelect,
@@ -54,6 +54,7 @@ export function FederationPlaybackDialog({ onClose }: { readonly onClose: () => 
   const [disciplineFilter, setDisciplineFilter] = useState<readonly string[] | undefined>()
   const [sectionMm, setSectionMm] = useState<number | undefined>()
   const [searchMm, setSearchMm] = useState('100')
+  const [linkedGeometry, setLinkedGeometry] = useState<'bounds' | 'pinned-solids'>('bounds')
   const [inspection, setInspection] = useState<{ readonly key: string; readonly report: ReturnType<typeof inspectFederation> } | null>(null)
   const candidate = milestones.find((milestone) => milestone.sha256 === activeId)
   const dates = useMemo(() => prepared ? federationPlaybackDates(prepared.milestone) : [], [prepared])
@@ -63,7 +64,7 @@ export function FederationPlaybackDialog({ onClose }: { readonly onClose: () => 
   const view = useMemo(() => prepared && isDay
     ? selectPlaybackFrame(prepared.frame, prepared.milestone, day, mode, disciplineFilter) : null, [prepared, day, isDay, mode, disciplineFilter])
   const disciplines = [...new Set(prepared?.frame.sources.map((row) => row.discipline) ?? [])]
-  const inspectionKey = JSON.stringify([prepared?.frame.milestoneSha256, day, mode, disciplineFilter, searchMm])
+  const inspectionKey = JSON.stringify([prepared?.frame.milestoneSha256, day, mode, disciplineFilter, searchMm, linkedGeometry])
   const currentInspection = inspection?.key === inspectionKey ? inspection.report : null
   const byMember = new Map(currentInspection?.coverage.map((row) => [row.memberId, row]))
   const bounds = prepared?.frame.scene.boundsMm
@@ -86,6 +87,7 @@ export function FederationPlaybackDialog({ onClose }: { readonly onClose: () => 
     setDisciplineFilter(undefined)
     setSectionMm(undefined)
     setInspection(null)
+    setLinkedGeometry('bounds')
   }
 
   async function loadMilestones(files: readonly File[]) {
@@ -161,12 +163,12 @@ export function FederationPlaybackDialog({ onClose }: { readonly onClose: () => 
     } finally { setBusy(false) }
   }
 
-  async function loadSample() {
+  async function loadSample(service = false) {
     setBusy(true)
     setError(null)
     reset()
     try {
-      const fixture = federationInspectionExample()
+      const fixture = service ? federatedServiceClearanceExample() : federationInspectionExample()
       const files = new Map(fixture.snapshots.map(({ nativeJson }) => {
         const bytes = new TextEncoder().encode(nativeJson)
         return [sha256HexOf(bytes), bytes] as const
@@ -180,6 +182,8 @@ export function FederationPlaybackDialog({ onClose }: { readonly onClose: () => 
       setActiveId(fixture.milestone.sha256)
       setDay(fixture.milestone.plan.reviewedOn)
       setMode('coordination')
+      setSearchMm(service ? '50' : '100')
+      setLinkedGeometry(service ? 'pinned-solids' : 'bounds')
       setPrepared(local)
     } catch (failure) {
       report(failure)
@@ -191,7 +195,7 @@ export function FederationPlaybackDialog({ onClose }: { readonly onClose: () => 
     setError(null)
     try {
       if (!searchMm.trim()) throw new Error('Enter the geometric candidate search distance in millimetres.')
-      setInspection({ key: inspectionKey, report: inspectFederation(prepared, { day, mode, disciplines: disciplineFilter, searchMm: Number(searchMm) }) })
+      setInspection({ key: inspectionKey, report: inspectFederation(prepared, { day, mode, disciplines: disciplineFilter, searchMm: Number(searchMm), linkedGeometry }) })
     } catch (failure) { report(failure) }
   }
 
@@ -222,7 +226,10 @@ export function FederationPlaybackDialog({ onClose }: { readonly onClose: () => 
               }} />
           </Field>
         </div>
-        <div><Button variant="outline" disabled={busy} onClick={() => void loadSample()}>Load shifted discipline sample</Button></div>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="outline" disabled={busy} onClick={() => void loadSample()}>Load shifted discipline sample</Button>
+          <Button variant="outline" disabled={busy} onClick={() => void loadSample(true)}>Load service clearance sample</Button>
+        </div>
         {error && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
         {candidate && <>
           <div className="flex flex-wrap items-end gap-3">
@@ -303,9 +310,17 @@ export function FederationPlaybackDialog({ onClose }: { readonly onClose: () => 
               <Label htmlFor="federation-search">Search distance, mm</Label>
               <Input id="federation-search" type="number" min={0} max={1000} value={searchMm} onChange={(event) => setSearchMm(event.target.value)} />
             </Field>
+            <Field>
+              <Label htmlFor="federation-linked-geometry">Linked geometry</Label>
+              <NativeSelect id="federation-linked-geometry" value={linkedGeometry} onChange={(event) =>
+                setLinkedGeometry(event.target.value === 'pinned-solids' ? 'pinned-solids' : 'bounds')}>
+                <option value="bounds">Use linked bounds only</option>
+                <option value="pinned-solids">Measure supported pinned native solids</option>
+              </NativeSelect>
+            </Field>
             <Button disabled={!view || busy} onClick={runInspection}>Inspect cross-source candidates</Button>
           </div>
-          <p className="text-xs text-(--mutiny-muted)">Search checks whole selected bodies. The visual section does not cut the check. Search distance is not a required clearance.</p>
+          <p className="text-xs text-(--mutiny-muted)">Search checks whole selected bodies. The visual section does not cut the check. Search distance is not a required clearance. Measuring a pinned linked body does not change its review status.</p>
           {currentInspection && <div className="space-y-2" aria-label="Cross-source inspection">
             <Alert><AlertDescription>{currentInspection.counts.candidates} cross-source candidates. {currentInspection.counts.missing} selected references without measurable solids, {currentInspection.counts.approximateBodies} bounds-only bodies and {currentInspection.counts.excluded} excluded members. No clearance established.</AlertDescription></Alert>
             <ul className="max-h-44 space-y-1 overflow-auto text-xs">

@@ -21,6 +21,12 @@ export interface KitExample {
 export const KIT_EXAMPLES_PATH = "packages/bim-script/examples";
 
 const ABOUT: readonly Omit<KitExample, "source">[] = [
+  {
+    name: "federated-service-clearance",
+    title: "Check service geometry against a pinned linked model",
+    builds: "Compares separate synthetic native wall and duct models in a common frame. Reports exact overlap, a positive gap, bounds-only evidence and a missing source. Only the optional review note is an edit.",
+    topics: ["federation", "coordination", "clearance", "duct", "sha256", "linked model"],
+  },
   { name: "federated-clash-review", title: "Federated discipline clash review",
     builds: "Reads shifted native discipline models at a saved milestone. Reports a measured overlap, a measured gap, and explicit bounds-only and missing coverage.",
     topics: ["federation", "clash", "coverage", "milestone", "discipline", "coordination"] },

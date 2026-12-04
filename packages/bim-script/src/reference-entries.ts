@@ -1471,9 +1471,9 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
   },
   {
     name: "documents.federationInspection",
-    summary: "Inspects bounded cross-source geometry from an exact milestone and supplied native snapshots. Measures supported native solid overlap and gaps, separates bounds-only candidates, and reports missing, linked and excluded coverage. It never certifies clearance or edits the sources.",
-    signature: "federationInspection(input: { readonly example: 'shifted-disciplines' } | { readonly milestone: unknown; readonly snapshots: readonly { readonly sourceId: string; readonly nativeJson: string }[]; readonly options: { readonly day: string; readonly mode: 'coordination' | 'planned' | 'observed'; readonly disciplines?: readonly string[]; readonly search: Measure } }): { readonly counts: { readonly candidates: number; readonly missing: number }; readonly coverage: readonly object[]; readonly candidates: readonly object[]; readonly clearanceEstablished: false }",
-    example: KIT_EXAMPLE_SOURCES["federated-clash-review"]!,
+    summary: "Inspects geometry from an exact milestone and supplied native snapshots. Measures supported native overlap and gaps, separates bounds-only candidates, and reports missing or excluded coverage. Choose pinned-solids explicitly to measure supported linked native bodies without changing their review state. It never certifies clearance or edits sources.",
+    signature: "federationInspection(input: { readonly example: 'shifted-disciplines' | 'linked-service-clearance' } | { readonly milestone: unknown; readonly snapshots: readonly { readonly sourceId: string; readonly nativeJson: string }[]; readonly options: { readonly day: string; readonly mode: 'coordination' | 'planned' | 'observed'; readonly disciplines?: readonly string[]; readonly search: Measure; readonly linkedGeometry?: 'bounds' | 'pinned-solids' } }): { readonly counts: { readonly candidates: number; readonly missing: number }; readonly sources: readonly object[]; readonly coverage: readonly object[]; readonly candidates: readonly object[]; readonly clearanceEstablished: false }",
+    example: KIT_EXAMPLE_SOURCES["federated-service-clearance"]!,
     topics: ["federation", "geometry", "coverage", "clashes", "milestone", "coordination"],
   },
   {
