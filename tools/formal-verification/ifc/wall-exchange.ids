@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ids xmlns="http://standards.buildingsmart.org/IDS">
+  <info><title>Synthetic wall exchange profile</title></info>
+  <specifications>
+    <specification name="Authored synthetic wall exchange" identifier="synthetic-wall-exchange" ifcVersion="IFC4X3_ADD2">
+      <applicability minOccurs="1" maxOccurs="unbounded">
+        <entity><name><simpleValue>IFCWALL</simpleValue></name></entity>
+      </applicability>
+      <requirements>
+        <entity>
+          <name><simpleValue>IFCWALL</simpleValue></name>
+          <predefinedType><simpleValue>STANDARD</simpleValue></predefinedType>
+        </entity>
+        <classification cardinality="required">
+          <value><simpleValue>WALL-01</simpleValue></value>
+          <system><simpleValue>Synthetic exchange classes</simpleValue></system>
+        </classification>
+        <property dataType="IFCBOOLEAN" cardinality="required">
+          <propertySet><simpleValue>Pset_WallCommon</simpleValue></propertySet>
+          <baseName><simpleValue>IsExternal</simpleValue></baseName>
+        </property>
+        <material cardinality="required">
+          <value><simpleValue>Synthetic wall board</simpleValue></value>
+        </material>
+      </requirements>
+    </specification>
+  </specifications>
+</ids>
