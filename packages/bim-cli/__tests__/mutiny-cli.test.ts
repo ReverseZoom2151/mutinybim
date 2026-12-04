@@ -244,6 +244,30 @@ describe("mutiny export ifc and render sheet", () => {
     expect(readFileSync(at("office.ifc"), "utf8")).toContain("2026-12-01T00:00:00");
   });
 
+  it("previews an IFC import and writes converted elements only on apply", async () => {
+    const source = at("round-trip.ifc");
+    const file = at("imported.model.json");
+    expect((await mutiny("export", "ifc", at("office.model.json"), "--out", source)).code).toBe(0);
+    expect((await mutiny("new", file)).code).toBe(0);
+    const before = readFileSync(file, "utf8");
+    const args = ["import", "ifc", source, "--into", file, "--json"];
+    const preview = await mutiny(...args);
+    expect(preview.code).toBe(0);
+    expect(json(preview)).toMatchObject({ status: "previewed", records: expect.any(Number) });
+    expect(readFileSync(file, "utf8")).toBe(before);
+    expect(existsSync(`${file}.bak`)).toBe(false);
+    const applied = await mutiny(...args, "--apply");
+    expect(applied.code).toBe(0);
+    expect(json(applied)).toMatchObject({ status: "saved", records: json(preview).records });
+    expect(kinds(modelAt(file)).filter((kind) => kind === "wall")).toHaveLength(12);
+    expect(readFileSync(`${file}.bak`, "utf8")).toBe(before);
+    const saved = readFileSync(file, "utf8");
+    const replay = await mutiny(...args, "--apply");
+    expect(replay.code).toBe(0);
+    expect(json(replay)).toMatchObject({ status: "unchanged", records: 0 });
+    expect(readFileSync(file, "utf8")).toBe(saved);
+  }, 60_000);
+
   it("renders a sheet, by number or id, to SVG, PNG and PDF", async () => {
     expect((await mutiny("render", "sheet", "A-101", "--model", at("office.model.json"), "--out", at("a101.svg"))).code).toBe(0);
     expect(readFileSync(at("a101.svg"), "utf8")).toMatch(/^<svg[\s\S]*A-101[\s\S]*<\/svg>\s*$/);
