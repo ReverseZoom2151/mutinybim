@@ -76,6 +76,14 @@ node tools/formal-verification/run-tier.mjs --replay /path/to/review-run/run.jso
 
 - **Quick** runs the Node packet, attestation and runner tests without extra dependencies.
 - **Review** also creates an evidence packet and reads it back through the report tool. This is the command to run for an optional review check and attach its complete output directory.
-- **Deep** adds the pinned Alloy/SAT4J checks. Supply the matching Alloy release jar for both a new run and a replay. The project does not download tools, schedule jobs or change required checks here.
+- **Deep** adds the pinned Alloy/SAT4J checks. Supply the matching Alloy release jar for both a new local run and a replay. The local runner does not download tools or change required checks.
 
 Use a clean tracked checkout. `run.json` pins the Git revision and tree, exact bytes of every tracked formal-tool input, Node/V8/platform, and for deep runs the Alloy jar digest and Java version. It records each executed job with its log digest. Replay checks those pins and the old job logs before running the same fixed tier again in a new directory. It compares test counts, job outcomes and reported claim statuses, not elapsed times or byte-identical solver witness ordering. It never uses a command from a receipt. A failed or unavailable job stops the run and cannot be reported as a successful tier.
+
+### Optional GitHub Actions runs
+
+- **Run once.** From Actions, select **Formal verification (opt-in)**, select a ref and tier, and run it. The default is Review. This workflow must exist on the repository's default branch before it can be dispatched there.
+- **Review a pull request.** Apply the `formal-verification` label to run Review on the PR's test merge. Updates to a labeled PR refresh the review. Unlabeled PRs do not get a verification runner. Normal fork and Actions approvals still apply.
+- **Schedule Deep.** An administrator can set the repository Actions variable `FORMAL_VERIFICATION_DEEP_SCHEDULE` to `true` to run Deep on Mondays at 04:37 UTC on the default branch. Unset the variable to stop allocating scheduled runners. This change does not set that variable or require any new status check.
+
+The opt-in job uploads the same `run.json` and supporting evidence used locally. Its receipt pins the actual checkout, including the test-merge revision on PRs. Replaying a receipt requires that Git tree and its recorded runtime, not merely a branch name. Use the `run.json` outcome rather than the presence of an upload as the pass indicator.
