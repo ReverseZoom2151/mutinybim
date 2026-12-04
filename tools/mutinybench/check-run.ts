@@ -2,7 +2,9 @@ import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { effectiveAttribution } from "./attribution";
 import { artifactExpectations, checkArtifacts } from "./artifacts";
-import { CHECKS_SCHEMA, counts, evaluateRun, noopGateProblems, referenceGateProblems, verdictOf, type CallFact, type CheckItem, type RunChecks } from "./check";
+import { CHECKS_SCHEMA, counts, evaluateRun, noopGateProblems, referenceGateProblems, verdictOf, type CallFact, type CheckItem, type ModelInput, type RunChecks } from "./check";
+import { fingerprintModel } from "./fingerprint";
+import { checkOutcomes, outcomeExpectations } from "./outcomes";
 import type { RunSummary } from "./run-one";
 
 /**
@@ -71,11 +73,22 @@ export function checkRun(runDir: string, requestDir: string, options: CheckRunOp
   const model = String(request.model ?? summary.request.model);
   const setup = request.setup_script ?? summary.request.setup_script;
   const baseFile = path.join(runDir, "_models", `${setup ? `${model}+setup-${summary.request_id}` : model}.model.json`);
+  const base = readJson(baseFile) as ModelInput | null;
+  const after = readJson(path.join(requestDir, "model-after.json")) as ModelInput | null;
+  const pinned = (snapshot: ModelInput | null, fingerprint: string | null, revision: number | undefined): ModelInput | null => {
+    if (!snapshot || !fingerprint || revision === undefined) return null;
+    const observed = fingerprintModel(snapshot);
+    return observed.model_fp === fingerprint && observed.revision === revision ? snapshot : null;
+  };
+  const configuredOutcomes = outcomeExpectations(request.outcome_expectations);
+  const outcomes = configuredOutcomes.length
+    ? checkOutcomes(configuredOutcomes, pinned(base, summary.model.before_fp, summary.model.diff?.revision[0]), pinned(after, summary.model.after_fp, summary.model.diff?.revision[1]))
+    : [];
   const artifactItems = checkArtifacts(requestDir, artifactExpectations(request.artifact_expectations), summary.artifacts);
   const modelItems = evaluateRun({
     request,
-    base: readJson(baseFile) as never,
-    after: readJson(path.join(requestDir, "model-after.json")) as never,
+    base,
+    after,
     diff: summary.model.diff,
     calls: callFacts(events),
     reply: summary.reply.text,
@@ -91,9 +104,9 @@ export function checkRun(runDir: string, requestDir: string, options: CheckRunOp
       reason: !evidence ? "The before and after models were not both captured." : changed ? "The model or its saved revision changed." : "The saved revision and the full model fingerprint match.",
     } satisfies CheckItem);
   }
-  const items = [...modelItems, ...artifactItems];
+  const items = [...modelItems, ...artifactItems, ...outcomes];
   const ordinaryVerdict = verdictOf(items);
-  const requiredUnread = artifactItems.some((item) => item.status === "unchecked") ||
+  const requiredUnread = [...artifactItems, ...outcomes].some((item) => item.status === "unchecked") ||
     modelItems.some((item) => item.status === "unchecked" && (item.id === "model.unchanged" ||
       (artifactItems.length > 0 && item.group === "nothing_else_changed")));
   return {
