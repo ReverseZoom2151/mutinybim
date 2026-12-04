@@ -1477,6 +1477,13 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
     topics: ["cad", "dxf", "pdf", "shared coordinates", "control points", "review"],
   },
   {
+    name: "documents.inspectDrawingBundle",
+    summary: "Review supplied drawing bytes in their package-relative slots. Reports exact missing and cyclic references, fonts, images, plot styles and separate PDF fallback coverage, without writing the files.",
+    signature: "inspectDrawingBundle(manifest: unknown, supplied: readonly { readonly path: string; readonly encoding: 'utf8' | 'base64'; readonly content: string }[]): { readonly pinned: false; readonly receipt: string; readonly cadCoverage: string; readonly dependencies: readonly { readonly from: string; readonly expectedSlot: string | null; readonly pinnedSlot: string | null; readonly state: string }[]; readonly fallbackPdfs: readonly { readonly path: string; readonly digest: string }[] }",
+    example: KIT_EXAMPLE_SOURCES["drawing-bundle-review"]!,
+    topics: ["cad", "drawing bundle", "xref", "drawing dependency", "font", "plot style"],
+  },
+  {
     name: "documents.reviewDrawingChange",
     summary: "Compare two exact aligned drawing inputs and report changed vectors, affected native references and coverage. Use approved local host pins. The script does not replace the underlay.",
     signature: "reviewDrawingChange(before: unknown, after: unknown, options: { gridMm: number; targets?: readonly unknown[] }): { readonly review: { readonly id: string; readonly changes: readonly object[] }; readonly coverage: object }",

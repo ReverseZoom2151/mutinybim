@@ -276,6 +276,7 @@ describe("createShowcaseDemoModel", () => {
       "P-103",
       "P-501",
       "Q-208",
+      "Q-209",
       "S-101",
       "S-102",
       "S-201",
@@ -297,7 +298,7 @@ describe("createShowcaseDemoModel", () => {
       const scene = buildSheetSceneFor(model, sh.id, { projectName: "MutinyBIM Showcase" });
       if (sh.number === "E-001") {
         expect(scene.textBlocks?.length ?? 0).toBeGreaterThanOrEqual(2);
-      } else if (sh.number !== "Q-208") {
+      } else if (!["Q-208", "Q-209"].includes(sh.number)) {
         expect(scene.primitives.length).toBeGreaterThan(200);
       }
       const svg = sceneToSvg(scene);
@@ -307,6 +308,11 @@ describe("createShowcaseDemoModel", () => {
         const plainSvg = svg.replace(/\u00a0/g, " ");
         expect(plainSvg).toContain("DRAWING COORDINATION");
         expect(plainSvg).toContain("A planned finish never implies a site observation.");
+      }
+      if (sh.number === "Q-209") {
+        const plainSvg = svg.replace(/\u00a0/g, " ");
+        expect(plainSvg).toContain("refs/details/joists.dxf");
+        expect(plainSvg).toContain("does not repair CAD coverage");
       }
       if (sh.number === "C-100") {
         const plainSvg = svg.replace(/\u00a0/g, " ");

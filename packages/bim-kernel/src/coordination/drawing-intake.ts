@@ -122,7 +122,7 @@ function polylinePoints(row: readonly Pair[]): SitePoint[] | null {
   return x === undefined && points.length >= 2 && count === points.length ? points : null;
 }
 
-function readDxf(bytes: Uint8Array) {
+function readDxfPairs(bytes: Uint8Array): readonly Pair[] {
   let text: string;
   try { text = new TextDecoder("utf-8", { fatal: true }).decode(bytes); }
   catch { throw new Error("This DXF is not supported UTF-8/ASCII text. Export a text DXF or a vector PDF."); }
@@ -136,6 +136,60 @@ function readDxf(bytes: Uint8Array) {
     pairs.push({ code: Number(raw), value: lines[i + 1]!.trim() });
   }
   if (pairs.at(-1)?.code !== 0 || pairs.at(-1)?.value !== "EOF") throw new Error("DXF has no closing EOF record.");
+  return pairs;
+}
+
+export interface DeclaredDrawingDependency {
+  readonly kind: "xref" | "image" | "font" | "plot-style";
+  readonly label: string;
+  readonly path: string;
+}
+
+/** Report text DXF declarations only. Do not look up installed fonts, printers or external files. */
+export function declaredDxfDependencies(bytes: Uint8Array): readonly DeclaredDrawingDependency[] {
+  const pairs = readDxfPairs(bytes);
+  const found = new Map<string, DeclaredDrawingDependency>();
+  const add = (kind: DeclaredDrawingDependency["kind"], label: string, path: string) => {
+    found.set(JSON.stringify([kind, label, path]), { kind, label, path });
+    if (found.size > 2000) throw new Error("DXF dependency declarations exceed the inspection limit.");
+  };
+  let section = "", validSection = false;
+  for (let i = 0; i < pairs.length;) {
+    const first = pairs[i]!;
+    if (first.code !== 0) { i++; continue; }
+    let end = i + 1;
+    while (end < pairs.length && pairs[end]!.code !== 0) end++;
+    const row = pairs.slice(i + 1, end), kind = first.value;
+    i = end;
+    if (kind === "SECTION") {
+      section = valueOf(row, 2) ?? "";
+      validSection ||= section === "ENTITIES" || section === "BLOCKS" || section === "TABLES" || section === "OBJECTS";
+    } else if (kind === "ENDSEC") section = "";
+    else if (section === "BLOCKS" && kind === "BLOCK" && (Number(valueOf(row, 70) ?? 0) & 12)) {
+      add("xref", valueOf(row, 2) || "Unnamed reference", valueOf(row, 1) ?? "");
+    } else if (section === "TABLES" && kind === "STYLE") {
+      for (const code of [3, 4]) {
+        const path = valueOf(row, code);
+        if (path) add("font", valueOf(row, 2) || "Unnamed text style", path);
+      }
+    } else if (section === "OBJECTS" && kind === "IMAGEDEF") {
+      const path = valueOf(row, 1) ?? "";
+      add("image", valueOf(row, 5) || "Unnamed image", path);
+    } else if (section === "OBJECTS" && (kind === "PLOTSETTINGS" || kind === "LAYOUT")) {
+      const at = row.findIndex((pair) => pair.code === 100 && pair.value === "AcDbPlotSettings");
+      const rest = at >= 0 ? row.slice(at + 1) : kind === "PLOTSETTINGS" ? row : [];
+      const next = rest.findIndex((pair) => pair.code === 100);
+      const plot = next < 0 ? rest : rest.slice(0, next);
+      const path = valueOf(plot, 7);
+      if (path && !/^none$/i.test(path)) add("plot-style", valueOf(plot, 1) || "Plot settings", path);
+    }
+  }
+  if (!validSection) throw new Error("Text DXF has no inspectable drawing sections.");
+  return [...found.values()].sort((a, b) => byText(a.kind, b.kind) || byText(a.path, b.path) || byText(a.label, b.label));
+}
+
+function readDxf(bytes: Uint8Array) {
+  const pairs = readDxfPairs(bytes);
   let units: DrawingSourceUnit | null = null, section = "", ordinal = 0, pointCount = 0;
   let entitiesFound = false;
   const parsedFeatures: (FeatureInput & { readonly ordinal: number })[] = [];
