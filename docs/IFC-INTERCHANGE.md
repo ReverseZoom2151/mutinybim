@@ -38,3 +38,32 @@ python tools/ifc-interchange/review_services_site_ifc.py ./exchange-proof/servic
 ```
 
 Independent readback checks the elevated duct offset, the heating-water pipe bend, a buried storm pipe and two nonlevel terrain faces. It verifies stable products, classes, paths, units, ports, junction directions, section sizes, and the distinct survey transform. The strict target writes one slot in `IfcCartesianPointList3D` where IFC4.3 writes two. This exercise does not cover grading calculations, drainage capacity, all routed designs or IFC acceptance by an external benchmark. [buildingSMART IFC schema releases](https://technical.buildingsmart.org/standards/ifc/ifc-schema-specifications/)
+
+## Data hall pathways
+
+The bounded IFC4 writer can also preserve level tray and busway coordination
+envelopes from the native data-hall layout once the native route profile is
+available. It keeps two separate systems and product classes: open data tray
+uses `IfcCableCarrierSegment.CABLETRAYSEGMENT` and an open U-section, while
+busway uses `IfcCableSegment.BUSBARSEGMENT` and the authored enclosed
+rectangular envelope. The busway bend is explicitly a user-defined
+coordination envelope. Practical path support is straight runs and the same
+native two-port bends. Internal ports must sit on their actual native cut
+faces, coincide and face in opposite directions. Width, height and any open
+wall thickness are recorded on the IFC4 ports in `MutinyBIM_PortProfile`.
+
+The same example exports separate chilled-water supply and return paths and
+does not infer electrical capacity, conductor counts, catalogue fittings,
+clearance, installation specs or native re-import behavior.
+
+```sh
+npm run example -- data-hall-route-review --out ./exchange-proof
+node packages/bim-cli/bin/mutiny.mjs export ifc ./exchange-proof/data-hall-route-review.model.json --out ./exchange-proof/hall-ifc4.ifc --schema IFC4 --time 2026-12-05T00:00:00Z
+node packages/bim-cli/bin/mutiny.mjs export ifc ./exchange-proof/data-hall-route-review.model.json --out ./exchange-proof/hall-ifc43.ifc --time 2026-12-05T00:00:00Z
+python -B tools/ifc-interchange/review_data_hall_ifc.py ./exchange-proof/hall-ifc4.ifc --compare ./exchange-proof/hall-ifc43.ifc --negative-controls
+```
+
+The independent reader verifies the exact schemas and EXPRESS, length
+units, storey and member identity, 24 ports,
+eight joints at the cut faces, and the difference in tessellated section
+volumes. It rejects a parseable file with a missing link or reclassified tray.
