@@ -2110,7 +2110,7 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_SCHEMA>(opts: I
   // Only fittings that are in the file: one whose writer failed was taken back with its covering.
   const shapeless = [...shapelessInsulation].filter((id) => guids.byRecord[id] !== undefined).length;
   if (shapeless > 0) warn(`Insulation on ${shapeless} fitting${shapeless === 1 ? " is" : "s is"} in the file with its thickness and material but no shape: a shape around a fitting isn't written yet.`);
-  if (schema === IFC4_SCHEMA) assertIfc4Graph(model, g, warnings, guids.byRecord);
+  if (schema === IFC4_SCHEMA) assertIfc4Graph(model, g, warnings, guids.byRecord, ports);
   const text = serializeStep(
     {
       description: [schema === IFC4_SCHEMA ? "MutinyBIM bounded IFC4 subset" : "ViewDefinition [ReferenceView]"],

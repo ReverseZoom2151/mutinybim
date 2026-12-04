@@ -5,7 +5,7 @@ import { buildSheetSceneFor, canonicalJson, elementValues, sceneToSvg, type Elem
 import { RULESETS, type Ruleset } from "@permitzip/bim-lint";
 import { renderScriptRequests } from "@permitzip/bim-mcp";
 import { runExample, runScriptThroughCoreTools, type CoreToolRun } from "@permitzip/bim-mcp/examples";
-import { parseArgs as parseMcpArgs, startCli, starterModel, startInMemoryModelServer, type LocalPacksFactory } from "@permitzip/bim-mcp/local";
+import { parseArgs as parseMcpArgs, startCli, prepareLocalPartGeometry, starterModel, startInMemoryModelServer, type LocalPacksFactory } from "@permitzip/bim-mcp/local";
 import { evaluateClashReport, KIT_EXAMPLES, kitExample } from "@permitzip/bim-script";
 import { renderSheetPdf } from "@permitzip/bim-sheets";
 import { queryElements, summarizeModel, validationIssues } from "@permitzip/bim-sync";
@@ -304,9 +304,12 @@ async function cmdExport(io: MutinyIo, p: Parsed, out: Out): Promise<number> {
   const target = p.named.get("out");
   if (!target) throw new UsageError("Give --out <file.ifc>.");
   const schema = p.named.get("schema")?.toUpperCase() ?? IFC_SCHEMA;
-  if (schema !== IFC_SCHEMA && schema !== IFC4_SCHEMA) throw new UsageError("--schema takes IFC4X3_ADD2 or IFC4 (bounded architecture, services and site).");
+  if (schema !== IFC_SCHEMA && schema !== IFC4_SCHEMA) throw new UsageError("--schema takes IFC4X3_ADD2 or IFC4 (bounded architecture, services, equipment and site).");
   const model = await readModel(io, file);
   const fileName = target.split(/[\\/]/).pop() ?? target;
+  if (schema === IFC4_SCHEMA && Object.values(model.elements).some((element) => element.kind === "part")) {
+    await prepareLocalPartGeometry(model);
+  }
   const writeIfc = schema === IFC4_SCHEMA ? exportIfc4 : exportIfc;
   const result = writeIfc({ model, project: { id: model.modelId, name: p.named.get("name") ?? model.modelId }, timeStamp: p.named.get("time") ?? (io.now ? io.now() : new Date().toISOString()), fileName });
   await io.writeFile(target, result.bytes);

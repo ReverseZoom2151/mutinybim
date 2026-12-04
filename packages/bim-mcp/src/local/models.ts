@@ -1,4 +1,4 @@
-import type { Interest } from "@permitzip/bim-kernel";
+import type { Interest, ModelState } from "@permitzip/bim-kernel";
 import { AgentSession, agentActor } from "@permitzip/bim-sync";
 import { editResultBody, explain, failure, text } from "../answers";
 import { editIdempotencyKey, type ResolveBimCaller } from "../caller";
@@ -27,9 +27,10 @@ export const LOCAL_AGENT_NAME = "Local agent";
 
 export const READ_ONLY_REFUSAL = "This tool server is read-only (--read-only), so nothing was changed. Restart it without --read-only to edit.";
 
-async function defaultPartGeometry(session: AgentSession): Promise<void> {
+/** Prepare the existing solid engine for a local model, without creating an editor session. */
+export async function prepareLocalPartGeometry(model: ModelState): Promise<void> {
   const geometry = await import("@permitzip/bim-editor/contracts/bim/part-geometry");
-  if (geometry.hasModeledParts(session.model())) await geometry.initPartGeometry();
+  if (geometry.hasModeledParts(model)) await geometry.initPartGeometry();
 }
 
 /**
@@ -39,7 +40,7 @@ async function defaultPartGeometry(session: AgentSession): Promise<void> {
  * read-only server refuses edits before any model server contact.
  */
 export function localModelAccess(options: LocalModelAccessOptions): ModelAccess {
-  const partGeometry = options.partGeometry ?? defaultPartGeometry;
+  const partGeometry = options.partGeometry ?? ((session) => prepareLocalPartGeometry(session.model()));
   const agentName = options.agentName ?? LOCAL_AGENT_NAME;
   const session = async <T>(modelId: string, interest: Interest | undefined, work: (s: AgentSession) => Promise<T>): Promise<T> => {
     options.server.assertModel?.(modelId);
@@ -85,7 +86,7 @@ export function localModelAccess(options: LocalModelAccessOptions): ModelAccess 
  * read-only server refuses a write before any model server contact.
  */
 export function localCaller(options: LocalModelAccessOptions): ResolveBimCaller {
-  const partGeometry = options.partGeometry ?? defaultPartGeometry;
+  const partGeometry = options.partGeometry ?? ((session) => prepareLocalPartGeometry(session.model()));
   const agentName = options.agentName ?? LOCAL_AGENT_NAME;
   return async (extra, projectId, write) => {
     if (write && options.readOnly) throw new Error(READ_ONLY_REFUSAL);

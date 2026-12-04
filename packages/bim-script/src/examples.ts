@@ -22,6 +22,12 @@ export const KIT_EXAMPLES_PATH = "packages/bim-script/examples";
 
 const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
+    name: "ifc-interchange-equipment",
+    title: "Native connected equipment for bounded IFC4",
+    builds: "Places four modeled air devices on two levels with mounted world port poses, a duct with two native connections, and one direct cross-storey equipment joint.",
+    topics: ["IFC4", "interchange", "equipment", "ports", "native routing"],
+  },
+  {
     name: "ifc-interchange-services-site",
     title: "Native service and site IFC exchange witness",
     builds: "An authored duct offset, a copper pipe bend, a buried storm pipe, and a sloping terrain TIN on an explicitly surveyed synthetic site.",
