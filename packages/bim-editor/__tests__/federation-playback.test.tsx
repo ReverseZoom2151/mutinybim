@@ -51,8 +51,8 @@ function sample() {
     activities: [{ id: 'shell-install', title: 'Shell install', memberIds: ['shell'], start: '2027-01-01', finish: '2027-01-04' }],
     observations: [{ memberId: 'core', date: '2027-01-07', state: 'in-progress', evidenceRef: 'site-note-17' }],
   }
-  const first = prepareFederationMilestone(plan)
-  const second = prepareFederationMilestone({ ...plan, milestoneId: 'coordinated', reviewedOn: '2027-01-19',
+  const first = prepareFederationMilestone({ ...plan, milestoneId: 'rough' })
+  const second = prepareFederationMilestone({ ...plan, milestoneId: 'coordinated',
     members: plan.members.map((member) => member.id === 'core' ? { ...member, state: 'reviewed', reviewRef: 'structure-review-3' } : member) }, first)
   return { snapshots, first, second, receipts: [file('a.json', JSON.stringify(first)), file('b.json', JSON.stringify(second))] }
 }
@@ -76,7 +76,7 @@ describe('local coordination playback', () => {
     choose('Pinned model snapshots', f.snapshots)
     expect(await screen.findAllByText(/exact bytes loaded/)).toHaveLength(2)
     fireEvent.click(screen.getByRole('button', { name: 'Prepare local view' }))
-    expect(await screen.findByText('2 visible meshes on 2027-01-19')).toBeInTheDocument()
+    expect(await screen.findByText('2 visible meshes on 2027-01-18')).toBeInTheDocument()
     const shell = screen.getByRole('row', { name: /shell.*arch/ })
     expect(within(shell).getByText('Due by date')).toBeInTheDocument()
     expect(within(shell).getByText('No observation')).toBeInTheDocument()

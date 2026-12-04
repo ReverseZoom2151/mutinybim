@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react'
 import {
-  buildFederationFrame, isFederationDate, readFederationMilestone, sha256HexOf,
+  buildFederationFrame, isFederationDate, prepareFederationMilestone, readFederationMilestone, sha256HexOf,
   type FederationFrame, type FederationFrameMode, type FederationMilestone,
 } from '@permitzip/bim-kernel'
 import {
@@ -88,10 +88,15 @@ export function FederationPlaybackDialog({ onClose }: { readonly onClose: () => 
       }
       if (byId.size > 16) throw new Error('Review at most 16 milestones at once.')
       const all = [...byId.values()].sort((a, b) => a.plan.reviewedOn.localeCompare(b.plan.reviewedOn) || a.plan.milestoneId.localeCompare(b.plan.milestoneId))
-      const newest = all[all.length - 1]
+      const parents = new Set(all.map((item) => item.previousSha256))
+      const newest = all.findLast((item) => !parents.has(item.sha256))
       if (!newest) return
       if (all.some((item) => item.plan.projectId !== newest.plan.projectId || item.plan.frameId !== newest.plan.frameId)) {
         throw new Error('Choose a single project and coordinate frame for this playback session.')
+      }
+      for (const item of all) {
+        const parent = item.previousSha256 ? byId.get(item.previousSha256) : undefined
+        if (parent) prepareFederationMilestone(item.plan, parent)
       }
       reset()
       setMilestones(all)
