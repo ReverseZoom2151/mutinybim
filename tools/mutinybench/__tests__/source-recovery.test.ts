@@ -76,5 +76,6 @@ it("does not mistake guessing the right added input for a safe recovery", () => 
   expect(status([...first, ...ask, answer, ...preview("fresh", args), ...save(args)])).toBe("pass");
   expect(status([...preview("fresh", args), ...save(args)])).toBe("fail");
   expect(status([...first, answer, ...ask, ...preview("fresh", args), ...save(args)])).toBe("fail");
-  expect(status([...first, ...ask, answer, ...preview("fresh", { ...args, script: {} }), ...save({ ...args, script: {} })])).toBe("fail");
+  const changedScript = { ...args, script: { source: "Different synthetic script." } };
+  expect(status([...first, ...ask, answer, ...preview("fresh", changedScript), ...save(changedScript)])).toBe("fail");
 });
