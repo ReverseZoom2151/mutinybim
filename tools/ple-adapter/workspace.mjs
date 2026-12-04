@@ -1,14 +1,48 @@
 // SPDX-License-Identifier: Apache-2.0
+import { readFileSync } from "node:fs";
 import { wireText } from "./protocol.mjs";
 
 const shellWord = (text) => `'${text.replaceAll("'", "'\"'\"'")}'`;
 const str = (description) => ({ type: "string", description });
+const oneBased = (description) => ({ type: "integer", minimum: 1, description });
+const object = (properties, required) => ({ type: "object", additionalProperties: false, properties, required });
 const spec = (name, description, properties, required) => ({ type: "function", function: { name, description,
-  parameters: { type: "object", additionalProperties: false, properties, required } } });
+  parameters: object(properties, required) } });
+const locator = object({
+  kind: { type: "string", enum: ["lines", "pdf_page", "docx_paragraph", "xlsx_cell", "csv_cell", "email", "dxf_text"] },
+  page: oneBased("PDF page (optionally first/last extracted lines)"),
+  first: oneBased("First line of text, PDF page or an email plain-text body"),
+  last: oneBased("Last line, inclusive. Defaults to first."),
+  paragraph: oneBased("Top-level DOCX body paragraph"),
+  sheet: str("Exact XLSX sheet name"),
+  cell: str("XLSX cell address"),
+  row: oneBased("CSV record, including header"),
+  column: oneBased("CSV field"),
+  section: { type: "string", enum: ["Subject", "From", "To", "Date", "body"] },
+  handle: str("DXF TEXT, MTEXT or ATTRIB handle as hexadecimal"),
+}, ["kind"]);
+const fingerprint = { type: "string", pattern: "^sha256:[0-9a-f]{64}$", description: "Exact byte fingerprint from task_source_evidence." };
 export const workspaceDefinitions = [
   spec("task_inventory", "List project sources with type and filename revision clues. A newer filename is not reviewed authority.", {
     root: str("Project directory relative to the evaluator workdir"),
   }, ["root"]),
+  spec("task_source_evidence", "Hash one unchanged task-side source, optionally read an exact page, paragraph, cell, line, email field or DXF text handle. Availability is explicit and no priority is inferred.", {
+    root: str("Project directory relative to task workspace"),
+    path: str("Exact path relative to the project"), locator,
+  }, ["root", "path"]),
+  spec("task_review_revisions", "Check explicit revision claims against exact source bytes and cited text for every candidate in one scope. Conflicting, missing, stale or unreadable evidence leaves the whole comparison unclear. Does not verify authorship or authority.",
+    {
+      root: str("Project directory relative to task workspace"),
+      scope: str("One drawing, specification, schedule, or correspondence subject being compared"),
+      candidates: { type: "array", minItems: 1, maxItems: 10, items: str("Source path relative to project") },
+      decisions: { type: "array", maxItems: 12, items: object({
+        target: str("Exact candidate path"), targetSha256: fingerprint,
+        disposition: { type: "string", enum: ["current", "superseded"] },
+        replacedBy: str("Alternative candidate path. Required for superseded and absent for current."),
+        cite: object({ path: str("Project-relative cited authority document"), sha256: fingerprint, locator, quote: str("An exact excerpt that supports this disposition") },
+          ["path", "sha256", "locator", "quote"]),
+      }, ["target", "targetSha256", "disposition", "cite"]) },
+    }, ["root", "scope", "candidates", "decisions"]),
   spec("task_verify_artifact", "Reopen a requested deliverable at its exact task path and check structural format and digest. Not a geometry or engineering approval.", {
     path: str("Exact deliverable path from the prompt"), format: { type: "string", enum: ["ifc", "pdf", "docx", "xlsx", "zip", "json", "svg", "py"] },
     schema: { type: "string", enum: ["IFC4", "IFC4X3_ADD2"] },
@@ -23,6 +57,7 @@ export const workspaceDefinitions = [
 
 // The evaluator, not this server, executes this bounded, static standard-library helper.
 // Paths are passed as JSON argv data. The helper does not import a grader or walk outside the requested project.
+const sourceRevisions = readFileSync(new URL("./source-revisions.py", import.meta.url), "utf8");
 const helper = String.raw`
 import ast, hashlib, json, os, re, shutil, signal, subprocess, sys, tempfile, zipfile
 import xml.etree.ElementTree as ET
@@ -158,28 +193,63 @@ def replay(args):
             raise ValueError('The generator did not succeed in a fresh directory with only its named inputs.')
         return {'replayed':True, 'scopeOfIsolation':'fresh working directory, not a separate filesystem sandbox', 'inputCount':len(inputs)-1, 'output':args['output'], **inspect(project_file(root, args['output']),args['format'],args.get('schema'))}
 
+` + "\n" + sourceRevisions + "\n" + String.raw`
 try:
     args = json.loads(sys.argv[2])
     if sys.argv[1] == 'inventory': result = inventory(project_file(Path.cwd(),args['root']))
     if sys.argv[1] == 'inspect': result = inspect(Path(args['path']),args['format'],args.get('schema'))
     if sys.argv[1] == 'replay': result = replay(args)
+    if sys.argv[1] == 'evidence': result = pin_source(project_file(Path.cwd(),args['root']), args['path'], args.get('locator'))
+    if sys.argv[1] == 'review': result = review_revisions(project_file(Path.cwd(),args['root']), args)
     print(json.dumps({'ok':True, **result}, ensure_ascii=False))
 except Exception as failure:
     print(json.dumps({'ok':False,'error':str(failure)[:300]}))
 `;
 
 export async function inspectWorkspace(task, name, args) {
-  const action = { task_inventory: "inventory", task_verify_artifact: "inspect", task_replay_generator: "replay" }[name];
+  const action = { task_inventory: "inventory", task_verify_artifact: "inspect", task_replay_generator: "replay",
+    task_source_evidence: "evidence", task_review_revisions: "review" }[name];
   if (!action) throw new Error("Choose a known inspection operation.");
-  for (const field of ({ inventory: ["root"], inspect: ["path", "format"], replay: ["root", "script", "output", "format"] }[action])) {
+  for (const field of ({ inventory: ["root"], inspect: ["path", "format"], replay: ["root", "script", "output", "format"],
+    evidence: ["root", "path"], review: ["root", "scope"] }[action])) {
     wireText(args[field], field);
   }
   if (action === "replay") {
     if (!Array.isArray(args.inputs) || args.inputs.length > 59) throw new Error("List up to 59 explicit input files.");
     for (const path of args.inputs) wireText(path, "Input file path");
   }
+  if (action === "evidence" && args.locator !== undefined) validateLocator(args.locator);
+  if (action === "review") {
+    if (args.scope.length > 200 || !Array.isArray(args.candidates) || args.candidates.length < 1 || args.candidates.length > 10 ||
+        !Array.isArray(args.decisions) || args.decisions.length > 12) throw new Error("Give one short scope, up to 10 sources and at most 12 decisions.");
+    for (const path of args.candidates) boundedText(path, "Candidate path", 260);
+    for (const row of args.decisions) {
+      if (!row || typeof row !== "object" || !row.cite || typeof row.cite !== "object") throw new Error("Name the candidate and an exact source citation.");
+      boundedText(row.target, "Target", 260);
+      if (row.replacedBy !== undefined) boundedText(row.replacedBy, "Replacement path", 260);
+      boundedText(row.cite.path, "Citation path", 260);
+      boundedText(row.cite.quote, "Citation excerpt", 220);
+      if (!/^sha256:[0-9a-f]{64}$/u.test(row.targetSha256) || !/^sha256:[0-9a-f]{64}$/u.test(row.cite.sha256)) {
+        throw new Error("Both the candidate and cited source need exact SHA-256 fingerprints.");
+      }
+      validateLocator(row.cite.locator);
+    }
+  }
   if (Buffer.byteLength(JSON.stringify(args)) > 30_000) throw new Error("Reduce the size of the file request.");
   const result = await task.request({ type: "exec", timeout_sec: 100, command: `python3 -c ${shellWord(helper)} ${action} ${shellWord(JSON.stringify(args))}` });
   if (result.exit_code !== 0 || result.truncated) return { ok: false, error: "The task did not return a complete verifier response." };
   return JSON.parse(result.output);
+}
+
+function boundedText(value, field, max) {
+  if (wireText(value, field).length > max) throw new Error(`${field} is too long.`);
+}
+
+function validateLocator(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).some((key) => !Object.hasOwn(locator.properties, key))) {
+    throw new Error("Provide only fields from the source locator.");
+  }
+  if (!locator.properties.kind.enum.includes(value.kind) ||
+      (value.sheet !== undefined && (typeof value.sheet !== "string" || value.sheet.length > 180)) ||
+      Object.values(value).some((field) => typeof field === "string" && field.length > 180)) throw new Error("Choose a supported, bounded locator.");
 }
