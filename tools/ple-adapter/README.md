@@ -141,6 +141,24 @@ An optional final `usd-rates.json` argument pins a rate card for `run` and
 adds its digest to the report. This estimates reported model token charges
 only, excluding judge, infrastructure, and any unreported calls.
 
+To ask for genuine repetitions, use a separate plan that states how many new
+organizer invocations it will make. The organizer's `--trials` flag controls
+task concurrency, not repetitions.
+
+```bash
+node tools/ple-adapter/repeat-pairs.mjs plan "$private/study.json" "$private/pilot.json" 3
+node tools/ple-adapter/repeat-pairs.mjs run "$private/study.json" "$private/pilot.json" "$organizer" "$baseline" "$mutiny" "$private/local.env" "$private/study-run"
+```
+
+Rounds alternate arm order, retain separate official receipts, and keep an
+unmeasured result as unknown. The entry records digests of the starting
+messages, common tool definitions, task workspace location and supplied limits.
+The repeated report distinguishes exact matches from drift or missing data
+and only labels an overall matched mean when every task was measured under
+matching observed settings. The dataset pin is separate. Neither the organizer
+nor the sponsor interface exposes a shared seed in these receipts, so the
+study cannot claim equal model randomness.
+
 Read safe paired metadata without copying large or gated artifacts:
 
 ```bash

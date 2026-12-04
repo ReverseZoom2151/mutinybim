@@ -88,7 +88,10 @@ export function compareRuns(baseline, treatment, rateCard, observations = {}) {
   const rows = [...a.keys()].sort().map((id) => {
     const baseline = summarize(a.get(id), price, observations.baseline?.get(id)),
       mutiny = summarize(b.get(id), price, observations.mutiny?.get(id));
-    return { task: id, baseline, mutiny, delta: baseline.measured && mutiny.measured ? round(mutiny.score - baseline.score) : null };
+    const left = baseline.diagnostics.context, right = mutiny.diagnostics.context;
+    const differing = left && right ? Object.keys(left).filter((key) => left[key] !== right[key]) : [];
+    return { task: id, baseline, mutiny, delta: baseline.measured && mutiny.measured ? round(mutiny.score - baseline.score) : null,
+      startingContext: !left || !right ? { status: "not_reported" } : { status: differing.length ? "different" : "matched", differing } };
   });
   const measured = rows.filter(({ delta }) => delta !== null);
   const resources = (arm) => {
