@@ -98,3 +98,44 @@ it('does not reinterpret a legacy-profile schedule or another model with the opt
     expect(planner.plan(rows, batch)).toMatchObject({ command: null, refusals: [{ reason: expect.stringContaining(trim) }] })
   }
 })
+
+it('saves a first-party Loads quantity alongside its computed status column', () => {
+  const loadId = 'load-FD-1'
+  const otherId = 'load-FD-2'
+  const loadsViewId = 'loads-grid'
+  const loadsDefinition: ScheduleDefinitionV2 = {
+    ...definition,
+    name: 'Loads',
+    source: { kind: 'classes', classes: ['mep.load_point'], includeSubclasses: true },
+    columns: [{ id: 'dfu', kind: 'field', path: 'load.dfu' }, { id: 'status', kind: 'field', path: 'load.status' }],
+  }
+  const start = modelOf([levelRecord()], 'first-party-loads-grid')
+  const loads = commit(start, { type: 'create_load', loads: [
+    { id: loadId, mark: 'FD-1', values: { dfu: 3 } },
+    { id: otherId, mark: 'FD-2', values: { dfu: 4 } },
+  ] })
+  const before = commit(loads, { type: 'create_view', viewId: loadsViewId, name: loadsDefinition.name, viewType: 'schedule', props: { scheduleV2: loadsDefinition } })
+  const evaluator = kernelScheduleEvaluator()
+  const opened = evaluator.open(before, { viewId: loadsViewId })
+  if (!opened.ok) throw new Error(opened.message)
+  const rows = opened.instance.rows()
+  expect(rows.columns.map(({ id, writer }) => ({ id, writer }))).toEqual([
+    { id: 'dfu', writer: { scope: 'instance' } }, { id: 'status', writer: null },
+  ])
+  expect(rows.values.get('dfu')?.values[rows.rowKeys.indexOf(loadId)]).toBe(3)
+
+  const planner = new KernelCellPlanner({ model: () => before })
+  const planned = planner.plan(rows, { source: 'type', edits: [{ rowKey: loadId, columnId: 'dfu', value: 5 }] })
+  expect(planned.refusals).toEqual([])
+  expect(planned.command).toMatchObject({ type: 'edit_load_point', loadId, values: { dfu: 5 } })
+  if (!planned.command) throw new Error('No load edit planned')
+  const after = commit(before, planned.command)
+  expect(after.elements[loadId]).toMatchObject({ values: { dfu: 5 } })
+  expect(after.elements[otherId]).toBe(before.elements[otherId])
+  const reopened = evaluator.open(after, { viewId: loadsViewId })
+  if (!reopened.ok) throw new Error(reopened.message)
+  const updatedRows = reopened.instance.rows()
+  expect(updatedRows.values.get('dfu')?.values[updatedRows.rowKeys.indexOf(loadId)]).toBe(5)
+  expect(planner.plan(rows, { source: 'type', edits: [{ rowKey: loadId, columnId: 'status', value: 'Placed' }] }))
+    .toMatchObject({ command: null, refusals: [{ columnId: 'status' }] })
+})
