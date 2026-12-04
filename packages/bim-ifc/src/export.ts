@@ -89,7 +89,7 @@ import { PROXY, primaryClass, resolveIfcClass, type ResolvedIfcClass } from "./m
 import { putFittingMake } from "./fitting-params";
 import { putParameterKey } from "./parameter-keys";
 import { ParameterHomes, PropertyBag, UNMAPPED_PARAMETER_SET, baselinePartParameter, baselineParameterHomes, isHomedPartParameter, registryParameterHomes, writeSets, type ParameterHome, type PropertyInput } from "./properties";
-import { GLAZING_PSET, SHGC_PROPERTY, glazingEntity, shgcFraction } from "./glazing-pset";
+import { GLAZING_PSET, LEGACY_GLAZING_PSET, SHGC_PROPERTY, glazingEntity, shgcFraction } from "./glazing-pset";
 import { ownAttributes, predefinedTypes, statedEnumMembers, type StatedEnumAttribute } from "./schema-ifc4x3";
 import { $, bool, en, int, list, opt, real, str, serializeStep, StepGraph, StepValueError, type StepRef, type StepValue } from "./step";
 import { UnitSet } from "./units";
@@ -813,14 +813,14 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
     for (const [key, value] of Object.entries(values).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
       const input: PropertyInput = typeof value === "number" ? { kind: "number", name: key, value, unit: parameterUnits.get(key) } : typeof value === "boolean" ? { kind: "bool", name: key, value } : { kind: "text", name: key, value };
       const home = homes.find([key]);
-      if (home && "pset" in home && home.pset === GLAZING_PSET && home.property === SHGC_PROPERTY) {
+      if (home && "pset" in home && home.pset === LEGACY_GLAZING_PSET && home.property === SHGC_PROPERTY && glazingEntity(entity)) {
         if (typeof value === "string" && value.trim() === "") continue;
-        const ratio = glazingEntity(entity) ? shgcFraction(value) : null;
+        const ratio = shgcFraction(value);
         if (ratio === null) {
           // Keep the author's value with the native metadata, without publishing it as a valid glazing property.
           bag.put(null, input, fallbackSet);
         } else {
-          bag.put(home, { kind: "number", name: key, value: ratio, measure: "IFCNORMALISEDRATIOMEASURE" });
+          bag.set(GLAZING_PSET, { kind: "number", name: SHGC_PROPERTY, value: ratio, measure: "IFCNORMALISEDRATIOMEASURE" });
         }
       } else {
         bag.put(home, input, fallbackSet);

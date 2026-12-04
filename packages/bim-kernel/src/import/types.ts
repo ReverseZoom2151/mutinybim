@@ -191,6 +191,8 @@ export interface ImportProduct {
   readonly properties: Readonly<Record<string, Readonly<Record<string, ParamValue>>>>;
   /** Length properties whose units the reader settled, by set and property name. */
   readonly lengths?: Readonly<Record<string, Readonly<Record<string, Quantity<"length">>>>>;
+  /** Unitless ratios the reader could establish, by set and property name. */
+  readonly ratios?: Readonly<Record<string, Readonly<Record<string, Quantity<"dimensionless">>>>>;
   /**
    * The values on its type object that the file names a parameter for, kept apart from its own (`properties` merges
    * the two). Every product of one type carries the same. Absent or null: it has no type, or the type has no sets.
@@ -290,6 +292,30 @@ export interface ImportSource {
     readonly reason: string;
     readonly classHint?: Pick<ImportProduct, "predefinedType" | "objectType" | "generalEntities">;
   }[];
+  /** Bounded product details from readers that opt in to an object receipt, even when none were unreadable. */
+  readonly unreadableObjects?: readonly ImportUnreadableObject[];
+}
+
+interface ImportObjectIdentity {
+  readonly sourceId: string;
+  readonly entity: string;
+  readonly name: string | null;
+}
+
+export interface ImportUnreadableObject extends ImportObjectIdentity {
+  readonly outcome: "unreadable";
+  readonly reason: string;
+}
+
+export type ImportObjectEvidenceRow = ImportUnreadableObject | (ImportObjectIdentity & (
+  | { readonly outcome: "converted"; readonly elementId: ElementId; readonly classLabel: string }
+  | { readonly outcome: "linked"; readonly reason: string }
+));
+
+export interface ImportObjectEvidence {
+  /** Number of product occurrences in scope, including the ones not shown. Not a count of created records. */
+  readonly total: number;
+  readonly rows: readonly ImportObjectEvidenceRow[];
 }
 
 /** One class's line in the report. */
@@ -313,6 +339,8 @@ export interface IfcImportReport {
   readonly notes: readonly string[];
   /** One sentence: "Converted 412 walls, 96 doors, 38 rooms. Left 4 roofs, 6 stairs as the linked model." */
   readonly summary: string;
+  /** A bounded receipt for a finished proposal. Older reports do not have one. */
+  readonly objectEvidence?: ImportObjectEvidence;
 }
 
 /** What an import writes: every record new, each carrying `provenance`. */
@@ -321,6 +349,8 @@ export interface IfcImportPlan {
   /** Source ids that converted, by the element id they became. */
   readonly converted: ReadonlyMap<string, ElementId>;
   readonly report: IfcImportReport;
+  /** Candidate receipt for the lander. A converted candidate is not yet a landed object. */
+  readonly objectEvidence?: ImportObjectEvidence;
 }
 
 /** What a rule writes for one product. */

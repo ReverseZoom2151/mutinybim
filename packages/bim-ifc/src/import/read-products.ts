@@ -1,4 +1,4 @@
-import { MATERIAL_ID_KEY, OUTLINE_WITH_HOLES, paramUnitBinding, type ImportGroup, type ImportGroupLink, type ImportGroupStated, type ImportPort, type ImportPortSize, type ImportProduct, type ImportSource, type ImportStorey, type ImportValue, type ImportValueParameter, type ImportValueSets, type ParamValue } from "@permitzip/bim-kernel";
+import { IMPORT_OBJECT_EVIDENCE_PER_OUTCOME, MATERIAL_ID_KEY, OUTLINE_WITH_HOLES, paramUnitBinding, recordImportObjectEvidence, type ImportGroup, type ImportGroupLink, type ImportGroupStated, type ImportPort, type ImportPortSize, type ImportProduct, type ImportSource, type ImportStorey, type ImportUnreadableObject, type ImportValue, type ImportValueParameter, type ImportValueSets, type ParamValue } from "@permitzip/bim-kernel";
 import { fromCanonical, fromSI, isUnitCode, toSI, unitAllowed, type Quantity, type UnitCode } from "@permitzip/bim-units";
 import { generalEntitiesOf } from "../mapping";
 import { readStep, type ReadEntity, type StepFile, type StepToken } from "../read";
@@ -27,6 +27,8 @@ export interface IfcReadOptions {
   readonly placement?: { readonly dx: number; readonly dy: number; readonly dz: number; readonly rotationDeg: number };
   /** Checked between products; true stops the read with `IfcReadCancelled`. */
   readonly isCancelled?: () => boolean;
+  /** Keep bounded per-object read failures for a proposal receipt. */
+  readonly collectObjectEvidence?: boolean;
 }
 
 export class IfcReadCancelled extends Error {
@@ -393,9 +395,9 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     joined.set(b, [...(joined.get(b) ?? []), a]);
   }
 
-  const properties =(id: number, type: ReadEntity | undefined, entity?: string): Record<string, Record<string, ParamValue>> => {
+  type PropertyRatios = Record<string, Record<string, Quantity<"dimensionless">>>;
+  const properties = (id: number, type: ReadEntity | undefined, ratios?: PropertyRatios): Record<string, Record<string, ParamValue>> => {
     const out: Record<string, Record<string, ParamValue>> = {};
-    const opening = glazingEntity(entity);
     const read = (psetIds: readonly number[]) => {
       let standardShgc: number | null | undefined;
       let legacyShgc: number | null | undefined;
@@ -411,7 +413,7 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
           const key = str(prop.args[0]);
           const nominal = prop.args[2];
           const v = value(nominal);
-          if (opening && key === SHGC_PROPERTY && (name === GLAZING_PSET || name === LEGACY_GLAZING_PSET)) {
+          if (ratios && key === SHGC_PROPERTY && (name === GLAZING_PSET || name === LEGACY_GLAZING_PSET)) {
             if (v === null) continue;
             const unitless = !prop.args[3] || prop.args[3].kind === "null";
             if (name === GLAZING_PSET) {
@@ -426,10 +428,15 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
       }
       const shgc = standardShgc === undefined ? legacyShgc : standardShgc;
       if (shgc !== undefined) {
-        const glazing = out[GLAZING_PSET] ??= {};
-        // The current Architecture field is text. Keep its storage unchanged until the thermal unit work lands.
-        if (shgc === null) delete glazing[SHGC_PROPERTY];
-        else glazing[SHGC_PROPERTY] = String(shgc);
+        // Both external homes map to the existing native registry field.
+        const glazing = out[LEGACY_GLAZING_PSET] ??= {};
+        if (shgc === null) {
+          delete glazing[SHGC_PROPERTY];
+          if (ratios) delete ratios[LEGACY_GLAZING_PSET];
+        } else {
+          glazing[SHGC_PROPERTY] = shgc;
+          if (ratios) ratios[LEGACY_GLAZING_PSET] = { [SHGC_PROPERTY]: fromCanonical("dimensionless", shgc) };
+        }
       }
     };
     if (type) read(refs(type.args[5]));
@@ -762,7 +769,9 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
 
   const products: ImportProduct[] = [];
   const unreadable: ImportSource["unreadable"][number][] = [];
+  const unreadableObjects: ImportUnreadableObject[] | undefined = opts.collectObjectEvidence ? [] : undefined;
   const shapeless = new Map<string, number>();
+  const noShape = "it has no shape of its own (its parts may come in on their own)";
   let seen = 0;
   for (const e of file.entities.values()) {
     if (NOT_PRODUCTS.has(e.type) || groupIds.has(e.id)) continue;
@@ -795,6 +804,12 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
           : `the placement of ${label} refers to #${placementRef.id}, which is missing from the file`;
       }
       unreadable.push({ entity, count: 1, reason, classHint: { predefinedType, objectType, ...(general.length > 0 ? { generalEntities: general } : {}) } });
+      if (unreadableObjects && unreadableObjects.length < IMPORT_OBJECT_EVIDENCE_PER_OUTCOME) {
+        const detail = placementRef?.kind !== "ref" ? "it has no placement reference in the file"
+          : placement ? `#${placementRef.id} is not a placement`
+          : `its placement refers to #${placementRef.id}, which is missing from the file`;
+        recordImportObjectEvidence(unreadableObjects, { sourceId, entity, name }, { outcome: "unreadable", reason: detail });
+      }
       continue;
     }
     const frame = world(placementRef);
@@ -811,6 +826,7 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     const hasShape = shape.extrusions.length > 0 || shape.points.length > 0;
     if (!hasShape && e.args[6]?.kind !== "ref") {
       shapeless.set(entity, (shapeless.get(entity) ?? 0) + 1);
+      if (unreadableObjects && unreadableObjects.length < IMPORT_OBJECT_EVIDENCE_PER_OUTCOME) recordImportObjectEvidence(unreadableObjects, { sourceId, entity, name }, { outcome: "unreadable", reason: noShape });
       continue;
     }
     const widthIndex = ownIndex(entity, "OverallWidth");
@@ -820,7 +836,8 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     const openings = openingsIn.get(e.id) ?? 0;
     const typeSets = type ? typeValues(type) : null;
     const ownSets = valueSets(psetsOf.get(e.id) ?? []);
-    const sets = properties(e.id, type, entity);
+    const ratios: PropertyRatios | undefined = glazingEntity(entity) ? {} : undefined;
+    const sets = properties(e.id, type, ratios);
     const section = entity === "IfcBeam" || general.includes("IfcBeam")
       ? sets[ELEMENT_SET]?.SectionName ?? sets.MutinyBIM_Structural?.Section
       : undefined;
@@ -862,6 +879,7 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
       ...(entity === "IfcColumn" && typeof topStorey === "string" && topStorey ? { topStoreyId: topStorey } : {}),
       ...(statedClassId ? { statedClassId } : {}),
       properties: sets,
+      ...(ratios && Object.keys(ratios).length > 0 ? { ratios } : {}),
       ...(lengths ? { lengths } : {}),
       ...(typeSets ? { typeValues: typeSets } : {}),
       ...(ownSets ? { ownValues: ownSets } : {}),
@@ -876,8 +894,8 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
       ports,
     });
   }
-  for (const [entity, count] of shapeless) unreadable.push({ entity, count, reason: "it has no shape of its own (its parts may come in on their own)" });
-  return { id: opts.sourceId, label: opts.label, disciplines: opts.disciplines, storeys, groups, products, unreadable };
+  for (const [entity, count] of shapeless) unreadable.push({ entity, count, reason: noShape });
+  return { id: opts.sourceId, label: opts.label, disciplines: opts.disciplines, storeys, groups, products, unreadable, ...(unreadableObjects ? { unreadableObjects } : {}) };
 }
 
 function numberOf(t: StepToken | undefined, scale: number): number | null {

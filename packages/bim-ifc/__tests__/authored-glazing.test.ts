@@ -23,8 +23,8 @@ function glazingProperty(file: StepFile, entity: ReadEntity | undefined, setName
 
 function fixture() {
   const model = twoLevels("synthetic-glazing");
-  model.ok({ type: "create_element", elementId: "host", levelId: "L1", kind: "wall", size: { thicknessMm: 200, heightMm: 3200 }, placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: 30_000, y: 0 } } });
-  model.ok({ type: "create_element_type", typeId: "window-type", name: "Clear window type", forKinds: ["opening"], values: { [KEY]: "0.61" } });
+  model.ok({ type: "create_element", elementId: "host", label: "Glazed host wall", levelId: "L1", kind: "wall", values: { [KEY]: 0.39, "architecture.thermal_transmittance": 1.6 }, size: { thicknessMm: 200, heightMm: 3200 }, placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: 30_000, y: 0 } } });
+  model.ok({ type: "create_element_type", typeId: "window-type", name: "Clear window type", forKinds: ["opening"], values: { [KEY]: 0.61 } });
   const add = (mark: string, s: number, openingType: "door" | "window", value?: ParamValue, typeId?: string) => {
     model.ok({
       type: "create_hosted", elementId: mark, mark, kind: "opening", openingType, hostId: "host", s, side: 1,
@@ -35,7 +35,7 @@ function fixture() {
   add("W1", 2000, "window", 0.43, "window-type");
   add("W2", 4000, "window", undefined, "window-type");
   add("W3", 6000, "window");
-  add("D1", 8000, "door", "0.58");
+  add("D1", 8000, "door", 0.58);
   add("W4", 10_000, "window", "43%");
   add("W5", 12_000, "window", " ");
   add("W6", 14_000, "window", 1.2);
@@ -57,21 +57,29 @@ it("writes explicit occurrence and type coefficients into their standard IFC4X3_
   expectFraction(glazingProperty(file, named(file, "IFCDOOR", "D1")), 0.58);
   for (const mark of ["W2", "W3", "W4", "W5", "W6"]) expect(glazingProperty(file, named(file, "IFCWINDOW", mark))).toBeUndefined();
   expect(glazingProperty(file, named(file, "IFCWINDOW", "W4"), "MutinyBIM_Parameters", KEY)?.args[2]).toMatchObject({ kind: "typed", type: "IFCLABEL", value: { kind: "string", value: "43%" } });
-  expect(out.text).not.toContain(LEGACY);
+  for (const [type, name] of [["IFCWINDOWTYPE", "Clear window type"], ["IFCWINDOW", "W1"], ["IFCDOOR", "D1"]] as const) {
+    expect(glazingProperty(file, named(file, type, name), LEGACY)).toBeUndefined();
+  }
+  const wall = ofType(file, "IFCWALL").find((entity) => text(entity, 0) === out.report.globalIds.host);
+  expect(glazingProperty(file, wall)).toBeUndefined();
+  expect(glazingProperty(file, wall, LEGACY)?.args[2]).toMatchObject({ kind: "typed", value: { kind: "number", value: 0.39 } });
+  expect(glazingProperty(file, wall, "Pset_WallCommon", "ThermalTransmittance")?.args[2]).toMatchObject({
+    kind: "typed", type: "IFCREAL", value: { kind: "number", value: 1.6 },
+  });
   expect(out.text).not.toContain("VisibleLightTransmittance");
 });
 
-it("reads standard or previously exported nonstandard coefficients back without changing model storage or inheriting over an override", () => {
+it("reads standard or previously exported nonstandard coefficients into the current numeric field with occurrence precedence", () => {
   const out = fixture();
   const legacy = out.text.replaceAll(STANDARD, LEGACY).replace(/IFCNORMALISEDRATIOMEASURE\((\d+\.\d+)\)/g, "IFCLABEL('$1')");
   for (const input of [out.text, legacy]) {
     const plan = read(input);
     const windows = plan.records.filter((row): row is Extract<BimElement, { kind: "opening" }> => row.kind === "opening");
     const byMark = new Map(windows.map((row) => [row.mark, row.values?.[KEY]]));
-    expect(byMark.get("W1")).toBe("0.43");
-    expect(byMark.get("W2")).toBe("0.61");
+    expect(byMark.get("W1")).toBe(0.43);
+    expect(byMark.get("W2")).toBe(0.61);
     expect(byMark.get("W3")).toBeUndefined();
-    expect(byMark.get("D1")).toBe("0.58");
+    expect(byMark.get("D1")).toBe(0.58);
     for (const mark of ["W4", "W5", "W6"]) expect(byMark.get(mark)).toBeUndefined();
 
     const model: ModelState = {
@@ -83,5 +91,26 @@ it("reads standard or previously exported nonstandard coefficients back without 
     expectFraction(glazingProperty(file, named(file, "IFCWINDOW", "W1")), 0.43);
     expectFraction(glazingProperty(file, named(file, "IFCWINDOW", "W2")), 0.61);
     expect(glazingProperty(file, named(file, "IFCWINDOW", "W3"))).toBeUndefined();
+  }
+});
+
+
+it("does not mistake an explicit unit or a non-ratio standard value for an occurrence coefficient", () => {
+  const out = fixture();
+  const file = readStep(out.text);
+  const property = glazingProperty(file, named(file, "IFCWINDOW", "W1"));
+  const unit = ofType(file, "IFCSIUNIT")[0];
+  expect(property).toBeDefined();
+  expect(unit).toBeDefined();
+  const propertyLine = new RegExp("^#" + property?.id + "=.*;\\r?$", "m");
+  const wrongUnit = out.text.replace(propertyLine, (line) => line.replace(/,\$\);$/, ",#" + unit?.id + ");"));
+  const wrongType = out.text.replace(propertyLine, (line) => line.replace("IFCNORMALISEDRATIOMEASURE", "IFCREAL"));
+  for (const input of [wrongUnit, wrongType]) {
+    expect(input).not.toBe(out.text);
+    const plan = read(input);
+    const windows = plan.records.filter((row): row is Extract<BimElement, { kind: "opening" }> => row.kind === "opening");
+    const byMark = new Map(windows.map((row) => [row.mark, row.values?.[KEY]]));
+    expect(byMark.get("W1")).toBeUndefined();
+    expect(byMark.get("W2")).toBe(0.61);
   }
 });

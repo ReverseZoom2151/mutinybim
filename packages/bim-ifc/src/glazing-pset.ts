@@ -1,6 +1,6 @@
 /** IFC 4.3's property for an explicitly authored, unitless solar heat gain coefficient. */
 export const GLAZING_PSET = "Pset_DoorWindowGlazingType";
-/** Earlier MutinyBIM exports used this unofficial name. Read it, never write it. */
+/** The home used by the registry and by older opening exports. Curtain walls keep their existing exchange path. */
 export const LEGACY_GLAZING_PSET = "Pset_GlazingProperties";
 export const SHGC_PROPERTY = "SolarHeatGainTransmittance";
 

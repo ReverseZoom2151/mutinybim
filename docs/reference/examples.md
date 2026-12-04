@@ -745,20 +745,23 @@ Run it: `npm run example -- civil-site`, or paste it to an assistant connected t
 
 ```ts
 /**
- * Civil site grading, CRS georeferencing, and storm profile: sets projected
- * NAD83/NAVD88 CRS (US survey feet), imports existing and proposed LandXML 1.2
- * TIN surfaces, computes prismoidal cut and fill, samples terrain elevation,
- * and places both a grading plan (C-101, 1" = 20') and a 10x vertically
- * exaggerated storm sewer profile (C-301, 1" = 50' H, 1" = 5' V).
+ * Civil site engineering, grading authoring, earthwork, and FHWA HEC-22 storm
+ * hydraulics: sets projected NAD83/NAVD88 CRS (US survey feet), imports an
+ * existing LandXML 1.2 TIN, authors building pad / curb / ADA walk feature
+ * lines, builds a composited proposed Constrained Delaunay TIN, computes
+ * shrink/swell earthwork balance, runs Kirpich Tc + HEC-22 HGL/EGL + inlet
+ * capacity + TR-55 detention routing, and lays out C-101 (Site Grading Plan)
+ * and C-301 (10x vertically exaggerated Storm Profile + live HEC-22 Inlet
+ * Capacity Curve chart).
  *
  * Run it: paste it to an assistant connected to the MutinyBIM tool server
  * ("run this script"), or `npm run example -- civil-site`.
  */
-import { defineScript, units, building, documents } from "@permitzip/bim-script";
+import { defineScript, units, building, documents, civil } from "@permitzip/bim-script";
 
 const ft = units.ft;
 
-const SITE_LANDXML = `<?xml version="1.0"?>
+const EXISTING_LANDXML = `<?xml version="1.0"?>
 <LandXML version="1.2">
   <Units><Imperial linearUnit="foot"/></Units>
   <Surfaces>
@@ -801,15 +804,14 @@ const SITE_LANDXML = `<?xml version="1.0"?>
 
 export default defineScript({
   kind: "layout",
-  // The cut and fill calc reads the model: naming it here brings the grading surfaces it needs.
-  reads: { levels: true, calc: ["civil.surface_cut_fill"] },
+  reads: { levels: true, calc: ["civil.earthwork_balance"] },
   parameters: {},
   run(ctx) {
-    ctx.label("Civil site grading, CRS, and storm sewer profile: import TINs, compute earthwork, and lay out C-101 & C-301");
+    ctx.label("Civil site grading, feature lines, earthwork, and HEC-22 storm hydraulics (C-101 & C-301)");
 
     const siteLevel = building.level(ctx, { name: "Site", elevation: ft(0) });
 
-    // Record projected CRS, vertical datum, US survey feet, grid factor, and benchmark.
+    // 1. Projected CRS, vertical datum, US survey feet, grid factor, and benchmark.
     building.setSiteCrs(ctx, {
       crsCode: "EPSG:2283",
       crsLabel: "NAD83 / State Plane North (ftUS)",
@@ -820,25 +822,97 @@ export default defineScript({
       benchmarks: [{ id: "bm-1", name: "BM-1", elevation: ft(100), description: "Synthetic benchmark" }],
     });
 
-    // Import both LandXML 1.2 TIN surfaces onto the Site level.
-    ctx.edit({ type: "civil.import_landxml_surfaces", landXml: SITE_LANDXML, levelId: siteLevel });
-
-    // Compute prismoidal cut, fill, net (fill - cut), and overlap area.
-    const earthwork = ctx.calc({
-      calc: "civil.surface_cut_fill",
-      inputs: { existingId: "gs-existing-grade", proposedId: "gs-proposed-pad" },
+    // 2. Import Existing Grade LandXML TIN, then author proposed feature lines and triangulate Proposed Grade.
+    civil.importLandXml(ctx, { landXml: EXISTING_LANDXML, level: siteLevel });
+    const padId = civil.featureLine(ctx, {
+      name: "Building Pad",
+      role: "building_pad",
+      closed: true,
+      level: siteLevel,
+      vertices: [
+        { x: ft(20), y: ft(25), elevation: ft(100.5), label: "FFE" },
+        { x: ft(60), y: ft(25), elevation: ft(100.5), label: "FFE" },
+        { x: ft(60), y: ft(75), elevation: ft(100.5), label: "FFE" },
+        { x: ft(20), y: ft(75), elevation: ft(100.5), label: "FFE" },
+      ],
+    });
+    const adaWalkId = civil.featureLine(ctx, {
+      name: "ADA Entry Walk",
+      role: "ada_route",
+      level: siteLevel,
+      vertices: [
+        { x: ft(20), y: ft(50), elevation: ft(100.5), label: "FFE" },
+        { x: ft(5), y: ft(50), gradePctFromPrev: -2.0, label: "EP" },
+      ],
+    });
+    const proposedId = civil.buildGradingSurface(ctx, {
+      name: "Proposed Grade",
+      role: "proposed",
+      level: siteLevel,
+      featureLineIds: [padId, adaWalkId],
+      compositeBaseSurfaceId: "gs-existing-grade",
     });
 
-    // Sample proposed elevation at pad center via kernel terrain query.
-    const padCenter = building.surfaceElevation(ctx, { x: ft(40), y: ft(50), elementId: "gs-proposed-pad" });
+    // 3. Compute topsoil-stripped, shrink/swell-adjusted prismoidal earthwork balance.
+    const earthwork = civil.earthwork(ctx, {
+      existingId: "gs-existing-grade",
+      proposedId,
+      topsoilDepth: units.in(6),
+      cutShrinkFactor: 0.85,
+      fillSwellFactor: 1.15,
+    });
 
-    // Place Civil Site Grading Plan on Sheet C-101 at engineering scale 1" = 20' (scale 240).
+    // 4. Sample proposed elevation at pad center via kernel terrain query.
+    const padCenter = building.surfaceElevation(ctx, { x: ft(40), y: ft(50), elementId: proposedId });
+
+    // 5. Run Kirpich Tc, FHWA HEC-22 HGL/EGL backwater, inlet capacity, and TR-55 detention routing.
+    const tc = civil.timeOfConcentration(ctx, {
+      method: "kirpich",
+      length: ft(350),
+      slopeFtPerFt: 0.02,
+      minInletTimeMin: 5,
+      returnPeriodYr: 10,
+    });
+    const hgl = civil.hec22Hgl(ctx, {
+      segments: [
+        { from: "CI-1", to: "SMH-1", diameter: units.in(15), flowCfs: 2.2, length: ft(50), invUpper: ft(95.6), invLower: ft(95.1), rimElev: ft(100.0) },
+        { from: "SMH-1", to: "OF-1", diameter: units.in(18), flowCfs: 3.8, length: ft(35), invUpper: ft(94.9), invLower: ft(94.55), rimElev: ft(100.0) },
+      ],
+    });
+    const inlet = civil.inletCapacity(ctx, {
+      placement: "on_grade",
+      inletType: "combo",
+      flowCfs: 2.2,
+      longitudinalSlope: 0.02,
+      crossSlope: 0.02,
+      maxSpread: ft(8),
+    });
+    const detention = civil.detentionRouting(ctx, {
+      area: 1.8,
+      rainfallIn: 4.2,
+      curveNumber: 84,
+      tcMin: 12,
+      basin: {
+        kind: "pond",
+        stages: [
+          { stage_ft: 92, area_ft2: 3500 },
+          { stage_ft: 95, area_ft2: 7500 },
+          { stage_ft: 97, area_ft2: 10500 },
+        ],
+      },
+      outlets: [
+        { kind: "orifice_circular", invert_ft: 92, diameter_ft: 0.75 },
+        { kind: "weir_rectangular", crest_ft: 95.5, length_ft: 5.0 },
+      ],
+    });
+
+    // 6. Place Civil Site Grading Plan on Sheet C-101 at engineering scale 1" = 20' (scale 240).
     const c101 = documents.sheet(ctx, { number: "C-101", name: "Civil Site Grading Plan", discipline: "civil", group: "Civil" });
     const plan = documents.planView(ctx, { level: siteLevel, name: "Site Grading Plan", scale: 240, discipline: "civil" });
     documents.place(ctx, c101, plan, { x: units.mm(260), y: units.mm(260) });
 
-    // Place 10x vertically exaggerated Storm Sewer Profile (1" = 50' H, 1" = 5' V) on Sheet C-301.
-    const c301 = documents.sheet(ctx, { number: "C-301", name: "Storm Sewer Profile", discipline: "civil", group: "Civil" });
+    // 7. Place 10x vertically exaggerated Storm Sewer Profile and live HEC-22 Inlet Capacity Curve on Sheet C-301.
+    const c301 = documents.sheet(ctx, { number: "C-301", name: "Storm Sewer Profile & Hydraulics", discipline: "civil", group: "Civil" });
     const profile = documents.profileView(ctx, {
       name: "Storm Line A Profile",
       discipline: "civil",
@@ -852,7 +926,7 @@ export default defineScript({
       elevationMajorStep: ft(2),
       series: [
         { id: "eg", label: "EXISTING GRADE", style: "dashed", points: [{ station: ft(0), elevation: ft(100.0) }, { station: ft(50), elevation: ft(99.75) }, { station: ft(100), elevation: ft(98.5) }] },
-        { id: "fg", label: "PROPOSED GRADE", style: "solid", points: [{ station: ft(0), elevation: ft(100.0) }, { station: ft(50), elevation: ft(100.0) }, { station: ft(100), elevation: ft(99.2) }] },
+        { id: "fg", label: "PROPOSED GRADE", style: "solid", points: [{ station: ft(0), elevation: ft(100.0) }, { station: ft(50), elevation: ft(100.5) }, { station: ft(100), elevation: ft(99.2) }] },
         { id: "hgl", label: "10-YR HGL", style: "halftone", points: [{ station: ft(10), elevation: ft(97.1) }, { station: ft(60), elevation: ft(96.4) }, { station: ft(95), elevation: ft(95.8) }] },
       ],
       structures: [
@@ -868,13 +942,81 @@ export default defineScript({
         { id: "xing-san", label: "8\" SAN CROSSING", station: ft(38), elevation: ft(93.4), diameter: units.in(8) },
       ],
       bands: [
-        { label: "PROPOSED", values: [{ station: ft(0), text: "100.00" }, { station: ft(50), text: "100.00" }, { station: ft(100), text: "99.20" }] },
+        { label: "PROPOSED", values: [{ station: ft(0), text: "100.00" }, { station: ft(50), text: "100.50" }, { station: ft(100), text: "99.20" }] },
         { label: "EXISTING", values: [{ station: ft(0), text: "100.00" }, { station: ft(50), text: "99.75" }, { station: ft(100), text: "98.50" }] },
       ],
     });
-    documents.place(ctx, c301, profile, { x: units.mm(360), y: units.mm(290) });
+    documents.place(ctx, c301, profile, { x: units.mm(260), y: units.mm(220) });
+    civil.placeInletChart(
+      ctx,
+      c301,
+      { x: units.mm(540), y: units.mm(150), width: units.mm(180), height: units.mm(115) },
+      { title: "HEC-22 INLET CAPACITY CURVE", designHeadFt: 0.35, designFlowCfs: 2.2 },
+    );
 
-    ctx.report("Earthwork cut and fill", { earthwork, padCenterElevationFt: padCenter ? Number((padCenter.elevationMm / 304.8).toFixed(2)) : null });
+    // 7. Site utilities & LandXML 1.2 <PipeNetworks> round-trip (#317 / #44):
+    //    import a gravity sanitary network, evaluate ISO fire flow, GPD demand,
+    //    Hazen-Williams + AWWA M41 thrust restraint, sanitary partial-flow hydraulics,
+    //    read live site-utility diagnostics, and export back to LandXML 1.2.
+    const pipeNetworkXml = `<?xml version="1.0" encoding="utf-8"?>
+<LandXML version="1.2">
+  <Units><Imperial linearUnit="foot" diameterUnit="inch" /></Units>
+  <PipeNetworks>
+    <PipeNetwork name="Site Sanitary" pipeNetType="sanitary">
+      <Structs>
+        <Struct name="SAN-CO-1"><Center>20 20</Center><Invert elev="95.0"/><StructGeom><CircStruct diameter="1" rimElev="100.0"/></StructGeom></Struct>
+        <Struct name="SAN-MH-1"><Center>20 80</Center><Invert elev="93.75"/><StructGeom><CircStruct diameter="4" rimElev="99.8"/></StructGeom></Struct>
+      </Structs>
+      <Pipes>
+        <Pipe name="SAN-1" refStart="SAN-CO-1" refEnd="SAN-MH-1">
+          <CircPipe diameter="6" material="PVC SDR-26" slope="0.0208" />
+        </Pipe>
+      </Pipes>
+    </PipeNetwork>
+  </PipeNetworks>
+</LandXML>`;
+    civil.importLandXmlPipeNetworks(ctx, { landXml: pipeNetworkXml, level: siteLevel, idPrefix: "lxml-" });
+    const fireFlow = civil.fireFlow(ctx, { areaFt2: 18_000, constructionType: "IIB", sprinklerReductionPct: 50 });
+    const utilityDemand = civil.utilityDemand(ctx, {
+      uses: [
+        { label: "Commercial Suite", useType: "office", areaFt2: 12_000 },
+        { label: "Service Bay", useType: "warehouse", areaFt2: 6_000 },
+      ],
+    });
+    const fireHydraulics = civil.pressureHydraulics(ctx, {
+      length: ft(120),
+      diameter: units.in(8),
+      flowGpm: 1500,
+      material: "civil.dip",
+      inletPressurePsi: 65,
+      fitting: "bend_90",
+      testPressurePsi: 150,
+    });
+    const sanitaryHydraulics = civil.sanitaryHydraulics(ctx, {
+      diameter: units.in(6),
+      slopePct: 2.08,
+      peakFlowGpm: 45,
+      material: "civil.pvc_sdr26",
+      pipeRole: "lateral",
+    });
+    const siteUtilities = civil.siteUtilities(ctx);
+    const landXmlExport = civil.exportLandXml(ctx, { linearUnit: "foot", includeSurfaces: true });
+
+    ctx.report("Civil engineering summary", {
+      proposedId,
+      padCenterElevationFt: padCenter ? Number((padCenter.elevationMm / 304.8).toFixed(2)) : null,
+      earthwork,
+      tc,
+      hgl,
+      inlet,
+      detention,
+      fireFlow,
+      utilityDemand,
+      fireHydraulics,
+      sanitaryHydraulics,
+      siteUtilities,
+      landXmlExport,
+    });
   },
 });
 ```
@@ -1783,6 +1925,255 @@ export default defineScript({
       greaseSizedUpdates: greaseSized.appliedCount,
     });
     ctx.label(`Commercial kitchen DWV + grease + indirect waste modeled and documented on sheet ${sheetNumber}`);
+  },
+});
+```
+
+## Export 3D
+
+Air handler in a room with fine GLB/OBJ exports (isolated unit + room).
+
+Run it: `npm run example -- export-3d-object`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/export-3d-object.ts`](../../packages/bim-script/examples/export-3d-object.ts).
+
+```ts
+/**
+ * Export 3D objects and models: build a detailed piece of equipment, place it
+ * in a room, and export both the isolated object (GLB + OBJ for SketchUp,
+ * Blender, Rhino, or CAD) and the full model (GLB) at fine solid detail.
+ *
+ * Run it: paste it to an assistant connected to the MutinyBIM tool server
+ * ("run this script"), or `npm run example -- export-3d-object`.
+ */
+import { defineScript, units, parts, building, equipment, documents } from "@permitzip/bim-script";
+
+const ft = units.ft;
+const inch = units.in;
+const at = (x: number, y: number) => ({ x: ft(x), y: ft(y) });
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const level = building.level(ctx, { name: "Level 1", elevation: ft(0) });
+    building.walls(ctx, {
+      level,
+      points: [at(0, 0), at(24, 0), at(24, 18), at(0, 18)],
+      closed: true,
+      thickness: inch(6),
+      height: ft(12),
+    });
+
+    // Build a detailed vertical packaged air handler with cabinet, supply collar,
+    // and top exhaust fan shroud using solid features.
+    const ahu = parts.part("Packaged Air Handler", {
+      type: "5 ton vertical",
+      category: "mechanical_equipment",
+    });
+    ahu.box({ length: inch(48), width: inch(30), height: inch(72) });
+    ahu.box(
+      { length: inch(28), width: inch(18), height: inch(10) },
+      { x: inch(0), y: inch(0), base: inch(72) },
+    );
+    ahu.cylinder(
+      { diameter: inch(16), length: inch(8), axis: "z" },
+      { x: inch(14), y: inch(0), z: inch(72) },
+    );
+    ahu.connector("top", {
+      id: "supply",
+      label: "Supply",
+      domain: "duct",
+      systemKind: "supply_air",
+      shape: "rect",
+      width: inch(24),
+      height: inch(16),
+    });
+    ctx.edit({
+      type: "save_part_types",
+      label: "Packaged air handler 5 ton",
+      types: [{ typeId: "example.ahu.5t", definition: ahu.build() }],
+    });
+
+    const unit = equipment.place(ctx, {
+      level,
+      type: "example.ahu.5t",
+      at: at(12, 9),
+      mark: "AHU-1",
+    });
+
+    // Export the isolated object centered at (0, 0, 0) in fine-detail GLB and OBJ (inches).
+    documents.exportModel(ctx, {
+      format: "glb",
+      scope: { elements: [unit.id] },
+      detail: "fine",
+      centerAtOrigin: true,
+      fileName: "AHU-1.glb",
+      label: "AHU-1 (GLB for SketchUp / Blender)",
+    });
+    documents.exportModel(ctx, {
+      format: "obj",
+      scope: { elements: [unit.id] },
+      detail: "fine",
+      centerAtOrigin: true,
+      unit: "in",
+      fileName: "AHU-1.obj",
+      label: "AHU-1 (Wavefront OBJ, inches)",
+    });
+
+    // Also export the full room + equipment scene as a single GLB.
+    documents.exportModel(ctx, {
+      format: "glb",
+      scope: "model",
+      detail: "fine",
+      fileName: "mechanical-room.glb",
+      label: "Mechanical room (GLB)",
+    });
+
+    ctx.note({
+      publicNote: "Built AHU-1 in the mechanical room and exported fine-detail GLB and OBJ files for external 3D coordination.",
+    });
+    ctx.label("Built AHU-1 and queued fine-detail GLB and OBJ exports");
+  },
+});
+```
+
+## Sheet table graphics (keynotes, schedules & legends)
+
+A mechanical sheet M-101 demonstrating unified SheetTableGraphics across Plan Reference Notes (hex key badges, column headers, groups, zebra striping), an equipment schedule, and a live model legend.
+
+Run it: `npm run example -- sheet-table-graphics`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/sheet-table-graphics.ts`](../../packages/bim-script/examples/sheet-table-graphics.ts).
+
+```ts
+/**
+ * Sheet table graphics: a single mechanical sheet combining styled Plan
+ * Reference Notes (hex key badges, column headers, box border, light header
+ * fill, zebra striping), a styled equipment schedule, and a styled live
+ * model legend using the shared `SheetTableGraphics` contract.
+ *
+ * Run it: paste it to an assistant connected to the MutinyBIM tool server
+ * ("run this script"), or `npm run example -- sheet-table-graphics`.
+ */
+import { defineScript, units, building, equipment, routes, documents } from "@permitzip/bim-script";
+
+const ft = units.ft;
+const mm = units.mm;
+const at = (x: number, y: number) => ({ x: ft(x), y: ft(y) });
+
+export default defineScript({
+  kind: "route",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const level = building.level(ctx, { name: "Level 1", elevation: ft(0) });
+
+    // Simple 36 ft x 24 ft studio suite
+    building.walls(ctx, {
+      level,
+      points: [at(0, 0), at(36, 0), at(36, 24), at(0, 24)],
+      closed: true,
+      thickness: units.in(8),
+      height: ft(12),
+    });
+    building.spaceInWalls(ctx, { level, inside: at(18, 12), number: "101", name: "Studio" });
+
+    // Equipment, air terminals, and a main supply duct so plan, schedule, keynotes, and legend all populate live
+    const rtu = equipment.place(ctx, { level, type: "builtin:rtu-5-ton@1", at: at(6, 12), height: ft(0), mark: "RTU-1" });
+    const sd1 = equipment.place(ctx, { level, type: "builtin:supply-diffuser-24@1", at: at(16, 12), height: ft(9), mark: "SD-1" });
+    const sd2 = equipment.place(ctx, { level, type: "builtin:supply-diffuser-24@1", at: at(28, 12), height: ft(9), mark: "SD-2" });
+    routes.along(ctx, {
+      level,
+      domain: "duct",
+      size: routes.rect(units.in(18), units.in(10)),
+      system: { id: "sa-1", kind: "supply_air", name: "Supply Air" },
+      height: ft(10),
+      points: [at(10, 12), at(28, 12)],
+    });
+
+    const plan = documents.planView(ctx, {
+      level,
+      name: "Level 1 - Mechanical Plan",
+      scale: 48,
+      cutHeight: ft(11),
+      discipline: "mechanical",
+    });
+
+    // Assign plan reference note keys and place keynote callout tags
+    documents.keynoteTag(ctx, { view: plan, element: rtu.id, key: "M1", at: at(6, 18) });
+    documents.keynoteTag(ctx, { view: plan, element: sd1.id, key: "M2", at: at(16, 18) });
+    documents.keynote(ctx, [sd2.id], "M2");
+
+    const sheet = documents.sheet(ctx, {
+      number: "M-101",
+      name: "Mechanical Plan & Styled Tables",
+      discipline: "mechanical",
+    });
+    documents.place(ctx, sheet, plan, { x: mm(230), y: mm(190) });
+
+    // 1. Styled Plan Reference Notes with hex badges, column headers, light header tint, and zebra striping
+    documents.keynoteList(
+      ctx,
+      sheet,
+      { x: mm(45), y: mm(360) },
+      {
+        title: "PLAN REFERENCE NOTES (KEYNOTES)",
+        keyBadge: "hex",
+        showGroups: true,
+        showColumnHeaders: true,
+        graphics: {
+          border: "box",
+          rowDivider: "hairline",
+          columnDivider: "hairline",
+          headerFill: "light",
+          zebraStripe: true,
+          titleAlign: "left",
+          maxWidthMm: 165,
+        },
+        keynotes: [
+          {
+            key: "M1",
+            text: "Mount packaged unit on 14 in. insulated roof curb; coordinate structural framing and condensate trap.",
+            group: "Equipment",
+          },
+          {
+            key: "M2",
+            text: "Provide manual balancing damper at branch takeoff; balance supply diffuser to scheduled CFM.",
+            group: "Air Distribution",
+          },
+        ],
+      },
+    );
+
+    // 2. Styled Equipment Schedule using the same shared SheetTableGraphics contract
+    const equipmentSchedule = documents.schedule(ctx, {
+      name: "Mechanical Equipment Schedule",
+      category: "mechanical_equipment",
+      columns: ["mark", "type_name", "level"],
+      graphics: {
+        border: "box",
+        headerFill: "light",
+        zebraStripe: true,
+        titleAlign: "left",
+      },
+    });
+    documents.place(ctx, sheet, equipmentSchedule, { x: mm(560), y: mm(150) });
+
+    // 3. Styled Live Model Legend using the same shared SheetTableGraphics contract
+    documents.placeLegend(
+      ctx,
+      sheet,
+      { x: mm(420), y: mm(360) },
+      {
+        discipline: "mechanical",
+        title: "MECHANICAL LEGEND",
+        graphics: {
+          border: "box",
+          rowDivider: "hairline",
+          headerFill: "light",
+        },
+      },
+    );
+
+    ctx.label("M-101 with styled hex-badge keynotes, zebra-striped equipment schedule, and live legend");
   },
 });
 ```
