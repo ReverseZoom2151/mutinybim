@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { IFC4_ARCHITECTURE_SCHEMA, IFC_SCHEMA, Ifc4ArchitectureRefusal, exportIfc, exportIfc4Architecture } from "@permitzip/bim-ifc";
+import { IFC4_SCHEMA, IFC_SCHEMA, Ifc4ProfileRefusal, exportIfc, exportIfc4 } from "@permitzip/bim-ifc";
 import { buildSheetSceneFor, canonicalJson, elementValues, sceneToSvg, type ElementKind, type ModelState } from "@permitzip/bim-kernel";
 import { RULESETS, type Ruleset } from "@permitzip/bim-lint";
 import { renderScriptRequests } from "@permitzip/bim-mcp";
@@ -304,10 +304,10 @@ async function cmdExport(io: MutinyIo, p: Parsed, out: Out): Promise<number> {
   const target = p.named.get("out");
   if (!target) throw new UsageError("Give --out <file.ifc>.");
   const schema = p.named.get("schema")?.toUpperCase() ?? IFC_SCHEMA;
-  if (schema !== IFC_SCHEMA && schema !== IFC4_ARCHITECTURE_SCHEMA) throw new UsageError("--schema takes IFC4X3_ADD2 or IFC4 (bounded walls and hosted openings).");
+  if (schema !== IFC_SCHEMA && schema !== IFC4_SCHEMA) throw new UsageError("--schema takes IFC4X3_ADD2 or IFC4 (bounded architecture, services and site).");
   const model = await readModel(io, file);
   const fileName = target.split(/[\\/]/).pop() ?? target;
-  const writeIfc = schema === IFC4_ARCHITECTURE_SCHEMA ? exportIfc4Architecture : exportIfc;
+  const writeIfc = schema === IFC4_SCHEMA ? exportIfc4 : exportIfc;
   const result = writeIfc({ model, project: { id: model.modelId, name: p.named.get("name") ?? model.modelId }, timeStamp: p.named.get("time") ?? (io.now ? io.now() : new Date().toISOString()), fileName });
   await io.writeFile(target, result.bytes);
   const c = result.report.counts;
@@ -432,7 +432,7 @@ export async function runMutiny(argv: readonly string[], io: MutinyIo): Promise<
       io.stderr(`${err.message}\n\n${USAGE}`);
       return 2;
     }
-    if (!(err instanceof ModelFileError) && !(err instanceof Refusal) && !(err instanceof Ifc4ArchitectureRefusal)) console.error("[mutiny] command failed", { command, err });
+    if (!(err instanceof ModelFileError) && !(err instanceof Refusal) && !(err instanceof Ifc4ProfileRefusal)) console.error("[mutiny] command failed", { command, err });
     io.stderr(err instanceof Error ? err.message : String(err));
     return 1;
   }
