@@ -1,7 +1,7 @@
 /** @jest-environment node */
 import { readGltf } from "@permitzip/bim-geometry";
 import { DEFAULT_SETTINGS, asElementId, asRevision, buildViewScene, type Vec2 } from "../src";
-import { exportGlb, exportObj } from "../src/formats";
+import { exportGlb, exportObj, exportStl } from "../src/formats";
 import { Log } from "./a13a-fixtures";
 
 type Point3 = readonly [number, number, number];
@@ -156,4 +156,85 @@ test("a run with its own level stays at level plus its authored offset exactly o
   const mesh = exportObj(m.head, { kind: "elements", ids: [run.id] }, { unit: "mm", upAxis: "z", centerAtOrigin: false });
   const hits = planeHits(readObjTriangles(mesh.bytes), 0, 3500).map(([, y, z]) => ({ x: y, y: z }));
   sameBounds(bounds(hits), [1850, 2850, 2150, 3150]);
+});
+
+/** The create commands emitted by issue #476's building.beam and building.column script. */
+function beamSpecimen() {
+  const m = new Log({ modelId: "beam-level-mesh", revision: asRevision(0), elements: {}, connections: [], settings: DEFAULT_SETTINGS });
+  m.ok({ type: "create_level", levelId: "L1", name: "Level 1", elevationMm: 0 });
+  m.ok({ type: "create_level", levelId: "L2", name: "Level 2", elevationMm: 3000 });
+  m.ok({ type: "create_element", kind: "beam", elementId: "B1", levelId: "L2", classId: "struct.beam_steel", label: "W14X22",
+    values: { "struct.section": "W14X22" }, placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: 6000, y: 0 } } });
+  m.ok({ type: "create_element", kind: "column", elementId: "C1", levelId: "L1", topLevelId: "L2", classId: "struct.column_steel", material: "steel",
+    values: { "struct.section": "W8X31" }, placement: { kind: "point", position: { x: 0, y: 0 } } });
+  return m;
+}
+
+function zRange(values: readonly number[]) {
+  expect(values.length).toBeGreaterThan(0);
+  expect(values.every(Number.isFinite)).toBe(true);
+  return [Math.min(...values), Math.max(...values)] as const;
+}
+
+function stlZRange(bytes: Uint8Array) {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const triangles = view.getUint32(80, true);
+  expect(bytes.byteLength).toBe(84 + triangles * 50);
+  const zs: number[] = [];
+  for (let i = 0; i < triangles; i++) {
+    const vertex = 84 + i * 50 + 12; // Skip the facet normal after the 84-byte header.
+    for (let j = 0; j < 3; j++) zs.push(view.getFloat32(vertex + j * 12 + 8, true));
+  }
+  return zRange(zs);
+}
+
+function meshAt(model: ReturnType<typeof beamSpecimen>["head"], id: string, format: "GLB" | "OBJ" | "STL") {
+  const scope = { kind: "elements", ids: [asElementId(id)] } as const;
+  switch (format) {
+    case "GLB": {
+      const { bytes } = exportGlb(model, scope, { centerAtOrigin: false });
+      const { bounds } = readGltf(bytes, { mmPerUnit: 1000, upAxis: "y" });
+      return { bytes, heights: [bounds.min[2], bounds.max[2]] as const };
+    }
+    case "OBJ": {
+      const { bytes } = exportObj(model, scope, { unit: "mm", upAxis: "z", centerAtOrigin: false });
+      return { bytes, heights: zRange(readObjTriangles(bytes).flat().map((p) => p[2])) };
+    }
+    case "STL": {
+      const { bytes } = exportStl(model, scope, { unit: "mm", centerAtOrigin: false });
+      return { bytes, heights: stlZRange(bytes) };
+    }
+  }
+}
+
+test.each(["GLB", "OBJ", "STL"] as const)("%s preserves the W14X22 elevation and depth without shifting the column or site coordinates", (format) => {
+  const m = beamSpecimen();
+  const before = m.head;
+  expect(before.elements.B1).toMatchObject({ kind: "beam", placement: { kind: "line", levelId: "L2" } });
+  expect(before.elements.B1).not.toHaveProperty("levelId");
+  const column = meshAt(before, "C1", format);
+  expect(column.heights[0]).toBeCloseTo(0, 2);
+  expect(column.heights[1]).toBeCloseTo(3000, 2);
+  const beam = meshAt(before, "B1", format);
+  expect(beam.heights[1]).toBeCloseTo(3000, 2);
+  expect(beam.heights[1] - beam.heights[0]).toBeCloseTo(347.98, 2);
+  m.ok({ type: "set_project_origin", mode: "relocate_project", shared: { eastWest: 20000, northSouth: -25000, elevation: 7000 } });
+  expect(meshAt(m.head, "B1", format).bytes).toEqual(beam.bytes);
+  expect(meshAt(m.head, "C1", format).bytes).toEqual(column.bytes);
+});
+
+test.each([["B1", 347.98], ["fallback", 400]] as const)("%s keeps each sloping end offset and its existing profile", (id, depth) => {
+  const m = beamSpecimen();
+  const start = { x: 0, y: 0 }, end = { x: 6000, y: 0 };
+  if (id === "fallback") {
+    m.ok({ type: "create_element", kind: "beam", elementId: id, levelId: "L2", classId: "struct.beam", placement: { kind: "line", start, end } });
+  }
+  m.ok({ type: "set_element_placement", elementId: id, placement: { kind: "line", levelId: "L2", start, end,
+    startOffsetMm: 300, endOffsetMm: 700, lateral: "center", vertical: "top" } });
+  const triangles = readObjTriangles(meshAt(m.head, id, "OBJ").bytes).flat();
+  for (const [x, top] of [[0, 3300], [6000, 3700]] as const) {
+    const [min, max] = zRange(triangles.filter((p) => p[0] === x).map((p) => p[2]));
+    expect(max).toBeCloseTo(top, 2);
+    expect(max - min).toBeCloseTo(depth, 2);
+  }
 });
