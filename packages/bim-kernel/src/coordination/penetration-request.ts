@@ -38,8 +38,8 @@ const mm = (value: Measure): number => measureIn(value, "mm");
 export function draftPenetrationRequest(model: ModelState, spec: PenetrationRequestSpec): CoordinationRegisterItem {
   if (model.elements[spec.levelId]?.kind !== "level") throw new Error("Choose a model level for the penetration position and inlet.");
   const hostRow = model.elements[spec.hostId];
-  if (!hostRow || !(hostRow.kind === "wall" || hostRow.kind === "slab" || hostRow.kind === "beam" || hostRow.kind === "roof")) {
-    throw new Error("Choose the wall, slab, beam or roof that hosts the penetration.");
+  if (!hostRow || !(hostRow.kind === "wall" || hostRow.kind === "slab" || hostRow.kind === "beam")) {
+    throw new Error("Choose the wall, slab or beam that hosts the penetration.");
   }
   if (model.elements[spec.equipmentId]?.kind !== "part") throw new Error("Choose a placed part as the related equipment.");
   const hostPin = coordinationElementInput(model, spec.lineageId, asElementId(spec.hostId));
