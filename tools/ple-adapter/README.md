@@ -14,6 +14,17 @@ PLE_TEST_MUTINY_REPO="$PWD" npm --prefix tools/ple-adapter test
 
 The tests synthesize the evaluator and model, exercise actual loopback WebSocket frames, and use the native Mutiny CLI to preview, apply and inspect a wall, write a real IFC export, and verify transfer bytes in a separate temporary workspace. This does not run the organizer's smoke or a PLE task. Set `PLE_TEST_MUTINY_REPO` for the native proof and run it under Linux with Bash. The other tests require no key, application server or Docker.
 
+## Review input revisions during either run
+
+1. Use `task_inventory` to list known project sources. A revision in a name is a clue, not a decision.
+2. Use `task_source_evidence` to pin each candidate and its citations. Select an exact UTF-8 line range, CSV or XLSX cell, top-level DOCX paragraph, EML header or plain-text body range, DXF text handle, or PDF page. Specify a narrow PDF line range for a large text page. The task environment must provide `pdftotext` for PDF extraction. An opaque, unsupported or empty selection stays explicit. A formula's cached XLSX value and text on a CAD layer are not a reviewed engineering result.
+3. Use `task_review_revisions` for one decision scope. Name every candidate and provide explicit dispositions, exact target hashes, and a checked excerpt from the cited source. A superseded candidate must point through an unbroken chain to one current candidate. A stale digest, missing citation, forked decision or cycle leaves the whole comparison unclear. Independent subjects can be reviewed separately.
+
+The review verifies selected bytes and excerpt location, not authenticity,
+semantic authority, or approval. These tools run in the ordinary task context
+and appear identically in both arms. No host paths, evaluation material or
+permanent inventory artifacts are added to the entry.
+
 ## Prepare a pair for the official checker
 
 ```bash
@@ -63,7 +74,10 @@ docker run --rm --network none --read-only --user 1000:1000 \
 
 This boots `serve.mjs` exactly as generated, drives it using only an in-container
 simulated evaluator and model, and checks that the two modes advertise the
-intended tools. Neither image can reach an external provider in this test.
+intended tools. Both read pinned source text through real evaluator frames.
+The treatment also previews and applies a native wall, exports it as IFC4.3,
+transfers it through the evaluator protocol, and checks the task-side exact
+file digest. Neither image can reach an external provider in this test.
 It is not a pass from `kit check` or a scored development task.
 
 Match dataset revision, judge, model, expected outputs and budget across the two runs. Keep `local.env` outside entries and checkout. After the same first task runs successfully in both arms, add `data-hall-mep-routing-offset`, `data-center-site-model` and `eor-review-corrections`. These are evaluator selectors, not branches in the agent. Only official `eval/run.py` may create competition artifacts. Follow the [submission kit](https://github.com/google-research/ple/tree/main/kit) and use the actual pinned entry if preparing a submission.
