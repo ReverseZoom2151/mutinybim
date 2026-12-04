@@ -27,10 +27,11 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { ElicitRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { toolFamily } from "@permitzip/bim-mcp";
-import { starterScriptItems } from "@permitzip/bim-script";
+import { RUNNER_CONTRACT, starterScriptItems } from "@permitzip/bim-script";
 import { LocalScriptRunner } from "@permitzip/bim-script-runner/local";
 import { shareByInvitation } from "../__fixtures__/invitation";
 import { createApp, type App } from "../src/app";
+import { APPROVAL_KEEP_MS } from "../src/assistant-approvals";
 import { HOSTED_PROJECT_ID } from "../src/assistant-tools";
 import type { WebConfig } from "../src/config";
 import { localScripts, type HostedScripts } from "../src/script-sandbox";
@@ -49,7 +50,7 @@ function config(p: number): WebConfig {
   return { port: p, host: "127.0.0.1", origin: `http://127.0.0.1:${p}`, dataDir, modelLimit: 5, signupOpen: true, providers: [], quote: null, secure: false };
 }
 
-async function start(): Promise<void> {
+async function start(backend: HostedScripts = scripts): Promise<void> {
   if (!port) {
     const probe = createApp(config(0), { editor: false, scripts });
     await new Promise<void>((resolve) => probe.server.listen(0, "127.0.0.1", resolve));
@@ -58,9 +59,22 @@ async function start(): Promise<void> {
     port = address.port;
     await probe.close();
   }
-  app = createApp(config(port), { editor: false, approvalWaitMs: 1_500, scripts });
+  app = createApp(config(port), { editor: false, approvalWaitMs: 1_500, scripts: backend });
   await app.listen();
   base = `http://127.0.0.1:${port}`;
+}
+
+async function restart(backend: HostedScripts = scripts): Promise<void> {
+  await app!.close();
+  await start(backend);
+  // A read of healthz also lets the local fetch pool drop the closed connection.
+  const health = () => fetch(base + "/healthz");
+  const ready = await health().catch((err: unknown) => {
+    if (!String(err).includes("fetch failed")) throw err;
+    return health();
+  });
+  expect(ready.status).toBe(200);
+  await ready.json();
 }
 
 async function post(pathname: string, form: Record<string, string>, cookie = ""): Promise<Response> {
@@ -294,19 +308,6 @@ test.each([
   const otherBefore = await branchHead(other.modelId);
   if (!branchBefore || !otherBefore) throw new Error("no options");
 
-  // A read of healthz also lets the local fetch pool drop the closed connection.
-  const restart = async () => {
-    await app!.close();
-    await start();
-    const health = () => fetch(base + "/healthz");
-    const ready = await health().catch((err: unknown) => {
-      if (!String(err).includes("fetch failed")) throw err;
-      return health();
-    });
-    expect(ready.status).toBe(200);
-    await ready.json();
-  };
-
   const script = { source: LEVEL_SCRIPT("approved-level", "Approved Level", 4200), reads: { levels: true } };
   const client = await connect(access);
   let args: Body;
@@ -341,9 +342,14 @@ test.each([
   const pending = await fetch(base + approvalUrl, { headers: { cookie: sam } });
   expect(pending.status).toBe(200);
   expect(await pending.text()).toContain("Sample Warehouse");
-  const approval = await post(approvalUrl, { decision: "approve" }, sam);
-  expect(approval.status).toBe(200);
-  expect(await approval.text()).toContain("Tell your assistant to send it again");
+  const approve = () => post(approvalUrl, { decision: "approve" }, sam);
+  // An ordinary double-click is still one decision about this one request.
+  const decisions = await Promise.all(advanceBranch ? [approve()] : [approve(), approve()]);
+  for (const decision of decisions) {
+    expect(decision.status).toBe(200);
+    expect(await decision.text()).toContain("Tell your assistant to send it again");
+  }
+  expect(await app!.db.assistantApprovalsOf(owner.id)).toMatchObject([{ id, state: "approved" }]);
   expect(await branchHead(branch.modelId)).toEqual(branchBefore);
 
   await restart();
@@ -361,22 +367,198 @@ test.each([
   const beforeRetry = await branchHead(branch.modelId);
   const retry = await connect(access);
   try {
-    const result = await call(retry, "bim_apply_output", args);
     if (advanceBranch) {
+      const result = await call(retry, "bim_apply_output", args);
       expect(result).toMatchObject({ status: "stale_preview", nothing_changed: true });
       expect(beforeRetry?.elements["human-level"]).toMatchObject({ name: "Human Level" });
       expect(await branchHead(branch.modelId)).toEqual(beforeRetry);
+      const current = await call(retry, "bim_run_script", { project_id: HOSTED_PROJECT_ID, model_id: branch.modelId, script: args.script });
+      expect(current).toMatchObject({ status: "previewed", apply_with: { args: { base_revision: beforeRetry?.revision } } });
+      expect(await branchHead(branch.modelId)).toEqual(beforeRetry);
     } else {
-      expect(result).toMatchObject({ status: "saved" });
+      // Another ordinary preview still cannot consume the approved request.
+      const refreshed = await call(retry, "bim_run_script", { project_id: HOSTED_PROJECT_ID, model_id: branch.modelId, script: args.script });
+      expect((refreshed.apply_with as { args: Body }).args).toEqual(args);
+      expect(await app!.db.assistantApproval(id)).toMatchObject({ state: "approved" });
+      expect(await branchHead(branch.modelId)).toEqual(branchBefore);
+
+      // Two sessions retry the same, already approved output after reconnecting.
+      const duplicate = await connect(access);
+      try {
+        const results = await Promise.all([call(retry, "bim_apply_output", args), call(duplicate, "bim_apply_output", args)]);
+        expect(results.filter((result) => result.status === "saved")).toHaveLength(1);
+        expect(results.find((result) => result.status !== "saved")).toMatchObject({ nothing_changed: true });
+      } finally {
+        await duplicate.close();
+      }
       const landed = await branchHead(branch.modelId);
       expect(landed?.revision).toBe(branchBefore.revision + 1);
       expect(landed?.elements["approved-level"]).toMatchObject({ kind: "level", name: "Approved Level", elevationMm: 4200 });
       const finished = await fetch(base + approvalUrl, { headers: { cookie: sam } });
       expect(await finished.text()).toContain("Approved and sent again by your assistant.");
+      const replay = await call(retry, "bim_apply_output", args);
+      expect(replay.status).not.toBe("saved");
+      expect(replay).toMatchObject({ nothing_changed: true });
+      expect(await branchHead(branch.modelId)).toEqual(landed);
     }
   } finally {
     await retry.close();
   }
   expect(await app!.models.head(modelId)).toEqual(mainBefore);
   expect(await branchHead(other.modelId)).toEqual(otherBefore);
+}, 120_000);
+
+test.each(["declined", "expired"] as const)("a hosted approval marked %s remains unusable across restarts", async (state) => {
+  const sam = await signUp("sam@example.com", "Sam Example");
+  const modelId = await makeModel(sam, "Sample Warehouse");
+  const owner = await app!.db.userByEmail("sam@example.com");
+  if (!owner) throw new Error("no model owner");
+  const access = await signInAssistant(sam);
+  const before = await app!.models.head(modelId);
+  const client = await connect(access);
+  let args: Body;
+  try {
+    const script = { source: LEVEL_SCRIPT("unapproved-level", "Unapproved Level", 4400), reads: { levels: true } };
+    const preview = await call(client, "bim_run_script", { project_id: HOSTED_PROJECT_ID, model_id: modelId, script });
+    expect(preview).toMatchObject({ status: "previewed", changes: { creates: 1, edits: 0, deletes: 0 } });
+    args = (preview.apply_with as { args: Body }).args;
+    expect(await call(client, "bim_apply_output", args)).toMatchObject({ status: "not_approved", nothing_changed: true });
+  } finally {
+    await client.close();
+  }
+  const id = await waitingApproval(sam);
+  const url = "/approvals/" + id;
+  expect(await app!.db.assistantApproval(id)).toMatchObject({ state: "waiting" });
+  expect(await app!.models.head(modelId)).toEqual(before);
+
+  if (state === "declined") {
+    await restart();
+    const answer = await post(url, { decision: "decline" }, sam);
+    expect(answer.status).toBe(200);
+    expect(await answer.text()).toContain("You declined it. Nothing changed.");
+  } else {
+    const later = Date.now() + APPROVAL_KEEP_MS + 1_000;
+    const time = jest.spyOn(Date, "now").mockReturnValue(later);
+    try {
+      await restart();
+      const expired = await fetch(base + url, { headers: { cookie: sam } });
+      expect(expired.status).toBe(200);
+      expect(await expired.text()).toContain("Nobody approved it within 30 minutes");
+    } finally {
+      time.mockRestore();
+    }
+  }
+
+  await restart();
+  expect(await app!.db.assistantApproval(id)).toMatchObject({ state, landing: null });
+  const retry = await connect(access);
+  try {
+    expect(await call(retry, "bim_apply_output", args)).toMatchObject({ status: "not_approved", nothing_changed: true });
+    const approvals = await app!.db.assistantApprovalsOf(owner.id);
+    expect(approvals.find((item) => item.id === id)?.state).toBe(state);
+    const waiting = approvals.filter((item) => item.state === "waiting");
+    expect(waiting).toHaveLength(1);
+    expect(waiting[0]!.id).not.toBe(id);
+    expect(await app!.models.head(modelId)).toEqual(before);
+  } finally {
+    await retry.close();
+  }
+}, 120_000);
+
+test("an approved layout lands only the previewed changes and preserves unrelated model state", async () => {
+  const sam = await signUp("sam@example.com", "Sam Example");
+  const modelId = await makeModel(sam, "Sample Warehouse");
+  const owner = await app!.db.userByEmail("sam@example.com");
+  if (!owner) throw new Error("no model owner");
+  const host = await app!.models.host(modelId);
+  const initial = await host.main.sequencer.head();
+  const originalLevel = Object.values(initial.elements).find((element) => element.kind === "level");
+  if (!originalLevel) throw new Error("no level in the blank model");
+  expect(await host.main.sequencer.submit({
+    idempotencyKey: "keep-reference-level", baseRevision: initial.revision,
+    actor: { id: owner.id, name: owner.display_name, kind: "human" },
+    command: { type: "create_level", levelId: "reference-level", name: "Reference Level", elevationMm: 8000 },
+  })).toMatchObject({ status: "committed" });
+  const before = await app!.models.head(modelId);
+  if (!before) throw new Error("no saved model");
+  const files = await app!.db.files.of(modelId);
+  const asked: string[] = [];
+  const client = await connect(await signInAssistant(sam), (message) => (asked.push(message), "accept"));
+  try {
+    const update = JSON.stringify({ type: "update_level", levelId: originalLevel.id, name: "Reviewed Ground" });
+    const source = LEVEL_SCRIPT("new-review-level", "Reviewed Mezzanine", 4000).replace("\n  },\n", `\n    ctx.edit(${update});\n  },\n`);
+    const script = { source, reads: { levels: true } };
+    const preview = await call(client, "bim_run_script", { project_id: HOSTED_PROJECT_ID, model_id: modelId, script });
+    expect(preview).toMatchObject({ status: "previewed", kind: "edits", changes: { creates: 1, edits: 1, deletes: 0 } });
+    expect(await app!.models.head(modelId)).toEqual(before);
+    expect(await app!.db.files.of(modelId)).toEqual(files);
+    expect(await app!.db.assistantApprovalsOf(owner.id)).toEqual([]);
+    expect(asked).toEqual([]);
+
+    const args = (preview.apply_with as { args: Body }).args;
+    expect(await call(client, "bim_apply_output", args)).toMatchObject({ status: "saved" });
+    expect(asked).toHaveLength(1);
+    const after = await app!.models.head(modelId);
+    if (!after) throw new Error("no final model");
+    expect(after.revision).toBe(before.revision + 1);
+    expect(after.modelId).toBe(before.modelId);
+    expect(after.settings).toEqual(before.settings);
+    expect(after.connections).toEqual(before.connections);
+    const { [originalLevel.id]: edited, "new-review-level": created, ...untouched } = after.elements;
+    const { [originalLevel.id]: prior, ...unrelated } = before.elements;
+    expect(untouched).toEqual(unrelated);
+    expect(created).toMatchObject({ kind: "level", name: "Reviewed Mezzanine", elevationMm: 4000 });
+    expect(edited).toMatchObject({ kind: "level", name: "Reviewed Ground", elevationMm: originalLevel.elevationMm });
+    expect({ ...edited, name: originalLevel.name, version: prior?.version, authoredRev: prior?.authoredRev }).toEqual(prior);
+    expect(await app!.db.files.of(modelId)).toEqual(files);
+  } finally {
+    await client.close();
+  }
+}, 120_000);
+
+test("runner failure and wall-clock timeout after a staged edit persist no output", async () => {
+  const capped = localScripts(new LocalScriptRunner({ repoRoot: REPO_ROOT, limits: { ...RUNNER_CONTRACT, wallMs: 3_000 } }));
+  await restart(capped);
+  const sam = await signUp("sam@example.com", "Sam Example");
+  const modelId = await makeModel(sam, "Sample Warehouse");
+  const owner = await app!.db.userByEmail("sam@example.com");
+  if (!owner) throw new Error("no model owner");
+  const before = await app!.models.head(modelId);
+  const files = await app!.db.files.of(modelId);
+  const access = await signInAssistant(sam);
+  const client = await connect(access);
+  let apply: Body;
+  try {
+    const staged = LEVEL_SCRIPT("staged-level", "Staged Level", 4100);
+    const reads = { levels: true };
+    const run = (source: string) => call(client, "bim_run_script", { project_id: HOSTED_PROJECT_ID, model_id: modelId, script: { source, reads } });
+    const preview = await run(staged);
+    expect(preview).toMatchObject({ status: "previewed", changes: { creates: 1, edits: 0, deletes: 0 } });
+    apply = (preview.apply_with as { args: Body }).args;
+    for (const [statement, code] of [["throw new Error('Review stopped');", "script_error"], ["for (;;) {}", "cap_time"]] as const) {
+      const source = staged.replace("\n  },\n", `\n    ${statement}\n  },\n`);
+      const answer = await run(source);
+      expect(answer).toMatchObject({ status: "stopped", code, nothing_changed: true });
+      expect(answer).not.toHaveProperty("apply_with");
+      expect(answer).not.toHaveProperty("exported_files");
+      expect(await app!.models.head(modelId)).toEqual(before);
+      expect(await app!.db.files.of(modelId)).toEqual(files);
+      expect(await app!.db.assistantApprovalsOf(owner.id)).toEqual([]);
+    }
+  } finally {
+    await client.close();
+  }
+
+  // Interrupt only the runner at the apply boundary. The app still handles
+  // the original apply arguments from the successful preview.
+  await restart({ ...scripts, run: async () => ({ ok: false, code: "cap_time", message: "the runner reached its time limit", ms: 3_000 }) });
+  const retry = await connect(access);
+  try {
+    expect(await call(retry, "bim_apply_output", apply)).toMatchObject({ status: "stopped", code: "cap_time", nothing_changed: true });
+    expect(await app!.models.head(modelId)).toEqual(before);
+    expect(await app!.db.files.of(modelId)).toEqual(files);
+    expect(await app!.db.assistantApprovalsOf(owner.id)).toEqual([]);
+  } finally {
+    await retry.close();
+  }
 }, 120_000);
