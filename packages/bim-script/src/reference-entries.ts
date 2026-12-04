@@ -1,3 +1,5 @@
+import { KIT_EXAMPLE_SOURCES } from "./examples.generated";
+
 /**
  * The kit's reference, one entry per function an agent or engineer calls:
  * what it does, its signature (what `kitDeclarations()` emits), and a
@@ -1464,6 +1466,20 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
     signature: "note(notes: { publicNote?: string; privateNote?: string }): void",
     example: layout(`    ctx.note({ publicNote: "Added Roof level per structural datum." });\n${ROOF}`),
     topics: ["provenance", "storybook", "publicNote", "work note", "strictProvenance", "decision log"],
+  },
+  {
+    name: "documents.handoffScope",
+    summary: "Proposes exact sheet ids and source revision pins for a discipline-targeted package. The host still prepares and a person must approve the actual files. This helper never issues or exports them.",
+    signature: "handoffScope(ctx: ScriptContext, input: { targetDiscipline: string; sheets: readonly string[]; sources: readonly CoordinationSourceRef[] }): CoordinationReviewScope",
+    example: KIT_EXAMPLE_SOURCES["coordination-review"]!,
+    topics: ["coordination", "handoff", "prints", "source revision", "discipline"],
+  },
+  {
+    name: "documents.reviewSources",
+    summary: "Creates a portable, unsigned clarification ledger from the native question and determinations in the slice plus exact source revisions. It groups multiple files in a round and reports disagreements without deciding. Only the host verifies signatures.",
+    signature: "reviewSources(ctx: ScriptContext, rounds: readonly ClarificationRound[], coordinationSources: readonly CoordinationSource[]): Promise<SourceReconciliation>",
+    example: KIT_EXAMPLE_SOURCES["coordination-review"]!,
+    topics: ["coordination", "clarification", "revision", "questions", "determination"],
   },
   {
     name: "ctx.decisions",
