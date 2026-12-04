@@ -17,7 +17,10 @@ import {
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import type { ScriptContext } from "./context";
 import { levelOf } from "./levels";
+import { compareRouteAlternatives, type RouteAlternativesInput } from "./route-alternatives";
 import { onWorking } from "./working";
+
+export type { RouteAlternativesInput, RouteAlternativesResult } from "./route-alternatives";
 
 /**
  * `routes`: the kit's route helpers. Each one builds the kernel's own
@@ -131,6 +134,10 @@ function levelHeightMm(ctx: ScriptContext, levelId: string): number {
 }
 
 export const routes = {
+  /** Compare native alternatives on the same saved input without staging or applying any candidate. */
+  comparePreview(ctx: ScriptContext, input: RouteAlternativesInput) {
+    return compareRouteAlternatives(ctx, input);
+  },
   /** Review the selected native graph without modifying it or assuming its open ends are faults. */
   reviewSelection(ctx: ScriptContext, input: RouteReviewInput) {
     return onWorking(ctx, "routes.reviewSelection", (model) => reviewRouteSelection(model, input, (id) => { ctx.model.get(id); }));

@@ -55,6 +55,7 @@ export * from "./drawing/title-block";
 export * from "./project-parameters";
 export * from "./annotation/keynotes";
 export * from "./drawing/insulation";
+export { elementSolid } from "./drawing/solids";
 export { FaceIndex, cellFor, planeOf, signedArea, splitHidden, type Face, type ProjPoint } from "./drawing/projection";
 export * from "./crop";
 export * from "./view3d";

@@ -266,6 +266,7 @@ describe("createShowcaseDemoModel", () => {
       "E-203",
       "M-101",
       "M-152",
+      "M-154",
       "M-201",
       "M-301",
       "M-302",
@@ -297,7 +298,7 @@ describe("createShowcaseDemoModel", () => {
       const scene = buildSheetSceneFor(model, sh.id, { projectName: "MutinyBIM Showcase" });
       if (sh.number === "E-001") {
         expect(scene.textBlocks?.length ?? 0).toBeGreaterThanOrEqual(2);
-      } else if (sh.number === "M-152") {
+      } else if (sh.number === "M-152" || sh.number === "M-154") {
         expect(scene.textBlocks?.length ?? 0).toBeGreaterThanOrEqual(1);
       } else {
         expect(scene.primitives.length).toBeGreaterThan(200);
@@ -305,6 +306,17 @@ describe("createShowcaseDemoModel", () => {
       const svg = sceneToSvg(scene);
       expect(svg).toContain("<svg");
       expect(svg).not.toContain("?? DIMENSION REFERENCE MISSING");
+      if (sh.number === "M-154") {
+        const words = svg.replace(/\u00a0/g, " ");
+        expect(words).toContain("PROFILE ROUTE ALTERNATIVES");
+        expect(words).toContain("Direct: intersects wall");
+        expect(words).toContain("North: clear of this wall");
+        const view = model.elements["view-route-alternatives"];
+        if (view?.kind !== "view") throw new Error("Missing the route alternatives plan");
+        expect(visibleViewLevelElements(model, view).find((el) => el.id === "show-alternatives-wall-1")?.kind).toBe("wall");
+        expect(model.elements["show-alternatives-direct-s1"]).toBeUndefined();
+        expect(model.elements["show-alternatives-detour-s1"]).toBeUndefined();
+      }
       if (sh.number === "M-152") {
         expect(svg.replace(/\u00a0/g, " ")).toContain("SYNTHETIC DATA HALL ROUTING");
         for (const discipline of ["electrical", "mechanical"]) {

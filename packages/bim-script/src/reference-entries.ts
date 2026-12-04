@@ -298,6 +298,13 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
     topics: ["routing", "continuity", "system", "fittings", "data hall"],
   },
   {
+    name: "routes.comparePreview",
+    summary: "Compare two to six native rectangular profile routes at one exact saved revision. Check selected continuity and only the named obstacles before ranking by previewed centreline and fitting count. Unmeasured geometry is never clear. Reports only, with no route edits or approval.",
+    signature: "comparePreview(ctx: ScriptContext, input: RouteAlternativesInput): RouteAlternativesResult",
+    example: KIT_EXAMPLE_SOURCES["profile-route-alternatives"]!,
+    topics: ["routing", "alternatives", "clearance", "obstacles", "busway", "cable tray", "preview"],
+  },
+  {
     name: "routes.along",
     summary: "A duct or pipe run through the points in order; the kernel places elbows, and `slope` makes a drain fall along it. `capEnd: true` closes the run's free end with a cap (an end cap). Conduit isn't routed yet: the kernel refuses a conduit run. A height change between two points rises straight up (`riseStyle: \"vertical\"`, the default) or on a slope of 60°, 45° or 22½° (`riseStyle: \"60\" | \"45\" | \"22.5\"`) where the run's fittings make that bend (PVC and cast iron drains have 1/6 and 1/16 bends; the kernel refuses an angle the fittings don't make, in words).",
     signature: "along(ctx: ScriptContext, spec: RouteSpec): RouteHandle",
