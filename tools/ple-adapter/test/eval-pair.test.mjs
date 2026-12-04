@@ -52,7 +52,7 @@ test("run pins both exact entries, executes the official command shape with the 
       assert.equal(preEnv, envPath);
       assert.equal(current.dataset.revision, "1".repeat(40));
     };
-    const fake = (drift, wrongEntry = false) => async (cwd, args) => {
+    const fake = (drift, wrongEntry = false, inexactCapture = false) => async (cwd, args) => {
       assert.equal(cwd, organizer);
       assert.deepEqual(args.slice(1, -1), ["--env-file", envPath, "--tasks", ids.slice(0, 4).join(","), "--trials", "1", "--attempts", "3", "--no-export", "--out"]);
       starts.push(args[0]);
@@ -74,6 +74,7 @@ test("run pins both exact entries, executes the official command shape with the 
       await writeFile(join(out, "export.json"), JSON.stringify({ dev_set: "0".repeat(64), harness: {
         name: `mutiny-ple-${arm}`, model_api: plan.model, commit: wrongEntry ? plan.entries.mutiny : plan.entries[arm], dirty: false,
       } }));
+      return arm === "baseline" && inexactCapture ? 1 : 0;
     };
     const output = join(root, "out");
     const judged = await executePair({ ...roots, planPath, envPath, output, ratesPath, execute: fake(false), preflight });
@@ -86,6 +87,9 @@ test("run pins both exact entries, executes the official command shape with the 
     assert.match(judged.rateCardDigest, /^sha256:[a-f0-9]{64}$/u);
     assert(!JSON.stringify(judged).includes(root));
     assert.equal(JSON.parse(await readFile(join(output, "paired.json"), "utf8")).matchedTotal, 4);
+    const captured = await executePair({ ...roots, planPath, envPath, output: join(root, "capture-warning"), execute: fake(false, false, true), preflight });
+    assert.deepEqual(captured.organizerExit, { baseline: 1, mutiny: 0 });
+    assert.equal(captured.pairedMeanDelta, 0.3);
     const second = join(root, "different");
     await assert.rejects(executePair({ ...roots, planPath, envPath, output: second, execute: fake(true), preflight }), /No comparison/u);
     assert.deepEqual(await readdir(second), ["baseline"]);

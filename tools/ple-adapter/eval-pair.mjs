@@ -102,7 +102,9 @@ function official(cwd, args) {
   return new Promise((resolve, reject) => {
     const child = spawn("uv", ["run", "python", "eval/run.py", ...args], { cwd, stdio: "inherit", windowsHide: true });
     child.once("error", reject);
-    child.once("exit", (code) => code === 0 ? resolve() : reject(new Error(`The organizer runner stopped with exit ${code ?? "signal"}.`)));
+    // The pinned runner's report returns 1 for unmeasured tasks or artifact capture issues.
+    // Its exact run receipts still have to validate below before we retain any results.
+    child.once("exit", (code) => code === 0 || code === 1 ? resolve(code) : reject(new Error(`The organizer runner stopped with exit ${code ?? "signal"}.`)));
   });
 }
 
@@ -153,8 +155,9 @@ export async function executePair({ planPath, organizer, baseline, mutiny, envPa
     requireThat(digest(await readFile(env)) === environmentBytes, "The private evaluator settings changed between planned runs.");
     await preflight(roots.organizer, env, plan);
     const path = join(out, arm);
-    await execute(roots.organizer, [roots[arm], "--env-file", env, "--tasks", plan.taskIds.join(","), "--trials", String(plan.trials),
-      "--attempts", String(plan.attempts), "--no-export", "--out", path]);
+    const organizerExit = await execute(roots.organizer, [roots[arm], "--env-file", env, "--tasks", plan.taskIds.join(","), "--trials", String(plan.trials),
+      "--attempts", String(plan.attempts), "--no-export", "--out", path]) ?? 0;
+    requireThat(organizerExit === 0 || organizerExit === 1, "The organizer did not finish with a known reporting exit.");
     const summaryPath = join(path, "results.json");
     const bytes = await readFile(summaryPath);
     requireThat(digest(await readFile(env)) === environmentBytes, "The private evaluator settings changed during a trial.");
@@ -166,12 +169,13 @@ export async function executePair({ planPath, organizer, baseline, mutiny, envPa
       exportRecord.harness?.name === result.submission && exportRecord.harness?.model_api === plan.model &&
       /^[0-9a-f]{64}$/u.test(exportRecord.dev_set ?? ""), "The organizer export receipt does not identify this exact clean entry.");
     const diagnostics = await collectRunDiagnostics(summaryPath, result);
-    results.push({ result, diagnostics, digest: digest(bytes), exportDigest: digest(exportBytes), organizerDevSet: exportRecord.dev_set });
+    results.push({ result, diagnostics, organizerExit, digest: digest(bytes), exportDigest: digest(exportBytes), organizerDevSet: exportRecord.dev_set });
   }
   requireThat(results[0].organizerDevSet === results[1].organizerDevSet, "The organizer export receipts used different cohort specs.");
   const comparison = { ...compareRuns(results[0].result, results[1].result, rateCard,
     { baseline: results[0].diagnostics, mutiny: results[1].diagnostics }), plan,
     organizerDevSet: results[0].organizerDevSet,
+    organizerExit: { baseline: results[0].organizerExit, mutiny: results[1].organizerExit },
     rateCardDigest: rateBytes ? digest(rateBytes) : null,
     sourceDigests: { baseline: results[0].digest, mutiny: results[1].digest },
     exportDigests: { baseline: results[0].exportDigest, mutiny: results[1].exportDigest } };
@@ -190,7 +194,7 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     const [planPath, organizer, baseline, mutiny, envPath, output, ratesPath] = args;
     const report = await executePair({ planPath, organizer, baseline, mutiny, envPath, output, ratesPath });
     process.stdout.write(`Measured ${report.measuredPairs} / ${report.matchedTotal} pairs.\n`);
-    if (!report.complete) process.exitCode = 2;
+    if (!report.complete || Object.values(report.organizerExit).some((code) => code !== 0)) process.exitCode = 2;
   } else {
     throw new Error("Usage: eval-pair.mjs plan <new-plan.json> <organizer> <baseline> <mutiny> <pilot|full> <judge>\n" +
       "       eval-pair.mjs run <plan.json> <organizer> <baseline> <mutiny> <private.env> <new-private-run-directory> [usd-rates.json]");

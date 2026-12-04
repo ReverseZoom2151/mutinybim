@@ -129,8 +129,11 @@ Use `full` instead of `pilot` to prepare a separate 29-task plan. Unlike
 judge. It checks the authorized dataset revision before each arm, runs the
 same task IDs and evaluator settings in separate folders, and rejects mismatched
 official results rather than averaging them. The `paired.json` report includes
-recorded outcomes and the exact input summary hashes. Incomplete measured
-coverage returns exit 2 with the partial report. The runner never copies artifacts
+recorded outcomes and the exact input summary hashes. The organizer's exit 1
+can mean unmeasured tasks or an artifact capture issue. The paired runner
+retains the results only if both exact receipts validate, records that exit
+separately, and returns exit 2 for it or incomplete measured coverage.
+The runner never copies artifacts
 into an entry or submits an entry. Use the organizer's separate artifact command
 only when preparing the authorized full submission candidate.
 
