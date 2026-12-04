@@ -260,3 +260,6 @@ export * from "./annotation/survey-primitives";
 export * from "./analysis";
 // Generic 1D/2D piecewise-linear lookup tables (`TableLookup`).
 export * from "./math/table-lookup";
+// Review-only coordination frames pinned to authored model snapshots.
+export * from "./coordination/federation";
+export * from "./coordination/federation-scene";

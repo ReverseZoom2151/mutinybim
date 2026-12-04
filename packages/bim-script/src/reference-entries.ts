@@ -79,6 +79,8 @@ export default defineScript({
 });
 `;
 
+const FEDERATION_REVIEW = `    const receipt = checks.federationMilestone({ projectId: "sample", frameId: "local-grid", milestoneId: "concept", reviewedOn: "2027-01-18", sources: [{ id: "arch", modelId: "sample-arch", revision: 1, contentSha256: "1".repeat(64), discipline: "Architecture", registration: { coordinateSetupId: "setup-review", translationMm: [0, 0, 0], rotationDeg: 0 } }], members: [{ id: "wall-1", sourceId: "arch", elementId: "wall", state: "linked" }], activities: [{ id: "shell", title: "Shell", memberIds: ["wall-1"], start: "2027-01-10", finish: "2027-01-14" }], observations: [] });`;
+
 export const KIT_ENTRIES: readonly KitEntry[] = [
   {
     name: "defineScript",
@@ -1590,6 +1592,20 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
     signature: "refreshBuiltins(ctx: ScriptContext, opts?: { typeIds?: readonly string[]; mode?: \"symbols\" | \"full\" }): readonly { typeId: string; familyName: string; typeName: string }[]",
     example: layout(`    const updated = parts.refreshBuiltins(ctx);\n    ctx.report("refreshed", updated.length);`),
     topics: ["refresh symbols", "upgrade part types", "built-in symbols", "annotative symbols", "stale symbols", "refreshBuiltins"],
+  },
+  {
+    name: "checks.federationMilestone",
+    summary: "Prepare a digest-pinned review receipt from supplied model revisions, reviewed coordinate registrations, explicit members, activities and observations. Does not read files, approve the plan, or edit the model.",
+    signature: "federationMilestone(plan: unknown): { readonly sha256: string }",
+    example: layout(`${FEDERATION_REVIEW}\n    ctx.report("Coordination preview", receipt.sha256);`, "{}"),
+    topics: ["coordination", "federation", "milestone", "preview"],
+  },
+  {
+    name: "checks.federationProgress",
+    summary: "Read the supplied milestone on a date. Planned and observed states are independent, and a past planned date never proves construction happened.",
+    signature: "federationProgress(milestone: unknown, asOf: string): readonly { readonly planned: string; readonly observed: string }[]",
+    example: layout(`${FEDERATION_REVIEW}\n    ctx.report("Plan and observations", checks.federationProgress(receipt, "2027-01-15"));`, "{}"),
+    topics: ["coordination", "federation", "construction", "progress", "schedule"],
   },
   {
     name: "checks.clashes",
