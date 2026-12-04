@@ -15,6 +15,8 @@ it("carries a real saved drawing pair through replacement, accepted opening sche
     impacts: ["bearing-wall", "service-point"],
     acceptedOpenings: 1,
     rejectedChangedPdf: true,
+    independentSharedGridsMatch: true,
+    approvedArchiveVerified: true,
     handoffPages: 1,
     handoffBytesMatch: true,
     retainedParent: true,

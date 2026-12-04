@@ -1,11 +1,27 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
-  buildSourceReconciliation, copyCoordinationSourceRef, type ClarificationDecision, type ClarificationRound, type CoordinationSource, type CoordinationSourceRef,
+  acceptedCoordinationOpenings, buildSourceReconciliation, copyCoordinationSourceRef, reviewAlignedDrawingRevisions, reviewDrawingCoordinates,
+  type AlignedDrawingReviewInput, type ClarificationDecision, type ClarificationRound, type CoordinationInput, type CoordinationRegisterItem,
+  type CoordinationSource, type CoordinationSourceRef, type DrawingCoordinateSetup, type DrawingImpactTarget, type DrawingIntakeReceipt,
 } from "@permitzip/bim-kernel";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { onWorking } from "./working";
 
 export const coordination = {
+  /** Inspect explicit pins only. The host resolves bytes and people approve actions. */
+  reviewDrawingBasis(receipt: DrawingIntakeReceipt, setup: DrawingCoordinateSetup) {
+    return reviewDrawingCoordinates(receipt, setup);
+  },
+
+  reviewDrawingChange(before: AlignedDrawingReviewInput, after: AlignedDrawingReviewInput, options: { readonly gridMm: number; readonly targets?: readonly DrawingImpactTarget[] }) {
+    return reviewAlignedDrawingRevisions(before, after, options);
+  },
+
+  coordinatedOpenings(register: readonly CoordinationRegisterItem[], current: readonly CoordinationInput[]) {
+    if (register.length > 2000 || current.length > 10_000) throw new ScriptRunError("Review at most 2,000 openings and 10,000 current inputs at once.");
+    return acceptedCoordinationOpenings(register, current);
+  },
+
   /** Propose the scope for a human review, never issue a file or approve a selection. */
   handoffScope(ctx: ScriptContext, input: { readonly targetDiscipline: string; readonly sheets: readonly string[]; readonly sources: readonly CoordinationSourceRef[] }) {
     const targetDiscipline = input.targetDiscipline.trim();

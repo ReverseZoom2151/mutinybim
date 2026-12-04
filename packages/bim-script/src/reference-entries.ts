@@ -1470,6 +1470,27 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
     topics: ["provenance", "storybook", "publicNote", "work note", "strictProvenance", "decision log"],
   },
   {
+    name: "documents.reviewDrawingBasis",
+    summary: "Review shared-coordinate control residuals for one exact drawing receipt. This does not resolve source files, accept an alignment or edit the model.",
+    signature: "reviewDrawingBasis(receipt: unknown, setup: unknown): { readonly ok: boolean; readonly message: string; readonly toleranceMm: number; readonly controls: readonly object[] }",
+    example: layout('    // Supply the exact receipt and coordinate proposal from your local drawing host.\n    const inputs = JSON.parse("null");\n    ctx.report("Control residuals", inputs ? documents.reviewDrawingBasis(inputs.receipt, inputs.setup) : { status: "needs input" });\n    ctx.label("Review coordinates supplied by the local drawing host");', '{}'),
+    topics: ["cad", "dxf", "pdf", "shared coordinates", "control points", "review"],
+  },
+  {
+    name: "documents.reviewDrawingChange",
+    summary: "Compare two exact aligned drawing inputs and report changed vectors, affected native references and coverage. Use approved local host pins. The script does not replace the underlay.",
+    signature: "reviewDrawingChange(before: unknown, after: unknown, options: { gridMm: number; targets?: readonly unknown[] }): { readonly review: { readonly id: string; readonly changes: readonly object[] }; readonly coverage: object }",
+    example: layout('    // Supply the two accepted { receipt, coordinates } inputs from the local review.\n    const pair = JSON.parse("null");\n    ctx.report("Drawing changes", pair ? documents.reviewDrawingChange(pair.before, pair.after, { gridMm: 0.1 }) : { status: "needs input" });\n    ctx.label("Inspect drawing changes without applying a replacement");', '{}'),
+    topics: ["cad", "revision", "drawing diff", "coordination", "underlay"],
+  },
+  {
+    name: "documents.coordinatedOpenings",
+    summary: "Reports current accepted openings from a supplied coordination register and its current exact inputs. Open, rejected and stale items stay out of the report.",
+    signature: "coordinatedOpenings(register: readonly unknown[], current: readonly unknown[]): readonly { readonly id: string; readonly mark: string; readonly ownerId: string; readonly basisId: string }[]",
+    example: layout('    // An empty register has no accepted openings. Supply the saved records and their exact current inputs.\n    ctx.report("Accepted openings", documents.coordinatedOpenings([], []));\n    ctx.label("Read the coordination openings register");', '{}'),
+    topics: ["coordination", "openings", "schedule", "stale dependencies"],
+  },
+  {
     name: "documents.handoffScope",
     summary: "Proposes exact sheet ids and source revision pins for a discipline-targeted package. The host still prepares and a person must approve the actual files. This helper never issues or exports them.",
     signature: "handoffScope(ctx: ScriptContext, input: { targetDiscipline: string; sheets: readonly string[]; sources: readonly CoordinationSourceRef[] }): CoordinationReviewScope",

@@ -102,7 +102,13 @@ test("local CLI persists exact review, native replacement and accepted-only sche
     expect(await run("replace", "--accept", "wrong", "--by", "reviewer", "--note", "Reviewed.", "--underlay", "after")).toMatchObject({ code: 1, err: expect.stringContaining("exact review ID") });
     expect(await text(project)).toBe(beforeWrong);
 
-    const alteredCalibration = edit(baseline, { type: "edit_underlay", underlayId: "before", modelAt: { x: 25, y: 0 } });
+    expect(() => edit(baseline, { type: "edit_underlay", underlayId: "before", modelAt: { x: 25, y: 0 } })).toThrow(/review a new alignment/i);
+    // A snapshot from an older writer can still carry altered placement. It must not be adopted.
+    const storedUnderlay = baseline.elements.before;
+    if (storedUnderlay?.kind !== "drawing_underlay" || !storedUnderlay.calibration) throw new Error("Missing calibrated test underlay.");
+    const alteredCalibration: ModelState = { ...baseline, revision: asRevision(Number(baseline.revision) + 1), elements: {
+      ...baseline.elements, before: { ...storedUnderlay, calibration: { ...storedUnderlay.calibration, modelOrigin: { x: 25, y: 0 } } },
+    } };
     const wrongModel = file("wrong.model.json");
     await writeFile(wrongModel, modelFileText(alteredCalibration));
     expect(await run("refresh", "--model", wrongModel)).toMatchObject({ code: 1, err: expect.stringContaining("calibration changed") });

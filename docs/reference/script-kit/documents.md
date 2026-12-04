@@ -67,6 +67,9 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`documents.renderSheet`](#documentsrendersheet): Queues a PNG image of one sheet (by id or sheet number) to be rasterized by the host and returned directly in bim_run_script's answer.
 - [`documents.renderView`](#documentsrenderview): Queues a PNG image of one view (by id or exact name) to be rasterized by the host and returned directly in bim_run_script's answer.
 - [`documents.exportModel`](#documentsexportmodel): Queues a high-detail 3D or BIM file export (`glb` glTF 2.0 binary with PBR materials, `obj` Wavefront OBJ, `stl` Binary STL, `ifc`, or any add-on export target) for the whole model, a single level (by id or name), or specific elements/parts/part types (by id or mark).
+- [`documents.reviewDrawingBasis`](#documentsreviewdrawingbasis): Review shared-coordinate control residuals for one exact drawing receipt.
+- [`documents.reviewDrawingChange`](#documentsreviewdrawingchange): Compare two exact aligned drawing inputs and report changed vectors, affected native references and coverage.
+- [`documents.coordinatedOpenings`](#documentscoordinatedopenings): Reports current accepted openings from a supplied coordination register and its current exact inputs.
 - [`documents.handoffScope`](#documentshandoffscope): Proposes exact sheet ids and source revision pins for a discipline-targeted package.
 - [`documents.reviewSources`](#documentsreviewsources): Creates a portable, unsigned clarification ledger from the native question and determinations in the slice plus exact source revisions.
 - [`documents.scheduleRows`](#documentsschedulerows): A schedule's rows as numbers and words, on the model as the script has it so far: cells by column id (quantities in SI), grand totals, the row count.
@@ -1800,6 +1803,92 @@ export default defineScript({
     const lv = building.level(ctx, { id: "L1", name: "Level 1", elevation: units.ft(0) });
     const w = building.walls(ctx, { level: lv, height: units.ft(10), thickness: units.in(6), points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(20), y: units.ft(0) }] });
     documents.exportModel(ctx, { format: "glb", scope: { elements: [w.element(1)] }, detail: "fine", fileName: "wall-export.glb" });
+  },
+});
+```
+
+</details>
+
+## documents.reviewDrawingBasis
+
+Review shared-coordinate control residuals for one exact drawing receipt. This does not resolve source files, accept an alignment or edit the model.
+
+```ts
+reviewDrawingBasis(receipt: unknown, setup: unknown): { readonly ok: boolean; readonly message: string; readonly toleranceMm: number; readonly controls: readonly object[] }
+```
+
+Topics: cad, dxf, pdf, shared coordinates, control points, review
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    // Supply the exact receipt and coordinate proposal from your local drawing host.
+    const inputs = JSON.parse("null");
+    ctx.report("Control residuals", inputs ? documents.reviewDrawingBasis(inputs.receipt, inputs.setup) : { status: "needs input" });
+    ctx.label("Review coordinates supplied by the local drawing host");
+  },
+});
+```
+
+</details>
+
+## documents.reviewDrawingChange
+
+Compare two exact aligned drawing inputs and report changed vectors, affected native references and coverage. Use approved local host pins. The script does not replace the underlay.
+
+```ts
+reviewDrawingChange(before: unknown, after: unknown, options: { gridMm: number; targets?: readonly unknown[] }): { readonly review: { readonly id: string; readonly changes: readonly object[] }; readonly coverage: object }
+```
+
+Topics: cad, revision, drawing diff, coordination, underlay
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    // Supply the two accepted { receipt, coordinates } inputs from the local review.
+    const pair = JSON.parse("null");
+    ctx.report("Drawing changes", pair ? documents.reviewDrawingChange(pair.before, pair.after, { gridMm: 0.1 }) : { status: "needs input" });
+    ctx.label("Inspect drawing changes without applying a replacement");
+  },
+});
+```
+
+</details>
+
+## documents.coordinatedOpenings
+
+Reports current accepted openings from a supplied coordination register and its current exact inputs. Open, rejected and stale items stay out of the report.
+
+```ts
+coordinatedOpenings(register: readonly unknown[], current: readonly unknown[]): readonly { readonly id: string; readonly mark: string; readonly ownerId: string; readonly basisId: string }[]
+```
+
+Topics: coordination, openings, schedule, stale dependencies
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    // An empty register has no accepted openings. Supply the saved records and their exact current inputs.
+    ctx.report("Accepted openings", documents.coordinatedOpenings([], []));
+    ctx.label("Read the coordination openings register");
   },
 });
 ```

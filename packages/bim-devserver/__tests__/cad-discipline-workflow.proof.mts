@@ -8,12 +8,14 @@ import os from "node:os";
 import path from "node:path";
 import {
   DEFAULT_SETTINGS, asElementId, asRevision, builtinPartType, coordinationElementInput, executeCommand,
-  payloadDigest, sha256HexOf, withUpgradePolicy, type Command, type FederationPlan, type ModelState,
+  normalizeDrawingFeatures, payloadDigest, restoreDrawingCoordinates, sha256HexOf, withUpgradePolicy,
+  type Command, type FederationPlan, type ModelState,
 } from "@permitzip/bim-kernel";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { InMemoryBranchHost } from "@permitzip/bim-sync";
 import { PDFDocument } from "pdf-lib";
 import { runMutiny, type MutinyIo } from "../../bim-cli/src/cli";
+import { openPinnedDrawingFiles } from "../src/pinned-drawing-files";
 import { localPinnedDrawingSession } from "../src/pinned-drawing-session";
 
 installFirstPartyAddOns();
@@ -73,6 +75,15 @@ async function pdf(y: number): Promise<Uint8Array<ArrayBuffer>> {
   return (await doc.save({ useObjectStreams: false })).slice();
 }
 
+const structuralCad = [0,"SECTION",2,"HEADER",9,"$INSUNITS",70,4,0,"ENDSEC",
+  0,"SECTION",2,"ENTITIES",0,"LINE",5,"AA",8,"FRAMING",10,100,20,200,11,100,21,2740,0,"ENDSEC",0,"EOF",""].join("\n");
+
+async function framingPdf(): Promise<Uint8Array<ArrayBuffer>> {
+  const doc = await PDFDocument.create();
+  doc.addPage([180, 180]).drawLine({ start: { x: 20, y: 25 }, end: { x: 20, y: 125 }, thickness: 1 });
+  return (await doc.save({ useObjectStreams: false })).slice();
+}
+
 const http = createServer((req, res) => void route(req, res, new URL(req.url!, origin)));
 const route = localPinnedDrawingSession(file("pins"), async (id) => (await host?.open(id))?.sequencer ?? null);
 const layout = (src: string, y: number, bytes: Uint8Array<ArrayBuffer>, ref: string, includeXref: boolean) => {
@@ -111,15 +122,43 @@ try {
   const main = (await host.open(original.modelId))!.sequencer;
   await new Promise<void>((complete) => http.listen(0, "127.0.0.1", complete));
   origin = `http://127.0.0.1:${(http.address() as { port: number }).port}`;
+  const backgroundPdf = await framingPdf();
+  const structureLayout = (thirdControlNorth: number) => {
+    const form = new FormData();
+    for (const [k,v] of Object.entries({ model: "review-pilot", level: "ground", document: "STRUCTURE-GRID", revision: "01",
+      discipline: "structural", "PDF page": "1", "PDF scale": "72", tolerance: "1", "vertical datum": datum,
+      controls: `100,200,0,20,25,0,0,0\n100,2740,0,20,125,2540,0,0\n0,200,0,${20 - 100 / 25.4},25,0,${thirdControlNorth},0` })) form.set(k, v);
+    form.set("dxf", new File([structuralCad], "structure-grid.dxf"));
+    form.set("pdf", new File([backgroundPdf], "structure-grid.pdf"));
+    return form;
+  };
+  const badBackground = await send("review", structureLayout(103));
+  assert.equal(badBackground.reviewId, null);
+  assert.ok(badBackground.details.every((detail: { alignment: { ok: boolean } }) => !detail.alignment.ok));
+  assert.equal((await main.head()).revision, original.revision);
+  const goodBackground = await send("review", structureLayout(100));
+  const stagedBackground = await send("save", { reviewId: goodBackground.reviewId, approved: true });
+  const placedBackground = await send("approve", { reviewId: goodBackground.reviewId, approved: true });
+  const anchored = await main.head();
+  assert.equal(anchored.revision, Number(original.revision) + 1);
+  assert.equal(placedBackground.underlayIds.length, 2);
+
   const pdfA = await pdf(26), pdfB = await pdf(36);
   const first = await send("review", layout("01", 0, pdfA, "refs/frame.dxf", false));
   const savedA = await send("save", { reviewId: first.reviewId, approved: true });
-  assert.equal((await main.head()).revision, original.revision);
+  assert.equal((await main.head()).revision, anchored.revision);
   assert.equal(savedA.placed, false);
   assert.equal(first.details[0].references[0].state, "missing");
   const placed = await send("approve", { reviewId: first.reviewId, approved: true });
   const headA = await main.head();
-  assert.equal(headA.revision, Number(original.revision) + 1);
+  assert.equal(headA.revision, Number(anchored.revision) + 1);
+  const storage = openPinnedDrawingFiles(file("pins"));
+  const grids = await Promise.all([...stagedBackground.pins, ...savedA.pins].map(async (pin) => {
+    const stored = await storage.loadPinnedDrawing(pin.receiptId);
+    const calibrated = restoreDrawingCoordinates(stored.receipt, await storage.loadCoordinates(pin.coordinateSetupId));
+    return normalizeDrawingFeatures(stored.receipt, calibrated).features[0]?.points.map(({ x, y, z }) => p(Math.round(x) || 0, Math.round(y) || 0, Math.round(z) || 0));
+  }));
+  assert.deepEqual(grids, Array.from({ length: 4 }, () => [p(0, 0), p(2540, 0)]));
   await make("original.model.json", headA);
   const originalBytes = await readFile(file("original.model.json"));
   const second = await send("review", layout("02", 40, pdfB, "refs/frame-new.dxf", true));
@@ -181,6 +220,7 @@ try {
   const accepted = (await replace(reviewed.approvalId)).value;
   const acceptedHead = (await read(project)).model;
   assert.equal(acceptedHead.revision, Number(headA.revision) + 1);
+  for (const id of placedBackground.underlayIds) assert.deepEqual(acceptedHead.elements[id], headA.elements[id]);
   assert.equal((await coord("schedule")).value.rows.length, 0);
   await make("opening.json", opening(accepted, 40));
   const reopened = (await coord("reopen", ["--id", "opening-evidence", "--basis", approved.basisId, "--version", String(approved.version),
@@ -206,6 +246,8 @@ try {
   await call(["handoff", "approve", file("review"), "--receipt", prepared.receipt, ...trust, "--signer", stageOwner, "--key", file("reviewer.pem"), "--out", file("approval.json")]);
   await call(["handoff", "release", file("handoff-request.json"), "--review", file("review"), "--receipt", prepared.receipt, ...trust,
     "--approval", file("approval.json"), "--out", file("out")]);
+  const inspected = await call(["handoff", "inspect", file("out"), "--receipt", prepared.receipt, ...trust]);
+  assert.equal(inspected.value.status, "archived_approval_verified");
   assert.ok(!(await readdir(file("out"))).includes("revision.pdf"));
   const handoffManifest = await read("out/manifest.json");
   assert.equal(handoffManifest.modelRevision, acceptedHead.revision);
@@ -220,7 +262,7 @@ try {
   });
   const base: FederationPlan = { projectId: "review-pilot", frameId: "common-grid", milestoneId: "baseline", reviewedOn: "2027-01-19",
     sources: [source(headA, "architecture", originalBytes, 0, initialized.pin.coordinateSetupId),
-      source(structure, "structure", await readFile(file("framing.model.json")), 3000, initialized.pin.coordinateSetupId)],
+      source(structure, "structure", await readFile(file("framing.model.json")), 0, stagedBackground.pins[0].coordinateSetupId)],
     members: [{ id: "bearing-wall", sourceId: "architecture", elementId: "bearing-wall", state: "linked" },
       { id: "structure-frame", sourceId: "structure", elementId: "frame", state: "provisional" }],
     activities: [{ id: "a1", title: "Planned wall work", memberIds: ["bearing-wall"], start: "2027-01-01", finish: "2027-01-12" }],
@@ -249,6 +291,7 @@ try {
     reviewedNotApplied: reviewed.applied === false, revisedUnderlays: ["v2-dxf","v2-pdf"].filter((id) => acceptedHead.elements[id]?.kind === "drawing_underlay" && !acceptedHead.elements[id].hidden).length,
     retainedUnderlays: placed.underlayIds.filter((id: string) => acceptedHead.elements[id]?.hidden).length,
     impacts, acceptedOpenings: schedule.rows.length, rejectedChangedPdf: refusedChanged.code === 1,
+    independentSharedGridsMatch: grids.length === 4, approvedArchiveVerified: inspected.value.approval === "verified",
     handoffPages: (await PDFDocument.load(await readFile(file("out/handoff.pdf")))).getPageCount(),
     handoffBytesMatch: (await readFile(file("out/handoff.pdf"))).equals(await readFile(file("review/handoff.pdf"))),
     retainedParent: (await read("milestone-b.json")).previousSha256 === baseline.milestone,
