@@ -42,7 +42,7 @@ import { clipSegment } from "../reference";
 import { applyReferenceDisplay, resolveReferenceDisplay } from "../reference-display";
 import { elementValues, elementsOfKind, recordsOfKinds } from "../store";
 import { DEFAULT_PARTITION, type BimElement, type ModelState, type Sheet, type Vec2, type ViewElement } from "../types";
-import { FaceIndex, cellFor, isoProjector, planProjector, projectSolid, sectionProjector, splitHidden, type Face, type ProjEdge, type ProjectedSolid, type Projector } from "./projection";
+import { FaceIndex, cellFor, isoProjector, planProjector, projectSolid, projectSolidFaces, sectionProjector, splitHidden, type Face, type ProjEdge, type ProjectedSolid, type Projector } from "./projection";
 import { dashOf, fillHexToGrey, graphicSegments, penOf, planGraphicsContext, planGraphicsOf } from "./plan-graphics";
 import { resolveElementMaterial } from "../materials";
 import { kindRowOf, storedField } from "../kinds";
@@ -63,11 +63,15 @@ import {
 import { DEFAULT_PLAN_CROSSING_GAP_MM, breakPlanLineCrossings } from "./plan-crossings";
 import { expandStructuredTableBlocks, type SheetObstacleRect } from "./table-blocks";
 import { renderLegendBlockPrimitives } from "./legend-block";
+import { renderKeynotesBlockPrimitives } from "./keynote-block";
+import type { SheetTableGraphics } from "./table-graphics";
 import { drawProfileView } from "./profile-view";
 
 export * from "./plan-crossings";
 export * from "./table-blocks";
 export * from "./legend-block";
+export * from "./table-graphics";
+export * from "./keynote-block";
 import { loadPointPosition, loadPointsOnHost } from "../load-points/model";
 import { drawScheduleView } from "../schedules/view";
 import { drawDimension, drawTag, type AnnotationDrawContext } from "../annotation/annotations";
@@ -965,6 +969,15 @@ function seedPartLabelObstacles(
   }
 }
 
+/**
+ * Automatic plan labels (part marks, run sizes, opening tags) follow both Tags
+ * switches: Visibility / Graphics and Drafting categories. A placed tag follows
+ * Drafting categories on its own. Callouts are a separate drafting category.
+ */
+function generatedTagsShown(view: ViewElement): boolean {
+  return categoryLook(view, "tags").visible && categoryLook(view, draftingCategoryId("tags")).visible;
+}
+
 function drawPlan(
   model: ModelState,
   view: ViewElement,
@@ -976,7 +989,7 @@ function drawPlan(
   planJunctions?: Vec2[],
 ): number {
   const ceiling = view.viewType === "ceiling_plan";
-  const tagsShown = categoryLook(view, "tags").visible;
+  const tagsShown = generatedTagsShown(view);
   const openingTagsShown = tagsShown && categoryLook(view, "opening_tags").visible;
   // An element tagged in this view shows its tag, not the plan's own size label as well.
   const taggedHere = new Set((documentIndex(model).itemsByOwner.get(view.id) ?? []).flatMap((i) => (i.tag && !i.deleted ? [i.tag.elementId] : [])));
@@ -1366,6 +1379,28 @@ function drawPlan(
     emitRunLabels();
     return idx;
   }
+  // Check double-line overhead runs up front: when a hidden-line plan has no shaded fills,
+  // no pending edges/inline labels to occlude, and no double-line runs to mask against,
+  // projecting 3D occlusion faces for every body produces nothing and can be skipped cleanly.
+  const maskedRunOwners = new Set<string>();
+  if (hidesEdges(style) && !ceiling) {
+    for (const el of bodies) {
+      if (el.kind === "run_segment" || el.kind === "run_fitting") {
+        const size = el.kind === "run_segment" ? el.size : el.ports[0]?.size;
+        if (!size || (size.shape !== "rect" && size.shape !== "round" && size.shape !== "oval")) continue;
+        const elLook = elementLook(model, view, el);
+        const effDetail = elLook.detailLevel ?? display.detail;
+        if (!isSingleLineRun(el.domain, size, effDetail, elLook.singleLineBelowMm)) {
+          maskedRunOwners.add(el.id);
+        }
+      }
+    }
+  }
+  if (!fillsFaces(style) && pending.length === 0 && pendingInline.length === 0 && maskedRunOwners.size === 0) {
+    const idx = flushParts();
+    emitRunLabels();
+    return idx;
+  }
   const projector = planProjector(ceiling);
   const index = new FaceIndex(cellFor(p.min.x, p.min.y, p.max.x, p.max.y));
   const top = new Map<string, number>();
@@ -1375,10 +1410,10 @@ function drawPlan(
   for (const el of bodies) {
     const solid = elementSolid(model, el, reached.get(el.id) ?? floor);
     if (!solid) continue;
-    const projected = projectSolid(solid, projector);
-    if (projected.faces.length === 0) continue;
+    const projectedFaces = projectSolidFaces(solid, projector);
+    if (projectedFaces.length === 0) continue;
     let nearest = -Infinity;
-    for (const f of projected.faces) {
+    for (const f of projectedFaces) {
       index.add(f);
       faces.push(f);
       for (const q of f.poly) nearest = Math.max(nearest, q.near);
@@ -1396,22 +1431,10 @@ function drawPlan(
   // In hidden-line plan mode (not ceiling plans) with double-line overhead runs, draw lower floor-level parts first
   // (geometrically clipped against overhead runs via splitHidden) so background linework never bleeds through.
   // When there are no double-line overhead runs, keep the normal deferred-part draw order.
-  const maskedRunOwners = new Set<string>();
   let maxRunNear = -Infinity;
-  if (hidesEdges(style) && !ceiling) {
-    for (const el of bodies) {
-      if (el.kind === "run_segment" || el.kind === "run_fitting") {
-        const size = el.kind === "run_segment" ? el.size : el.ports[0]?.size;
-        if (!size || (size.shape !== "rect" && size.shape !== "round" && size.shape !== "oval")) continue;
-        const elLook = elementLook(model, view, el);
-        const effDetail = elLook.detailLevel ?? display.detail;
-        if (!isSingleLineRun(el.domain, size, effDetail, elLook.singleLineBelowMm)) {
-          maskedRunOwners.add(el.id);
-          const rn = top.get(el.id);
-          if (rn !== undefined && rn > maxRunNear) maxRunNear = rn;
-        }
-      }
-    }
+  for (const id of maskedRunOwners) {
+    const rn = top.get(id);
+    if (rn !== undefined && rn > maxRunNear) maxRunNear = rn;
   }
   const bgParts = maskedRunOwners.size > 0 ? deferredParts.filter((dp) => isBackgroundPart(dp.el, top.get(dp.el.id), maxRunNear)) : [];
   const fgParts = maskedRunOwners.size > 0 ? deferredParts.filter((dp) => !isBackgroundPart(dp.el, top.get(dp.el.id), maxRunNear)) : deferredParts;
@@ -1604,7 +1627,7 @@ function drawPlanConnections(
   takenPartBoxes: PartLabelIndex,
   firstPartIdx: number,
 ): void {
-  const tagsShown = categoryLook(view, "tags").visible;
+  const tagsShown = generatedTagsShown(view);
   const symScale = view.props?.symbolScale ?? 1;
   for (const copy of typicalCopiesOf(model, shownParts.values())) {
     const look = elementLook(model, view, copy);
@@ -2780,8 +2803,15 @@ export function buildSheetSceneFor(model: ModelState, sheetId: string, opts: She
 
   const images: SheetImage[] = [];
   const itemBounds: Record<string, SheetItemBox> = {};
+  const graphicsByItemId: Record<string, SheetTableGraphics> = {};
   const docIndex = documentIndex(model);
-  drawSheetItems(prims, docIndex.itemsByOwner.get(sheet.id) ?? [], blocks, model, images, paper, itemBounds, viewportObstacles, opts.frozenBlocks);
+  const sheetItems = docIndex.itemsByOwner.get(sheet.id) ?? [];
+  for (const it of sheetItems) {
+    if (it.shape === "field_block" && it.block?.graphics) {
+      graphicsByItemId[it.id] = it.block.graphics;
+    }
+  }
+  drawSheetItems(prims, sheetItems, blocks, model, images, paper, itemBounds, viewportObstacles, opts.frozenBlocks);
 
   // Expand pipe-delimited calculation/tabular blocks into crisp bordered tables in the shared scene so browser SVG and PDF export match 1-to-1.
   const expanded = expandStructuredTableBlocks(
@@ -2796,7 +2826,7 @@ export function buildSheetSceneFor(model: ModelState, sheetId: string, opts: She
       textBlocks: blocks,
       ...(Object.keys(itemBounds).length > 0 ? { itemBounds } : {}),
     },
-    { obstacles: viewportObstacles },
+    { obstacles: viewportObstacles, ...(Object.keys(graphicsByItemId).length > 0 ? { graphicsByItemId } : {}) },
   );
   const finalPrims: Primitive[] = [...expanded.primitives];
   const finalBlocks: readonly TextBlock[] = expanded.textBlocks ?? [];
@@ -2973,6 +3003,22 @@ function drawSheetItems(
             }
           }
           const rendered = renderLegendBlockPrimitives(model, item, item.block.table, { maxRightXMm });
+          prims.push(...rendered.primitives);
+          itemBounds[item.id] = { x: a.x, y: a.y, w: rendered.widthMm, h: rendered.heightMm };
+          break;
+        }
+        if (item.block?.table?.kind === "keynotes") {
+          let maxRightXMm = sheetMaxRightX;
+          for (const obs of obstacles) {
+            if (obs.minX > a.x + 70 && obs.minY < a.y + 260 && obs.maxY > a.y - 5) {
+              maxRightXMm = Math.min(maxRightXMm, obs.minX - 6);
+            }
+          }
+          const frozenEntry = frozen?.[item.id];
+          const rendered = renderKeynotesBlockPrimitives(model, item, item.block.table, {
+            maxRightXMm,
+            ...(frozenEntry ? { frozenText: frozenEntry.text } : {}),
+          });
           prims.push(...rendered.primitives);
           itemBounds[item.id] = { x: a.x, y: a.y, w: rendered.widthMm, h: rendered.heightMm };
           break;
@@ -3186,7 +3232,7 @@ function computePlanRunOffsets(
 export function planAutoPartMarks(model: ModelState, rawView: ViewElement, frame: ViewFrame, toPaperOverride?: (q: Vec2) => Vec2): AutoPartMarkHit[] {
   const view = resolveViewElement(model.elements, rawView);
   if (view.viewType !== "floor_plan" && view.viewType !== "ceiling_plan") return [];
-  if (!categoryLook(view, "tags").visible) return [];
+  if (!generatedTagsShown(view)) return [];
   const ceilingView = view.viewType === "ceiling_plan";
   const taggedHere = new Set((documentIndex(model).itemsByOwner.get(view.id) ?? []).flatMap((i) => (i.tag && !i.deleted ? [i.tag.elementId] : [])));
   const own = levelElements(model, view);
