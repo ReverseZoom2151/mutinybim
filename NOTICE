@@ -11,6 +11,11 @@ TRADEMARKS.md and packages/bim-ui/assets/LICENSE.md.
 Third-party material included in this repository
 -------------------------------------------------------------------------------
 
+PLE development adapter
+  Protocol documentation: Google LLC, Apache License 2.0.
+  The adapter has two MIT-licensed runtime dependencies, undici and ws.
+  See tools/ple-adapter/NOTICE for the protocol and dependency sources.
+
 Liberation Sans fonts
   Files: packages/bim-sheets/fonts/LiberationSans-Regular.ttf,
          LiberationSans-Bold.ttf, LiberationSans-Italic.ttf,

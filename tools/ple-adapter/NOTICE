@@ -1,0 +1,9 @@
+MutinyBIM PLE adapter
+
+Implements the public protocol documented by Google LLC at
+https://github.com/google-research/ple/blob/main/docs/protocol.md (Apache-2.0).
+No benchmark data or reference answers are bundled.
+
+Runtime dependencies, with their copyright and license in the installed packages:
+- undici 7.24.0, MIT, https://github.com/nodejs/undici
+- ws 8.23.1, MIT, https://github.com/websockets/ws

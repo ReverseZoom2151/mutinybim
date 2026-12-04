@@ -1,0 +1,10 @@
+{
+  "name": "mutiny-ple-adapter",
+  "version": "0.1.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": { "node": ">=22.16.0" },
+  "scripts": { "test": "node --test ./test/*.test.mjs" },
+  "dependencies": { "undici": "7.24.0", "ws": "8.23.1" }
+}
