@@ -542,7 +542,16 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
         if (modelId && !found) return { approved: false, message: `Not applied: ${NOT_YOURS}` };
         if (found?.access === "view") return { approved: false, message: `Not applied: ${viewOnlyWords(found.model.name)}` };
         const where = found ? found.model.name : LIBRARY_NAME;
-        const key = createHash("sha256").update(canonicalJson({ tool: proposal.tool, modelId, summary: proposal.summary, reasons: proposal.reasons ?? [] })).digest("hex");
+        const displayed = { tool: proposal.tool, modelId, summary: proposal.summary, reasons: proposal.reasons ?? [] };
+        // The row already stores the person and model. Keep the checked identity
+        // in its retry key so it survives restarts without storing script or output text.
+        // The versioned form is only for validated output; other approvals keep their key.
+        const binding = proposal.outputEvidence ? {
+          version: "mutiny-hosted-output-approval/v1", userId: person.id, projectId: proposal.projectId,
+          target: parseBranchModelId(modelId) ?? { baseModelId: modelId, branchId: null },
+          ...displayed, ...proposal.outputEvidence,
+        } : displayed;
+        const key = createHash("sha256").update(canonicalJson(binding)).digest("hex");
         if (await approvals.takeApprovedRetry(person.id, key)) return { approved: true, by: "person" };
         const asked = await askPerson(server(), extra, person, grant.clientName, { modelId, modelName: where, summary: proposal.summary, details: proposal.reasons ?? [], kind: "retry", key });
         if (asked.answer === "approved") return { approved: true, by: "person" };

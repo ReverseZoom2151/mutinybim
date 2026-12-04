@@ -26,6 +26,7 @@ import path from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { ElicitRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import { canonicalJson } from "@permitzip/bim-kernel";
 import { toolFamily } from "@permitzip/bim-mcp";
 import { RUNNER_CONTRACT, starterScriptItems } from "@permitzip/bim-script";
 import { LocalScriptRunner } from "@permitzip/bim-script-runner/local";
@@ -40,6 +41,8 @@ const REPO_ROOT = path.resolve(__dirname, "../../..");
 const REDIRECT = "https://assistant.example/oauth/callback";
 const EDIT_FAMILY = toolFamily("bim_create_level") ?? "";
 const scripts: HostedScripts = localScripts(new LocalScriptRunner({ repoRoot: REPO_ROOT }));
+
+const canonicalSha256 = (fields: object): string => createHash("sha256").update(canonicalJson(fields)).digest("hex");
 
 let dataDir = "";
 let port = 0;
@@ -322,6 +325,7 @@ test.each([
       model_id: branch.modelId, base_revision: branchBefore.revision,
       script: { id: preview.script_id }, output_hash: expect.stringMatching(/^sha256:[a-f0-9]{64}$/),
     });
+    expect(await app!.db.assistantApprovalsOf(owner.id)).toEqual([]);
     // Let the call return, even though no person has approved yet.
     expect(await call(client, "bim_apply_output", args)).toMatchObject({
       status: "not_approved", nothing_changed: true,
@@ -333,8 +337,26 @@ test.each([
   }
   const id = await waitingApproval(sam);
   const approvalUrl = "/approvals/" + id;
+  const row = await app!.db.assistantApproval(id);
+  if (!row) throw new Error("no stored approval");
+  // Rebuild the versioned binding from the fixture, preview and authenticated owner,
+  // not from the production retry-key helper. SQLite need not retain any script text.
+  const previewHash = `sha256:${canonicalSha256({
+    kind: "verified-script-run", scriptId: (args.script as { id: string }).id,
+    sourceHash: `sha256:${canonicalSha256(script)}`, level: null, zone: null, values: {}, selection: [],
+  })}`;
+  const pins = {
+    id, user_id: owner.id, model_id: branch.modelId, kind: "retry", landing: null,
+    key: canonicalSha256({
+      version: "mutiny-hosted-output-approval/v1", userId: owner.id, projectId: HOSTED_PROJECT_ID,
+      target: { baseModelId: modelId, branchId: branch.branchId }, tool: "bim_apply_output", modelId: branch.modelId,
+      summary: row.summary, reasons: row.details, baseRevision: branchBefore.revision, previewHash, outputHash: args.output_hash,
+    }),
+  };
+  expect(row).toMatchObject({ ...pins, state: "waiting" });
 
   await restart();
+  expect(await app!.db.assistantApproval(id)).toMatchObject({ ...pins, state: "waiting" });
   // A second signed-in person cannot see the owner's pending request.
   const notTheirs = await fetch(base + approvalUrl, { headers: { cookie: pat } });
   expect(notTheirs.status).toBe(404);
@@ -349,10 +371,11 @@ test.each([
     expect(decision.status).toBe(200);
     expect(await decision.text()).toContain("Tell your assistant to send it again");
   }
-  expect(await app!.db.assistantApprovalsOf(owner.id)).toMatchObject([{ id, state: "approved" }]);
+  expect(await app!.db.assistantApprovalsOf(owner.id)).toMatchObject([{ ...pins, state: "approved" }]);
   expect(await branchHead(branch.modelId)).toEqual(branchBefore);
 
   await restart();
+  expect(await app!.db.assistantApproval(id)).toMatchObject({ ...pins, state: "approved" });
   if (advanceBranch) {
     // A separate human edit advances the same branch before the assistant retries.
     const reloaded = await app!.models.host(modelId);
@@ -379,7 +402,7 @@ test.each([
       // Another ordinary preview still cannot consume the approved request.
       const refreshed = await call(retry, "bim_run_script", { project_id: HOSTED_PROJECT_ID, model_id: branch.modelId, script: args.script });
       expect((refreshed.apply_with as { args: Body }).args).toEqual(args);
-      expect(await app!.db.assistantApproval(id)).toMatchObject({ state: "approved" });
+      expect(await app!.db.assistantApproval(id)).toMatchObject({ ...pins, state: "approved" });
       expect(await branchHead(branch.modelId)).toEqual(branchBefore);
 
       // Two sessions retry the same, already approved output after reconnecting.
@@ -394,6 +417,12 @@ test.each([
       const landed = await branchHead(branch.modelId);
       expect(landed?.revision).toBe(branchBefore.revision + 1);
       expect(landed?.elements["approved-level"]).toMatchObject({ kind: "level", name: "Approved Level", elevationMm: 4200 });
+      const { "approved-level": approvedLevel, ...unchanged } = landed?.elements ?? {};
+      expect(approvedLevel).toBeDefined();
+      expect(unchanged).toEqual(branchBefore.elements);
+      expect(landed?.settings).toEqual(branchBefore.settings);
+      expect(landed?.connections).toEqual(branchBefore.connections);
+      expect(await app!.db.assistantApproval(id)).toMatchObject({ ...pins, state: "landed" });
       const finished = await fetch(base + approvalUrl, { headers: { cookie: sam } });
       expect(await finished.text()).toContain("Approved and sent again by your assistant.");
       const replay = await call(retry, "bim_apply_output", args);

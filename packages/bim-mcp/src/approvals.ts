@@ -24,6 +24,12 @@ export interface ApprovalProposal {
   readonly summary: string;
   readonly tier: "session_allowed" | "ask_every_time";
   readonly reasons?: readonly string[];
+  /** Internal evidence from the checked output. Used by a host that persists an approval for a later retry. */
+  readonly outputEvidence?: {
+    readonly baseRevision: number;
+    readonly previewHash: string;
+    readonly outputHash: string;
+  };
 }
 
 export type ApprovalDecision = { readonly approved: true; readonly by: string } | { readonly approved: false; readonly message: string };
