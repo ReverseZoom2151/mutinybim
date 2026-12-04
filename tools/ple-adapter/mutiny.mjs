@@ -26,7 +26,7 @@ export const definitions = [
     { model: param("A native model already in this session"), commands_json: param("JSON array of existing kernel commands, e.g. create_element"), apply: bool("True saves to the local task model after preview") }),
   fn("mutiny_inspect", "Read local model summary, model checks, or a bounded element query.",
     { model: param("Local model name"), mode: { type: "string", enum: ["info", "check", "query"] }, kind: param("Optional native kind for query") }, ["model", "mode"]),
-  fn("mutiny_export", "Build an IFC file from the local Mutiny model or render a native sheet. Output stays here until explicitly published. Native export is IFC4X3; it is not an IFC4 conversion.",
+  fn("mutiny_export", "Build an exact IFC schema supported by the pinned Mutiny runtime, or render a native sheet. Unsupported IFC4 requests are refused. Output stays here until explicitly published.",
     { model: param("Local model name"), file: param("New local file name ending in .ifc, .svg, .png, or .pdf"), sheet: param("Existing sheet number or id for a sheet render"), schema: { type: "string", enum: ["IFC4X3_ADD2", "IFC4"] } }, ["model", "file"]),
   fn("mutiny_publish", "Transfer the exact local artifact to the requested evaluator output path. Verify staged bytes before naming the final file and read back its digest.",
     { file: param("Existing local artifact name"), path: param("Requested destination path in evaluator task"), replace: bool("Explicitly replace an existing output or starter stub") }, ["file", "path"]),
@@ -60,6 +60,7 @@ export async function makeMutinySession({ repo, task, commit }) {
   const env = { PATH: process.env.PATH ?? "", HOME: owned, TMPDIR: owned, TEMP: owned, TMP: owned };
   const created = new Set();
   const touched = new Set();
+  let canWriteIfc4;
   async function fresh(file) {
     if (await exists(file)) throw new Error("Use a new local filename. Existing inputs and outputs are not overwritten.");
     return file;
@@ -89,6 +90,20 @@ export async function makeMutinySession({ repo, task, commit }) {
     if (!result.ok || !file?.isFile() || !file.size) return result.ok ? { ...result, ok: false, message: "Mutiny did not produce the expected local artifact." } : result;
     created.add(path);
     return { ...result, file: basename(path), bytes: file.size };
+  }
+  async function checkIfcBytes(path, requested) {
+    const stat = await exists(path);
+    if (!stat?.isFile() || !stat.size) return false;
+    const file = await open(path, "r");
+    try {
+      const head = Buffer.alloc(Math.min(stat.size, 32768)), tail = Buffer.alloc(Math.min(stat.size, 64));
+      const { bytesRead } = await file.read(head, 0, head.length, 0);
+      const { bytesRead: end } = await file.read(tail, 0, tail.length, stat.size - tail.length);
+      const text = head.subarray(0, bytesRead).toString("utf8");
+      const schema = /FILE_SCHEMA\s*\(\(\s*'([^']+)'\s*\)\s*\)/u.exec(text)?.[1];
+      return text.startsWith("ISO-10303-21;") && schema === requested &&
+        tail.subarray(0, end).toString("ascii").trimEnd().endsWith("END-ISO-10303-21;");
+    } finally { await file.close(); }
   }
   async function publish(args) {
     if (args.replace !== undefined && typeof args.replace !== "boolean") throw new Error("The replace flag must be a boolean.");
@@ -169,8 +184,22 @@ export async function makeMutinySession({ repo, task, commit }) {
       case "mutiny_export": {
         const from = await available(modelName(args.model)), output = await fresh(local(args.file));
         if (output.endsWith(".ifc")) {
-          if (args.schema && args.schema !== "IFC4X3_ADD2") throw new Error("This Mutiny build does not provide IFC4. The native exporter writes IFC4X3_ADD2.");
-          return capture(await native(["export", "ifc", from, "--out", output]), output);
+          const schema = args.schema ?? "IFC4X3_ADD2";
+          if (!["IFC4X3_ADD2", "IFC4"].includes(schema)) throw new Error("Choose an exact supported IFC schema.");
+          if (schema === "IFC4") {
+            if (canWriteIfc4 === undefined) {
+              const help = await native(["help"]);
+              if (!help.ok) throw new Error("The runtime's IFC schema support could not be checked.");
+              canWriteIfc4 = /--schema\s+[^\r\n]*\bIFC4\b/u.test(help.data.output ?? "");
+            }
+            if (!canWriteIfc4) throw new Error("This Mutiny build does not provide IFC4. The native exporter writes IFC4X3_ADD2.");
+          }
+          const result = await native(["export", "ifc", from, "--out", output, ...(schema === "IFC4" ? ["--schema", schema] : [])]);
+          if (!result.ok || !await checkIfcBytes(output, schema)) {
+            await rm(output, { force: true });
+            return result.ok ? { ...result, ok: false, message: "Export did not write the requested IFC schema and complete STEP bytes. Nothing is available to publish." } : result;
+          }
+          return capture({ ...result, verifiedHeaderSchema: schema }, output);
         }
         if (!/\.(?:png|svg|pdf)$/u.test(output)) throw new Error("Choose IFC, SVG, PNG or PDF export.");
         const sheet = wireText(args.sheet, "Sheet number or id");

@@ -22,6 +22,29 @@ const locator = object({
   handle: str("DXF TEXT, MTEXT or ATTRIB handle as hexadecimal"),
 }, ["kind"]);
 const fingerprint = { type: "string", pattern: "^sha256:[0-9a-f]{64}$", description: "Exact byte fingerprint from task_source_evidence." };
+const vectorMm = { type: "array", minItems: 3, maxItems: 3, items: { type: "number" } };
+const ifcExpect = object({
+  unitMetres: { type: "number", exclusiveMinimum: 0, description: "Metres per declared file length unit, e.g. 0.001 for mm" },
+  objects: { type: "array", maxItems: 12, items: object({
+    entity: str("IFC class"), globalId: str("Optional exact GlobalId"), name: str("Optional exact name"),
+    count: { type: "integer", minimum: 0, maximum: 100000 },
+    originMm: { ...vectorMm, description: "Expected world placement in project millimetres. Select one name or id." },
+    boundsMm: { type: "array", minItems: 2, maxItems: 2, items: vectorMm, description: "Expected project millimetre min and max bounds. Select one name or id." },
+    toleranceMm: { type: "number", exclusiveMinimum: 0, maximum: 1000 },
+  }, ["entity"]) },
+  relations: { type: "array", maxItems: 12, items: object({
+    entity: { type: "string", enum: ["IfcRelConnectsPorts", "IfcRelNests", "IfcRelAggregates", "IfcRelContainedInSpatialStructure", "IfcRelVoidsElement", "IfcRelFillsElement"] },
+    from: str("Related start's full GlobalId"), to: str("Related end's full GlobalId"),
+  }, ["entity", "from", "to"]) },
+  validateSchema: { type: "boolean", description: "Check IFC schema with the independent reader" },
+  expressRules: { type: "boolean", description: "Also run EXPRESS where rules in the task environment" },
+}, []);
+const artifactChecks = {
+  schema: { type: "string", enum: ["IFC4", "IFC4X3_ADD2"] },
+  expectedSha256: { ...fingerprint, description: "Optional exact expected output SHA-256, including for generator replay" },
+  ifcExpect,
+  independent: { type: "boolean", description: "Require an independent format reader for IFC/PDF/DOCX/XLSX. An unavailable reader fails the check." },
+};
 export const workspaceDefinitions = [
   spec("task_inventory", "List project sources with type and filename revision clues. A newer filename is not reviewed authority.", {
     root: str("Project directory relative to the evaluator workdir"),
@@ -43,21 +66,23 @@ export const workspaceDefinitions = [
           ["path", "sha256", "locator", "quote"]),
       }, ["target", "targetSha256", "disposition", "cite"]) },
     }, ["root", "scope", "candidates", "decisions"]),
-  spec("task_verify_artifact", "Reopen a requested deliverable at its exact task path and check structural format and digest. Not a geometry or engineering approval.", {
+  spec("task_verify_artifact", "Reopen a requested deliverable at its exact task path. For IFC, ifcExpect invokes independent IfcOpenShell checks of explicitly requested facts. No implicit geometry or engineering approval.", {
     path: str("Exact deliverable path from the prompt"), format: { type: "string", enum: ["ifc", "pdf", "docx", "xlsx", "zip", "json", "svg", "py"] },
-    schema: { type: "string", enum: ["IFC4", "IFC4X3_ADD2"] },
+    ...artifactChecks,
   }, ["path", "format"]),
   spec("task_replay_generator", "Rerun a delivered Python generator in a fresh working directory populated with the listed files. The process is still in the ordinary evaluator task container. Check that the designated new artifact was produced.", {
     root: str("Project directory relative to the evaluator workdir"), script: str("Python generator path relative to the project"),
     inputs: { type: "array", items: str("Explicit ordinary file paths relative to the project; no directories or evaluation material") },
     output: str("Expected generated artifact path relative to the fresh directory"),
-    format: { type: "string", enum: ["ifc", "pdf", "docx", "xlsx", "zip", "json", "svg", "py"] }, schema: { type: "string", enum: ["IFC4", "IFC4X3_ADD2"] },
+    format: { type: "string", enum: ["ifc", "pdf", "docx", "xlsx", "zip", "json", "svg", "py"] }, ...artifactChecks,
   }, ["root", "script", "inputs", "output", "format"]),
 ];
 
 // The evaluator, not this server, executes this bounded, static standard-library helper.
 // Paths are passed as JSON argv data. The helper does not import a grader or walk outside the requested project.
 const sourceRevisions = readFileSync(new URL("./source-revisions.py", import.meta.url), "utf8");
+const ifcReader = readFileSync(new URL("./ifc-readback.py", import.meta.url), "utf8");
+const documentReaders = readFileSync(new URL("./deliverable-readers.py", import.meta.url), "utf8");
 const helper = String.raw`
 import ast, hashlib, json, os, re, shutil, signal, subprocess, sys, tempfile, zipfile
 import xml.etree.ElementTree as ET
@@ -112,8 +137,12 @@ def inventory(root):
             return {'rows':rows, 'truncated':True, 'filesRead':False}
     return {'rows':rows, 'truncated':clipped, 'filesRead':False}
 
-def inspect(path, format, schema):
-    if format not in FORMATS or (schema and (format != 'ifc' or schema not in ('IFC4','IFC4X3_ADD2'))):
+def inspect(path, args):
+    format, schema, expectation = args['format'], args.get('schema'), args.get('ifcExpect')
+    independent = args.get('independent') is True
+    if independent and format == 'ifc' and expectation is None:
+        expectation = {}
+    if format not in FORMATS or (schema and (format != 'ifc' or schema not in ('IFC4','IFC4X3_ADD2'))) or (expectation is not None and format != 'ifc'):
         raise ValueError('Select a supported format and apply a schema only to IFC.')
     if any(p.casefold() in EXCLUDE or p == '..' for p in path.parts) or any(p.is_symlink() for p in [path, *path.parents]) or not path.is_file() or path.suffix.casefold() != '.' + format:
         raise ValueError('The requested output is missing, a link, or has the wrong extension.')
@@ -127,6 +156,8 @@ def inspect(path, format, schema):
         file.seek(max(0,size-32768))
         tail = file.read()
     evidence = {'format':format, 'bytes':size, 'sha256':'sha256:'+digest, 'scope':'file structure only'}
+    if args.get('expectedSha256') is not None and evidence['sha256'] != args['expectedSha256']:
+        return {**evidence, 'ok':False, 'error':'The output bytes do not match the expected SHA-256.'}
     if format == 'ifc':
         found = re.search(rb"FILE_SCHEMA\s*\(\(\s*'([^']+)'\s*\)\s*\)", head)
         if not (head.startswith(b'ISO-10303-21;') and found and tail.rstrip().endswith(b'END-ISO-10303-21;')):
@@ -135,6 +166,14 @@ def inspect(path, format, schema):
         if schema and evidence['schema'] != schema:
             raise ValueError('The IFC header does not match the requested schema.')
         evidence['scope'] = 'STEP header and trailer; no schema or geometry validation'
+        if expectation is not None:
+            checked = ifc_readback(path, schema or evidence['schema'], expectation)
+            with path.open('rb') as current:
+                if hashlib.file_digest(current, 'sha256').hexdigest() != digest:
+                    raise ValueError('The IFC changed while being checked. No stable readback is available.')
+            evidence['ifc'] = checked
+            evidence['ok'] = checked['ok']
+            evidence['scope'] = 'Independent IFC readback of declared checks, when available'
     elif format == 'pdf':
         if not (head.startswith(b'%PDF-') and b'startxref' in tail and tail.rstrip().endswith(b'%%EOF')):
             raise ValueError('The file does not have a PDF header and complete trailer.')
@@ -156,11 +195,18 @@ def inspect(path, format, schema):
         if size > 16 * 1024 * 1024:
             raise ValueError('The text output is above its parser limit.')
         text = path.read_text(encoding='utf-8-sig')
-        if format == 'json': json.loads(text)
+        if format == 'json': json.loads(text, parse_constant=not_a_json_constant)
         if format == 'py': ast.parse(text)
         if format == 'svg':
             if '<!DOCTYPE' in text or ET.fromstring(text).tag not in ('svg','{http://www.w3.org/2000/svg}svg'):
                 raise ValueError('The output is not an ordinary SVG document.')
+    if independent and format in ('pdf', 'docx', 'xlsx'):
+        checked = independent_document(path, format)
+        with path.open('rb') as current:
+            if hashlib.file_digest(current, 'sha256').hexdigest() != digest:
+                raise ValueError('The artifact changed while being checked. No stable readback is available.')
+        evidence['readback'], evidence['ok'] = checked, checked['ok']
+        evidence['scope'] = 'Independent document readback of declared format, when available'
     return evidence
 
 def replay(args):
@@ -191,13 +237,13 @@ def replay(args):
             runner.wait()
         if exit_code:
             raise ValueError('The generator did not succeed in a fresh directory with only its named inputs.')
-        return {'replayed':True, 'scopeOfIsolation':'fresh working directory, not a separate filesystem sandbox', 'inputCount':len(inputs)-1, 'output':args['output'], **inspect(project_file(root, args['output']),args['format'],args.get('schema'))}
+        return {'replayed':True, 'scopeOfIsolation':'fresh working directory, not a separate filesystem sandbox', 'inputCount':len(inputs)-1, 'output':args['output'], **inspect(project_file(root, args['output']),args)}
 
-` + "\n" + sourceRevisions + "\n" + String.raw`
+` + "\n" + sourceRevisions + "\n" + ifcReader + "\n" + documentReaders + "\n" + String.raw`
 try:
     args = json.loads(sys.argv[2])
     if sys.argv[1] == 'inventory': result = inventory(project_file(Path.cwd(),args['root']))
-    if sys.argv[1] == 'inspect': result = inspect(Path(args['path']),args['format'],args.get('schema'))
+    if sys.argv[1] == 'inspect': result = inspect(Path(args['path']),args)
     if sys.argv[1] == 'replay': result = replay(args)
     if sys.argv[1] == 'evidence': result = pin_source(project_file(Path.cwd(),args['root']), args['path'], args.get('locator'))
     if sys.argv[1] == 'review': result = review_revisions(project_file(Path.cwd(),args['root']), args)
@@ -217,6 +263,12 @@ export async function inspectWorkspace(task, name, args) {
   if (action === "replay") {
     if (!Array.isArray(args.inputs) || args.inputs.length > 59) throw new Error("List up to 59 explicit input files.");
     for (const path of args.inputs) wireText(path, "Input file path");
+  }
+  if ((action === "inspect" || action === "replay") && args.expectedSha256 !== undefined &&
+      !/^sha256:[0-9a-f]{64}$/u.test(args.expectedSha256)) throw new Error("Provide the complete expected SHA-256.");
+  if ((action === "inspect" || action === "replay") && args.ifcExpect !== undefined) validateIfcExpectation(args.ifcExpect);
+  if ((action === "inspect" || action === "replay") && args.independent !== undefined && typeof args.independent !== "boolean") {
+    throw new Error("Choose true or false to require independent readback.");
   }
   if (action === "evidence" && args.locator !== undefined) validateLocator(args.locator);
   if (action === "review") {
@@ -252,4 +304,21 @@ function validateLocator(value) {
   if (!locator.properties.kind.enum.includes(value.kind) ||
       (value.sheet !== undefined && (typeof value.sheet !== "string" || value.sheet.length > 180)) ||
       Object.values(value).some((field) => typeof field === "string" && field.length > 180)) throw new Error("Choose a supported, bounded locator.");
+}
+
+function validateIfcExpectation(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).some((key) => !Object.hasOwn(ifcExpect.properties, key))) {
+    throw new Error("Give a bounded IFC expectation object.");
+  }
+  for (const key of ["objects", "relations"]) {
+    if (value[key] !== undefined && (!Array.isArray(value[key]) || value[key].length > 12 ||
+        value[key].some((entry) => !entry || typeof entry !== "object" || Array.isArray(entry) ||
+          Object.keys(entry).some((field) => !Object.hasOwn(ifcExpect.properties[key].items.properties, field)) ||
+          ifcExpect.properties[key].items.required.some((field) => !Object.hasOwn(entry, field))))) {
+      throw new Error("At most twelve explicit object checks and twelve relation checks are allowed.");
+    }
+  }
+  for (const key of ["validateSchema", "expressRules"]) {
+    if (value[key] !== undefined && typeof value[key] !== "boolean") throw new Error("Choose true or false for IFC validation.");
+  }
 }

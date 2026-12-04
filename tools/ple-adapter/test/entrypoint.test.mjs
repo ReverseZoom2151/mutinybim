@@ -16,6 +16,7 @@ import { WebSocket } from "ws";
 
 const rev = process.env.PLE_TEST_INSTALLED_REVISION;
 const mode = process.env.MUTINY_MODE;
+const expectedSchema = process.env.PLE_TEST_IFC_SCHEMA ?? "IFC4X3_ADD2";
 const exec = promisify(execFile);
 
 async function socketAt(port, child) {
@@ -72,9 +73,11 @@ test("the built submission boots its exact entrypoint and speaks PLE v1 with the
         kind: "wall", placement: { kind: "line", start: { x: 100, y: 200 }, end: { x: 1200, y: 200 } }, size: { thicknessMm: 150, heightMm: 2700 } }]);
       return { tool_calls: [call(turn === 5 ? "preview" : "apply", "mutiny_edit", { model, commands_json, apply: turn === 6 })] };
     }
-    if (turn === 7) return { tool_calls: [call("export", "mutiny_export", { model, file: "service-bay.ifc", schema: "IFC4X3_ADD2" })] };
+    if (turn === 7) return { tool_calls: [call("export", "mutiny_export", { model, file: "service-bay.ifc", schema: expectedSchema })] };
     if (turn === 8) return { tool_calls: [call("publish", "mutiny_publish", { file: "service-bay.ifc", path: "out/service-bay.ifc" })] };
-    if (turn === 9) return { tool_calls: [call("verify", "task_verify_artifact", { path: "out/service-bay.ifc", format: "ifc", schema: "IFC4X3_ADD2" })] };
+    if (turn === 9) return { tool_calls: [call("verify", "task_verify_artifact", {
+      path: "out/service-bay.ifc", format: "ifc", schema: expectedSchema, expectedSha256: parsedTool(request, "publish").sha256,
+    })] };
     return { content: "Synthetic evidence and a native IFC artifact written." };
   };
   const model = createServer(async (req, res) => {
@@ -155,8 +158,15 @@ test("the built submission boots its exact entrypoint and speaks PLE v1 with the
       const artifact = await readFile(join(taskDir, "out/service-bay.ifc"));
       assert.match(artifact.toString("utf8"), /=IFCWALL(?:STANDARDCASE)?\(/u);
       const verified = parsedTool(final, "verify");
-      assert.equal(verified.schema, "IFC4X3_ADD2");
+      assert.equal(verified.schema, expectedSchema);
       assert.equal(verified.sha256, "sha256:" + createHash("sha256").update(artifact).digest("hex"));
+      assert.equal(parsedTool(final, "export").verifiedHeaderSchema, expectedSchema);
+      if (process.env.PLE_SYNTHETIC_PROOF_DIR) {
+        await writeFile(join(process.env.PLE_SYNTHETIC_PROOF_DIR, "service-bay.ifc"), artifact, { flag: "wx" });
+        await writeFile(join(process.env.PLE_SYNTHETIC_PROOF_DIR, "service-bay.json"), JSON.stringify({
+          transfer: parsedTool(final, "publish"), export: parsedTool(final, "export"), check: verified,
+        }, null, 2), { flag: "wx" });
+      }
     } else assert.deepEqual(seen, ["usage", "exec", "exec", "exec", "write_file", "usage", "exec", "usage", "done"]);
   } finally {
     socket?.terminate();
