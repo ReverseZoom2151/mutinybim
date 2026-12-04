@@ -32,6 +32,8 @@ mutiny handoff inspect ./mechanical-review
 
 Open `mechanical-review/handoff.pdf` and review the exact pages and source locations. The manifest binds the named package, discipline, model revision and snapshot, source revisions, and the merged and individual PDF bytes. Only explicit selected sheets and coordination source references are included. Internal and commercial source records, full model snapshots and source PDFs are not included. Text already printed on a selected sheet is part of the reviewed PDF, so don't include a sheet that contains information meant to stay private.
 
+A source citation does not insert that file into the drawing. If a sheet's view expects visible linked-model linework, the renderer must have loaded it from the pinned source bytes. The local headless command does not load linked IFC graphics. Prepare such a sheet through a host that can draw its links rather than reviewing a silently incomplete PDF.
+
 ## 2. Sign the exact receipt and release it locally
 
 Prepare an operator-reviewed `local-coordination-trust/v1` roster. Each `reviewers` entry contains a unique `id`, `name`, `publicKeyPem` (an Ed25519 public key in SPKI PEM), and `disciplines` (e.g. `["mechanical"]`). An empty list authorizes no handoff releases but can still verify a person's decision signatures. Keep the matching private key outside the review and release directories. OpenSSL can generate a key for a local test with `openssl genpkey -algorithm ED25519 -out reviewer.pem` and export the public key with `openssl pkey -in reviewer.pem -pubout -out reviewer.pub.pem`. Only place the public PEM text in the trust roster.
@@ -41,9 +43,12 @@ After reviewing, replace `<receipt>` with the complete receipt digest shown by i
 ```sh
 mutiny handoff approve ./mechanical-review --receipt <receipt> --trust roster.json --signer reviewer --key reviewer.pem --out approval.json
 mutiny handoff release request.json --review ./mechanical-review --receipt <receipt> --trust roster.json --approval approval.json --out ./mechanical-package
+mutiny handoff inspect ./mechanical-package --receipt <receipt> --trust roster.json
 ```
 
 Release rereads the model and the pinned source files and checks the precise sheet and source selection. A changed revision, altered drawing bytes, removed authority, changed reviewed PDF, or blocking issue stops before writing any package files. On success it saves the same reviewed PDFs, `manifest.json`, and the detached `approval.json` in the new local directory. Sending those bytes somewhere else is a separate action.
+
+Inspecting with the roster and a separately retained original receipt checks the archived approval and PDF bytes. This does not claim that the model or source files are still current. Without the roster, inspection checks file bytes only.
 
 ## 3. Record and inspect source-to-decision evidence
 
@@ -55,7 +60,7 @@ Run the following for each decision that should have portable signature evidence
 mutiny handoff decision-payload ledger-request.json --round clarification-12 --decision determination-a --out decision-a.json
 mutiny handoff sign-decision decision-a.json --receipt <receipt> --trust roster.json --signer reviewer --key reviewer.pem --out decision-a-signature.json
 mutiny handoff ledger ledger-request.json --trust roster.json --out clarification-ledger.json
-mutiny handoff inspect clarification-ledger.json --receipt <ledger-receipt>
+mutiny handoff inspect clarification-ledger.json --receipt <ledger-receipt> --trust roster.json
 ```
 
-The ledger links exact original source revisions, hashes, pages, marks, and native decision IDs. It retains and shows incompatible signed claims without selecting a value or changing the model. `inspect` verifies the portable ledger contents against its digest. Rerun `ledger` against the request, files, model and a reviewed roster to independently verify the signatures and values. With no roster, signature evidence is unverifiable, not approved.
+The ledger links exact original source revisions, hashes, pages, marks, and native decision IDs. It retains and shows incompatible signed claims without selecting a value or changing the model. `inspect` with the original receipt and roster verifies the archived signatures and recomputes the conflicts. Without a roster it checks the file contents only and reports signature standing as recorded, not independently verified. Rerun `ledger` with the current request, files, model and reviewed roster to check live source and model pins.

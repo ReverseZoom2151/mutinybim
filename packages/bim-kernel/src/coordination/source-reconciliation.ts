@@ -119,6 +119,21 @@ export interface SourceReconciliation {
   readonly digest: string;
 }
 
+/** Derive reported disagreements both from the model and when replaying a signed portable ledger. */
+export function reconciliationDifferences(decisions: readonly ReconciledValue[]): SourceReconciliation["rounds"][number]["differences"] {
+  const differences: SourceReconciliation["rounds"][number]["differences"][number][] = [];
+  for (let i = 0; i < decisions.length; i++) for (const right of decisions.slice(i + 1)) {
+    const left = decisions[i]!;
+    if (left.key !== right.key || left.subjectKind !== right.subjectKind || left.subjectId !== right.subjectId ||
+        left.status === "superseded" || right.status === "superseded") continue;
+    const same = agreement(left, right);
+    if (same === "same") continue;
+    differences.push({ left, right, status: same === "uncomparable" ? "uncomparable" :
+      left.signature === "valid" && right.signature === "valid" ? "signed_conflict" : "needs_review" });
+  }
+  return differences;
+}
+
 /** Returns a portable, content-addressed ledger. No edit, publication, decision, or issue is made. */
 export async function buildSourceReconciliation(
   model: ModelState,
@@ -151,25 +166,19 @@ export async function buildSourceReconciliation(
       return { stage, ref: exact };
     }).sort((a, b) => stageOrder.indexOf(a.stage) - stageOrder.indexOf(b.stage));
     const cited = new Set(evidence.map(({ ref }) => JSON.stringify(ref)));
+    const citedDecisions = new Set<string>();
     const decisions = await Promise.all(round.decisions.map(async (decision): Promise<ReconciledValue> => {
       const contents = sourceDecisionContents(model, decision);
       if (!cited.has(JSON.stringify(contents.source))) throw new Error("A decision source must be cited at the same page or mark in this round.");
+      const citation = JSON.stringify([contents.determinationId, contents.source]);
+      if (citedDecisions.has(citation)) throw new Error("A decision and its exact source may appear only once in a clarification round.");
+      citedDecisions.add(citation);
       const checked = decision.signature && identities
         ? await identities.verifyEnvelope(decision.signature, sourceDecisionBytes(model.modelId, round.id, q.id, contents)) : null;
       return { ...contents, signature: checked?.status ?? (decision.signature ? "unverifiable" : "not_signed") };
     }));
-    const differences: SourceReconciliation["rounds"][number]["differences"][number][] = [];
-    for (let i = 0; i < decisions.length; i++) for (const right of decisions.slice(i + 1)) {
-      const left = decisions[i]!;
-      if (left.key !== right.key || left.subjectKind !== right.subjectKind || left.subjectId !== right.subjectId ||
-          left.status === "superseded" || right.status === "superseded") continue;
-      const same = agreement(left, right);
-      if (same === "same") continue;
-      differences.push({ left, right, status: same === "uncomparable" ? "uncomparable" :
-        left.signature === "valid" && right.signature === "valid" ? "signed_conflict" : "needs_review" });
-    }
     return { id: round.id, question: { id: q.id, version: q.version, number: q.number, status: q.status }, evidence,
-      missingStages: stageOrder.filter((stage) => !evidence.some((item) => item.stage === stage)), decisions, differences };
+      missingStages: stageOrder.filter((stage) => !evidence.some((item) => item.stage === stage)), decisions, differences: reconciliationDifferences(decisions) };
   }));
   const entry = { schema: "source-reconciliation/v1" as const, modelId: model.modelId, modelRevision: model.revision, rounds: result };
   return { ...entry, digest: payloadDigest(canonicalBytes(entry)) };

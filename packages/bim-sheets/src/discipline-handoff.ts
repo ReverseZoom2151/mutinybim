@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
-  canonicalBytes, copyCoordinationSourceRef, exactCoordinationSource, issueHoldsForSheets, payloadDigest,
+  canonicalBytes, copyCoordinationSourceRef, exactCoordinationSource, issueHoldsForSheets, payloadDigest, sheetViewports,
   type CoordinationSource, type CoordinationSourceRef, type IdentityProviderRegistry, type ModelState, type Sheet, type SignatureEnvelope,
 } from "@permitzip/bim-kernel";
 import { reissueCheck, type SheetApproval } from "./reissue-check";
@@ -95,6 +95,17 @@ export async function prepareDisciplineHandoff(
   const sources = selectedSources(selection.sources, currentSources);
   const snapshot = payloadDigest(snap);
   const { projectName, projectNumber, firmName, renderer, noteFonts, images, backgrounds } = options;
+  const pinned = new Map(sources.map((source) => [source.key, source.digest]));
+  for (const sheet of sheets) for (const { view } of sheetViewports(frozen, sheet)) {
+    const linework = backgrounds?.[view.id] ?? [];
+    const supplied = new Set(linework.map(({ plan }) => plan.id));
+    for (const [id, display] of Object.entries(view.props?.references ?? {})) {
+      if (display.visible && !supplied.has(id)) throw new Error(`Sheet ${sheet.number} has visible linked linework without a loaded background. Open it in a host that can draw the link before preparing the handoff.`);
+    }
+    for (const { plan } of linework) if (pinned.get(plan.id) !== `sha256:${plan.source.sha256}`) {
+      throw new Error(`Sheet ${sheet.number} has linked linework that doesn't match a pinned source revision. Reload the exact selected source before preparing the handoff.`);
+    }
+  }
   const rendered = await renderDrawingSet(frozen, {
     projectName, projectNumber, firmName, renderer, noteFonts, images, backgrounds, sheets: sheets.map((sheet) => sheet.id),
     title: packageName ?? `${targetDiscipline} coordination handoff`, snapshotSha256: snapshot.replace(/^sha256:/, ""),

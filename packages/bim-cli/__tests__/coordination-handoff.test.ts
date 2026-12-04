@@ -5,7 +5,7 @@ import { mkdtemp, readFile, readdir, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PDFDocument } from "pdf-lib";
-import { asElementId, asRevision, DEFAULT_SETTINGS, payloadDigest, type DeterminationElement, type ModelState, type Question, type Sheet } from "@permitzip/bim-kernel";
+import { asElementId, asRevision, canonicalBytes, DEFAULT_SETTINGS, payloadDigest, type DeterminationElement, type ModelState, type Question, type Sheet } from "@permitzip/bim-kernel";
 import { runCoordinationHandoff } from "../src/coordination-handoff";
 
 const meta = (id: string) => ({ id: asElementId(id), version: 1, authoredRev: {} });
@@ -105,6 +105,16 @@ it("creates a named local review, requires the identified authority and receipt,
   }
   expect((await PDFDocument.load(await readFile(at("package/handoff.pdf")))).getPageCount()).toBe(2);
   expect((await release()).exit).toBe(1); // Existing directories are never overwritten.
+  expect(await call("inspect", at("package"), "--receipt", digest, ...trust)).toMatchObject({ exit: 0, data: { status: "archived_approval_verified", approval: "verified" } });
+  expect(await call("inspect", at("review"), "--receipt", digest, ...trust)).toMatchObject({ exit: 1 });
+  expect(await call("inspect", at("package"))).toMatchObject({ exit: 0, data: { approval: "not_checked" } });
+  const storedApproval = JSON.parse((await readFile(at("package/approval.json"))).toString("utf8"));
+  const originalSignature = storedApproval.signature.signature;
+  storedApproval.signature.signature = `${originalSignature[0] === "A" ? "B" : "A"}${originalSignature.slice(1)}`;
+  await f.put("package/approval.json", storedApproval);
+  expect((await call("inspect", at("package"), "--receipt", digest, ...trust)).error).toMatch(/archived approval does not verify/);
+  storedApproval.signature.signature = originalSignature;
+  await f.put("package/approval.json", storedApproval);
 });
 
 it("writes and inspects a one-round ledger with native IDs, two source files and cryptographically verified contradictory claims", async () => {
@@ -125,6 +135,8 @@ it("writes and inspects a one-round ledger with native IDs, two source files and
     right: { determinationId: "d-mech", source: { key: "revision", page: 1 }, value: 1100 },
   }] }] } } });
   expect(JSON.stringify(read.data)).not.toMatch(/mock estimate/);
+  expect(await call("inspect", at("ledger.json"), "--receipt", written.data.receipt, ...trust)).toMatchObject({ exit: 0,
+    data: { status: "archived_ledger_evidence_verified", signatureChecks: { valid: 2, invalid: 0, unverifiable: 0, not_signed: 0 } } });
   const untouched = JSON.parse((await readFile(at("model.json"))).toString("utf8"));
   expect(untouched).toEqual(f.model);
 
@@ -132,4 +144,12 @@ it("writes and inspects a one-round ledger with native IDs, two source files and
   corrupted.ledger.rounds[0].differences[0].left.value = 1100;
   await f.put("changed-ledger.json", corrupted);
   expect((await call("inspect", at("changed-ledger.json"), "--receipt", written.data.receipt)).error).toMatch(/no longer match/);
+  const rehash = (payload: Record<string, unknown>) => {
+    const { digest: _digest, ...body } = payload;
+    return payloadDigest(canonicalBytes(body));
+  };
+  corrupted.ledger.digest = rehash(corrupted.ledger);
+  corrupted.digest = rehash(corrupted);
+  await f.put("changed-ledger.json", corrupted);
+  expect((await call("inspect", at("changed-ledger.json"), "--receipt", corrupted.digest, ...trust)).error).toMatch(/disagreements don't match/);
 });
