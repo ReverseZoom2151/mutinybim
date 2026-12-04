@@ -759,6 +759,12 @@ export function searchReference(query: string, limit = 8): readonly ReferenceHit
 const KIT_PRELUDE = `/** A quantity with its kind; build one with units.* (stored in SI). */
 export interface Measure { readonly kind: string; readonly value: number }
 export interface PlanPoint { readonly x: Measure; readonly y: Measure }
+export interface FloorRoomCoverageExclusion { readonly roomId: string; readonly code: "missing" | "unsupported" | "open" | "other_level" | "outside"; readonly reason: string }
+export interface FloorRoomCoverageRegion { readonly min: PlanPoint; readonly max: PlanPoint; readonly area: Measure; readonly roomIds: readonly string[] }
+export interface FloorRoomCoverageAreas { readonly area: Measure; readonly regionCount: number; readonly regions: readonly FloorRoomCoverageRegion[] }
+export type FloorRoomCoverage =
+  | { readonly status: "not_checked"; readonly slabId: string; readonly reason: string; readonly excluded: readonly FloorRoomCoverageExclusion[] }
+  | { readonly status: "checked"; readonly scope: "supplied_rooms_only"; readonly slabId: string; readonly levelId: string; readonly checkedRoomIds: readonly string[]; readonly excluded: readonly FloorRoomCoverageExclusion[]; readonly floorArea: Measure; readonly coveredArea: Measure; readonly unclaimed: FloorRoomCoverageAreas; readonly overlap: FloorRoomCoverageAreas };
 export interface SheetPoint { readonly x: Measure; readonly y: Measure }
 export type Dim = number | { param: string; scale?: number; add?: number } | { formula: string };
 export type Length = Measure | Dim;
@@ -826,6 +832,18 @@ export interface SurfaceAt { readonly role: string; readonly elevationMm: number
 export interface SurfacesAt { readonly point: { readonly x: number; readonly y: number }; readonly probeMm: number; readonly level: { readonly id: string; readonly name: string; readonly elevationMm: number } | null; readonly floor: SurfaceAt | null; readonly ceiling: SurfaceAt | null; readonly roof: SurfaceAt | null; readonly structureAbove: SurfaceAt | null; readonly notes: readonly string[] }
 export interface LevelSyncPlan { readonly rows: readonly { readonly storeyId: string; readonly storeyName: string; readonly elevationMm: number; readonly action: "add" | "update" | "match" | "unchanged"; readonly levelId: string; readonly name: string }[]; readonly orphaned: readonly { readonly levelId: string; readonly name: string; readonly elevationMm: number }[]; readonly changes: boolean }
 export interface FittingFamily { readonly id: string; readonly name: string; readonly domain: string; readonly fittingTypes: readonly string[]; readonly shapes: readonly string[]; readonly description: string }
+/** Read-only review of the eligible subset for a group assignment. */
+export type GroupAssignmentReview =
+  | {
+      readonly ok: true;
+      readonly total: number;
+      readonly groupName: string;
+      readonly unchanged: number;
+      readonly unavailable: number;
+      readonly locked: number;
+      readonly command: Extract<EditCommand, { type: "assign_elements_to_group" }> | null;
+    }
+  | { readonly ok: false; readonly message: string };
 export interface StarterType { readonly id: string; readonly definition: PartTypeDefinition }
 export interface RegisteredSystemKind { readonly id: string; readonly label: string; readonly domain: string; readonly discipline: string; readonly lineCode: string | null }
 /** A coordination finding: the rule, the elements, where, and what to do. */
@@ -853,6 +871,21 @@ export interface SliceReader {
   readonly revision: number;
 }
 export interface Slope { readonly rise: Measure; readonly per: Measure }
+export interface RouteSelectionReview {
+  readonly kind: "native_route_review";
+  readonly revision: number;
+  readonly system: { readonly id: string; readonly name: string; readonly kind: string; readonly domain: string; readonly discipline: string };
+  readonly standing: "incomplete" | "continuous_selection";
+  readonly members: readonly { readonly id: string; readonly kind: "run_segment" | "run_fitting"; readonly levelId: string; readonly size?: unknown; readonly axisLength?: Measure; readonly fitting?: string; readonly family?: string | null; readonly ports?: readonly unknown[]; readonly turnDegrees?: number | null }[];
+  readonly components: readonly (readonly string[])[];
+  readonly intentionalOpen: readonly { readonly elementId: string; readonly port: string }[];
+  readonly unexpectedOpen: readonly { readonly elementId: string; readonly port: string }[];
+  readonly expectedOpenNotFound: readonly { readonly elementId: string; readonly port: string }[];
+  readonly outside: readonly { readonly here: { readonly elementId: string; readonly port: string }; readonly there: { readonly elementId: string; readonly port: string } }[];
+  readonly excluded: readonly { readonly id: string; readonly reason: string }[];
+  readonly issues: readonly { readonly code: string; readonly message: string; readonly elementIds: readonly string[] }[];
+  readonly unassessed: readonly string[];
+}
 export interface RouteSpec {
   level: string; domain: Extract<EditCommand, { type: "route_run" }>["domain"]; size: RunSize; system: Extract<EditCommand, { type: "route_run" }>["system"];
   height?: Measure; points: { x: Measure; y: Measure; height?: Measure }[]; from?: RouteEnd; to?: RouteEnd;
@@ -1283,7 +1316,7 @@ export interface RunAngleConstraintsInput {
 }
 /** The plan headings and elbow turns a run may take, in degrees. The step and turn lists are empty when any angle goes. */
 export interface LegalRunAngles {
-  readonly allowsAnyAngle: boolean; readonly turnAnglesDeg: readonly number[]; readonly planStepsDeg: readonly number[];
+  readonly allowsAnyAngle: boolean; readonly arbitraryHeadings?: true; readonly turnAnglesDeg: readonly number[]; readonly planStepsDeg: readonly number[];
   readonly headingsDeg: readonly number[]; readonly maxTurnDeg: number;
 }
 export type ViewKind = Extract<EditCommand, { type: "create_view" }>["viewType"];
