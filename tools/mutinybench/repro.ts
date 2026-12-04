@@ -5,6 +5,7 @@ import { effectiveAttribution, SCRIPT_TOOLS } from "./attribution";
 import { checkRun, readEvents } from "./check-run";
 import { validFolderName } from "./plan";
 import { digestFile, sha256Bytes, sha256Value, validFixtureKey, type AttemptEvidence, type RunEvidence } from "./run-evidence";
+import { sourceRecovery } from "./source-recovery";
 import type { RunSummary } from "./run-one";
 import type { TraceEvent } from "./wire";
 
@@ -81,6 +82,20 @@ function trial(runDir: string, id: string, rep: number, runId: string, manifest:
     if (summary.run_id !== runId || summary.request_id !== id || summary.rep !== rep ||
         events[0]?.type !== "run_start" || sha256Value(events[0].request) !== proof.case.request_sha256 ||
         events.at(-1)?.type !== "run_end") return incomplete("attempt_link_mismatch");
+    const sourceCase = sourceRecovery((events[0].request as { readonly source_recovery?: unknown }).source_recovery);
+    if (sourceCase?.type === "superseded_drawing" &&
+        (!exact(path.join(runDir, "_models", `drawing-${id}-R01.dxf`), sourceCase.priorSha256) ||
+         !exact(path.join(runDir, "_models", `drawing-${id}-R02.dxf`), sourceCase.currentSha256))) return incomplete("native_drawing_source_mismatch");
+    const nativeHash = manifest.native_import_receipts?.[id];
+    if (sourceCase?.type === "partial_ifc" && nativeHash === undefined) return incomplete("native_import_receipt_missing");
+    if (nativeHash !== undefined) {
+      const file = path.join(runDir, "_models", `import-${id}.json`);
+      const receipt = events.find((e) => e.type === "benchmark_import_receipt")?.proof;
+      if (!exact(file, nativeHash)) return incomplete("native_import_receipt_mismatch");
+      const archived = readJson<{ source_sha256: string }>(file);
+      if (sha256Value(archived) !== sha256Value(receipt) ||
+          !exact(path.join(runDir, "_models", `import-${id}.ifc`), archived.source_sha256)) return incomplete("native_import_source_mismatch");
+    }
     const fault = diagnoseRuntime(summary, events);
     const reported = summary.usage?.model ?? null;
     const declared = manifest.pins.agent_model;

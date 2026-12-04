@@ -43,6 +43,7 @@ export interface RunEvidence {
   readonly pins: RunPins;
   readonly cases: Readonly<Record<string, CasePins>>;
   readonly fixtures: Readonly<Record<string, string>>;
+  readonly native_import_receipts?: Readonly<Record<string, string>>;
   readonly planned: Readonly<Record<string, number>>;
 }
 
