@@ -6,7 +6,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 export const DEFAULT_REVISION = "957f9e38e860a5553ce3bd590bca7bcd33861236";
 export const DEFAULT_MODEL = "google-cloud/gemini-4-neon";
 const root = new URL("./", import.meta.url);
-const releaseFiles = ["LICENSE", "NOTICE", "agent.mjs", "install.sh", "mutiny.mjs", "package.json", "package-lock.json", "protocol.mjs", "serve.mjs", "workspace.mjs"];
+export const ENTRY_SOURCE_FILES = Object.freeze(["LICENSE", "NOTICE", "agent.mjs", "install.sh", "mutiny.mjs", "package.json", "package-lock.json", "protocol.mjs", "serve.mjs", "workspace.mjs"]);
 
 /** Prepare a new standalone entry directory. Never copy task files, traces, grading code or secrets. */
 export async function prepareEntry({ output, mode, model = DEFAULT_MODEL, revision = DEFAULT_REVISION }) {
@@ -16,7 +16,7 @@ export async function prepareEntry({ output, mode, model = DEFAULT_MODEL, revisi
   if (typeof output !== "string" || !output.trim()) throw new Error("Name a fresh output directory.");
   const out = resolve(output);
   await mkdir(out);
-  for (const name of releaseFiles) {
+  for (const name of ENTRY_SOURCE_FILES) {
     const text = await readFile(fileURLToPath(new URL(name, root)), "utf8");
     await writeFile(resolve(out, name), text.replaceAll("\r\n", "\n"), { flag: "wx" });
   }
