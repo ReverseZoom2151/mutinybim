@@ -5502,6 +5502,16 @@ function buildShowcase(modelId: string): ModelState {
     { type: "set_view_properties", viewId: "view-detail-vtr", props: { lastReviewedRevision: reviewedAtRev } },
     { type: "set_parameters", id: "et-1", scope: "instance", values: { room: "MEP / Electrical 101 (Precharge 65 psi Verified)" } },
     ...showcaseCoordinationPlate(),
+    { type: "create_sheet", sheetId: "sheet-g026-transmittal", number: "G-026", name: "LOCAL TRANSMITTAL REVIEW",
+      discipline: "general", group: "Coordination", sortOrder: 813 },
+    { type: "create_text_note", itemId: "note-g026-transmittal", ownerId: "sheet-g026-transmittal", at: { x: 41, y: 58 }, width: 650,
+      paragraphs: [
+        { runs: [{ text: "SYNTHETIC TRANSMITTAL DRAFT • NOT SENT", bold: true }] },
+        { runs: [{ text: "Start from an exact, locally authorized handoff. Select the recipient and only the permitted attachment pages." }] },
+        { runs: [{ text: "A change to the recipient, delivery note or attachment bytes requires a new review. A local signature authorizes staging those exact copies only." }] },
+        { runs: [{ text: "The transmittal-draft script shows a recipient, page-2.pdf and a local delivery note. It does not copy files, authorize a recipient or send anything." }] },
+      ],
+    },
     // Enable strict provenance by default on Showcase so governance & Storybook transparency are live out of the box
     { type: "set_strict_provenance", enabled: true },
   ]);

@@ -9,3 +9,4 @@ export * from "./thread";
 export * from "./forward";
 export * from "./stale-after-edit";
 export * from "../coordination/source-reconciliation";
+export * from "../coordination/transmittal";

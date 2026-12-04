@@ -71,6 +71,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`documents.reviewDrawingChange`](#documentsreviewdrawingchange): Compare two exact aligned drawing inputs and report changed vectors, affected native references and coverage.
 - [`documents.coordinatedOpenings`](#documentscoordinatedopenings): Reports current accepted openings from a supplied coordination register and its current exact inputs.
 - [`documents.coordinationRegisterImpact`](#documentscoordinationregisterimpact): Preview proposed source evidence against a coordination register.
+- [`documents.transmittalDraft`](#documentstransmittaldraft): Plan an unsent local delivery note and exact selected attachment manifest from supplied handoff receipts.
 - [`documents.handoffScope`](#documentshandoffscope): Proposes exact sheet ids and source revision pins for a discipline-targeted package.
 - [`documents.reviewSources`](#documentsreviewsources): Creates a portable, unsigned clarification ledger from the native question and determinations in the slice plus exact source revisions.
 - [`documents.scheduleRows`](#documentsschedulerows): A schedule's rows as numbers and words, on the model as the script has it so far: cells by column id (quantities in SI), grand totals, the row count.
@@ -1918,6 +1919,55 @@ export default defineScript({
     // Supply the saved register and its exact current and proposed inputs.
     ctx.report("Projected register and schedule impact", documents.coordinationRegisterImpact([], [], []));
     ctx.label("Read the prospective schedule without applying an edit");
+  },
+});
+```
+
+</details>
+
+## documents.transmittalDraft
+
+Plan an unsent local delivery note and exact selected attachment manifest from supplied handoff receipts. The host still verifies the original approved handoff, the recipient selection and bytes before anything is copied locally. This never approves or sends.
+
+```ts
+transmittalDraft(source: TransmittalSourcePins, selection: TransmittalSelection): TransmittalDraftPreview
+```
+
+Topics: coordination, handoff, transmittal, recipient, attachments, receipts
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/** An unissued synthetic transmittal scope. The pinned sample values are not authorization. */
+import { defineScript, documents } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    ctx.label("Draft a local delivery note without sending");
+    ctx.note({ publicNote: "Show one selected synthetic attachment and recipient in the unsent review." });
+    const draft = documents.transmittalDraft({
+      handoffReceipt: "sha256:" + "a".repeat(64), handoffApprovalDigest: "sha256:" + "b".repeat(64), discipline: "mechanical",
+      attachments: [
+        { name: "page-1.pdf", digest: "sha256:" + "c".repeat(64), bytes: 4500 },
+        { name: "page-2.pdf", digest: "sha256:" + "d".repeat(64), bytes: 5300 },
+      ],
+    }, {
+      recipient: { id: "synthetic-review", name: "Synthetic Mechanical Reviewer", discipline: "mechanical" },
+      purpose: "review", attachments: ["page-2.pdf"],
+    });
+    const sheet = documents.sheet(ctx, { number: "G-126", name: "LOCAL TRANSMITTAL REVIEW", discipline: "general" });
+    ctx.edit({ type: "create_text_note", itemId: ctx.id("transmittal"), ownerId: sheet, at: { x: 41, y: 58 }, width: 650,
+      paragraphs: [
+        { runs: [{ text: "SYNTHETIC TRANSMITTAL DRAFT • NOT SENT", bold: true }] },
+        { runs: [{ text: "Recipient: " + draft.manifest.recipient.name + " • Attachment: " + draft.manifest.attachments[0]!.name }] },
+        { runs: [{ text: "Authenticate the source and verify the exact reviewed receipt before staging locally." }] },
+      ],
+    });
+    ctx.report("Unsent draft based on supplied pins", draft);
   },
 });
 ```
