@@ -1,0 +1,81 @@
+name: Formal verification (opt-in)
+
+on:
+  workflow_dispatch:
+    inputs:
+      tier:
+        description: Verification depth
+        type: choice
+        options: [quick, review, deep]
+        default: review
+        required: true
+  pull_request:
+    types: [opened, reopened, synchronize, labeled]
+  schedule:
+    - cron: '37 4 * * 1'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: formal-verification-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  verify:
+    name: Optional verification evidence
+    # Neither ordinary PR checks nor the scheduler allocate a runner by default.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'pull_request' &&
+       contains(github.event.pull_request.labels.*.name, 'formal-verification') &&
+       (github.event.action != 'labeled' || github.event.label.name == 'formal-verification')) ||
+      (github.event_name == 'schedule' && vars.FORMAL_VERIFICATION_DEEP_SCHEDULE == 'true')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    env:
+      FORMAL_TIER: ${{ (github.event_name == 'schedule' && 'deep') || (github.event_name == 'pull_request' && 'review') || inputs.tier }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24.18.0'
+          package-manager-cache: false
+      - uses: actions/setup-java@v6.3.0
+        if: env.FORMAL_TIER == 'deep'
+        with:
+          distribution: temurin
+          # Adoptium's SemVer for runtime build 17.0.20.1+1.
+          java-version: '17.0.20+101'
+      - name: Fetch the pinned Alloy release
+        if: env.FORMAL_TIER == 'deep'
+        shell: bash
+        env:
+          ALLOY_JAR: ${{ runner.temp }}/formal-alloy-6.2.0.jar
+        run: |
+          curl --proto '=https' --tlsv1.2 --location --fail --silent --show-error \
+            --retry 2 --max-time 150 --max-filesize 23000000 --output "$ALLOY_JAR" \
+            https://github.com/AlloyTools/org.alloytools.alloy/releases/download/v6.2.0/org.alloytools.alloy.dist.jar
+          printf '%s  %s\n' '6b8c1cb5bc93bedfc7c61435c4e1ab6e688a242dc702a394628d9a9801edb78d' "$ALLOY_JAR" | sha256sum --check
+      - name: Run the selected verification tier
+        shell: bash
+        env:
+          FORMAL_OUT: ${{ runner.temp }}/formal-verification-${{ github.run_id }}-${{ github.run_attempt }}
+          ALLOY_JAR: ${{ runner.temp }}/formal-alloy-6.2.0.jar
+        run: |
+          case "$FORMAL_TIER" in
+            quick|review) jar=() ;;
+            deep) jar=(--alloy-jar "$ALLOY_JAR") ;;
+            *) printf 'Unknown verification tier: %s\n' "$FORMAL_TIER" >&2; exit 2 ;;
+          esac
+          node tools/formal-verification/run-tier.mjs --tier "$FORMAL_TIER" --out "$FORMAL_OUT" "${jar[@]}"
+      - name: Upload the evidence and logs
+        if: success() || failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: formal-verification-${{ env.FORMAL_TIER }}
+          path: ${{ runner.temp }}/formal-verification-${{ github.run_id }}-${{ github.run_attempt }}
+          retention-days: 14
+          if-no-files-found: warn
