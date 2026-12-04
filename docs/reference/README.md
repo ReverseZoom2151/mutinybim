@@ -6,28 +6,28 @@ Generated from the code on every change, for people and for agents. For guides a
 
 ## Writing scripts
 
-- [Example scripts](examples.md): 11 whole scripts to copy
+- [Example scripts](examples.md): 12 whole scripts to copy
 - [Recipes](recipes.md): 47 worked tasks
-- Script kit: 288 functions
+- Script kit: 309 functions
   - [ctx: the script context](script-kit/ctx.md): 25 functions
   - [units](script-kit/units.md): 10 functions
   - [building](script-kit/building.md): 42 functions
   - [routes](script-kit/routes.md): 14 functions
   - [equipment](script-kit/equipment.md): 3 functions
-  - [parts](script-kit/parts.md): 9 functions
+  - [parts](script-kit/parts.md): 10 functions
   - [PartBuilder](script-kit/part-builder.md): 22 functions
-  - [documents](script-kit/documents.md): 75 functions
+  - [documents](script-kit/documents.md): 78 functions
   - [markups](script-kit/markups.md): 16 functions
   - [drafting](script-kit/drafting.md): 25 functions
   - [checks](script-kit/checks.md): 2 functions
-  - [electrical](script-kit/electrical.md): 9 functions
+  - [electrical](script-kit/electrical.md): 10 functions
   - [plumbing](script-kit/plumbing.md): 12 functions
-  - [mechanical](script-kit/mechanical.md): 9 functions
-  - [civil](script-kit/civil.md): 13 functions
+  - [mechanical](script-kit/mechanical.md): 11 functions
+  - [civil](script-kit/civil.md): 27 functions
   - [defineScript](script-kit/define-script.md): 2 functions
-- [Edit commands](commands.md): 222 commands `ctx.edit` takes
-- [Calcs](calcs.md): 45 calculations `ctx.calc` runs
-- [Pack reads](reads.md): 19 reads `ctx.read` runs
+- [Edit commands](commands.md): 223 commands `ctx.edit` takes
+- [Calcs](calcs.md): 55 calculations `ctx.calc` runs
+- [Pack reads](reads.md): 23 reads `ctx.read` runs
 - TypeScript declarations: the whole kit as one `script-kit.d.ts`, for an agent or editor that type-checks scripts. The docs site builds it; `kitDeclarations()` in `@permitzip/bim-script` returns it.
 
 ## The platform

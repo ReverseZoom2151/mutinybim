@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { COMMAND_POINT, commandSchema, connectorEndTypeTable, type ConnectorEndTypeItem } from "@permitzip/bim-kernel";
+import { COMMAND_POINT, SERVICE_LINE_CODE_POINT, activeServiceRegistry, commandSchema, connectorEndTypeTable, type ConnectorEndTypeItem } from "@permitzip/bim-kernel";
 import { activePackSet } from "@permitzip/bim-kernel/packs";
 import { KIT_EXAMPLES, KIT_EXAMPLES_PATH } from "./examples";
 import { stepRefusal } from "./output";
@@ -275,6 +275,81 @@ export default defineScript({
     b.connectorAt({ id: "condensate", label: "Condensate drain", domain: "pipe", systemKind: "condensate", shape: "round", diameter: units.in(0.75), at: [units.in(12), units.in(4), units.in(2)], facing: "left", endType: "${pipeWaterId}" });
     b.connector("right", { id: "power", label: "Power", domain: "electrical", systemKind: "power", shape: "none", voltage: 208, poles: 2 });
     ctx.parts.define("acme.minisplit.12", b.build());
+  },
+});
+`,
+  };
+}
+
+/**
+ * Live `systemKind` IDs from the active service registry (built-ins + installed
+ * add-ons), grouped by connector domain so part and route scripts use exact IDs
+ * instead of guessing.
+ */
+export function systemKindsRecipe(): KitRecipe {
+  const reg = activeServiceRegistry();
+  const codes = new Map<string, string>();
+  for (const row of activePackSet().items(SERVICE_LINE_CODE_POINT)) {
+    if (row.lineCode.length > 0 && !codes.has(row.serviceId)) codes.set(row.serviceId, row.lineCode);
+  }
+  const byDomain = new Map<string, string[]>();
+  const summaryParts: string[] = [];
+  const dynamicTopics: string[] = [
+    "systemKind",
+    "system kind",
+    "system kinds",
+    "connector systemKind",
+    "service",
+    "services",
+    "compressed_air",
+    "compressed air",
+    "vacuum",
+    "process_water",
+    "process water",
+    "parts.systemKinds",
+  ];
+  for (const id of reg.systemKindIds) {
+    const row = reg.byId.get(id);
+    if (!row) continue;
+    const code = codes.get(id) ?? (row.lineCode && row.lineCode.length > 0 ? row.lineCode : null);
+    const entry = code ? `\`${id}\` (${row.label}, ${code})` : `\`${id}\` (${row.label})`;
+    const list = byDomain.get(row.connector) ?? [];
+    list.push(entry);
+    byDomain.set(row.connector, list);
+    dynamicTopics.push(id, row.label);
+    if (code) dynamicTopics.push(code);
+  }
+  const domainSteps: string[] = [];
+  for (const [domain, items] of byDomain) {
+    domainSteps.push(`${domain}: ${items.join(", ")}.`);
+    summaryParts.push(`${domain}: ${items.length}`);
+  }
+  return {
+    name: "Connector system kinds",
+    task: "connector system kinds",
+    summary:
+      summaryParts.length > 0
+        ? `Exact registered systemKind IDs accepted by connectors, routes, and part checks (${summaryParts.join(", ")}). Call parts.systemKinds(domain?) inside any script to inspect them live; use "other" for unlisted specialty fluids.`
+        : 'Pass exact registered systemKind IDs on connectors and routes (inspect live via parts.systemKinds(domain?); use "other" for unlisted specialty fluids).',
+    steps: [
+      ...(domainSteps.length > 0 ? domainSteps : ["Call parts.systemKinds() to list active registered systemKind IDs."]),
+      'Unregistered systemKind IDs are rejected by PartBuilder.build(), bim_check_output, and bim_save_part_type before a part can be saved to the library.',
+      'For project-specific specialty fluids not yet in a pack (e.g. chemical injection or RO reclaim), use systemKind: "other" on the connector and customize the system name / lineCode on the mep_system.',
+    ],
+    uses: ["parts.systemKinds", "PartBuilder.connector", "PartBuilder.connectorAt", "routes.along"],
+    topics: [...new Set(dynamicTopics)],
+    example: `import { defineScript, units, parts } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "part",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    const pipeKinds = parts.systemKinds("pipe").map((k) => k.id);
+    const b = parts.part("Air Compressor", { type: "5 HP", category: "mechanical_equipment" });
+    b.box({ length: units.in(36), width: units.in(24), height: units.in(48) });
+    b.connector("right", { id: "air_out", label: "Compressed air", domain: "pipe", systemKind: pipeKinds.includes("compressed_air") ? "compressed_air" : "other", shape: "round", diameter: units.in(1), endType: "plumbing_gas.threaded" });
+    b.connector("left", { id: "power", label: "Power", domain: "electrical", systemKind: "power", shape: "none", voltage: 208, poles: 3 });
+    ctx.parts.define("acme.compressor.5hp", b.build());
   },
 });
 `,
@@ -606,7 +681,7 @@ export function nearCommandNames(guess: string, limit = 6): readonly string[] {
 
 /** The functions and recipes a guessed topic name most likely meant, best first: a near spelling, then a search on its words. */
 export function nearTopicNames(guess: string, limit = 5): readonly string[] {
-  const names = [...KIT_ENTRIES.map((e) => e.name), ...[...KIT_RECIPES, connectorEndTypesRecipe()].map((r) => r.name)];
+  const names = [...KIT_ENTRIES.map((e) => e.name), ...[...KIT_RECIPES, connectorEndTypesRecipe(), systemKindsRecipe()].map((r) => r.name)];
   const searched = searchReference(guess, limit + 3)
     .filter((h) => h.kind === "function" || h.kind === "recipe")
     .map((h) => h.name);
@@ -637,7 +712,7 @@ export function searchReference(query: string, limit = 8): readonly ReferenceHit
   const nsPrefix = namespacePrefixOf(query);
   if (q.length === 0 && !nsPrefix) return [];
   const hits: { hit: ReferenceHit; score: number }[] = [];
-  const recipes = [...KIT_RECIPES, connectorEndTypesRecipe()];
+  const recipes = [...KIT_RECIPES, connectorEndTypesRecipe(), systemKindsRecipe()];
   for (const r of recipes) {
     const s = score(q, phrase, [{ text: r.topics.join(" "), weight: 4 }, { text: r.task, weight: 4 }, { text: r.name, weight: 3 }, { text: r.summary, weight: 1 }]);
     if (s > 0) hits.push({ hit: { kind: "recipe", name: r.name, task: r.task, summary: r.summary, steps: r.steps, uses: r.uses, example: r.example }, score: s + 1 });
@@ -710,7 +785,7 @@ export type ScheduleCategory = "mechanical_equipment" | "air_terminal" | "duct_a
 export type TagTemplate = NonNullable<Extract<EditCommand, { type: "add_drawing_item" }>["tag"]>["template"];
 export type PinnedSpaceUse = NonNullable<Extract<EditCommand, { type: "create_space" }>["spaces"][number]["use"]>;
 export type SpaceUseInput = string | PinnedSpaceUse;
-export interface SpaceUseSummary { readonly id: string; readonly name: string; readonly category: string; readonly occupantsPer1000Ft2?: number }
+export interface SpaceUseSummary { readonly id: string; readonly name: string; readonly category: string; readonly occupantsPer1000Ft2?: number; readonly lpdWPerFt2?: number; readonly plugLoadWPerFt2?: number }
 export interface SpaceEditSpec { readonly number?: string; readonly name?: string; readonly level?: string; readonly outline?: readonly PlanPoint[]; readonly use?: SpaceUseInput | null; readonly occupants?: number | null; readonly ceilingHeight?: Measure | null; readonly slabToSlab?: Measure | null; readonly note?: string | null }
 export type CreateTagStyleFields = Omit<Extract<EditCommand, { type: "create_tag_style" }>, "type" | "styleId">;
 export type TagStyleSpec = (CreateTagStyleFields & { readonly preset?: undefined; readonly id?: string }) | (Partial<CreateTagStyleFields> & { readonly preset: string; readonly id?: string });
@@ -752,6 +827,7 @@ export interface SurfacesAt { readonly point: { readonly x: number; readonly y: 
 export interface LevelSyncPlan { readonly rows: readonly { readonly storeyId: string; readonly storeyName: string; readonly elevationMm: number; readonly action: "add" | "update" | "match" | "unchanged"; readonly levelId: string; readonly name: string }[]; readonly orphaned: readonly { readonly levelId: string; readonly name: string; readonly elevationMm: number }[]; readonly changes: boolean }
 export interface FittingFamily { readonly id: string; readonly name: string; readonly domain: string; readonly fittingTypes: readonly string[]; readonly shapes: readonly string[]; readonly description: string }
 export interface StarterType { readonly id: string; readonly definition: PartTypeDefinition }
+export interface RegisteredSystemKind { readonly id: string; readonly label: string; readonly domain: string; readonly discipline: string; readonly lineCode: string | null }
 /** A coordination finding: the rule, the elements, where, and what to do. */
 export interface Finding { readonly id: string; readonly rule: string; readonly severity: string; readonly elementIds: readonly string[]; readonly at: { readonly level: string; readonly x_ft: number; readonly y_ft: number; readonly z_ft: number }; readonly message: string }
 export interface BimElement { readonly id: string; readonly kind: string; readonly [field: string]: unknown }
@@ -836,6 +912,8 @@ export interface PlanViewSpec {
   hideElements?: readonly string[];
   showClearanceLabels?: boolean;
   hideDeviceMarks?: boolean;
+  /** Drafting categories hidden on this view. tags hides equipment labels and automatic marks; enlarged-plan callouts stay until callouts is listed. */
+  hideDrafting?: readonly ("detail_lines" | "hatching" | "masking" | "components" | "insulation" | "text" | "dimensions" | "tags" | "callouts" | "clouds")[];
   categoryOverrides?: Readonly<Record<string, CategoryOverrideSpec>>;
   crop?: { from: PlanPoint; to: PlanPoint };
   cropPolygon?: readonly PlanPoint[];
@@ -857,6 +935,8 @@ export interface ViewChanges {
   hideElements?: readonly string[];
   showClearanceLabels?: boolean;
   hideDeviceMarks?: boolean;
+  /** Drafting categories hidden on this view. tags hides equipment labels and automatic marks; enlarged-plan callouts stay until callouts is listed. */
+  hideDrafting?: readonly ("detail_lines" | "hatching" | "masking" | "components" | "insulation" | "text" | "dimensions" | "tags" | "callouts" | "clouds")[];
   /** Replaces the view's category override map; pass {} to clear all overrides. */
   categoryOverrides?: Readonly<Record<string, CategoryOverrideSpec>>;
   cropPolygon?: readonly PlanPoint[] | null;
@@ -874,6 +954,8 @@ export interface ViewTemplateSpec {
   showLineCodes?: boolean; offsetStackedRuns?: boolean;
   showReferenceDisciplines?: readonly string[]; symbolScale?: number;
   hide?: string[]; showClearanceLabels?: boolean; hideDeviceMarks?: boolean;
+  /** Drafting categories this template hides. Applied when category_overrides is locked. */
+  hideDrafting?: readonly ("detail_lines" | "hatching" | "masking" | "components" | "insulation" | "text" | "dimensions" | "tags" | "callouts" | "clouds")[];
   categoryOverrides?: Readonly<Record<string, CategoryOverrideSpec>>;
   packProps?: Readonly<Record<string, unknown>>;
   sourceLibraryId?: string;
@@ -900,7 +982,12 @@ export interface View3dSpec extends Camera3dSpec {
   cropView?: boolean; showCropBox?: boolean; id?: string;
 }
 export type LuminaireEmergencyMode = "none" | "battery_pack" | "generator_circuit" | "inverter";
-export type PhotometricOverlayMode = "off" | "normal" | "egress";
+export type PhotometricOverlayMode = "off" | "normal" | "egress" | "site";
+export interface ExteriorPhotometricsSpec {
+  readonly gridSpacing?: Measure | number; readonly propertyLineSpacing?: Measure | number;
+  readonly maxPropertyLineFc?: number; readonly targetAvgFc?: number; readonly targetMinFc?: number;
+  readonly maxToMinRatio?: number; readonly includeBuildingShadows?: boolean;
+}
 export type PhotometricsCalculationMode = "simplified" | "detailed" | "surfaces";
 export type RadiosityMethod = "patch_radiosity" | "cavity";
 export type DaylightSkyModel = "cie_overcast" | "cie_clear" | "cie_intermediate";
@@ -1235,6 +1322,35 @@ export interface StandardNoteSetSummary {
 }
 /** excludeNumbers: 1-based numbers of the set's notes to leave out. */
 export interface FormatStandardNoteOptions { readonly title?: string; readonly extraNotes?: readonly string[]; readonly excludeNumbers?: readonly number[] }
+/** Options for placing a keynote (Plan Reference Note) tag on an element in a view. */
+export interface KeynoteTagSpec {
+  readonly id?: string; readonly view: string; readonly element: string; readonly key?: string;
+  readonly at: { readonly x: Measure; readonly y: Measure };
+  readonly leader?: boolean; readonly elbow?: "auto" | { readonly x: Measure; readonly y: Measure };
+  readonly mask?: boolean; readonly textSizeMm?: number;
+}
+/** Shared optional graphics overrides for sheet tables (schedules, keynotes, legends, and calc blocks). */
+export type KeynoteBadgeShape = "box" | "hex" | "circle" | "plain";
+export interface SheetTableGraphics {
+  readonly border?: "box" | "header_only" | "none";
+  readonly rowDivider?: "solid" | "hairline" | "none";
+  readonly columnDivider?: "solid" | "hairline" | "none";
+  readonly headerFill?: "none" | "light" | "solid";
+  readonly zebraStripe?: boolean;
+  readonly titleAlign?: "left" | "center";
+  readonly textSizeMm?: number;
+  readonly maxWidthMm?: number;
+  readonly columns?: 1 | 2;
+  readonly cellPaddingMm?: number;
+}
+/** Options for placing a live sheet Keynote List (Plan Reference Notes table) onto a sheet. */
+export interface KeynoteListOptions {
+  readonly id?: string; readonly title?: string; readonly tableId?: string; readonly tableName?: string;
+  readonly keynotes: readonly { readonly key: string; readonly text: string; readonly group?: string }[];
+  readonly textSize?: Measure;
+  readonly keyBadge?: KeynoteBadgeShape; readonly showGroups?: boolean; readonly showColumnHeaders?: boolean;
+  readonly graphics?: SheetTableGraphics;
+}
 /** A live legend of the model's systems, rise/drop symbols and part symbols. Defaults: every system and part, hairline rows grouped by section, sorted by name, one column, 2 mm text. */
 export interface PlaceLegendOptions {
   readonly id?: string; readonly title?: string; readonly discipline?: string;
@@ -1245,6 +1361,7 @@ export interface PlaceLegendOptions {
   readonly showQuantities?: boolean; readonly groupBy?: "section" | "category" | "system" | "none";
   readonly sortBy?: "name" | "mark" | "category" | "quantity"; readonly showDescriptions?: boolean;
   readonly lineSeparator?: "solid" | "hairline" | "none"; readonly columns?: 1 | 2; readonly monochromeLines?: boolean; readonly textSize?: Measure;
+  readonly graphics?: SheetTableGraphics;
 }
 /** A detail view linked to an element; refCode reads like "1/P-501", or the view's name before it is on a sheet. */
 export interface LinkedDetailRef {
@@ -1587,6 +1704,7 @@ export interface ScriptDependsOnResult {
 export interface PlaceCalcBlockOptions {
   readonly id?: string; readonly subjectId?: string; readonly title?: string; readonly caption?: string;
   readonly useBuiltinFallback?: boolean; readonly options?: Readonly<Record<string, unknown>>; readonly textSize?: Measure;
+  readonly graphics?: SheetTableGraphics;
 }
 export interface SlopeRatioFormatOptions { readonly decimals?: number; readonly separator?: string; readonly suffix?: string }
 export interface BearingDmsFormatOptions { readonly secondsDecimals?: number; readonly compact?: boolean }
@@ -1805,6 +1923,41 @@ export interface DesignDayLoadsResult {
   readonly detail: unknown;
   readonly raw: CalcRun;
 }
+export interface BuildingEnvelopeScheduleSpec {
+  readonly spaceIds?: readonly string[];
+  readonly unitId?: string;
+  readonly indoorCoolingF?: number;
+  readonly indoorHeatingF?: number;
+}
+export interface BuildingEnvelopeScheduleResult {
+  readonly ok: boolean;
+  readonly grossExtWallFt2: number;
+  readonly glazingFt2: number;
+  readonly overallWwrPct: number;
+  readonly roofFt2: number;
+  readonly groundSlabFt2: number;
+  readonly totalUaBtuhPerF: number;
+  readonly assemblies: readonly Record<string, unknown>[];
+  readonly byOrientation: readonly Record<string, unknown>[];
+  readonly spaceAssumptions: readonly Record<string, unknown>[];
+  readonly simulationBasis: Record<string, unknown> | null;
+  readonly totals: Record<string, unknown> | null;
+  readonly issues: readonly { readonly severity: string; readonly message: string }[];
+  readonly raw: CalcRun;
+}
+export interface SpaceThermalLoadsSpec {
+  readonly spaceId?: string;
+  readonly spaceIds?: readonly string[];
+  readonly lightingPowerDensity?: Measure | null;
+  readonly plugLoadDensity?: Measure | null;
+  readonly infiltration?: Measure | number | null;
+  readonly coolingSetpoint?: Measure | null;
+  readonly heatingSetpoint?: Measure | null;
+}
+export interface SpaceThermalLoadsResult {
+  readonly spaceIds: readonly string[];
+  readonly updated: Readonly<Record<string, number | null>>;
+}
 export interface ProfileViewInputSpec {
   readonly id?: string; readonly name: string; readonly discipline?: string;
   readonly horizontalScale: number; readonly verticalScale: number;
@@ -1840,7 +1993,9 @@ export type RunResult = { readonly ok: true; readonly run: CalcRun } | { readonl
 export type CivilFeatureLineRole =
   | "building_pad" | "curb_top" | "curb_bottom" | "gutter" | "sidewalk" | "swale"
   | "retaining_wall_top" | "retaining_wall_bottom" | "daylight" | "breakline"
-  | "ada_route" | "ada_stall" | "ada_ramp" | "parcel_boundary";
+  | "ada_route" | "ada_stall" | "ada_ramp" | "parcel_boundary"
+  | "setback_line" | "easement_line" | "silt_fence" | "super_silt_fence"
+  | "diversion_dike" | "swept_path" | "fire_lane" | "parking_striping" | "site_fence";
 export interface CivilImportLandXmlSpec {
   readonly landXml: string; readonly level?: string;
   readonly roles?: Readonly<Record<string, "existing" | "proposed" | "unassigned">>;
@@ -1911,6 +2066,63 @@ export interface CivilInletChartBoxSpec {
   readonly x: Measure; readonly y: Measure; readonly width: Measure; readonly height: Measure;
 }
 export interface CivilInletChartOptions { readonly id?: string; readonly title?: string; readonly curveId?: string; readonly autoZoom?: boolean; readonly maxHeadFt?: number; readonly maxFlowCfs?: number; readonly designHeadFt?: number; readonly designFlowCfs?: number; }
+export interface CivilFireFlowSpec {
+  readonly areaFt2?: number; readonly area?: Measure | number; readonly constructionType?: string;
+  readonly occupancyFactor?: number; readonly sprinklerReductionPct?: number; readonly minimumFloorGpm?: number;
+  readonly isSprinklered?: boolean; readonly buildingType?: string;
+}
+export interface CivilUtilityDemandSpec {
+  readonly uses?: readonly { readonly label?: string; readonly useType: string; readonly areaFt2?: number; readonly count?: number; readonly customGpd?: number }[];
+  readonly readModelSpaces?: boolean; readonly defaultModelUseType?: string;
+  readonly waterPeakDayFactor?: number; readonly waterPeakHourFactor?: number; readonly sanitaryReturnFraction?: number;
+}
+export interface CivilPressureHydraulicsSpec {
+  readonly length: Measure | number; readonly diameter: Measure | number; readonly flowGpm: number;
+  readonly material?: string; readonly hazenWilliamsC?: number; readonly inletPressurePsi?: number;
+  readonly elevationGain?: Measure | number; readonly fitting?: string; readonly testPressurePsi?: number;
+  readonly soilBearingPsf?: number; readonly coverDepth?: Measure | number;
+}
+export interface CivilSanitaryHydraulicsSpec {
+  readonly diameter: Measure | number; readonly slopePct: number; readonly peakFlowGpm?: number;
+  readonly peakFlowCfs?: number; readonly material?: string; readonly manningN?: number;
+  readonly pipeRole?: "main" | "lateral" | "force_main";
+}
+export interface CivilSiteUtilitiesSpec { readonly includeStorm?: boolean; readonly minCoverFt?: number; readonly minHorizontalSepFt?: number; readonly minVerticalSepIn?: number; }
+export interface CivilImportLandXmlPipeNetworksSpec {
+  readonly landXml: string; readonly level?: string; readonly idPrefix?: string;
+  readonly includeAlignments?: boolean; readonly systemKindOverride?: string;
+}
+export interface CivilExportLandXmlSpec {
+  readonly linearUnit?: "foot" | "meter"; readonly includeSurfaces?: boolean;
+  readonly includeAlignments?: boolean; readonly projectName?: string;
+}
+export type CivilSiteZonePurpose =
+  | "civil.parcel" | "civil.setback" | "civil.easement" | "civil.parking_bay"
+  | "civil.pavement_area" | "civil.sidewalk" | "civil.open_space"
+  | "civil.esc_lod" | "civil.esc_stockpile" | "civil.esc_seeding_zone" | "civil.landscape_bed";
+export interface CivilSiteZoneSpec {
+  readonly id?: string; readonly name: string; readonly purpose: CivilSiteZonePurpose;
+  readonly level?: string; readonly outline: readonly { readonly x: Measure | number; readonly y: Measure | number }[];
+  readonly stageId?: string; readonly values?: Readonly<Record<string, string | number | boolean>>;
+}
+export interface CivilSiteStatisticsSpec {
+  readonly maxFar?: number; readonly maxImperviousPct?: number; readonly minOpenSpacePct?: number;
+  readonly parkingRatioPer1000Sf?: number; readonly requiredLoadingSpaces?: number; readonly iteLandUseCode?: string;
+}
+export interface CivilEscTakeoffSpec { readonly stageId?: string; readonly inletProtectionRadiusFt?: number; readonly perimeterThresholdSqFt?: number; }
+export interface CivilLandscapeSpec { readonly minInteriorPct?: number; readonly peripheralTreeSpacingFt?: number; }
+export interface CivilSweptPathSpec {
+  readonly vehicle?: "fire_apparatus" | "su_30" | "refuse_truck" | "wb_50" | "wb_67";
+  readonly featureLineId?: string; readonly centerlineFt?: readonly { readonly xFt: number; readonly yFt: number }[];
+  readonly clearanceBufferFt?: number; readonly stepFt?: number;
+}
+export interface CivilSiteComplianceSpec { readonly stageId?: string; readonly iteLandUseCode?: string; }
+export interface CivilZoningRequirementsSpec {
+  readonly parcelNumber?: string; readonly zoningDistrict?: string; readonly deedRef?: string;
+  readonly maxFar?: number; readonly maxImperviousPct?: number; readonly minOpenSpacePct?: number;
+  readonly iteLandUseCode?: string; readonly parkingRatioPer1000Sf?: number; readonly requiredLoadingSpaces?: number;
+  readonly frontSetback?: Measure | number; readonly sideSetback?: Measure | number; readonly rearSetback?: Measure | number;
+}
 `;
 
 function member(e: KitEntry): string {
@@ -1996,7 +2208,7 @@ export function referenceMarkdown(): string {
     "## Recipes",
     "",
   ];
-  for (const r of [...KIT_RECIPES, connectorEndTypesRecipe()]) out.push(`### ${r.name}`, "", r.summary, "", ...r.steps.map((s, i) => `${i + 1}. ${s}`), "", `Uses: ${r.uses.map((u) => `\`${u}\``).join(", ")}`, "");
+  for (const r of [...KIT_RECIPES, connectorEndTypesRecipe(), systemKindsRecipe()]) out.push(`### ${r.name}`, "", r.summary, "", ...r.steps.map((s, i) => `${i + 1}. ${s}`), "", `Uses: ${r.uses.map((u) => `\`${u}\``).join(", ")}`, "");
   out.push("## Kit functions", "");
   for (const e of KIT_ENTRIES) out.push(`### \`${e.name}\``, "", e.summary, "", "```ts", e.signature, "```", "", "```ts", e.example.trimEnd(), "```", "");
   out.push("## Commands (`ctx.edit`)", "");

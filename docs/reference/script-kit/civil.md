@@ -19,6 +19,20 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`civil.stormNetwork`](#civilstormnetwork): Reads storm drainage network runoff, Manning full-flow pipe capacity, and upstream/downstream structure trace (`civil.storm_network`).
 - [`civil.siteDiagnostics`](#civilsitediagnostics): Reads storm pipe cover depths against grading surfaces and 3D utility crossing clearances (`civil.site_diagnostics`).
 - [`civil.placeInletChart`](#civilplaceinletchart): Places a live printable FHWA HEC-22 Inlet Capacity Curve chart (`civil.inlet_capacity_curve`) onto a sheet.
+- [`civil.fireFlow`](#civilfireflow): ISO/IFC Appendix B fire flow, duration & storage (`civil.fire_flow`).
+- [`civil.utilityDemand`](#civilutilitydemand): Potable water & Harmon sanitary GPD/GPM demand (`civil.utility_demand`).
+- [`civil.pressureHydraulics`](#civilpressurehydraulics): Hazen-Williams head loss, residual PSI & AWWA M41 thrust (`civil.pressure_hydraulics`).
+- [`civil.sanitaryHydraulics`](#civilsanitaryhydraulics): Ten States sanitary slope, Manning partial flow & velocity (`civil.sanitary_hydraulics`).
+- [`civil.siteUtilities`](#civilsiteutilities): Reads site utility pipes, appurtenances, cover, separation & handoffs (`civil.site_utilities`).
+- [`civil.importLandXmlPipeNetworks`](#civilimportlandxmlpipenetworks): Imports LandXML 1.2 `<PipeNetworks>` & `<Alignments>` (`civil.import_landxml_pipe_networks`).
+- [`civil.exportLandXml`](#civilexportlandxml): Exports civil pipe networks, surfaces & alignments to LandXML 1.2 (`civil.export_landxml`).
+- [`civil.siteZone`](#civilsitezone): Creates a civil parcel, setback, easement, parking bay, pavement, open-space, E&SC, or landscape zone.
+- [`civil.siteStatistics`](#civilsitestatistics): Live Site Statistics, zoning/FAR/open-space, metes-and-bounds, parking/ADA §208.2 & ITE trips (`civil.site_statistics`).
+- [`civil.escTakeoff`](#civilesctakeoff): Phased E&SC BMP takeoffs (SF, SSF, CE, IP, LOD, seeding), soils & inlet checks (`civil.esc_quantities`).
+- [`civil.landscapeCompliance`](#civillandscapecompliance): Live Plant Schedule & interior/peripheral parking lot landscaping compliance (`civil.landscape_compliance`).
+- [`civil.sweptPath`](#civilsweptpath): Kinematic AASHTO/NFPA vehicle swept-path envelope (fire truck, SU-30, refuse, WB-50/67) (`civil.swept_path`).
+- [`civil.setZoningRequirements`](#civilsetzoningrequirements): Configures municipal zoning controls (district, max FAR, max impervious %, min open space %, setbacks, parking ratio, ITE code) on a parcel zone.
+- [`civil.siteCompliance`](#civilsitecompliance): Combined live commercial site compliance read (zoning, E&SC, landscaping) via `civil.site_compliance`.
 
 ## civil.importLandXml
 
@@ -369,6 +383,383 @@ export default defineScript({
   run(ctx) {
     const sh = documents.sheet(ctx, { number: "C-301", name: "Storm Profiles & Hydraulics" });
     civil.placeInletChart(ctx, sh, { x: units.mm(45), y: units.mm(340), width: units.mm(160), height: units.mm(95) }, { title: "HEC-22 INLET CAPACITY CURVE", designHeadFt: 0.35, designFlowCfs: 2.2 });
+  },
+});
+```
+
+</details>
+
+## civil.fireFlow
+
+ISO/IFC Appendix B fire flow, duration & storage (`civil.fire_flow`).
+
+```ts
+fireFlow(ctx: ScriptContext, spec: CivilFireFlowSpec): RunResult
+```
+
+Topics: civil, fire flow, iso, ifc appendix b, fire water, hydrant, utilities
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const ff = civil.fireFlow(ctx, { areaFt2: 18000, constructionType: "IIB", sprinklerReductionPct: 50 });
+    ctx.report("Fire flow", ff);
+  },
+});
+```
+
+</details>
+
+## civil.utilityDemand
+
+Potable water & Harmon sanitary GPD/GPM demand (`civil.utility_demand`).
+
+```ts
+utilityDemand(ctx: ScriptContext, spec: CivilUtilityDemandSpec): RunResult
+```
+
+Topics: civil, water demand, sanitary demand, gpd, harmon, utilities, peaking factor
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const dem = civil.utilityDemand(ctx, { uses: [{ label: "Office", useType: "office", areaFt2: 12000 }, { label: "Warehouse", useType: "warehouse", areaFt2: 24000 }] });
+    ctx.report("Utility demand", dem);
+  },
+});
+```
+
+</details>
+
+## civil.pressureHydraulics
+
+Hazen-Williams head loss, residual PSI & AWWA M41 thrust (`civil.pressure_hydraulics`).
+
+```ts
+pressureHydraulics(ctx: ScriptContext, spec: CivilPressureHydraulicsSpec): RunResult
+```
+
+Topics: civil, hazen williams, pressure, fire main, water main, thrust block, awwa m41, dip
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const ph = civil.pressureHydraulics(ctx, { length: units.ft(180), diameter: units.in(8), flowGpm: 1500, material: "civil.dip", inletPressurePsi: 65, fitting: "bend_90", testPressurePsi: 150 });
+    ctx.report("Fire main hydraulics", ph);
+  },
+});
+```
+
+</details>
+
+## civil.sanitaryHydraulics
+
+Ten States sanitary slope, Manning partial flow & velocity (`civil.sanitary_hydraulics`).
+
+```ts
+sanitaryHydraulics(ctx: ScriptContext, spec: CivilSanitaryHydraulicsSpec): RunResult
+```
+
+Topics: civil, sanitary, sewer, ten states, manning, slope, self cleansing, pvc
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const sh = civil.sanitaryHydraulics(ctx, { diameter: units.in(8), slopePct: 0.5, peakFlowGpm: 110, material: "civil.pvc_sdr26", pipeRole: "main" });
+    ctx.report("Sanitary hydraulics", sh);
+  },
+});
+```
+
+</details>
+
+## civil.siteUtilities
+
+Reads site utility pipes, appurtenances, cover, separation & handoffs (`civil.site_utilities`).
+
+```ts
+siteUtilities(ctx: ScriptContext, options?: CivilSiteUtilitiesSpec): unknown
+```
+
+Topics: civil, site utilities, water, fire main, sanitary, separation, cover, handoff, quantities
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["part", "run_segment", "mep_system", "civil.grading_surface"] },
+  parameters: {},
+  run(ctx) {
+    const util = civil.siteUtilities(ctx);
+    ctx.report("Site utilities", util);
+  },
+});
+```
+
+</details>
+
+## civil.importLandXmlPipeNetworks
+
+Imports LandXML 1.2 `<PipeNetworks>` & `<Alignments>` (`civil.import_landxml_pipe_networks`).
+
+```ts
+importLandXmlPipeNetworks(ctx: ScriptContext, spec: CivilImportLandXmlPipeNetworksSpec): void
+```
+
+Topics: civil, landxml, pipe network, import, alignment, civil 3d, storm, sanitary, water
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const xml = `<?xml version="1.0"?><LandXML version="1.2"><Units><Imperial linearUnit="foot" diameterUnit="inch"/></Units><PipeNetworks><PipeNetwork name="Sanitary" pipeNetType="sanitary"><Structs><Struct name="SMH-1"><Center>0 0</Center><Invert elev="94.0"/><StructGeom><CircStruct diameter="4" rimElev="100.0"/></StructGeom></Struct><Struct name="SMH-2"><Center>0 100</Center><Invert elev="93.2"/><StructGeom><CircStruct diameter="4" rimElev="99.5"/></StructGeom></Struct></Structs><Pipes><Pipe name="P-1" refStart="SMH-1" refEnd="SMH-2"><CircPipe diameter="8" material="PVC" slope="0.008"/></Pipe></Pipes></PipeNetwork></PipeNetworks></LandXML>`;
+    civil.importLandXmlPipeNetworks(ctx, { landXml: xml, level: "L1" });
+  },
+});
+```
+
+</details>
+
+## civil.exportLandXml
+
+Exports civil pipe networks, surfaces & alignments to LandXML 1.2 (`civil.export_landxml`).
+
+```ts
+exportLandXml(ctx: ScriptContext, options?: CivilExportLandXmlSpec): unknown
+```
+
+Topics: civil, landxml, export, pipe network, surface, alignment, round-trip
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["part", "run_segment", "mep_system", "civil.grading_surface"] },
+  parameters: {},
+  run(ctx) {
+    const out = civil.exportLandXml(ctx, { linearUnit: "foot", includeSurfaces: true });
+    ctx.report("LandXML export", out);
+  },
+});
+```
+
+</details>
+
+## civil.siteZone
+
+Creates a civil parcel, setback, easement, parking bay, pavement, open-space, E&SC, or landscape zone.
+
+```ts
+siteZone(ctx: ScriptContext, spec: CivilSiteZoneSpec): string
+```
+
+Topics: civil, parcel, setback, easement, parking bay, open space, esc, lod, landscape bed
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    civil.siteZone(ctx, { name: "Commercial Parcel", purpose: "civil.parcel", level: "L1", outline: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(200), y: units.ft(0) }, { x: units.ft(200), y: units.ft(150) }, { x: units.ft(0), y: units.ft(150) }], values: { "civil.zoning_district": "C-2", "civil.max_far": 0.5 } });
+  },
+});
+```
+
+</details>
+
+## civil.siteStatistics
+
+Live Site Statistics, zoning/FAR/open-space, metes-and-bounds, parking/ADA §208.2 & ITE trips (`civil.site_statistics`).
+
+```ts
+siteStatistics(ctx: ScriptContext, options?: CivilSiteStatisticsSpec): RunResult
+```
+
+Topics: civil, site statistics, zoning, far, impervious, open space, ada parking, ite trip generation, metes and bounds
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["zone", "slab", "room", "space", "part"], calc: ["civil.site_statistics"] },
+  parameters: {},
+  run(ctx) {
+    const st = civil.siteStatistics(ctx, { iteLandUseCode: "710" });
+    ctx.report("Site statistics", st);
+  },
+});
+```
+
+</details>
+
+## civil.escTakeoff
+
+Phased E&SC BMP takeoffs (SF, SSF, CE, IP, LOD, seeding), soils & inlet checks (`civil.esc_quantities`).
+
+```ts
+escTakeoff(ctx: ScriptContext, options?: CivilEscTakeoffSpec): RunResult
+```
+
+Topics: civil, esc, erosion control, silt fence, lod, inlet protection, soils, phasing, bmp
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["zone", "part", "construction_stage", "civil.feature_line"], calc: ["civil.esc_quantities"] },
+  parameters: {},
+  run(ctx) {
+    const esc = civil.escTakeoff(ctx);
+    ctx.report("E&SC quantities", esc);
+  },
+});
+```
+
+</details>
+
+## civil.landscapeCompliance
+
+Live Plant Schedule & interior/peripheral parking lot landscaping compliance (`civil.landscape_compliance`).
+
+```ts
+landscapeCompliance(ctx: ScriptContext, options?: CivilLandscapeSpec): RunResult
+```
+
+Topics: civil, landscaping, plant schedule, trees, shrubs, parking buffer, interior landscaping
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["zone", "part"], calc: ["civil.landscape_compliance"] },
+  parameters: {},
+  run(ctx) {
+    const ls = civil.landscapeCompliance(ctx);
+    ctx.report("Landscape compliance", ls);
+  },
+});
+```
+
+</details>
+
+## civil.sweptPath
+
+Kinematic AASHTO/NFPA vehicle swept-path envelope (fire truck, SU-30, refuse, WB-50/67) (`civil.swept_path`).
+
+```ts
+sweptPath(ctx: ScriptContext, spec?: CivilSweptPathSpec): RunResult
+```
+
+Topics: civil, swept path, autoturn, turning radius, fire apparatus, wb-67, refuse truck, su-30
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["zone", "slab", "civil.feature_line"], calc: ["civil.swept_path"] },
+  parameters: {},
+  run(ctx) {
+    const sp = civil.sweptPath(ctx, { vehicle: "fire_apparatus", centerlineFt: [{ xFt: 0, yFt: 0 }, { xFt: 50, yFt: 0 }, { xFt: 75, yFt: 25 }, { xFt: 75, yFt: 70 }] });
+    ctx.report("Fire truck swept path", sp);
+  },
+});
+```
+
+</details>
+
+## civil.setZoningRequirements
+
+Configures municipal zoning controls (district, max FAR, max impervious %, min open space %, setbacks, parking ratio, ITE code) on a parcel zone.
+
+```ts
+setZoningRequirements(ctx: ScriptContext, parcelId: string, spec: CivilZoningRequirementsSpec): void
+```
+
+Topics: civil, zoning, code study, setback, far, impervious, open space, parking ratio, ite
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["zone"] },
+  parameters: {},
+  run(ctx) {
+    const parcelId = civil.siteZone(ctx, { name: "Commercial Parcel", purpose: "civil.parcel", level: "L1", outline: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(200), y: units.ft(0) }, { x: units.ft(200), y: units.ft(150) }, { x: units.ft(0), y: units.ft(150) }] });
+    civil.setZoningRequirements(ctx, parcelId, { zoningDistrict: "C-2", maxFar: 0.5, maxImperviousPct: 75, minOpenSpacePct: 20, parkingRatioPer1000Sf: 3.0, frontSetback: units.ft(15) });
+  },
+});
+```
+
+</details>
+
+## civil.siteCompliance
+
+Combined live commercial site compliance read (zoning, E&SC, landscaping) via `civil.site_compliance`.
+
+```ts
+siteCompliance(ctx: ScriptContext, options?: CivilSiteComplianceSpec): unknown
+```
+
+Topics: civil, site compliance, zoning, esc, landscaping, summary
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["zone", "slab", "room", "space", "part", "construction_stage", "civil.feature_line"] },
+  parameters: {},
+  run(ctx) {
+    const sc = civil.siteCompliance(ctx);
+    ctx.report("Site compliance", sc);
   },
 });
 ```
