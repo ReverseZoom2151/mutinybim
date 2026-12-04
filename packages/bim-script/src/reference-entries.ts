@@ -736,6 +736,13 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
     topics: ["group", "bulk edit", "lock", "selection", "assignment"],
   },
   {
+    name: "building.creationPhaseReview",
+    summary: "Preview Built in for selected IDs. Shows prior phase counts and exclusions from locks or phase order. Returns a set_element_phases command for the eligible subset, with no change to Group or Demolished in. Requires a complete model read and never writes.",
+    signature: "creationPhaseReview(ctx: ScriptContext, spec: { ids: readonly string[]; phase: string }): CreationPhaseReview",
+    example: layout('    const review = building.creationPhaseReview(ctx, { ids: ["wall-1", "wall-2"], phase: "phase-existing" });\n    ctx.report("Built in review", review);'),
+    topics: ["built in", "phase", "bulk edit", "lock", "selection", "phase order"],
+  },
+  {
     name: "building.spaceInWalls",
     summary: "A room found from the walls around a point: the kernel traces the enclosure and refuses an open room in words; returns the space's id. Supports optional `use` (catalog id or `PinnedSpaceUse`) and `occupants`. It traces the walls in the script's model, so read them (reads.kinds: [\"wall\"]) unless the script draws them first; the kit stops with \"you didn't read walls\" otherwise.",
     signature: "spaceInWalls(ctx: ScriptContext, spec: { level: string; inside: PlanPoint; number?: string; name?: string; use?: SpaceUseInput; occupants?: number; id?: string }): string",

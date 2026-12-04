@@ -456,12 +456,13 @@ function phaseName(org: Organization, phaseId: string): string {
 
 /** Elements that would be demolished before (or without being) created; a plain refusal if any. */
 function checkPhaseOrder(org: Organization, el: BimElement, created: string, demolished: string | null): void {
-  if (demolished === null) return;
-  const c = org.phaseIndex.get(created) ?? 0;
-  const d = org.phaseIndex.get(demolished) ?? 0;
-  if (d < c) {
+  if (demolished !== null && phaseOutOfOrder(org, created, demolished)) {
     refuse("invalid_value", `It can't be demolished in "${phaseName(org, demolished)}": it is created in "${phaseName(org, created)}", which comes later.`, [el.id]);
   }
+}
+
+function phaseOutOfOrder(org: Organization, created: string, demolished: string | null): boolean {
+  return demolished !== null && (org.phaseIndex.get(demolished) ?? 0) < (org.phaseIndex.get(created) ?? 0);
 }
 
 /** `ids` as elements in model order; null when the record can't be ordered without sealing it (an unconfirmed prediction). */
@@ -673,12 +674,15 @@ export function executeOrganizationCommand(model: ModelState, command: Organizat
       case "set_element_phases": {
         if (command.phaseCreated !== undefined) livePhase(org, command.phaseCreated);
         if (command.phaseDemolished) livePhase(org, command.phaseDemolished);
+        const fields: ("phaseCreated" | "phaseDemolished")[] = [];
+        if (command.phaseCreated !== undefined) fields.push("phaseCreated");
+        if (command.phaseDemolished !== undefined) fields.push("phaseDemolished");
         const n = edit.members(command.ids, (el) => {
           const created = command.phaseCreated ?? phaseCreatedOf(org, el);
           const demolished = command.phaseDemolished === undefined ? phaseDemolishedOf(org, el) : command.phaseDemolished;
           checkPhaseOrder(org, el, created, demolished);
-          return withPhases(el, created, demolished);
-        }, ["phaseCreated", "phaseDemolished"]);
+          return withPhases(el, command.phaseCreated, command.phaseDemolished);
+        }, fields);
         return edit.done(n === 0 ? ["Nothing changed: the phases were already set"] : []);
       }
       case "demolish_elements": {
@@ -1105,47 +1109,97 @@ export function previewGroupAssignment(model: ModelState, selectedIds: readonly 
     if (!group || group.entry.locked) return { ok: false, message: group ? `"${group.entry.name}" is locked. Choose an unlocked group.` : "That group is no longer available." };
     const selection = new Set(selectedIds);
     if (selection.size > MAX_ORGANIZATION_IDS) return { ok: false, message: `Select at most ${MAX_ORGANIZATION_IDS.toLocaleString("en-US")} elements to change their group at once.` };
-    const changed: ElementId[] = [];
-    const proposed: Record<string, BimElement> = Object.create(null) as Record<string, BimElement>;
-    let unchanged = 0;
-    let unavailable = 0;
-    let pinned = 0;
-    for (const id of selection) {
-      const el = model.elements[id];
-      if (!el || !isOrganized(el) || ("deleted" in el && el.deleted)) {
-        unavailable++;
-        continue;
-      }
-      const next = groupIdOf(org, el) === groupId ? null : moveToGroup(el, groupId);
-      if (!next) unchanged++;
-      else if (lockOf(el) !== null) pinned++;
-      else {
-        proposed[id] = next;
-        changed.push(el.id);
-      }
-    }
-    // Same lock check as the authoritative edit, with only proposed member
-    // changes. It sees the source member's existing category and group.
-    const locked = new Set(lockRefusal(model, proposed, changed)?.elementIds);
-    const accepted = changed.filter((id) => !locked.has(id));
+    const { accepted, unchanged, unavailable, locked } = reviewOrganizationMembers(model, selection,
+      (el) => groupIdOf(org, el) === groupId ? null : moveToGroup(el, groupId));
     return {
       ok: true,
       total: selection.size,
       groupName: group.entry.name,
       unchanged,
       unavailable,
-      locked: locked.size + pinned,
+      locked,
       command: accepted.length ? { type: "assign_elements_to_group", groupId, ids: accepted } : null,
     };
   });
 }
 
-function withPhases(el: BimElement, created: string, demolished: string | null): BimElement | null {
-  const nowCreated = el.phaseCreated ?? DEFAULT_PHASE_ID;
-  const nowDemolished = el.phaseDemolished ?? null;
-  if (nowCreated === created && nowDemolished === demolished) return null;
-  const { phaseCreated: _c, phaseDemolished: _d, ...rest } = el;
-  return { ...rest, ...(created !== DEFAULT_PHASE_ID ? { phaseCreated: created } : {}), ...(demolished !== null ? { phaseDemolished: demolished } : {}) } as BimElement;
+export type CreationPhaseReview =
+  | {
+      readonly ok: true;
+      readonly total: number;
+      readonly phaseName: string;
+      /** Previous effective values observed on organized members of this exact scope. */
+      readonly previous: readonly { readonly name: string; readonly phaseId: string; readonly count: number }[];
+      readonly unchanged: number;
+      readonly unavailable: number;
+      readonly locked: number;
+      readonly phaseOrder: number;
+      readonly command: Extract<OrganizationCommand, { type: "set_element_phases" }> | null;
+    }
+  | { readonly ok: false; readonly message: string };
+
+/** Review the Built in field only. Keep the existing demolition assignment and validate its order. */
+export function previewCreationPhase(model: ModelState, selectedIds: readonly string[], phaseId: string): CreationPhaseReview {
+  return withModelStatePacks(model, () => {
+    const org = organizationOf(model);
+    if (!org.phaseIndex.has(phaseId)) return { ok: false, message: "That phase is no longer available." };
+    const selection = new Set(selectedIds);
+    if (selection.size > MAX_ORGANIZATION_IDS) return { ok: false, message: `Select at most ${MAX_ORGANIZATION_IDS.toLocaleString("en-US")} elements to change their built-in phase at once.` };
+    const previousCounts = new Map<string, number>();
+    const phaseConflicts = new Set<ElementId>();
+    const { accepted, unchanged, unavailable, locked } = reviewOrganizationMembers(model, selection, (el) => {
+      const current = phaseCreatedOf(org, el);
+      previousCounts.set(current, (previousCounts.get(current) ?? 0) + 1);
+      if (current === phaseId) return null;
+      if (phaseOutOfOrder(org, phaseId, phaseDemolishedOf(org, el))) phaseConflicts.add(el.id);
+      return withPhases(el, phaseId, undefined);
+    });
+    const ids = accepted.filter((id) => !phaseConflicts.has(id));
+    const previous = [...previousCounts].map(([oldPhaseId, count]) => ({ name: phaseName(org, oldPhaseId), phaseId: oldPhaseId, count }));
+    return {
+      ok: true, total: selection.size, phaseName: phaseName(org, phaseId), previous,
+      unchanged, unavailable, locked, phaseOrder: accepted.length - ids.length,
+      command: ids.length ? { type: "set_element_phases", ids, phaseCreated: phaseId } : null,
+    };
+  });
+}
+
+function reviewOrganizationMembers(model: ModelState, selection: ReadonlySet<string>, change: (el: BimElement) => BimElement | null) {
+  const changed: ElementId[] = [];
+  const proposed: Record<string, BimElement> = Object.create(null) as Record<string, BimElement>;
+  let unchanged = 0;
+  let unavailable = 0;
+  let pinned = 0;
+  for (const id of selection) {
+    const el = model.elements[id];
+    if (!el || !isOrganized(el) || ("deleted" in el && el.deleted)) {
+      unavailable++;
+      continue;
+    }
+    const next = change(el);
+    if (!next) unchanged++;
+    else if (lockOf(el) !== null) pinned++;
+    else {
+      proposed[id] = next;
+      changed.push(el.id);
+    }
+  }
+  // The same shared group, category and element lock check used by the command.
+  const denied = new Set(lockRefusal(model, proposed, changed)?.elementIds);
+  return { accepted: changed.filter((id) => !denied.has(id)), unchanged, unavailable, locked: denied.size + pinned };
+}
+
+function withPhases(el: BimElement, created: string | undefined, demolished: string | null | undefined): BimElement | null {
+  let next = el;
+  if (created !== undefined && created !== (el.phaseCreated ?? DEFAULT_PHASE_ID)) {
+    const { phaseCreated: _old, ...rest } = next;
+    next = { ...rest, ...(created !== DEFAULT_PHASE_ID ? { phaseCreated: created } : {}) } as BimElement;
+  }
+  if (demolished !== undefined && demolished !== (el.phaseDemolished ?? null)) {
+    const { phaseDemolished: _old, ...rest } = next;
+    next = { ...rest, ...(demolished !== null ? { phaseDemolished: demolished } : {}) } as BimElement;
+  }
+  return next === el ? null : next;
 }
 
 /** Moving a phase in time must not leave anything demolished before it is created. */

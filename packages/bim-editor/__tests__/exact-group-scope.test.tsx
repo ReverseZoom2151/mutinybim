@@ -1,7 +1,7 @@
 /** @jest-environment jsdom */
 import { fireEvent, render, screen } from '@testing-library/react'
 import { createShowcaseDemoModel } from '@permitzip/bim-first-party/seed'
-import { asElementId, executeCommand, type ModelState } from '@permitzip/bim-kernel'
+import { asElementId, asRevision, executeCommand, type ModelState } from '@permitzip/bim-kernel'
 import { MutinyThemeProvider } from '@permitzip/bim-ui'
 import { ElementOrganizationFields } from '../src/editor/organization/ElementOrganizationFields'
 import { exactGroupScopes } from '../src/editor/organization/exact-group-scope'
@@ -45,7 +45,7 @@ it.each(['light', 'dark'] as const)('scopes the group preview without changing t
   const { rerender } = render(<MutinyThemeProvider colorScheme={colorScheme}>
     <ElementOrganizationFields model={model} ids={selected} submit={submit} canEdit blockedReason="" />
   </MutinyThemeProvider>)
-  const choose = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Scope of this group change' })
+  const choose = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Scope of Group and Built in changes' })
   expect(choose.closest<HTMLElement>('[data-mutiny-root]')?.dataset.mutinyScheme).toBe(colorScheme)
   expect(choose.options[0]?.textContent).toBe('All selected (4)')
   expect(choose.querySelector('option[value="type:scope-type-a"]')?.textContent).toMatch(/scope-type-a.*2$/)
@@ -74,4 +74,47 @@ it.each(['light', 'dark'] as const)('scopes the group preview without changing t
   </MutinyThemeProvider>)
   expect(screen.getByText('Choose a new scope to continue.')).toBeTruthy()
   expect(screen.getByTestId<HTMLButtonElement>('element-group').disabled).toBe(true)
+})
+
+it.each(['light', 'dark'] as const)('reviews Built in on the exact scoped subset and preserves mixed demolition in %s mode', (colorScheme) => {
+  const initial = fixture()
+  const created = executeCommand(initial, { type: 'create_phase', phaseId: 'scope-renewal', name: 'Renewal', after: 'phase-new' })
+  if (!created.ok) throw new Error(created.error.message)
+  const model: ModelState = { ...created.model, elements: {
+    ...created.model.elements,
+    'scope-a1': { ...created.model.elements['scope-a1']!, phaseCreated: 'phase-existing', phaseDemolished: 'scope-renewal' },
+    'scope-a2': { ...created.model.elements['scope-a2']!, phaseCreated: 'phase-new', phaseDemolished: 'phase-new' },
+  } }
+  const submit = jest.fn(() => null)
+  const wrap = (state: ModelState) => <MutinyThemeProvider colorScheme={colorScheme}>
+    <ElementOrganizationFields model={state} ids={selected} submit={submit} canEdit blockedReason="" />
+  </MutinyThemeProvider>
+  const { rerender } = render(wrap(model))
+  const choose = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Scope of Group and Built in changes' })
+  expect(choose.closest<HTMLElement>('[data-mutiny-root]')?.dataset.mutinyScheme).toBe(colorScheme)
+  fireEvent.change(choose, { target: { value: 'type:scope-type-a' } })
+  expect(screen.getByTestId('element-phase-created-current').textContent).toContain('Mixed Built in')
+  const open = () => fireEvent.keyDown(screen.getByTestId('element-phase-created'), { key: 'ArrowDown' })
+  const preview = () => { open(); fireEvent.click(screen.getByRole('option', { name: 'Renewal' })) }
+  preview()
+  const text = screen.getByRole('status').textContent
+  expect(text).toContain('Applies to 1 of 2 selected.')
+  expect(text).toContain('1 would be demolished before being built')
+  expect(text).toContain('Built in before: Existing (1), New construction (1). New Built in: Renewal.')
+  expect(submit).not.toHaveBeenCalled()
+  const moved = { ...model, revision: asRevision(model.revision + 1) }
+  rerender(wrap(moved))
+  expect(screen.getByRole('status').textContent).toContain('The model or selection changed.')
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Apply Built in change' }).disabled).toBe(true)
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+  preview()
+  fireEvent.click(screen.getByRole('button', { name: 'Apply Built in change' }))
+  expect(submit).toHaveBeenCalledTimes(1)
+  expect(submit).toHaveBeenCalledWith(
+    { type: 'set_element_phases', phaseCreated: 'scope-renewal', ids: ['scope-a1'] }, expect.any(String),
+  )
+  expect(choose.value).toBe('type:scope-type-a')
+  expect(model.elements['scope-a1']?.phaseDemolished).toBe('scope-renewal')
+  expect(model.elements['scope-a2']?.phaseDemolished).toBe('phase-new')
+  expect(model.elements['scope-away']?.phaseCreated).toBe(created.model.elements['scope-away']?.phaseCreated)
 })
