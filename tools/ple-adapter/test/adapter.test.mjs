@@ -10,6 +10,7 @@ import { test } from "node:test";
 import { WebSocket } from "ws";
 import { modelClient } from "../agent.mjs";
 import { compareRuns } from "../compare-runs.mjs";
+import { parseDiagnostics } from "../diagnostics.mjs";
 import { makeMutinySession } from "../mutiny.mjs";
 import { DEFAULT_REVISION, prepareEntry } from "../prepare-entry.mjs";
 import { startServer } from "../serve.mjs";
@@ -108,8 +109,14 @@ test("both entries send identical model context and use real WebSocket result/us
       client.send(JSON.stringify({ type: "task", protocol: 1, session: "synthetic", workdir: "/app", instruction: "Write proof to out/result.txt", limits: { agent_timeout_sec: 5 }, mcp_servers: [] }));
       const ended = await terminal;
       assert.equal(ended.type, "done");
-      assert.deepEqual(received.map((row) => row.type), ["usage", "write_file", "done"]);
+      assert.deepEqual(received.map((row) => row.type), ["usage", "write_file", "log", "done"]);
       assert.equal(Buffer.from(received[1].content_b64, "base64").toString(), "proof");
+      const observed = parseDiagnostics("harness: " + received[2].text);
+      assert.equal(observed.state, "captured");
+      assert.deepEqual(observed.model, { started: 2, completed: 2, failed: 0 });
+      assert.equal(observed.usage.input.reported, 1);
+      assert.equal(observed.usage.cached.reported, 0);
+      assert.equal(observed.tools.task_write_text.ok, 1);
       assert.match(source[1].messages.at(-1).content, /"ok":true/u);
       observations.push(source);
     } finally { client.close(); await new Promise((resolve) => server.close(resolve)); }

@@ -13,6 +13,7 @@ import { setTimeout as wait } from "node:timers/promises";
 import { test } from "node:test";
 import { promisify } from "node:util";
 import { WebSocket } from "ws";
+import { parseDiagnostics } from "../diagnostics.mjs";
 
 const rev = process.env.PLE_TEST_INSTALLED_REVISION;
 const mode = process.env.MUTINY_MODE;
@@ -114,6 +115,7 @@ test("the built submission boots its exact entrypoint and speaks PLE v1 with the
   try {
     socket = await socketAt(port, child);
     const seen = [];
+    let diagnostics;
     const finished = new Promise((resolve, reject) => {
       socket.on("error", reject);
       socket.on("message", async (frame) => {
@@ -132,6 +134,7 @@ test("the built submission boots its exact entrypoint and speaks PLE v1 with the
             await (row.append ? appendFile : writeFile)(target, bytes);
             socket.send(JSON.stringify({ type: "result", id: row.id, ok: true }));
           } else if (row.type === "done") resolve(row);
+          else if (row.type === "log") diagnostics = parseDiagnostics("harness: " + row.text);
           else assert.equal(row.type, "usage");
         } catch (error) { reject(error); }
       });
@@ -147,6 +150,9 @@ test("the built submission boots its exact entrypoint and speaks PLE v1 with the
     assert.match(inspected.sha256, /^sha256:[a-f0-9]{64}$/u);
     assert.equal(parsedTool(messages[2], "review").current, "issue-B.txt");
     assert.equal(parsedTool(messages[2], "review").rows[0].disposition, "superseded");
+    assert.equal(diagnostics?.state, "captured");
+    assert.equal(diagnostics.tools.task_source_evidence.ok, 3);
+    assert.equal(diagnostics.tools.task_review_revisions.ok, 1);
     const names = messages[0].tools.map((value) => value.function.name);
     assert(names.includes("task_write_text"));
     assert.equal(names.includes("mutiny_new"), mode === "mutiny");
@@ -161,13 +167,14 @@ test("the built submission boots its exact entrypoint and speaks PLE v1 with the
       assert.equal(verified.schema, expectedSchema);
       assert.equal(verified.sha256, "sha256:" + createHash("sha256").update(artifact).digest("hex"));
       assert.equal(parsedTool(final, "export").verifiedHeaderSchema, expectedSchema);
+      assert.equal(diagnostics.tools.mutiny_publish.ok, 1);
       if (process.env.PLE_SYNTHETIC_PROOF_DIR) {
         await writeFile(join(process.env.PLE_SYNTHETIC_PROOF_DIR, "service-bay.ifc"), artifact, { flag: "wx" });
         await writeFile(join(process.env.PLE_SYNTHETIC_PROOF_DIR, "service-bay.json"), JSON.stringify({
           transfer: parsedTool(final, "publish"), export: parsedTool(final, "export"), check: verified,
         }, null, 2), { flag: "wx" });
       }
-    } else assert.deepEqual(seen, ["usage", "exec", "exec", "exec", "write_file", "usage", "exec", "usage", "done"]);
+    } else assert.deepEqual(seen, ["usage", "exec", "exec", "exec", "write_file", "usage", "exec", "usage", "log", "done"]);
   } finally {
     socket?.terminate();
     child.kill();

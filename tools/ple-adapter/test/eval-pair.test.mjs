@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { promisify } from "node:util";
 import { executePair, inspectPair, selection } from "../eval-pair.mjs";
+import { makeCounters } from "../diagnostics.mjs";
 import { prepareEntry } from "../prepare-entry.mjs";
 
 const git = promisify(execFile);
@@ -39,8 +40,12 @@ test("run pins both exact entries, executes the official command shape with the 
     const roots = { organizer, baseline, mutiny };
     const { plan } = await inspectPair({ ...roots, mode: "pilot", judge: "example-judge" });
     const planPath = join(root, "plan.json"), envPath = join(root, ".fixture-env");
+    const ratesPath = join(root, "price-card.json");
     await writeFile(planPath, JSON.stringify(plan));
     await writeFile(envPath, "# placeholder only for the local test\n");
+    await writeFile(ratesPath, JSON.stringify({
+      model: plan.model, currency: "USD", rateDate: "2026-01-01", inputPerMillion: 3, outputPerMillion: 15,
+    }));
     const starts = [];
     const preflight = async (directory, preEnv, current) => {
       assert.equal(directory, organizer);
@@ -53,19 +58,32 @@ test("run pins both exact entries, executes the official command shape with the 
       starts.push(args[0]);
       const out = args.at(-1), arm = args[0] === baseline ? "baseline" : "mutiny", score = arm === "baseline" ? 0.1 : 0.4;
       await mkdir(out);
+      const observed = makeCounters();
+      observed.modelStarted();
+      observed.modelEnded(true);
+      observed.usage({ input: 1000, output: 1000, cached: 0 });
+      observed.tool("task_verify_artifact", "ok", 1);
+      for (const id of plan.taskIds) {
+        await mkdir(join(out, "attempt", id, "agent"), { recursive: true });
+        await writeFile(join(out, "attempt", id, "agent", `mutiny-ple-${arm}.txt`), "harness: " + observed.line("completed") + "\n");
+      }
       await writeFile(join(out, "results.json"), JSON.stringify({
         submission: `mutiny-ple-${arm}`, model: plan.model, judge_model: plan.judge, tasks_repo: plan.dataset.repo, tasks_revision: (drift ? "2" : "1").repeat(40),
-        tasks: plan.taskIds.map((id) => ({ id, score, measured: true })),
+        tasks: plan.taskIds.map((id) => ({ id, score, measured: true, trial: `attempt/${id}`, tokens: { input: 1000, output: 1000 } })),
       }));
       await writeFile(join(out, "export.json"), JSON.stringify({ dev_set: "0".repeat(64), harness: {
         name: `mutiny-ple-${arm}`, model_api: plan.model, commit: wrongEntry ? plan.entries.mutiny : plan.entries[arm], dirty: false,
       } }));
     };
     const output = join(root, "out");
-    const judged = await executePair({ ...roots, planPath, envPath, output, execute: fake(false), preflight });
+    const judged = await executePair({ ...roots, planPath, envPath, output, ratesPath, execute: fake(false), preflight });
     assert.deepEqual(starts, [baseline, mutiny]);
     assert.equal(judged.pairedMeanDelta, 0.3);
     assert.equal(judged.complete, true);
+    assert.equal(judged.rows[0].mutiny.modelCostUsd, 0.018);
+    assert.equal(judged.rows[0].mutiny.artifactSelfChecks.passed, 1);
+    assert.equal(judged.resources.mutiny.completeModelCostUsd, 0.072);
+    assert.match(judged.rateCardDigest, /^sha256:[a-f0-9]{64}$/u);
     assert(!JSON.stringify(judged).includes(root));
     assert.equal(JSON.parse(await readFile(join(output, "paired.json"), "utf8")).matchedTotal, 4);
     const second = join(root, "different");
