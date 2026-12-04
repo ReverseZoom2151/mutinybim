@@ -71,6 +71,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`documents.reviewDrawingChange`](#documentsreviewdrawingchange): Compare two exact aligned drawing inputs and report changed vectors, affected native references and coverage.
 - [`documents.coordinatedOpenings`](#documentscoordinatedopenings): Reports current accepted openings from a supplied coordination register and its current exact inputs.
 - [`documents.coordinationRegisterImpact`](#documentscoordinationregisterimpact): Preview proposed source evidence against a coordination register.
+- [`documents.originalVerification`](#documentsoriginalverification): Plan the original author signature, separate report and independent verifier signature for one exact original and scope.
 - [`documents.handoffScope`](#documentshandoffscope): Proposes exact sheet ids and source revision pins for a discipline-targeted package.
 - [`documents.reviewSources`](#documentsreviewsources): Creates a portable, unsigned clarification ledger from the native question and determinations in the slice plus exact source revisions.
 - [`documents.scheduleRows`](#documentsschedulerows): A schedule's rows as numbers and words, on the model as the script has it so far: cells by column id (quantities in SI), grand totals, the row count.
@@ -1918,6 +1919,50 @@ export default defineScript({
     // Supply the saved register and its exact current and proposed inputs.
     ctx.report("Projected register and schedule impact", documents.coordinationRegisterImpact([], [], []));
     ctx.label("Read the prospective schedule without applying an edit");
+  },
+});
+```
+
+</details>
+
+## documents.originalVerification
+
+Plan the original author signature, separate report and independent verifier signature for one exact original and scope. This is an unsigned preview using supplied pins, not proof that a document is signed or a reviewer is qualified.
+
+```ts
+originalVerification(scope: OriginalVerificationScope): OriginalVerificationPreview
+```
+
+Topics: verification, approval, signature sequence, source revision, evidence
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/** Unissued synthetic sequence. The local verification command checks actual bytes and keys. */
+import { defineScript, documents } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    ctx.label("Plan the verification of one exact synthetic original");
+    ctx.note({ publicNote: "Show the independent role sequence without claiming that anyone has signed." });
+    const check = documents.originalVerification({
+      projectId: "synthetic-project", modelId: "synthetic-model", documentId: "synthetic-review", revision: "R1", discipline: "mechanical",
+      scope: "Review only the selected synthetic design note.",
+      original: { digest: "sha256:" + "a".repeat(64), bytes: 3900 },
+    });
+    const sheet = documents.sheet(ctx, { number: "G-127", name: "INDEPENDENT SIGNATURE REVIEW", discipline: "general" });
+    ctx.edit({ type: "create_text_note", itemId: ctx.id("verification-note"), ownerId: sheet, at: { x: 41, y: 58 }, width: 650,
+      paragraphs: [
+        { runs: [{ text: "SYNTHETIC ORIGINAL VERIFICATION • UNSIGNED", bold: true }] },
+        { runs: [{ text: "Sequence: " + check.sequence.join(" • ") }] },
+        { runs: [{ text: "An attached report is evidence, not a signature. A different original needs a new check." }] },
+      ],
+    });
+    ctx.report("Unsigned scope and roles only", check);
   },
 });
 ```

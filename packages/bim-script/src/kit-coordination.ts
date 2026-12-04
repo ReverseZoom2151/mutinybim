@@ -3,11 +3,17 @@ import {
   acceptedCoordinationOpenings, buildSourceReconciliation, copyCoordinationSourceRef, previewCoordinationRegisterImpact, reviewAlignedDrawingRevisions, reviewDrawingCoordinates,
   type AlignedDrawingReviewInput, type ClarificationDecision, type ClarificationRound, type CoordinationInput, type CoordinationRegisterItem,
   type CoordinationSource, type CoordinationSourceRef, type DrawingCoordinateSetup, type DrawingImpactTarget, type DrawingIntakeReceipt,
+  originalVerificationPlan, type OriginalVerificationScope,
 } from "@permitzip/bim-kernel";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { onWorking } from "./working";
 
 export const coordination = {
+  /** A preview of explicit original pins and roles. It never authenticates sources or signatures. */
+  originalVerification(scope: OriginalVerificationScope) {
+    return originalVerificationPlan(structuredClone(scope));
+  },
+
   /** Inspect explicit pins only. The host resolves bytes and people approve actions. */
   reviewDrawingBasis(receipt: DrawingIntakeReceipt, setup: DrawingCoordinateSetup) {
     return reviewDrawingCoordinates(receipt, setup);
