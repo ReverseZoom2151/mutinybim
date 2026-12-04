@@ -1,4 +1,4 @@
-import { documentIndex, elementValues, evaluateDiagram, levelElevationOf, loadPointPosition, recordsOfKinds, type BimElement, type ModelState } from "@permitzip/bim-kernel";
+import { documentIndex, elementValues, evaluateDiagram, lengthText, levelElevationOf, loadPointPosition, recordsOfKinds, unitSystemOf, type BimElement, type ModelState } from "@permitzip/bim-kernel";
 import { aabbOverlap, growAabb, p3, unionAabb, type Aabb } from "./geometry/convex";
 import { IndexState, pointInPolygon, type BodyRecord, type Surface } from "./index-state";
 import { findingId, rulesFor, type RuleContext, type RuleDef } from "./rules/registry";
@@ -239,8 +239,15 @@ export class LintEngine {
       let unknownKind = false;
       for (const id of scope.changed) {
         const kind = (model.elements[id] ?? opts.previous?.elements[id])?.kind;
-        if (kind === undefined) unknownKind = true;
-        else changedKinds.add(kind);
+        if (kind === undefined) {
+          // On a pre-edit `was` check (`opts.previous === null`), an id absent from `model.elements`
+          // is newly created by the upcoming edit — not a deleted element of unknown kind.
+          // When `opts.previous === undefined` (standalone scoped run after a deletion without passing `previous`),
+          // keep `unknownKind = true` so cross-kind `reads` rules still re-run (e.g. deleting a footing re-flags its column).
+          if (opts.previous !== null) unknownKind = true;
+        } else {
+          changedKinds.add(kind);
+        }
       }
       const ran = new Set(ids);
       for (const r of readers) {
@@ -364,7 +371,7 @@ export class LintEngine {
     return {
       level: this.levelNameOf(model, el) || null,
       room: room ? `${room.name}${room.linked ? " (linked)" : ""}` : null,
-      host: host && hostTop !== null ? `${host.linked ? "linked " : ""}${host.name} ${host.kind === "room" || host.kind === "space" ? "floor" : "top"} ${feetInchesLabel(hostTop)}` : null,
+      host: host && hostTop !== null ? `${host.linked ? "linked " : ""}${host.name} ${host.kind === "room" || host.kind === "space" ? "floor" : "top"} ${lengthText(hostTop, unitSystemOf(model))}` : null,
       within: items.slice(0, limit).map((i) => ({ name: i.name, distanceFt: Math.round((i.d / MM_PER_FT) * 10) / 10, direction: compassOf(i.dx, i.dy) })),
     };
   }
@@ -570,9 +577,4 @@ function compassOf(dx: number, dy: number): string {
   const names = ["E", "NE", "N", "NW", "W", "SW", "S", "SE"];
   const i = ((Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) % 8) + 8) % 8;
   return names[i] as string;
-}
-
-function feetInchesLabel(mm: number): string {
-  const totalIn = Math.round(Math.abs(mm) / 25.4);
-  return `${mm < 0 ? "-" : ""}${Math.floor(totalIn / 12)}'-${totalIn % 12}"`;
 }

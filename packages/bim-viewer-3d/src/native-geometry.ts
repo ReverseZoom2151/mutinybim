@@ -60,6 +60,7 @@ import {
   type KindSolidShape,
   type Vec2,
 } from "@permitzip/bim-kernel";
+import { withModelPacks } from "@permitzip/bim-kernel/packs";
 import { kernelToScene, MM, planAngleToSceneYaw, type Vec3Tuple } from "./coords";
 import { prismsSolid, type PrismBlock } from "./prism-mesh";
 
@@ -415,12 +416,16 @@ export function insulationSolids(el: RunSegment | RunFitting, levelElevationMm: 
   return solid ? [solid] : [];
 }
 
+/** An element's solids, read with its model's add-ons in force (`withModelPacks`) when the model is given. */
 export function elementSolids(el: BimElement, rules: ElevationRules = DEFAULT_ELEVATIONS, model?: ModelState): Solid[] {
-  const raw = rawElementSolids(el, rules, model);
-  if (!model || raw.length === 0) return raw;
-  const mat = resolveElementMaterial(model, el);
-  if (!mat) return raw;
-  return raw.map((s) => (s.group === "glazing" || s.materialId ? s : { ...s, materialId: mat.id }));
+  if (!model) return rawElementSolids(el, rules);
+  return withModelPacks(model.modelId, () => {
+    const raw = rawElementSolids(el, rules, model);
+    if (raw.length === 0) return raw;
+    const mat = resolveElementMaterial(model, el);
+    if (!mat) return raw;
+    return raw.map((s) => (s.group === "glazing" || s.materialId ? s : { ...s, materialId: mat.id }));
+  });
 }
 
 function rawElementSolids(el: BimElement, rules: ElevationRules = DEFAULT_ELEVATIONS, model?: ModelState): Solid[] {
@@ -618,6 +623,7 @@ function rawElementSolids(el: BimElement, rules: ElevationRules = DEFAULT_ELEVAT
       const xs = el.outline.map((p) => p.x);
       const ys = el.outline.map((p) => p.y);
       if (xs.length === 0) return [];
+      const slabTop = floor + (el.placement?.kind === "area" && Number.isFinite(el.placement.offsetMm) ? el.placement.offsetMm : 0);
       const holes = el.placement?.kind === "area" && el.placement.holes ? el.placement.holes.filter((h) => h.length >= 3) : [];
       if (holes.length > 0) {
         const pieces = splitOutlineAroundHoles(el.outline, holes);
@@ -625,13 +631,13 @@ function rawElementSolids(el: BimElement, rules: ElevationRules = DEFAULT_ELEVAT
           el.id,
           el.version,
           "slab",
-          pieces.map((outline) => ({ outline, z0: floor - el.thickness, z1: floor })),
+          pieces.map((outline) => ({ outline, z0: slabTop - el.thickness, z1: slabTop })),
         );
         return solid ? [solid] : [];
       }
       // Any outline but a plain rectangle is drawn as drawn (an L, a skewed corner), not as its bounding box.
       if (!isAxisRectangle(el.outline)) {
-        const solid = prismsSolid(el.id, el.version, "slab", [{ outline: el.outline, z0: floor - el.thickness, z1: floor }]);
+        const solid = prismsSolid(el.id, el.version, "slab", [{ outline: el.outline, z0: slabTop - el.thickness, z1: slabTop }]);
         return solid ? [solid] : [];
       }
       const minX = Math.min(...xs);
@@ -643,7 +649,7 @@ function rawElementSolids(el: BimElement, rules: ElevationRules = DEFAULT_ELEVAT
           ...base,
           group: "slab",
           shape: "box",
-          center: kernelToScene((minX + maxX) / 2, (minY + maxY) / 2, floor - el.thickness / 2),
+          center: kernelToScene((minX + maxX) / 2, (minY + maxY) / 2, slabTop - el.thickness / 2),
           size: [(maxX - minX) * MM, el.thickness * MM, (maxY - minY) * MM],
           yaw: 0,
         },
@@ -1492,8 +1498,16 @@ function collectRunLinkIds(el: BimElement, into: Set<string>): void {
  * filter, active packs and geometry readiness and only local-dependency records
  * changed (typical interactive MEP/part preview edits), only the changed
  * records and their immediate routed-link neighbours are rebuilt.
+ *
+ * Read with the model's add-ons in force (`withModelPacks`): a class body an
+ * add-on the model pins contributes (a louvre, a door's hardware) draws like a
+ * built-in one, and the packs it was read with are part of the reuse check.
  */
 export function modelSolids(model: ModelState, rules: ElevationRules = DEFAULT_ELEVATIONS, levels?: ReadonlySet<string>): Solid[] {
+  return withModelPacks(model.modelId, () => modelSolidsInScope(model, rules, levels));
+}
+
+function modelSolidsInScope(model: ModelState, rules: ElevationRules, levels: ReadonlySet<string> | undefined): Solid[] {
   const hasClass = hasClassSolids();
   const classRegistry = activeClassRegistry();
   const partReady = partGeometryReady();

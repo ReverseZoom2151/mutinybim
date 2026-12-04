@@ -1,5 +1,6 @@
 export * from "./types";
 export * from "./space-geometry";
+export * from "./analytical-boundaries";
 export * from "./reference-measurement";
 export * from "./reference-pdf-revision";
 export * from "./space-use";
