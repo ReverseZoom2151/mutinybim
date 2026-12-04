@@ -64,3 +64,19 @@ node --import tsx --test tools/formal-verification/geometry/segment-kernel-confo
 ```
 
 The comparison checks ordinary crossings and endpoint hits for agreement. It also exposes two boundaries of that agreement: a near-collinear orientation whose floating-point determinant rounds to zero, and cases where drafting intentionally excludes collinear overlap or a very shallow crossing. The reference does not snap, pad, or apply a drafting tolerance. It checks planar input coordinates only, not arcs, 3D geometry, or the physical accuracy of a model. No kernel behavior changes.
+
+## Numerical and proof-integrity controls
+
+```sh
+node --import tsx --test tools/formal-verification/geometry/numerical-partitions.test.mjs
+node --test tools/formal-verification/geometry/proof-integrity.test.mjs
+node tools/formal-verification/geometry/verify.mjs /path/to/geometry-evidence --numerical
+```
+
+The newer checks go in `geometry-extension-evidence.json`. The separate `geometry-evidence.json` remains compatible with the original pilot report, which knows claims #1–#11 only.
+
+- **#53** compares 2,048 actual kernel determinant results against `BigInt` products. Its conservative binary64 bound assumes integer coordinates at most `2^51 mm` in magnitude, so the coordinate differences are exact. Three cancellation controls show where that bound cannot settle the sign and the exact answer is still nonzero.
+- **#54** uses Lean to prove that interpolating from a strictly positive to a strictly negative signed line value has a boundary crossing in the open segment. Separately, the shipping clipper is checked on fractional crossings, on-line vertices, tangent contact and no contact in both subject windings. The proof does not cover the polygon algorithm or its floating-point tolerance.
+- **#55** reconciles covered, unclaimed and overlapping area on a flat concave slab with a square hole. All eight subsets of three rooms are compared using the rational partition, a separate grid-triangle count, and a combination of the shipping clipping primitives. Inclusion-exclusion is in the verification harness, not a second production implementation.
+- **#56** checks the same partition after a 10 km quarter-turn and translation. At an extreme origin the raw floating-point area can be wrong, even with representable input coordinates. The test records the raw observation and checks that explicit recentering in the harness recovers the answer. It does not change or guarantee raw world-coordinate behavior.
+- **#101** type-checks the exact crossing contract and definition equations separately. Controls try a placeholder proof, a weaker statement and an extra transitive axiom. This guard covers the stated clipping proof only.
