@@ -134,8 +134,8 @@ can mean unmeasured tasks or an artifact capture issue. The paired runner
 retains the results only if both exact receipts validate, records that exit
 separately, and returns exit 2 for it or incomplete measured coverage.
 The runner never copies artifacts
-into an entry or submits an entry. Use the organizer's separate artifact command
-only when preparing the authorized full submission candidate.
+into an entry or submits an entry. It records the exact organizer capture
+manifest hash when one is present.
 
 An optional final `usd-rates.json` argument pins a rate card for `run` and
 adds its digest to the report. This estimates reported model token charges
@@ -158,6 +158,33 @@ and only labels an overall matched mean when every task was measured under
 matching observed settings. The dataset pin is separate. Neither the organizer
 nor the sponsor interface exposes a shared seed in these receipts, so the
 study cannot claim equal model randomness.
+
+## Package an already completed development round
+
+Only package after both authorized runs measured all 29 development tasks and
+the organizer exited successfully. Point to one paired round, not a pooled
+report or a mix of tasks from different runs. Pick the arm explicitly.
+
+```bash
+node tools/ple-adapter/package-entry.mjs "$private/full.json" "$organizer" "$baseline" "$mutiny" "$private/full-run" mutiny "$private/package"
+```
+
+Use the pinned organizer on Linux or WSL with its dependencies already installed.
+The organizer's artifact CLI does not start on native Windows. This
+command needs Git identity for a signed-off local commit. It does not need
+a model or judge credential and invokes the organizer kit offline. It
+checks the exact run receipts and capture manifest, then calls the official
+`kit artifacts --from` on a fresh local clone of the producing entry.
+The original entries and paired run stay unchanged.
+
+The package is ready for manual review only when it has a
+`package-receipt.json`. The receipt names the local commit, the original
+run inputs and captures by digest, and the producing harness. Organizer review
+must find usable, unedited captures for all 29 tasks before and after the
+commit. Files stay byte-identical through Git. A failed check can leave an
+incomplete package directory with no receipt. Keep the directory private and
+follow the organizer's review and submission rules. This command never pushes,
+submits or grades the package.
 
 Read safe paired metadata without copying large or gated artifacts:
 
