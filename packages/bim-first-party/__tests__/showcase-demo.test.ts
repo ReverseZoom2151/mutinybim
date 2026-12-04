@@ -308,6 +308,7 @@ describe("createShowcaseDemoModel", () => {
       if (sh.number === "G-058") {
         const plainSvg = svg.replace(/\u00a0/g, " ");
         expect(plainSvg).toContain("NATIVE SUBSYSTEM REVIEW");
+        expect(plainSvg).toContain("Verified geometry and reciprocal joins are reported separately.");
         expect(plainSvg).toContain("fertigation route is unresolved");
         expect(plainSvg).toContain("Aligned references are not connections");
       }

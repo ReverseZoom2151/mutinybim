@@ -1811,6 +1811,7 @@ export interface PlaceSpec {
   readonly height?: Measure;
   readonly rotationDeg?: number;
   readonly mark?: string;
+  readonly mount?: PlacePart["mount"];
   readonly values?: NonNullable<PlacePart["values"]>;
   /** Stands on a slab or roof (its id): the part's base follows the slab's top. */
   readonly onSlab?: string;
@@ -1834,6 +1835,7 @@ export interface SubsystemMemberPlacement {
   readonly height: Measure;
   readonly rotationDeg: number;
   readonly mark?: string;
+  readonly mount?: PlacePart["mount"];
   readonly values?: PlaceSpec["values"];
 }
 
@@ -1928,6 +1930,7 @@ export const equipment = {
       ...(spec.height ? { offsetMm: mm(spec.height, "Height") } : {}),
       ...(rotationDeg !== undefined ? { rotationDeg } : {}),
       ...(spec.mark ? { mark: spec.mark } : {}),
+      ...(spec.mount ? { mount: spec.mount } : {}),
       ...(spec.values ? { values: spec.values } : {}),
       ...(host ? { host } : {}),
       ...(spec.zone ? { zone: spec.zone } : {}),
