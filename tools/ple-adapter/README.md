@@ -68,6 +68,29 @@ It is not a pass from `kit check` or a scored development task.
 
 Match dataset revision, judge, model, expected outputs and budget across the two runs. Keep `local.env` outside entries and checkout. After the same first task runs successfully in both arms, add `data-hall-mep-routing-offset`, `data-center-site-model` and `eor-review-corrections`. These are evaluator selectors, not branches in the agent. Only official `eval/run.py` may create competition artifacts. Follow the [submission kit](https://github.com/google-research/ple/tree/main/kit) and use the actual pinned entry if preparing a submission.
 
+## Plan and run the paired comparison
+
+The organizer and two standalone entry repositories must each be clean and
+committed. The planning command reads the published task index and verifies that
+the entry trees are identical except for their names and modes. It does not run
+any tasks. Put the plan, evaluator settings and runs outside all three source
+trees.
+
+```bash
+node tools/ple-adapter/eval-pair.mjs plan "$private/pilot.json" "$organizer" "$baseline" "$mutiny" pilot claude-opus-5-5
+node tools/ple-adapter/eval-pair.mjs run "$private/pilot.json" "$organizer" "$baseline" "$mutiny" "$private/local.env" "$private/pilot-run"
+```
+
+Use `full` instead of `pilot` to prepare a separate 29-task plan. Unlike
+`plan`, `run` invokes the official evaluator and uses the configured model and
+judge. It checks the authorized dataset revision before each arm, runs the
+same task IDs and evaluator settings in separate folders, and rejects mismatched
+official results rather than averaging them. The `paired.json` report includes
+recorded outcomes and the exact input summary hashes. Incomplete measured
+coverage returns exit 2 with the partial report. The runner never copies artifacts
+into an entry or submits an entry. Use the organizer's separate artifact command
+only when preparing the authorized full submission candidate.
+
 Read safe paired metadata without copying large or gated artifacts:
 
 ```bash

@@ -1,0 +1,79 @@
+// SPDX-License-Identifier: Apache-2.0
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { promisify } from "node:util";
+import { executePair, inspectPair, selection } from "../eval-pair.mjs";
+import { prepareEntry } from "../prepare-entry.mjs";
+
+const git = promisify(execFile);
+const ids = ["data-hall-mep-routing", "data-hall-mep-routing-offset", "data-center-site-model", "eor-review-corrections",
+  ...Array.from({ length: 25 }, (_, index) => `synthetic-${index}`)];
+const index = `tasks_repo: google/physical-engineerings-last-exam\ntasks_revision: ${"1".repeat(40)}\ntasks:\n${ids.map((id) => `- id: ${id}\n`).join("")}`;
+
+async function committed(cwd) {
+  await git("git", ["init", "-q"], { cwd });
+  await git("git", ["-c", "core.autocrlf=false", "add", "."], { cwd });
+  await git("git", ["-c", "user.name=Test Control", "-c", "user.email=synthetic@example.test", "-c", "commit.gpgsign=false",
+    "commit", "-q", "-m", "Exact source fixture"], { cwd });
+}
+
+test("the published four pilot tasks are a subset of the pinned all-29 cohort", () => {
+  assert.deepEqual(selection(index, "pilot").tasks, ids.slice(0, 4));
+  assert.deepEqual(selection(index, "full").tasks, ids);
+  assert.throws(() => selection(index.replace("synthetic-10", "synthetic-11"), "full"), /29-case/u);
+  assert.throws(() => selection(index.replace("eor-review-corrections", "some-other-case"), "pilot"), /29-case/u);
+});
+
+test("run pins both exact entries, executes the official command shape with the same scope, and stops on drift", async () => {
+  const root = await mkdtemp(join(tmpdir(), "ple-paired-run-"));
+  const organizer = join(root, "org"), baseline = join(root, "baseline"), mutiny = join(root, "mutiny");
+  try {
+    await mkdir(join(organizer, "eval"), { recursive: true });
+    await writeFile(join(organizer, "eval", "dev_set.yaml"), index);
+    await Promise.all([prepareEntry({ output: baseline, mode: "baseline" }), prepareEntry({ output: mutiny, mode: "mutiny" }), committed(organizer)]);
+    await Promise.all([committed(baseline), committed(mutiny)]);
+    const roots = { organizer, baseline, mutiny };
+    const { plan } = await inspectPair({ ...roots, mode: "pilot", judge: "example-judge" });
+    const planPath = join(root, "plan.json"), envPath = join(root, ".fixture-env");
+    await writeFile(planPath, JSON.stringify(plan));
+    await writeFile(envPath, "# placeholder only for the local test\n");
+    const starts = [];
+    const preflight = async (directory, preEnv, current) => {
+      assert.equal(directory, organizer);
+      assert.equal(preEnv, envPath);
+      assert.equal(current.dataset.revision, "1".repeat(40));
+    };
+    const fake = (drift, wrongEntry = false) => async (cwd, args) => {
+      assert.equal(cwd, organizer);
+      assert.deepEqual(args.slice(1, -1), ["--env-file", envPath, "--tasks", ids.slice(0, 4).join(","), "--trials", "1", "--attempts", "3", "--no-export", "--out"]);
+      starts.push(args[0]);
+      const out = args.at(-1), arm = args[0] === baseline ? "baseline" : "mutiny", score = arm === "baseline" ? 0.1 : 0.4;
+      await mkdir(out);
+      await writeFile(join(out, "results.json"), JSON.stringify({
+        submission: `mutiny-ple-${arm}`, model: plan.model, judge_model: plan.judge, tasks_repo: plan.dataset.repo, tasks_revision: (drift ? "2" : "1").repeat(40),
+        tasks: plan.taskIds.map((id) => ({ id, score, measured: true })),
+      }));
+      await writeFile(join(out, "export.json"), JSON.stringify({ dev_set: "0".repeat(64), harness: {
+        name: `mutiny-ple-${arm}`, model_api: plan.model, commit: wrongEntry ? plan.entries.mutiny : plan.entries[arm], dirty: false,
+      } }));
+    };
+    const output = join(root, "out");
+    const judged = await executePair({ ...roots, planPath, envPath, output, execute: fake(false), preflight });
+    assert.deepEqual(starts, [baseline, mutiny]);
+    assert.equal(judged.pairedMeanDelta, 0.3);
+    assert.equal(judged.complete, true);
+    assert(!JSON.stringify(judged).includes(root));
+    assert.equal(JSON.parse(await readFile(join(output, "paired.json"), "utf8")).matchedTotal, 4);
+    const second = join(root, "different");
+    await assert.rejects(executePair({ ...roots, planPath, envPath, output: second, execute: fake(true), preflight }), /No comparison/u);
+    assert.deepEqual(await readdir(second), ["baseline"]);
+    assert.equal(starts.at(-1), baseline);
+    await assert.rejects(executePair({ ...roots, planPath, envPath, output: join(root, "bad-receipt"), execute: fake(false, true), preflight }), /exact clean entry/u);
+    await writeFile(join(mutiny, "agent.mjs"), "// Different source\n");
+    await assert.rejects(inspectPair({ ...roots, mode: "pilot", judge: "example-judge" }), /clean and committed/u);
+  } finally { await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
+});
