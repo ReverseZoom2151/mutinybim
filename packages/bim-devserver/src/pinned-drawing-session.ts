@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import {
-  acceptDrawingCoordinates, drawingReceiptMatches, drawingSiteAlignment, intakeDrawing, planAlignedDrawingUnderlay,
-  restoreDrawingCoordinates, reviewDrawingCoordinates, sharedToModel, siteOf, type DrawingCoordinateSetup,
+  acceptDrawingCoordinates, asElementId, calibrateTwoPoints, canonicalJson, drawingReceiptMatches, drawingSiteAlignment, intakeDrawing, PINNED_DRAWING_PROVIDER, planAlignedDrawingUnderlay,
+  restoreDrawingCoordinates, reviewDrawingCoordinates, sharedToModel, siteOf, underlaysOnLevel, type DrawingCoordinateSetup,
   type DrawingIntakeReceipt, type DrawingSourceInput, type ModelState, type SharedCoordinates, type SitePoint,
 } from "@permitzip/bim-kernel";
 import type { Sequencer } from "@permitzip/bim-sync";
@@ -198,7 +198,15 @@ export function localPinnedDrawingSession(directory: string, open: (id: string) 
         if (!id || !setupId || extra !== undefined) throw new Error("Open a placed, reviewed drawing to see its page.");
         const { receipt: saved } = await store.loadPinnedDrawing(id);
         const receipt = receiptFrom(saved);
-        restoreDrawingCoordinates(receipt, await store.loadCoordinates(setupId));
+        const accepted = restoreDrawingCoordinates(receipt, await store.loadCoordinates(setupId));
+        const { modelId, levelId } = accepted.setup.frame;
+        const head = await (await open(modelId))?.head();
+        const placed = head && underlaysOnLevel(head.elements, asElementId(levelId)).find((el) => el.source.provider === PINNED_DRAWING_PROVIDER && el.source.ref === ref);
+        if (!head || !placed?.calibration) throw new Error("Open a placed, reviewed drawing to see its page.");
+        const [, planned] = planAlignedDrawingUnderlay(head, receipt, accepted, placed.id);
+        const expected = planned.calibration.method === "two_points" ? calibrateTwoPoints(planned.calibration.a, planned.calibration.b, planned.calibration.distanceMm,
+          { modelAt: planned.modelAt, rotationDeg: planned.rotationDeg }) : null;
+        if (typeof expected === "string" || canonicalJson(placed.calibration) !== canonicalJson(expected)) throw new Error("The placed drawing no longer matches the reviewed alignment.");
         const points = receipt.features.flatMap(({ points }) => points);
         let maxX = 1, maxY = 1;
         for (const p of points) { maxX = Math.max(maxX, p.x); maxY = Math.max(maxY, p.y); }

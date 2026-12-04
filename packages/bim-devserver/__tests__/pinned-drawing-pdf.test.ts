@@ -30,9 +30,10 @@ test("the opt-in local workflow places both reviewed drawings in one revision on
     import { createServer } from "node:http";
     import os from "node:os";
     import path from "node:path";
-    import { asRevision, DEFAULT_SETTINGS, executeCommand } from "@permitzip/bim-kernel";
+    import { acceptDrawingCoordinates, asRevision, DEFAULT_SETTINGS, executeCommand } from "@permitzip/bim-kernel";
     import { InMemoryBranchHost } from "@permitzip/bim-sync";
     import { localPinnedDrawingSession } from "./packages/bim-devserver/src/pinned-drawing-session.ts";
+    import { openPinnedDrawingFiles } from "./packages/bim-devserver/src/pinned-drawing-files.ts";
     const pdf = Buffer.from(readFileSync(0, "utf8"), "base64");
     const cad = [0,"SECTION",2,"HEADER",9,"$INSUNITS",70,4,0,"ENDSEC",0,"SECTION",2,"ENTITIES",0,"LINE",5,"10",8,"A-WALL",10,0,20,0,11,2540,21,0,0,"ENDSEC",0,"EOF", ""].join("\\n");
     const initial = executeCommand({ modelId: "local-test", revision: asRevision(0), elements: {}, connections: [], settings: DEFAULT_SETTINGS },
@@ -67,6 +68,21 @@ test("the opt-in local workflow places both reviewed drawings in one revision on
         command: { type: "create_level", levelId: "L2", name: "Upper", elevationMm: 3000 } });
       const stale = await send("approve", JSON.stringify({ reviewId: first.body.reviewId, approved: true }));
       const fresh = await send("review", form(good));
+      const store = openPinnedDrawingFiles(dir);
+      const { receipt } = await store.loadPinnedDrawing(fresh.body.details.find((d) => d.source.format === "pdf").receiptId);
+      const zero = { x: 0, y: 0, z: 0 };
+      const sharedZero = { eastWest: 0, northSouth: 0, elevation: 0 };
+      const accepted = acceptDrawingCoordinates(receipt, {
+        frame: { modelId: "local-test", levelId: "L1" }, site: { basePoint: zero, basePointShared: sharedZero, trueNorthDeg: 0, verticalDatum: "Local" },
+        sourceOrigin: { x: 15, y: 26, z: 0 }, modelOriginMm: zero, rotationDeg: 0, sourceUnit: "pdf-point", realPerPaper: 72,
+        tolerance: { value: 1, unit: "mm" }, controlPoints: [
+          { id: "Control 1", source: { x: 15, y: 26, z: 0 }, expectedSharedMm: sharedZero },
+          { id: "Control 2", source: { x: 115, y: 26, z: 0 }, expectedSharedMm: { ...sharedZero, eastWest: 2540 } },
+        ],
+      }, "Local drawing reviewer");
+      await store.saveCoordinates(accepted);
+      const pageUrl = base + "/api/bim/pinned-drawings/page?ref=" + encodeURIComponent(receipt.id + "/" + accepted.id);
+      const stagedPage = await fetch(pageUrl).then(async (r) => ({ status: r.status, body: await r.json() }));
       const landed = await send("approve", JSON.stringify({ reviewId: fresh.body.reviewId, approved: true }));
       const repeated = await send("approve", JSON.stringify({ reviewId: fresh.body.reviewId, approved: true }));
       const head = await main.head();
@@ -74,7 +90,7 @@ test("the opt-in local workflow places both reviewed drawings in one revision on
       const pdfUnderlay = placed.find((el) => el.source.format === "pdf");
       const page = await fetch(base + "/api/bim/pinned-drawings/page?ref=" + encodeURIComponent(pdfUnderlay.source.ref)).then((r) => r.json());
       const lines = await fetch(base + page.lineworkUrl).then((r) => r.json());
-      console.log(JSON.stringify({ refused, no, stale, stagedRevision, landed, repeated, revision: head.revision, placed, page, lines }));
+      console.log(JSON.stringify({ refused, no, stale, stagedRevision, stagedPage, landed, repeated, revision: head.revision, placed, page, lines }));
     } finally {
       await new Promise((resolve) => http.close(resolve));
       for (const name of await readdir(dir)) await unlink(path.join(dir, name));
@@ -88,6 +104,7 @@ test("the opt-in local workflow places both reviewed drawings in one revision on
   expect(result.refused).toMatchObject({ status: 200, body: { reviewId: null } });
   expect(result.no).toMatchObject({ status: 422, body: { error: expect.stringContaining("Explicitly approve") } });
   expect(result.stale).toMatchObject({ status: 422, body: { error: expect.stringContaining("changed after review") } });
+  expect(result.stagedPage).toMatchObject({ status: 422, body: { error: expect.stringContaining("placed, reviewed drawing") } });
   expect(result.landed.status).toBe(200);
   expect(result.repeated).toEqual(result.landed);
   expect(result.revision).toBe(result.stagedRevision + 2);

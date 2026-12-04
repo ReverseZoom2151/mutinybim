@@ -108,6 +108,11 @@ test("accepted coordinates survive JSON restore and drive the existing committed
   const saved = JSON.parse(JSON.stringify(model.head.elements["underlay-S101"]));
   expect(saved).toMatchObject({ kind: "drawing_underlay", levelId: "L2", source: { ref: `${receipt.id}/${accepted.id}` } });
   expect(sourceToModel(saved.calibration, { x: 1010, y: 20 })).toEqual({ x: 1100, y: 3200 });
+  expect(model.refused({ type: "calibrate_underlay", underlayId: "underlay-S101", calibration: { method: "stated_scale", scale: "1:20" } })).toContain("Review a new alignment");
+  expect(model.refused({ type: "edit_underlay", underlayId: "underlay-S101", modelAt: { x: 4000, y: 5000 }, locked: false })).toContain("Review a new alignment");
+  expect(model.refused({ type: "edit_underlay", underlayId: "underlay-S101", rotationDeg: 15 })).toContain("Review a new alignment");
+  model.ok({ type: "edit_underlay", underlayId: "underlay-S101", hidden: true, opacityPct: 35, locked: true });
+  expect(model.head.elements["underlay-S101"]).toMatchObject({ hidden: true, opacityPct: 35, locked: true, calibration: saved.calibration, source: saved.source });
   model.ok({ type: "set_true_north", angleDeg: 0 });
   expect(() => planAlignedDrawingUnderlay(model.head, receipt, restored, "new-underlay")).toThrow("shared site frame changed");
 });
