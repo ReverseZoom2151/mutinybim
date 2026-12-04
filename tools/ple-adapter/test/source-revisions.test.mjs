@@ -124,3 +124,49 @@ test("exact source locations and revision graph distinguish checked, stale, cont
     assert.equal((await review([old, current])).current, null);
   } finally { await rm(tmp, { recursive: true, force: true }); }
 });
+
+test("the strict document option uses format readers, not extension or header alone", {
+  skip: process.platform === "win32", timeout: 60_000,
+}, async () => {
+  const tmp = await mkdtemp(join(tmpdir(), "ple-document-readback-"));
+  const task = { request: async ({ type, command }) => {
+    assert.equal(type, "exec");
+    try { return { exit_code: 0, output: (await exec("bash", ["-c", command], { cwd: tmp })).stdout }; }
+    catch (err) { return { exit_code: err.code, output: err.stdout }; }
+  } };
+  const verify = (path, format, independent = true) => inspectWorkspace(task, "task_verify_artifact", { path, format, independent });
+  try {
+    await writeFile(join(tmp, "actual.pdf"), literalPdf("Original synthetic verification sheet"));
+    await writeFile(join(tmp, "pretend.pdf"), "%PDF-1.4\nstartxref\n0\n%%EOF\n");
+    await writeFile(join(tmp, "not-json.json"), '{"qty": NaN}');
+    assert.equal((await verify("not-json.json", "json")).ok, false);
+    assert.equal((await verify("pretend.pdf", "pdf", false)).ok, true);
+    assert.equal((await verify("pretend.pdf", "pdf")).ok, false);
+    let pdfReader = true;
+    try { await exec("bash", ["-c", "command -v pdfinfo"]); } catch { pdfReader = false; }
+    const pdf = await verify("actual.pdf", "pdf");
+    assert.equal(pdf.ok, pdfReader, JSON.stringify(pdf));
+    if (pdfReader) assert.equal(pdf.readback.pages, 1);
+    else assert.equal(pdf.readback.available, false);
+    const cases = [
+      ["docx", "docx", "from docx import Document\nd=Document()\nd.add_paragraph('Synthetic memo')\nd.save('actual.docx')", "paragraphs"],
+      ["xlsx", "openpyxl", "from openpyxl import Workbook\nw=Workbook()\nw.active['A1']=12.3\nw.save('actual.xlsx')", "worksheets"],
+    ];
+    for (const [format, dependency, generator, count] of cases) {
+      let have = true;
+      try { await exec("python3", ["-c", "import " + dependency]); } catch { have = false; }
+      if (have) await exec("python3", ["-c", generator], { cwd: tmp });
+      else {
+        assert(!process.env.PLE_TEST_REQUIRE_DOC_READERS, `Missing ${dependency}`);
+        await exec("python3", ["-c",
+          "from zipfile import ZipFile\nimport sys\nwith ZipFile('actual.'+sys.argv[1],'w') as archive:\n archive.writestr('[Content_Types].xml','<Types/>')\n archive.writestr(sys.argv[2],'<root/>')",
+          format, format === "docx" ? "word/document.xml" : "xl/workbook.xml",
+        ], { cwd: tmp });
+      }
+      const readback = await verify(`actual.${format}`, format);
+      assert.equal(readback.ok, have, JSON.stringify(readback));
+      if (have) assert.equal(readback.readback[count], 1);
+      else assert.equal(readback.readback.available, false);
+    }
+  } finally { await rm(tmp, { recursive: true, force: true }); }
+});

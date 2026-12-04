@@ -36,6 +36,12 @@ and specified relationships. Explicitly request schema and EXPRESS checks
 where needed. If the task lacks IfcOpenShell, the independent check is
 unavailable, not a pass. A STEP header check alone makes no geometry claim.
 
+Use `independent: true` to require document readback for PDF, DOCX and XLSX.
+It checks page-tree access with Poppler, opens the main Word body with
+python-docx, and opens and samples each worksheet with OpenPyXL. The current
+task image must already provide the corresponding reader. It does not claim
+PDF appearance, Word pagination or recalculated spreadsheet formulas.
+
 `task_replay_generator` accepts the same checks for the new output, including
 an expected digest for a deterministic generator. It uses only explicitly
 copied inputs in a fresh working directory, not a separate filesystem sandbox.

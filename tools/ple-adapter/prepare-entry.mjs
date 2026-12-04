@@ -6,7 +6,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 export const DEFAULT_REVISION = "957f9e38e860a5553ce3bd590bca7bcd33861236";
 export const DEFAULT_MODEL = "google-cloud/gemini-4-neon";
 const root = new URL("./", import.meta.url);
-export const ENTRY_SOURCE_FILES = Object.freeze(["LICENSE", "NOTICE", "agent.mjs", "ifc-readback.py", "install.sh", "mutiny.mjs", "package.json", "package-lock.json", "protocol.mjs", "serve.mjs", "source-revisions.py", "workspace.mjs"]);
+export const ENTRY_SOURCE_FILES = Object.freeze(["LICENSE", "NOTICE", "agent.mjs", "deliverable-readers.py", "ifc-readback.py", "install.sh", "mutiny.mjs", "package.json", "package-lock.json", "protocol.mjs", "serve.mjs", "source-revisions.py", "workspace.mjs"]);
 
 /** Prepare a new standalone entry directory. Never copy task files, traces, grading code or secrets. */
 export async function prepareEntry({ output, mode, model = DEFAULT_MODEL, revision = DEFAULT_REVISION }) {

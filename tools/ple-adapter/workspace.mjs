@@ -43,6 +43,7 @@ const artifactChecks = {
   schema: { type: "string", enum: ["IFC4", "IFC4X3_ADD2"] },
   expectedSha256: { ...fingerprint, description: "Optional exact expected output SHA-256, including for generator replay" },
   ifcExpect,
+  independent: { type: "boolean", description: "Require an independent format reader for IFC/PDF/DOCX/XLSX. An unavailable reader fails the check." },
 };
 export const workspaceDefinitions = [
   spec("task_inventory", "List project sources with type and filename revision clues. A newer filename is not reviewed authority.", {
@@ -81,6 +82,7 @@ export const workspaceDefinitions = [
 // Paths are passed as JSON argv data. The helper does not import a grader or walk outside the requested project.
 const sourceRevisions = readFileSync(new URL("./source-revisions.py", import.meta.url), "utf8");
 const ifcReader = readFileSync(new URL("./ifc-readback.py", import.meta.url), "utf8");
+const documentReaders = readFileSync(new URL("./deliverable-readers.py", import.meta.url), "utf8");
 const helper = String.raw`
 import ast, hashlib, json, os, re, shutil, signal, subprocess, sys, tempfile, zipfile
 import xml.etree.ElementTree as ET
@@ -137,6 +139,9 @@ def inventory(root):
 
 def inspect(path, args):
     format, schema, expectation = args['format'], args.get('schema'), args.get('ifcExpect')
+    independent = args.get('independent') is True
+    if independent and format == 'ifc' and expectation is None:
+        expectation = {}
     if format not in FORMATS or (schema and (format != 'ifc' or schema not in ('IFC4','IFC4X3_ADD2'))) or (expectation is not None and format != 'ifc'):
         raise ValueError('Select a supported format and apply a schema only to IFC.')
     if any(p.casefold() in EXCLUDE or p == '..' for p in path.parts) or any(p.is_symlink() for p in [path, *path.parents]) or not path.is_file() or path.suffix.casefold() != '.' + format:
@@ -190,11 +195,18 @@ def inspect(path, args):
         if size > 16 * 1024 * 1024:
             raise ValueError('The text output is above its parser limit.')
         text = path.read_text(encoding='utf-8-sig')
-        if format == 'json': json.loads(text)
+        if format == 'json': json.loads(text, parse_constant=not_a_json_constant)
         if format == 'py': ast.parse(text)
         if format == 'svg':
             if '<!DOCTYPE' in text or ET.fromstring(text).tag not in ('svg','{http://www.w3.org/2000/svg}svg'):
                 raise ValueError('The output is not an ordinary SVG document.')
+    if independent and format in ('pdf', 'docx', 'xlsx'):
+        checked = independent_document(path, format)
+        with path.open('rb') as current:
+            if hashlib.file_digest(current, 'sha256').hexdigest() != digest:
+                raise ValueError('The artifact changed while being checked. No stable readback is available.')
+        evidence['readback'], evidence['ok'] = checked, checked['ok']
+        evidence['scope'] = 'Independent document readback of declared format, when available'
     return evidence
 
 def replay(args):
@@ -227,7 +239,7 @@ def replay(args):
             raise ValueError('The generator did not succeed in a fresh directory with only its named inputs.')
         return {'replayed':True, 'scopeOfIsolation':'fresh working directory, not a separate filesystem sandbox', 'inputCount':len(inputs)-1, 'output':args['output'], **inspect(project_file(root, args['output']),args)}
 
-` + "\n" + sourceRevisions + "\n" + ifcReader + "\n" + String.raw`
+` + "\n" + sourceRevisions + "\n" + ifcReader + "\n" + documentReaders + "\n" + String.raw`
 try:
     args = json.loads(sys.argv[2])
     if sys.argv[1] == 'inventory': result = inventory(project_file(Path.cwd(),args['root']))
@@ -255,6 +267,9 @@ export async function inspectWorkspace(task, name, args) {
   if ((action === "inspect" || action === "replay") && args.expectedSha256 !== undefined &&
       !/^sha256:[0-9a-f]{64}$/u.test(args.expectedSha256)) throw new Error("Provide the complete expected SHA-256.");
   if ((action === "inspect" || action === "replay") && args.ifcExpect !== undefined) validateIfcExpectation(args.ifcExpect);
+  if ((action === "inspect" || action === "replay") && args.independent !== undefined && typeof args.independent !== "boolean") {
+    throw new Error("Choose true or false to require independent readback.");
+  }
   if (action === "evidence" && args.locator !== undefined) validateLocator(args.locator);
   if (action === "review") {
     if (args.scope.length > 200 || !Array.isArray(args.candidates) || args.candidates.length < 1 || args.candidates.length > 10 ||
