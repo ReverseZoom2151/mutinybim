@@ -2,6 +2,7 @@ import {
   fittingFamilies,
   legalRunAngles,
   planOrthogonalLRoute,
+  reviewRouteSelection,
   type Command,
   type FittingFamily,
   type LegalRunAngles,
@@ -9,6 +10,7 @@ import {
   type RunAngleConstraintsInput,
   type RunDomain,
   type RunSize,
+  type RouteReviewInput,
   type SystemLinePattern,
   type SystemLineWeight,
 } from "@permitzip/bim-kernel";
@@ -129,6 +131,10 @@ function levelHeightMm(ctx: ScriptContext, levelId: string): number {
 }
 
 export const routes = {
+  /** Review the selected native graph without modifying it or assuming its open ends are faults. */
+  reviewSelection(ctx: ScriptContext, input: RouteReviewInput) {
+    return onWorking(ctx, "routes.reviewSelection", (model) => reviewRouteSelection(model, input, (id) => { ctx.model.get(id); }));
+  },
   /**
    * The fitting library routing places (the model's add-ons' families
    * included): each family's id, what it fits, its shapes and parameters, and
@@ -140,6 +146,9 @@ export const routes = {
   },
   /** Sizes as the kernel stores them. */
   rect: (width: Measure, height: Measure): RunSize => ({ shape: "rect", width: mm(width, "Width"), height: mm(height, "Height") }),
+  openRect: (width: Measure, height: Measure, wall: Measure): RunSize => ({
+    shape: "rect", width: mm(width, "Width"), height: mm(height, "Height"), openWallMm: mm(wall, "Wall thickness"),
+  }),
   round: (diameter: Measure): RunSize => ({ shape: "round", diameter: mm(diameter, "Diameter") }),
   oval: (width: Measure, height: Measure): RunSize => ({ shape: "oval", width: mm(width, "Width"), height: mm(height, "Height") }),
   pipe: (nominal: Measure, material: PipeMaterial): RunSize => ({ shape: "pipe", nominalMm: mm(nominal, "Nominal size"), material }),

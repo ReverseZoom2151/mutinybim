@@ -8,7 +8,7 @@ import { localBounds, partToWorld, resolveGeometry } from "../parts";
 import { placedGeometry, placedIntakePrimitives } from "../part-placed";
 import { mountedPositions } from "../part-mount";
 import { flexRings } from "../routing/flex";
-import { fittingBody, ringPoint, segmentRings, straightPiece, widthAxisFor, type Ring } from "../routing/fittings/geometry";
+import { fittingBody, openSectionTubes, ringPoint, segmentRings, straightPiece, widthAxisFor, type Ring } from "../routing/fittings/geometry";
 import { len3, p3, scale3, sub3, unit3 } from "../routing/geometry";
 import { drawnWidth } from "../routing/pipe/geometry";
 import { partViewCategory } from "../view-categories";
@@ -131,7 +131,7 @@ export function elementSolid(model: ModelState, el: BimElement, floorMm: number)
   switch (el.kind) {
     case "run_segment": {
       const z = levelElevation(model, el.levelId);
-      const category: ViewCategory = el.domain === "duct" ? "duct" : "pipe";
+      const category: ViewCategory = el.domain === "duct" ? "duct" : el.domain === "profile" ? "equipment" : "pipe";
       if (el.flex) {
         const rings = flexRings(el).map((r) => ({ ...r, center: lift(r.center, z) }));
         const pieces: Piece[] = [];
@@ -160,12 +160,16 @@ export function elementSolid(model: ModelState, el: BimElement, floorMm: number)
       const rings = el.domain === "duct" ? segmentRings(model.elements, el) : null;
       const end0 = rings ? { ...rings.start, center: s } : sizeRing(s, along, el.size);
       const end1 = rings ? { ...rings.end, center: e } : sizeRing(e, along, el.size);
-      const pieces = piece && piece.lengthMm <= 0 ? [] : [loft(end0, end1, true, true)];
+      const pieces = piece && piece.lengthMm <= 0 ? []
+        : el.domain === "profile" && el.size.shape === "rect" && el.size.openWallMm !== undefined
+          ? openSectionTubes([{ rings: [end0, end1], faceted: true }], el.size).flatMap(({ rings: [from, to] }) =>
+            from && to ? [loft(from, to, true, true)] : [])
+          : [loft(end0, end1, true, true)];
       return { owner: el.id, category, role: "mep", pieces, centerline: [[a, b]], sizeMm: sizeWidth(el.size) };
     }
     case "run_fitting": {
       const z = levelElevation(model, el.levelId);
-      const category: ViewCategory = el.domain === "duct" ? "duct_fitting" : "pipe";
+      const category: ViewCategory = el.domain === "duct" ? "duct_fitting" : el.domain === "profile" ? "equipment" : "pipe";
       const center = lift(el.position, z);
       const centerline = el.ports.map((port) => [lift(port.position, z), center] as const);
       const size = el.ports[0]?.size;
