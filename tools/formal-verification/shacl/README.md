@@ -3,7 +3,7 @@
 This opt-in exported-graph check uses
 [W3C SHACL Core](https://www.w3.org/TR/shacl/). It keeps STEP relationship
 instances as nodes, so two equal-looking fills do not disappear into one RDF
-edge. It provides one deliberately narrow profile, not an ifcOWL exporter or
+edge. It provides deliberately narrow profiles, not an ifcOWL exporter or
 a restriction on IFC tools generally.
 
 From the repo root after `npm ci`:
@@ -43,3 +43,26 @@ service to use this tool.
 The [fixture runner](../ifc/README.md#combined-interop-fixture-run) tests a
 normal exported door and rejects a missing fill, a duplicate fill, a host
 of the wrong class, and a model to which the profile has no applicable filler.
+
+## Duct network profile
+
+The opt-in `network` profile projects selected IFC4X3_ADD2 duct segments,
+unitary equipment, storeys, types, and distribution systems. It requires a
+duct and a unitary equipment occurrence in scope. Both kinds must be contained
+once by a storey. Unitary equipment must be assigned one unitary equipment
+type. A duct must be in exactly one distribution system in this profile.
+Ordinary IFC groups are not system membership. Equipment may be in several
+systems and its membership is not tested.
+
+```sh
+node --import tsx tools/formal-verification/shacl/export-graph.mts rooftop.ifc network > network.nt
+.venv-shacl/bin/python tools/formal-verification/shacl/check-graph.py network.nt --profile network
+node --import tsx tools/formal-verification/shacl/network-fixtures.mts .venv-shacl/bin/python proof-network-graph
+```
+
+The last command builds and exports the synthetic `rooftop-unit` example
+through the ordinary script and IFC export. It checks four ducts and one
+unitary equipment occurrence, then isolates three faults in otherwise intact
+files. A fourth control with no network in scope does not pass. The verifier
+saves the actual IFC and graph, findings, shape hashes, and an evidence packet.
+This is not a general IFC schema, placement, port, or network correctness check.
