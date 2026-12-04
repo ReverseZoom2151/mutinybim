@@ -1470,6 +1470,13 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
     topics: ["provenance", "storybook", "publicNote", "work note", "strictProvenance", "decision log"],
   },
   {
+    name: "documents.federationInspection",
+    summary: "Inspects bounded cross-source geometry from an exact milestone and supplied native snapshots. Measures supported native solid overlap and gaps, separates bounds-only candidates, and reports missing, linked and excluded coverage. It never certifies clearance or edits the sources.",
+    signature: "federationInspection(input: { readonly example: 'shifted-disciplines' } | { readonly milestone: unknown; readonly snapshots: readonly { readonly sourceId: string; readonly nativeJson: string }[]; readonly options: { readonly day: string; readonly mode: 'coordination' | 'planned' | 'observed'; readonly disciplines?: readonly string[]; readonly search: Measure } }): { readonly counts: { readonly candidates: number; readonly missing: number }; readonly coverage: readonly object[]; readonly candidates: readonly object[]; readonly clearanceEstablished: false }",
+    example: KIT_EXAMPLE_SOURCES["federated-clash-review"]!,
+    topics: ["federation", "geometry", "coverage", "clashes", "milestone", "coordination"],
+  },
+  {
     name: "documents.reviewDrawingBasis",
     summary: "Review shared-coordinate control residuals for one exact drawing receipt. This does not resolve source files, accept an alignment or edit the model.",
     signature: "reviewDrawingBasis(receipt: unknown, setup: unknown): { readonly ok: boolean; readonly message: string; readonly toleranceMm: number; readonly controls: readonly object[] }",

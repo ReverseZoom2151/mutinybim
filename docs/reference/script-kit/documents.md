@@ -67,6 +67,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`documents.renderSheet`](#documentsrendersheet): Queues a PNG image of one sheet (by id or sheet number) to be rasterized by the host and returned directly in bim_run_script's answer.
 - [`documents.renderView`](#documentsrenderview): Queues a PNG image of one view (by id or exact name) to be rasterized by the host and returned directly in bim_run_script's answer.
 - [`documents.exportModel`](#documentsexportmodel): Queues a high-detail 3D or BIM file export (`glb` glTF 2.0 binary with PBR materials, `obj` Wavefront OBJ, `stl` Binary STL, `ifc`, or any add-on export target) for the whole model, a single level (by id or name), or specific elements/parts/part types (by id or mark).
+- [`documents.federationInspection`](#documentsfederationinspection): Inspects bounded cross-source geometry from an exact milestone and supplied native snapshots.
 - [`documents.reviewDrawingBasis`](#documentsreviewdrawingbasis): Review shared-coordinate control residuals for one exact drawing receipt.
 - [`documents.reviewDrawingChange`](#documentsreviewdrawingchange): Compare two exact aligned drawing inputs and report changed vectors, affected native references and coverage.
 - [`documents.coordinatedOpenings`](#documentscoordinatedopenings): Reports current accepted openings from a supplied coordination register and its current exact inputs.
@@ -1804,6 +1805,42 @@ export default defineScript({
     const lv = building.level(ctx, { id: "L1", name: "Level 1", elevation: units.ft(0) });
     const w = building.walls(ctx, { level: lv, height: units.ft(10), thickness: units.in(6), points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(20), y: units.ft(0) }] });
     documents.exportModel(ctx, { format: "glb", scope: { elements: [w.element(1)] }, detail: "fine", fileName: "wall-export.glb" });
+  },
+});
+```
+
+</details>
+
+## documents.federationInspection
+
+Inspects bounded cross-source geometry from an exact milestone and supplied native snapshots. Measures supported native solid overlap and gaps, separates bounds-only candidates, and reports missing, linked and excluded coverage. It never certifies clearance or edits the sources.
+
+```ts
+federationInspection(input: { readonly example: 'shifted-disciplines' } | { readonly milestone: unknown; readonly snapshots: readonly { readonly sourceId: string; readonly nativeJson: string }[]; readonly options: { readonly day: string; readonly mode: 'coordination' | 'planned' | 'observed'; readonly disciplines?: readonly string[]; readonly search: Measure } }): { readonly counts: { readonly candidates: number; readonly missing: number }; readonly coverage: readonly object[]; readonly candidates: readonly object[]; readonly clearanceEstablished: false }
+```
+
+Topics: federation, geometry, coverage, clashes, milestone, coordination
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+import { defineScript, documents } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    // The sample authors and pins two independent models and deliberately omits the third source.
+    const report = documents.federationInspection({ example: "shifted-disciplines" });
+    ctx.report("Federated inspection evidence", report);
+    // This optional example sheet is local only. The inspection itself never edits a source.
+    const sheet = documents.sheet(ctx, { number: "Q-990", name: "Synthetic cross-source inspection", titleBlock: "ansi_b_mutinybim" });
+    ctx.edit({ type: "create_text_note", itemId: ctx.id("review-note"), ownerId: sheet, at: { x: 26, y: 40 }, width: 290,
+      textSize: 4, paragraphs: [{ runs: [{ text: `${report.counts.candidates} candidates. ${report.counts.missing} selected references without solids. No clearance established.` }] }] });
+    ctx.note({ publicNote: "Drafted a synthetic inspection note. The authored source snapshots were not changed." });
+    ctx.label("Inspect shifted discipline sources without certifying clearance");
   },
 });
 ```

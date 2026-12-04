@@ -3,7 +3,7 @@ import { isConstructionStage } from "../construction/members";
 import { extractExportScene, type ExportMaterial, type ExportMeshNode, type ExportMeshScene } from "../export/mesh-scene";
 import { writeGlb } from "../export/mesh-writers";
 import { constructionStageIdOf } from "../qto/group";
-import { asElementId, type ModelState } from "../types";
+import { asElementId, asRevision, readModelSettings, type ModelState } from "../types";
 import {
   federationAt, FederationError, isFederationDate, readFederationMilestone,
   type FederationActivity, type FederationMember, type FederationMilestone, type FederationSource, type FederationTimelineRow,
@@ -44,7 +44,20 @@ function readModel(input: FederationModelInput, source: FederationSource): Model
   return model;
 }
 
-const selectedFor = (row: FederationTimelineRow, mode: FederationFrameMode): boolean => mode === "coordination"
+const isRecord = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
+
+/** Read the native file only. The caller still verifies digest, model and revision. */
+export function readFederationSnapshot(bytes: Uint8Array): ModelState {
+  const raw: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+  if (!isRecord(raw) || typeof raw.modelId !== "string" || typeof raw.revision !== "number" ||
+      !Number.isSafeInteger(raw.revision) || raw.revision < 0 ||
+      !isRecord(raw.elements) || !isRecord(raw.settings) || !Array.isArray(raw.connections)) {
+    throw new FederationError("Choose a native .model.json snapshot, not an IFC, server store or schedule file.");
+  }
+  return { ...(raw as unknown as ModelState), revision: asRevision(raw.revision), settings: readModelSettings(raw.settings) };
+}
+
+export const federationMemberSelected = (row: FederationTimelineRow, mode: FederationFrameMode): boolean => mode === "coordination"
   || (mode === "planned" && (row.planned === "planned-in-progress" || row.planned === "planned-complete"))
   || (mode === "observed" && (row.observed === "in-progress" || row.observed === "complete"));
 
@@ -72,7 +85,7 @@ export function buildFederationFrame(candidate: FederationMilestone, day: string
   const rowBySource = new Map<string, FederationTimelineRow[]>();
   const rows = new Map<string, FederationFrameRow>();
   for (const row of timeline) {
-    if (!selectedFor(row, mode)) {
+    if (!federationMemberSelected(row, mode)) {
       rows.set(row.member.id, { ...row, geometry: "outside-date-filter", nodeIds: [] });
       continue;
     }

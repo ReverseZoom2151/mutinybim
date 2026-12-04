@@ -21,6 +21,9 @@ export interface KitExample {
 export const KIT_EXAMPLES_PATH = "packages/bim-script/examples";
 
 const ABOUT: readonly Omit<KitExample, "source">[] = [
+  { name: "federated-clash-review", title: "Federated discipline clash review",
+    builds: "Reads shifted native discipline models at a saved milestone. Reports a measured overlap, a measured gap, and explicit bounds-only and missing coverage.",
+    topics: ["federation", "clash", "coverage", "milestone", "discipline", "coordination"] },
   {
     name: "coordination-review",
     title: "Discipline handoff and clarification review",
