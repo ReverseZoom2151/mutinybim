@@ -151,6 +151,8 @@ export * from "./placement";
 export * from "./requirements";
 export * from "./balance";
 export * from "./spaces";
+export * from "./coordination/drawing-intake";
+export * from "./coordination/coordinate-setup";
 export * from "./surfaces";
 export * from "./blocks";
 export * from "./questions";
