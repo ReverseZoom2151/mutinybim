@@ -2,6 +2,8 @@
 
 Run the synthetic worked example with `npm run example -- budget-reconciliation`. It prints the reconciled report and saves no model. An assistant can load it with `bim_script_reference({ example: "budget-reconciliation" })` and run it with the existing script tool. There are no edits to apply.
 
+In the Showcase project (`npm run demo`), open General sheet **G-901, Budget and estimate review**. It shows standings and exact source rows derived by the same comparison, without publishing any amounts on the sheet. Use the script example for a full synthetic report.
+
 Prepare structured records for the two reports. Keep the approved original and the detailed export intact. Each structured record defines its own `id`, `revision`, `kind`, a common `scope`, and `lines`. Use `approved_budget` for the budget and `detail_estimate` for the estimate. The two scopes must explicitly agree on `projectId`, `scopeId`, `basis` and `currency`. Use the same amount basis, for example direct costs before tax and before contingency. The role of each report is separate from that common basis.
 
 For each additive line, supply a stable `category` and `line` key, a precise original `sourceLine` such as `Budget!B12:F12`, and an amount in whole currency minor units. One approved budget line can match many detailed object rows. Include their exact source rows and any available native `objectIds`. Don't pass spreadsheet subtotals as leaves or match two scopes by similar labels. This workflow does not parse a spreadsheet, verify that a named object still has the same geometry, or fetch prices from a model.
