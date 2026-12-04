@@ -18,8 +18,10 @@ import { ECHO_REPLY } from "./agents/builtin";
 import { checkReport, checkRunFolder } from "./check-run";
 import { RUN_USAGE, parseRequestSet, parseRunArgs, validFolderName, type BenchRequest } from "./plan";
 import { attributionLine, readerData, serveReader, writeReader } from "./reader";
+import { reproducibilityReport } from "./repro";
+import { digestFile, sha256Value, writeEvidenceJson } from "./run-evidence";
 import type { RunSummary } from "./run-one";
-import { DEFAULT_OUT, DEFAULT_REQUESTS, REPO_ROOT, readSummaries, runCommand } from "./runner";
+import { DEFAULT_OUT, DEFAULT_REQUESTS, REPO_ROOT, readSummaries, runCommand, versions } from "./runner";
 
 function say(line: string): void {
   process.stdout.write(`${line}\n`);
@@ -77,7 +79,7 @@ async function main(argv: readonly string[]): Promise<number> {
     for (const r of requests) say(`${r.id}\t${r.task}\t${r.model}${r.setup_script ? "+setup" : ""}\t${r.reference_script ? "ref" : "-"}\t${r.request.replace(/\s+/g, " ").slice(0, 100)}`);
     return 0;
   }
-  if (first === "report" || first === "read" || first === "selftest" || first === "check") {
+  if (first === "report" || first === "read" || first === "selftest" || first === "check" || first === "repro") {
     const dir = runDirOf(rest);
     if (!dir) {
       say(`Name a run that exists: npm run mutinybench -- ${first} <run-id> [--out <dir>]. Runs are under ${DEFAULT_OUT}.`);
@@ -86,6 +88,14 @@ async function main(argv: readonly string[]): Promise<number> {
     if (first === "report") {
       say(`Wrote ${writeReader(dir)}`);
       say(attributionLine(readerData(dir)));
+      return 0;
+    }
+    if (first === "repro") {
+      const report = reproducibilityReport(dir, { runtime_sha256: sha256Value(versions()),
+        lockfile_sha256: digestFile(path.join(REPO_ROOT, "package-lock.json")) });
+      writeEvidenceJson(path.join(dir, "reproducibility.json"), report);
+      const { planned, pass, fail, unchecked, incomplete, excluded } = report.totals;
+      say(`${planned} planned: ${pass} pass, ${fail} fail, ${unchecked} unchecked, ${incomplete} incomplete, ${excluded} excluded faults. See reproducibility.json.`);
       return 0;
     }
     if (first === "check") {
@@ -126,7 +136,7 @@ async function main(argv: readonly string[]): Promise<number> {
   }
   if (first === undefined || first === "--help" || first === "-h") {
     say(RUN_USAGE);
-    say("Other commands: report <run-id>, read <run-id> [--port N], selftest <run-id>, check <run-id> [--requests <file.jsonl>], list [--requests <file.jsonl>].");
+    say("Other commands: report <run-id>, read <run-id> [--port N], selftest <run-id>, check <run-id> [--requests <file.jsonl>], repro <run-id>, list [--requests <file.jsonl>].");
     return first === undefined ? 2 : 0;
   }
   const options = parseRunArgs(first === "run" ? rest : argv);

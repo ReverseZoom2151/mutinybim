@@ -17,7 +17,7 @@ import type { TraceEvent } from "./wire";
 
 type Event = Record<string, unknown>;
 
-function readEvents(file: string): TraceEvent[] {
+export function readEvents(file: string): TraceEvent[] {
   if (!existsSync(file)) return [];
   const out: TraceEvent[] = [];
   for (const line of readFileSync(file, "utf8").split("\n")) {

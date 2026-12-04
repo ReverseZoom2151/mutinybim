@@ -1,6 +1,5 @@
 import type { ModelState } from "@permitzip/bim-kernel";
 import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -9,6 +8,7 @@ import { DEFAULT_PROMPT_TEMPLATE } from "./command";
 import { classifyRun, parseRequestSet, planRuns, resumeProblems, runKeys, selectRequests, type BenchRequest, type RunIdentity, type RunKey, type RunOptions } from "./plan";
 import { writeReader } from "./reader";
 import { runFolder, runOne, type RunSummary } from "./run-one";
+import { digestFile, newRunEvidence, runPinChanges, sha256Bytes, sha256Value, validFixtureKey, writeEvidenceJson, type CasePins, type RunEvidence } from "./run-evidence";
 import { buildModel, servedTools } from "./session";
 
 /**
@@ -72,11 +72,12 @@ function packageVersion(dir: string): string {
 export function versions(): Record<string, unknown> {
   return {
     repo_commit: git(["rev-parse", "HEAD"]),
-    // Files changed outside the bench's own folder: the kernel and kit under test differ from the commit.
-    repo_dirty: git(["status", "--porcelain", "--", "packages", "services", "apps"]) !== "",
+    // Both product code and the on-demand harness are part of the execution pin.
+    repo_dirty: git(["status", "--porcelain", "--", "packages", "services", "apps", "tools/mutinybench", "package.json", "package-lock.json", "tsconfig.json"]) !== "",
     packages: {
       "@permitzip/bim-kernel": packageVersion("packages/bim-kernel"),
       "@permitzip/bim-script": packageVersion("packages/bim-script"),
+      "@permitzip/bim-script-runner": packageVersion("packages/bim-script-runner"),
       "@permitzip/bim-mcp": packageVersion("packages/bim-mcp"),
       "@permitzip/bim-first-party": packageVersion("packages/bim-first-party"),
       "@modelcontextprotocol/sdk": packageVersion("node_modules/@modelcontextprotocol/sdk"),
@@ -100,10 +101,7 @@ interface Manifest extends RunIdentity {
   readonly selected: readonly string[];
   /** Requests left out because this agent can't do them (the reference agent needs a reference script). */
   readonly not_applicable: readonly string[];
-}
-
-function sha256(text: string | Buffer): string {
-  return createHash("sha256").update(text).digest("hex");
+  readonly reproducibility?: RunEvidence;
 }
 
 function stamp(d: Date): string {
@@ -145,13 +143,17 @@ function flagWords(s: RunSummary): string {
 
 export async function runCommand(options: RunOptions, log: (line: string) => void = (line) => process.stdout.write(`${line}\n`)): Promise<number> {
   const requestsFile = path.resolve(options.requests ?? DEFAULT_REQUESTS);
-  const requestsText = readFileSync(requestsFile, "utf8");
-  const all = parseRequestSet(requestsText);
+  const requestBytes = readFileSync(requestsFile);
+  const all = parseRequestSet(new TextDecoder("utf-8", { fatal: true }).decode(requestBytes));
   const requestsDir = path.dirname(requestsFile);
 
   const builtin = options.agentCommand === null && BUILTIN_AGENTS.includes(options.agent);
   if (options.agentCommand === null && !builtin) {
     log(`"${options.agent}" isn't a built-in agent (${BUILTIN_AGENTS.join(", ")}). Give its command line with --agent-command.`);
+    return 2;
+  }
+  if (builtin && options.agentModel) {
+    log("Built-in controls do not use a model provider. Use --agent-model only with an external agent.");
     return 2;
   }
   const commandTemplate = options.agentCommand ?? builtinCommand(options.agent);
@@ -176,43 +178,117 @@ export async function runCommand(options: RunOptions, log: (line: string) => voi
   const identity: RunIdentity = {
     agent_name: options.agent,
     agent_command: commandTemplate,
-    request_set_sha256: sha256(requestsText),
+    request_set_sha256: sha256Bytes(requestBytes),
     repo_commit: String(v.repo_commit),
     time_limit_s: options.timeLimitS,
     approve: options.approve,
     prompt_template: promptTemplate,
   };
   const manifestPath = path.join(runDir, "manifest.json");
-  let createdAt = new Date().toISOString();
-  let earlier: Pick<Manifest, "selected" | "not_applicable" | "repeat"> = { selected: [], not_applicable: [], repeat: 0 };
+  let earlier: Manifest | null = null;
   if (existsSync(manifestPath)) {
     const saved = JSON.parse(readFileSync(manifestPath, "utf8")) as Manifest;
+    if (!saved.reproducibility) {
+      log(`Run ${runId} predates exact run pins. Its existing reader and checks still work. Use a new --run-id to start pinned runs.`);
+      return 2;
+    }
     const problems = resumeProblems(saved, identity);
     if (problems.length > 0) {
       log(`Run ${runId} was started with other settings, so these runs can't join it: ${problems.join("; ")}. Use another --run-id, or the same settings to resume.`);
       return 2;
     }
-    createdAt = saved.created_at;
-    earlier = { selected: saved.selected ?? [], not_applicable: saved.not_applicable ?? [], repeat: saved.repeat ?? 0 };
+    earlier = saved;
   }
   const served = await servedTools(REPO_ROOT, options.approve, path.join(runDir, "_models", "files"));
+  const toolDefinitions = served.tools.map((tool) => tool.definition);
+  const jobs = options.jobs ?? DEFAULT_JOBS;
+  let evidence = newRunEvidence({
+    repo_commit: identity.repo_commit,
+    source_status: /^[a-f0-9]{40,64}$/.test(identity.repo_commit) && v.repo_dirty === false ? "clean" : "changed_or_unknown",
+    lockfile_sha256: digestFile(path.join(REPO_ROOT, "package-lock.json")),
+    runtime_sha256: sha256Value(v),
+    tools_sha256: sha256Value(toolDefinitions),
+    instructions_sha256: sha256Bytes(served.instructions),
+    command_sha256: sha256Bytes(commandTemplate),
+    prompt_template_sha256: sha256Bytes(promptTemplate),
+    request_set_sha256: identity.request_set_sha256,
+    agent_name: options.agent,
+    agent_model: builtin ? "not_applicable" : options.agentModel ? { declared: options.agentModel } : "not_declared",
+    approve: options.approve,
+    jobs,
+    time_limit_s: options.timeLimitS,
+  });
+  if (earlier?.reproducibility) {
+    const saved = earlier.reproducibility;
+    const problems = runPinChanges(saved, evidence);
+    if (problems.length || evidence.pins.source_status !== "clean") {
+      log(`Run ${runId} can't be resumed with a different or unverified runtime (${problems.join(", ") || "source has local changes"}). Use a new --run-id.`);
+      return 2;
+    }
+    for (const [key, expected] of Object.entries(saved.fixtures)) {
+      if (!validFixtureKey(key)) throw new Error("The run manifest has an invalid fixture key.");
+      const fixture = path.join(modelsDir, `${key}.model.json`);
+      if (!existsSync(fixture) || expected !== digestFile(fixture)) {
+        log(`Run ${runId} has a missing or changed starting fixture (${key}). Restore the exact file or use a new --run-id.`);
+        return 2;
+      }
+    }
+    evidence = saved;
+  }
+  const toolFile = path.join(modelsDir, "tool-definitions.json");
+  if (earlier) {
+    if (!existsSync(toolFile) || sha256Value(JSON.parse(readFileSync(toolFile, "utf8"))) !== evidence.pins.tools_sha256) {
+      log(`Run ${runId} lost its exact tool definitions. Restore the original file or use a new --run-id.`);
+      return 2;
+    }
+  }
+  const cases = new Map(Object.entries(evidence.cases));
+  const planned = new Map(Object.entries(evidence.planned));
+  const sources = new Map<string, { readonly setup: Buffer | null; readonly reference: Buffer | null }>();
+  const sourceBytes = (file: unknown) => typeof file === "string" ? readFileSync(path.resolve(requestsDir, file)) : null;
+  for (const request of requests) {
+    const setup = sourceBytes(request.setup_script);
+    const reference = usesReference ? sourceBytes(request.reference_script) : null;
+    const fixtureKey = request.setup_script ? `${request.model}+setup-${request.id}` : request.model;
+    const pin: CasePins = { request_sha256: sha256Value(request), fixture_key: fixtureKey,
+      setup_source_sha256: setup && sha256Bytes(setup), reference_source_sha256: reference && sha256Bytes(reference) };
+    if (cases.has(request.id) && sha256Value(cases.get(request.id)) !== sha256Value(pin)) {
+      log(`Run ${runId} has changed request or script bytes for ${request.id}. Use a new --run-id.`);
+      return 2;
+    }
+    cases.set(request.id, pin);
+    planned.set(request.id, Math.max(options.repeat, planned.get(request.id) ?? 0));
+    sources.set(request.id, { setup, reference });
+  }
+  evidence = { ...evidence, cases: Object.fromEntries(cases), planned: Object.fromEntries(planned) };
   const manifest: Manifest = {
     schema: MANIFEST_SCHEMA,
     run_id: runId,
-    created_at: createdAt,
+    created_at: earlier?.created_at ?? new Date().toISOString(),
     updated_at: new Date().toISOString(),
     ...identity,
     agent_builtin: builtin,
     request_set: { file: path.relative(REPO_ROOT, requestsFile).split(path.sep).join("/"), sha256: identity.request_set_sha256, count: all.length },
     versions: v,
-    tools_served: served.tools.map((t) => ({ name: t.name, description_sha256: sha256(t.description) })),
+    tools_served: served.tools.map((t) => ({ name: t.name, description_sha256: sha256Bytes(t.description) })),
     server_instructions: served.instructions,
     // A run folder can be added to: these cover every invocation so far.
-    repeat: Math.max(options.repeat, earlier.repeat),
-    selected: all.map((r) => r.id).filter((id) => earlier.selected.includes(id) || requests.some((r) => r.id === id)),
-    not_applicable: all.map((r) => r.id).filter((id) => earlier.not_applicable.includes(id) || notApplicable.includes(id)),
+    repeat: Math.max(options.repeat, earlier?.repeat ?? 0),
+    selected: all.map((r) => r.id).filter((id) => earlier?.selected.includes(id) || requests.some((r) => r.id === id)),
+    not_applicable: all.map((r) => r.id).filter((id) => earlier?.not_applicable.includes(id) || notApplicable.includes(id)),
   };
-  writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
+  const writeManifest = () => writeEvidenceJson(manifestPath, { ...manifest, reproducibility: evidence });
+  if (!earlier) writeEvidenceJson(toolFile, toolDefinitions);
+  for (const [id, input] of sources) {
+    for (const kind of ["setup", "reference"] as const) {
+      const bytes = input[kind];
+      if (!bytes) continue;
+      const file = path.join(modelsDir, `${kind}-${id}.ts`);
+      if (!existsSync(file)) writeFileSync(file, bytes, { flag: "wx" });
+      if (digestFile(file) !== sha256Bytes(bytes)) throw new Error(`The captured ${kind} source for ${id} changed. Restore it or use a new --run-id.`);
+    }
+  }
+  writeManifest();
 
   const stateOf = (key: RunKey) => {
     const dir = runFolder(runDir, key.requestId, key.rep);
@@ -229,7 +305,6 @@ export async function runCommand(options: RunOptions, log: (line: string) => voi
   const plan = planRuns(runKeys(requests, options.repeat), stateOf);
   const todo = plan.filter((p) => p.action !== "skip");
   // Two at a time by default: at 3 and more on Windows, script-runner processes stopped starting (0xC0000142); see README.md.
-  const jobs = options.jobs ?? DEFAULT_JOBS;
   log(`MutinyBench run ${runId}: agent ${options.agent}, ${requests.length} requests x ${options.repeat}, ${todo.length} to run (${plan.length - todo.length} finished already, ${plan.filter((p) => p.action === "restart").length} restarted from clean), ${jobs} at a time, ${options.timeLimitS} s each.`);
   if (notApplicable.length > 0) log(`Left out (no reference script): ${notApplicable.join(", ")}`);
   log(`Folder: ${runDir}`);
@@ -242,10 +317,16 @@ export async function runCommand(options: RunOptions, log: (line: string) => voi
     if (!text) {
       text = (async () => {
         const file = path.join(modelsDir, `${key}.model.json`);
-        if (existsSync(file)) return readFileSync(file, "utf8");
-        const setup = request.setup_script ? readFileSync(path.join(requestsDir, request.setup_script), "utf8") : null;
+        if (existsSync(file)) {
+          const bytes = readFileSync(file);
+          if (!Object.hasOwn(evidence.fixtures, key) || evidence.fixtures[key] !== sha256Bytes(bytes)) throw new Error("The existing starting model is not the pinned fixture.");
+          return bytes.toString("utf8");
+        }
+        const setup = sources.get(request.id)?.setup?.toString("utf8") ?? null;
         const json = JSON.stringify(await buildModel(request.model, setup, REPO_ROOT, path.join(modelsDir, "files")));
-        writeFileSync(file, json);
+        writeFileSync(file, json, { flag: "wx" });
+        evidence = { ...evidence, fixtures: { ...evidence.fixtures, [key]: sha256Bytes(json) } };
+        writeManifest();
         return json;
       })();
       built.set(key, text);
@@ -262,6 +343,10 @@ export async function runCommand(options: RunOptions, log: (line: string) => voi
       const item = todo[next++];
       if (!item) return;
       const request = byId.get(item.key.requestId) as BenchRequest;
+      const pin = cases.get(request.id)!;
+      let fixtureHash: string | null = null;
+      const reference = sources.get(request.id)?.reference;
+      const referenceFile = path.join(modelsDir, `reference-${request.id}.ts`);
       const summary = await runOne({
         runId,
         runDir,
@@ -273,10 +358,15 @@ export async function runCommand(options: RunOptions, log: (line: string) => voi
         timeLimitS: options.timeLimitS,
         approve: options.approve,
         repoRoot: REPO_ROOT,
-        model: async () => JSON.parse(await modelText(request)) as ModelState,
+        model: async () => {
+          const bytes = await modelText(request);
+          fixtureHash = sha256Bytes(bytes);
+          return JSON.parse(bytes) as ModelState;
+        },
+        evidence: { identity_sha256: evidence.identity_sha256, case: pin, fixtureSha256: () => fixtureHash },
         stdioCommand,
-        ...(usesReference && request.reference_script
-          ? { extraEnv: { MUTINYBENCH_REFERENCE_SCRIPT: path.join(requestsDir, request.reference_script), ...(request.reference_preview_only === true ? { MUTINYBENCH_REFERENCE_PREVIEW_ONLY: "1" } : {}) } }
+        ...(reference
+          ? { extraEnv: { MUTINYBENCH_REFERENCE_SCRIPT: referenceFile, ...(request.reference_preview_only === true ? { MUTINYBENCH_REFERENCE_PREVIEW_ONLY: "1" } : {}) } }
           : {}),
       });
       log(`[${++done}/${todo.length}] ${request.id} #${item.key.rep} ${(summary.wall_ms / 1000).toFixed(1)} s: ${flagWords(summary)}`);

@@ -160,6 +160,7 @@ export function resumeProblems(saved: RunIdentity, now: RunIdentity): string[] {
 export interface RunOptions {
   readonly agent: string;
   readonly agentCommand: string | null;
+  readonly agentModel?: string | null;
   readonly only: readonly string[];
   readonly task: readonly string[];
   readonly repeat: number;
@@ -174,7 +175,7 @@ export interface RunOptions {
 
 export const RUN_USAGE =
   "usage: npm run mutinybench -- [run] --agent <noop|echo|reference|reference-stdio|name> [--agent-command '<shell command with {placeholders}>'] " +
-  "[--only <id,id>] [--task <task,task>] [--repeat N] [--jobs N] [--time-limit <seconds>] [--run-id <id>] [--out <dir>] [--requests <file.jsonl>] [--approve auto|ask] [--prompt-template <file>]";
+  "[--agent-model <declared-model-id>] [--only <id,id>] [--task <task,task>] [--repeat N] [--jobs N] [--time-limit <seconds>] [--run-id <id>] [--out <dir>] [--requests <file.jsonl>] [--approve auto|ask] [--prompt-template <file>]";
 
 function list(value: string): string[] {
   return value.split(",").map((s) => s.trim()).filter(Boolean);
@@ -184,6 +185,7 @@ function list(value: string): string[] {
 export function parseRunArgs(argv: readonly string[]): RunOptions | { readonly error: string } {
   let agent: string | null = null;
   let agentCommand: string | null = null;
+  let agentModel: string | null = null;
   const only: string[] = [];
   const task: string[] = [];
   let repeat = 1;
@@ -209,6 +211,11 @@ export function parseRunArgs(argv: readonly string[]): RunOptions | { readonly e
       };
       if (arg === "--agent") agent = value();
       else if (arg === "--agent-command") agentCommand = value();
+      else if (arg === "--agent-model") {
+        const model = value();
+        if (!/^[\w.:-][\w.:/-]{0,199}$/.test(model)) throw new Error("--agent-model must be a model ID, not options, a label, or credentials.");
+        agentModel = model;
+      }
       else if (arg === "--only") only.push(...list(value()));
       else if (arg === "--task") task.push(...list(value()));
       else if (arg === "--repeat") repeat = whole("--repeat", value(), 1);
@@ -231,5 +238,5 @@ export function parseRunArgs(argv: readonly string[]): RunOptions | { readonly e
   } catch (err) {
     return { error: `${err instanceof Error ? err.message : String(err)} ${RUN_USAGE}` };
   }
-  return { agent: agent as string, agentCommand, only, task, repeat, jobs, timeLimitS, runId, out, requests, approve, promptTemplateFile };
+  return { agent: agent as string, agentCommand, agentModel, only, task, repeat, jobs, timeLimitS, runId, out, requests, approve, promptTemplateFile };
 }

@@ -13,6 +13,49 @@ with what a person read. **It has no score, no aggregate number and no
 leaderboard, and it gates nothing.** It runs on demand. It is not part of CI,
 and `npm test` runs only its small unit tests.
 
+## Re-open exact repetitions
+
+Run the same independent synthetic case several times without a model provider:
+
+```bash
+npm run mutinybench -- --requests tools/mutinybench/requests/native-outcome-examples.jsonl --only NATIVE-01 --agent reference --repeat 3 --jobs 1 --run-id pinned-example
+npm run mutinybench -- repro pinned-example
+```
+
+The manifest pins the Mutiny commit and source status, dependency lockfile,
+Node/platform and package versions, exact initially offered MCP tool
+definitions and instructions, request set, agent command and prompt template,
+approval mode, job count and deadline. It records planned repetitions by
+request. Each trial pins the exact starting model bytes, the selected setup or
+reference sources, the prompt it actually received, trace, summary and saved
+result. Source scripts supplied to a built-in run and the initial tool
+definitions are stored next to the pinned model snapshots. Opt-in tool calls
+and later tool listings remain visible in each trace.
+
+On resume with the same run ID, changed configuration or snapshot bytes are
+refused before adding repetitions. A locally changed source tree can still
+produce diagnostic traces, but their results are not called reproducible.
+Older run folders remain readable and checkable. Start a new run ID rather
+than mixing an older unpinned folder with new evidence.
+
+`repro` re-opens the files and reruns the original checks with the matching
+checker runtime. It writes deterministic `reproducibility.json`, with each
+repetition individually visible. An unchecked assertion, missing repetition,
+missing pin or changed file does not count as a pass. A known host/provider
+start failure and an explicit invalid result returned by the product runtime
+are separate. The latter is a recorded boundary failure, not a root-cause
+diagnosis. A successful outcome after a runtime fault stays visible as a pass
+with that fault attached. A run prevented by a fault is not labelled an
+agent failure. This report does not gate CI or produce a benchmark ranking.
+
+An external agent can declare `--agent-model <model-id>`. A corresponding
+model ID has to appear in the agent's reported usage to count those outcomes
+as comparable. This is a reported ID, not provider-grade attestation.
+Built-in controls do not use a model provider. Do not put credentials in any
+option, command line or prompt. Keep run folders and reports private where
+request or artifact IDs identify private data. File digests check consistency
+within this local archive, not authorship or authorization.
+
 ## Verify requested output files
 
 For a synthetic request with file deliverables, add an `artifact_expectations`

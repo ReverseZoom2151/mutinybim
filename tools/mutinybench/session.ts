@@ -149,6 +149,7 @@ async function withLocalClient<T>(options: SessionOptions, work: (client: Client
 export interface ServedTool {
   readonly name: string;
   readonly description: string;
+  readonly definition: unknown;
 }
 
 /** The default tool list an agent gets from this server, and the server's instructions. */
@@ -156,7 +157,7 @@ export async function servedTools(repoRoot: string, approve: "auto" | "ask", fil
   const model: ModelState = { modelId: "probe", revision: 0 as ModelState["revision"], elements: {}, connections: [], settings: DEFAULT_SETTINGS };
   return withLocalClient({ model, repoRoot, approve, filesDir }, async (client) => {
     const listed = await client.listTools();
-    return { tools: listed.tools.map((t) => ({ name: t.name, description: t.description ?? "" })), instructions: client.getInstructions() ?? "" };
+    return { tools: listed.tools.map((t) => ({ name: t.name, description: t.description ?? "", definition: t })), instructions: client.getInstructions() ?? "" };
   });
 }
 
