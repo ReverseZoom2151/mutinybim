@@ -123,7 +123,7 @@ interface Occurrence {
   readonly type: string;
 }
 
-export function checkIfcIntegrity(bytes: Uint8Array) {
+export function inspectIfcIntegrity(bytes: Uint8Array) {
   if (bytes.byteLength > INPUT_LIMIT) throw new Error("IFC file exceeds 32 MiB");
   const source = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
   const records = preflight(source);
@@ -156,7 +156,7 @@ export function checkIfcIntegrity(bytes: Uint8Array) {
     .sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
     .map(([globalId, occurrences]) => ({ globalId, occurrences: occurrences.sort((a, b) => a.stepId - b.stepId) }));
   const missingStepTargets = danglingReferences(file);
-  return {
+  const report = {
     format: "mutiny-formal-ifc-integrity/1",
     schema: SCHEMA,
     ifcSha256: createHash("sha256").update(bytes).digest("hex"),
@@ -167,6 +167,11 @@ export function checkIfcIntegrity(bytes: Uint8Array) {
     missingStepTargets,
     pass: !invalidGlobalIds.length && !duplicateGlobalIds.length && !missingStepTargets.length,
   };
+  return { file, report };
+}
+
+export function checkIfcIntegrity(bytes: Uint8Array) {
+  return inspectIfcIntegrity(bytes).report;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
