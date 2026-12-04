@@ -1,0 +1,46 @@
+@prefix mb: <urn:mutinybim:formal:ifc:> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+
+mb:NetworkCoverage a sh:NodeShape ;
+    sh:targetNode mb:delivery ;
+    sh:property mb:NetworkDucts, mb:NetworkEquipment .
+
+mb:NetworkDucts a sh:PropertyShape ;
+    sh:path mb:duct ; sh:minCount 1 ; sh:class mb:Duct .
+
+mb:NetworkEquipment a sh:PropertyShape ;
+    sh:path mb:equipment ; sh:minCount 1 ; sh:class mb:Equipment .
+
+mb:StoreyContainment a sh:NodeShape ;
+    sh:targetClass mb:Duct, mb:Equipment ;
+    sh:property mb:ContainedBy .
+
+mb:ContainedBy a sh:PropertyShape ;
+    sh:path [ sh:inversePath mb:contained ] ;
+    sh:minCount 1 ; sh:maxCount 1 ; sh:class mb:Containment ;
+    sh:property mb:ContainingStorey .
+
+mb:ContainingStorey a sh:PropertyShape ;
+    sh:path mb:storey ; sh:minCount 1 ; sh:maxCount 1 ; sh:class mb:Storey .
+
+mb:EquipmentTyping a sh:NodeShape ;
+    sh:targetClass mb:Equipment ; sh:property mb:TypedBy .
+
+mb:TypedBy a sh:PropertyShape ;
+    sh:path [ sh:inversePath mb:typed ] ;
+    sh:minCount 1 ; sh:maxCount 1 ; sh:class mb:Typing ;
+    sh:property mb:RequiredEquipmentType .
+
+mb:RequiredEquipmentType a sh:PropertyShape ;
+    sh:path mb:type ; sh:minCount 1 ; sh:maxCount 1 ; sh:class mb:EquipmentType .
+
+mb:DuctMembership a sh:NodeShape ;
+    sh:targetClass mb:Duct ; sh:property mb:MemberOf .
+
+mb:MemberOf a sh:PropertyShape ;
+    sh:path [ sh:inversePath mb:member ] ;
+    sh:minCount 1 ; sh:maxCount 1 ; sh:class mb:Membership ;
+    sh:property mb:RequiredDistributionSystem .
+
+mb:RequiredDistributionSystem a sh:PropertyShape ;
+    sh:path mb:system ; sh:minCount 1 ; sh:maxCount 1 ; sh:class mb:DistributionSystem .

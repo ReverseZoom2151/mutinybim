@@ -8,9 +8,13 @@ from pathlib import Path
 import sys
 
 INPUT_LIMIT = 32 * 1024 * 1024
+PROFILES = {
+    "wall-hosted": ("wall-hosted-fillers.ttl", "wall-hosted door/window profile, IFC4X3_ADD2 graph"),
+    "network": ("duct-network.ttl", "duct and unitary equipment profile, IFC4X3_ADD2 graph"),
+}
 
 
-def check_graph(path):
+def check_graph(path, profile="wall-hosted"):
     # This optional, external developer tool is never imported by the app.
     from pyshacl import validate
     from rdflib import Graph, RDF, SH, URIRef
@@ -18,7 +22,8 @@ def check_graph(path):
     if path.stat().st_size > INPUT_LIMIT:
         raise ValueError("graph exceeds 32 MiB")
     data_bytes = path.read_bytes()
-    shapes_bytes = Path(__file__).with_name("wall-hosted-fillers.ttl").read_bytes()
+    shapes_name, scope = PROFILES[profile]
+    shapes_bytes = Path(__file__).with_name(shapes_name).read_bytes()
     data = Graph().parse(data=data_bytes, format="nt")
     shapes = Graph().parse(data=shapes_bytes, format="turtle")
     pass_, report, _ = validate(data, shacl_graph=shapes, inference="none", do_owl_imports=False,
@@ -42,7 +47,7 @@ def check_graph(path):
     if pass_ == bool(details):
         raise ValueError("SHACL result and returned violations do not agree")
     return {
-        "format": "mutiny-formal-shacl/1", "scope": "wall-hosted door/window profile, IFC4X3_ADD2 graph",
+        "format": "mutiny-formal-shacl/1", "scope": scope,
         "tool": {"name": "pySHACL", "version": version("pyshacl")},
         "graphSha256": hashlib.sha256(data_bytes).hexdigest(),
         "shapesSha256": hashlib.sha256(shapes_bytes).hexdigest(),
@@ -53,8 +58,10 @@ def check_graph(path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("graph", type=Path)
+    parser.add_argument("--profile", choices=PROFILES, default="wall-hosted")
+    args = parser.parse_args()
     try:
-        result = check_graph(parser.parse_args().graph)
+        result = check_graph(args.graph, args.profile)
         print(json.dumps(result, indent=2))
         return 0 if result["pass"] else 1
     except Exception as error:
