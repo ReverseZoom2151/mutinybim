@@ -41,3 +41,26 @@ node tools/formal-verification/geometry/verify.mjs /path/to/geometry-evidence
 The default command runs the oracle tests, compares actual kernel signed-area and clipping primitives, and checks the Lean theorem. It emits `geometry-evidence.json` with source revision, scopes and output hashes for the parent verification report. It does not need test packages installed. It requires the retained geometry sources to be committed so the packet's revision identifies them.
 
 Optional flags `--rectangle /path/to/rectangular-checkout` and `--diagonal /path/to/diagonal-checkout` exercise the real `floorRoomCoverage` function on review branches that have it. Run `npm ci` in those checkouts first. The review runs used [rectangular coverage](https://github.com/permitzip/mutinybim/pull/383) at `856154e5` and [diagonal coverage](https://github.com/ReverseZoom2151/mutinybim/pull/46) at `cce2bde6`. The latter was tested on a concave slab with a hole, a fractional crossing, separate diagonals, and the rectangular control. Rooms with their own holes are checked by the reference only. The optional JSON outputs pin the actual checkout revisions and state the floating-point comparison tolerance. Main's primitive comparisons don't claim that the full room-coverage feature is part of that checkout.
+
+## Exact orientation and closed segment intersection (#52)
+
+`segment-reference.mjs` exposes two more off-path predicates using the same rational arithmetic. Give every point as `[x, y]` in a common coordinate system. Coordinates may be safe integer numbers or exact decimal or fraction strings. Inexact numeric decimals and malformed points are rejected.
+
+- `orientation(a, b, c)` returns `1` for left, `-1` for right, and `0` for a collinear point or a zero-length first edge.
+- `segmentIntersection(a, b, c, d)` returns `disjoint`, `touch`, `cross`, or `overlap`. Both segments include their endpoints, and a zero-length segment is a point. Contact coordinates are reduced rational strings. An overlap is returned in a canonical order that does not change if the endpoints or the segments are swapped.
+
+For example, `segmentIntersection([0, 0], [3, 3], [0, 3], [3, 0])` returns `{ kind: "cross", at: ["3/2", "3/2"] }`.
+
+Run the reference checks from the repository root:
+
+```sh
+node --test tools/formal-verification/geometry/segment-reference.test.mjs
+```
+
+With the normal `npm ci` dependencies installed, compare with the kernel's vector cross product and drafting-line intersections:
+
+```sh
+node --import tsx --test tools/formal-verification/geometry/segment-kernel-conformance.test.mjs
+```
+
+The comparison checks ordinary crossings and endpoint hits for agreement. It also exposes two boundaries of that agreement: a near-collinear orientation whose floating-point determinant rounds to zero, and cases where drafting intentionally excludes collinear overlap or a very shallow crossing. The reference does not snap, pad, or apply a drafting tolerance. It checks planar input coordinates only, not arcs, 3D geometry, or the physical accuracy of a model. No kernel behavior changes.
