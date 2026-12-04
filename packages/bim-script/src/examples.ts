@@ -28,10 +28,22 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["quantities", "takeoff", "handoff", "PDF", "reference measurement", "review"],
   },
   {
+    name: "bulk-group-review",
+    title: "Bulk group review",
+    builds: "Draws three walls in different groups and previews the one eligible group assignment without applying it. One wall is locked, one is already in the target group, and the level is incompatible.",
+    topics: ["group", "selection", "bulk edit", "lock", "partial"],
+  },
+  {
     name: "small-office",
     title: "Small office",
     builds: "Two floors of a 40 x 30 ft office: exterior and interior walls, doors and windows, rooms found from the walls (open office, conference, office), and a plan of each floor on its own sheet.",
     topics: ["office", "walls", "rooms", "doors", "windows", "levels", "sheets", "floor plan", "architecture"],
+  },
+  {
+    name: "door-schedule-handing",
+    title: "Door schedule handing",
+    builds: "A synthetic door and editable Architecture handing field on A-103. Reads the field before and after a door hinge edit, or verifies D102 on the Showcase Door Schedule.",
+    topics: ["architecture", "door schedule", "handing", "add-on field", "sheets"],
   },
   {
     name: "rooftop-unit",
