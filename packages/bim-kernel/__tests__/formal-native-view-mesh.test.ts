@@ -1,6 +1,7 @@
 /** @jest-environment node */
-import { DEFAULT_SETTINGS, asRevision, buildViewScene, type Vec2 } from "../src";
-import { exportObj } from "../src/formats";
+import { readGltf } from "@permitzip/bim-geometry";
+import { DEFAULT_SETTINGS, asElementId, asRevision, buildViewScene, type Vec2 } from "../src";
+import { exportGlb, exportObj } from "../src/formats";
 import { Log } from "./a13a-fixtures";
 
 type Point3 = readonly [number, number, number];
@@ -128,8 +129,31 @@ test("the native section honors an authored wall's nonzero placement level", () 
   sameBounds(sectionBounds(specimen(2400), 5600), [600, 2400, 800, 5100]);
 });
 
-test.failing("the OBJ and native section should agree on a nonzero wall placement level", () => {
+test("OBJ and GLB preserve the native section's nonzero wall placement level", () => {
   const base = specimen(2400);
-  const hits = planeHits(objTriangles(base), 0, 3500).map(([, y, z]) => ({ x: y - 100, y: z }));
+  const m = new Log(base);
+  m.ok({ type: "set_project_origin", mode: "relocate_project", shared: { eastWest: 20000, northSouth: -25000, elevation: 7000 } });
+  const obj = (model: typeof base) => exportObj(model, { kind: "model" }, { unit: "mm", upAxis: "z", centerAtOrigin: false }).bytes;
+  const bytes = obj(base);
+  // Exports are in the model frame, not translated into shared site space.
+  expect(new TextDecoder().decode(obj(m.head))).toBe(new TextDecoder().decode(bytes));
+  const hits = planeHits(readObjTriangles(bytes), 0, 3500).map(([, y, z]) => ({ x: y - 100, y: z }));
   sameBounds(bounds(hits), sectionBounds(base, 5600));
+  const scope = { kind: "level", levelId: asElementId("test-level") } as const;
+  const glb = readGltf(exportGlb(base, scope, { centerAtOrigin: false }).bytes, { mmPerUnit: 1000, upAxis: "y" });
+  sameBounds([glb.bounds.min[1], glb.bounds.min[2], glb.bounds.max[1], glb.bounds.max[2]], [700, 2400, 900, 5100]);
+  expect(Math.abs(glb.bounds.min[0] - 1200)).toBeLessThanOrEqual(TOLERANCE_MM);
+  expect(Math.abs(glb.bounds.max[0] - 6000)).toBeLessThanOrEqual(TOLERANCE_MM);
+});
+
+test("a run with its own level stays at level plus its authored offset exactly once", () => {
+  const m = new Log(specimen(2400));
+  m.ok({ type: "route_run", idPrefix: "duct", levelId: "test-level", domain: "duct", elevationMm: 600,
+    system: { id: "supply", kind: "supply_air", name: "Supply" }, size: { shape: "round", diameter: 300 },
+    points: [{ x: 1200, y: 2000 }, { x: 6000, y: 2000 }] });
+  const run = Object.values(m.head.elements).find((element) => element.kind === "run_segment");
+  if (!run) throw new Error("fixture route did not save its run segment");
+  const mesh = exportObj(m.head, { kind: "elements", ids: [run.id] }, { unit: "mm", upAxis: "z", centerAtOrigin: false });
+  const hits = planeHits(readObjTriangles(mesh.bytes), 0, 3500).map(([, y, z]) => ({ x: y, y: z }));
+  sameBounds(bounds(hits), [1850, 2850, 2150, 3150]);
 });
