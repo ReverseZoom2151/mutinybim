@@ -44,6 +44,7 @@ export function attachTask(socket, run) {
   }
   const task = {
     signal: abort.signal,
+    observedContext: observed.context,
     modelStarted: observed.modelStarted,
     modelEnded: observed.modelEnded,
     toolObserved: observed.tool,

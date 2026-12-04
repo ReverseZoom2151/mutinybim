@@ -117,12 +117,14 @@ test("both entries send identical model context and use real WebSocket result/us
       assert.equal(observed.usage.input.reported, 1);
       assert.equal(observed.usage.cached.reported, 0);
       assert.equal(observed.tools.task_write_text.ok, 1);
+      assert.match(observed.context.initialMessages, /^sha256:[a-f0-9]{64}$/u);
       assert.match(source[1].messages.at(-1).content, /"ok":true/u);
-      observations.push(source);
+      observations.push({ source, context: observed.context });
     } finally { client.close(); await new Promise((resolve) => server.close(resolve)); }
   }
-  assert.deepEqual(observations[0][0].messages, observations[1][0].messages);
-  assert.deepEqual(observations[1][0].names, [...observations[0][0].names, "mutiny_mock"]);
+  assert.deepEqual(observations[0].source[0].messages, observations[1].source[0].messages);
+  assert.deepEqual(observations[1].source[0].names, [...observations[0].source[0].names, "mutiny_mock"]);
+  assert.deepEqual(observations[0].context, observations[1].context);
 });
 
 test("streams model results and reports tokens without treating cancelled or clipped deltas as finished", async () => {

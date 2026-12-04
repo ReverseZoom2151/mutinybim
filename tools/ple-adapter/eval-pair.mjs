@@ -128,7 +128,9 @@ async function officialPreflight(cwd, env, plan) {
 }
 
 /** Run independently in separate directories and stop rather than pairing drifted results. */
-export async function executePair({ planPath, organizer, baseline, mutiny, envPath, output, ratesPath, execute = official, preflight = officialPreflight }) {
+export async function executePair({ planPath, organizer, baseline, mutiny, envPath, output, ratesPath, armOrder = arms, execute = official, preflight = officialPreflight }) {
+  requireThat(Array.isArray(armOrder) && armOrder.length === 2 && armOrder.includes("baseline") && armOrder.includes("mutiny"),
+    "A paired run needs exactly one start for each arm.");
   const planned = JSON.parse(await readFile(planPath, "utf8"));
   const { plan, roots } = await inspectPair({ organizer, baseline, mutiny, mode: planned.mode, judge: planned.judge });
   requireThat(JSON.stringify(planned) === JSON.stringify(plan), "The planned sources or settings changed. Make a new pair plan before running.");
@@ -148,8 +150,8 @@ export async function executePair({ planPath, organizer, baseline, mutiny, envPa
   ratesFor(rateCard, plan.model);
   await mkdir(out, { mode: 0o700 });
   const environmentBytes = digest(await readFile(env));
-  const results = [];
-  for (const arm of arms) {
+  const results = new Map();
+  for (const arm of armOrder) {
     const current = await inspectPair({ organizer, baseline, mutiny, mode: plan.mode, judge: plan.judge });
     requireThat(JSON.stringify(current.plan) === JSON.stringify(plan), "An entry or the organizer changed between planned runs.");
     requireThat(digest(await readFile(env)) === environmentBytes, "The private evaluator settings changed between planned runs.");
@@ -169,16 +171,17 @@ export async function executePair({ planPath, organizer, baseline, mutiny, envPa
       exportRecord.harness?.name === result.submission && exportRecord.harness?.model_api === plan.model &&
       /^[0-9a-f]{64}$/u.test(exportRecord.dev_set ?? ""), "The organizer export receipt does not identify this exact clean entry.");
     const diagnostics = await collectRunDiagnostics(summaryPath, result);
-    results.push({ result, diagnostics, organizerExit, digest: digest(bytes), exportDigest: digest(exportBytes), organizerDevSet: exportRecord.dev_set });
+    results.set(arm, { result, diagnostics, organizerExit, digest: digest(bytes), exportDigest: digest(exportBytes), organizerDevSet: exportRecord.dev_set });
   }
-  requireThat(results[0].organizerDevSet === results[1].organizerDevSet, "The organizer export receipts used different cohort specs.");
-  const comparison = { ...compareRuns(results[0].result, results[1].result, rateCard,
-    { baseline: results[0].diagnostics, mutiny: results[1].diagnostics }), plan,
-    organizerDevSet: results[0].organizerDevSet,
-    organizerExit: { baseline: results[0].organizerExit, mutiny: results[1].organizerExit },
+  const a = results.get("baseline"), b = results.get("mutiny");
+  requireThat(a.organizerDevSet === b.organizerDevSet, "The organizer export receipts used different cohort specs.");
+  const comparison = { ...compareRuns(a.result, b.result, rateCard,
+    { baseline: a.diagnostics, mutiny: b.diagnostics }), plan, armOrder: [...armOrder],
+    organizerDevSet: a.organizerDevSet,
+    organizerExit: { baseline: a.organizerExit, mutiny: b.organizerExit },
     rateCardDigest: rateBytes ? digest(rateBytes) : null,
-    sourceDigests: { baseline: results[0].digest, mutiny: results[1].digest },
-    exportDigests: { baseline: results[0].exportDigest, mutiny: results[1].exportDigest } };
+    sourceDigests: { baseline: a.digest, mutiny: b.digest },
+    exportDigests: { baseline: a.exportDigest, mutiny: b.exportDigest } };
   await privateCopy(join(out, "paired.json"), comparison);
   return comparison;
 }

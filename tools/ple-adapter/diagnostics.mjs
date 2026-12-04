@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { createHash } from "node:crypto";
 // Only allowlisted counters. No task names, file paths, arguments, excerpts or errors.
 export const MARKER = "mutiny-ple-diagnostics/1 ";
 const outcomes = ["ok", "tool_error", "unsupported_artifact", "verification_failed"];
@@ -38,7 +39,9 @@ export function makeCounters() {
   const model = { started: 0, completed: 0, failed: 0 };
   const usage = freshUsage();
   const tools = new Map();
+  let context;
   return {
+    context(value) { context ??= value; },
     modelStarted() { model.started += 1; },
     modelEnded(ok) { model[ok ? "completed" : "failed"] += 1; },
     usage(input) {
@@ -60,14 +63,26 @@ export function makeCounters() {
       return MARKER + JSON.stringify({
         ending: endings.includes(ending) ? ending : "harness_error", model, usage,
         tools: Object.fromEntries([...tools].sort(([a], [b]) => a.localeCompare(b))),
+        ...(context ? { context } : {}),
       });
     },
+  };
+}
+
+export function contextReceipts(messages, commonTools, message, maxTurns) {
+  const hash = (value) => "sha256:" + createHash("sha256").update(JSON.stringify(value)).digest("hex");
+  const { workdir } = message;
+  const limits = message.limits ?? {};
+  return {
+    initialMessages: hash(messages), commonTools: hash(commonTools), workspace: hash(workdir),
+    limits: hash([limits.agent_timeout_sec ?? null, limits.exec_timeout_sec ?? null, limits.max_output_bytes ?? null, limits.max_file_bytes ?? null, maxTurns]),
   };
 }
 
 const shape = (value, keys) => value && typeof value === "object" && !Array.isArray(value) &&
   Object.keys(value).length === keys.length && keys.every((key) => Object.hasOwn(value, key));
 const counts = (value, keys) => shape(value, keys) && keys.every((key) => count(value[key]));
+const isHash = (value) => typeof value === "string" && /^sha256:[a-f0-9]{64}$/u.test(value);
 
 /** The official Harbor console prefixes captured frames with exactly `harness: `. */
 export function parseDiagnostics(text) {
@@ -77,7 +92,10 @@ export function parseDiagnostics(text) {
   let value;
   try { value = JSON.parse(lines[0].slice(("harness: " + MARKER).length)); }
   catch { return { state: "invalid" }; }
-  if (!shape(value, ["ending", "model", "usage", "tools"]) || !endings.includes(value.ending) ||
+  const keys = ["initialMessages", "commonTools", "workspace", "limits"];
+  const hasContext = value && Object.hasOwn(value, "context");
+  if (!shape(value, ["ending", "model", "usage", "tools", ...(hasContext ? ["context"] : [])]) ||
+      (hasContext && (!shape(value.context, keys) || keys.some((key) => !isHash(value.context[key])))) || !endings.includes(value.ending) ||
       !counts(value.model, ["started", "completed", "failed"]) ||
       value.model.completed + value.model.failed > value.model.started ||
       !shape(value.usage, metrics) || metrics.some((key) =>

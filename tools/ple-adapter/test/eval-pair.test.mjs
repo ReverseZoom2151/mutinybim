@@ -3,12 +3,13 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { test } from "node:test";
 import { promisify } from "node:util";
 import { executePair, inspectPair, selection } from "../eval-pair.mjs";
-import { makeCounters } from "../diagnostics.mjs";
+import { contextReceipts, makeCounters } from "../diagnostics.mjs";
 import { prepareEntry } from "../prepare-entry.mjs";
+import { executeRepetitions, repetitionPlan } from "../repeat-pairs.mjs";
 
 const git = promisify(execFile);
 const ids = ["data-hall-mep-routing", "data-hall-mep-routing-offset", "data-center-site-model", "eor-review-corrections",
@@ -52,24 +53,31 @@ test("run pins both exact entries, executes the official command shape with the 
       assert.equal(preEnv, envPath);
       assert.equal(current.dataset.revision, "1".repeat(40));
     };
-    const fake = (drift, wrongEntry = false, inexactCapture = false) => async (cwd, args) => {
+    const fake = (drift, wrongEntry = false, inexactCapture = false, mixed = false) => async (cwd, args) => {
       assert.equal(cwd, organizer);
       assert.deepEqual(args.slice(1, -1), ["--env-file", envPath, "--tasks", ids.slice(0, 4).join(","), "--trials", "1", "--attempts", "3", "--no-export", "--out"]);
       starts.push(args[0]);
-      const out = args.at(-1), arm = args[0] === baseline ? "baseline" : "mutiny", score = arm === "baseline" ? 0.1 : 0.4;
+      const out = args.at(-1), arm = args[0] === baseline ? "baseline" : "mutiny", secondRound = basename(dirname(out)) === "round-02";
+      const score = arm === "baseline" ? 0.1 : mixed && secondRound ? 0.04 : 0.4;
       await mkdir(out);
-      const observed = makeCounters();
-      observed.modelStarted();
-      observed.modelEnded(true);
-      observed.usage({ input: 1000, output: 1000, cached: 0 });
-      observed.tool("task_verify_artifact", "ok", 1);
       for (const id of plan.taskIds) {
+        const perTask = makeCounters();
+        perTask.modelStarted();
+        perTask.modelEnded(true);
+        perTask.usage({ input: 1000, output: 1000, cached: 0 });
+        perTask.tool("task_verify_artifact", "ok", 1);
+        perTask.context(contextReceipts([{ role: "user", content: id }], [], {
+          workdir: "/app", limits: { agent_timeout_sec: mixed && secondRound && arm === "mutiny" && id === plan.taskIds[1] ? 52 : 60 },
+        }, 42));
         await mkdir(join(out, "attempt", id, "agent"), { recursive: true });
-        await writeFile(join(out, "attempt", id, "agent", `mutiny-ple-${arm}.txt`), "harness: " + observed.line("completed") + "\n");
+        await writeFile(join(out, "attempt", id, "agent", `mutiny-ple-${arm}.txt`), "harness: " + perTask.line("completed") + "\n");
       }
       await writeFile(join(out, "results.json"), JSON.stringify({
         submission: `mutiny-ple-${arm}`, model: plan.model, judge_model: plan.judge, tasks_repo: plan.dataset.repo, tasks_revision: (drift ? "2" : "1").repeat(40),
-        tasks: plan.taskIds.map((id) => ({ id, score, measured: true, trial: `attempt/${id}`, tokens: { input: 1000, output: 1000 } })),
+        tasks: plan.taskIds.map((id) => {
+          const absent = mixed && secondRound && arm === "mutiny" && id === plan.taskIds[0];
+          return { id, score: absent ? 0 : score, measured: !absent, trial: `attempt/${id}`, tokens: { input: 1000, output: 1000 } };
+        }),
       }));
       await writeFile(join(out, "export.json"), JSON.stringify({ dev_set: "0".repeat(64), harness: {
         name: `mutiny-ple-${arm}`, model_api: plan.model, commit: wrongEntry ? plan.entries.mutiny : plan.entries[arm], dirty: false,
@@ -90,6 +98,22 @@ test("run pins both exact entries, executes the official command shape with the 
     const captured = await executePair({ ...roots, planPath, envPath, output: join(root, "capture-warning"), execute: fake(false, false, true), preflight });
     assert.deepEqual(captured.organizerExit, { baseline: 1, mutiny: 0 });
     assert.equal(captured.pairedMeanDelta, 0.3);
+    const studyPath = join(root, "repeat.json");
+    const pinned = repetitionPlan(await readFile(planPath), 2);
+    await writeFile(studyPath, JSON.stringify(pinned));
+    const before = starts.length;
+    const repeated = await executeRepetitions({ ...roots, studyPath, planPath, envPath, ratesPath, output: join(root, "repeated"),
+      execute: fake(false, false, false, true), preflight });
+    assert.deepEqual(starts.slice(before), [baseline, mutiny, mutiny, baseline]);
+    assert.deepEqual(repeated.tasks[0].deltas, [0.3, null]);
+    assert.deepEqual(repeated.tasks[1].deltas, [0.3, -0.06]);
+    assert.equal(repeated.tasks[1].startingContextAcrossRounds, "different");
+    assert.equal(repeated.tasks[2].startingContextAcrossRounds, "matched");
+    assert.equal(repeated.meanDeltaOnFullyMatchedSet, null);
+    assert(!JSON.stringify(repeated).includes(root));
+    const intact = await executeRepetitions({ ...roots, studyPath, planPath, envPath, output: join(root, "intact"), execute: fake(false), preflight });
+    assert.equal(intact.meanDeltaOnFullyMatchedSet, 0.3);
+    assert.equal(intact.allContextsMatchedAndMeasured, true);
     const second = join(root, "different");
     await assert.rejects(executePair({ ...roots, planPath, envPath, output: second, execute: fake(true), preflight }), /No comparison/u);
     assert.deepEqual(await readdir(second), ["baseline"]);
