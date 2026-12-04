@@ -11,13 +11,16 @@ import { sectionProjector } from "../drawing/projection";
 import { modelToShared, siteOf, formatSharedFt } from "../site";
 import type { DrawingItem } from "../documents";
 import type { Primitive } from "../drawing/sheet";
-import type { BimElement, ModelState, Vec2, ViewElement } from "../types";
+import type { BimElement, ElementId, ModelState, Vec2, ViewElement } from "../types";
+import { querySurfaceElevation } from "../placement/terrain-query";
 import { organizationOf, resolveTextStyle, type TagLeaderEnd, type TagStyleBox, type TagStyleCategory, type TagStyleUnits } from "../organization/model";
 import { fieldPaths, fieldText, isRelationshipField } from "../fields/resolver";
 import { fillTemplate, parseFieldTemplate } from "../fields/template";
 import { elbowLeaderPath, elbowLeaderSegments } from "./elbow-leader";
 import { kindFieldValue } from "../kinds";
-import { paramNamed } from "../parts";
+import { localBounds, paramNamed, partToWorld } from "../parts";
+import { placedGeometry } from "../part-placed";
+import { drawingHull, outlineRim } from "../view-mapping/outline";
 import { addOnMarkedPoint, addOnRun, addOnTagCategory, addOnTagText, isAddOnRecord } from "./addon-kinds";
 import { tagFieldAliases } from "./tag-types";
 import { outlineAreaMm2, spaceAreaM2, spaceOutlines } from "../spaces/space-geometry";
@@ -58,7 +61,7 @@ export interface AnchorRef {
 export const DIMENSION_KINDS = ["linear", "aligned", "angular", "radial", "diameter", "arc_length", "spot_elevation", "spot_coordinate"] as const;
 export type DimensionKind = (typeof DIMENSION_KINDS)[number];
 
-export const DIMENSION_UNITS = ["ft_in", "in", "mm", "m"] as const;
+export const DIMENSION_UNITS = ["ft_in", "ft", "in", "mm", "m"] as const;
 export const TERMINATORS = ["tick", "arrow", "dot"] as const;
 
 export interface DimensionStyle {
@@ -593,6 +596,13 @@ export function formatLength(mm: number, style: DimensionStyle): string {
       const rest = inches - feet * 12;
       return `${feet}'-${fraction(rest, step)}"`;
     }
+    case "ft": {
+      const ft = abs / 304.8;
+      const step = style.roundTo > 0 && style.roundTo <= 1 ? style.roundTo : 0.01;
+      const rounded = Math.round(ft / step) * step;
+      const decimals = step < 0.05 ? 2 : step < 0.5 ? 1 : 0;
+      return `${rounded.toFixed(decimals)}'`;
+    }
     case "in": {
       const step = style.roundTo;
       return `${fraction(Math.round(abs / 25.4 / step) * step, step)}"`;
@@ -747,6 +757,13 @@ export function dimensionValues(model: Pick<ModelState, "elements">, view: ViewE
     case "spot_elevation": {
       const ref = spec.refs?.[0];
       const z = ref ? modelAnchor(model, ref)?.z : undefined;
+      if (z !== undefined && z !== UNELEVATED_Z_MM) return [z];
+      const surfaceId = ref?.elementId;
+      const sample =
+        (surfaceId ? querySurfaceElevation(model.elements, p0.x, p0.y, { elementId: surfaceId as ElementId, includeSlope: false }) : null)
+        ?? querySurfaceElevation(model.elements, p0.x, p0.y, { filter: (el) => (el as { role?: unknown }).role === "proposed", includeSlope: false })
+        ?? querySurfaceElevation(model.elements, p0.x, p0.y, { includeSlope: false });
+      if (sample) return [sample.elevationMm];
       if (z !== undefined) return [z];
       return view?.viewType === "section" || view?.viewType === "elevation" ? [p0.y] : [];
     }
@@ -768,8 +785,16 @@ export function dimensionLabels(model: Pick<ModelState, "elements">, view: ViewE
       return values.map((v) => dimText(spec, `R ${formatLength(v, style)}`));
     case "diameter":
       return values.map((v) => dimText(spec, `Ø ${formatLength(v, style)}`));
-    case "spot_elevation":
-      return values.length > 0 ? [dimText(spec, `EL. ${values[0] !== undefined && values[0] < 0 ? "-" : "+"}${formatLength(values[0] ?? 0, style)}`)] : [dimText(spec, "EL. ?")];
+    case "spot_elevation": {
+      if (values.length === 0) return [dimText(spec, "EL. ?")];
+      const v = values[0] ?? 0;
+      const body = formatLength(v, style);
+      if (spec.prefix) {
+        const sign = v < -1e-4 ? "-" : "";
+        return [dimText(spec, `${sign}${body}`)];
+      }
+      return [dimText(spec, `EL. ${v < 0 ? "-" : "+"}${body}`)];
+    }
     case "spot_coordinate": {
       const [x, y] = values;
       if (x === undefined || y === undefined) return [];
@@ -863,6 +888,22 @@ export function drawDimension(ctx: AnnotationDrawContext, item: DrawingItem): An
       ctx.prims.push({ kind: "line", a: p0, b: p1, pen: "thin" });
       const right = p1.x >= p0.x;
       const width = Math.max(...labels.map((l) => paperTextWidth(l, style.textSizeMm)), 4);
+      const pad = 0.6;
+      const totalH = labels.length * (style.textSizeMm + 1.2);
+      const mx0 = (right ? p1.x : p1.x - width) - pad;
+      const mx1 = (right ? p1.x + width : p1.x) + pad;
+      const my0 = p1.y - totalH - 0.5;
+      const my1 = p1.y - 0.1;
+      ctx.prims.push({
+        kind: "fill",
+        points: [
+          { x: mx0, y: my0 },
+          { x: mx1, y: my0 },
+          { x: mx1, y: my1 },
+          { x: mx0, y: my1 },
+        ],
+        grey: 1,
+      });
       ctx.prims.push({ kind: "line", a: p1, b: { x: p1.x + (right ? width : -width), y: p1.y }, pen: "thin" });
       labels.forEach((label, i) => {
         const at = { x: p1.x, y: p1.y - 0.8 - i * (style.textSizeMm + 1.2) };
@@ -1435,6 +1476,31 @@ export function avoidInlineCodeT(t: number, gaps: ReadonlyArray<readonly [number
   return clamped;
 }
 
+/** The part's drawn cabinet in a section or elevation (drawing-frame millimetres), after its mount. */
+function partDrawnOutline(model: Pick<ModelState, "elements">, view: ViewElement, part: Extract<BimElement, { kind: "part" }>): readonly Vec2[] | null {
+  const cut = view.props?.section;
+  if (!cut) return null;
+  const type = model.elements[part.typeId];
+  if (type?.kind !== "part_type") return null;
+  const box = localBounds(placedGeometry(type, part));
+  if (box.max[0] - box.min[0] < 1 && box.max[2] - box.min[2] < 1) return null;
+  const level = model.elements[part.levelId];
+  const z0 = (level?.kind === "level" ? level.elevationMm : 0) + part.offsetMm;
+  const projector = sectionProjector(cut.start, cut.end, cut.direction, cut.depthMm);
+  const pts: Vec2[] = [];
+  for (const x of [box.min[0], box.max[0]]) {
+    for (const y of [box.min[1], box.max[1]]) {
+      const w = partToWorld(part, { x, y });
+      for (const z of [box.min[2], box.max[2]]) {
+        const q = projector.project({ x: w.x, y: w.y, z: z0 + z });
+        pts.push({ x: q.u, y: q.v });
+      }
+    }
+  }
+  const poly = drawingHull(pts);
+  return poly.length >= 3 ? poly : null;
+}
+
 /** Nearest point on a part's plan outline (used when dragging a leader dot around a part rim). */
 export function snapPointToPartRim(model: Pick<ModelState, "elements">, view: ViewElement, part: Extract<BimElement, { kind: "part" }>, targetModel: Vec2): Vec2 | null {
   const { outline, bounds } = partPlanOutline(model as ModelState, part, {
@@ -1459,6 +1525,8 @@ export function snapPointToPartRim(model: Pick<ModelState, "elements">, view: Vi
  * - For a placed part in a plan view: snaps to the outer rim of the rendered plan symbol
  *   (honouring explicit `spec.anchorPoint` when dragged around the rim) so leaders never cross
  *   through a symbol down to its wall-face insertion point.
+ * - For a part on a section or elevation: snaps to the drawn body's edge facing the tag,
+ *   so a cabinet's leader meets the cabinet rather than the floor under it.
  */
 export function tagLeaderTarget(model: Pick<ModelState, "elements">, view: ViewElement | null, spec: TagSpec, towardModel?: Vec2): Vec2 | null {
   const base = tagTarget(model, view, spec);
@@ -1523,6 +1591,16 @@ export function tagLeaderTarget(model: Pick<ModelState, "elements">, view: ViewE
       if (dist > 1e-3) return { x: base.x + (vx / dist) * r, y: base.y + (vy / dist) * r };
     }
     return base;
+  }
+
+  // On a section or elevation the cabinet stands up from the floor. Land the leader on the edge facing the tag.
+  if (view && (view.viewType === "section" || view.viewType === "elevation") && el.kind === "part") {
+    const outline = partDrawnOutline(model, view, el);
+    const aim = spec.anchorPoint ?? towardModel;
+    if (outline && aim) {
+      const rim = outlineRim(outline, aim);
+      if (rim) return rim;
+    }
   }
 
   if (!view || (view.viewType !== "floor_plan" && view.viewType !== "ceiling_plan")) return base;
