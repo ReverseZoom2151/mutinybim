@@ -3,7 +3,7 @@ import { PDFDocument } from "pdf-lib";
 import {
   asElementId, asRevision, buildSourceReconciliation, createTestIdentityProvider, DEFAULT_SETTINGS, IdentityProviderRegistry, payloadDigest,
   sourceDecisionBytes, sourceDecisionContents, utf8Bytes, type ClarificationDecision, type ClarificationRound, type CoordinationSource,
-  type DeterminationElement, type ModelState, type Question, type Sheet,
+  type DeterminationElement, type ModelState, type Question, type ReferencePlan, type Sheet, type ViewElement, type Viewport,
 } from "@permitzip/bim-kernel";
 import { handoffApprovalBytes, prepareDisciplineHandoff, releaseDisciplineHandoff } from "../src/discipline-handoff";
 import { nodeNoteFonts } from "../src/pdf";
@@ -109,4 +109,23 @@ it("keeps two PDF revisions in one round even when each file carries two stages"
   expect(ledger.rounds).toHaveLength(1);
   expect(ledger.rounds[0]!.evidence.map((entry) => entry.ref.page)).toEqual([1, 2, 1, 3]);
   expect(new Set(ledger.rounds[0]!.evidence.map((entry) => entry.ref.digest)).size).toBe(2);
+});
+
+it("does not silently approve sheets whose visible linked linework was missing or came from a different source", async () => {
+  const start = fixture();
+  const existing = start.elements["sheet-a"] as Sheet;
+  const view: ViewElement = { ...authored("linked-plan"), kind: "view", name: "Linked coordination plan", viewType: "floor_plan",
+    cropMin: { x: 0, y: 0 }, cropMax: { x: 6000, y: 6000 }, partition: existing.partition, props: { references: { [filing.key]: { visible: true, halftone: false } } } };
+  const vp: Viewport = { ...authored("linked-vp"), kind: "viewport", sheetId: existing.id, viewId: view.id,
+    partition: existing.partition, center: { x: 250, y: 250 }, size: { x: 125, y: 125 }, scale: 48 };
+  const model = { ...start, elements: { ...start.elements, [existing.id]: { ...existing, viewIds: [view.id] }, [view.id]: view, [vp.id]: vp } };
+  await expect(prepareDisciplineHandoff(model, selection, inventory, [], print)).rejects.toThrow(/without a loaded background/);
+  const plan: ReferencePlan = { id: filing.key, source: { file: "sample.ifc", sha256: "1".repeat(64) },
+    level: { name: "L1", elevationMm: 0 }, cutHeightMm: 1200, bounds: { min: view.cropMin, max: view.cropMax },
+    layers: [{ id: "linked-wall", discipline: "architecture", kind: "cut", category: "IFCWALL", segments: [300, 300, 3600, 3600] }], labels: [] };
+  const background = (sha256: string) => ({ [view.id]: [{ plan: { ...plan, source: { ...plan.source, sha256 } }, pen: "medium" as const, tone: "ink" as const }] });
+  await expect(prepareDisciplineHandoff(model, selection, inventory, [], { ...print, backgrounds: background(plan.source.sha256) })).rejects.toThrow(/doesn't match a pinned source revision/);
+  const prepared = await prepareDisciplineHandoff(model, selection, inventory, [], { ...print, backgrounds: background(filing.digest.slice(7)) });
+  expect(prepared.manifest.sources[0]).toMatchObject({ key: filing.key, digest: filing.digest });
+  expect((await PDFDocument.load(prepared.reviewFiles[0]!.bytes)).getPageCount()).toBe(2);
 });
