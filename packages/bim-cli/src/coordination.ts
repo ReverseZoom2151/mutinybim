@@ -1,7 +1,7 @@
 import path from "node:path";
 import {
-  buildFederationFrame, confirmFederationMilestone, exportFederationFrame, federationActivitiesFromNativeStages,
-  FederationError, prepareFederationMilestone, readFederationMilestone, type FederationFrameMode,
+  appendFederationFieldObservations, buildFederationFrame, confirmFederationMilestone, exportFederationFrame, federationActivitiesFromNativeStages,
+  FederationError, prepareFederationMilestone, readFederationMilestone, verifyFederationArtifactBytes, type FederationFrameMode, type FederationMilestone,
 } from "@permitzip/bim-kernel";
 import type { MutinyIo } from "./cli";
 import { parseModelFile } from "./model-file";
@@ -40,22 +40,42 @@ async function writeEvidence(io: MutinyIo, file: string, bytes: Uint8Array): Pro
 }
 
 /** Local-file paths stay out of receipts. The user selects a map of relative filenames. */
-function sourceMap(raw: unknown, mapFile: string): ReadonlyMap<string, string> {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new FederationError("The source map needs an object from source IDs to filenames.");
+function localFileMap(raw: unknown, mapFile: string, label: "source" | "artifact"): ReadonlyMap<string, string> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new FederationError(`The ${label} map must map ${label === "source" ? "source IDs" : "expected SHA-256 digests"} to filenames.`);
   const out = new Map<string, string>();
   const folder = path.dirname(path.resolve(mapFile));
   for (const [id, file] of Object.entries(raw)) {
     if (typeof file !== "string" || /[\\:\u0000-\u001f]/.test(file) || file.split("/").some((part) => !part || part === "." || part === "..")) {
-      throw new FederationError(`Use a relative filename inside the source-map folder for ${id}.`);
+      throw new FederationError(`Use a relative filename inside the ${label}-map folder for ${id}.`);
     }
     out.set(id, path.join(folder, ...file.split("/")));
   }
   return out;
 }
 
+async function checkedArtifacts(io: MutinyIo, milestone: FederationMilestone, file: string) {
+  const paths = localFileMap(await jsonFile(io, file), file, "artifact");
+  const known = new Set(milestone.plan.observations.flatMap((entry) => entry.fieldEvidence ? [entry.fieldEvidence.artifact.sha256] : []));
+  if (paths.size > 64) throw new FederationError("Give at most 64 expected field artifact files.");
+  let verified: ReturnType<typeof verifyFederationArtifactBytes> | undefined;
+  let total = 0;
+  for (const [digest, path] of paths) {
+    if (!known.has(digest)) throw new FederationError(`The milestone contains no field artifact with digest ${digest}.`);
+    const bytes = await io.readFileIfExists(path);
+    if (!bytes) continue;
+    total += bytes.byteLength;
+    if (total > 128 * 1024 * 1024) throw new FederationError("Review at most 128 MB of field artifacts at once.");
+    const checked = verifyFederationArtifactBytes([bytes], verified);
+    if (!checked.digests.includes(digest)) throw new FederationError(`Field artifact ${digest} does not match the selected bytes.`);
+    // Keep only verified digests between reads, never the artifact bodies in the exported receipt.
+    verified = checked;
+  }
+  return verified;
+}
+
 export async function runCoordinationCli(io: MutinyIo, args: CoordinationCliArgs): Promise<{ readonly body: unknown; readonly message: string }> {
   const [action, file, extra] = args.positional;
-  if (!file || extra || !["preview", "frame", "stages"].includes(action ?? "")) throw new FederationError("Use mutiny coordinate <preview|frame|stages> <JSON file>.");
+  if (!file || extra || !["preview", "observe", "frame", "stages"].includes(action ?? "")) throw new FederationError("Use mutiny coordinate <preview|observe|frame|stages> <JSON file>.");
   if (action === "preview") {
     const out = value(args, "out");
     await newFile(io, out);
@@ -68,9 +88,18 @@ export async function runCoordinationCli(io: MutinyIo, args: CoordinationCliArgs
   }
 
   const receipt = readFederationMilestone(await jsonFile(io, file));
+  if (action === "observe") {
+    const out = value(args, "out");
+    await newFile(io, out);
+    const next = appendFederationFieldObservations(receipt, await jsonFile(io, value(args, "observations")));
+    await writeEvidence(io, out, encode(`${JSON.stringify(next, null, 2)}\n`));
+    const count = next.plan.observations.length - receipt.plan.observations.length;
+    return { body: { status: "previewed", file: out, milestone: next.sha256, observationsAdded: count },
+      message: `Previewed ${count} field observations in ${out}. Review digest ${next.sha256}. Claims do not show as progress until their artifacts are verified.` };
+  }
   const milestone = action === "frame" ? confirmFederationMilestone(receipt, value(args, "confirm")) : receipt;
   const mapPath = value(args, "sources");
-  const files = sourceMap(await jsonFile(io, mapPath), mapPath);
+  const files = localFileMap(await jsonFile(io, mapPath), mapPath, "source");
   const mode = args.named.get("mode") ?? "coordination";
   if (mode !== "coordination" && mode !== "planned" && mode !== "observed") throw new FederationError("Choose coordination, planned, or observed mode.");
   const known = new Set(milestone.plan.sources.map((source) => source.id));
@@ -95,7 +124,9 @@ export async function runCoordinationCli(io: MutinyIo, args: CoordinationCliArgs
   const manifestFile = `${out}.json`;
   await newFile(io, out);
   await newFile(io, manifestFile);
-  const frame = buildFederationFrame(milestone, value(args, "date"), mode satisfies FederationFrameMode, input);
+  const artifactPath = args.named.get("artifacts");
+  const artifacts = artifactPath ? await checkedArtifacts(io, milestone, artifactPath) : undefined;
+  const frame = buildFederationFrame(milestone, value(args, "date"), mode satisfies FederationFrameMode, input, artifacts);
   const { glb, manifest } = exportFederationFrame(frame);
   await writeEvidence(io, out, glb);
   await writeEvidence(io, manifestFile, encode(manifest));

@@ -31,6 +31,8 @@ function fixture() {
   const arch = specimen("synthetic-architecture", true);
   const other = specimen("synthetic-structure", false);
   const archBytes = encode(arch), otherBytes = encode(other);
+  const fieldBytes = new TextEncoder().encode("Synthetic field witness for the structure wall.");
+  const fieldSha = sha256HexOf(fieldBytes);
   const plan: FederationPlan = { projectId: "coordination-test", frameId: "common-site", milestoneId: "concept", reviewedOn: "2027-01-18",
     sources: [
       { id: "arch", modelId: arch.modelId, revision: arch.revision, contentSha256: sha256HexOf(archBytes), discipline: "Architecture",
@@ -46,11 +48,16 @@ function fixture() {
       { id: "finish", title: "Fit-out", memberIds: ["arch-wall"], start: "2027-01-03", finish: "2027-01-15" },
       { id: "shell", title: "Shell", memberIds: ["str-wall"], start: "2027-02-01", finish: "2027-02-10" },
     ],
-    observations: [{ memberId: "str-wall", date: "2027-01-12", state: "in-progress", evidenceRef: "site-photo-receipt" }],
+    observations: [{ memberId: "str-wall", date: "2027-01-12", state: "in-progress", evidenceRef: "site-field-receipt", fieldEvidence: {
+      subject: { kind: "element", sourceId: "str", elementId: "wall", sourceRevision: other.revision, sourceSha256: sha256HexOf(otherBytes) },
+      artifact: { id: "sample-field-book", revision: "page-2", sha256: fieldSha }, locator: { kind: "page", page: 2, location: "Structure wall" },
+      fidelity: "reviewed", completeness: "complete", reviewRef: "review-field-2",
+    } }],
   };
   const disk = new Map<string, Uint8Array>([
     [file("plan.json"), encode(plan)], [file("sources.json"), encode({ arch: "a.model.json", str: "s.model.json" })],
     [file("a.model.json"), archBytes], [file("s.model.json"), otherBytes],
+    [file("field.txt"), fieldBytes], [file("artifacts.json"), encode({ [fieldSha]: "field.txt" })],
   ]);
   async function invoke(...argv: string[]) {
     let out = "", err = "";
@@ -69,9 +76,9 @@ function fixture() {
     expect(outcome).toMatchObject({ code: 0, err: "" });
     return JSON.parse(outcome.out).milestone as string;
   }
-  async function frame(hash: string, mode = "coordination", name = "frame.glb", date = "2027-01-15") {
+  async function frame(hash: string, mode = "coordination", name = "frame.glb", date = "2027-01-15", loadArtifacts = false) {
     return invoke("frame", file("review.json"), "--sources", file("sources.json"), "--date", date, "--mode", mode,
-      "--confirm", hash, "--out", file(name));
+      "--confirm", hash, "--out", file(name), ...(loadArtifacts ? ["--artifacts", file("artifacts.json")] : []));
   }
   return { disk, plan, invoke, preview, frame, archBytes, otherBytes };
 }
@@ -102,8 +109,11 @@ describe("mutiny coordinate federation", () => {
   it("separates planned and observed geometry using the same reviewed snapshot and never guesses completion", async () => {
     const f = fixture();
     const hash = await f.preview();
-    expect((await f.frame(hash, "planned", "plan.glb")).code).toBe(0);
-    expect((await f.frame(hash, "observed", "observed.glb")).code).toBe(0);
+    expect((await f.frame(hash, "planned", "plan.glb", "2027-01-15", true)).code).toBe(0);
+    const beforeBytes = await f.frame(hash, "observed", "unverified.glb");
+    expect(beforeBytes.err).toContain("No geometry is visible");
+    expect(f.disk.has(file("unverified.glb"))).toBe(false);
+    expect((await f.frame(hash, "observed", "observed.glb", "2027-01-15", true)).code).toBe(0);
     const planned = parse(f.disk.get(file("plan.glb.json"))!);
     const observed = parse(f.disk.get(file("observed.glb.json"))!);
     expect(planned.rows).toMatchObject([
@@ -112,10 +122,28 @@ describe("mutiny coordinate federation", () => {
     ]);
     expect(observed.rows).toMatchObject([
       { geometry: "outside-date-filter", observed: "not-observed" },
-      { geometry: "included", observed: "in-progress", evidence: { evidenceRef: "site-photo-receipt" } },
+      { geometry: "included", observed: "in-progress", evidenceStatus: "verified", evidence: { evidenceRef: "site-field-receipt" } },
     ]);
-    expect((await f.frame(hash, "observed", "too-early.glb", "2027-01-11")).err).toContain("No geometry is visible");
+    expect((await f.frame(hash, "observed", "too-early.glb", "2027-01-11", true)).err).toContain("No geometry is visible");
     expect(f.disk.has(file("too-early.glb"))).toBe(false);
+    f.disk.set(file("field.txt"), new Uint8Array([0x41]));
+    expect((await f.frame(hash, "observed", "mismatch.glb", "2027-01-15", true)).err).toContain("does not match the selected bytes");
+    expect(f.disk.has(file("mismatch.glb"))).toBe(false);
+  });
+
+  it("appends dated observations in a new receipt without changing the original, artifacts or model", async () => {
+    const f = fixture();
+    const hash = await f.preview();
+    const original = f.disk.get(file("review.json"));
+    const typed = f.plan.observations[0]!;
+    f.disk.set(file("new-rows.json"), encode({ milestoneId: "later-review", reviewedOn: "2027-01-19", observations: [{ ...typed, date: "2027-01-19", state: "complete" }] }));
+    const args = ["observe", file("review.json"), "--observations", file("new-rows.json"), "--out", file("next-observed.json")];
+    expect(await f.invoke(...args)).toMatchObject({ code: 0 });
+    const next = parse(f.disk.get(file("next-observed.json"))!);
+    expect(next).toMatchObject({ previousSha256: hash, plan: { observations: [{ date: "2027-01-12" }, { date: "2027-01-19" }] } });
+    expect(f.disk.get(file("review.json"))).toBe(original);
+    expect(f.disk.get(file("s.model.json"))).toBe(f.otherBytes);
+    expect((await f.invoke(...args)).err).toContain("already exists");
   });
 
   it("requires the exact reviewed plan and the exact pinned snapshots, distinguishing unavailable from changed bytes", async () => {

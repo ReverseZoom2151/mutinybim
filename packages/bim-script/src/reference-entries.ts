@@ -1645,9 +1645,16 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
     topics: ["coordination", "federation", "milestone", "preview"],
   },
   {
+    name: "checks.federationFieldObservations",
+    summary: "Prepare a new milestone that appends dated field observations while preserving the previous receipt. Cite the same stable zone or element and source cut, artifact revision and digest, page, location or message, and review fidelity. This does not save, approve or change a model.",
+    signature: "federationFieldObservations(milestone: unknown, next: unknown): { readonly sha256: string; readonly previousSha256: string | null }",
+    example: KIT_EXAMPLE_SOURCES["federation-field-observations"]!,
+    topics: ["coordination", "federation", "field observation", "4D", "site review", "milestone"],
+  },
+  {
     name: "checks.federationProgress",
-    summary: "Read the supplied milestone on a date. Planned and observed states are independent, and a past planned date never proves construction happened.",
-    signature: "federationProgress(milestone: unknown, asOf: string): readonly { readonly planned: string; readonly observed: string }[]",
+    summary: "Read the supplied milestone on a date. Planned and observed states are independent. Only reviewed and complete evidence from the exact source cut, with matching artifact bytes, is observed. Inline UTF-8 text is for small artifacts; load binary artifacts in the CLI or viewer.",
+    signature: "federationProgress(milestone: unknown, asOf: string, inlineTextArtifacts?: readonly string[]): readonly { readonly planned: string; readonly observed: string; readonly evidenceStatus: string }[]",
     example: layout(`${FEDERATION_REVIEW}\n    ctx.report("Plan and observations", checks.federationProgress(receipt, "2027-01-15"));`, "{}"),
     topics: ["coordination", "federation", "construction", "progress", "schedule"],
   },

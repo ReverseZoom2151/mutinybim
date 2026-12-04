@@ -18,17 +18,28 @@ projects, issue sheets, verify a designer's approval or infer actual progress.
    `linked`, `provisional` or `reviewed`. A reviewed member needs an evidence
    reference. Document both the coordinate review and the element review.
 3. Keep activities and field observations in different lists. A planned
-   activity names start and finish dates and its members. An observation names
-   one member, a date, an observed state and an evidence reference. With no
-   observation, actual progress is unknown, even after the planned finish.
+   activity names start and finish dates and its members. A field observation
+   cites one stable member, date and reported state. Its `fieldEvidence` names
+   the member's exact source revision and digest, the artifact ID, revision and
+   digest, and a page, location or message reference. Use the same `targetKind`
+   (`element` or `zone`) on the member and observation subject. Legacy members
+   without a kind use `element`.
+
+   Fidelity is `linked`, `provisional` or `reviewed`. A reviewed artifact needs
+   a `reviewRef` and may still be incomplete. A claim shows as observed only
+   when it is reviewed and complete, its source cut matches the milestone, and
+   the selected artifact bytes match the saved digest. Old free-text references
+   remain readable but unverified. A missing, incomplete, unverified or stale
+   latest observation leaves actual progress unknown, even after planned finish.
 
 Use the local CLI:
 
 ```text
 mutiny coordinate preview plan.json --out concept.json
 mutiny coordinate preview next-plan.json --previous concept.json --out coordinated.json
+mutiny coordinate observe coordinated.json --observations field-rows.json --out field-review.json
 mutiny coordinate stages coordinated.json --sources sources.json --json
-mutiny coordinate frame coordinated.json --sources sources.json --date 2027-01-15 --mode observed --confirm <review-digest> --out observed.glb
+mutiny coordinate frame field-review.json --sources sources.json --date 2027-01-15 --mode observed --artifacts artifacts.json --confirm <review-digest> --out observed.glb
 ```
 
 `sources.json` maps each source ID to its relative native-model filename.
@@ -37,6 +48,13 @@ construction stages. It does not update the plan. `frame` checks the exact
 review digest and snapshots before producing a GLB and adjacent JSON
 receipt. The receipt names unavailable geometry. Neither file overwrites a
 previous output.
+
+`field-rows.json` contains `milestoneId`, `reviewedOn` and `observations`. The
+`observe` command appends the rows in a new receipt linked to the exact earlier
+one. It does not update a model or the old receipt. `artifacts.json` maps the
+expected lowercase SHA-256 digests to relative filenames. Rendering does not
+copy artifact bytes or file paths into the frame receipt. A digest check does
+not authenticate a reviewer or turn a field note into a signed approval.
 
 ## Inspect in the editor
 
@@ -47,8 +65,11 @@ matches source bytes by digest and reports unavailable sources by name.
 
 Select a milestone and press **Prepare local view**. Inspect all coordinated
 geometry, planned geometry due by a selected date, or geometry with a dated
-site observation. Use the date field or play through the milestone's event
-dates. The source and activity table stays available when the browser cannot
+site observation. Choose **Original field artifacts** separately to match the
+bytes of reviewed field claims. The table shows the relevant date, artifact
+revision, location, fidelity and verification state. The original bytes stay
+in the browser tab and the playback holds only their digests after checking.
+Use the date field or play through the milestone's event dates. The source and activity table stays available when the browser cannot
 render 3D. Reopen a previous milestone using the exact files for that milestone.
 
 The local playback preview accepts up to 1,500 selected members and 128 MB of

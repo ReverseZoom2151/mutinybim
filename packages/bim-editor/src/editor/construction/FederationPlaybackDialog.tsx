@@ -2,8 +2,8 @@
 
 import { useEffect, useMemo, useState } from 'react'
 import {
-  buildFederationFrame, isFederationDate, prepareFederationMilestone, readFederationMilestone, sha256HexOf,
-  type FederationFrame, type FederationFrameMode, type FederationMilestone,
+  buildFederationFrame, isFederationDate, prepareFederationMilestone, readFederationMilestone, sha256HexOf, verifyFederationArtifactBytes,
+  type FederationFieldEvidence, type FederationFrame, type FederationFrameMode, type FederationMilestone, type VerifiedFederationArtifacts,
 } from '@permitzip/bim-kernel'
 import {
   Alert, AlertDescription, Badge, Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
@@ -28,8 +28,14 @@ const plannedLabel = {
   'not-scheduled': 'No plan', 'planned-not-started': 'Not due', 'planned-in-progress': 'In progress', 'planned-complete': 'Due by date',
 } as const
 const observedLabel = {
-  'not-observed': 'No observation', 'not-started': 'Not started', 'in-progress': 'In progress', complete: 'Complete',
+  'not-observed': 'Unknown', 'not-started': 'Not started', 'in-progress': 'In progress', complete: 'Complete',
 } as const
+const evidenceLabel = {
+  'no-observation': 'No observation', 'legacy-reference-only': 'Unverified reference only', 'stale-source': 'Earlier model revision',
+  'incomplete-artifact': 'Incomplete artifact', 'unreviewed-artifact': 'Not reviewed', 'artifact-not-loaded': 'Exact artifact not loaded', verified: 'Reviewed, exact bytes verified',
+} as const
+const artifactLocation = (locator: FederationFieldEvidence['locator']) => locator.kind === 'page' ? `Page ${locator.page} · ${locator.location}`
+  : locator.kind === 'location' ? locator.location : `Message ${locator.messageRef}`
 
 interface Prepared {
   readonly milestone: FederationMilestone
@@ -40,6 +46,7 @@ export function FederationPlaybackDialog({ onClose }: { readonly onClose: () => 
   const portal = usePortalContainer()
   const [milestones, setMilestones] = useState<readonly FederationMilestone[]>([])
   const [snapshots, setSnapshots] = useState<ReadonlyMap<string, Uint8Array>>(new Map())
+  const [fieldArtifacts, setFieldArtifacts] = useState<VerifiedFederationArtifacts>()
   const [activeId, setActiveId] = useState('')
   const [day, setDay] = useState('')
   const [mode, setMode] = useState<FederationFrameMode>('coordination')
@@ -55,7 +62,7 @@ export function FederationPlaybackDialog({ onClose }: { readonly onClose: () => 
   const previous = dates.findLast((item) => item < day)
   const isDay = isFederationDate(day)
   const view = useMemo(() => prepared && isDay
-    ? selectPlaybackFrame(prepared.frame, prepared.milestone, day, mode) : null, [prepared, day, isDay, mode])
+    ? selectPlaybackFrame(prepared.frame, prepared.milestone, day, mode, fieldArtifacts) : null, [prepared, day, isDay, mode, fieldArtifacts])
 
   useEffect(() => {
     if (!playing || !next) return
@@ -132,6 +139,23 @@ export function FederationPlaybackDialog({ onClose }: { readonly onClose: () => 
     } finally { setBusy(false) }
   }
 
+  async function loadFieldArtifacts(files: readonly File[]) {
+    setBusy(true)
+    setError(null)
+    try {
+      if (files.length > 64 || files.some((file) => file.size === 0 || file.size > 16 * MiB)
+        || files.reduce((total, file) => total + file.size, 0) > TOTAL_LIMIT) throw new Error('Review at most 64 non-empty field artifacts up to 16 MB each and 128 MB in total.')
+      const known = new Set(milestones.flatMap((item) => item.plan.observations.flatMap((row) => row.fieldEvidence ? [row.fieldEvidence.artifact.sha256] : [])))
+      const bytes = await Promise.all(files.map(async (file) => new Uint8Array(await file.arrayBuffer())))
+      const checked = verifyFederationArtifactBytes(bytes, fieldArtifacts)
+      if (checked.digests.some((value) => !known.has(value))) throw new Error('A selected file does not match a loaded field artifact digest. Choose the original bytes referenced by the milestone.')
+      setFieldArtifacts(checked)
+      setRowPage(0)
+    } catch (failure) {
+      report(failure)
+    } finally { setBusy(false) }
+  }
+
   async function prepare(milestone: FederationMilestone) {
     setBusy(true)
     setError(null)
@@ -141,7 +165,7 @@ export function FederationPlaybackDialog({ onClose }: { readonly onClose: () => 
       const frame = buildFederationFrame(milestone, milestone.plan.reviewedOn, 'coordination', {
         bytesFor: (source) => snapshots.get(source.contentSha256),
         modelFrom: readPlaybackSnapshot,
-      })
+      }, fieldArtifacts)
       setPrepared({ milestone, frame })
     } catch (failure) {
       report(failure)
@@ -175,6 +199,16 @@ export function FederationPlaybackDialog({ onClose }: { readonly onClose: () => 
               }} />
           </Field>
         </div>
+        {candidate?.plan.observations.some((row) => row.fieldEvidence) && <Field>
+          <Label htmlFor="federation-field-artifacts">Original field artifacts</Label>
+          <Input id="federation-field-artifacts" type="file" multiple disabled={busy}
+            onChange={(event) => {
+              const files = Array.from(event.currentTarget.files ?? [])
+              event.currentTarget.value = ''
+              if (files.length) void loadFieldArtifacts(files)
+            }} />
+          <p className="text-xs text-(--mutiny-muted)">Files stay here. Only matching bytes for reviewed, complete evidence can show progress.</p>
+        </Field>}
         {error && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
         {candidate && <>
           <div className="flex flex-wrap items-end gap-3">
@@ -241,7 +275,15 @@ export function FederationPlaybackDialog({ onClose }: { readonly onClose: () => 
                     <th scope="row" className="p-1 font-medium">{row.member.id} <span className="font-normal text-(--mutiny-muted)">· {row.member.sourceId}</span></th>
                     <td className="p-1" title={row.member.reviewRef}>{row.member.state}</td>
                     <td className="p-1">{plannedLabel[row.planned]}</td>
-                    <td className="p-1">{observedLabel[row.observed]}{row.evidence && <span className="block text-(--mutiny-muted)">{row.evidence.date} · {row.evidence.evidenceRef}</span>}</td>
+                    <td className="p-1">
+                      {observedLabel[row.observed]}
+                      <span className="block text-(--mutiny-muted)">{evidenceLabel[row.evidenceStatus]}</span>
+                      {row.evidence && <span className="block text-(--mutiny-muted)">{row.evidence.date} · {row.evidence.evidenceRef}</span>}
+                      {row.evidence?.fieldEvidence && <span className="block text-(--mutiny-muted)" title={row.evidence.fieldEvidence.artifact.sha256}>
+                        {row.evidence.fieldEvidence.artifact.id} · revision {row.evidence.fieldEvidence.artifact.revision} · {row.evidence.fieldEvidence.fidelity}
+                        <span className="block">{artifactLocation(row.evidence.fieldEvidence.locator)}</span>
+                      </span>}
+                    </td>
                     <td className="p-1">{geometryLabel[row.geometry]}</td>
                   </tr>)}</tbody>
               </table>

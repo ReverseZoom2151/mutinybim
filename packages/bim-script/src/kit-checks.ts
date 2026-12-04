@@ -1,5 +1,5 @@
 import { LintEngine, readLintConfig, type Finding, type Ruleset, type Severity } from "@permitzip/bim-lint";
-import { elementValues, federationAt, prepareFederationMilestone, readFederationMilestone, type ModelState } from "@permitzip/bim-kernel";
+import { appendFederationFieldObservations, elementValues, federationAt, prepareFederationMilestone, readFederationMilestone, verifyFederationArtifactBytes, type ModelState } from "@permitzip/bim-kernel";
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import type { ScriptContext } from "./context";
 import { onWorkingWithTouched } from "./working";
@@ -227,8 +227,16 @@ export const checks = {
   federationMilestone(plan: unknown) {
     return prepareFederationMilestone(plan);
   },
+  /** Prepare a child receipt with additional field observations. It saves or updates nothing. */
+  federationFieldObservations(milestone: unknown, next: unknown) {
+    return appendFederationFieldObservations(milestone, next);
+  },
   /** Read supplied milestone evidence without conflating the planned and observed progress on a date. */
-  federationProgress(milestone: unknown, asOf: string) {
-    return federationAt(readFederationMilestone(milestone), asOf);
+  federationProgress(milestone: unknown, asOf: string, inlineTextArtifacts: readonly string[] = []) {
+    if (!Array.isArray(inlineTextArtifacts) || inlineTextArtifacts.length > 16 || inlineTextArtifacts.some((source) => typeof source !== "string")
+      || inlineTextArtifacts.reduce((total, source) => total + source.length, 0) > 1024 * 1024) throw new Error("Supply at most 16 inline text artifacts and 1 MB of evidence.");
+    const bytes = inlineTextArtifacts.map((source) => new TextEncoder().encode(source));
+    if (bytes.reduce((total, source) => total + source.byteLength, 0) > 1024 * 1024) throw new Error("Supply at most 1 MB of UTF-8 evidence.");
+    return federationAt(readFederationMilestone(milestone), asOf, verifyFederationArtifactBytes(bytes));
   },
 };
