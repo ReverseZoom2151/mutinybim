@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { canonicalJson, type Actor } from "@permitzip/bim-kernel";
+import { canonicalJson, type Actor, type Opening } from "@permitzip/bim-kernel";
 import { InMemoryBranchHost } from "@permitzip/bim-sync";
 import { readIfcSource, readStep, type ReadEntity } from "@permitzip/bim-ifc";
 import { landImportOnBranch, type ImportLandDeps } from "../../../services/bim-authority/src/import/land";
@@ -88,7 +88,7 @@ async function run(output: string) {
     const branch = await host.open(result.branch.modelId);
     assert(branch);
     const landed = await branch.store.head();
-    const nativeDoor = Object.values(landed.elements).find((element) => element.kind === "opening" && element.provenance?.ifcGlobalId === sourceId);
+    const nativeDoor: Opening | undefined = Object.values(landed.elements).find((element): element is Opening => element.kind === "opening" && element.provenance?.ifcGlobalId === sourceId);
     assert.equal(nativeDoor?.kind, "opening");
     if (nativeDoor?.kind !== "opening") throw new Error("no native door");
     const nativeHost = landed.elements[nativeDoor.hostId];
