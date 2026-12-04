@@ -3,6 +3,7 @@ import {
   buildFederationFrame, confirmFederationMilestone, exportFederationFrame, federationActivitiesFromNativeStages,
   FederationError, prepareFederationMilestone, readFederationMilestone, type FederationFrameMode,
 } from "@permitzip/bim-kernel";
+import { inspectFederation, prepareFederationInspection } from "@permitzip/bim-lint";
 import type { MutinyIo } from "./cli";
 import { parseModelFile } from "./model-file";
 
@@ -55,7 +56,7 @@ function sourceMap(raw: unknown, mapFile: string): ReadonlyMap<string, string> {
 
 export async function runCoordinationCli(io: MutinyIo, args: CoordinationCliArgs): Promise<{ readonly body: unknown; readonly message: string }> {
   const [action, file, extra] = args.positional;
-  if (!file || extra || !["preview", "frame", "stages"].includes(action ?? "")) throw new FederationError("Use mutiny coordinate <preview|frame|stages> <JSON file>.");
+  if (!file || extra || !["preview", "frame", "stages", "inspect"].includes(action ?? "")) throw new FederationError("Use mutiny coordinate <preview|frame|stages|inspect> <JSON file>.");
   if (action === "preview") {
     const out = value(args, "out");
     await newFile(io, out);
@@ -88,6 +89,15 @@ export async function runCoordinationCli(io: MutinyIo, args: CoordinationCliArgs
   if (action === "stages") {
     const body = federationActivitiesFromNativeStages(milestone, input);
     return { body, message: `${body.activities.length} planned activities and ${body.unread.length} members without readable stage dates. Use --json to read the candidate mappings.` };
+  }
+  if (action === "inspect") {
+    const disciplines = args.named.get("disciplines")?.split(",").map((name) => name.trim());
+    const body = inspectFederation(prepareFederationInspection(milestone, input), {
+      day: value(args, "date"), mode, searchMm: Number(args.named.get("search-mm") ?? "100"), ...(disciplines ? { disciplines } : {}),
+    });
+    const out = args.named.get("out");
+    if (out) await writeEvidence(io, out, encode(`${JSON.stringify(body, null, 2)}\n`));
+    return { body, message: `${body.counts.candidates} cross-source candidates, ${body.counts.missing} selected references without measurable solids, ${body.counts.excluded} excluded members. No clearance established. Use --json to read exact evidence pins.` };
   }
 
   const out = value(args, "out");

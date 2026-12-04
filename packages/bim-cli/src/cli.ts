@@ -59,6 +59,7 @@ export const USAGE = `usage: mutiny <command> [options]   (add --json to any com
   coordinate preview <plan.json> --out <new-milestone.json> [--previous <milestone.json>]
   coordinate frame <milestone.json> --sources <map.json> --date <YYYY-MM-DD> --confirm <sha256> --out <new-frame.glb> [--mode coordination|planned|observed]
   coordinate stages <milestone.json> --sources <map.json> --json
+  coordinate inspect <milestone.json> --sources <map.json> --date <YYYY-MM-DD> [--disciplines "Architecture,Mechanical"] [--search-mm 100] [--json]
 ${COORDINATION_HANDOFF_USAGE}
   cad coord help                                 review and replace drawings, record decisions, schedule accepted openings
   mcp <file> [mutinybim-mcp options: --http --port --approve --read-only --no-scripts --packs]

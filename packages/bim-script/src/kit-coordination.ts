@@ -2,12 +2,29 @@
 import {
   acceptedCoordinationOpenings, buildSourceReconciliation, copyCoordinationSourceRef, previewCoordinationRegisterImpact, reviewAlignedDrawingRevisions, reviewDrawingCoordinates,
   type AlignedDrawingReviewInput, type ClarificationDecision, type ClarificationRound, type CoordinationInput, type CoordinationRegisterItem,
-  type CoordinationSource, type CoordinationSourceRef, type DrawingCoordinateSetup, type DrawingImpactTarget, type DrawingIntakeReceipt,
+  type CoordinationSource, type CoordinationSourceRef, type DrawingCoordinateSetup, type DrawingImpactTarget, type DrawingIntakeReceipt, type FederationMilestone,
 } from "@permitzip/bim-kernel";
+import { federationInspectionExample, inspectFederationSnapshotTexts, type FederationInspectionOptions } from "@permitzip/bim-lint";
+import { measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { onWorking } from "./working";
 
 export const coordination = {
+  /** Inspect only snapshots explicitly supplied by the caller or the built-in synthetic sample. */
+  federationInspection(input: { readonly example: "shifted-disciplines" } | {
+    readonly milestone: FederationMilestone;
+    readonly snapshots: readonly { readonly sourceId: string; readonly nativeJson: string }[];
+    readonly options: Omit<FederationInspectionOptions, "searchMm"> & { readonly search: Measure };
+  }) {
+    if ("example" in input) {
+      if (input.example !== "shifted-disciplines") throw new ScriptRunError("Choose the shifted-disciplines sample or supply pinned model snapshots.");
+      const { milestone, snapshots } = federationInspectionExample();
+      return inspectFederationSnapshotTexts(milestone, snapshots, { day: milestone.plan.reviewedOn, mode: "coordination", searchMm: 50 });
+    }
+    return inspectFederationSnapshotTexts(structuredClone(input.milestone), structuredClone(input.snapshots),
+      { ...structuredClone(input.options), searchMm: measureIn(input.options.search, "mm") });
+  },
+
   /** Inspect explicit pins only. The host resolves bytes and people approve actions. */
   reviewDrawingBasis(receipt: DrawingIntakeReceipt, setup: DrawingCoordinateSetup) {
     return reviewDrawingCoordinates(receipt, setup);

@@ -3,7 +3,7 @@
 import { useEffect, useRef } from 'react'
 import {
   AmbientLight, Box3, BufferAttribute, BufferGeometry, Color, DirectionalLight, Group, Mesh,
-  MeshStandardMaterial, PerspectiveCamera, Scene, Vector3, WebGLRenderer,
+  MeshStandardMaterial, PerspectiveCamera, Plane, Scene, Vector3, WebGLRenderer,
 } from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import type { FederationFrame } from '@permitzip/bim-kernel'
@@ -11,14 +11,17 @@ import type { FederationFrame } from '@permitzip/bim-kernel'
 interface Props {
   readonly frame: FederationFrame
   readonly visible: ReadonlySet<string>
+  /** Visual-only clip height in the shared model frame, never a measurement filter. */
+  readonly sectionMm?: number
   readonly onUnavailable: (message: string | null) => void
 }
 
 /** One non-editable scene for the exact prepared frame. Date changes only toggle visibility. */
-export function FederationViewport({ frame, visible, onUnavailable }: Props) {
+export function FederationViewport({ frame, visible, sectionMm, onUnavailable }: Props) {
   const host = useRef<HTMLDivElement>(null)
   const meshes = useRef(new Map<string, Mesh>())
   const draw = useRef<() => void>(() => undefined)
+  const cut = useRef<(mm: number | undefined) => void>(() => undefined)
   useEffect(() => {
     const el = host.current
     if (!el) return
@@ -31,6 +34,7 @@ export function FederationViewport({ frame, visible, onUnavailable }: Props) {
     }
     onUnavailable(null)
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2))
+    renderer.localClippingEnabled = true
     renderer.domElement.setAttribute('aria-label', 'Federated 3D coordination view')
     renderer.domElement.style.display = 'block'
     el.append(renderer.domElement)
@@ -43,6 +47,7 @@ export function FederationViewport({ frame, visible, onUnavailable }: Props) {
     const camera = new PerspectiveCamera(38, 1, 0.01, 100000)
     const controls = new OrbitControls(camera, renderer.domElement)
     const solid = new Group()
+    const section = new Plane(new Vector3(0, -1, 0), 0)
     const materials = frame.scene.materials.map((material) => {
       const [r, g, b, a] = material.baseColorFactor
       return new MeshStandardMaterial({ color: new Color(r, g, b), opacity: a, transparent: a < 1,
@@ -89,6 +94,16 @@ export function FederationViewport({ frame, visible, onUnavailable }: Props) {
     ro.observe(el)
     meshes.current = frameMeshes
     draw.current = paint
+    cut.current = (mm) => {
+      if (mm !== undefined) section.constant = mm / 1000
+      for (const material of materials) {
+        const enabled = material.clippingPlanes !== null && material.clippingPlanes.length > 0
+        if (enabled !== (mm !== undefined)) {
+          material.clippingPlanes = mm === undefined ? [] : [section]
+          material.needsUpdate = true
+        }
+      }
+    }
     resize()
     return () => {
       ro.disconnect()
@@ -100,11 +115,13 @@ export function FederationViewport({ frame, visible, onUnavailable }: Props) {
       renderer.domElement.remove()
       meshes.current = new Map()
       draw.current = () => undefined
+      cut.current = () => undefined
     }
   }, [frame, onUnavailable])
   useEffect(() => {
     for (const [id, mesh] of meshes.current) mesh.visible = visible.has(id)
+    cut.current(sectionMm)
     draw.current()
-  }, [frame, visible])
+  }, [frame, visible, sectionMm])
   return <div ref={host} className="h-64 min-w-0 overflow-hidden rounded-(--mutiny-radius) border border-(--mutiny-border) bg-(--mutiny-subtle)" data-testid="federation-canvas" />
 }

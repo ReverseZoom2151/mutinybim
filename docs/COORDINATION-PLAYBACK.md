@@ -54,3 +54,18 @@ render 3D. Reopen a previous milestone using the exact files for that milestone.
 The local playback preview accepts up to 1,500 selected members and 128 MB of
 snapshots. Use the CLI for larger frames. Missing, linked or provisional
 geometry is not a clearance or sign-off.
+## Inspect cross-source candidates
+
+Open **Manage → Coordination playback** in the local editor. Open Showcase Q-208 for the exercise and use **Load shifted discipline sample**, or load your own exact milestone receipt and authorized native model snapshots. Choose a date, mode and visible disciplines. The horizontal section is visual only. It never cuts the measured bodies.
+
+Select **Inspect cross-source candidates**. The report keeps the exact milestone digest, both source model and element revisions, coordinate setup IDs, review references and a labeled bounds locator. The search distance is only a radius for finding potential neighbors. It is not a clearance rule.
+
+Simple supported native solids use the same convex penetration and distance functions as coordination lint. Other shapes use transformed mesh bounds, and a linked bound is never reported as a measured solid. Missing inputs, date/discipline exclusions and calibrated 2D references stay visible as coverage. Underlay coordinates are not extruded or fetched. The sample independently checks an 80 mm native overlap and a 20 mm native gap, one linked-bounds candidate and one absent discipline source. No case grants clearance. The inspection is limited to 240 selected bodies and displays at most 120 candidates. Narrow the date or discipline selection if necessary.
+
+For local files a shell can run:
+
+```sh
+mutiny coordinate inspect milestone.json --sources source-files.json --date 2027-01-20 --search-mm 50 --json
+```
+
+The `federated-clash-review` worked script exercises the same function through the existing core tools. For actual pinned sources use `documents.federationInspection` with the receipt, selected source IDs, the original native JSON texts and the same dated search options. No inspection rewrites the models, milestone or drawing references.

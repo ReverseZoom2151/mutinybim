@@ -2,9 +2,10 @@
 
 import { useEffect, useMemo, useState } from 'react'
 import {
-  buildFederationFrame, isFederationDate, prepareFederationMilestone, readFederationMilestone, sha256HexOf,
-  type FederationFrame, type FederationFrameMode, type FederationMilestone,
+  isFederationDate, prepareFederationMilestone, readFederationMilestone, sha256HexOf,
+  type FederationFrameMode, type FederationMilestone,
 } from '@permitzip/bim-kernel'
+import { federationInspectionExample, inspectFederation, prepareFederationInspection, type PreparedFederationInspection } from '@permitzip/bim-lint'
 import {
   Alert, AlertDescription, Badge, Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
   Field, Input, Label, NativeSelect,
@@ -20,7 +21,7 @@ const TOTAL_LIMIT = 128 * MiB
 const MEMBER_LIMIT = 1500
 const geometryLabel = {
   included: 'Visible',
-  'outside-date-filter': 'Outside this date filter',
+  'outside-date-filter': 'Excluded by date or discipline',
   'source-unavailable': 'Source unavailable',
   'no-3d-geometry': 'No 3D geometry',
 } as const
@@ -31,10 +32,11 @@ const observedLabel = {
   'not-observed': 'No observation', 'not-started': 'Not started', 'in-progress': 'In progress', complete: 'Complete',
 } as const
 
-interface Prepared {
-  readonly milestone: FederationMilestone
-  readonly frame: FederationFrame
-}
+const inspectionCoverage = {
+  'native-solids': 'Measured native solid', 'mesh-bounds': 'Mesh bounds only', 'linked-bounds': 'Linked bounds only',
+  'reference-only': '2D source reference only', 'missing-source': 'Source unavailable',
+  'missing-geometry': 'No 3D geometry', excluded: 'Excluded by date or discipline',
+} as const
 
 export function FederationPlaybackDialog({ onClose }: { readonly onClose: () => void }) {
   const portal = usePortalContainer()
@@ -43,19 +45,28 @@ export function FederationPlaybackDialog({ onClose }: { readonly onClose: () => 
   const [activeId, setActiveId] = useState('')
   const [day, setDay] = useState('')
   const [mode, setMode] = useState<FederationFrameMode>('coordination')
-  const [prepared, setPrepared] = useState<Prepared | null>(null)
+  const [prepared, setPrepared] = useState<PreparedFederationInspection | null>(null)
   const [busy, setBusy] = useState(false)
   const [playing, setPlaying] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [unavailable, setUnavailable] = useState<string | null>(null)
   const [rowPage, setRowPage] = useState(0)
+  const [disciplineFilter, setDisciplineFilter] = useState<readonly string[] | undefined>()
+  const [sectionMm, setSectionMm] = useState<number | undefined>()
+  const [searchMm, setSearchMm] = useState('100')
+  const [inspection, setInspection] = useState<{ readonly key: string; readonly report: ReturnType<typeof inspectFederation> } | null>(null)
   const candidate = milestones.find((milestone) => milestone.sha256 === activeId)
   const dates = useMemo(() => prepared ? federationPlaybackDates(prepared.milestone) : [], [prepared])
   const next = dates.find((item) => item > day)
   const previous = dates.findLast((item) => item < day)
   const isDay = isFederationDate(day)
   const view = useMemo(() => prepared && isDay
-    ? selectPlaybackFrame(prepared.frame, prepared.milestone, day, mode) : null, [prepared, day, isDay, mode])
+    ? selectPlaybackFrame(prepared.frame, prepared.milestone, day, mode, disciplineFilter) : null, [prepared, day, isDay, mode, disciplineFilter])
+  const disciplines = [...new Set(prepared?.frame.sources.map((row) => row.discipline) ?? [])]
+  const inspectionKey = JSON.stringify([prepared?.frame.milestoneSha256, day, mode, disciplineFilter, searchMm])
+  const currentInspection = inspection?.key === inspectionKey ? inspection.report : null
+  const byMember = new Map(currentInspection?.coverage.map((row) => [row.memberId, row]))
+  const bounds = prepared?.frame.scene.boundsMm
 
   useEffect(() => {
     if (!playing || !next) return
@@ -72,6 +83,9 @@ export function FederationPlaybackDialog({ onClose }: { readonly onClose: () => 
     setPlaying(false)
     setRowPage(0)
     setUnavailable(null)
+    setDisciplineFilter(undefined)
+    setSectionMm(undefined)
+    setInspection(null)
   }
 
   async function loadMilestones(files: readonly File[]) {
@@ -138,19 +152,52 @@ export function FederationPlaybackDialog({ onClose }: { readonly onClose: () => 
     reset()
     try {
       await initPartGeometry()
-      const frame = buildFederationFrame(milestone, milestone.plan.reviewedOn, 'coordination', {
+      setPrepared(prepareFederationInspection(milestone, {
         bytesFor: (source) => snapshots.get(source.contentSha256),
         modelFrom: readPlaybackSnapshot,
-      })
-      setPrepared({ milestone, frame })
+      }))
     } catch (failure) {
       report(failure)
     } finally { setBusy(false) }
   }
 
+  async function loadSample() {
+    setBusy(true)
+    setError(null)
+    reset()
+    try {
+      const fixture = federationInspectionExample()
+      const files = new Map(fixture.snapshots.map(({ nativeJson }) => {
+        const bytes = new TextEncoder().encode(nativeJson)
+        return [sha256HexOf(bytes), bytes] as const
+      }))
+      await initPartGeometry()
+      const local = prepareFederationInspection(fixture.milestone, {
+        bytesFor: (source) => files.get(source.contentSha256), modelFrom: readPlaybackSnapshot,
+      })
+      setMilestones([fixture.earlier, fixture.milestone])
+      setSnapshots(files)
+      setActiveId(fixture.milestone.sha256)
+      setDay(fixture.milestone.plan.reviewedOn)
+      setMode('coordination')
+      setPrepared(local)
+    } catch (failure) {
+      report(failure)
+    } finally { setBusy(false) }
+  }
+
+  function runInspection() {
+    if (!prepared) return
+    setError(null)
+    try {
+      if (!searchMm.trim()) throw new Error('Enter the geometric candidate search distance in millimetres.')
+      setInspection({ key: inspectionKey, report: inspectFederation(prepared, { day, mode, disciplines: disciplineFilter, searchMm: Number(searchMm) }) })
+    } catch (failure) { report(failure) }
+  }
+
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent container={portal} className="sm:max-w-4xl" data-testid="federation-playback">
+      <DialogContent container={portal} className="max-h-[95vh] overflow-y-auto sm:max-w-4xl" data-testid="federation-playback">
         <DialogHeader>
           <DialogTitle>Coordination playback</DialogTitle>
           <DialogDescription>Review a saved milestone with its pinned native model files. Files stay in this browser session. Viewing a milestone does not edit or issue it.</DialogDescription>
@@ -175,6 +222,7 @@ export function FederationPlaybackDialog({ onClose }: { readonly onClose: () => 
               }} />
           </Field>
         </div>
+        <div><Button variant="outline" disabled={busy} onClick={() => void loadSample()}>Load shifted discipline sample</Button></div>
         {error && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
         {candidate && <>
           <div className="flex flex-wrap items-end gap-3">
@@ -226,10 +274,49 @@ export function FederationPlaybackDialog({ onClose }: { readonly onClose: () => 
             <Button variant="outline" disabled={!playing && !next} onClick={() => setPlaying(!playing)}>{playing ? 'Pause' : 'Play dates'}</Button>
           </div>
           <p className="text-xs text-(--mutiny-muted)">Planned activity is not a site observation. No observation means actual progress is unknown.</p>
+          <div className="flex flex-wrap items-end gap-3">
+            <div className="flex flex-wrap gap-1" role="group" aria-label="Visible disciplines">
+              {disciplines.map((discipline) => {
+                const active = disciplineFilter === undefined || disciplineFilter.includes(discipline)
+                return <Button key={discipline} variant={active ? 'default' : 'outline'} size="sm" aria-pressed={active} onClick={() => {
+                  const chosen = disciplineFilter ?? disciplines
+                  const next = active ? chosen.filter((value) => value !== discipline) : [...chosen, discipline]
+                  setDisciplineFilter(next.length === disciplines.length ? undefined : next)
+                  setRowPage(0)
+                }}>{discipline}</Button>
+              })}
+            </div>
+            {bounds && <Button variant="outline" size="sm" aria-pressed={sectionMm !== undefined} onClick={() =>
+              setSectionMm(sectionMm === undefined ? Math.round((bounds.min[2] + bounds.max[2]) / 2) : undefined)}>Horizontal section</Button>}
+            {bounds && sectionMm !== undefined && <Field>
+              <Label htmlFor="federation-section">Section elevation, mm (view only)</Label>
+              <Input id="federation-section" type="range" min={Math.floor(bounds.min[2])} max={Math.ceil(bounds.max[2])}
+                value={sectionMm} onChange={(event) => setSectionMm(Number(event.target.value))} />
+            </Field>}
+          </div>
           {view && prepared.frame.scene.nodes.length > 0 &&
-            <FederationViewport frame={prepared.frame} visible={view.nodeIds} onUnavailable={setUnavailable} />}
+            <FederationViewport frame={prepared.frame} visible={view.nodeIds} sectionMm={sectionMm} onUnavailable={setUnavailable} />}
           {unavailable && <Alert><AlertDescription>{unavailable}</AlertDescription></Alert>}
           {view && <p aria-live="polite" className="text-sm">{view.nodeIds.size} visible {view.nodeIds.size === 1 ? 'mesh' : 'meshes'} on {day}</p>}
+          <div className="flex flex-wrap items-end gap-3">
+            <Field>
+              <Label htmlFor="federation-search">Search distance, mm</Label>
+              <Input id="federation-search" type="number" min={0} max={1000} value={searchMm} onChange={(event) => setSearchMm(event.target.value)} />
+            </Field>
+            <Button disabled={!view || busy} onClick={runInspection}>Inspect cross-source candidates</Button>
+          </div>
+          <p className="text-xs text-(--mutiny-muted)">Search checks whole selected bodies. The visual section does not cut the check. Search distance is not a required clearance.</p>
+          {currentInspection && <div className="space-y-2" aria-label="Cross-source inspection">
+            <Alert><AlertDescription>{currentInspection.counts.candidates} cross-source candidates. {currentInspection.counts.missing} selected references without measurable solids, {currentInspection.counts.approximateBodies} bounds-only bodies and {currentInspection.counts.excluded} excluded members. No clearance established.</AlertDescription></Alert>
+            <ul className="max-h-44 space-y-1 overflow-auto text-xs">
+              {currentInspection.candidates.map((item) => <li key={item.id}>
+                <span className="font-medium">{item.a.memberId} ({item.a.sourceId} rev {item.a.modelRevision}) · {item.b.memberId} ({item.b.sourceId} rev {item.b.modelRevision})</span>
+                {' · '}{item.relation === 'overlap' ? `${item.depthMm.toFixed(1)} mm measured overlap` : item.relation === 'distance' ? `${item.gapMm.toFixed(1)} mm measured gap` : `${item.boundsGapMm.toFixed(1)} mm between bounds only (not a measured clash)`}
+                {' · '}{[item.boundsLocatorMm.x, item.boundsLocatorMm.y, item.boundsLocatorMm.z].map((x) => x.toFixed(1)).join(', ')} mm bounds locator
+              </li>)}
+            </ul>
+            {currentInspection.counts.omittedCandidates > 0 && <p className="text-xs">Showing the first 120 candidates. Narrow the date or discipline selection to inspect the rest.</p>}
+          </div>}
           {prepared.frame.scene.warnings.length > 0 &&
             <Alert><AlertDescription>{prepared.frame.scene.warnings[0]} {prepared.frame.scene.warnings.length > 1 && `+${prepared.frame.scene.warnings.length - 1} more. See the table for each member's coverage.`}</AlertDescription></Alert>}
           {view && <>
@@ -242,7 +329,9 @@ export function FederationPlaybackDialog({ onClose }: { readonly onClose: () => 
                     <td className="p-1" title={row.member.reviewRef}>{row.member.state}</td>
                     <td className="p-1">{plannedLabel[row.planned]}</td>
                     <td className="p-1">{observedLabel[row.observed]}{row.evidence && <span className="block text-(--mutiny-muted)">{row.evidence.date} · {row.evidence.evidenceRef}</span>}</td>
-                    <td className="p-1">{geometryLabel[row.geometry]}</td>
+                    <td className="p-1">{byMember.has(row.member.id) ? inspectionCoverage[byMember.get(row.member.id)!.coverage] : geometryLabel[row.geometry]}
+                      {byMember.get(row.member.id)?.underlay && <span className="block text-(--mutiny-muted)">
+                        {byMember.get(row.member.id)!.underlay!.ref} · {byMember.get(row.member.id)!.underlay!.levelId}</span>}</td>
                   </tr>)}</tbody>
               </table>
             </div>

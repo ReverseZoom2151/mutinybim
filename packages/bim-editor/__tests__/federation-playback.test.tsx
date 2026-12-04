@@ -62,6 +62,28 @@ function choose(name: string, files: readonly File[]) {
 }
 
 describe('local coordination playback', () => {
+  it('inspects the shifted sample, distinguishes incomplete coverage, and keeps sectioning visual only', async () => {
+    render(<MutinyThemeProvider colorScheme="dark"><FederationPlaybackDialog onClose={jest.fn()} /></MutinyThemeProvider>)
+    fireEvent.click(screen.getByRole('button', { name: 'Load shifted discipline sample' }))
+    expect(await screen.findByText('4 visible meshes on 2027-01-20')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Inspect cross-source candidates' }))
+    const inspection = screen.getByLabelText('Cross-source inspection')
+    expect(within(inspection).getByRole('alert')).toHaveTextContent('3 cross-source candidates')
+    expect(inspection).toHaveTextContent('80.0 mm measured overlap')
+    expect(inspection).toHaveTextContent('20.0 mm measured gap')
+    expect(inspection).toHaveTextContent('bounds only (not a measured clash)')
+    expect(inspection).toHaveTextContent('No clearance established')
+    expect(screen.getByRole('row', {name: /arch-plan/})).toHaveTextContent('floor-plan-rev03')
+    fireEvent.click(screen.getByRole('button', {name: 'Horizontal section'}))
+    expect(screen.getByLabelText('Section elevation, mm (view only)')).toBeInTheDocument()
+    expect(screen.getByLabelText('Cross-source inspection')).toHaveTextContent('80.0 mm measured overlap')
+    fireEvent.click(screen.getByRole('button', {name: /^Mechanical$/}))
+    expect(screen.queryByLabelText('Cross-source inspection')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Inspect cross-source candidates' }))
+    expect(screen.getByLabelText('Cross-source inspection')).toHaveTextContent('0 cross-source candidates')
+    expect(screen.getByLabelText('Cross-source inspection')).toHaveTextContent('No clearance established')
+  })
+
   it.each(['light', 'dark'] as const)('loads exact files, moves in time and keeps milestone history in the shared %s theme', async (scheme) => {
     const f = sample()
     render(<MutinyThemeProvider colorScheme={scheme}><FederationPlaybackDialog onClose={jest.fn()} /></MutinyThemeProvider>)
