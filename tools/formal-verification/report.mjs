@@ -1,26 +1,15 @@
-/** Opt-in evidence reader. It checks declared artifact hashes, not the truth of an arbitrary packet. */
+/** Opt-in evidence reader. Hashes and coverage controls do not authenticate a tool run. */
 import { createHash } from "node:crypto";
 import { readFile, realpath } from "node:fs/promises";
 import { dirname, isAbsolute, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { claims, hasText, safeRelativePath, validId, validMethod } from "./claim-registry.mjs";
+import { attachCoverageInputs, claimCoverage } from "./coverage.mjs";
 
-export const items = Object.freeze([
-  [1, "Save and retry protocol", "model-checked"],
-  [2, "TypeScript replay", "implementation-tested"],
-  [3, "Approval to apply", "model-checked"],
-  [4, "Opening host relationships", "model-checked"],
-  [5, "Independent 2D room coverage", "implementation-tested"],
-  [6, "Geometry theorem", "proved"],
-  [7, "IFC delivery requirements", "fixture-validated"],
-  [8, "IFC import fidelity", "implementation-tested"],
-  [9, "Cross-organization sharing", "model-checked"],
-  [10, "SHACL graph validation", "fixture-validated"],
-  [11, "Evidence report", "implementation-tested"],
-].map(([number, name, method]) => Object.freeze({ number, name, method })));
-
-const methods = new Set(items.map(({ method }) => method));
+export const items = Object.freeze([...claims]);
+const coveragePaths = new Set(items.flatMap(({ assertions }) => assertions.flatMap(({ witnesses }) =>
+  witnesses.flatMap((rule) => [rule.path, rule.trace, rule.negative]))).filter(Boolean));
 const roles = new Set(["assertion", "reachability", "mutation"]);
-const hasText = (value) => typeof value === "string" && value.trim().length > 0 && !/[\u0000-\u001f]/u.test(value);
 const hex = (value, size) => typeof value === "string" && value.length === size && !/[^0-9a-f]/u.test(value);
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
@@ -28,18 +17,15 @@ function ensure(ok, message) {
   if (!ok) throw new Error(message);
 }
 
-function safeArtifactPath(path) {
-  return typeof path === "string" && path.split("/").every((component) =>
-    component && component !== "." && component !== ".." && !/[\\:\u0000-\u001f]/u.test(component));
-}
-
 async function verifyArtifact(root, artifact) {
-  ensure(safeArtifactPath(artifact?.path) && hex(artifact?.sha256, 64), "Invalid artifact path or digest");
+  ensure(safeRelativePath(artifact?.path) && hex(artifact?.sha256, 64), "Invalid artifact path or digest");
   const file = await realpath(resolve(root, ...artifact.path.split("/")));
   const rel = relative(root, file);
   ensure(rel && rel !== ".." && !rel.startsWith("../") && !rel.startsWith("..\\") && !isAbsolute(rel), "Artifact escapes the packet directory");
-  ensure(hash(await readFile(file)) === artifact.sha256, "Artifact digest did not match: " + artifact.path);
-  return { path: artifact.path, sha256: artifact.sha256 };
+  const contents = await readFile(file);
+  ensure(hash(contents) === artifact.sha256, "Artifact digest did not match: " + artifact.path);
+  const needed = coveragePaths.has(artifact.path) || artifact.path.endsWith("/receipt.json") || artifact.path.endsWith(".cfg");
+  return { path: artifact.path, sha256: artifact.sha256, ...(needed ? { contents } : {}) };
 }
 
 export async function readPacket(file) {
@@ -51,10 +37,11 @@ export async function readPacket(file) {
   const root = await realpath(dirname(resolve(file)));
   const seen = new Set();
   const checks = [];
+  const packetSha256 = hash(bytes);
   for (const check of packet.checks) {
     ensure(items.some(({ number }) => number === check?.item), "Unknown verification item");
-    ensure(typeof check.id === "string" && /^[A-Za-z0-9][A-Za-z0-9_.-]*$/u.test(check.id), "Invalid check ID");
-    ensure(methods.has(check.method) && ["pass", "fail"].includes(check.outcome), "Invalid evidence method or outcome");
+    ensure(validId(check.id), "Invalid check ID");
+    ensure(validMethod(check.method) && ["pass", "fail"].includes(check.outcome), "Invalid evidence method or outcome");
     const role = check.role ?? "assertion";
     ensure(roles.has(role), "Unknown check role");
     ensure(hasText(check.scope) && Array.isArray(check.assumptions) && check.assumptions.length > 0 && check.assumptions.every(hasText), "Evidence requires a scope and assumptions");
@@ -63,29 +50,34 @@ export async function readPacket(file) {
     const key = check.item + ":" + check.id;
     ensure(!seen.has(key), "Duplicate check in packet: " + key);
     seen.add(key);
-    const artifacts = await Promise.all(check.artifacts.map((artifact) => verifyArtifact(root, artifact)));
-    checks.push({
+    const raw = await Promise.all(check.artifacts.map((artifact) => verifyArtifact(root, artifact)));
+    const artifacts = raw.map(({ path, sha256 }) => ({ path, sha256 }));
+    ensure(new Set(artifacts.map(({ path }) => path)).size === artifacts.length, "Duplicate artifact path in " + key);
+    const entry = {
       item: check.item, id: check.id, method: check.method, outcome: check.outcome, role,
       scope: check.scope, assumptions: check.assumptions, tool: { name: check.tool.name, version: check.tool.version },
-      artifacts, sourceRevision: packet.sourceRevision, packetSha256: hash(bytes),
-    });
+      artifacts, sourceRevision: packet.sourceRevision, packetSha256,
+    };
+    attachCoverageInputs(entry, raw.filter(({ contents }) => contents));
+    checks.push(entry);
   }
   return checks;
 }
 
 export function summarize(checks) {
-  const seen = new Set();
+  const byCheck = new Map();
   for (const check of checks) {
     const key = check.item + ":" + check.id;
-    ensure(!seen.has(key), "Duplicate check across packets: " + key);
-    seen.add(key);
+    ensure(!byCheck.has(key), "Duplicate check across packets: " + key);
+    byCheck.set(key, check);
   }
-  return items.map(({ number, name, method }) => {
+  return items.map((claim) => {
+    const { number, id, name, method, owner, scope, boundary } = claim;
     const evidence = checks.filter((check) => check.item === number);
+    const coverage = claimCoverage(claim, byCheck);
     const status = evidence.some((check) => check.outcome === "fail") ? "failed"
-      : evidence.some((check) => check.method === method && check.role === "assertion" && check.outcome === "pass") ? method
-      : "not-checked";
-    return { number, name, status, evidence };
+      : coverage.every((assertion) => assertion.status === "covered") ? method : "not-checked";
+    return { number, claimId: id, name, owner, scope, boundary, status, coverage, evidence };
   });
 }
 
@@ -101,6 +93,10 @@ async function main(args) {
   } else {
     for (const item of report) {
       console.log(item.number + ". " + item.name + " — " + item.status);
+      for (const check of item.coverage.filter(({ status }) => status !== "covered")) {
+        const missing = check.missing.map(({ check, path }) => check + (path ? " (" + path + ")" : ""));
+        console.log("   " + check.assertion + " — " + check.status + (missing.length ? " — " + missing.join(", ") : ""));
+      }
       for (const e of item.evidence) {
         console.log("   " + e.id + " [" + e.role + "] " + e.outcome + " · " + e.tool.name + " " + e.tool.version);
         console.log("   Scope: " + e.scope);

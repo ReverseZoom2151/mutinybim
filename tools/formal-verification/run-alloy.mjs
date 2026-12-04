@@ -33,7 +33,7 @@ const models = [
       "The model evaluates an atomic grant snapshot. It does not cover cache timing, transport, write access or migration.",
     ],
     checks: ["SeparateBranchesAndLinks", "InternalNotesRequireTheirAudience", "SurfacesAgree", "RevocationDoesNotKeepHistory"],
-    witnesses: ["WitnessOutsideReaderWithoutInternalNote", "WitnessNamedAudience", "WitnessHistoryRevocation"],
+    witnesses: ["WitnessLinkAndBranchIsolation", "WitnessSharedReadSurfaces", "WitnessOutsideReaderWithoutInternalNote", "WitnessNamedAudience", "WitnessHistoryRevocation"],
     mutants: ["MutantFollowsLink", "MutantIncludesAllPrivateNotes", "MutantCachesHistoryAfterRevocation"],
   },
 ];

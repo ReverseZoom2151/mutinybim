@@ -87,6 +87,29 @@ assert RevocationDoesNotKeepHistory {
     implies m in v.models and m not in w.models
 }
 
+pred WitnessLinkAndBranchIsolation {
+  some g: Grants, v: ReadView, disj branch, parentModel, child, linked: Model {
+    branch.parent = parentModel
+    child.parent = branch
+    linked in branch.links
+    v.person->branch in g.direct
+    project[g, v]
+    branch in v.models
+    no v.models & (parentModel + child + linked)
+  }
+}
+
+pred WitnessSharedReadSurfaces {
+  some g: Grants, disj v, w: ReadView, n: Note {
+    v.person = w.person
+    v.lane = Editor
+    w.lane = Assistant
+    project[g, v]
+    project[g, w]
+    n.model in v.models & w.models
+    n in v.notes & w.notes
+  }
+}
 pred WitnessOutsideReaderWithoutInternalNote {
   some g: Grants, v: ReadView, n: Note {
     g.internalPolicy = OwningOrganization
@@ -167,6 +190,8 @@ check SeparateBranchesAndLinks for 4 but exactly 2 Organization, exactly 2 Grant
 check InternalNotesRequireTheirAudience for 4 but exactly 2 Organization, exactly 2 Grants, exactly 2 ReadView expect 0
 check SurfacesAgree for 4 but exactly 2 Organization, exactly 2 Grants, exactly 2 ReadView expect 0
 check RevocationDoesNotKeepHistory for 4 but exactly 2 Organization, exactly 2 Grants, exactly 2 ReadView expect 0
+run WitnessLinkAndBranchIsolation for 4 but exactly 2 Organization, exactly 2 Grants, exactly 2 ReadView expect 1
+run WitnessSharedReadSurfaces for 4 but exactly 2 Organization, exactly 2 Grants, exactly 2 ReadView expect 1
 run WitnessOutsideReaderWithoutInternalNote for 4 but exactly 2 Organization, exactly 2 Grants, exactly 2 ReadView expect 1
 run WitnessNamedAudience for 4 but exactly 2 Organization, exactly 2 Grants, exactly 2 ReadView expect 1
 run WitnessHistoryRevocation for 4 but exactly 2 Organization, exactly 2 Grants, exactly 2 ReadView expect 1

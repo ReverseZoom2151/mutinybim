@@ -13,7 +13,7 @@ async function main(args) {
   const out = resolve(args[1]);
   const sourceRevision = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8", windowsHide: true }).trim();
   await mkdir(out);
-  const names = ["report.mjs", "report.test.mjs"];
+  const names = ["report.mjs", "report.test.mjs", "claim-registry.mjs", "claims.json", "coverage.mjs"];
   for (const name of names) await copyFile(join(here, name), join(out, name));
   const result = spawnSync(process.execPath, ["--test", "--test-reporter=tap", join(out, "report.test.mjs")], {
     timeout: 60_000, encoding: "utf8", windowsHide: true,
