@@ -1306,7 +1306,11 @@ export function registerBimScriptTools(server: McpServer, helpers: ScriptToolHel
         const [batch] = got.output.batches;
         if (!batch || got.output.batches.length !== 1) return json({ status: "refused", message: "One result lands as one undo step of at most 500 steps; split the work.", nothing_changed: true });
         const revision = run.slice.revision;
-        const declined = await gate(helpers, server, extra, editsProposal(args, got.output.label, got.change));
+        const previewHash = hashApprovalPreview({
+          kind: "verified-script-run", scriptId: resolved.script.kept?.id ?? null, sourceHash: resolved.script.seed,
+          level: args.level ?? null, zone: args.zone ?? null, values: bound.values, selection: bound.selection ?? [],
+        });
+        const declined = await gate(helpers, server, extra, editsProposal(args, got.output.label, got.change, { baseRevision: revision, previewHash, outputHash: got.hash }));
         if (declined) return declined;
         return helpers.edit(SCRIPT_APPLY_TOOL, extra, args, args, (model) => (model.revision === revision ? { ok: true, command: batch } : { ok: false, message: `The model moved to Rev ${model.revision} after the run read Rev ${revision}. Preview it again.` }));
       } catch (err) {
@@ -1440,7 +1444,8 @@ async function applyOutsideOutput(helpers: ScriptToolHelpers, extra: unknown, ar
   if (args.approval !== "ask_every_time") return json({ status: "refused", message: "An outside client's output asks the person every time; call again with approval: ask_every_time.", nothing_changed: true });
   const output = parseScriptOutput(args.output);
   if (output.kind !== "edits") return json({ status: "refused", message: "Only edits land here; part types are saved by running their script with bim_run_script and bim_save_part_type.", nothing_changed: true });
-  if (outputHash(output) !== args.output_hash) return json({ status: "refused", message: "output_hash isn't this output's hash.", nothing_changed: true });
+  const hash = outputHash(output);
+  if (hash !== args.output_hash) return json({ status: "refused", message: "output_hash isn't this output's hash.", nothing_changed: true });
   const [batch] = output.batches;
   if (!batch || output.batches.length !== 1) return json({ status: "refused", message: "One result lands as one undo step of at most 500 steps; split the work.", nothing_changed: true });
   const verdict = await helpers.withModel(extra, args, async (session) => {
@@ -1464,13 +1469,20 @@ async function applyOutsideOutput(helpers: ScriptToolHelpers, extra: unknown, ar
   const differs = differingFields(args, output.label, output.steps, s);
   if (differs.length > 0) return json({ status: "refused", message: `What this call says it does isn't what the output does: ${differs.join("; ")}.`, nothing_changed: true });
   const revision = args.base_revision;
-  const declined = await ask({ ...editsProposal(args, output.label, verdict.change), tier: "ask_every_time" });
+  // An outside result has no server-side preview. Pin the accepted request's
+  // provenance separately from the independently checked output hash.
+  const previewHash = hashApprovalPreview({ kind: "outside-output", provenance: args.provenance, level: args.level ?? null, zone: args.zone ?? null });
+  const declined = await ask({ ...editsProposal(args, output.label, verdict.change, { baseRevision: revision, previewHash, outputHash: hash }), tier: "ask_every_time" });
   if (declined) return declined;
   return helpers.edit(SCRIPT_APPLY_TOOL, extra, args, args, (model) => (model.revision === revision ? { ok: true, command: batch } : { ok: false, message: `The model moved to Rev ${model.revision} after the output was made at Rev ${revision}.` }));
 }
 
+function hashApprovalPreview(fields: object): string {
+  return `sha256:${createHash("sha256").update(canonicalJson(fields)).digest("hex")}`;
+}
+
 /** What the person is asked before a script result lands in the model. */
-function editsProposal(args: ModelArgs, label: string, change: ScriptChangeReport): ApprovalProposal {
+function editsProposal(args: ModelArgs, label: string, change: ScriptChangeReport, outputEvidence: NonNullable<ApprovalProposal["outputEvidence"]>): ApprovalProposal {
   const s = change.summary;
   return {
     tool: SCRIPT_APPLY_TOOL,
@@ -1478,6 +1490,7 @@ function editsProposal(args: ModelArgs, label: string, change: ScriptChangeRepor
     modelId: args.model_id,
     summary: `land "${label}" in model ${args.model_id} as one undo step: ${s.creates} new, ${s.edits} changed, ${s.deletes} deleted`,
     tier: change.tier.tier,
+    outputEvidence,
     ...(change.tier.tier === "ask_every_time" ? { reasons: change.tier.reasons } : {}),
   };
 }
