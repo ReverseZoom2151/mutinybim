@@ -28,10 +28,11 @@ Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: () =>
 
 function show(colorScheme: 'light' | 'dark', drawing = underlay, editBlocked: string | null = null) {
   const submit = jest.fn<ReturnType<SubmitCommand>, Parameters<SubmitCommand>>(() => null)
-  render(<MutinyThemeProvider colorScheme={colorScheme} data-testid="vector-theme"><EditorHostProvider host={host}>
-    <ReferenceMeasurements projectId="demo" underlay={drawing} submit={submit} editBlocked={editBlocked} />
-  </EditorHostProvider></MutinyThemeProvider>)
-  return { submit, trace: within(screen.getByRole('region', { name: 'Local PDF vector trace' })) }
+  const tree = (row: DrawingUnderlay) => <MutinyThemeProvider colorScheme={colorScheme} data-testid="vector-theme"><EditorHostProvider host={host}>
+    <ReferenceMeasurements projectId="demo" underlay={row} submit={submit} editBlocked={editBlocked} />
+  </EditorHostProvider></MutinyThemeProvider>
+  const mount = render(tree(drawing))
+  return { submit, trace: within(screen.getByRole('region', { name: 'Local PDF vector trace' })), change: (row: DrawingUnderlay) => mount.rerender(tree(row)) }
 }
 
 beforeEach(() => {
@@ -95,4 +96,43 @@ it('never offers an original check from a preview-only pin', async () => {
   expect(await trace.findByText(/A verified original PDF hash is required/)).toBeTruthy()
   expect(trace.queryByLabelText('Original pinned PDF for vector trace')).toBeNull()
   expect(readLocalPdfVector).not.toHaveBeenCalled()
+})
+
+const polyline: VectorTraceSuggestion = {
+  ...suggestion, points: [{ x: 20, y: 20 }, { x: 60, y: 20 }, { x: 60, y: 60 }, { x: 100, y: 80 }],
+}
+
+it('shows all polyline vertices and uses exactly one manual, pending record action', async () => {
+  jest.mocked(readLocalPdfVector).mockResolvedValue(polyline)
+  const { submit, trace } = show('dark')
+  fireEvent.change(trace.getByLabelText('Original pinned PDF for vector trace'), { target: { files: [file] } })
+  fireEvent.click(await trace.findByRole('button', { name: 'Show trace on verified page' }))
+  expect(screen.getByTestId('pdf-vector-suggestion').getAttribute('points')).toBe('20,80 60,80 60,40 100,20')
+  fireEvent.click(trace.getByRole('button', { name: 'Use 4 trace points in length draft' }))
+  fireEvent.change(screen.getByLabelText('Measurement name'), { target: { value: 'Reviewed open path' } })
+  expect(submit).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: 'Record for review' }))
+  await waitFor(() => expect(submit).toHaveBeenCalledTimes(1))
+  expect(submit).toHaveBeenCalledWith(expect.objectContaining({ type: 'record_reference_measurement', points: polyline.points }), 'Record PDF measurement')
+})
+
+it.each(['digest', 'page'] as const)('does not rebind a staged path or an in-flight record when the %s changes', async (changed) => {
+  jest.mocked(readLocalPdfVector).mockResolvedValue(polyline)
+  const { submit, trace, change } = show('light')
+  fireEvent.change(trace.getByLabelText('Original pinned PDF for vector trace'), { target: { files: [file] } })
+  fireEvent.click(await trace.findByRole('button', { name: 'Use 4 trace points in length draft' }))
+  fireEvent.change(screen.getByLabelText('Measurement name'), { target: { value: 'Original draft' } })
+  const mockRead = jest.mocked(readReferencePdf)
+  const original = await mockRead.mock.results[0]!.value
+  let release!: (value: typeof original) => void
+  mockRead.mockImplementationOnce(() => new Promise((resolve) => { release = resolve }))
+  fireEvent.click(screen.getByRole('button', { name: 'Record for review' }))
+  const replacement = { ...underlay, source: { ...underlay.source, ...(changed === 'digest' ? { sourceDigest: `sha256:${'a'.repeat(64)}` } : { page: 1 }) } }
+  mockRead.mockResolvedValue({ ...original, digest: replacement.source.sourceDigest!, info: { ...original.info, page: replacement.source.page! } })
+  change(replacement)
+  release(original)
+  await screen.findByText(/Pick at least 2 points/u)
+  expect((screen.getByRole('button', { name: 'Record for review' }) as HTMLButtonElement).disabled).toBe(true)
+  expect(screen.queryByTestId('pdf-vector-suggestion')).toBeNull()
+  expect(submit).not.toHaveBeenCalled()
 })

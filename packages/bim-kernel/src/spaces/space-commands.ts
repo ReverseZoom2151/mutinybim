@@ -251,6 +251,8 @@ export const spaceCommandSchemas = [
   z.object({
     type: z.literal("record_reference_measurement"), underlayId: id, measurementId: id, label: text(120).min(1),
     expectedDigest: sourceDigest,
+    /** A file hash can apply to multiple pages. Check the specific page the person saw. */
+    expectedPage: z.object({ provider: text(40).min(1), ref: text(400).min(1), page: z.number().int().min(1).max(10_000) }).strict().optional(),
     expectedMmPerUnit: z.number().finite().positive(),
     kind: z.enum(["count", "length", "area"]),
     pageSize: z.object({ x: z.number().finite().positive().max(1e9), y: z.number().finite().positive().max(1e9) }).strict(),
@@ -1083,6 +1085,8 @@ function recordReferenceMeasurement(model: ModelState, c: Extract<SpaceDesignCom
   const { source } = u;
   if (source.format !== "pdf" || source.page === undefined || source.sourceDigest !== c.expectedDigest)
     refuse("invalid_value", "Use the same version of a PDF page as the underlay before measuring", [u.id]);
+  if (c.expectedPage && (source.provider !== c.expectedPage.provider || source.ref !== c.expectedPage.ref || source.page !== c.expectedPage.page))
+    refuse("invalid_value", "The underlay is on a different PDF page. Open that page and draw the measurement again", [u.id]);
   if (!isCalibrated(u) || u.calibration.mmPerUnit !== c.expectedMmPerUnit)
     refuse("invalid_value", "The page scale has changed or isn't set. Check the scale and draw the measurement again", [u.id]);
   const prior = u.referenceMeasurements ?? [];

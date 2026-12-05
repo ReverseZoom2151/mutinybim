@@ -13,6 +13,9 @@ export function localVectorPagesPdf(): Uint8Array<ArrayBuffer> {
     { content: '20 30 m 60 50 l S', page: '/CropBox [10 10 110 90]' },
     { content: '[2 2] 0 d 20 30 m 60 50 l S' },
     { content: 'BT /F3 24 Tf 20 30 Td (A) Tj ET' },
+    { content: 'q 1 w 0 G 20 20 m 60 20 l 60 60 l 100 80 l S Q' },
+    { content: '10 10 m 80 80 l 80 10 l 10 80 l S' },
+    { content: '20 30 m 60 30 l 40 30 l S' },
   ]
   const n = 3 + pages.length * 2
   const resources = `/Resources << /Font << /F1 ${n} 0 R /F3 ${n + 2} 0 R >> /XObject << /Raster ${n + 1} 0 R >> >>`

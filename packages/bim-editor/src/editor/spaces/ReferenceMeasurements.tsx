@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useRef, useState, type MouseEvent } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from 'react'
 import { isCalibrated, measureReferencePoints, referenceMeasurementStatus, REFERENCE_MEASUREMENT_MAX_POINTS, type DrawingUnderlay, type ReferenceMeasurementKind, type ReferenceMeasurementReview, type Vec2 } from '@permitzip/bim-kernel'
 import { formatMeasure, PROFILE_METRIC_MM } from '@permitzip/bim-units'
 import { useEditorHost } from '@permitzip/bim-editor/host'
@@ -24,12 +24,15 @@ export function ReferenceMeasurements({ projectId, underlay, submit, editBlocked
   readonly editBlocked: string | null
 }) {
   const port = useEditorHost().data.underlays
-  const { provider, ref, page: pageNo, format } = underlay.source
+  const { provider, ref, page: pageNo, format, sourceDigest } = underlay.source
+  const pin = { ref, page: pageNo ?? 0, name: underlay.source.name, digest: sourceDigest ?? '' }
+  const pinKey = JSON.stringify([projectId, underlay.id, provider, ref, pageNo, format, pin.digest])
   const [page, setPage] = useState<(Awaited<ReturnType<typeof readReferencePdf>> & { href: string }) | null>(null)
   const [failure, setFailure] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [kind, setKind] = useState<ReferenceMeasurementKind>('count')
-  const [points, setPoints] = useState<readonly Vec2[]>([])
+  const [savedPoints, setPoints] = useState<readonly Vec2[]>([])
+  const [vectorDraft, setVectorDraft] = useState<{ readonly pinKey: string; readonly pageSize: Vec2 } | null>(null)
   const [label, setLabel] = useState('')
   const [note, setNote] = useState('')
   const [verifying, setVerifying] = useState(false)
@@ -40,11 +43,15 @@ export function ReferenceMeasurements({ projectId, underlay, submit, editBlocked
   const pagePreview = useRef<HTMLDivElement>(null)
   const [reload, setReload] = useState(0)
   const [coordinates, setCoordinates] = useState({ x: '', y: '' })
+  const latestPin = useRef(pinKey)
+  const activeCheck = useRef<AbortController | null>(null)
+  useLayoutEffect(() => { latestPin.current = pinKey }, [pinKey])
   useEffect(() => {
     const controller = new AbortController()
     let href: string | undefined
     setPage(null)
     setPoints([])
+    setVectorDraft(null)
     setTextAnchor(null)
     setVectorTrace(undefined)
     setFailure('')
@@ -55,15 +62,19 @@ export function ReferenceMeasurements({ projectId, underlay, submit, editBlocked
     }, (err: unknown) => {
       if (!controller.signal.aborted) setFailure(err instanceof Error ? err.message : 'The PDF could not be verified.')
     })
-    return () => { controller.abort(); if (href) URL.revokeObjectURL(href) }
-  }, [port, projectId, provider, ref, pageNo, format, reload])
+    return () => {
+      controller.abort()
+      activeCheck.current?.abort()
+      if (href) URL.revokeObjectURL(href)
+    }
+  }, [port, projectId, underlay.id, provider, ref, pageNo, format, sourceDigest, reload])
 
   const calibrated = isCalibrated(underlay) ? underlay.calibration : null
-  const ready = Boolean(page && calibrated && underlay.source.sourceDigest === page.digest)
   const pageSize = { x: page?.info.width ?? 0, y: page?.info.height ?? 0 }
-  const pin = { ref, page: pageNo ?? 0, name: underlay.source.name, digest: underlay.source.sourceDigest ?? '' }
-  const pinKey = JSON.stringify([provider, ref, pageNo, pin.digest])
   const verifiedPreviewSize = page && page.digest === pin.digest && page.info.fileId === ref && page.info.page === pageNo ? pageSize : undefined
+  const ready = Boolean(calibrated && verifiedPreviewSize)
+  const points = !vectorDraft || (vectorDraft.pinKey === pinKey && vectorDraft.pageSize.x === verifiedPreviewSize?.x &&
+    vectorDraft.pageSize.y === verifiedPreviewSize.y) ? savedPoints : []
   const value = measureReferencePoints(kind, points, pageSize, calibrated?.mmPerUnit ?? 0)
   const rows = underlay.referenceMeasurements ?? []
   const selected = rows.find((row) => row.id === highlight && row.source.sourceDigest === page?.digest && row.source.ref === ref && row.source.page === pageNo)
@@ -84,9 +95,13 @@ export function ReferenceMeasurements({ projectId, underlay, submit, editBlocked
   async function checkCurrent(): Promise<string | null> {
     setError(null)
     if (!page) return null
+    activeCheck.current?.abort()
+    const request = new AbortController()
+    activeCheck.current = request
     setVerifying(true)
     try {
-      const current = await readReferencePdf(port, projectId, underlay.source, new AbortController().signal)
+      const current = await readReferencePdf(port, projectId, underlay.source, request.signal)
+      if (request.signal.aborted || pinKey !== latestPin.current) return null
       if (current.digest !== page.digest || current.info.fileId !== ref || current.info.page !== pageNo ||
           current.info.width !== pageSize.x || current.info.height !== pageSize.y) {
         setError('The PDF page changed while it was open. Verify the replacement and draw again.')
@@ -95,9 +110,16 @@ export function ReferenceMeasurements({ projectId, underlay, submit, editBlocked
       }
       return current.digest
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'The PDF could not be verified.')
+      if (!request.signal.aborted && pinKey === latestPin.current) {
+        setError(err instanceof Error ? err.message : 'The PDF could not be verified.')
+      }
       return null
-    } finally { setVerifying(false) }
+    } finally {
+      if (activeCheck.current === request) {
+        activeCheck.current = null
+        setVerifying(false)
+      }
+    }
   }
   async function pinPage() {
     const digest = await checkCurrent()
@@ -108,7 +130,7 @@ export function ReferenceMeasurements({ projectId, underlay, submit, editBlocked
     if (!ready || !calibrated || typeof value === 'string') return
     const digest = await checkCurrent()
     if (digest === null) return
-    const refused = submit({ type: 'record_reference_measurement', underlayId: underlay.id, measurementId: newElementId('measurement'), label, kind, expectedDigest: digest, expectedMmPerUnit: calibrated.mmPerUnit, pageSize, points: [...points] }, 'Record PDF measurement')
+    const refused = submit({ type: 'record_reference_measurement', underlayId: underlay.id, measurementId: newElementId('measurement'), label, kind, expectedDigest: digest, expectedPage: { provider, ref, page: pin.page }, expectedMmPerUnit: calibrated.mmPerUnit, pageSize, points: [...points] }, 'Record PDF measurement')
     setError(refused)
     if (!refused) { setPoints([]); setLabel('') }
   }
@@ -152,7 +174,7 @@ export function ReferenceMeasurements({ projectId, underlay, submit, editBlocked
         </div>
         {ready && !editBlocked ? <>
           <div className="flex flex-wrap items-center gap-2">
-            <NativeSelect aria-label="Measurement type" value={kind} onChange={(event) => { setKind(event.target.value as ReferenceMeasurementKind); setPoints([]); setHighlight(null) }}>
+            <NativeSelect aria-label="Measurement type" value={kind} onChange={(event) => { setKind(event.target.value as ReferenceMeasurementKind); setPoints([]); setVectorDraft(null); setHighlight(null) }}>
               <option value="count">Count</option><option value="length">Length</option><option value="area">Area</option>
             </NativeSelect>
             <Input aria-label="Measurement name" className="w-44" maxLength={120} value={label} onChange={(e) => setLabel(e.target.value)} placeholder="Measurement name" />
@@ -179,6 +201,7 @@ export function ReferenceMeasurements({ projectId, underlay, submit, editBlocked
           if (trace) pagePreview.current?.scrollIntoView?.({ block: 'nearest' })
         }} onUse={(trace) => {
           if (!canUseVector || !vectorTraceMatchesPreview(trace, pin, verifiedPreviewSize)) return
+          setVectorDraft({ pinKey, pageSize: trace.pageSize })
           setKind('length'); setPoints(trace.points); setHighlight(null); setVectorTrace(undefined)
           pagePreview.current?.scrollIntoView?.({ block: 'nearest' })
         }} />

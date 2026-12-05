@@ -27,6 +27,7 @@ export function LocalPdfVectorTrace({ pin, verifiedPreviewSize, canUse, onLocate
   const supported = hasOriginalPdfPin(pin)
   const suggestion = result?.coverage === 'suggestion' ? result : null
   const matchingPreview = suggestion && vectorTraceMatchesPreview(suggestion, pin, verifiedPreviewSize)
+  const manyPoints = Boolean(suggestion && suggestion.points.length > 2)
   function clear() {
     active.current?.abort()
     setReading(false)
@@ -50,7 +51,7 @@ export function LocalPdfVectorTrace({ pin, verifiedPreviewSize, canUse, onLocate
 
   return <section aria-label="Local PDF vector trace" className="space-y-2 border-t pt-3">
     <h3 className="text-sm font-medium">Check for one PDF vector trace</h3>
-    <p className="text-xs text-muted-foreground">Choose the original pinned PDF from this device. The check only suggests an isolated straight stroke on the pinned page. It does not recognize symbols, text or scans, or save quantities.</p>
+    <p className="text-xs text-muted-foreground">Choose the original pinned PDF from this device. The check only suggests one open path of connected straight segments. It does not recognize symbols, text or scans, or save quantities.</p>
     {!supported ? <p className="text-sm"><Badge variant="secondary">Not checked</Badge> A verified original PDF hash is required.</p> : <>
       <div className="flex flex-wrap items-center gap-2">
         <Input aria-label="Original pinned PDF for vector trace" type="file" accept=".pdf,application/pdf" className="max-w-sm" onChange={(e) => {
@@ -63,19 +64,22 @@ export function LocalPdfVectorTrace({ pin, verifiedPreviewSize, canUse, onLocate
       {reading ? <p role="status" className="text-sm">Verifying the local original and checking page {pin.page}…</p>
         : !result ? <p className="text-sm"><Badge variant="secondary">Not checked</Badge> No local PDF selected.</p> : null}
       {result && result.coverage !== 'suggestion' &&
-        <p role="status" className="text-sm"><Badge variant="secondary">{result.coverage === 'no-suggestion' ? 'No trace suggested' : 'Not checked'}</Badge> {result.reason}</p>}
+        <p role="status" className="text-sm"><Badge variant="secondary">{result.coverage === 'no-suggestion' ? 'No trace suggested' :
+          result.coverage === 'ambiguous' ? 'Ambiguous · no trace suggested' : 'Not checked'}</Badge> {result.reason}</p>}
       {suggestion && <div className="space-y-2 rounded-md border p-2 text-sm">
         <p><Badge variant="outline">Vector suggestion · not recorded</Badge></p>
         <p className="break-words">{suggestion.pin.name} · page {suggestion.pin.page} · {suggestion.pin.digest}</p>
-        <p className="text-xs text-muted-foreground">A single straight stroke from {suggestion.points.map(({ x, y }) => `(${x.toFixed(2)}, ${y.toFixed(2)})`).join(' to ')} PDF points from the lower left. Check what it represents before using it.</p>
+        <p className="break-words text-xs text-muted-foreground">{manyPoints ? `One open path of ${suggestion.points.length - 1} straight segments` : 'A single straight stroke'}.
+          {' '}{suggestion.points.map(({ x, y }) => `(${x.toFixed(2)}, ${y.toFixed(2)})`).join(' → ')} in PDF points from the lower left. Check what it represents before using it.</p>
         {matchingPreview ? <>
           <div className="flex flex-wrap gap-2">
             <Button size="sm" variant="outline" onClick={() => onLocate(suggestion)}>Show trace on verified page</Button>
-            <Button size="sm" variant="outline" onClick={() => onUse(suggestion)} disabled={!canUse}>Use endpoints in length draft</Button>
+            <Button size="sm" variant="outline" onClick={() => onUse(suggestion)} disabled={!canUse}>{manyPoints
+              ? `Use ${suggestion.points.length} trace points in length draft` : 'Use endpoints in length draft'}</Button>
           </div>
           <p className="text-xs text-muted-foreground">{canUse
-            ? 'The endpoints only fill the draft. Record it for review and accept it separately.'
-            : 'A verified, calibrated editable page and an empty draft are required to use these endpoints.'}</p>
+            ? 'The points only fill the draft. Record it for review and accept it separately.'
+            : 'A verified, calibrated editable page and an empty draft are required to use these points.'}</p>
         </> : <p className="text-xs text-muted-foreground">No matching verified preview is available. The suggestion cannot be overlaid or used.</p>}
       </div>}
     </>}

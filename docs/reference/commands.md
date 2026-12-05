@@ -1167,6 +1167,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - measurementId: string
 - label: string
 - expectedDigest: string
+- expectedPage?: { provider: string; ref: string; page: number }
 - expectedMmPerUnit: number
 - kind: "count"|"length"|"area"
 - pageSize: { x: number; y: number }
