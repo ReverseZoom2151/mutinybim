@@ -89,6 +89,7 @@ import { PROXY, primaryClass, resolveIfcClass, type ResolvedIfcClass } from "./m
 import { putFittingMake } from "./fitting-params";
 import { putParameterKey } from "./parameter-keys";
 import { ParameterHomes, PropertyBag, UNMAPPED_PARAMETER_SET, baselinePartParameter, baselineParameterHomes, isHomedPartParameter, registryParameterHomes, writeSets, type ParameterHome, type PropertyInput } from "./properties";
+import { GLAZING_PSET, LEGACY_GLAZING_PSET, SHGC_PROPERTY, glazingEntity, shgcFraction } from "./glazing-pset";
 import { ownAttributes, predefinedTypes, statedEnumMembers, type StatedEnumAttribute } from "./schema-ifc4x3";
 import { $, bool, en, int, list, opt, real, str, serializeStep, StepGraph, StepValueError, type StepRef, type StepValue } from "./step";
 import { UnitSet } from "./units";
@@ -808,18 +809,30 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
     return elevation !== undefined ? geo.placement(buildingPlacement, geo.axis({ x: 0, y: 0, z: elevation })) : buildingPlacement;
   };
 
-  const parameterValues = (bag: PropertyBag, values: Readonly<Record<string, ParamValue>>, fallbackSet?: string) => {
+  const parameterValues = (bag: PropertyBag, values: Readonly<Record<string, ParamValue>>, fallbackSet?: string, entity?: string) => {
     for (const [key, value] of Object.entries(values).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
       const input: PropertyInput = typeof value === "number" ? { kind: "number", name: key, value, unit: parameterUnits.get(key) } : typeof value === "boolean" ? { kind: "bool", name: key, value } : { kind: "text", name: key, value };
-      bag.put(homes.find([key]), input, fallbackSet);
+      const home = homes.find([key]);
+      if (home && "pset" in home && home.pset === LEGACY_GLAZING_PSET && home.property === SHGC_PROPERTY && glazingEntity(entity)) {
+        if (typeof value === "string" && value.trim() === "") continue;
+        const ratio = shgcFraction(value);
+        if (ratio === null) {
+          // Keep the author's value with the native metadata, without publishing it as a valid glazing property.
+          bag.put(null, input, fallbackSet);
+        } else {
+          bag.set(GLAZING_PSET, { kind: "number", name: SHGC_PROPERTY, value: ratio, measure: "IFCNORMALISEDRATIOMEASURE" });
+        }
+      } else {
+        bag.put(home, input, fallbackSet);
+      }
     }
   };
 
   // Properties attach after the object exists; collected here and written per object.
-  const attachSets = (objectRef: StepRef, objectGuid: string, key: string, bag: PropertyBag) => {
+  const attachSets = (objectRef: StepRef, objectGuid: string, key: string, bag: PropertyBag, entity?: string) => {
     const element = els[key];
     // Parts and load points have their own value schemas and exporters.
-    if (element && element.kind !== "part" && element.kind !== "load_point" && "values" in element && element.values) parameterValues(bag, element.values);
+    if (element && element.kind !== "part" && element.kind !== "load_point" && "values" in element && element.values) parameterValues(bag, element.values, undefined, entity);
     if (bag.empty) return [];
     const written = writeSets(g, units, bag, (name) => guids.derived(`set:${key}:${name}`));
     for (const w of written) {
@@ -1141,7 +1154,11 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
         if (stated) return stated;
         const hand = elementTypeValue(els, el, "architecture.door_handing");
         const h = typeof hand === "string" ? hand.trim().toUpperCase() : "";
-        return { OperationType: en(h === "RH" || h === "RHR" ? "SINGLE_SWING_RIGHT" : "SINGLE_SWING_LEFT") };
+        if (h === "RH" || h === "RHR") return { OperationType: en("SINGLE_SWING_RIGHT") };
+        if (h === "LH" || h === "LHR") return { OperationType: en("SINGLE_SWING_LEFT") };
+        // The imported GlobalId identifies a door whose operation the source didn't provide in a form we can keep.
+        // Don't turn that into a specific swing on re-export. Keep the existing default for newly drawn doors.
+        return { OperationType: en(importedGlobalId(el) ? "NOTDEFINED" : "SINGLE_SWING_LEFT") };
       };
       const extraOpening: Record<string, number | StepValue> = {
         OverallWidth: el.width,
@@ -1354,7 +1371,7 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
     const elementType = el.kind === "part" ? null : namedElementType(els, el);
     if (elementType) {
       const tb = new PropertyBag();
-      parameterValues(tb, elementType.values ?? {}, "MutinyBIM_Type");
+      parameterValues(tb, elementType.values ?? {}, "MutinyBIM_Type", cls.typeEntity ?? undefined);
       // A door type has no partitioning attribute and a window type no operation, so the one that doesn't apply is never written.
       const extraEnums: Record<string, StepValue> = {
         ...statedEnum("OperationType", elementType.values?.["architecture.door_operation"]),
@@ -1378,7 +1395,7 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
       if (el.kind === "column" && el.material !== "unspecified") materialName = el.material;
       else if (typeof materialId === "string" && materialId.trim()) materialName = materialOf(materialId)?.name ?? materialId;
     }
-    attachSets(product.ref, product.guid, el.id, bag);
+    attachSets(product.ref, product.guid, el.id, bag, cls.entity);
     // Nothing below can throw: an element that fails above is in no list, so leaving it out leaves no trace of it.
     const typical = typicalOfGroup(els, el.groupId);
     const groupName = ifcOrganizationProperties(model, el)?.group.name;
