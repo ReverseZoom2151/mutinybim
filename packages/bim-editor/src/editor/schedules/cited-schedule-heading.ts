@@ -1,4 +1,4 @@
-import { canonicalJson, executeCommand, type Command, type ModelState, type ReferenceMeasurement } from '@permitzip/bim-kernel'
+import { canonicalJson, executeCommand, referenceMeasurementStatus, type Command, type ModelState, type ReferenceMeasurement } from '@permitzip/bim-kernel'
 
 export type ScheduleHeadingContext = {
   readonly viewId: string
@@ -26,8 +26,10 @@ export function nativeHeadingSchedule(model: ModelState, viewId: string) {
 
 export function exactSavedCitation(model: ModelState, underlayId: string, citation: ReferenceMeasurement): boolean {
   const underlay = model.elements[underlayId]
-  const saved = underlay?.kind === 'drawing_underlay' && underlay.referenceMeasurements?.find((r) => r.id === citation.id)
-  return Boolean(saved && saved.review === 'accepted' && canonicalJson(saved) === canonicalJson(citation))
+  if (underlay?.kind !== 'drawing_underlay' || ('deleted' in underlay && underlay.deleted)) return false
+  const saved = underlay.referenceMeasurements?.find((r) => r.id === citation.id)
+  return Boolean(saved && referenceMeasurementStatus(underlay, saved, citation.source.sourceDigest) === 'accepted' &&
+    canonicalJson(saved) === canonicalJson(citation))
 }
 
 /** Reuse the native command for previewing and approval. No columns or text are inferred from the source. */

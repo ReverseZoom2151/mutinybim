@@ -12,6 +12,7 @@ import type { SubmitCommand } from '../views-sheets/types'
 import { ReferenceMeasurements } from '../spaces/ReferenceMeasurements'
 import { observeReferencePdfs } from '../spaces/reference-pdf'
 import { CitedScheduleHeading } from './CitedScheduleHeading'
+import { CitedLegendProposal } from './CitedLegendProposal'
 import type { ScheduleHeadingContext } from './cited-schedule-heading'
 
 type Props = {
@@ -122,8 +123,12 @@ function QuantityHandoffDialog({ model, projectId, submit, editBlocked, schedule
             {underlays.map((u) => <option key={u.id} value={u.id}>{u.source.name} · page {u.source.page}</option>)}
           </NativeSelect>
           <ReferenceMeasurements key={selected.id} projectId={projectId} underlay={selected} submit={submit} editBlocked={editBlocked}
-            renderCitationDetail={scheduleHeading ? (citation) => <CitedScheduleHeading model={model} projectId={projectId} underlayId={selected.id}
-              context={scheduleHeading} citation={citation} submit={submit} editBlocked={editBlocked} /> : undefined} />
+            renderCitationDetail={scheduleHeading ? (citation) => <>
+              <CitedScheduleHeading model={model} projectId={projectId} underlayId={selected.id}
+                context={scheduleHeading} citation={citation} submit={submit} editBlocked={editBlocked} />
+              <CitedLegendProposal key={citation.id} model={model} projectId={projectId} underlayId={selected.id}
+                readConfirmed={scheduleHeading.readConfirmed} citation={citation} submit={submit} editBlocked={editBlocked} />
+            </> : undefined} />
         </> : <p className="text-sm">No PDF underlays. Add a PDF page from the Spaces panel on a floor plan.</p> : <>
           <p className="text-sm">{report.modelQuantities.length} model quantity rows · revision {report.capture.revision} plus any working edits.</p>
           <div className="flex flex-wrap gap-1">

@@ -1214,6 +1214,13 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
     topics: ["update legend", "legend settings", "legend filter", "rise drop", "live legend"],
   },
   {
+    name: "documents.applyReviewedLegend",
+    summary: "Proposes explicit title and quantity settings for one live legend with accepted PDF evidence. Caller verifies the file bytes. The kernel checks the saved pin, and applying still needs approval.",
+    signature: "applyReviewedLegend(ctx: ScriptContext, review: Omit<Extract<Command, { type: 'edit_reviewed_legend' }>, 'type'>): void",
+    example: layout(`    // Use the IDs, digest, and revision from the operator's verified review, not from inference.\n    documents.applyReviewedLegend(ctx, { itemId: "legend-1", sheetId: "sheet-1", expectedModelId: "project-1", expectedRevision: 17, underlayId: "pdf-1", citationId: "mark-1", sourceDigest: "sha256:" + "a".repeat(64), title: "COORDINATION LEGEND", showQuantities: true });`, '{ ids: ["legend-1", "sheet-1", "pdf-1"] }'),
+    topics: ["reviewed legend"],
+  },
+  {
     name: "documents.placeCalcBlock",
     summary: "Places a live calculation sheet table block (e.g. `water_pressure_loss` with `hunterCurve`/`supplyPsi`/`maxVelocityFps`/`maxFrictionPsi`, or `gas_sizing` with `useBuiltinFallback` and per-zone pressure breakdown) rendered identically in browser and PDF.",
     signature: "placeCalcBlock(ctx: ScriptContext, sheetRef: string, templateId: string, at: { x: Measure; y: Measure }, opts?: PlaceCalcBlockOptions): string",

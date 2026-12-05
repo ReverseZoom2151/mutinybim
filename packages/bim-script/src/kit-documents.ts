@@ -2499,6 +2499,10 @@ export const documents = {
     });
     return itemId;
   },
+  /** Sends an explicit legend edit pinned to a saved PDF review. Caller verifies file bytes separately. */
+  applyReviewedLegend(ctx: ScriptContext, review: Omit<Extract<Command, { type: "edit_reviewed_legend" }>, "type">): void {
+    ctx.edit({ ...review, type: "edit_reviewed_legend" });
+  },
   /** Updates an existing live legend's filters, grouping, sorting, quantities, or line styling without replacing it. */
   updateLegend(
     ctx: ScriptContext,

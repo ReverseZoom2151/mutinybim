@@ -14,6 +14,7 @@ import { BLOCKS_CALC_FEATURE } from "./calc-block";
 import { calcBlockInputSchema } from "./schema";
 import { blockTableInputSchema, blockTableProblem, blockTableSpec } from "./table-spec";
 import type { CalcBlockSpec, FieldBlockSpec } from "./types";
+import { REFERENCE_SOURCE_DIGEST, referenceMeasurementStatus } from "../spaces/reference-measurement";
 
 /**
  * Live block commands (blocks/types.ts): place a field-bound text block on a
@@ -60,6 +61,18 @@ export const blockCommandSchemas = [
     /** A new calculation (or new options for it); null turns it back into a text block. */
     calc: calcBlockInputSchema.nullable().optional(),
   }),
+  z.object({
+    type: z.literal("edit_reviewed_legend"),
+    itemId: id,
+    sheetId: id,
+    expectedModelId: id,
+    expectedRevision: z.number().int().min(0),
+    underlayId: id,
+    citationId: id,
+    sourceDigest: z.string().regex(REFERENCE_SOURCE_DIGEST),
+    title: z.string().trim().min(1).max(120),
+    showQuantities: z.boolean(),
+  }).strict(),
 ] as const satisfies readonly z.ZodObject[];
 
 export type BlockCommand = z.infer<(typeof blockCommandSchemas)[number]>;
@@ -110,6 +123,40 @@ function liveBlock(reader: TrackedReader, itemId: string): DrawingItem {
 }
 
 export function executeBlockCommand(model: ModelState, command: BlockCommand): ExecuteResult {
+  if (command.type === "edit_reviewed_legend") {
+    // A separate command prevents an older server from dropping the guards
+    // and treating this as an ordinary unreviewed edit.
+    if (model.modelId !== command.expectedModelId || model.revision !== command.expectedRevision)
+      return { ok: false, error: {
+        code: "stale_base", message: "The model changed after this legend was reviewed. Preview it again.", elementIds: [asElementId(command.itemId)],
+      } };
+    return executeDocumentEdit(model, ({ reader, write, authored }) => {
+      const underlay = reader.find(asElementId(command.underlayId));
+      const citation = underlay?.kind === "drawing_underlay" && (!("deleted" in underlay) || !underlay.deleted)
+        ? underlay.referenceMeasurements?.find((row) => row.id === command.citationId)
+        : undefined;
+      if (!underlay || underlay.kind !== "drawing_underlay" || !citation ||
+          referenceMeasurementStatus(underlay, citation, command.sourceDigest) !== "accepted")
+        refuse("invalid_value", "The saved model no longer has the accepted PDF reference for this legend. Check the citation and preview it again.", [asElementId(command.underlayId)]);
+      const item = liveBlock(reader, command.itemId);
+      const sheet = reader.find(asElementId(command.sheetId));
+      const current = item.block!;
+      if (current.table?.kind !== "legend" || current.calc || item.ownerId !== command.sheetId || sheet?.kind !== "sheet" || sheet.deleted)
+        refuse("wrong_kind", "Pick a live legend on its saved sheet.", [item.id]);
+      const titleChanged = (current.title?.trim() || "LEGEND").toUpperCase() !== command.title.toUpperCase();
+      if (!titleChanged && (current.table.showQuantities === true) === command.showQuantities)
+        refuse("invalid_value", "The legend already uses that title and quantity setting.", [item.id]);
+      const next: FieldBlockSpec = {
+        ...current,
+        ...(titleChanged ? { title: command.title, template: command.title } : {}),
+        table: (current.table.showQuantities === true) === command.showQuantities
+          ? current.table : { ...current.table, showQuantities: command.showQuantities },
+      };
+      checkSpec(reader, next, item.id);
+      write({ ...item, block: next });
+      authored.push({ elementId: item.id, field: BLOCK_FIELD, value: canonicalJson(next) });
+    });
+  }
   return executeDocumentEdit(model, ({ reader, write, authored }) => {
     switch (command.type) {
       case "add_field_block": {

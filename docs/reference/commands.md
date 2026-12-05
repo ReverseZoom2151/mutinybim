@@ -2,7 +2,7 @@
 
 # Edit commands (ctx.edit)
 
-Every single edit a script may send with `ctx.edit`, read from the kernel's own schemas and those of the add-ons in force: 219 commands. The kit functions build these for you; reach for a command directly only when no kit function fits.
+Every single edit a script may send with `ctx.edit`, read from the kernel's own schemas and those of the add-ons in force: 220 commands. The kit functions build these for you; reach for a command directly only when no kit function fits.
 
 | Command | From |
 | --- | --- |
@@ -85,6 +85,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 | [`edit_load_point`](#edit_load_point) | kernel |
 | [`edit_local_rule`](#edit_local_rule) | kernel |
 | [`edit_question`](#edit_question) | kernel |
+| [`edit_reviewed_legend`](#edit_reviewed_legend) | kernel |
 | [`edit_schedule`](#edit_schedule) | kernel |
 | [`edit_service_link`](#edit_service_link) | kernel |
 | [`edit_space`](#edit_space) | kernel |
@@ -816,6 +817,18 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - closeBy?: string | null
 - answeredBy?: { elementId: string; field: string } | null
 - externalRefs?: { provider: string; ref: string }[]
+
+## edit_reviewed_legend
+
+- itemId: string
+- sheetId: string
+- expectedModelId: string
+- expectedRevision: number
+- underlayId: string
+- citationId: string
+- sourceDigest: string
+- title: string
+- showQuantities: boolean
 
 ## edit_schedule
 
