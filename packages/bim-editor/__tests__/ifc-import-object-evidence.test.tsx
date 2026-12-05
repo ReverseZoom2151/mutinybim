@@ -44,6 +44,23 @@ it.each(['light', 'dark'] as const)('shows accessible, selectable outcomes under
   expect(screen.getAllByRole('button', { name: /Still linked|Converted|Unreadable/ })).toHaveLength(1)
 })
 
+it.each(['light', 'dark'] as const)('offers exact native branch selection only for converted records in %s', (colorScheme) => {
+  const inspect = jest.fn()
+  render(<MutinyThemeProvider colorScheme={colorScheme}>
+    <ImportReport report={importReportSchema.parse({ ...summary, objectEvidence: { rows, total: 3 } })} focus={{ branchId: 'converted-copy', inspect }} />
+  </MutinyThemeProvider>)
+  fireEvent.click(screen.getByRole('button', { name: 'Inspect IFC objects' }))
+  fireEvent.click(screen.getByRole('button', { name: `${rows[0].sourceId} Converted` }))
+  expect(inspect).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: 'Select in proposal' }))
+  expect(inspect).toHaveBeenCalledTimes(1)
+  expect(inspect).toHaveBeenCalledWith({ branchId: 'converted-copy', sourceVersion: summary.source.id, elementId: rows[0].elementId, globalId: rows[0].sourceId })
+  fireEvent.click(screen.getByRole('button', { name: `${rows[1].sourceId} Still linked` }))
+  expect(screen.queryByRole('button', { name: 'Select in proposal' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: `${rows[2].sourceId} Unreadable` }))
+  expect(screen.queryByRole('button', { name: 'Select in proposal' })).toBeNull()
+})
+
 it('pages the bounded receipt, respects case-sensitive GlobalIds, and tells the reader when search is incomplete', () => {
   const sample = Array.from({ length: 10 }, (_, i) => ({ ...rows[2], sourceId: `${rows[2].sourceId.slice(0, -1)}a${i}` }))
   render(<MutinyThemeProvider><ImportReport report={importReportSchema.parse({ ...summary, objectEvidence: { rows: sample, total: 30 } })} /></MutinyThemeProvider>)
