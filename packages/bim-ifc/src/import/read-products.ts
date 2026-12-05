@@ -343,7 +343,22 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
   const parent = new Map<number, number>();
   for (const r of all("IFCRELAGGREGATES")) for (const child of refs(r.args[5])) parent.set(child, refs(r.args[4])[0] ?? -1);
   const container = new Map<number, number>();
-  for (const r of all("IFCRELCONTAINEDINSPATIALSTRUCTURE")) for (const child of refs(r.args[4])) container.set(child, refs(r.args[5])[0] ?? -1);
+  const auditedContainer = opts.collectObjectEvidence ? new Map<number, number | null>() : undefined;
+  const storeyGuidCount = new Map<string, number>();
+  if (auditedContainer) for (const s of storeys) storeyGuidCount.set(s.sourceId, (storeyGuidCount.get(s.sourceId) ?? 0) + 1);
+  for (const r of all("IFCRELCONTAINEDINSPATIALSTRUCTURE")) {
+    const contained = r.args[4], target = r.args[5];
+    const exact = contained?.kind === "list" && contained.items.every((item) => item.kind === "ref") && target?.kind === "ref";
+    for (const child of refs(contained)) {
+      container.set(child, refs(target)[0] ?? -1);
+      if (auditedContainer) auditedContainer.set(child, exact && !auditedContainer.has(child) && storeyIds.has(target.id) ? target.id : null);
+    }
+  }
+  const verifiedStorey = (id: number) => {
+    const exact = auditedContainer?.get(id);
+    const value = exact != null ? gid(exact) : null;
+    return isIfcGuid(value) && storeyGuidCount.get(value) === 1 ? value : null;
+  };
   const storeyOf = (id: number): string | null => {
     let at = container.get(id) ?? parent.get(id);
     for (let i = 0; i < 10 && at !== undefined; i++) {
@@ -501,7 +516,7 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     return factor;
   };
   const projectLength = opts.collectObjectEvidence ? projectUnit("LENGTHUNIT") : null;
-  const measuresOpeningPositions = projectLength !== null && Math.abs(projectLength - scale / 1000) < 1e-12;
+  const measuresObjectPositions = projectLength !== null && Math.abs(projectLength - scale / 1000) < 1e-12;
 
   /** Diameter properties on the pipe or its type, with the pipe's own property taking precedence. */
   const runNominalMm = (id: number, type: ReadEntity | undefined): number | undefined => {
@@ -878,9 +893,12 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     const filling = fillingOpening?.get(e.id);
     const openingType = filling != null && !ambiguousOpenings?.has(filling) ? file.entities.get(filling)?.type : undefined;
     const verifiedOpeningHostId = (openingType === "IFCOPENINGELEMENT" || openingType === "IFCOPENINGSTANDARDCASE") && isIfcGuid(hostId) ? hostId : undefined;
-    const measuredOpeningPlacement = measuresOpeningPositions && (entity === "IfcDoor" || entity === "IfcWindow" || general.includes("IfcDoor") || general.includes("IfcWindow"))
+    const measuredOpeningPlacement = measuresObjectPositions && (entity === "IfcDoor" || entity === "IfcWindow" || general.includes("IfcDoor") || general.includes("IfcWindow"))
       && geo.readsLocalPlacement(placementRef);
     const measuredOpeningBody = measuredOpeningPlacement && geo.readsRectangularBody(e.args[6]);
+    const measuredSlabBody = measuresObjectPositions && (entity === "IfcSlab" || general.includes("IfcSlab")) &&
+      geo.readsLocalPlacement(placementRef) && geo.readsPrismaticBody(e.args[6]);
+    const verifiedStoreyId = verifiedStorey(e.id);
     const openings = openingsIn.get(e.id) ?? 0;
     const typeSets = type ? typeValues(type) : null;
     const ownSets = valueSets(psetsOf.get(e.id) ?? []);
@@ -915,12 +933,14 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
       longName: spatial ? str(e.args[7]) : null,
       tag: spatial ? null : str(e.args[7]),
       storeyId: storeyOf(e.id),
+      ...(verifiedStoreyId ? { verifiedStoreyId } : {}),
       typeId: type ? globalIdOf(type) : null,
       typeName: type ? str(type.args[2]) : null,
       hostId,
       ...(verifiedOpeningHostId ? { verifiedOpeningHostId } : {}),
       ...(measuredOpeningPlacement ? { measuredOpeningPlacement: true } : {}),
       ...(measuredOpeningBody ? { measuredOpeningBody: true } : {}),
+      ...(measuredSlabBody ? { measuredSlabBody: true } : {}),
       ...(sectionName ? { sectionName } : {}),
       ...(openings > 0 ? { openings } : {}),
       groupIds: groupsOf.get(e.id) ?? [],

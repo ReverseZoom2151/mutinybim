@@ -141,6 +141,11 @@ export class GeometryReader {
 
   /** Evidence only: check that neither body frame nor profile frame needed a reading fallback. */
   readsRectangularBody(t: StepToken | undefined): boolean {
+    return this.readsPrismaticBody(t, false);
+  }
+
+  /** Evidence only: permit a directly read, closed polygon for flat product bodies. */
+  readsPrismaticBody(t: StepToken | undefined, polygon = true): boolean {
     const shape = this.entity(t);
     if (shape?.type !== "IFCPRODUCTDEFINITIONSHAPE" || shape.args[2]?.kind !== "list") return false;
     const bodies = shape.args[2].items.map((rep) => this.entity(rep)).filter((rep) => {
@@ -156,6 +161,17 @@ export class GeometryReader {
     if (solid.args[1]?.kind !== "null" && !this.readsAxisPlacement(solid.args[1], 3)) return false;
     if (!this.readsDirection(solid.args[2], 3) || !this.positive(solid.args[3])) return false;
     const profile = this.entity(solid.args[0]);
+    if (polygon && profile?.type === "IFCARBITRARYCLOSEDPROFILEDEF" && profile.args.length === 3) {
+      const curve = this.entity(profile.args[2]);
+      const points = curve?.args[0];
+      if (curve?.type !== "IFCPOLYLINE" || points?.kind !== "list" || points.items.length < 4 || points.items.length > 4096) return false;
+      const positions = points.items.map((item) => {
+        const point = this.entity(item);
+        return point?.type === "IFCCARTESIANPOINT" && numberList(point.args[0], 2) ? point.args[0].items : null;
+      });
+      const first = positions[0], last = positions.at(-1);
+      return positions.every((point) => point !== null) && !!first && !!last && first.every((v, i) => v.value === last[i]!.value);
+    }
     return profile?.type === "IFCRECTANGLEPROFILEDEF" && profile.args.length === 5
       && (profile.args[2]?.kind === "null" || this.readsAxisPlacement(profile.args[2], 2))
       && this.positive(profile.args[3]) && this.positive(profile.args[4]);
