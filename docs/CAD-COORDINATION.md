@@ -45,8 +45,9 @@ For folder-based converters, use `{inputDir}` and `{outputDir}`. The isolated
 input is always `source.dwg` and the expected output is `source.dxf`. List
 wrapper files in `files` as `{ "path": "...", "sha256": "..." }` if used.
 The host runs the approved adapter with your permissions, not as a security
-sandbox. Mutiny does not supply or license a native reader, install software,
-invoke a shell, or upload the drawing.
+sandbox. Mutiny passes the reviewed argument list directly to the selected
+executable without interpreting it as a shell command. It does not supply
+or license a native reader, install software, or upload the drawing.
 
 An optional `--inventory` on both preview and run takes a JSON file with
 `schema: "mutiny-dwg-source-inventory/v1"`, `dwgSha256`, `reportedBy`,
@@ -55,6 +56,51 @@ source inspection to prepare it. Only then can the receipt compare source
 and output layers and units. Without it, differences are explicitly unknown.
 This is conversion evidence, not proof of geometry fidelity. Verify the
 result with the drawing author and keep the original DWG.
+
+### Optional ACadSharp adapter
+
+A standalone PowerShell adapter is available in
+[`tools/cad/acadsharp-dwg.ps1`](../tools/cad/acadsharp-dwg.ps1).
+It uses a separately obtained [MIT-licensed ACadSharp assembly](https://github.com/DomCR/ACadSharp/blob/master/LICENSE)
+to read a local DWG stream and write a new **text DXF**. Nothing bundles,
+installs or downloads the assembly for you. This adapter does not replace the
+approval step above or add browser DWG support.
+
+Use a PowerShell runtime that can load the assembly you choose. This example
+was verified with PowerShell 7.6 and the `lib/net8.0/ACadSharp.dll` file from
+[ACadSharp 3.8.67](https://www.nuget.org/packages/ACadSharp/3.8.67).
+Before using the profile, review the converter and use trusted originals of
+the executable, the wrapper, and the assembly.
+
+```powershell
+$exe = (Get-Command pwsh -CommandType Application | Select-Object -First 1).Source
+$wrapper = (Resolve-Path tools/cad/acadsharp-dwg.ps1).Path
+$dll = (Resolve-Path 'PATH-TO-EXTRACTED/ACadSharp.dll').Path
+function Get-Digest($file) { 'sha256:' + (Get-FileHash -LiteralPath $file).Hash.ToLowerInvariant() }
+$baseArgs = @('-NoProfile', '-NonInteractive', '-File', $wrapper, '-AssemblyPath', $dll)
+$version = (& $exe @baseArgs -Version).Trim()
+@{
+  schema = 'mutiny-dwg-adapter/v1'
+  source = @{ key = 'consultant/plan'; name = 'Received plan'; revision = '01'; discipline = 'coordination'; status = 'received' }
+  adapter = @{
+    name = 'ACadSharp local adapter'; executable = $exe; sha256 = Get-Digest $exe; version = $version
+    files = @(@{path = $wrapper; sha256 = Get-Digest $wrapper}, @{path = $dll; sha256 = Get-Digest $dll})
+    versionArgs = $baseArgs + '-Version'
+    args = $baseArgs + @('-InputPath', '{input}', '-OutputPath', '{output}')
+  }
+} | ConvertTo-Json -Depth 9 | Set-Content -Encoding utf8 -LiteralPath local-converter.json
+```
+
+Review this profile using `mutiny cad convert preview` before running it.
+For a completely synthetic smoke test, call
+`pwsh -File tools/cad/verify-acadsharp-dwg.ps1 -AssemblyPath <dll> -WorkDir <new-folder>`.
+It writes a real binary DWG with a line and text, converts it twice, verifies
+both exact DXF receipts, reopens each output, checks the authored control
+dimensions, units and layers, and confirms the DWG was unchanged. Output
+headers can contain different timestamps across otherwise equivalent runs.
+The receipt always pins the emitted bytes of **that run**, not a promise of
+bit-identical future output. DXF text retained by the converter is not
+necessarily read as linework by this intake.
 
 ## Intake and the shared frame
 
