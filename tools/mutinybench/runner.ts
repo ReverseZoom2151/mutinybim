@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { DEFAULT_PROMPT_TEMPLATE } from "./command";
+import { CONTROL_KINDS, controlAgent, controlKindOf, controlTarget, defaultControlsDir } from "./controls";
 import { classifyRun, parseRequestSet, planRuns, resumeProblems, runKeys, selectRequests, type BenchRequest, type RunIdentity, type RunKey, type RunOptions } from "./plan";
 import { writeReader } from "./reader";
 import { runFolder, runOne, type RunSummary } from "./run-one";
@@ -27,7 +28,7 @@ export const BENCH_DIR = __dirname;
 export const DEFAULT_OUT = path.join(REPO_ROOT, ".mutinybench", "runs");
 export const DEFAULT_REQUESTS = path.join(BENCH_DIR, "requests", "requests.v3.jsonl");
 export const MANIFEST_SCHEMA = "mutinybench.manifest/1";
-export const BUILTIN_AGENTS: readonly string[] = ["noop", "echo", "reference", "reference-stdio"];
+export const BUILTIN_AGENTS: readonly string[] = ["noop", "echo", "reference", "reference-stdio", ...CONTROL_KINDS.map(controlAgent)];
 export const DEFAULT_JOBS = 2;
 
 function quoted(text: string): string {
@@ -170,9 +171,24 @@ export async function runCommand(options: RunOptions, log: (line: string) => voi
   const commandTemplate = options.agentCommand ?? builtinCommand(options.agent);
   const promptTemplate = options.promptTemplateFile ? readFileSync(path.resolve(options.promptTemplateFile), "utf8") : DEFAULT_PROMPT_TEMPLATE;
   const usesReference = builtin && options.agent.startsWith("reference");
+  const control = builtin ? controlKindOf(options.agent) : null;
+  const controlsDir = path.resolve(options.controls ?? defaultControlsDir(requestsFile));
+  const controlScript = (id: string) => {
+    const file = path.join(controlsDir, `${id}.ts`);
+    return existsSync(file) ? file : null;
+  };
+  // The script a built-in agent replays for a request, and whether it stops at the preview.
+  const scriptOf = (r: BenchRequest): { file: string; previewOnly: boolean } | null => {
+    if (usesReference) return r.reference_script ? { file: path.join(requestsDir, r.reference_script), previewOnly: r.reference_preview_only === true } : null;
+    return control ? (controlTarget(control, r, requestsDir, controlScript)?.script ?? null) : null;
+  };
 
   const selected = selectRequests(all, { only: options.only, task: options.task });
-  const notApplicable = usesReference ? selected.filter((r) => !r.reference_script).map((r) => r.id) : [];
+  const notApplicable = usesReference
+    ? selected.filter((r) => !r.reference_script).map((r) => r.id)
+    : control
+      ? selected.filter((r) => controlTarget(control, r, requestsDir, controlScript) === null).map((r) => r.id)
+      : [];
   const requests = selected.filter((r) => !notApplicable.includes(r.id));
   if (requests.length === 0) {
     log("No request to run with this selection.");
@@ -250,7 +266,7 @@ export async function runCommand(options: RunOptions, log: (line: string) => voi
   // Two at a time by default: at 3 and more on Windows, script-runner processes stopped starting (0xC0000142); see README.md.
   const jobs = options.jobs ?? DEFAULT_JOBS;
   log(`MutinyBench run ${runId}: agent ${options.agent}, ${requests.length} requests x ${options.repeat}, ${todo.length} to run (${plan.length - todo.length} finished already, ${plan.filter((p) => p.action === "restart").length} restarted from clean), ${jobs} at a time, ${options.timeLimitS} s each.`);
-  if (notApplicable.length > 0) log(`Left out (no reference script): ${notApplicable.join(", ")}`);
+  if (notApplicable.length > 0) log(control ? `${notApplicable.length} requests aren't a target of this control.` : `Left out (no reference script): ${notApplicable.join(", ")}`);
   log(`Folder: ${runDir}`);
 
   // Each starting model is built once from nothing and saved; every run gets its own copy of it.
@@ -294,9 +310,7 @@ export async function runCommand(options: RunOptions, log: (line: string) => voi
         repoRoot: REPO_ROOT,
         model: async () => JSON.parse(await modelText(request)) as ModelState,
         stdioCommand,
-        ...(usesReference && request.reference_script
-          ? { extraEnv: { MUTINYBENCH_REFERENCE_SCRIPT: path.join(requestsDir, request.reference_script), ...(request.reference_preview_only === true ? { MUTINYBENCH_REFERENCE_PREVIEW_ONLY: "1" } : {}) } }
-          : {}),
+        ...((script) => (script ? { extraEnv: { MUTINYBENCH_REFERENCE_SCRIPT: script.file, ...(script.previewOnly ? { MUTINYBENCH_REFERENCE_PREVIEW_ONLY: "1" } : {}) } } : {}))(scriptOf(request)),
       });
       log(`[${++done}/${todo.length}] ${request.id} #${item.key.rep} ${(summary.wall_ms / 1000).toFixed(1)} s: ${flagWords(summary)}`);
     }

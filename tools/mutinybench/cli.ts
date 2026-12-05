@@ -9,12 +9,14 @@
  *   npm run mutinybench -- selftest <run-id>                  check a built-in agent's run against what it must do
  *   npm run mutinybench -- check <run-id> [--requests <file>] evaluate the drafted checks (diagnostic only; writes checks.json)
  *   npm run mutinybench -- list [--requests <file.jsonl>]     the requests
+ *   npm run mutinybench -- gate controls [--only <id,id>]     every known-wrong control must fail every request it targets
  *
  * See README.md here.
  */
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { ECHO_REPLY } from "./agents/builtin";
+import { GATE_USAGE, gateControls } from "./gate";
 import { checkReport, checkRunFolder } from "./check-run";
 import { RUN_USAGE, parseRequestSet, parseRunArgs, validFolderName, type BenchRequest } from "./plan";
 import { attributionLine, readerData, serveReader, writeReader } from "./reader";
@@ -78,6 +80,13 @@ async function main(argv: readonly string[]): Promise<number> {
     for (const r of requests) say(`${r.id}\t${r.task}\t${r.model}${r.setup_script ? "+setup" : ""}\t${r.reference_script ? "ref" : "-"}\t${r.request.replace(/\s+/g, " ").slice(0, 100)}`);
     return 0;
   }
+  if (first === "gate") {
+    if (rest[0] !== "controls") {
+      say(GATE_USAGE);
+      return 2;
+    }
+    return gateControls(rest.slice(1), say);
+  }
   if (first === "report" || first === "read" || first === "selftest" || first === "check") {
     const dir = runDirOf(rest);
     if (!dir) {
@@ -139,7 +148,6 @@ async function main(argv: readonly string[]): Promise<number> {
   }
   if (first === undefined || first === "--help" || first === "-h") {
     say(RUN_USAGE);
-    say("Other commands: report <run-id>, read <run-id> [--port N], selftest <run-id> [--requests <file.jsonl>], check <run-id> [--requests <file.jsonl>], list [--requests <file.jsonl>].");
     return first === undefined ? 2 : 0;
   }
   const options = parseRunArgs(first === "run" ? rest : argv);
