@@ -13,6 +13,7 @@ export * from "./kit-parts";
 export * from "./kit-routes";
 export * from "./kit-building";
 export type { FloorRoomCoverage, FloorRoomCoverageAreas, FloorRoomCoverageExclusion, FloorRoomCoverageRegion } from "@permitzip/bim-kernel";
+export type { StoreyWallCopyIdPair, StoreyWallCopyOmission, StoreyWallCopyReview, StoreyWallCopySpec } from "./storey-wall-copy";
 export * from "./kit-documents";
 export * from "./kit-markups";
 export * from "./kit-drafting";

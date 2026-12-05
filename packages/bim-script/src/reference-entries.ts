@@ -742,6 +742,13 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
     topics: ["room", "space", "number", "occupancy", "occupants", "space use"],
   },
   {
+    name: "building.storeyWallCopy",
+    summary: "Reviews or stages one saved straight wall plus explicitly picked doors or windows on another level. Remaps chosen opening hosts, shares types, clears marks and lists known references not copied. Use a complete saved model.",
+    signature: "storeyWallCopy(ctx: ScriptContext, spec: StoreyWallCopySpec): StoreyWallCopyReview",
+    example: layout(`    // On a complete saved model. stage: true would prepare copies for approval.\n    ctx.report("Storey copy", building.storeyWallCopy(ctx, { sourceLevelId: "level-1", targetLevelId: "level-2", wall: { sourceId: "wall-1", copyId: "wall-2" }, openings: [{ sourceId: "door-1", copyId: "door-2" }] }));`),
+    topics: ["selective copy", "storey", "level", "wall", "opening", "host", "remap"],
+  },
+  {
     name: "building.editSpace",
     summary: "Edits an existing space's `number`, `name`, `level`, `outline`, `use` (catalog id, `PinnedSpaceUse`, or `null` to clear), `occupants` (integer override or `null` to revert to the use's default density), `ceilingHeight`, `slabToSlab`, or `note`.",
     signature: "editSpace(ctx: ScriptContext, spaceId: string, changes: SpaceEditSpec): void",

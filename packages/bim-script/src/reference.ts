@@ -759,6 +759,21 @@ export function searchReference(query: string, limit = 8): readonly ReferenceHit
 const KIT_PRELUDE = `/** A quantity with its kind; build one with units.* (stored in SI). */
 export interface Measure { readonly kind: string; readonly value: number }
 export interface PlanPoint { readonly x: Measure; readonly y: Measure }
+export interface StoreyWallCopyIdPair { readonly sourceId: string; readonly copyId: string }
+export interface StoreyWallCopySpec {
+  readonly sourceLevelId: string; readonly targetLevelId: string;
+  readonly wall: StoreyWallCopyIdPair; readonly openings?: readonly StoreyWallCopyIdPair[];
+  readonly expected?: { readonly modelId: string; readonly revision: number }; readonly stage?: boolean;
+}
+export interface StoreyWallCopyOmission { readonly id: string; readonly kind: "unselected_opening" | "wall_mounted_part" | "drawing_tag" | "collection_group" }
+export type StoreyWallCopyReview =
+  | { readonly status: "not_checked" | "refused"; readonly message: string }
+  | { readonly status: "previewed" | "staged"; readonly snapshot: { readonly modelId: string; readonly revision: number };
+      readonly sourceLevelId: string; readonly targetLevelId: string;
+      readonly wall: StoreyWallCopyIdPair & { readonly sharedTypeId: string | null; readonly baseAboveLevel: Measure; readonly markCleared: boolean };
+      readonly openings: readonly (StoreyWallCopyIdPair & { readonly fromHostId: string; readonly toHostId: string;
+        readonly sharedTypeId: string | null; readonly station: Measure; readonly markCleared: boolean })[];
+      readonly omitted: { readonly total: number; readonly shown: readonly StoreyWallCopyOmission[] } };
 export interface FloorRoomCoverageExclusion { readonly roomId: string; readonly code: "missing" | "unsupported" | "open" | "other_level" | "outside"; readonly reason: string }
 export interface FloorRoomCoverageRegion { readonly min: PlanPoint; readonly max: PlanPoint; readonly area: Measure; readonly roomIds: readonly string[] }
 export interface FloorRoomCoverageAreas { readonly area: Measure; readonly regionCount: number; readonly regions: readonly FloorRoomCoverageRegion[] }
