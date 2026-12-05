@@ -4,6 +4,16 @@
 
 Copy and adapt a script to build, export or check a model.
 
+## Material flow review
+
+Reads two selected Showcase rooms as a synthetic handling flow and prepares a versioned footprint receipt without editing the model.
+
+Run it: `npm run example -- material-flow-review --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/material-flow-review.ts`](../../packages/bim-script/examples/material-flow-review.ts).
+
+```ts
+
+```
+
 ## Quantity handoff with PDF reference evidence
 
 A model wall, a takeoff schedule and count, length and area from a synthetic calibrated PDF page. The length is reviewed and the other measurements stay pending.
@@ -2337,7 +2347,7 @@ export default defineScript({
   run(ctx) {
     const l1 = ctx.model.levels()[0]?.id ?? building.level(ctx, { id: "L1", name: "Level 1", elevation: ft(0) });
     const l2 =
-      ctx.model.levels().find((l) => l.name === "Level 2")?.id ??
+      ctx.model.levels().find((l) => l.kind === "level" && l.name === "Level 2")?.id ??
       building.level(ctx, { id: "L2", name: "Level 2", elevation: ft(12) });
 
     // 1. Place a roof that stops 8 ft short of the wall's west end, and bind the wall's top to it.

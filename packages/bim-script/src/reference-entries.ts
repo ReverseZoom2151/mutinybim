@@ -630,6 +630,13 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
     topics: ["footing", "foundation", "pad footing", "concrete", "structure"],
   },
   {
+    name: "building.materialFlow",
+    summary: "Review named production stages, routes, equipment footprints and native service connections on a saved model, without routing or process design.",
+    signature: "materialFlow(ctx: ScriptContext, spec: MaterialFlowSpec): MaterialFlowReport",
+    example: layout(`    const report = building.materialFlow(ctx, { zones: [{ id: "receiving", role: "receiving", spaceId: "receiving-room", label: "Receiving" }], routes: [], equipment: [] });\n    ctx.report("Handling layout", report);`, '{ ids: ["receiving-room"], levels: true }'),
+    topics: ["material flow", "production", "storage", "room", "receiving", "dispatch", "layout"],
+  },
+  {
     name: "building.curtainWall",
     summary: "A glazed architectural storefront / curtain wall from `from` to `to` with automatic 3D/plan mullions and optional `mullionMaterial`; returns its id.",
     signature: "curtainWall(ctx: ScriptContext, spec: WallSpec & { readonly mullionMaterial?: string }): string",
