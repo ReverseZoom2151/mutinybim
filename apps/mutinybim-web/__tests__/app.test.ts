@@ -149,6 +149,111 @@ test("hosted private options are editable by the creator without granting upward
   }
 }, 60_000);
 
+test("private copy creators can grant, change and revoke named access without changing Main or a sibling", async () => {
+  await start();
+  const accounts = ["named-owner", "named-creator", "named-teammate", "named-outsider"];
+  const emails = accounts.map((name) => name + "@example.test");
+  const cookies: string[] = [];
+  for (const [i, email] of emails.entries()) cookies.push(await signUp(email, accounts[i]));
+  const [owner, creator, teammate, outsider] = cookies as [string, string, string, string];
+  const baseId = await makeModel(owner, "Review drawings");
+  await shareByInvitation(base, dataDir, { owner, recipient: creator, modelId: baseId, email: emails[1]!, role: "view" });
+  await shareByInvitation(base, dataDir, { owner, recipient: teammate, modelId: baseId, email: emails[2]!, role: "view" });
+  const people = await Promise.all(emails.map((email) => app!.db.userByEmail(email)));
+  await app!.db.confirmEmail(people[3]!.id, emails[3]!);
+
+  async function connect(which: 0 | 1 | 2 | 3, modelId: string) {
+    const person = people[which]!;
+    let ended!: (code: number) => void;
+    const disconnected = new Promise<number>((resolve) => { ended = resolve; });
+    const session = await AgentSession.open({
+      url: `${base.replace(/^http/, "ws")}/sync`, token: "local", modelId,
+      actor: { id: person.id, kind: "human", name: person.display_name }, timeoutMs: 4000,
+      socketFactory: (url, handles) => {
+        const ws = new WebSocket(url, { headers: { cookie: cookies[which] } });
+        ws.on("open", handles.onOpen);
+        ws.on("message", (data) => handles.onMessage(data.toString()));
+        ws.on("close", (code, reason) => { ended(code); handles.onClose(reason.toString()); });
+        ws.on("error", (error) => handles.onClose(error.message));
+        return ws;
+      },
+    });
+    return { session, disconnected };
+  }
+
+  const sessions: AgentSession[] = [];
+  async function track(which: 0 | 1 | 2 | 3, modelId: string) {
+    const connection = await connect(which, modelId);
+    sessions.push(connection.session);
+    return connection;
+  }
+  async function makeCopy(on: AgentSession, name: string) {
+    const reply = await on.lineageRequest({ type: "lineage_create", name, role: "private_option" });
+    if (reply.type !== "lineage_saved") throw new Error(JSON.stringify(reply));
+    return reply.lineage.id;
+  }
+
+  const settings = `/models/${baseId}/copy-access`;
+  const api = (branchId: string, cookie: string) => fetch(`${base}/api/projects/${baseId}/building-model?branch=${branchId}`, { headers: { cookie } });
+  const connected = await track(1, baseId);
+  try {
+    const one = await makeCopy(connected.session, "Team review WIP");
+    const two = await makeCopy(connected.session, "Creator only WIP");
+    const copyId = `${baseId}~${one}`;
+    const action = `${settings}/${one}`;
+    const saved = (copy_access: string, email = emails[2]!, cookie = creator) => post(action, { email, copy_access }, cookie);
+    expect((await api(one, teammate)).status).toBe(404);
+    expect((await saved("edit", emails[2]!, owner)).status).toBe(404);
+    expect((await saved("edit", emails[3]!)).status).toBe(400);
+    expect((await saved("review")).status).toBe(400);
+    expect((await saved("read")).status).toBe(303);
+    expect((await api(one, teammate)).status).toBe(200);
+    expect((await api(two, teammate)).status).toBe(404);
+    expect((await api(one, outsider)).status).toBe(404);
+
+    const creatorId = people[1]!.id;
+    for (const scheme of ["light", "dark"] as const) {
+      await app!.db.setColorScheme(creatorId, scheme);
+      const page = await (await fetch(`${base}${settings}`, { headers: { cookie: creator } })).text();
+      expect(page).toContain(`data-mutiny-scheme="${scheme}"`);
+      expect(page).toContain("Team review WIP");
+      expect(page).toContain(emails[2]);
+      expect(page).toContain("Remove share");
+    }
+    const readerSettings = await (await fetch(`${base}${settings}`, { headers: { cookie: teammate } })).text();
+    expect(readerSettings).not.toContain("Team review WIP");
+    const before = await track(2, copyId);
+    const command = { type: "create_level", levelId: "team-pin", name: "Team datum", elevationMm: 3000 } as const;
+    expect(await before.session.edit(command, { idempotencyKey: "named-read-only" })).toMatchObject({ status: "refused" });
+
+    expect((await saved("edit")).status).toBe(303);
+    await expect(before.disconnected).resolves.toBe(4403);
+    const writer = await track(2, copyId);
+    const main = await track(2, baseId);
+    expect(await main.session.edit(command, { idempotencyKey: "no-upward-edit" })).toMatchObject({ status: "refused" });
+    expect(await writer.session.edit(command, { idempotencyKey: "named-copy-edit" })).toMatchObject({ status: "saved" });
+    expect(main.session.model().elements["team-pin"]).toBeUndefined();
+
+    for (const session of sessions) session.close();
+    await app!.close();
+    app = null;
+    await start();
+    const restarted = await track(2, copyId);
+    expect(restarted.session.model().elements["team-pin"]).toMatchObject({ name: "Team datum" });
+    const stillMain = await track(2, baseId);
+    expect((await post(action, { copy_access: "remove", recipient: people[2]!.id }, creator)).status).toBe(303);
+    await expect(restarted.disconnected).resolves.toBe(4403);
+    expect((await api(one, teammate)).status).toBe(404);
+    await expect(connect(2, copyId)).rejects.toMatchObject({ code: "denied" });
+    const list = await stillMain.session.lineageRequest({ type: "lineage_list" });
+    expect(list.type).toBe("lineages");
+    expect(JSON.stringify(list)).not.toContain("Team review WIP");
+    expect(stillMain.session.model().elements["team-pin"]).toBeUndefined();
+    const authorAgain = await track(1, copyId);
+    expect(authorAgain.session.model().elements["team-pin"]).toMatchObject({ name: "Team datum" });
+  } finally { for (const session of sessions) session.close(); }
+}, 60_000);
+
 test("sign up, make a model, and see it listed; signed-out visitors are sent to log in", async () => {
   await start();
   const cookie = await signUp("sam@example.com");
