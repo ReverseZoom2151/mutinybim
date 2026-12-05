@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import {
   acceptedCoordinationOpenings, asElementId, assertPinnedDxfLinework, canonicalJson, commandSchema, coordinationElementInput, coordinationStanding,
   decideCoordinationItem, drawingBytesMatch, drawingReceiptMatches, planAcceptedDrawingReplacement, planAlignedDrawingUnderlay, previewCoordinationRegisterImpact,
-  planCommit, proposeNativeDrawing, reopenCoordinationItem, restoreDrawingCoordinates, reviewAlignedDrawingRevisions, trackCoordinationItem, withUpgradePolicy,
+  nativeDrawingTarget, planCommit, proposeNativeDrawing, reopenCoordinationItem, restoreDrawingCoordinates, reviewAlignedDrawingRevisions, trackCoordinationItem, withUpgradePolicy,
   type AlignedDrawingReviewInput, type CoordinationInput, type CoordinationItemDraft, type CoordinationRegisterItem, type DrawingImpactEnvelope,
   type DrawingImpactTarget, type DrawingIntakeReceipt, type DrawingReplacementState, type DrawingRevisionPin, type DrawingRevisionReview, type ModelState, type NativeDrawingProposal,
 } from "@permitzip/bim-kernel";
@@ -257,7 +257,7 @@ function commit(model: ModelState, commands: readonly unknown[], actor: string, 
 
 /** Reobserves the command result without persisting it and refuses unrelated effects. */
 function applyReviewedNativeBatch(model: ModelState, proposal: NativeDrawingProposal, by: string, at: string): ModelState {
-  const commandIds = new Set(proposal.commands.map((command) => command.elementId));
+  const commandIds = new Set(proposal.commands.map((command) => nativeDrawingTarget(command).id));
   const after = commit(model, proposal.commands, by, at);
   if (canonicalJson(after.connections) !== canonicalJson(model.connections) || canonicalJson(after.settings) !== canonicalJson(model.settings)) {
     throw new Error("The native commands would change existing connections or model settings.");
@@ -269,7 +269,38 @@ function applyReviewedNativeBatch(model: ModelState, proposal: NativeDrawingProp
   const added = Object.keys(after.elements).filter((id) => !Object.hasOwn(before, id));
   if (added.length !== commandIds.size || added.some((id) => !commandIds.has(id))) throw new Error("The native commands would create elements outside this selection.");
   for (const command of proposal.commands) {
-    if (after.elements[command.elementId]?.kind !== command.kind) throw new Error(`The native command did not place ${command.elementId} as ${command.kind}.`);
+    const { id, kind } = nativeDrawingTarget(command);
+    const row = after.elements[id];
+    if (!row || row.kind !== kind) throw new Error("The native command did not place " + id + " as " + kind + ".");
+    if (command.type === "route_run") {
+      const first = command.points[0], last = command.points[1];
+      if (row.kind !== "run_segment" || !first || !last
+        || row.levelId !== command.levelId || row.systemId !== command.system.id || row.domain !== command.domain
+        || canonicalJson(row.size) !== canonicalJson(command.size)
+        || row.start.x !== first.x || row.start.y !== first.y || row.end.x !== last.x || row.end.y !== last.y
+        || row.start.z !== command.elevationMm || row.end.z !== command.elevationMm
+        || row.links.start !== undefined || row.links.end !== undefined || row.branches.length !== 0 || row.insulation !== undefined) {
+        throw new Error("The native route could not keep the reviewed straight centreline, section, offset and unjoined ends. Review that route separately.");
+      }
+    } else if (command.type === "place_part") {
+      if (row.kind !== "part" || row.typeId !== command.typeId || row.levelId !== command.levelId
+        || canonicalJson(row.position) !== canonicalJson(command.position) || row.offsetMm !== command.offsetMm
+        || row.rotationDeg !== command.rotationDeg || Object.keys(row.links ?? {}).length > 0) {
+        throw new Error("The native part did not retain the reviewed type, location, direction and unjoined pose.");
+      }
+    } else if (command.kind === "grid") {
+      if (row.kind !== "grid" || row.label !== command.label || command.placement.kind !== "line"
+        || canonicalJson(row.start) !== canonicalJson(command.placement.start) || canonicalJson(row.end) !== canonicalJson(command.placement.end)) {
+        throw new Error("The native grid did not retain the reviewed label and axis.");
+      }
+    } else if (command.kind === "beam") {
+      if (row.kind !== "beam" || row.typeId !== command.typeId || row.classId !== command.classId || row.placement?.kind !== "line"
+        || command.placement.kind !== "line" || row.placement.levelId !== command.levelId
+        || canonicalJson(row.start) !== canonicalJson(command.placement.start) || canonicalJson(row.end) !== canonicalJson(command.placement.end)
+        || row.placement.startOffsetMm !== command.baseOffsetMm || row.placement.endOffsetMm !== command.baseOffsetMm) {
+        throw new Error("The native beam did not retain the reviewed beam type, span and top offset.");
+      }
+    }
   }
   return after;
 }
@@ -281,7 +312,17 @@ function nativeApprovalId(project: CoordinationProject, proposal: NativeDrawingP
 async function nativeProposal(io: Io, project: CoordinationProject, get: (name: string) => string, optional: (name: string) => string | undefined) {
   const exact = await readAligned(io, get, optional, true);
   if (canonicalJson(pinOf(exact)) !== canonicalJson(project.drawing.current)) throw new Error("Use the exact active DXF and accepted coordinates of this coordination project.");
-  return proposeNativeDrawing(project.model, exact.receipt, exact.coordinates, await readJson(io, get("mapping")));
+  const mapping = await readJson(io, get("mapping"));
+  const shapeAliases = new Map([["rectangular_duct", "rect"], ["round_duct", "round"], ["round_pipe", "pipe"]]);
+  // Preserve the published mapping names at the CLI boundary. The kernel uses stored shapes and system domains.
+  const normalized = isRecord(mapping) && Array.isArray(mapping.layers) ? { ...mapping, layers: mapping.layers.map((row: unknown) => {
+    if (!isRecord(row)) return row;
+    if (row.kind === "equipment") return { ...row, kind: "part" };
+    if (row.kind !== "route" || !isRecord(row.section) || typeof row.section.shape !== "string") return row;
+    const shape = shapeAliases.get(row.section.shape);
+    return shape ? { ...row, section: { ...row.section, shape } } : row;
+  }) } : mapping;
+  return proposeNativeDrawing(project.model, exact.receipt, exact.coordinates, normalized);
 }
 
 function checkedTargets(value: unknown): TargetSpec[] {
@@ -398,7 +439,7 @@ export async function runCadCoordinationCommand(args: readonly string[], io: Io)
         }));
         await write({ ...project, pendingNative: approvalId ? { approvalId, modelDigest: digest(project.model), files } : undefined });
         return out({ ...proposal, approvalId, applied: false },
-          [`Native review ${proposal.id}`, ...proposal.candidates.map((row) => `  ${row.localKey} · ${row.layer ?? "(no layer)"} · ${row.state === "proposed" ? row.command.kind : row.reason}${row.selected ? " (selected)" : ""}`),
+          [`Native review ${proposal.id}`, ...proposal.candidates.map((row) => `  ${row.localKey} · ${row.layer ?? "(no layer)"} · ${row.state === "proposed" ? nativeDrawingTarget(row.command).kind : row.reason}${row.selected ? " (selected)" : ""}`),
             ...proposal.warnings.map((warning) => `  Note: ${warning}`),
             approvalId ? `Nothing in the model changed. Use apply-native --accept ${approvalId} to apply only the exact previewed selection.` : "There is no approved selection. Pick exact supported feature keys in the mapping file and preview again."].join("\n"));
       }

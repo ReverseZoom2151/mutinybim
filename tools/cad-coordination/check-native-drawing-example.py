@@ -50,9 +50,16 @@ def main():
     require(approval["source"]["source"]["digest"] == "sha256:" + sha256(drawing.read_bytes()).hexdigest(), "approval does not pin these drawing bytes")
     features = read_fixture(drawing)
     found = {row["localKey"]: saved["elements"][row["elementId"]] for row in approval["created"]}
-    require(set(found) == {"handle:A1", "handle:B1"}, "the native selection includes different features")
+    expected = {"handle:A1", "handle:B1"}
+    extended = "C2" in features
+    if extended:
+        expected.update({"handle:C2", "handle:D4", "handle:E1", "handle:F2", "handle:F3"})
+    require(set(found) == expected, "the native selection includes different features")
     require("A2" in features, "fixture did not contain unmapped linework")
-    require(len(saved["elements"]) == 4, "expected only a level, a retained underlay, a wall and a slab")
+    base = json.loads((folder / "base.model.json").read_text())
+    require(all(saved["elements"].get(k) == v for k, v in base["elements"].items()), "an earlier native record changed")
+    require(saved["connections"] == base["connections"] and saved["settings"] == base["settings"], "existing relations or settings changed")
+    require(len(saved["elements"]) == len(base["elements"]) + len(found) + 1, "unexpected separately created geometry")
     require(saved["elements"]["upper"]["elevationMm"] == 3200, "unexpected accepted level")
     require(saved["elements"]["reviewed-drawing"]["kind"] == "drawing_underlay", "the retained drawing was replaced")
 
@@ -70,10 +77,34 @@ def main():
     require(slab["kind"] == "slab" and slab["outline"] == outline and slab["thickness"] == 150, "native slab differs from the accepted outline or thickness")
     require(wall["placement"]["levelId"] == slab["placement"]["levelId"] == "upper", "geometry landed on another storey")
     area = abs(sum(a["x"] * b["y"] - b["x"] * a["y"] for a, b in zip(outline, outline[1:] + outline[:1]))) / 2
+    extra = {}
+    if extended:
+        grid, beam, equipment, duct, pipe = [found["handle:" + key] for key in ("C2", "D4", "E1", "F2", "F3")]
+        gs, ge = [xy(p) for p in features["C2"]]
+        require(grid["kind"] == "grid" and grid["label"] == "22" and (grid["start"], grid["end"]) == (gs, ge), "grid differs from the labeled DXF path")
+        bs, be = [xy(p) for p in features["D4"]]
+        require(beam["kind"] == "beam" and (beam["start"], beam["end"]) == (bs, be), "beam path differs")
+        require(beam["typeId"] == "review-frame" and beam["sectionName"] == "W12X26", "native frame section differs")
+        require(beam["placement"]["startOffsetMm"] == beam["placement"]["endOffsetMm"] == 15 * 10, "frame top offset differs")
+        require(saved["elements"][beam["typeId"]]["values"]["struct.grade"] == "A992", "stored beam grade did not survive")
+        point, aim = [xy(p) for p in features["E1"]]
+        yaw = math.degrees(math.atan2(aim["y"] - point["y"], aim["x"] - point["x"]))
+        require(equipment["kind"] == "part" and equipment["position"] == point and equipment["rotationDeg"] == yaw, "equipment pose differs")
+        require(equipment["typeId"] == "review-equipment" and equipment["offsetMm"] == 250 and not equipment.get("links"), "equipment was joined or moved")
+        for run, handle, system, off, size in [
+            (duct, "F2", "review-supply", 900, {"shape": "rect", "width": 250, "height": 150}),
+            (pipe, "F3", "review-water", 800, {"shape": "pipe", "nominalMm": 25.4, "material": "copper"}),
+        ]:
+            rs, re = [{**xy(p), "z": off} for p in features[handle]]
+            require(run["kind"] == "run_segment" and (run["start"], run["end"]) == (rs, re), "native route centreline differs")
+            require(run["size"] == size and run["systemId"] == system and run["levelId"] == "upper", "native route size or system differs")
+            require(not run["links"] and not run["branches"] and not run.get("insulation"), "unreviewed route properties or connections were added")
+        extra = {"gridLengthMm": math.dist(list(gs.values()), list(ge.values())), "equipmentYawDeg": yaw, "frameTopOffsetMm": 150,
+                 "unjoinedRouteCount": 2, "nativePipeMaterial": "copper"}
     print(json.dumps({
         "wallEndpointsMm": [start, end], "wallLengthMm": math.dist(list(start.values()), list(end.values())), "slabAreaM2": area / 1e6,
         "slabThicknessMm": 150, "levelElevationMm": 3200, "sourceSha256": approval["source"]["source"]["digest"],
-        "approvedElements": len(found), "unmappedAnnotationCreated": False,
+        "approvedElements": len(found), "unmappedAnnotationCreated": False, **extra,
     }, sort_keys=True))
 
 

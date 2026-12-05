@@ -307,6 +307,7 @@ describe("createShowcaseDemoModel", () => {
         const plainSvg = svg.replace(/\u00a0/g, " ");
         expect(plainSvg).toContain("DRAWING COORDINATION");
         expect(plainSvg).toContain("A planned finish never implies a site observation.");
+        expect(plainSvg).toContain("frame members, equipment markers and straight routes.");
         expect(plainSvg).toContain("Native placement requires a separate approval.");
       }
       if (sh.number === "C-100") {
