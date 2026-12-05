@@ -758,6 +758,30 @@ export function searchReference(query: string, limit = 8): readonly ReferenceHit
 /** Shared types the kit's signatures use. Generated from the commands where a command defines them. */
 const KIT_PRELUDE = `/** A quantity with its kind; build one with units.* (stored in SI). */
 export interface Measure { readonly kind: string; readonly value: number }
+export type ComponentMetric = "heating_output" | "cooling_output" | "real_power_input" | "air_delivery" | "liquid_delivery" | "pressure_drop" | "overall_length" | "overall_width" | "overall_height" | "dry_mass";
+export interface CatalogMeasure { readonly unit: string; readonly value: number }
+export interface ComponentConditions {
+  readonly mode: "heating" | "cooling" | "delivery" | "standby" | "dimensions";
+  readonly ambient: CatalogMeasure | null; readonly inletTemperature: CatalogMeasure | null; readonly pressure: CatalogMeasure | null;
+}
+export interface ComponentRange { readonly unit: string; readonly minimum: number | null; readonly typical: number | null; readonly maximum: number | null }
+export interface ComponentRating {
+  readonly id: string; readonly metric: ComponentMetric; readonly basis: "nameplate" | "design" | "test";
+  readonly conditions: ComponentConditions; readonly range: ComponentRange;
+  readonly source: { readonly id: string; readonly revision: string; readonly digest: string; readonly sourceLine: string };
+}
+export interface ComponentCatalog {
+  readonly format: "mutiny-component-catalog/v1"; readonly id: string; readonly revision: string;
+  readonly variants: readonly { readonly id: string; readonly componentId: string; readonly modelVariant: string;
+    readonly family: "air_treatment" | "heat_provider" | "circulation" | "storage" | "other"; readonly ratings: readonly ComponentRating[] }[];
+}
+export interface PinnedComponentCatalog { readonly catalog: ComponentCatalog; readonly digest: string }
+export interface ComponentRatingQuery { readonly variantId: string; readonly metrics: readonly ComponentMetric[];
+  readonly purpose: "design_comparison" | "nameplate_lookup"; readonly conditions: ComponentConditions }
+export interface ComponentRatingReview {
+  readonly format: "mutiny-component-rating-review/v1"; readonly receiptId: string;
+  readonly fields: readonly { readonly metric: ComponentMetric; readonly status: string; readonly range: ComponentRange | null; readonly otherConditions: number }[];
+}
 export interface PlanPoint { readonly x: Measure; readonly y: Measure }
 export interface FloorRoomCoverageExclusion { readonly roomId: string; readonly code: "missing" | "unsupported" | "open" | "other_level" | "outside"; readonly reason: string }
 export interface FloorRoomCoverageRegion { readonly min: PlanPoint; readonly max: PlanPoint; readonly area: Measure; readonly roomIds: readonly string[] }

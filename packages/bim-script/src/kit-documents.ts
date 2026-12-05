@@ -1,3 +1,4 @@
+import { componentCatalogDigest, reviewComponentRatings, type ComponentRatingQuery, type PinnedComponentCatalog } from "@permitzip/bim-kernel";
 import {
   DETAIL_LINE_STYLES,
   HATCH_PATTERNS,
@@ -1302,7 +1303,13 @@ export interface ExportModelSpec {
   readonly upAxis?: "y" | "z";
 }
 
+export type { ComponentCatalog, ComponentRatingQuery, ComponentRatingReview, PinnedComponentCatalog } from "@permitzip/bim-kernel";
+
 export const documents = {
+  componentCatalogDigest,
+  reviewComponentRatings(catalog: PinnedComponentCatalog, request: ComponentRatingQuery) {
+    return reviewComponentRatings(structuredClone(catalog), structuredClone(request));
+  },
   /** Creates the standard takeoff schedule, with the editor's quantity-only handoff. */
   takeoffSchedule(ctx: ScriptContext, input: { readonly name?: string; readonly id?: string } = {}): string {
     const viewId = input.id ?? ctx.id("takeoff");
