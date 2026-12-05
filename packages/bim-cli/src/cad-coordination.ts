@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { resolve } from "node:path";
 import {
   acceptedCoordinationOpenings, asElementId, canonicalJson, commandSchema, coordinationElementInput, coordinationStanding,
-  decideCoordinationItem, drawingBytesMatch, drawingReceiptMatches, dxfProposalPreviewSvg, planAcceptedDrawingReplacement, planAlignedDrawingUnderlay, previewCoordinationRegisterImpact,
+  decideCoordinationItem, drawingBytesMatch, drawingReceiptMatches, dxfProposalPreviewSvg, intakeDrawing, planAcceptedDrawingReplacement, planAlignedDrawingUnderlay, previewCoordinationRegisterImpact,
   planCommit, previewDxfProposal, reopenCoordinationItem, restoreDrawingCoordinates, reviewAlignedDrawingRevisions, reviewDxfProposalAdoption, trackCoordinationItem, withUpgradePolicy,
   type AlignedDrawingReviewInput, type CoordinationInput, type CoordinationItemDraft, type CoordinationRegisterItem, type DrawingImpactEnvelope,
   type DrawingImpactTarget, type DrawingIntakeReceipt, type DrawingReplacementState, type DrawingRevisionPin, type DrawingRevisionReview, type ModelState,
@@ -18,6 +18,8 @@ export const CAD_COORDINATION_USAGE = `mutiny cad coord <action> <project.cad.js
   review --receipt <file> --coordinates <file> --bytes <drawing> --grid-mm <number> [--targets <file>]
   replace --accept <review-id> --by <name> --note <reason> --underlay <new-id>
   refresh --model <newer-model-file>             use the same local model's newer head
+  source-status                                 reopen the active native DXF
+  source-relink --active-pin <receipt-id> --bytes <moved.dxf> --by <reviewer> --note <reason>
   track --item <draft.json>                       save a finding or opening proposal
   decide --id <id> --basis <id> --version <n> --decision <accepted|rejected> --by <name> --note <reason>
   reopen --id <id> --basis <id> --version <n> --item <draft.json> --by <name> --note <reason>
@@ -29,6 +31,7 @@ export const CAD_COORDINATION_USAGE = `mutiny cad coord <action> <project.cad.js
   overlay-review --proposal <lines.json> --accept <overlay-id> --receipt <file> --coordinates <file> --bytes <returned.dxf>
 
   Use --stored-drawing <drawing-*.json> in place of --receipt and --bytes to read local editor pins.
+  Source relink also accepts --stored-drawing instead of --bytes. It cannot change the active revision.
   For a pair, give --pdf-drawing <stored-pdf.json> and --pdf-coordinates <setup-*.json> on init and review.
   On paired init and replace, give --pdf-underlay <id>. Both underlays change in one revision.
   A review saves evidence, not edits. Replace applies the exact reviewed revision to the local project.
@@ -54,11 +57,15 @@ interface CompanionDrawing {
   readonly underlayId: string;
 }
 
+type DrawingLocation = { readonly kind: "raw" | "stored"; readonly path: string };
+type ActiveSourceLocation = DrawingLocation & { readonly relink?: { readonly by: string; readonly at: string; readonly note: string } };
+
 interface CoordinationProject {
   readonly format: "mutiny-cad-coordination";
   readonly version: 1;
   readonly model: ModelState;
   readonly active: AlignedDrawingReviewInput;
+  readonly activeSource?: ActiveSourceLocation;
   readonly underlayId: string;
   readonly drawing: DrawingReplacementState;
   readonly register: readonly CoordinationRegisterItem[];
@@ -73,6 +80,7 @@ const flags = {
   review: ["receipt", "coordinates", "bytes", "stored-drawing", "grid-mm", "targets", "pdf-drawing", "pdf-coordinates"],
   replace: ["accept", "by", "note", "underlay", "pdf-underlay"],
   refresh: ["model"], track: ["item"],
+  "source-status": [], "source-relink": ["active-pin", "bytes", "stored-drawing", "by", "note"],
   decide: ["id", "basis", "version", "decision", "by", "note"],
   reopen: ["id", "basis", "version", "item", "by", "note"],
   status: [], schedule: ["out"], model: ["out"],
@@ -140,7 +148,9 @@ function assertPinnedUnderlay(model: ModelState, active: AlignedDrawingReviewInp
   const found = model.elements[underlayId];
   if (model.modelId !== pin.frame.modelId || model.elements[pin.frame.levelId]?.kind !== "level"
     || found?.kind !== "drawing_underlay" || found.levelId !== pin.frame.levelId || found.source.provider !== "pinned-drawing"
-    || found.source.ref !== `${pin.receiptId}/${pin.coordinateSetupId}` || !found.calibration) throw new Error("The model doesn't have the exact active drawing on its reviewed level.");
+    || found.source.ref !== `${pin.receiptId}/${pin.coordinateSetupId}` || found.source.format !== active.receipt.source.format
+    || (found.source.page ?? null) !== active.receipt.source.page || (found.source.sourceDigest !== undefined && found.source.sourceDigest !== active.receipt.source.digest)
+    || !found.calibration) throw new Error("The model doesn't have the exact active drawing on its reviewed level.");
   const [, planned] = planAlignedDrawingUnderlay(model, active.receipt, active.coordinates, underlayId);
   if (planned.calibration.method !== "two_points") throw new Error("The active drawing has no supported reviewed two-point calibration.");
   const { a, b, distanceMm } = planned.calibration;
@@ -168,15 +178,22 @@ function assertActiveUnderlay(project: Pick<CoordinationProject, "model" | "acti
 }
 
 async function readStore(io: Io, file: string) {
-  const row = await readJson(io, file);
+  const artifact = await io.readFileIfExists(file);
+  if (!artifact) throw new Error(`No file ${file}.`);
+  return parseStoreArtifact(artifact);
+}
+
+function parseStoreArtifact(artifact: Uint8Array) {
+  const row: unknown = JSON.parse(decode(artifact));
   const maxEncoded = Math.ceil(16 * 1024 * 1024 / 3) * 4;
   if (!isRecord(row) || typeof row.bytes !== "string" || row.bytes.length > maxEncoded || !Array.isArray(row.references)) {
     throw new Error("Select an intact stored drawing artifact from local editor intake.");
   }
   const receipt = checkedReceipt(row.receipt);
-  const refKey = (name: string) => name.replace(/\\/g, "/").replace(/^\.\//, "").toLowerCase();
+  const refKey = (name: string) => name.trim().replace(/\\/g, "/").replace(/^\.\//, "").toLowerCase();
   const expected = new Map(receipt.references.filter((ref) => ref.state === "pinned").map((ref) => [refKey(ref.path), ref.digest]));
   const seen = new Set<string>();
+  const references: { path: string; bytes: Uint8Array }[] = [];
   let encodedSize = 0;
   for (const artifact of row.references as unknown[]) {
     if (!isRecord(artifact) || typeof artifact.path !== "string" || typeof artifact.bytes !== "string" || (encodedSize += artifact.bytes.length) > maxEncoded + 800) {
@@ -189,18 +206,56 @@ async function readStore(io: Io, file: string) {
       throw new Error("A referenced original does not match the pinned digest.");
     }
     seen.add(key);
+    references.push({ path: artifact.path, bytes });
   }
   if (seen.size !== expected.size) throw new Error("A pinned reference is missing its original bytes.");
-  return { receipt, bytes: Buffer.from(row.bytes, "base64") };
+  return { receipt, bytes: Buffer.from(row.bytes, "base64"), references };
+}
+
+function drawingLocation(optional: (name: string) => string | undefined): DrawingLocation {
+  const stored = optional("stored-drawing"), raw = optional("bytes");
+  if (Boolean(stored) === Boolean(raw) || (stored && optional("receipt"))) throw new Error("Give either --stored-drawing or --bytes with the original drawing, not both.");
+  return stored ? { kind: "stored", path: resolve(stored) } : { kind: "raw", path: resolve(raw!) };
+}
+
+async function assertOriginalDxf(receipt: DrawingIntakeReceipt, bytes: Uint8Array, references?: readonly { path: string; bytes: Uint8Array }[]): Promise<void> {
+  if (!drawingBytesMatch(receipt, bytes)) throw new Error("The original drawing bytes do not match the pinned receipt.");
+  if (receipt.source.format !== "dxf") return;
+  if (!references && receipt.references.some((reference) => reference.state === "pinned")) throw new Error("Use the stored drawing artifact to reopen its pinned reference bytes.");
+  const observed = await intakeDrawing({ source: receipt.source, bytes, references }, { async savePinnedDrawing() {} });
+  if (observed.id !== receipt.id) throw new Error("The original DXF does not reproduce the pinned geometry or reference inventory.");
+}
+
+type SourceCheck = { readonly status: "verified" } | { readonly status: "unlinked" | "missing" | "different" | "unavailable"; readonly reason: string };
+
+async function checkActiveSource(io: Io, receipt: DrawingIntakeReceipt, location?: DrawingLocation): Promise<SourceCheck> {
+  if (!location) return { status: "unlinked", reason: "No original file location was saved. Use coord source-relink to reopen this exact active drawing." };
+  try {
+    if (location.kind === "raw") {
+      const bytes = await io.readFileIfExists(location.path);
+      if (!bytes) return { status: "missing", reason: "The active original file could not be found. Relink only the exact pinned DXF." };
+      await assertOriginalDxf(receipt, bytes);
+    } else {
+      const artifact = await io.readFileIfExists(location.path);
+      if (!artifact) return { status: "missing", reason: "The active stored artifact could not be found. Relink only the exact pinned artifact." };
+      const reopen = await parseStoreArtifact(artifact);
+      if (reopen.receipt.id !== receipt.id) return { status: "different", reason: "The stored artifact names a different drawing pin, even if the original bytes match." };
+      await assertOriginalDxf(receipt, reopen.bytes, reopen.references);
+    }
+    return { status: "verified" };
+  } catch (error) {
+    if (isRecord(error) && typeof error.code === "string") return { status: "unavailable", reason: "The active original could not be read with current file access." };
+    return { status: "different", reason: error instanceof Error ? error.message : "The original could not reproduce the exact active drawing." };
+  }
 }
 
 async function readAligned(io: Io, get: (name: string) => string, optional: (name: string) => string | undefined): Promise<AlignedDrawingReviewInput> {
-  const storedPath = optional("stored-drawing");
-  if (storedPath && (optional("receipt") || optional("bytes"))) throw new Error("Give --stored-drawing or separate --receipt and --bytes, not both.");
-  const { receipt, bytes } = storedPath ? await readStore(io, storedPath) : {
-    receipt: checkedReceipt(await readJson(io, get("receipt"))), bytes: await io.readFileIfExists(get("bytes")),
+  const location = drawingLocation(optional);
+  const { receipt, bytes, references } = location.kind === "stored" ? await readStore(io, location.path) : {
+    receipt: checkedReceipt(await readJson(io, get("receipt"))), bytes: await io.readFileIfExists(location.path), references: undefined,
   };
-  if (!bytes || !drawingBytesMatch(receipt, bytes)) throw new Error("The original drawing bytes do not match the pinned receipt.");
+  if (!bytes) throw new Error("The original drawing bytes do not match the pinned receipt.");
+  await assertOriginalDxf(receipt, bytes, references);
   const coordinates = restoreDrawingCoordinates(receipt, await readJson(io, get("coordinates")));
   return { receipt, coordinates };
 }
@@ -223,6 +278,8 @@ function parseProject(text: string, file: string): CoordinationProject {
   if (!isRecord(value) || value.format !== "mutiny-cad-coordination" || value.version !== 1 || !named(value.underlayId) || !isRecord(value.active)
     || !isRecord(value.drawing) || !Array.isArray(value.drawing.history) || !Array.isArray(value.register) || !Array.isArray(value.prior)) throw new Error(`${file} is not a local coordination project. Start with coord init.`);
   const project = value as unknown as CoordinationProject;
+  if (project.activeSource !== undefined && (!isRecord(project.activeSource) || !named(project.activeSource.path)
+    || (project.activeSource.kind !== "raw" && project.activeSource.kind !== "stored"))) throw new Error("The active drawing has no valid file location. Reopen this coordination project before continuing.");
   const receipt = checkedReceipt(project.active.receipt);
   const active = { receipt, coordinates: restoreDrawingCoordinates(receipt, project.active.coordinates) };
   const companion = project.companion && { underlayId: project.companion.underlayId,
@@ -320,6 +377,7 @@ export async function runCadCoordinationCommand(args: readonly string[], io: Io)
       const modelFile = get("model");
       let model = parseModelFile(await readText(io, modelFile), modelFile);
       const active = await readAligned(io, get, optional);
+      const activeSource = active.receipt.source.format === "dxf" ? drawingLocation(optional) : undefined;
       const underlayId = get("underlay");
       const matchingPdf = await readMatchingPdf(io, get, optional, active);
       const companion = matchingPdf ? { input: matchingPdf, underlayId: get("pdf-underlay") } : undefined;
@@ -328,7 +386,7 @@ export async function runCadCoordinationCommand(args: readonly string[], io: Io)
       if (companion && !model.elements[companion.underlayId]) commands.push(...planAlignedDrawingUnderlay(model,
         companion.input.receipt, companion.input.coordinates, companion.underlayId));
       if (commands.length) model = commit(model, commands, active.coordinates.acceptedBy, now());
-      const project: CoordinationProject = { format: "mutiny-cad-coordination", version: 1, model, active, underlayId, companion, drawing: { current: pinOf(active), history: [] }, register: [], prior: [] };
+      const project: CoordinationProject = { format: "mutiny-cad-coordination", version: 1, model, active, activeSource, underlayId, companion, drawing: { current: pinOf(active), history: [] }, register: [], prior: [] };
       assertActiveUnderlay(project);
       await io.writeFile(file, encode(jsonText(project)));
       return out({ project: file, modelId: model.modelId, revision: model.revision, pin: project.drawing.current, pdf: companion ? pinOf(companion.input) : null }, `Created ${file} with drawing ${project.drawing.current.source.revision}. The source model is unchanged.`);
@@ -352,9 +410,37 @@ export async function runCadCoordinationCommand(args: readonly string[], io: Io)
       await io.writeNewFile(path, encode(content));
     }
 
+    function sourceCheck() { return checkActiveSource(io, project.active.receipt, project.activeSource); }
+    async function requireActiveDxf(): Promise<void> {
+      if (project.active.receipt.source.format !== "dxf") return;
+      const check = await sourceCheck();
+      if (check.status !== "verified") throw new Error(check.reason);
+    }
+
     switch (action) {
+      case "source-status": {
+        const check = project.active.receipt.source.format === "dxf" ? await sourceCheck()
+          : { status: "not-dxf" as const, reason: "The active drawing is not a native DXF." };
+        const words = check.status === "verified" ? `Reopened exact DXF revision ${project.drawing.current.source.revision}.` : check.reason;
+        return out({ ...check, pin: project.drawing.current, locationKind: project.activeSource?.kind ?? null, relink: project.activeSource?.relink ?? null },
+          `${words}\nActive drawing pin: ${project.drawing.current.receiptId}`);
+      }
+      case "source-relink": {
+        const { receipt } = project.active;
+        if (receipt.source.format !== "dxf" || get("active-pin") !== receipt.id) throw new Error("Name the exact active DXF pin shown by coord source-status. Use a replacement review for a new revision.");
+        const location = drawingLocation(optional);
+        const by = get("by").trim(), note = get("note").trim();
+        if (by.length > 120 || note.length > 400 || /[\u0000-\u001f]/u.test(by + note)) throw new Error("Give a reviewer name and a short reason without control characters.");
+        const check = await checkActiveSource(io, receipt, location);
+        if (check.status !== "verified") throw new Error(check.reason);
+        const relink = { by, at: now(), note };
+        await write({ ...project, activeSource: { ...location, relink } });
+        return out({ ...check, pin: project.drawing.current, locationKind: location.kind, relink, applied: false },
+          `Relinked exact DXF revision ${receipt.source.revision}. The model, drawing review and coordinates did not change.`);
+      }
       case "overlay-preview": {
         assertActiveUnderlay(project);
+        await requireActiveDxf();
         const { receipt } = previewDxfProposal(project.active, await readJson(io, get("proposal")));
         const target = optional("preview");
         if (target) await newOverlayFile(target, dxfProposalPreviewSvg(receipt), ".svg");
@@ -362,6 +448,7 @@ export async function runCadCoordinationCommand(args: readonly string[], io: Io)
       }
       case "overlay-export": {
         assertActiveUnderlay(project);
+        await requireActiveDxf();
         const { receipt, dxf } = previewDxfProposal(project.active, await readJson(io, get("proposal")));
         if (get("accept") !== receipt.approvalId) throw new Error("The reviewed overlay changed. Preview the selected proposals again before export.");
         const target = get("out");
@@ -370,12 +457,14 @@ export async function runCadCoordinationCommand(args: readonly string[], io: Io)
       }
       case "overlay-review": {
         assertActiveUnderlay(project);
+        await requireActiveDxf();
         const draft = await readJson(io, get("proposal"));
         const next = await readAligned(io, get, optional);
         const result = reviewDxfProposalAdoption(project.active, next, draft, get("accept"));
         return out(result, result.rows.map((row) => `${row.id}: ${row.status}`).join("\n"));
       }
       case "review": {
+        await requireActiveDxf();
         const next = await readAligned(io, get, optional);
         const matchingPdf = await readMatchingPdf(io, get, optional, next);
         if (Boolean(project.companion) !== Boolean(matchingPdf)) throw new Error("A drawing pair needs both revised files. Review the matching DXF and PDF before accepting.");
@@ -406,6 +495,7 @@ export async function runCadCoordinationCommand(args: readonly string[], io: Io)
         if (!pending || !pending.registerDigest || get("accept") !== approvalId(pending.review, pending.registerDigest, pending.matchingPdf)) throw new Error("Accept the exact review ID most recently shown by coord review.");
         if (digest(project.model) !== pending.modelDigest) throw new Error("The model changed after this review. Review the replacement again.");
         if (digest(project.register) !== pending.registerDigest) throw new Error("The coordination register changed after this review. Review the replacement again.");
+        await requireActiveDxf();
         const priorFile = (name: string) => pending.files?.[name];
         const mustFile = (name: string) => {
           const fileName = priorFile(name);
@@ -430,7 +520,8 @@ export async function runCadCoordinationCommand(args: readonly string[], io: Io)
         } else if (project.companion || companion || optional("pdf-underlay")) throw new Error("Replace the PDF together with its paired drawing.");
         const model = commit(project.model, commands, decidedBy, decidedAt);
         const { pending: _done, ...previous } = project;
-        const next = { ...previous, model, active: pinnedDrawing, underlayId, companion,
+        const next = { ...previous, model, active: pinnedDrawing, activeSource: pinnedDrawing.receipt.source.format === "dxf" ? drawingLocation(priorFile) : undefined,
+          underlayId, companion,
           previousCompanions: project.companion ? [...(project.previousCompanions ?? []), project.companion] : undefined,
           drawing: planned.stateAfterApply, prior: [...project.prior, project.active] };
         assertActiveUnderlay(next);
@@ -444,6 +535,7 @@ export async function runCadCoordinationCommand(args: readonly string[], io: Io)
         if (model.revision <= project.model.revision) throw new Error("Import a strictly newer revision of this local project's model.");
         const next = { ...project, model };
         assertActiveUnderlay(next);
+        await requireActiveDxf();
         await write(next);
         return out({ modelId: model.modelId, revision: model.revision }, `Read model revision ${model.revision}. Review dependencies are checked against this head.`);
       }

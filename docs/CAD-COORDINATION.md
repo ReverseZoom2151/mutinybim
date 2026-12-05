@@ -64,6 +64,28 @@ and exact inputs for each issue or opening. The schedule omits open,
 rejected and stale issues, including when a drawing or native contributor
 is superseded. `cad coord help` shows the exact arguments.
 
+## Reopen or relink the active native DXF
+
+The local coordination project keeps the location of the original DXF or the
+stored drawing artifact chosen at intake. Overlay preview, export, return
+review, revision review and model refresh reopen those exact bytes and check
+the native geometry and reference inventory against the active receipt. A
+stored drawing also checks the explicitly supplied external-reference bytes.
+A raw DXF alone cannot reopen references attached to a stored pin.
+
+```text
+mutiny cad coord source-status review.cad.json --json
+mutiny cad coord source-relink review.cad.json --active-pin <receiptId> --bytes moved/R01.dxf --by <reviewer> --note <reason>
+```
+
+Use `--stored-drawing` instead of `--bytes` for a relocated stored artifact.
+`source-status` distinguishes a verified source, an older unlinked project,
+a missing file, unavailable access and a different source. Relink changes
+only the local file location and records who selected it and why. It keeps
+the exact pin, reviewed coordinates and model revision. Different bytes or
+a stored artifact for another drawing cannot be relinked, even with the
+same file name. Use revision review to accept new drawing contents.
+
 ## Send an overlay to the drawing author
 
 Describe selected straight segments in model millimetres. Use the layer
