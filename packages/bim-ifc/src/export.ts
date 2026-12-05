@@ -1154,7 +1154,11 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
         if (stated) return stated;
         const hand = elementTypeValue(els, el, "architecture.door_handing");
         const h = typeof hand === "string" ? hand.trim().toUpperCase() : "";
-        return { OperationType: en(h === "RH" || h === "RHR" ? "SINGLE_SWING_RIGHT" : "SINGLE_SWING_LEFT") };
+        if (h === "RH" || h === "RHR") return { OperationType: en("SINGLE_SWING_RIGHT") };
+        if (h === "LH" || h === "LHR") return { OperationType: en("SINGLE_SWING_LEFT") };
+        // The imported GlobalId identifies a door whose operation the source didn't provide in a form we can keep.
+        // Don't turn that into a specific swing on re-export. Keep the existing default for newly drawn doors.
+        return { OperationType: en(importedGlobalId(el) ? "NOTDEFINED" : "SINGLE_SWING_LEFT") };
       };
       const extraOpening: Record<string, number | StepValue> = {
         OverallWidth: el.width,

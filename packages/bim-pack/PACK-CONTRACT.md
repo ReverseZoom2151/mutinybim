@@ -1053,6 +1053,12 @@ own words. Every name is trade-neutral.
   stores. A value the file names a parameter for and that still isn't brought in is counted in one
   report note per type, by reason; values the file names no parameter for are counted in one note
   for the whole file.
+- 1.14.0 (Dec 2 2026), additive: `ImportProduct.enumAttributes` carries IFC enumeration values
+  read from a product or its type, separately from property sets. An IFC property home on a choice
+  field can name a standard enum with `readAttribute`. That enum wins over the property set.
+  If it is not one of the model's choices, or has a user-defined label the model can't store,
+  the value is left out and the import report says why. Door operations and window partitioning
+  use this path. No stored model shape or protocol change.
 
 ## Version plan
 

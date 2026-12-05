@@ -295,7 +295,7 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
         shared.set(key, made);
         return made;
       },
-      values: (p) => mappedValues(withPackParameters(registry), cls.id, p),
+      values: (p) => mappedValues(withPackParameters(registry), cls.id, p, note),
       saysClass: (p, recognisedAs) => saysClass(p, mappedValues(withPackParameters(registry), cls.id, p), cls.id, recognisedAs, registry),
       provenance: (p) => ({ ifcGlobalId: p.sourceId, source: source.id }),
       note,
@@ -443,13 +443,20 @@ function writtenValues(cls: ObjectClass, group: ImportGroup, command: string): I
 }
 
 /**
- * Values the registry maps from property sets onto the class's fields. A length is used only when the reader could
- * settle its unit.
+ * Values the registry maps onto the class's fields. A length is used only when the reader could settle its unit.
+ * A standard enum wins when the field declares it, even when the native model doesn't support that choice.
  */
-function mappedValues(registry: Registry, classId: string, p: ImportProduct): Record<string, ParamValue> {
+function mappedValues(registry: Registry, classId: string, p: ImportProduct, note?: (text: string) => void): Record<string, ParamValue> {
   const out: Record<string, ParamValue> = {};
   for (const f of registry.fieldsFor(classId)) {
     if (!f.key || !f.ifc || !("pset" in f.ifc) || f.binding !== "instance") continue;
+    const attr = f.ifc.readAttribute && p.enumAttributes?.[f.ifc.readAttribute];
+    if (attr && f.valueType === "choice") {
+      const choice = f.choices?.find((c) => c.toUpperCase() === attr.value);
+      if (choice !== undefined && attr.userDefined === undefined) out[f.key] = choice;
+      else note?.(`${p.tag?.trim() || p.name?.trim() || p.sourceId}: this model doesn't have “${attr.userDefined ?? attr.value}” as a choice for ${f.label.toLowerCase()}`);
+      continue;
+    }
     const v = p.properties[f.ifc.pset]?.[f.ifc.property];
     if (v === undefined) continue;
     if (f.valueType === "quantity" && f.kind === "length") {

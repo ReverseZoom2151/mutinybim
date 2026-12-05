@@ -189,6 +189,8 @@ export interface ImportProduct {
   readonly statedClassId?: string;
   /** Property and quantity sets, by set name then property name. */
   readonly properties: Readonly<Record<string, Readonly<Record<string, ParamValue>>>>;
+  /** Effective IFC enum attributes, separate from property sets. The reader resolves precedence between an occurrence and its type. */
+  readonly enumAttributes?: Readonly<Record<string, { readonly value: string; readonly userDefined?: string }>>;
   /** Length properties whose units the reader settled, by set and property name. */
   readonly lengths?: Readonly<Record<string, Readonly<Record<string, Quantity<"length">>>>>;
   /** Unitless ratios the reader could establish, by set and property name. */
