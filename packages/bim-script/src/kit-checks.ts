@@ -3,6 +3,9 @@ import { elementValues, type ModelState } from "@permitzip/bim-kernel";
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import type { ScriptContext } from "./context";
 import { onWorkingWithTouched } from "./working";
+import { assemblyFireEvidence } from "./kit-fire-evidence";
+
+export type { AssemblyFireEvidenceRow, AssemblyFireEvidenceSpec, AssemblyFireEvidenceReport } from "./kit-fire-evidence";
 
 /**
  * `checks`: the coordination check (clashes, clearances, documents) on the
@@ -211,6 +214,7 @@ function toRawOptions(spec: ClashCheckSpec & { readonly detail?: ClashDetailLeve
 }
 
 export const checks = {
+  assemblyFireEvidence,
   /** Every matching finding (worst first): rule, elements, location and fix hint. Supports filtering by `types`, `minSeverity`, `scope`, tolerances, and `maxFindings`. */
   clashes(ctx: ScriptContext, spec: ClashCheckSpec = {}): readonly Finding[] {
     const raw = toRawOptions(spec);
