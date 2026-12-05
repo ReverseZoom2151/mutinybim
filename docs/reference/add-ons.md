@@ -42,7 +42,7 @@ Panels, circuits, feeders and their loads; dedicated equipment space; electrical
 | Measure rules | 1 |
 | Network adapters | 1 |
 | Pack reads | 11 |
-| Parameter sets | 2 |
+| Parameter sets | 3 |
 | Position policies | 1 |
 | Preview calculations | 1 |
 | Proposers | 1 |
