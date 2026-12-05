@@ -39,6 +39,7 @@ function sample() {
   const a = modelBytes('sample-architecture')
   const b = modelBytes('sample-structure')
   const snapshots = [file('architecture.model.json', a.bytes), file('structure.model.json', b.bytes)]
+  const fieldBytes = new TextEncoder().encode('Synthetic field note for core.')
   const plan: FederationPlan = {
     projectId: 'local-review', frameId: 'sample-grid', milestoneId: 'concept', reviewedOn: '2027-01-18',
     sources: [a, b].map(({ model, bytes }, i) => ({ id: i === 0 ? 'arch' : 'str', modelId: model.modelId, revision: model.revision,
@@ -49,12 +50,16 @@ function sample() {
       { id: 'core', sourceId: 'str', elementId: 'wall', state: 'provisional' },
     ],
     activities: [{ id: 'shell-install', title: 'Shell install', memberIds: ['shell'], start: '2027-01-01', finish: '2027-01-04' }],
-    observations: [{ memberId: 'core', date: '2027-01-07', state: 'in-progress', evidenceRef: 'site-note-17' }],
+    observations: [{ memberId: 'core', date: '2027-01-07', state: 'in-progress', evidenceRef: 'site-note-17', fieldEvidence: {
+      subject: { kind: 'element', sourceId: 'str', elementId: 'wall', sourceRevision: b.model.revision, sourceSha256: sha256HexOf(b.bytes) },
+      artifact: { id: 'field-book', revision: 'r2', sha256: sha256HexOf(fieldBytes) }, locator: { kind: 'page', page: 2, location: 'Core wall' },
+      fidelity: 'reviewed', completeness: 'complete', reviewRef: 'progress-review-1',
+    } }],
   }
   const first = prepareFederationMilestone({ ...plan, milestoneId: 'rough' })
   const second = prepareFederationMilestone({ ...plan, milestoneId: 'coordinated',
     members: plan.members.map((member) => member.id === 'core' ? { ...member, state: 'reviewed', reviewRef: 'structure-review-3' } : member) }, first)
-  return { snapshots, first, second, receipts: [file('a.json', JSON.stringify(first)), file('b.json', JSON.stringify(second))] }
+  return { snapshots, fieldBytes, first, second, receipts: [file('a.json', JSON.stringify(first)), file('b.json', JSON.stringify(second))] }
 }
 
 function choose(name: string, files: readonly File[]) {
@@ -81,6 +86,14 @@ describe('local coordination playback', () => {
     expect(within(shell).getByText('Due by date')).toBeInTheDocument()
     expect(within(shell).getByText('No observation')).toBeInTheDocument()
     fireEvent.change(screen.getByLabelText('Show'), { target: { value: 'observed' } })
+    expect(screen.getByText('0 visible meshes on 2027-01-18')).toBeInTheDocument()
+    expect(screen.getByText('Exact artifact not loaded')).toBeInTheDocument()
+    choose('Original field artifacts', [file('wrong-field.txt', 'wrong content')])
+    expect(await screen.findByRole('alert')).toHaveTextContent(/does not match a loaded field artifact digest/)
+    expect(screen.getByText('0 visible meshes on 2027-01-18')).toBeInTheDocument()
+    choose('Original field artifacts', [file('field.txt', f.fieldBytes)])
+    expect(await screen.findByText('Reviewed, exact bytes verified')).toBeInTheDocument()
+    expect(screen.getByText('Page 2 · Core wall')).toBeInTheDocument()
     expect(screen.getByTestId('geometry')).toHaveTextContent(/^federation\/core\/0$/)
     fireEvent.change(screen.getByLabelText('As of'), { target: { value: '2027-01-06' } })
     expect(screen.getByText('0 visible meshes on 2027-01-06')).toBeInTheDocument()

@@ -57,7 +57,8 @@ export const USAGE = `usage: mutiny <command> [options]   (add --json to any com
   export ifc <file> --out <file.ifc> [--name <project name>] [--time <iso>]
   render sheet <number | id> --model <file> --out <file.svg | .png | .pdf> [--dpi n]
   coordinate preview <plan.json> --out <new-milestone.json> [--previous <milestone.json>]
-  coordinate frame <milestone.json> --sources <map.json> --date <YYYY-MM-DD> --confirm <sha256> --out <new-frame.glb> [--mode coordination|planned|observed]
+  coordinate observe <milestone.json> --observations <new-rows.json> --out <new-milestone.json>
+  coordinate frame <milestone.json> --sources <map.json> --date <YYYY-MM-DD> --confirm <sha256> --out <new-frame.glb> [--mode coordination|planned|observed] [--artifacts <map.json>]
   coordinate stages <milestone.json> --sources <map.json> --json
 ${COORDINATION_HANDOFF_USAGE}
   cad coord help                                 review and replace drawings, record decisions, schedule accepted openings

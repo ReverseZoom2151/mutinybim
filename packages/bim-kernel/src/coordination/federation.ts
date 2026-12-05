@@ -34,6 +34,8 @@ const memberSchema = z.object({
   id,
   sourceId: id,
   elementId: text,
+  /** Old receipts imply element, without changing their serialized form. */
+  targetKind: z.enum(["element", "zone"]).optional(),
   state: z.enum(["linked", "provisional", "reviewed"]),
   reviewRef: text.optional(),
 }).strict();
@@ -46,11 +48,33 @@ const activitySchema = z.object({
   finish: date,
 }).strict();
 
-const observationSchema = z.object({
+const observationTargetSchema = z.object({
+  kind: z.enum(["element", "zone"]), sourceId: id, elementId: text,
+  sourceRevision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER), sourceSha256: digest,
+}).strict();
+const observationLocatorSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("page"), page: z.number().int().min(1), location: text }).strict(),
+  z.object({ kind: z.literal("location"), location: text }).strict(),
+  z.object({ kind: z.literal("message"), messageRef: text }).strict(),
+]);
+const observationFieldSchema = z.object({
+  subject: observationTargetSchema,
+  artifact: z.object({ id, revision: id, sha256: digest }).strict(),
+  locator: observationLocatorSchema,
+  fidelity: z.enum(["linked", "provisional", "reviewed"]),
+  completeness: z.enum(["incomplete", "complete"]),
+  reviewRef: text.optional(),
+}).strict().refine((value) => value.fidelity !== "reviewed" || Boolean(value.reviewRef), "Reviewed field evidence needs an explicit review reference.");
+const observationFields = {
   memberId: id,
   date,
   state: z.enum(["not-started", "in-progress", "complete"]),
   evidenceRef: text,
+};
+const observationSchema = z.object({ ...observationFields, fieldEvidence: observationFieldSchema.optional() }).strict();
+const appendObservationsSchema = z.object({
+  milestoneId: id, reviewedOn: date,
+  observations: z.array(z.object({ ...observationFields, fieldEvidence: observationFieldSchema }).strict()).min(1).max(5_000),
 }).strict();
 
 export const federationPlanSchema = z.object({
@@ -69,6 +93,7 @@ export type FederationSource = z.infer<typeof federationSourceSchema>;
 export type FederationMember = z.infer<typeof memberSchema>;
 export type FederationActivity = z.infer<typeof activitySchema>;
 export type FederationObservation = z.infer<typeof observationSchema>;
+export type FederationFieldEvidence = z.infer<typeof observationFieldSchema>;
 
 const milestoneSchema = z.object({
   format: z.literal("mutiny-federation-milestone/v1"),
@@ -107,9 +132,21 @@ function validatePlan(plan: FederationPlan): void {
     }
   }
   unique(plan.observations, (observation) => canonicalize([observation.memberId, observation.date]), "Observation for member and date");
+  const artifactVersions = new Map<string, string>();
   for (const observation of plan.observations) {
-    if (!members.has(observation.memberId)) throw new FederationError(`Observation names missing member ${observation.memberId}.`);
+    const member = members.get(observation.memberId);
+    if (!member) throw new FederationError(`Observation names missing member ${observation.memberId}.`);
     if (observation.date > plan.reviewedOn) throw new FederationError(`Observation for ${observation.memberId} is later than the milestone's review date.`);
+    const field = observation.fieldEvidence;
+    if (!field) continue;
+    const { subject, artifact } = field;
+    if (subject.sourceId !== member.sourceId || subject.elementId !== member.elementId || subject.kind !== (member.targetKind ?? "element")) {
+      throw new FederationError(`Field observation for ${member.id} names a different source or target. Keep the stable member, source and target IDs together.`);
+    }
+    const key = canonicalize([artifact.id, artifact.revision]);
+    const found = artifactVersions.get(key);
+    if (found && found !== artifact.sha256) throw new FederationError(`Artifact ${artifact.id} has different bytes for the same revision.`);
+    artifactVersions.set(key, artifact.sha256);
   }
 }
 
@@ -136,7 +173,7 @@ export function prepareFederationMilestone(input: unknown, previous?: Federation
     const earlierMembers = new Map(parent.plan.members.map((member) => [member.id, member]));
     for (const member of plan.members) {
       const old = earlierMembers.get(member.id);
-      if (old && (old.sourceId !== member.sourceId || old.elementId !== member.elementId)) {
+      if (old && (old.sourceId !== member.sourceId || old.elementId !== member.elementId || (old.targetKind ?? "element") !== (member.targetKind ?? "element"))) {
         throw new FederationError(`Member ${member.id} now names different geometry. Give the replacement its own ID.`);
       }
     }
@@ -169,8 +206,33 @@ export function confirmFederationMilestone(input: unknown, reviewedSha256: strin
   return milestone;
 }
 
+/** Record new dated claims on a new local milestone. The previous receipt and source models are not changed. */
+export function appendFederationFieldObservations(input: unknown, next: unknown): FederationMilestone {
+  const previous = readFederationMilestone(input);
+  const update = appendObservationsSchema.parse(next);
+  return prepareFederationMilestone({ ...previous.plan, milestoneId: update.milestoneId, reviewedOn: update.reviewedOn,
+    observations: [...previous.plan.observations, ...update.observations] }, previous);
+}
+
+const verifiedArtifacts = new WeakMap<object, ReadonlySet<string>>();
+const MIB = 1024 * 1024;
+/** A host-side index of digests it actually read, never trusted from serialized milestone data. */
+export interface VerifiedFederationArtifacts { readonly digests: readonly string[] }
+
+export function verifyFederationArtifactBytes(files: readonly Uint8Array[], prior?: VerifiedFederationArtifacts): VerifiedFederationArtifacts {
+  if (files.length > 64 || files.reduce((total, file) => total + file.byteLength, 0) > 128 * MIB
+    || files.some((file) => file.byteLength === 0 || file.byteLength > 16 * MIB)) throw new FederationError("Choose no more than 64 non-empty field artifacts, up to 16 MB each and 128 MB per selection.");
+  const digests = new Set(prior ? verifiedArtifacts.get(prior) : undefined);
+  for (const file of files) digests.add(sha256HexOf(file));
+  if (digests.size > 64) throw new FederationError("Keep at most 64 verified field artifacts in this playback session.");
+  const out = Object.freeze({ digests: Object.freeze([...digests].sort()) });
+  verifiedArtifacts.set(out, digests);
+  return out;
+}
+
 export type PlannedProgress = "not-scheduled" | "planned-not-started" | "planned-in-progress" | "planned-complete";
 export type ObservedProgress = "not-observed" | FederationObservation["state"];
+export type FieldEvidenceStatus = "no-observation" | "legacy-reference-only" | "stale-source" | "incomplete-artifact" | "unreviewed-artifact" | "artifact-not-loaded" | "verified";
 
 export interface FederationTimelineRow {
   readonly member: FederationMember;
@@ -178,12 +240,15 @@ export interface FederationTimelineRow {
   readonly activities: readonly { readonly id: string; readonly state: Exclude<PlannedProgress, "not-scheduled"> }[];
   readonly observed: ObservedProgress;
   readonly evidence: FederationObservation | null;
+  readonly evidenceStatus: FieldEvidenceStatus;
 }
 
 /** A selected date never creates or infers an actual completion. */
-export function federationAt(milestone: FederationMilestone, asOf: string): readonly FederationTimelineRow[] {
+export function federationAt(milestone: FederationMilestone, asOf: string, artifacts?: VerifiedFederationArtifacts): readonly FederationTimelineRow[] {
   date.parse(asOf);
   const plan = readFederationMilestone(milestone).plan;
+  const sources = new Map(plan.sources.map((source) => [source.id, source]));
+  const verified = artifacts && verifiedArtifacts.get(artifacts);
   const activities = new Map<string, FederationTimelineRow["activities"][number][]>();
   for (const activity of plan.activities) {
     const state = asOf < activity.start ? "planned-not-started" : asOf < activity.finish ? "planned-in-progress" : "planned-complete";
@@ -201,9 +266,16 @@ export function federationAt(milestone: FederationMilestone, asOf: string): read
   return plan.members.map((member) => {
     const records = activities.get(member.id) ?? [];
     const evidence = observations.get(member.id) ?? null;
+    const field = evidence?.fieldEvidence;
+    const source = sources.get(member.sourceId)!;
+    const evidenceStatus: FieldEvidenceStatus = !evidence ? "no-observation" : !field ? "legacy-reference-only"
+      : field.subject.sourceRevision !== source.revision || field.subject.sourceSha256 !== source.contentSha256 ? "stale-source"
+        : field.completeness !== "complete" ? "incomplete-artifact"
+          : field.fidelity !== "reviewed" ? "unreviewed-artifact"
+            : !verified?.has(field.artifact.sha256) ? "artifact-not-loaded" : "verified";
     const planned = records.length === 0 ? "not-scheduled"
       : records.every((record) => record.state === "planned-complete") ? "planned-complete"
       : records.some((record) => record.state !== "planned-not-started") ? "planned-in-progress" : "planned-not-started";
-    return { member, planned, activities: records, observed: evidence?.state ?? "not-observed", evidence };
+    return { member, planned, activities: records, observed: evidenceStatus === "verified" && evidence ? evidence.state : "not-observed", evidence, evidenceStatus };
   });
 }

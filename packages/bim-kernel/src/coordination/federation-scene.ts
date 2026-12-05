@@ -6,7 +6,7 @@ import { constructionStageIdOf } from "../qto/group";
 import { asElementId, type ModelState } from "../types";
 import {
   federationAt, FederationError, isFederationDate, readFederationMilestone,
-  type FederationActivity, type FederationMember, type FederationMilestone, type FederationSource, type FederationTimelineRow,
+  type FederationActivity, type FederationMember, type FederationMilestone, type FederationSource, type FederationTimelineRow, type VerifiedFederationArtifacts,
 } from "./federation";
 
 export type FederationFrameMode = "coordination" | "planned" | "observed";
@@ -66,9 +66,9 @@ function placeNode(node: ExportMeshNode, outId: string, member: FederationMember
 }
 
 /** Use native export geometry, keeping the model and all source snapshots untouched. */
-export function buildFederationFrame(candidate: FederationMilestone, day: string, mode: FederationFrameMode, input: FederationModelInput): FederationFrame {
+export function buildFederationFrame(candidate: FederationMilestone, day: string, mode: FederationFrameMode, input: FederationModelInput, artifacts?: VerifiedFederationArtifacts): FederationFrame {
   const milestone = readFederationMilestone(candidate);
-  const timeline = federationAt(milestone, day);
+  const timeline = federationAt(milestone, day, artifacts);
   const rowBySource = new Map<string, FederationTimelineRow[]>();
   const rows = new Map<string, FederationFrameRow>();
   for (const row of timeline) {

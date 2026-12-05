@@ -24,6 +24,12 @@ export const KIT_EXAMPLES_PATH = "packages/bim-script/examples";
 
 const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
+    name: "federation-field-observations",
+    title: "Review field progress from a verified artifact",
+    builds: "A synthetic field note supports an observed date once its bytes match. An expired planned finish and an incomplete field claim both stay unknown. Optionally previews a synthetic review notes sheet.",
+    topics: ["coordination", "federation", "4D", "field observation", "progress", "planned", "site evidence"],
+  },
+  {
     name: "coordination-review",
     title: "Discipline handoff and clarification review",
     builds: "Two synthetic coordination plans and one clarification round. Reports a scoped handoff and a pinned source-to-decision ledger without issuing files.",

@@ -323,6 +323,9 @@ describe("createShowcaseDemoModel", () => {
         const plainSvg = svg.replace(/\u00a0/g, " ");
         expect(plainSvg).toContain("DRAWING COORDINATION");
         expect(plainSvg).toContain("A planned finish never implies a site observation.");
+        expect(plainSvg).toContain("Core wall before selecting the artifact: not-observed (artifact-not-loaded).");
+        expect(plainSvg).toContain("Core wall with reviewed exact bytes: in-progress on 2027-01-08.");
+        expect(plainSvg).toContain("Shell wall past its planned finish: not-observed.");
       }
       if (sh.number === "C-100") {
         const plainSvg = svg.replace(/\u00a0/g, " ");
