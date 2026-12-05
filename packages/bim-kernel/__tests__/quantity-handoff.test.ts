@@ -55,6 +55,17 @@ describe("quantity handoff", () => {
     expect(tryCommit(replaced, record()).ok).toBe(false);
   });
 
+  it("refuses an older editor draft after a move to a different page of the exact same PDF", () => {
+    const original = calibrated();
+    const oldDraft = { ...record(), expectedPage: { provider: source.provider, ref: source.ref, page: source.page } } as Command;
+    const swapped = commit(original, { type: "replace_reference_pdf", underlayId, source: { ...source, page: 2 } });
+    const recalibrated = commit(swapped, { type: "calibrate_underlay", underlayId, calibration, expectedDigest: digest });
+    const rejected = tryCommit(recalibrated, oldDraft);
+    expect(rejected.ok ? "" : rejected.message).toMatch(/different PDF page/);
+    const currentDraft = { ...oldDraft, expectedPage: { provider: source.provider, ref: source.ref, page: 2 } } as Command;
+    expect((commit(recalibrated, currentDraft).elements[underlayId] as DrawingUnderlay).referenceMeasurements?.[0]?.source.page).toBe(2);
+  });
+
   it("freezes an allowlisted snapshot, distinguishes uncovered and pending scope, and reconciles compatible quantities", () => {
     const original = calibrated();
     const native = quantityHandoff(original).modelQuantities.find((r) => r.measure === "qto.length")!;

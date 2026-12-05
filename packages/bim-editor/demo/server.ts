@@ -7,12 +7,13 @@
  */
 import { readFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
-import { PDFDocument } from 'pdf-lib'
+import { lineTo, moveTo, PDFDocument, setLineWidth, stroke } from 'pdf-lib'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import path from 'node:path'
 import { defaultOutDir, ensureEditorDemoBuilt, REPO_ROOT, PACKAGES_DIR, type BuildOptions, type BuildReport } from './build'
 import { MODEL_PATH } from './paths'
-import { SAMPLE_REFERENCE_FILE, SAMPLE_REFERENCE_HEIGHT, SAMPLE_REFERENCE_LINES, SAMPLE_REFERENCE_ROOT, SAMPLE_REFERENCE_WIDTH } from './quantity-reference'
+import { SAMPLE_REFERENCE_FILE, SAMPLE_REFERENCE_HEIGHT, SAMPLE_REFERENCE_LINES, SAMPLE_REFERENCE_ROOT, SAMPLE_REFERENCE_WIDTH,
+  SAMPLE_VECTOR_FILE, SAMPLE_VECTOR_NAME, SAMPLE_VECTOR_PAGES, SAMPLE_VECTOR_ROOT } from './quantity-reference'
 
 async function buildQuantitySamplePdf() {
   const doc = await PDFDocument.create({ updateMetadata: false })
@@ -25,6 +26,22 @@ async function buildQuantitySamplePdf() {
 function quantitySampleSvg() {
   const lines = SAMPLE_REFERENCE_LINES.map(([x1, y1, x2, y2]) => `<line x1="${x1}" y1="${SAMPLE_REFERENCE_HEIGHT - y1}" x2="${x2}" y2="${SAMPLE_REFERENCE_HEIGHT - y2}" />`).join('')
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${SAMPLE_REFERENCE_WIDTH}" height="${SAMPLE_REFERENCE_HEIGHT}" viewBox="0 0 ${SAMPLE_REFERENCE_WIDTH} ${SAMPLE_REFERENCE_HEIGHT}"><rect width="100%" height="100%" fill="white"/><g stroke="black">${lines}</g></svg>`
+}
+async function buildVectorSamplePdf() {
+  const doc = await PDFDocument.create({ updateMetadata: false })
+  for (const paths of SAMPLE_VECTOR_PAGES) {
+    const page = doc.addPage([SAMPLE_REFERENCE_WIDTH, SAMPLE_REFERENCE_HEIGHT])
+    for (const [first, ...rest] of paths) {
+      page.pushOperators(setLineWidth(1), moveTo(first[0], first[1]), ...rest.map(([x, y]) => lineTo(x, y)), stroke())
+    }
+  }
+  const bytes = await doc.save()
+  return { bytes, sourceDigest: `sha256:${createHash('sha256').update(bytes).digest('hex')}` }
+}
+
+function vectorSampleSvg(paths: (typeof SAMPLE_VECTOR_PAGES)[number]) {
+  const strokes = paths.map((points) => `<polyline points="${points.map(([x, y]) => `${x},${SAMPLE_REFERENCE_HEIGHT - y}`).join(' ')}" />`).join('')
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${SAMPLE_REFERENCE_WIDTH}" height="${SAMPLE_REFERENCE_HEIGHT}"><rect width="100%" height="100%" fill="white"/><g stroke="black" fill="none">${strokes}</g></svg>`
 }
 
 const TYPES: Readonly<Record<string, string>> = {
@@ -181,6 +198,7 @@ export function createEditorDemo(options: EditorDemoOptions): EditorDemo {
   /** Every /api request the editor made, in order of first call, with a count. */
   const apiCalls = new Map<string, number>()
   let quantityPdf: ReturnType<typeof buildQuantitySamplePdf> | null = null
+  let vectorPdf: ReturnType<typeof buildVectorSamplePdf> | null = null
 
   const built = async (): Promise<BuildReport | null> => {
     try {
@@ -221,6 +239,22 @@ export function createEditorDemo(options: EditorDemoOptions): EditorDemo {
       return true
     }
     if (req.method !== 'GET' && req.method !== 'HEAD') return false
+    if (pathname.startsWith(`${SAMPLE_VECTOR_ROOT}/`) && await options.mainModelId() === 'showcase-demo') {
+      if (pathname === `${SAMPLE_VECTOR_ROOT}/source.pdf`) {
+        send(res, 200, 'application/pdf', (await (vectorPdf ??= buildVectorSamplePdf())).bytes)
+        return true
+      }
+      const match = /^\/([1-9][0-9]*)\/(preview\.svg|page\.json)$/.exec(pathname.slice(SAMPLE_VECTOR_ROOT.length))
+      const page = Number(match?.[1]), paths = SAMPLE_VECTOR_PAGES[page - 1]
+      if (!match || !paths) return false
+      if (match[2] === 'preview.svg') send(res, 200, 'image/svg+xml', vectorSampleSvg(paths))
+      else json(res, 200, {
+        fileId: SAMPLE_VECTOR_FILE, name: SAMPLE_VECTOR_NAME, format: 'pdf', page, pageCount: SAMPLE_VECTOR_PAGES.length,
+        width: SAMPLE_REFERENCE_WIDTH, height: SAMPLE_REFERENCE_HEIGHT, sourceDigest: (await (vectorPdf ??= buildVectorSamplePdf())).sourceDigest,
+        imageUrl: `${SAMPLE_VECTOR_ROOT}/${page}/preview.svg`, lineworkUrl: null,
+      })
+      return true
+    }
     if (pathname.startsWith(`${SAMPLE_REFERENCE_ROOT}/`) && await options.mainModelId() === 'showcase-demo') {
       if (pathname === `${SAMPLE_REFERENCE_ROOT}/preview.svg`) send(res, 200, 'image/svg+xml', quantitySampleSvg())
       else if (pathname === `${SAMPLE_REFERENCE_ROOT}/source.pdf`) send(res, 200, 'application/pdf', (await (quantityPdf ??= buildQuantitySamplePdf())).bytes)
