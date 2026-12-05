@@ -1457,6 +1457,16 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
     topics: ["site", "crs", "datum", "read site", "benchmark", "civil"],
   },
   {
+    name: "building.benchmarkSetOutCsv",
+    summary: "Return CSV text for explicitly selected, complete saved site benchmarks at the requested input revision, in stated m, ft or ftUS. Confirm the saved CRS and both datums. The rows retain exact benchmark ids, modeled coordinates, model and site revision; the function only reads the authorized input snapshot, even after edits inside the same script. A missing row or datum stops the whole export. No file write, coordinate reprojection or field accuracy assurance.",
+    signature: "benchmarkSetOutCsv(ctx: ScriptContext, spec: BenchmarkSetOutSpec): BenchmarkSetOutCsv",
+    example: layout(`    // Run on a saved site. Replace these ids and the coordinate frame with the reviewed inputs.
+    const result = building.benchmarkSetOutCsv(ctx, { revision: ctx.model.revision, benchmarks: ["BM-01", "BM-02"],
+      crsCode: "LOCAL:SITE-1", horizontalDatum: "Site 1 Grid", verticalDatum: "Site 1 Level", unit: "m" });
+    ctx.report("Saved benchmark set-out CSV", result);`, '{ kinds: ["site"] }'),
+    topics: ["benchmark", "survey", "site datum", "field set-out", "CSV", "saved revision"],
+  },
+  {
     name: "building.surfaceElevation",
     summary: "Samples elevation and slope at plan coordinates `(x, y)` on registered terrain/grading surfaces (`null` outside coverage).",
     signature: "surfaceElevation(ctx: ScriptContext, spec: SurfaceElevationSpec): SurfaceSample | null",
