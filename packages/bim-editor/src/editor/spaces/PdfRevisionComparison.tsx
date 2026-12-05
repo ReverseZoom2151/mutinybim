@@ -1,0 +1,170 @@
+'use client'
+
+import { useEffect, useMemo, useState, type MouseEvent } from 'react'
+import { NativeSelect } from '@permitzip/bim-ui'
+import type { DrawingUnderlay, Vec2 } from '@permitzip/bim-kernel'
+import { useEditorHost } from '@permitzip/bim-editor/host'
+import { normalizedToSource } from '../../contracts/bim/underlays/formats'
+import { Alert, AlertDescription, AlertTitle } from '../../ui/alert'
+import { Button } from '../../ui/button'
+import { Input } from '../../ui/input'
+import { alignPdfRevisionAnchors, onPdfPage, pdfRevisionSourceReceipt, pinnedPdfRevisions, readPinnedPdfRevision, revisionPairProblem, revisionSvgMatrix, type PinnedPdfRevision } from './pdf-revision-pair'
+
+export function PdfRevisionComparison({ projectId, underlays }: { readonly projectId: string; readonly underlays: readonly DrawingUnderlay[] }) {
+  const choices = useMemo(() => pinnedPdfRevisions(underlays), [underlays])
+  const [earlierKey, chooseEarlier] = useState('')
+  const [laterKey, chooseLater] = useState('')
+  const earlier = choices.find((r) => r.key === earlierKey), later = choices.find((r) => r.key === laterKey)
+  const problem = earlier && later ? revisionPairProblem(earlier, later) : undefined
+  const options = choices.map(({ key, source }) => <option key={key} value={key}>{source.name} · page {source.page} · {source.sourceDigest.slice(-10)}</option>)
+  return <section aria-label="Compare pinned PDF revisions" className="space-y-3">
+    <h3 className="font-medium">Compare pinned PDF revisions</h3>
+    <p className="text-sm text-muted-foreground">Choose the earlier and later page yourself. Pick the same two features, in the same order, on each page. The preview does not edit the PDFs or carry measurements forward.</p>
+    {choices.length < 2 ? <p className="text-sm">Pin two PDF revisions first. Previously accepted measurement sources can also be chosen if the host still serves them.</p> : <>
+      <div className="flex flex-wrap gap-2">
+        <NativeSelect aria-label="Earlier pinned page" value={earlier?.key ?? ''} onChange={(e) => chooseEarlier(e.target.value)}>
+          <option value="">Choose earlier pinned page</option>{options}
+        </NativeSelect>
+        <NativeSelect aria-label="Later pinned page" value={later?.key ?? ''} onChange={(e) => chooseLater(e.target.value)}>
+          <option value="">Choose later pinned page</option>{options}
+        </NativeSelect>
+      </div>
+      {problem && <p role="alert" className="text-sm text-destructive">{problem}</p>}
+      {earlier && later && !problem && <ComparePair key={JSON.stringify([projectId, earlier.key, earlier.pageSize, later.key, later.pageSize])}
+        projectId={projectId} earlier={earlier} later={later} />}
+    </>}
+  </section>
+}
+
+type OpenPage = { readonly url: string; readonly pageSize: Vec2 }
+type Loaded = { readonly state: 'loading' } | { readonly state: 'unavailable'; readonly reason: string } |
+  { readonly state: 'ready'; readonly earlier: OpenPage; readonly later: OpenPage }
+
+function ComparePair({ projectId, earlier, later }: {
+  readonly projectId: string; readonly earlier: PinnedPdfRevision; readonly later: PinnedPdfRevision
+}) {
+  const port = useEditorHost().data.underlays
+  const [loaded, setLoaded] = useState<Loaded>({ state: 'loading' })
+  const [earlierAnchors, setEarlierAnchors] = useState<readonly Vec2[]>([])
+  const [laterAnchors, setLaterAnchors] = useState<readonly Vec2[]>([])
+  const [layer, setLayer] = useState<'blend' | 'earlier' | 'later'>('blend')
+  useEffect(() => {
+    const request = new AbortController()
+    const urls: string[] = []
+    setLoaded({ state: 'loading' })
+    setEarlierAnchors([])
+    setLaterAnchors([])
+    function open(revision: PinnedPdfRevision, side: 'Earlier' | 'Later') {
+      return readPinnedPdfRevision(port, projectId, revision, request.signal).catch((err: unknown) => {
+        throw new Error(`${side} revision unavailable. ${err instanceof Error ? err.message : 'Its pinned preview could not be verified.'}`)
+      })
+    }
+    void Promise.all([open(earlier, 'Earlier'), open(later, 'Later')]).then(([a, b]) => {
+      if (request.signal.aborted) return
+      function image(page: typeof a): OpenPage {
+        const url = URL.createObjectURL(page.blob)
+        urls.push(url)
+        return { url, pageSize: page.pageSize }
+      }
+      setLoaded({ state: 'ready', earlier: image(a), later: image(b) })
+    }).catch((err: unknown) => {
+      if (!request.signal.aborted) setLoaded({ state: 'unavailable', reason: err instanceof Error ? err.message : 'One pinned page could not be opened.' })
+    })
+    return () => { request.abort(); for (const url of urls) URL.revokeObjectURL(url) }
+  }, [port, projectId, earlier, later])
+
+  if (loaded.state === 'loading') return <p role="status" className="text-sm">Verifying the two saved revisions…</p>
+  if (loaded.state === 'unavailable') return <Alert variant="destructive">
+    <AlertTitle>Comparison unavailable</AlertTitle><AlertDescription>{loaded.reason} No other source was substituted.</AlertDescription>
+  </Alert>
+  const ea = { anchors: earlierAnchors, pageSize: loaded.earlier.pageSize }, la = { anchors: laterAnchors, pageSize: loaded.later.pageSize }
+  const alignment = alignPdfRevisionAnchors(ea, la)
+  const { x: width, y: height } = loaded.earlier.pageSize
+  function failedImage(side: 'Earlier' | 'Later') {
+    setLoaded({ state: 'unavailable', reason: `${side} revision unavailable. Its verified preview could not be displayed.` })
+  }
+  function download() {
+    if (typeof alignment === 'string') return
+    // This is a local review record, never accepted model or measurement evidence.
+    const receipt = {
+      schema: 'mutiny.pdf-revision-alignment/1', status: 'comparison-only', units: 'PDF points from lower left',
+      earlier: { source: pdfRevisionSourceReceipt(earlier.source), ...ea },
+      later: { source: pdfRevisionSourceReceipt(later.source), ...la }, laterToEarlier: alignment,
+    }
+    const url = URL.createObjectURL(new Blob([JSON.stringify(receipt, null, 2) + '\n'], { type: 'application/json' }))
+    const link = document.createElement('a')
+    link.href = url
+    link.download = 'pdf-revision-alignment.json'
+    link.click()
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+  }
+  return <>
+    <div className="grid gap-3 sm:grid-cols-2">
+      <AnchorPage side="Earlier" page={loaded.earlier} name={earlier.source.name} anchors={earlierAnchors} onAnchors={setEarlierAnchors} onImageError={() => failedImage('Earlier')} />
+      <AnchorPage side="Later" page={loaded.later} name={later.source.name} anchors={laterAnchors} onAnchors={setLaterAnchors} onImageError={() => failedImage('Later')} />
+    </div>
+    {typeof alignment === 'string' ? <p role="status" className="text-sm">{alignment}</p> : <>
+      <div className="flex flex-wrap items-center gap-2">
+        <NativeSelect aria-label="Aligned preview layers" value={layer} onChange={(e) => {
+          const value = e.target.value
+          if (value === 'blend' || value === 'earlier' || value === 'later') setLayer(value)
+        }}>
+          <option value="blend">Blend both revisions</option><option value="earlier">Earlier only</option><option value="later">Later only</option>
+        </NativeSelect>
+        <Button size="sm" variant="outline" onClick={download}>Download alignment review</Button>
+      </div>
+      <svg role="img" aria-label="Aligned PDF revision preview" viewBox={`0 0 ${width} ${height}`} className="block h-auto max-h-[45vh] w-full overflow-hidden rounded-md border">
+        {layer !== 'later' && <image href={loaded.earlier.url} width={width} height={height} preserveAspectRatio="none" onError={() => failedImage('Earlier')} />}
+        {layer !== 'earlier' && <image href={loaded.later.url} width={loaded.later.pageSize.x} height={loaded.later.pageSize.y}
+          preserveAspectRatio="none" transform={`matrix(${revisionSvgMatrix(alignment, height, loaded.later.pageSize.y).join(' ')})`}
+          opacity={layer === 'blend' ? 0.5 : 1} onError={() => failedImage('Later')} />}
+        <AnchorMarks anchors={ea.anchors} page={ea.pageSize} />
+      </svg>
+      <p className="text-sm">Later to earlier: {alignment.angleDeg.toFixed(2)}° rotation · {alignment.translation.x.toFixed(2)}, {alignment.translation.y.toFixed(2)} PDF points from the lower left. Second anchor offset {alignment.secondAnchorResidual.toFixed(2)} points.</p>
+      <p className="text-xs text-muted-foreground">The overlay is clipped to the earlier page. Two matching anchors only guide inspection. They do not prove that the rest of the pages match.</p>
+    </>}
+  </>
+}
+
+function AnchorMarks({ anchors, page }: { readonly anchors: readonly Vec2[]; readonly page: Vec2 }) {
+  const radius = Math.min(page.x, page.y) / 35
+  return <>{anchors.map((p, i) => <g key={i}>
+    <circle cx={p.x} cy={page.y - p.y} r={radius} fill="none" stroke="var(--mutiny-selection)" strokeWidth={2} vectorEffect="non-scaling-stroke" />
+    <text x={p.x + radius} y={page.y - p.y - radius} fill="var(--mutiny-selection)" fontSize={radius * 1.6}>{i + 1}</text>
+  </g>)}</>
+}
+
+function AnchorPage({ side, page, name, anchors, onAnchors, onImageError }: {
+  readonly side: 'Earlier' | 'Later'; readonly page: OpenPage; readonly name: string; readonly anchors: readonly Vec2[]
+  readonly onAnchors: (points: readonly Vec2[]) => void; readonly onImageError: () => void
+}) {
+  const [x, setX] = useState('')
+  const [y, setY] = useState('')
+  const point = { x: Number(x), y: Number(y) }
+  const filled = anchors.length >= 2
+  function pick(p: Vec2) {
+    if (!filled && onPdfPage(p, page.pageSize)) onAnchors([...anchors, p])
+  }
+  function click(event: MouseEvent<HTMLImageElement>) {
+    const b = event.currentTarget.getBoundingClientRect()
+    if (b.width > 0 && b.height > 0)
+      pick(normalizedToSource({ x: (event.clientX - b.left) / b.width, y: (event.clientY - b.top) / b.height }, page.pageSize.x, page.pageSize.y))
+  }
+  return <div className="min-w-0 space-y-2">
+    <p className="text-sm font-medium">{side} · {name}</p>
+    <div className="relative overflow-hidden rounded-md border">
+      {/* eslint-disable-next-line @next/next/no-img-element -- exact verified preview bytes */}
+      <img className={`block w-full ${filled ? '' : 'cursor-crosshair'}`} src={page.url} alt={`${side} verified PDF preview`} onClick={click} onError={onImageError} draggable={false} />
+      <svg aria-hidden className="pointer-events-none absolute inset-0 h-full w-full" viewBox={`0 0 ${page.pageSize.x} ${page.pageSize.y}`} preserveAspectRatio="none">
+        <AnchorMarks anchors={anchors} page={page.pageSize} />
+      </svg>
+    </div>
+    <p className="text-xs text-muted-foreground">{filled ? 'Both anchors picked.' : `Pick anchor ${anchors.length + 1} in the preview or enter PDF points from the lower left.`}</p>
+    <div className="flex flex-wrap items-center gap-2">
+      <Input aria-label={`${side} anchor x`} type="number" step="any" placeholder="Page x" className="w-24" value={x} onChange={(e) => setX(e.target.value)} />
+      <Input aria-label={`${side} anchor y`} type="number" step="any" placeholder="Page y" className="w-24" value={y} onChange={(e) => setY(e.target.value)} />
+      <Button size="sm" variant="outline" aria-label={`Add ${side.toLowerCase()} anchor`} disabled={filled || !x || !y || !onPdfPage(point, page.pageSize)} onClick={() => pick(point)}>Add anchor</Button>
+      <Button size="sm" variant="ghost" aria-label={`Undo ${side.toLowerCase()} anchor`} disabled={!anchors.length} onClick={() => onAnchors(anchors.slice(0, -1))}>Undo anchor</Button>
+    </div>
+  </div>
+}

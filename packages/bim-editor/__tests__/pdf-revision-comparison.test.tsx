@@ -1,0 +1,116 @@
+/** @jest-environment jsdom */
+import { fireEvent, render, screen, within } from '@testing-library/react'
+import { asElementId, type DrawingUnderlay, type ReferenceMeasurement } from '@permitzip/bim-kernel'
+import type { EditorUnderlaysPort } from '@permitzip/bim-editor-host'
+import { MutinyThemeProvider } from '@permitzip/bim-ui'
+import { PdfRevisionComparison } from '../src/editor/spaces/PdfRevisionComparison'
+import { EditorHostProvider } from '../src/host'
+import { createLocalEditorHost, jsonAnswer } from '../src/host/local'
+
+const later = { format: 'pdf', page: 2, provider: 'local', ref: 'placed', name: 'Plan.pdf', sourceDigest: `sha256:${'b'.repeat(64)}` } as const
+const earlier = { ...later, page: 1, ref: 'prior', sourceDigest: `sha256:${'a'.repeat(64)}` } as const
+const history: ReferenceMeasurement = {
+  id: 'm', label: 'Reviewed length', kind: 'length', source: earlier, pageSize: { x: 120, y: 100 }, points: [{ x: 30, y: 40 }, { x: 30, y: 80 }],
+  calibration: { sourceOrigin: { x: 0, y: 0 }, modelOrigin: { x: 0, y: 0 }, rotationDeg: 0, mmPerUnit: 50, method: 'two_points' },
+  quantity: { kind: 'length', value: 2 }, review: 'accepted',
+}
+const drawing: DrawingUnderlay = Object.freeze({
+  id: asElementId('u'), kind: 'drawing_underlay', version: 1, authoredRev: {}, levelId: asElementId('level'), source: later, referenceMeasurements: [history],
+})
+const objectUrl = jest.fn((blob: Blob) => `blob:preview-${blob.size}`)
+const revokeUrl = jest.fn()
+const previousFetch = globalThis.fetch
+Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: objectUrl })
+Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: revokeUrl })
+beforeEach(() => {
+  objectUrl.mockClear()
+  revokeUrl.mockClear()
+  globalThis.fetch = jest.fn(async (url: Parameters<typeof fetch>[0]) => ({
+    ok: true, blob: async () => new Blob([String(url).includes('prior') ? 'left' : 'right'], { type: 'image/png' }),
+  } as Response))
+})
+afterAll(() => { globalThis.fetch = previousFetch })
+
+function show(theme: 'light' | 'dark', changedEarlier?: 'before' | 'during') {
+  let earlierReads = 0
+  const pageInfo = jest.fn(async ({ fileId, page }: Parameters<EditorUnderlaysPort['pageInfo']>[0]) => {
+    const source = fileId === earlier.ref ? earlier : later
+    if (fileId === earlier.ref) earlierReads++
+    const changed = fileId === earlier.ref && (changedEarlier === 'before' || (changedEarlier === 'during' && earlierReads > 1))
+    return jsonAnswer({ fileId, name: source.name, page, pageCount: 2, format: 'pdf', width: 120, height: 100, imageUrl: `/${fileId}.png`, lineworkUrl: null,
+      sourceDigest: changed ? later.sourceDigest : source.sourceDigest })
+  })
+  const host = createLocalEditorHost({ authorityUrl: 'ws://localhost:3095/sync', underlays: {
+    pageInfo, candidates: async () => jsonAnswer({ files: [] }), linework: async () => jsonAnswer({ segments: [] }),
+  } })
+  render(<MutinyThemeProvider colorScheme={theme} data-testid="alignment-theme"><EditorHostProvider host={host}>
+    <PdfRevisionComparison projectId="demo" underlays={[drawing]} />
+  </EditorHostProvider></MutinyThemeProvider>)
+  return pageInfo
+}
+
+function choose(side: 'Earlier' | 'Later', digest: string) {
+  const select = screen.getByLabelText(`${side} pinned page`)
+  const option = within(select).getByRole('option', { name: new RegExp(digest.slice(-10)) }) as HTMLOptionElement
+  fireEvent.change(select, { target: { value: option.value } })
+}
+
+function anchor(side: 'Earlier' | 'Later', x: string, y: string) {
+  fireEvent.change(screen.getByLabelText(`${side} anchor x`), { target: { value: x } })
+  fireEvent.change(screen.getByLabelText(`${side} anchor y`), { target: { value: y } })
+  fireEvent.click(screen.getByRole('button', { name: `Add ${side.toLowerCase()} anchor` }))
+}
+
+it.each(['light', 'dark'] as const)('compares verified historical and current pages and exports the keyed anchors in %s', async (scheme) => {
+  const pageInfo = show(scheme)
+  expect(screen.getByTestId('alignment-theme').getAttribute('data-mutiny-scheme')).toBe(scheme)
+  expect(pageInfo).not.toHaveBeenCalled()
+  choose('Earlier', earlier.sourceDigest)
+  choose('Later', earlier.sourceDigest)
+  expect(screen.getByText(/Choose two different pinned revisions/)).toBeTruthy()
+  expect(pageInfo).not.toHaveBeenCalled()
+  choose('Later', later.sourceDigest)
+  await screen.findByRole('img', { name: 'Earlier verified PDF preview' })
+  for (const { ref, page } of [earlier, later]) {
+    expect(pageInfo.mock.calls.filter(([input]) => input.fileId === ref)).toEqual([
+      [{ projectId: 'demo', fileId: ref, page }], [{ projectId: 'demo', fileId: ref, page }],
+    ])
+  }
+  anchor('Earlier', '30', '40'); anchor('Earlier', '30', '80')
+  anchor('Later', '10', '20'); anchor('Later', '10', '20')
+  expect(screen.getByText(/at least 8 PDF points/)).toBeTruthy()
+  expect(screen.queryByRole('img', { name: 'Aligned PDF revision preview' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Undo later anchor' }))
+  anchor('Later', '50', '20')
+  const overlay = await screen.findByRole('img', { name: 'Aligned PDF revision preview' })
+  expect(overlay.querySelectorAll('image')).toHaveLength(2)
+  expect(overlay.querySelectorAll('image')[1]?.getAttribute('transform')).toBe('matrix(0 -1 1 0 -50 70)')
+  expect(screen.getByText(/90.00° rotation/)).toBeTruthy()
+  const click = jest.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined)
+  try {
+    fireEvent.click(screen.getByRole('button', { name: 'Download alignment review' }))
+    const receipt = objectUrl.mock.calls.find(([blob]) => blob.type === 'application/json')?.[0]
+    expect(receipt).toBeDefined()
+    const json = await new Promise<unknown>((resolve, reject) => {
+      const read = new FileReader()
+      read.onload = () => resolve(JSON.parse(String(read.result)))
+      read.onerror = reject
+      read.readAsText(receipt!)
+    })
+    expect(json).toMatchObject({
+      status: 'comparison-only', earlier: { source: earlier, anchors: [{ x: 30, y: 40 }, { x: 30, y: 80 }] },
+      later: { source: later, anchors: [{ x: 10, y: 20 }, { x: 50, y: 20 }] }, laterToEarlier: { angleDeg: 90, secondAnchorResidual: 0 },
+    })
+  } finally { click.mockRestore() }
+  expect(drawing.referenceMeasurements).toEqual([history])
+})
+
+it.each(['before', 'during'] as const)('does not open a replacement when a pinned source changes %s the preview fetch', async (when) => {
+  show('light', when)
+  choose('Earlier', earlier.sourceDigest)
+  choose('Later', later.sourceDigest)
+  expect(await screen.findByText('Comparison unavailable')).toBeTruthy()
+  expect(screen.getByText(/Earlier revision unavailable.*No other source was substituted/)).toBeTruthy()
+  expect(screen.queryByLabelText('Earlier anchor x')).toBeNull()
+  expect(objectUrl).not.toHaveBeenCalled()
+})

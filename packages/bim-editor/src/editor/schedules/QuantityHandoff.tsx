@@ -10,6 +10,7 @@ import { Input } from '../../ui/input'
 import { NativeSelect } from '@permitzip/bim-ui'
 import type { SubmitCommand } from '../views-sheets/types'
 import { ReferenceMeasurements } from '../spaces/ReferenceMeasurements'
+import { PdfRevisionComparison } from '../spaces/PdfRevisionComparison'
 import { observeReferencePdfs } from '../spaces/reference-pdf'
 
 type Props = {
@@ -29,8 +30,9 @@ export function QuantityHandoffButton(props: Props) {
 
 function QuantityHandoffDialog({ model, projectId, submit, editBlocked, onClose }: Props & { readonly onClose: () => void }) {
   const host = useEditorHost()
-  const underlays = useMemo(() => elementsOfKind(model.elements, 'drawing_underlay').filter((u) => u.source.format === 'pdf'), [model.elements])
-  const [tab, setTab] = useState<'handoff' | 'reference'>('handoff')
+  const allUnderlays = useMemo(() => elementsOfKind(model.elements, 'drawing_underlay'), [model.elements])
+  const underlays = useMemo(() => allUnderlays.filter((u) => u.source.format === 'pdf'), [allUnderlays])
+  const [tab, setTab] = useState<'handoff' | 'reference' | 'compare'>('handoff')
   const [underlayId, setUnderlayId] = useState('')
   const [scope, setScope] = useState<readonly HandoffScopeItem[]>([])
   const [checked, setChecked] = useState<{ readonly underlays: typeof underlays; readonly digests: ReadonlyMap<string, string> } | null>(null)
@@ -112,9 +114,10 @@ function QuantityHandoffDialog({ model, projectId, submit, editBlocked, onClose 
       <div className="flex flex-wrap gap-2">
         <Button size="sm" variant={tab === 'handoff' ? 'default' : 'outline'} aria-pressed={tab === 'handoff'} onClick={() => setTab('handoff')}>Preflight and export</Button>
         <Button size="sm" variant={tab === 'reference' ? 'default' : 'outline'} aria-pressed={tab === 'reference'} onClick={() => setTab('reference')}>PDF measurements</Button>
+        <Button size="sm" variant={tab === 'compare' ? 'default' : 'outline'} aria-pressed={tab === 'compare'} onClick={() => setTab('compare')}>Compare PDF revisions</Button>
       </div>
       <div className="max-h-[65vh] space-y-3 overflow-y-auto p-1">
-        {tab === 'reference' ? selected ? <>
+        {tab === 'compare' ? <PdfRevisionComparison projectId={projectId} underlays={allUnderlays} /> : tab === 'reference' ? selected ? <>
           <NativeSelect aria-label="Reference PDF page" value={selected.id} onChange={(e) => setUnderlayId(e.target.value)}>
             {underlays.map((u) => <option key={u.id} value={u.id}>{u.source.name} · page {u.source.page}</option>)}
           </NativeSelect>
