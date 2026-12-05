@@ -25,8 +25,10 @@ export interface VectorTraceSuggestion {
   readonly pageSize: Vec2
   readonly points: readonly [Vec2, Vec2, ...Vec2[]]
 }
-type TraceRead = LocalPdfNotRead | VectorTraceSuggestion |
-  { readonly coverage: 'no-suggestion' | 'ambiguous' | 'unsupported' | 'partial'; readonly pin: LocalPdfPin; readonly reason: string }
+type VectorDecline<C extends string> = { readonly coverage: C; readonly pin: LocalPdfPin; readonly reason: string }
+type TraceRead = LocalPdfNotRead | VectorTraceSuggestion | VectorDecline<'no-suggestion' | 'ambiguous' | 'unsupported' | 'partial'>
+type Stroke = { readonly points: VectorTraceSuggestion['points']; readonly width: number }
+export type LocalVectorStrokes = { readonly coverage: 'strokes'; readonly pin: LocalPdfPin; readonly pageSize: Vec2; readonly strokes: readonly Stroke[] }
 
 const openBrowserVectorPdf: OpenVectorPdf = async (bytes) => {
   const { pdfjs, task } = await openBrowserLocalPdf(bytes)
@@ -81,12 +83,13 @@ function openPolyline(args: unknown, stroke: number, pageSize: Vec2): VectorTrac
   return [points[0]!, points[1]!, ...points.slice(2)]
 }
 
-/** One ordinary open page-content path. Not recognition of parts, symbols, outlines or fill. */
-export function readLocalPdfVector(
+/** Ordinary open page-content strokes only. The caller must not infer shapes from unsupported operators. */
+export function readLocalPdfStrokes(
   file: Pick<File, 'size' | 'arrayBuffer'>, pin: LocalPdfPin, signal: AbortSignal, open: OpenVectorPdf = openBrowserVectorPdf,
-): Promise<TraceRead> {
-  return inspectVerifiedLocalPdf<LocalVectorPage, TraceRead>(file, pin, signal, open, async ({ page, version, ops, disableAnnotations }, active) => {
-    const report = (coverage: 'no-suggestion' | 'ambiguous' | 'unsupported' | 'partial', reason: string): TraceRead => ({ coverage, reason, pin })
+) {
+  type StrokesRead = LocalVectorStrokes | VectorDecline<'unsupported' | 'partial'>
+  return inspectVerifiedLocalPdf<LocalVectorPage, StrokesRead>(file, pin, signal, open, async ({ page, version, ops, disableAnnotations }, active) => {
+    const report = (coverage: 'unsupported' | 'partial', reason: string): StrokesRead => ({ coverage, reason, pin })
     if (version !== PACKED_PATH_PDFJS_VERSION) return report('unsupported', 'This PDF reader version does not have a verified vector trace adapter.')
     const [left, bottom, width, height] = page.view
     if (page.view.length !== 4 || left !== 0 || bottom !== 0 || page.rotate !== 0 || page.userUnit !== 1 ||
@@ -99,26 +102,34 @@ export function readLocalPdfVector(
     active.throwIfAborted()
     if (fnArray.length !== argsArray.length) return report('unsupported', 'The drawing operators could not be matched reliably.')
     if (fnArray.length > MAX_DRAWING_OPERATORS) return report('partial', 'This page exceeds the simple-path checking limit. No candidate was selected.')
-    let points: VectorTraceSuggestion['points'] | undefined
-    let candidates = 0
-    let depth = 0
+    const strokes: Stroke[] = []
+    const savedWidths: number[] = []
+    let strokeWidth = 1
     for (let i = 0; i < fnArray.length; i++) {
       const op = fnArray[i], args: unknown = argsArray[i]
-      if (op === ops.save && args === null) { depth++; continue }
-      if (op === ops.restore && args === null && depth > 0) { depth--; continue }
-      if (op === ops.setLineWidth && Array.isArray(args) && args.length === 1 && Number.isFinite(args[0]) && args[0] >= 0) continue
+      if (op === ops.save && args === null) { savedWidths.push(strokeWidth); continue }
+      if (op === ops.restore && args === null && savedWidths.length > 0) { strokeWidth = savedWidths.pop()!; continue }
+      if (op === ops.setLineWidth && Array.isArray(args) && args.length === 1 && Number.isFinite(args[0]) && args[0] >= 0) { strokeWidth = args[0]; continue }
       if (op === ops.setStrokeRGBColor && Array.isArray(args) && args.length === 1 && args[0] === '#000000') continue
       if (op !== ops.constructPath)
         return report('unsupported', 'This page contains text, images, transforms or other drawing instructions outside the simple trace check.')
       const candidate = openPolyline(args, ops.stroke, pageSize)
       if (candidate === 'too-many-points') return report('partial', 'A path exceeds the 16-point trace limit. No candidate was selected.')
       if (!candidate) return report('unsupported', 'A path is not a simple open chain of straight segments wholly on the page.')
-      points = candidate
-      candidates++
+      strokes.push({ points: candidate, width: strokeWidth })
     }
-    if (depth !== 0) return report('unsupported', 'The saved drawing state could not be checked.')
-    if (candidates > 1) return report('ambiguous', 'More than one open path was painted. The check does not guess which to measure or join them.')
-    return points ? { coverage: 'suggestion', pin, pageSize, points }
-      : report('no-suggestion', 'No supported open path was found. Other shapes or symbols were not checked.')
+    if (savedWidths.length !== 0) return report('unsupported', 'The saved drawing state could not be checked.')
+    return { coverage: 'strokes', pin, pageSize, strokes }
   })
+}
+
+/** One ordinary open page-content path. Not recognition of parts, symbols, outlines or fill. */
+export async function readLocalPdfVector(
+  file: Pick<File, 'size' | 'arrayBuffer'>, pin: LocalPdfPin, signal: AbortSignal, open: OpenVectorPdf = openBrowserVectorPdf,
+): Promise<TraceRead> {
+  const found = await readLocalPdfStrokes(file, pin, signal, open)
+  if (found.coverage !== 'strokes') return found
+  if (found.strokes.length > 1) return { coverage: 'ambiguous', pin, reason: 'More than one open path was painted. The check does not guess which to measure or join them.' }
+  return found.strokes[0] ? { coverage: 'suggestion', pin, pageSize: found.pageSize, points: found.strokes[0].points }
+    : { coverage: 'no-suggestion', pin, reason: 'No supported open path was found. Other shapes or symbols were not checked.' }
 }
