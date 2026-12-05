@@ -2,10 +2,11 @@
 
 # Pack reads (ctx.read)
 
-What the add-ons let a script read with `ctx.read("<id>", input)`: 23 reads. A read never edits.
+What the add-ons let a script read with `ctx.read("<id>", input)`: 24 reads. A read never edits.
 
 | Read | What it returns |
 | --- | --- |
+| `architecture.roof_plan_reference` | Selected native roof outline and its read openings |
 | `bim_plumbing_catalog` | Pipe types, pipe systems' looks and sizing |
 | `bim_propose_links_from_text` | Circuits proposed from typed circuit numbers |
 | `bim_read_panel` | A panel's slots |

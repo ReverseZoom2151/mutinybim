@@ -623,6 +623,13 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
     topics: ["beam", "framing", "steel", "wide flange", "structure", "deflection", "elastic modulus"],
   },
   {
+    name: "building.roofInterface",
+    summary: "Read a saved roof plan and selected equipment or pinned array projections. Report plan area, overlap with authored reserved areas, separate module area and source-pinned load inputs. Declare the roof, levels, equipment, part types and underlay reads. No structural assessment.",
+    signature: "roofInterface(ctx: ScriptContext, spec: RoofInterfaceSpec): RoofInterfaceReport",
+    example: layout(`    const report = building.roofInterface(ctx, { roofId: "roof-1", reserve: [{ id: "Access", purpose: "access", min: { x: units.m(1), y: units.m(2) }, max: { x: units.m(2), y: units.m(8) } }] });\n    ctx.report("Roof interface", report);`, '{ ids: ["roof-1"], levels: true }'),
+    topics: ["roof", "equipment footprint", "PV array", "access", "clearance", "structural handoff"],
+  },
+  {
     name: "building.footing",
     summary: "A concrete pad footing (`struct.footing_pad`) centered at `at` below `level` with `width`, `depth`, `thickness`, and `mark`; returns its id.",
     signature: "footing(ctx: ScriptContext, spec: { readonly level: string; readonly at: PlanPoint; readonly width: Measure; readonly depth?: Measure; readonly thickness?: Measure; readonly rotationDeg?: number; readonly baseOffset?: Measure; readonly mark?: string; readonly label?: string; readonly typeId?: string; readonly classId?: string; readonly material?: string; readonly values?: Readonly<Record<string, number | string | boolean>>; readonly id?: string }): string",

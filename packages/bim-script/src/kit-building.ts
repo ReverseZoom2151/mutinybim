@@ -62,6 +62,9 @@ import { ScriptRunError, type ScriptContext } from "./context";
 import { existingLevel, levelOf } from "./levels";
 import { ScriptReadError } from "./slice";
 import { hasSliceFeature, onWorking, onWorkingIfAny, sliceOf } from "./working";
+import { roofInterface } from "./kit-roof-interface";
+
+export type { RoofInterfaceSpec, RoofInterfaceReport, RoofReservation, RoofInstallation } from "./kit-roof-interface";
 
 /**
  * `building` and `equipment`: the kit's helpers for the building and what
@@ -697,6 +700,7 @@ export interface SurfaceElevationSpec {
 }
 
 export const building = {
+  roofInterface,
   /** Sets projected CRS, horizontal/vertical datum, linear unit (`m`, `ft`, `ftUS`), grid scale factor, and survey benchmarks on the project site. Pass `null` to clear. */
   setSiteCrs(ctx: ScriptContext, spec: SiteCrsSpec | null): void {
     if (spec === null) {
