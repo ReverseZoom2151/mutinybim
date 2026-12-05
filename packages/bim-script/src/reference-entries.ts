@@ -778,6 +778,22 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
     topics: ["sheet", "rename", "title block fields", "sheet group", "sort order"],
   },
   {
+    name: "documents.drawingIntakeEvidence",
+    summary: "Read a selected supported PDF or image underlay's source pointer, page and saved placement. Give optional independent source/model points to compare the stored calibration. A matching pointer is not a content pin, and host availability is not checked. CAD links, native conversion, native edits of the source and source export are not provided here. For a CAD job, ask the file owner to provide a vector PDF first.",
+    signature: "drawingIntakeEvidence(ctx: ScriptContext, spec: DrawingIntakeSpec): DrawingIntakeEvidence",
+    example: layout(`    const level = building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+    const underlay = ctx.id("underlay");
+    const source = { provider: "demo.workspace", ref: "file-a101", page: 2 };
+    // A synthetic existing pointer for this example. In a real project, use the host's file and page.
+    ctx.edit({ type: "place_underlay", underlayId: underlay, levelId: level, source: { ...source, format: "pdf", name: "A-101 Floor Plan.pdf" } });
+    ctx.edit({ type: "calibrate_underlay", underlayId: underlay, calibration: { method: "two_points", a: { x: 0, y: 0 }, b: { x: 100, y: 0 }, distanceMm: 2000 }, modelAt: { x: 1000, y: 2000 } });
+    ctx.report("Recorded reference and independent control", documents.drawingIntakeEvidence(ctx, {
+      underlay, expectedSource: source,
+      controls: [{ atSource: { x: 20, y: 30, unit: "pdf_point" }, modelAt: { x: units.mm(1390), y: units.mm(2590) } }],
+    }));`, '{ levels: true, kinds: ["drawing_underlay"] }'),
+    topics: ["underlay", "cad handoff", "vector PDF", "file pointer", "calibration", "point residual"],
+  },
+  {
     name: "documents.planView",
     summary: "A floor plan of one level (for a discipline, scale, Revit-standard `viewTopRef`: \"level_above\" | \"associated_level\" | \"unlimited\", `viewTop`/`cutHeight`/`viewBottom`/`viewDepth`, `browserGroup`, `sortOrder`, detailLevel, symbolScale, showLineCodes, `offsetStackedRuns`, `showReferenceDisciplines`, and per-category/service overrides including singleLineBelow); returns the view's id. Under-slab plumbing note: `viewBottom` is signed height above the level (pass negative, e.g. `viewBottom: units.ft(-4)`, to include under-slab drains), while `viewDepth` is ALWAYS non-negative (`>= 0`, extra depth below `viewBottom`, e.g. `viewDepth: units.ft(0)` or `viewBottom: units.ft(0), viewDepth: units.ft(4)` — negative `viewDepth` fails `viewDepthMm >= 0`).",
     signature: "planView(ctx: ScriptContext, spec: PlanViewSpec): string",

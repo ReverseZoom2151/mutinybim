@@ -1543,6 +1543,27 @@ export interface PlaceCalcBlockOptions {
 }
 export interface SlopeRatioFormatOptions { readonly decimals?: number; readonly separator?: string; readonly suffix?: string }
 export interface BearingDmsFormatOptions { readonly secondsDecimals?: number; readonly compact?: boolean }
+export type DrawingSourceUnit = "pdf_point" | "image_pixel";
+export type DrawingSourcePoint = { readonly x: number; readonly y: number; readonly unit: DrawingSourceUnit };
+export interface DrawingIntakeSpec {
+  readonly underlay: string;
+  readonly expectedSource?: { readonly provider: string; readonly ref: string; readonly page?: number };
+  readonly controls?: readonly { readonly atSource: DrawingSourcePoint; readonly modelAt: PlanPoint }[];
+}
+export type DrawingIntakeAlignment =
+  { readonly status: "not_checked"; readonly reason: string } |
+  { readonly status: "compared"; readonly controls: readonly { readonly atSource: DrawingSourcePoint; readonly mapped: PlanPoint; readonly expected: PlanPoint; readonly offset: PlanPoint; readonly distance: Measure }[] };
+export interface DrawingIntakeSource {
+  readonly format: "pdf" | "image" | "dxf" | "dwg"; readonly provider: string; readonly ref: string; readonly page?: number; readonly name: string;
+}
+export type DrawingIntakeEvidence = {
+  readonly underlayId: string; readonly revision: number; readonly contentVersion: "not_pinned"; readonly hostFile: "not_checked";
+  readonly nativeConversion: "not_available_from_underlay"; readonly nativeGeometryEdit: "not_available_from_underlay"; readonly originalSourceExport: "not_available_from_underlay";
+} & (
+  { readonly status: "not_checked"; readonly reason: string; readonly source?: DrawingIntakeSource; readonly recordVersion?: number } |
+  { readonly status: "recorded_reference"; readonly source: DrawingIntakeSource; readonly sourcePointerMatch: "matched" | "not_checked"; readonly recordVersion: number; readonly levelId: string; readonly locked: boolean; readonly hidden: boolean; readonly placement: "locked" | "calibration_needed" | "calibrated";
+    readonly calibration?: { readonly method: "two_points" | "stated_scale"; readonly sourceOrigin: DrawingSourcePoint; readonly modelOrigin: PlanPoint; readonly rotation: Measure; readonly lengthPerSourceUnit: Measure };
+    readonly alignment: DrawingIntakeAlignment });
 export interface SiteCrsBenchmarkSpec {
   readonly id: string; readonly name: string; readonly elevation: Measure;
   readonly easting?: Measure; readonly northing?: Measure; readonly description?: string;

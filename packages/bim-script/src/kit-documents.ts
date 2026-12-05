@@ -90,6 +90,7 @@ import {
 import { openSchedule, scheduleV1ToV2, ScheduleDefinitionError, type ColumnValues, type RowSet } from "@permitzip/bim-kernel/schedules";
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
+import { drawingIntakeEvidence } from "./drawing-intake";
 import type { ScriptRenderRequest } from "./output";
 import {
   formatStandardNoteSet,
@@ -1159,7 +1160,11 @@ function resolveSheetElement(model: ModelState, sheetRef: string): Extract<Model
   throw new ScriptRunError(`Sheet "${sheetRef}" was not found.`);
 }
 
+export type { DrawingIntakeAlignment, DrawingIntakeEvidence, DrawingIntakeSpec, DrawingSourcePoint, DrawingSourceUnit } from "./drawing-intake";
+
 export const documents = {
+  /** Probe a saved underlay's placement without resolving its file or treating it as native geometry. */
+  drawingIntakeEvidence,
   /** A new sheet; returns its id. */
   sheet(ctx: ScriptContext, spec: SheetSpec): string {
     const sheetId = spec.id ?? ctx.id("sheet");
