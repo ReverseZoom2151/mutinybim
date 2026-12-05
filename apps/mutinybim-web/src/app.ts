@@ -45,6 +45,7 @@ import { createModelFileStore } from "./model-file-store";
 import { downloadName } from "./model-files";
 import { finishSignIn, SignInError, startSignIn, type Fetch } from "./oauth";
 import { createLinkedHosts, LINK_STATE_PREFIX, readLinkKeys, type LinkedProvider, type LinkKeys } from "./linked-hosts";
+import { readReviewFeedback, requestedPlanReview, returnedPlanReview } from "./approval-feedback";
 import { approvalPlanMode } from "./approval-plan-view";
 import { approvalPlanEvidence } from "./approval-plan";
 import { approvalPage, approvalsPage, assistantConsentPage, confirmEmailPage, connectPage, copyAccessPage, filesPage, forgotPage, invitationPage, landingPage, linkedOfferPage, loginPage, messagePage, modelsPage, privacyPage, quotePage, resetPage, settingsPage, sharePage, signupPage, supabaseResetPage, termsPage, type LinkedModelsView, type LinkedSwitch } from "./pages";
@@ -703,6 +704,7 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
     if (method === "GET" && pathname === "/static/app.css") return send(res, 200, "text/css; charset=utf-8", await bundleCss(), { "cache-control": "public, max-age=300" });
     if (method === "GET" && pathname === "/static/confirm.js") return send(res, 200, "text/javascript; charset=utf-8", await readFile(path.join(APP_DIR, "public/confirm.js")), { "cache-control": "public, max-age=300" });
     if (method === "GET" && pathname === "/static/approvals.js") return send(res, 200, "text/javascript; charset=utf-8", await readFile(path.join(APP_DIR, "public/approvals.js")), { "cache-control": "public, max-age=300" });
+    if (method === "GET" && pathname === "/static/approval-feedback.js") return send(res, 200, "text/javascript; charset=utf-8", await readFile(path.join(APP_DIR, "public/approval-feedback.js")), { "cache-control": "public, max-age=300" });
     if (method === "GET" && pathname === "/static/settings.js") return send(res, 200, "text/javascript; charset=utf-8", await bundleSettings(), { "cache-control": "public, max-age=300" });
 
     if (method === "GET" && pathname === "/") return user ? redirect(res, "/models") : html(res, 200, landingPage(config));
@@ -1458,22 +1460,33 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
       if (method === "GET" || method === "POST") {
         const pending = await approvals.get(user.id, id);
         if (!pending) return notFound();
+        const form = method === "POST" ? await readForm(req) : null;
         let stale = false;
         const review = pending.kind === "retry" ? approvalPlanEvidence(pending.landing) : undefined;
+        const returned = pending.kind === "retry" ? returnedPlanReview(pending.landing) : undefined;
+        if ((review || returned) && !await canReviewPlan(user.id, pending.modelId)) return notFound();
         if (review) {
           const baseModelId = baseModelOf(pending.modelId);
-          if (!await canReviewPlan(user.id, pending.modelId)) return notFound();
           const head = await models.headFor(baseModelId, pending.modelId);
           if (!head) return notFound();
           stale = head.modelId !== pending.modelId || head.revision !== review.baseRevision;
         }
-        if (method === "GET") return html(res, 200, approvalPage(config, user, pending, mode, stale), headers);
+        if (!form) return html(res, 200, approvalPage(config, user, pending, mode, stale), headers);
         // The editor's notice answers in the background and reads the result as JSON; a page form gets the page.
-        const decision = (await readForm(req)).get("decision");
-        if (decision !== "approve" && decision !== "decline") throw new Refusal(400, "Choose Approve or Decline. Nothing changed.");
-        if (decision === "approve" && stale) {
+        const decision = form.get("decision");
+        if (decision !== "approve" && decision !== "decline" && decision !== "return") throw new Refusal(400, "Choose Approve, Decline or Return for changes. Nothing changed.");
+        if (decision !== "decline" && stale) {
           const words = "The saved revision changed since this proposal. Nothing changed from this request. Ask your assistant to preview it again.";
           return wantsJson ? json(res, 409, { error: words }) : html(res, 409, approvalPage(config, user, pending, mode, true), headers);
+        }
+        if (decision === "return") {
+          const recipient = requestedPlanReview(pending.landing)?.recipientGrant;
+          if (!recipient || !await db.assistantGrantExists(recipient)) throw new Refusal(409, "The requesting assistant cannot receive feedback for this request. Nothing changed.");
+          const feedback = readReviewFeedback(pending, form);
+          if (typeof feedback === "string") throw new Refusal(400, feedback);
+          const item = await approvals.returnForChanges(user.id, id, feedback);
+          if (!item) throw new Refusal(409, "This request is not waiting for feedback. Nothing changed.");
+          return wantsJson ? json(res, 200, { id: item.id, state: "returned", outcome: item.outcome, title: approvalTitle(item) }) : html(res, 200, approvalPage(config, user, item), headers);
         }
         const item = await approvals.answer(user.id, id, decision === "approve");
         if (!item) return notFound();
@@ -1805,6 +1818,7 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
     auth: assistantAuth, db, dataDir: config.dataDir, approvals, attach, scripts: hostedScripts, linked: linkedHosts, clientIp: ipOf,
     canEditCopy: async (personId, modelId, access) => models.copyAdmission(baseModelOf(modelId), modelId, personId, access !== "view"),
     keepCopyExportBasis: (modelId, revision) => models.keepExactCopyRevision(baseModelOf(modelId), modelId, revision),
+    reviewRevision: async (modelId) => (await models.headFor(baseModelOf(modelId), modelId))?.revision ?? null,
     canPublishFilesFrom: (modelId) => models.filesCanPublishFrom(modelId),
     setFiles: (personId) => fileStore.setFilesFor(personId), saveExport: (input) => fileStore.saveExport(input),
     ...(options.approvalWaitMs !== undefined ? { approvalWaitMs: options.approvalWaitMs } : {}),

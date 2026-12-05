@@ -41,14 +41,15 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { ElicitResultSchema, isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
 import { canonicalJson, parseBranchModelId, type Command } from "@permitzip/bim-kernel";
-import { approvalIoFromRequest, createBimToolServer, exportScriptRequests, familySlug, LOCAL_SCHEMAS, PACK_CONTROL_TOOL, parseKeptScript, readKeptScript, type ApprovalGate, type CoreSchemas, type BimToolHost, type ResolveBimCaller, type ScriptPreviewStore, type ScriptRunnerHost, type ToolCallWrapper } from "@permitzip/bim-mcp";
+import { approvalIoFromRequest, createBimToolServer, exportScriptRequests, familySlug, LOCAL_SCHEMAS, PACK_CONTROL_TOOL, parseKeptScript, readKeptScript, type ApprovalDecision, type ApprovalGate, type CoreSchemas, type BimToolHost, type ResolveBimCaller, type ScriptPreviewStore, type ScriptRunnerHost, type ToolCallWrapper } from "@permitzip/bim-mcp";
 import { localCaller, localModelAccess, MemoryScriptLibrary, type LocalModelServer } from "@permitzip/bim-mcp/local";
 import { localToolPacks } from "@permitzip/bim-mcp-packs";
 import type { DrawingSetFilesFor } from "@permitzip/bim-mcp-packs/drawings/capabilities";
 import { localDrawingSetToolsHost } from "@permitzip/bim-mcp-packs/drawings/local";
 import type { AgentEditResult, AgentSocketFactory } from "@permitzip/bim-sync";
 import { agentActorId } from "@permitzip/bim-sync";
-import { buildScriptApprovalPlan, type ApprovalPlanEvidence } from "./approval-plan";
+import { requestedPlanReview, type RequestedPlanReview } from "./approval-feedback";
+import { buildScriptApprovalPlan } from "./approval-plan";
 import { APPROVAL_WAIT_MS, type ApprovalBook, type LandingOutcome, type PendingApproval } from "./assistant-approvals";
 import { bearerChallenge, exchangeToken, protectedResourceMetadata, authorizationServerMetadata, registerClient, toolPathOf, verifyAccessToken, type AssistantAuthOptions } from "./assistant-auth";
 import type { AssistantSessionRow, Db, ModelAccess, ModelRow, UserRow } from "./db";
@@ -81,6 +82,7 @@ export interface AssistantToolsOptions {
   /** Does the verified person hold edit rights on this exact copy? Null when they cannot read it. */
   readonly canEditCopy?: (personId: string, modelId: string, base: ModelAccess) => Promise<{ readonly canWrite: boolean; readonly name: string } | null>;
   readonly keepCopyExportBasis?: (modelId: string, revision: number) => Promise<boolean>;
+  readonly reviewRevision?: (modelId: string) => Promise<number | null>;
   /** Can this copy use the shared file destination? */
   readonly canPublishFilesFrom?: (modelId: string) => Promise<boolean>;
   /** Where scripts run (the sealed box on the hosted server). */
@@ -435,7 +437,7 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
    * otherwise the approvals page (shown by the assistant as a link when it
    * can open links), waiting a little under a minute.
    */
-  async function askPerson(server: McpServer, extraValue: unknown, person: UserRow, clientName: string, spec: { readonly modelId: string; readonly modelName: string; readonly summary: string; readonly details: readonly string[]; readonly elicitationDetails?: readonly string[]; readonly kind: PendingApproval["kind"]; readonly key: string | null; readonly plan?: ApprovalPlanEvidence }): Promise<{ readonly answer: "approved"; readonly item?: PendingApproval } | { readonly answer: "declined" } | { readonly answer: "waiting"; readonly item: PendingApproval }> {
+  async function askPerson(server: McpServer, extraValue: unknown, person: UserRow, clientName: string, spec: { readonly modelId: string; readonly modelName: string; readonly summary: string; readonly details: readonly string[]; readonly elicitationDetails?: readonly string[]; readonly kind: PendingApproval["kind"]; readonly key: string | null; readonly plan?: RequestedPlanReview }): Promise<{ readonly answer: "approved"; readonly item?: PendingApproval } | { readonly answer: "declined" } | { readonly answer: "waiting"; readonly item: PendingApproval }> {
     const extra = asExtra(extraValue);
     const elicitation = server.server.getClientCapabilities()?.elicitation;
     const canForm = Boolean(elicitation) && (Boolean(elicitation?.form) || !elicitation?.url);
@@ -451,7 +453,10 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
         console.error("[mutinybim-web] the assistant's approval box failed; asking on the approvals page", { userId: person.id, err });
       }
     }
-    const item = (spec.key ? await approvals.waitingRetry(person.id, spec.key) : null) ?? (await approvals.create({ userId: person.id, clientName, modelId: spec.modelId, modelName: spec.modelName, summary: spec.summary, details: spec.details, kind: spec.kind, key: spec.key, ...(spec.plan ? { landing: spec.plan } : {}) }));
+    const pending = spec.key ? await approvals.waitingRetry(person.id, spec.key) : null;
+    const recipient = pending ? requestedPlanReview(pending.landing)?.recipientGrant : undefined;
+    if (pending && recipient && recipient !== spec.plan?.recipientGrant) return { answer: "waiting", item: pending };
+    const item = pending ?? (await approvals.create({ userId: person.id, clientName, modelId: spec.modelId, modelName: spec.modelName, summary: spec.summary, details: spec.details, kind: spec.kind, key: spec.key, ...(spec.plan ? { landing: spec.plan } : {}) }));
     const link = `${origin}/approvals/${item.id}`;
     if (elicitation?.url && extra.sendRequest) {
       extra
@@ -574,12 +579,26 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
           ...proposal.outputEvidence,
         } : displayed;
         const key = createHash("sha256").update(canonicalJson(binding)).digest("hex");
+        async function reviewReturned(): Promise<ApprovalDecision | undefined> {
+          if (!proposal.outputEvidence) return undefined;
+          const returned = await approvals.returnedReview(person.id, key);
+          if (!returned) return undefined;
+          const message = "Not applied: the person returned this checked proposal for changes. Preview a revised script for a new approval.";
+          if (returned.recipientGrant !== grant.grantId) return { approved: false, message };
+          if (!await db.assistantGrantExists(grant.grantId) || !options.reviewRevision || await options.reviewRevision(modelId) !== returned.feedback.base_revision) return { approved: false, message };
+          const still = await accessTo(modelId);
+          return still && still.access !== "view" ? { approved: false, message, reviewFeedback: returned.feedback } : { approved: false, message };
+        }
+        const prior = await reviewReturned();
+        if (prior) return prior;
         if (await inTurn(person.id, () => approvals.takeApprovedRetry(person.id, key))) return { approved: true, by: "person" };
         const asked = await askPerson(server(), extra, person, grant.clientName, {
           modelId, modelName: where, summary: proposal.summary, details: [...(proposal.reasons ?? []), ...(proposal.exportDetails ?? [])],
           ...(proposal.exportDetails ? { elicitationDetails: proposal.exportDetails } : {}), kind: "retry", key,
-          ...(proposal.planReview && proposal.outputEvidence ? { plan: { format: "script-plan/v1", baseRevision: proposal.outputEvidence.baseRevision, plan: proposal.planReview } } : {}),
+          ...(proposal.planReview && proposal.outputEvidence ? { plan: { format: "script-plan/v1", baseRevision: proposal.outputEvidence.baseRevision, plan: proposal.planReview, recipientGrant: grant.grantId } } : {}),
         });
+        const returned = await reviewReturned();
+        if (returned) return returned;
         if (asked.answer === "approved") return { approved: true, by: "person" };
         if (asked.answer === "declined") return { approved: false, message: `Not applied: ${person.display_name} declined it. Nothing changed.` };
         return { approved: false, message: `Not applied yet: waiting for ${person.display_name} to approve it at ${origin}/approvals/${asked.item.id}. Tell them to open that link and press Approve, then send exactly the same request again. Nothing changed.` };

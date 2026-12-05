@@ -879,7 +879,7 @@ async function gate(helpers: ScriptToolHost, server: McpServer, extra: unknown, 
     ? elicitationApproval()
     : helpers.approvals;
   const decision = await approvals.decide(extra, proposal, approvalIo(server));
-  return decision.approved ? null : json({ status: "not_approved", message: decision.message, nothing_changed: true });
+  return decision.approved ? null : json({ status: decision.reviewFeedback ? "revision_requested" : "not_approved", message: decision.message, nothing_changed: true, ...(decision.reviewFeedback ? { review_feedback: decision.reviewFeedback } : {}) });
 }
 
 /** Where a hosted product runs scripts, as bim_run_script says it. */
@@ -1338,7 +1338,7 @@ export function registerBimScriptTools(server: McpServer, helpers: ScriptToolHel
     {
       title: "Apply a script result",
       annotations: CHANGING_TOOL,
-      description: "Land bim_run_script's apply_with.args (unchanged) as one undo step after the person approves; re-runs and lands only what was previewed. Requested files export from the saved revision. Outside clients send output + provenance instead of script.",
+      description: "Land bim_run_script's apply_with.args (unchanged) as one undo step after the person approves; re-runs and lands only what was previewed. Requested files export from the saved revision. If hosted review returns revision_requested, use the person's review_feedback to revise and preview again. Outside clients send output + provenance instead of script.",
       inputSchema: {
         ...target,
         ...area,

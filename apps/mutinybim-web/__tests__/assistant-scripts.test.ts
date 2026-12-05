@@ -301,6 +301,85 @@ test("the hosted files list and downloads stay empty until the exact export-bear
   }
 }, 120_000);
 
+test("a person returns a pinned plan only to its requesting assistant grant without applying or exporting", async () => {
+  await app?.close();
+  await start(10_000);
+  const owner = await signUp("feedback-owner@example.test", "Review owner");
+  const other = await signUp("feedback-other@example.test", "Other person");
+  const modelId = await makeModel(owner, "Review feedback example");
+  const access = await signInAssistant(owner);
+  const otherGrant = await signInAssistant(owner);
+  const client = await connect(access);
+  const siblingConnection = await connect(otherGrant);
+  const note = "Please shift this location away from the service clearance.";
+  const source = KIT_EXAMPLE_SOURCES["export-3d-object"]!;
+  const head = await app!.models.head(modelId);
+  const get = (url: string, actor = owner) => fetch(`${base}${url}`, { headers: { cookie: actor } });
+  const preview = (agent: Client, scriptSource: string) => call(agent, "bim_run_script", { project_id: HOSTED_PROJECT_ID, model_id: modelId, script: { source: scriptSource, reads: { levels: true } } });
+  try {
+    const queued = await preview(client, source);
+    expect(queued).toMatchObject({ status: "previewed", export_manifest: { status: "pending_approval" } });
+    const args = (queued.apply_with as { args: Body }).args;
+    const active = call(client, "bim_apply_output", args);
+    void active.catch(() => {});
+    const id = await waitingApproval(owner);
+    const path = `/approvals/${id}`;
+    const page = await get(path);
+    expect(page.status).toBe(200);
+    const dom = new JSDOM(await page.text());
+    try {
+      const form = dom.window.document.querySelector<HTMLFormElement>("form[data-review-feedback]")!;
+      expect(form.querySelector('button[value="return"]')?.textContent).toBe("Return for changes");
+      expect(form.querySelector('textarea[name="note"]')?.getAttribute("maxlength")).toBe("800");
+      expect(dom.window.document.querySelector('svg[data-feedback-panel="0"] [data-feedback-pin]')).not.toBeNull();
+      expect(dom.window.document.querySelector('script[src="/static/approval-feedback.js"]')).not.toBeNull();
+    } finally { dom.window.close(); }
+    expect(await (await get("/static/approval-feedback.js")).text()).toContain("getScreenCTM");
+    const form = { decision: "return", note, panel: "0", pin_x: "320", pin_y: "180" };
+    expect((await post(path, form, other)).status).toBe(404);
+    expect((await post(path, { ...form, pin_x: "900" }, owner)).status).toBe(400);
+    expect(await app!.models.head(modelId)).toEqual(head);
+    expect((await post(path, form, owner)).status).toBe(200);
+    const result = await active;
+    expect(result).toMatchObject({ status: "revision_requested", nothing_changed: true, review_feedback: { approval_id: id, model_id: modelId, base_revision: head!.revision, note, pin: { panel: 0, level: expect.any(String), x: 320, y: 180, model_mm: { x: expect.any(Number), y: expect.any(Number) } } } });
+    expect(await app!.models.head(modelId)).toEqual(head);
+    expect(await app!.db.files.of(modelId)).toEqual([]);
+    expect((await (await get(path)).text())).toContain("Returned for changes");
+    expect((await (await get(path)).text())).not.toContain(note);
+    expect((await post(path, form, owner)).status).toBe(409);
+    expect((await (await post(path, { decision: "approve" }, owner)).text())).toContain("Returned for changes");
+    expect(await call(siblingConnection, "bim_apply_output", args)).toMatchObject({ status: "not_approved", nothing_changed: true });
+    expect(await call(siblingConnection, "bim_apply_output", args)).not.toHaveProperty("review_feedback");
+    expect(await call(client, "bim_apply_output", args)).toEqual(result);
+
+    await siblingConnection.close();
+    await app!.close();
+    await start();
+    // Restore the authenticated session on the same origin. Node can try one old keep-alive socket first.
+    await client.listTools().catch((err: unknown) => {
+      if (!String(err).includes("fetch failed")) throw err;
+      return client.listTools();
+    });
+    const original = client;
+    try {
+      expect(await call(original, "bim_apply_output", args)).toEqual(result);
+      const revised = await preview(original, source.replace('"AHU-1.glb"', '"revised-ahu.glb"'));
+      const revisedArgs = (revised.apply_with as { args: Body }).args;
+      const holding = await call(original, "bim_apply_output", revisedArgs);
+      expect(holding).toMatchObject({ status: "not_approved" });
+      expect(holding).not.toHaveProperty("review_feedback");
+      const newId = String(holding.message).match(/\/approvals\/([0-9a-f-]{36})/)?.[1];
+      expect(newId).toBeDefined();
+      expect(newId).not.toBe(id);
+      // A late response with no live apply call still reaches only this grant's exact retry.
+      expect((await post(`/approvals/${newId}`, { decision: "return", note: "Check the revised name too." }, owner)).status).toBe(200);
+      expect(await call(original, "bim_apply_output", revisedArgs)).toMatchObject({ status: "revision_requested", review_feedback: { approval_id: newId, note: "Check the revised name too." } });
+      expect(await app!.models.head(modelId)).toEqual(head);
+      expect(await app!.db.files.of(modelId)).toEqual([]);
+    } finally { await original.close(); }
+  } finally { await client.close(); await siblingConnection.close(); }
+}, 120_000);
+
 test("a physical script routes to exact before/after review, with restart, light/dark and stale refusal", async () => {
   const email = "plan-owner@example.test";
   const owner = await signUp(email, "Plan owner");
@@ -398,6 +477,7 @@ test("a physical script routes to exact before/after review, with restart, light
       const stale = await get(pending.url);
       expect(await stale.text()).toContain("The saved revision changed since this proposal");
       expect((await post(pending.url, { decision: "approve" }, owner)).status).toBe(409);
+      expect((await post(pending.url, { decision: "return", note: "Stale review" }, owner)).status).toBe(409);
       expect((await app!.models.head(modelId))?.elements["delete-wall"]).toBeDefined();
       expect((await post(pending.url, { decision: "decline" }, owner)).status).toBe(200);
       expect((await (await get(pending.url)).text())).not.toContain('data-testid="approval-plan"');
@@ -549,9 +629,18 @@ test("exact private copy exports wait for approval and live only under their own
     expect(stillShared.status).toBe(200);
     expect(await stillShared.text()).toContain('data-testid="approval-plan"');
     expect((await fetchFor(reviewPath, owner)).status).toBe(404);
+    expect((await post(reviewPath, { decision: "return", note: "Check the route on this copy only." }, reviewer)).status).toBe(200);
+    expect(await call(visitor, "bim_apply_output", (physical.apply_with as { args: Body }).args)).toMatchObject({ status: "revision_requested", review_feedback: { model_id: modelId, note: "Check the route on this copy only." } });
+    const later = await call(visitor, "bim_run_script", { project_id: HOSTED_PROJECT_ID, model_id: modelId, script: { source: wall.replace("copy-review-wall", "later-copy-wall"), reads: { levels: true } } });
+    const wait = await call(visitor, "bim_apply_output", (later.apply_with as { args: Body }).args);
+    const pendingReviewPath = new URL(String(wait.message).match(/https?:\/\/[^ ]+\/approvals\/[0-9a-f-]{36}/)?.[0] ?? "", base).pathname;
+    expect(pendingReviewPath).not.toBe(reviewPath);
     expect((await post(sharePath, { recipient: reviewAccount.id, copy_access: "remove" }, author)).status).toBe(303);
+    expect((await fetchFor(pendingReviewPath, reviewer)).status).toBe(404);
+    expect((await post(pendingReviewPath, { decision: "return", note: "Lost copy grant" }, reviewer)).status).toBe(404);
     expect((await fetchFor(reviewPath, reviewer)).status).toBe(404);
     expect((await post(reviewPath, { decision: "approve" }, reviewer)).status).toBe(404);
+    expect((await post(reviewPath, { decision: "return", note: "Lost copy grant" }, reviewer)).status).toBe(404);
     expect(await (await fetchFor("/api/hosted/approvals/waiting", reviewer)).json()).toEqual({ waiting: [] });
     expect(await (await fetchFor("/approvals", reviewer)).text()).not.toContain(reviewPath);
     expect((await fetchFor(download!.download_url, reviewer)).status).toBe(404);

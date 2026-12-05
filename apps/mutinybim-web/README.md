@@ -86,7 +86,15 @@ by address and the person signs in; there is no key to paste.
   every property change. Reading it saves no model change or file. A stale
   proposal asks for a fresh preview, and a proposal that lost its copy approval
   permission cannot be reopened. If the original script call timed out, the
-  assistant must send the exact checked apply call again after approval.
+  assistant must send the exact checked apply call again after approval. The
+  same page can return the script for changes with a note and one optional
+  plan pin. Returning closes that approval without changing the model or
+  saving a file. The note is carried only by the original authorized MCP
+  connection's waiting apply or exact retry, including after a server restart.
+  A different connection never gets the note. The pin uses coordinates on
+  the checked plan picture. The recipient also gets the approximate model
+  coordinates on that level. A revised preview needs
+  a fresh approval.
 - **Scripts** run here (`bim_run_script`, `bim_check_output`,
   `bim_apply_output`, `bim_save_part_type`): a preview changes nothing, and
   its result lands only after the person approves it, as one undo step. Each

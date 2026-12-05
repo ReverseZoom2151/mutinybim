@@ -30,7 +30,7 @@ Input: `project_id`?, `model_id`?, `level`?, `zone`?, `script`, `values`?, `sele
 
 ### bim_apply_output
 
-Land bim_run_script's apply_with.args (unchanged) as one undo step after the person approves; re-runs and lands only what was previewed. Requested files export from the saved revision. Outside clients send output + provenance instead of script.
+Land bim_run_script's apply_with.args (unchanged) as one undo step after the person approves; re-runs and lands only what was previewed. Requested files export from the saved revision. If hosted review returns revision_requested, use the person's review_feedback to revise and preview again. Outside clients send output + provenance instead of script.
 
 Input: `project_id`?, `model_id`, `level`?, `zone`?, `base_revision`, `script`?, `output`?, `provenance`?, `values`?, `selection`?, `output_hash`, `label`, `steps`, `changes`, `approval`
 

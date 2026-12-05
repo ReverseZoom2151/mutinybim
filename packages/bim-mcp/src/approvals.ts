@@ -23,6 +23,8 @@ export interface ScriptApprovalPlan {
     readonly before: string;
     readonly after: string;
     readonly unchanged: string;
+    /** Inverse canvas transform for a feedback pin. Not rendered or sent to browser clients. */
+    readonly worldBasis?: { readonly centerXmm: number; readonly centerYmm: number; readonly mmPerUnit: number };
   }[];
   readonly omitted: number;
 }
@@ -47,7 +49,16 @@ export interface ApprovalProposal {
   readonly planReview?: ScriptApprovalPlan;
 }
 
-export type ApprovalDecision = { readonly approved: true; readonly by: string } | { readonly approved: false; readonly message: string };
+/** Human feedback about the exact output they returned without approval. An optional pin gives the plan review coordinates and its approximate point in model millimetres. */
+export interface ScriptReviewFeedback {
+  readonly approval_id: string;
+  readonly model_id: string;
+  readonly base_revision: number;
+  readonly note: string;
+  readonly pin?: { readonly panel: number; readonly level: string; readonly x: number; readonly y: number; readonly model_mm?: { readonly x: number; readonly y: number } };
+}
+
+export type ApprovalDecision = { readonly approved: true; readonly by: string } | { readonly approved: false; readonly message: string; readonly reviewFeedback?: ScriptReviewFeedback };
 
 /** What the tool server can do to reach the person during a call. */
 export interface ApprovalIo {

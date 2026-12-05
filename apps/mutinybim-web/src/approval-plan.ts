@@ -4,7 +4,9 @@ import type { ScriptApprovalPlan } from "@permitzip/bim-mcp";
 const MAX_RECORDS = 24;
 const MAX_LEVELS = 4;
 const MAX_SEGMENTS = 384;
-const CANVAS = { width: 640, height: 360, inset: 20 };
+export const PLAN_VIEW_WIDTH = 640;
+export const PLAN_VIEW_HEIGHT = 360;
+const CANVAS = { width: PLAN_VIEW_WIDTH, height: PLAN_VIEW_HEIGHT, inset: 20 };
 type Segment = readonly [Vec2, Vec2];
 type Shape = { readonly level: string; readonly segments: readonly Segment[] };
 type Strokes = { before: Segment[]; after: Segment[]; unchanged: Segment[] };
@@ -47,12 +49,14 @@ function serializePanels(panels: Panels, before: ModelState, after: ModelState):
     const ys = points.map((p) => p.y);
     const loX = Math.min(...xs), hiX = Math.max(...xs), loY = Math.min(...ys), hiY = Math.max(...ys);
     const scale = Math.min((CANVAS.width - 2 * CANVAS.inset) / Math.max(hiX - loX, 1), (CANVAS.height - 2 * CANVAS.inset) / Math.max(hiY - loY, 1));
-    const coord = (p: Vec2) => `${(CANVAS.width / 2 + (p.x - (loX + hiX) / 2) * scale).toFixed(2)} ${(CANVAS.height / 2 - (p.y - (loY + hiY) / 2) * scale).toFixed(2)}`;
+    const centerXmm = (loX + hiX) / 2, centerYmm = (loY + hiY) / 2;
+    const coord = (p: Vec2) => `${(CANVAS.width / 2 + (p.x - centerXmm) * scale).toFixed(2)} ${(CANVAS.height / 2 - (p.y - centerYmm) * scale).toFixed(2)}`;
     const path = (lines: readonly Segment[]) => lines.map(([a, b]) => `M${coord(a)}L${coord(b)}`).join("");
     const level = after.elements[id] ?? before.elements[id];
     return {
       level: (level?.kind === "level" ? level.name : `Plan level ${i + 1}`).slice(0, 100),
       before: path(layers.before), after: path(layers.after), unchanged: path(layers.unchanged),
+      worldBasis: { centerXmm, centerYmm, mmPerUnit: 1 / scale },
     };
   });
 }
@@ -98,6 +102,7 @@ export function approvalPlanEvidence(value: unknown): ApprovalPlanEvidence | und
   const v = value as ApprovalPlanEvidence;
   if (!Number.isSafeInteger(v.baseRevision) || !v.plan || !Number.isSafeInteger(v.plan.omitted) || v.plan.omitted < 0 || !Array.isArray(v.plan.panels) || !v.plan.panels.length || v.plan.panels.length > MAX_LEVELS) return undefined;
   const validPath = (s: unknown) => typeof s === "string" && s.length <= MAX_SEGMENTS * 40 && /^(?:M\d{1,3}\.\d{2} \d{1,3}\.\d{2}L\d{1,3}\.\d{2} \d{1,3}\.\d{2})*$/.test(s);
-  if (!v.plan.panels.every((p) => p && typeof p.level === "string" && p.level.length <= 100 && validPath(p.before) && validPath(p.after) && validPath(p.unchanged))) return undefined;
+  if (!v.plan.panels.every((p) => p && typeof p.level === "string" && p.level.length <= 100 && validPath(p.before) && validPath(p.after) && validPath(p.unchanged)
+    && (p.worldBasis === undefined || (Math.abs(p.worldBasis?.centerXmm) <= 1e12 && Math.abs(p.worldBasis?.centerYmm) <= 1e12 && p.worldBasis.mmPerUnit > 0 && p.worldBasis.mmPerUnit <= 1e10)))) return undefined;
   return v;
 }

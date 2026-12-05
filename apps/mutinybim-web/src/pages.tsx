@@ -6,6 +6,7 @@
  */
 import type { ComponentProps, ReactNode } from "react";
 import { randomUUID } from "node:crypto";
+import { requestedPlanReview, returnedPlanReview } from "./approval-feedback";
 import { ApprovalPlanView, type ApprovalPlanMode } from "./approval-plan-view";
 import { approvalPlanEvidence } from "./approval-plan";
 import { Alert, Badge, Button, buttonVariants, Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle, cn, Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle, Field, FieldHint, Input, Label, NativeSelect, Separator } from "@permitzip/bim-ui";
@@ -1562,8 +1563,8 @@ const APPROVAL_STATE_WORDS: Record<PendingApproval["state"], string> = {
   expired: "Dropped",
 };
 
-function ApprovalBadge({ state }: { state: PendingApproval["state"] }) {
-  return <Badge variant={state === "waiting" ? "default" : state === "failed" || state === "declined" ? "destructive" : "secondary"}>{APPROVAL_STATE_WORDS[state]}</Badge>;
+function ApprovalBadge({ state, returned = false }: { state: PendingApproval["state"]; returned?: boolean }) {
+  return <Badge variant={state === "waiting" ? "default" : !returned && (state === "failed" || state === "declined") ? "destructive" : "secondary"}>{returned ? "Returned for changes" : APPROVAL_STATE_WORDS[state]}</Badge>;
 }
 
 function ApprovalButtons({ item, stale = false }: { item: PendingApproval; stale?: boolean }) {
@@ -1603,7 +1604,7 @@ export function approvalsPage(config: WebConfig, user: UserRow, items: readonly 
                     <a href={`/approvals/${item.id}`} className="min-w-0 break-words">
                       {approvalTitle(item)}
                     </a>{" "}
-                    <ApprovalBadge state={item.state} />
+                    <ApprovalBadge state={item.state} returned={Boolean(returnedPlanReview(item.landing))} />
                   </CardTitle>
                   <CardDescription>
                     {item.clientName} · {formatWhen(new Date(item.createdAt).toISOString())}
@@ -1624,6 +1625,7 @@ export function approvalsPage(config: WebConfig, user: UserRow, items: readonly 
 export function approvalPage(config: WebConfig, user: UserRow, item: PendingApproval, mode: ApprovalPlanMode = "overlay", stale = false): string {
   const title = approvalTitle(item);
   const review = item.kind === "retry" ? approvalPlanEvidence(item.landing) : undefined;
+  const canReturn = !stale && item.state === "waiting" && Boolean(requestedPlanReview(item.landing));
   const [baseId, copyId] = item.modelId.split("~");
   const modelHref = baseId ? `/m/${encodeURIComponent(baseId)}${copyId ? `?branch=${encodeURIComponent(copyId)}` : ""}` : null;
   // The request word for word, as the assistant sent it, under the plain title.
@@ -1632,7 +1634,7 @@ export function approvalPage(config: WebConfig, user: UserRow, item: PendingAppr
     <Card>
       <CardHeader>
         <CardTitle className="flex flex-wrap items-center gap-2 text-2xl">
-          <span className="min-w-0 break-words">{title}</span> <ApprovalBadge state={item.state} />
+          <span className="min-w-0 break-words">{title}</span> <ApprovalBadge state={item.state} returned={Boolean(returnedPlanReview(item.landing))} />
         </CardTitle>
         <CardDescription>
           {item.clientName} wants to make this change in {modelHref ? <a href={modelHref}>“{item.modelName}”</a> : item.modelName}, asked {formatWhen(new Date(item.createdAt).toISOString())}.
@@ -1643,7 +1645,7 @@ export function approvalPage(config: WebConfig, user: UserRow, item: PendingAppr
           <code>{details.join("\n")}</code>
         </pre>
       ) : null}
-      {review ? <ApprovalPlanView id={item.id} review={review} mode={mode} /> : null}
+      {review ? <ApprovalPlanView id={item.id} review={review} mode={mode} canReturn={canReturn} /> : null}
       {stale ? <Alert role="status">The saved revision changed since this proposal. Nothing changed from this request. Ask your assistant to preview it again.</Alert> : null}
       {item.outcome ? (
         <CardDescription role="status" data-testid="approval-outcome">
@@ -1655,7 +1657,7 @@ export function approvalPage(config: WebConfig, user: UserRow, item: PendingAppr
         <a href="/approvals">All approvals</a>
       </CardFooter>
     </Card>,
-    { title: "Approve a change", user: frameUser(user), quote: config.quote, current: "approvals", narrow: !review },
+    { title: "Approve a change", user: frameUser(user), quote: config.quote, current: "approvals", narrow: !review, ...(canReturn ? { scripts: ["/static/approval-feedback.js"] } : {}) },
   );
 }
 
