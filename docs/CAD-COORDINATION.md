@@ -2,9 +2,59 @@
 
 The local coordination workflow keeps the signed or otherwise authoritative
 source files with their authors. A DXF and its matching PDF are a linked pair,
-not an editable BIM conversion. Export DWG to DXF with a separately approved
-converter. This workflow does not write DWG or resolve references by opening
-an arbitrary path in a drawing.
+not an editable BIM conversion. Use a separately installed local converter
+to prepare a DXF from DWG. This workflow does not write DWG or resolve
+references by opening an arbitrary path in a drawing.
+
+## Convert DWG before intake
+
+```text
+mutiny cad convert preview architect.dwg --profile local-adapter.json
+mutiny cad convert run architect.dwg --profile local-adapter.json --accept <approvalId> --out new-drawing.json
+mutiny cad convert extract new-drawing.json --out new-drawing.dxf
+```
+
+Only `run` launches a converter. It supplies a private copy of the input and
+never routes the original path to the process. It checks the converter files'
+hashes and observed version and only writes a new pinned drawing artifact
+after a readable DXF comes back. Reuse that JSON with any command taking
+`--stored-drawing`, or extract the exact separate DXF. Review and accept any
+coordinate alignment as usual. Neither converting nor extracting edits a
+model.
+
+A local profile looks like this (replace the paths, arguments, version and
+digests with values for your own licensed, trusted installation):
+
+```json
+{
+  "schema": "mutiny-dwg-adapter/v1",
+  "source": { "key": "architecture/A02", "name": "Second floor", "revision": "02", "discipline": "architecture", "status": "received" },
+  "adapter": {
+    "name": "Firm-approved converter",
+    "executable": "/absolute/path/to/your-adapter",
+    "sha256": "sha256:<exact lower-case digest>",
+    "version": "Exact version line printed by the adapter",
+    "versionArgs": ["--version"],
+    "args": ["{input}", "{output}"],
+    "files": []
+  }
+}
+```
+
+For folder-based converters, use `{inputDir}` and `{outputDir}`. The isolated
+input is always `source.dwg` and the expected output is `source.dxf`. List
+wrapper files in `files` as `{ "path": "...", "sha256": "..." }` if used.
+The host runs the approved adapter with your permissions, not as a security
+sandbox. Mutiny does not supply or license a native reader, install software,
+invoke a shell, or upload the drawing.
+
+An optional `--inventory` on both preview and run takes a JSON file with
+`schema: "mutiny-dwg-source-inventory/v1"`, `dwgSha256`, `reportedBy`,
+`units` (such as `"ft"`, or `null`), and a `layers` array. Use a separate
+source inspection to prepare it. Only then can the receipt compare source
+and output layers and units. Without it, differences are explicitly unknown.
+This is conversion evidence, not proof of geometry fidelity. Verify the
+result with the drawing author and keep the original DWG.
 
 ## Intake and the shared frame
 
