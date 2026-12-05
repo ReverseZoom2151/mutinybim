@@ -24,6 +24,12 @@ export const KIT_EXAMPLES_PATH = "packages/bim-script/examples";
 
 const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
+    name: "commissioning-handover",
+    title: "Review saved commissioning evidence",
+    builds: "Prepares a synthetic native system, then reports installed records, test results and the missing manual when rerun on its saved revision.",
+    topics: ["commissioning", "handover", "recorded test", "manual", "warranty"],
+  },
+  {
     name: "quantity-handoff",
     title: "Quantity handoff with PDF reference evidence",
     builds: "A model wall, a takeoff schedule and count, length and area from a synthetic calibrated PDF page. The length is reviewed and the other measurements stay pending.",

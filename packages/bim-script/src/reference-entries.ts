@@ -8,6 +8,8 @@
  * A kit file that adds a function adds its entry here in the same change.
  */
 
+import { KIT_EXAMPLE_SOURCES } from "./examples.generated";
+
 export interface KitEntry {
   /** As a script writes it: `routes.along`, `ctx.edit`, `PartBuilder.box`. */
   readonly name: string;
@@ -1655,6 +1657,13 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
     signature: "refreshBuiltins(ctx: ScriptContext, opts?: { typeIds?: readonly string[]; mode?: \"symbols\" | \"full\" }): readonly { typeId: string; familyName: string; typeName: string }[]",
     example: layout(`    const updated = parts.refreshBuiltins(ctx);\n    ctx.report("refreshed", updated.length);`),
     topics: ["refresh symbols", "upgrade part types", "built-in symbols", "annotative symbols", "stale symbols", "refreshBuiltins"],
+  },
+  {
+    name: "checks.commissioningHandover",
+    summary: "Show the installed components, recorded test results, manuals and missing evidence for declared scopes of the original saved model. A warranty cannot prove installation. Preview edits cannot satisfy saved evidence.",
+    signature: "commissioningHandover(ctx: ScriptContext, plan: Omit<CommissioningPlan, \"modelId\">, evidence?: CommissioningEvidence): CommissioningHandover",
+    example: KIT_EXAMPLE_SOURCES["commissioning-handover"] ?? "",
+    topics: ["commissioning", "asset handover", "installed component", "test report", "operation manual"],
   },
   {
     name: "checks.clashes",

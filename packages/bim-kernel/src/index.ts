@@ -81,6 +81,7 @@ export * from "./routing/pressure";
 export * from "./routing/run-insulation";
 export * from "./routing/fitting-commands";
 export * from "./selection-scopes";
+export * from "./commissioning/handover";
 export * from "./routing/stretch-commands";
 export * from "./routing/route-angles";
 export * from "./routing/pipe/turn-angles";
