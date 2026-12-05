@@ -164,7 +164,8 @@ function flagWords(s: RunSummary): string {
 
 export async function runCommand(options: RunOptions, log: (line: string) => void = (line) => process.stdout.write(`${line}\n`)): Promise<number> {
   const requestsFile = physicalPath(options.requests ?? DEFAULT_REQUESTS);
-  const requestsText = readFileSync(requestsFile, "utf8");
+  const requestsBytes = readFileSync(requestsFile);
+  const requestsText = requestsBytes.toString("utf8");
   const all = parseRequestSet(requestsText);
   const requestsDir = path.dirname(requestsFile);
 
@@ -203,7 +204,7 @@ export async function runCommand(options: RunOptions, log: (line: string) => voi
   const runId = options.runId ?? `${options.agent}-${stamp(new Date())}`;
   const outDir = path.resolve(options.out ?? DEFAULT_OUT);
   const runDir = physicalPath(path.join(outDir, runId));
-  const requestSet = requestSetRecord({ file: requestsFile, repoRoot: physicalPath(REPO_ROOT), sha256: sha256(requestsText), count: all.length, label: options.requestsLabel });
+  const requestSet = requestSetRecord({ file: requestsFile, repoRoot: physicalPath(REPO_ROOT), sha256: sha256(requestsBytes), count: all.length, label: options.requestsLabel });
   const sealed = requestSet.external ? sealedRunProblem({ external: true, folder: runDir, roots: checkoutRoots(), what: "this run" }) : null;
   if (sealed) {
     log(sealed);

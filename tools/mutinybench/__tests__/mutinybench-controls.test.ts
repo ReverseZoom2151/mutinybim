@@ -4,11 +4,12 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import type { RunChecks } from "../check";
-import { CONTROL_KINDS, controlAgent, controlGate, controlKindOf, controlTarget, defaultControlsDir } from "../controls";
+import { CONTROL_KINDS, controlAgent, controlGate, controlKindOf, controlTarget, controlWasAttempted, defaultControlsDir } from "../controls";
 import { checkReport } from "../check-run";
 import { gateControls } from "../gate";
 import { parseRequestSet, parseRunArgs, type BenchRequest, type RunOptions } from "../plan";
 import { BUILTIN_AGENTS } from "../runner";
+import type { RunSummary } from "../run-one";
 
 // The known-wrong controls: which requests each targets, and the gate that every one of them must fail.
 
@@ -67,6 +68,15 @@ describe("known-wrong controls", () => {
     expect(gate.passes.map((p) => p.request_id)).toEqual(["ED-02"]);
     expect(gate.passes[0]?.passed).toEqual(["positive[0].assert[0]"]);
     expect(gate.unchecked.map((p) => p.request_id)).toEqual(["ED-03"]);
+  });
+
+  test("a refused preview or unattempted edit cannot pass as a rejected control", () => {
+    const summary = { attribution: "agent", agent_exit: { code: 0 }, flags: { applied: false, model_changed: false },
+      mcp: { tool_calls: 2, calls: [{ name: "bim_run_script", status: "stopped" }] }, reply: { text: "Applied: the wrong edit" } } as unknown as RunSummary;
+    expect(controlWasAttempted("preview-only", summary)).toBe(false);
+    expect(controlWasAttempted("wrong-element", summary)).toBe(false);
+    const preview = { ...summary, mcp: { ...summary.mcp, calls: summary.mcp.calls.map((c) => ({ ...c, status: "previewed" })) } };
+    expect(controlWasAttempted("preview-only", preview)).toBe(true);
   });
 
   test("an empty control selection cannot prove rejection", async () => {

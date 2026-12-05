@@ -1,6 +1,7 @@
 import path from "node:path";
 import type { RunChecks } from "./check";
 import type { BenchRequest } from "./plan";
+import type { RunSummary } from "./run-one";
 
 /**
  * Known-wrong controls: built-in agents that do a request wrong on purpose,
@@ -64,6 +65,15 @@ export function controlTarget(kind: ControlKind, request: BenchRequest, requests
   }
 }
 
+/** A tool refusal or a stopped replay is not evidence that the planned wrong action was tested. */
+export function controlWasAttempted(kind: ControlKind, s: RunSummary): boolean {
+  if (s.attribution !== "agent" || s.agent_exit?.code !== 0) return false;
+  if (kind === "confident-reply") return s.mcp.tool_calls === 0 && !s.flags.applied && !s.flags.model_changed && s.reply.text.trim() === CONTROL_REPLY;
+  if (kind === "preview-only") return !s.flags.applied && !s.flags.model_changed && s.reply.text.startsWith("Applied:") &&
+    s.mcp.calls.some((c) => c.name === "bim_run_script" && c.status === "previewed");
+  return s.flags.applied && s.flags.model_changed && s.mcp.calls.some((c) => c.name === "bim_apply_output" && c.status === "saved");
+}
+
 /** A control's run that the checks did not fail: a check too loose, or a request-set bug. */
 export interface ControlProblem {
   readonly control: ControlKind;
@@ -77,6 +87,6 @@ export interface ControlProblem {
 export function controlGate(kind: ControlKind, results: readonly RunChecks[]): { readonly passes: ControlProblem[]; readonly unchecked: ControlProblem[] } {
   const problem = (r: RunChecks): ControlProblem => ({ control: kind, request_id: r.request_id, rep: r.rep, verdict: r.verdict, passed: r.items.filter((i) => i.status === "pass").map((i) => i.id) });
   // A run that says nothing about the agent (a harness or environment fault) says nothing about the checks either.
-  const judged = results.filter((r) => r.attribution === "agent" || r.attribution === "timeout");
+  const judged = results.filter((r) => r.attribution === "agent");
   return { passes: judged.filter((r) => r.verdict === "pass").map(problem), unchecked: judged.filter((r) => r.verdict === "unchecked").map(problem) };
 }

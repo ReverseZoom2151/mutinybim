@@ -1,9 +1,9 @@
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { checkRunFolder } from "./check-run";
-import { CONTROL_KINDS, controlAgent, controlGate, controlTarget, defaultControlsDir, type ControlKind, type ControlProblem } from "./controls";
+import { CONTROL_KINDS, controlAgent, controlGate, controlTarget, controlWasAttempted, defaultControlsDir, type ControlKind, type ControlProblem } from "./controls";
 import { parseRequestSet, parseRunArgs, selectRequests, type RunOptions } from "./plan";
-import { DEFAULT_OUT, DEFAULT_REQUESTS, runCommand } from "./runner";
+import { DEFAULT_OUT, DEFAULT_REQUESTS, readSummaries, runCommand } from "./runner";
 import { physicalPath } from "./sealed";
 
 /**
@@ -60,10 +60,12 @@ export async function gateControls(argv: readonly string[], log: (line: string) 
     log(`— control ${kind}`);
     const code = await runCommand(options, log);
     if (code === 2) { unresolved += ids.length; log(`${kind}: run refused, nothing verified`); continue; }
-    const results = checkRunFolder(path.join(outDir, options.runId!), { requests: null, requestsLabel: null });
+    const runDir = path.join(outDir, options.runId!);
+    const results = checkRunFolder(runDir, { requests: null, requestsLabel: null });
+    const attempted = new Set(readSummaries(runDir).filter((s) => s.rep === 1 && controlWasAttempted(kind, s)).map((s) => s.request_id));
     const expected = new Set(ids);
     const byId = new Map(results.filter((r) => expected.has(r.request_id) && r.rep === 1).map((r) => [r.request_id, r]));
-    const judged = [...byId.values()].filter((r) => r.attribution === "agent" && r.verdict !== "unchecked");
+    const judged = [...byId.values()].filter((r) => attempted.has(r.request_id) && r.verdict !== "unchecked");
     const gate = controlGate(kind, judged);
     passes.push(...gate.passes);
     unresolved += ids.length - judged.length;

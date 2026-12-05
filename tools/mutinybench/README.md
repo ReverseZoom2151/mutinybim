@@ -449,7 +449,7 @@ npm run mutinybench -- gate controls [--kinds wrong-element,preview-only] [--onl
 
 runs each control on its targets into its own run folder
 (`<gate-id>-<control>`), checks the runs, prints a line per control, and
-exits 1 when a wrong control passed or a targeted run could not be verified. No applicable controls exits 2. `check` on a control run repeats that diagnostic.
+exits 1 when a wrong control passed or a targeted run could not be verified. No applicable controls exits 2. `check` on a saved control run examines its check verdicts. The gate also verifies that each control actually attempted its intended behavior.
 
 The wrong-element scripts are made from the reference scripts with one
 change each, taken from the request's `known_wrong` list: the branch off the
