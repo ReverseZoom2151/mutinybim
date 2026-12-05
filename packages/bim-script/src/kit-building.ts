@@ -61,6 +61,7 @@ import { measure, measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { existingLevel, levelOf } from "./levels";
 import { ScriptReadError } from "./slice";
+import { passageRouteEvidence, type PassageRouteEvidence, type PassageRouteSpec } from "./passage-route-evidence";
 import { hasSliceFeature, onWorking, onWorkingIfAny, sliceOf } from "./working";
 
 /**
@@ -1376,6 +1377,11 @@ export const building = {
     return spaceId;
   },
   /** Edits an existing space's number, name, level, outline, pinned use (`null` clears), occupants (`null` reverts to use default), heights, or note. */
+  /** Measure plan sections and modeled door cuts on one selected saved passage. */
+  passageRouteEvidence(ctx: ScriptContext, spec: PassageRouteSpec): PassageRouteEvidence {
+    return passageRouteEvidence(ctx, spec);
+  },
+
   editSpace(ctx: ScriptContext, spaceId: string, changes: SpaceEditSpec): void {
     const use = changes.use === undefined ? undefined : changes.use === null ? null : resolveSpaceUse(ctx, changes.use);
     const command: EditSpace = {
