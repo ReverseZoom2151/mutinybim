@@ -1658,7 +1658,7 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
   },
   {
     name: "checks.clearanceEvidence",
-    summary: "Read the evidence behind one pair of native duct segments, not a rule result. Include the two IDs and levels in reads. For straight, level, uninsulated rectangular ducts, native-solids gives the gap or projected overlap as a length measure. If either is round or oval, bounds-only says only whether the broad-phase boxes meet. Unread and unsupported are not proof of clearance. Does not read linked models or edit anything.",
+    summary: "Read geometric evidence behind a pair, not a rule result. Include the two IDs and levels. Measures two straight uninsulated rectangular ducts, or a straight rectangular duct against one flat convex slab without openings. External duct wrap counts and internal liner does not enlarge the body. Curved duct sections, concave or perforated slabs give only broad-phase evidence. Unread and unsupported are not clearance, and no records are edited.",
     signature: "clearanceEvidence(ctx: ScriptContext, spec: { first: string; second: string }): ClearanceEvidence",
     example: layout(`    // Replace these IDs in both reads and run with two existing duct segment IDs.\n    const evidence = checks.clearanceEvidence(ctx, { first: "supply-s1", second: "return-s1" });\n    ctx.report("Duct clearance evidence", evidence);`, '{ levels: true, ids: ["supply-s1", "return-s1"] }'),
     topics: ["clearance evidence", "duct gap", "bounding box", "clash", "coordination"],
