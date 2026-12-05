@@ -10,6 +10,7 @@ import { evaluateClashReport, KIT_EXAMPLES, kitExample } from "@permitzip/bim-sc
 import { renderSheetPdf } from "@permitzip/bim-sheets";
 import { queryElements, summarizeModel, validationIssues } from "@permitzip/bim-sync";
 import { ModelFileError, modelFileText, modelIdForPath, parseModelFile } from "./model-file";
+import { runPcfReference } from "./pcf-reference";
 
 /**
  * `mutiny`: work with a model file without the editor, for scripting, CI and
@@ -27,6 +28,8 @@ export interface MutinyIo {
   /** A file's bytes, or null when there is no such file. */
   readFileIfExists(path: string): Promise<Uint8Array | null>;
   writeFile(path: string, bytes: Uint8Array): Promise<void>;
+  /** Evidence outputs on a real host never replace an existing file. */
+  writeNewFile?(path: string, bytes: Uint8Array): Promise<void>;
   stdout(text: string): void;
   stderr(text: string): void;
   /** The repository the local script runner runs scripts from (its kit and loader). */
@@ -51,6 +54,7 @@ export const USAGE = `usage: mutiny <command> [options]   (add --json to any com
                                                 model checks and the coordination check; exit 1 when something fails
   export ifc <file> --out <file.ifc> [--name <project name>] [--time <iso>]
   render sheet <number | id> --model <file> --out <file.svg | .png | .pdf> [--dpi n]
+  source pcf help                                inspect, pin and display supported PCF reference linework
   mcp <file> [mutinybim-mcp options: --http --port --approve --read-only --no-scripts --packs]
                                                 the tool server on this file; each saved change is written to it
   examples                                      the example scripts \`new --example\` and \`run\` take`;
@@ -401,6 +405,7 @@ export async function runMutiny(argv: readonly string[], io: MutinyIo): Promise<
     // The kernel carries no trade: duct, pipe and wire are first-party add-ons, installed before any model is read.
     installFirstPartyAddOns();
     if (command === "mcp") return await cmdMcp(io, rest);
+    if (command === "source" && rest[0] === "pcf") return await runPcfReference(rest.slice(1), io);
     const parsed = parseFlags(rest);
     const json = parsed.on.has("json");
     const out: Out = (body, text) => io.stdout(json ? JSON.stringify(body, null, 2) : text);
