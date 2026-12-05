@@ -20,7 +20,7 @@ class StartingInputs(unittest.TestCase):
         run = HELPER["run"]
         revision = "a" * 40
         repo = "google/physical-engineerings-last-exam"
-        ids = [f"synthetic-{i}" for i in range(29)]
+        ids = ["data-center-site-model", *(f"synthetic-{i}" for i in range(28))]
         selected = ids[:4]
         with TemporaryDirectory(prefix="ple-starting-inputs-") as directory:
             root = Path(directory)
@@ -36,7 +36,7 @@ class StartingInputs(unittest.TestCase):
             spec.write_text(f"tasks_repo: {repo}\ntasks_revision: {revision}\ntasks:\n" + "".join(
                 f"- id: {task}\n  sha256: {run.tree_sha256(found[task]) if task in found else '1' * 64}\n"
                 for task in ids))
-            plan = {"dataset": {"repo": repo, "revision": revision}, "judge": "synthetic-judge",
+            plan = {"mode": "pilot", "dataset": {"repo": repo, "revision": revision}, "judge": "synthetic-judge",
                     "taskIds": selected, "devSpec": "sha256:" + sha256(spec.read_bytes()).hexdigest()}
             phases = root / "run", root / "repeat"
             for arm in phases:
@@ -65,6 +65,39 @@ class StartingInputs(unittest.TestCase):
                 self.assertRegex(receipt["stagedInputs"], "^sha256:[a-f0-9]{64}$")
                 self.assertNotIn(str(root), a)
                 self.assertNotIn("Synthetic offline control", a)
+
+                published = plan["dataset"].copy()
+                served = "b" * 40
+                served_cache = root / run.TASKS_CACHE / served
+                cache.rename(served_cache)
+                smoke_task = selected[0]
+                found_at_served = {smoke_task: served_cache / "tasks" / smoke_task}
+                plan["dataset"] = {"repo": repo, "revision": served, "publishedRevision": revision}
+                plan.update(mode="smoke", taskIds=[smoke_task])
+                with patch.object(HELPER["check"], "read_env_file", return_value=settings), \
+                        patch.object(run, "latest_revision", return_value=revision), \
+                        patch.object(run, "resolve_tasks") as unresolved:
+                    self.assertEqual(invoke("before", root / "private.env"), (4, ""))
+                    unresolved.assert_not_called()
+                with patch.object(HELPER["check"], "read_env_file", return_value=settings), \
+                        patch.object(run, "latest_revision", return_value=served), \
+                        patch.object(run, "resolve_tasks", return_value=found_at_served) as resolved:
+                    before, source = invoke("before", root / "private.env")
+                    self.assertEqual(before, 0)
+                    resolved.assert_called_once_with([smoke_task], None, unittest.mock.ANY, pin=(repo, served))
+                    self.assertEqual(json.loads(source)["taskCount"], 1)
+                    after, observed = invoke("after", phases[0])
+                    self.assertEqual(after, 0)
+                    self.assertEqual(json.loads(observed)["publishedTrees"], json.loads(source)["publishedTrees"])
+                    instruction = found_at_served[smoke_task] / "instruction.md"
+                    original = instruction.read_bytes()
+                    instruction.write_text("changed served task\n")
+                    self.assertEqual(invoke("before", root / "private.env"), (7, ""))
+                    instruction.write_bytes(original)
+                plan["dataset"]["publishedRevision"] = served
+                self.assertEqual(invoke("after", phases[0]), (5, ""))
+                served_cache.rename(cache)
+                plan.update(mode="pilot", taskIds=selected, dataset=published)
 
                 cfg = phases[1] / "tasks" / selected[0] / "task.toml"
                 before_cfg = cfg.read_text()

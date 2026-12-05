@@ -23,7 +23,8 @@ async function committed(cwd) {
     "commit", "-q", "-m", "Exact source fixture"], { cwd });
 }
 
-test("the published four pilot tasks are a subset of the pinned all-29 cohort", () => {
+test("the smoke task and four pilot tasks are subsets of the pinned all-29 cohort", () => {
+  assert.deepEqual(selection(index, "smoke").tasks, ["data-center-site-model"]);
   assert.deepEqual(selection(index, "pilot").tasks, ids.slice(0, 4));
   assert.deepEqual(selection(index, "full").tasks, ids);
   assert.throws(() => selection(index.replace("synthetic-10", "synthetic-11"), "full"), /29-case/u);
@@ -62,14 +63,15 @@ test("run pins both exact entries, executes the official command shape with the 
       assert.deepEqual(current.taskIds, ids.slice(0, 4));
       return { ...source, stagedInputs: stagedInput };
     };
-    const fake = (drift, wrongEntry = false, inexactCapture = false, mixed = false) => async (cwd, args) => {
+    const fake = (drift, wrongEntry = false, inexactCapture = false, mixed = false, expected = plan) => async (cwd, args) => {
       assert.equal(cwd, organizer);
-      assert.deepEqual(args.slice(1, -1), ["--env-file", envPath, "--tasks", ids.slice(0, 4).join(","), "--trials", "1", "--attempts", "3", "--no-export", "--out"]);
+      assert.deepEqual(args.slice(1, -1), ["--env-file", envPath, "--tasks", expected.taskIds.join(","), "--trials", "1",
+        "--attempts", String(expected.attempts), "--no-export", "--out"]);
       starts.push(args[0]);
       const out = args.at(-1), arm = args[0] === baseline ? "baseline" : "mutiny", secondRound = basename(dirname(out)) === "round-02";
       const score = arm === "baseline" ? 0.1 : mixed && secondRound ? 0.04 : 0.4;
       await mkdir(out);
-      for (const id of plan.taskIds) {
+      for (const id of expected.taskIds) {
         const perTask = makeCounters();
         perTask.modelStarted();
         perTask.modelEnded(true);
@@ -82,8 +84,9 @@ test("run pins both exact entries, executes the official command shape with the 
         await writeFile(join(out, "attempt", id, "agent", `mutiny-ple-${arm}.txt`), "harness: " + perTask.line("completed") + "\n");
       }
       await writeFile(join(out, "results.json"), JSON.stringify({
-        submission: `mutiny-ple-${arm}`, model: plan.model, judge_model: plan.judge, tasks_repo: plan.dataset.repo, tasks_revision: (drift ? "2" : "1").repeat(40),
-        tasks: plan.taskIds.map((id) => {
+        submission: `mutiny-ple-${arm}`, model: plan.model, judge_model: plan.judge, tasks_repo: plan.dataset.repo,
+        tasks_revision: drift ? "2".repeat(40) : expected.dataset.revision,
+        tasks: expected.taskIds.map((id) => {
           const absent = mixed && secondRound && arm === "mutiny" && id === plan.taskIds[0];
           return { id, score: absent ? 0 : score, measured: !absent, trial: `attempt/${id}`, tokens: { input: 1000, output: 1000 } };
         }),
@@ -144,6 +147,27 @@ test("run pins both exact entries, executes the official command shape with the 
     assert.deepEqual(await readdir(second), ["baseline"]);
     assert.equal(starts.at(-1), baseline);
     await assert.rejects(executePair({ ...roots, planPath, envPath, output: join(root, "bad-receipt"), execute: fake(false, true), preflight, postflight }), /exact clean entry/u);
+    assert.deepEqual(plan.dataset, { repo: "google/physical-engineerings-last-exam", revision: "1".repeat(40) });
+    const smokeInputs = { ...roots, mode: "smoke", judge: plan.judge, servedRevision: "3".repeat(40) };
+    await assert.rejects(inspectPair({ ...smokeInputs, servedRevision: "main" }), /full lowercase commit SHA/u);
+    const { plan: smoke } = await inspectPair(smokeInputs);
+    assert.deepEqual(smoke.dataset, { ...plan.dataset, publishedRevision: plan.dataset.revision, revision: "3".repeat(40) });
+    assert.equal(smoke.attempts, 1);
+    const smokePath = join(root, "smoke.json");
+    const smokeRun = { ...roots, planPath: smokePath, envPath, execute: fake(false, false, false, false, smoke),
+      preflight: async (_cwd, _env, current) => {
+        assert.deepEqual(current, smoke);
+        return { ...source, taskCount: 1 };
+      },
+      postflight: async () => ({ ...source, taskCount: 1, stagedInputs: stagedInput }) };
+    await writeFile(smokePath, JSON.stringify(smoke));
+    const smoked = await executePair({ ...smokeRun, output: join(root, "one-task") });
+    assert.equal(smoked.matchedTotal, 1);
+    assert.deepEqual(smoked.plan.dataset, smoke.dataset);
+    await assert.rejects(executePair({ ...smokeRun, output: join(root, "wrong-revision"),
+      execute: fake(true, false, false, false, smoke) }), /No comparison/u);
+    await writeFile(smokePath, JSON.stringify({ ...smoke, dataset: { ...smoke.dataset, publishedRevision: "4".repeat(40) } }));
+    await assert.rejects(executePair({ ...smokeRun, output: join(root, "rewritten-public-pin") }), /planned sources or settings changed/u);
     await writeFile(join(mutiny, "agent.mjs"), "// Different source\n");
     await assert.rejects(inspectPair({ ...roots, mode: "pilot", judge: "example-judge" }), /clean and committed/u);
   } finally { await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }

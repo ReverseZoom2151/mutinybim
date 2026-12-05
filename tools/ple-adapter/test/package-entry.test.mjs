@@ -37,7 +37,8 @@ test("package gates paired receipts and uses only the organizer artifact command
   await writeFile(join(sources.organizer, "eval", "dev_set.yaml"), index);
   await Promise.all([prepareEntry({ output: sources.baseline, mode: "baseline" }), prepareEntry({ output: sources.mutiny, mode: "mutiny" }), committed(sources.organizer)]);
   await Promise.all([committed(sources.baseline), committed(sources.mutiny)]);
-  const { plan } = await inspectPair({ ...sources, mode: "full", judge: "example-judge" });
+  const servedRevision = "2".repeat(40);
+  const { plan } = await inspectPair({ ...sources, mode: "full", judge: "example-judge", servedRevision });
   const planPath = join(root, "plan.json"), envPath = join(root, "controls.env"), pairedRun = join(root, "run");
   await json(planPath, plan);
   await writeFile(envPath, "# synthetic settings, no provider\n");
@@ -127,5 +128,5 @@ test("package gates paired receipts and uses only the organizer artifact command
   assert.equal((await git("git", ["remote"], { cwd })).stdout, "");
   assert.equal(await readFile(join(cwd, "artifacts", ids[0], "final_message.md"), "utf8"), "synthetic local control\r\n");
   assert.deepEqual(await readFile(capture), manifestBefore);
-  assert.deepEqual((await inspectPair({ ...sources, mode: "full", judge: plan.judge })).plan, plan);
+  assert.deepEqual((await inspectPair({ ...sources, mode: "full", judge: plan.judge, servedRevision })).plan, plan);
 });

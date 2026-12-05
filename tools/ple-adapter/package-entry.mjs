@@ -123,7 +123,7 @@ export async function packageEntry({ planPath, organizer, baseline, mutiny, pair
   need(arms.includes(arm), "Explicitly select one arm to package: baseline or mutiny.");
   const { data: savedPlan, digest: planDigest } = await metadata(await realpath(planPath));
   need(savedPlan.mode === "full", "Only the full 29-task plan can be packaged.");
-  const sources = { organizer, baseline, mutiny, mode: "full", judge: savedPlan.judge };
+  const sources = { organizer, baseline, mutiny, mode: "full", judge: savedPlan.judge, servedRevision: savedPlan.dataset?.revision };
   const { plan, roots } = await inspectPair(sources);
   need(isDeepStrictEqual(plan, savedPlan), "The pinned organizer, harnesses or study plan changed.");
   const runs = await realpath(pairedRun), out = join(await realpath(dirname(resolve(output))), basename(resolve(output)));

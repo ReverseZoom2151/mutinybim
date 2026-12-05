@@ -124,11 +124,23 @@ node tools/ple-adapter/eval-pair.mjs plan "$private/pilot.json" "$organizer" "$b
 node tools/ple-adapter/eval-pair.mjs run "$private/pilot.json" "$organizer" "$baseline" "$mutiny" "$private/local.env" "$private/pilot-run"
 ```
 
-Use `full` instead of `pilot` to prepare a separate 29-task plan. Unlike
-`plan`, `run` invokes the official evaluator and uses the configured model and
-judge. It uses the organizer's own download and hashing code to check every
-selected cached task against the digest published for the pinned development
-revision before each arm. Afterwards it checks that the organizer's staged
+Use `smoke` for one civil task and one attempt per arm, `pilot` for the
+four-case comparison, or `full` for the separate 29-task plan. A smoke
+result cannot replace either cohort or be packaged as a full result.
+
+The organizer's live CLI follows the dataset's current revision. If it has
+advanced beyond the published index, an optional final full commit SHA in
+the `plan` command records the intended served revision separately from
+the published revision. The index and its published task hashes still govern
+verification. A change to any selected task is a stop, not an instruction to
+update the hashes or silently drop that case.
+
+Unlike `plan`, `run` invokes the official evaluator and uses the configured
+model and judge. Before each arm it checks that the hub serves the planned
+revision and uses the organizer's own download and hashing code to check every
+selected cached task against the published digest. Official results must report
+the planned served revision, including if the hub moved during a run. Afterwards
+it checks that the organizer's staged
 `environment/` and `instruction.md` match their verified source bytes, and
 compares the staged agent and environment settings across arms. This inspects
 the local development runner's package, not the live in-container filesystem
