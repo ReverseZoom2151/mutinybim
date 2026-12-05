@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { COMMAND_POINT, SERVICE_LINE_CODE_POINT, activeServiceRegistry, commandSchema, connectorEndTypeTable, type ConnectorEndTypeItem } from "@permitzip/bim-kernel";
 import { activePackSet } from "@permitzip/bim-kernel/packs";
+import { KIND_UNITS } from "@permitzip/bim-units";
 import { KIT_EXAMPLES, KIT_EXAMPLES_PATH } from "./examples";
 import { stepRefusal } from "./output";
 import { KIT_ENTRIES as BASE_KIT_ENTRIES, KIT_RECIPES, type KitEntry, type KitRecipe } from "./reference-entries";
@@ -767,6 +768,33 @@ export interface SourceReconciliation { readonly schema: "source-reconciliation/
 /** A quantity with its kind; build one with units.* (stored in SI). */
 export interface Measure { readonly kind: string; readonly value: number }
 export interface PlanPoint { readonly x: Measure; readonly y: Measure }
+type FieldCaptureV3 = readonly [number, number, number];
+type FieldCaptureFrame = readonly [FieldCaptureV3, FieldCaptureV3, FieldCaptureV3];
+type FieldCaptureLengthUnit = ${KIND_UNITS.length.map((unit) => JSON.stringify(unit)).join(" | ")};
+export interface FieldCapturePlan {
+  readonly id: string; readonly frameId: string; readonly coordinateSetupId: string; readonly memberId: string; readonly observedOn: string;
+  readonly artifact: { readonly id: string; readonly revision: string; readonly sha256: string };
+  readonly registration:
+    | { readonly kind: "photo"; readonly format: "png" | "jpeg"; readonly cameraCalibrationRef: string;
+        readonly image: { readonly widthPx: number; readonly heightPx: number; readonly focalXPx: number; readonly focalYPx: number;
+          readonly principalXPx: number; readonly principalYPx: number };
+        readonly pose: { readonly eyeMm: FieldCaptureV3; readonly lookAtMm: FieldCaptureV3; readonly up: FieldCaptureV3 };
+        readonly maximumResidualPx: number;
+        readonly controls: readonly { readonly id: string; readonly modelMm: FieldCaptureV3; readonly imagePx: readonly [number, number] }[] }
+    | { readonly kind: "scan"; readonly format: "ply-ascii" | "xyz"; readonly sourceUnit: FieldCaptureLengthUnit;
+        readonly maximumResidual: { readonly value: number; readonly unit: FieldCaptureLengthUnit };
+        readonly controls: readonly { readonly id: string; readonly vertexIndex: number; readonly source: FieldCaptureV3; readonly modelMm: FieldCaptureV3 }[] };
+}
+export interface FieldCaptureCandidate {
+  readonly format: "mutiny-field-capture/v1"; readonly milestoneSha256: string; readonly sourceRevision: number;
+  readonly sourceSha256: string; readonly plan: FieldCapturePlan; readonly sha256: string;
+  readonly accuracy:
+    | { readonly kind: "photo"; readonly cameraAxes: FieldCaptureFrame; readonly maximumResidualPx: number; readonly measuredMaximumPx: number;
+        readonly controls: readonly { readonly id: string; readonly distancePx: number }[]; readonly withinTolerance: boolean }
+    | { readonly kind: "scan"; readonly sourceOriginMm: FieldCaptureV3; readonly modelOriginMm: FieldCaptureV3;
+        readonly sourceAxes: FieldCaptureFrame; readonly modelAxes: FieldCaptureFrame; readonly maximumResidualMm: number; readonly measuredMaximumMm: number;
+        readonly controls: readonly { readonly id: string; readonly distanceMm: number; readonly usedForFit: boolean }[]; readonly withinTolerance: boolean };
+}
 export interface FloorRoomCoverageExclusion { readonly roomId: string; readonly code: "missing" | "unsupported" | "open" | "other_level" | "outside"; readonly reason: string }
 export interface FloorRoomCoverageRegion { readonly min: PlanPoint; readonly max: PlanPoint; readonly area: Measure; readonly roomIds: readonly string[] }
 export interface FloorRoomCoverageAreas { readonly area: Measure; readonly regionCount: number; readonly regions: readonly FloorRoomCoverageRegion[] }
