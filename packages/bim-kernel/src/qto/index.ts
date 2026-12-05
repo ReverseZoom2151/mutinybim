@@ -7,6 +7,7 @@ export * from "./delta-reads";
 export * from "./delta-price";
 export * from "./takeoff";
 export * from "./handoff";
+export * from "./registered-reference-duplicates";
 export * from "./fields";
 export * from "./feature";
 export * from "../classification/registry";

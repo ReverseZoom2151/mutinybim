@@ -22,6 +22,12 @@ export const KIT_EXAMPLES_PATH = "packages/bim-script/examples";
 
 const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
+    name: "pdf-duplicate-review",
+    title: "Check possible PDF duplicates",
+    builds: "Advisory comparison of two saved, accepted measurements on registered PDF placements, with no total or edit.",
+    topics: ["PDF", "duplicate scope", "registration"],
+  },
+  {
     name: "pdf-cross-source-area",
     title: "Aligned PDF areas",
     builds: "Review three pinned synthetic PDF files and count the measured overlap once using checked shared controls.",

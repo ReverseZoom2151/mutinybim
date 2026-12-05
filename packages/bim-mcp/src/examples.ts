@@ -3,6 +3,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { DEFAULT_SETTINGS, elementValues, type ModelState } from "@permitzip/bim-kernel";
 import { scriptReadsSchema } from "@permitzip/bim-library";
+import type { ScriptReport } from "@permitzip/bim-script";
 import { starterModel } from "./cli";
 import { createLocalHost, LOCAL_RUNS_WHERE, startInMemoryModelServer } from "./local";
 import { LOCAL_SCHEMAS } from "./schemas";
@@ -10,12 +11,13 @@ import { createBimToolServer } from "./server";
 
 /**
  * Runs one script the way an agent does, through the core tools only:
- * bim_check_output → bim_run_script (preview) → bim_apply_output, against a
+ * bim_check_output → bim_run_script (preview) → bim_apply_output for edits, against a
  * fresh empty model on an in-memory model server, with the local runner.
  * `npm run example -- <name>` and the examples test both use it.
  */
 
 export interface ExampleRun {
+  readonly kind: "reported" | "applied";
   /** What the script says it did (its approval line). */
   readonly label: string;
   readonly steps: number;
@@ -23,6 +25,7 @@ export interface ExampleRun {
   readonly model: ModelState;
   /** Elements by kind, for a summary. */
   readonly kinds: Readonly<Record<string, number>>;
+  readonly report?: readonly ScriptReport[];
 }
 
 export class ExampleRunError extends Error {
@@ -72,15 +75,18 @@ export async function runExample(source: string, options: { readonly repoRoot: s
     const findings = Array.isArray(checked.findings) ? checked.findings : [];
     if (findings.length > 0) throw new ExampleRunError("bim_check_output", findings);
     const preview = await call("bim_run_script", { model_id: modelId, script });
-    if (preview.status !== "previewed") throw new ExampleRunError("bim_run_script", preview);
-    const applied = await call("bim_apply_output", (preview.apply_with as { args: Body }).args);
-    if (applied.status !== "saved") throw new ExampleRunError("bim_apply_output", applied);
+    if (preview.status !== "reported" && preview.status !== "previewed") throw new ExampleRunError("bim_run_script", preview);
+    if (preview.status === "previewed") {
+      const applied = await call("bim_apply_output", (preview.apply_with as { args: Body }).args);
+      if (applied.status !== "saved") throw new ExampleRunError("bim_apply_output", applied);
+    }
 
     const model = await models.head(modelId);
-    if (!model) throw new ExampleRunError("model", "The model server has no model after the apply.");
+    if (!model) throw new ExampleRunError("model", "The model server has no model after the example.");
     const kinds: Record<string, number> = {};
     for (const el of elementValues(model.elements)) kinds[el.kind] = (kinds[el.kind] ?? 0) + 1;
-    return { label: String(preview.label ?? ""), steps: Number(preview.steps ?? 0), model, kinds };
+    return { kind: preview.status === "reported" ? "reported" : "applied", label: String(preview.label ?? ""), steps: Number(preview.steps ?? 0), model, kinds,
+      ...(Array.isArray(preview.report) ? { report: preview.report as readonly ScriptReport[] } : {}) };
   } finally {
     await client.close();
     await models.close();

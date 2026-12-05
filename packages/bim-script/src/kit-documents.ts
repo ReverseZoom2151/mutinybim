@@ -88,6 +88,7 @@ import {
   type ViewportTitle,
   type VisualStyle,
 } from "@permitzip/bim-kernel";
+import { reviewRegisteredPdfDuplicates, type RegisteredPdfDuplicateInput } from "@permitzip/bim-kernel";
 import { openSchedule, scheduleV1ToV2, ScheduleDefinitionError, type ColumnValues, type RowSet } from "@permitzip/bim-kernel/schedules";
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
@@ -98,7 +99,7 @@ import {
   type FormatStandardNoteOptions,
 } from "./standard-notes";
 import { drafting, type DetailViewSpec } from "./kit-drafting";
-import { onWorking } from "./working";
+import { onWorking, onWorkingWithTouched } from "./working";
 
 /**
  * `documents`: sheets, views and schedules, each one of the
@@ -1161,6 +1162,12 @@ function resolveSheetElement(model: ModelState, sheetRef: string): Extract<Model
 }
 
 export const documents = {
+  reviewRegisteredPdfDuplicates(ctx: ScriptContext, input: RegisteredPdfDuplicateInput) {
+    return onWorkingWithTouched(ctx, "documents.reviewRegisteredPdfDuplicates", (model, touched) => {
+      if (touched.length) throw new ScriptRunError("Review possible duplicates against a saved revision before proposing any model edits.");
+      return reviewRegisteredPdfDuplicates(model, structuredClone(input));
+    });
+  },
   /** Creates the standard takeoff schedule, with the editor's quantity-only handoff. */
   takeoffSchedule(ctx: ScriptContext, input: { readonly name?: string; readonly id?: string } = {}): string {
     const viewId = input.id ?? ctx.id("takeoff");

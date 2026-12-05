@@ -57,7 +57,7 @@ export function samePdfRevisionAcrossPages(a: DrawingUnderlay, b: DrawingUnderla
     x.sourceDigest !== undefined && /^sha256:[a-f0-9]{64}$/.test(x.sourceDigest) && x.sourceDigest === y.sourceDigest;
 }
 
-function crossPageSection(underlay: DrawingUnderlay, row: ReferenceMeasurement): CrossPageReferenceAreaSection | string {
+export function crossPageSection(underlay: DrawingUnderlay, row: ReferenceMeasurement): CrossPageReferenceAreaSection | string {
   if (row.kind !== "area" || row.crossPageArea || row.review !== "accepted" || !underlay.calibration ||
       referenceMeasurementStatus(underlay, row, row.source.sourceDigest) !== "accepted" ||
       canonicalJson(underlay.calibration) !== canonicalJson(row.calibration)) return "Choose a current, accepted single-page area on each page.";
@@ -119,31 +119,10 @@ export function measureCrossSourceReferenceArea(
     return { mode, sections, gross: area(gross), excluded: area(excluded), net: area(summedNet) };
   }
 
-  const levelId = components[0]!.underlay.levelId;
-  if (!levelId || components.some(({ underlay }) => underlay.levelId !== levelId || underlay.calibration?.method !== "two_points"))
-    return "An aligned union needs two-point registration of every page on the same saved model level.";
-  if (!registration || registration.pages.length !== checked.length || !Number.isFinite(registration.toleranceMm) ||
-      registration.toleranceMm < 0 || registration.toleranceMm > 25)
-    return "Provide two shared model control points, corresponding points on every page, and a tolerance of up to 25 mm.";
-  const [a, b] = registration.modelAnchors;
-  const span = Math.hypot(a.x - b.x, a.y - b.y);
-  if (!Number.isFinite(span) || span <= Math.max(1, registration.toleranceMm * 4)) return "Pick two well-separated shared controls.";
-  const controls = new Map(registration.pages.map(({ underlayId, points }) => [underlayId, points]));
-  let worstResidual = 0;
-  for (const section of sections) {
-    const points = controls.get(section.underlayId);
-    if (!points || Math.hypot(points[0].x - points[1].x, points[0].y - points[1].y) <= 1e-9)
-      return "Every page needs two distinct corresponding points.";
-    for (const [i, point] of points.entries()) {
-      if (!Number.isFinite(point.x) || !Number.isFinite(point.y) || point.x < 0 || point.y < 0 ||
-          point.x > section.pageSize.x || point.y > section.pageSize.y) return "Keep both registered controls on their saved page.";
-      const observed = sourceToModel(section.calibration, point), required = registration.modelAnchors[i]!;
-      const residual = Math.hypot(observed.x - required.x, observed.y - required.y);
-      if (!Number.isFinite(residual) || residual > registration.toleranceMm)
-        return "At least one page misses the shared controls. Correct its placement before measuring an aligned union.";
-      worstResidual = Math.max(worstResidual, residual);
-    }
-  }
+  const registered = checkReferenceRegistration(components.map(({ underlay, measurement }) => ({
+    underlayId: underlay.id, levelId: underlay.levelId, calibration: measurement.calibration, pageSize: measurement.pageSize,
+  })), registration);
+  if (typeof registered === "string" || !registration) return typeof registered === "string" ? registered : "No shared controls were supplied.";
   const origin = sections[0].calibration.modelOrigin;
   const regions = checked.flatMap(({ calibration, regions }) => {
     const recentered = { ...calibration, modelOrigin: { x: calibration.modelOrigin.x - origin.x, y: calibration.modelOrigin.y - origin.y } };
@@ -156,8 +135,41 @@ export function measureCrossSourceReferenceArea(
   if (net > summedNet + Math.max(1e-10, summedNet * 1e-9)) return "The aligned union does not agree with the source areas.";
   return {
     mode, sections, gross: area(result.gross / 1e6), excluded: area((result.gross - result.net) / 1e6), net: area(net),
-    alignment: { levelId, registration, worstResidual: measure("length", worstResidual, "mm"), overlapRemoved: area(Math.max(0, summedNet - net)) },
+    alignment: { levelId: registered.levelId, registration, worstResidual: measure("length", registered.worstResidual, "mm"), overlapRemoved: area(Math.max(0, summedNet - net)) },
   };
+}
+
+/** Verify authored controls against saved placements without fitting a transform. */
+export function checkReferenceRegistration(pages: readonly {
+  readonly underlayId: string; readonly levelId: DrawingUnderlay["levelId"];
+  readonly calibration: CrossPageReferenceAreaSection["calibration"]; readonly pageSize: Vec2;
+}[], registration?: CrossSourceAreaRegistration) {
+  const levelId = pages[0]?.levelId;
+  if (!levelId || pages.some((page) => page.levelId !== levelId || page.calibration.method !== "two_points"))
+    return "Registration needs two-point placement of every page on the same saved model level.";
+  if (!registration || registration.pages.length !== pages.length || !Number.isFinite(registration.toleranceMm) ||
+      registration.toleranceMm < 0 || registration.toleranceMm > 25)
+    return "Provide two shared model control points, corresponding points on every page, and a tolerance of up to 25 mm.";
+  const [a, b] = registration.modelAnchors;
+  const span = Math.hypot(a.x - b.x, a.y - b.y);
+  if (!Number.isFinite(span) || span <= Math.max(1, registration.toleranceMm * 4)) return "Pick two well-separated shared controls.";
+  const controls = new Map(registration.pages.map(({ underlayId, points }) => [underlayId, points]));
+  let worstResidual = 0;
+  for (const section of pages) {
+    const points = controls.get(section.underlayId);
+    if (!points || Math.hypot(points[0].x - points[1].x, points[0].y - points[1].y) <= 1e-9)
+      return "Every page needs two distinct corresponding points.";
+    for (const [i, point] of points.entries()) {
+      if (!Number.isFinite(point.x) || !Number.isFinite(point.y) || point.x < 0 || point.y < 0 ||
+          point.x > section.pageSize.x || point.y > section.pageSize.y) return "Keep both registered controls on their saved page.";
+      const observed = sourceToModel(section.calibration, point), required = registration.modelAnchors[i]!;
+      const residual = Math.hypot(observed.x - required.x, observed.y - required.y);
+      if (!Number.isFinite(residual) || residual > registration.toleranceMm)
+        return "At least one page misses the shared controls. Correct its placement before comparing the pages.";
+      worstResidual = Math.max(worstResidual, residual);
+    }
+  }
+  return { levelId, worstResidual };
 }
 
 export function referencePagesMatch(
