@@ -12,6 +12,7 @@ import {
   querySurfaceElevation,
   START_INVERT_KEY,
   tagStylePreset,
+  takeoffScheduleDefinition,
   TILE_2FT_MM,
   TILE_4FT_MM,
   withUpgradePolicy,
@@ -678,6 +679,18 @@ function buildShowcase(modelId: string): ModelState {
     wall("w-l1-studio-div", "L1", W_MAIN, 0, W_MAIN, D_ALL, INT_T, H1, "type-wall-interior"),
     wall("w-l1-print-w", "L1", 47 * FT, 20.5 * FT, 47 * FT, D_ALL, INT_T, H1, "type-wall-interior"),
     wall("w-l1-print-s", "L1", 47 * FT, 20.5 * FT, W_ALL, 20.5 * FT, INT_T, H1, "type-wall-interior"),
+    // Isolated fixture for the Group assignment review plan. Enable
+    // Select: Locked, box all three walls, and review assigning them to
+    // Review target without changing the existing and new phases.
+    wall("group-review-eligible", "L1", 3900, 25800, 8200, 25800, 150, H1, "type-wall-interior"),
+    wall("group-review-locked", "L1", 3900, 27400, 8200, 27400, 150, H1, "type-wall-interior"),
+    wall("group-review-already", "L1", 3900, 29000, 8200, 29000, 150, H1, "type-wall-interior"),
+    { type: "create_group", groupId: "bulk-review-target", name: "Review target" },
+    { type: "create_group", groupId: "bulk-review-held", name: "Review held" },
+    { type: "assign_elements_to_group", groupId: "bulk-review-target", ids: ["group-review-already"] },
+    { type: "assign_elements_to_group", groupId: "bulk-review-held", ids: ["group-review-locked"] },
+    { type: "set_element_phases", ids: ["group-review-eligible"], phaseCreated: "phase-existing" },
+    { type: "lock_group", groupId: "bulk-review-held", locked: true },
     // Commercial toilet privacy partitions in Restroom 102
     wall("w-l1-stall-1", "L1", 5.75 * FT, Y_WET + 4 * IN, 5.75 * FT, 26.0 * FT, STALL_T, Math.round(6 * FT), "type-wall-stall"),
     wall("w-l1-stall-2", "L1", 9.25 * FT, Y_WET + 4 * IN, 9.25 * FT, 26.0 * FT, STALL_T, Math.round(6 * FT), "type-wall-stall"),
@@ -790,7 +803,7 @@ function buildShowcase(modelId: string): ModelState {
 
     // Level 1 Doors & Windows (ASHRAE 90.1-2019 CZ 4A thermal properties authored on exterior openings)
     ...opening("d-101", "L1", "w-l1-s-west", "door", 9 * FT, 6 * FT, 7.5 * FT, "D101", { "architecture.door_operation": "DOUBLE_DOOR_SINGLE_SWING", "host.side": -1, "architecture.thermal_transmittance": 2.95, "architecture.shgc": 0.34 }),
-    ...opening("d-102", "L1", "w-l1-core", "door", 6 * FT, 3 * FT, 7 * FT, "D102", { "architecture.door_operation": "SINGLE_SWING_LEFT", "host.side": -1 }),
+      ...opening("d-102", "L1", "w-l1-core", "door", 6 * FT, 3 * FT, 7 * FT, "D102", { "architecture.door_operation": "SINGLE_SWING_LEFT", "architecture.door_handing": "LHR", "host.side": -1 }),
     ...opening("d-103", "L1", "w-l1-core", "door", 25 * FT, 3 * FT, 7 * FT, "D103", { "architecture.door_operation": "SINGLE_SWING_LEFT", "host.side": -1 }),
     ...opening("d-104", "L1", "w-l1-studio-div", "door", 10.5 * FT, 3.5 * FT, 8 * FT, "D104", { "architecture.door_operation": "SINGLE_SWING_RIGHT", "host.side": -1 }),
     ...opening("d-105", "L1", "w-l1-n-main", "door", 1.8 * FT, 3.0 * FT, 8 * FT, "D105", { "architecture.door_operation": "SINGLE_SWING_LEFT", "host.side": 1, "architecture.thermal_transmittance": 1.98 }),
@@ -2297,6 +2310,7 @@ function buildShowcase(modelId: string): ModelState {
     { type: "place_part", partId: "os-b1", typeId: occ.id, levelId: "L1", position: pt(49.5 * FT, 11.5 * FT), offsetMm: CEILING_Z, mark: "OS-1", values: { switch_leg: "b", control_type: "low_voltage" } },
     { type: "place_part", partId: "sw-c1", typeId: sw1.id, levelId: "L1", position: pt(0, 0), host: { kind: "wall_face", elementId: "w-l1-core", stationMm: Math.round(8.2 * FT), side: 1 }, offsetMm: Math.round(44 * IN), mark: "SW-C1", values: { switch_leg: "c", control_type: "line_voltage" } },
     { type: "place_part", partId: "sw-d1", typeId: sw1.id, levelId: "L1", position: pt(0, 0), host: { kind: "wall_face", elementId: "w-l1-core", stationMm: Math.round(15.0 * FT), side: 1 }, offsetMm: Math.round(44 * IN), mark: "PC-1", values: { switch_leg: "d", control_type: "low_voltage" } },
+    { type: "place_part", partId: "sw-e1", typeId: swD.id, levelId: "L2", position: pt(0, 0), host: { kind: "wall_face", elementId: "w-l2-core", stationMm: Math.round(11.0 * FT), side: 1 }, offsetMm: Math.round(44 * IN), mark: "SW-E1", values: { switch_leg: "e", control_type: "0-10v" } },
 
     // ZERO-CLASH Coordinated Recessed LED Luminaires (277V from HP-1) — photometrically verified for IES normal & NFPA 101 egress!
     // Zone A — Reception & Break 103 architectural downlight grid (clear of col-l1-1 (26,14), SD-3/4, RG-2!)
@@ -2405,6 +2419,12 @@ function buildShowcase(modelId: string): ModelState {
       type: "set_element_values",
       elementIds: ["wp-1", "wp-2"],
       values: { "electrical.photometric_profile": "exterior_wall_pack_led", "electrical.emergency_mode": "battery_pack", "electrical.emergency_lumens": 1800, "electrical.egress_fixture": true, "electrical.lld": 0.9, "electrical.ldd": 0.9 },
+    },
+    // ASHRAE 90.1 / IECC controlled studio workstation receptacles bound to Zone B (OS-1) via pack electrical control parameters
+    {
+      type: "set_element_values",
+      elementIds: ["rec-110", "rec-111"],
+      values: { "electrical.switch_leg": "b", "electrical.control_type": "low_voltage" },
     },
     {
       type: "set_element_values",
@@ -2599,6 +2619,7 @@ function buildShowcase(modelId: string): ModelState {
 
     // ---- Architectural Views & Sheets (A-101 .. A-302) ----
     { type: "create_view", viewId: "view-plan-l1", name: "Level 1 — Floor Plan", viewType: "floor_plan", crop: { min: pt(-11 * FT, -11 * FT), max: pt(W_ALL + 11 * FT, D_ALL + 11 * FT) }, props: { level: "Level 1", scale: 48, viewTemplateId: "vt-arch-plan" } },
+    { type: "create_view", viewId: "view-bulk-group-review", name: "Group assignment review", viewType: "floor_plan", crop: { min: pt(3100, 24800), max: pt(9100, 30000) }, props: { level: "Level 1", scale: 24, viewTemplateId: "vt-arch-plan" } },
     { type: "create_view", viewId: "view-plan-l2", name: "Level 2 — Floor Plan", viewType: "floor_plan", crop: { min: pt(-4 * FT, -7 * FT), max: pt(W_ALL + 4 * FT, D_ALL + 4 * FT) }, props: { level: "Level 2", scale: 64, viewTemplateId: "vt-arch-plan" } },
     // Space occupancy tags on Level 1 & Level 2 Architectural Plans using `general.space_occupancy`
     { type: "add_drawing_item", itemId: "tag-sp-101-l1", ownerId: "view-plan-l1", shape: "tag", points: [pt(9.0 * FT, 8.0 * FT)], tag: { elementId: "sp-101", template: "fields", leader: false, mask: true, styleId: "tst-space-occupancy" } },
@@ -2638,6 +2659,19 @@ function buildShowcase(modelId: string): ModelState {
         discipline: "architecture",
         categoryOverrides: { pipe: { detailLevel: "fine" } },
         section: { start: pt(24 * FT, -4 * FT), end: pt(24 * FT, D_ALL + 4 * FT), depthMm: Math.round(22 * FT), direction: -1, referencingViewId: "view-plan-l1", showInDisciplines: ["architecture"] },
+      },
+    },
+    // A partial section: its cut line starts and ends inside the floor plate, and the slabs still draw for the stretch under it.
+    {
+      type: "create_view",
+      viewId: "view-sec-partial-west",
+      name: "Partial Section — West Bay",
+      viewType: "section",
+      crop: { min: pt(-2 * FT, -3 * FT), max: pt(24 * FT, 31 * FT) },
+      props: {
+        scale: 64,
+        discipline: "architecture",
+        section: { start: pt(6 * FT, 20 * FT), end: pt(28 * FT, 20 * FT), depthMm: Math.round(8 * FT), direction: 1, referencingViewId: "view-plan-l1", showInDisciplines: ["architecture"] },
       },
     },
     {
@@ -2717,7 +2751,11 @@ function buildShowcase(modelId: string): ModelState {
         },
       },
     },
-    { type: "create_view", viewId: "view-sched-doors", name: "Door Schedule", viewType: "schedule", props: { discipline: "architecture", scheduleV2: DOOR_SCHEDULE } },
+    { type: "create_view", viewId: "view-sched-doors", name: "Door Schedule", viewType: "schedule", props: { discipline: "architecture", scheduleV2: {
+      ...DOOR_SCHEDULE,
+      // The Architecture add-on's editable value, next to the read-only swing evidence.
+      columns: [...DOOR_SCHEDULE.columns, { id: "handing", kind: "field", path: "architecture.door_handing", heading: "HANDING" }],
+    } } },
     { type: "create_view", viewId: "view-sched-windows", name: "Window Schedule", viewType: "schedule", props: { discipline: "architecture", scheduleV2: WINDOW_SCHEDULE } },
     { type: "create_view", viewId: "view-sched-walls", name: "Wall Type Schedule", viewType: "schedule", props: { discipline: "architecture", scheduleV2: WALL_TYPES_SCHEDULE } },
 
@@ -2740,6 +2778,7 @@ function buildShowcase(modelId: string): ModelState {
     { type: "create_sheet", sheetId: "sheet-a201", number: "A-201", name: "BUILDING SECTIONS", discipline: "architecture", group: "Architectural", sortOrder: 201 },
     { type: "place_viewport", viewportId: "vp-sec-ew", sheetId: "sheet-a201", viewId: "view-sec-ew", center: { x: 390, y: 185 } },
     { type: "place_viewport", viewportId: "vp-sec-ns", sheetId: "sheet-a201", viewId: "view-sec-ns", center: { x: 390, y: 430 } },
+    { type: "place_viewport", viewportId: "vp-sec-partial-west", sheetId: "sheet-a201", viewId: "view-sec-partial-west", center: { x: 660, y: 430 } },
 
     { type: "create_sheet", sheetId: "sheet-a301", number: "A-301", name: "EXTERIOR ELEVATIONS — SOUTH & EAST", discipline: "architecture", group: "Architectural", sortOrder: 301 },
     { type: "place_viewport", viewportId: "vp-elev-south", sheetId: "sheet-a301", viewId: "view-elev-south", center: { x: 390, y: 185 } },
@@ -5523,5 +5562,8 @@ function buildShowcase(modelId: string): ModelState {
 
   const hero = m.elements["view-3d-hero"] as ViewElement | undefined;
   if (!hero) throw new Error("showcase: missing view-3d-hero");
+  const takeoff = takeoffScheduleDefinition();
+  // The discipline files the schedule in Showcase's browser; its rows still cover every trade.
+  m = runCmds(m, [{ type: "create_view", viewId: "view-quantity-handoff", name: takeoff.name, viewType: "schedule", props: { discipline: "architecture", scheduleV2: takeoff } }]);
   return m;
 }

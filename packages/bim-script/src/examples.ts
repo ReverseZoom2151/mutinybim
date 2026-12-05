@@ -4,15 +4,17 @@ export { KIT_EXAMPLE_SOURCES };
 
 /**
  * The showcase scripts in packages/bim-script/examples: whole jobs, written
- * against the public kit, each one bim_run_script → check → apply. People
- * copy them; agents start from them (bim_script_reference({ example })).
+ * against the public kit. People copy them and agents start from them
+ * (bim_script_reference({ example })).
  */
 export interface KitExample {
   /** The file name without .ts, and what `npm run example -- <name>` takes. */
   readonly name: string;
   readonly title: string;
-  /** What it builds, in plain words. */
+  /** What it does, in plain words. */
   readonly builds: string;
+  /** Model to load before running the example, when it needs existing elements. */
+  readonly fixture?: "showcase";
   readonly topics: readonly string[];
   readonly source: string;
 }
@@ -28,10 +30,28 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["currency", "exchange rate", "rounding", "approved cost", "evidence"],
   },
   {
+    name: "quantity-handoff",
+    title: "Quantity handoff with PDF reference evidence",
+    builds: "A model wall, a takeoff schedule and count, length and area from a synthetic calibrated PDF page. The length is reviewed and the other measurements stay pending.",
+    topics: ["quantities", "takeoff", "handoff", "PDF", "reference measurement", "review"],
+  },
+  {
+    name: "bulk-group-review",
+    title: "Bulk group review",
+    builds: "Draws three walls in different groups and previews the one eligible group assignment without applying it. One wall is locked, one is already in the target group, and the level is incompatible.",
+    topics: ["group", "selection", "bulk edit", "lock", "partial"],
+  },
+  {
     name: "small-office",
     title: "Small office",
     builds: "Two floors of a 40 x 30 ft office: exterior and interior walls, doors and windows, rooms found from the walls (open office, conference, office), and a plan of each floor on its own sheet.",
     topics: ["office", "walls", "rooms", "doors", "windows", "levels", "sheets", "floor plan", "architecture"],
+  },
+  {
+    name: "door-schedule-handing",
+    title: "Door schedule handing",
+    builds: "A synthetic door and editable Architecture handing field on A-103. Reads the field before and after a door hinge edit, or verifies D102 on the Showcase Door Schedule.",
+    topics: ["architecture", "door schedule", "handing", "add-on field", "sheets"],
   },
   {
     name: "rooftop-unit",
@@ -92,6 +112,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Sheet table graphics (keynotes, schedules & legends)",
     builds: "A mechanical sheet M-101 demonstrating unified SheetTableGraphics across Plan Reference Notes (hex key badges, column headers, groups, zebra striping), an equipment schedule, and a live model legend.",
     topics: ["table graphics", "keynotes", "plan reference notes", "keynote badge", "schedule", "legend", "borders", "zebra stripe", "sheets"],
+  },
+  {
+    name: "wall-junctions",
+    title: "Wall-to-roof junctions",
+    builds: "Demonstrates detecting an uncovered roof span on an explicitly roof-bound wall with checks.clashReport({ types: [\"junctions\"] }), then repairing and verifying 0 findings.",
+    topics: ["wall", "roof", "junctions", "surface binding", "coordination", "lint", "coverage"],
   },
 ];
 
