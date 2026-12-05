@@ -58,6 +58,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`documents.placeStandardNotes`](#documentsplacestandardnotes): Places a formatted, numbered standard general-notes block from the reusable library onto a sheet or view, with optional custom title, extra project-specific notes, or excluded starter note numbers.
 - [`documents.placeLegend`](#documentsplacelegend): Places a discipline-neutral, live, model-driven legend onto a sheet with configurable `discipline`, `includeSystems`, `includeRiseDrop` (auto-detects pipe/duct/conduit elbow up/down, tee up/down, and through-riser symbols, or accepts an explicit symbol list), `riseDropDetail` (`"auto" | "single_line" | "double_line"`), `includeParts`, `includeCategories`, `excludeCategories`, `showQuantities` (default false), `groupBy`, `sortBy`, `showDescriptions`, `lineSeparator`, `columns`, and `monochromeLines`.
 - [`documents.updateLegend`](#documentsupdatelegend): Updates an existing live legend block's filters (`discipline`, `includeSystems`, `includeRiseDrop`, `riseDropDetail`, `includeCategories`, `excludeCategories`), `showQuantities`, `groupBy`, `sortBy`, `showDescriptions`, `lineSeparator`, `columns`, or `monochromeLines` in place.
+- [`documents.applyReviewedLegend`](#documentsapplyreviewedlegend): Proposes explicit title and quantity settings for one live legend with accepted PDF evidence.
 - [`documents.placeCalcBlock`](#documentsplacecalcblock): Places a live calculation sheet table block (e.g. `water_pressure_loss` with `hunterCurve`/`supplyPsi`/`maxVelocityFps`/`maxFrictionPsi`, or `gas_sizing` with `useBuiltinFallback` and per-zone pressure breakdown) rendered identically in browser and PDF.
 - [`documents.updateCalcBlock`](#documentsupdatecalcblock): Updates a live calculation block's configurable options (e.g. `hunterCurve`, `supplyPsi`, `maxVelocityFps`, `maxFrictionPsi`, `useBuiltinFallback`) in place.
 - [`documents.placeChart`](#documentsplacechart): Places a live printable sheet chart (e.g. `plumbing.hunter_curve` for ASHRAE Modified Hunter's Curves with modeled WSFU/GPM operating points, or `plumbing.friction_loss_chart` for Hazen-Williams pipe friction loss with velocity-limit envelope) directly on a sheet.
@@ -1568,6 +1569,37 @@ export default defineScript({
     const sh = documents.sheet(ctx, { number: "P-001", name: "Legend" });
     const id = documents.placeLegend(ctx, sh, { x: units.mm(45), y: units.mm(245) }, { discipline: "plumbing" });
     documents.updateLegend(ctx, id, { includeRiseDrop: ["elbow_up", "elbow_down", "tee_up", "tee_down", "up_and_down"], riseDropDetail: "auto", showQuantities: true });
+  },
+});
+```
+
+</details>
+
+## documents.applyReviewedLegend
+
+Proposes explicit title and quantity settings for one live legend with accepted PDF evidence. Caller verifies the file bytes. The kernel checks the saved pin, and applying still needs approval.
+
+```ts
+applyReviewedLegend(ctx: ScriptContext, review: Omit<Extract<EditCommand, { type: 'edit_reviewed_legend' }>, 'type'>): void
+```
+
+Topics: reviewed legend
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { ids: ["legend-1", "sheet-1", "pdf-1"] },
+  parameters: {},
+  run(ctx) {
+    // Fill these IDs, digest and revision from the operator's verified review.
+    if (!ctx.model.find("legend-1") || !ctx.model.find("sheet-1") || !ctx.model.find("pdf-1")) {
+      ctx.report("Review required", "Open the saved model with the legend and the accepted PDF citation.");
+      return;
+    }
+    documents.applyReviewedLegend(ctx, { itemId: "legend-1", sheetId: "sheet-1", expectedModelId: "project-1", expectedRevision: 17, underlayId: "pdf-1", citationId: "mark-1", sourceDigest: "sha256:" + "a".repeat(64), title: "COORDINATION LEGEND", showQuantities: true });
   },
 });
 ```

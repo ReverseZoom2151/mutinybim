@@ -1,8 +1,9 @@
 /** @jest-environment jsdom */
+import '@testing-library/jest-dom'
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import { MutinyThemeProvider, useMutinyPortalContainer } from '@permitzip/bim-ui'
 import {
-  DEFAULT_SETTINGS, asElementId, asRevision, canonicalJson, planCommit, type DrawingUnderlay, type ModelState,
+  DEFAULT_SETTINGS, asElementId, asRevision, canonicalJson, executeCommand, planCommit, type DrawingItem, type DrawingUnderlay, type ModelState, type Sheet,
   type ReferenceMeasurement, type ScheduleDefinitionV2, type ViewElement,
 } from '@permitzip/bim-kernel'
 import { PortalContainerProvider } from '../src/ui/overlay-boundary'
@@ -10,6 +11,7 @@ import { EditorHostProvider } from '../src/host'
 import { createLocalEditorHost, jsonAnswer } from '../src/host/local'
 import { QuantityHandoffButton } from '../src/editor/schedules/QuantityHandoff'
 import { previewCitedScheduleHeading } from '../src/editor/schedules/cited-schedule-heading'
+import { previewCitedLegend } from '../src/editor/schedules/cited-legend'
 import type { SubmitCommand } from '../src/editor/views-sheets/types'
 
 const source = { ref: 'reviewed', page: 2, name: 'Coordination plan.pdf', provider: 'local', format: 'pdf', sourceDigest: `sha256:${'a'.repeat(64)}` } as const
@@ -25,7 +27,11 @@ const definition: ScheduleDefinitionV2 = { name: 'Wall takeoff', source: { kind:
   presentation: { kind: 'list' }, filters: [], sort: [], groups: [], grandTotals: false, itemize: true, display: { textSizeMm: 2.5, emptyText: 'None' } }
 const view: ViewElement = { id: asElementId('v'), kind: 'view', viewType: 'schedule', version: 1, authoredRev: {}, name: 'Wall takeoff',
   cropMin: { x: 0, y: 0 }, cropMax: { x: 1, y: 1 }, props: { scheduleV2: definition } }
-const model: ModelState = { modelId: 'demo', revision: asRevision(8), elements: { v: view, u: drawing }, connections: [], settings: DEFAULT_SETTINGS }
+const partition = { level: 'level', discipline: 'architecture', zone: 'documents' } as const
+const sheet: Sheet = { id: asElementId('s'), version: 1, authoredRev: {}, kind: 'sheet', number: 'A101', title: 'Coordination', viewIds: [], partition }
+const legend: DrawingItem = { id: asElementId('lg'), version: 1, authoredRev: {}, kind: 'drawing_item', ownerId: sheet.id, shape: 'field_block',
+  partition, points: [{ x: 30, y: 120 }], block: { title: 'Original legend', template: 'Original legend', table: { kind: 'legend', showQuantities: false, groupBy: 'category' } } }
+const model: ModelState = { modelId: 'demo', revision: asRevision(8), elements: { v: view, u: drawing, s: sheet, lg: legend }, connections: [], settings: DEFAULT_SETTINGS }
 const previousFetch = globalThis.fetch
 Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: () => 'blob:verified' })
 Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: () => undefined })
@@ -138,6 +144,87 @@ it('disables applying a preview after the displayed model revision changes', asy
   expect((panel.getByRole('button', { name: 'Approve heading change' }) as HTMLButtonElement).disabled).toBe(true)
   expect(submit).not.toHaveBeenCalled()
   expect(head().elements.v).toBe(view)
+})
+
+async function reviewLegend() {
+  fireEvent.click(await screen.findByRole('button', { name: 'Propose live legend change' }))
+  const panel = within(screen.getByRole('region', { name: 'PDF-cited live legend proposal' }))
+  expect(panel.getByRole('button', { name: 'Preview legend change' })).toBeDisabled()
+  fireEvent.change(panel.getByLabelText('Saved live legend'), { target: { value: 'lg' } })
+  expect(panel.getByLabelText('Proposed legend title')).toHaveValue('Original legend')
+  fireEvent.change(panel.getByLabelText('Proposed legend title'), { target: { value: 'Reviewed legend' } })
+  fireEvent.change(panel.getByLabelText('Legend quantities'), { target: { value: 'show' } })
+  fireEvent.click(panel.getByRole('button', { name: 'Preview legend change' }))
+  expect(within(panel.getByRole('region', { name: 'Before' })).getByText('ORIGINAL LEGEND')).toBeTruthy()
+  expect(within(panel.getByRole('region', { name: 'After' })).getByText('REVIEWED LEGEND')).toBeTruthy()
+  expect(panel.getByText('Quantities shown')).toBeTruthy()
+  expect(panel.getByText(/A101 · Coordination · lg · Rev 8/)).toBeTruthy()
+  return panel
+}
+
+it.each(['light', 'dark'] as const)('sends one native live legend edit after the exact citation is rechecked in %s', async (theme) => {
+  const { submit, head, reads } = show(theme)
+  expect(screen.getByTestId('proposal-theme')).toHaveAttribute('data-mutiny-scheme', theme)
+  const panel = await reviewLegend()
+  expect(head()).toBe(model)
+  expect(submit).not.toHaveBeenCalled()
+  const before = reads.mock.calls.length
+  fireEvent.click(panel.getByRole('button', { name: 'Approve legend change' }))
+  expect(await panel.findByText(/Legend change sent for saving/)).toBeTruthy()
+  expect(reads.mock.calls.length - before).toBe(2)
+  expect(submit).toHaveBeenCalledTimes(1)
+  expect(submit).toHaveBeenCalledWith(
+    { type: 'edit_reviewed_legend', itemId: 'lg', sheetId: 's', expectedModelId: 'demo', expectedRevision: 8,
+      underlayId: 'u', citationId: 'm', sourceDigest: source.sourceDigest, title: 'Reviewed legend', showQuantities: true },
+    'Change reviewed live legend',
+  )
+  expect(head().revision).toBe(9)
+  expect(head().elements.lg).toMatchObject({ block: {
+    title: 'Reviewed legend', template: 'Reviewed legend', table: { kind: 'legend', showQuantities: true, groupBy: 'category' },
+  }, points: legend.points })
+  expect(head().elements.s).toBe(sheet)
+  expect(head().elements.u).toBe(drawing)
+  expect(head().elements.v).toBe(view)
+})
+
+it('makes no write when a legend preview is dismissed or its source bytes change', async () => {
+  const { submit, head, invalidate } = show('light')
+  const first = await reviewLegend()
+  fireEvent.click(first.getByRole('button', { name: 'Dismiss legend proposal' }))
+  expect(submit).not.toHaveBeenCalled()
+  const next = await reviewLegend()
+  invalidate()
+  fireEvent.click(next.getByRole('button', { name: 'Approve legend change' }))
+  expect(await next.findByText(/Source not verified. Nothing was sent/)).toBeTruthy()
+  expect(submit).not.toHaveBeenCalled()
+  expect(head()).toBe(model)
+})
+
+it('blocks a stale legend proposal both during asynchronous source recheck and at the kernel', async () => {
+  const { submit, head, changeOnVerify } = show('dark')
+  const result = previewCitedLegend(model, 'u', row, 'lg', 'Reviewed legend', true)
+  if (typeof result === 'string') throw new Error(result)
+  const panel = await reviewLegend()
+  changeOnVerify()
+  fireEvent.click(panel.getByRole('button', { name: 'Approve legend change' }))
+  expect(await panel.findByText(/The saved model or citation changed.*Nothing was sent/)).toBeTruthy()
+  expect(submit).not.toHaveBeenCalled()
+  expect(head().elements.lg).toBe(legend)
+  expect(executeCommand(head(), result.command)).toMatchObject({ ok: false, error: { code: 'stale_base' } })
+  expect(executeCommand({ ...model, modelId: 'other' }, result.command)).toMatchObject({ ok: false, error: { code: 'stale_base' } })
+})
+
+it('rejects a stale page, omitted citation, wrong sheet and unchanged legend even at the command boundary', () => {
+  const newer = { ...model, elements: { ...model.elements, u: { ...drawing, source: { ...source, page: 1 } } } }
+  const omitted = { ...model, elements: { ...model.elements, u: { ...drawing, referenceMeasurements: [{ ...row, review: 'omitted' as const }] } } }
+  const result = previewCitedLegend(model, 'u', row, 'lg', 'Reviewed legend', true)
+  if (typeof result === 'string') throw new Error(result)
+  expect(previewCitedLegend(newer, 'u', row, 'lg', 'New title', true)).toMatch(/Save and verify/)
+  expect(previewCitedScheduleHeading(newer, 'v', 'u', row, 'mark', 'Changed')).toMatch(/exact accepted citation/)
+  for (const blocked of [newer, omitted]) expect(executeCommand(blocked, result.command)).toMatchObject({ ok: false })
+  expect(executeCommand(model, { ...result.command, sheetId: 'v' })).toMatchObject({ ok: false, error: { code: 'wrong_kind' } })
+  expect(executeCommand(model, { ...result.command, title: 'ORIGINAL LEGEND', showQuantities: false })).toMatchObject({ ok: false })
+  expect(model.elements.lg).toBe(legend)
 })
 
 it('does not plan a change from an unsaved review, unknown column, unchanged value or form', () => {
