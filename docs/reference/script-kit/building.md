@@ -133,7 +133,7 @@ export default defineScript({
 
 ## building.floorRoomCoverage
 
-Read-only plan evidence for one flat slab and 1 to 64 explicitly named rooms or spaces. Edges must follow the model's X and Y axes. Concave outlines and separate slab openings are included, up to 512 total corners. Room openings, diagonal edges and slopes are not checked. Set reads.levels to true and add the slab and room IDs to reads.ids, or create them in the script. Reports unclaimed and overlapping area on the solid slab and up to 64 rectangles per result, without judging whether overlaps are intentional. An unread, unsupported or open room leaves coverage not checked. For large reads, report the area totals separately from the sample rectangles.
+Read-only plan evidence for one flat slab and 1 to 64 explicitly named rooms or spaces. Straight edges may be diagonal. Concave outlines and separate slab openings are included, up to 512 total corners. Room openings, slopes and selections with too many edge crossings are not checked. Set reads.levels to true and add the slab and room IDs to reads.ids, or create them in the script. Reports unclaimed and overlapping area on the solid slab without judging whether overlaps are intentional. Region counts include every sweep cell. The report samples up to 64 rectangles per result for axis-aligned plans, or 24 cells with outlines for diagonal plans. For those cells min and max are bounds, not the shape. An unread, unsupported or open room leaves coverage not checked. For large reads, report area totals separately from the sample regions.
 
 ```ts
 floorRoomCoverage(ctx: ScriptContext, slabId: string, roomIds: readonly string[]): FloorRoomCoverage
@@ -151,13 +151,12 @@ export default defineScript({
   parameters: {},
   run(ctx) {
     const level = building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
-    const rect = (x0: number, x1: number) => [{ x: units.mm(x0), y: units.mm(0) }, { x: units.mm(x1), y: units.mm(0) }, { x: units.mm(x1), y: units.mm(2000) }, { x: units.mm(x0), y: units.mm(2000) }];
-    const opening = [{ x: units.mm(4500), y: units.mm(500) }, { x: units.mm(5500), y: units.mm(500) }, { x: units.mm(5500), y: units.mm(1500) }, { x: units.mm(4500), y: units.mm(1500) }];
-    const floor = building.floor(ctx, { level, points: rect(0, 10000), holes: [opening], thickness: units.mm(200) });
-    const a = building.room(ctx, { level, name: "Office", number: "101", outline: rect(0, 6000) });
-    const b = building.room(ctx, { level, name: "Library", number: "102", outline: rect(4000, 8000) });
+    const p = (x: number, y: number) => ({ x: units.mm(x), y: units.mm(y) });
+    const floor = building.floor(ctx, { level, points: [p(0, 0), p(10000, 0), p(10000, 10000), p(0, 10000)], thickness: units.mm(200) });
+    const a = building.room(ctx, { level, name: "Office", number: "101", outline: [p(0, 0), p(10000, 0), p(10000, 10000)] });
+    const b = building.room(ctx, { level, name: "Library", number: "102", outline: [p(0, 0), p(10000, 0), p(0, 10000)] });
     const coverage = building.floorRoomCoverage(ctx, floor, [a, b]);
-    // The 1 m² opening is not solid slab. The result is 4 m² unclaimed and 3 m² claimed by both rooms.
+    // Each triangle claims 50 m². They share 25 m² and leave 25 m² unclaimed.
     ctx.report("Floor coverage for the supplied rooms", coverage);
   },
 });

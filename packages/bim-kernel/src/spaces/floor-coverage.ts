@@ -2,11 +2,13 @@ import { measure, type Measure } from "@permitzip/bim-units";
 import { areaHolesProblem, areaOutlineProblem } from "../placement/area-holes";
 import { areaOf } from "../placement/geometric-math";
 import type { BimElement, Level, Vec2 } from "../types";
+import { visitDiagonalCoverage, type CoverageRing } from "./floor-coverage-diagonal";
 import { boxOf, type Box } from "./space-geometry";
 
 const MAX_ROOMS = 64;
 const MAX_VERTICES = 512;
 const MAX_REGIONS_PER_KIND = 64;
+const MAX_DIAGONAL_REGIONS_PER_KIND = 24;
 const area = (mm2: number): Measure => measure("area", mm2, "mm2");
 const point = (x: number, y: number) => ({ x: measure("length", x, "mm"), y: measure("length", y, "mm") });
 
@@ -21,11 +23,13 @@ export interface FloorRoomCoverageRegion {
   readonly max: { readonly x: Measure; readonly y: Measure };
   readonly area: Measure;
   readonly roomIds: readonly string[];
+  /** True cell outline for diagonal sweeps. Min and max are its bounds. */
+  readonly outline?: readonly { readonly x: Measure; readonly y: Measure }[];
 }
 
 export interface FloorRoomCoverageAreas {
   readonly area: Measure;
-  /** Exact number of sweep rectangles, even if only some fit in the report. */
+  /** Exact number of sweep cells, even if only some fit in the report. */
   readonly regionCount: number;
   readonly regions: readonly FloorRoomCoverageRegion[];
 }
@@ -45,16 +49,22 @@ export type FloorRoomCoverage =
       readonly overlap: FloorRoomCoverageAreas;
     };
 
-/** No snapping: any diagonal, including one almost parallel to an axis, is out of this proof. */
-function orthogonalRing(outline: readonly Vec2[]): readonly Vec2[] | undefined {
+function straightRing(outline: readonly Vec2[]): readonly Vec2[] | undefined {
   const first = outline[0], last = outline[outline.length - 1];
   if (!first || !last) return;
   const ring = first.x === last.x && first.y === last.y ? outline.slice(0, -1) : outline;
-  if (ring.length < 4 || !ring.every((p, i) => {
+  if (ring.length < 3 || !ring.every((p, i) => {
     const next = ring[(i + 1) % ring.length]!;
-    return Number.isFinite(p.x) && Number.isFinite(p.y) && ((p.x === next.x) !== (p.y === next.y));
+    return Number.isFinite(p.x) && Number.isFinite(p.y) && (p.x !== next.x || p.y !== next.y);
   })) return;
   return ring;
+}
+
+function isOrthogonal({ points }: CoverageRing): boolean {
+  return points.every((p, i) => {
+    const q = points[(i + 1) % points.length]!;
+    return p.x === q.x || p.y === q.y;
+  });
 }
 
 /** Use the native area checks close to their origin to avoid unrelated eastings spoiling small areas. */
@@ -129,8 +139,38 @@ function regionsOf(floor: Box, edges: readonly StripEdge[]) {
   return { checked, coveredMm2, unclaimedMm2, overlapMm2, unclaimedCount, overlapCount, unclaimed, overlap };
 }
 
+function diagonalRegionsOf(rings: readonly CoverageRing[]) {
+  const unclaimed: FloorRoomCoverageRegion[] = [], overlap: FloorRoomCoverageRegion[] = [];
+  const checked = new Set<string>();
+  let unclaimedMm2 = 0, overlapMm2 = 0, coveredMm2 = 0, unclaimedCount = 0, overlapCount = 0;
+  const problem = visitDiagonalCoverage(rings, (mm2, active, region) => {
+    const sample = (target: FloorRoomCoverageRegion[]) => {
+      if (target.length >= MAX_DIAGONAL_REGIONS_PER_KIND) return;
+      const { box, outline } = region();
+      target.push({
+        min: point(box.minX, box.minY), max: point(box.maxX, box.maxY), area: area(mm2), roomIds: [...active].sort(),
+        outline: outline.map(({ x, y }) => point(x, y)),
+      });
+    };
+    if (active.size === 0) {
+      unclaimedCount++;
+      unclaimedMm2 += mm2;
+      sample(unclaimed);
+    } else {
+      for (const id of active) checked.add(id);
+      coveredMm2 += mm2;
+      if (active.size > 1) {
+        overlapCount++;
+        overlapMm2 += mm2;
+        sample(overlap);
+      }
+    }
+  });
+  return { problem, result: { checked, coveredMm2, unclaimedMm2, overlapMm2, unclaimedCount, overlapCount, unclaimed, overlap } };
+}
+
 /**
- * Plan evidence for a flat slab with axis-aligned edges and explicitly named rooms.
+ * Plan evidence for a flat, straight-edged slab and explicitly named, straight-edged rooms.
  * The supplied lookup can be a model slice. Never search for other rooms.
  * A missing or unreadable room makes the answer unknown, not zero. Areas are
  * union areas within the slab's solid footprint, not per-pair sums, and do not imply a clash.
@@ -161,12 +201,12 @@ export function floorRoomCoverage(find: (id: string) => BimElement | undefined, 
   const rawHoles = placement?.holes ?? [];
   let vertices = rawFloor.length + rawHoles.reduce((n, ring) => n + ring.length, 0);
   if (vertices > MAX_VERTICES) return tooManyVertices();
-  const floorOutline = orthogonalRing(rawFloor);
-  if (!floorOutline) return notChecked("The slab needs a simple outline with every edge on an X or Y axis.");
+  const floorOutline = straightRing(rawFloor);
+  if (!floorOutline) return notChecked("The slab needs a simple outline with straight edges.");
   const holes: (readonly Vec2[])[] = [];
   for (const rawHole of rawHoles) {
-    const hole = orthogonalRing(rawHole);
-    if (!hole) return notChecked("Every slab opening needs a simple outline with its edges on X or Y axes.");
+    const hole = straightRing(rawHole);
+    if (!hole) return notChecked("Every slab opening needs a simple outline with straight edges.");
     holes.push(hole);
   }
   const localOutline = nearOrigin(floorOutline);
@@ -176,7 +216,7 @@ export function floorRoomCoverage(find: (id: string) => BimElement | undefined, 
   const { planAreaMm2 } = areaOf({ outline: localOutline, holes: localHoles });
   if (!(planAreaMm2 > 0) || !Number.isFinite(planAreaMm2)) return notChecked("The slab does not have a readable positive net plan area.");
   const floorBox = boxOf(floorOutline);
-  const edges = [floorOutline, ...holes].flatMap((ring) => stripEdges(ring));
+  const rings: CoverageRing[] = [floorOutline, ...holes].map((points) => ({ points }));
 
   const candidates: string[] = [];
   const skip = (roomId: string, code: FloorRoomCoverageExclusion["code"], reason: string) => excluded.push({ roomId, code, reason });
@@ -212,21 +252,24 @@ export function floorRoomCoverage(find: (id: string) => BimElement | undefined, 
     const outline = room.kind === "room" ? roomPlacement?.outline ?? room.outline : bounds?.kind === "outline" || bounds?.kind === "bounded" ? bounds.outline : undefined;
     vertices += outline?.length ?? 0;
     if (vertices > MAX_VERTICES) return tooManyVertices();
-    const shape = outline && orthogonalRing(outline);
+    const shape = outline && straightRing(outline);
     if (!shape || areaOutlineProblem(nearOrigin(shape))) {
-      skip(id, "unsupported", "This read needs the room's own simple outline with edges on X or Y axes.");
+      skip(id, "unsupported", "This read needs the room's own simple outline with straight edges.");
       continue;
     }
     candidates.push(id);
-    if (intersects(floorBox, boxOf(shape))) edges.push(...stripEdges(shape, id));
+    if (intersects(floorBox, boxOf(shape))) rings.push({ points: shape, roomId: id });
   }
   if (excluded.some(({ code }) => code !== "other_level" && code !== "outside")) {
     return notChecked("Some supplied room outlines could not be checked. Coverage is unknown.");
   }
-  const result = regionsOf(floorBox, edges);
+  const diagonal = rings.every(isOrthogonal) ? undefined : diagonalRegionsOf(rings);
+  if (diagonal?.problem === "complex") return notChecked("The supplied outlines cross too many times to check together. Read a smaller room selection.");
+  if (diagonal?.problem === "unreadable") return notChecked("The diagonal plan could not be measured from these stored coordinates.");
+  const result = diagonal ? diagonal.result : regionsOf(floorBox, rings.flatMap(({ points, roomId }) => stripEdges(points, roomId)));
   // Both calculations use the original edges. Allow only accumulated floating point roundoff.
   const roundoff = planAreaMm2 * Number.EPSILON * MAX_VERTICES * MAX_VERTICES;
-  if (!result || Math.abs(result.coveredMm2 + result.unclaimedMm2 - planAreaMm2) > roundoff) {
+  if (!result || !Number.isFinite(result.coveredMm2 + result.unclaimedMm2) || Math.abs(result.coveredMm2 + result.unclaimedMm2 - planAreaMm2) > roundoff) {
     return notChecked("The slab area could not be reconciled with its plan regions. Check the stored slab outline and openings.");
   }
   for (const id of candidates) if (!result.checked.has(id)) skip(id, "outside", "No positive area of this room lies on the solid slab.");
