@@ -787,7 +787,10 @@ export default defineScript({
   parameters: {},
   run(ctx) {
     const [site, surface] = civil.siteEvidencePins(ctx, ["site", "gs-proposed-pad"]);
-    if (!site || !surface) throw new Error("Read the site and proposed surface first.");
+    if (!site || !surface) {
+      ctx.report("Pinned elevation", { state: "unresolved", reason: "Read the site and proposed surface first." });
+      return;
+    }
     ctx.report("Pinned elevation", civil.siteConstraints(ctx, { site, datum: "NAVD88", rules: [{ id: "pad", basis: "Reviewed site criteria rev 1", kind: "elevation", surface, at: { x: units.ft(40), y: units.ft(50) }, minimum: units.ft(99), maximum: units.ft(102) }] }));
   },
 });
