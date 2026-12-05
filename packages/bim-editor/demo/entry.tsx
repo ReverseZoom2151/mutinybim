@@ -20,6 +20,7 @@ import { nativeSignIn, readNativeCallback } from './native-signin'
 import { nativeRevocation, NativeSignedOut } from './native-signout'
 import { createDemoFirmParts } from './local-firm-parts'
 import { createDemoDrawingSets } from './local-drawing-sets'
+import { createDemoReferenceUnderlays } from './quantity-reference'
 
 const THEME: MutinyThemeOverrides = {
   brand: { logoUrl: '/assets/bim-ui/mutiny-logo.png', iconUrl: '/assets/bim-ui/mutiny-icon.svg' },
@@ -80,6 +81,7 @@ function render(config: Exclude<DemoConfig, { authority: 'native' }>, nativeMemb
   const displayName = external?.displayName ?? userName
   const firmParts = config.authority === 'in-process' && config.firmPartsId
     ? createDemoFirmParts(config.firmPartsId, userName, () => window.localStorage) : undefined
+  const referenceUnderlays = config.authority === 'in-process' && projectId === 'showcase-demo' ? createDemoReferenceUnderlays() : undefined
   const host = createLocalEditorHost({
     nativeMembership,
     authorityUrl: external?.authorityUrl ?? `${window.location.protocol === 'https:' ? 'wss' : 'ws'}://${window.location.host}/sync`,
@@ -87,7 +89,7 @@ function render(config: Exclude<DemoConfig, { authority: 'native' }>, nativeMemb
     displayName,
     firmParts,
     drawingSets: config.authority === 'in-process' && config.drawingSets ? createDemoDrawingSets(displayName) : undefined,
-    ...(config.authority === 'in-process' && config.pinnedDrawings ? { underlays: createDemoPinnedDrawings() } : {}),
+    underlays: config.authority === 'in-process' && config.pinnedDrawings ? createDemoPinnedDrawings(referenceUnderlays) : referenceUnderlays,
     ...(external ? { token: external.token, requireWriteGrant: external.requireWriteGrant } : {}),
     connectHint: 'Connect your own AI to this model with the tool server (docs/CONNECT-AN-AGENT.md).',
   })
