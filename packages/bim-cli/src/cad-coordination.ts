@@ -322,8 +322,7 @@ async function nativeProposal(io: Io, project: CoordinationProject, get: (name: 
     const shape = shapeAliases.get(row.section.shape);
     return shape ? { ...row, section: { ...row.section, shape } } : row;
   }) } : mapping;
-  const proposal = proposeNativeDrawing(project.model, exact.receipt, exact.coordinates, normalized);
-  return { ...proposal, id: `native-drawing:${digest([proposal.id, mapping])}` };
+  return proposeNativeDrawing(project.model, exact.receipt, exact.coordinates, normalized);
 }
 
 function checkedTargets(value: unknown): TargetSpec[] {
