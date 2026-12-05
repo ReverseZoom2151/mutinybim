@@ -24,6 +24,13 @@ export const KIT_EXAMPLES_PATH = "packages/bim-script/examples";
 
 const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
+    name: "power-scenario",
+    title: "Power scenario",
+    builds: "Reviews AC/DC interfaces, a native load and a separately named monthly energy scenario.",
+    fixture: "showcase",
+    topics: ["PV", "storage", "generator", "energy", "backup"],
+  },
+  {
     name: "quantity-handoff",
     title: "Quantity handoff with PDF reference evidence",
     builds: "A model wall, a takeoff schedule and count, length and area from a synthetic calibrated PDF page. The length is reviewed and the other measurements stay pending.",
