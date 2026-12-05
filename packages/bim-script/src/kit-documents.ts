@@ -10,6 +10,7 @@ import {
   boxAroundAabb,
   boxForRegion,
   buildDeliverableMatrix,
+  buildPhaseReadiness,
   buildSheetSceneFor,
   buildViewScene,
   builtinFormTemplate,
@@ -72,6 +73,9 @@ import {
   type LookFrom,
   type ModelState,
   type OneLineSpec,
+  type PhaseReadinessEvidence,
+  type PhaseReadinessPlan,
+  type PhaseReadinessReport,
   type ProfileBandRow,
   type ProfileCrossingMarker,
   type ProfileRunSegment,
@@ -104,6 +108,8 @@ import {
 } from "@permitzip/bim-kernel";
 export type { DeliverableArtifact, DeliverableEvidence, DeliverableKind, DeliverableMatrix, DeliverableReceipt, DeliverableRequirement,
   DeliverableReview, DeliverableRow, DeliverableScope, DeliverableStatus, DeliverableTarget, DeliverableTemplate, IssuedDeliverableSheetManifest } from "@permitzip/bim-kernel";
+export type { PhaseBlocker, PhaseFreezeReceipt, PhaseHandoffReceipt, PhaseParty, PhaseReadinessEvidence, PhaseReadinessPlan,
+  PhaseReadinessReport, PhaseReadinessRow, ReadinessPhase } from "@permitzip/bim-kernel";
 import { openSchedule, scheduleV1ToV2, ScheduleDefinitionError, type ColumnValues, type RowSet } from "@permitzip/bim-kernel/schedules";
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
@@ -1312,6 +1318,14 @@ export const documents = {
   /** Show the declared checklist, not a permission to issue. Scripts cannot supply verified approvals. */
   deliverableMatrix(ctx: ScriptContext, template: DeliverableTemplate, evidence: DeliverableEvidence = {}): DeliverableMatrix {
     return onWorking(ctx, "documents.deliverableMatrix", (model) => buildDeliverableMatrix(model, template, evidence));
+  },
+
+  /** Explain what blocks each phase, without changing, issuing or sharing a model. */
+  phaseReadiness(ctx: ScriptContext, args: { readonly template: DeliverableTemplate; readonly plan: PhaseReadinessPlan;
+    readonly deliveries?: DeliverableEvidence; readonly readiness?: PhaseReadinessEvidence }): PhaseReadinessReport {
+    return onWorking(ctx, "documents.phaseReadiness", (model) => buildPhaseReadiness(
+      buildDeliverableMatrix(model, args.template, args.deliveries), args.plan, args.readiness,
+    ));
   },
 
   /** Reuse one exact issued sheet in a review matrix without interpreting issue metadata as a signature. */
