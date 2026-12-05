@@ -69,6 +69,8 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`documents.exportModel`](#documentsexportmodel): Queues a high-detail 3D or BIM file export (`glb` glTF 2.0 binary with PBR materials, `obj` Wavefront OBJ, `stl` Binary STL, `ifc`, or any add-on export target) for the whole model, a single level (by id or name), or specific elements/parts/part types (by id or mark).
 - [`documents.reviewDrawingBasis`](#documentsreviewdrawingbasis): Review shared-coordinate control residuals for one exact drawing receipt.
 - [`documents.reviewDrawingChange`](#documentsreviewdrawingchange): Compare two exact aligned drawing inputs and report changed vectors, affected native references and coverage.
+- [`documents.responsibilityProposal`](#documentsresponsibilityproposal): Proposes four role claims and expected deliverables for one pinned native zone and interface.
+- [`documents.responsibilityMatrix`](#documentsresponsibilitymatrix): Shows accepted assignments, proposed assignments, unresolved candidates and missing or received deliverables from current register evidence.
 - [`documents.penetrationRequest`](#documentspenetrationrequest): Drafts a provisional opening from the working model with a pinned host, equipment and named inlet, explicitly requested size, position, tolerance, owners and provenance.
 - [`documents.coordinatedOpenings`](#documentscoordinatedopenings): Reports current accepted openings from a supplied coordination register and its current exact inputs.
 - [`documents.coordinationRegisterImpact`](#documentscoordinationregisterimpact): Preview proposed source evidence against a coordination register.
@@ -1863,6 +1865,106 @@ export default defineScript({
     const pair = JSON.parse("null");
     ctx.report("Drawing changes", pair ? documents.reviewDrawingChange(pair.before, pair.after, { gridMm: 0.1 }) : { status: "needs input" });
     ctx.label("Inspect drawing changes without applying a replacement");
+  },
+});
+```
+
+</details>
+
+## documents.responsibilityProposal
+
+Proposes four role claims and expected deliverables for one pinned native zone and interface. Uses the shared coordination register. Does not resolve claims or approve anyone.
+
+```ts
+responsibilityProposal(ctx: ScriptContext, input: ResponsibilityProposalSpec): ResponsibilityDraft
+```
+
+Topics: coordination, responsibility, supplier, customer, zone, deliverables
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+import { building, defineScript, documents, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const level = building.level(ctx, { name: "Sample interface level", elevation: units.mm(0) });
+    const mm = units.mm;
+    const contact = building.wall(ctx, { level, from: { x: mm(500), y: mm(1000) }, to: { x: mm(2500), y: mm(1000) },
+      height: mm(2700), thickness: mm(200) });
+    const zone = ctx.id("interface-zone");
+    ctx.edit({ type: "create_zone", zoneId: zone, name: "Sample foundation interface", purpose: "structural_load_area",
+      outline: { levelId: level, outline: [{x:0,y:0},{x:4000,y:0},{x:4000,y:2500},{x:0,y:2500}] } });
+    const draft = documents.responsibilityProposal(ctx, { item: { kind: "finding", id: "sample-foundation", title: "Foundation interface responsibility",
+      ownerId: "coordination-lead", discipline: "structural" }, subjectIds: [contact], zoneId: zone, levelId: level, lineageId: "main",
+      at: { x: mm(1000), y: mm(1000), z: mm(0) },
+      scope: {
+        parties: [{ id: "supplier", name: "Sample supplier" }, { id: "customer", name: "Sample customer" }],
+        claims: [{ role: "supply", state: "unresolved", candidates: ["supplier", "customer"], note: "The scope lists both parties but assigns neither." },
+          { role: "design", state: "named", partyId: "customer", note: "Proposed for discipline review." },
+          { role: "install", state: "unresolved", candidates: ["customer"], note: "No order authorizes installation." },
+          { role: "verify", state: "unresolved", candidates: [], note: "An independent verifier has not been nominated." }],
+        deliverables: [{ id: "support-reactions", name: "Equipment support reactions", role: "design", state: "missing" }],
+      },
+    });
+    ctx.report("Register item for review", draft);
+    ctx.report("Responsibility matrix", documents.responsibilityMatrix([draft], draft.basis.inputs));
+    ctx.note({ publicNote: "Drafted a synthetic foundation interface matrix. Neither party was assigned by the script." });
+    ctx.label("Draft a supplier/customer responsibility matrix");
+  },
+});
+```
+
+</details>
+
+## documents.responsibilityMatrix
+
+Shows accepted assignments, proposed assignments, unresolved candidates and missing or received deliverables from current register evidence. Acceptance never chooses among candidates.
+
+```ts
+responsibilityMatrix(register: readonly unknown[], current: readonly unknown[]): readonly { readonly itemId: string; readonly standing: string; readonly roles: readonly object[]; readonly deliverables: readonly object[] }[]
+```
+
+Topics: coordination, matrix, responsibility, supplier, customer
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+import { building, defineScript, documents, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const level = building.level(ctx, { name: "Sample interface level", elevation: units.mm(0) });
+    const mm = units.mm;
+    const contact = building.wall(ctx, { level, from: { x: mm(500), y: mm(1000) }, to: { x: mm(2500), y: mm(1000) },
+      height: mm(2700), thickness: mm(200) });
+    const zone = ctx.id("interface-zone");
+    ctx.edit({ type: "create_zone", zoneId: zone, name: "Sample foundation interface", purpose: "structural_load_area",
+      outline: { levelId: level, outline: [{x:0,y:0},{x:4000,y:0},{x:4000,y:2500},{x:0,y:2500}] } });
+    const draft = documents.responsibilityProposal(ctx, { item: { kind: "finding", id: "sample-foundation", title: "Foundation interface responsibility",
+      ownerId: "coordination-lead", discipline: "structural" }, subjectIds: [contact], zoneId: zone, levelId: level, lineageId: "main",
+      at: { x: mm(1000), y: mm(1000), z: mm(0) },
+      scope: {
+        parties: [{ id: "supplier", name: "Sample supplier" }, { id: "customer", name: "Sample customer" }],
+        claims: [{ role: "supply", state: "unresolved", candidates: ["supplier", "customer"], note: "The scope lists both parties but assigns neither." },
+          { role: "design", state: "named", partyId: "customer", note: "Proposed for discipline review." },
+          { role: "install", state: "unresolved", candidates: ["customer"], note: "No order authorizes installation." },
+          { role: "verify", state: "unresolved", candidates: [], note: "An independent verifier has not been nominated." }],
+        deliverables: [{ id: "support-reactions", name: "Equipment support reactions", role: "design", state: "missing" }],
+      },
+    });
+    ctx.report("Register item for review", draft);
+    ctx.report("Responsibility matrix", documents.responsibilityMatrix([draft], draft.basis.inputs));
+    ctx.note({ publicNote: "Drafted a synthetic foundation interface matrix. Neither party was assigned by the script." });
+    ctx.label("Draft a supplier/customer responsibility matrix");
   },
 });
 ```

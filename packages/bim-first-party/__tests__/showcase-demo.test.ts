@@ -20,6 +20,7 @@ import { plumbingDiagramGraph } from "@permitzip/bim-pack-plumbing";
 import { BEAM_SCHEDULE, COLUMN_SCHEDULE, beamStrips, footingUnsupportedAll, frameOf, structuralLoadPath } from "@permitzip/bim-pack-structural";
 import { createShowcaseDemoModel } from "../src/seed";
 import { showcasePenetrationSpec } from "../src/seed/showcase-penetration";
+import { showcaseResponsibilityFinding } from "../src/seed/showcase-responsibility";
 
 describe("createShowcaseDemoModel", () => {
   const model = createShowcaseDemoModel("showcase-test");
@@ -278,6 +279,7 @@ describe("createShowcaseDemoModel", () => {
       "P-501",
       "Q-208",
       "Q-209",
+      "Q-210",
       "S-101",
       "S-102",
       "S-201",
@@ -299,7 +301,7 @@ describe("createShowcaseDemoModel", () => {
       const scene = buildSheetSceneFor(model, sh.id, { projectName: "MutinyBIM Showcase" });
       if (sh.number === "E-001") {
         expect(scene.textBlocks?.length ?? 0).toBeGreaterThanOrEqual(2);
-      } else if (sh.number !== "Q-208" && sh.number !== "Q-209") {
+      } else if (sh.number !== "Q-208" && sh.number !== "Q-209" && sh.number !== "Q-210") {
         expect(scene.primitives.length).toBeGreaterThan(200);
       }
       const svg = sceneToSvg(scene);
@@ -318,6 +320,14 @@ describe("createShowcaseDemoModel", () => {
           mark: "PN-SAMPLE-01", host: { elementId: "deck-roof-east" }, interfaceRequest: {
             equipment: { elementId: "rtu-1" }, inlet: { port: { id: "return", levelId: "L2" } },
           },
+        } } });
+      }
+      if (sh.number === "Q-210") {
+        expect(svg.replace(/\u00a0/g, " ")).toContain("Neither is assigned.");
+        expect(showcaseResponsibilityFinding(model)).toMatchObject({ version: 0, decisions: [], basis: { responsibilities: {
+          zone: expect.objectContaining({ elementId: "zone-q210-foundation" }),
+          claims: expect.arrayContaining([expect.objectContaining({ role: "supply", state: "unresolved", candidates: ["supplier","customer"] })]),
+          deliverables: [{ id: "support-reactions", name: "Equipment support reactions", role: "design", state: "missing" }],
         } } });
       }
       if (sh.number === "C-100") {

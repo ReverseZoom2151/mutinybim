@@ -1,13 +1,44 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
-  acceptedCoordinationOpenings, buildSourceReconciliation, copyCoordinationSourceRef, draftPenetrationRequest, previewCoordinationRegisterImpact, reviewAlignedDrawingRevisions, reviewDrawingCoordinates,
-  type AlignedDrawingReviewInput, type ClarificationDecision, type ClarificationRound, type CoordinationInput, type CoordinationRegisterItem,
-  type CoordinationSource, type CoordinationSourceRef, type DrawingCoordinateSetup, type DrawingImpactTarget, type DrawingIntakeReceipt, type PenetrationRequestSpec,
+  acceptedCoordinationOpenings, asElementId, buildSourceReconciliation, coordinationElementInput, coordinationResponsibilityMatrix, copyCoordinationSourceRef,
+  draftCoordinationResponsibilities, draftPenetrationRequest, previewCoordinationRegisterImpact, reviewAlignedDrawingRevisions, reviewDrawingCoordinates,
+  type AlignedDrawingReviewInput, type ClarificationDecision, type ClarificationRound, type CoordinationInput, type CoordinationItemDraft,
+  type CoordinationRegisterItem, type CoordinationResponsibilityScope, type CoordinationSource, type CoordinationSourceRef,
+  type DrawingCoordinateSetup, type DrawingImpactTarget, type DrawingIntakeReceipt, type PenetrationRequestSpec,
 } from "@permitzip/bim-kernel";
+import { measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { onWorking } from "./working";
 
 export const coordination = {
+  /** Draft a zone-specific responsibility finding using actual native subjects and the shared register. */
+  responsibilityProposal(ctx: ScriptContext, input: { readonly item: Omit<Extract<CoordinationItemDraft, { kind: "finding" }>, "inputs" | "responsibilities" | "location">;
+    readonly subjectIds: readonly string[]; readonly zoneId: string; readonly lineageId: string; readonly levelId: string;
+    readonly at: { readonly x: Measure; readonly y: Measure; readonly z: Measure };
+    readonly scope: Omit<CoordinationResponsibilityScope, "zone">; readonly additionalInputs?: readonly CoordinationInput[] }) {
+    if (!input.subjectIds.length || input.subjectIds.length > 32 || (input.additionalInputs?.length ?? 0) > 32) throw new ScriptRunError("Pin 1 to 32 native interface subjects and at most 32 additional inputs.");
+    ctx.model.get(input.zoneId);
+    ctx.model.get(input.levelId);
+    for (const id of input.subjectIds) ctx.model.get(id);
+    return onWorking(ctx, "documents.responsibilityProposal", (model) => {
+      if (model.elements[input.levelId]?.kind !== "level") throw new ScriptRunError("Choose the native level of the coordination interface.");
+      const inputs = input.subjectIds.map((id) => {
+        const pin = coordinationElementInput(model, input.lineageId, asElementId(id));
+        if (!pin) throw new ScriptRunError("A responsibility subject no longer exists in the working model.");
+        return pin;
+      });
+      return draftCoordinationResponsibilities(model, { ...structuredClone(input.item), inputs: [...inputs, ...structuredClone(input.additionalInputs ?? [])],
+        location: { modelId: model.modelId, levelId: input.levelId,
+          atMm: { x: measureIn(input.at.x, "mm"), y: measureIn(input.at.y, "mm"), z: measureIn(input.at.z, "mm") } } },
+      { ...structuredClone(input.scope), zoneId: input.zoneId, lineageId: input.lineageId });
+    });
+  },
+
+  responsibilityMatrix(register: readonly CoordinationRegisterItem[], current: readonly CoordinationInput[]) {
+    if (register.length > 2000 || current.length > 10_000) throw new ScriptRunError("Review at most 2,000 coordination items and 10,000 current inputs at once.");
+    return coordinationResponsibilityMatrix(structuredClone(register), structuredClone(current));
+  },
+
   /** Draft an opening with native pins and requester evidence. The script does not add it to the register or approve it. */
   penetrationRequest(ctx: ScriptContext, input: PenetrationRequestSpec) {
     ctx.model.get(input.levelId);

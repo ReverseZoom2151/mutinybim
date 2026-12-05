@@ -24,6 +24,7 @@ import {
 import { pinSpaceUse, pinnedUseForCommand } from "@permitzip/bim-calc";
 import { showcaseCoordinationPlate } from "./showcase-coordination";
 import { showcasePenetrationPlate } from "./showcase-penetration";
+import { showcaseResponsibilityPlate } from "./showcase-responsibility";
 import { DOOR_SCHEDULE, WALL_TYPES_SCHEDULE, WINDOW_SCHEDULE } from "@permitzip/bim-pack-architecture";
 import {
   ADA_CURB_RAMP_TYPE,
@@ -5504,6 +5505,7 @@ function buildShowcase(modelId: string): ModelState {
     { type: "set_parameters", id: "et-1", scope: "instance", values: { room: "MEP / Electrical 101 (Precharge 65 psi Verified)" } },
     ...showcaseCoordinationPlate(),
     ...showcasePenetrationPlate(),
+    ...showcaseResponsibilityPlate(),
     // Enable strict provenance by default on Showcase so governance & Storybook transparency are live out of the box
     { type: "set_strict_provenance", enabled: true },
   ]);

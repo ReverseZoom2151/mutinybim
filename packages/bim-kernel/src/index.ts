@@ -156,6 +156,7 @@ export * from "./coordination/coordinate-setup";
 export * from "./coordination/drawing-diff";
 export * from "./coordination/coordination-register";
 export * from "./coordination/penetration-request";
+export * from "./coordination/responsibility-matrix";
 export * from "./coordination/aligned-drawing-review";
 export * from "./surfaces";
 export * from "./blocks";
