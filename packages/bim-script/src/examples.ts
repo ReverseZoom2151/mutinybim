@@ -24,6 +24,12 @@ export const KIT_EXAMPLES_PATH = "packages/bim-script/examples";
 
 const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
+    name: "funding-scope",
+    title: "Funding scope and procurement-only evidence",
+    builds: "Classifies a synthetic procurement-only estimate row while leaving a separate unmatched row unclassified. Reports an exact saved-revision receipt without making a model or approval change.",
+    topics: ["funding", "eligibility", "quantity", "procurement", "report", "cost"],
+  },
+  {
     name: "budget-reconciliation",
     title: "Budget and estimate reconciliation",
     builds: "Compares exact approved budget and detailed estimate snapshots, separating missing lines, explicit rounding tolerance, and material differences without editing the model.",

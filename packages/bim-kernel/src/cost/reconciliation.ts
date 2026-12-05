@@ -126,6 +126,13 @@ function indexed(report: CostReport): Map<string, CostReportLine[]> {
   return groups;
 }
 
+/** Re-open one retained structured input with the same digest, currency and row checks used in reconciliation. */
+export function readPinnedCostReport(input: PinnedCostReport, kind: CostReport["kind"]): CostReport {
+  const report = verifiedReport(input, kind);
+  indexed(report);
+  return report;
+}
+
 function total(amounts: readonly MoneyAmount[], currencyCode: string): MoneyAmount {
   return amounts.reduce(addMoney, zeroMoney(currencyCode));
 }
