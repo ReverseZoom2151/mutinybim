@@ -3,7 +3,7 @@
 import { useMemo, useState } from 'react'
 import { Hammer, Undo2 } from 'lucide-react'
 import { NativeSelect } from '@permitzip/bim-ui'
-import { groupIdOf, isOrganized, organizationOf, phaseCreatedOf, phaseDemolishedOf, previewCreationPhase, previewGroupAssignment, type BimElement, type CreationPhaseReview, type GroupAssignmentReview, type ModelState } from '@permitzip/bim-kernel'
+import { groupIdOf, isOrganized, organizationOf, phaseCreatedOf, previewCreationPhase, previewDemolitionPhase, previewGroupAssignment, type BimElement, type CreationPhaseReview, type DemolitionPhaseReview, type GroupAssignmentReview, type ModelState } from '@permitzip/bim-kernel'
 import { Button } from '../../ui/button'
 import { Field, FieldDescription, FieldGroup, FieldLabel, FieldLegend, FieldSet } from '../../ui/field'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '../../ui/select'
@@ -12,6 +12,7 @@ import { exactGroupScopes } from './exact-group-scope'
 
 const NOT_DEMOLISHED = 'none'
 const MIXED = 'mixed'
+const storedDemolitionPhase = (id: string) => `phase:${id}`
 
 interface Props {
   readonly model: ModelState
@@ -45,7 +46,7 @@ function scopeWords(review: Extract<GroupAssignmentReview, { ok: true }>): strin
   return `Applies to ${applies} of ${review.total} selected. ${skipped} skipped${reasons ? ` (${reasons})` : ''}. Phases stay as they are.`
 }
 
-function creationPhaseWords(review: Extract<CreationPhaseReview, { ok: true }>): string {
+function phaseWords(review: Extract<DemolitionPhaseReview, { ok: true }>, field: 'Built in' | 'Demolished in'): string {
   const applies = review.command?.ids.length ?? 0
   const reasons = [
     review.locked ? `${review.locked} locked` : null,
@@ -55,7 +56,8 @@ function creationPhaseWords(review: Extract<CreationPhaseReview, { ok: true }>):
   ].filter(Boolean).join(', ')
   const before = review.previous.slice(0, 4).map(({ name, count }) => `${name} (${count})`).join(', ')
   const more = review.previous.length > 4 ? ` and ${review.previous.length - 4} more phases` : ''
-  return `Applies to ${applies} of ${review.total} selected. ${review.total - applies} skipped${reasons ? ` (${reasons})` : ''}. ${before ? `Built in before: ${before}${more}. ` : ''}New Built in: ${review.phaseName}. Groups and demolition phases stay as they are.`
+  const retained = field === 'Built in' ? 'demolition phases' : 'built-in phases'
+  return `Applies to ${applies} of ${review.total} selected. ${review.total - applies} skipped${reasons ? ` (${reasons})` : ''}. ${before ? `${field} before: ${before}${more}. ` : ''}New ${field}: ${review.phaseName}. Groups and ${retained} stay as they are.`
 }
 
 /** Group and phases of the selection, with controls to change them. */
@@ -65,6 +67,8 @@ export function ElementOrganizationFields({ model, ids, canEdit, blockedReason, 
   const [pending, setPending] = useState<PendingReview<GroupAssignmentReview> | null>(null)
   const [pendingPhase, setPendingPhase] = useState<PendingReview<CreationPhaseReview> | null>(null)
   const [phaseNotice, setPhaseNotice] = useState<string | null>(null)
+  const [pendingDemolition, setPendingDemolition] = useState<PendingReview<DemolitionPhaseReview> | null>(null)
+  const [demolitionNotice, setDemolitionNotice] = useState<string | null>(null)
   const [scopeKey, setScopeKey] = useState('')
   const org = organizationOf(model)
   const distinct = useMemo(() => [...new Set(ids)], [ids])
@@ -81,10 +85,12 @@ export function ElementOrganizationFields({ model, ids, canEdit, blockedReason, 
   const scopedElements = included ? elements.filter((el) => included.has(el.id)) : elements
   const group = common(scopedElements.map((el) => groupIdOf(org, el)))
   const created = common(scopedElements.map((el) => phaseCreatedOf(org, el)))
-  const demolished = common(elements.map((el) => phaseDemolishedOf(org, el) ?? NOT_DEMOLISHED))
-  const anyDemolished = elements.some((el) => phaseDemolishedOf(org, el) !== null)
+  const demolished = common(scopedElements.map((el) => el.phaseDemolished === undefined ? NOT_DEMOLISHED : storedDemolitionPhase(el.phaseDemolished)))
+  const demolishedPhase = org.phases.find((p) => storedDemolitionPhase(p.id) === demolished)
+  const anyDemolished = scopedElements.some((el) => el.phaseDemolished !== undefined)
   const locked = elements.map((el) => org.groupById.get(groupIdOf(org, el))).find((g) => g?.entry.locked)
-  const blocked = !canEdit ? blockedReason : locked ? `"${locked.entry.name}" is locked. Unlock it in Manage › Groups & phases to change ${bulk ? 'demolition for the whole selection' : what}.` : null
+  const blocked = !canEdit ? blockedReason : locked && !bulk ? `"${locked.entry.name}" is locked. Unlock it in Manage › Groups & phases to change ${what}.` : null
+  const phaseBlocked = bulk ? !canEdit || scopeUnavailable : blocked !== null
   const activePhase = org.phases.find((p) => p.id === org.activePhaseId)
   const run = (refusal: string | null) => setError(refusal)
   const selection = JSON.stringify([distinct, scopedIds])
@@ -92,8 +98,10 @@ export function ElementOrganizationFields({ model, ids, canEdit, blockedReason, 
     (saved.model.elements !== model.elements || saved.model.revision !== model.revision || saved.model.modelId !== model.modelId || saved.selection !== selection)
   const stale = isStale(pending)
   const phaseStale = isStale(pendingPhase)
+  const demolitionStale = isStale(pendingDemolition)
   const review = pending?.review
   const phaseReview = pendingPhase?.review
+  const demolitionReview = pendingDemolition?.review
   const apply = () => {
     if (!canEdit || stale || scopeUnavailable || !review?.ok || !review.command) return
     const refusal = submit(review.command, `Move ${review.command.ids.length} to ${review.groupName}`)
@@ -110,6 +118,33 @@ export function ElementOrganizationFields({ model, ids, canEdit, blockedReason, 
     setPendingPhase(null)
     setPhaseNotice(`Built in change submitted for ${phaseReview.command.ids.length} of ${phaseReview.total}. ${phaseReview.total - phaseReview.command.ids.length} skipped.`)
   }
+  const reviewDemolition = (id: string, singleShortcut = false) => {
+    if (phaseBlocked || id === MIXED) return
+    const phaseId = id === NOT_DEMOLISHED ? null : org.phases.find((p) => storedDemolitionPhase(p.id) === id)?.id
+    if (phaseId === undefined) return
+    setPending(null)
+    setPendingPhase(null)
+    setNotice(null)
+    setPhaseNotice(null)
+    setDemolitionNotice(null)
+    setError(null)
+    if (bulk) {
+      setPendingDemolition({ value: id, model, selection, review: previewDemolitionPhase(model, scopedIds, phaseId) })
+    } else {
+      const label = phaseId === null ? `restore ${what}` : `demolish ${what}`
+      run(submit(singleShortcut
+        ? phaseId === null ? { type: 'undemolish_elements', ids: list } : { type: 'demolish_elements', ids: list }
+        : { type: 'set_element_phases', ids: list, phaseDemolished: phaseId }, label))
+    }
+  }
+  const applyDemolition = () => {
+    if (phaseBlocked || demolitionStale || !demolitionReview?.ok || !demolitionReview.command) return
+    const refusal = submit(demolitionReview.command, `Set Demolished in for ${demolitionReview.command.ids.length} to ${demolitionReview.phaseName}`)
+    setError(refusal)
+    if (refusal) return
+    setPendingDemolition(null)
+    setDemolitionNotice(`Demolished in change submitted for ${demolitionReview.command.ids.length} of ${demolitionReview.total}. ${demolitionReview.total - demolitionReview.command.ids.length} skipped.`)
+  }
 
   return (
     <FieldSet data-testid="element-organization">
@@ -117,20 +152,22 @@ export function ElementOrganizationFields({ model, ids, canEdit, blockedReason, 
       <FieldGroup className="gap-3">
         {bulk && (scopes.length > 0 || scopeUnavailable) && (
           <Field>
-            <FieldLabel htmlFor="group-change-scope">Scope of Group and Built in changes</FieldLabel>
+            <FieldLabel htmlFor="group-change-scope">Scope of group and phase changes</FieldLabel>
             <NativeSelect id="group-change-scope" value={scopeKey} disabled={!canEdit} onChange={(event) => {
               setScopeKey(event.currentTarget.value)
               setPending(null)
               setPendingPhase(null)
+              setPendingDemolition(null)
               setError(null)
               setNotice(null)
               setPhaseNotice(null)
+              setDemolitionNotice(null)
             }}>
               <option value="">All selected ({distinct.length})</option>
               {scopeUnavailable && <option value={scopeKey} disabled>This scope is no longer available</option>}
               {scopes.map((item) => <option key={item.key} value={item.key}>{item.label} · {item.ids.length}</option>)}
             </NativeSelect>
-            <FieldDescription>{scopeUnavailable ? 'Choose a new scope to continue.' : 'Only Group and Built in use this scope. Your selection and demolition controls stay as they are.'}</FieldDescription>
+            <FieldDescription>{scopeUnavailable ? 'Choose a new scope to continue.' : 'Group, Built in and Demolished in use this scope. Your selection stays as it is.'}</FieldDescription>
           </Field>
         )}
         <Field>
@@ -143,6 +180,8 @@ export function ElementOrganizationFields({ model, ids, canEdit, blockedReason, 
               setNotice(null)
               setPhaseNotice(null)
               setPendingPhase(null)
+              setPendingDemolition(null)
+              setDemolitionNotice(null)
               if (!bulk) {
                 run(submit({ type: 'assign_elements_to_group', ids: list, groupId: id }, `move ${what} to ${org.groupById.get(id)?.entry.name ?? 'that group'}`))
                 return
@@ -199,6 +238,8 @@ export function ElementOrganizationFields({ model, ids, canEdit, blockedReason, 
               setPending(null)
               setNotice(null)
               setPhaseNotice(null)
+              setPendingDemolition(null)
+              setDemolitionNotice(null)
               if (!bulk) {
                 run(submit({ type: 'set_element_phases', ids: list, phaseCreated: id }, `set ${what} as built in ${org.phases.find((p) => p.id === id)?.entry.name ?? 'that phase'}`))
                 return
@@ -234,7 +275,7 @@ export function ElementOrganizationFields({ model, ids, canEdit, blockedReason, 
           {pendingPhase && (
             <div className="space-y-2" data-testid="element-phase-created-review">
               <FieldDescription role="status">
-                {phaseStale ? 'The model or selection changed. Cancel and choose the phase again.' : phaseReview?.ok ? creationPhaseWords(phaseReview) : phaseReview?.message}
+                {phaseStale ? 'The model or selection changed. Cancel and choose the phase again.' : phaseReview?.ok ? phaseWords(phaseReview, 'Built in') : phaseReview?.message}
               </FieldDescription>
               <div className="flex flex-wrap gap-2">
                 <Button size="sm" type="button" disabled={!canEdit || phaseStale || scopeUnavailable || !phaseReview?.ok || !phaseReview.command} onClick={applyPhase}>Apply Built in change</Button>
@@ -247,9 +288,9 @@ export function ElementOrganizationFields({ model, ids, canEdit, blockedReason, 
         <Field>
           <FieldLabel htmlFor="el-phase-demolished">Demolished in</FieldLabel>
           <Select
-            value={demolished}
-            disabled={blocked !== null}
-            onValueChange={(id) => id !== MIXED && run(submit({ type: 'set_element_phases', ids: list, phaseDemolished: id === NOT_DEMOLISHED ? null : id }, id === NOT_DEMOLISHED ? `restore ${what}` : `demolish ${what}`))}
+            value={pendingDemolition?.value ?? demolished}
+            disabled={phaseBlocked}
+            onValueChange={(id) => reviewDemolition(id)}
           >
             <SelectTrigger id="el-phase-demolished" size="sm" data-testid="element-phase-demolished">
               <SelectValue placeholder="Mixed" />
@@ -261,23 +302,41 @@ export function ElementOrganizationFields({ model, ids, canEdit, blockedReason, 
                     Mixed
                   </SelectItem>
                 )}
+                {demolished !== MIXED && demolished !== NOT_DEMOLISHED && !demolishedPhase &&
+                  <SelectItem value={demolished} disabled>Unavailable phase</SelectItem>}
                 <SelectItem value={NOT_DEMOLISHED}>Not demolished</SelectItem>
                 {org.phases.map((p) => (
-                  <SelectItem key={p.id} value={p.id}>
+                  <SelectItem key={p.id} value={storedDemolitionPhase(p.id)}>
                     {p.entry.name}
                   </SelectItem>
                 ))}
               </SelectGroup>
             </SelectContent>
           </Select>
+          {bulk && <FieldDescription data-testid="element-phase-demolished-current">
+            {demolished === MIXED ? 'Mixed Demolished in values in the current selection.' :
+              demolished === NOT_DEMOLISHED ? 'Current: Not demolished.' : `Current Demolished in: ${demolishedPhase?.entry.name ?? 'Unavailable phase'}.`}
+          </FieldDescription>}
+          {pendingDemolition && (
+            <div className="space-y-2" data-testid="element-phase-demolished-review">
+              <FieldDescription role="status">
+                {demolitionStale ? 'The model or selection changed. Cancel and choose the phase again.' : demolitionReview?.ok ? phaseWords(demolitionReview, 'Demolished in') : demolitionReview?.message}
+              </FieldDescription>
+              <div className="flex flex-wrap gap-2">
+                <Button size="sm" type="button" disabled={phaseBlocked || demolitionStale || !demolitionReview?.ok || !demolitionReview.command} onClick={applyDemolition}>Apply Demolished in change</Button>
+                <Button size="sm" type="button" variant="outline" onClick={() => { setPendingDemolition(null); setError(null) }}>Cancel</Button>
+              </div>
+            </div>
+          )}
+          {demolitionNotice && <FieldDescription role="status" data-testid="element-phase-demolished-result">{demolitionNotice}</FieldDescription>}
         </Field>
         {anyDemolished ? (
-          <Button variant="outline" size="sm" disabled={blocked !== null} onClick={() => run(submit({ type: 'undemolish_elements', ids: list }, `restore ${what}`))} data-testid="element-undemolish">
+          <Button variant="outline" size="sm" disabled={phaseBlocked} onClick={() => reviewDemolition(NOT_DEMOLISHED, true)} data-testid="element-undemolish">
             <Undo2 data-icon="inline-start" />
             Not demolished
           </Button>
         ) : (
-          <Button variant="outline" size="sm" disabled={blocked !== null} onClick={() => run(submit({ type: 'demolish_elements', ids: list }, `demolish ${what}`))} data-testid="element-demolish">
+          <Button variant="outline" size="sm" disabled={phaseBlocked || !activePhase} onClick={() => activePhase && reviewDemolition(storedDemolitionPhase(activePhase.id), true)} data-testid="element-demolish">
             <Hammer data-icon="inline-start" />
             Demolish in {activePhase?.entry.name ?? 'the active phase'}
           </Button>

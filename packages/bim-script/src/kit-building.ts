@@ -16,6 +16,7 @@ import {
   nearestWallFace,
   planLevelSync,
   previewCreationPhase,
+  previewDemolitionPhase,
   previewGroupAssignment,
   querySurfaceElevation,
   siteOf,
@@ -29,6 +30,7 @@ import {
   type CeilingGrid,
   type Command,
   type CreationPhaseReview,
+  type DemolitionPhaseReview,
   type GroupAssignmentReview,
   type LevelSyncPlan,
   type MaterialLayer,
@@ -756,6 +758,11 @@ export const building = {
   creationPhaseReview(ctx: ScriptContext, spec: { readonly ids: readonly string[]; readonly phase: string }): CreationPhaseReview {
     if (sliceOf(ctx)?.complete !== true) return { ok: false, message: "Include all model kinds before reviewing Built in, so the review sees phase order and all locks." };
     return onWorking(ctx, "building.creationPhaseReview", (model) => previewCreationPhase(model, spec.ids, spec.phase));
+  },
+  /** Review changing or clearing only the Demolished in field. No edit is queued. */
+  demolitionPhaseReview(ctx: ScriptContext, spec: { readonly ids: readonly string[]; readonly phase: string | null }): DemolitionPhaseReview {
+    if (sliceOf(ctx)?.complete !== true) return { ok: false, message: "Include all model kinds before reviewing Demolished in, so the review sees phase order and all locks." };
+    return onWorking(ctx, "building.demolitionPhaseReview", (model) => previewDemolitionPhase(model, spec.ids, spec.phase));
   },
   /** Makes the model's levels match the storeys, as one edit (levels are matched by name and height first). */
   syncLevels(ctx: ScriptContext, spec: LevelSyncSpec): void {

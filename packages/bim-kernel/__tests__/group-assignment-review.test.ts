@@ -1,5 +1,5 @@
 /** @jest-environment node */
-import { executeCommand, planCommit, previewCreationPhase, previewGroupAssignment, withUpgradePolicy, type Command, type ModelState } from "../src";
+import { executeCommand, planCommit, previewCreationPhase, previewDemolitionPhase, previewGroupAssignment, withUpgradePolicy, type Command, type ModelState } from "../src";
 import { modelWith, wall } from "./a13b-fixtures";
 
 function fixture(): ModelState {
@@ -98,4 +98,52 @@ it("changing one phase field never normalizes an unstated or forward-unknown sib
   expect(result.model.elements.eligible?.phaseCreated).toBeUndefined();
   expect(result.model.elements.eligible?.phaseDemolished).toBe("unknown-demolition");
   expect(result.authored.map(({ field }) => field)).toEqual(["org.phaseCreated"]);
+});
+
+it("previews the exact eligible demolition subset, then writes and undoes only that field", () => {
+  let model = fixture();
+  for (const command of [
+    { type: "create_phase", phaseId: "review-later", name: "Later work", after: "phase-new" },
+    { type: "set_element_phases", ids: ["already"], phaseCreated: "review-later" },
+    { type: "assign_elements_to_group", groupId: "target", ids: ["eligible"] },
+  ] as const satisfies readonly Command[]) {
+    const next = executeCommand(model, command);
+    if (!next.ok) throw new Error(next.error.message);
+    model = next.model;
+  }
+  const ids = ["eligible", "held", "already", "element-lock", "L1", "missing", "eligible"];
+  const reviewed = previewDemolitionPhase(model, ids, "phase-new");
+  if (!reviewed.ok || !reviewed.command) throw new Error("Missing eligible demolition subset");
+  expect(reviewed).toMatchObject({ total: 6, phaseName: "New construction", locked: 2, unavailable: 2, phaseOrder: 1,
+    previous: [{ phaseId: null, name: "Not demolished", count: 4 }], command: { ids: ["eligible"], phaseDemolished: "phase-new" } });
+  expect(reviewed.command).not.toHaveProperty("phaseCreated");
+  const actor = { id: "synthetic-editor", name: "Synthetic editor", kind: "human" as const };
+  const before = model.elements.eligible!;
+  const apply = planCommit(model, [], { actor, baseRevision: model.revision, idempotencyKey: "demo-apply", command: reviewed.command });
+  if (!apply.ok) throw new Error(apply.error.message);
+  expect(apply.model.elements.eligible).toMatchObject({ phaseCreated: before.phaseCreated, groupId: before.groupId, phaseDemolished: "phase-new" });
+  expect(apply.changeset.authored.map(({ field }) => field)).toEqual(["org.phaseDemolished"]);
+  for (const id of ["held", "already", "element-lock", "L1"]) expect(apply.model.elements[id]).toBe(model.elements[id]);
+  const undo = planCommit(apply.model, [], {
+    actor, baseRevision: apply.model.revision, idempotencyKey: "demo-undo", command: { type: "undo", revision: apply.changeset.revision },
+  }, undefined, [apply.changeset]);
+  if (!undo.ok) throw new Error(undo.error.message);
+  expect(undo.model.elements.eligible?.phaseDemolished).toBeUndefined();
+  expect(undo.model.elements.eligible).toMatchObject({ phaseCreated: before.phaseCreated, groupId: before.groupId });
+});
+
+it("does not mistake an unread saved demolition phase for a cleared one", () => {
+  const base = fixture();
+  const el = { ...base.elements.eligible!, phaseCreated: "unknown-built", phaseDemolished: "unknown-demolition" };
+  const model: ModelState = { ...base, elements: { ...base.elements, eligible: el } };
+  expect(previewDemolitionPhase(model, ["eligible"], "unknown-demolition")).toMatchObject({ ok: false });
+  const review = previewDemolitionPhase(model, ["eligible", "already"], null);
+  if (!review.ok || !review.command) throw new Error("Explicit clear must include the saved phase");
+  expect(review.previous.map(({ phaseId }) => phaseId)).toEqual(["unknown-demolition", null]);
+  expect(review.command).toEqual({ type: "set_element_phases", ids: ["eligible"], phaseDemolished: null });
+  const after = executeCommand(model, review.command);
+  if (!after.ok) throw new Error(after.error.message);
+  expect(after.model.elements.eligible).not.toHaveProperty("phaseDemolished");
+  expect(after.model.elements.eligible?.phaseCreated).toBe("unknown-built");
+  expect(after.model.elements.already).toBe(model.elements.already);
 });

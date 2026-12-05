@@ -1492,6 +1492,13 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
     topics: ["surfaces", "ceiling height", "floor under", "slab", "roof over", "structure above", "clearance"],
   },
   {
+    name: "building.demolitionPhaseReview",
+    summary: "Review setting or clearing Demolished in on explicit selected IDs. Includes old values and skips locked, missing and out-of-order members. Does not stage an edit.",
+    signature: "demolitionPhaseReview(ctx: ScriptContext, spec: { ids: readonly string[]; phase: string | null }): DemolitionPhaseReview",
+    example: layout('    const review = building.demolitionPhaseReview(ctx, { ids: ["wall-1", "wall-2"], phase: null });\n    ctx.report("Demolished in review", review);'),
+    topics: ["demolition phase"],
+  },
+  {
     name: "building.levelSyncPlan",
     summary: "What matching the model's levels to a linked model's storeys would do (add, update, match, unchanged), changing nothing. The storeys come from the host's link or the script's own values.",
     signature: "levelSyncPlan(ctx: ScriptContext, spec: { reference: string; storeys: readonly { storeyId: string; name: string; elevation: Measure; levelId?: string }[] }): LevelSyncPlan",

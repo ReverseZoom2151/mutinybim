@@ -1123,13 +1123,13 @@ export function previewGroupAssignment(model: ModelState, selectedIds: readonly 
   });
 }
 
-export type CreationPhaseReview =
+type PhaseAssignmentReview<PreviousId extends string | null> =
   | {
       readonly ok: true;
       readonly total: number;
       readonly phaseName: string;
       /** Previous effective values observed on organized members of this exact scope. */
-      readonly previous: readonly { readonly name: string; readonly phaseId: string; readonly count: number }[];
+      readonly previous: readonly { readonly name: string; readonly phaseId: PreviousId; readonly count: number }[];
       readonly unchanged: number;
       readonly unavailable: number;
       readonly locked: number;
@@ -1138,30 +1138,55 @@ export type CreationPhaseReview =
     }
   | { readonly ok: false; readonly message: string };
 
+export type CreationPhaseReview = PhaseAssignmentReview<string>;
+export type DemolitionPhaseReview = PhaseAssignmentReview<string | null>;
+
 /** Review the Built in field only. Keep the existing demolition assignment and validate its order. */
 export function previewCreationPhase(model: ModelState, selectedIds: readonly string[], phaseId: string): CreationPhaseReview {
   return withModelStatePacks(model, () => {
     const org = organizationOf(model);
-    if (!org.phaseIndex.has(phaseId)) return { ok: false, message: "That phase is no longer available." };
-    const selection = new Set(selectedIds);
-    if (selection.size > MAX_ORGANIZATION_IDS) return { ok: false, message: `Select at most ${MAX_ORGANIZATION_IDS.toLocaleString("en-US")} elements to change their built-in phase at once.` };
-    const previousCounts = new Map<string, number>();
-    const phaseConflicts = new Set<ElementId>();
-    const { accepted, unchanged, unavailable, locked } = reviewOrganizationMembers(model, selection, (el) => {
-      const current = phaseCreatedOf(org, el);
-      previousCounts.set(current, (previousCounts.get(current) ?? 0) + 1);
-      if (current === phaseId) return null;
-      if (phaseOutOfOrder(org, phaseId, phaseDemolishedOf(org, el))) phaseConflicts.add(el.id);
-      return withPhases(el, phaseId, undefined);
-    });
-    const ids = accepted.filter((id) => !phaseConflicts.has(id));
-    const previous = [...previousCounts].map(([oldPhaseId, count]) => ({ name: phaseName(org, oldPhaseId), phaseId: oldPhaseId, count }));
-    return {
-      ok: true, total: selection.size, phaseName: phaseName(org, phaseId), previous,
-      unchanged, unavailable, locked, phaseOrder: accepted.length - ids.length,
-      command: ids.length ? { type: "set_element_phases", ids, phaseCreated: phaseId } : null,
-    };
+    return reviewPhaseField(model, org, selectedIds, { phaseCreated: phaseId }, (el) => phaseCreatedOf(org, el));
   });
+}
+
+/** Review setting or clearing only Demolished in for explicit ids. */
+export function previewDemolitionPhase(model: ModelState, selectedIds: readonly string[], phaseId: string | null): DemolitionPhaseReview {
+  return withModelStatePacks(model, () => {
+    const org = organizationOf(model);
+    return reviewPhaseField(model, org, selectedIds, { phaseDemolished: phaseId }, (el) => el.phaseDemolished ?? null);
+  });
+}
+
+function reviewPhaseField<P extends string | null>(
+  model: ModelState,
+  org: Organization,
+  selectedIds: readonly string[],
+  patch: { readonly phaseCreated: string; readonly phaseDemolished?: never } | { readonly phaseCreated?: never; readonly phaseDemolished: string | null },
+  previousOf: (el: BimElement) => P,
+): PhaseAssignmentReview<P> {
+  const phaseId = patch.phaseCreated ?? patch.phaseDemolished ?? null;
+  if (phaseId !== null && !org.phaseIndex.has(phaseId)) return { ok: false, message: "That phase is no longer available." };
+  const selection = new Set(selectedIds);
+  if (selection.size > MAX_ORGANIZATION_IDS) return { ok: false, message: `Select at most ${MAX_ORGANIZATION_IDS.toLocaleString("en-US")} elements to change their phase at once.` };
+  const previousCounts = new Map<P, number>();
+  const phaseConflicts = new Set<ElementId>();
+  const { accepted, unchanged, unavailable, locked } = reviewOrganizationMembers(model, selection, (el) => {
+    const current = previousOf(el);
+    previousCounts.set(current, (previousCounts.get(current) ?? 0) + 1);
+    if (current === phaseId) return null;
+    const created = patch.phaseCreated ?? phaseCreatedOf(org, el);
+    const demolition = patch.phaseDemolished === undefined ? phaseDemolishedOf(org, el) : patch.phaseDemolished;
+    if (phaseOutOfOrder(org, created, demolition)) phaseConflicts.add(el.id);
+    return withPhases(el, patch.phaseCreated, patch.phaseDemolished);
+  });
+  const ids = accepted.filter((id) => !phaseConflicts.has(id));
+  const nameOf = (id: string | null) => id === null ? "Not demolished" : phaseName(org, id);
+  return {
+    ok: true, total: selection.size, phaseName: nameOf(phaseId),
+    previous: [...previousCounts].map(([id, count]) => ({ name: nameOf(id), phaseId: id, count })),
+    unchanged, unavailable, locked, phaseOrder: accepted.length - ids.length,
+    command: ids.length ? { type: "set_element_phases", ids, ...patch } : null,
+  };
 }
 
 function reviewOrganizationMembers(model: ModelState, selection: ReadonlySet<string>, change: (el: BimElement) => BimElement | null) {
