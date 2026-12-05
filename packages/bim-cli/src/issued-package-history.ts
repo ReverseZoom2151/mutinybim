@@ -97,17 +97,19 @@ async function evidence(
     ...original.files.map(({ name, bytes }) => ({ path: `verification/${name}`, bytes })),
   ]);
   return { files, approvals: { handoffReviewer: release.signer, originalAuthor: original.author, independentVerifier: original.verifier,
-    originalScope: original.manifest.scope }, release: release.manifest, original: original.manifest };
+    originalScope: original.manifest.scope }, release: release.manifest, original: original.manifest, revisionIssue: release.revisionIssue };
 }
 
 type Evidence = Awaited<ReturnType<typeof evidence>>;
 function metadataFrom(value: Evidence) {
+  const revised = value.revisionIssue;
   return {
     projectId: value.original.projectId, modelId: value.release.modelId, modelRevision: value.release.modelRevision,
     discipline: value.release.targetDiscipline, approvals: value.approvals,
     original: { ...value.original.original, revision: value.original.revision },
     sources: value.release.sources, sheets: value.release.sheets.map(({ pdf: _pdf, ...sheet }) => sheet),
     files: pinsOf(value.files),
+    ...(revised ? { revisionIssue: { reviewId: revised.reviewId, primary: revised.primary, ...(revised.companion ? { companion: revised.companion } : {}) } } : {}),
   };
 }
 
@@ -136,6 +138,14 @@ function follows(older: Archived, newer: Archived) {
   assert(prev?.slot === older.index.slot && prev.receipt === older.receipt && compatible(older.index, newer.index),
     "This issue does not follow the exact previous index and series.");
   assert(newer.index.original.digest !== older.index.original.digest, "A superseding issue needs new original bytes with its own reviews.");
+  const oldDrawing = older.index.revisionIssue, newDrawing = newer.index.revisionIssue;
+  if (oldDrawing) {
+    const same = (a: object, b: object) => payloadDigest(canonicalBytes(a)) === payloadDigest(canonicalBytes(b));
+    assert(newDrawing && newDrawing.reviewId !== oldDrawing.reviewId && same(oldDrawing.primary.after, newDrawing.primary.before) &&
+      ((!oldDrawing.companion && !newDrawing.companion) || (oldDrawing.companion && newDrawing.companion &&
+       same(oldDrawing.companion.after, newDrawing.companion.before))),
+    "A superseding drawing issue must continue the exact earlier source revision and paired PDF pins.");
+  }
 }
 
 async function indices(root: string, trust: LocalCoordinationTrust) {
@@ -163,7 +173,7 @@ async function recheckFiles(archive: Archived, trust: LocalCoordinationTrust) {
     reportReceipt: _reportReceipt, ...saved } = archive.index;
   assert(payloadDigest(canonicalBytes(current)) === payloadDigest(canonicalBytes(saved)),
     "The archived evidence and selected source pins no longer match the signed issue index.");
-  return result.files;
+  return { files: result.files, revisionIssue: result.revisionIssue };
 }
 
 async function prepare(input: string, archive: string, trust: LocalCoordinationTrust) {
@@ -272,7 +282,7 @@ async function perform(action: string, input: string, argv: readonly string[]) {
   if (action === "open") {
     const slot = opt("slot");
     const current = await archivedIndex(archive, slot, trust, hash(opt("receipt"), "the issue receipt"));
-    const files = await recheckFiles(current, trust);
+    const { files, revisionIssue } = await recheckFiles(current, trust);
     const next = String(Number(slot) + 1).padStart(4, "0");
     let supersededBy: ReturnType<typeof ref> | null = null;
     let successorCheck: string = "no_next_slot";
@@ -287,6 +297,7 @@ async function perform(action: string, input: string, argv: readonly string[]) {
       }
     }
     return { status: "archived_issue_verified", ...ref(current), directory: current.home, index: current.index, supersededBy, successorCheck,
+      ...(revisionIssue ? { revisionIssue } : {}),
       files: files.map(({ path }) => path), note: "Verified this archived package without its live model or original source files. Distribution is recorded, not performed." };
   }
   const prepared = await prepare(input, archive, trust);

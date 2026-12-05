@@ -4,15 +4,17 @@ import { createReadStream } from "node:fs";
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import {
-  buildSourceReconciliation, canonicalBytes, copyCoordinationSourceRef, payloadDigest, readSignatureEnvelope, reconciliationDifferences,
+  buildRevisionIssueIndex, buildSourceReconciliation, canonicalBytes, copyCoordinationSourceRef, payloadDigest, readSignatureEnvelope,
+  reconciliationDifferences, REVISION_ISSUE_INDEX_FILE, type DrawingRevisionPin, type RevisionIssueIndex,
   sourceDecisionBytes, sourceDecisionContents, type ClarificationDecision, type ClarificationRound, type ClarificationStage,
   type CoordinationSource, type CoordinationSourceRef, type SignatureEnvelope, type SourceReconciliation,
 } from "@permitzip/bim-kernel";
 import {
-  handoffApprovalBytes, nodeNoteFonts, prepareDisciplineHandoff, releaseDisciplineHandoff, resolveSetSheets,
+  assertHandoffRevisionAttachment, handoffApprovalBytes, handoffReviewFilePins, nodeNoteFonts, prepareDisciplineHandoff, releaseDisciplineHandoff, resolveSetSheets,
   type HandoffFile, type HandoffManifest, type PreparedHandoff, type SheetApproval,
 } from "@permitzip/bim-sheets";
 import { list, LocalCoordinationTrust, obj, str } from "./coordination-local-signatures";
+import { readAcceptedDrawingIssueBasis } from "./cad-coordination";
 import { parseModelFile } from "./model-file";
 
 export const COORDINATION_HANDOFF_USAGE = `
@@ -90,9 +92,30 @@ async function handoffRequest(path: string) {
   const selection = { packageName: str(raw.name, "the package"), targetDiscipline: str(raw.discipline, "the receiving discipline"),
     sheets: list(raw.sheets, "selected sheets").map((s) => str(s, "a sheet id or number")), references: list(raw.references, "exact source references").map(parseRef) };
   const sources = await exactSources(request, selection.references);
+  const revisionIssue = raw.revisionIssue === undefined ? undefined : await resolveRevisionIssue(request);
   // An optional operator-supplied export of the local checking context. No hosted approval log is consulted.
   const sheetApprovals = raw.sheetApprovals === undefined ? [] : list(raw.sheetApprovals, "the existing sheet approvals") as SheetApproval[];
-  return { ...request, selection, sources, sheetApprovals };
+  return { ...request, selection, sources, sheetApprovals, revisionIssue };
+}
+
+async function resolveRevisionIssue(request: LocalRequest) {
+  const input = obj(request.raw.revisionIssue, "The approved drawing revision and issue dispositions");
+  const projectPath = request.resolveSource(input.project);
+  const reviewId = plainDigest(input.reviewId, "the current accepted drawing review digest");
+  const basis = readAcceptedDrawingIssueBasis(decode.decode(await readFile(projectPath)), projectPath, reviewId);
+  check(payloadDigest(canonicalBytes(basis.model)) === payloadDigest(canonicalBytes(request.model)),
+    "Export the coordination project's exact current model before preparing this issue.");
+  const verifyPair = async (value: unknown, pins: { readonly before: DrawingRevisionPin; readonly after: DrawingRevisionPin }) => {
+    const raw = obj(value, "The exact prior and current original drawing files");
+    const [before, after] = await Promise.all([fileDigest(request.resolveSource(raw.before)), fileDigest(request.resolveSource(raw.after))]);
+    check(before === pins.before.source.digest && after === pins.after.source.digest,
+      "The original drawing bytes no longer match their exact prior or current revision pin.");
+  };
+  const { before, after } = basis.applied.review;
+  await verifyPair(input.primary, { before, after });
+  if (basis.companion) await verifyPair(input.companion, basis.companion);
+  else check(input.companion === undefined, "This accepted drawing review has no paired PDF originals.");
+  return buildRevisionIssueIndex(request.model, basis.applied, input.dispositions, basis.companion);
 }
 
 function parseManifest(bytes: Uint8Array): HandoffManifest {
@@ -103,25 +126,33 @@ function parseManifest(bytes: Uint8Array): HandoffManifest {
   const sheets = list(raw.sheets, "the preview sheets");
   check(sheets.length > 0 && sheets.length <= 256, "The preview has an invalid number of sheets.");
   list(raw.sources, "the preview source references").forEach(parseRef);
+  if (raw.revisionIndex !== undefined) {
+    const file = obj(raw.revisionIndex, "The reviewed changed drawing index");
+    check(file.name === REVISION_ISSUE_INDEX_FILE && Number.isSafeInteger(file.bytes) && Number(file.bytes) > 0 &&
+      Number(file.bytes) <= 512 * 1024, "Use a bounded, reviewed changed drawing index.");
+    plainDigest(file.digest, "the changed drawing index receipt");
+  }
   return raw as unknown as HandoffManifest;
 }
 
 type ReadPacketFile = (name: string) => Promise<Uint8Array>;
-async function loadPreview(dir: string, receipt?: string, read: ReadPacketFile = (name) => readFile(join(dir, name))): Promise<PreparedHandoff> {
+async function loadPreview(dir: string, receipt?: string, read: ReadPacketFile = (name) => readFile(join(dir, name))):
+Promise<PreparedHandoff & { readonly revisionIssue?: RevisionIssueIndex }> {
   const manifestBytes = await read("manifest.json");
   const manifestDigest = payloadDigest(manifestBytes);
   if (receipt !== undefined) check(receipt === manifestDigest, "That isn't the receipt digest of this review directory.");
   const manifest = parseManifest(manifestBytes);
-  const pdfs = [manifest.packagePdf, ...manifest.sheets.map((entry) => entry.pdf)];
+  const files = handoffReviewFilePins(manifest);
   const reviewFiles: HandoffFile[] = [];
-  for (const [i, pin] of pdfs.entries()) {
-    const name = i === 0 ? "handoff.pdf" : `page-${i}.pdf`;
+  for (const [i, pin] of files.entries()) {
+    const name = i === 0 ? "handoff.pdf" : i > manifest.sheets.length ? REVISION_ISSUE_INDEX_FILE : `page-${i}.pdf`;
     check(pin?.name === name, "A review file name doesn't match this package.");
     const bytes = await read(name);
     check(pin?.bytes === bytes.byteLength && pin.digest === payloadDigest(bytes), `The reviewed ${name} no longer matches its exact bytes.`);
     reviewFiles.push({ name, bytes });
   }
-  return { manifest, manifestBytes, manifestDigest, reviewFiles, printNotes: [] };
+  const revisionIssue = manifest.revisionIndex ? assertHandoffRevisionAttachment(manifest, reviewFiles.at(-1)!) : undefined;
+  return { manifest, manifestBytes, manifestDigest, reviewFiles, printNotes: [], revisionIssue };
 }
 
 async function newDirectory(dir: string, files: readonly HandoffFile[]): Promise<void> {
@@ -162,7 +193,7 @@ export async function verifyArchivedHandoff(read: ReadPacketFile, receipt: strin
   check(payloadDigest(canonicalBytes({ schema: APPROVAL, receipt, signature })) === payloadDigest(approvalBytes),
     "The archived approval was not written as the exact released packet.");
   return {
-    manifest: prepared.manifest, signer: checked.signer.subject,
+    manifest: prepared.manifest, signer: checked.signer.subject, revisionIssue: prepared.revisionIssue,
     files: [{ name: "manifest.json", bytes: prepared.manifestBytes }, ...prepared.reviewFiles, { name: "approval.json", bytes: approvalBytes }],
   };
 }
@@ -256,11 +287,12 @@ async function perform(args: readonly string[]): Promise<Record<string, unknown>
   if (action === "prepare") {
     const r = await handoffRequest(path);
     const to = output();
-    const prepared = await prepareDisciplineHandoff(r.model, { ...r.selection, sources: r.selection.references }, r.sources, r.sheetApprovals,
+    const prepared = await prepareDisciplineHandoff(r.model, { ...r.selection, sources: r.selection.references, revisionIssue: r.revisionIssue }, r.sources, r.sheetApprovals,
       { projectName: r.selection.packageName, renderer: "mutiny-local-handoff", noteFonts: nodeNoteFonts() });
     await newDirectory(to, [...prepared.reviewFiles, { name: "manifest.json", bytes: prepared.manifestBytes }]);
     return { status: "review", directory: to, receipt: prepared.manifestDigest, package: prepared.manifest.packageName,
-      printNotes: prepared.printNotes, files: prepared.reviewFiles.map((f) => f.name), next: "Open the PDF and inspect the manifest before approving its exact receipt." };
+      printNotes: prepared.printNotes, files: prepared.reviewFiles.map((f) => f.name),
+      ...(r.revisionIssue ? { revisionIssue: r.revisionIssue } : {}), next: "Open the PDF and inspect the manifest before approving its exact receipt." };
   }
   if (action === "inspect") {
     const wanted = opt("receipt") ? receipt() : undefined;
@@ -268,11 +300,13 @@ async function perform(args: readonly string[]): Promise<Record<string, unknown>
     check(!trust || wanted, "Enter the original receipt digest from a trusted copy before verifying the archived signatures.");
     if ((await stat(path)).isDirectory()) {
       const prepared = await loadPreview(path, wanted);
-      if (!trust) return { status: "review_bytes_match", receipt: prepared.manifestDigest, manifest: prepared.manifest, approval: "not_checked" };
+      if (!trust) return { status: "review_bytes_match", receipt: prepared.manifestDigest, manifest: prepared.manifest, approval: "not_checked",
+        ...(prepared.revisionIssue ? { revisionIssue: prepared.revisionIssue } : {}) };
       const signature = await readApproval(join(path, "approval.json"), prepared.manifestDigest);
       const checked = await trust.identities.verifyEnvelope(signature, handoffApprovalBytes(prepared.manifest, prepared.manifestDigest));
       if (checked.status !== "valid" || !trust.canApprove(checked.signer, prepared.manifest.targetDiscipline)) throw new Error("The archived approval does not verify for this receipt and receiving discipline.");
       return { status: "archived_approval_verified", receipt: prepared.manifestDigest, manifest: prepared.manifest, approval: "verified", signer: checked.signer,
+        ...(prepared.revisionIssue ? { revisionIssue: prepared.revisionIssue } : {}),
         note: "Verified the archived files and approval against this local roster, not the current model or source files." };
     }
     const bytes = await readFile(path);
@@ -307,7 +341,7 @@ async function perform(args: readonly string[]): Promise<Record<string, unknown>
       JSON.stringify(currentSheets.sheets.map((sheet) => sheet.id)) === JSON.stringify(prepared.manifest.sheets.map((sheet) => sheet.id)) &&
       JSON.stringify(r.selection.references.map(copyCoordinationSourceRef)) === JSON.stringify(prepared.manifest.sources.map(copyCoordinationSourceRef)),
       "The sheet or source selection changed after the review.");
-    const files = await releaseDisciplineHandoff(prepared, { model: r.model, sources: r.sources, sheetApprovals: r.sheetApprovals }, {
+    const files = await releaseDisciplineHandoff(prepared, { model: r.model, sources: r.sources, sheetApprovals: r.sheetApprovals, revisionIssue: r.revisionIssue }, {
       signature, identities: trust.identities, canApprove: (signer, manifest) => trust.canApprove(signer, manifest.targetDiscipline),
     });
     await newDirectory(to, [...files, { name: "approval.json", bytes: canonicalBytes({ schema: APPROVAL, receipt: approvedDigest, signature }) }]);

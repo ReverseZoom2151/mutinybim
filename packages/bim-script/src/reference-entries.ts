@@ -1498,6 +1498,13 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
     topics: ["coordination", "openings", "schedule", "review", "stale evidence"],
   },
   {
+    name: "documents.reviewRevisionIssue",
+    summary: "Show authored sheet links and target versions for exact drawing changes. This only plans a review. It does not choose dispositions, accept originals, or release a package.",
+    signature: "reviewRevisionIssue(ctx: ScriptContext, input: object | { readonly demo: { readonly levelId: string; readonly elementId: string } }): { readonly status: 'unissued_review'; readonly reviewId: string; readonly changes: readonly object[] }",
+    example: KIT_EXAMPLE_SOURCES["revision-issue-review"]!,
+    topics: ["drawing revision", "changed sheets", "handoff", "impact", "source pins"],
+  },
+  {
     name: "documents.issuedPackageScope",
     summary: "Preview a proposed issue slot and distribution scope. To supersede one, provide the exact previous slot and receipt. This does not read or authenticate an archive, write a package, or send documents.",
     signature: "issuedPackageScope(scope: IssuedPackageScope): IssuedPackageScopePreview",

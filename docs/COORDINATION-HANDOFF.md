@@ -64,3 +64,5 @@ mutiny handoff inspect clarification-ledger.json --receipt <ledger-receipt> --tr
 ```
 
 The ledger links exact original source revisions, hashes, pages, marks, and native decision IDs. It retains and shows incompatible signed claims without selecting a value or changing the model. `inspect` with the original receipt and roster verifies the archived signatures and recomputes the conflicts. Without a roster it checks the file contents only and reports signature standing as recorded, not independently verified. Rerun `ledger` with the current request, files, model and reviewed roster to check live source and model pins.
+
+For an accepted source drawing change, use the [reviewed drawing revision issue workflow](REVISION-ISSUE.md) to bind exact dispositions and the changed sheet index into this same local process.

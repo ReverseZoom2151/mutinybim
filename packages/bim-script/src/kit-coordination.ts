@@ -5,6 +5,7 @@ import {
   type CoordinationSource, type CoordinationSourceRef, type DrawingCoordinateSetup, type DrawingImpactTarget, type DrawingIntakeReceipt,
   originalVerificationPlan, type OriginalVerificationScope,
   issuedPackageScopePlan, type IssuedPackageScope,
+  drawingRevisionSheetLinks, reviewDrawingRevision, type DrawingRevisionForReview, type DrawingRevisionReview,
 } from "@permitzip/bim-kernel";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { onWorking } from "./working";
@@ -18,6 +19,34 @@ export const coordination = {
   /** Propose the exact next issue slot and distribution scope without issuing anything. */
   issuedPackageScope(scope: IssuedPackageScope) {
     return issuedPackageScopePlan(structuredClone(scope));
+  },
+
+  /** Show authored links and current target versions. A script cannot accept the source or release a package. */
+  reviewRevisionIssue(ctx: ScriptContext, input: DrawingRevisionReview | { readonly demo: { readonly levelId: string; readonly elementId: string } }) {
+    return onWorking(ctx, "documents.reviewRevisionIssue", (model) => {
+      let review: DrawingRevisionReview;
+      if ("demo" in input) {
+        const row = ctx.model.get(input.demo.elementId);
+        const frame = { levelId: input.demo.levelId, modelId: model.modelId };
+        const sample = (tag: "a" | "b", y: number): DrawingRevisionForReview => {
+          const receiptId = `synthetic-drawing-${tag}`;
+          return { source: { key: "synthetic-drawing", revision: tag.toUpperCase(), digest: `sha256:${tag.repeat(64)}`, format: "dxf" },
+            frame, receiptId, coordinateSetupId: `synthetic-frame-${tag}`,
+            features: [{ id: `${receiptId}-feature`, localKey: "31", handle: "31", layer: "STUDIO", kind: "line",
+              closed: false, points: [{ x: 200, y, z: 0 }, { x: 1000, y, z: 0 }] }] };
+        };
+        const before = sample("a", 0);
+        review = reviewDrawingRevision(before, sample("b", 50), { gridMm: 0.1, targets: [{ frame, elementId: row.id,
+          elementVersion: row.version, role: "installation", drawingInputs: [{
+            receiptId: before.receiptId, featureId: before.features[0]!.id, localKey: "31", handle: "31",
+          }] }] });
+      } else {
+        review = structuredClone(input);
+        for (const change of review.changes) for (const { ref } of change.impacts) ctx.model.get(ref.elementId);
+      }
+      return { status: "unissued_review" as const, modelRevision: model.revision, reviewId: review.id,
+        changes: drawingRevisionSheetLinks(model, review), coverage: "Authored view links in the script's model slice only." };
+    });
   },
 
   /** Inspect explicit pins only. The host resolves bytes and people approve actions. */

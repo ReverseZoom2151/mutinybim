@@ -227,6 +227,32 @@ function parseProject(text: string, file: string): CoordinationProject {
   return complete;
 }
 
+/** Reopen the last accepted source change; a pending review or an older accepted revision cannot seed a current issue. */
+export function readAcceptedDrawingIssueBasis(text: string, file: string, reviewId: string) {
+  const project = parseProject(text, file);
+  const applied = project.drawing.history.at(-1);
+  if (!applied || applied.review.id !== reviewId || canonicalJson(applied.review.after) !== canonicalJson(project.drawing.current) || project.pending) {
+    throw new Error("Use the last accepted current drawing review and finish or cancel any pending replacement before preparing this issue.");
+  }
+  const restored = (raw: AlignedDrawingReviewInput) => {
+    const receipt = checkedReceipt(raw.receipt);
+    return { receipt, coordinates: restoreDrawingCoordinates(receipt, raw.coordinates) };
+  };
+  const previous = project.prior.at(-1);
+  if (!previous || canonicalJson(pinOf(restored(previous))) !== canonicalJson(applied.review.before)) {
+    throw new Error("The prior original drawing pin no longer matches the accepted review.");
+  }
+  const priorPdf = project.previousCompanions?.at(-1)?.input;
+  const currentPdf = project.companion?.input;
+  if (Boolean(priorPdf) !== Boolean(currentPdf)) throw new Error("Restore both exact matching PDF revision pins.");
+  if (priorPdf && currentPdf) {
+    const old = restored(priorPdf);
+    assertMatchingPair(restored(previous), old);
+    return { model: project.model, applied, companion: { before: pinOf(old), after: pinOf(currentPdf) } };
+  }
+  return { model: project.model, applied, companion: undefined };
+}
+
 function commit(model: ModelState, commands: readonly unknown[], actor: string, at: string): ModelState {
   const command = commandSchema.parse({ type: "batch_edits", commands });
   const result = withUpgradePolicy((feature) => features.has(feature), () => planCommit(model, [], {

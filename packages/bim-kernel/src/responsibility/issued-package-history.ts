@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { z } from "zod";
 import { canonicalBytes, payloadDigest } from "../authorship/canonical";
+import { revisionIssueArchiveBindingSchema } from "./revision-issue-index";
 
 const id = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/);
 const digest = z.string().regex(/^sha256:[a-f0-9]{64}$/);
@@ -28,7 +29,7 @@ export function issuedPackageScopePlan(input: IssuedPackageScope) {
 }
 
 const file = z.object({
-  path: z.string().regex(/^(?:handoff\/(?:manifest\.json|approval\.json|handoff\.pdf|page-[1-9]\d{0,2}\.pdf)|verification\/(?:packet\/original\.(?:bin|json)|review\/report\.(?:bin|json)|(?:author|verifier)\.json))$/),
+  path: z.string().regex(/^(?:handoff\/(?:manifest\.json|approval\.json|revision-index\.json|handoff\.pdf|page-[1-9]\d{0,2}\.pdf)|verification\/(?:packet\/original\.(?:bin|json)|review\/report\.(?:bin|json)|(?:author|verifier)\.json))$/),
   bytes: z.number().int().positive(), digest,
 }).strict();
 export const issuedPackageIndexSchema = z.object({
@@ -46,7 +47,8 @@ export const issuedPackageIndexSchema = z.object({
   approvals: z.object({
     handoffReviewer: id, originalAuthor: id, independentVerifier: id, originalScope: line(250),
   }).strict(),
-  files: z.array(file).min(10).max(265).readonly(),
+  files: z.array(file).min(10).max(266).readonly(),
+  revisionIssue: revisionIssueArchiveBindingSchema.optional(),
 }).strict();
 export type IssuedPackageIndex = z.infer<typeof issuedPackageIndexSchema>;
 
@@ -56,6 +58,9 @@ export function issuedPackageIndexBytes(input: IssuedPackageIndex): Uint8Array {
   if (issuedPackageScopePlan(index.scope).slot !== index.slot) throw new Error("The issue slot does not follow its declared predecessor.");
   if (index.approvals.originalAuthor === index.approvals.independentVerifier) throw new Error("The independent verifier must differ from the original author.");
   if (new Set(index.files.map(({ path }) => path)).size !== index.files.length) throw new Error("An issue cannot repeat a file path.");
+  if (Boolean(index.revisionIssue) !== index.files.some(({ path }) => path === "handoff/revision-index.json")) {
+    throw new Error("The changed drawing index is missing its exact issue history binding.");
+  }
   return canonicalBytes(index);
 }
 
