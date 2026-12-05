@@ -1216,7 +1216,7 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
   {
     name: "documents.applyReviewedLegend",
     summary: "Proposes explicit title and quantity settings for one live legend with accepted PDF evidence. Caller verifies the file bytes. The kernel checks the saved pin, and applying still needs approval.",
-    signature: "applyReviewedLegend(ctx: ScriptContext, review: Omit<Extract<Command, { type: 'edit_reviewed_legend' }>, 'type'>): void",
+    signature: "applyReviewedLegend(ctx: ScriptContext, review: Omit<Extract<EditCommand, { type: 'edit_reviewed_legend' }>, 'type'>): void",
     example: layout(`    // Fill these IDs, digest and revision from the operator's verified review.\n    if (!ctx.model.find("legend-1") || !ctx.model.find("sheet-1") || !ctx.model.find("pdf-1")) {\n      ctx.report("Review required", "Open the saved model with the legend and the accepted PDF citation.");\n      return;\n    }\n    documents.applyReviewedLegend(ctx, { itemId: "legend-1", sheetId: "sheet-1", expectedModelId: "project-1", expectedRevision: 17, underlayId: "pdf-1", citationId: "mark-1", sourceDigest: "sha256:" + "a".repeat(64), title: "COORDINATION LEGEND", showQuantities: true });`, '{ ids: ["legend-1", "sheet-1", "pdf-1"] }'),
     topics: ["reviewed legend"],
   },

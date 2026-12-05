@@ -1580,7 +1580,7 @@ export default defineScript({
 Proposes explicit title and quantity settings for one live legend with accepted PDF evidence. Caller verifies the file bytes. The kernel checks the saved pin, and applying still needs approval.
 
 ```ts
-applyReviewedLegend(ctx: ScriptContext, review: Omit<Extract<Command, { type: 'edit_reviewed_legend' }>, 'type'>): void
+applyReviewedLegend(ctx: ScriptContext, review: Omit<Extract<EditCommand, { type: 'edit_reviewed_legend' }>, 'type'>): void
 ```
 
 Topics: reviewed legend
