@@ -4,6 +4,32 @@
 
 Copy and adapt a script to build, export or check a model.
 
+## Utility boundary
+
+Keeps modeled equipment, responsibility, outstanding inputs and external cost evidence separate.
+
+Run it: `npm run example -- utility-boundary --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/utility-boundary.ts`](../../packages/bim-script/examples/utility-boundary.ts).
+
+```ts
+/** Read two native Showcase electrical endpoints. The service and cost evidence here is deliberately unresolved. */
+import { defineScript, electrical } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { ids: ["lp-1", "hp-1", "utility-page"], levels: true },
+  parameters: {},
+  run(ctx) {
+    const source = { underlayId: "utility-page", digest: "sha256:" + "1".repeat(64), locator: "Synthetic service drawing, match line" };
+    ctx.report("Utility demarcation and missing evidence", electrical.utilityBoundary(ctx, {
+      boundary: { identifier: "Synthetic service point", endpoint: { partId: "hp-1", connectorId: "feeder" },
+        utilitySide: "Review upstream works", customerSide: "Review receiving equipment", source },
+      receiving: { partId: "lp-1", connectorId: "feeder" },
+      requiredInputs: [{ id: "route", description: "Utility route and stated scope" }, { id: "charge", description: "Utility charge reference", source }],
+    }));
+  },
+});
+```
+
 ## Quantity handoff with PDF reference evidence
 
 A model wall, a takeoff schedule and count, length and area from a synthetic calibrated PDF page. The length is reviewed and the other measurements stay pending.
@@ -2337,7 +2363,7 @@ export default defineScript({
   run(ctx) {
     const l1 = ctx.model.levels()[0]?.id ?? building.level(ctx, { id: "L1", name: "Level 1", elevation: ft(0) });
     const l2 =
-      ctx.model.levels().find((l) => l.name === "Level 2")?.id ??
+      ctx.model.levels().find((l) => l.kind === "level" && l.name === "Level 2")?.id ??
       building.level(ctx, { id: "L2", name: "Level 2", elevation: ft(12) });
 
     // 1. Place a roof that stops 8 ft short of the wall's west end, and bind the wall's top to it.
