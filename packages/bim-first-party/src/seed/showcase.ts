@@ -103,6 +103,7 @@ import {
 import { BEAM_SCHEDULE, COLUMN_SCHEDULE, FOOTING_SCHEDULE, ROOF_ORDINARY_USE } from "@permitzip/bim-pack-structural";
 import { installFirstPartyAddOns } from "../index";
 import { showcaseBudgetReview } from "./showcase-budget-review";
+import { showcaseProcurementLedger } from "./showcase-procurement-ledger";
 import {
   SHOWCASE_CAFE_ISLAND,
   SHOWCASE_CONF_TABLE,
@@ -5480,6 +5481,7 @@ function buildShowcase(modelId: string): ModelState {
   // 9. SYNTHETIC RECONCILIATION REVIEW SHEET
   // =========================================================================
   m = runCmds(m, showcaseBudgetReview(modelId));
+  m = runCmds(m, showcaseProcurementLedger(modelId));
 
   // =========================================================================
   // 10. AGENT PROVENANCE STORYBOOK, LINKED DETAIL STALENESS & STRICT GOVERNANCE
