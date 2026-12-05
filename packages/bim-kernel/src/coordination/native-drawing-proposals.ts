@@ -6,6 +6,7 @@ import type { Command } from "../commands";
 import { roundVec } from "../geometry";
 import { boxOf, cleanOutline, outlineProblem } from "../spaces/space-geometry";
 import { siteOf } from "../site";
+import { elementsOfKind } from "../store";
 import type { ModelState, Vec2 } from "../types";
 import { drawingSiteAlignment, normalizeDrawingFeatures, type AcceptedDrawingCoordinates } from "./coordinate-setup";
 import type { DrawingIntakeReceipt } from "./drawing-intake";
@@ -98,8 +99,7 @@ export function proposeNativeDrawing(model: ModelState, receipt: DrawingIntakeRe
     return canonicalJson([command.kind, p]);
   };
   const already = new Set<string>();
-  for (const row of Object.values(model.elements)) {
-    if (row.kind !== "wall" && row.kind !== "slab") continue;
+  for (const row of elementsOfKind(model.elements, "wall", "slab")) {
     const frame = row.placement?.levelId ?? row.partition?.level;
     if (frame !== level.id && frame !== level.name) continue;
     already.add(row.kind === "wall" ? wallKey(row.start, row.end) : slabKey(row.outline));
