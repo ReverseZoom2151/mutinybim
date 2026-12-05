@@ -161,7 +161,7 @@ export interface RunOptions {
 
 export const RUN_USAGE =
   "usage: npm run mutinybench -- [run] --agent <noop|echo|reference|reference-stdio|name> [--agent-command '<shell command with {placeholders}>'] " +
-  "[--only <id,id>] [--task <task,task>] [--repeat N] [--jobs N] [--time-limit <seconds>] [--run-id <id>] [--out <dir>] [--requests <file.jsonl>] [--requests-label <text>] [--approve auto|ask] [--prompt-template <file>] [--controls <dir>]";
+  "[--only <id,id>] [--task <task,task>] [--reps N] [--jobs N] [--time-limit <seconds>] [--run-id <id>] [--out <dir>] [--requests <file.jsonl>] [--requests-label <text>] [--approve auto|ask] [--prompt-template <file>] [--controls <dir>]";
 
 function list(value: string): string[] {
   return value.split(",").map((s) => s.trim()).filter(Boolean);
@@ -200,7 +200,7 @@ export function parseRunArgs(argv: readonly string[]): RunOptions | { readonly e
       else if (arg === "--agent-command") agentCommand = value();
       else if (arg === "--only") only.push(...list(value()));
       else if (arg === "--task") task.push(...list(value()));
-      else if (arg === "--repeat") repeat = whole("--repeat", value(), 1);
+      else if (arg === "--repeat" || arg === "--reps") repeat = whole(arg, value(), 1);
       else if (arg === "--jobs") jobs = whole("--jobs", value(), 1);
       else if (arg === "--time-limit") timeLimitS = whole("--time-limit", value(), 1);
       else if (arg === "--run-id") {

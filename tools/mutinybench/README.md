@@ -54,7 +54,7 @@ npm run mutinybench -- list                                 # the requests
 | `--agent-command '<command>'` | The shell command that runs your agent once. See below. |
 | `--only <id,id>` | Only these requests. |
 | `--task <task,task>` | Only these tasks (`route_join`, `question`, ...). |
-| `--repeat N` | Run each request N times (default 1). Each repetition keeps its own trace. |
+| `--reps N` | Run each request N times (default 1; `--repeat` is the same). Each repetition keeps its own trace and its own record in the manifest; `check` reports pass^k. |
 | `--jobs N` | Runs at a time (default 2; see below). |
 | `--time-limit <seconds>` | Per run (default 600). At the limit the agent is stopped and the model is read as it is. |
 | `--run-id <id>` | The run folder's name (default `<agent>-<date>-<time>`). Give the same id again to resume. |
@@ -163,7 +163,7 @@ about two and a half minutes, three at a time.
 For any other command-line agent the shape is the same:
 
 ```
-npm run mutinybench -- --agent my-agent --repeat 3 --jobs 2 --time-limit 900 \
+npm run mutinybench -- --agent my-agent --reps 3 --jobs 2 --time-limit 900 \
   --agent-command 'my-agent run --non-interactive --mcp-config {mcp_config} --prompt-file {prompt_file} --output json'
 ```
 
@@ -199,8 +199,10 @@ it.
 and MCP SDK versions, Node and the platform, the request set's file (for a
 sealed set, only its label) and
 SHA-256, the agent's name and command, the prompt template, the time limit,
-the approval mode, the tools served (name and a hash of each description) and
-the server's instructions.
+the approval mode, the tools served (name and a hash of each description),
+the server's instructions, and `runs`: one record per repetition on disk
+(request, repetition, attribution, start, end, time, applied, model
+changed), rewritten as each run finishes.
 
 ### `trace.jsonl`
 
@@ -307,6 +309,13 @@ reworded checks on runs made before the rewording.
   `may_remove` and `may_change` ("the LP-1 part", "dcw-1 and dhw-1
   run_segments and run_fittings", "drawing_items"). Wording it can't read is
   unchecked.
+
+**Repetitions.** With `--reps k`, `check` also prints, per request, how many
+of its k runs passed and pass^k (whether all k did), then per family (the
+request's `task`) and in total, and writes them to `pass_k.json` in the run
+folder (`mutinybench.pass_k/1`). A run that met a harness or environment
+fault isn't counted. An agent that passes one time in three shows 1/3 and no
+pass^3, where one run would have shown a pass or a fail by luck.
 
 `final_model` assertions are written in a small, explicit language. `check`
 reads it and marks anything else unchecked rather than guessing (`check.ts`,
@@ -474,7 +483,7 @@ this repository (a private repository, or a store only the release job can
 read), owned by the maintainers. The runner takes them like any other set:
 
 ```
-npm run mutinybench -- --agent my-agent --agent-command '...' --repeat 3 \
+npm run mutinybench -- --agent my-agent --agent-command '...' --reps 3 \
   --requests /secure/holdout/holdout.jsonl --requests-label "holdout 2027-01" \
   --out /secure/holdout/runs --run-id gate-2027-01-15
 npm run mutinybench -- check gate-2027-01-15 --out /secure/holdout/runs
@@ -536,6 +545,7 @@ where it lives or when the gate runs: those are the maintainers' decisions.
 | `check.ts`, `check-run.ts` | The diagnostic checker and the `check` command. |
 | `script-flow.ts` | One script through check, preview, apply. |
 | `sealed.ts` | A request set kept outside the repository: what the manifest records, where its runs may go. |
+| `reps.ts` | Passes out of k, pass^k and the manifest's record per repetition. |
 | `controls.ts`, `gate.ts` | The known-wrong controls and `gate controls`. |
 | `agents/` | The built-in agents and the stdio bridge. |
 
