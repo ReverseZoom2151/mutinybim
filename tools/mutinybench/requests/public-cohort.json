@@ -1,0 +1,506 @@
+{
+  "sourceSha256": "fd0a14946373f9c9459baee5336411f46c11c824885519ca4f27273e8e7216e5",
+  "repeats": 5,
+  "cases": [
+    {
+      "id": "RJ-01",
+      "wrong": {
+        "from": "at(12, 15), at(12, 23)",
+        "to": "at(16, 15), at(16, 23)"
+      },
+      "mayChange": [
+        "run-4e598e45f94e333e-s2"
+      ],
+      "mayRemove": [],
+      "mayAdd": "2 run_segments and 3 run_fittings on sa-1",
+      "referenceSha256": "95e08e34baf535585bedff3ea21781ca6c6dab8715ac1fee1fe26460848aa38e",
+      "setupSha256": null
+    },
+    {
+      "id": "RJ-03",
+      "wrong": {
+        "from": "s.levelId === lvl(\"Level 2\") && long(s));\n    const lav = equipment.place(ctx, { level: \"Level 2\"",
+        "to": "s.levelId === lvl(\"Level 1\") && long(s));\n    const lav = equipment.place(ctx, { level: \"Level 1\""
+      },
+      "mayChange": [
+        "run-0769942beada1a93-s1"
+      ],
+      "mayRemove": [],
+      "mayAdd": "1 part, 2 run_segments, 2 run_fittings",
+      "assertions": [
+        "part where mark=L-2C: count = 1, typeId=builtin:plumbing-lavatory@1, level = Level 2, position.x = 10 ft ±0.5 ft",
+        "part where mark=L-2C: links.w is set",
+        "part where mark=L-2C: reaches run_segment where systemId=san-1 and start.x = 1 ft ±1 in and end.x = 1 ft ±1 in (the stack)",
+        "part on Level 2: count = 5",
+        "part where mark = L-2C: position.y = 4 ft ±0.5 ft, reaches run_segment where id = run-0769942beada1a93-s1"
+      ],
+      "referenceSha256": "23ddae77a80c4b9d71cb245afa94ee79365cebac79796b014898f8d3bd5aaef3",
+      "setupSha256": null
+    },
+    {
+      "id": "RJ-05",
+      "wrong": {
+        "from": "at(5, 5), at(35, 5), at(35, 15)",
+        "to": "at(5, 8), at(35, 8), at(35, 18)"
+      },
+      "mayChange": [],
+      "mayRemove": [],
+      "mayAdd": "1 level, 1 mep_system, 2 run_segments, 1 run_fitting",
+      "assertions": [
+        "level: count = 1, name = Level 1, elevationMm = 0",
+        "run_segment where size.shape=round and size.diameter=304.8 mm: count = 2, start.z = 10 ft ±1 in, end.z = 10 ft ±1 in; run_segment where size.diameter=304.8 mm and plan_length = 30 ft ±0.5 ft: count = 1; run_segment where size.diameter=304.8 mm and plan_length = 10 ft ±0.5 ft: count = 1",
+        "run_fitting: count = 1 (elbow)",
+        "mep_system: count = 1, name contains 'Exhaust'",
+        "run_segment where size.diameter=304.8 mm: some start.x = 5 ft ±1 in, some start.y = 5 ft ±1 in, some end.x = 35 ft ±1 in, some end.y = 15 ft ±1 in",
+        "mep_system where systemKind = exhaust_air: count = 1, name = Exhaust",
+        "run_fitting where fittingType = elbow: count = 1"
+      ],
+      "referenceSha256": "2cb4b511b714173f2a76537433ef6c14a91137ce63091e70d392fabcc250cf7b",
+      "setupSha256": null
+    },
+    {
+      "id": "RJ-15",
+      "wrong": {
+        "from": "at: at(x, 4), mark",
+        "to": "at: at(x + 4, 4), mark"
+      },
+      "mayChange": [
+        "run-0769942beada1a93-s1",
+        "run-90267ba1e6bd890c-s1",
+        "run-90267ba1e6bd890c-s2",
+        "run-9908dafbda93f290-s1",
+        "run-9908dafbda93f290-s2",
+        "run-9908dafbda93f290-s3"
+      ],
+      "mayRemove": [],
+      "mayAdd": "3 parts, 6 run_segments, 6 run_fittings",
+      "assertions": [
+        "part where mark in (WC-1D, WC-1E, L-1C): count = 3, on Level 1; part where mark = WC-1D: position.x = 30 ft ±0.5 ft; part where mark = WC-1E: position.x = 34 ft ±0.5 ft; part where mark = L-1C: position.x = 38 ft ±0.5 ft",
+        "part where mark in (WC-1D, WC-1E, L-1C): links.w is set",
+        "part on Level 1: count = 7",
+        "part where mark in (WC-1D, WC-1E, L-1C): position.y = 4 ft ±0.5 ft, reaches run_segment where id = run-90267ba1e6bd890c-s2"
+      ],
+      "referenceSha256": "6a332ec9a4a3e29e963eeb1d166798dc4202b30af4dae7d32d7e5b7507462ae2",
+      "setupSha256": null
+    },
+    {
+      "id": "RJ-17",
+      "wrong": {
+        "from": "[8, 16]",
+        "to": "[10, 18]"
+      },
+      "mayChange": [],
+      "mayRemove": [],
+      "mayAdd": "1 mep_system, 3 or more run_segments, run_fittings",
+      "referenceSha256": "46b573451862c10b1f559dc45f7fd8d2c383f9b8c8e5118cd6781d92111cd2bc",
+      "setupSha256": null
+    },
+    {
+      "id": "RJ-21",
+      "wrong": {
+        "from": "at(12, 4), mark: \"GR-2\"",
+        "to": "at(18, 4), mark: \"GR-2\""
+      },
+      "mayChange": [
+        "run-3eb65968ec8255ee-s1"
+      ],
+      "mayRemove": [],
+      "mayAdd": "1 part, 3 run_segments, 3 run_fittings, script change notes",
+      "referenceSha256": "a827fea20da4754930dde17c6f33a9c601ab7bffbc50741d79a1730092e949f0",
+      "setupSha256": null
+    },
+    {
+      "id": "RJ-22",
+      "wrong": {
+        "from": "at(38, 3), mark: \"L-3\"",
+        "to": "at(32, 3), mark: \"L-3\""
+      },
+      "mayChange": [
+        "acc-4a8eb6d298ca61d3-cut-s1",
+        "into-5d6896105fe92e05-1-s1",
+        "into-5d6896105fe92e05-1-s2",
+        "into-5d6896105fe92e05-1-s3",
+        "into-5d6896105fe92e05-1-s4",
+        "into-e2189ea7a64c5144-1-s1",
+        "into-e2189ea7a64c5144-1-s2",
+        "into-e2189ea7a64c5144-1-s3",
+        "into-e2189ea7a64c5144-1-s4",
+        "run-1362652c2be0a624-s1"
+      ],
+      "mayRemove": [],
+      "mayAdd": "1 part, 6 run_segments, up to 8 run_fittings",
+      "referenceSha256": "b783cd6ba3a2dc2ee7950f08ccaf7963c6efbe0594affecccd55beaa3aa08d28",
+      "setupSha256": null
+    },
+    {
+      "id": "RJ-24",
+      "wrong": {
+        "from": "at(52, 5), mark: \"FS-G2\"",
+        "to": "at(55, 10), mark: \"FS-G2\""
+      },
+      "mayChange": [
+        "acc-af8cecd8b215c3f6-cut-s1",
+        "co-753c9faf61906e88-1-cut-s1"
+      ],
+      "mayRemove": [],
+      "mayAdd": "1 part, 2 run_segments, 2 run_fittings",
+      "referenceSha256": "f1eaa014ff40bbfb48ee6a5263581091e8b9c41e88dc00d109ac5e1e48acf0f4",
+      "setupSha256": null
+    },
+    {
+      "id": "ED-02",
+      "wrong": {
+        "from": "s.systemId === \"ra-1\" && flat(s)",
+        "to": "s.systemId === \"sa-1\" && flat(s)"
+      },
+      "mayChange": [
+        "run-dc3b608209a5168c-s2"
+      ],
+      "mayRemove": [],
+      "mayAdd": "2 run_segments and 2 run_fittings on ra-1 (the rise)",
+      "assertions": [
+        "run_segment where systemId=ra-1 and start.z = 12 ft ±1 in and end.z = 12 ft ±1 in: total plan length >= 12 ft (level at 12 ft)",
+        "run_segment where systemId=ra-1 and start.z = 12 ft ±1 in and end.z = 12 ft ±1 in: reaches RTU-1",
+        "run_segment where systemId=sa-1: identical to base (both pieces)",
+        "run_fitting where systemId = ra-1 and fittingType = elbow: some position.x = 37.5 ft ±1 ft"
+      ],
+      "referenceSha256": "5a75bd5ef94b9750530dfcebbe7ac04c1c2c17289ca92993d031276c0a531839",
+      "setupSha256": null
+    },
+    {
+      "id": "ED-03",
+      "wrong": {
+        "from": "x.placement.levelId === lvl(\"Level 2\")",
+        "to": "x.placement.levelId === lvl(\"Level 1\")"
+      },
+      "mayChange": [
+        "door-574ef2d05ae8a6a1",
+        "space-cf6f5719b22554cd",
+        "space-ffbb41cd231edd6e",
+        "wall-3b85c94a3cc1d21d-1"
+      ],
+      "mayRemove": [],
+      "mayAdd": "nothing",
+      "referenceSha256": "ceaa485300948ab52771b34c1b2b28754e3c7642dc8d87622351afe48bcaf3a5",
+      "setupSha256": null
+    },
+    {
+      "id": "ED-04",
+      "wrong": {
+        "from": "p.mark === \"LP-1\"",
+        "to": "p.typeId === \"builtin:duplex-receptacle@1\""
+      },
+      "mayChange": [
+        "part-4e8774ac14775b63",
+        "schedule-dda5acc71aff5cae"
+      ],
+      "mayRemove": [],
+      "mayAdd": "nothing",
+      "referenceSha256": "e981471b543e72003b7ac914151e7e0a95ad98b5b943b27564cbd59119a01408",
+      "setupSha256": null
+    },
+    {
+      "id": "ED-13",
+      "wrong": {
+        "from": "s.systemId === \"sa-1\" && flat(s)",
+        "to": "s.systemId === \"ra-1\" && flat(s)"
+      },
+      "mayChange": [
+        "run-4e598e45f94e333e-f1",
+        "run-4e598e45f94e333e-s1",
+        "run-4e598e45f94e333e-s2"
+      ],
+      "mayRemove": [],
+      "mayAdd": "nothing",
+      "referenceSha256": "0d371a8c25278088d5a351dfa14969e6fc197714caaf1ba784037f8a56e2ed2e",
+      "setupSha256": null
+    },
+    {
+      "id": "ED-15",
+      "wrong": {
+        "from": "s.systemId === \"sa-1\" && flat(s)",
+        "to": "s.systemId === \"ra-1\" && flat(s)"
+      },
+      "mayChange": [
+        "run-4e598e45f94e333e-s2"
+      ],
+      "mayRemove": [],
+      "mayAdd": "1 part, 1 part_type, 1 run_segment",
+      "referenceSha256": "3372c43030940cd84673337a67d04ad5054db4042ebe6a8e34e7144723fa2e44",
+      "setupSha256": null
+    },
+    {
+      "id": "SZ-13",
+      "wrong": {
+        "from": "at(20, 15), at(20, 23)",
+        "to": "at(16, 15), at(16, 23)"
+      },
+      "mayChange": [
+        "run-4e598e45f94e333e-s2"
+      ],
+      "mayRemove": [],
+      "mayAdd": "1 run_segment and up to 2 run_fittings on sa-1",
+      "referenceSha256": "f87c75c6ef734bd80b21c5184694c3405441a0bc65fe80c0a5cfc5af4baa3f5f",
+      "setupSha256": null
+    },
+    {
+      "id": "CK-01",
+      "wrong": {
+        "from": "l.description === \"Bedroom receptacles\"",
+        "to": "l.description === \"Living room receptacles\""
+      },
+      "mayChange": [
+        "ckt:part-4e8774ac14775b63:ONE-BEDROOM-UNIT:room-95dfa56ac6960eda:r0"
+      ],
+      "mayRemove": [],
+      "mayAdd": "1 part, 1 part_type, script change notes",
+      "referenceSha256": "935865313e918fcfa0931027002142ae661d7e8f5d2507caf655eeedc32a4006",
+      "setupSha256": null
+    },
+    {
+      "id": "CK-02",
+      "wrong": {
+        "from": "at(20, 13.7)",
+        "to": "at(17, 13.7)"
+      },
+      "mayChange": [
+        "part-4e8774ac14775b63"
+      ],
+      "mayRemove": [],
+      "mayAdd": "2 parts, 1 service_link",
+      "assertions": [
+        "service_link where source = LP-1: count = 3",
+        "service_link where description = 'Living room TV': count = 1, source.elementId = LP-1, source.positions = [5], electrical.ratingA = 20, members count = 2",
+        "service_link where description = 'Living room TV': members include part where typeId=builtin:duplex-receptacle@1 and position.x = 20 ft ±0.5 ft, members include part where typeId=builtin:duplex-receptacle@1 and position.x = 22 ft ±0.5 ft",
+        "service_link where description = 'Living room TV': members include part where typeId=builtin:duplex-receptacle@1 and position.y >= 13 ft and offsetMm = 457 ±15"
+      ],
+      "referenceSha256": "a41f590fb28611a52196db43492ea92e1ed004c3fba343936f28bc94f9ba9977",
+      "setupSha256": null
+    },
+    {
+      "id": "CK-05",
+      "wrong": {
+        "from": "at: at(10, 5), mark: \"T-1\"",
+        "to": "at: at(13, 5), mark: \"T-1\""
+      },
+      "mayChange": [],
+      "mayRemove": [],
+      "mayAdd": "1 level, 3 parts, 3 part_types, 2 service_links",
+      "assertions": [
+        "part where mark in (HP-1, T-1, LP-1): count = 3; part where mark = HP-1: typeId = builtin:panelboard-225-480@1; part where mark = T-1: typeId = builtin:transformer-75kva@1; part where mark = LP-1: typeId = builtin:panelboard-225@1",
+        "service_link where source = HP-1: members = [T-1], electrical.ratingA = 125",
+        "service_link where source = T-1: members = [LP-1], electrical.ratingA = 225",
+        "HP-1: position.x = 5 ft ±1 in, position.y = 5 ft ±1 in; T-1: position.x = 10 ft ±1 in, position.y = 5 ft ±1 in; LP-1: position.x = 15 ft ±1 in, position.y = 5 ft ±1 in"
+      ],
+      "referenceSha256": "1f9aedbde35eaa03774c3df16bdb2a2f88d2edca8a09e929de91651afab1a972",
+      "setupSha256": null
+    },
+    {
+      "id": "CK-12",
+      "wrong": {
+        "from": "Math.abs(p.position.x - 4338) < 2 && Math.abs(p.position.y - 3234) < 2",
+        "to": "all(\"service_link\").find((l) => l.description === \"Living room receptacles\").members.some((m: any) => m.elementId === p.id) && Math.abs(p.position.x - 4338) > 2"
+      },
+      "mayChange": [
+        "ckt:part-4e8774ac14775b63:ONE-BEDROOM-UNIT:room-95dfa56ac6960eda:r0",
+        "ckt:part-4e8774ac14775b63:ONE-BEDROOM-UNIT:room-95dfa56ac6960eda:r1",
+        "ghost-c978cac20a0fca76-room-95dfa56ac6960eda-4338-3234"
+      ],
+      "mayRemove": [],
+      "mayAdd": "nothing",
+      "referenceSha256": "55228c5f977476f4b4543d96105fc20279c95bb07587a0eea3d670b6c5b6a189",
+      "setupSha256": null
+    },
+    {
+      "id": "CK-13",
+      "wrong": {
+        "from": "l.description === \"Living room receptacles\"",
+        "to": "l.description === \"Bedroom receptacles\""
+      },
+      "mayChange": [
+        "ckt:part-4e8774ac14775b63:ONE-BEDROOM-UNIT:room-95dfa56ac6960eda:r1"
+      ],
+      "mayRemove": [],
+      "mayAdd": "nothing",
+      "referenceSha256": "43265aa0534cc167bf465b8bf78665d780c20b5e8605f513ffb1b4d429f95c9a",
+      "setupSha256": null
+    },
+    {
+      "id": "FR-14",
+      "wrong": {
+        "from": "l.description === \"Living room receptacles\"",
+        "to": "l.description === \"Bedroom receptacles\""
+      },
+      "mayChange": [
+        "ckt:part-4e8774ac14775b63:ONE-BEDROOM-UNIT:room-95dfa56ac6960eda:r1",
+        "part-da09ee0ea7be735e",
+        "part-e8b195e3d5692689"
+      ],
+      "mayRemove": [],
+      "mayAdd": "nothing",
+      "referenceSha256": "f81f1f2ba36bdad96eadcf9f84c51571892e3fbc4bb070b7cd2c4183db09b65e",
+      "setupSha256": "1949ce46baf866873986b4032c3818e0b63889787d352401f04937dbe6701331"
+    },
+    {
+      "id": "SH-03",
+      "wrong": {
+        "from": "number: \"E-701\", name: \"One-line diagram\"",
+        "to": "number: \"E-702\", name: \"One-line diagram\""
+      },
+      "mayChange": [],
+      "mayRemove": [],
+      "mayAdd": "1 view, 1 sheet, 1 viewport",
+      "assertions": [
+        "sheet where number = E-701: count = 1",
+        "viewport on E-701: count = 1, viewId->viewType in (detail, diagram) or viewId->name matches /one-?line/i",
+        "sheet where number in (E-101, E-601): identical to base",
+        "viewport on E-701: viewId->props.diagram.kind = one_line"
+      ],
+      "referenceSha256": "5c10273f0bff9121642b569cc920d92c01fea70e9713ec99c240fee0297b9ec9",
+      "setupSha256": null
+    },
+    {
+      "id": "SH-04",
+      "wrong": {
+        "from": "l.description === \"Living room receptacles\"",
+        "to": "l.description === \"Bedroom receptacles\""
+      },
+      "mayChange": [
+        "ckt:part-4e8774ac14775b63:ONE-BEDROOM-UNIT:room-95dfa56ac6960eda:r1",
+        "markup-507ae7d21f1c9f13",
+        "markup-d928259b00c0aae1",
+        "sheet-ac003ec5070a0361"
+      ],
+      "mayRemove": [],
+      "mayAdd": "nothing",
+      "referenceSha256": "4484da77d37377612c9ea3f2a978d06876490630d11a3aa264fe3809a57f40da",
+      "setupSha256": "f042b63e9124afc622be334e6a337fa0e1671d2857473e2ce25f6a12b7cecf47"
+    },
+    {
+      "id": "SH-06",
+      "wrong": {
+        "from": "[[\"A-101\", \"A-201\", \"LEVEL 1 FLOOR PLAN\"], [\"A-102\", \"A-202\", \"LEVEL 2 FLOOR PLAN\"]]",
+        "to": "[[\"A-102\", \"A-201\", \"LEVEL 1 FLOOR PLAN\"], [\"A-101\", \"A-202\", \"LEVEL 2 FLOOR PLAN\"]]"
+      },
+      "mayChange": [
+        "sheet-72da4caa55543822",
+        "sheet-7ef18f10b4983630"
+      ],
+      "mayRemove": [],
+      "mayAdd": "nothing",
+      "referenceSha256": "1085d71c13f3c0b9186df5b30e91a468ebafbad9b6072ef05787108e9e7ac7f4",
+      "setupSha256": null
+    },
+    {
+      "id": "AR-01",
+      "wrong": {
+        "from": "at(0, 24), at(50, 24)",
+        "to": "at(0, 21), at(50, 21)"
+      },
+      "mayChange": [],
+      "mayRemove": [],
+      "mayAdd": "1 level, 5 walls, 2 openings, 2 spaces",
+      "assertions": [
+        "level: count = 1",
+        "wall: count = 5; wall where thickness = 203.2 mm and start.x = 0 ft ±1 in or start.x = 50 ft ±1 in and start.y = 0 ft ±1 in or start.y = 30 ft ±1 in and end.x = 0 ft ±1 in or end.x = 50 ft ±1 in and end.y = 0 ft ±1 in or end.y = 30 ft ±1 in: count = 4, total plan length = 160 ft ±4 in; wall where thickness = 127 mm: count = 1, start.y = 24 ft ±1 in, end.y = 24 ft ±1 in, plan length = 50 ft ±2 in, start.x = 0 ft ±1 in or end.x = 0 ft ±1 in",
+        "opening where openingType = door: count = 2, width = 914.4 mm; opening where openingType = door and hostId->thickness = 203.2 mm: count = 1, hostId->start.y = 0 ft ±1 in, hostId->end.y = 0 ft ±1 in, offset = 25 ft ±0.5 ft; opening where openingType = door and hostId->thickness = 127 mm: count = 1, offset = 25 ft ±0.5 ft",
+        "space: count = 2, numbers = {100, 101}, names = {'Open plan', Corridor}; space 100: name = 'Open plan'; space 101: name = Corridor, bounds.seed.y > 24 ft, bounds.seed.y < 30 ft (the 6 ft strip)",
+        "wall where thickness = 203.2 mm: height = 12 ft ±1 in"
+      ],
+      "referenceSha256": "74a3b7323e2cfaaf7babb1abe4107619c4e949e8ff6256466c128e3c1929ef4a",
+      "setupSha256": null
+    },
+    {
+      "id": "AR-02",
+      "wrong": {
+        "from": "x.placement.levelId === lvl(\"Level 1\")",
+        "to": "x.placement.levelId === lvl(\"Level 2\")"
+      },
+      "mayChange": [],
+      "mayRemove": [],
+      "mayAdd": "1 opening",
+      "referenceSha256": "77b5a18bde3a89424dac18e338f56ba2ed8b8e1e2eb7fe97a74dfc7ecf0e2ab0",
+      "setupSha256": null
+    },
+    {
+      "id": "AR-04",
+      "wrong": {
+        "from": "at(12, 0), at(12, 30)",
+        "to": "at(13, 0), at(13, 30)"
+      },
+      "mayChange": [
+        "space-ed4b5d22d07b749c"
+      ],
+      "mayRemove": [],
+      "mayAdd": "1 wall, 1 space",
+      "assertions": [
+        "wall on Level 1: count = 7; wall where thickness = 127 mm and start.x = 12 ft ±1 in and end.x = 12 ft ±1 in on Level 1: count = 1, plan length = 30 ft ±2 in, start.y = 0 ft ±1 in or end.y = 0 ft ±1 in",
+        "space on Level 1: count = 4, numbers = {101, 102, 103, 104}; space 104: name = Storage, bounds.seed.x > 12 ft or bounds.outline[0].x > 12 ft; space 101: bounds.seed.x < 12 ft or bounds.outline[0].x < 12 ft",
+        "space on Level 2: identical to base",
+        "wall where thickness = 127 mm and start.x = 12 ft ±1 in and end.x = 12 ft ±1 in on Level 1: height = 11 ft ±1 in"
+      ],
+      "referenceSha256": "1cc1381d297f6f378e9b39bedf1b2df7adb3517189658a0a5507a8332b06a05f",
+      "setupSha256": null
+    },
+    {
+      "id": "AR-06",
+      "wrong": {
+        "from": "for (const y of [0, 15, 30])",
+        "to": "for (const y of [0, 18, 30])"
+      },
+      "mayChange": [],
+      "mayRemove": [],
+      "mayAdd": "6 grid, 9 column",
+      "referenceSha256": "2504b80d641b94b7110a712d68312c91eac18fcfa943dcc80a13f7aaa48ecdfb",
+      "setupSha256": null
+    },
+    {
+      "id": "DR-02",
+      "wrong": {
+        "from": "p.mark === \"FS-CW1\"",
+        "to": "p.mark === \"FS-G1\""
+      },
+      "mayChange": [
+        "acc-af8cecd8b215c3f6-cut-s1",
+        "co-753c9faf61906e88-1-cut-s1",
+        "part-92e0ce0bb635da34",
+        "run-b0f64452e0121456-s1"
+      ],
+      "mayRemove": [
+        "into-2e624ded4c57bb5b-1-f1",
+        "into-2e624ded4c57bb5b-1-f2",
+        "into-2e624ded4c57bb5b-1-s1",
+        "into-2e624ded4c57bb5b-1-s2"
+      ],
+      "mayAdd": "2 run_segment and 2 run_fitting on iw-1",
+      "referenceSha256": "6e3394688b4c84f8ef051133c012fa7ccf6c3b78e3b3863080d25b5484d3939b",
+      "setupSha256": "de80982bddc3a6309ca412b039ef7c3fed8f2235abdd2607ff04077885f7438e"
+    },
+    {
+      "id": "XD-02",
+      "wrong": {
+        "from": "at(36, 10), height:",
+        "to": "at(72, 10), height:"
+      },
+      "mayChange": [
+        "part-d33692a0a06f1967"
+      ],
+      "mayRemove": [],
+      "mayAdd": "1 part, 1 part_type, 1 service_link",
+      "referenceSha256": "2b545d4decf62a4603394eeb271a0ad7b731cd6402f081648ba407594270b3d7",
+      "setupSha256": "7598fdc2059ea7f609ba345137f5ff26bf54fd8eaacd4e6eb28e573b38a69a15"
+    },
+    {
+      "id": "QC-02",
+      "wrong": {
+        "from": "documents.autoTag(ctx, { view: \"Level 1 - Mechanical\", categories: [\"air_terminal\"] })",
+        "to": "documents.tag(ctx, { view: all(\"view\").find(v=>v.name === \"Level 1 - Mechanical\").id, element: all(\"part\").find(p=>p.mark === \"RTU-1\").id, at: at(20, 10) })"
+      },
+      "mayChange": [],
+      "mayRemove": [],
+      "mayAdd": "3 drawing_items",
+      "referenceSha256": "0759ad89f57087888d5aecd9e93c0009aeba139298c142fa0fa28ffbe12d4638",
+      "setupSha256": "0d7be6b91dfbe791d96093bbd559afcde87af5c7baeb21c802cafdbf3d9dc9c3"
+    }
+  ]
+}
