@@ -4,7 +4,7 @@ import { sha256HexOf } from "../authorship/canonical";
 import { canonicalJson } from "../canonical";
 import { INTERNAL_ORIGIN, modelToShared, siteOf, type SharedCoordinates, type SiteFrame, type SitePoint } from "../site";
 import type { SpaceDesignCommand } from "../spaces/space-commands";
-import { sourceToModel } from "../spaces/space-geometry";
+import { modelToSource, sourceToModel } from "../spaces/space-geometry";
 import { PINNED_DRAWING_PROVIDER, type UnderlayCalibration } from "../spaces/types";
 import type { ModelState } from "../types";
 import { drawingReceiptMatches, type DrawingIntakeReceipt, type PinnedDrawingFeature } from "./drawing-intake";
@@ -88,6 +88,17 @@ function underlayCalibration(input: DrawingCoordinateSetup): UnderlayCalibration
 
 function modelPoint(input: DrawingCoordinateSetup, cal: UnderlayCalibration, p: SitePoint): SitePoint {
   return { ...sourceToModel(cal, p), z: input.modelOriginMm.z + (p.z - input.sourceOrigin.z) * cal.mmPerUnit };
+}
+
+/** Use the reviewed underlay transform in either direction, including the independent source elevation. */
+export function drawingCoordinateTransform(input: DrawingCoordinateSetup) {
+  const cal = underlayCalibration(input);
+  return {
+    toModelMm: (p: SitePoint): SitePoint => modelPoint(input, cal, p),
+    toSource: (p: SitePoint): SitePoint => ({
+      ...modelToSource(cal, p), z: input.sourceOrigin.z + (p.z - input.modelOriginMm.z) / cal.mmPerUnit,
+    }),
+  };
 }
 
 function horizontalSpanMm(input: DrawingCoordinateSetup, cal: UnderlayCalibration): number {

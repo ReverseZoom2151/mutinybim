@@ -1549,6 +1549,20 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
     topics: ["cad", "revision", "drawing diff", "coordination", "underlay"],
   },
   {
+    name: "documents.previewDxfProposal",
+    summary: "Preview selected straight model-space lines as an overlay in the accepted DXF's coordinates. The receipt pins the source, transformation and output. This helper writes no file.",
+    signature: "previewDxfProposal(base: unknown, proposal: { toleranceMm: number; lines: readonly { id: string; targetLayer: string; startMm: { x: number; y: number; z: number }; endMm: { x: number; y: number; z: number } }[] }): { readonly receipt: { readonly approvalId: string; readonly source: object; readonly layer: string; readonly dxfSha256: string }; readonly svg: string }",
+    example: layout('    // Supply the exact { receipt, coordinates } from the local CAD intake.\n    const base = JSON.parse("null");\n    const selected = { toleranceMm: 0.1, lines: [{ id: "opening-edge", targetLayer: "A-WALL", startMm: { x: 1000, y: 2000, z: 0 }, endMm: { x: 1800, y: 2000, z: 0 } }] };\n    ctx.report("Separate overlay review", base ? documents.previewDxfProposal(base, selected).receipt : { status: "needs accepted DXF" });', '{}'),
+    topics: ["cad", "dxf", "change overlay", "coordinates", "staged edit", "author return"],
+  },
+  {
+    name: "documents.reviewDxfProposal",
+    summary: "Find uniquely new, same-layer geometry in an author's returned DXF. Existing segments, duplicates and lines left on the separate overlay layer are not adoption. No model or source changes.",
+    signature: "reviewDxfProposal(base: unknown, returned: unknown, proposal: { toleranceMm: number; lines: readonly { id: string; targetLayer: string; startMm: { x: number; y: number; z: number }; endMm: { x: number; y: number; z: number } }[] }, approvalId: string): { readonly rows: readonly { readonly id: string; readonly status: string }[]; readonly coverage: object; readonly warnings: readonly string[]; readonly applied: false }",
+    example: layout('    // Supply accepted original and returned { receipt, coordinates } inputs and the previewed lines/ID.\n    const inputs = JSON.parse("null");\n    ctx.report("Returned drawing matches", inputs ? documents.reviewDxfProposal(inputs.base, inputs.returned, inputs.proposal, inputs.approvalId) : { status: "needs both accepted DXFs" });', '{}'),
+    topics: ["cad", "dxf", "revision", "overlay adoption", "drawing evidence"],
+  },
+  {
     name: "documents.coordinatedOpenings",
     summary: "Reports current accepted openings from a supplied coordination register and its current exact inputs. Open, rejected and stale items stay out of the report.",
     signature: "coordinatedOpenings(register: readonly unknown[], current: readonly unknown[]): readonly { readonly id: string; readonly mark: string; readonly ownerId: string; readonly basisId: string }[]",

@@ -64,11 +64,53 @@ and exact inputs for each issue or opening. The schedule omits open,
 rejected and stale issues, including when a drawing or native contributor
 is superseded. `cad coord help` shows the exact arguments.
 
+## Send an overlay to the drawing author
+
+Describe selected straight segments in model millimetres. Use the layer
+where the author would place the new geometry, not the proposal layer.
+The preview reports the original drawing receipt, reviewed control
+points, units, proposed lines, and the digest of the exact output DXF.
+
+```json
+{
+  "toleranceMm": 0.1,
+  "lines": [
+    {
+      "id": "opening-edge",
+      "targetLayer": "A-WALL",
+      "startMm": { "x": 1000, "y": 2000, "z": 0 },
+      "endMm": { "x": 1800, "y": 2000, "z": 0 }
+    }
+  ]
+}
+```
+
+```text
+mutiny cad coord overlay-preview review.cad.json --proposal proposal.json --preview new-proposal.svg --json
+mutiny cad coord overlay-export review.cad.json --proposal proposal.json --accept <overlay-approvalId> --out new-proposal.dxf
+mutiny cad coord overlay-review review.cad.json --proposal proposal.json --accept <overlay-approvalId> --stored-drawing R02-DXF.json --coordinates R02-DXF-setup.json --json
+```
+
+In the CAD application, attach the exported DXF at zero insertion offset
+in the original drawing's units. It contains only the proposed linework
+at the original coordinates, on `MUTINY-PROPOSED`. The current drawing and
+the native model remain intact. The optional SVG is a plan preview of
+the overlay and its control marks. The CLI writes new files only.
+
+The return review checks an exact new DXF of the same drawing, with its own
+accepted alignment in the same model frame. It distinguishes a unique new
+match, already-present geometry, duplicates or competing matches, segments
+left on the proposal layer, and unobserved segments. Skipped geometry and
+references are listed separately. Matching linework is evidence, not
+approval or proof the author used the overlay. Use the earlier **Review and
+replace** workflow to accept a drawing replacement.
+
 ## Next steps
 
 - Choose sheets and exact revised sources in a [local discipline handoff](COORDINATION-HANDOFF.md).
 - Open the current and prior saved frames in [coordination playback](COORDINATION-PLAYBACK.md).
 - See sheet **Q-208** in Showcase. Ask `bim_script_reference` for `coordination-review`,
-  `documents.reviewDrawingBasis`, or `documents.reviewDrawingChange` to try
+  `documents.reviewDrawingBasis`, `documents.reviewDrawingChange`, or
+  `documents.previewDxfProposal` to try
   the script side. Those helpers report on supplied evidence. They do not
   substitute for the host's approval, file access or publication controls.
