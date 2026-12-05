@@ -126,9 +126,15 @@ node tools/ple-adapter/eval-pair.mjs run "$private/pilot.json" "$organizer" "$ba
 
 Use `full` instead of `pilot` to prepare a separate 29-task plan. Unlike
 `plan`, `run` invokes the official evaluator and uses the configured model and
-judge. It checks the authorized dataset revision before each arm, runs the
-same task IDs and evaluator settings in separate folders, and rejects mismatched
-official results rather than averaging them. The `paired.json` report includes
+judge. It uses the organizer's own download and hashing code to check every
+selected cached task against the digest published for the pinned development
+revision before each arm. Afterwards it checks that the organizer's staged
+`environment/` and `instruction.md` match their verified source bytes, and
+compares the staged agent and environment settings across arms. This inspects
+the local development runner's package, not the live in-container filesystem
+or the provider's random seed. The `paired.json` report records only checksums,
+not any contents from this check. The runner rejects mismatched official
+results rather than averaging them. The report also includes
 recorded outcomes and the exact input summary hashes. The organizer's exit 1
 can mean unmeasured tasks or an artifact capture issue. The paired runner
 retains the results only if both exact receipts validate, records that exit
@@ -162,7 +168,8 @@ study cannot claim equal model randomness.
 ## Package an already completed development round
 
 Only package after both authorized runs measured all 29 development tasks and
-the organizer exited successfully. Point to one paired round, not a pooled
+the organizer exited successfully with matching starting-input receipts.
+Point to one paired round, not a pooled
 report or a mix of tasks from different runs. Pick the arm explicitly.
 
 ```bash
@@ -185,6 +192,16 @@ commit. Files stay byte-identical through Git. A failed check can leave an
 incomplete package directory with no receipt. Keep the directory private and
 follow the organizer's review and submission rules. This command never pushes,
 submits or grades the package.
+
+To run the offline starting-input control from the pinned organizer checkout
+with its Python environment active, set its root on the import path:
+
+```bash
+PYTHONPATH=. python /path/to/mutinybim/tools/ple-adapter/test/starting-inputs.test.py
+```
+
+The control uses a synthetic cohort and the organizer's actual staging code.
+It does not resolve a real task, build a container, or call a provider.
 
 Read safe paired metadata without copying large or gated artifacts:
 

@@ -48,10 +48,19 @@ test("run pins both exact entries, executes the official command shape with the 
       model: plan.model, currency: "USD", rateDate: "2026-01-01", inputPerMillion: 3, outputPerMillion: 15,
     }));
     const starts = [];
+    const source = { taskCount: 4, publishedTrees: "sha256:" + "a".repeat(64), stagedInputs: null };
+    const stagedInput = "sha256:" + "b".repeat(64);
     const preflight = async (directory, preEnv, current) => {
       assert.equal(directory, organizer);
       assert.equal(preEnv, envPath);
       assert.equal(current.dataset.revision, "1".repeat(40));
+      return source;
+    };
+    const postflight = async (cwd, run, current) => {
+      assert.equal(cwd, organizer);
+      assert(["baseline", "mutiny"].includes(basename(run)));
+      assert.deepEqual(current.taskIds, ids.slice(0, 4));
+      return { ...source, stagedInputs: stagedInput };
     };
     const fake = (drift, wrongEntry = false, inexactCapture = false, mixed = false) => async (cwd, args) => {
       assert.equal(cwd, organizer);
@@ -85,17 +94,18 @@ test("run pins both exact entries, executes the official command shape with the 
       return arm === "baseline" && inexactCapture ? 1 : 0;
     };
     const output = join(root, "out");
-    const judged = await executePair({ ...roots, planPath, envPath, output, ratesPath, execute: fake(false), preflight });
+    const judged = await executePair({ ...roots, planPath, envPath, output, ratesPath, execute: fake(false), preflight, postflight });
     assert.deepEqual(starts, [baseline, mutiny]);
     assert.equal(judged.pairedMeanDelta, 0.3);
     assert.equal(judged.complete, true);
+    assert.deepEqual(judged.startingInputs, { ...source, stagedInputs: stagedInput });
     assert.equal(judged.rows[0].mutiny.modelCostUsd, 0.018);
     assert.equal(judged.rows[0].mutiny.artifactSelfChecks.passed, 1);
     assert.equal(judged.resources.mutiny.completeModelCostUsd, 0.072);
     assert.match(judged.rateCardDigest, /^sha256:[a-f0-9]{64}$/u);
     assert(!JSON.stringify(judged).includes(root));
     assert.equal(JSON.parse(await readFile(join(output, "paired.json"), "utf8")).matchedTotal, 4);
-    const captured = await executePair({ ...roots, planPath, envPath, output: join(root, "capture-warning"), execute: fake(false, false, true), preflight });
+    const captured = await executePair({ ...roots, planPath, envPath, output: join(root, "capture-warning"), execute: fake(false, false, true), preflight, postflight });
     assert.deepEqual(captured.organizerExit, { baseline: 1, mutiny: 0 });
     assert.equal(captured.pairedMeanDelta, 0.3);
     const studyPath = join(root, "repeat.json");
@@ -103,7 +113,7 @@ test("run pins both exact entries, executes the official command shape with the 
     await writeFile(studyPath, JSON.stringify(pinned));
     const before = starts.length;
     const repeated = await executeRepetitions({ ...roots, studyPath, planPath, envPath, ratesPath, output: join(root, "repeated"),
-      execute: fake(false, false, false, true), preflight });
+      execute: fake(false, false, false, true), preflight, postflight });
     assert.deepEqual(starts.slice(before), [baseline, mutiny, mutiny, baseline]);
     assert.deepEqual(repeated.tasks[0].deltas, [0.3, null]);
     assert.deepEqual(repeated.tasks[1].deltas, [0.3, -0.06]);
@@ -111,14 +121,29 @@ test("run pins both exact entries, executes the official command shape with the 
     assert.equal(repeated.tasks[2].startingContextAcrossRounds, "matched");
     assert.equal(repeated.meanDeltaOnFullyMatchedSet, null);
     assert(!JSON.stringify(repeated).includes(root));
-    const intact = await executeRepetitions({ ...roots, studyPath, planPath, envPath, output: join(root, "intact"), execute: fake(false), preflight });
+    const intact = await executeRepetitions({ ...roots, studyPath, planPath, envPath, output: join(root, "intact"), execute: fake(false), preflight, postflight });
     assert.equal(intact.meanDeltaOnFullyMatchedSet, 0.3);
     assert.equal(intact.allContextsMatchedAndMeasured, true);
+    assert.equal(intact.startingInputsAcrossRounds, "matched");
+    const acrossRounds = await executeRepetitions({ ...roots, studyPath, planPath, envPath, output: join(root, "drift-across-rounds"),
+      execute: fake(false), preflight, postflight: async (cwd, run, current) => ({ ...await postflight(cwd, run, current),
+        stagedInputs: "sha256:" + (basename(dirname(run)) === "round-01" ? "b" : "c").repeat(64) }) });
+    assert.equal(acrossRounds.startingInputsAcrossRounds, "different");
+    assert.equal(acrossRounds.meanDeltaOnFullyMatchedSet, null);
+    const unknownInputs = await executeRepetitions({ ...roots, studyPath, planPath, envPath, output: join(root, "unknown-inputs"),
+      execute: fake(false), preflight: async () => {} });
+    assert.equal(unknownInputs.startingInputsAcrossRounds, "not_reported");
+    assert.equal(unknownInputs.meanDeltaOnFullyMatchedSet, null);
+    const driftedInputs = join(root, "different-inputs");
+    await assert.rejects(executePair({ ...roots, planPath, envPath, output: driftedInputs, execute: fake(false), preflight,
+      postflight: async (cwd, run, current) => ({ ...await postflight(cwd, run, current),
+        stagedInputs: "sha256:" + (basename(run) === "baseline" ? "b" : "c").repeat(64) }) }), /staged different starting materials/u);
+    assert.deepEqual((await readdir(driftedInputs)).sort(), ["baseline", "mutiny"]);
     const second = join(root, "different");
-    await assert.rejects(executePair({ ...roots, planPath, envPath, output: second, execute: fake(true), preflight }), /No comparison/u);
+    await assert.rejects(executePair({ ...roots, planPath, envPath, output: second, execute: fake(true), preflight, postflight }), /No comparison/u);
     assert.deepEqual(await readdir(second), ["baseline"]);
     assert.equal(starts.at(-1), baseline);
-    await assert.rejects(executePair({ ...roots, planPath, envPath, output: join(root, "bad-receipt"), execute: fake(false, true), preflight }), /exact clean entry/u);
+    await assert.rejects(executePair({ ...roots, planPath, envPath, output: join(root, "bad-receipt"), execute: fake(false, true), preflight, postflight }), /exact clean entry/u);
     await writeFile(join(mutiny, "agent.mjs"), "// Different source\n");
     await assert.rejects(inspectPair({ ...roots, mode: "pilot", judge: "example-judge" }), /clean and committed/u);
   } finally { await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }

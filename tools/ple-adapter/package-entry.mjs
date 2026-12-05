@@ -133,6 +133,9 @@ export async function packageEntry({ planPath, organizer, baseline, mutiny, pair
   need(paired.schema === "mutiny-ple-pairs/v1" && isDeepStrictEqual(paired.plan, plan) && paired.complete === true &&
     paired.matchedTotal === 29 && paired.measuredPairs === 29 && arms.every((mode) => paired.organizerExit?.[mode] === 0),
   "Package one intact full paired round with both organizer runs successful. No partial or warning exit is eligible.");
+  need(paired.startingInputs?.taskCount === 29 && [paired.startingInputs?.publishedTrees, paired.startingInputs?.stagedInputs]
+    .every((value) => typeof value === "string" && value.startsWith("sha256:") && sha256.test(value.slice(7))),
+  "The paired run lacks matching published and staged starting-input evidence.");
   const { capture, manifest } = await verifyCapturedRun(plan, paired, runs, arm);
 
   await mkdir(out, { mode: 0o700 });
@@ -164,6 +167,7 @@ export async function packageEntry({ planPath, organizer, baseline, mutiny, pair
     "The original sources or the verified package changed while packaging.");
   const receipt = { schema: "mutiny-ple-package/v1", state: "organizer-reviewed-local-entry", arm,
     organizerRevision: plan.organizerRevision, dataset: plan.dataset, model: plan.model, judge: plan.judge, taskCount: 29, files,
+    startingInputs: { taskCount: 29, publishedTrees: paired.startingInputs.publishedTrees, stagedInputs: paired.startingInputs.stagedInputs },
     sourceEntry: plan.entries[arm], readyEntry, planDigest, pairedDigest, bundleManifestDigest: bundled.digest,
     resultDigest: paired.sourceDigests[arm], exportRecordDigest: paired.exportDigests[arm], captureManifestDigest: manifest.digest };
   await writeFile(join(out, "package-receipt.json"), JSON.stringify(receipt, null, 2) + "\n", { flag: "wx", mode: 0o600 });

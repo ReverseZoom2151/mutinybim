@@ -3,7 +3,7 @@ import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { lstat, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { compareRuns, ratesFor } from "./compare-runs.mjs";
 import { ENTRY_SOURCE_FILES } from "./prepare-entry.mjs";
@@ -11,6 +11,7 @@ import { collectRunDiagnostics } from "./run-diagnostics.mjs";
 
 const git = promisify(execFile);
 const digest = (data) => `sha256:${createHash("sha256").update(data).digest("hex")}`;
+const receiptDigest = /^sha256:[0-9a-f]{64}$/u;
 const commit = /^[0-9a-f]{40}$/u;
 const slug = /^[a-z0-9][a-z0-9_-]{0,100}$/u;
 const dataset = "google/physical-engineerings-last-exam";
@@ -115,27 +116,38 @@ function official(cwd, args) {
   });
 }
 
-async function officialPreflight(cwd, env, plan) {
-  const program = [
-    "import os, sys",
-    "from kit.check import read_env_file",
-    "from eval.run import latest_revision",
-    "from huggingface_hub import get_token",
-    "settings = {**os.environ, **read_env_file(sys.argv[1])}",
-    "if not settings.get('MODEL_PROXY_URL') or not settings.get('MODEL_PROXY_KEY'): sys.exit(2)",
-    "if settings.get('JUDGE_MODEL', 'claude-opus-5-5') != sys.argv[4]: sys.exit(3)",
-    "if latest_revision(sys.argv[2], settings.get('HF_TOKEN') or get_token()) != sys.argv[3]: sys.exit(4)",
-  ].join("\n");
+async function officialInputCheck(cwd, phase, path, plan) {
+  requireThat(process.platform !== "win32", "Run the pinned organizer in Linux or WSL.");
+  const helper = fileURLToPath(new URL("./starting-inputs.py", import.meta.url));
+  // Keep the organizer checkout on Python's import path, not this adapter.
+  const program = "import runpy, sys; runpy.run_path(sys.argv.pop(1), run_name='__main__')";
   try {
-    await git("uv", ["run", "python", "-c", program, env, plan.dataset.repo, plan.dataset.revision, plan.judge], { cwd, windowsHide: true });
+    const { stdout } = await git("uv", ["run", "python", "-c", program, helper, phase, JSON.stringify(plan), path],
+      { cwd, encoding: "utf8", maxBuffer: 64 * 1024, windowsHide: true });
+    return JSON.parse(stdout);
   } catch (error) {
-    const reason = { 2: "Configure the authorized model proxy.", 3: "The configured judge does not match the pair plan.", 4: "The served dataset revision does not match the pinned published cohort." }[error.code];
-    throw new Error(reason ?? "The organizer preflight could not confirm the model settings and authorized pinned dataset. No trial started.");
+    const reason = {
+      2: "Configure the authorized model proxy.",
+      3: "The configured judge does not match the pair plan.",
+      4: "The served dataset revision does not match the pinned published cohort.",
+      5: "The selected task IDs and hashes do not match the published organizer index.",
+      6: "The organizer could not obtain the selected authorized development files.",
+      7: "A local task folder does not match its published content digest.",
+      8: "The organizer's staged instruction or environment is missing, linked or altered.",
+    }[error.code];
+    throw new Error((reason ?? "The organizer could not verify its exact task inputs.") +
+      (phase === "before" ? " No trial started for this arm." : " The official run was kept, but the pair was not reported as verified."));
   }
 }
 
+const officialPreflight = (cwd, env, plan) => officialInputCheck(cwd, "before", env, plan);
+const officialPostflight = (cwd, run, plan) => officialInputCheck(cwd, "after", run, plan);
+const validateInputReceipt = (value, count, before) => value?.taskCount === count &&
+  receiptDigest.test(value.publishedTrees ?? "") && (before ? value.stagedInputs === null : receiptDigest.test(value.stagedInputs ?? ""));
+
 /** Run independently in separate directories and stop rather than pairing drifted results. */
-export async function executePair({ planPath, organizer, baseline, mutiny, envPath, output, ratesPath, armOrder = arms, execute = official, preflight = officialPreflight }) {
+export async function executePair({ planPath, organizer, baseline, mutiny, envPath, output, ratesPath, armOrder = arms, execute = official,
+  preflight = officialPreflight, postflight = officialPostflight }) {
   requireThat(Array.isArray(armOrder) && armOrder.length === 2 && armOrder.includes("baseline") && armOrder.includes("mutiny"),
     "A paired run needs exactly one start for each arm.");
   const planned = JSON.parse(await readFile(planPath, "utf8"));
@@ -162,7 +174,14 @@ export async function executePair({ planPath, organizer, baseline, mutiny, envPa
     const current = await inspectPair({ organizer, baseline, mutiny, mode: plan.mode, judge: plan.judge });
     requireThat(JSON.stringify(current.plan) === JSON.stringify(plan), "An entry or the organizer changed between planned runs.");
     requireThat(digest(await readFile(env)) === environmentBytes, "The private evaluator settings changed between planned runs.");
-    await preflight(roots.organizer, env, plan);
+    const source = await preflight(roots.organizer, env, plan) ?? null;
+    requireThat(source === null ? preflight !== officialPreflight : validateInputReceipt(source, plan.taskIds.length, true),
+      "The organizer did not verify the exact published starting inputs.");
+    if (results.size) {
+      const previous = results.values().next().value.startingInputs;
+      requireThat((previous?.publishedTrees ?? null) === (source?.publishedTrees ?? null),
+        "The verified starting task trees changed between arms.");
+    }
     const path = join(out, arm);
     const organizerExit = await execute(roots.organizer, [roots[arm], "--env-file", env, "--tasks", plan.taskIds.join(","), "--trials", String(plan.trials),
       "--attempts", String(plan.attempts), "--no-export", "--out", path]) ?? 0;
@@ -177,15 +196,24 @@ export async function executePair({ planPath, organizer, baseline, mutiny, envPa
     requireThat(exportRecord.harness?.commit === plan.entries[arm] && exportRecord.harness?.dirty === false &&
       exportRecord.harness?.name === result.submission && exportRecord.harness?.model_api === plan.model &&
       /^[0-9a-f]{64}$/u.test(exportRecord.dev_set ?? ""), "The organizer export receipt does not identify this exact clean entry.");
+    const startingInputs = source === null ? null : await postflight(roots.organizer, path, plan);
+    if (source !== null) {
+      requireThat(validateInputReceipt(startingInputs, plan.taskIds.length, false) && startingInputs.publishedTrees === source.publishedTrees,
+        "The published or staged task inputs could not be verified after the organizer ran. Exact run outputs were kept.");
+    }
     const diagnostics = await collectRunDiagnostics(summaryPath, result);
     results.set(arm, { result, diagnostics, organizerExit, digest: digest(bytes), exportDigest: digest(exportBytes), organizerDevSet: exportRecord.dev_set,
-      manifestDigest: await capturedManifestDigest(path) });
+      manifestDigest: await capturedManifestDigest(path), startingInputs });
   }
   const a = results.get("baseline"), b = results.get("mutiny");
   requireThat(a.organizerDevSet === b.organizerDevSet, "The organizer export receipts used different cohort specs.");
+  requireThat((a.startingInputs?.stagedInputs ?? null) === (b.startingInputs?.stagedInputs ?? null),
+    "The organizer staged different starting materials or agent settings across arms. Exact run outputs were kept.");
   const comparison = { ...compareRuns(a.result, b.result, rateCard,
     { baseline: a.diagnostics, mutiny: b.diagnostics }), plan, armOrder: [...armOrder],
     organizerDevSet: a.organizerDevSet,
+    startingInputs: a.startingInputs ? { taskCount: a.startingInputs.taskCount, publishedTrees: a.startingInputs.publishedTrees,
+      stagedInputs: a.startingInputs.stagedInputs } : null,
     organizerExit: { baseline: a.organizerExit, mutiny: b.organizerExit },
     rateCardDigest: rateBytes ? digest(rateBytes) : null,
     sourceDigests: { baseline: a.digest, mutiny: b.digest },
