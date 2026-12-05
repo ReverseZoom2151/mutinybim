@@ -40,7 +40,8 @@ export interface Piece {
   readonly edge1: boolean;
 }
 
-export type SolidRole = "mep" | "architecture" | "equipment";
+const EQUIPMENT_CATEGORY = "equipment" as const;
+export type SolidRole = "mep" | "architecture" | typeof EQUIPMENT_CATEGORY;
 
 export interface ElementSolid {
   readonly owner: string;
@@ -131,7 +132,7 @@ export function elementSolid(model: ModelState, el: BimElement, floorMm: number)
   switch (el.kind) {
     case "run_segment": {
       const z = levelElevation(model, el.levelId);
-      const category: ViewCategory = el.domain === "duct" ? "duct" : el.domain === "profile" ? "equipment" : "pipe";
+      const category: ViewCategory = el.domain === "duct" ? "duct" : el.domain === "profile" ? EQUIPMENT_CATEGORY : "pipe";
       if (el.flex) {
         const rings = flexRings(el).map((r) => ({ ...r, center: lift(r.center, z) }));
         const pieces: Piece[] = [];
@@ -169,7 +170,7 @@ export function elementSolid(model: ModelState, el: BimElement, floorMm: number)
     }
     case "run_fitting": {
       const z = levelElevation(model, el.levelId);
-      const category: ViewCategory = el.domain === "duct" ? "duct_fitting" : el.domain === "profile" ? "equipment" : "pipe";
+      const category: ViewCategory = el.domain === "duct" ? "duct_fitting" : el.domain === "profile" ? EQUIPMENT_CATEGORY : "pipe";
       const center = lift(el.position, z);
       const centerline = el.ports.map((port) => [lift(port.position, z), center] as const);
       const size = el.ports[0]?.size;
@@ -200,8 +201,8 @@ export function elementSolid(model: ModelState, el: BimElement, floorMm: number)
       const type = model.elements[el.typeId];
       if (type?.kind !== "part_type") return null;
       const z = levelElevation(model, el.levelId) + el.offsetMm;
-      const drawnAs = PART_CATEGORY[type.definition.category] ?? "equipment";
-      const role: SolidRole = drawnAs === "air_terminal" || drawnAs === "equipment" ? "equipment" : "mep";
+      const drawnAs = PART_CATEGORY[type.definition.category] ?? EQUIPMENT_CATEGORY;
+      const role: SolidRole = drawnAs === "air_terminal" || drawnAs === EQUIPMENT_CATEGORY ? EQUIPMENT_CATEGORY : "mep";
       const category = partViewCategory(model, el) ?? drawnAs;
       // A curb is real: drawn from the host up to the base under the part's footprint, so 3D, sections and elevations show what it stands on.
       const curb: Piece[] = [];

@@ -4,13 +4,14 @@ import type { ObjectClassIfc } from "../registry/types";
 import { familyMismatch, fittingFamily } from "../routing/fittings/library";
 import { add3, dir3, dist3, dot3, scale3, sub3 } from "../routing/geometry";
 import { profileSizeIssue } from "../routing/rules";
-import type { RunSize } from "../routing/types";
+import { FITTING_TYPES, type RunSize } from "../routing/types";
 import { activeServiceRegistry } from "../services/registry";
 import type { ServiceDef } from "../services/types";
 import type { ImportRuleContext } from "./rule-point";
 import type { ImportGroup, ImportPoint, ImportPort, ImportProduct } from "./types";
 
 type Rect = Extract<RunSize, { readonly shape: "rect" }>;
+const [BEND_SHAPE] = FITTING_TYPES;
 export const PROFILE_MATE_MM = 0.1;
 const MATCH_ANGLE = 1e-4;
 const profileHint = (p: ImportProduct, hint: ObjectClassIfc): boolean =>
@@ -118,7 +119,7 @@ export function profileBend(p: ImportProduct, ctx: ImportRuleContext, row: Servi
   // This is the scope the native writer can prove today. Do not invent a bend from only two nearby axes.
   if (!hint || !profileHint(p, hint) || !group || !origin || p.geometry.unread !== "a mesh" || !p.geometry.bounds || p.ports.length !== 2) return null;
   const family = p.fittingMake?.family ? fittingFamily(p.fittingMake.family) : null;
-  if (!family || family.geometry !== "mitred_elbow" || family.domain !== "profile" || !family.fittingTypes.includes("elbow")) return null;
+  if (!family || family.geometry !== "mitred_elbow" || family.domain !== "profile" || !family.fittingTypes.includes(BEND_SHAPE)) return null;
   const sides: ProfileBend["sides"][number][] = [];
   let size: Rect | null = null;
   for (const port of p.ports) {
@@ -137,7 +138,7 @@ export function profileBend(p: ImportProduct, ctx: ImportRuleContext, row: Servi
   }
   const [a, b] = sides;
   if (!a || !b || !size || a.run.sourceId === b.run.sourceId || Math.abs(dot3(a.port.direction, b.port.direction)) > MATCH_ANGLE ||
-      familyMismatch(family, { domain: "profile", fittingType: "elbow", sizes: [size, size], angleDeg: 90, systemKind: row.id }) !== null) return null;
+      familyMismatch(family, { domain: "profile", fittingType: BEND_SHAPE, sizes: [size, size], angleDeg: 90, systemKind: row.id }) !== null) return null;
   const { min, max } = p.geometry.bounds;
   const w = size.width / 2, h = size.height / 2;
   const x = w * (Math.abs(a.port.direction.x) + Math.abs(b.port.direction.x));
