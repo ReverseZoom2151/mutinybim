@@ -94,6 +94,27 @@ export default defineScript({
 
 export const KIT_ENTRIES: readonly KitEntry[] = [
   {
+    name: "documents.supplierSubmittalDigest",
+    summary: "Pin a separately retained private submittal revision and its authored page slots and source rows.",
+    signature: "supplierSubmittalDigest(input: SupplierSubmittal): string",
+    topics: ["supplier", "submittal", "package", "pin"],
+    example: KIT_EXAMPLE_SOURCES["supplier-submittal"] ?? "",
+  },
+  {
+    name: "documents.submittalSelectionBasis",
+    summary: "Pin exact saved model parts and their types without inferring an equipment variant.",
+    signature: "submittalSelectionBasis(ctx: ScriptContext, ids: readonly string[]): SubmittalSelectionBasis",
+    topics: ["supplier", "submittal", "selected equipment", "revision"],
+    example: KIT_EXAMPLE_SOURCES["supplier-submittal"] ?? "",
+  },
+  {
+    name: "documents.reviewSupplierSubmittal",
+    summary: "Compare retained cover, bill, selected equipment, datasheets and claimed certifications. Keep page slots, group byte-identical views and report discrepancies without choosing a winner.",
+    signature: "reviewSupplierSubmittal(ctx: ScriptContext, input: PinnedSupplierSubmittal, catalog: PinnedComponentCatalog, observed: readonly SubmittalPageObservation[], date: string): SupplierSubmittalReview",
+    topics: ["submittal", "cover", "bill of materials", "datasheet", "validity", "review"],
+    example: KIT_EXAMPLE_SOURCES["supplier-submittal"] ?? "",
+  },
+  {
     name: "documents.componentCatalogDigest",
     summary: "Pin one retained component catalog. Unit kinds, each reported bound and its exact conditions are checked; a digest does not verify certification.",
     signature: "componentCatalogDigest(catalog: ComponentCatalog): string",

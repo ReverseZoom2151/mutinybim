@@ -42,6 +42,7 @@ export * from "./drawing/sheet";
 export * from "./drawing/svg";
 export * from "./documents";
 export * from "./documents/component-catalog";
+export * from "./documents/supplier-submittal";
 export * from "./commands/views";
 export * from "./commands/batch";
 export * from "./schedules/schedule";

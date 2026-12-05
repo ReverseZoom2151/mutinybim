@@ -14,6 +14,7 @@ export * from "./kit-routes";
 export * from "./kit-building";
 export type { FloorRoomCoverage, FloorRoomCoverageAreas, FloorRoomCoverageExclusion, FloorRoomCoverageRegion } from "@permitzip/bim-kernel";
 export * from "./kit-documents";
+export type { PinnedSupplierSubmittal, SubmittalPageObservation, SubmittalSelectionBasis, SupplierSubmittal, SupplierSubmittalReview } from "@permitzip/bim-kernel";
 export * from "./kit-markups";
 export * from "./kit-drafting";
 export * from "./kit-checks";

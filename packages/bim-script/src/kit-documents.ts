@@ -1,4 +1,6 @@
 import { componentCatalogDigest, reviewComponentRatings, type ComponentRatingQuery, type PinnedComponentCatalog } from "@permitzip/bim-kernel";
+import { reviewSupplierSubmittal, submittalSelectionBasis, supplierSubmittalDigest, type PinnedSupplierSubmittal,
+  type SubmittalPageObservation } from "@permitzip/bim-kernel";
 import {
   DETAIL_LINE_STYLES,
   HATCH_PATTERNS,
@@ -109,7 +111,7 @@ import {
   type FormatStandardNoteOptions,
 } from "./standard-notes";
 import { drafting, type DetailViewSpec } from "./kit-drafting";
-import { onWorking } from "./working";
+import { onWorking, onWorkingWithTouched } from "./working";
 
 /**
  * `documents`: sheets, views and schedules, each one of the
@@ -1309,6 +1311,19 @@ export const documents = {
   componentCatalogDigest,
   reviewComponentRatings(catalog: PinnedComponentCatalog, request: ComponentRatingQuery) {
     return reviewComponentRatings(structuredClone(catalog), structuredClone(request));
+  },
+  supplierSubmittalDigest,
+  submittalSelectionBasis(ctx: ScriptContext, ids: readonly string[]) {
+    return onWorkingWithTouched(ctx, "documents.submittalSelectionBasis", (model, touched) => {
+      if (touched.length) throw new ScriptRunError("Review supplier submittals against a saved revision before proposing any model edits.");
+      return submittalSelectionBasis(model, structuredClone(ids));
+    });
+  },
+  reviewSupplierSubmittal(ctx: ScriptContext, input: PinnedSupplierSubmittal, catalog: PinnedComponentCatalog, observed: readonly SubmittalPageObservation[], date: string) {
+    return onWorkingWithTouched(ctx, "documents.reviewSupplierSubmittal", (model, touched) => {
+      if (touched.length) throw new ScriptRunError("Review supplier submittals against a saved revision before proposing any model edits.");
+      return reviewSupplierSubmittal(model, structuredClone(input), structuredClone(catalog), structuredClone(observed), date);
+    });
   },
   /** Creates the standard takeoff schedule, with the editor's quantity-only handoff. */
   takeoffSchedule(ctx: ScriptContext, input: { readonly name?: string; readonly id?: string } = {}): string {
