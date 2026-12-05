@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { elementsOfKind, freezeQuantityHandoff, quantityHandoff, type HandoffScopeItem, type ModelState } from '@permitzip/bim-kernel'
+import { elementsOfKind, freezeQuantityHandoff, quantityHandoff, reviewPossiblePdfDuplicates, type HandoffScopeItem, type ModelState } from '@permitzip/bim-kernel'
 import { useEditorHost } from '@permitzip/bim-editor/host'
 import { Button } from '../../ui/button'
 import { Badge } from '../../ui/badge'
@@ -45,6 +45,7 @@ function QuantityHandoffDialog({ model, projectId, submit, editBlocked, onClose 
   latest.current = model
   const port = host.data.underlays
   const report = useMemo(() => quantityHandoff(model, { scope, observedDigests: checked?.underlays === underlays ? checked.digests : undefined }), [checked, model, scope, underlays])
+  const duplicateReview = useMemo(() => tab === 'handoff' && report.referenceCounts.accepted > 1 ? reviewPossiblePdfDuplicates(report.pdfMeasurements) : null, [tab, report])
   const checking = checked?.underlays !== underlays
   const selected = underlays.find((u) => u.id === underlayId) ?? underlays[0]
   useEffect(() => {
@@ -125,6 +126,18 @@ function QuantityHandoffDialog({ model, projectId, submit, editBlocked, onClose 
             {Object.entries(report.referenceCounts).map(([status, count]) => <Badge key={status} variant="secondary">{count} PDF {status}</Badge>)}
           </div>
           <p className="text-sm text-muted-foreground">PDF measurements never add to model totals. Pending, stale, omitted, and unverified rows are included as evidence only.</p>
+          {duplicateReview && <section aria-label="Possible duplicate PDF measurements" className="space-y-2">
+            <h3 className="font-medium">Possible duplicate PDF measurements</h3>
+            <p className="text-sm text-muted-foreground">Only accepted measurements on the same verified page and scale are compared. Shared geometry can be intentional. Review both records in PDF measurements. No rows, scope or totals are changed.</p>
+            {duplicateReview.findings.length > 0 ? <ul className="space-y-1">
+              {duplicateReview.findings.map(({ a, b, evidence }) => <li key={JSON.stringify([referenceValue(a), referenceValue(b)])} className="flex flex-wrap items-center gap-2 rounded-md border p-2 text-sm">
+                <span>{a.label} · {b.label}</span>
+                <Badge variant="secondary">{evidence === 'shared-pick' ? 'Same picked point' : evidence === 'shared-segment' ? 'Shared path segment' : 'Overlapping filled area'}</Badge>
+                <span className="basis-full text-xs text-muted-foreground">{a.source.name} · page {a.source.page}</span>
+              </li>)}
+            </ul> : <p className="text-sm">No overlaps found among the compared measurements.</p>}
+            {(duplicateReview.limited || duplicateReview.uncheckable > 0) && <p role="status" className="text-sm text-muted-foreground">This check was incomplete. Some accepted measurements were outside the check limits or did not have usable page-scale evidence.</p>}
+          </section>}
           <h3 className="font-medium">Scope to check</h3>
           <p className="text-sm text-muted-foreground">
             {report.scopeDeclared ? 'Results apply only to the scope below.' : 'No scope declared. This snapshot cannot certify that everything is measured.'} Name an expected item and pick its evidence. Leave both blank to flag missing scope. To compare a PDF measurement with a model row, pick both.

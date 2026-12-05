@@ -184,11 +184,11 @@ function cross2(a: Vec2, b: Vec2, c: Vec2): number {
   return (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
 }
 
-function pointInTriangle(p: Vec2, a: Vec2, b: Vec2, c: Vec2): boolean {
+function pointInTriangle(p: Vec2, a: Vec2, b: Vec2, c: Vec2, epsilon: number): boolean {
   const c1 = cross2(a, b, p);
   const c2 = cross2(b, c, p);
   const c3 = cross2(c, a, p);
-  return c1 >= -EPS && c2 >= -EPS && c3 >= -EPS;
+  return c1 >= -epsilon && c2 >= -epsilon && c3 >= -epsilon;
 }
 
 /** Normalize polygon orientation to counter-clockwise (CCW). */
@@ -202,8 +202,13 @@ function ensureCcw(poly: readonly Vec2[]): Vec2[] {
  * Triangulate a simple (possibly non-convex) polygon via ear clipping.
  * Returns CCW triangles; empty if degenerate.
  */
-export function triangulateSimplePolygon(poly: readonly Vec2[]): Array<[Vec2, Vec2, Vec2]> {
-  const verts = ensureCcw(poly);
+export function triangulateSimplePolygon(poly: readonly Vec2[], options: { readonly preserveVertices?: boolean } = {}): Array<[Vec2, Vec2, Vec2]> {
+  const epsilon = options.preserveVertices ? 0 : EPS;
+  const origin = poly[0];
+  // Evidence comparison must not round away narrow features like the display crop does.
+  const verts = options.preserveVertices && origin
+    ? (poly.reduce((area, p, i) => area + cross2(origin, p, poly[(i + 1) % poly.length]!), 0) < 0 ? [...poly].reverse() : poly)
+    : ensureCcw(poly);
   if (verts.length < 3) return [];
   const idx = verts.map((_, i) => i);
   const tris: Array<[Vec2, Vec2, Vec2]> = [];
@@ -217,12 +222,12 @@ export function triangulateSimplePolygon(poly: readonly Vec2[]): Array<[Vec2, Ve
       const a = verts[ia]!;
       const b = verts[ib]!;
       const c = verts[ic]!;
-      if (cross2(a, b, c) <= EPS) continue;
+      if (cross2(a, b, c) <= epsilon) continue;
       let containsAny = false;
       for (let j = 0; j < idx.length; j++) {
         const ij = idx[j]!;
         if (ij === ia || ij === ib || ij === ic) continue;
-        if (pointInTriangle(verts[ij]!, a, b, c)) {
+        if (pointInTriangle(verts[ij]!, a, b, c, epsilon)) {
           containsAny = true;
           break;
         }
@@ -240,7 +245,7 @@ export function triangulateSimplePolygon(poly: readonly Vec2[]): Array<[Vec2, Ve
     const a = verts[idx[0]!]!;
     const b = verts[idx[1]!]!;
     const c = verts[idx[2]!]!;
-    if (cross2(a, b, c) > EPS) tris.push([a, b, c]);
+    if (cross2(a, b, c) > epsilon) tris.push([a, b, c]);
   }
   return tris;
 }
