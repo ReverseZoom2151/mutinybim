@@ -782,6 +782,37 @@ export interface ComponentRatingReview {
   readonly format: "mutiny-component-rating-review/v1"; readonly receiptId: string;
   readonly fields: readonly { readonly metric: ComponentMetric; readonly status: string; readonly range: ComponentRange | null; readonly otherConditions: number }[];
 }
+export interface SubmittalDocumentPin { readonly id: string; readonly revision: string; readonly digest: string }
+export interface SubmittalPageObservation { readonly slot: string; readonly source: SubmittalDocumentPin; readonly page: number; readonly pageDigest: string }
+export interface SubmittalSlot { readonly id: string; readonly role: "cover" | "bill_of_materials" | "datasheet" | "certification" | "other";
+  readonly source: SubmittalDocumentPin; readonly page: number; readonly pageDigest: string }
+export interface SubmittalQuotedRow { readonly itemKey: string; readonly variantId: string; readonly quantity: number; readonly slot: string; readonly row: string }
+export interface SubmittalPartPin { readonly elementId: string; readonly elementVersion: number; readonly typeId: string; readonly typeVersion: number }
+export interface SubmittalSelectionBasis { readonly model: { readonly id: string; readonly revision: number }; readonly elements: readonly SubmittalPartPin[] }
+export interface SubmittalDatasheet { readonly slot: string; readonly variantId: string; readonly datasheetRevision: string }
+export interface SubmittalCertificationClaim { readonly slot: string; readonly variantId: string; readonly scheme: string; readonly reference: string }
+export interface SupplierSubmittal {
+  readonly format: "mutiny-submittal/v1"; readonly id: string; readonly revision: string; readonly catalogDigest: string;
+  readonly model: SubmittalSelectionBasis["model"]; readonly validity: { readonly from: string; readonly through: string } | null;
+  readonly slots: readonly SubmittalSlot[]; readonly cover: readonly SubmittalQuotedRow[]; readonly bill: readonly SubmittalQuotedRow[];
+  readonly selected: readonly { readonly itemKey: string; readonly variantId: string; readonly elements: readonly SubmittalPartPin[] }[];
+  readonly datasheets: readonly SubmittalDatasheet[]; readonly claimedCertifications: readonly SubmittalCertificationClaim[];
+}
+export interface PinnedSupplierSubmittal { readonly submittal: SupplierSubmittal; readonly digest: string }
+export interface SupplierSubmittalReview {
+  readonly format: "mutiny-submittal-review/v1"; readonly private: true; readonly receiptId: string;
+  readonly model: SubmittalSelectionBasis["model"]; readonly submittal: SubmittalDocumentPin; readonly catalogDigest: string; readonly asOf: string;
+  readonly validity: { readonly period: SupplierSubmittal["validity"]; readonly status: "unstated" | "not_yet_valid" | "expired" | "within_period" };
+  readonly slots: readonly (SubmittalSlot & { readonly status: "missing" | "changed" | "matched"; readonly observed: SubmittalPageObservation | null })[];
+  readonly views: readonly { readonly pageDigest: string; readonly representative: string; readonly slotIds: readonly string[] }[];
+  readonly datasheets: readonly (SubmittalDatasheet & { readonly pageMatched: boolean; readonly variantKnown: boolean })[];
+  readonly claimedCertifications: readonly (SubmittalCertificationClaim & { readonly pageMatched: boolean; readonly variantKnown: boolean; readonly certificationVerified: false })[];
+  readonly equipment: readonly { readonly itemKey: string; readonly cover: SubmittalQuotedRow | null; readonly bill: SubmittalQuotedRow | null;
+    readonly authoredVariant: string | null; readonly selectedModel: readonly (SubmittalPartPin & { readonly matches: boolean })[];
+    readonly issues: readonly ("missing_cover" | "missing_bill" | "missing_selection" | "cover_unverified" | "bill_unverified" | "variant_unknown" |
+      "variant_mismatch" | "quantity_mismatch" | "selected_model_mismatch" | "datasheet_unverified")[]; readonly chosenVariant: null }[];
+  readonly limits: readonly string[];
+}
 export interface PlanPoint { readonly x: Measure; readonly y: Measure }
 export interface FloorRoomCoverageExclusion { readonly roomId: string; readonly code: "missing" | "unsupported" | "open" | "other_level" | "outside"; readonly reason: string }
 export interface FloorRoomCoverageRegion { readonly min: PlanPoint; readonly max: PlanPoint; readonly area: Measure; readonly roomIds: readonly string[] }

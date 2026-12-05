@@ -24,6 +24,13 @@ export const KIT_EXAMPLES_PATH = "packages/bim-script/examples";
 
 const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
+    name: "supplier-submittal",
+    title: "Supplier submittal evidence",
+    builds: "Compares cover, bill, datasheets and selected model parts without selecting equipment.",
+    fixture: "showcase",
+    topics: ["submittal", "catalog", "equipment", "evidence"],
+  },
+  {
     name: "component-ratings",
     title: "Component ratings at measured conditions",
     builds: "Compares tested output and nameplate input from one exact synthetic variant. Carries the conditions and bounds, never promoting a nameplate line into design performance.",
