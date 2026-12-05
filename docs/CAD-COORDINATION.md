@@ -45,8 +45,9 @@ For folder-based converters, use `{inputDir}` and `{outputDir}`. The isolated
 input is always `source.dwg` and the expected output is `source.dxf`. List
 wrapper files in `files` as `{ "path": "...", "sha256": "..." }` if used.
 The host runs the approved adapter with your permissions, not as a security
-sandbox. Mutiny does not supply or license a native reader, install software,
-invoke a shell, or upload the drawing.
+sandbox. Mutiny passes the reviewed argument list directly to the selected
+executable without interpreting it as a shell command. It does not supply
+or license a native reader, install software, or upload the drawing.
 
 An optional `--inventory` on both preview and run takes a JSON file with
 `schema: "mutiny-dwg-source-inventory/v1"`, `dwgSha256`, `reportedBy`,
