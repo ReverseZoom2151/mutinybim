@@ -24,6 +24,12 @@ export const KIT_EXAMPLES_PATH = "packages/bim-script/examples";
 
 const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
+    name: "profile-route-alternatives",
+    title: "Compare profile route alternatives before proposing an edit",
+    builds: "Seeds one synthetic obstruction and review sheet. On a saved copy, compares the blocked direct route, a feasible detour, and an unsupported bend. The review does not change the model.",
+    topics: ["routing", "alternatives", "clearance", "busway", "read only", "fittings"],
+  },
+  {
     name: "data-hall-route-review",
     title: "Check data hall route continuity",
     builds: "Independent native cooling supply and return systems and a review sheet. The report distinguishes selected route continuity from approved clearance, capacity or fabrication.",

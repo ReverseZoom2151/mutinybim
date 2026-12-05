@@ -891,6 +891,45 @@ export interface RouteSpec {
   height?: Measure; points: { x: Measure; y: Measure; height?: Measure }[]; from?: RouteEnd; to?: RouteEnd;
   riseStyle?: "vertical" | "45" | "60" | "22.5"; capEnd?: boolean; zone?: string; slope?: Slope; flow?: "with_points" | "against_points"; id?: string;
 }
+export interface RouteAlternativesInput {
+  readonly base: { readonly modelId: string; readonly revision: number };
+  readonly level: string;
+  readonly system: Extract<EditCommand, { type: "route_run" }>["system"];
+  readonly size: RunSize;
+  readonly elevation: Measure;
+  readonly start: PlanPoint;
+  readonly end: PlanPoint;
+  readonly obstacles: readonly string[];
+  readonly minimumClearance: Measure;
+  readonly choices: readonly { readonly id: string; readonly label: string; readonly via: readonly PlanPoint[] }[];
+}
+export type RouteAlternativesResult =
+  | { readonly state: "not_checked"; readonly reason: string }
+  | {
+    readonly state: "compared";
+    readonly basis: RouteAlternativesInput["base"];
+    readonly minimumClearance: Measure;
+    readonly scope: "listed_obstacles_only";
+    readonly choices: readonly {
+      readonly id: string; readonly label: string;
+      readonly state: "refused" | "continuity_failed" | "blocked" | "unknown" | "feasible";
+      readonly reason?: string; readonly kernelCode?: string; readonly previewFingerprint?: string;
+      readonly actual?: {
+        readonly members: readonly string[]; readonly fits: number; readonly centreline: Measure;
+        readonly straightGeometry: Measure; readonly continuity: RouteSelectionReview["standing"];
+      };
+      readonly clearance?: {
+        readonly status: "blocked" | "unknown" | "verified_for_selection"; readonly checkedPairs: number;
+        readonly coverage: readonly { readonly id: string; readonly version: number | null; readonly kind: string | null;
+          readonly coverage: "native_polyhedra" | "missing" | "unknown_geometry" | "reference_only" | "not_an_obstacle" }[];
+        readonly findings: readonly { readonly route: string; readonly other: string; readonly distance: Measure;
+          readonly kind: "overlap" | "insufficient_gap" | "self_overlap" }[];
+        readonly omittedFindings: number;
+      };
+    }[];
+    readonly ranking: readonly string[]; readonly preferred: string | null;
+    readonly equallyRanked: readonly string[]; readonly nothingApplied: true;
+  };
 export interface RouteHandle { readonly prefix: string; segment(n: number): string }
 export type TopSurface = "structure above" | "ceiling" | "roof";
 export type WallTop = { level: string; offset?: Measure } | TopSurface | { to: TopSurface; elementId?: string; offset?: Measure };
