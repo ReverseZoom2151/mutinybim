@@ -1,11 +1,11 @@
 import { createHash } from "node:crypto";
 import { resolve } from "node:path";
 import {
-  acceptedCoordinationOpenings, asElementId, canonicalJson, commandSchema, coordinationElementInput, coordinationStanding,
+  acceptedCoordinationOpenings, asElementId, assertPinnedDxfLinework, canonicalJson, commandSchema, coordinationElementInput, coordinationStanding,
   decideCoordinationItem, drawingBytesMatch, drawingReceiptMatches, planAcceptedDrawingReplacement, planAlignedDrawingUnderlay, previewCoordinationRegisterImpact,
-  planCommit, reopenCoordinationItem, restoreDrawingCoordinates, reviewAlignedDrawingRevisions, trackCoordinationItem, withUpgradePolicy,
+  planCommit, proposeNativeDrawing, reopenCoordinationItem, restoreDrawingCoordinates, reviewAlignedDrawingRevisions, trackCoordinationItem, withUpgradePolicy,
   type AlignedDrawingReviewInput, type CoordinationInput, type CoordinationItemDraft, type CoordinationRegisterItem, type DrawingImpactEnvelope,
-  type DrawingImpactTarget, type DrawingIntakeReceipt, type DrawingReplacementState, type DrawingRevisionPin, type DrawingRevisionReview, type ModelState,
+  type DrawingImpactTarget, type DrawingIntakeReceipt, type DrawingReplacementState, type DrawingRevisionPin, type DrawingRevisionReview, type ModelState, type NativeDrawingProposal,
 } from "@permitzip/bim-kernel";
 import { calibrateTwoPoints } from "@permitzip/bim-kernel/spaces";
 import { SERVER_FEATURES } from "@permitzip/bim-sync";
@@ -17,6 +17,8 @@ export const CAD_COORDINATION_USAGE = `mutiny cad coord <action> <project.cad.js
   init --model <file> --receipt <file> --coordinates <file> --bytes <drawing> --underlay <id>
   review --receipt <file> --coordinates <file> --bytes <drawing> --grid-mm <number> [--targets <file>]
   replace --accept <review-id> --by <name> --note <reason> --underlay <new-id>
+  propose-native --mapping <file> --receipt <file> --coordinates <file> --bytes <drawing>
+  apply-native --accept <native-review-id> --by <name> --note <reason>
   refresh --model <newer-model-file>             use the same local model's newer head
   track --item <draft.json>                       save a finding or opening proposal
   decide --id <id> --basis <id> --version <n> --decision <accepted|rejected> --by <name> --note <reason>
@@ -63,12 +65,28 @@ interface CoordinationProject {
   readonly companion?: CompanionDrawing;
   readonly previousCompanions?: readonly CompanionDrawing[];
   readonly pending?: PendingReview;
+  readonly pendingNative?: { readonly approvalId: string; readonly modelDigest: string; readonly files: Readonly<Record<string, string>> };
+  readonly nativeApprovals?: readonly NativeDrawingApproval[];
+}
+
+interface NativeDrawingApproval {
+  readonly id: string;
+  readonly proposalId: string;
+  readonly source: DrawingRevisionPin;
+  readonly decidedBy: string;
+  readonly decidedAt: string;
+  readonly note: string;
+  readonly fromRevision: ModelState["revision"];
+  readonly toRevision: ModelState["revision"];
+  readonly created: readonly { readonly elementId: string; readonly featureId: string; readonly localKey: string }[];
 }
 
 const flags = {
   init: ["model", "receipt", "coordinates", "bytes", "stored-drawing", "underlay", "pdf-drawing", "pdf-coordinates", "pdf-underlay"],
   review: ["receipt", "coordinates", "bytes", "stored-drawing", "grid-mm", "targets", "pdf-drawing", "pdf-coordinates"],
   replace: ["accept", "by", "note", "underlay", "pdf-underlay"],
+  "propose-native": ["receipt", "coordinates", "bytes", "stored-drawing", "mapping"],
+  "apply-native": ["accept", "by", "note"],
   refresh: ["model"], track: ["item"],
   decide: ["id", "basis", "version", "decision", "by", "note"],
   reopen: ["id", "basis", "version", "item", "by", "note"],
@@ -188,13 +206,14 @@ async function readStore(io: Io, file: string) {
   return { receipt, bytes: Buffer.from(row.bytes, "base64") };
 }
 
-async function readAligned(io: Io, get: (name: string) => string, optional: (name: string) => string | undefined): Promise<AlignedDrawingReviewInput> {
+async function readAligned(io: Io, get: (name: string) => string, optional: (name: string) => string | undefined, exactDxf = false): Promise<AlignedDrawingReviewInput> {
   const storedPath = optional("stored-drawing");
   if (storedPath && (optional("receipt") || optional("bytes"))) throw new Error("Give --stored-drawing or separate --receipt and --bytes, not both.");
   const { receipt, bytes } = storedPath ? await readStore(io, storedPath) : {
     receipt: checkedReceipt(await readJson(io, get("receipt"))), bytes: await io.readFileIfExists(get("bytes")),
   };
   if (!bytes || !drawingBytesMatch(receipt, bytes)) throw new Error("The original drawing bytes do not match the pinned receipt.");
+  if (exactDxf) assertPinnedDxfLinework(receipt, bytes);
   const coordinates = restoreDrawingCoordinates(receipt, await readJson(io, get("coordinates")));
   return { receipt, coordinates };
 }
@@ -234,6 +253,35 @@ function commit(model: ModelState, commands: readonly unknown[], actor: string, 
   }, () => at));
   if (!result.ok) throw new Error(result.error.message);
   return result.model;
+}
+
+/** Reobserves the command result without persisting it and refuses unrelated effects. */
+function applyReviewedNativeBatch(model: ModelState, proposal: NativeDrawingProposal, by: string, at: string): ModelState {
+  const commandIds = new Set(proposal.commands.map((command) => command.elementId));
+  const after = commit(model, proposal.commands, by, at);
+  if (canonicalJson(after.connections) !== canonicalJson(model.connections) || canonicalJson(after.settings) !== canonicalJson(model.settings)) {
+    throw new Error("The native commands would change existing connections or model settings.");
+  }
+  const before = model.elements;
+  for (const [id, row] of Object.entries(before)) {
+    if (!after.elements[id] || canonicalJson(after.elements[id]) !== canonicalJson(row)) throw new Error(`The native commands would change existing element ${id}. Review a smaller independent selection.`);
+  }
+  const added = Object.keys(after.elements).filter((id) => !Object.hasOwn(before, id));
+  if (added.length !== commandIds.size || added.some((id) => !commandIds.has(id))) throw new Error("The native commands would create elements outside this selection.");
+  for (const command of proposal.commands) {
+    if (after.elements[command.elementId]?.kind !== command.kind) throw new Error(`The native command did not place ${command.elementId} as ${command.kind}.`);
+  }
+  return after;
+}
+
+function nativeApprovalId(project: CoordinationProject, proposal: NativeDrawingProposal): string {
+  return `approve-native:${digest([proposal.id, digest(project.model), project.drawing.current, project.underlayId])}`;
+}
+
+async function nativeProposal(io: Io, project: CoordinationProject, get: (name: string) => string, optional: (name: string) => string | undefined) {
+  const exact = await readAligned(io, get, optional, true);
+  if (canonicalJson(pinOf(exact)) !== canonicalJson(project.drawing.current)) throw new Error("Use the exact active DXF and accepted coordinates of this coordination project.");
+  return proposeNativeDrawing(project.model, exact.receipt, exact.coordinates, await readJson(io, get("mapping")));
 }
 
 function checkedTargets(value: unknown): TargetSpec[] {
@@ -340,6 +388,41 @@ export async function runCadCoordinationCommand(args: readonly string[], io: Io)
     }
 
     switch (action) {
+      case "propose-native": {
+        const proposal = await nativeProposal(io, project, get, optional);
+        const approvalId = proposal.commands.length > 0 ? nativeApprovalId(project, proposal) : null;
+        if (approvalId) applyReviewedNativeBatch(project.model, proposal, "native-preview", now());
+        const files = Object.fromEntries(["receipt", "coordinates", "bytes", "stored-drawing", "mapping"].flatMap((key) => {
+          const value = optional(key);
+          return value ? [[key, resolve(value)]] : [];
+        }));
+        await write({ ...project, pendingNative: approvalId ? { approvalId, modelDigest: digest(project.model), files } : undefined });
+        return out({ ...proposal, approvalId, applied: false },
+          [`Native review ${proposal.id}`, ...proposal.candidates.map((row) => `  ${row.localKey} · ${row.layer ?? "(no layer)"} · ${row.state === "proposed" ? row.command.kind : row.reason}${row.selected ? " (selected)" : ""}`),
+            ...proposal.warnings.map((warning) => `  Note: ${warning}`),
+            approvalId ? `Nothing in the model changed. Use apply-native --accept ${approvalId} to apply only the exact previewed selection.` : "There is no approved selection. Pick exact supported feature keys in the mapping file and preview again."].join("\n"));
+      }
+      case "apply-native": {
+        const { pendingNative } = project;
+        if (!pendingNative || get("accept") !== pendingNative.approvalId) throw new Error("Accept the exact review ID most recently shown by coord propose-native.");
+        if (digest(project.model) !== pendingNative.modelDigest) throw new Error("The model changed after this native preview. Review the selection again.");
+        const optionalFile = (name: string) => pendingNative.files?.[name];
+        const requiredFile = (name: string) => {
+          const earlier = optionalFile(name);
+          if (!earlier) throw new Error("The preview does not name its exact inputs. Review the selection again.");
+          return earlier;
+        };
+        const proposal = await nativeProposal(io, project, requiredFile, optionalFile);
+        if (proposal.commands.length === 0 || nativeApprovalId(project, proposal) !== pendingNative.approvalId) throw new Error("The native proposal inputs changed. Review the exact selection again.");
+        const decidedBy = get("by").trim(), note = get("note").trim(), decidedAt = now();
+        if (!decidedBy || !note || decidedBy.length > 200 || note.length > 800 || /[\u0000-\u001f]/.test(decidedBy + note)) throw new Error("Supply a reviewer and one short plain-text reason.");
+        const model = applyReviewedNativeBatch(project.model, proposal, decidedBy, decidedAt);
+        const created = proposal.candidates.flatMap((row) => row.selected && row.state === "proposed" ? [{ elementId: row.elementId, featureId: row.featureId, localKey: row.localKey }] : []);
+        const approval: NativeDrawingApproval = { id: pendingNative.approvalId, proposalId: proposal.id, source: project.drawing.current,
+          decidedBy, decidedAt, note, fromRevision: project.model.revision, toRevision: model.revision, created };
+        await write({ ...project, model, pendingNative: undefined, nativeApprovals: [...(project.nativeApprovals ?? []), approval] });
+        return out({ applied: true, revision: model.revision, approval }, `Placed ${created.length} selected native elements. The linked drawing and original bytes are unchanged.`);
+      }
       case "review": {
         const next = await readAligned(io, get, optional);
         const matchingPdf = await readMatchingPdf(io, get, optional, next);
@@ -450,9 +533,12 @@ export async function runCadCoordinationCommand(args: readonly string[], io: Io)
         const pendingApprovalId = project.pending?.registerDigest ? approvalId(project.pending.review, project.pending.registerDigest, project.pending.matchingPdf) : null;
         const pendingRegisterImpact = project.pending && !pendingStale ? registerImpactOf(project, project.pending.next, project.pending.matchingPdf) : null;
         return out({ revision: project.model.revision, underlayId: project.underlayId, drawing: project.drawing,
-          companion: project.companion ? pinOf(project.companion.input) : null, pending, pendingApprovalId, pendingStale, pendingRegisterImpact, items },
+          companion: project.companion ? pinOf(project.companion.input) : null, pending, pendingApprovalId, pendingStale, pendingRegisterImpact, items,
+          pendingNativeApprovalId: project.pendingNative?.approvalId ?? null, nativeApprovals: project.nativeApprovals ?? [] },
           [`Drawing ${project.drawing.current.source.revision}, model revision ${project.model.revision}.`,
             ...(pendingApprovalId ? [`  Pending review ${pendingApprovalId}${pendingStale ? " is stale. Review the replacement again." : " awaits acceptance."}`] : []),
+            ...(project.pendingNative ? [`  Pending native approval ${project.pendingNative.approvalId}${project.pendingNative.modelDigest === digest(project.model) ? " awaits acceptance." : " is stale. Preview the native selection again."}`] : []),
+            ...((project.nativeApprovals ?? []).map((approval) => `  Native approval ${approval.id} placed ${approval.created.length} elements at revision ${approval.toRevision}.`)),
             ...items.map(({ basis, standing, basisId, version }) => `  ${basis.id}: ${standing.status} · ${basis.ownerId} (${basis.discipline}) · ${basisId} · version ${version}`)].join("\n"));
       }
       case "schedule": {
