@@ -1998,10 +1998,8 @@ export default defineScript({
   run(ctx) {
     // Supply the exact local DXF text and its receipt, preserving line endings.
     const inputs = JSON.parse("null");
-    if (inputs) {
-      const report = documents.reviewCadAnnotations(inputs.receipt, inputs.originalText);
-      ctx.report("CAD inventory counts and coverage", { counts: report.counts, coverage: report.coverage });
-    }
+    const inventory = inputs ? documents.reviewCadAnnotations(inputs.receipt, inputs.originalText) : undefined;
+    ctx.report("CAD inventory", inventory ? { counts: inventory.counts, coverage: inventory.coverage } : { status: "needs exact drawing bytes and receipt" });
     ctx.label("Review annotation coverage without altering the drawing");
   },
 });
