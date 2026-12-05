@@ -19,7 +19,8 @@ afterEach(() => {
 
 function Subject() {
   const [included, setIncluded] = useState<SuppliedQuantityCsv>()
-  return <SuppliedQuantityCsvPreview included={included} disabled={false} onInclude={setIncluded} />
+  const [candidate, setCandidate] = useState<SuppliedQuantityCsv>()
+  return <SuppliedQuantityCsvPreview included={included} disabled={false} onInclude={setIncluded} candidate={candidate} onStage={setCandidate} />
 }
 
 it.each(['light', 'dark'] as const)('checks a local CSV and lets a person opt into supplied-only evidence in %s', async (colorScheme) => {
