@@ -5,6 +5,7 @@ import {
   type Command, type FederationPlan, type ModelState,
 } from '@permitzip/bim-kernel'
 import { MutinyThemeProvider, mutinyDarkTheme, mutinyDefaultTheme } from '@permitzip/bim-ui'
+import { federatedServiceClearanceExample } from '@permitzip/bim-lint'
 import { FederationPlaybackDialog } from '../src/editor/construction/FederationPlaybackDialog'
 
 jest.mock('../src/contracts/bim/part-geometry', () => ({ initPartGeometry: () => Promise.resolve() }))
@@ -62,6 +63,30 @@ function choose(name: string, files: readonly File[]) {
 }
 
 describe('local coordination playback', () => {
+  it.each(['light', 'dark'] as const)('measures exact uploaded linked native bodies only after selection in %s', async (scheme) => {
+    const example = federatedServiceClearanceExample()
+    render(<MutinyThemeProvider colorScheme={scheme}><FederationPlaybackDialog onClose={jest.fn()} /></MutinyThemeProvider>)
+    choose('Milestone receipts', [file('prior.json', JSON.stringify(example.earlier)), file('review.json', JSON.stringify(example.milestone))])
+    await screen.findByText(/Previous receipt .*loaded/)
+    choose('Pinned model snapshots', example.snapshots.map((row) => file(row.sourceId + '.model.json', row.nativeJson)))
+    expect(await screen.findAllByText(/exact bytes loaded/)).toHaveLength(2)
+    fireEvent.click(screen.getByRole('button', { name: 'Prepare local view' }))
+    expect(await screen.findByText('4 visible meshes on 2027-01-20')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Inspect cross-source candidates' }))
+    const report = () => screen.getByLabelText('Cross-source inspection')
+    expect(report()).not.toHaveTextContent('measured overlap')
+    fireEvent.change(screen.getByLabelText('Linked geometry'), { target: { value: 'pinned-solids' } })
+    expect(screen.queryByLabelText('Cross-source inspection')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Inspect cross-source candidates' }))
+    expect(report()).toHaveTextContent('200.0 mm measured overlap')
+    expect(report()).toHaveTextContent('40.0 mm measured gap')
+    expect(report()).toHaveTextContent('bounds only (not a measured clash)')
+    expect(report()).toHaveTextContent('No clearance established')
+    expect(screen.getByRole('row', { name: /linked-wall/ })).toHaveTextContent('linked')
+    expect(screen.getByRole('row', { name: /linked-wall/ })).toHaveTextContent('Measured native solid')
+    expect(screen.getByRole('row', { name: /missing-wall/ })).toHaveTextContent('Source unavailable')
+  })
+
   it('inspects the shifted sample, distinguishes incomplete coverage, and keeps sectioning visual only', async () => {
     render(<MutinyThemeProvider colorScheme="dark"><FederationPlaybackDialog onClose={jest.fn()} /></MutinyThemeProvider>)
     fireEvent.click(screen.getByRole('button', { name: 'Load shifted discipline sample' }))

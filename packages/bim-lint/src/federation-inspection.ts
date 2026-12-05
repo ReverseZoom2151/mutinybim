@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
-  buildFederationFrame, canonicalize, elementsOfKind, federationAt, FederationError, federationMemberSelected,
+  buildFederationFrame, canonicalize, elementSolid, elementsOfKind, federationAt, FederationError, federationMemberSelected,
   readFederationSnapshot, resolveGeometry, sha256HexOf,
   type BimElement, type FederationFrame, type FederationFrameMode, type FederationMilestone,
   type FederationModelInput, type FederationSource, type ModelState,
 } from "@permitzip/bim-kernel";
-import { aabbOfPoints, measurePair, p3, sharedCentre, unionAabb, type Aabb, type Convex, type P3 } from "./geometry/convex";
+import { aabbOfPoints, loftConvex, measurePair, p3, sharedCentre, unionAabb, type Aabb, type Convex, type P3 } from "./geometry/convex";
 import { elementShape } from "./shapes";
 
 type FrameRow = FederationFrame["rows"][number];
@@ -37,6 +37,8 @@ export interface FederationInspectionOptions {
   readonly disciplines?: readonly string[];
   /** Geometric search distance in model millimetres, not a required clearance. */
   readonly searchMm: number;
+  /** Opt in to exact geometry from pinned native snapshots even when the member has not been reviewed. */
+  readonly linkedGeometry?: "bounds" | "pinned-solids";
 }
 export interface PreparedFederationInspection {
   readonly milestone: FederationMilestone;
@@ -73,6 +75,18 @@ function nativeKind(model: ModelState, el: BimElement, wallsWithOpenings: Readon
   if (type?.kind !== "part_type" || type.definition.model) return false;
   const primitives = resolveGeometry(type.definition, el.values);
   return primitives.length === 1 && primitives[0]?.kind === "box";
+}
+
+/** Only promote a service envelope the native solid provider actually drew as a rectangular prism. */
+function rectangularServiceSolid(model: ModelState, el: BimElement): readonly Convex[] | null {
+  if (el.kind !== "run_segment" || el.domain !== "duct" || el.size.shape !== "rect" || el.flex || el.insulation ||
+      Math.abs(el.start.z - el.end.z) > EPS_MM || model.elements[el.levelId]?.kind !== "level") return null;
+  const body = elementSolid(model, el, 0);
+  if (body?.mesh || body?.pieces.length !== 1) return null;
+  const p = body.pieces[0]!;
+  if (p.smooth || p.r0.length !== 4 || p.r1.length !== 4 || !p.r0.every(finite) || !p.r1.every(finite)) return null;
+  // Straight service bodies may already be trimmed to a native fitting. Do not substitute their longer design axis.
+  return [loftConvex(p.r0, p.r1)];
 }
 
 /** Prepare an immutable read from the same authorized native snapshots and meshes as coordination playback. */
@@ -121,7 +135,7 @@ export function prepareFederationInspection(milestone: FederationMilestone, inpu
     let solid: readonly Convex[] | null = null;
     if (model && element && box && finite(box.min) && finite(box.max)) {
       coverage = member.state === "linked" ? "linked-bounds" : "mesh-bounds";
-      if (member.state !== "linked") try {
+      try {
         if (!levelMaps.has(source.id)) {
           const map = new Map<string, number | null>();
           for (const level of elementsOfKind(model.elements, "level")) if (level.kind === "level") {
@@ -130,14 +144,17 @@ export function prepareFederationInspection(milestone: FederationMilestone, inpu
           levelMaps.set(source.id, map);
           holes.set(source.id, new Set(elementsOfKind(model.elements, "opening").flatMap((element) => element.kind === "opening" ? [element.hostId] : [])));
         }
-        if (nativeKind(model, element, holes.get(source.id)!)) {
+        let pieces = rectangularServiceSolid(model, element);
+        if (!pieces && nativeKind(model, element, holes.get(source.id)!)) {
           const levels = levelMaps.get(source.id)!;
           const shape = elementShape(model.elements, element, (name) => levels.get(name) ?? null);
-          const pieces = shape?.layer === undefined ? shape?.pieces().map((piece) => transform(piece, source)) : null;
-          if (pieces?.length && pieces.every((piece) => piece.points.every(finite))) {
-            const solidBox = aabbOfPoints(pieces.flatMap((piece) => piece.points));
-            if (near(box.min, solidBox.min) && near(box.max, solidBox.max)) { coverage = "native-solids"; solid = pieces; }
-          }
+          pieces = shape && shape.layer === undefined ? shape.pieces() : null;
+        }
+        if (pieces?.length && pieces.every((piece) => piece.points.every(finite))) {
+          const registered = pieces.map((piece) => transform(piece, source));
+          const solidBox = aabbOfPoints(registered.flatMap((piece) => piece.points));
+          // Both narrow-phase geometry and independently exported geometry must agree in the shared frame.
+          if (near(box.min, solidBox.min) && near(box.max, solidBox.max)) { coverage = "native-solids"; solid = registered; }
         }
       } catch {
         // A shape provider that can't resolve never upgrades visible bounds to a solid.
@@ -158,14 +175,20 @@ const boxGap = (a: Aabb, b: Aabb) => Math.hypot(
 export function inspectFederation(prepared: PreparedFederationInspection, options: FederationInspectionOptions) {
   if (!["coordination", "planned", "observed"].includes(options.mode) || !Number.isFinite(options.searchMm) ||
       options.searchMm < 0 || options.searchMm > 1000) throw new FederationError("Choose a playback mode and a search distance from 0 to 1,000 mm.");
+  const linkedGeometry = options.linkedGeometry ?? "bounds";
+  if (linkedGeometry !== "bounds" && linkedGeometry !== "pinned-solids") {
+    throw new FederationError("Choose bounds or pinned-solids for linked geometry.");
+  }
   const disciplines = options.disciplines === undefined ? null : new Set(options.disciplines);
   const known = new Set(prepared.frame.sources.map((source) => source.discipline));
   if (disciplines && [...disciplines].some((value) => !known.has(value))) throw new FederationError("Choose disciplines named in this milestone.");
   const rows = federationAt(prepared.milestone, options.day).map((timeline) => {
     const record = prepared.native.get(timeline.member.id)!;
     const used = federationMemberSelected(timeline, options.mode) && (disciplines === null || disciplines.has(record.row.discipline));
-    return { ...record, row: { ...record.row, planned: timeline.planned, observed: timeline.observed,
-      observation: timeline.evidence, coverage: used ? record.row.coverage : "excluded" as const }, used };
+    const linkedBounds = linkedGeometry === "bounds" && record.row.reviewState === "linked" && record.body !== null;
+    return { ...record, body: linkedBounds ? { box: record.body!.box, solid: null } : record.body,
+      row: { ...record.row, planned: timeline.planned, observed: timeline.observed,
+        observation: timeline.evidence, coverage: !used ? "excluded" as const : linkedBounds ? "linked-bounds" as const : record.row.coverage }, used };
   });
   const active = rows.filter((entry) => entry.used && entry.body !== null);
   if (active.length > MAX_ACTIVE) throw new FederationError("Inspect at most 240 visible bodies. Narrow the date or discipline selection.");
@@ -194,7 +217,9 @@ export function inspectFederation(prepared: PreparedFederationInspection, option
   candidates.sort((a, b) => rank(a) - rank(b) || a.id.localeCompare(b.id));
   const coverage = rows.map((entry) => entry.row);
   return { schema: "federation-inspection/v1" as const, milestoneSha256: prepared.frame.milestoneSha256, frameId: prepared.frame.frameId,
-    day: options.day, mode: options.mode, searchMm: options.searchMm, state: "candidates_only" as const, clearanceEstablished: false as const,
+    previousMilestoneSha256: prepared.milestone.previousSha256, sources: prepared.frame.sources,
+    day: options.day, mode: options.mode, searchMm: options.searchMm, linkedGeometry,
+    state: "candidates_only" as const, clearanceEstablished: false as const,
     coverage, counts: { pairs, narrow, approximate, candidates: candidates.length, omittedCandidates: Math.max(0, candidates.length - MAX_RESULTS),
       missing: coverage.filter((row) => row.coverage === "missing-source" || row.coverage === "missing-geometry" || row.coverage === "reference-only").length,
       approximateBodies: coverage.filter((row) => row.coverage === "mesh-bounds" || row.coverage === "linked-bounds").length,

@@ -92,8 +92,10 @@ export async function runCoordinationCli(io: MutinyIo, args: CoordinationCliArgs
   }
   if (action === "inspect") {
     const disciplines = args.named.get("disciplines")?.split(",").map((name) => name.trim());
+    const linkedGeometry = args.named.get("linked-geometry") ?? "bounds";
+    if (linkedGeometry !== "bounds" && linkedGeometry !== "pinned-solids") throw new FederationError("Choose --linked-geometry bounds or pinned-solids.");
     const body = inspectFederation(prepareFederationInspection(milestone, input), {
-      day: value(args, "date"), mode, searchMm: Number(args.named.get("search-mm") ?? "100"), ...(disciplines ? { disciplines } : {}),
+      day: value(args, "date"), mode, linkedGeometry, searchMm: Number(args.named.get("search-mm") ?? "100"), ...(disciplines ? { disciplines } : {}),
     });
     const out = args.named.get("out");
     if (out) await writeEvidence(io, out, encode(`${JSON.stringify(body, null, 2)}\n`));

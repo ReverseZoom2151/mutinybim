@@ -4,6 +4,38 @@
 
 Whole scripts that each build something complete. Copy the closest one and change it.
 
+## Check service geometry against a pinned linked model
+
+Compares separate synthetic native wall and duct models in a common frame. Reports exact overlap, a positive gap, bounds-only evidence and a missing source. Only the optional review note is an edit.
+
+Run it: `npm run example -- federated-service-clearance`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/federated-service-clearance.ts`](../../packages/bim-script/examples/federated-service-clearance.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+import { defineScript, documents } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: { report_only: { type: "boolean", label: "Only report the pinned source evidence", default: false } },
+  run(ctx, values) {
+    const report = documents.federationInspection({ example: "linked-service-clearance" });
+    ctx.report("Pinned cross-source service evidence", report);
+    if (values.report_only) return;
+    ctx.label("Document a synthetic linked-service review");
+    ctx.note({ publicNote: "Drafted a synthetic review note. The pinned source models were not changed." });
+    const sheet = documents.sheet(ctx, { number: "Q-991", name: "Synthetic linked service review", titleBlock: "ansi_b_mutinybim" });
+    ctx.edit({ type: "create_text_note", itemId: ctx.id("service-note"), ownerId: sheet, at: { x: 26, y: 40 }, width: 290,
+      paragraphs: [
+        { runs: [{ text: "PINNED LINKED-SERVICE REVIEW", bold: true }] },
+        { runs: [{ text: "The linked wall has a measured overlap with one rectangular duct and a measured gap to the other." }] },
+        { runs: [{ text: "The round duct is bounds only. The unavailable source is not checked. No clearance is established." }] },
+      ],
+    });
+  },
+});
+```
+
 ## Federated discipline clash review
 
 Reads shifted native discipline models at a saved milestone. Reports a measured overlap, a measured gap, and explicit bounds-only and missing coverage.

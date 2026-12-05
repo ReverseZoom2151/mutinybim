@@ -16,6 +16,7 @@ export function showcaseCoordinationPlate(): readonly Command[] {
         { runs: [{ text: "3. Prepare the selected sheet and cited revisions as a local handoff. Compare the exact receipt and then approve or decline. Keep competing signed claims visible in the clarification ledger." }] },
         { runs: [{ text: "4. Under Manage → Coordination playback, open the pinned native snapshots. Review the current and prior milestones in the common frame. A planned finish never implies a site observation." }] },
         { runs: [{ text: "5. Load the shifted discipline sample and inspect cross-source candidates. Compare measured overlap, bounds-only candidates and the missing source. Use the horizontal section to look inside. No clearance is established." }] },
+        { runs: [{ text: "6. Load the service clearance sample. Compare linked bounds with measured pinned native solids. The separately authored wall is rotated and translated. Straight rectangular ducts can be measured, but the round duct and absent source cannot establish clearance." }] },
       ],
     },
     { type: "add_question", questions: [{ questionId: "showcase-drawing-coordination-question", text: "Are the current source, structural and services reviews all pinned to the same opening location?",

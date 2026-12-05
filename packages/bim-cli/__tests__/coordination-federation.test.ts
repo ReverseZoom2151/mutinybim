@@ -2,6 +2,7 @@
 import path from "node:path";
 import { DEFAULT_SETTINGS, asRevision, executeCommand, type Command, type FederationPlan, type ModelState, sha256HexOf, withUpgradePolicy } from "@permitzip/bim-kernel";
 import { runMutiny, type MutinyIo } from "../src/cli";
+import { federatedServiceClearanceExample } from "@permitzip/bim-lint";
 
 const root = path.resolve("synthetic-federation-test");
 const file = (name: string) => path.join(root, name);
@@ -84,6 +85,27 @@ function glbMetadata(bytes: Uint8Array) {
 }
 
 describe("mutiny coordinate federation", () => {
+  it("measures pinned linked native service conflicts from independent source files without editing them", async () => {
+    const f = fixture();
+    const { earlier, milestone, snapshots } = federatedServiceClearanceExample();
+    f.disk.set(file("services-review.json"), encode(milestone));
+    f.disk.set(file("services-map.json"), encode({ structure: "linked.model.json", services: "native-services.model.json", missing: "unavailable.model.json" }));
+    const structure = new TextEncoder().encode(snapshots.find((source) => source.sourceId === "structure")!.nativeJson);
+    const services = new TextEncoder().encode(snapshots.find((source) => source.sourceId === "services")!.nativeJson);
+    f.disk.set(file("linked.model.json"), structure);
+    f.disk.set(file("native-services.model.json"), services);
+    const result = await f.invoke("inspect", file("services-review.json"), "--sources", file("services-map.json"), "--date", "2027-01-20",
+      "--search-mm", "50", "--linked-geometry", "pinned-solids", "--out", file("inspection.json"));
+    expect(result).toMatchObject({ code: 0, err: "" });
+    const proof = JSON.parse(result.out);
+    expect(proof).toMatchObject({ clearanceEstablished: false, previousMilestoneSha256: earlier.sha256,
+      candidates: [{ relation: "overlap", depthMm: 200 }, { relation: "distance", gapMm: 40 }, { method: "bounds-only" }],
+      counts: { missing: 1 } });
+    expect(parse(f.disk.get(file("inspection.json"))!)).toEqual(proof);
+    expect(f.disk.get(file("linked.model.json"))).toEqual(structure);
+    expect(f.disk.get(file("native-services.model.json"))).toEqual(services);
+  });
+
   it("exports two actual native geometries into a shared millimetre frame with separate identities and original source bytes", async () => {
     const f = fixture();
     const hash = await f.preview();

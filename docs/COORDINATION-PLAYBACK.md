@@ -69,3 +69,26 @@ mutiny coordinate inspect milestone.json --sources source-files.json --date 2027
 ```
 
 The `federated-clash-review` worked script exercises the same function through the existing core tools. For actual pinned sources use `documents.federationInspection` with the receipt, selected source IDs, the original native JSON texts and the same dated search options. No inspection rewrites the models, milestone or drawing references.
+### Compare service geometry against a pinned linked model
+
+In **Manage → Coordination playback**, load the service clearance sample. The
+separately authored structural wall is rotated and translated into the common
+frame. The crossing rectangular duct has a measured 200 mm overlap, another
+has a measured 40 mm gap, and a round duct appears only as a bounds candidate.
+An unavailable source remains marked as missing. Check **Linked geometry**
+to compare the same sources using bounds only or supported pinned solids.
+
+For your own local files, load the exact milestone receipt and authorized
+native snapshots. Choose **Measure supported pinned native solids**, or pass
+`--linked-geometry pinned-solids` to `mutiny coordinate inspect`. In a kit
+script pass `linkedGeometry: "pinned-solids"` with `documents.federationInspection`.
+The report includes the exact model and revision pins, coordinate registrations
+and prior milestone digest. Measuring linked geometry does not accept or
+approve a linked member. Other link policy and review status remain unchanged.
+
+The additional service coverage measures the native body of a level rectangular
+duct segment, provided the segment has no external insulation or flex geometry
+and the native body and the federation mesh have matching bounds. Unsupported
+fittings, round or oval sections, external IFC/link files without native geometry
+and missing data are not measured as solids. The search distance limits what
+is reported. An empty candidate list never establishes clearance.
