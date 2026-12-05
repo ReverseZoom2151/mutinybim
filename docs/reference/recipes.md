@@ -82,6 +82,7 @@ Task: walls
 A building outline with openings and rooms in one layout script.
 
 1. building.walls closed, building.door / building.window on walls.element(n), building.floor, building.space per room.
+2. For confirmed glazing ratings, use set_element_values on the opening. Use visible fractions, not percents. Summer and winter U-values describe only the glass, in W/(m²·K), and are independent of the overall opening U-value and SHGC. Approve edits before exporting the saved model.
 
 Uses: `building.walls`, `building.door`, `building.window`, `building.floor`, `building.space`
 

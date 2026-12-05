@@ -2364,9 +2364,9 @@ export const KIT_RECIPES: readonly KitRecipe[] = [
   {
     name: "Walls, doors and windows",
     task: "walls",
-    example: layout(`${WALLS}\n    building.door(ctx, { wall: walls.element(1), along: units.ft(5), width: units.in(36), height: units.in(84), mark: "101" });\n    building.window(ctx, { wall: walls.element(2), along: units.ft(10), width: units.in(48), height: units.in(48) });`),
+    example: layout(`${WALLS}\n    building.door(ctx, { wall: walls.element(1), along: units.ft(5), width: units.in(36), height: units.in(84), mark: "101" });\n    const win = building.window(ctx, { wall: walls.element(2), along: units.ft(10), width: units.in(48), height: units.in(48) });\n    ctx.edit({ type: "set_element_values", elementIds: [win], values: {\n      "architecture.glazing_visible_transmittance": 0.62,\n      "architecture.glazing_visible_reflectance": 0.14,\n      "architecture.glazing_summer_u_value": 1.33,\n      "architecture.glazing_winter_u_value": 1.18,\n    } });\n    ctx.note({ publicNote: "Use synthetic authored glazing ratings to demonstrate IFC exchange." });`),
     summary: "A building outline with openings and rooms in one layout script.",
-    steps: ["building.walls closed, building.door / building.window on walls.element(n), building.floor, building.space per room."],
+    steps: ["building.walls closed, building.door / building.window on walls.element(n), building.floor, building.space per room.", "For confirmed glazing ratings, use set_element_values on the opening. Use visible fractions, not percents. Summer and winter U-values describe only the glass, in W/(m²·K), and are independent of the overall opening U-value and SHGC. Approve edits before exporting the saved model."],
     uses: ["building.walls", "building.door", "building.window", "building.floor", "building.space"],
     topics: ["walls", "doors", "windows", "architecture", "floor plan", "rooms"],
   },

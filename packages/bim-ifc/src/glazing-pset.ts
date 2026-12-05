@@ -3,6 +3,12 @@ export const GLAZING_PSET = "Pset_DoorWindowGlazingType";
 /** The home used by the registry and by older opening exports. Curtain walls keep their existing exchange path. */
 export const LEGACY_GLAZING_PSET = "Pset_GlazingProperties";
 export const SHGC_PROPERTY = "SolarHeatGainTransmittance";
+export const OPTICAL_PROPERTIES: ReadonlySet<string> = new Set(["VisibleLightTransmittance", "VisibleLightReflectance"]);
+export const SEASONAL_U_PROPERTIES: ReadonlySet<string> = new Set(["ThermalTransmittanceSummer", "ThermalTransmittanceWinter"]);
+
+export function opticalFraction(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 1 ? value + 0 : null;
+}
 /** The registry's historic IFC home for an overall envelope U-value. */
 export const ENVELOPE_THERMAL_PSET = "Pset_WallCommon";
 export const THERMAL_TRANSMITTANCE = "ThermalTransmittance";
