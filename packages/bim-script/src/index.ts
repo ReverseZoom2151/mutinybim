@@ -12,6 +12,7 @@ export * from "./schemas";
 export * from "./kit-parts";
 export * from "./kit-routes";
 export * from "./kit-building";
+export type { BulkParameterReview, BulkParameterReviewSpec } from "./kit-bulk-parameter";
 export type { FloorRoomCoverage, FloorRoomCoverageAreas, FloorRoomCoverageExclusion, FloorRoomCoverageRegion } from "@permitzip/bim-kernel";
 export * from "./kit-documents";
 export * from "./kit-markups";

@@ -35,6 +35,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.space`](#buildingspace): A space (room) with its number, name, optional `use` (catalog id like `"office_space"` / `"conference_meeting"` or explicit `PinnedSpaceUse`), and explicit `occupants` override on a level; returns its id.
 - [`building.editSpace`](#buildingeditspace): Edits an existing space's `number`, `name`, `level`, `outline`, `use` (catalog id, `PinnedSpaceUse`, or `null` to clear), `occupants` (integer override or `null` to revert to the use's default density), `ceilingHeight`, `slabToSlab`, or `note`.
 - [`building.level`](#buildinglevel): A level at an elevation; returns its id.
+- [`building.bulkParameterReview`](#buildingbulkparameterreview): Review one registered instance value across an exact selection.
 - [`building.groupAssignmentReview`](#buildinggroupassignmentreview): Preview assigning eligible selected elements to an existing group.
 - [`building.spaceInWalls`](#buildingspaceinwalls): A room found from the walls around a point: the kernel traces the enclosure and refuses an open room in words; returns the space's id.
 - [`building.ceiling`](#buildingceiling): A ceiling on a level at a height above it (`form`: flat ACT grid, soffit with vertical fascia skirt, cloud, sloped, or open_to_structure) with optional real-scale ACT `grid` (`preset: "2x4" | "2x2"` or custom `spacingX`/`spacingY`, `origin`, `rotationDeg`), `material`, and `holes`; returns its id.
@@ -833,6 +834,33 @@ export default defineScript({
   parameters: {},
   run(ctx) {
     building.level(ctx, { name: "Level 3", elevation: units.ft(24) });
+  },
+});
+```
+
+</details>
+
+## building.bulkParameterReview
+
+Review one registered instance value across an exact selection. Returns a proposed command only for compatible unlocked records, keeping every untouched field and type value intact. Requires a complete saved model read.
+
+```ts
+bulkParameterReview(ctx: ScriptContext, spec: BulkParameterReviewSpec): BulkParameterReview
+```
+
+Topics: bulk edit, mixed values, instance parameter, selection, lock, preview
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["wall", "slab", "organization"], levels: true },
+  parameters: {},
+  run(ctx) {
+    const review = building.bulkParameterReview(ctx, { ids: ["wall-1", "slab-1"], parameter: "architecture.is_external", value: true });
+    ctx.report("Exterior field review", review);
   },
 });
 ```
