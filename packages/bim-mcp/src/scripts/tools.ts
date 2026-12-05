@@ -1134,11 +1134,15 @@ export function registerBimScriptTools(server: McpServer, helpers: ScriptToolHel
         }
         const report = got.output.report ? { report: got.output.report } : {};
         const renderRequests = got.output.renders ?? [];
-        const exportRequests = got.output.exports ?? [];
+        const proposed = got.output.kind === "edits" ? got.output.steps > 0 : got.output.types.length > 0;
+        const requestedExports = got.output.exports ?? [];
+        // A replayed draft carries the saved revision number, not a new saved revision.
+        const exportRequests = proposed ? requestedExports.filter((r) => r.recordEvidenceIds === undefined) : requestedExports;
         let renderedImages: readonly ScriptRenderedImage[] = [];
         let renderNote: string | undefined;
         let exportedFiles: readonly ScriptExportedFile[] = [];
-        let exportNote: string | undefined;
+        let exportNote = exportRequests.length < requestedExports.length
+          ? "Saved IFC record evidence was not generated from this preview. Apply approved changes, then run a separate read-only export." : undefined;
         let cachedPreviewModel: ModelState | undefined;
         const previewModel = (): ModelState => {
           if (cachedPreviewModel) return cachedPreviewModel;
@@ -1188,7 +1192,8 @@ export function registerBimScriptTools(server: McpServer, helpers: ScriptToolHel
               ? await helpers.exportFiles(extra, { project_id: args.project_id, model_id: args.model_id }, targetModel, exportRequests)
               : await exportScriptRequests(targetModel, exportRequests);
           } catch (err) {
-            exportNote = `File export failed: ${err instanceof Error ? err.message : String(err)}`;
+            const reason = `File export failed: ${err instanceof Error ? err.message : String(err)}`;
+            exportNote = exportNote ? `${exportNote} ${reason}` : reason;
           }
         }
         const withImages = (payload: Record<string, unknown>): ToolResult => {

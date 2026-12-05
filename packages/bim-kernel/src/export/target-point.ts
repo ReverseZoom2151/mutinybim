@@ -4,6 +4,7 @@ import { activePackSet, withModelStatePacks } from "../packs/scope";
 import type { PackSet } from "../packs/set";
 import type { ElementId, ModelState } from "../types";
 import type { MeshArtifactManifest } from "./mesh-manifest";
+import type { ExportRecordEvidence } from "./record-evidence";
 
 /**
  * Where a model is written out (contract 1.9.0, `kernel.export_target` v1):
@@ -47,6 +48,8 @@ export interface ExportTargetOutput {
   readonly counts?: Readonly<Record<string, number>>;
   /** Present for built-in mesh targets, measured during that writer's own extraction. */
   readonly meshManifest?: MeshArtifactManifest;
+  /** Optional, writer-derived evidence of named source records in these bytes. */
+  readonly recordEvidence?: ExportRecordEvidence;
 }
 
 export interface ExportTargetDef<Out extends ExportTargetOutput = ExportTargetOutput> {
@@ -77,6 +80,7 @@ export interface ExportArtifactRow {
   readonly warnings: readonly string[];
   readonly counts: Readonly<Record<string, number>>;
   readonly meshManifest?: MeshArtifactManifest;
+  readonly recordEvidence?: ExportRecordEvidence;
 }
 
 const builtins: ExportTargetDef[] = [];
@@ -151,6 +155,7 @@ export function exportTo(target: string, input: ExportTargetInput): ExportedArti
         warnings: out.warnings,
         counts: out.counts ?? {},
         ...(out.meshManifest ? { meshManifest: out.meshManifest } : {}),
+        ...(out.recordEvidence ? { recordEvidence: out.recordEvidence } : {}),
       },
     };
   });

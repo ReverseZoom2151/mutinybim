@@ -80,6 +80,7 @@ import {
   type Zone,
 } from "@permitzip/bim-kernel";
 import { activePackSet } from "@permitzip/bim-kernel/packs";
+import { exportRecordEvidenceIds, type ExportRecordEvidence, type ExportRecordEvidenceRow } from "@permitzip/bim-kernel/formats";
 import { elementTypeOf, elementTypeValue } from "@permitzip/bim-kernel/elements";
 import { LEGACY_QUANTITY_KEYS, QUANTITY_BINDINGS, fromSI, toSI, type LegacyQuantityKey, type UnitCode } from "@permitzip/bim-units";
 import { GeometryWriter, type Section, type Vec3 } from "./geometry";
@@ -134,6 +135,7 @@ export interface IfcExportOptions {
   readonly fileName?: string;
   readonly author?: string;
   readonly organization?: string;
+  readonly recordEvidenceIds?: readonly string[];
 }
 
 export interface IfcExportCounts {
@@ -164,6 +166,7 @@ export interface IfcExportReport {
   readonly warnings: readonly string[];
   /** The GlobalId each exported model record got, by its id. */
   readonly globalIds: Readonly<Record<string, string>>;
+  readonly recordEvidence?: ExportRecordEvidence;
 }
 
 export interface IfcExportResult {
@@ -187,6 +190,30 @@ function isProductKind(kind: string): boolean {
   if (DRAWING_AID_KINDS.has(kind)) return false;
   const row = kindRowOf(kind);
   return row !== undefined && kindNatureOf(row) === "physical";
+}
+
+/** Build evidence only for chosen ids, using actual successful writer records, not warning text. */
+function recordEvidence(model: ModelState, ids: readonly string[], guids: Readonly<Record<string, string>>, leftOut: ReadonlySet<string>): ExportRecordEvidence {
+  const rows = ids.map((id): ExportRecordEvidenceRow => {
+    const el = Object.hasOwn(model.elements, id) ? model.elements[id] : undefined;
+    const globalId = Object.hasOwn(guids, id) ? guids[id] : undefined;
+    if (el?.id === id && globalId) return { id, state: "checked", globalId };
+    const row = el && kindRowOf(el.kind);
+    const nature = row && kindNatureOf(row);
+    // Internal records, types and intents are not reviewed as IFC objects. In particular do not expose
+    // the presence, contents or names of private note records by accepting a guessed id.
+    if (!el || !row || (nature !== "physical" && nature !== "document" && !STRUCTURE_KINDS.has(el.kind))) {
+      return { id, state: "not_found", reason: "No eligible record was found for this ID in the reviewed model." };
+    }
+    if (el.id !== id || leftOut.has(id)) {
+      return { id, state: "not_read", reason: "The writer could not use this record for an IFC object." };
+    }
+    if (nature === "document" || DRAWING_AID_KINDS.has(el.kind) || el.kind === "organization" || ("deleted" in el && el.deleted === true)) {
+      return { id, state: "not_checked", reason: "This record was not checked for its own IFC object." };
+    }
+    return { id, state: "unsupported", reason: "This export does not identify this record as a separate IFC object." };
+  });
+  return { schema: "mutinybim.ifc-record-emission/1", modelId: model.modelId, revision: model.revision, otherRecords: "not_checked", rows };
 }
 
 /** A ceiling's board, drawn up from its height: the thickness the 3D view draws (the kernel states none). */
@@ -605,6 +632,7 @@ interface Product {
 /** Export a model to IFC 4.3 ADD2 STEP text. Throws only on a writer defect; anything odd in the model is a warning in the report. */
 export function exportIfc(opts: IfcExportOptions): IfcExportResult {
   const { model } = opts;
+  const evidenceIds = opts.recordEvidenceIds === undefined ? undefined : exportRecordEvidenceIds(opts.recordEvidenceIds);
   const registry = opts.registry ?? activeClassRegistry();
   const fields = opts.registry ?? fieldProviderRegistry();
   const services = opts.services ?? activeServiceRegistry();
@@ -2126,7 +2154,9 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
   return {
     text,
     bytes: new TextEncoder().encode(text),
-    report: { schema: IFC_SCHEMA, counts, byEntity, skipped, warnings, globalIds: guids.byRecord },
+    report: {
+      schema: IFC_SCHEMA, counts, byEntity, skipped, warnings, globalIds: guids.byRecord,
+      ...(evidenceIds ? { recordEvidence: recordEvidence(model, evidenceIds, guids.byRecord, leftOut) } : {}),
+    },
   };
 }
-

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { MAX_EXPORT_RECORD_EVIDENCE_IDS } from "@permitzip/bim-kernel/formats";
 import { MAX_EDIT_BATCH_STEPS, SHEET_SETS_NOT_BUILT, commandIssueMessage, commandSchema, isEditBatchCommand, isServerOnlyCommand, isSheetSetCommand, partTypeDefinitionSchema, type EditBatchCommand, type PartTypeDefinition } from "@permitzip/bim-kernel";
 
 /**
@@ -52,6 +53,8 @@ export interface ScriptExportRequest {
     | { readonly kind: "elements"; readonly ids: readonly string[] };
   readonly label: string;
   readonly fileName?: string;
+  /** For full saved IFC exports, ask for exact native-record emission by ID. */
+  readonly recordEvidenceIds?: readonly string[];
   /** Geometry detail level for 3D mesh exports (default `"fine"`). */
   readonly detail?: "fine" | "medium" | "coarse";
   /** Center horizontal bounds at `(0, 0)` with base at `z = 0` (defaults to true for single-element/part-type exports). */
@@ -147,12 +150,16 @@ const exportRequestSchema = z
     scope: exportScopeSchema,
     label: z.string().trim().min(1).max(160),
     fileName: z.string().trim().min(1).max(160).optional(),
+    recordEvidenceIds: z.array(z.string().min(1).max(200).refine((id) => id.trim() === id)).min(1).max(MAX_EXPORT_RECORD_EVIDENCE_IDS).optional(),
     detail: z.enum(["fine", "medium", "coarse"]).optional(),
     centerAtOrigin: z.boolean().optional(),
     unit: z.enum(["m", "mm", "in", "ft"]).optional(),
     upAxis: z.enum(["y", "z"]).optional(),
   })
-  .strict();
+  .strict()
+  .refine((r) => r.recordEvidenceIds === undefined || (r.target === "ifc" && r.scope.kind === "model"), {
+    message: "Record evidence applies only to a full IFC export.", path: ["recordEvidenceIds"],
+  });
 const exportsSchema = z.array(exportRequestSchema).max(MAX_SCRIPT_EXPORTS).optional();
 
 const decisionImpactSchema = z
