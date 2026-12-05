@@ -25,7 +25,7 @@ export const KIT_EXAMPLES_PATH = "packages/bim-script/examples";
 const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
     name: "bulk-parameter-review",
-    title: "Partial parameter change review",
+    title: "Bulk field review",
     builds: "Reviews one registered instance field on selected Showcase records, with already-set and incompatible records separated from eligible edits.",
     fixture: "showcase",
     topics: ["bulk edit", "parameters", "mixed values", "selection", "review"],

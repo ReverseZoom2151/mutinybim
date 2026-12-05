@@ -4,7 +4,7 @@
 
 Copy and adapt a script to build, export or check a model.
 
-## Partial parameter change review
+## Bulk field review
 
 Reviews one registered instance field on selected Showcase records, with already-set and incompatible records separated from eligible edits.
 
