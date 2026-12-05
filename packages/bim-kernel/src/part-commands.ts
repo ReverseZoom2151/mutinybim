@@ -110,6 +110,8 @@ export const partCommandSchemas = [
     /** Ids for the copies, one per source, chosen by the sender (idempotent retries). */
     newIds: z.array(idSchema).min(1).max(200),
     delta: vec2Schema,
+    /** Copy selected unhosted, unphased parts to another existing level, not the whole source level. */
+    storey: z.object({ sourceLevelId: idSchema, targetLevelId: idSchema }).strict().optional(),
   }),
   z.object({
     type: z.literal("delete_elements"),
@@ -538,6 +540,10 @@ function copyElements(model: ModelState, command: Extract<PartCommand, { type: "
   const ids = uniqueIds(command.ids, "copy");
   const newIds = uniqueIds(command.newIds, "copy's new ids");
   if (newIds.length !== ids.length) refuse("invalid_value", `Give one new id per part copied (${ids.length} parts, ${newIds.length} ids)`);
+  const storey = command.storey;
+  const source = storey ? requireKind(reader.get(asElementId(storey.sourceLevelId)), "level") : undefined;
+  const target = storey ? requireKind(reader.get(asElementId(storey.targetLevelId)), "level") : undefined;
+  if (source && target?.id === source.id) refuse("invalid_value", "Choose a different destination level for a storey copy.", [source.id]);
   const d = roundVec(command.delta);
   const working = draftElements(model.elements);
   ids.forEach((id, i) => {
@@ -548,8 +554,28 @@ function copyElements(model: ModelState, command: Extract<PartCommand, { type: "
     // A copy is connected to nothing and on no circuit, so it also drops the typed text that stands in for those links.
     const { links: _connected, served: _served, feeds: _feeds, ...unconnected } = src;
     const { circuit: _circuit, fed_from: _fedFrom, ...values } = src.values;
+    let copy: Pick<PartInstance, "kind" | "typeId" | "levelId" | "partition" | "offsetMm" | "rotationDeg" | "classId" | "mount" | "intakes" | "clearances" | "positionId"> = unconnected;
+    if (source && target) {
+      refusePlanned(src, "copied to another level");
+      if (src.levelId !== source.id) refuse("invalid_value", `${label(src)} is not on the selected source level.`, [id]);
+      if (src.host || src.planeId || src.curbMm !== undefined) refuse("invalid_value", `${label(src)} has a host, mounting plane or curb. A storey copy can't place it on an unreviewed host.`, [id]);
+      if (src.phaseCreated || src.phaseDemolished) refuse("invalid_value", `${label(src)} has a recorded phase. Copying phase-specific parts to another level isn't supported.`, [id]);
+      requireKind(reader.get(src.typeId), "part_type");
+      // Only carry the part's local geometry and design values. In particular,
+      // group and linked-source identity, value provenance and status are not
+      // assignments for the new storey. Same-level paste keeps its old policy.
+      copy = {
+        kind: "part", typeId: src.typeId, levelId: target.id, offsetMm: src.offsetMm, rotationDeg: src.rotationDeg,
+        ...(src.partition ? { partition: { ...src.partition, level: target.name } } : {}),
+        ...(src.classId !== undefined ? { classId: src.classId } : {}),
+        ...(src.mount !== undefined ? { mount: src.mount } : {}),
+        ...(src.intakes !== undefined ? { intakes: src.intakes } : {}),
+        ...(src.clearances !== undefined ? { clearances: src.clearances } : {}),
+        ...(src.positionId !== undefined ? { positionId: src.positionId } : {}),
+      };
+    }
     working[newId] = {
-      ...unconnected,
+      ...copy,
       values,
       id: newId,
       version: 0,
