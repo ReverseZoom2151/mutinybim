@@ -64,6 +64,32 @@ and exact inputs for each issue or opening. The schedule omits open,
 rejected and stale issues, including when a drawing or native contributor
 is superseded. `cad coord help` shows the exact arguments.
 
+## Find drawing notes, tables and uninspected objects
+
+```text
+mutiny cad inventory --stored-drawing R02-DXF.json
+mutiny cad inventory revision-02.dxf --receipt receipt-02.json --json
+```
+
+Inventory verifies the exact source bytes against the original receipt. It
+reports model and paper-space annotations and block definitions separately,
+with locations by layout or block, handle where present, and DXF line.
+Plain local output lists counts and manual-review locations without exposing
+the raw text. JSON includes bounded raw text for text and dimensions.
+
+An area table could be a native CAD table, text inside a block, a linked or
+embedded Word sheet, or a proxy. The inventory flags what it saw and where
+to check. It does not interpret table cells, follow references, evaluate
+fields, measure dimensions, or extract an attachment. Use the authoring
+application to verify authoritative values before using them in a proposal.
+Large inventories retain counts and disclose how many locations were
+omitted. Existing drawing pins need no changes.
+
+Scripts can review an explicitly supplied receipt and original DXF text
+(up to 1 MiB) with `documents.reviewCadAnnotations` and report only what is
+needed. Use the local CLI for larger files. Neither path updates the drawing
+or the model.
+
 ## Next steps
 
 - Choose sheets and exact revised sources in a [local discipline handoff](COORDINATION-HANDOFF.md).

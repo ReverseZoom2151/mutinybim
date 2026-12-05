@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
-  acceptedCoordinationOpenings, buildSourceReconciliation, copyCoordinationSourceRef, previewCoordinationRegisterImpact, reviewAlignedDrawingRevisions, reviewDrawingCoordinates,
+  acceptedCoordinationOpenings, buildSourceReconciliation, copyCoordinationSourceRef, inventoryDxfAnnotations, previewCoordinationRegisterImpact, reviewAlignedDrawingRevisions, reviewDrawingCoordinates,
   type AlignedDrawingReviewInput, type ClarificationDecision, type ClarificationRound, type CoordinationInput, type CoordinationRegisterItem,
   type CoordinationSource, type CoordinationSourceRef, type DrawingCoordinateSetup, type DrawingImpactTarget, type DrawingIntakeReceipt,
 } from "@permitzip/bim-kernel";
@@ -15,6 +15,14 @@ export const coordination = {
 
   reviewDrawingChange(before: AlignedDrawingReviewInput, after: AlignedDrawingReviewInput, options: { readonly gridMm: number; readonly targets?: readonly DrawingImpactTarget[] }) {
     return reviewAlignedDrawingRevisions(before, after, options);
+  },
+
+  /** Inspect only original text explicitly given to the script. It does not get local file access. */
+  reviewCadAnnotations(receipt: DrawingIntakeReceipt, originalText: string) {
+    if (typeof originalText !== "string" || originalText.length > 1_048_576) throw new ScriptRunError("Supply original DXF text under 1 MiB or use local CAD inventory.");
+    const original = new TextEncoder().encode(originalText);
+    if (original.length > 1_048_576) throw new ScriptRunError("Supply original DXF text under 1 MiB or use local CAD inventory.");
+    return inventoryDxfAnnotations(structuredClone(receipt), original);
   },
 
   coordinatedOpenings(register: readonly CoordinationRegisterItem[], current: readonly CoordinationInput[]) {

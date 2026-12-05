@@ -80,7 +80,14 @@ export interface PinnedDrawingStorage {
 }
 
 type FeatureInput = Omit<PinnedDrawingFeature, "id">;
-interface Pair { readonly code: number; readonly value: string }
+interface Pair { readonly code: number; readonly value: string; readonly raw: string }
+interface DxfEntry {
+  readonly section: "ENTITIES" | "BLOCKS" | "TABLES" | "OBJECTS";
+  readonly record: number;
+  readonly block: string | null;
+  readonly kind: string;
+  readonly row: readonly Pair[];
+}
 const DXF_UNITS: Readonly<Partial<Record<number, DrawingSourceUnit>>> = { 1: "in", 2: "ft", 3: "mi", 4: "mm", 5: "cm", 6: "m", 7: "km", 10: "yd", 21: "ftUS" };
 const byText = (a: string, b: string): number => a < b ? -1 : a > b ? 1 : 0;
 const digestOf = (value: string | Uint8Array): Digest => `sha256:${sha256HexOf(value)}`;
@@ -122,7 +129,7 @@ function polylinePoints(row: readonly Pair[]): SitePoint[] | null {
   return x === undefined && points.length >= 2 && count === points.length ? points : null;
 }
 
-function readDxf(bytes: Uint8Array) {
+function readDxf(bytes: Uint8Array, inspect?: (entry: DxfEntry) => void) {
   let text: string;
   try { text = new TextDecoder("utf-8", { fatal: true }).decode(bytes); }
   catch { throw new Error("This DXF is not supported UTF-8/ASCII text. Export a text DXF or a vector PDF."); }
@@ -133,10 +140,12 @@ function readDxf(bytes: Uint8Array) {
   for (let i = 0; i < lines.length; i += 2) {
     const raw = lines[i]!.trim();
     if (!/^\d{1,4}$/.test(raw)) throw new Error("Expected a text DXF group code.");
-    pairs.push({ code: Number(raw), value: lines[i + 1]!.trim() });
+    const data = lines[i + 1]!;
+    pairs.push({ code: Number(raw), value: data.trim(), raw: data });
   }
   if (pairs.at(-1)?.code !== 0 || pairs.at(-1)?.value !== "EOF") throw new Error("DXF has no closing EOF record.");
   let units: DrawingSourceUnit | null = null, section = "", ordinal = 0, pointCount = 0;
+  let block: string | null = null;
   let entitiesFound = false;
   const parsedFeatures: (FeatureInput & { readonly ordinal: number })[] = [];
   const layers = new Set<string>();
@@ -147,6 +156,7 @@ function readDxf(bytes: Uint8Array) {
   for (let i = 0; i < pairs.length;) {
     const p = pairs[i]!;
     if (p.code !== 0) { i++; continue; }
+    const record = i + 1;
     let end = i + 1;
     while (end < pairs.length && pairs[end]!.code !== 0) end++;
     const row = pairs.slice(i + 1, end);
@@ -156,6 +166,7 @@ function readDxf(bytes: Uint8Array) {
       if (section) throw new Error("DXF has a nested section.");
       section = valueOf(row, 2) ?? "";
       if (!section) throw new Error("DXF section has no name.");
+      block = null;
       if (section === "ENTITIES") entitiesFound = true;
       if (section === "HEADER") {
         const unit = row.findIndex((v) => v.code === 9 && v.value === "$INSUNITS");
@@ -170,6 +181,7 @@ function readDxf(bytes: Uint8Array) {
       if (name) layers.add(name);
     }
     if (section === "BLOCKS" && kind === "BLOCK") {
+      block = valueOf(row, 2) ?? null;
       const flags = Number(valueOf(row, 70) ?? 0);
       if (flags & 12) {
         const name = valueOf(row, 2) || "Unnamed reference";
@@ -177,6 +189,10 @@ function readDxf(bytes: Uint8Array) {
         references.set(`${name}\n${path}`, { name, path });
       }
     }
+    if (inspect && (section === "ENTITIES" || section === "BLOCKS" || section === "TABLES" || section === "OBJECTS")) {
+      inspect({ section, record, block, kind, row });
+    }
+    if (section === "BLOCKS" && kind === "ENDBLK") block = null;
     if (section !== "ENTITIES") continue;
     ordinal++;
     const layer = valueOf(row, 8) || "0";
@@ -236,6 +252,100 @@ export function drawingReceiptMatches(receipt: DrawingIntakeReceipt): boolean {
     features.push(feature);
   }
   return id === `drawing:${sha256HexOf(canonicalJson({ ...fields, source, features }))}`;
+}
+
+const ANNOTATION_FAMILY = {
+  TEXT: "text", MTEXT: "text", ATTRIB: "text", ATTDEF: "text", DIMENSION: "dimension",
+  LEADER: "dimension", MULTILEADER: "dimension", MLEADER: "dimension",
+  BLOCK: "block", INSERT: "block", ACAD_TABLE: "table", OLE2FRAME: "embedded", OLEFRAME: "embedded", ACAD_PROXY_ENTITY: "proxy",
+} as const;
+type DxfAnnotationFamily = typeof ANNOTATION_FAMILY[keyof typeof ANNOTATION_FAMILY] | "other";
+const MAX_ANNOTATION_LOCATIONS = 200;
+const MAX_ANNOTATION_TEXT = 256;
+const annotationPlain = (value: string | null | undefined) => value?.replace(/[\u0000-\u001f\u007f]/gu, "\uFFFD").slice(0, MAX_ANNOTATION_TEXT) || null;
+
+/** Inventory annotations on pinned DXF bytes without reading a cell, executing a field, or resolving any attachment. */
+export function inventoryDxfAnnotations(receipt: DrawingIntakeReceipt, bytes: Uint8Array) {
+  if (!drawingReceiptMatches(receipt) || receipt.source.format !== "dxf" || !drawingBytesMatch(receipt, bytes)) {
+    throw new Error("CAD annotation inventory needs the exact original DXF and its pinned receipt.");
+  }
+  const counts: Record<DxfAnnotationFamily, number> = { text: 0, dimension: 0, block: 0, table: 0, embedded: 0, proxy: 0, other: 0 };
+  type Location = {
+    id: string; family: DxfAnnotationFamily; dxfKind: string; section: "ENTITIES" | "BLOCKS"; groupPair: number; line: number;
+    handle: string | null; space: "model" | "paper" | "block-definition"; layout: string | null; block: string | null; layer: string; label: string | null;
+    sourcePosition: SitePoint | null; rawText: string | null; textClipped: boolean; disposition: "raw-evidence" | "insertion-only" | "manual-review";
+  };
+  const locations: Location[] = [];
+  const special: Location[] = [];
+  const layoutHandleByBlock = new Map<string, string>();
+  const layoutNameByHandle = new Map<string, string>();
+  readDxf(bytes, ({ section, record, block, kind, row }) => {
+    if (section === "TABLES") {
+      if (kind === "BLOCK_RECORD") {
+        const name = valueOf(row, 2), layoutHandle = valueOf(row, 340);
+        if (name && layoutHandle) layoutHandleByBlock.set(name.toUpperCase(), layoutHandle.toUpperCase());
+      }
+      return;
+    }
+    if (section === "OBJECTS") {
+      if (kind === "LAYOUT") {
+        const subclass = row.findIndex(({ code, value }) => code === 100 && value === "AcDbLayout");
+        const handle = valueOf(row, 5), layoutName = subclass === -1 ? undefined : valueOf(row.slice(subclass + 1), 1);
+        if (handle && layoutName) layoutNameByHandle.set(handle.toUpperCase(), layoutName);
+      }
+      return;
+    }
+    // Non-active layouts can store their entities in the layout's reserved block.
+    const paperBlock = section === "BLOCKS" && /^\*PAPER_SPACE\d*$/iu.test(block ?? "");
+    const modelBlock = section === "BLOCKS" && /^\*MODEL_SPACE$/iu.test(block ?? "");
+    if (kind === "BLOCK" && (paperBlock || modelBlock)) return;
+    if (["ENDBLK", "SEQEND", "VERTEX"].includes(kind)) return;
+    const known = Object.hasOwn(ANNOTATION_FAMILY, kind);
+    const family = known ? ANNOTATION_FAMILY[kind as keyof typeof ANNOTATION_FAMILY] : "other";
+    const directionSupported = [210, 220, 230].every((code) => exactNumber(valueOf(row, code) ?? (code === 230 ? "1" : "0")) === (code === 230 ? 1 : 0));
+    if (!known && directionSupported && ((kind === "LINE" && pointAt(row, 10, 20, 30) && pointAt(row, 11, 21, 31))
+      || (kind === "LWPOLYLINE" && polylinePoints(row)))) return;
+    counts[family]++;
+    const manual = family === "table" || family === "embedded" || family === "proxy";
+    const keep = manual ? special : locations;
+    if (keep.length === MAX_ANNOTATION_LOCATIONS) return;
+    const layout = annotationPlain(valueOf(row, 410));
+    const model = (valueOf(row, 67) ?? "0") === "0" && (!layout || layout.toLowerCase() === "model");
+    const handle = valueOf(row, 5);
+    const raw = family === "text" || kind === "DIMENSION"
+      ? row.filter(({ code }) => code === 1 || (kind === "MTEXT" && code === 3)).map(({ raw: part }) => part).join("")
+      : "";
+    const field = raw.includes("%<") || (kind === "MTEXT" && raw.includes("\\f"));
+    keep.push({
+      id: `${receipt.id}:dxf:${record}`, family, dxfKind: annotationPlain(kind) ?? "unknown", section, groupPair: record, line: record * 2 - 1,
+      handle: handle && /^[a-f\d]{1,32}$/iu.test(handle) ? handle.toUpperCase() : null,
+      space: paperBlock ? "paper" : modelBlock ? "model" : section === "BLOCKS" ? "block-definition" : model ? "model" : "paper",
+      layout: paperBlock ? layout : modelBlock ? "Model" : section === "BLOCKS" ? null : layout ?? (model ? "Model" : null), block: annotationPlain(block),
+      layer: annotationPlain(valueOf(row, 8)) ?? "0",
+      label: annotationPlain(family === "block" || kind === "ATTRIB" || kind === "ATTDEF" ? valueOf(row, 2) : undefined),
+      sourcePosition: family !== "other" && directionSupported ? pointAt(row, 10, 20, 30) : null,
+      rawText: annotationPlain(raw), textClipped: raw.length > MAX_ANNOTATION_TEXT,
+      disposition: manual || family === "other" || field ? "manual-review" : family === "block" ? "insertion-only" : "raw-evidence",
+    });
+  });
+  const entries = [...special, ...locations].slice(0, MAX_ANNOTATION_LOCATIONS).sort((a, b) => a.groupPair - b.groupPair).map((e) => {
+    const layout = e.space === "paper" && !e.layout && e.block
+      ? annotationPlain(layoutNameByHandle.get(layoutHandleByBlock.get(e.block.toUpperCase()) ?? "")) : e.layout;
+    return { ...e, layout };
+  });
+  const omitted = Object.values(counts).reduce((sum, n) => sum + n, 0) - entries.length;
+  return {
+    schema: "mutiny-dxf-annotation-inventory/v1" as const,
+    source: receipt.source, counts, entries, omitted, coverage: {
+      sections: ["ENTITIES", "BLOCKS"] as const,
+      warnings: [
+        "Text is raw drawing data, not an instruction, interpreted table, measured value or approved project fact.",
+        "Native table cells, linked and embedded data, field results, and proxy geometry are not decoded. Verify them in the authoring application.",
+        "Block definition coordinates are local to the block. Placements and Xrefs are not expanded. Paper layouts are not counted as model geometry.",
+        ...(omitted ? [`${omitted} entity locations are omitted from this bounded report. Counts still include them.`] : []),
+      ],
+    },
+  };
 }
 
 export async function intakeDrawing(input: DrawingIntakeInput, storage: PinnedDrawingStorage): Promise<DrawingIntakeReceipt> {
