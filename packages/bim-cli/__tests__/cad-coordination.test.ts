@@ -1,9 +1,10 @@
 /** @jest-environment node */
+import { createHash } from "node:crypto";
 import { mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import {
-  acceptDrawingCoordinates, asElementId, asRevision, coordinationElementInput, DEFAULT_SETTINGS, drawingSiteAlignment,
+  acceptDrawingCoordinates, asElementId, asRevision, canonicalJson, coordinationElementInput, DEFAULT_SETTINGS, drawingReceiptMatches, drawingSiteAlignment,
   intakeDrawing, planCommit, siteOf, withUpgradePolicy, type Command, type DrawingCoordinateSetup, type ModelState,
 } from "@permitzip/bim-kernel";
 import { runCadCoordinationCommand } from "../src/cad-coordination";
@@ -79,6 +80,19 @@ test("local CLI persists exact review, native replacement and accepted-only sche
     }
 
     expect(await run("init", "--model", plain, ...first.slice(0, -1), second.at(-1)!, "--underlay", "before")).toMatchObject({ code: 1, err: expect.stringContaining("original drawing bytes") });
+    const staged = await intakeDrawing({ source, bytes: bytes(0) }, { async savePinnedDrawing() {} });
+    const { id: _oldId, ...receiptFields } = staged;
+    const { ref: _oldRef, ...sourceFields } = staged.source;
+    const falseFeatures = staged.features.map(({ id: _id, ...feature }) => ({ ...feature, points: [point(0, 1), point(1000, 1)] }));
+    const falseBody = { ...receiptFields, source: sourceFields, features: falseFeatures };
+    const falseId = `drawing:${createHash("sha256").update(canonicalJson(falseBody)).digest("hex")}`;
+    const falseReceipt = { ...falseBody, id: falseId, source: { ...sourceFields, ref: falseId }, features: falseFeatures.map((f) => ({ ...f, id: `${falseId}:${f.localKey}` })) };
+    expect(drawingReceiptMatches(falseReceipt)).toBe(true);
+    const falseReceiptFile = file("inconsistent-receipt.json"), falseCoordinates = file("inconsistent-setup.json");
+    await put(falseReceiptFile, falseReceipt);
+    await put(falseCoordinates, acceptDrawingCoordinates(falseReceipt, setup, "reviewer"));
+    expect(await run("init", "--model", plain, "--receipt", falseReceiptFile, "--coordinates", falseCoordinates, "--bytes", first.at(-1)!, "--underlay", "before"))
+      .toMatchObject({ code: 1, err: expect.stringContaining("does not reproduce the pinned geometry") });
     const initial = await ok("init", "--model", plain, ...first, "--underlay", "before");
     expect(await text(plain)).toBe(original);
     const baseline = (await saved()).model as ModelState;
@@ -120,6 +134,40 @@ test("local CLI persists exact review, native replacement and accepted-only sche
     expect(await readFile(first.at(-1)!)).toEqual(sourceBefore);
     expect(await text(project)).toBe(snapshot);
 
+    expect(await ok("source-status")).toMatchObject({ status: "verified", pin: initial.pin, locationKind: "raw" });
+    const savedLocation = file("relocated original.dxf");
+    const deniedOverlay = file("refused.dxf");
+    await rename(first.at(-1)!, savedLocation);
+    expect(await ok("source-status")).toMatchObject({ status: "missing", pin: initial.pin });
+    expect(await run("overlay-preview", "--proposal", proposalFile)).toMatchObject({ code: 1, err: expect.stringContaining("could not be found") });
+    expect(await run("overlay-export", ...options, "--out", deniedOverlay)).toMatchObject({ code: 1, err: expect.stringContaining("could not be found") });
+    await expect(readFile(deniedOverlay)).rejects.toMatchObject({ code: "ENOENT" });
+    await writeFile(first.at(-1)!, bytes(1));
+    expect(await ok("source-status")).toMatchObject({ status: "different", pin: initial.pin });
+    expect(await run("overlay-review", ...options, ...second)).toMatchObject({ code: 1, err: expect.stringContaining("original drawing bytes") });
+    expect(await run("review", ...second, "--grid-mm", "0.001")).toMatchObject({ code: 1, err: expect.stringContaining("original drawing bytes") });
+    const decision = ["--by", "Source reviewer", "--note", "Moved the original outside the old folder."];
+    const relink = ["--active-pin", initial.pin.receiptId, ...decision];
+    expect(await run("source-relink", ...relink, "--bytes", second.at(-1)!)).toMatchObject({ code: 1, err: expect.stringContaining("original drawing bytes") });
+    expect(await run("source-relink", "--active-pin", "wrong", ...decision, "--bytes", savedLocation)).toMatchObject({ code: 1, err: expect.stringContaining("exact active DXF pin") });
+    const wrongIdentity = file("same-bytes-other-drawing.json");
+    const alternate = await intakeDrawing({ source: { ...source, key: "other-sheet" }, bytes: sourceBefore }, { async savePinnedDrawing() {} });
+    await put(wrongIdentity, { bytes: sourceBefore.toString("base64"), receipt: alternate, references: [] });
+    expect(await run("source-relink", ...relink, "--stored-drawing", wrongIdentity)).toMatchObject({ code: 1, err: expect.stringContaining("different drawing pin") });
+    expect(await text(project)).toBe(snapshot);
+    expect(await ok("source-relink", ...relink, "--bytes", savedLocation)).toMatchObject({ status: "verified", pin: initial.pin, relink: { by: "Source reviewer" }, applied: false });
+    expect((await saved()).model).toEqual(baseline);
+    expect(await readFile(savedLocation)).toEqual(sourceBefore);
+    expect(await ok("overlay-preview", "--proposal", proposalFile)).toMatchObject({ approvalId: offered.approvalId, dxfSha256: offered.dxfSha256 });
+    // Older coordination files had no saved locator. They must be explicitly relinked, not silently trusted.
+    const { activeSource: _old, ...withoutLocator } = await saved();
+    await put(project, withoutLocator);
+    expect(await ok("source-status")).toMatchObject({ status: "unlinked", pin: initial.pin });
+    const storedActive = file("verified-reopened-drawing.json");
+    await put(storedActive, { bytes: sourceBefore.toString("base64"), receipt: JSON.parse(await text(first[1]!)), references: [] });
+    expect(await ok("source-relink", ...relink, "--stored-drawing", storedActive)).toMatchObject({ status: "verified", pin: initial.pin, locationKind: "stored" });
+    expect(await ok("overlay-review", ...options, ...second)).toMatchObject({ rows: [{ id: "offset-a8", status: "matched-in-return" }] });
+
     const preview = await ok("review", ...second, "--grid-mm", "0.001", "--targets", targets);
     expect(preview).toMatchObject({ applied: false, review: { changes: [{ kind: "moved", impacts: [{ ref: { elementId: "wall" }, reasons: ["intersects_after"] }] }] },
       registerImpact: { scheduleWouldExclude: [{ id: "sleeve", openingMark: "O-01", current: "accepted", afterReplacement: "stale" }] } });
@@ -141,6 +189,11 @@ test("local CLI persists exact review, native replacement and accepted-only sche
     await writeFile(wrongModel, modelFileText(alteredCalibration));
     expect(await run("refresh", "--model", wrongModel)).toMatchObject({ code: 1, err: expect.stringContaining("calibration changed") });
     expect(await text(project)).toBe(beforeWrong);
+    const wrongDigestModel = { ...baseline, revision: asRevision(Number(baseline.revision) + 1), elements: { ...baseline.elements,
+      before: { ...storedUnderlay, source: { ...storedUnderlay.source, sourceDigest: `sha256:${"0".repeat(64)}` } } } };
+    await writeFile(wrongModel, modelFileText(wrongDigestModel));
+    expect(await run("refresh", "--model", wrongModel)).toMatchObject({ code: 1, err: expect.stringContaining("exact active drawing") });
+    expect(await text(project)).toBe(beforeWrong);
 
     const moved = edit(baseline, { type: "move_elements", ids: ["wall"], delta: { x: 0, y: 1 } });
     const modelUpdate = file("updated.model.json");
@@ -158,6 +211,7 @@ test("local CLI persists exact review, native replacement and accepted-only sche
     });
     const verified = await ok("review", ...second, "--grid-mm", "0.001", "--targets", targets);
     const landed = await ok("replace", "--accept", verified.approvalId, "--by", "reviewer", "--note", "Reviewed the new underlay.", "--underlay", "after");
+    expect(await ok("source-status")).toMatchObject({ status: "verified", pin: landed.pin, locationKind: "raw" });
     expect(landed).toMatchObject({ applied: true, revision: Number(moved.revision) + 1, previousUnderlay: "before" });
     const store = await saved();
     expect(store.model.elements.before).toMatchObject({ hidden: true });
