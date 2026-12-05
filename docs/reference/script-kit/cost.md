@@ -6,10 +6,151 @@ Read-only reconciliation of pinned budget and estimate reports. No stored model 
 
 Every example below is a complete script that passes the kit's checks; the kit's tests run each one.
 
+- [`cost.paymentTriggerPlanDigest`](#costpaymenttriggerplandigest): Pin the exact contract milestone plan, including cited approval rows and any procurement planning receipt.
+- [`cost.paymentTriggerEvidenceDigest`](#costpaymenttriggerevidencedigest): Pin a separately retained milestone evidence register against the exact plan revision.
+- [`cost.reviewPaymentTriggers`](#costreviewpaymenttriggers): Review cited approval, document and decision digests for a contract's stated milestones.
 - [`cost.procurementPlanDigest`](#costprocurementplandigest): Pin a separately retained procurement plan before reviewing it.
 - [`cost.reviewProcurement`](#costreviewprocurement): Review procurement-only rows against exact named budget and estimate inputs and retained schedule citations.
 - [`cost.reconcile`](#costreconcile): Compare exact approved budget and detailed estimate snapshots with the same scope and currency.
 - [`cost.reportDigest`](#costreportdigest): Pin a retained structured cost report's canonical JSON on the source side.
+
+## cost.paymentTriggerPlanDigest
+
+Pin the exact contract milestone plan, including cited approval rows and any procurement planning receipt. A digest is not approval.
+
+```ts
+paymentTriggerPlanDigest(plan: PaymentTriggerPlan): string
+```
+
+Topics: contract, milestone, payment, source pin
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+import { cost, defineScript, type PaymentTriggerEvidence, type PaymentTriggerPlan } from "@permitzip/bim-script";
+
+const source = (id: string, marker: string, sourceLine: string) => ({ id, digest: "sha256:" + marker.repeat(64), revision: "01", sourceLine });
+const contract = source("sample-contract", "1", "Contract#clause-4");
+const approval = source("sample-approval", "2", "Decision#4");
+const delivered = source("sample-delivery-letter", "3", "Letter#page-1");
+const review = source("sample-acceptance-review", "4", "Decision#page-1");
+
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    // Synthetic citations. Use independently retained pins and byte observations for a real review.
+    const plan: PaymentTriggerPlan = { format: "mutiny-payment-trigger-plan/v1", projectId: "sample-site", scopeId: "sample-package",
+      contract, procurementReceiptId: null, milestones: [{ id: "delivery", trigger: "delivery", percentBasisPoints: 2500,
+        approval, requiredDocuments: ["delivery letter"], plannedEvent: null }] };
+    const pin = { plan, digest: cost.paymentTriggerPlanDigest(plan) };
+    const register: PaymentTriggerEvidence = { format: "mutiny-payment-trigger-evidence/v1", planDigest: pin.digest,
+      entries: [{ milestoneId: "delivery", slot: "delivery letter", document: delivered, receivedOn: "2027-01-21",
+        review: { decision: "accepted", decisionOn: "2027-01-22", source: review } }] };
+    const result = cost.reviewPaymentTriggers(pin, { register, digest: cost.paymentTriggerEvidenceDigest(register) },
+      [contract, approval, delivered, review].map(({ id, revision, digest }) => ({ id, revision, digest })));
+    ctx.report("Contract milestone evidence", { receiptId: result.receiptId,
+      rows: result.rows.map(({ id, trigger, percentBasisPoints, status, invoiceCreated, milestoneMarkedComplete, payableDetermined }) =>
+        ({ id, trigger, percentBasisPoints, status, invoiceCreated, milestoneMarkedComplete, payableDetermined })) });
+  },
+});
+```
+
+</details>
+
+## cost.paymentTriggerEvidenceDigest
+
+Pin a separately retained milestone evidence register against the exact plan revision.
+
+```ts
+paymentTriggerEvidenceDigest(register: PaymentTriggerEvidence): string
+```
+
+Topics: contract, milestone, evidence register, source pin
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+import { cost, defineScript, type PaymentTriggerEvidence, type PaymentTriggerPlan } from "@permitzip/bim-script";
+
+const source = (id: string, marker: string, sourceLine: string) => ({ id, digest: "sha256:" + marker.repeat(64), revision: "01", sourceLine });
+const contract = source("sample-contract", "1", "Contract#clause-4");
+const approval = source("sample-approval", "2", "Decision#4");
+const delivered = source("sample-delivery-letter", "3", "Letter#page-1");
+const review = source("sample-acceptance-review", "4", "Decision#page-1");
+
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    // Synthetic citations. Use independently retained pins and byte observations for a real review.
+    const plan: PaymentTriggerPlan = { format: "mutiny-payment-trigger-plan/v1", projectId: "sample-site", scopeId: "sample-package",
+      contract, procurementReceiptId: null, milestones: [{ id: "delivery", trigger: "delivery", percentBasisPoints: 2500,
+        approval, requiredDocuments: ["delivery letter"], plannedEvent: null }] };
+    const pin = { plan, digest: cost.paymentTriggerPlanDigest(plan) };
+    const register: PaymentTriggerEvidence = { format: "mutiny-payment-trigger-evidence/v1", planDigest: pin.digest,
+      entries: [{ milestoneId: "delivery", slot: "delivery letter", document: delivered, receivedOn: "2027-01-21",
+        review: { decision: "accepted", decisionOn: "2027-01-22", source: review } }] };
+    const result = cost.reviewPaymentTriggers(pin, { register, digest: cost.paymentTriggerEvidenceDigest(register) },
+      [contract, approval, delivered, review].map(({ id, revision, digest }) => ({ id, revision, digest })));
+    ctx.report("Contract milestone evidence", { receiptId: result.receiptId,
+      rows: result.rows.map(({ id, trigger, percentBasisPoints, status, invoiceCreated, milestoneMarkedComplete, payableDetermined }) =>
+        ({ id, trigger, percentBasisPoints, status, invoiceCreated, milestoneMarkedComplete, payableDetermined })) });
+  },
+});
+```
+
+</details>
+
+## cost.reviewPaymentTriggers
+
+Review cited approval, document and decision digests for a contract's stated milestones. A date remains planning context. Never creates an invoice, marks completion or determines a payable obligation.
+
+```ts
+reviewPaymentTriggers(plan: PinnedPaymentTriggerPlan, evidence: PinnedPaymentTriggerEvidence, observed: readonly PaymentObservedDocument[], procurement?: ProcurementLedger): PaymentTriggerReview
+```
+
+Topics: contract, milestone, payment, source review, planning, evidence
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+import { cost, defineScript, type PaymentTriggerEvidence, type PaymentTriggerPlan } from "@permitzip/bim-script";
+
+const source = (id: string, marker: string, sourceLine: string) => ({ id, digest: "sha256:" + marker.repeat(64), revision: "01", sourceLine });
+const contract = source("sample-contract", "1", "Contract#clause-4");
+const approval = source("sample-approval", "2", "Decision#4");
+const delivered = source("sample-delivery-letter", "3", "Letter#page-1");
+const review = source("sample-acceptance-review", "4", "Decision#page-1");
+
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    // Synthetic citations. Use independently retained pins and byte observations for a real review.
+    const plan: PaymentTriggerPlan = { format: "mutiny-payment-trigger-plan/v1", projectId: "sample-site", scopeId: "sample-package",
+      contract, procurementReceiptId: null, milestones: [{ id: "delivery", trigger: "delivery", percentBasisPoints: 2500,
+        approval, requiredDocuments: ["delivery letter"], plannedEvent: null }] };
+    const pin = { plan, digest: cost.paymentTriggerPlanDigest(plan) };
+    const register: PaymentTriggerEvidence = { format: "mutiny-payment-trigger-evidence/v1", planDigest: pin.digest,
+      entries: [{ milestoneId: "delivery", slot: "delivery letter", document: delivered, receivedOn: "2027-01-21",
+        review: { decision: "accepted", decisionOn: "2027-01-22", source: review } }] };
+    const result = cost.reviewPaymentTriggers(pin, { register, digest: cost.paymentTriggerEvidenceDigest(register) },
+      [contract, approval, delivered, review].map(({ id, revision, digest }) => ({ id, revision, digest })));
+    ctx.report("Contract milestone evidence", { receiptId: result.receiptId,
+      rows: result.rows.map(({ id, trigger, percentBasisPoints, status, invoiceCreated, milestoneMarkedComplete, payableDetermined }) =>
+        ({ id, trigger, percentBasisPoints, status, invoiceCreated, milestoneMarkedComplete, payableDetermined })) });
+  },
+});
+```
+
+</details>
 
 ## cost.procurementPlanDigest
 
