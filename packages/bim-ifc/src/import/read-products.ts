@@ -402,17 +402,36 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
   }
   const groupsOf = new Map<number, string[]>();
   const groupIds = new Set<number>();
+  const distributionGroups = ["IFCDISTRIBUTIONSYSTEM", "IFCSYSTEM"] as const;
+  const auditedSystems = opts.collectObjectEvidence ? new Map<number, string | null>() : undefined;
+  const systemGuids = new Map<string, number>();
+  if (auditedSystems) for (const entity of distributionGroups) for (const g of all(entity)) {
+    const id = globalIdOf(g);
+    if (id) systemGuids.set(id, (systemGuids.get(id) ?? 0) + 1);
+  }
   /** What the file assigns to each group, by GlobalId, each once, in the file's order (a set, so a group of every product in the file is still read in one pass). */
   const membersOf = new Map<number, Set<string>>();
   for (const r of all("IFCRELASSIGNSTOGROUP")) {
-    const g = refs(r.args[6])[0];
+    const related = r.args[4], groupRef = r.args[6];
+    const g = refs(groupRef)[0];
+    const assigned = refs(related);
+    if (auditedSystems) {
+      const target = g === undefined ? undefined : file.entities.get(g);
+      // Other known group kinds are out of scope. An unresolved target might have been another system.
+      if (!target || distributionGroups.some((type) => type === target.type)) {
+        const guid = target ? globalIdOf(target) : null;
+        const exact = groupRef?.kind === "ref" && related?.kind === "list" && related.items.every((item) => item.kind === "ref") &&
+          isIfcGuid(guid) && systemGuids.get(guid) === 1 ? guid : null;
+        for (const candidate of assigned) auditedSystems.set(candidate, auditedSystems.has(candidate) ? null : exact);
+      }
+    }
     if (g === undefined) continue;
     const id = gid(g);
     if (!id) continue;
     groupIds.add(g);
     const members = membersOf.get(g) ?? new Set<string>();
     membersOf.set(g, members);
-    for (const o of refs(r.args[4])) {
+    for (const o of assigned) {
       groupsOf.set(o, [...(groupsOf.get(o) ?? []), id]);
       const member = gid(o);
       if (member) members.add(member);
@@ -899,6 +918,7 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     const measuredSlabBody = measuresObjectPositions && (entity === "IfcSlab" || general.includes("IfcSlab")) &&
       geo.readsLocalPlacement(placementRef) && geo.readsPrismaticBody(e.args[6]);
     const verifiedStoreyId = verifiedStorey(e.id);
+    const verifiedDistributionSystemId = auditedSystems?.get(e.id);
     const openings = openingsIn.get(e.id) ?? 0;
     const typeSets = type ? typeValues(type) : null;
     const ownSets = valueSets(psetsOf.get(e.id) ?? []);
@@ -944,6 +964,7 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
       ...(sectionName ? { sectionName } : {}),
       ...(openings > 0 ? { openings } : {}),
       groupIds: groupsOf.get(e.id) ?? [],
+      ...(verifiedDistributionSystemId ? { verifiedDistributionSystemId } : {}),
       geometry: { extrusions: shape.extrusions, bounds: boundsOf(shape.points), unread: shape.unread ?? (shape.holed ? OUTLINE_WITH_HOLES : null) },
       placement: local ? { origin: frame.o, xAxis: frame.x, zAxis: frame.z, bounds: boundsIn(frame, shape.points) } : null,
       ...(lineFace ? { lineFace } : {}),

@@ -11,7 +11,7 @@
  * Fails on round 8b's code: there was no import command, no server path to
  * land one and no proposal owner.
  */
-import { IMPORT_SERVER_ONLY_REFUSAL, executeCommand, type Actor, type ModelState } from "@permitzip/bim-kernel";
+import { IMPORT_SERVER_ONLY_REFUSAL, checkImportProductFields, executeCommand, type Actor, type ModelState } from "@permitzip/bim-kernel";
 import { InMemoryBranchHost } from "@permitzip/bim-sync";
 import { exportIfc, readIfcSource, readStep } from "@permitzip/bim-ifc";
 import { twoLevels } from "../../../../packages/bim-kernel/__tests__/a13a-fixtures";
@@ -126,6 +126,55 @@ describe("i9-import-on-branch", () => {
     expect(checks("Existing storey")["Building storey"]).toEqual({ outcome: "not-carried", sourceValue: global(groundGuid.value), branchValue: null });
     expect(checks("Unattested body")["Slab bottom elevation"]).toEqual({ outcome: "unread", sourceValue: null, branchValue: length(2800) });
     expect(checks("Column")["IFC class mapping"]).toEqual({ outcome: "preserved", sourceValue: ifc("IfcColumn"), branchValue: ifc("IfcColumn") });
+    expect(await host.main.store.head()).toEqual(before);
+  });
+
+  it("checks explicit native distribution membership without trusting the converter's choice between IFC systems", async () => {
+    const t = IfcText.start();
+    t.storey("Level 1", 0);
+    const duct = t.body([t.extrude(t.rect(400, 300), 4000, t.axis3([0, 0, 0], [1, 0, 0], [0, 1, 0]))]);
+    const single = t.product("Level 1", "IFCDUCTSEGMENT", "Single assignment", [0, 0, 2500], duct, ".RIGIDSEGMENT.");
+    const multiple = t.product("Level 1", "IFCDUCTSEGMENT", "Two assignments", [0, 4000, 2500], duct, ".RIGIDSEGMENT.");
+    const duplicate = t.product("Level 1", "IFCDUCTSEGMENT", "Duplicate assignment", [0, 8000, 2500], duct, ".RIGIDSEGMENT.");
+    const supply = t.system("Supply air", "AIRCONDITIONING"), separate = t.system("Other supply air", "AIRCONDITIONING");
+    t.assign(supply, [single, multiple, duplicate]);
+    t.assign(separate, [multiple]);
+    t.assign(supply, [duplicate]);
+    const text = t.text();
+    const guid = readStep(text).entities.get(supply)?.args[0];
+    if (guid?.kind !== "string") throw new Error("Expected source system guid.");
+    const options = { sourceId: "pinned-system-source", label: "Synthetic systems", disciplines: ["mechanical"] };
+    const source = readIfcSource(text, { ...options, collectObjectEvidence: true });
+    expect(source.products.find((row) => row.name === "Single assignment")).toHaveProperty("verifiedDistributionSystemId", guid.value);
+    expect(readIfcSource(text, options).products.find((row) => row.name === "Single assignment")).not.toHaveProperty("verifiedDistributionSystemId");
+    const host = await InMemoryBranchHost.start(main());
+    const before = await host.main.store.head();
+    const result = await landImportOnBranch(depsFor(host), { main: before, source, referenceId: "local-systems", sourceKey: "systems", branchName: "Inspect systems", actor: rao });
+    if (result.status !== "done") throw new Error(`expected a landed branch, got ${result.status}`);
+    const head = await (await host.open(result.branch.modelId))?.store.head();
+    const rows = new Map(result.report.objectEvidence?.rows.map((entry) => [entry.name, entry]));
+    for (const [name, outcome] of [["Single assignment", "preserved"], ["Two assignments", "unread"], ["Duplicate assignment", "unread"]] as const) {
+      const row = rows.get(name);
+      if (row?.outcome !== "converted") throw new Error(`No converted evidence row for ${name}.`);
+      const landed = head?.elements[row.elementId];
+      if (landed?.kind !== "run_segment") throw new Error(`No run for ${name}.`);
+      expect(head?.elements[landed.systemId]).toMatchObject({ kind: "mep_system", provenance: { ifcGlobalId: guid.value, source: options.sourceId } });
+      const value = { kind: "global-id", value: guid.value };
+      expect(row.productChecks?.find((check) => check.label === "Distribution system")).toMatchObject({
+        outcome, sourceValue: outcome === "preserved" ? value : null, branchValue: value,
+      });
+    }
+    const singleRow = rows.get("Single assignment");
+    const run = singleRow?.outcome === "converted" ? head?.elements[singleRow.elementId] : undefined;
+    const nativeSystem = run?.kind === "run_segment" ? head?.elements[run.systemId] : undefined;
+    if (!head || run?.kind !== "run_segment" || nativeSystem?.kind !== "mep_system") throw new Error("Expected a saved run and its system.");
+    const freshProbe = { kind: "distribution-system" as const, label: "Distribution system", sourceField: "Exact source relation",
+      sourceValue: { kind: "global-id" as const, value: guid.value }, sourceVersion: options.sourceId };
+    // A matching GlobalId from another linked version does not prove this file's assignment was carried.
+    const mismatchedSource = { ...head, elements: { ...head.elements, [nativeSystem.id]: {
+      ...nativeSystem, provenance: { ifcGlobalId: guid.value, source: "other-version" },
+    } } };
+    expect(checkImportProductFields([freshProbe], run, mismatchedSource)).toMatchObject([{ outcome: "not-carried", branchValue: null }]);
     expect(await host.main.store.head()).toEqual(before);
   });
 
