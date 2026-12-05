@@ -994,8 +994,9 @@ function appendElementGeometry(
     }
     case "slab": {
       if (el.outline.length < 3 || !(el.thickness > 0)) return "handled";
-      const holes = el.placement?.kind === "area" && el.placement.holes ? el.placement.holes : [];
-      appendPrism(builder, el.outline, holes, floorMm - el.thickness, floorMm);
+      const area = el.placement?.kind === "area" ? el.placement : undefined;
+      const topMm = area ? levelElevation(model, area.levelId) + area.offsetMm : floorMm;
+      appendPrism(builder, el.outline, area?.holes ?? [], topMm - el.thickness, topMm);
       return "handled";
     }
     case "ceiling": {

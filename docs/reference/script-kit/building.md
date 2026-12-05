@@ -50,7 +50,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.surfacesAt`](#buildingsurfacesat): The floor or roof under an element or point, the ceiling and roof over it, and the structure above, each with its elevation and height above the floor (mm).
 - [`building.previewAssetBasis`](#buildingpreviewassetbasis): Generates an explicitly dimensioned candidate on an asset-neutral grid.
 - [`building.compareAssetBases`](#buildingcompareassetbases): Compares two distinct revisions of one asset.
-- [`building.placeAssetBasis`](#buildingplaceassetbasis): Stages new native model-local gridlines and fully specified rectangular members using an exact reviewed preview digest.
+- [`building.placeAssetBasis`](#buildingplaceassetbasis): Stages new native model-local grids, specified rectangular members, simple polygon floors and tested convex planar covers from an exact reviewed preview digest.
 - [`building.levelSyncPlan`](#buildinglevelsyncplan): What matching the model's levels to a linked model's storeys would do (add, update, match, unchanged), changing nothing.
 - [`building.syncLevels`](#buildingsynclevels): Makes the model's levels match a linked model's storeys as one edit: levels already at that height are matched and keep their names, new storeys become levels.
 
@@ -1206,7 +1206,7 @@ export default defineScript({
 
 ## building.previewAssetBasis
 
-Generates an explicitly dimensioned candidate on an asset-neutral grid. Returns registered control evidence, model-space extents, closed rectangular member geometry, section intersections and omissions. Does not edit the model or infer construction details.
+Generates an explicitly dimensioned candidate on an asset-neutral grid. Returns registered control evidence, model-space extents, closed rectangular member geometry, explicit floor and planar envelope candidates, true section intervals and omissions. Does not edit the model or infer construction details.
 
 ```ts
 previewAssetBasis(basis: AssetDesignBasis): GeneratedAssetBasis
@@ -1227,6 +1227,7 @@ import { building, defineScript, documents, units } from "@permitzip/bim-script"
 
 type Basis = Parameters<typeof building.previewAssetBasis>[0];
 const specified = { state: "specified", basis: `sha256:${"a".repeat(64)}` } as const;
+const ring = (...corners: readonly (readonly [string, string])[]) => corners.map(([x, y]) => ({ x, y }));
 const series = (axis: string, prefix: string, marks: readonly number[]) => marks.map((at, i) => ({ id: `${axis}${i}`, label: `${prefix}${i + 1}`, at }));
 
 const greenhouse: Basis = {
@@ -1240,6 +1241,12 @@ const greenhouse: Basis = {
     { id: "grade", label: "Graded edge member", a: { x: "x0", y: "y2", height: 3 }, b: { x: "x3", y: "y2", height: 2.928 }, section: { width: 0.16, depth: 0.22 }, reference: specified },
     { id: "leg", label: "End leg", a: { x: "x1", y: "y2", height: 0 }, b: { x: "x1", y: "y2", height: 2.976 }, section: { width: 0.20, depth: 0.24 }, reference: specified },
     { id: "carrier", label: "Future service carrier", a: { x: "x2", y: "y2", height: 2.8 }, b: { x: "x2", y: "y3", height: 2.8 }, reference: { state: "provisional", why: "Waiting for the equipment interface" } },
+  ],
+  envelopes: [
+    { id: "lower-deck", label: "Notched hall floor", surface: "floor", top: 0.1, thickness: 0.15, reference: specified,
+      outline: ring(["x0", "y0"], ["x3", "y0"], ["x3", "y3"], ["x2", "y3"], ["x2", "y2"], ["x0", "y2"]) },
+    { id: "south-cover", label: "Triangular shed panel", surface: "shed_cover", underside: 4, thickness: 0.2,
+      outline: ring(["x0", "y0"], ["x3", "y0"], ["x3", "y2"]), reference: specified, grade: { axis: "x", toward: "positive", rise: 0.05 } },
   ],
   sections: [{ id: "hall-cut", axis: "x", station: "x1" }],
 };
@@ -1255,12 +1262,20 @@ const distribution: Basis = {
     { id: "loading-line", label: "Sloped loading line", a: { x: "x2", y: "y0", height: 11 }, b: { x: "x2", y: "y3", height: 11.13 }, section: { width: 0.5, depth: 0.75 }, reference: specified },
     { id: "brace", label: "Graded diagonal", a: { x: "x1", y: "y1", height: 6 }, b: { x: "x2", y: "y2", height: 10 }, section: { width: 0.375, depth: 0.5 }, reference: specified },
   ],
-  sections: [{ id: "depot-cut", axis: "y", station: "y1" }],
+  envelopes: [
+    { id: "dock-deck", label: "Dock court with two wings", surface: "floor", top: -0.25, thickness: 0.5, reference: specified,
+      outline: ring(["x0", "y0"], ["x3", "y0"], ["x3", "y3"], ["x2", "y3"], ["x2", "y1"], ["x1", "y1"], ["x1", "y3"], ["x0", "y3"]) },
+    { id: "sloped-cover", label: "Skew shed roof panel", surface: "shed_cover", underside: 14, thickness: 0.75,
+      outline: ring(["x0", "y0"], ["x3", "y0"], ["x3", "y3"], ["x1", "y3"]), reference: specified, grade: { axis: "y", toward: "negative", rise: 0.08 } },
+    { id: "joint-study", label: "Future roof junction", surface: "multi_plane_cover", outline: ring(["x1", "y1"], ["x2", "y1"], ["x2", "y2"]),
+      reference: specified, why: "Valley geometry is not established" },
+  ],
+  sections: [{ id: "depot-cut", axis: "y", station: "y2" }],
 };
 
 export default defineScript({
   kind: "layout",
-  reads: { levels: true, kinds: ["grid", "part", "part_type"] },
+  reads: { levels: true, kinds: ["grid", "part", "part_type", "slab", "architecture.roof"] },
   parameters: {},
   run(ctx) {
     const level = building.level(ctx, { name: "Asset generation example", elevation: units.mm(0) });
@@ -1268,15 +1283,16 @@ export default defineScript({
       const proof = building.previewAssetBasis(basis);
       const placed = building.placeAssetBasis(ctx, basis, { level, reviewedSha256: proof.sha256 });
       const slope = proof.members[0]?.slope;
+      ctx.report(proof.name, { modeled: placed.envelopeIds, notModeled: placed.envelopeReferenceOnly, sections: proof.sections });
       return `${proof.name}: ${proof.grids.length} datum lines, ${placed.placed.length} member bodies, first axis slope ${slope}, ${proof.provisional.length} provisional`;
     });
-    const revised = { ...greenhouse, revision: "basis-two", zones: greenhouse.zones.map((zone) => zone.id === "service" ? { ...zone, top: 3.40 } : zone) };
+    const revised = { ...greenhouse, revision: "basis-two", envelopes: greenhouse.envelopes?.map((row) => row.surface === "floor" ? { ...row, thickness: 0.18 } : row) };
     const diff = building.compareAssetBases(greenhouse, revised);
     ctx.report("Proposed revision, not applied", diff);
     const plan = documents.planView(ctx, { level, name: "Two design bases", scale: 100 });
-    const sheet = documents.sheet(ctx, { number: "G-057", name: "Asset generation proof" });
+    const sheet = documents.sheet(ctx, { number: "G-161", name: "Asset generation proof" });
     documents.place(ctx, sheet, plan, { x: units.mm(370), y: units.mm(310) });
-    ctx.note({ publicNote: "Build the declared datum grids and rectangular member candidates for two synthetic asset bases." });
+    ctx.note({ publicNote: "Build declared datums, members, floors and planar covers for two synthetic asset bases. Do not model the unresolved roof junction." });
     ctx.label(status.join("; "));
   },
 });
@@ -1307,6 +1323,7 @@ import { building, defineScript, documents, units } from "@permitzip/bim-script"
 
 type Basis = Parameters<typeof building.previewAssetBasis>[0];
 const specified = { state: "specified", basis: `sha256:${"a".repeat(64)}` } as const;
+const ring = (...corners: readonly (readonly [string, string])[]) => corners.map(([x, y]) => ({ x, y }));
 const series = (axis: string, prefix: string, marks: readonly number[]) => marks.map((at, i) => ({ id: `${axis}${i}`, label: `${prefix}${i + 1}`, at }));
 
 const greenhouse: Basis = {
@@ -1320,6 +1337,12 @@ const greenhouse: Basis = {
     { id: "grade", label: "Graded edge member", a: { x: "x0", y: "y2", height: 3 }, b: { x: "x3", y: "y2", height: 2.928 }, section: { width: 0.16, depth: 0.22 }, reference: specified },
     { id: "leg", label: "End leg", a: { x: "x1", y: "y2", height: 0 }, b: { x: "x1", y: "y2", height: 2.976 }, section: { width: 0.20, depth: 0.24 }, reference: specified },
     { id: "carrier", label: "Future service carrier", a: { x: "x2", y: "y2", height: 2.8 }, b: { x: "x2", y: "y3", height: 2.8 }, reference: { state: "provisional", why: "Waiting for the equipment interface" } },
+  ],
+  envelopes: [
+    { id: "lower-deck", label: "Notched hall floor", surface: "floor", top: 0.1, thickness: 0.15, reference: specified,
+      outline: ring(["x0", "y0"], ["x3", "y0"], ["x3", "y3"], ["x2", "y3"], ["x2", "y2"], ["x0", "y2"]) },
+    { id: "south-cover", label: "Triangular shed panel", surface: "shed_cover", underside: 4, thickness: 0.2,
+      outline: ring(["x0", "y0"], ["x3", "y0"], ["x3", "y2"]), reference: specified, grade: { axis: "x", toward: "positive", rise: 0.05 } },
   ],
   sections: [{ id: "hall-cut", axis: "x", station: "x1" }],
 };
@@ -1335,12 +1358,20 @@ const distribution: Basis = {
     { id: "loading-line", label: "Sloped loading line", a: { x: "x2", y: "y0", height: 11 }, b: { x: "x2", y: "y3", height: 11.13 }, section: { width: 0.5, depth: 0.75 }, reference: specified },
     { id: "brace", label: "Graded diagonal", a: { x: "x1", y: "y1", height: 6 }, b: { x: "x2", y: "y2", height: 10 }, section: { width: 0.375, depth: 0.5 }, reference: specified },
   ],
-  sections: [{ id: "depot-cut", axis: "y", station: "y1" }],
+  envelopes: [
+    { id: "dock-deck", label: "Dock court with two wings", surface: "floor", top: -0.25, thickness: 0.5, reference: specified,
+      outline: ring(["x0", "y0"], ["x3", "y0"], ["x3", "y3"], ["x2", "y3"], ["x2", "y1"], ["x1", "y1"], ["x1", "y3"], ["x0", "y3"]) },
+    { id: "sloped-cover", label: "Skew shed roof panel", surface: "shed_cover", underside: 14, thickness: 0.75,
+      outline: ring(["x0", "y0"], ["x3", "y0"], ["x3", "y3"], ["x1", "y3"]), reference: specified, grade: { axis: "y", toward: "negative", rise: 0.08 } },
+    { id: "joint-study", label: "Future roof junction", surface: "multi_plane_cover", outline: ring(["x1", "y1"], ["x2", "y1"], ["x2", "y2"]),
+      reference: specified, why: "Valley geometry is not established" },
+  ],
+  sections: [{ id: "depot-cut", axis: "y", station: "y2" }],
 };
 
 export default defineScript({
   kind: "layout",
-  reads: { levels: true, kinds: ["grid", "part", "part_type"] },
+  reads: { levels: true, kinds: ["grid", "part", "part_type", "slab", "architecture.roof"] },
   parameters: {},
   run(ctx) {
     const level = building.level(ctx, { name: "Asset generation example", elevation: units.mm(0) });
@@ -1348,15 +1379,16 @@ export default defineScript({
       const proof = building.previewAssetBasis(basis);
       const placed = building.placeAssetBasis(ctx, basis, { level, reviewedSha256: proof.sha256 });
       const slope = proof.members[0]?.slope;
+      ctx.report(proof.name, { modeled: placed.envelopeIds, notModeled: placed.envelopeReferenceOnly, sections: proof.sections });
       return `${proof.name}: ${proof.grids.length} datum lines, ${placed.placed.length} member bodies, first axis slope ${slope}, ${proof.provisional.length} provisional`;
     });
-    const revised = { ...greenhouse, revision: "basis-two", zones: greenhouse.zones.map((zone) => zone.id === "service" ? { ...zone, top: 3.40 } : zone) };
+    const revised = { ...greenhouse, revision: "basis-two", envelopes: greenhouse.envelopes?.map((row) => row.surface === "floor" ? { ...row, thickness: 0.18 } : row) };
     const diff = building.compareAssetBases(greenhouse, revised);
     ctx.report("Proposed revision, not applied", diff);
     const plan = documents.planView(ctx, { level, name: "Two design bases", scale: 100 });
-    const sheet = documents.sheet(ctx, { number: "G-057", name: "Asset generation proof" });
+    const sheet = documents.sheet(ctx, { number: "G-161", name: "Asset generation proof" });
     documents.place(ctx, sheet, plan, { x: units.mm(370), y: units.mm(310) });
-    ctx.note({ publicNote: "Build the declared datum grids and rectangular member candidates for two synthetic asset bases." });
+    ctx.note({ publicNote: "Build declared datums, members, floors and planar covers for two synthetic asset bases. Do not model the unresolved roof junction." });
     ctx.label(status.join("; "));
   },
 });
@@ -1366,10 +1398,10 @@ export default defineScript({
 
 ## building.placeAssetBasis
 
-Stages new native model-local gridlines and fully specified rectangular members using an exact reviewed preview digest. Report-only geometry is not placed, and an existing authored model is not regenerated or overwritten. Apply only through the usual model preview and approval.
+Stages new native model-local grids, specified rectangular members, simple polygon floors and tested convex planar covers from an exact reviewed preview digest. Provisional and unsupported envelopes are reference-only. Does not overwrite an existing model. Apply through the usual model preview and approval.
 
 ```ts
-placeAssetBasis(ctx: ScriptContext, basis: AssetDesignBasis, spec: { level: string; reviewedSha256: string }): { gridIds: readonly string[]; placed: readonly string[]; referenceOnly: readonly string[]; proof: GeneratedAssetBasis }
+placeAssetBasis(ctx: ScriptContext, basis: AssetDesignBasis, spec: { level: string; reviewedSha256: string }): { gridIds: readonly string[]; placed: readonly string[]; referenceOnly: readonly string[]; envelopeIds?: readonly string[]; envelopeReferenceOnly?: readonly { id: string; reason: string }[]; proof: GeneratedAssetBasis }
 ```
 
 Topics: parametric generation, asset basis, member placement, candidate geometry, model-local
@@ -1387,6 +1419,7 @@ import { building, defineScript, documents, units } from "@permitzip/bim-script"
 
 type Basis = Parameters<typeof building.previewAssetBasis>[0];
 const specified = { state: "specified", basis: `sha256:${"a".repeat(64)}` } as const;
+const ring = (...corners: readonly (readonly [string, string])[]) => corners.map(([x, y]) => ({ x, y }));
 const series = (axis: string, prefix: string, marks: readonly number[]) => marks.map((at, i) => ({ id: `${axis}${i}`, label: `${prefix}${i + 1}`, at }));
 
 const greenhouse: Basis = {
@@ -1400,6 +1433,12 @@ const greenhouse: Basis = {
     { id: "grade", label: "Graded edge member", a: { x: "x0", y: "y2", height: 3 }, b: { x: "x3", y: "y2", height: 2.928 }, section: { width: 0.16, depth: 0.22 }, reference: specified },
     { id: "leg", label: "End leg", a: { x: "x1", y: "y2", height: 0 }, b: { x: "x1", y: "y2", height: 2.976 }, section: { width: 0.20, depth: 0.24 }, reference: specified },
     { id: "carrier", label: "Future service carrier", a: { x: "x2", y: "y2", height: 2.8 }, b: { x: "x2", y: "y3", height: 2.8 }, reference: { state: "provisional", why: "Waiting for the equipment interface" } },
+  ],
+  envelopes: [
+    { id: "lower-deck", label: "Notched hall floor", surface: "floor", top: 0.1, thickness: 0.15, reference: specified,
+      outline: ring(["x0", "y0"], ["x3", "y0"], ["x3", "y3"], ["x2", "y3"], ["x2", "y2"], ["x0", "y2"]) },
+    { id: "south-cover", label: "Triangular shed panel", surface: "shed_cover", underside: 4, thickness: 0.2,
+      outline: ring(["x0", "y0"], ["x3", "y0"], ["x3", "y2"]), reference: specified, grade: { axis: "x", toward: "positive", rise: 0.05 } },
   ],
   sections: [{ id: "hall-cut", axis: "x", station: "x1" }],
 };
@@ -1415,12 +1454,20 @@ const distribution: Basis = {
     { id: "loading-line", label: "Sloped loading line", a: { x: "x2", y: "y0", height: 11 }, b: { x: "x2", y: "y3", height: 11.13 }, section: { width: 0.5, depth: 0.75 }, reference: specified },
     { id: "brace", label: "Graded diagonal", a: { x: "x1", y: "y1", height: 6 }, b: { x: "x2", y: "y2", height: 10 }, section: { width: 0.375, depth: 0.5 }, reference: specified },
   ],
-  sections: [{ id: "depot-cut", axis: "y", station: "y1" }],
+  envelopes: [
+    { id: "dock-deck", label: "Dock court with two wings", surface: "floor", top: -0.25, thickness: 0.5, reference: specified,
+      outline: ring(["x0", "y0"], ["x3", "y0"], ["x3", "y3"], ["x2", "y3"], ["x2", "y1"], ["x1", "y1"], ["x1", "y3"], ["x0", "y3"]) },
+    { id: "sloped-cover", label: "Skew shed roof panel", surface: "shed_cover", underside: 14, thickness: 0.75,
+      outline: ring(["x0", "y0"], ["x3", "y0"], ["x3", "y3"], ["x1", "y3"]), reference: specified, grade: { axis: "y", toward: "negative", rise: 0.08 } },
+    { id: "joint-study", label: "Future roof junction", surface: "multi_plane_cover", outline: ring(["x1", "y1"], ["x2", "y1"], ["x2", "y2"]),
+      reference: specified, why: "Valley geometry is not established" },
+  ],
+  sections: [{ id: "depot-cut", axis: "y", station: "y2" }],
 };
 
 export default defineScript({
   kind: "layout",
-  reads: { levels: true, kinds: ["grid", "part", "part_type"] },
+  reads: { levels: true, kinds: ["grid", "part", "part_type", "slab", "architecture.roof"] },
   parameters: {},
   run(ctx) {
     const level = building.level(ctx, { name: "Asset generation example", elevation: units.mm(0) });
@@ -1428,15 +1475,16 @@ export default defineScript({
       const proof = building.previewAssetBasis(basis);
       const placed = building.placeAssetBasis(ctx, basis, { level, reviewedSha256: proof.sha256 });
       const slope = proof.members[0]?.slope;
+      ctx.report(proof.name, { modeled: placed.envelopeIds, notModeled: placed.envelopeReferenceOnly, sections: proof.sections });
       return `${proof.name}: ${proof.grids.length} datum lines, ${placed.placed.length} member bodies, first axis slope ${slope}, ${proof.provisional.length} provisional`;
     });
-    const revised = { ...greenhouse, revision: "basis-two", zones: greenhouse.zones.map((zone) => zone.id === "service" ? { ...zone, top: 3.40 } : zone) };
+    const revised = { ...greenhouse, revision: "basis-two", envelopes: greenhouse.envelopes?.map((row) => row.surface === "floor" ? { ...row, thickness: 0.18 } : row) };
     const diff = building.compareAssetBases(greenhouse, revised);
     ctx.report("Proposed revision, not applied", diff);
     const plan = documents.planView(ctx, { level, name: "Two design bases", scale: 100 });
-    const sheet = documents.sheet(ctx, { number: "G-057", name: "Asset generation proof" });
+    const sheet = documents.sheet(ctx, { number: "G-161", name: "Asset generation proof" });
     documents.place(ctx, sheet, plan, { x: units.mm(370), y: units.mm(310) });
-    ctx.note({ publicNote: "Build the declared datum grids and rectangular member candidates for two synthetic asset bases." });
+    ctx.note({ publicNote: "Build declared datums, members, floors and planar covers for two synthetic asset bases. Do not model the unresolved roof junction." });
     ctx.label(status.join("; "));
   },
 });

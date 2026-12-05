@@ -62,7 +62,7 @@ describe("createShowcaseDemoModel", () => {
     expect(count("opening")).toBeGreaterThanOrEqual(17);
     expect(count("space")).toBe(9);
     expect(count("grid")).toBe(7);
-    expect(count("architecture.roof")).toBe(2);
+    expect(count("architecture.roof")).toBe(4);
     expect(count("architecture.stair")).toBe(1);
     expect(count("part")).toBeGreaterThanOrEqual(70);
     expect(count("run_segment")).toBeGreaterThanOrEqual(45);
@@ -328,6 +328,10 @@ describe("createShowcaseDemoModel", () => {
         expect(plain).toContain("reference-only");
         expect(plain).toContain("Far section elevation 2928 mm");
         expect(plain).toContain("Far section elevation 3392.424 mm");
+        expect(plain).toContain("Native notched slabs");
+        expect(model.elements["g057-hall-envelope-deck"]).toMatchObject({ kind: "slab" });
+        expect(model.elements["g057-depot-envelope-canopy"]).toMatchObject({ kind: "architecture.roof" });
+        expect(scene.primitives.length).toBeGreaterThan(10);
       }
       if (sh.number === "C-100") {
         const plainSvg = svg.replace(/\u00a0/g, " ");

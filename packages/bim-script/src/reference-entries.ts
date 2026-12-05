@@ -1618,7 +1618,7 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
   },
   {
     name: "building.previewAssetBasis",
-    summary: "Generates an explicitly dimensioned candidate on an asset-neutral grid. Returns registered control evidence, model-space extents, closed rectangular member geometry, section intersections and omissions. Does not edit the model or infer construction details.",
+    summary: "Generates an explicitly dimensioned candidate on an asset-neutral grid. Returns registered control evidence, model-space extents, closed rectangular member geometry, explicit floor and planar envelope candidates, true section intervals and omissions. Does not edit the model or infer construction details.",
     signature: "previewAssetBasis(basis: AssetDesignBasis): GeneratedAssetBasis",
     example: KIT_EXAMPLE_SOURCES["asset-generation"] ?? "",
     topics: ["parametric generation", "asset basis", "grid", "survey control", "slope", "section", "geometry"],
@@ -1632,8 +1632,8 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
   },
   {
     name: "building.placeAssetBasis",
-    summary: "Stages new native model-local gridlines and fully specified rectangular members using an exact reviewed preview digest. Report-only geometry is not placed, and an existing authored model is not regenerated or overwritten. Apply only through the usual model preview and approval.",
-    signature: "placeAssetBasis(ctx: ScriptContext, basis: AssetDesignBasis, spec: { level: string; reviewedSha256: string }): { gridIds: readonly string[]; placed: readonly string[]; referenceOnly: readonly string[]; proof: GeneratedAssetBasis }",
+    summary: "Stages new native model-local grids, specified rectangular members, simple polygon floors and tested convex planar covers from an exact reviewed preview digest. Provisional and unsupported envelopes are reference-only. Does not overwrite an existing model. Apply through the usual model preview and approval.",
+    signature: "placeAssetBasis(ctx: ScriptContext, basis: AssetDesignBasis, spec: { level: string; reviewedSha256: string }): { gridIds: readonly string[]; placed: readonly string[]; referenceOnly: readonly string[]; envelopeIds?: readonly string[]; envelopeReferenceOnly?: readonly { id: string; reason: string }[]; proof: GeneratedAssetBasis }",
     example: KIT_EXAMPLE_SOURCES["asset-generation"] ?? "",
     topics: ["parametric generation", "asset basis", "member placement", "candidate geometry", "model-local"],
   },
