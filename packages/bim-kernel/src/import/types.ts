@@ -182,6 +182,8 @@ export interface ImportProduct {
   readonly openings?: number;
   /** Groups it is assigned to (distribution systems), by `sourceId`. */
   readonly groupIds: readonly string[];
+  /** Object evidence only. One direct and unambiguous membership in a source distribution system. */
+  readonly verifiedDistributionSystemId?: string;
   readonly geometry: ImportGeometry;
   /** Its own placement. Absent or null: the reader can't say (placed on a grid or an alignment). */
   readonly placement?: ImportPlacement | null;
@@ -343,6 +345,7 @@ export type ImportFieldProbe = Pick<ImportFieldCheck, "label" | "sourceField" | 
     | { readonly kind: "opening-width-axis" }
     | { readonly kind: "product-class" }
     | { readonly kind: "product-storey"; readonly referenceId: string }
+    | { readonly kind: "distribution-system"; readonly sourceVersion: string }
     | { readonly kind: "slab-bottom" | "slab-depth" }
     | { readonly kind: "product-flag"; readonly key: string }
   );

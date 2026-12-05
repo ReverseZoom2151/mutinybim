@@ -327,7 +327,7 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
         const probes = choice.rule.id === "kernel.wall" && own.kind === "wall" ? wallFieldProbes(product, fields.fieldsFor(cls.id))
           : choice.rule.id === "kernel.opening" && own.kind === "opening" ? openingFieldProbes(product)
           : [];
-        fieldProbes.set(own.id, [...probes, ...productFieldProbes(product, own.kind, fields.fieldsFor(landed.id), opts.referenceId)]);
+        fieldProbes.set(own.id, [...probes, ...productFieldProbes(product, own.kind, fields.fieldsFor(landed.id), opts.referenceId, source.id)]);
       }
     }
     if (!own && linkedRows) linkedEvidence(product, "its conversion did not create an editable element");

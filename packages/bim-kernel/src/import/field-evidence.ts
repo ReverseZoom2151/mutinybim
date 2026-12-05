@@ -70,17 +70,21 @@ export function openingFieldProbes(product: ImportProduct): ImportFieldProbe[] {
   ];
 }
 
-type ProductFieldProbe = Extract<ImportFieldProbe, { kind: "product-class" | "product-storey" | "product-flag" | "slab-bottom" | "slab-depth" }>;
+type ProductFieldProbe = Extract<ImportFieldProbe, { kind: "product-class" | "product-storey" | "product-flag" | "slab-bottom" | "slab-depth" | "distribution-system" }>;
 export const isProductFieldProbe = (probe: ImportFieldProbe): probe is ProductFieldProbe =>
-  probe.kind === "product-class" || probe.kind === "product-storey" || probe.kind === "product-flag" || probe.kind === "slab-bottom" || probe.kind === "slab-depth";
+  probe.kind === "product-class" || probe.kind === "product-storey" || probe.kind === "product-flag" || probe.kind === "slab-bottom" || probe.kind === "slab-depth" || probe.kind === "distribution-system";
 
 /** Probe explicit source fields independently of the import rule's placement and class choices. */
-export function productFieldProbes(product: ImportProduct, kind: string, fields: readonly FieldDef[], referenceId: string): ProductFieldProbe[] {
+export function productFieldProbes(product: ImportProduct, kind: string, fields: readonly FieldDef[], referenceId: string, sourceVersion: string): ProductFieldProbe[] {
   const out: ProductFieldProbe[] = [
     { kind: "product-class", label: "IFC class mapping", sourceField: "Entity named by the source object. Compared to the landed class's registered IFC mapping, not a second export.", sourceValue: ifcEntityValue(product.entity) },
     { kind: "product-storey", label: "Building storey", sourceField: "Storey GlobalId from one direct IFC containment relationship",
       sourceValue: globalIdValue(product.verifiedStoreyId), referenceId },
   ];
+  if (kind === "run_segment" || kind === "run_fitting") out.push({
+    kind: "distribution-system", label: "Distribution system", sourceField: "System GlobalId from one direct IFC group membership",
+    sourceValue: globalIdValue(product.verifiedDistributionSystemId), sourceVersion,
+  });
   if (kind === "slab") {
     const [extrusion] = product.geometry.extrusions;
     const prism = product.measuredSlabBody && extrusion && !extrusion.circle && !extrusion.outerBound && (product.openings ?? 0) === 0 &&
@@ -119,6 +123,10 @@ export function checkImportProductFields(probes: readonly ProductFieldProbe[], l
       branchValue = globalIdValue(level?.linkedStoreys?.[probe.referenceId] ?? (source?.referenceId === probe.referenceId ? source.storeyId : undefined));
     } else if (probe.kind === "slab-depth" && landed.kind === "slab") {
       branchValue = finiteLengthValue(landed.thickness);
+    } else if (probe.kind === "distribution-system" && (landed.kind === "run_segment" || landed.kind === "run_fitting")) {
+      const system = model.elements[landed.systemId];
+      branchValue = landed.provenance?.source === probe.sourceVersion && system?.kind === "mep_system" && system.provenance?.source === probe.sourceVersion
+        ? globalIdValue(system.provenance.ifcGlobalId) : null;
     } else if (probe.kind === "slab-bottom" && landed.kind === "slab") {
       const level = elementLevel(model.elements, landed);
       branchValue = level ? finiteLengthValue(level.elevationMm - landed.thickness) : null;
