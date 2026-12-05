@@ -1,9 +1,9 @@
 /** @jest-environment node */
 // SPDX-License-Identifier: Apache-2.0
-import { DEFAULT_SETTINGS, ROUTING_PROFILE_FEATURE, asRevision, executeCommand, fittingBody, reviewRouteSelection,
+import { DEFAULT_SETTINGS, ROUTING_PROFILE_FEATURE, asRevision, executeCommand, fittingBody, landImport, reviewRouteSelection,
   effectiveSnapHeadings, isLegalTurnAngle, legalRunAngles,
   withUpgradePolicy, type Command, type ModelState, type RunFitting, type RunSegment } from "@permitzip/bim-kernel";
-import { exportIfc, readStep, danglingReferences, entityCounts } from "../src";
+import { exportIfc, importIfc, readStep, danglingReferences, entityCounts } from "../src";
 
 type Route = Extract<Command, { type: "route_run" }>;
 function command(family: "tray" | "busway" | "supply" | "return"): Route {
@@ -18,6 +18,10 @@ function command(family: "tray" | "busway" | "supply" | "return"): Route {
   };
 }
 const setup: ModelState = { modelId: "synthetic-data-hall", revision: asRevision(0), elements: {}, connections: [], settings: DEFAULT_SETTINGS };
+const project = { id: "synthetic-data-hall", name: "Synthetic data hall" };
+const timeStamp = "2026-01-01T00:00:00Z";
+const sourceInfo = { sourceId: "profile-source", label: "Synthetic profile IFC4.3", disciplines: ["electrical", "plumbing", "mechanical"] } as const;
+const sourcePlan = (text: string) => importIfc(text, { model: setup, referenceId: "data-hall-source", sourceKey: "profile-source", ...sourceInfo });
 const level = { type: "create_level", levelId: "L1", name: "Level 1", elevationMm: 0 } as const;
 function checked(model: ModelState, cmd: Command): ModelState {
   const result = withUpgradePolicy(() => true, () => executeCommand(model, cmd));
@@ -100,4 +104,69 @@ it("writes real IFC4.3 carrier and busbar occurrences, pipe material, systems an
   expect(out.text).toMatch(/IFCDISTRIBUTIONSYSTEM.*\.CHILLEDWATER\./);
   expect(out.text).toMatch(/IFCDISTRIBUTIONPORT.*\.CABLECARRIER\..*\.DATA\./);
   expect(out.text).toMatch(/IFCDISTRIBUTIONPORT.*\.CABLE\..*\.ELECTRICAL\./);
+});
+
+it("round-trips IFC4.3 profile axes, trimmed faces, sources, exact sizes, and open boundaries", () => {
+  const model = drawing();
+  const out = exportIfc({ model, project, timeStamp });
+  const plan = sourcePlan(out.text);
+  const landed = withUpgradePolicy(() => true, () => landImport(setup, plan.records));
+  expect(landed.dropped).toEqual([]);
+  const originalId = (id: string) => out.report.globalIds[id]!;
+  const twin = (id: string) => Object.values(landed.model.elements).find((row) =>
+    "provenance" in row && row.provenance?.ifcGlobalId === originalId(id));
+  for (const family of ["tray", "busway"]) {
+    const required = review(family);
+    const system = twin(required.system);
+    expect(system).toMatchObject({ kind: "mep_system", domain: "profile", systemKind: family === "tray" ? "electrical.data_tray" : "electrical.busway_path" });
+    const [a, b, fitting] = required.members.map(twin);
+    for (const [i, record] of [a, b].entries()) {
+      const expected = model.elements[required.members[i]!] as RunSegment;
+      expect(record).toMatchObject({ kind: "run_segment", domain: "profile", start: expected.start, end: expected.end, size: expected.size });
+    }
+    const original = model.elements[required.members[2]!] as RunFitting;
+    expect(fitting).toMatchObject({ kind: "run_fitting", domain: "profile", family: original.family, position: original.position, angleDeg: 90 });
+    if (!system || !a || !b || !fitting) throw new Error("Missing required profile records");
+    const report = reviewRouteSelection(landed.model, { system: system.id, members: [a.id, b.id, fitting.id],
+      expectedOpen: [{ elementId: a.id, port: "start" }, { elementId: b.id, port: "end" }] });
+    expect(report.standing).toBe("continuous_selection");
+    expect(report.issues).toEqual([]);
+  }
+  const reexport = exportIfc({ model: landed.model, project, timeStamp });
+  expect(entityCounts(readStep(reexport.text))).toMatchObject({
+    IFCCABLECARRIERSEGMENT: 2, IFCCABLECARRIERFITTING: 1, IFCCABLESEGMENT: 2, IFCCABLEFITTING: 1, IFCRELCONNECTSPORTS: 8,
+  });
+});
+
+it("retains a rotated bend and same-section continuation, not a component with contradictory wall metadata", () => {
+  const tray = command("tray");
+  const original = checked(checked(setup, level), { ...tray, points: [{ x: 1000, y: 1000 }, { x: 6000, y: 3500 }, { x: 4500, y: 6500 }] });
+  const extended = checked(original, { ...tray, idPrefix: "continuation", from: { kind: "run_end", elementId: "tray-s2", port: "end" },
+    points: [{ x: 3500, y: 8500 }] });
+  const independent = checked(extended, { ...tray, idPrefix: "separate", points: [{ x: 14000, y: 1000 }, { x: 15000, y: 1000 }] });
+  const out = exportIfc({ model: independent, project, timeStamp });
+  const originalMembers = [...review("tray").members, "continuation-s1"];
+  const plan = sourcePlan(out.text);
+  expect(plan.report.stayLinked).toBe(0);
+  const landed = withUpgradePolicy(() => true, () => landImport(setup, plan.records));
+  expect(landed.dropped).toEqual([]);
+  const twin = (id: string) => Object.values(landed.model.elements).find((row) => "provenance" in row && row.provenance?.ifcGlobalId === out.report.globalIds[id])!.id;
+  const result = reviewRouteSelection(landed.model, { system: twin("sys-tray"), members: originalMembers.map(twin),
+    expectedOpen: [{ elementId: twin("tray-s1"), port: "start" }, { elementId: twin("continuation-s1"), port: "end" }] });
+  expect(result).toMatchObject({ standing: "continuous_selection", issues: [] });
+  const contradictory = out.text.replace(/('openWallMm',\$,IFCPOSITIVELENGTHMEASURE\()2\.(\),\$)/, (_match, before: string, after: string) => `${before}7.${after}`);
+  expect(contradictory).toContain("'openWallMm',$,IFCPOSITIVELENGTHMEASURE(7.),$");
+  const quarantined = sourcePlan(contradictory);
+  expect(quarantined.report.stayLinked).toBe(4);
+  expect(quarantined.records.filter((row) => row.kind === "run_segment").map((row) => row.provenance?.ifcGlobalId)).toEqual([out.report.globalIds["separate-s1"]]);
+});
+
+it("does not infer an editable profile from semantic classes and a generic distribution group alone", () => {
+  const original = exportIfc({ model: drawing(), project, timeStamp }).text;
+  const ambiguous = original.replace("IFCLABEL('electrical.data_tray')", "IFCLABEL('data')");
+  expect(ambiguous).not.toBe(original);
+  const plan = sourcePlan(ambiguous);
+  expect(plan.report.stayLinked).toBe(3);
+  expect(plan.records.filter((row) => row.kind === "mep_system").map((row) => row.systemKind).sort())
+    .toEqual(["chilled_water_return", "chilled_water_supply", "electrical.busway_path"]);
 });
