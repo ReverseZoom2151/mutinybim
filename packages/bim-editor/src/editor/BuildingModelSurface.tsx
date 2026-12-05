@@ -38,6 +38,7 @@ import { LayoutPrefsProviderFrom } from '@permitzip/bim-editor/editor/layout/Lay
 import { SurfaceRail, RAIL_DEFAULT_WIDTH_PX, type SurfaceRailProps } from './SurfaceRail'
 import { SIDE_RAIL_STRIP_PX } from './layout/ResizableSideRail'
 import { ModelStore, selectElement, shallowArrayEqual, type ModelSelector } from './model-store'
+import { RunEndMeasurement, type RunEndPins } from './RunEndMeasurement'
 import { createModelForIdsSelector, createSurfaceChromeSelector } from './surface-selectors-chrome'
 import { createCatalogSelector, createSystemsSelector, sameCounts, selectAddons, selectModelLevelNames, selectPlannedCounts, selectSite } from './state/surface-selectors'
 import { useModelSelector } from './use-model-selector'
@@ -46,7 +47,7 @@ import { useDocumentIndex, useDocumentsModel } from './state/use-canvas-model'
 import { useStableHandlers } from './stable-props'
 import type { QuestionCommand } from '../contracts/bim/questions/kernel'
 import { selectionLabel as questionSelectionLabel } from './questions/question-rows'
-import { ask as askBranch } from './branches/useBranches'
+import { ask as askBranch, type BranchChannel } from './branches/useBranches'
 import { useFirmPartLibrary } from './part-editor/use-firm-part-library'
 import { BranchHeader, CANT_START_BRANCHES } from './branches/BranchHeader'
 import { useFollowThreadBranchFrom } from '@permitzip/bim-editor/editor/branches/useFollowThreadBranch'
@@ -412,6 +413,9 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   const [modelStore] = useState(() => new ModelStore())
   /** The session's committed view (no drag preview): the part and run properties in the Inspector read it. */
   const [viewStore] = useState(() => new ModelStore())
+  // Saved geometry only. Inspector predictions and drag previews must not become measure pins.
+  const [measureStore] = useState(() => new ModelStore())
+  const [runEndPins, setRunEndPins] = useState<RunEndPins | null>(null)
   /** Edits paused, the branch and merge availability from the session, updated on its events (not on re-renders). */
   const [sessionChromeStore] = useState(() => new SessionChromeStore<SurfaceSyncChannel, BranchRef>())
   const sessionChrome = useSessionChrome(sessionChromeStore)
@@ -609,10 +613,11 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
       onPhase: setPhase,
       onReferenceLoaded: (info) => setReferences((prev) => [...prev.filter((r) => r.id !== info.id), info]),
       onReferenceRemoved: (id) => setReferences((prev) => prev.filter((r) => r.id !== id)),
-      onModel: (_accepted, current, changedIds) => {
+      onModel: (accepted, current, changedIds) => {
         loadsLayer.noteChanged(changedIds)
         modelStore.publish(current, changedIds)
         viewStore.publish(session.currentView(), null)
+        measureStore.publish(accepted, null)
         setLive(session)
         sessionChromeStore.notify()
       },
@@ -665,8 +670,9 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
       sessionRef.current = null
       sessionChromeStore.setSource(null)
       setViewer(null)
+      measureStore.publish(null, null)
     }
-  }, [openConfig, addOnsReady, actor, statsFeed, autoSize, loadsLayer, modelStore, viewStore, sessionChromeStore, getAccessToken, referencesPort, hostCapabilities])
+  }, [openConfig, addOnsReady, actor, statsFeed, autoSize, loadsLayer, modelStore, viewStore, measureStore, sessionChromeStore, getAccessToken, referencesPort, hostCapabilities])
 
   // Route checks read the firm's and the project's design limits (clearances); until they load, the add-ons' defaults.
   useEffect(() => {
@@ -720,7 +726,6 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   const [placedFigure, setPlacedFigure] = useState<{ readonly id: string } | null>(null)
   // Detail views are only a drawing; ALL schedule views (scheduleV2, legacy list schedules, and form schedules such as panel / gas / lighting controls) open directly in the unified interactive schedule viewer unless the user switches to Print Preview (`viewDisplay === 'drawing'`).
   const showDrawing = open.kind === 'sheet' || (openView !== null && (openView.viewType === 'detail' || viewDisplay === 'drawing'))
-  const propertiesOpen = selection !== null || (!showDrawing && openView !== null)
   /** A schedule view on its live side opens as the editable grid. */
   const scheduleGridOpen = openView !== null && openView.viewType === 'schedule' && !showDrawing
   useEffect(() => {
@@ -744,6 +749,8 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   const drawingSection = verticalViewTool !== null && planOpen
   /** A 3D camera (the free model, a 3D view or a section's live model) fills the canvas. */
   const live3dOpen = !showDrawing && !planOpen && !(open.kind === 'model' && open.mode === 'plan')
+  const canShowRunMeasure = live3dOpen && !scheduleGridOpen
+  const propertiesOpen = selection !== null || (!showDrawing && openView !== null) || (canShowRunMeasure && runEndPins !== null)
   const livePlanOpen = !showDrawing && (planOpen || (open.kind === 'model' && open.mode === 'plan'))
   // A saved 3D view keeps its projection; the free model and sections use this tab's choice.
   const viewItemKey = open.kind === 'model' ? null : `${open.kind}:${open.id}`
@@ -975,6 +982,10 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   const syncChannel = sessionChrome.channel
   const socketLive = connection === 'live' || connection === 'degraded'
   const authorityModelId = config?.authority?.modelId ?? null
+  const readConfirmedHead = useCallback((channel: BranchChannel) => {
+    const session = sessionRef.current
+    return session?.syncChannel() === channel ? session.confirmedModel() : null
+  }, [])
   const versions = useVersions({ channel: syncChannel, connected: socketLive, projectId, modelId: authorityModelId })
   const versionEntries = versions.state.status === 'ready' ? versions.state.entries : null
   const [historyDialog, setHistoryDialog] = useState<'versions' | 'responsibilities' | 'change_orders' | 'propose_merge' | 'copies' | null>(null)
@@ -4336,11 +4347,23 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
               className={`absolute inset-y-0 right-0 border-l shadow-sm ${propertiesSurfaceClass(showDrawing, scheduleGridOpen)}`}
               bodyClassName="gap-3 p-3"
             >
+              {canShowRunMeasure && (runEndPins || (selection?.kind === 'authored' && selection.element.kind === 'run_segment')) && (
+                <RunEndMeasurement
+                  savedStore={measureStore}
+                  selectedRunId={selection?.kind === 'authored' && selection.element.kind === 'run_segment' ? selection.element.id : null}
+                  unready={connection !== 'live' ? 'Reconnect to the model server to confirm the saved revision.' : save.pending > 0 ? 'Wait for pending edits to finish.' : null}
+                  pins={runEndPins}
+                  onPins={setRunEndPins}
+                />
+              )}
               {selection ? (
                 <>
                   <div className="flex items-start justify-between gap-2">
                     <span className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Properties</span>
-                    <Button variant="ghost" size="icon-sm" aria-label="Close properties" onClick={() => void sessionRef.current?.clearSelection()}>
+                    <Button variant="ghost" size="icon-sm" aria-label="Close properties" onClick={() => {
+                      setRunEndPins(null)
+                      void sessionRef.current?.clearSelection()
+                    }}>
                       <X />
                     </Button>
                   </div>
@@ -4668,13 +4691,30 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
           }}
           channel={syncChannel}
           store={modelStore}
+          {...(selection?.kind === 'authored' && selection.element.kind === 'wall' ? {
+            playback: { wallId: selection.element.id, connected: socketLive, historySupported: syncChannel?.revisionReadsAvailable() ?? false, confirmedHead: readConfirmedHead },
+          } : {})}
         />
       ) : null}
       {historyDialog === 'responsibilities' && model ? (
         <ModelFromStore store={modelStore}>{(shown) => shown && <ResponsibilitiesDialog open onOpenChange={(isOpen) => !isOpen && setHistoryDialog(null)} projectId={projectId} model={shown} />}</ModelFromStore>
       ) : null}
       {historyDialog === 'change_orders' ? (
-        <ModelFromStore store={modelStore}>{(shown) => <ChangeOrdersDialog open onOpenChange={(isOpen) => !isOpen && setHistoryDialog(null)} projectId={projectId} model={shown} channel={syncChannel} versions={versionEntries} />}</ModelFromStore>
+        <ModelFromStore store={modelStore}>{(shown) => <ChangeOrdersDialog open onOpenChange={(isOpen) => !isOpen && setHistoryDialog(null)} projectId={projectId} model={shown} channel={syncChannel} versions={versionEntries} onSelectQuantitySource={(id) => {
+          const element = currentModel()?.elements[id]
+          const session = sessionRef.current
+          if (!element || !session) {
+            toast.info('That element is not available in the current model. Use the earlier revision for evidence.')
+            return false
+          }
+          setHistoryDialog(null)
+          openItem({ kind: 'model', mode: '3d' })
+          void session.selectElement(element.id).catch((err: unknown) => {
+            console.error('[BuildingModelSurface] selecting a quantity contributor failed', { id, err })
+            toast.error('That element could not be selected in the current model.')
+          })
+          return true
+        }} />}</ModelFromStore>
       ) : null}
       {historyDialog === 'copies' && syncChannel ? (
         <CopiesDialog open onOpenChange={(isOpen) => !isOpen && setHistoryDialog(null)} projectId={projectId} ask={askCopies} />
