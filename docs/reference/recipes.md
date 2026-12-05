@@ -53,6 +53,18 @@ A panelboard, receptacles by code spacing, circuits from a room template, and th
 
 Uses: `equipment.place`, `ctx.propose`, `ctx.acceptGhosts`, `ctx.read`, `ctx.editSteps`, `documents.place`
 
+## What is on each circuit of a panel
+
+Task: electrical
+
+A read-only script: the circuits a panel feeds, the devices on each (by id), and each circuit's connected load. Nothing changes.
+
+1. A circuit is a service link: source.elementId is the panel, source.positions its slots, members the devices it serves. Read them with reads: { kinds: ["part", "service_link", "service_catalog"] } and ctx.model.ofKind("service_link") (include service_catalog so catalog-backed loads resolve).
+2. ctx.read("electrical.loads", { panel, nec_edition }) gives each circuit's connected load (links[].inventory.va) and the panel's (connectedVa).
+3. ctx.report each answer; with no edits the run reports and changes nothing. Without a script, bim_model_summary lists the same circuits under serviceLinks and bim_query_elements reads one circuit's members.
+
+Uses: `ctx.model`, `ctx.read`, `ctx.report`
+
 ## Drains with slope
 
 Task: pipe routing
@@ -222,9 +234,10 @@ Capture count, length and area from one calibrated PDF page as evidence separate
 
 1. A person opens the reference page and confirms its content digest and scale. Do not invent a hash or reuse one from a different page.
 2. Use documents.recordReferenceMeasurement with that exact digest, scale, page size and points. Page points are measured from the lower left. It remains pending.
-3. For an area only, deductionPoints can describe one separate, wholly interior opening. It closes itself, cannot touch the outer outline, and is recorded with gross, deduction and net areas.
-4. Use documents.reviewReferenceMeasurement to accept verified current evidence or omit it with a reason. Run and check the preview and wait for approval before applying.
-5. documents.takeoffSchedule creates the standard model takeoff. In its Quantity handoff dialog a person can compare selected rows and download the quantity-only snapshot.
+3. For an area only, add one interior opening with deductionPoints, or use compoundArea for multiple openings or separate regions. The primary region is points. Separate regions and deductions must not touch or overlap. Each deduction must stay entirely inside its region.
+4. For compound areas the handoff reports gross, deducted and net square metres for every region, with the original outlines. Use the pdf-compound-area example to see a synthetic 18 m² gross less 2 m² of deductions.
+5. Use documents.reviewReferenceMeasurement to accept verified current evidence or omit it with a reason. Run and check the preview and wait for approval before applying.
+6. documents.takeoffSchedule creates the standard model takeoff. In its Quantity handoff dialog a person can compare selected rows and download the quantity-only snapshot.
 
 Uses: `documents.recordReferenceMeasurement`, `documents.reviewReferenceMeasurement`, `documents.takeoffSchedule`
 

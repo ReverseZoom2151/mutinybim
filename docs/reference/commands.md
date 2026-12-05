@@ -1172,6 +1172,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - pageSize: { x: number; y: number }
 - points: { x: number; y: number }[]
 - deductionPoints?: { x: number; y: number }[]
+- compoundArea?: { primaryDeductions: { x: number; y: number }[][]; additionalRegions: { points: {…}[]; deductions: {…}[][] }[] }
 
 ## remove_link_members
 
