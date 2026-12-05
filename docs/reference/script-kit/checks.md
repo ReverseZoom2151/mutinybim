@@ -6,8 +6,37 @@ Checks a script runs on its own output before a person sees it.
 
 Every example below is a complete script that passes the kit's checks; the kit's tests run each one.
 
+- [`checks.assemblyFireEvidence`](#checksassemblyfireevidence): Review saved assembly fire requirements, declared performances and their evidence pins separately.
 - [`checks.clashes`](#checksclashes): Configurable coordination & clash check on the model as the script has it so far: filter by clash types (hard, self, soft, clearance, dedicated_space, ceiling, placement, connectors, junctions), minSeverity, level, ids, tolerances and maxFindings.
 - [`checks.clashReport`](#checksclashreport): Structured clash & clearance report with severity/rule totals and configurable verbosity (detail: 'summary' | 'compact' | 'full').
+
+## checks.assemblyFireEvidence
+
+Review saved assembly fire requirements, declared performances and their evidence pins separately. Select modeled members and include their types and source underlays in reads. No rating or approval is inferred.
+
+```ts
+assemblyFireEvidence(ctx: ScriptContext, spec: AssemblyFireEvidenceSpec): AssemblyFireEvidenceReport
+```
+
+Topics: fire resistance, assembly evidence, reaction to fire, fire separation, missing evidence
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { ids: ["wall-1", "design-basis"] },
+  parameters: {},
+  run(ctx) {
+    const source = { underlayId: "design-basis", digest: "sha256:" + "1".repeat(64), locator: "Page 1, W1" };
+    const report = checks.assemblyFireEvidence(ctx, { rows: [{ id: "W1", role: "wall", participants: ["wall-1"], requirement: { performance: { kind: "resistance", duration: units.of("time", 60, "min"), criteria: "Example test method" }, basis: source } }] });
+    ctx.report("Assembly evidence", report);
+  },
+});
+```
+
+</details>
 
 ## checks.clashes
 

@@ -758,6 +758,40 @@ export function searchReference(query: string, limit = 8): readonly ReferenceHit
 /** Shared types the kit's signatures use. Generated from the commands where a command defines them. */
 const KIT_PRELUDE = `/** A quantity with its kind; build one with units.* (stored in SI). */
 export interface Measure { readonly kind: string; readonly value: number }
+export interface HandoffSnapshot { readonly modelId: string; readonly revision: number }
+export interface HandoffSourcePin { readonly underlayId: string; readonly digest: string; readonly locator: string }
+export interface HandoffSourceReceipt extends HandoffSourcePin { readonly status: "pinned" | "stale" | "missing" | "unverified"; readonly page?: number }
+export interface HandoffValue<K extends string = string> { readonly kind: K; readonly value: number; readonly unit: string }
+type AssemblyRole = "wall" | "roof" | "penetration" | "glazing" | "structural_protection" | "assembly_join";
+type FirePerformance =
+  | { readonly kind: "resistance"; readonly duration: Measure; readonly criteria: string }
+  | { readonly kind: "reaction_to_fire"; readonly classification: string; readonly system: string };
+type RecordedFirePerformance =
+  | { readonly kind: "resistance"; readonly duration: HandoffValue<"time">; readonly criteria: string }
+  | Extract<FirePerformance, { kind: "reaction_to_fire" }>;
+interface AssemblyFireEvidenceReference {
+  readonly source: HandoffSourcePin; readonly coverage: "assembly" | "product_only";
+  readonly assemblyReference: string; readonly performanceKind: FirePerformance["kind"];
+}
+export interface AssemblyFireEvidenceRow {
+  readonly id: string; readonly role: AssemblyRole; readonly participants: readonly string[];
+  readonly requirement?: { readonly performance: FirePerformance; readonly basis: HandoffSourcePin };
+  readonly declaration?: { readonly performance: FirePerformance; readonly assemblyReference: string };
+  readonly evidence?: readonly AssemblyFireEvidenceReference[];
+}
+export interface AssemblyFireEvidenceSpec { readonly expected?: HandoffSnapshot; readonly rows: readonly AssemblyFireEvidenceRow[] }
+export interface AssemblyFireEvidenceReport {
+  readonly schema: "assembly-fire-evidence/1"; readonly purpose: "evidence_review_only"; readonly snapshot: HandoffSnapshot;
+  readonly rows: readonly {
+    readonly id: string; readonly role: AssemblyRole;
+    readonly participants: readonly { readonly id: string; readonly kind: string | null;
+      readonly modeledResistance: { readonly duration: HandoffValue<"time">; readonly source: "instance" | "type"; readonly typeId?: string } | null }[];
+    readonly requirement: { readonly performance: RecordedFirePerformance | null; readonly basis: HandoffSourceReceipt } | null;
+    readonly declaration: { readonly performance: RecordedFirePerformance | null; readonly assemblyReference: string } | null;
+    readonly evidence: readonly (Omit<AssemblyFireEvidenceReference, "source"> & { readonly source: HandoffSourceReceipt })[];
+    readonly state: "unverified" | "ready_for_review"; readonly unresolved: readonly string[];
+  }[];
+}
 export interface PlanPoint { readonly x: Measure; readonly y: Measure }
 export interface FloorRoomCoverageExclusion { readonly roomId: string; readonly code: "missing" | "unsupported" | "open" | "other_level" | "outside"; readonly reason: string }
 export interface FloorRoomCoverageRegion { readonly min: PlanPoint; readonly max: PlanPoint; readonly area: Measure; readonly roomIds: readonly string[] }

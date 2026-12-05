@@ -1657,6 +1657,13 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
     topics: ["refresh symbols", "upgrade part types", "built-in symbols", "annotative symbols", "stale symbols", "refreshBuiltins"],
   },
   {
+    name: "checks.assemblyFireEvidence",
+    summary: "Review saved assembly fire requirements, declared performances and their evidence pins separately. Select modeled members and include their types and source underlays in reads. No rating or approval is inferred.",
+    signature: "assemblyFireEvidence(ctx: ScriptContext, spec: AssemblyFireEvidenceSpec): AssemblyFireEvidenceReport",
+    example: layout(`    const source = { underlayId: "design-basis", digest: "sha256:" + "1".repeat(64), locator: "Page 1, W1" };\n    const report = checks.assemblyFireEvidence(ctx, { rows: [{ id: "W1", role: "wall", participants: ["wall-1"], requirement: { performance: { kind: "resistance", duration: units.of("time", 60, "min"), criteria: "Example test method" }, basis: source } }] });\n    ctx.report("Assembly evidence", report);`, '{ ids: ["wall-1", "design-basis"] }'),
+    topics: ["fire resistance", "assembly evidence", "reaction to fire", "fire separation", "missing evidence"],
+  },
+  {
     name: "checks.clashes",
     summary: "Configurable coordination & clash check on the model as the script has it so far: filter by clash types (hard, self, soft, clearance, dedicated_space, ceiling, placement, connectors, junctions), minSeverity, level, ids, tolerances and maxFindings. The junctions filter reports missing named roofs and uncovered wall spans.",
     signature:

@@ -4,6 +4,31 @@
 
 Copy and adapt a script to build, export or check a model.
 
+## Fire evidence
+
+Lists assembly requirements and missing evidence for a synthetic wall and join.
+
+Run it: `npm run example -- fire-evidence --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/fire-evidence.ts`](../../packages/bim-script/examples/fire-evidence.ts).
+
+```ts
+/** Read a Showcase wall and roof. The demonstration requirement page is intentionally unavailable. */
+import { checks, defineScript, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { ids: ["w-l2-para-e", "roof-east-flat", "fire-basis-page"] },
+  parameters: {},
+  run(ctx) {
+    const basis = { underlayId: "fire-basis-page", digest: "sha256:" + "1".repeat(64), locator: "Demo requirement W-1" };
+    ctx.report("Fire evidence and missing references", checks.assemblyFireEvidence(ctx, { rows: [
+      { id: "W-1", role: "wall", participants: ["w-l2-para-e"],
+        requirement: { performance: { kind: "resistance", duration: units.of("time", 60, "min"), criteria: "Example test method" }, basis } },
+      { id: "W-R1", role: "assembly_join", participants: ["w-l2-para-e", "roof-east-flat"] },
+    ] }));
+  },
+});
+```
+
 ## Quantity handoff with PDF reference evidence
 
 A model wall, a takeoff schedule and count, length and area from a synthetic calibrated PDF page. The length is reviewed and the other measurements stay pending.
@@ -2337,7 +2362,7 @@ export default defineScript({
   run(ctx) {
     const l1 = ctx.model.levels()[0]?.id ?? building.level(ctx, { id: "L1", name: "Level 1", elevation: ft(0) });
     const l2 =
-      ctx.model.levels().find((l) => l.name === "Level 2")?.id ??
+      ctx.model.levels().find((l) => l.kind === "level" && l.name === "Level 2")?.id ??
       building.level(ctx, { id: "L2", name: "Level 2", elevation: ft(12) });
 
     // 1. Place a roof that stops 8 ft short of the wall's west end, and bind the wall's top to it.
