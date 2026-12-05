@@ -1,6 +1,9 @@
 import { hostVoidRow } from "../hosting/contract";
 import { hostLineOf } from "../hosting/rows";
+import { elementClass } from "../categories/element";
 import { wallBaseAtMm } from "../placement/surface-bind";
+import { withModelStatePacks } from "../packs/scope";
+import { activeClassRegistry } from "../registry";
 import type { FieldDef } from "../registry/types";
 import { elementLevel } from "../surfaces/faces";
 import type { BimElement, ModelState, Opening } from "../types";
@@ -67,6 +70,76 @@ export function openingFieldProbes(product: ImportProduct): ImportFieldProbe[] {
   ];
 }
 
+type ProductFieldProbe = Extract<ImportFieldProbe, { kind: "product-class" | "product-storey" | "product-flag" | "slab-bottom" | "slab-depth" }>;
+export const isProductFieldProbe = (probe: ImportFieldProbe): probe is ProductFieldProbe =>
+  probe.kind === "product-class" || probe.kind === "product-storey" || probe.kind === "product-flag" || probe.kind === "slab-bottom" || probe.kind === "slab-depth";
+
+/** Probe explicit source fields independently of the import rule's placement and class choices. */
+export function productFieldProbes(product: ImportProduct, kind: string, fields: readonly FieldDef[], referenceId: string): ProductFieldProbe[] {
+  const out: ProductFieldProbe[] = [
+    { kind: "product-class", label: "IFC class mapping", sourceField: "Entity named by the source object. Compared to the landed class's registered IFC mapping, not a second export.", sourceValue: ifcEntityValue(product.entity) },
+    { kind: "product-storey", label: "Building storey", sourceField: "Storey GlobalId from one direct IFC containment relationship",
+      sourceValue: globalIdValue(product.verifiedStoreyId), referenceId },
+  ];
+  if (kind === "slab") {
+    const [extrusion] = product.geometry.extrusions;
+    const prism = product.measuredSlabBody && extrusion && !extrusion.circle && !extrusion.outerBound && (product.openings ?? 0) === 0 &&
+      Math.hypot(extrusion.along.x, extrusion.along.y) <= 1e-6 && extrusion.base.every((p) => Math.abs(p.z - (extrusion.base[0]?.z ?? NaN)) <= 1e-6)
+      ? verticalPrism(product.geometry) : null;
+    out.push(
+      { kind: "slab-bottom", label: "Slab bottom elevation", sourceField: "Bottom of one directly read slab prism in the proposal frame", sourceValue: prism ? finiteLengthValue(prism.bottom) : null },
+      { kind: "slab-depth", label: "Slab thickness", sourceField: "Depth of one directly read upright slab prism", sourceValue: prism ? finiteLengthValue(prism.top - prism.bottom) : null },
+    );
+  }
+  if (kind !== "wall") for (const field of fields) {
+    if (out.filter((p) => p.kind === "product-flag").length >= 2) break;
+    if (field.binding !== "instance" || field.valueType !== "boolean" || !field.key || !field.ifc || !("pset" in field.ifc)) continue;
+    const { pset, property } = field.ifc;
+    const group = product.properties[pset];
+    if (!group || !Object.hasOwn(group, property)) continue;
+    const value = group[property];
+    out.push({ kind: "product-flag", key: field.key, label: evidenceText(field.label, 120), sourceField: evidenceText(`${pset}.${property}`, 160),
+      sourceValue: typeof value === "boolean" ? { kind: "boolean", value } : null });
+  }
+  return out;
+}
+
+export function checkImportProductFields(probes: readonly ProductFieldProbe[], landed: BimElement | undefined, model: ModelState): ImportFieldCheck[] | undefined {
+  if (!landed || !probes.length) return undefined;
+  return withModelStatePacks(model, () => probes.map((probe) => {
+    const { label, sourceField, sourceValue } = probe;
+    let branchValue: ImportFieldValue | null = null;
+    if (probe.kind === "product-class") {
+      const classId = elementClass(model.elements, landed);
+      branchValue = ifcEntityValue(classId ? activeClassRegistry().getClass(classId)?.ifc?.entity : undefined);
+    } else if (probe.kind === "product-storey") {
+      const level = elementLevel(model.elements, landed);
+      // Matching a level by name or height did not preserve the source identity by itself.
+      const source = level?.source;
+      branchValue = globalIdValue(level?.linkedStoreys?.[probe.referenceId] ?? (source?.referenceId === probe.referenceId ? source.storeyId : undefined));
+    } else if (probe.kind === "slab-depth" && landed.kind === "slab") {
+      branchValue = finiteLengthValue(landed.thickness);
+    } else if (probe.kind === "slab-bottom" && landed.kind === "slab") {
+      const level = elementLevel(model.elements, landed);
+      branchValue = level ? finiteLengthValue(level.elevationMm - landed.thickness) : null;
+    } else if (probe.kind === "product-flag" && "values" in landed) {
+      const values = landed.values;
+      const value: unknown = values && Object.getOwnPropertyDescriptor(values, probe.key)?.value;
+      branchValue = typeof value === "boolean" ? { kind: "boolean", value } : null;
+    }
+    return { label, sourceField, sourceValue, branchValue, outcome: outcomeOf(sourceValue, branchValue) };
+  }));
+}
+
+function ifcEntityValue(value: string | undefined): ImportFieldValue | null {
+  return value && /^Ifc[A-Za-z0-9]+$/i.test(value) && value.length <= 96 ? { kind: "ifc-entity", value } : null;
+}
+
+function outcomeOf(source: ImportFieldValue | null, branch: ImportFieldValue | null): ImportFieldCheck["outcome"] {
+  return source === null ? "unread" : branch === null ? "not-carried"
+    : source.kind === branch.kind && source.value === branch.value ? "preserved" : "changed";
+}
+
 /** Compare to the actual landed record. Missing or later-deleted records produce no conclusion. */
 export function checkImportFields(probes: readonly ImportFieldProbe[], landed: BimElement | undefined, elements?: ModelState["elements"]): ImportFieldCheck[] | undefined {
   if (!landed || (landed.kind !== "wall" && landed.kind !== "opening")) return undefined;
@@ -90,9 +163,7 @@ export function checkImportFields(probes: readonly ImportFieldProbe[], landed: B
         ? globalIdValue(host.provenance.ifcGlobalId)
         : null;
     } else return [];
-    const outcome = sourceValue === null ? "unread"
-      : branchValue === null ? "not-carried"
-      : sourceValue.kind === branchValue.kind && sourceValue.value === branchValue.value ? "preserved" : "changed";
+    const outcome = outcomeOf(sourceValue, branchValue);
     return [{ label, sourceField, sourceValue, branchValue, outcome }];
   });
   return verified.length > 0 ? verified : undefined;

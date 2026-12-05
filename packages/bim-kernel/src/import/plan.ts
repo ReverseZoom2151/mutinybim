@@ -14,7 +14,7 @@ import { closeLinks } from "./links";
 import { importElementId, importedPartPortId, importedUnnamedValues } from "./rules";
 import { unnamedValuesNote } from "./values";
 import { evidenceText, IMPORT_OBJECT_EVIDENCE_PER_OUTCOME, recordImportObjectEvidence } from "./object-evidence";
-import { openingFieldProbes, wallFieldProbes } from "./field-evidence";
+import { openingFieldProbes, productFieldProbes, wallFieldProbes } from "./field-evidence";
 import type { IfcImportPlan, IfcImportReport, ImportClassLine, ImportFieldProbe, ImportGroup, ImportJoin, ImportObjectEvidenceRow, ImportPort, ImportProduct, ImportSource } from "./types";
 
 /**
@@ -323,10 +323,11 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
     if (own && convertedRows && convertedRows.length < IMPORT_OBJECT_EVIDENCE_PER_OUTCOME) {
       recordImportObjectEvidence(convertedRows, product, { outcome: "converted", elementId: own.id, classLabel: evidenceText(landed.label, 120) });
       if (fieldProbes && convertedRows[convertedRows.length - 1]?.elementId === own.id) {
-        const probes = choice.rule.id === "kernel.wall" && own.kind === "wall" ? wallFieldProbes(product, withPackParameters(registry).fieldsFor(cls.id))
+        const fields = withPackParameters(registry);
+        const probes = choice.rule.id === "kernel.wall" && own.kind === "wall" ? wallFieldProbes(product, fields.fieldsFor(cls.id))
           : choice.rule.id === "kernel.opening" && own.kind === "opening" ? openingFieldProbes(product)
           : [];
-        if (probes.length > 0) fieldProbes.set(own.id, probes);
+        fieldProbes.set(own.id, [...probes, ...productFieldProbes(product, own.kind, fields.fieldsFor(landed.id), opts.referenceId)]);
       }
     }
     if (!own && linkedRows) linkedEvidence(product, "its conversion did not create an editable element");

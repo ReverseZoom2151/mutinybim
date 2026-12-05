@@ -79,6 +79,56 @@ describe("i9-import-on-branch", () => {
     expect(result.branch).toMatchObject({ baseModelId: "site-1", name: "Proposal: Main St shell", createdBy: rao.id, state: "open" });
   });
 
+  it("compares actual landed classes, explicit storey identity and independently drawn slab bottoms", async () => {
+    const t = IfcText.start();
+    const ground = t.storey("Level 1", 0), upper = t.storey("Upper floor", 3000);
+    const slabBody = t.body([t.extrude(t.polygon([[0, 0], [3000, 0], [3000, 2000], [0, 2000]]), 200)]);
+    t.product("Upper floor", "IFCSLAB", "Shifted body", [100, 200, -75], slabBody, ".FLOOR.");
+    t.product("Upper floor", "IFCSLAB", "Aligned body", [4500, 200, -200], slabBody, ".FLOOR.");
+    const ambiguous = t.product("Upper floor", "IFCSLAB", "Ambiguous containment", [9000, 0, -200], slabBody, ".FLOOR.");
+    t.add("IFCRELCONTAINEDINSPATIALSTRUCTURE", `${t.guid()},$,$,$,(#${ambiguous}),#${ground}`);
+    t.product("Level 1", "IFCSLAB", "Existing storey", [0, 0, -200], slabBody, ".FLOOR.");
+    t.product("Upper floor", "IFCSLAB", "Unattested body", [0, 4000, -200], t.body([t.extrude(t.rect(1800, 2000), 200)], "Model"), ".FLOOR.");
+    t.product("Upper floor", "IFCCOLUMN", "Column", [0, 3000, 0], t.body([t.extrude(t.rect(400, 400), 3000)]), ".COLUMN.");
+    const text = t.text();
+    const step = readStep(text);
+    const upperGuid = step.entities.get(upper)?.args[0];
+    const groundGuid = step.entities.get(ground)?.args[0];
+    if (upperGuid?.kind !== "string" || groundGuid?.kind !== "string") throw new Error("Expected storey IDs in the independent fixture.");
+    const host = await InMemoryBranchHost.start(main());
+    const before = await host.main.store.head();
+    const result = await landImportOnBranch(depsFor(host), { main: before,
+      source: readIfcSource(text, { sourceId: "receipt-source", label: "Synthetic exchange", disciplines: ["architecture", "structure"], collectObjectEvidence: true }),
+      referenceId: "synthetic-exchange", sourceKey: "receipt", branchName: "Read-only proof of receipt", actor: rao });
+    if (result.status !== "done") throw new Error(`expected a landed branch, got ${result.status}`);
+    const head = await (await host.open(result.branch.modelId))?.store.head();
+    const rows = new Map(result.report.objectEvidence?.rows.map((entry) => [entry.name, entry]));
+    const get = (name: string) => {
+      const row = rows.get(name);
+      expect(row?.outcome).toBe("converted");
+      if (row?.outcome !== "converted") throw new Error(`No converted row for ${name}.`);
+      return row;
+    };
+    const length = (value: number) => ({ kind: "length", unit: "mm", value });
+    const global = (value: string) => ({ kind: "global-id", value });
+    const ifc = (value: string) => ({ kind: "ifc-entity", value });
+    const checks = (name: string) => Object.fromEntries(get(name).productChecks?.map(({ label, outcome, sourceValue, branchValue }) => [label, { outcome, sourceValue, branchValue }]) ?? []);
+    const movedSlab = get("Shifted body");
+    expect(head?.elements[movedSlab.elementId]).toMatchObject({ kind: "slab", thickness: 200 });
+    expect(checks("Shifted body")).toEqual({
+      "IFC class mapping": { outcome: "preserved", sourceValue: ifc("IfcSlab"), branchValue: ifc("IfcSlab") },
+      "Building storey": { outcome: "preserved", sourceValue: global(upperGuid.value), branchValue: global(upperGuid.value) },
+      "Slab bottom elevation": { outcome: "changed", sourceValue: length(2925), branchValue: length(2800) },
+      "Slab thickness": { outcome: "preserved", sourceValue: length(200), branchValue: length(200) },
+    });
+    expect(checks("Aligned body")["Slab bottom elevation"]).toEqual({ outcome: "preserved", sourceValue: length(2800), branchValue: length(2800) });
+    expect(checks("Ambiguous containment")["Building storey"]).toEqual({ outcome: "unread", sourceValue: null, branchValue: global(upperGuid.value) });
+    expect(checks("Existing storey")["Building storey"]).toEqual({ outcome: "not-carried", sourceValue: global(groundGuid.value), branchValue: null });
+    expect(checks("Unattested body")["Slab bottom elevation"]).toEqual({ outcome: "unread", sourceValue: null, branchValue: length(2800) });
+    expect(checks("Column")["IFC class mapping"]).toEqual({ outcome: "preserved", sourceValue: ifc("IfcColumn"), branchValue: ifc("IfcColumn") });
+    expect(await host.main.store.head()).toEqual(before);
+  });
+
   it("Cancel between chunks closes the half-made branch and leaves Main alone", async () => {
     const host = await InMemoryBranchHost.start(main());
     const before = await host.main.store.head();
@@ -289,6 +339,9 @@ describe("i9 import service", () => {
     const done = await service.progress(runId, { userId: rao.id });
     expect(done).toMatchObject({ status: "done", landed: 9, report: { converted: 8 } });
     expect(done?.report?.objectEvidence?.rows.length).toBe(10);
+    expect(done?.report?.objectEvidence?.rows.find((row) => row.name === "Floor")).toMatchObject({
+      productChecks: expect.arrayContaining([expect.objectContaining({ label: "Slab bottom elevation", outcome: "preserved" })]),
+    });
     expect(await service.progress(runId, { userId: "user-other" })).toBeNull();
     expect(done?.branch?.modelId).toMatch(/^site-1~/);
     expect(runs.rows.get(runId)).toMatchObject({ status: "done", branchModelId: done?.branch?.modelId });

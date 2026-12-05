@@ -161,6 +161,8 @@ export interface ImportProduct {
   readonly tag: string | null;
   /** The storey it sits in (its `sourceId`). */
   readonly storeyId: string | null;
+  /** Object evidence only. A single explicit, unambiguous product-to-storey containment. */
+  readonly verifiedStoreyId?: string;
   /** The storey its top is tied to, when the file states a tie separately from its base storey. */
   readonly topStoreyId?: string;
   /** Its type object (`sourceId`) and that type's name. */
@@ -174,6 +176,8 @@ export interface ImportProduct {
   readonly measuredOpeningPlacement?: true;
   /** Object evidence only. The reader verified a single direct rectangle extrusion, including its body and profile frames. */
   readonly measuredOpeningBody?: true;
+  /** Object evidence only. A slab's world placement and direct straight-edged prismatic body were read without fallback. */
+  readonly measuredSlabBody?: true;
   /** How many openings the file cuts through it as separate elements (not as holes in its own outline). Absent: none. */
   readonly openings?: number;
   /** Groups it is assigned to (distribution systems), by `sourceId`. */
@@ -319,7 +323,8 @@ export type ImportFieldValue =
   | { readonly kind: "length"; readonly value: number; readonly unit: Extract<UnitFor<"length">, "mm"> }
   | { readonly kind: "angle"; readonly value: number; readonly unit: Extract<UnitFor<"angle">, "deg"> }
   | { readonly kind: "boolean"; readonly value: boolean }
-  | { readonly kind: "global-id"; readonly value: string };
+  | { readonly kind: "global-id"; readonly value: string }
+  | { readonly kind: "ifc-entity"; readonly value: string };
 export interface ImportFieldCheck {
   readonly label: string;
   readonly sourceField: string;
@@ -336,6 +341,10 @@ export type ImportFieldProbe = Pick<ImportFieldCheck, "label" | "sourceField" | 
     | { readonly kind: "opening-centre"; readonly axis: "x" | "y" }
     | { readonly kind: "opening-bottom" }
     | { readonly kind: "opening-width-axis" }
+    | { readonly kind: "product-class" }
+    | { readonly kind: "product-storey"; readonly referenceId: string }
+    | { readonly kind: "slab-bottom" | "slab-depth" }
+    | { readonly kind: "product-flag"; readonly key: string }
   );
 
 export type ImportObjectEvidenceRow = ImportUnreadableObject | (ImportObjectIdentity & (
@@ -346,6 +355,8 @@ export type ImportObjectEvidenceRow = ImportUnreadableObject | (ImportObjectIden
     readonly fieldChecks?: readonly ImportFieldCheck[];
     /** Separate from the original field checks so older report consumers may ignore angle values. */
     readonly openingGeometryChecks?: readonly ImportFieldCheck[];
+    /** Cross-class comparisons. Older readers can ignore this additive group. */
+    readonly productChecks?: readonly ImportFieldCheck[];
   }
   | { readonly outcome: "linked"; readonly reason: string }
 ));

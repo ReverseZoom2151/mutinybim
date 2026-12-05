@@ -103,3 +103,19 @@ it.each(['light', 'dark'] as const)('shows separate relationship, coordinates an
   expect(screen.getByRole('row', { name: /Bottom elevation.*75 mm.*0 mm.*Changed/ })).toBeVisible()
   expect(screen.getByRole('row', { name: /Width axis in plan.*45°.*0°.*Changed/ })).toBeVisible()
 })
+
+it.each(['light', 'dark'] as const)('shows class, placement and storey evidence independently in %s', (colorScheme) => {
+  const productChecks = [
+    { label: 'IFC class mapping', sourceField: 'Source entity and native class mapping', outcome: 'preserved', sourceValue: { kind: 'ifc-entity', value: 'IfcSlab' }, branchValue: { kind: 'ifc-entity', value: 'IfcSlab' } },
+    { label: 'Slab bottom elevation', sourceField: 'Bottom of the source prism', outcome: 'changed', sourceValue: { kind: 'length', unit: 'mm', value: 2925 }, branchValue: { kind: 'length', unit: 'mm', value: 2800 } },
+    { label: 'Building storey', sourceField: 'One direct containment', outcome: 'not-carried', sourceValue: { kind: 'global-id', value: rows[1].sourceId }, branchValue: null },
+  ]
+  render(<MutinyThemeProvider colorScheme={colorScheme}>
+    <ImportReport report={importReportSchema.parse({ ...summary, objectEvidence: { rows: [{ ...rows[0], entity: 'IfcSlab', productChecks }], total: 1 } })} />
+  </MutinyThemeProvider>)
+  fireEvent.click(screen.getByRole('button', { name: 'Inspect IFC objects' }))
+  fireEvent.click(screen.getByRole('button', { name: `${rows[0].sourceId} Converted` }))
+  expect(screen.getByRole('row', { name: /IFC class mapping.*IfcSlab.*IfcSlab.*Preserved/ })).toBeVisible()
+  expect(screen.getByRole('row', { name: /Slab bottom elevation.*2925 mm.*2800 mm.*Changed/ })).toBeVisible()
+  expect(screen.getByRole('row', { name: /Building storey.*Not stored.*Not carried/ })).toBeVisible()
+})

@@ -8,14 +8,14 @@ const PAGE_SIZE = 8
 const OUTCOME = { converted: 'Converted', linked: 'Still linked', unreadable: 'Unreadable' } as const
 type EvidenceRow = ImportObjectEvidenceView['rows'][number]
 type ConvertedRow = Extract<EvidenceRow, { outcome: 'converted' }>
-type FieldCheck = NonNullable<ConvertedRow['fieldChecks'] | ConvertedRow['openingGeometryChecks']>[number]
+type FieldCheck = NonNullable<ConvertedRow['fieldChecks'] | ConvertedRow['openingGeometryChecks'] | ConvertedRow['productChecks']>[number]
 const FIELD_OUTCOME = { preserved: 'Preserved', changed: 'Changed', unread: 'Unread', 'not-carried': 'Not carried' } as const
 const formatNumber = new Intl.NumberFormat(undefined, { maximumFractionDigits: 6, useGrouping: false })
 
 function fieldValue(value: FieldCheck['sourceValue'], whenMissing: string): string {
   if (value === null) return whenMissing
   if (value.kind === 'boolean') return value.value ? 'Yes' : 'No'
-  if (value.kind === 'global-id') return value.value
+  if (value.kind === 'global-id' || value.kind === 'ifc-entity') return value.value
   if (value.kind === 'angle') return `${formatNumber.format(value.value)}°`
   return `${formatNumber.format(value.value)} ${value.unit}`
 }
@@ -130,7 +130,7 @@ export function ImportObjectEvidence({ evidence }: { readonly evidence: ImportOb
                   </>
                 ) : <><dt>Reason</dt><dd>{selected.reason}</dd></>}
               </dl>
-              {selected.outcome === 'converted' && <FieldChecks fields={[...(selected.fieldChecks ?? []), ...(selected.openingGeometryChecks ?? [])]} />}
+              {selected.outcome === 'converted' && <FieldChecks fields={[...(selected.fieldChecks ?? []), ...(selected.openingGeometryChecks ?? []), ...(selected.productChecks ?? [])]} />}
             </div>
           )}
         </div>

@@ -61,10 +61,18 @@ const openingGeometryCheckSchema = fieldCheckSchema.extend({
   sourceValue: openingGeometryValueSchema.nullable(),
   branchValue: openingGeometryValueSchema.nullable(),
 })
+const productFieldValueSchema = z.discriminatedUnion("kind", [
+  ...fieldValueSchema.options,
+  z.object({ kind: z.literal("ifc-entity"), value: z.string().regex(/^Ifc[A-Za-z0-9]+$/i).max(96) }),
+])
+const productFieldCheckSchema = fieldCheckSchema.extend({
+  sourceValue: productFieldValueSchema.nullable(), branchValue: productFieldValueSchema.nullable(),
+})
 const objectEvidenceRowSchema = z.discriminatedUnion("outcome", [
   z.object({
     ...objectIdentity, outcome: z.literal("converted"), elementId: z.string(), classLabel: z.string(),
     fieldChecks: z.array(fieldCheckSchema).optional(), openingGeometryChecks: z.array(openingGeometryCheckSchema).optional(),
+    productChecks: z.array(productFieldCheckSchema).optional(),
   }),
   z.object({ ...objectIdentity, outcome: z.literal("linked"), reason: z.string() }),
   z.object({ ...objectIdentity, outcome: z.literal("unreadable"), reason: z.string() }),
