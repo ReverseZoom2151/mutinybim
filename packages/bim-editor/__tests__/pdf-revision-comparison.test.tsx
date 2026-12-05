@@ -1,9 +1,10 @@
 /** @jest-environment jsdom */
-import { fireEvent, render, screen, within } from '@testing-library/react'
-import { asElementId, type DrawingUnderlay, type ReferenceMeasurement } from '@permitzip/bim-kernel'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { asElementId, asRevision, DEFAULT_SETTINGS, type DrawingUnderlay, type ModelState, type ReferenceMeasurement } from '@permitzip/bim-kernel'
 import type { EditorUnderlaysPort } from '@permitzip/bim-editor-host'
 import { MutinyThemeProvider } from '@permitzip/bim-ui'
 import { PdfRevisionComparison } from '../src/editor/spaces/PdfRevisionComparison'
+import type { PdfCarryForwardContext } from '../src/editor/spaces/ReviewedPdfCarryForward'
 import { EditorHostProvider } from '../src/host'
 import { createLocalEditorHost, jsonAnswer } from '../src/host/local'
 
@@ -31,12 +32,13 @@ beforeEach(() => {
 })
 afterAll(() => { globalThis.fetch = previousFetch })
 
-function show(theme: 'light' | 'dark', changedEarlier?: 'before' | 'during', referenceMeasurements = drawing.referenceMeasurements) {
+function show(theme: 'light' | 'dark', changedEarlier?: 'before' | 'during' | 'on-approval', referenceMeasurements = drawing.referenceMeasurements, carry?: PdfCarryForwardContext, whenReverifying?: () => void) {
   let earlierReads = 0
   const pageInfo = jest.fn(async ({ fileId, page }: Parameters<EditorUnderlaysPort['pageInfo']>[0]) => {
     const source = fileId === earlier.ref ? earlier : later
-    if (fileId === earlier.ref) earlierReads++
-    const changed = fileId === earlier.ref && (changedEarlier === 'before' || (changedEarlier === 'during' && earlierReads > 1))
+    if (fileId === earlier.ref && ++earlierReads === 3) whenReverifying?.()
+    const changed = fileId === earlier.ref && (changedEarlier === 'before' || (changedEarlier === 'during' && earlierReads > 1) ||
+      (changedEarlier === 'on-approval' && earlierReads > 2))
     return jsonAnswer({ fileId, name: source.name, page, pageCount: 2, format: 'pdf', width: 120, height: 100, imageUrl: `/${fileId}.png`, lineworkUrl: null,
       sourceDigest: changed ? later.sourceDigest : source.sourceDigest })
   })
@@ -44,7 +46,7 @@ function show(theme: 'light' | 'dark', changedEarlier?: 'before' | 'during', ref
     pageInfo, candidates: async () => jsonAnswer({ files: [] }), linework: async () => jsonAnswer({ segments: [] }),
   } })
   render(<MutinyThemeProvider colorScheme={theme} data-testid="alignment-theme"><EditorHostProvider host={host}>
-    <PdfRevisionComparison projectId="demo" underlays={[{ ...drawing, referenceMeasurements }]} />
+    <PdfRevisionComparison projectId="demo" underlays={[{ ...drawing, referenceMeasurements, ...(carry ? { calibration: history.calibration } : {}) }]} carry={carry} />
   </EditorHostProvider></MutinyThemeProvider>)
   return pageInfo
 }
@@ -60,6 +62,66 @@ function anchor(side: 'Earlier' | 'Later', x: string, y: string) {
   fireEvent.change(screen.getByLabelText(`${side} anchor y`), { target: { value: y } })
   fireEvent.click(screen.getByRole('button', { name: `Add ${side.toLowerCase()} anchor` }))
 }
+
+const area: ReferenceMeasurement = {
+  ...history, id: 'floor', label: 'Reviewed floor', kind: 'area', quantity: { kind: 'area', value: 1.25 },
+  points: [{ x: 30, y: 50 }, { x: 30, y: 70 }, { x: 5, y: 70 }, { x: 5, y: 50 }],
+}
+
+async function previewCarry(theme: 'light' | 'dark', invalid?: 'digest' | 'revision' | 'revision while verifying') {
+  let saved: ModelState = { modelId: 'demo', revision: asRevision(12), settings: DEFAULT_SETTINGS, connections: [],
+    elements: { u: { ...drawing, calibration: history.calibration, referenceMeasurements: [area] } } }
+  const submit = jest.fn(() => null)
+  const moveHead = () => { saved = { ...saved, revision: asRevision(13) } }
+  const pageInfo = show(theme, invalid === 'digest' ? 'on-approval' : undefined, [area], {
+    submit, editBlocked: null, readConfirmed: () => saved,
+  }, invalid === 'revision while verifying' ? moveHead : undefined)
+  expect(screen.getByTestId('alignment-theme')).toHaveAttribute('data-mutiny-scheme', theme)
+  choose('Earlier', earlier.sourceDigest)
+  choose('Later', later.sourceDigest)
+  await screen.findByRole('img', { name: 'Earlier verified PDF preview' })
+  anchor('Earlier', '30', '40'); anchor('Earlier', '30', '80')
+  anchor('Later', '10', '20'); anchor('Later', '50', '20')
+  fireEvent.click(screen.getByRole('button', { name: 'Use this alignment to review changes' }))
+  const impact = within(screen.getByRole('region', { name: 'Review measurement impact' }))
+  for (const [x, y] of [['80', '80'], ['90', '90']]) {
+    fireEvent.change(impact.getByLabelText('Change corner x'), { target: { value: x } })
+    fireEvent.change(impact.getByLabelText('Change corner y'), { target: { value: y } })
+    fireEvent.click(impact.getByRole('button', { name: 'Pick change corner' }))
+  }
+  expect(impact.getByText('No marked overlap · not cleared')).toBeInTheDocument()
+  const carry = within(screen.getByRole('region', { name: 'Review one area to carry forward' }))
+  fireEvent.change(carry.getByLabelText('Earlier area to carry'), { target: { value: JSON.stringify(['u', area.id]) } })
+  fireEvent.change(carry.getByLabelText('Later calibrated target'), { target: { value: 'u' } })
+  expect(carry.getByRole('button', { name: 'Preview carry-forward' })).toBeDisabled()
+  fireEvent.change(carry.getByLabelText('Why this area is still correct'), { target: { value: 'I checked the full floor outline.' } })
+  fireEvent.click(carry.getByRole('button', { name: 'Preview carry-forward' }))
+  expect(carry.getByRole('img', { name: 'Reviewed area on the later drawing' }).querySelector('polygon')).toHaveAttribute('points', '20,80 40,80 40,55 20,55')
+  expect(carry.getByText(/Earlier 1\.3.*Later 1\.3/)).toBeInTheDocument()
+  expect(submit).not.toHaveBeenCalled()
+  if (invalid === 'revision') moveHead()
+  fireEvent.click(carry.getByRole('button', { name: 'Confirm outline and record new accepted area' }))
+  return { carry, submit, pageInfo, saved }
+}
+
+it.each(['light', 'dark'] as const)('records only after explicit approval and two freshly verified drawing pins in %s', async (theme) => {
+  const { carry, submit, pageInfo, saved } = await previewCarry(theme)
+  await carry.findByText(/Reviewed area sent for saving/)
+  expect(submit).toHaveBeenCalledTimes(1)
+  expect(submit).toHaveBeenCalledWith(expect.objectContaining({
+    type: 'carry_forward_reference_area', expectedModelId: 'demo', expectedRevision: 12, fromMeasurementId: 'floor',
+    fromSource: expect.objectContaining({ ref: earlier.ref, page: earlier.page, sourceDigest: earlier.sourceDigest }),
+    toSource: expect.objectContaining({ ref: later.ref, page: later.page, sourceDigest: later.sourceDigest }),
+  }), 'Record reviewed PDF area')
+  for (const source of [earlier, later]) expect(pageInfo.mock.calls.filter(([input]) => input.fileId === source.ref)).toHaveLength(4)
+  expect((saved.elements.u as DrawingUnderlay).referenceMeasurements).toEqual([area])
+})
+
+it.each(['digest', 'revision', 'revision while verifying'] as const)('sends nothing if the %s changed after preview', async (invalid) => {
+  const { carry, submit } = await previewCarry('light', invalid)
+  await waitFor(() => expect(carry.getByText(/Nothing was sent/)).toBeInTheDocument())
+  expect(submit).not.toHaveBeenCalled()
+})
 
 it.each(['light', 'dark'] as const)('compares verified historical and current pages and exports the keyed anchors in %s', async (scheme) => {
   const pageInfo = show(scheme)

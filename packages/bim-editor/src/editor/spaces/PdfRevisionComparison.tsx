@@ -9,10 +9,13 @@ import { Alert, AlertDescription, AlertTitle } from '../../ui/alert'
 import { Button } from '../../ui/button'
 import { Input } from '../../ui/input'
 import { PdfRevisionImpact } from './PdfRevisionImpact'
+import { ReviewedPdfCarryForward, type PdfCarryForwardContext } from './ReviewedPdfCarryForward'
 import type { PdfChangeRegion, PdfImpactReview } from './pdf-revision-impact'
 import { alignPdfRevisionAnchors, onPdfPage, pdfRevisionSourceReceipt, pinnedPdfRevisions, readPinnedPdfRevision, revisionPairProblem, revisionSvgMatrix, type PinnedPdfRevision } from './pdf-revision-pair'
 
-export function PdfRevisionComparison({ projectId, underlays }: { readonly projectId: string; readonly underlays: readonly DrawingUnderlay[] }) {
+export function PdfRevisionComparison({ projectId, underlays, carry }: {
+  readonly projectId: string; readonly underlays: readonly DrawingUnderlay[]; readonly carry?: PdfCarryForwardContext
+}) {
   const choices = useMemo(() => pinnedPdfRevisions(underlays), [underlays])
   const [earlierKey, chooseEarlier] = useState('')
   const [laterKey, chooseLater] = useState('')
@@ -33,7 +36,7 @@ export function PdfRevisionComparison({ projectId, underlays }: { readonly proje
       </div>
       {problem && <p role="alert" className="text-sm text-destructive">{problem}</p>}
       {earlier && later && !problem && <ComparePair key={JSON.stringify([projectId, earlier.key, earlier.pageSize, later.key, later.pageSize])}
-        projectId={projectId} earlier={earlier} later={later} underlays={underlays} />}
+        projectId={projectId} earlier={earlier} later={later} underlays={underlays} carry={carry} />}
     </>}
   </section>
 }
@@ -42,9 +45,10 @@ type OpenPage = { readonly url: string; readonly pageSize: Vec2 }
 type Loaded = { readonly state: 'loading' } | { readonly state: 'unavailable'; readonly reason: string } |
   { readonly state: 'ready'; readonly earlier: OpenPage; readonly later: OpenPage }
 
-function ComparePair({ projectId, earlier, later, underlays }: {
+function ComparePair({ projectId, earlier, later, underlays, carry }: {
   readonly projectId: string; readonly earlier: PinnedPdfRevision; readonly later: PinnedPdfRevision
   readonly underlays: readonly DrawingUnderlay[]
+  readonly carry?: PdfCarryForwardContext
 }) {
   const port = useEditorHost().data.underlays
   const [loaded, setLoaded] = useState<Loaded>({ state: 'loading' })
@@ -129,7 +133,10 @@ function ComparePair({ projectId, earlier, later, underlays }: {
       <p className="text-xs text-muted-foreground">The overlay is clipped to the earlier page. Two matching anchors only guide inspection. They do not prove that the rest of the pages match.</p>
       <PdfRevisionImpact key={JSON.stringify([ea.anchors, la.anchors])} underlays={underlays} earlierKey={earlier.key} earlierSize={ea.pageSize}
         later={loaded.later} alignment={alignment} onImageError={() => failedImage('Later')}
-        onDownload={(regions, review) => download({ regions, review })} />
+        onDownload={(regions, review) => download({ regions, review })}
+        renderCarry={carry ? (regions, impact) => <ReviewedPdfCarryForward key={JSON.stringify(regions)}
+          projectId={projectId} underlays={underlays} earlier={{ ...earlier, pageSize: ea.pageSize }} later={{ ...later, ...loaded.later }}
+          earlierAnchors={earlierAnchors} laterAnchors={laterAnchors} regions={regions} impact={impact} context={carry} /> : undefined} />
     </>}
   </>
 }

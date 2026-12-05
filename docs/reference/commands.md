@@ -2,7 +2,7 @@
 
 # Edit commands (ctx.edit)
 
-Every single edit a script may send with `ctx.edit`, read from the kernel's own schemas and those of the add-ons in force: 219 commands. The kit functions build these for you; reach for a command directly only when no kit function fits.
+Every single edit a script may send with `ctx.edit`, read from the kernel's own schemas and those of the add-ons in force: 220 commands. The kit functions build these for you; reach for a command directly only when no kit function fits.
 
 | Command | From |
 | --- | --- |
@@ -21,6 +21,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 | [`attach_part_to_load_point`](#attach_part_to_load_point) | kernel |
 | [`auto_connect_runs`](#auto_connect_runs) | kernel |
 | [`calibrate_underlay`](#calibrate_underlay) | kernel |
+| [`carry_forward_reference_area`](#carry_forward_reference_area) | kernel |
 | [`change_elevation`](#change_elevation) | kernel |
 | [`civil.import_landxml_surfaces`](#civilimport_landxml_surfaces) | add-on |
 | [`clear_classification`](#clear_classification) | kernel |
@@ -346,6 +347,23 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - expectedDigest?: string
 - modelAt?: { x: number; y: number }
 - rotationDeg?: number
+
+## carry_forward_reference_area
+
+- expectedModelId: string
+- expectedRevision: number
+- fromUnderlayId: string
+- fromMeasurementId: string
+- fromSource: { provider: string; ref: string; page: number; sourceDigest: string }
+- underlayId: string
+- measurementId: string
+- toSource: { provider: string; ref: string; page: number; sourceDigest: string }
+- pageSize: { x: number; y: number }
+- expectedMmPerUnit: number
+- earlierAnchors: { x: number; y: number }[]
+- laterAnchors: { x: number; y: number }[]
+- changedRegions: { min: { x: number; y: number }; max: { x: number; y: number } }[]
+- note: string
 
 ## change_elevation
 

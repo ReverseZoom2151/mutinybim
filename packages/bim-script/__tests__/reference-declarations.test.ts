@@ -6,7 +6,7 @@
  */
 import { runInNewContext } from "node:vm";
 import ts from "typescript";
-import { DEFAULT_SETTINGS, type BimElement, type ModelState, type Revision } from "@permitzip/bim-kernel";
+import { asElementId, asRevision, DEFAULT_SETTINGS, type BimElement, type DrawingUnderlay, type ModelState, type ReferenceMeasurement, type Revision } from "@permitzip/bim-kernel";
 import * as kit from "@permitzip/bim-script";
 import { PROTOCOL_FEATURES, serverProtocol } from "@permitzip/bim-sync";
 
@@ -33,6 +33,24 @@ function head(): ModelState {
     connections: [],
     settings: DEFAULT_SETTINGS,
   };
+}
+
+/** The worked carry-forward is intentionally only usable on this matching saved evidence. */
+function carryHead(): ModelState {
+  const base = head();
+  const earlier = { format: "pdf", provider: "example.synthetic", ref: "floor-r1", name: "Synthetic original", page: 1, sourceDigest: "sha256:" + "1".repeat(64) } as const;
+  const later = { ...earlier, ref: "floor-r2", name: "Synthetic revision", sourceDigest: "sha256:" + "2".repeat(64) };
+  const calibration = { sourceOrigin: { x: 0, y: 0 }, modelOrigin: { x: 0, y: 0 }, mmPerUnit: 100, rotationDeg: 0, method: "two_points" } as const;
+  const prior: ReferenceMeasurement = {
+    id: "floor", label: "Floor", kind: "area", source: earlier, pageSize: { x: 120, y: 120 }, calibration,
+    points: [{ x: 30, y: 20 }, { x: 70, y: 20 }, { x: 70, y: 50 }, { x: 30, y: 50 }],
+    quantity: { kind: "area", value: 12 }, review: "accepted",
+  };
+  const oldDrawing: DrawingUnderlay = { id: asElementId("earlier-ref"), kind: "drawing_underlay", version: 1, authoredRev: {},
+    levelId: asElementId("L1"), source: earlier, calibration, referenceMeasurements: [prior] };
+  const newDrawing: DrawingUnderlay = { ...oldDrawing, id: asElementId("later-ref"), source: later, referenceMeasurements: [] };
+  return { ...base, modelId: "carry-demo", revision: asRevision(12),
+    elements: { ...base.elements, [oldDrawing.id]: oldDrawing, [newDrawing.id]: newDrawing } };
 }
 
 function scriptAsPlainCode(source: string): string {
@@ -91,12 +109,13 @@ describe("kit reference declarations and examples", () => {
   }, 120_000);
 
   it("every standalone example runs and passes checkScriptOutput with current protocol and record features", async () => {
-    const m = head();
+    const starter = head();
     // Include registered record gates as well as the protocol flags used by older examples.
     const features = [...new Set([...Object.values(PROTOCOL_FEATURES), ...serverProtocol().features])];
     const failures: { name: string; error: string }[] = [];
     for (const e of [...KIT_ENTRIES, ...KIT_RECIPES]) {
       if (NEEDS_MODEL_CONTENT.has(e.name) || ("needsModelContent" in e && e.needsModelContent)) continue;
+      const m = e.name === "documents.carryForwardReferenceArea" ? carryHead() : starter;
       try {
         const slot: { default?: kit.ScriptDefinition } = {};
         runInNewContext(scriptAsPlainCode(e.example), { __kit: kit, __exports: slot }, { filename: "script.ts" });

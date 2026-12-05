@@ -962,6 +962,25 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
     topics: ["PDF", "takeoff", "review reference measurement", "pending", "accepted", "omitted"],
   },
   {
+    name: "documents.carryForwardReferenceArea",
+    summary: "After a person compares two freshly verified original PDF pins and approves one unchanged simple outline, record the newly accepted area against the calibrated later page. Supply the saved model id and revision actually reviewed, both verified pins, two matching anchors per page, marked changes, and the person's reason. Do not fetch or guess evidence from a script. The source row and native model takeoff are unchanged.",
+    signature: "carryForwardReferenceArea(ctx: ScriptContext, input: { expectedModelId: string; expectedRevision: number; fromUnderlayId: string; fromMeasurementId: string; fromSource: { provider: string; ref: string; page: number; sourceDigest: string }; underlayId: string; measurementId?: string; toSource: { provider: string; ref: string; page: number; sourceDigest: string }; pageSize: { x: number; y: number }; expectedMmPerUnit: number; earlierAnchors: { x: number; y: number }[]; laterAnchors: { x: number; y: number }[]; changedRegions: { min: { x: number; y: number }; max: { x: number; y: number } }[]; note: string }): string",
+    example: layout(`    // Synthetic example of the inputs collected by a person on a saved model.
+    // On a real model use the exact confirmed revision and verified original PDF digests.
+    documents.carryForwardReferenceArea(ctx, {
+      expectedModelId: "carry-demo", expectedRevision: 12,
+      fromUnderlayId: "earlier-ref", fromMeasurementId: "floor", underlayId: "later-ref",
+      fromSource: { provider: "example.synthetic", ref: "floor-r1", page: 1, sourceDigest: "sha256:" + "1".repeat(64) },
+      toSource: { provider: "example.synthetic", ref: "floor-r2", page: 1, sourceDigest: "sha256:" + "2".repeat(64) },
+      pageSize: { x: 120, y: 120 }, expectedMmPerUnit: 100,
+      earlierAnchors: [{ x: 20, y: 10 }, { x: 60, y: 10 }],
+      laterAnchors: [{ x: 10, y: 10 }, { x: 50, y: 10 }],
+      changedRegions: [{ min: { x: 80, y: 80 }, max: { x: 90, y: 90 } }],
+      note: "I compared the full floor outline. Only the note in the northwest corner changed.",
+    });`, '{ ids: ["earlier-ref", "later-ref"] }'),
+    topics: ["PDF", "takeoff", "carry forward", "drawing revision", "review area"],
+  },
+  {
     name: "documents.tag",
     summary: "A tag on one element in a plan view (its mark, size or the right text for its kind), with a leader, optional segment attachment fraction (`anchorT`) / `anchorPoint` avoiding inline codes, and optional `showDetailRef` (`SEE DETAIL X/P-501`); returns the tag's id.",
     signature: "tag(ctx: ScriptContext, spec: { view: string; element: string; at: { x: Measure; y: Measure }; template?: TagTemplate; fields?: readonly string[]; leader?: boolean; leaderOverride?: boolean; elbow?: \"auto\" | { x: Measure; y: Measure }; anchorT?: number; anchorPoint?: { x: Measure; y: Measure }; showDetailRef?: boolean; detailViewId?: string; mask?: boolean; textSizeMm?: number; styleId?: string; id?: string }): string",
@@ -2005,6 +2024,20 @@ export const KIT_RECIPES: readonly KitRecipe[] = [
     ],
     uses: ["equipment.place", "ctx.propose", "ctx.acceptGhosts", "ctx.read", "ctx.editSteps", "documents.place"],
     topics: ["electrical panel", "panelboard", "panel schedule", "circuits", "circuit", "panel loads", "receptacles"],
+  },
+  {
+    name: "What is on each circuit of a panel",
+    task: "electrical",
+    example: layout(`    type Circuit = { id: string; description: string; source: { elementId: string; positions: number[] }; members: { elementId: string; connector: string }[] };\n    const panel = ctx.model.ofKind("part").find((p) => p.mark === "LP-1");\n    if (!panel) throw new Error("No panel LP-1 in this model.");\n    const circuits = (ctx.model.ofKind("service_link") as unknown as Circuit[]).filter((l) => l.source.elementId === panel.id);\n    const loads = ctx.read<{ connectedVa: number; links: readonly { linkId: string; inventory: { va: number } }[] }>("electrical.loads", { panel: "LP-1", nec_edition: "2023" });\n    ctx.report("LP-1 circuits", circuits.map((c) => ({ slots: c.source.positions.join(", "), description: c.description, devices: c.members.length, deviceIds: c.members.map((m) => m.elementId), connectedVa: Math.round(loads.links.find((x) => x.linkId === c.id)?.inventory.va ?? 0) })));\n    ctx.report("LP-1 connected load, VA", Math.round(loads.connectedVa));`, '{ levels: true, kinds: ["part", "service_link", "service_catalog"] }'),
+    needsModelContent: true,
+    summary: "A read-only script: the circuits a panel feeds, the devices on each (by id), and each circuit's connected load. Nothing changes.",
+    steps: [
+      "A circuit is a service link: source.elementId is the panel, source.positions its slots, members the devices it serves. Read them with reads: { kinds: [\"part\", \"service_link\", \"service_catalog\"] } and ctx.model.ofKind(\"service_link\") (include service_catalog so catalog-backed loads resolve).",
+      "ctx.read(\"electrical.loads\", { panel, nec_edition }) gives each circuit's connected load (links[].inventory.va) and the panel's (connectedVa).",
+      "ctx.report each answer; with no edits the run reports and changes nothing. Without a script, bim_model_summary lists the same circuits under serviceLinks and bim_query_elements reads one circuit's members.",
+    ],
+    uses: ["ctx.model", "ctx.read", "ctx.report"],
+    topics: ["circuits on a panel", "what is on a circuit", "devices on each circuit", "receptacles on each circuit", "circuit members", "list circuits", "connected load per circuit", "service link"],
   },
   {
     name: "Drains with slope",

@@ -159,6 +159,7 @@ export function ReferenceMeasurements({ projectId, underlay, submit, editBlocked
             {!editBlocked && status !== 'omitted' ? <Button variant="ghost" size="sm" onClick={() => void review(row.id, 'omitted')} disabled={!note.trim() || verifying}>Omit</Button> : null}
             {!editBlocked && status === 'omitted' ? <Button variant="ghost" size="sm" onClick={() => void review(row.id, 'pending')} disabled={!note.trim() || verifying}>Reopen</Button> : null}
             <span className="basis-full text-xs text-muted-foreground">{row.source.name} · page {row.source.page}{row.reviewNote ? ` · ${row.reviewNote}` : ''}</span>
+            {row.carriedFrom && <span className="basis-full break-all text-xs text-muted-foreground">Carried from {row.carriedFrom.source.name} · page {row.carriedFrom.source.page} · {row.carriedFrom.source.sourceDigest} · {row.carriedFrom.reviewReason}</span>}
           </li>
         })}
       </ul>

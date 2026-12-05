@@ -78,6 +78,18 @@ it('leaves unplaceable, out-of-page and unapproved evidence not checked', () => 
   ] })
 })
 
+it('does not judge a compound or deducted area by its primary outline alone', () => {
+  const area = row('area', 'area', [old(5, 5), old(10, 5), old(10, 10), old(5, 10)])
+  const withHole = { ...area, id: 'hole', deduction: { points: [] } }
+  const withRegions = { ...area, id: 'regions', compoundArea: { regions: [] } }
+  expect(reviewPdfRevisionImpact({ ...setup, underlays: [underlay([withHole, withRegions])] })).toMatchObject({
+    rows: [
+      { measurementId: 'hole', status: 'not-checked', reason: 'additional-outlines' },
+      { measurementId: 'regions', status: 'not-checked', reason: 'additional-outlines' },
+    ],
+  })
+})
+
 it('normalizes valid corner picks, rejects narrow or off-page picks, and discloses a partial scan', () => {
   expect(pdfChangeRegion(change.max, change.min, page)).toEqual(change)
   expect(pdfChangeRegion({ x: -1, y: 10 }, change.max, page)).toBeUndefined()

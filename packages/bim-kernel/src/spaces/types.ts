@@ -208,6 +208,32 @@ export interface UnderlaySource {
 export type ReferenceMeasurementKind = "count" | "length" | "area";
 export type ReferenceMeasurementReview = "pending" | "accepted" | "omitted";
 
+/** A reviewer-marked rectangle in the later PDF page's coordinates. */
+export interface PdfChangeRegion { readonly min: Vec2; readonly max: Vec2 }
+
+export interface ReferencePdfSourcePin {
+  readonly provider: string;
+  readonly ref: string;
+  readonly page: number;
+  readonly sourceDigest: string;
+}
+
+/** Evidence of a new, explicit review. Never an automatic acceptance inferred from unmarked space. */
+export interface ReferenceCarryForwardReceipt {
+  readonly method: "rigid-two-anchor/v1";
+  readonly modelRevision: number;
+  readonly underlayId: string;
+  readonly measurementId: string;
+  readonly source: ReferenceMeasurement["source"];
+  readonly pageSize: Vec2;
+  readonly earlierAnchors: readonly Vec2[];
+  readonly laterAnchors: readonly Vec2[];
+  readonly changedRegions: readonly PdfChangeRegion[];
+  readonly marginPt: number;
+  readonly reviewReason: string;
+  readonly previousQuantity: import("@permitzip/bim-units").Measure;
+}
+
 /** Separate evidence, not native model quantities. Page coordinates are points with y up. */
 export interface ReferenceMeasurement {
   readonly id: string;
@@ -220,6 +246,7 @@ export interface ReferenceMeasurement {
   readonly quantity: import("@permitzip/bim-units").Measure;
   readonly review: ReferenceMeasurementReview;
   readonly reviewNote?: string;
+  readonly carriedFrom?: ReferenceCarryForwardReceipt;
 }
 
 export interface UnderlayCalibration {

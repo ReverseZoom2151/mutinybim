@@ -1,6 +1,6 @@
 'use client'
 
-import { useMemo, useState, type MouseEvent } from 'react'
+import { useMemo, useState, type MouseEvent, type ReactNode } from 'react'
 import type { DrawingUnderlay, Vec2 } from '@permitzip/bim-kernel'
 import { normalizedToSource } from '../../contracts/bim/underlays/formats'
 import { Badge } from '../../ui/badge'
@@ -17,6 +17,7 @@ interface ImpactProps {
   readonly alignment: PdfRigidAlignment
   readonly onImageError: () => void
   readonly onDownload: (regions: readonly PdfChangeRegion[], review: PdfImpactReview) => void
+  readonly renderCarry?: (regions: readonly PdfChangeRegion[], review: PdfImpactReview) => ReactNode
 }
 
 export function PdfRevisionImpact(props: ImpactProps) {
@@ -30,7 +31,7 @@ export function PdfRevisionImpact(props: ImpactProps) {
   </section>
 }
 
-function MarkedChanges({ underlays, earlierKey, earlierSize, later, alignment, onImageError, onDownload }: ImpactProps) {
+function MarkedChanges({ underlays, earlierKey, earlierSize, later, alignment, onImageError, onDownload, renderCarry }: ImpactProps) {
   const [regions, setRegions] = useState<readonly PdfChangeRegion[]>([])
   const [first, setFirst] = useState<Vec2>()
   const [warning, setWarning] = useState('')
@@ -86,11 +87,13 @@ function MarkedChanges({ underlays, earlierKey, earlierSize, later, alignment, o
           <strong>{row.label}</strong><span className="text-muted-foreground">{row.kind}</span>
           {row.status === 'fresh-review' ? <><Badge variant="destructive">Fresh review needed</Badge><span>Touches or is near {row.regions.length === 1 ? 'region' : 'regions'} {row.regions.join(', ')}.</span></>
             : row.status === 'no-marked-overlap' ? <Badge variant="outline">No marked overlap · not cleared</Badge>
-              : <><Badge variant="outline">Not checked</Badge><span>{row.reason === 'saved-geometry' ? 'Saved geometry could not be placed.' : 'Not fully on the later page.'}</span></>}
+              : <><Badge variant="outline">Not checked</Badge><span>{row.reason === 'saved-geometry' ? 'Saved geometry could not be placed.' :
+                row.reason === 'additional-outlines' ? 'Additional outlines or deductions need a fresh trace.' : 'Not fully on the later page.'}</span></>}
         </li>)}
       </ul>}
       <Button size="sm" variant="outline" disabled={Boolean(first)} onClick={() => onDownload(regions, review)}>Download measurement impact review</Button>
+      {!first && !review.limited ? renderCarry?.(regions, review) : null}
     </>}
-    <p className="text-xs text-muted-foreground">This review does not change previous acceptance or move measurements to the later revision.</p>
+    <p className="text-xs text-muted-foreground">The impact review alone does not change previous acceptance or move measurements to the later revision.</p>
   </>
 }
