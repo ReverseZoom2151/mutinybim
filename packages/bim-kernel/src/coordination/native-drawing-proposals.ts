@@ -6,13 +6,13 @@ import type { Command } from "../commands";
 import { round, roundVec } from "../geometry";
 import { boxOf, cleanOutline, outlineProblem } from "../spaces/space-geometry";
 import { normalizeAngleDeg, siteOf } from "../site";
-import { serviceById } from "../services/registry";
-import { sizeFitsDomain } from "../routing/rules";
-import { PIPE_MATERIALS } from "../routing/types";
 import { elementsOfKind } from "../store";
 import type { ModelState, Vec2 } from "../types";
 import { drawingSiteAlignment, normalizeDrawingFeatures, type AcceptedDrawingCoordinates } from "./coordinate-setup";
 import type { DrawingIntakeReceipt } from "./drawing-intake";
+import { serviceById } from "../services/registry";
+import { sizeFitsDomain } from "../routing/rules";
+import { PIPE_MATERIALS } from "../routing/types";
 
 const token = z.string().min(1).max(200).refine((value) => value === value.trim() && !/[\u0000-\u001f]/.test(value));
 const length = z.object({ value: z.number().finite().positive(), unit: z.enum(KIND_UNITS.length) }).strict();
