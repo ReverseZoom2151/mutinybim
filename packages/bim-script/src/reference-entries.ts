@@ -227,7 +227,7 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
   },
   {
     name: "ctx.export",
-    summary: "Queues up to 6 file exports (GLB, OBJ, STL, IFC, or registered format). The host returns links or paths in `exported_files`, with `metadata.mesh_manifest` for meshes. The writer reports effective coordinates, exact counts, and sampled IDs in scope. No edits are needed. `documents.exportModel` resolves level names and part marks.",
+    summary: "Queues up to 6 file exports (GLB, OBJ, STL, IFC, or registered format). The host returns links or paths in `exported_files`, with `metadata.mesh_manifest` for meshes and optional `metadata.record_evidence` for a read-only IFC export. `documents.exportModel` resolves level names and part marks.",
     signature: "export(request: ScriptExportRequest): void",
     example: layout(`    ctx.export({ target: "glb", scope: { kind: "model" }, label: "Full model GLB", detail: "fine" });`),
     topics: ["export", "glb", "gltf", "obj", "stl", "ifc", "3d", "sketchup", "cad", "mesh", "download", "part"],
@@ -1364,9 +1364,9 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
   },
   {
     name: "documents.exportModel",
-    summary: "Queues a high-detail 3D or BIM file export (`glb` glTF 2.0 binary with PBR materials, `obj` Wavefront OBJ, `stl` Binary STL, `ifc`, or any add-on export target) for the whole model, a single level (by id or name), or specific elements/parts/part types (by id or mark). Single-element and part-type exports auto-center at `(0, 0, 0)` resting on the ground plane for SketchUp, Blender, and Rhino.",
+    summary: "Queue GLB, OBJ, STL, IFC or a registered writer. Scope may be the model, a level or elements, as the writer supports. Single-object meshes auto-center. For a read-only full IFC export, `recordEvidenceIds` lists 1–32 exact native IDs to check for an emitted GlobalId. `metadata.record_evidence` distinguishes checked, not_checked, not_found, not_read and unsupported. It does not check the IFC schema, geometry, properties or links.",
     signature: "exportModel(ctx: ScriptContext, spec?: ExportModelSpec): ScriptExportRequest",
-    example: layout(`    const lv = building.level(ctx, { id: "L1", name: "Level 1", elevation: units.ft(0) });\n    const w = building.walls(ctx, { level: lv, height: units.ft(10), thickness: units.in(6), points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(20), y: units.ft(0) }] });\n    documents.exportModel(ctx, { format: "glb", scope: { elements: [w.element(1)] }, detail: "fine", fileName: "wall-export.glb" });`),
+    example: layout(`    // Use exact IDs from the saved model, not labels or part marks.\n    documents.exportModel(ctx, { format: "ifc", recordEvidenceIds: ["wall-a", "grid-a"], fileName: "coordination.ifc" });`),
     topics: ["export", "export 3d", "glb", "gltf", "obj", "stl", "ifc", "sketchup", "blender", "rhino", "cad", "mesh", "part", "download"],
   },
   {

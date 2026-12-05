@@ -39,6 +39,7 @@ import {
   type StorybookIndex,
   type StorybookIndexOptions,
 } from "@permitzip/bim-kernel";
+import { exportRecordEvidenceIds } from "@permitzip/bim-kernel/formats";
 import { FIRST_PARTY_PACK_IDS, PACK_READ_POINT, activePackSet, firstPartyPackName, withPackSet, type PackSet } from "@permitzip/bim-kernel/packs";
 import { scriptSourceIssues, type ScriptKind, type ScriptValue } from "@permitzip/bim-library";
 import { CalcModelKey } from "./calc-model-key";
@@ -614,11 +615,21 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
         throw new ScriptRunError('ctx.export elements scope requires at least one non-empty id.');
       }
       const cleanLabel = (request.label ?? "").trim().slice(0, 160) || `Export ${target.toUpperCase()}`;
+      let recordEvidenceIds: readonly string[] | undefined;
+      if (request.recordEvidenceIds !== undefined) {
+        if (target !== "ifc" || cleanScope.kind !== "model") throw new ScriptRunError("Record evidence applies only to a full IFC export.");
+        try {
+          recordEvidenceIds = exportRecordEvidenceIds(request.recordEvidenceIds);
+        } catch {
+          throw new ScriptRunError("IFC record evidence needs 1 to 32 exact record IDs, at most 200 characters each.");
+        }
+      }
       exportsList.push({
         target,
         scope: cleanScope,
         label: cleanLabel,
         ...(request.fileName?.trim() ? { fileName: request.fileName.trim().slice(0, 160) } : {}),
+        ...(recordEvidenceIds ? { recordEvidenceIds } : {}),
         ...(request.detail !== undefined ? { detail: request.detail } : {}),
         ...(request.centerAtOrigin !== undefined ? { centerAtOrigin: request.centerAtOrigin } : {}),
         ...(request.unit !== undefined ? { unit: request.unit } : {}),
