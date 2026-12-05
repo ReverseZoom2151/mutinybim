@@ -17,6 +17,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.column`](#buildingcolumn): A structural or architectural column at a plan point with fixed `height` or level-tied `topLevel`/`topOffset`, optional `baseOffset`, `rotationDeg`, AISC `section`, `grade`, and `mark`; returns its id.
 - [`building.beam`](#buildingbeam): A structural beam from `from` to `to` (top aligned to `level` + optional `baseOffset`) with AISC `section`, `grade`, `elasticModulus` (E), `camber`, and `mark`; returns its id.
 - [`building.footing`](#buildingfooting): A concrete pad footing (`struct.footing_pad`) centered at `at` below `level` with `width`, `depth`, `thickness`, and `mark`; returns its id.
+- [`building.materialFlow`](#buildingmaterialflow): Review named production stages, routes, equipment footprints and native service connections on a saved model, without routing or process design.
 - [`building.curtainWall`](#buildingcurtainwall): A glazed architectural storefront / curtain wall from `from` to `to` with automatic 3D/plan mullions and optional `mullionMaterial`; returns its id.
 - [`building.moveWall`](#buildingmovewall): Move a wall by a plan delta, carrying joined walls and collinear slab/ceiling/roof edges unless `disjoin: true`.
 - [`building.moveOpening`](#buildingmoveopening): Slide a hosted door or window along its host wall by a plan delta (without moving the host wall).
@@ -345,6 +346,33 @@ export default defineScript({
   parameters: {},
   run(ctx) {
     building.footing(ctx, { level: "L1", at: { x: units.ft(16), y: units.ft(12) }, width: units.ft(5), depth: units.ft(5), thickness: units.in(18), mark: "F1A" });
+  },
+});
+```
+
+</details>
+
+## building.materialFlow
+
+Review named production stages, routes, equipment footprints and native service connections on a saved model, without routing or process design.
+
+```ts
+materialFlow(ctx: ScriptContext, spec: MaterialFlowSpec): MaterialFlowReport
+```
+
+Topics: material flow, production, storage, room, receiving, dispatch, layout
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { ids: ["receiving-room"], levels: true },
+  parameters: {},
+  run(ctx) {
+    const report = building.materialFlow(ctx, { zones: [{ id: "receiving", role: "receiving", spaceId: "receiving-room", label: "Receiving" }], routes: [], equipment: [] });
+    ctx.report("Handling layout", report);
   },
 });
 ```

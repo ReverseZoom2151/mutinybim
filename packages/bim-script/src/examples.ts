@@ -24,6 +24,13 @@ export const KIT_EXAMPLES_PATH = "packages/bim-script/examples";
 
 const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
+    name: "material-flow-review",
+    title: "Material flow review",
+    builds: "Reads two selected Showcase rooms as a synthetic handling flow and prepares a versioned footprint receipt without editing the model.",
+    fixture: "showcase",
+    topics: ["material flow", "production", "receiving", "storage", "coordination"],
+  },
+  {
     name: "quantity-handoff",
     title: "Quantity handoff with PDF reference evidence",
     builds: "A model wall, a takeoff schedule and count, length and area from a synthetic calibrated PDF page. The length is reviewed and the other measurements stay pending.",
