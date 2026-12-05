@@ -3,6 +3,7 @@
 import { useId, useState } from 'react'
 import { Button, Field, Input, Label, NativeSelect } from '@permitzip/bim-ui'
 import type { ImportObjectEvidenceView } from '../../contracts/building-model/ifc-import/contract'
+import { proposalObjectFocus, type ProposalObjectFocus } from './proposal-object-focus'
 
 const PAGE_SIZE = 8
 const OUTCOME = { converted: 'Converted', linked: 'Still linked', unreadable: 'Unreadable' } as const
@@ -49,7 +50,9 @@ function FieldChecks({ fields }: { readonly fields: readonly FieldCheck[] | unde
 }
 
 /** Source ids and outcomes of a finished proposal, distinct from the by-kind report above it. */
-export function ImportObjectEvidence({ evidence }: { readonly evidence: ImportObjectEvidenceView }) {
+export function ImportObjectEvidence({ evidence, focus }: { readonly evidence: ImportObjectEvidenceView; readonly focus?: {
+  readonly branchId: string; readonly sourceVersion: string; readonly inspect: (target: ProposalObjectFocus) => void
+} }) {
   const controlId = useId()
   const searchId = useId()
   const outcomeId = useId()
@@ -59,6 +62,7 @@ export function ImportObjectEvidence({ evidence }: { readonly evidence: ImportOb
   const [page, setPage] = useState(0)
   const [selected, setSelected] = useState<EvidenceRow | null>(null)
   const search = query.trim()
+  const target = focus && selected?.outcome === 'converted' ? proposalObjectFocus(focus.branchId, selected.elementId, selected.sourceId, focus.sourceVersion) : null
   const matches = open ? evidence.rows.flatMap((row, index) =>
     (outcome === 'all' || row.outcome === outcome) && row.sourceId.includes(search) ? [{ row, index }] : [],
   ) : []
@@ -130,6 +134,7 @@ export function ImportObjectEvidence({ evidence }: { readonly evidence: ImportOb
                   </>
                 ) : <><dt>Reason</dt><dd>{selected.reason}</dd></>}
               </dl>
+              {target && focus && <Button type="button" size="sm" variant="outline" className="self-start" onClick={() => focus.inspect(target)}>Select in proposal</Button>}
               {selected.outcome === 'converted' && <FieldChecks fields={[...(selected.fieldChecks ?? []), ...(selected.openingGeometryChecks ?? [])]} />}
             </div>
           )}
