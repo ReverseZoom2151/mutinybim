@@ -2,7 +2,7 @@ import { BRANCH_SEPARATOR, branchModelId, isBranchId } from '@permitzip/bim-kern
 import type {
   EditorHost,
   EditorDrawingSetsPort,
-  EditorDataHost,
+  EditorUnderlaysPort,
   EditorLocation,
   EditorModelMembersPort,
   EditorPreferenceState,
@@ -40,7 +40,7 @@ export interface LocalEditorHostOptions {
   readonly firmParts?: LocalFirmPartsPort
   /** Print and issue to local files, when the standalone server supplies storage. */
   readonly drawingSets?: EditorDrawingSetsPort
-  readonly underlays?: EditorDataHost['underlays']
+  readonly underlays?: EditorUnderlaysPort
   /** Where this app tells people to connect storage or an AI, in words; null when it has no such place. */
   readonly connectHint?: string | null
 }
