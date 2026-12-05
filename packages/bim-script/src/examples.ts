@@ -23,8 +23,8 @@ export const KIT_EXAMPLES_PATH = "packages/bim-script/examples";
 const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
     name: "bulk-group-review",
-    title: "Review a mixed selection's group change",
-    builds: "Draws three walls in different groups and previews the one eligible group assignment without applying it. One wall is locked, one is already in the target group, and the level is incompatible.",
+    title: "Bulk edit review",
+    builds: "Draws three walls in different groups and reviews eligible group, Built in and Demolished in edits independently. None of those proposals is applied.",
     topics: ["group", "selection", "bulk edit", "lock", "partial"],
   },
   {

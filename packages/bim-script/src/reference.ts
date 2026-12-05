@@ -777,6 +777,20 @@ export type CreationPhaseReview =
       readonly command: Extract<EditCommand, { type: "set_element_phases" }> | null;
     }
   | { readonly ok: false; readonly message: string };
+/** Read-only review of changing or clearing the selected members' Demolished in phase. */
+export type DemolitionPhaseReview =
+  | {
+      readonly ok: true;
+      readonly total: number;
+      readonly phaseName: string;
+      readonly previous: readonly { readonly name: string; readonly phaseId: string | null; readonly count: number }[];
+      readonly unchanged: number;
+      readonly unavailable: number;
+      readonly locked: number;
+      readonly phaseOrder: number;
+      readonly command: Extract<EditCommand, { type: "set_element_phases" }> | null;
+    }
+  | { readonly ok: false; readonly message: string };
 export interface StarterType { readonly id: string; readonly definition: PartTypeDefinition }
 /** A coordination finding: the rule, the elements, where, and what to do. */
 export interface Finding { readonly id: string; readonly rule: string; readonly severity: string; readonly elementIds: readonly string[]; readonly at: { readonly level: string; readonly x_ft: number; readonly y_ft: number; readonly z_ft: number }; readonly message: string }

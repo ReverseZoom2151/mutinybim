@@ -44,6 +44,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.surfaceElevation`](#buildingsurfaceelevation): Samples elevation and slope at plan coordinates `(x, y)` on registered terrain/grading surfaces (`null` outside coverage).
 - [`building.room`](#buildingroom): A room (number, name, outline) on a level: what receptacle spacing, room schedules and room circuit templates read.
 - [`building.surfacesAt`](#buildingsurfacesat): The floor or roof under an element or point, the ceiling and roof over it, and the structure above, each with its elevation and height above the floor (mm).
+- [`building.demolitionPhaseReview`](#buildingdemolitionphasereview): Review setting or clearing Demolished in on explicit selected IDs.
 - [`building.levelSyncPlan`](#buildinglevelsyncplan): What matching the model's levels to a linked model's storeys would do (add, update, match, unchanged), changing nothing.
 - [`building.syncLevels`](#buildingsynclevels): Makes the model's levels match a linked model's storeys as one edit: levels already at that height are matched and keep their names, new storeys become levels.
 
@@ -1071,6 +1072,33 @@ export default defineScript({
     const here = building.surfacesAt(ctx, { at: { x: units.ft(5), y: units.ft(5) }, level: "L1" });
     ctx.label(here.ceiling ? `Ceiling at ${Math.round(here.ceiling.elevationMm)} mm` : "No ceiling over this point");
     ctx.edit({ type: "create_level", levelId: ctx.id("level"), name: "Roof", elevationMm: 9000 });
+  },
+});
+```
+
+</details>
+
+## building.demolitionPhaseReview
+
+Review setting or clearing Demolished in on explicit selected IDs. Includes old values and skips locked, missing and out-of-order members. Does not stage an edit.
+
+```ts
+demolitionPhaseReview(ctx: ScriptContext, spec: { ids: readonly string[]; phase: string | null }): DemolitionPhaseReview
+```
+
+Topics: demolition phase
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const review = building.demolitionPhaseReview(ctx, { ids: ["wall-1", "wall-2"], phase: null });
+    ctx.report("Demolished in review", review);
   },
 });
 ```

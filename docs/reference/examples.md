@@ -4,14 +4,14 @@
 
 Whole scripts that each build something complete. Copy the closest one and change it.
 
-## Review a mixed selection's group change
+## Bulk edit review
 
-Draws three walls in different groups and previews the one eligible group assignment without applying it. One wall is locked, one is already in the target group, and the level is incompatible.
+Draws three walls in different groups and reviews eligible group, Built in and Demolished in edits independently. None of those proposals is applied.
 
 Run it: `npm run example -- bulk-group-review`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/bulk-group-review.ts`](../../packages/bim-script/examples/bulk-group-review.ts).
 
 ```ts
-/** Review Group and Built in separately for a mixed selection. Apply neither change. */
+/** Review Group, Built in and Demolished in separately. Apply none of the proposals. */
 import { building, defineScript, units } from "@permitzip/bim-script";
 
 const at = (x: number, y: number) => ({ x: units.mm(x), y: units.mm(y) });
@@ -32,6 +32,7 @@ export default defineScript({
     ctx.edit({ type: "assign_elements_to_group", groupId: "review-held", ids: [locked] });
     ctx.edit({ type: "assign_elements_to_group", groupId: "review-target", ids: [already] });
     ctx.edit({ type: "set_element_phases", ids: [eligible], phaseCreated: "phase-existing" });
+    ctx.edit({ type: "set_element_phases", ids: [already], phaseDemolished: "phase-new" });
     ctx.edit({ type: "lock_group", groupId: "review-held", locked: true });
 
     const review = building.groupAssignmentReview(ctx, { group: "review-target", ids: [eligible, locked, already, level] });
@@ -45,6 +46,13 @@ export default defineScript({
       throw new Error("The Built in review should allow just the other wall and leave its group alone.");
     }
     ctx.report("Built in change, not applied", phase);
+
+    const demolition = building.demolitionPhaseReview(ctx, { phase: "phase-new", ids: [eligible, locked, already, level] });
+    if (!demolition.ok || demolition.command?.ids.length !== 1 || demolition.command.ids[0] !== eligible ||
+        demolition.locked !== 1 || demolition.unchanged !== 1 || demolition.unavailable !== 1) {
+      throw new Error("The Demolished in review should allow just the eligible wall and leave its Built in phase alone.");
+    }
+    ctx.report("Demolished in change, not applied", demolition);
   },
 });
 ```

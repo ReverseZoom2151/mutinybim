@@ -108,6 +108,8 @@ export default defineScript({
     if (groups.ok && groups.command) ctx.edit(groups.command);
     const phases = building.creationPhaseReview(ctx, { ids: ["a", "b"], phase: "phase-existing" });
     if (phases.ok && phases.command) ctx.edit(phases.command);
+    const demolition = building.demolitionPhaseReview(ctx, { ids: ["a", "b"], phase: null });
+    if (demolition.ok && demolition.command) ctx.edit(demolition.command);
     ctx.edit({ type: "edit_schedule", viewId: "v", steps: [{ op: "totals", show: true }, { op: "resize_column", columnId: "c", widthMm: 20 }] });
     ctx.report("all", { headings, templates, cut, sets, details, linked, overlaps, up, branches });
   },

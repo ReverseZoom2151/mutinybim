@@ -45,7 +45,7 @@ it.each(['light', 'dark'] as const)('scopes the group preview without changing t
   const { rerender } = render(<MutinyThemeProvider colorScheme={colorScheme}>
     <ElementOrganizationFields model={model} ids={selected} submit={submit} canEdit blockedReason="" />
   </MutinyThemeProvider>)
-  const choose = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Scope of Group and Built in changes' })
+  const choose = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Scope of group and phase changes' })
   expect(choose.closest<HTMLElement>('[data-mutiny-root]')?.dataset.mutinyScheme).toBe(colorScheme)
   expect(choose.options[0]?.textContent).toBe('All selected (4)')
   expect(choose.querySelector('option[value="type:scope-type-a"]')?.textContent).toMatch(/scope-type-a.*2$/)
@@ -90,7 +90,7 @@ it.each(['light', 'dark'] as const)('reviews Built in on the exact scoped subset
     <ElementOrganizationFields model={state} ids={selected} submit={submit} canEdit blockedReason="" />
   </MutinyThemeProvider>
   const { rerender } = render(wrap(model))
-  const choose = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Scope of Group and Built in changes' })
+  const choose = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Scope of group and phase changes' })
   expect(choose.closest<HTMLElement>('[data-mutiny-root]')?.dataset.mutinyScheme).toBe(colorScheme)
   fireEvent.change(choose, { target: { value: 'type:scope-type-a' } })
   expect(screen.getByTestId('element-phase-created-current').textContent).toContain('Mixed Built in')
@@ -117,4 +117,65 @@ it.each(['light', 'dark'] as const)('reviews Built in on the exact scoped subset
   expect(model.elements['scope-a1']?.phaseDemolished).toBe('scope-renewal')
   expect(model.elements['scope-a2']?.phaseDemolished).toBe('phase-new')
   expect(model.elements['scope-away']?.phaseCreated).toBe(created.model.elements['scope-away']?.phaseCreated)
+})
+
+it.each(['light', 'dark'] as const)('uses the same exact type scope for bulk demolition and restore in %s mode', (colorScheme) => {
+  const initial = fixture()
+  // An authored phase ID can equal a former internal select sentinel.
+  const next = executeCommand(initial, { type: 'create_phase', phaseId: 'none', name: 'Later work', after: 'phase-new' })
+  if (!next.ok) throw new Error(next.error.message)
+  let head: ModelState = { ...next.model, elements: {
+    ...next.model.elements,
+    'scope-a1': { ...next.model.elements['scope-a1']!, phaseCreated: 'phase-existing', phaseDemolished: 'none' },
+    'scope-a2': { ...next.model.elements['scope-a2']!, phaseCreated: 'none' },
+  } }
+  const starting = head
+  const submit = jest.fn((command: Parameters<typeof executeCommand>[1]) => {
+    const result = executeCommand(head, command)
+    if (!result.ok) return result.error.message
+    head = { ...result.model, revision: asRevision(head.revision + 1) }
+    return null
+  })
+  const wrap = () => <MutinyThemeProvider colorScheme={colorScheme}>
+    <ElementOrganizationFields model={head} ids={selected} submit={submit} canEdit blockedReason="" />
+  </MutinyThemeProvider>
+  const { rerender } = render(wrap())
+  const choose = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Scope of group and phase changes' })
+  fireEvent.change(choose, { target: { value: 'type:scope-type-a' } })
+  expect(screen.getByTestId('element-phase-demolished-current').textContent).toContain('Mixed Demolished in')
+
+  const chooseNew = () => {
+    fireEvent.keyDown(screen.getByTestId('element-phase-demolished'), { key: 'ArrowDown' })
+    fireEvent.click(screen.getByRole('option', { name: 'New construction' }))
+  }
+  chooseNew()
+  expect(screen.getByRole('status').textContent).toContain('Applies to 1 of 2 selected.')
+  expect(screen.getByRole('status').textContent).toContain('1 would be demolished before being built')
+  expect(screen.getByRole('status').textContent).toContain('Later work (1), Not demolished (1)')
+  expect(submit).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+  expect(head).toBe(starting)
+
+  chooseNew()
+  head = { ...head, revision: asRevision(head.revision + 1) }
+  rerender(wrap())
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Apply Demolished in change' }).disabled).toBe(true)
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+  chooseNew()
+  fireEvent.click(screen.getByRole('button', { name: 'Apply Demolished in change' }))
+  expect(submit).toHaveBeenLastCalledWith({
+    type: 'set_element_phases', ids: ['scope-a1'], phaseDemolished: 'phase-new',
+  }, expect.any(String))
+  expect(head.elements['scope-a1']).toMatchObject({ phaseCreated: 'phase-existing', phaseDemolished: 'phase-new' })
+  for (const id of ['scope-a2', 'scope-b1', 'scope-b2', 'scope-away']) expect(head.elements[id]).toBe(starting.elements[id])
+
+  rerender(wrap())
+  fireEvent.click(screen.getByTestId('element-undemolish'))
+  expect(screen.getByRole('status').textContent).toContain('New Demolished in: Not demolished.')
+  expect(submit).toHaveBeenCalledTimes(1)
+  fireEvent.click(screen.getByRole('button', { name: 'Apply Demolished in change' }))
+  expect(submit).toHaveBeenLastCalledWith({ type: 'set_element_phases', ids: ['scope-a1'], phaseDemolished: null }, expect.any(String))
+  expect(head.elements['scope-a1']?.phaseDemolished).toBeUndefined()
+  expect(head.elements['scope-a1']?.phaseCreated).toBe('phase-existing')
+  expect(head.elements['scope-a1']?.groupId).toBe(starting.elements['scope-a1']?.groupId)
 })
