@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState, type MouseEvent } from 'react'
+import { useEffect, useState, type MouseEvent, type ReactNode } from 'react'
 import { isCalibrated, measureReferencePoints, referenceMeasurementStatus, REFERENCE_MEASUREMENT_MAX_POINTS, type DrawingUnderlay, type ReferenceMeasurement, type ReferenceMeasurementKind, type ReferenceMeasurementReview, type Vec2 } from '@permitzip/bim-kernel'
 import { formatMeasure, PROFILE_METRIC_MM } from '@permitzip/bim-units'
 import { useEditorHost } from '@permitzip/bim-editor/host'
@@ -15,11 +15,12 @@ import { CalibrateUnderlayDialog } from './CalibrateUnderlayDialog'
 import { readReferencePdf } from './reference-pdf'
 import { ReferenceCitation } from './ReferenceCitation'
 
-export function ReferenceMeasurements({ projectId, underlay, submit, editBlocked }: {
+export function ReferenceMeasurements({ projectId, underlay, submit, editBlocked, renderCitationDetail }: {
   readonly projectId: string
   readonly underlay: DrawingUnderlay
   readonly submit: SubmitCommand
   readonly editBlocked: string | null
+  readonly renderCitationDetail?: (row: ReferenceMeasurement) => ReactNode
 }) {
   const port = useEditorHost().data.underlays
   const { provider, ref, page: pageNo, format } = underlay.source
@@ -108,7 +109,9 @@ export function ReferenceMeasurements({ projectId, underlay, submit, editBlocked
     if (!refused) setNote('')
   }
 
-  if (citation) return <ReferenceCitation projectId={projectId} row={citation} onBack={() => setCitation(null)} />
+  if (citation) return <ReferenceCitation projectId={projectId} row={citation} onBack={() => setCitation(null)}>
+    {renderCitationDetail?.(citation)}
+  </ReferenceCitation>
 
   return (
     <section aria-label="PDF reference measurements" className="flex flex-col gap-3">
