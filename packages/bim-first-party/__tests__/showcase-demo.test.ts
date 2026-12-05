@@ -265,6 +265,7 @@ describe("createShowcaseDemoModel", () => {
       "E-202",
       "E-203",
       "G-027",
+      "G-053",
       "M-101",
       "M-201",
       "M-301",
@@ -298,7 +299,7 @@ describe("createShowcaseDemoModel", () => {
       const scene = buildSheetSceneFor(model, sh.id, { projectName: "MutinyBIM Showcase" });
       if (sh.number === "E-001") {
         expect(scene.textBlocks?.length ?? 0).toBeGreaterThanOrEqual(2);
-      } else if (sh.number !== "Q-208" && sh.number !== "G-027") {
+      } else if (sh.number !== "Q-208" && sh.number !== "G-027" && sh.number !== "G-053") {
         expect(scene.primitives.length).toBeGreaterThan(200);
       }
       const svg = sceneToSvg(scene);
@@ -313,6 +314,13 @@ describe("createShowcaseDemoModel", () => {
         expect(scene.textBlocks?.length ?? 0).toBeGreaterThanOrEqual(1);
         expect(svg.replace(/\u00a0/g, " ")).toContain("SYNTHETIC ORIGINAL VERIFICATION");
         expect(svg.replace(/\u00a0/g, " ")).toContain("A report is not a signature");
+      }
+      if (sh.number === "G-053") {
+        expect(scene.textBlocks?.length ?? 0).toBeGreaterThanOrEqual(1);
+        const plainSvg = svg.replace(/\u00a0/g, " ");
+        expect(plainSvg).toContain("SYNTHETIC ISSUE HISTORY");
+        expect(plainSvg).toContain("Supersedes exact slot 0001");
+        expect(plainSvg).toContain("Project reviewers");
       }
       if (sh.number === "C-100") {
         const plainSvg = svg.replace(/\u00a0/g, " ");

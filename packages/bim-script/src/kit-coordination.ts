@@ -4,6 +4,7 @@ import {
   type AlignedDrawingReviewInput, type ClarificationDecision, type ClarificationRound, type CoordinationInput, type CoordinationRegisterItem,
   type CoordinationSource, type CoordinationSourceRef, type DrawingCoordinateSetup, type DrawingImpactTarget, type DrawingIntakeReceipt,
   originalVerificationPlan, type OriginalVerificationScope,
+  issuedPackageScopePlan, type IssuedPackageScope,
 } from "@permitzip/bim-kernel";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { onWorking } from "./working";
@@ -12,6 +13,11 @@ export const coordination = {
   /** A preview of explicit original pins and roles. It never authenticates sources or signatures. */
   originalVerification(scope: OriginalVerificationScope) {
     return originalVerificationPlan(structuredClone(scope));
+  },
+
+  /** Propose the exact next issue slot and distribution scope without issuing anything. */
+  issuedPackageScope(scope: IssuedPackageScope) {
+    return issuedPackageScopePlan(structuredClone(scope));
   },
 
   /** Inspect explicit pins only. The host resolves bytes and people approve actions. */

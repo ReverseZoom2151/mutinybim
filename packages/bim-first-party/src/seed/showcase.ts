@@ -23,6 +23,7 @@ import {
 } from "@permitzip/bim-kernel";
 import { pinSpaceUse, pinnedUseForCommand } from "@permitzip/bim-calc";
 import { showcaseCoordinationPlate } from "./showcase-coordination";
+import { showcaseIssueHistoryPlate } from "./showcase-issue-history";
 import { DOOR_SCHEDULE, WALL_TYPES_SCHEDULE, WINDOW_SCHEDULE } from "@permitzip/bim-pack-architecture";
 import {
   ADA_CURB_RAMP_TYPE,
@@ -5513,6 +5514,7 @@ function buildShowcase(modelId: string): ModelState {
         { runs: [{ text: "Use the original-verification example to plan the sequence. That script does not identify a real person or sign anything." }] },
       ],
     },
+    ...showcaseIssueHistoryPlate(),
     // Enable strict provenance by default on Showcase so governance & Storybook transparency are live out of the box
     { type: "set_strict_provenance", enabled: true },
   ]);

@@ -22,6 +22,12 @@ export const KIT_EXAMPLES_PATH = "packages/bim-script/examples";
 
 const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
+    name: "issued-package-history",
+    title: "Plan an issue and its superseding package",
+    builds: "An unissued synthetic receipt review sheet with separate named slots for the original and its successor. Records no signatures or distribution.",
+    topics: ["coordination", "handoff", "issue history", "supersession", "distribution", "receipts"],
+  },
+  {
     name: "original-verification",
     title: "Plan an original and its independent verification",
     builds: "An unissued synthetic review sheet with exact original pins and the three separate signature and report steps.",

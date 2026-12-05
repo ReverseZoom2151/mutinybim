@@ -3,7 +3,7 @@ import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { canonicalBytes, independentReviewReportSchema, MAX_ORIGINAL_PROOF_BYTES, originalAuthorRecord,
   originalVerificationPlan, originalVerificationScopeSchema, originalVerifierRecord, payloadDigest, signoffSignedBytes,
-  verifySignoffChainWithSignatures, type SignoffRecord, type VerifyOutcome } from "@permitzip/bim-kernel";
+  readSignatureEnvelope, verifySignoffChainWithSignatures, type SignoffRecord, type VerifyOutcome } from "@permitzip/bim-kernel";
 import { LocalCoordinationTrust, obj, str } from "./coordination-local-signatures";
 
 export const ORIGINAL_VERIFICATION_USAGE = `
@@ -33,12 +33,17 @@ async function fromRequest(path: string) {
   return { plan: originalVerificationPlan(scope), bytes };
 }
 
-async function loadPacket(path: string, receipt: string) {
-  const original = obj(await json(join(path, "original.json")), "The original manifest");
+function packetPlan(raw: unknown, receipt: string) {
+  const original = obj(raw, "The original manifest");
   const { schema, ...scope } = original;
   if (schema !== "original-verification/v1") throw new Error("Select a prepared original verification packet.");
   const plan = originalVerificationPlan(originalVerificationScopeSchema.parse(scope));
   if (plan.digest !== receipt) throw new Error("The original receipt doesn't match this revision and scope.");
+  return plan;
+}
+
+async function loadPacket(path: string, receipt: string) {
+  const plan = packetPlan(await json(join(path, "original.json")), receipt);
   await exactFile(join(path, "original.bin"), plan.manifest.original);
   return plan;
 }
@@ -68,6 +73,48 @@ async function checkedChain(records: readonly SignoffRecord[], trust: LocalCoord
     throw new Error("The signed sequence does not verify for this exact original and local roster.");
   }
   return result.signatures.map((outcome) => outcome.status === "valid" ? outcome.signer.subject : null);
+}
+
+/** Recheck the exact G27 original, independent report and two signatures for a portable issue history. */
+export async function verifyArchivedOriginal(
+  read: (path: string) => Promise<Uint8Array>, receipt: string, reportReceipt: string, trust: LocalCoordinationTrust,
+) {
+  const files: { name: string; bytes: Uint8Array }[] = [];
+  const capture = async (name: string) => {
+    const bytes = await read(name);
+    files.push({ name, bytes });
+    return bytes;
+  };
+  const parsed = (bytes: Uint8Array): unknown => JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+  const requireCanonical = (bytes: Uint8Array, value: unknown) => {
+    if (payloadDigest(bytes) !== payloadDigest(canonicalBytes(value))) throw new Error("The archived verification evidence is not the exact local packet.");
+  };
+  const manifestBytes = await capture("packet/original.json");
+  const plan = packetPlan(parsed(manifestBytes), receipt);
+  requireCanonical(manifestBytes, plan.manifest);
+  const original = await capture("packet/original.bin");
+  const verifyPin = (bytes: Uint8Array, pin: { bytes: number; digest: string }) => {
+    if (bytes.length !== pin.bytes || payloadDigest(bytes) !== pin.digest) throw new Error("The archived original or review report changed after verification.");
+  };
+  verifyPin(original, plan.manifest.original);
+  const signed = (bytes: Uint8Array, expected: SignoffRecord) => {
+    const record = compare(parsed(bytes), expected);
+    const sig = readSignatureEnvelope(record.signatureEnvelope);
+    if (!sig.ok) throw new Error("A signed original or reviewer record is missing its exact signature.");
+    requireCanonical(bytes, { ...expected, signatureEnvelope: sig.value });
+    return record;
+  };
+  const authorBytes = await capture("author.json");
+  const rawAuthor = obj(parsed(authorBytes), "The archived author");
+  const author = signed(authorBytes, originalAuthorRecord(plan, str(rawAuthor.actorUserId, "the archived author id")));
+  const reportBytes = await capture("review/report.json");
+  const report = independentReviewReportSchema.parse(parsed(reportBytes));
+  requireCanonical(reportBytes, report);
+  if (payloadDigest(reportBytes) !== reportReceipt) throw new Error("The archived report does not match the reviewed receipt.");
+  verifyPin(await capture("review/report.bin"), report.report);
+  const verifier = signed(await capture("verifier.json"), originalVerifierRecord(plan, author, report, report.selectedVerifier));
+  await checkedChain([author, verifier], trust, plan.manifest.discipline);
+  return { manifest: plan.manifest, author: author.actorUserId, verifier: verifier.actorUserId, files };
 }
 
 function flags(args: readonly string[], allowed: readonly string[]) {

@@ -22,7 +22,8 @@ export const COORDINATION_HANDOFF_USAGE = `
   handoff release <request.json> --review <review-dir> --receipt <digest> --trust <roster.json> --approval <approval.json> --out <new-package-dir>
   handoff decision-payload <ledger-request.json> --round <id> --decision <determination-id> --out <payload.json>
   handoff sign-decision <payload.json> --receipt <digest> --trust <roster.json> --signer <id> --key <private.pem> --out <signature.json>
-  handoff ledger <ledger-request.json> [--trust <roster.json>] --out <ledger.json>`;
+  handoff ledger <ledger-request.json> [--trust <roster.json>] --out <ledger.json>
+  handoff history --help   review, record and reopen exact local issued packages`;
 
 const APPROVAL = "mutiny-local-handoff-approval/v1";
 const LEDGER = "mutiny-local-source-ledger/v1";
@@ -105,8 +106,9 @@ function parseManifest(bytes: Uint8Array): HandoffManifest {
   return raw as unknown as HandoffManifest;
 }
 
-async function loadPreview(dir: string, receipt?: string): Promise<PreparedHandoff> {
-  const manifestBytes = await readFile(join(dir, "manifest.json"));
+type ReadPacketFile = (name: string) => Promise<Uint8Array>;
+async function loadPreview(dir: string, receipt?: string, read: ReadPacketFile = (name) => readFile(join(dir, name))): Promise<PreparedHandoff> {
+  const manifestBytes = await read("manifest.json");
   const manifestDigest = payloadDigest(manifestBytes);
   if (receipt !== undefined) check(receipt === manifestDigest, "That isn't the receipt digest of this review directory.");
   const manifest = parseManifest(manifestBytes);
@@ -115,7 +117,7 @@ async function loadPreview(dir: string, receipt?: string): Promise<PreparedHando
   for (const [i, pin] of pdfs.entries()) {
     const name = i === 0 ? "handoff.pdf" : `page-${i}.pdf`;
     check(pin?.name === name, "A review file name doesn't match this package.");
-    const bytes = await readFile(join(dir, name));
+    const bytes = await read(name);
     check(pin?.bytes === bytes.byteLength && pin.digest === payloadDigest(bytes), `The reviewed ${name} no longer matches its exact bytes.`);
     reviewFiles.push({ name, bytes });
   }
@@ -143,6 +145,26 @@ async function readApproval(path: string, receipt: string): Promise<SignatureEnv
   const approval = obj(await readJson(path), "The local approval");
   check(approval.schema === APPROVAL && approval.receipt === receipt, "The signature is not an approval of this receipt.");
   return signatureOf(approval.signature);
+}
+
+/** Recheck the historical handoff without the live model, returning only the exact packet files. */
+export async function verifyArchivedHandoff(read: ReadPacketFile, receipt: string, trust: LocalCoordinationTrust) {
+  const prepared = await loadPreview("", receipt, read);
+  const approvalBytes = await read("approval.json");
+  const approval = obj(json(approvalBytes), "The archived handoff approval");
+  check(approval.schema === APPROVAL && approval.receipt === receipt, "The signature is not an approval of this receipt.");
+  const signature = signatureOf(approval.signature);
+  const checked = await trust.identities.verifyEnvelope(signature, handoffApprovalBytes(prepared.manifest, receipt));
+  if (checked.status !== "valid" || !trust.canApprove(checked.signer, prepared.manifest.targetDiscipline)) {
+    throw new Error("The archived approval does not verify for this receipt and receiving discipline.");
+  }
+  // The host produced these canonical bytes. Do not copy undeclared fields from an altered envelope.
+  check(payloadDigest(canonicalBytes({ schema: APPROVAL, receipt, signature })) === payloadDigest(approvalBytes),
+    "The archived approval was not written as the exact released packet.");
+  return {
+    manifest: prepared.manifest, signer: checked.signer.subject,
+    files: [{ name: "manifest.json", bytes: prepared.manifestBytes }, ...prepared.reviewFiles, { name: "approval.json", bytes: approvalBytes }],
+  };
 }
 
 /** Verify the archived signed statements and derive the conflict flags again. This is not a live-file or model freshness check. */
