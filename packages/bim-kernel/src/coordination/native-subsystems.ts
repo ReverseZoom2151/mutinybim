@@ -189,7 +189,10 @@ export function reviewNativeSubsystem(model: ModelState, input: NativeSubsystemR
       if (world.connector.domain !== domain || world.connector.systemKind !== spec.service) {
         issue("connector_service", keyOf(ref));
       }
-      if (!integrity.profile && (spec.kind === "route" || domain === "duct" || domain === "pipe" || world.connector.shape !== "none")) {
+      // Connector domains shared with a run domain have a physical opening.
+      // Other direct connections can be unsized, unless the connector declares a shape.
+      const needsProfile = spec.kind === "route" || RUN_DOMAINS.some((runDomain) => runDomain === domain) || world.connector.shape !== "none";
+      if (!integrity.profile && needsProfile) {
         issue("connector_profile_missing", keyOf(ref));
       }
       const widthAxis = type.definition.connectors.find((connector) => connector.id === ref.port)?.widthAxis;
