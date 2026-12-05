@@ -187,6 +187,12 @@ const imports = new ImportService({
     const grant = await authorizerFor(login.issuer)?.capabilities({ userId: login.userId, modelId: authorizationModelId(modelId), token });
     return grant?.ok === true && grant.capabilities.has("model.read");
   },
+  canRepairBranch: async (login, modelId, token) => {
+    const access = await admit({ token, modelId, actor: { id: login.userId, name: "Proposal author", kind: "human" } }, modelId, null);
+    if (!access.ok || access.admission.login.userId !== login.userId || !access.admission.principal.canWrite) return false;
+    const branch = await pgBranches.get(modelId);
+    return branch !== null && branch.createdBy === login.userId && branchAcceptsEdits(branch.state);
+  },
   servedModelId: (requested) => servedModelId(served, requested),
   mainHead: async (modelId) => (await runtimeFor(modelId)).runtime.sequencer.head(),
   landDeps: (modelId) => ({

@@ -150,6 +150,16 @@ export interface EditorIfcImportPort {
   progress(input: { readonly projectId: string; readonly referenceId: string; readonly runId: string; readonly jobId: string }): Promise<EditorDataAnswer>
   /** Body: `{ ok }`. */
   stop(input: { readonly projectId: string; readonly referenceId: string; readonly runId: string }): Promise<EditorDataAnswer>
+  /** Optional. Forward only through the host's authenticated import run. The authority rechecks the exact repair. */
+  repairWallBase?(input: {
+    readonly projectId: string
+    readonly referenceId: string
+    readonly runId: string
+    readonly jobId: string
+    readonly branchModelId: string
+    readonly elementId: string
+    readonly revision: number
+  }): Promise<EditorDataAnswer>
 }
 
 /** Storeys of the linked models, placed in this model. */

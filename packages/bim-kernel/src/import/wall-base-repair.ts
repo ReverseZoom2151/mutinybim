@@ -1,10 +1,13 @@
 import { parseBranchModelId } from "../branches/types";
 import { executeCommand, type Command } from "../commands";
+import { TrackedReader } from "../model";
 import { editableLinePlacement } from "../placement/top-tie";
 import type { ModelState } from "../types";
 import type { ImportFieldProbe, ImportObjectEvidenceRow, ImportWallBaseRepairPreview } from "./types";
 
 type Converted = Extract<ImportObjectEvidenceRow, { outcome: "converted" }>;
+type PlacementCommand = Extract<Command, { type: "set_element_placement" }>;
+type CheckedRepair = { readonly preview: ImportWallBaseRepairPreview; readonly command: PlacementCommand };
 
 /**
  * Check one plain wall against the native placement command on the finished proposal.
@@ -17,7 +20,7 @@ export function checkImportWallBaseRepair(
   row: Converted,
   probes: readonly ImportFieldProbe[],
   actorId: string,
-): { readonly preview?: ImportWallBaseRepairPreview } | null {
+): CheckedRepair | { readonly preview?: never; readonly command?: never } | null {
   const measured = probes.find((probe) => probe.kind === "wall-base-elevation");
   if (!measured || !parseBranchModelId(branch.modelId)) return null;
   const wall = branch.elements[row.elementId];
@@ -25,6 +28,8 @@ export function checkImportWallBaseRepair(
     wall?.kind !== "wall" || wall.placement || wall.bodyProfile || wall.locked ||
     wall.provenance?.ifcGlobalId !== row.sourceId || wall.provenance.source !== sourceVersion
   ) return null;
+  // Hosted geometry may move with its host without changing a child record.
+  if (new TrackedReader(branch).hostedOn(wall.id).length !== 0) return null;
   const placement = editableLinePlacement(wall, branch.elements);
   if (!placement) return null;
   const level = branch.elements[placement.levelId];
@@ -35,7 +40,7 @@ export function checkImportWallBaseRepair(
   // The existing Base offset control writes whole millimetres. Don't offer a
   // repair it can't reproduce, or turn a large coordination change into a hint.
   if (!Number.isInteger(offset) || Math.abs(offset) < 1 || Math.abs(offset) > 1000) return null;
-  const command: Command = {
+  const command: PlacementCommand = {
     type: "set_element_placement",
     elementId: wall.id,
     placement: { ...placement, startOffsetMm: offset, endOffsetMm: offset },
@@ -52,7 +57,7 @@ export function checkImportWallBaseRepair(
     after.start.x !== wall.start.x || after.start.y !== wall.start.y || after.end.x !== wall.end.x || after.end.y !== wall.end.y ||
     after.placement.startOffsetMm !== offset || after.placement.endOffsetMm !== offset
   ) return {};
-  return { preview: {
+  return { command, preview: {
     kind: "wall-base", branchModelId: branch.modelId, revision: branch.revision, unit: "mm",
     currentElevation: current, sourceElevation: target, offsetAboveLevel: offset,
   } };

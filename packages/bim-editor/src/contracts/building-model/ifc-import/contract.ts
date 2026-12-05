@@ -61,6 +61,17 @@ const repairPreviewSchema = z.object({
   sourceElevation: z.number().finite(),
   offsetAboveLevel: z.number().finite(),
 })
+export type WallBaseRepairPreview = z.infer<typeof repairPreviewSchema>
+
+export const wallBaseRepairSavedSchema = z.object({
+  status: z.literal("saved"),
+  branchModelId: z.string(),
+  elementId: z.string(),
+  revision: z.number().int().positive(),
+  sourceVersionId: z.string(),
+  sourceSha256: z.string().regex(/^[0-9a-f]{64}$/),
+})
+
 const objectEvidenceRowSchema = z.discriminatedUnion("outcome", [
   z.object({ ...objectIdentity, outcome: z.literal("converted"), elementId: z.string(), classLabel: z.string(), fieldChecks: z.array(fieldCheckSchema).optional(), repairPreview: repairPreviewSchema.optional() }),
   z.object({ ...objectIdentity, outcome: z.literal("linked"), reason: z.string() }),

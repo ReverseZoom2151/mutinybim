@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { BRANCHES_IMPORT_FEATURE, parseBranchModelId, type Actor, type BranchRef, type IfcImportReport, type ImportSource, type ModelState } from "@permitzip/bim-kernel";
+import { BRANCHES_IMPORT_FEATURE, checkImportWallBaseRepair, parseBranchModelId, withUpgradePolicy, type Actor, type BranchRef, type IfcImportReport, type ImportSource, type ModelState } from "@permitzip/bim-kernel";
 import { BRANCH_NAME_TAKEN, BranchRefusal } from "@permitzip/bim-sync";
 import { ConvertRefusal, type ConvertInput, type RunningConvert } from "./convert";
 import { ImportRefusal, landImportOnBranch, type ImportLandDeps } from "./land";
@@ -13,6 +13,7 @@ import type { ImportRunRow, ImportRunStore } from "./runs";
  *   POST /models/:model/import             start (anyone who can read Main)
  *   GET  /models/:model/import/:run        progress and report (the person who started it)
  *   POST /models/:model/import/:run/cancel stop it
+ *   POST /models/:model/import/:run/repair confirm one server-reviewed wall base on the finished copy
  *
  * The host calls them as the person (their own sign-in), after recording the
  * data-use agreement and minting a short-lived address for the file. The
@@ -30,6 +31,8 @@ export interface ImportServiceDeps {
   verify(token: string): Promise<ImportLogin | null>;
   /** Whether that login may read the model (its base for a branch). */
   canRead(login: ImportLogin, modelId: string, token: string): Promise<boolean>;
+  /** May this person still edit this exact open proposal through the normal copy authority? */
+  canRepairBranch?(login: ImportLogin, branchModelId: string, token: string): Promise<boolean>;
   /** The served model id for an address segment (aliases), or null. */
   servedModelId(requested: string): string | null;
   /** Main's head, on this server (it leases the model if it has to). */
@@ -58,6 +61,15 @@ const startSchema = z.object({
 });
 
 export type ImportStartBody = z.infer<typeof startSchema>;
+
+const repairSchema = z.object({
+  referenceId: z.string().min(1).max(200),
+  branchModelId: z.string().min(1).max(300),
+  elementId: z.string().min(1).max(300),
+  revision: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+}).strict();
+
+type RepairRequest = z.infer<typeof repairSchema>;
 
 export interface ImportProgress {
   readonly runId: string;
@@ -115,7 +127,7 @@ export class ImportService {
 
   /** Handle the request when it is one of ours; false: not an import address. */
   async handle(req: IncomingMessage, res: ServerResponse, url: URL): Promise<boolean> {
-    const m = url.pathname.match(/^\/models\/([^/]+)\/import(?:\/([0-9a-f-]{36})(\/cancel)?)?$/);
+    const m = url.pathname.match(/^\/models\/([^/]+)\/import(?:\/([0-9a-f-]{36})(?:\/(cancel|repair))?)?$/);
     if (!m?.[1]) return false;
     const modelId = this.deps.servedModelId(decodeURIComponent(m[1]));
     if (!modelId || parseBranchModelId(modelId)) {
@@ -153,7 +165,17 @@ export class ImportService {
         else json(res, 200, progress);
         return true;
       }
-      if (req.method === "POST" && m[2] && m[3]) {
+      if (req.method === "POST" && m[2] && m[3] === "repair") {
+        const body = repairSchema.safeParse(await readBody(req, 2048));
+        if (!body.success) json(res, 400, { error: "Confirm the wall from its exact import review. No dimensions are accepted here." });
+        else {
+          const answer = await this.repair(modelId, m[2], login, token, body.data);
+          if (!answer) json(res, 404, { error: "This wall repair is not available on that proposal." });
+          else json(res, 200, answer);
+        }
+        return true;
+      }
+      if (req.method === "POST" && m[2] && m[3] === "cancel") {
         const stopped = this.cancel(m[2], login);
         if (!stopped) json(res, 404, { error: NOT_FOUND });
         else json(res, 200, { ok: true });
@@ -168,6 +190,50 @@ export class ImportService {
       }
       throw err;
     }
+  }
+
+  /** There is no client-supplied placement, and a saved review cannot carry onto a newer branch revision. */
+  private async repair(modelId: string, runId: string, login: ImportLogin, token: string, input: RepairRequest) {
+    const run = await this.deps.runs.get(runId);
+    if (!run || run.createdBy !== login.userId || run.baseModelId !== modelId || run.referenceId !== input.referenceId ||
+        run.status !== "done" || run.branchModelId !== input.branchModelId ||
+        parseBranchModelId(input.branchModelId)?.baseModelId !== modelId || run.report?.source.id !== run.sourceVersionId ||
+        !/^[0-9a-f]{64}$/.test(run.sourceSha256)) return null;
+    const rows = run.report.objectEvidence?.rows ?? [];
+    const row = rows.find((e) => e.outcome === "converted" && e.elementId === input.elementId);
+    if (row?.outcome !== "converted" || !row.repairPreview) return null;
+    const checked = row.repairPreview;
+    if (checked.kind !== "wall-base" || checked.unit !== "mm" || checked.branchModelId !== input.branchModelId ||
+        checked.revision !== input.revision || !Number.isFinite(checked.sourceElevation)) return null;
+    if (!this.deps.canRepairBranch || !(await this.deps.canRepairBranch(login, input.branchModelId, token))) return null;
+
+    const sequencer = await this.deps.landDeps(modelId).openBranch(input.branchModelId);
+    const head = await sequencer.head();
+    if (head.modelId !== input.branchModelId || head.revision !== checked.revision) {
+      throw new ImportRefusal("The proposal has changed since this repair was reviewed. Open the branch to review its current wall. Nothing changed.");
+    }
+    const actor: Actor = { id: login.userId, name: "Proposal author", kind: "human" };
+    const plan = () => checkImportWallBaseRepair(head, run.sourceVersionId, row, [
+      { kind: "wall-base-elevation", sourceElevation: { kind: "length", unit: "mm", value: checked.sourceElevation } },
+    ], actor.id);
+    const policy = sequencer.upgradePolicy?.();
+    const repair = policy ? withUpgradePolicy(policy, plan) : plan();
+    if (!repair?.command || repair.preview.offsetAboveLevel !== checked.offsetAboveLevel ||
+        repair.preview.currentElevation !== checked.currentElevation || repair.preview.sourceElevation !== checked.sourceElevation) {
+      throw new ImportRefusal("This wall no longer matches the checked repair. Open the proposal to review it. Nothing changed.");
+    }
+    const outcome = await sequencer.submit({
+      idempotencyKey: "import-wall-base-" + run.id,
+      clientSessionId: "import-wall-base-" + run.id,
+      actor,
+      baseRevision: checked.revision,
+      command: repair.command,
+    }, { requireExactBase: true });
+    if (outcome.status !== "committed") throw new ImportRefusal(outcome.error.message);
+    return {
+      status: "saved" as const, branchModelId: input.branchModelId, elementId: input.elementId,
+      revision: outcome.revision, sourceVersionId: run.sourceVersionId, sourceSha256: run.sourceSha256,
+    };
   }
 
   async start(modelId: string, login: ImportLogin, body: ImportStartBody): Promise<string> {

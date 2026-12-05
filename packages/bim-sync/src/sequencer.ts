@@ -32,7 +32,11 @@ type DurableListener = (durableRevision: number, committed: readonly Changeset[]
 /** Why edits are refused right now, or null when they are accepted. */
 export type WriteGate = () => string | null;
 /** A socket that already observed a downgrade can only recover an old decision or record a refusal. */
-type SubmissionContext = ServerCommandContext & { readonly readOnlyReason?: string };
+type SubmissionContext = ServerCommandContext & {
+  readonly readOnlyReason?: string;
+  /** A server-owned reviewed command cannot rebase onto a different head, even if unrelated records changed. */
+  readonly requireExactBase?: boolean;
+};
 
 export interface GroupCommitOptions {
   /** Off: one durable write per commit, decided inside it (the store's `transact`). Default on when the store supports it. */
@@ -219,6 +223,9 @@ export class Sequencer {
     return (head: ModelState, sinceBase: readonly Changeset[]): CommitDecision => {
       const refusal = server.readOnlyReason ?? this.writeGate();
       if (refusal !== null) return { ok: false, error: { code: "forbidden", message: refusal, elementIds: [] } };
+      if (server.requireExactBase && head.revision !== request.baseRevision) {
+        return { ok: false, error: { code: "stale_base", message: "The model changed after this edit was reviewed. Review the current revision first.", elementIds: [] } };
+      }
       return decideWithUpgrades(request.command, this._upgradePolicy, () =>
         planCommit(head, sinceBase, request, undefined, earlier ? mergeHistory(earlier, sinceBase) : sinceBase, server),
       );

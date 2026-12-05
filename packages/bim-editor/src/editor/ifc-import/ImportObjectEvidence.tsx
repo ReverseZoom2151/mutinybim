@@ -2,7 +2,7 @@
 
 import { useId, useState } from 'react'
 import { parseBranchModelId } from '@permitzip/bim-kernel'
-import { Button, Field, Input, Label, NativeSelect } from '@permitzip/bim-ui'
+import { Alert, AlertDescription, Button, Field, Input, Label, NativeSelect } from '@permitzip/bim-ui'
 import { convert } from '@permitzip/bim-units'
 import type { ImportObjectEvidenceView } from '../../contracts/building-model/ifc-import/contract'
 
@@ -48,9 +48,22 @@ function FieldChecks({ fields }: { readonly fields: readonly FieldCheck[] | unde
   )
 }
 
-function WallBaseRepairPreview({ repair }: { readonly repair: RepairPreview }) {
+type ApplyWallBase = (elementId: string, preview: RepairPreview) => Promise<number>
+
+function WallBaseRepairPreview({ repair, onApply }: { readonly repair: RepairPreview; readonly onApply?: () => Promise<number> }) {
   const [open, setOpen] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [saved, setSaved] = useState<number>()
+  const [problem, setProblem] = useState<string>()
   const id = useId()
+  async function apply() {
+    if (!onApply || saved !== undefined || saving) return
+    setSaving(true)
+    setProblem(undefined)
+    try { setSaved(await onApply()) }
+    catch (error) { setProblem(error instanceof Error ? error.message : "The app did not confirm that the repair was saved.") }
+    finally { setSaving(false) }
+  }
   const length = (value: number) => `${formatLength.format(value)} ${repair.unit}`
   return (
     <div className="flex flex-col items-start gap-2">
@@ -65,10 +78,17 @@ function WallBaseRepairPreview({ repair }: { readonly repair: RepairPreview }) {
             <dt>Base offset from level</dt>
             <dd>{length(repair.offsetAboveLevel)} <span className="text-xs text-(--mutiny-muted)">({convert(repair.offsetAboveLevel, 'mm', 'in').toFixed(4)}&quot; in Properties)</span></dd>
           </dl>
-          <p className="text-xs text-(--mutiny-muted)">
-            This checked one wall at the imported revision. The proposal and linked file haven&apos;t changed.
-            To make the change, open the branch, find this wall, and review Base offset in Properties.
-          </p>
+          {saved !== undefined ? <p role="status" className="text-sm">Saved one wall-base repair on this proposal at Rev {saved}. Main and the linked IFC did not change.</p> : <>
+            <p className="text-xs text-(--mutiny-muted)">
+              This checked one wall at the imported revision. The preview does not edit the proposal or the linked file.
+              {onApply ? ' Apply only if this change is right for this branch. Main and the linked IFC will stay unchanged.'
+                : ' To make the change, open the branch, find this wall, and review Base offset in Properties.'}
+            </p>
+            {onApply && <Button type="button" size="sm" onClick={() => void apply()} disabled={saving} className="self-start whitespace-normal">
+              {saving ? 'Saving the wall repair…' : 'Apply reviewed repair to this branch'}
+            </Button>}
+            {problem && <Alert variant="destructive" role="alert"><AlertDescription>{problem}</AlertDescription></Alert>}
+          </>}
         </div>
       )}
     </div>
@@ -76,7 +96,11 @@ function WallBaseRepairPreview({ repair }: { readonly repair: RepairPreview }) {
 }
 
 /** Source ids and outcomes of a finished proposal, distinct from the by-kind report above it. */
-export function ImportObjectEvidence({ evidence, repairBranchId }: { readonly evidence: ImportObjectEvidenceView; readonly repairBranchId?: string | null }) {
+export function ImportObjectEvidence({ evidence, repairBranchId, onRepair }: {
+  readonly evidence: ImportObjectEvidenceView
+  readonly repairBranchId?: string | null
+  readonly onRepair?: ApplyWallBase
+}) {
   const controlId = useId()
   const searchId = useId()
   const outcomeId = useId()
@@ -85,6 +109,7 @@ export function ImportObjectEvidence({ evidence, repairBranchId }: { readonly ev
   const [outcome, setOutcome] = useState('all')
   const [page, setPage] = useState(0)
   const [selected, setSelected] = useState<EvidenceRow | null>(null)
+  const checkedRepair = selected?.outcome === 'converted' ? selected.repairPreview : undefined
   const search = query.trim()
   const matches = open ? evidence.rows.flatMap((row, index) =>
     (outcome === 'all' || row.outcome === outcome) && row.sourceId.includes(search) ? [{ row, index }] : [],
@@ -158,9 +183,10 @@ export function ImportObjectEvidence({ evidence, repairBranchId }: { readonly ev
                 ) : <><dt>Reason</dt><dd>{selected.reason}</dd></>}
               </dl>
               {selected.outcome === 'converted' && <FieldChecks fields={selected.fieldChecks} />}
-              {selected.outcome === 'converted' && selected.repairPreview && repairBranchId &&
-                parseBranchModelId(selected.repairPreview.branchModelId)?.branchId === repairBranchId && (
-                <WallBaseRepairPreview key={selected.elementId} repair={selected.repairPreview} />
+              {selected.outcome === 'converted' && checkedRepair && repairBranchId &&
+                parseBranchModelId(checkedRepair.branchModelId)?.branchId === repairBranchId && (
+                <WallBaseRepairPreview key={selected.elementId} repair={checkedRepair}
+                  onApply={onRepair ? () => onRepair(selected.elementId, checkedRepair) : undefined} />
               )}
             </div>
           )}
