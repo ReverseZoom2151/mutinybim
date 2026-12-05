@@ -4,6 +4,7 @@ import { canonicalBytes, payloadDigest } from "../authorship/canonical";
 import { acceptDrawingReplacement, type DrawingReplacementDecision, type DrawingRevisionPin, type DrawingRevisionReview } from "../coordination/drawing-diff";
 import { linkedDetailImpacts } from "../drawing/detail-staleness";
 import { sheetViewports } from "../drawing/views";
+import { elementsOfKind } from "../store";
 import type { ModelState, Sheet } from "../types";
 
 const line = (max: number) => z.string().min(1).max(max).refine((value) => value === value.trim() && !/\p{Cc}/u.test(value));
@@ -56,7 +57,7 @@ export function drawingRevisionSheetLinks(model: ModelState, review: DrawingRevi
   }
   if (review.changes.length < 1 || review.changes.length > 200) throw new Error("Review from 1 through 200 classified source changes in one issue.");
   const sheetsByView = new Map<string, string[]>();
-  const viewports = Object.values(model.elements).filter((row): row is Sheet => row.kind === "sheet" && !row.deleted);
+  const viewports = elementsOfKind(model.elements, "sheet").filter((row) => !row.deleted);
   for (const sheet of viewports) for (const { view } of sheetViewports(model, sheet)) {
     const sheets = sheetsByView.get(view.id) ?? [];
     if (!sheets.includes(sheet.id)) sheets.push(sheet.id);
