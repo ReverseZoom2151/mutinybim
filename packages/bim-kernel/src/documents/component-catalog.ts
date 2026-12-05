@@ -25,9 +25,10 @@ export const COMPONENT_METRICS = {
 export type ComponentMetric = keyof typeof COMPONENT_METRICS;
 const metric = z.enum(Object.keys(COMPONENT_METRICS) as ComponentMetric[]);
 const mode = z.enum(["heating", "cooling", "delivery", "standby", "dimensions"]);
-const conditions = z.strictObject({
+export const componentConditionsSchema = z.strictObject({
   mode, ambient: amount.nullable(), inletTemperature: amount.nullable(), pressure: amount.nullable(),
 });
+const conditions = componentConditionsSchema;
 const range = z.strictObject({ unit: unitCode, minimum: z.number().finite().nullable(), typical: z.number().finite().nullable(), maximum: z.number().finite().nullable() });
 const claim = z.strictObject({
   id: label, metric, basis: z.enum(["nameplate", "design", "test"]), conditions, range, source,
