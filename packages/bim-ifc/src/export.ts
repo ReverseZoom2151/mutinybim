@@ -89,7 +89,7 @@ import { PROXY, primaryClass, resolveIfcClass, type ResolvedIfcClass } from "./m
 import { putFittingMake } from "./fitting-params";
 import { putParameterKey } from "./parameter-keys";
 import { ParameterHomes, PropertyBag, UNMAPPED_PARAMETER_SET, baselinePartParameter, baselineParameterHomes, isHomedPartParameter, registryParameterHomes, writeSets, type ParameterHome, type PropertyInput } from "./properties";
-import { ENVELOPE_THERMAL_PSET, GLAZING_PSET, LEGACY_GLAZING_PSET, SHGC_PROPERTY, THERMAL_TRANSMITTANCE, glazingEntity, openingThermalPset, shgcFraction } from "./glazing-pset";
+import { ENVELOPE_THERMAL_PSET, GLAZING_PSET, LEGACY_GLAZING_PSET, OPTICAL_PROPERTIES, SEASONAL_U_PROPERTIES, SHGC_PROPERTY, THERMAL_TRANSMITTANCE, glazingEntity, openingThermalPset, opticalFraction, shgcFraction } from "./glazing-pset";
 import { ownAttributes, predefinedTypes, statedEnumMembers, type StatedEnumAttribute } from "./schema-ifc4x3";
 import { $, bool, en, int, list, opt, real, str, serializeStep, StepGraph, StepValueError, type StepRef, type StepValue } from "./step";
 import { UnitSet } from "./units";
@@ -813,18 +813,23 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
     for (const [key, value] of Object.entries(values).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
       const input: PropertyInput = typeof value === "number" ? { kind: "number", name: key, value, unit: parameterUnits.get(key) } : typeof value === "boolean" ? { kind: "bool", name: key, value } : { kind: "text", name: key, value };
       const home = homes.find([key]);
-      if (home && "pset" in home && home.pset === ENVELOPE_THERMAL_PSET && home.property === THERMAL_TRANSMITTANCE) {
+      if (home && "pset" in home && ((home.pset === ENVELOPE_THERMAL_PSET && home.property === THERMAL_TRANSMITTANCE)
+        || (home.pset === GLAZING_PSET && SEASONAL_U_PROPERTIES.has(home.property)))) {
         const openingPset = openingThermalPset(entity);
-        if (!openingPset) {
-          // Keep the existing non-opening exchange unchanged until each class has a reviewed home.
-          bag.put(home, input.kind === "number" ? { ...input, unit: undefined } : input, fallbackSet);
-        } else if (input.kind === "number" && Number.isFinite(input.value) && input.value > 0 &&
-          input.unit && isUnitCode(input.unit) && unitAllowed("thermal_transmittance", input.unit)) {
-          bag.set(openingPset, { ...input, name: THERMAL_TRANSMITTANCE, value: toSI(input.value, input.unit), unit: "W/m2.K" });
+        const set = openingPset ? home.pset === GLAZING_PSET ? GLAZING_PSET : openingPset : undefined;
+        const si = input.kind === "number" && input.unit && isUnitCode(input.unit) && unitAllowed("thermal_transmittance", input.unit)
+          ? toSI(input.value, input.unit) : NaN;
+        if (set && Number.isFinite(si) && si > 0) {
+          bag.set(set, { kind: "number", name: home.property, value: si, unit: "W/m2.K" });
         } else {
-          // An invalid authored entry is not a whole-opening U-value.
-          bag.put(null, input.kind === "number" ? { ...input, unit: undefined } : input, fallbackSet);
+          // Preserve the unrelated historic envelope exchange and never publish an invalid opening rating as standard.
+          const fallback = !openingPset && home.pset === ENVELOPE_THERMAL_PSET ? home : null;
+          bag.put(fallback, input.kind === "number" ? { ...input, unit: undefined } : input, fallbackSet);
         }
+      } else if (home && "pset" in home && home.pset === GLAZING_PSET && OPTICAL_PROPERTIES.has(home.property)) {
+        const ratio = glazingEntity(entity) ? opticalFraction(value) : null;
+        if (ratio === null) bag.put(null, input, fallbackSet);
+        else bag.set(GLAZING_PSET, { kind: "number", name: home.property, value: ratio, measure: "IFCNORMALISEDRATIOMEASURE" });
       } else if (home && "pset" in home && home.pset === LEGACY_GLAZING_PSET && home.property === SHGC_PROPERTY && glazingEntity(entity)) {
         if (typeof value === "string" && value.trim() === "") continue;
         const ratio = shgcFraction(value);

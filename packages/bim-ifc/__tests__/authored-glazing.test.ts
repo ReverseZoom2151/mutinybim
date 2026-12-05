@@ -244,3 +244,93 @@ it("does not turn a wrong measure, wrong unit, dangling unit or glass-only ratin
   const renamed = changeStep(input, prop, (row) => row.replace(U_PROP, "ThermalTransmittanceWinter")).replaceAll(DOOR_COMMON, STANDARD);
   expect(valuesOf(renamed).get("D1")?.[U_KEY]).toBeUndefined();
 });
+
+const VT = "architecture.glazing_visible_transmittance";
+const VR = "architecture.glazing_visible_reflectance";
+const SU = "architecture.glazing_summer_u_value";
+const WU = "architecture.glazing_winter_u_value";
+const VT_PROP = "VisibleLightTransmittance";
+const VR_PROP = "VisibleLightReflectance";
+const SU_PROP = "ThermalTransmittanceSummer";
+const WU_PROP = "ThermalTransmittanceWinter";
+
+function opticalFixture() {
+  const model = twoLevels("synthetic-optical");
+  model.ok({ type: "create_element", elementId: "host", levelId: "L1", kind: "wall", values: { [VT]: 0.8, [SU]: 3.1 },
+    size: { thicknessMm: 200, heightMm: 3200 }, placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: 30_000, y: 0 } } });
+  model.ok({ type: "create_element_type", typeId: "rated-window", name: "Rated window type", forKinds: ["opening"],
+    values: { [VT]: 0.66, [VR]: 0.17, [SU]: 1.55, [WU]: 1.43, [U_KEY]: 2.1, [KEY]: 0.4 } });
+  model.ok({ type: "create_element_type", typeId: "rated-door", name: "Rated door type", forKinds: ["opening"], values: { [WU]: 2.6 } });
+  const put = (mark: string, offset: number, openingType: "door" | "window", values?: Readonly<Record<string, ParamValue>>, typeId?: string) =>
+    model.ok({ type: "create_hosted", elementId: mark, mark, kind: "opening", openingType, hostId: "host", s: offset, side: 1,
+      size: { widthMm: 900, heightMm: openingType === "window" ? 1200 : 2100 },
+      ...(values === undefined ? {} : { values }), ...(typeId ? { typeId } : {}) });
+  put("W1", 2500, "window", { [VT]: 0, [SU]: 1.21 }, "rated-window");
+  put("W2", 5000, "window", undefined, "rated-window");
+  put("W3", 7500, "window", { [U_KEY]: 1.9, [KEY]: 0.41 });
+  put("W4", 10_000, "window", { [VT]: 1.2, [VR]: "17%", [SU]: -1, [WU]: 0 });
+  put("D1", 12_500, "door", { [VT]: 1, [VR]: 0 }, "rated-door");
+  return exportIfc({ model: model.head, project: { id: "opening-optical", name: "Synthetic glazing ratings" }, timeStamp: "2026-12-01T00:00:00" });
+}
+
+it("writes explicit visible fractions and glass-only seasonal U-values to the standard glazing set", () => {
+  const exported = opticalFixture();
+  const file = readStep(exported.text);
+  const win = named(file, "IFCWINDOW", "W1");
+  const winType = named(file, "IFCWINDOWTYPE", "Rated window type");
+  const door = named(file, "IFCDOOR", "D1");
+  const doorType = named(file, "IFCDOORTYPE", "Rated door type");
+  expectFraction(glazingProperty(file, win, STANDARD, VT_PROP), 0);
+  expectFraction(glazingProperty(file, winType, STANDARD, VT_PROP), 0.66);
+  expectFraction(glazingProperty(file, winType, STANDARD, VR_PROP), 0.17);
+  expectUProperty(glazingProperty(file, win, STANDARD, SU_PROP), 1.21);
+  expectUProperty(glazingProperty(file, winType, STANDARD, WU_PROP), 1.43);
+  expectFraction(glazingProperty(file, door, STANDARD, VT_PROP), 1);
+  expectFraction(glazingProperty(file, door, STANDARD, VR_PROP), 0);
+  expectUProperty(glazingProperty(file, doorType, STANDARD, WU_PROP), 2.6);
+  expect(glazingProperty(file, win, WINDOW_COMMON, U_PROP)).toBeUndefined(); // whole opening is on the type
+  expectUProperty(glazingProperty(file, winType, WINDOW_COMMON, U_PROP), 2.1);
+  expect(glazingProperty(file, door, DOOR_COMMON, U_PROP)).toBeUndefined();
+  const wall = ofType(file, "IFCWALL").find((entity) => text(entity, 0) === exported.report.globalIds.host);
+  for (const prop of [VT_PROP, VR_PROP, SU_PROP, WU_PROP]) {
+    expect(glazingProperty(file, wall, STANDARD, prop)).toBeUndefined();
+    for (const mark of ["W2", "W3", "W4"]) {
+      expect(glazingProperty(file, named(file, "IFCWINDOW", mark), STANDARD, prop)).toBeUndefined();
+    }
+  }
+});
+
+it("imports each glazing property independently and keeps both zero and absent native values", () => {
+  const { text: input } = opticalFixture();
+  const values = valuesOf(input);
+  expect(values.get("W1")).toMatchObject({ [VT]: 0, [VR]: 0.17, [SU]: 1.21, [WU]: 1.43, [U_KEY]: 2.1, [KEY]: 0.4 });
+  expect(values.get("W2")).toMatchObject({ [VT]: 0.66, [VR]: 0.17, [SU]: 1.55, [WU]: 1.43, [U_KEY]: 2.1, [KEY]: 0.4 });
+  expect(values.get("D1")).toMatchObject({ [VT]: 1, [VR]: 0, [WU]: 2.6 });
+  expect(values.get("D1")?.[SU]).toBeUndefined();
+  expect(values.get("D1")?.[U_KEY]).toBeUndefined();
+  for (const field of [VT, VR, SU, WU]) {
+    expect(values.get("W3")?.[field]).toBeUndefined();
+    expect(values.get("W4")?.[field]).toBeUndefined();
+  }
+  expect(values.get("W3")).toMatchObject({ [U_KEY]: 1.9, [KEY]: 0.41 });
+});
+
+it("refuses an invalid explicit optical or seasonal occurrence without discarding the other type values", () => {
+  const { text: input } = opticalFixture();
+  const file = readStep(input);
+  const w1 = named(file, "IFCWINDOW", "W1");
+  const visible = glazingProperty(file, w1, STANDARD, VT_PROP);
+  const summer = glazingProperty(file, w1, STANDARD, SU_PROP);
+  const length = ofType(file, "IFCSIUNIT").find((unit) => text(unit, 1) === "LENGTHUNIT")!;
+  const bad = changeStep(input, visible, (row) => row.replace(/NORMALISEDRATIOMEASURE\(0\.\)/, "NORMALISEDRATIOMEASURE(1.3)"));
+  const unitlessSummer = changeStep(bad, summer, (row) => row.replace(/,\$\);$/, ",#" + length.id + ");"));
+  const v = valuesOf(unitlessSummer);
+  expect(v.get("W1")?.[VT]).toBeUndefined();
+  expect(v.get("W1")?.[SU]).toBeUndefined();
+  expect(v.get("W1")).toMatchObject({ [WU]: 1.43, [VR]: 0.17, [U_KEY]: 2.1, [KEY]: 0.4 });
+  expect(v.get("W2")).toMatchObject({ [VT]: 0.66, [SU]: 1.55 });
+  const wrongMeasure = changeStep(input, visible, (row) => row.replace("IFCNORMALISEDRATIOMEASURE", "IFCREAL"));
+  expect(valuesOf(wrongMeasure).get("W1")?.[VT]).toBeUndefined();
+  const explicitUnit = changeStep(input, visible, (row) => row.replace(/,\$\);$/, ",#" + length.id + ");"));
+  expect(valuesOf(explicitUnit).get("W1")?.[VT]).toBeUndefined();
+});

@@ -4,7 +4,7 @@ import { isIfcGuid } from "../guid";
 import { generalEntitiesOf } from "../mapping";
 import { readStep, type ReadEntity, type StepFile, type StepToken } from "../read";
 import { fittingMakeOf } from "../fitting-params";
-import { ENVELOPE_THERMAL_PSET, GLAZING_PSET, LEGACY_GLAZING_PSET, SHGC_PROPERTY, THERMAL_TRANSMITTANCE, THERMAL_UNIT_TYPE, openingThermalPset, shgcFraction } from "../glazing-pset";
+import { ENVELOPE_THERMAL_PSET, GLAZING_PSET, LEGACY_GLAZING_PSET, OPTICAL_PROPERTIES, SEASONAL_U_PROPERTIES, SHGC_PROPERTY, THERMAL_TRANSMITTANCE, THERMAL_UNIT_TYPE, openingThermalPset, opticalFraction, shgcFraction } from "../glazing-pset";
 import { isParameterKeysSet, parameterKeys, type KeyCandidate } from "../parameter-keys";
 import { UNMAPPED_PARAMETER_SET, baselinePartParameter } from "../properties";
 import { fileUnitCode, isRatioMeasure, measureOf, unitTypeOfMeasure } from "../units";
@@ -466,12 +466,30 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
             }
             continue;
           }
-          if (opening && key === THERMAL_TRANSMITTANCE && name === opening.common) {
+          if (opening && key && name === GLAZING_PSET && OPTICAL_PROPERTIES.has(key)) {
             if (v !== null) {
               into[key] = v;
-              // An asserted but unreadable occurrence value must not inherit its type's value.
-              wholeOpeningU = nominal?.kind === "typed" && unitTypeOfMeasure(nominal.type) === THERMAL_UNIT_TYPE && typeof v === "number"
+              const unitless = !prop.args[3] || prop.args[3].kind === "null";
+              const ratio = unitless && nominal?.kind === "typed" && isRatioMeasure(nominal.type) ? opticalFraction(v) : null;
+              const measured = opening.ratios[name] ??= {};
+              // Each property overrides its type independently. An invalid asserted occurrence is not inherited.
+              if (ratio === null) delete measured[key];
+              else measured[key] = fromCanonical("dimensionless", ratio);
+            }
+            continue;
+          }
+          if (opening && key && ((name === opening.common && key === THERMAL_TRANSMITTANCE) ||
+            (name === GLAZING_PSET && SEASONAL_U_PROPERTIES.has(key)))) {
+            if (v !== null) {
+              into[key] = v;
+              const si = nominal?.kind === "typed" && unitTypeOfMeasure(nominal.type) === THERMAL_UNIT_TYPE && typeof v === "number"
                 ? settleThermalTransmittance(v, prop.args[3]) : null;
+              if (name === opening.common) wholeOpeningU = si;
+              else {
+                const measured = opening.measured[name] ??= {};
+                if (si === null) delete measured[key];
+                else measured[key] = measure("thermal_transmittance", si, "W/m2.K");
+              }
             }
             continue;
           }
