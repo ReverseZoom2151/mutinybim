@@ -70,7 +70,7 @@ Topics: cost, budget, estimate, digest, pin, canonical report
 <details><summary>Example script</summary>
 
 ```ts
-import { cost, defineScript } from "@permitzip/bim-script";
+import { defineScript, cost, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
 export default defineScript({
   kind: "layout",
   reads: {},
