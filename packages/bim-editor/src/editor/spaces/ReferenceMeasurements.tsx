@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState, type MouseEvent } from 'react'
+import { useEffect, useRef, useState, type MouseEvent } from 'react'
 import { isCalibrated, measureReferencePoints, referenceMeasurementStatus, REFERENCE_MEASUREMENT_MAX_POINTS, type DrawingUnderlay, type ReferenceMeasurementKind, type ReferenceMeasurementReview, type Vec2 } from '@permitzip/bim-kernel'
 import { formatMeasure, PROFILE_METRIC_MM } from '@permitzip/bim-units'
 import { useEditorHost } from '@permitzip/bim-editor/host'
@@ -13,6 +13,7 @@ import { newElementId } from '../placement'
 import type { SubmitCommand } from '../views-sheets/types'
 import { CalibrateUnderlayDialog } from './CalibrateUnderlayDialog'
 import { readReferencePdf } from './reference-pdf'
+import { LocalPdfTextSearch } from './LocalPdfTextSearch'
 
 export function ReferenceMeasurements({ projectId, underlay, submit, editBlocked }: {
   readonly projectId: string
@@ -32,6 +33,8 @@ export function ReferenceMeasurements({ projectId, underlay, submit, editBlocked
   const [verifying, setVerifying] = useState(false)
   const [calibrating, setCalibrating] = useState(false)
   const [highlight, setHighlight] = useState<string | null>(null)
+  const [textAnchor, setTextAnchor] = useState<{ readonly point: Vec2; readonly pinKey: string; readonly pageSize: Vec2 } | null>(null)
+  const pagePreview = useRef<HTMLDivElement>(null)
   const [reload, setReload] = useState(0)
   const [coordinates, setCoordinates] = useState({ x: '', y: '' })
   useEffect(() => {
@@ -39,6 +42,7 @@ export function ReferenceMeasurements({ projectId, underlay, submit, editBlocked
     let href: string | undefined
     setPage(null)
     setPoints([])
+    setTextAnchor(null)
     setFailure('')
     void readReferencePdf(port, projectId, { provider, ref, page: pageNo, format, name: '' }, controller.signal).then((value) => {
       if (controller.signal.aborted) return
@@ -53,6 +57,9 @@ export function ReferenceMeasurements({ projectId, underlay, submit, editBlocked
   const calibrated = isCalibrated(underlay) ? underlay.calibration : null
   const ready = Boolean(page && calibrated && underlay.source.sourceDigest === page.digest)
   const pageSize = { x: page?.info.width ?? 0, y: page?.info.height ?? 0 }
+  const pin = { ref, page: pageNo ?? 0, name: underlay.source.name, digest: underlay.source.sourceDigest ?? '' }
+  const pinKey = JSON.stringify([provider, ref, pageNo, pin.digest])
+  const verifiedPreviewSize = page && page.digest === pin.digest && page.info.fileId === ref && page.info.page === pageNo ? pageSize : undefined
   const value = measureReferencePoints(kind, points, pageSize, calibrated?.mmPerUnit ?? 0)
   const rows = underlay.referenceMeasurements ?? []
   const selected = rows.find((row) => row.id === highlight && row.source.sourceDigest === page?.digest && row.source.ref === ref && row.source.page === pageNo)
@@ -118,7 +125,7 @@ export function ReferenceMeasurements({ projectId, underlay, submit, editBlocked
           <p className="text-sm">{underlay.source.sourceDigest ? 'This page differs from the saved reference. Old measurements will be stale.' : 'Pin this page before taking measurements.'}</p>
           <Button size="sm" variant="outline" onClick={() => void pinPage()} disabled={Boolean(editBlocked) || verifying || underlay.locked}>Use current page and reset scale</Button>
         </div> : !calibrated ? <Button size="sm" variant="outline" className="self-start" onClick={() => setCalibrating(true)} disabled={Boolean(editBlocked) || underlay.locked}>Set scale</Button> : null}
-        <div className="max-h-[45vh] overflow-auto rounded-md border">
+        <div ref={pagePreview} className="max-h-[45vh] overflow-auto rounded-md border">
           <div className="relative">
             {/* eslint-disable-next-line @next/next/no-img-element -- exact verified page bytes */}
             <img className={`block w-full select-none ${canDraw ? 'cursor-crosshair' : ''}`} src={page.href} alt={`${underlay.source.name} page ${page.info.page}`} onClick={pick} draggable={false} />
@@ -127,6 +134,10 @@ export function ReferenceMeasurements({ projectId, underlay, submit, editBlocked
                 ? <polygon points={displayPoints.map((p) => `${p.x},${pageSize.y - p.y}`).join(' ')} fill="none" stroke="var(--mutiny-selection)" strokeWidth={2} vectorEffect="non-scaling-stroke" />
                 : displayKind !== 'count' && <polyline points={displayPoints.map((p) => `${p.x},${pageSize.y - p.y}`).join(' ')} fill="none" stroke="var(--mutiny-selection)" strokeWidth={2} vectorEffect="non-scaling-stroke" />}
               {displayPoints.map((p, i) => <circle key={i} cx={p.x} cy={pageSize.y - p.y} r={Math.max(pageSize.x, pageSize.y) / 160} fill="var(--mutiny-selection)" />)}
+              {textAnchor && verifiedPreviewSize && textAnchor.pinKey === pinKey &&
+                textAnchor.pageSize.x === verifiedPreviewSize.x && textAnchor.pageSize.y === verifiedPreviewSize.y && <circle data-testid="pdf-text-origin"
+                cx={textAnchor.point.x} cy={pageSize.y - textAnchor.point.y} r={Math.min(pageSize.x, pageSize.y) / 35}
+                fill="none" stroke="var(--mutiny-selection)" strokeWidth={3} vectorEffect="non-scaling-stroke" />}
             </svg>
           </div>
         </div>
@@ -148,6 +159,11 @@ export function ReferenceMeasurements({ projectId, underlay, submit, editBlocked
           </div>
         </> : null}
       </> : null}
+      <LocalPdfTextSearch key={pinKey} pin={pin} verifiedPreviewSize={verifiedPreviewSize}
+        onLocate={(point) => {
+          setTextAnchor(point && verifiedPreviewSize ? { point, pinKey, pageSize: verifiedPreviewSize } : null)
+          if (point) pagePreview.current?.scrollIntoView?.({ block: 'nearest' })
+        }} />
       {rows.length > 0 && !editBlocked ? <Input aria-label="Review reason" placeholder="Reason for accepting or omitting" value={note} maxLength={400} onChange={(e) => setNote(e.target.value)} /> : null}
       <ul className="space-y-1">
         {rows.map((row) => {
