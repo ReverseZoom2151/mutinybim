@@ -11,7 +11,7 @@ import { classifyRun, parseRequestSet, planRuns, resumeProblems, runKeys, select
 import { writeReader } from "./reader";
 import { runFolder, runOne, type RunSummary } from "./run-one";
 import { repetitionRecords, type RepetitionRecord } from "./reps";
-import { requestSetRecord, sealedRunProblem, type RequestSetRecord } from "./sealed";
+import { physicalPath, requestSetRecord, sealedRunProblem, type RequestSetRecord } from "./sealed";
 import { buildModel, servedTools } from "./session";
 
 /**
@@ -106,6 +106,7 @@ interface Manifest extends RunIdentity {
   readonly not_applicable: readonly string[];
   /** One record per repetition on disk, kept up to date as runs finish. */
   readonly runs: readonly RepetitionRecord[];
+  readonly planned_reps: Record<string, number>;
 }
 
 function sha256(text: string | Buffer): string {
@@ -118,14 +119,15 @@ function stamp(d: Date): string {
 }
 
 /**
- * The checkouts a run of an external request set must stay out of: this one
- * and, when this is a git worktree, the main checkout it belongs to.
+ * All known linked checkouts, plus the active checkout if Git cannot list them.
  */
 export function checkoutRoots(): string[] {
-  const roots = [REPO_ROOT];
+  const worktrees = git(["worktree", "list", "--porcelain", "-z"])
+    .split("\0").filter((line) => line.startsWith("worktree ")).map((line) => line.slice("worktree ".length));
+  const roots = [REPO_ROOT, ...worktrees.filter((r) => existsSync(path.join(r, ".git")))];
   const common = git(["rev-parse", "--path-format=absolute", "--git-common-dir"]);
   if (common && path.basename(common) === ".git") roots.push(path.dirname(common));
-  return [...new Set(roots.map((r) => path.resolve(r)))];
+  return [...new Set(roots.map(physicalPath))];
 }
 
 export function readSummaries(runDir: string): RunSummary[] {
@@ -161,7 +163,7 @@ function flagWords(s: RunSummary): string {
 }
 
 export async function runCommand(options: RunOptions, log: (line: string) => void = (line) => process.stdout.write(`${line}\n`)): Promise<number> {
-  const requestsFile = path.resolve(options.requests ?? DEFAULT_REQUESTS);
+  const requestsFile = physicalPath(options.requests ?? DEFAULT_REQUESTS);
   const requestsText = readFileSync(requestsFile, "utf8");
   const all = parseRequestSet(requestsText);
   const requestsDir = path.dirname(requestsFile);
@@ -200,9 +202,9 @@ export async function runCommand(options: RunOptions, log: (line: string) => voi
 
   const runId = options.runId ?? `${options.agent}-${stamp(new Date())}`;
   const outDir = path.resolve(options.out ?? DEFAULT_OUT);
-  const runDir = path.join(outDir, runId);
-  const requestSet = requestSetRecord({ file: requestsFile, repoRoot: REPO_ROOT, sha256: sha256(requestsText), count: all.length, label: options.requestsLabel });
-  const sealed = sealedRunProblem({ external: requestSet.external, folder: runDir, roots: checkoutRoots(), what: "this run" });
+  const runDir = physicalPath(path.join(outDir, runId));
+  const requestSet = requestSetRecord({ file: requestsFile, repoRoot: physicalPath(REPO_ROOT), sha256: sha256(requestsText), count: all.length, label: options.requestsLabel });
+  const sealed = requestSet.external ? sealedRunProblem({ external: true, folder: runDir, roots: checkoutRoots(), what: "this run" }) : null;
   if (sealed) {
     log(sealed);
     return 2;
@@ -222,7 +224,7 @@ export async function runCommand(options: RunOptions, log: (line: string) => voi
   };
   const manifestPath = path.join(runDir, "manifest.json");
   let createdAt = new Date().toISOString();
-  let earlier: Pick<Manifest, "selected" | "not_applicable" | "repeat"> = { selected: [], not_applicable: [], repeat: 0 };
+  let earlier: Pick<Manifest, "selected" | "not_applicable" | "repeat" | "planned_reps"> = { selected: [], not_applicable: [], repeat: 0, planned_reps: {} };
   if (existsSync(manifestPath)) {
     const saved = JSON.parse(readFileSync(manifestPath, "utf8")) as Manifest;
     const problems = resumeProblems(saved, identity);
@@ -231,7 +233,7 @@ export async function runCommand(options: RunOptions, log: (line: string) => voi
       return 2;
     }
     createdAt = saved.created_at;
-    earlier = { selected: saved.selected ?? [], not_applicable: saved.not_applicable ?? [], repeat: saved.repeat ?? 0 };
+    earlier = { selected: saved.selected ?? [], not_applicable: saved.not_applicable ?? [], repeat: saved.repeat ?? 0, planned_reps: saved.planned_reps ?? Object.fromEntries((saved.selected ?? []).map((id) => [id, saved.repeat ?? 1])) };
   }
   const served = await servedTools(REPO_ROOT, options.approve, path.join(runDir, "_models", "files"));
   const manifest: Manifest = {
@@ -250,6 +252,7 @@ export async function runCommand(options: RunOptions, log: (line: string) => voi
     selected: all.map((r) => r.id).filter((id) => earlier.selected.includes(id) || requests.some((r) => r.id === id)),
     not_applicable: all.map((r) => r.id).filter((id) => earlier.not_applicable.includes(id) || notApplicable.includes(id)),
     runs: [],
+    planned_reps: { ...earlier.planned_reps, ...Object.fromEntries(requests.map((r) => [r.id, Math.max(options.repeat, Object.hasOwn(earlier.planned_reps, r.id) ? earlier.planned_reps[r.id]! : 0)])) },
   };
   const order = all.map((r) => r.id);
   // The manifest keeps one record per repetition: rewritten from the summaries on disk as each run finishes.

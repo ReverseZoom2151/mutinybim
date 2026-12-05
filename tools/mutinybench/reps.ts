@@ -15,7 +15,10 @@ export interface RequestReps {
   /** Runs that count: the agent's own, or stopped at the time limit. */
   readonly k: number;
   readonly passes: number;
-  /** All k passed (false when k is 0). */
+  /** The number of repetitions requested, including missing and uncounted runs. */
+  readonly expected: number;
+  readonly missing: number;
+  /** Every requested repetition ran and passed. */
   readonly pass_k: boolean;
   /** Runs left out: a harness or environment fault. */
   readonly not_counted: number;
@@ -26,7 +29,7 @@ export interface FamilyReps {
   readonly requests: number;
   readonly runs: number;
   readonly passes: number;
-  /** Requests whose every counted run passed. */
+  /** Requests whose every planned run passed. */
   readonly pass_k: number;
 }
 
@@ -43,13 +46,23 @@ export interface PassK {
 
 const counted = (attribution: string) => attribution === "agent" || attribution === "timeout";
 
-export function passK(results: readonly RunChecks[], familyOf: (id: string) => string): PassK {
-  const ids = [...new Set(results.map((r) => r.request_id))];
+export function passK(results: readonly RunChecks[], familyOf: (id: string) => string, planned: Readonly<Record<string, number>> = {}): PassK {
+  const ids = [...new Set([...Object.keys(planned), ...results.map((r) => r.request_id)])];
   const requests: RequestReps[] = ids.map((id) => {
-    const runs = results.filter((r) => r.request_id === id);
-    const judged = runs.filter((r) => counted(r.attribution));
+    const matching = results.filter((r) => r.request_id === id);
+    // Distinct run keys are required. Duplicate records cannot add a passing repetition.
+    const byRep = new Map<number, RunChecks>();
+    const duplicate = new Set<number>();
+    for (const run of matching) {
+      if (byRep.has(run.rep)) duplicate.add(run.rep);
+      byRep.set(run.rep, run);
+    }
+    const expected = Object.hasOwn(planned, id) ? planned[id]! : Math.max(0, ...byRep.keys());
+    const runs = [...byRep.values()].filter((r) => r.rep > 0 && r.rep <= expected);
+    const judged = runs.filter((r) => counted(r.attribution) && !duplicate.has(r.rep) && r.verdict !== "unchecked");
     const passes = judged.filter((r) => r.verdict === "pass").length;
-    return { request_id: id, family: familyOf(id), k: judged.length, passes, pass_k: judged.length > 0 && passes === judged.length, not_counted: runs.length - judged.length };
+    return { request_id: id, family: familyOf(id), k: judged.length, passes, expected, missing: expected - runs.length,
+      pass_k: expected > 0 && passes === expected, not_counted: runs.length - judged.length };
   });
   const familyNames = [...new Set(requests.map((r) => r.family))];
   const families: FamilyReps[] = familyNames.map((family) => {
@@ -58,7 +71,7 @@ export function passK(results: readonly RunChecks[], familyOf: (id: string) => s
   });
   return {
     schema: PASS_K_SCHEMA,
-    k: Math.max(0, ...requests.map((r) => r.k + r.not_counted)),
+    k: Math.max(0, ...requests.map((r) => r.expected)),
     requests,
     families,
     totals: { requests: requests.length, runs: requests.reduce((n, r) => n + r.k, 0), passes: requests.reduce((n, r) => n + r.passes, 0), pass_k: requests.filter((r) => r.pass_k).length },
@@ -69,7 +82,7 @@ export function passK(results: readonly RunChecks[], familyOf: (id: string) => s
 export function passKLines(report: PassK): string[] {
   const lines: string[] = [];
   if (report.k > 1) {
-    for (const r of report.requests) lines.push(`${r.request_id}\t${r.passes}/${r.k} passed\tpass^${r.k} ${r.pass_k ? "yes" : "no"}${r.not_counted ? `\t(${r.not_counted} runs not counted: a fault)` : ""}`);
+    for (const r of report.requests) lines.push(`${r.request_id}\t${r.passes}/${r.k} passed\tpass^${r.expected} ${r.pass_k ? "yes" : r.k < r.expected ? "incomplete" : "no"}${r.not_counted ? `\t(${r.not_counted} runs not counted)` : ""}${r.missing ? `\t(${r.missing} missing)` : ""}`);
   }
   for (const f of report.families) lines.push(`family ${f.family}: ${f.requests} requests, ${f.passes}/${f.runs} runs passed, pass^k on ${f.pass_k} of ${f.requests}`);
   const t = report.totals;

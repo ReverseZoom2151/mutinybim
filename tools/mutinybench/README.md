@@ -313,9 +313,7 @@ reworded checks on runs made before the rewording.
 **Repetitions.** With `--reps k`, `check` also prints, per request, how many
 of its k runs passed and pass^k (whether all k did), then per family (the
 request's `task`) and in total, and writes them to `pass_k.json` in the run
-folder (`mutinybench.pass_k/1`). A run that met a harness or environment
-fault isn't counted. An agent that passes one time in three shows 1/3 and no
-pass^3, where one run would have shown a pass or a fail by luck.
+folder (`mutinybench.pass_k/1`). The manifest records how many trials were requested for each case. Missing, faulted and unchecked runs do not count as passing, and `pass^k` stays incomplete until all requested trials can be judged. An agent that passes one time in three shows 1/3 and no `pass^3`.
 
 `final_model` assertions are written in a small, explicit language. `check`
 reads it and marks anything else unchecked rather than guessing (`check.ts`,
@@ -451,8 +449,7 @@ npm run mutinybench -- gate controls [--kinds wrong-element,preview-only] [--onl
 
 runs each control on its targets into its own run folder
 (`<gate-id>-<control>`), checks the runs, prints a line per control, and
-exits 1 when any control passed any request (or a run met a fault and says
-nothing). `check` on a control's run folder prints the same gate.
+exits 1 when a wrong control passed or a targeted run could not be verified. No applicable controls exits 2. `check` on a control run repeats that diagnostic.
 
 The wrong-element scripts are made from the reference scripts with one
 change each, taken from the request's `known_wrong` list: the branch off the
@@ -478,9 +475,7 @@ claim.
 
 The public set here is the development set: we read its traces and tune
 against it, so its score rises whether or not an agent got better. A release
-gate needs requests nobody building MutinyBIM has seen. Those live outside
-this repository (a private repository, or a store only the release job can
-read), owned by the maintainers. The runner takes them like any other set:
+gate needs requests outside the development set. Each volunteer keeps and runs their own cases locally, outside the checkout, and shares only separately reviewed and approved aggregates. The runner does not publish or combine private case files.
 
 ```
 npm run mutinybench -- --agent my-agent --agent-command '...' --reps 3 \
@@ -496,23 +491,18 @@ A set whose file is outside this checkout is treated as sealed:
 - A run folder holds every request's text (the trace, the summary,
   `agent-io/request.txt`, the reader) and `check` writes every check's text,
   so the runner refuses to write a run of a sealed set into a folder inside
-  this checkout (or, in a git worktree, inside the main checkout), and `check
-  --requests <sealed file>` refuses the same. The default `--out` is inside
-  the checkout, so `--out` is needed; it can be anywhere else, such as a folder
-  next to the set.
+  any of this repository’s linked checkouts. The check resolves symlinks and junctions in the output path. `check --requests <sealed file>` refuses the same. The default `--out` is inside the checkout, so choose a private folder outside it, such as a folder next to the set. Do not copy traces, case IDs, raw `pass_k.json` or reader artifacts into Git or a shared report.
 - `setup_script` and `reference_script` paths are relative to the set's file,
   so the holdout's scripts stay with it.
 - `selftest` can't find a sealed set from the manifest: give it again with
   `selftest <run-id> --requests <file>`.
 
 What this does not do: hide the set from the agent. The agent runs with your
-permissions and could read any file you can; run it where it reaches only the
-MCP URL (see "Not built yet" below: isolation). Nor does it choose who writes the holdout,
-where it lives or when the gate runs: those are the maintainers' decisions.
+permissions and could read any file you can. This flag does not isolate a process, harden filesystem permissions, or approve sending cases to a service. Use a runner you trust with the data.
 
 ## Not built yet, on purpose
 
-- Scoring, aggregate numbers, a leaderboard, a CI gate. `check` gives each
+- A leaderboard, a publishable private aggregate, or a CI gate. `check` gives each
   run pass, fail or unchecked with reasons, for diagnosis only.
 - Checks the kernel would score (network reachability, clashes, calcs): an
   assertion that needs them is unchecked.

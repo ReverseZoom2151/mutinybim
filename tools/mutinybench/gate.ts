@@ -1,9 +1,10 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { checkRunFolder } from "./check-run";
-import { CONTROL_KINDS, controlAgent, controlGate, type ControlKind, type ControlProblem } from "./controls";
-import { parseRequestSet, parseRunArgs, type RunOptions } from "./plan";
+import { CONTROL_KINDS, controlAgent, controlGate, controlTarget, defaultControlsDir, type ControlKind, type ControlProblem } from "./controls";
+import { parseRequestSet, parseRunArgs, selectRequests, type RunOptions } from "./plan";
 import { DEFAULT_OUT, DEFAULT_REQUESTS, runCommand } from "./runner";
+import { physicalPath } from "./sealed";
 
 /**
  * `gate controls`: runs every known-wrong control (controls.ts) on the
@@ -31,7 +32,7 @@ export async function gateControls(argv: readonly string[], log: (line: string) 
       log(`--kinds names controls: ${CONTROL_KINDS.join(", ")}. ${GATE_USAGE}`);
       return 2;
     }
-    kinds = named as ControlKind[];
+    kinds = [...new Set(named)] as ControlKind[];
     rest.splice(at, 2);
   }
   const parsed = parseRunArgs(["--agent", "noop", ...rest]);
@@ -41,36 +42,35 @@ export async function gateControls(argv: readonly string[], log: (line: string) 
   }
   const gateId = parsed.runId ?? `controls-${stamp(new Date())}`;
   const outDir = path.resolve(parsed.out ?? DEFAULT_OUT);
-  const requestsFile = path.resolve(parsed.requests ?? DEFAULT_REQUESTS);
-  const tasks = new Map(parseRequestSet(readFileSync(requestsFile, "utf8")).map((r) => [r.id, r.task]));
-
+  const requestsFile = physicalPath(parsed.requests ?? DEFAULT_REQUESTS);
+  const selected = selectRequests(parseRequestSet(readFileSync(requestsFile, "utf8")), parsed);
+  const controlsDir = path.resolve(parsed.controls ?? defaultControlsDir(requestsFile));
+  const scriptOf = (id: string) => {
+    const file = path.join(controlsDir, `${id}.ts`);
+    return existsSync(file) ? file : null;
+  };
   const passes: ControlProblem[] = [];
-  const unchecked: ControlProblem[] = [];
-  const lines: string[] = [];
-  let faults = 0;
+  let targets = 0;
+  let unresolved = 0;
   for (const kind of kinds) {
+    const ids = selected.filter((r) => controlTarget(kind, r, path.dirname(requestsFile), scriptOf) !== null).map((r) => r.id);
+    if (ids.length === 0) { log(`${kind}: no applicable control for the selection`); continue; }
+    targets += ids.length;
     const options: RunOptions = { ...parsed, agent: controlAgent(kind), agentCommand: null, runId: `${gateId}-${kind}`, repeat: 1 };
     log(`— control ${kind}`);
     const code = await runCommand(options, log);
-    if (code === 2) {
-      // Nothing to run (no target in this selection) or the run was refused; the runner said why.
-      lines.push(`${kind}: not run`);
-      continue;
-    }
-    const results = checkRunFolder(path.join(outDir, options.runId as string), { requests: null, requestsLabel: null });
-    const gate = controlGate(kind, results);
-    faults += results.filter((r) => r.attribution !== "agent" && r.attribution !== "timeout").length;
+    if (code === 2) { unresolved += ids.length; log(`${kind}: run refused, nothing verified`); continue; }
+    const results = checkRunFolder(path.join(outDir, options.runId!), { requests: null, requestsLabel: null });
+    const expected = new Set(ids);
+    const byId = new Map(results.filter((r) => expected.has(r.request_id) && r.rep === 1).map((r) => [r.request_id, r]));
+    const judged = [...byId.values()].filter((r) => r.attribution === "agent" && r.verdict !== "unchecked");
+    const gate = controlGate(kind, judged);
     passes.push(...gate.passes);
-    unchecked.push(...gate.unchecked);
-    lines.push(`${kind}: ${results.length} runs, ${results.filter((r) => r.verdict === "fail").length} failed as they must, ${gate.passes.length} passed, ${gate.unchecked.length} with nothing checkable`);
+    unresolved += ids.length - judged.length;
+    log(`${kind}: ${judged.length - gate.passes.length} rejected, ${gate.passes.length} passed, ${ids.length - judged.length} not verified`);
   }
-  log("");
-  for (const line of lines) log(line);
-  const byFamily = new Map<string, number>();
-  for (const p of passes) byFamily.set(tasks.get(p.request_id) ?? "?", (byFamily.get(tasks.get(p.request_id) ?? "?") ?? 0) + 1);
-  for (const p of passes) log(`GATE ${p.control} passes ${p.request_id} (${tasks.get(p.request_id)}): the checks that passed were ${p.passed.join(", ") || "none"}. A check is too loose, or the request set is wrong.`);
-  for (const p of unchecked) log(`note: ${p.control} on ${p.request_id}: nothing could be checked, so the checks can't tell it from a right answer.`);
-  if (faults > 0) log(`${faults} control runs met a harness or environment fault and say nothing; run the same command again to redo them.`);
-  log(`Gate controls (${gateId}): ${passes.length === 0 ? "holds, every control failed every request it targets" : `${passes.length} control runs passed (${[...byFamily].map(([f, n]) => `${f} ${n}`).join(", ")})`}.`);
-  return passes.length > 0 || faults > 0 ? 1 : 0;
+  for (const p of passes) log(`GATE ${p.control} passes ${p.request_id}: the checks that passed were ${p.passed.join(", ") || "none"}. A check is too loose, or the request set is wrong.`);
+  if (targets === 0) { log("No controls ran. Select requests with applicable controls."); return 2; }
+  log(`Gate controls (${gateId}): ${targets - passes.length - unresolved}/${targets} rejected, ${passes.length} passed, ${unresolved} not verified.`);
+  return passes.length > 0 || unresolved > 0 ? 1 : 0;
 }

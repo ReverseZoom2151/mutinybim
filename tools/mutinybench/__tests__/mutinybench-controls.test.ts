@@ -6,6 +6,7 @@ import path from "node:path";
 import type { RunChecks } from "../check";
 import { CONTROL_KINDS, controlAgent, controlGate, controlKindOf, controlTarget, defaultControlsDir } from "../controls";
 import { checkReport } from "../check-run";
+import { gateControls } from "../gate";
 import { parseRequestSet, parseRunArgs, type BenchRequest, type RunOptions } from "../plan";
 import { BUILTIN_AGENTS } from "../runner";
 
@@ -66,6 +67,14 @@ describe("known-wrong controls", () => {
     expect(gate.passes.map((p) => p.request_id)).toEqual(["ED-02"]);
     expect(gate.passes[0]?.passed).toEqual(["positive[0].assert[0]"]);
     expect(gate.unchecked.map((p) => p.request_id)).toEqual(["ED-03"]);
+  });
+
+  test("an empty control selection cannot prove rejection", async () => {
+    const lines: string[] = [];
+    await expect(gateControls(["--kinds", "wrong-element", "--only", "RJ-02"], (line) => lines.push(line))).resolves.toBe(2);
+    expect(lines).toContain("No controls ran. Select requests with applicable controls.");
+    const unchecked = checkReport([result("RJ-01", "unchecked"), result("ED-02", "fail", "timeout")], { name: "control-wrong-element", builtin: true }, new Map());
+    expect(unchecked.gateProblems.join("\n")).toMatch(/2 controls not verified/);
   });
 
   test("check prints a control's gate and fails when a control passes", () => {

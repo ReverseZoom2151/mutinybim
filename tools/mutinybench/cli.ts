@@ -22,7 +22,7 @@ import { RUN_USAGE, parseRequestSet, parseRunArgs, validFolderName, type BenchRe
 import { attributionLine, readerData, serveReader, writeReader } from "./reader";
 import type { RunSummary } from "./run-one";
 import { DEFAULT_OUT, DEFAULT_REQUESTS, REPO_ROOT, checkoutRoots, readSummaries, runCommand } from "./runner";
-import { isInside, sealedRunProblem } from "./sealed";
+import { isInside, physicalPath, sealedRunProblem } from "./sealed";
 
 function say(line: string): void {
   process.stdout.write(`${line}\n`);
@@ -93,37 +93,45 @@ async function main(argv: readonly string[]): Promise<number> {
       say(`Name a run that exists: npm run mutinybench -- ${first} <run-id> [--out <dir>]. Runs are under ${DEFAULT_OUT}.`);
       return 2;
     }
+    const manifest = JSON.parse(readFileSync(path.join(dir, "manifest.json"), "utf8")) as {
+      agent_name: string; agent_builtin: boolean; request_set: { external?: boolean; file: string | null };
+      planned_reps?: Record<string, number>;
+    };
+    // The reader and check write artifacts, so also protect a previously external run moved into a checkout.
+    const externalRun = manifest.request_set?.external === true;
+    const blockedRun = externalRun ? sealedRunProblem({ external: true, folder: physicalPath(dir), roots: checkoutRoots(), what: `running ${first}` }) : null;
+    if (blockedRun) { say(blockedRun); return 2; }
     if (first === "report") {
       say(`Wrote ${writeReader(dir)}`);
       say(attributionLine(readerData(dir)));
       return 0;
     }
     if (first === "check") {
-      const manifest = JSON.parse(readFileSync(path.join(dir, "manifest.json"), "utf8")) as { agent_name: string; agent_builtin: boolean };
       const at = rest.indexOf("--requests");
-      const requestsFile = at >= 0 && rest[at + 1] ? path.resolve(rest[at + 1] as string) : null;
+      const requestsFile = at >= 0 && rest[at + 1] ? physicalPath(rest[at + 1] as string) : null;
       // checks.json holds every check's text: an external set's checks stay out of the checkout too.
-      const sealed = sealedRunProblem({ external: requestsFile !== null && !isInside(requestsFile, REPO_ROOT), folder: dir, roots: checkoutRoots(), what: "checking this run with it" });
+      const root = physicalPath(REPO_ROOT);
+      const outside = requestsFile !== null && !isInside(requestsFile, root);
+      const sealed = outside ? sealedRunProblem({ external: true, folder: physicalPath(dir), roots: checkoutRoots(), what: "checking this run with it" }) : null;
       if (sealed) {
         say(sealed);
         return 2;
       }
       const set = requestsFile ? (parseRequestSet(readFileSync(requestsFile, "utf8")) as unknown as Record<string, unknown>[]) : null;
-      const results = checkRunFolder(dir, { requests: set, requestsLabel: requestsFile ? (isInside(requestsFile, REPO_ROOT) ? path.relative(REPO_ROOT, requestsFile).split(path.sep).join("/") : "external request set") : null });
+      const results = checkRunFolder(dir, { requests: set, requestsLabel: requestsFile ? (!outside ? path.relative(root, requestsFile).split(path.sep).join("/") : "external request set") : null });
       const lines = new Map<string, Record<string, unknown>>();
       for (const r of results) {
         const trace = path.join(dir, r.request_id, String(r.rep), "trace.jsonl");
         const first = readFileSync(trace, "utf8").split("\n")[0] ?? "{}";
         lines.set(r.request_id, set?.find((x) => x.id === r.request_id) ?? ((JSON.parse(first) as { request?: Record<string, unknown> }).request ?? {}));
       }
-      const report = checkReport(results, { name: manifest.agent_name, builtin: manifest.agent_builtin }, lines);
-      writeFileSync(path.join(dir, "pass_k.json"), `${JSON.stringify(passKOf(results, lines), null, 2)}\n`);
+      const report = checkReport(results, { name: manifest.agent_name, builtin: manifest.agent_builtin }, lines, manifest.planned_reps);
+      writeFileSync(path.join(dir, "pass_k.json"), `${JSON.stringify(passKOf(results, lines, manifest.planned_reps), null, 2)}\n`);
       for (const line of report.lines) say(line);
       writeReader(dir);
       return report.gateProblems.length > 0 ? 1 : 0;
     }
     if (first === "selftest") {
-      const manifest = JSON.parse(readFileSync(path.join(dir, "manifest.json"), "utf8")) as { agent_name: string; agent_builtin: boolean; request_set: { file: string | null } };
       if (!manifest.agent_builtin) {
         say("selftest checks the runner with a built-in agent's run (noop, echo, reference). This run used another agent.");
         return 2;
@@ -149,6 +157,7 @@ async function main(argv: readonly string[]): Promise<number> {
   }
   if (first === undefined || first === "--help" || first === "-h") {
     say(RUN_USAGE);
+    say("Other commands: report <run-id>, read <run-id> [--port N], selftest <run-id> [--requests <file>], check <run-id> [--requests <file>], list [--requests <file>], gate controls.");
     return first === undefined ? 2 : 0;
   }
   const options = parseRunArgs(first === "run" ? rest : argv);

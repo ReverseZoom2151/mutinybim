@@ -1,9 +1,9 @@
+import { realpathSync } from "node:fs";
 import path from "node:path";
 
 /**
  * A sealed request set: one kept outside this repository (a private
- * holdout), so neither the people who build MutinyBIM nor an agent that can
- * read the checkout ever sees its requests. The runner records only its
+ * holdout). This keeps artifacts out of Git without isolating the agent. The runner records only its
  * hash, its size and a label, and refuses to write a run of it into a folder
  * inside the checkout, where its text could be committed or read. Pure: the
  * caller finds the roots and reads the files.
@@ -14,7 +14,19 @@ export function isInside(child: string, parent: string, platform: NodeJS.Platfor
   const p = platform === "win32" ? path.win32 : path.posix;
   const fold = (x: string) => (platform === "win32" ? p.resolve(x).toLowerCase() : p.resolve(x));
   const rel = p.relative(fold(parent), fold(child));
-  return rel === "" || (!rel.startsWith("..") && !p.isAbsolute(rel));
+  return rel === "" || (rel !== ".." && !rel.startsWith(`..${p.sep}`) && !p.isAbsolute(rel));
+}
+
+/** Resolve any existing parent, even if the run folder has not been made yet. */
+export function physicalPath(file: string): string {
+  const absolute = path.resolve(file);
+  try {
+    return realpathSync.native(absolute);
+  } catch (error) {
+    const parent = path.dirname(absolute);
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT" || parent === absolute) throw error;
+    return path.join(physicalPath(parent), path.basename(absolute));
+  }
 }
 
 /** What the manifest says about the request set. An external set has no file name, only its hash, size and label. */

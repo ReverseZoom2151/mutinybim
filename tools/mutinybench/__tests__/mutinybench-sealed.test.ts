@@ -1,12 +1,12 @@
 /**
  * @jest-environment node
  */
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { parseRunArgs, type RunOptions } from "../plan";
 import { DEFAULT_OUT, REPO_ROOT, checkoutRoots, runCommand } from "../runner";
-import { DEFAULT_EXTERNAL_LABEL, isInside, requestSetRecord, sealedRunProblem } from "../sealed";
+import { DEFAULT_EXTERNAL_LABEL, isInside, physicalPath, requestSetRecord, sealedRunProblem } from "../sealed";
 
 // A request set kept outside the repository (a private holdout): recorded by hash, never written into the checkout.
 
@@ -40,6 +40,7 @@ describe("a request set kept outside the repository", () => {
     const roots = [path.resolve("/work/mutinybim")];
     const inside = sealedRunProblem({ external: true, folder: path.resolve("/work/mutinybim/.mutinybench/runs/gate-1"), roots, what: "this run" });
     expect(inside).toMatch(/outside the repository/);
+    expect(isInside("/repo/..local", "/repo", "linux")).toBe(true);
     expect(inside).toMatch(/--out <folder>/);
     expect(sealedRunProblem({ external: true, folder: path.resolve("/private/runs/gate-1"), roots, what: "this run" })).toBeNull();
     // The public set may go anywhere, as before.
@@ -50,6 +51,22 @@ describe("a request set kept outside the repository", () => {
     const roots = checkoutRoots();
     expect(roots).toContain(path.resolve(REPO_ROOT));
     for (const r of roots) expect(existsSync(path.join(r, ".git"))).toBe(true);
+  });
+
+  test("an apparent outside output redirected to a checkout is refused before writing", async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), "mutinybench-checkout-link-"));
+    try {
+      const file = path.join(dir, "synthetic.jsonl");
+      const redirect = path.join(dir, "redirect");
+      symlinkSync(REPO_ROOT, redirect, process.platform === "win32" ? "junction" : "dir");
+      expect(physicalPath(path.join(redirect, "not-created", "run"))).toBe(path.join(physicalPath(REPO_ROOT), "not-created", "run"));
+      writeFileSync(file, '{"id":"LOCAL-01","task":"question","model":"empty","request":"Synthetic test only."}\n');
+      const runId = `blocked-checkout-alias-${process.pid}`;
+      expect(await runCommand(parseRunArgs(["--agent", "noop", "--requests", file, "--out", redirect, "--run-id", runId]) as RunOptions, () => undefined)).toBe(2);
+      expect(existsSync(path.join(REPO_ROOT, runId))).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   test("--requests-label is read", () => {
