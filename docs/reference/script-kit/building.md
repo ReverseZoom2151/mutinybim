@@ -39,6 +39,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.ceilingTileCenter`](#buildingceilingtilecenter): Snaps a plan point to the exact center of the nearest real-scale ACT ceiling tile cell (full cell for 2'×4' LED troffers, or pass `{ deviceWidth: units.in(24), deviceDepth: units.in(24) }` for 2'×2' HVAC diffusers/grilles seated squarely inside half of a 2'×4' bay).
 - [`building.setSiteCrs`](#buildingsetsitecrs): Sets projected CRS (`crsCode`, `crsLabel`), horizontal/vertical datum (`NAD83`/`NAVD88`), linear unit (`m`/`ft`/`ftUS`), combined grid-to-ground scale factor, and survey benchmarks on the project site.
 - [`building.siteCrs`](#buildingsitecrs): Reads the project site's projected CRS, horizontal/vertical datum, grid scale factor, and benchmarks (`null` when unset).
+- [`building.surveyControlReceipt`](#buildingsurveycontrolreceipt): Review supplied control-point CSV against the saved site's exact CRS and both datums, using explicit m, ft or ftUS.
 - [`building.surfaceElevation`](#buildingsurfaceelevation): Samples elevation and slope at plan coordinates `(x, y)` on registered terrain/grading surfaces (`null` outside coverage).
 - [`building.room`](#buildingroom): A room (number, name, outline) on a level: what receptacle spacing, room schedules and room circuit templates read.
 - [`building.surfacesAt`](#buildingsurfacesat): The floor or roof under an element or point, the ceiling and roof over it, and the structure above, each with its elevation and height above the floor (mm).
@@ -934,6 +935,40 @@ export default defineScript({
   run(ctx) {
     building.setSiteCrs(ctx, { crsCode: "EPSG:2283", horizontalDatum: "NAD83", verticalDatum: "NAVD88", linearUnit: "ftUS" });
     ctx.report("Site CRS", building.siteCrs(ctx));
+  },
+});
+```
+
+</details>
+
+## building.surveyControlReceipt
+
+Review supplied control-point CSV against the saved site's exact CRS and both datums, using explicit m, ft or ftUS. Compares shared coordinates with complete native benchmarks of the same id, without fitting or changing a transform. The receipt pins the received text and site state. After review, mode 'stage' with that receipt appends one new native benchmark with its text hash and line number; the normal script approval is still required. No file is fetched, attached, or reprojected.
+
+```ts
+surveyControlReceipt(ctx: ScriptContext, spec: SurveyControlSpec): SurveyControlResult
+```
+
+Topics: survey, control points, benchmark, datum, CSV, alignment residual
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["site"] },
+  parameters: {},
+  run(ctx) {
+    const source = { label: "Reviewed control list", crsCode: "LOCAL:SITE-1", horizontalDatum: "Site 1 Grid", verticalDatum: "Site 1 Level", linearUnit: "m" as const };
+    building.setSiteCrs(ctx, { ...source, benchmarks: [
+      { id: "CP-1", name: "Existing control", easting: units.m(124), northing: units.m(240), elevation: units.m(10) },
+    ] });
+    const intake = { source, csv: ["id,easting,northing,elevation", "CP-1,124.01,240,10.02", "CP-2,126,247,11.5"].join("\n"), select: "CP-2" };
+    const review = building.surveyControlReceipt(ctx, intake);
+    ctx.report("Review control coordinates and residuals", review);
+    // On a real site, review the receipt before staging it. Approval still happens outside the script.
+    if (review.status === "preview") building.surveyControlReceipt(ctx, { ...intake, mode: "stage", expectedReceipt: review.receipt });
   },
 });
 ```

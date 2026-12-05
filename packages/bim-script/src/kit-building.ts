@@ -44,7 +44,10 @@ import { measure, measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { existingLevel, levelOf } from "./levels";
 import { ScriptReadError } from "./slice";
+import { surveyControlReceipt } from "./survey-control";
 import { hasSliceFeature, onWorking, onWorkingIfAny } from "./working";
+
+export type { SurveyControlComparison, SurveyControlResult, SurveyControlSource, SurveyControlSpec } from "./survey-control";
 
 /**
  * `building` and `equipment`: the kit's helpers for the building and what
@@ -708,6 +711,8 @@ export const building = {
   siteCrs(ctx: ScriptContext): SiteCrs | null {
     return onWorking(ctx, "building.siteCrs", (model) => siteOf(model).crs ?? null);
   },
+  /** Review observed control coordinates in the saved datum, or stage one new site benchmark. */
+  surveyControlReceipt,
   /** Samples elevation and slope at `(x, y)` on registered terrain/grading surfaces (`null` outside coverage). */
   surfaceElevation(ctx: ScriptContext, spec: SurfaceElevationSpec): SurfaceSample | null {
     const xMm = mm(spec.x, "Surface query x");
