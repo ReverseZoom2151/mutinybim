@@ -66,7 +66,7 @@ export function generateAssetEnvelope(assetId: string, input: AssetEnvelopeInput
   if (input.surface === "floor") return { ...common, native: { kind: "floor", topMm: toMm(input.top), thicknessMm }, unavailable: null };
   if (concave(outlineMm)) {
     return { ...common, native: null, unavailable: "concave_cover",
-      detail: "The native cover would fill the missing corner. Model reviewed convex cover panels explicitly." };
+      detail: "The native cover would fill the missing corner. Model the reviewed convex cover pieces separately." };
   }
   const grade = input.surface === "shed_cover" ? input.grade : null;
   const values = grade ? outlineMm.map((p) => p[grade.axis]) : [];
