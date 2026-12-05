@@ -17,7 +17,7 @@ import { promisify } from "node:util";
 import { danglingReferences, entityCounts, exportIfc, readStep, type StepToken } from "@permitzip/bim-ifc";
 import { runNeighbours, type BimElement, type ModelState } from "@permitzip/bim-kernel";
 import { KIT_EXAMPLES, KIT_EXAMPLE_SOURCES, type ClashReport } from "@permitzip/bim-script";
-import { runExample, type ExampleRun } from "../src/examples";
+import { runExample, runScriptThroughCoreTools, type ExampleRun } from "../src/examples";
 
 const REPO_ROOT = resolve(__dirname, "../../..");
 const DIR = resolve(__dirname, "../../bim-script/examples");
@@ -103,6 +103,24 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
     } } });
     expect(ofKind(model, "sheet")).toEqual(expect.arrayContaining([expect.objectContaining({ number: "A-103" })]));
     expect(label).toBe("Flip DEMO-1 and verify the Door Schedule handing");
+  }, 120_000);
+
+  it("storey-wall-copy: only the selected host and door land through approval", async () => {
+    const { model } = await run("storey-wall-copy");
+    const source = KIT_EXAMPLE_SOURCES["storey-wall-copy"]!;
+    const reviewed = await runScriptThroughCoreTools(model, source, { repoRoot: REPO_ROOT, apply: false, values: { review: true } });
+    expect(reviewed.preview).toMatchObject({ status: "reported", report: [{ value: {
+      status: "previewed", openings: [{ fromHostId: "storey-copy-demo-wall-1", toHostId: "demo-wall-upstairs" }],
+      omitted: { total: 1, shown: [{ kind: "unselected_opening", id: "demo-window" }] },
+    } }] });
+    expect(reviewed.preview).not.toHaveProperty("apply_with");
+    expect(reviewed.model).toEqual(model);
+    const landed = await runScriptThroughCoreTools(model, source, { repoRoot: REPO_ROOT, apply: true, values: { stage: true } });
+    expect(landed.applied).toMatchObject({ status: "saved" });
+    expect(landed.model.revision).toBeGreaterThan(model.revision);
+    expect(Object.keys(landed.model.elements).filter((id) => !model.elements[id]).sort()).toEqual(["demo-door-upstairs", "demo-wall-upstairs"]);
+    expect(landed.model.elements["demo-door-upstairs"]).toMatchObject({ kind: "opening", hostId: "demo-wall-upstairs", mark: "" });
+    expect(landed.model.elements["demo-window"]).toEqual(model.elements["demo-window"]);
   }, 120_000);
 
   it("small-office: two floors of walls, doors, windows, rooms from the walls, and a plan sheet each", async () => {

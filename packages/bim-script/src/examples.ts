@@ -36,6 +36,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["group", "selection", "bulk edit", "lock", "partial"],
   },
   {
+    name: "storey-wall-copy",
+    title: "Wall and door copy",
+    builds: "Sets up a wall, door and window on the first floor. Once the setup is saved, review the wall and door on Level 2 without copying the window. Stage the reviewed copy through ordinary model approval.",
+    topics: ["copy", "wall", "door", "level", "storey", "host", "review"],
+  },
+  {
     name: "small-office",
     title: "Small office",
     builds: "Two floors of a 40 x 30 ft office: exterior and interior walls, doors and windows, rooms found from the walls (open office, conference, office), and a plan of each floor on its own sheet.",
