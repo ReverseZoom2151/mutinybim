@@ -24,6 +24,18 @@ const field = <T>(e: BimElement | undefined, key: string): T | undefined => (e &
 const run = (name: string): Promise<ExampleRun> => runExample(KIT_EXAMPLE_SOURCES[name] ?? "", { repoRoot: REPO_ROOT, modelId: name });
 
 describe("examples: every showcase script runs through the core tools", () => {
+  it("runs a read-only example without creating a model edit", async () => {
+    const source = `import { defineScript } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) { ctx.report("Read worked", { edits: 0 }); },
+});`;
+    const result = await runExample(source, { repoRoot: REPO_ROOT, start: "starter" });
+    expect(result).toMatchObject({ kind: "reported", steps: 0, model: { revision: 0 },
+      report: [{ label: "Read worked", value: { edits: 0 } }] });
+  }, 120_000);
   it("every file in the examples folder is in the catalogue, with its source", () => {
     const files = readdirSync(DIR).filter((f) => f.endsWith(".ts")).map((f) => f.replace(/\.ts$/, "")).sort();
     expect(KIT_EXAMPLES.map((x) => x.name).sort()).toEqual(files);
