@@ -1,12 +1,12 @@
 import { KIND_UNITS, convert } from "@permitzip/bim-units";
 import { z } from "zod";
+import { elementsOfKind } from "../store";
 import { sha256HexOf } from "../authorship/canonical";
 import { canonicalJson } from "../canonical";
 import type { Command } from "../commands";
 import { round, roundVec } from "../geometry";
 import { boxOf, cleanOutline, outlineProblem } from "../spaces/space-geometry";
 import { normalizeAngleDeg, siteOf } from "../site";
-import { elementsOfKind } from "../store";
 import type { ModelState, Vec2 } from "../types";
 import { drawingSiteAlignment, normalizeDrawingFeatures, type AcceptedDrawingCoordinates } from "./coordinate-setup";
 import type { DrawingIntakeReceipt } from "./drawing-intake";
