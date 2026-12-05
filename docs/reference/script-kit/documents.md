@@ -1594,7 +1594,11 @@ export default defineScript({
   reads: { ids: ["legend-1", "sheet-1", "pdf-1"] },
   parameters: {},
   run(ctx) {
-    // Use the IDs, digest, and revision from the operator's verified review, not from inference.
+    // Fill these IDs, digest and revision from the operator's verified review.
+    if (!ctx.model.find("legend-1") || !ctx.model.find("sheet-1") || !ctx.model.find("pdf-1")) {
+      ctx.report("Review required", "Open the saved model with the legend and the accepted PDF citation.");
+      return;
+    }
     documents.applyReviewedLegend(ctx, { itemId: "legend-1", sheetId: "sheet-1", expectedModelId: "project-1", expectedRevision: 17, underlayId: "pdf-1", citationId: "mark-1", sourceDigest: "sha256:" + "a".repeat(64), title: "COORDINATION LEGEND", showQuantities: true });
   },
 });
