@@ -24,6 +24,13 @@ export const KIT_EXAMPLES_PATH = "packages/bim-script/examples";
 
 const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
+    name: "foundation-anchor-handoff",
+    title: "Pad references",
+    builds: "Reports pad and anchor references, slope, and missing schedule evidence without design edits.",
+    fixture: "showcase",
+    topics: ["foundation", "anchor", "ground", "reactions", "handoff"],
+  },
+  {
     name: "quantity-handoff",
     title: "Quantity handoff with PDF reference evidence",
     builds: "A model wall, a takeoff schedule and count, length and area from a synthetic calibrated PDF page. The length is reviewed and the other measurements stay pending.",

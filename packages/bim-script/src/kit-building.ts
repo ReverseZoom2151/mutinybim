@@ -59,9 +59,11 @@ import { pinSpaceUse, pinnedUseForCommand } from "@permitzip/bim-calc";
 import { spaceUseCatalog, spaceUseRateTargets } from "@permitzip/bim-library";
 import { measure, measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
+import { foundationHandoff } from "./kit-foundation-handoff";
 import { existingLevel, levelOf } from "./levels";
 import { ScriptReadError } from "./slice";
 import { hasSliceFeature, onWorking, onWorkingIfAny, sliceOf } from "./working";
+export type { FoundationAnchorReference, FoundationGroundReference, FoundationHandoffReport, FoundationHandoffSpec, FoundationReactionReference, FoundationReactions } from "./kit-foundation-handoff";
 
 /**
  * `building` and `equipment`: the kit's helpers for the building and what
@@ -697,6 +699,7 @@ export interface SurfaceElevationSpec {
 }
 
 export const building = {
+  foundationHandoff,
   /** Sets projected CRS, horizontal/vertical datum, linear unit (`m`, `ft`, `ftUS`), grid scale factor, and survey benchmarks on the project site. Pass `null` to clear. */
   setSiteCrs(ctx: ScriptContext, spec: SiteCrsSpec | null): void {
     if (spec === null) {

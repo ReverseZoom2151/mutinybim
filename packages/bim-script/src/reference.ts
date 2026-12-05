@@ -758,6 +758,64 @@ export function searchReference(query: string, limit = 8): readonly ReferenceHit
 /** Shared types the kit's signatures use. Generated from the commands where a command defines them. */
 const KIT_PRELUDE = `/** A quantity with its kind; build one with units.* (stored in SI). */
 export interface Measure { readonly kind: string; readonly value: number }
+export interface HandoffSnapshot { readonly modelId: string; readonly revision: number }
+export interface HandoffSourcePin { readonly underlayId: string; readonly digest: string; readonly locator: string }
+export interface HandoffSourceReceipt extends HandoffSourcePin { readonly status: "pinned" | "stale" | "missing" | "unverified"; readonly page?: number }
+export interface HandoffValue<K extends string = string> { readonly kind: K; readonly value: number; readonly unit: string }
+export interface FoundationAnchorReference {
+  readonly id: string; readonly padId: string; readonly levelId: string; readonly at: PlanPoint;
+  readonly levelOffset: Measure; readonly source: HandoffSourcePin;
+}
+export interface FoundationGroundReference {
+  readonly padId: string; readonly station: string; readonly verticalDatum: string; readonly elevation: Measure; readonly source: HandoffSourcePin;
+}
+export interface FoundationReactions {
+  readonly forceX?: Measure; readonly forceY?: Measure; readonly forceZ?: Measure;
+  readonly momentX?: Measure; readonly momentY?: Measure; readonly momentZ?: Measure;
+}
+export interface FoundationReactionReference {
+  readonly padId: string; readonly anchorId?: string; readonly loadCase: string; readonly axes: string;
+  readonly values: FoundationReactions; readonly source: HandoffSourcePin;
+}
+export interface FoundationHandoffSpec {
+  readonly expected?: HandoffSnapshot; readonly pads: readonly string[];
+  readonly anchors?: readonly FoundationAnchorReference[];
+  readonly lines?: readonly { readonly id: string; readonly fromAnchor: string; readonly toAnchor: string }[];
+  readonly ground?: readonly FoundationGroundReference[]; readonly reactions?: readonly FoundationReactionReference[];
+}
+type FoundationLength = HandoffValue<"length">;
+type FoundationPoint = { readonly x: FoundationLength; readonly y: FoundationLength; readonly z: FoundationLength };
+type FoundationReactionValues = {
+  readonly forceX?: HandoffValue<"force">; readonly forceY?: HandoffValue<"force">; readonly forceZ?: HandoffValue<"force">;
+  readonly momentX?: HandoffValue<"moment">; readonly momentY?: HandoffValue<"moment">; readonly momentZ?: HandoffValue<"moment">;
+};
+export interface FoundationHandoffReport {
+  readonly schema: "foundation-anchor-handoff/1"; readonly snapshot: HandoffSnapshot;
+  readonly frame: { readonly crsCode: string | null; readonly verticalDatum: string | null };
+  readonly pads: readonly {
+    readonly id: string; readonly label: string | null;
+    readonly level: { readonly id: string; readonly name: string; readonly elevation: FoundationLength } | null;
+    readonly modelPosition: FoundationPoint | null; readonly sharedPosition: FoundationPoint | null; readonly unresolved: readonly string[];
+  }[];
+  readonly anchors: readonly {
+    readonly id: string; readonly padId: string; readonly levelId: string; readonly source: HandoffSourceReceipt;
+    readonly modelPosition: FoundationPoint | null; readonly sharedPosition: FoundationPoint | null; readonly unresolved: readonly string[];
+  }[];
+  readonly lines: readonly {
+    readonly id: string; readonly fromAnchor: string; readonly toAnchor: string;
+    readonly planLength: FoundationLength | null; readonly rise: FoundationLength | null;
+    readonly slope: HandoffValue<"slope"> | null; readonly unresolved: readonly string[];
+  }[];
+  readonly ground: readonly {
+    readonly padId: string; readonly station: string; readonly verticalDatum: string; readonly elevation: FoundationLength | null;
+    readonly source: HandoffSourceReceipt; readonly unresolved: readonly string[];
+  }[];
+  readonly reactions: readonly {
+    readonly padId: string; readonly anchorId?: string; readonly loadCase: string; readonly axes: string;
+    readonly source: HandoffSourceReceipt; readonly values: FoundationReactionValues; readonly unresolved: readonly string[];
+  }[];
+  readonly purpose: "reference_only";
+}
 export interface PlanPoint { readonly x: Measure; readonly y: Measure }
 export interface FloorRoomCoverageExclusion { readonly roomId: string; readonly code: "missing" | "unsupported" | "open" | "other_level" | "outside"; readonly reason: string }
 export interface FloorRoomCoverageRegion { readonly min: PlanPoint; readonly max: PlanPoint; readonly area: Measure; readonly roomIds: readonly string[] }

@@ -9,6 +9,7 @@ import {
   LINKED_REFERENCE_POINT,
   LINT_RULE_POINT,
   NETWORK_ADAPTER_POINT,
+  PACK_READ_POINT,
   PARAMETER_SET_POINT,
   SERVICE_POINT,
   SPACE_USE_POINT,
@@ -26,6 +27,7 @@ import { SIMPLE_BEAM_CALC } from "./calc";
 import { GRAVITY_LOAD_SERVICE, STRUCT_CLASSES, STRUCT_PARAMETER_SET } from "./catalog";
 import { STRUCTURAL_CLASSES } from "./classes";
 import { STRUCTURAL_FIELD_PROVIDER } from "./fields";
+import { foundationPadReferences } from "./frame";
 import { STRUCTURAL_PLAN_GRAPHICS } from "./graphics";
 import { STRUCT_LIBRARY_ROWS } from "./library-rows";
 import { STRUCTURAL_LINKED_PLAN_DISPLAY } from "./linked-plan-display";
@@ -67,6 +69,16 @@ export const STRUCTURAL_PACK = definePack(STRUCTURAL_MANIFEST, [
   contribute(PARAMETER_SET_POINT, [STRUCT_PARAMETER_SET]),
   contribute(SERVICE_POINT, [GRAVITY_LOAD_SERVICE]),
   contribute(NETWORK_ADAPTER_POINT, [LOAD_PATH_ADAPTER]),
+  contribute(PACK_READ_POINT, [{
+    id: "struct.foundation_pad_references",
+    label: "Selected native foundation pad placements",
+    run(model, ids) {
+      if (!Array.isArray(ids) || ids.length > 50 || !ids.every((id: unknown) => typeof id === "string" && id.trim())) {
+        return { refused: "Give up to 50 exact native pad IDs." };
+      }
+      return foundationPadReferences(model, ids);
+    },
+  }]),
   contribute(DERIVED_ZONE_RULE_POINT, [TRIBUTARY_RULE]),
   contribute(ZONE_PURPOSE_POINT, [TRIBUTARY_PURPOSE]),
   contribute(SPACE_USE_RATE_POINT, [LIVE_LOAD_RATE_TARGET]),

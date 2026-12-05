@@ -630,6 +630,13 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
     topics: ["footing", "foundation", "pad footing", "concrete", "structure"],
   },
   {
+    name: "building.foundationHandoff",
+    summary: "Read a saved, reference-only package of selected native pads, pinned anchor and ground references and supplied reaction rows. Uses the structural pack. Declare the pad, underlay, level and site reads. Never calculates reactions or footing sizes.",
+    signature: "foundationHandoff(ctx: ScriptContext, spec: FoundationHandoffSpec): FoundationHandoffReport",
+    example: layout(`    const source = { underlayId: "anchor-page", digest: "sha256:" + "1".repeat(64), locator: "Page 1, row A1" };\n    const handoff = building.foundationHandoff(ctx, { pads: ["pad-1"], anchors: [{ id: "A1", padId: "pad-1", levelId: "L1", at: { x: units.m(1), y: units.m(2) }, levelOffset: units.mm(75), source }] });\n    ctx.report("Foundation references", handoff);`, '{ ids: ["pad-1", "anchor-page", "site"], levels: true }'),
+    topics: ["foundation", "pad footing", "anchor", "reaction schedule", "ground evidence", "reference slope"],
+  },
+  {
     name: "building.curtainWall",
     summary: "A glazed architectural storefront / curtain wall from `from` to `to` with automatic 3D/plan mullions and optional `mullionMaterial`; returns its id.",
     signature: "curtainWall(ctx: ScriptContext, spec: WallSpec & { readonly mullionMaterial?: string }): string",

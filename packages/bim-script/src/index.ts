@@ -18,6 +18,7 @@ export * from "./kit-markups";
 export * from "./kit-drafting";
 export * from "./kit-checks";
 export * from "./kit-electrical";
+export type { HandoffSnapshot, HandoffSourcePin, HandoffSourceReceipt, HandoffValue } from "./handoff-evidence";
 export * from "./kit-plumbing";
 export * from "./kit-mechanical";
 export * from "./kit-civil";
