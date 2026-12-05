@@ -301,6 +301,110 @@ test("the hosted files list and downloads stay empty until the exact export-bear
   }
 }, 120_000);
 
+test("a physical script routes to exact before/after review, with restart, light/dark and stale refusal", async () => {
+  const email = "plan-owner@example.test";
+  const owner = await signUp(email, "Plan owner");
+  const other = await signUp("plan-other@example.test", "Other person");
+  const modelId = await makeModel(owner, "Plan review example");
+  const account = (await app!.db.userByEmail(email))!;
+  const forms: string[] = [];
+  const client = await connect(await signInAssistant(owner), (words) => (forms.push(words), "accept"));
+  const reads = { levels: true, kinds: ["wall"] };
+  const before = (await app!.models.head(modelId))!;
+  function argsFor(model: string, scriptSource: string) {
+    return { project_id: HOSTED_PROJECT_ID, model_id: model, script: { reads, source: scriptSource } };
+  }
+  const seed = `import { defineScript } from "@permitzip/bim-script";
+    export default defineScript({ kind: "layout", reads: ${JSON.stringify(reads)}, parameters: {}, run(ctx) {
+      const levelId = ctx.model.levels()[0].id;
+      for (const [elementId, y] of [["move-wall", 0], ["delete-wall", 600]] as const) ctx.edit({ type: "create_element", kind: "wall", elementId, levelId, placement: { kind: "line", start: { x: 0, y }, end: { x: 2000, y } }, size: { thicknessMm: 150 } });
+    } });`;
+  const change = `import { defineScript } from "@permitzip/bim-script";
+    export default defineScript({ kind: "layout", reads: ${JSON.stringify(reads)}, parameters: {}, run(ctx) {
+      const levelId = ctx.model.levels()[0].id;
+      ctx.edit({ type: "set_element_placement", elementId: "move-wall", placement: { kind: "line", levelId, start: { x: 0, y: 1200 }, end: { x: 2000, y: 1200 }, startOffsetMm: 0, endOffsetMm: 0, lateral: "center", vertical: "bottom" } });
+      ctx.edit({ type: "delete_elements", ids: ["delete-wall"], policy: "disconnect" });
+      ctx.edit({ type: "create_level", levelId: "nonvisual-level", name: "Nonvisual level", elevationMm: 9000 });
+    } });`;
+  async function ask(input: Body, useClient = client) {
+    const preview = await call(useClient, "bim_run_script", input);
+    expect(preview).toMatchObject({ status: "previewed" });
+    const args = (preview.apply_with as { args: Body }).args;
+    const result = await call(useClient, "bim_apply_output", args);
+    expect(result).toMatchObject({ status: "not_approved" });
+    const id = String(result.message).match(/\/approvals\/([0-9a-f-]{36})/)?.[1];
+    if (!id) throw new Error(JSON.stringify(result));
+    return { args, id, url: `/approvals/${id}` };
+  }
+  const get = (url: string, actor = owner) => fetch(`${base}${url}`, { headers: { cookie: actor } });
+  try {
+    const initial = await ask(argsFor(modelId, seed));
+    expect(forms).toEqual([]);
+    expect(await app!.models.head(modelId)).toEqual(before);
+    const initialBefore = await get(`${initial.url}?view=before`);
+    expect(await initialBefore.text()).toContain("No shown outline at this level before the change.");
+    await approveOnPage(owner, initial.id);
+    expect(await call(client, "bim_apply_output", initial.args)).toMatchObject({ status: "saved" });
+    const head = (await app!.models.head(modelId))!;
+    const pending = await ask(argsFor(modelId, change));
+    expect(forms).toEqual([]);
+    expect(await app!.models.head(modelId)).toEqual(head);
+    expect((await get(pending.url, other)).status).toBe(404);
+    expect((await post(pending.url, { decision: "approve" }, other)).status).toBe(404);
+    const aside = (await (await get("/api/hosted/approvals/waiting")).json()) as { waiting: unknown[] };
+    expect(aside.waiting).toContainEqual(expect.objectContaining({ id: pending.id, modelId, hasPlan: true }));
+    expect(JSON.stringify(aside)).not.toContain('"panels"');
+    let overlay: { before: string | null; after: string | null } | undefined;
+    for (const scheme of ["light", "dark"] as const) {
+      await app!.db.setColorScheme(account.id, scheme);
+      for (const mode of ["overlay", "before", "after"] as const) {
+        const page = await get(`${pending.url}?view=${mode}`);
+        expect(page.status).toBe(200);
+        expect(page.headers.get("cache-control")).toBe("no-store");
+        const doc = new JSDOM(await page.text());
+        try {
+          const { document } = doc.window;
+          expect(document.documentElement.getAttribute("data-mutiny-scheme")).toBe(scheme);
+          expect(document.querySelector('[data-testid="approval-plan"]')?.textContent).toContain(`Saved revision ${head.revision}`);
+          expect(document.querySelector('[data-testid="approval-plan"]')?.textContent).toContain("1 changed record is not pictured");
+          expect(document.querySelector("a[aria-current=true]")?.getAttribute("href")).toBe(`${pending.url}?view=${mode}`);
+          const old = document.querySelector('[data-layer="before"]');
+          const proposed = document.querySelector('[data-layer="after"]');
+          if (mode === "overlay") {
+            expect(old?.getAttribute("stroke-dasharray")).toBe("5 4");
+            expect(old?.getAttribute("stroke")).toBe("var(--mutiny-danger)");
+            expect(proposed?.getAttribute("stroke")).toBe("var(--mutiny-selection)");
+            overlay = { before: old!.getAttribute("d"), after: proposed!.getAttribute("d") };
+            expect(overlay.before).not.toBe(overlay.after);
+          } else if (mode === "before") {
+            expect(proposed).toBeNull();
+            expect(old?.getAttribute("d")).toBe(overlay?.before);
+          } else {
+            expect(old).toBeNull();
+            expect(proposed?.getAttribute("d")).toBe(overlay?.after);
+          }
+        } finally { doc.window.close(); }
+      }
+    }
+    await client.close();
+    await app!.close();
+    port = 0;
+    await start();
+    expect((await (await get(pending.url)).text())).toContain("Review before and after");
+    const next = await connect(await signInAssistant(owner), () => "accept");
+    try {
+      const advance = await call(next, "bim_run_script", { project_id: HOSTED_PROJECT_ID, model_id: modelId, script: { source: LEVEL_SCRIPT("advance", "Saved later", 6000), reads: { levels: true } } });
+      expect(await call(next, "bim_apply_output", (advance.apply_with as { args: Body }).args)).toMatchObject({ status: "saved" });
+      const stale = await get(pending.url);
+      expect(await stale.text()).toContain("The saved revision changed since this proposal");
+      expect((await post(pending.url, { decision: "approve" }, owner)).status).toBe(409);
+      expect((await app!.models.head(modelId))?.elements["delete-wall"]).toBeDefined();
+      expect((await post(pending.url, { decision: "decline" }, owner)).status).toBe(200);
+      expect((await (await get(pending.url)).text())).not.toContain('data-testid="approval-plan"');
+    } finally { await next.close(); }
+  } finally { await client.close(); }
+}, 120_000);
+
 test("exact private copy exports wait for approval and live only under their own revocable copy access", async () => {
   const ownerEmail = "main-owner@example.test";
   const authorEmail = "copy-author@example.test";
@@ -361,6 +465,7 @@ test("exact private copy exports wait for approval and live only under their own
     await expect(readdir(exportsRoot)).rejects.toMatchObject({ code: "ENOENT" });
     const card = await (await fetchFor(`/approvals/${approvalId}`, author)).text();
     expect(card).toContain("Exact copy");
+    expect(card).toContain(`?branch=${branchId}`);
     expect(card).toContain("AHU-1.glb");
     expect((await post(`/approvals/${approvalId}`, { decision: "approve" }, owner)).status).toBe(404);
     await approveOnPage(author, approvalId);
@@ -430,7 +535,25 @@ test("exact private copy exports wait for approval and live only under their own
     });
     expect(viewerPreview.status).toBe("previewed");
     expect(await call(visitor, "bim_apply_output", (viewerPreview.apply_with as { args: Body }).args)).toMatchObject({ status: "not_approved" });
+    expect((await post(sharePath, { email: reviewerEmail, copy_access: "edit" }, author)).status).toBe(303);
+    const wall = `import { defineScript } from "@permitzip/bim-script";
+      export default defineScript({ kind: "layout", reads: { levels: true }, parameters: {}, run(ctx) {
+        ctx.edit({ type: "create_element", kind: "wall", elementId: "copy-review-wall", levelId: ctx.model.levels()[0].id, placement: { kind: "line", start: { x: 0, y: 12000 }, end: { x: 2000, y: 12000 } }, size: { thicknessMm: 150 } });
+      } });`;
+    const physical = await call(visitor, "bim_run_script", { project_id: HOSTED_PROJECT_ID, model_id: modelId, script: { source: wall, reads: { levels: true } } });
+    expect(physical).toMatchObject({ status: "previewed", changes: { creates: 1 } });
+    const held = await call(visitor, "bim_apply_output", (physical.apply_with as { args: Body }).args);
+    expect(held).toMatchObject({ status: "not_approved" });
+    const reviewPath = new URL(String(held.message).match(/https?:\/\/[^ ]+\/approvals\/[0-9a-f-]{36}/)?.[0] ?? "", base).pathname;
+    const stillShared = await fetchFor(reviewPath, reviewer);
+    expect(stillShared.status).toBe(200);
+    expect(await stillShared.text()).toContain('data-testid="approval-plan"');
+    expect((await fetchFor(reviewPath, owner)).status).toBe(404);
     expect((await post(sharePath, { recipient: reviewAccount.id, copy_access: "remove" }, author)).status).toBe(303);
+    expect((await fetchFor(reviewPath, reviewer)).status).toBe(404);
+    expect((await post(reviewPath, { decision: "approve" }, reviewer)).status).toBe(404);
+    expect(await (await fetchFor("/api/hosted/approvals/waiting", reviewer)).json()).toEqual({ waiting: [] });
+    expect(await (await fetchFor("/approvals", reviewer)).text()).not.toContain(reviewPath);
     expect((await fetchFor(download!.download_url, reviewer)).status).toBe(404);
     expect((await fetchFor(glb.download_url, reviewer)).status).toBe(404);
     expect((await fetchFor(copyFiles, reviewer)).status).toBe(404);

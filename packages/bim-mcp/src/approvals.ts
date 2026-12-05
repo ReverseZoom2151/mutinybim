@@ -16,6 +16,17 @@
  *   (`--approve auto`). Script edits that export files still ask.
  */
 
+/** Bounded linework for an exact, checked edit. Coordinates are normalized for the review canvas. */
+export interface ScriptApprovalPlan {
+  readonly panels: readonly {
+    readonly level: string;
+    readonly before: string;
+    readonly after: string;
+    readonly unchanged: string;
+  }[];
+  readonly omitted: number;
+}
+
 export interface ApprovalProposal {
   readonly tool: string;
   readonly projectId: string;
@@ -32,6 +43,8 @@ export interface ApprovalProposal {
   };
   /** File effects for the person's confirmation, never download URLs or file paths. */
   readonly exportDetails?: readonly string[];
+  /** Optional visual evidence from the checked base and result, never supplied by the script. */
+  readonly planReview?: ScriptApprovalPlan;
 }
 
 export type ApprovalDecision = { readonly approved: true; readonly by: string } | { readonly approved: false; readonly message: string };

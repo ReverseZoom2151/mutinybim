@@ -202,6 +202,8 @@ export interface ScriptToolHost {
   /** Asked right before a script runs. */
   authorize(extra: unknown, ask: AuthorizeAsk): Promise<AuthorizeAnswer>;
   readonly approvals: ApprovalGate;
+  /** Builds optional visual review from the exact models the kernel just checked. */
+  readonly reviewScriptPlan?: (before: ModelState, after: ModelState, changedIds: readonly string[]) => import("./approvals").ScriptApprovalPlan | undefined;
   /**
    * Where scripts are kept between calls (scripts/previews.ts), so an agent
    * sends a script once and lands a preview by its id. A hosted product

@@ -78,7 +78,15 @@ by address and the person signs in; there is no key to paste.
   box (MCP elicitation) when it has one; otherwise on `/approvals/<id>`
   (an assistant that can open links is asked to show it). The call waits
   about a minute; after that the change stays on the page for 30 minutes and
-  lands the moment the person approves it.
+  lands the moment the person approves it. If the hosted script has visible
+  plan linework, approval goes to that page even when the assistant has a
+  text approval box. The person can toggle saved, proposed and overlay views
+  of affected outlines from the exact checked model or copy revision. This
+  view shows only supported 2D plan shapes, not a full model, 3D geometry, or
+  every property change. Reading it saves no model change or file. A stale
+  proposal asks for a fresh preview, and a proposal that lost its copy approval
+  permission cannot be reopened. If the original script call timed out, the
+  assistant must send the exact checked apply call again after approval.
 - **Scripts** run here (`bim_run_script`, `bim_check_output`,
   `bim_apply_output`, `bim_save_part_type`): a preview changes nothing, and
   its result lands only after the person approves it, as one undo step. Each

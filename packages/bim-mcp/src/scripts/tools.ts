@@ -51,7 +51,7 @@ import { libraryPartTypesFor } from "./library-parts";
 import type { LibrarySaveResult, ModelArgs, ScriptExportedFile, ScriptLibrary, ScriptRenderedImage, ScriptToolHost, ToolResult } from "../host";
 import { confirmedExportModel, describeScriptExports, exportedFileFields, exportsAfterSave, partLibraryExportModel, scriptExportManifest, writeScriptExports } from "./deferred-export";
 import { PROJECT_SCHEMAS, type CoreSchemas } from "../schemas";
-import { editsChange, outputHash, partTypesChange, type ScriptChangeRefusal, type ScriptChangeReport } from "./change-summary";
+import { editsChange, outputHash, partTypesChange, type ScriptChangeRefusal, type ScriptChangeReport, type ScriptEditChangeReport } from "./change-summary";
 import { KEPT_SCRIPT_KEEP_MS, SCRIPT_EXPIRED_WORDS, applyReplacements, keepScript, notePreview, previewOf, readKeptScript, type KeptPreview, type KeptScript, type ScriptPreviewStore } from "./previews";
 import { SCRIPT_APPLY_TOOL, SCRIPT_SAVE_PART_TYPE_TOOL, scriptRunAllowed } from "./tier";
 
@@ -460,7 +460,7 @@ class ScriptToolRefusal extends Error {
 interface Checked {
   readonly output: ScriptOutput;
   readonly check: OutputCheck;
-  readonly change: ScriptChangeReport;
+  readonly change: ScriptChangeReport | ScriptEditChangeReport;
   readonly hash: string;
   readonly clashes?: ClashReport;
   readonly selfClashes?: SelfClashReport;
@@ -1384,7 +1384,8 @@ export function registerBimScriptTools(server: McpServer, helpers: ScriptToolHel
         const exports = got.output.exports ?? [];
         const exportDestinationIssue = exports.length ? helpers.exportDestinationIssue?.(args) : undefined;
         if (exportDestinationIssue) return json({ status: "refused", message: exportDestinationIssue, nothing_changed: true });
-        const declined = await gate(helpers, server, extra, editsProposal(args, got.output.label, got.change, { baseRevision: revision, previewHash, outputHash: got.hash }, exports));
+        const plan = "after" in got.change ? helpers.reviewScriptPlan?.(run.head, got.change.after, got.change.changedIds) : undefined;
+        const declined = await gate(helpers, server, extra, editsProposal(args, got.output.label, got.change, { baseRevision: revision, previewHash, outputHash: got.hash }, exports, plan));
         if (declined) return declined;
         return helpers.edit(SCRIPT_APPLY_TOOL, extra, args, args,
           (model) => (model.revision === revision && model.modelId === run.head.modelId ? { ok: true, command: batch } : { ok: false, message: `The target model or revision changed after the run read Rev ${revision}. Preview it again.` }),
@@ -1601,7 +1602,8 @@ async function applyOutsideOutput(helpers: ScriptToolHelpers, extra: unknown, ar
   const exports = output.exports ?? [];
   const exportDestinationIssue = exports.length ? helpers.exportDestinationIssue?.(args) : undefined;
   if (exportDestinationIssue) return json({ status: "refused", message: exportDestinationIssue, nothing_changed: true });
-  const declined = await ask({ ...editsProposal(args, output.label, verdict.change, { baseRevision: revision, previewHash, outputHash: hash }, exports), tier: "ask_every_time" });
+  const plan = helpers.reviewScriptPlan?.(verdict.head, verdict.change.after, verdict.change.changedIds);
+  const declined = await ask({ ...editsProposal(args, output.label, verdict.change, { baseRevision: revision, previewHash, outputHash: hash }, exports, plan), tier: "ask_every_time" });
   if (declined) return declined;
   return helpers.edit(SCRIPT_APPLY_TOOL, extra, args, args,
     (model) => (model.revision === revision && model.modelId === verdict.head.modelId ? { ok: true, command: batch } : { ok: false, message: `The target model or revision changed after the output was made at Rev ${revision}.` }),
@@ -1628,6 +1630,7 @@ function editsProposal(
   change: ScriptChangeReport,
   outputEvidence: NonNullable<ApprovalProposal["outputEvidence"]>,
   exports: readonly ScriptExportRequest[],
+  planReview: ApprovalProposal["planReview"],
 ): ApprovalProposal {
   const s = change.summary;
   return {
@@ -1637,6 +1640,7 @@ function editsProposal(
     summary: `land "${label}" in model ${args.model_id} as one undo step: ${s.creates} new, ${s.edits} changed, ${s.deletes} deleted${exports.length ? `, then export ${exports.length} file(s)` : ""}`,
     tier: exports.length > 0 ? "ask_every_time" : change.tier.tier,
     outputEvidence,
+    ...(planReview ? { planReview } : {}),
     ...(exports.length > 0 ? { exportDetails: describeScriptExports(exports) } : {}),
     ...(change.tier.tier === "ask_every_time" ? { reasons: change.tier.reasons } : {}),
   };

@@ -48,6 +48,7 @@ import type { DrawingSetFilesFor } from "@permitzip/bim-mcp-packs/drawings/capab
 import { localDrawingSetToolsHost } from "@permitzip/bim-mcp-packs/drawings/local";
 import type { AgentEditResult, AgentSocketFactory } from "@permitzip/bim-sync";
 import { agentActorId } from "@permitzip/bim-sync";
+import { buildScriptApprovalPlan, type ApprovalPlanEvidence } from "./approval-plan";
 import { APPROVAL_WAIT_MS, type ApprovalBook, type LandingOutcome, type PendingApproval } from "./assistant-approvals";
 import { bearerChallenge, exchangeToken, protectedResourceMetadata, authorizationServerMetadata, registerClient, toolPathOf, verifyAccessToken, type AssistantAuthOptions } from "./assistant-auth";
 import type { AssistantSessionRow, Db, ModelAccess, ModelRow, UserRow } from "./db";
@@ -430,15 +431,15 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
   }
 
   /**
-   * Asks the person: the assistant's own approval box when it has one,
+   * Asks the person: the approval box for text-only requests when available,
    * otherwise the approvals page (shown by the assistant as a link when it
    * can open links), waiting a little under a minute.
    */
-  async function askPerson(server: McpServer, extraValue: unknown, person: UserRow, clientName: string, spec: { readonly modelId: string; readonly modelName: string; readonly summary: string; readonly details: readonly string[]; readonly elicitationDetails?: readonly string[]; readonly kind: PendingApproval["kind"]; readonly key: string | null }): Promise<{ readonly answer: "approved"; readonly item?: PendingApproval } | { readonly answer: "declined" } | { readonly answer: "waiting"; readonly item: PendingApproval }> {
+  async function askPerson(server: McpServer, extraValue: unknown, person: UserRow, clientName: string, spec: { readonly modelId: string; readonly modelName: string; readonly summary: string; readonly details: readonly string[]; readonly elicitationDetails?: readonly string[]; readonly kind: PendingApproval["kind"]; readonly key: string | null; readonly plan?: ApprovalPlanEvidence }): Promise<{ readonly answer: "approved"; readonly item?: PendingApproval } | { readonly answer: "declined" } | { readonly answer: "waiting"; readonly item: PendingApproval }> {
     const extra = asExtra(extraValue);
     const elicitation = server.server.getClientCapabilities()?.elicitation;
     const canForm = Boolean(elicitation) && (Boolean(elicitation?.form) || !elicitation?.url);
-    if (canForm) {
+    if (canForm && !spec.plan) {
       try {
         const askedAt = Date.now();
         const said = await approvalIoFromRequest(extraValue).confirm([`MutinyBIM: ${clientName} wants to make this change in “${spec.modelName}”: ${spec.summary}.`, ...(spec.elicitationDetails ?? []), "Approve?"].join("\n"));
@@ -450,7 +451,7 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
         console.error("[mutinybim-web] the assistant's approval box failed; asking on the approvals page", { userId: person.id, err });
       }
     }
-    const item = (spec.key ? await approvals.waitingRetry(person.id, spec.key) : null) ?? (await approvals.create({ userId: person.id, clientName, modelId: spec.modelId, modelName: spec.modelName, summary: spec.summary, details: spec.details, kind: spec.kind, key: spec.key }));
+    const item = (spec.key ? await approvals.waitingRetry(person.id, spec.key) : null) ?? (await approvals.create({ userId: person.id, clientName, modelId: spec.modelId, modelName: spec.modelName, summary: spec.summary, details: spec.details, kind: spec.kind, key: spec.key, ...(spec.plan ? { landing: spec.plan } : {}) }));
     const link = `${origin}/approvals/${item.id}`;
     if (elicitation?.url && extra.sendRequest) {
       extra
@@ -577,6 +578,7 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
         const asked = await askPerson(server(), extra, person, grant.clientName, {
           modelId, modelName: where, summary: proposal.summary, details: [...(proposal.reasons ?? []), ...(proposal.exportDetails ?? [])],
           ...(proposal.exportDetails ? { elicitationDetails: proposal.exportDetails } : {}), kind: "retry", key,
+          ...(proposal.planReview && proposal.outputEvidence ? { plan: { format: "script-plan/v1", baseRevision: proposal.outputEvidence.baseRevision, plan: proposal.planReview } } : {}),
         });
         if (asked.answer === "approved") return { approved: true, by: "person" };
         if (asked.answer === "declined") return { approved: false, message: `Not applied: ${person.display_name} declined it. Nothing changed.` };
@@ -612,6 +614,7 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
         return ready.ok ? { ok: true } : { ok: false, reason: ready.reason };
       },
       approvals: approvalsGate,
+      reviewScriptPlan: buildScriptApprovalPlan,
       previews: () => keptScripts,
       ...(options.saveExport
         ? {

@@ -45,6 +45,8 @@ import { createModelFileStore } from "./model-file-store";
 import { downloadName } from "./model-files";
 import { finishSignIn, SignInError, startSignIn, type Fetch } from "./oauth";
 import { createLinkedHosts, LINK_STATE_PREFIX, readLinkKeys, type LinkedProvider, type LinkKeys } from "./linked-hosts";
+import { approvalPlanMode } from "./approval-plan-view";
+import { approvalPlanEvidence } from "./approval-plan";
 import { approvalPage, approvalsPage, assistantConsentPage, confirmEmailPage, connectPage, copyAccessPage, filesPage, forgotPage, invitationPage, landingPage, linkedOfferPage, loginPage, messagePage, modelsPage, privacyPage, quotePage, resetPage, settingsPage, sharePage, signupPage, supabaseResetPage, termsPage, type LinkedModelsView, type LinkedSwitch } from "./pages";
 import { confirmMail, EMAIL_SHAPE, invitationMail, resetMail, smtpMailer, type Mailer } from "./mailer";
 import { INVITATION_DAYS, normalizeInviteEmail, type InvitationRole } from "./model-invitations";
@@ -262,7 +264,12 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
   const afterReply = new Set<Promise<void>>();
   const ipOf = (req: IncomingMessage): string => clientIp(req, Boolean(config.trustProxy));
   const syncUrl = `${config.origin.replace(/^http/, "ws")}/sync`;
-  const approvals = new ApprovalBook(db);
+  const canReviewPlan = async (personId: string, modelId: string): Promise<boolean> => {
+    const baseId = baseModelOf(modelId);
+    const found = await db.accessTo(personId, baseId);
+    return Boolean(found && (await models.copyAdmission(baseId, modelId, personId, found.access !== "view"))?.canWrite);
+  };
+  const approvals = new ApprovalBook(db, canReviewPlan);
   setWaitingApprovals((userId) => approvals.cachedWaiting(userId));
   const linkedHosts = createLinkedHosts({ config, db, keys: options.linkKeys !== undefined ? options.linkKeys : readLinkKeys(), ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}) });
   const assistantAuth: AssistantAuthOptions = { origin: config.origin, families: TOOL_FAMILIES, db, ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}), ...(options.resolveHost ? { resolveHost: options.resolveHost } : {}) };
@@ -1443,21 +1450,36 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
     const approvalRoute = pathname.match(/^\/approvals\/([0-9a-f-]{36})$/);
     if (user && approvalRoute?.[1]) {
       const id = approvalRoute[1];
-      if (method === "GET") {
-        const item = await approvals.get(user.id, id);
-        return item ? html(res, 200, approvalPage(config, user, item)) : html(res, 404, messagePage(config, user, "Not found", "That approval request isn't yours, or it was dropped after 30 minutes. Nothing changed.", { href: "/approvals", label: "Approvals" }));
-      }
-      if (method === "POST") {
+      const hidden = "That approval request isn't yours, or you no longer have access to review it. Nothing changed.";
+      const headers = { "cache-control": "no-store" };
+      const mode = approvalPlanMode(url.searchParams.get("view"));
+      const wantsJson = method === "POST" && (req.headers.accept ?? "").includes("application/json");
+      const notFound = () => wantsJson ? json(res, 404, { error: hidden }) : html(res, 404, messagePage(config, user, "Not found", hidden, { href: "/approvals", label: "Approvals" }), headers);
+      if (method === "GET" || method === "POST") {
+        const pending = await approvals.get(user.id, id);
+        if (!pending) return notFound();
+        let stale = false;
+        const review = pending.kind === "retry" ? approvalPlanEvidence(pending.landing) : undefined;
+        if (review) {
+          const baseModelId = baseModelOf(pending.modelId);
+          if (!await canReviewPlan(user.id, pending.modelId)) return notFound();
+          const head = await models.headFor(baseModelId, pending.modelId);
+          if (!head) return notFound();
+          stale = head.modelId !== pending.modelId || head.revision !== review.baseRevision;
+        }
+        if (method === "GET") return html(res, 200, approvalPage(config, user, pending, mode, stale), headers);
         // The editor's notice answers in the background and reads the result as JSON; a page form gets the page.
-        const wantsJson = (req.headers.accept ?? "").includes("application/json");
         const decision = (await readForm(req)).get("decision");
         if (decision !== "approve" && decision !== "decline") throw new Refusal(400, "Choose Approve or Decline. Nothing changed.");
+        if (decision === "approve" && stale) {
+          const words = "The saved revision changed since this proposal. Nothing changed from this request. Ask your assistant to preview it again.";
+          return wantsJson ? json(res, 409, { error: words }) : html(res, 409, approvalPage(config, user, pending, mode, true), headers);
+        }
         const item = await approvals.answer(user.id, id, decision === "approve");
-        if (!item && wantsJson) return json(res, 404, { error: "That approval request isn't yours, or it was dropped after 30 minutes. Nothing changed." });
-        if (!item) return html(res, 404, messagePage(config, user, "Not found", "That approval request isn't yours, or it was dropped after 30 minutes. Nothing changed.", { href: "/approvals", label: "Approvals" }));
+        if (!item) return notFound();
         console.log("[mutinybim-web] a person answered an assistant's change", { userId: user.id, approved: decision === "approve", state: item.state });
         if (wantsJson) return json(res, 200, { id: item.id, state: item.state, outcome: item.outcome, title: approvalTitle(item) });
-        return html(res, 200, approvalPage(config, user, item));
+        return html(res, 200, approvalPage(config, user, item), headers);
       }
     }
 

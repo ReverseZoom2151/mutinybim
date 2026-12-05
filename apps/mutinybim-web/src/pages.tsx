@@ -6,6 +6,8 @@
  */
 import type { ComponentProps, ReactNode } from "react";
 import { randomUUID } from "node:crypto";
+import { ApprovalPlanView, type ApprovalPlanMode } from "./approval-plan-view";
+import { approvalPlanEvidence } from "./approval-plan";
 import { Alert, Badge, Button, buttonVariants, Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle, cn, Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle, Field, FieldHint, Input, Label, NativeSelect, Separator } from "@permitzip/bim-ui";
 import type { OAuthProviderConfig, QuoteConfig, WebConfig } from "./config";
 import { approvalTitle, type PendingApproval } from "./assistant-approvals";
@@ -1564,11 +1566,11 @@ function ApprovalBadge({ state }: { state: PendingApproval["state"] }) {
   return <Badge variant={state === "waiting" ? "default" : state === "failed" || state === "declined" ? "destructive" : "secondary"}>{APPROVAL_STATE_WORDS[state]}</Badge>;
 }
 
-function ApprovalButtons({ item }: { item: PendingApproval }) {
+function ApprovalButtons({ item, stale = false }: { item: PendingApproval; stale?: boolean }) {
   if (item.state !== "waiting") return null;
   return (
     <form method="post" action={`/approvals/${item.id}`} className="flex flex-wrap gap-2">
-      <Button type="submit" name="decision" value="approve" data-testid="approve">
+      <Button type="submit" name="decision" value="approve" data-testid="approve" disabled={stale}>
         Approve
       </Button>
       <Button type="submit" name="decision" value="decline" variant="outline">
@@ -1608,7 +1610,7 @@ export function approvalsPage(config: WebConfig, user: UserRow, items: readonly 
                   </CardDescription>
                 </CardHeader>
                 {item.outcome ? <CardDescription>{item.outcome}</CardDescription> : null}
-                <ApprovalButtons item={item} />
+                {item.kind === "retry" && approvalPlanEvidence(item.landing) ? <Button asChild size="sm" variant="outline"><a href={`/approvals/${item.id}`}>Review before and after</a></Button> : <ApprovalButtons item={item} />}
               </Card>
             </li>
           ))}
@@ -1619,8 +1621,11 @@ export function approvalsPage(config: WebConfig, user: UserRow, items: readonly 
   );
 }
 
-export function approvalPage(config: WebConfig, user: UserRow, item: PendingApproval): string {
+export function approvalPage(config: WebConfig, user: UserRow, item: PendingApproval, mode: ApprovalPlanMode = "overlay", stale = false): string {
   const title = approvalTitle(item);
+  const review = item.kind === "retry" ? approvalPlanEvidence(item.landing) : undefined;
+  const [baseId, copyId] = item.modelId.split("~");
+  const modelHref = baseId ? `/m/${encodeURIComponent(baseId)}${copyId ? `?branch=${encodeURIComponent(copyId)}` : ""}` : null;
   // The request word for word, as the assistant sent it, under the plain title.
   const details = item.summary === title ? item.details : [item.summary, ...item.details];
   return page(
@@ -1630,7 +1635,7 @@ export function approvalPage(config: WebConfig, user: UserRow, item: PendingAppr
           <span className="min-w-0 break-words">{title}</span> <ApprovalBadge state={item.state} />
         </CardTitle>
         <CardDescription>
-          {item.clientName} wants to make this change in {item.modelId ? <a href={`/m/${encodeURIComponent(item.modelId.split("~")[0] ?? item.modelId)}`}>“{item.modelName}”</a> : item.modelName}, asked {formatWhen(new Date(item.createdAt).toISOString())}.
+          {item.clientName} wants to make this change in {modelHref ? <a href={modelHref}>“{item.modelName}”</a> : item.modelName}, asked {formatWhen(new Date(item.createdAt).toISOString())}.
         </CardDescription>
       </CardHeader>
       {details.length > 0 ? (
@@ -1638,17 +1643,19 @@ export function approvalPage(config: WebConfig, user: UserRow, item: PendingAppr
           <code>{details.join("\n")}</code>
         </pre>
       ) : null}
+      {review ? <ApprovalPlanView id={item.id} review={review} mode={mode} /> : null}
+      {stale ? <Alert role="status">The saved revision changed since this proposal. Nothing changed from this request. Ask your assistant to preview it again.</Alert> : null}
       {item.outcome ? (
         <CardDescription role="status" data-testid="approval-outcome">
           {item.outcome}
         </CardDescription>
       ) : null}
-      <ApprovalButtons item={item} />
+      <ApprovalButtons item={item} stale={stale} />
       <CardFooter>
         <a href="/approvals">All approvals</a>
       </CardFooter>
     </Card>,
-    { title: "Approve a change", user: frameUser(user), quote: config.quote, current: "approvals", narrow: true },
+    { title: "Approve a change", user: frameUser(user), quote: config.quote, current: "approvals", narrow: !review },
   );
 }
 
