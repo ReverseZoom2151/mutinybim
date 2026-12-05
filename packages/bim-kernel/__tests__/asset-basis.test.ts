@@ -109,7 +109,7 @@ describe("asset-neutral design basis", () => {
     const basis = grow();
     if (basis.datum.mode !== "registered") throw new Error("Fixture required registered basis");
     basis.datum.controls[2]!.sharedMm.x += 2;
-    expect(() => generateAssetBasis(basis)).toThrow("peg-c differs by 2.000 mm");
+    expect(() => generateAssetBasis(basis)).toThrow("peg-c differs by 0.002 m");
     const collinear = grow();
     if (collinear.datum.mode !== "registered") throw new Error("Fixture required registered basis");
     collinear.datum.controls[2]!.local.y = 0;
