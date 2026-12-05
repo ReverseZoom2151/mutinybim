@@ -262,13 +262,23 @@ try {
     id, modelId: head.modelId, revision: head.revision, contentSha256: sha(bytes), discipline: id,
     registration: { coordinateSetupId: receipt, translationMm: [x,0,0] as [number,number,number], rotationDeg: 0 },
   });
+  const fieldSource = source(structure, "structure", await readFile(file("framing.model.json")), 0, stagedBackground.pins[0].coordinateSetupId);
+  const fieldBytes = Buffer.from("Synthetic installation record for structure frame.");
+  const fieldHash = sha(fieldBytes);
+  await writeFile(file("field-observation.txt"), fieldBytes);
+  await make("frame-artifacts.json", { [fieldHash]: "field-observation.txt" });
   const base: FederationPlan = { projectId: "review-pilot", frameId: "common-grid", milestoneId: "baseline", reviewedOn: "2027-01-19",
     sources: [source(headA, "architecture", originalBytes, 0, initialized.pin.coordinateSetupId),
-      source(structure, "structure", await readFile(file("framing.model.json")), 0, stagedBackground.pins[0].coordinateSetupId)],
+      fieldSource],
     members: [{ id: "bearing-wall", sourceId: "architecture", elementId: "bearing-wall", state: "linked" },
       { id: "structure-frame", sourceId: "structure", elementId: "frame", state: "provisional" }],
     activities: [{ id: "a1", title: "Planned wall work", memberIds: ["bearing-wall"], start: "2027-01-01", finish: "2027-01-12" }],
-    observations: [{ memberId: "structure-frame", date: "2027-01-15", state: "in-progress", evidenceRef: "synthetic field note" }],
+    observations: [{ memberId: "structure-frame", date: "2027-01-15", state: "in-progress", evidenceRef: "synthetic field note", fieldEvidence: {
+      subject: { kind: "element", sourceId: "structure", elementId: "frame", sourceRevision: fieldSource.revision, sourceSha256: fieldSource.contentSha256 },
+      artifact: { id: "field-observation", revision: "01", sha256: fieldHash },
+      locator: { kind: "page", page: 1, location: "Structure frame" },
+      completeness: "complete", fidelity: "reviewed", reviewRef: "synthetic observation review",
+    } }],
   };
   await make("baseline.json", base);
   const baseline = (await call(["coordinate", "preview", file("baseline.json"), "--out", file("milestone-a.json"), "--json"])).value;
@@ -278,9 +288,13 @@ try {
   const newer = (await call(["coordinate", "preview", file("coordinated.json"), "--previous", file("milestone-a.json"),
     "--out", file("milestone-b.json"), "--json"])).value;
   await make("frame-sources.json", { architecture: "working.model.json", structure: "framing.model.json" });
+  const unverified = await call(["coordinate", "frame", file("milestone-b.json"), "--sources", file("frame-sources.json"), "--date", "2027-01-17",
+    "--confirm", newer.milestone, "--mode", "observed", "--out", file("unverified.glb"), "--json"], true);
+  assert.equal(unverified.code, 1);
+  assert.match(unverified.error, /No geometry is visible/);
   for (const mode of ["planned", "observed"]) {
     await call(["coordinate", "frame", file("milestone-b.json"), "--sources", file("frame-sources.json"), "--date", "2027-01-17",
-      "--confirm", newer.milestone, "--mode", mode, "--out", file(`${mode}.glb`), "--json"]);
+      "--confirm", newer.milestone, "--mode", mode, "--artifacts", file("frame-artifacts.json"), "--out", file(`${mode}.glb`), "--json"]);
   }
   const planned = await read("planned.glb.json"), observed = await read("observed.glb.json");
   assert.equal(planned.rows[0].observed, "not-observed");
