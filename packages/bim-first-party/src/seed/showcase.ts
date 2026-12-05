@@ -2848,6 +2848,7 @@ function buildShowcase(modelId: string): ModelState {
         { runs: [{ text: "Run the native-subsystem-layout kit example. It places exact catalog parts and checks the named native connectors and routes on two levels." }] },
         { runs: [{ text: "GREENHOUSE: confirm the hydronic buffer-to-growpipe and gutter-to-drain runs. The screen and climate references align. The fertigation route is unresolved." }] },
         { runs: [{ text: "MECHANICAL ROOM: the same contract checks the air-handler-to-supply-terminal route." }] },
+        { runs: [{ text: "Run native-equipment-interface for mounted ports across two levels. Verified geometry and reciprocal joins are reported separately." }] },
         { runs: [{ text: "Aligned references are not connections. This review does not select, size or approve equipment." }] },
       ],
     },

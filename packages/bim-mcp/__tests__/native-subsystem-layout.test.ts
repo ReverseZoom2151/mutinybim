@@ -38,7 +38,7 @@ it("uses the landed native parts and reciprocal ports in the greenhouse and mech
   const result = reviewNativeSubsystem(model, recipe);
   expect(result.status).toBe("layouts_verified");
   const witness = result.interfaces[0];
-  expect(witness?.status).toBe("native_route_verified");
+  expect(witness).toMatchObject({ status: "native_route_verified", geometry: "verified", continuity: "reciprocal" });
   expect(witness?.joints).toHaveLength(8);
   expect(witness?.joints[0]).toMatchObject({ atMm: { x: 100, y: 0, z: 5700 }, direction: { x: 1, y: 0, z: 0 }, link: { elementId: "g58-air-s1", port: "start" } });
   expect(witness?.joints[7]).toMatchObject({ atMm: { x: 1800, y: 900, z: 5700 }, link: { elementId: "g58-air-s2", port: "end" } });
@@ -52,8 +52,9 @@ it("gives no credit to a missing path, skipped elbow, or the wrong system", () =
   const first = planned.path[0];
   const last = planned.path[2];
   const verify = (interfaces: NativeSubsystemRecipe["interfaces"]) => reviewNativeSubsystem(model, { ...recipe, interfaces }).interfaces[0];
-  expect(verify([{ ...planned, path: [] }])).toMatchObject({ status: "unresolved", issues: [{ code: "route_not_supplied" }] });
-  expect(verify([{ ...planned, path: [first, last] }])).toMatchObject({ status: "unresolved", issues: expect.arrayContaining([expect.objectContaining({ code: "joint_link" })]) });
+  expect(verify([{ ...planned, path: [] }])).toMatchObject({ status: "unresolved", geometry: "unresolved", continuity: "missing_route", issues: [{ code: "route_not_supplied" }] });
+  expect(verify([{ ...planned, path: [first, last] }])).toMatchObject({ status: "unresolved", geometry: "incompatible", continuity: "nonreciprocal", issues: expect.arrayContaining([expect.objectContaining({ code: "joint_link" })]) });
+  expect(verify([{ ...planned, path: [{ ...first, elementId: "g58-drainage-s1" }] }])).toMatchObject({ status: "unresolved", geometry: "incompatible", continuity: "unresolved", issues: expect.arrayContaining([expect.objectContaining({ code: "route_element" })]) });
   expect(verify([{ ...planned, systemId: "g58-storm-system" }])).toMatchObject({ status: "unresolved", issues: expect.arrayContaining([expect.objectContaining({ code: "system_missing" })]) });
   expect(() => verify([{ ...planned, path: [first, first] }])).toThrow("cannot repeat a native element");
 });
@@ -90,7 +91,7 @@ it("reports posed greenhouse references as geometry only, and never creates conn
     }],
   };
   const row = reviewNativeSubsystem(model, attachmentRecipe).interfaces[0];
-  expect(row?.status).toBe("references_aligned");
+  expect(row).toMatchObject({ status: "references_aligned", geometry: "verified", continuity: "unjoined" });
   expect(row?.joints.map((joint) => joint.atMm)).toEqual([{ x: 0, y: 5500, z: 3600 }, { x: 0, y: 5500, z: 3600 }]);
   expect(row?.joints.map((joint) => joint.link)).toEqual([undefined, undefined]);
   expect(model.elements["g58-screen"]).not.toHaveProperty("links");
