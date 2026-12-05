@@ -3,6 +3,8 @@ import { canonicalBytes, payloadDigest } from "../authorship/canonical";
 import { PAPER_SIZES, type DrawingItem, type TitleBlockType, type Viewport } from "../documents";
 import { asElementId, DEFAULT_SETTINGS, type BimElement, type Level, type ModelState, type Sheet, type Vec2, type ViewElement, type Wall } from "../types";
 import { issueHoldsForSheets } from "../questions/holds";
+import { GLOBAL_PARTITION } from "../partition";
+import { elementsOfKind } from "../store";
 import { buildSheetSceneFor, visibleViewLevelElements } from "./views";
 
 export interface IssueVariantViewSelection {
@@ -47,7 +49,7 @@ export interface ProjectedIssueVariant {
 
 const fail = (why: string): never => { throw new Error(why); };
 const finite = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n);
-const DOCUMENTS = { level: "project", zone: "documents", discipline: "architecture" } as const;
+const DOCUMENTS = { ...GLOBAL_PARTITION, level: "project", zone: "documents" } as const;
 const word = (s: unknown): s is string => typeof s === "string" && s.length > 0 && s.length <= 160 && s === s.trim() && !/\p{Cc}/u.test(s);
 function text(s: unknown, what: string): string {
   return word(s) ? s : fail(`Enter ${what} as one line of public text.`);
@@ -111,7 +113,7 @@ function usablePlan(view: ViewElement): string {
 }
 
 function sourceLevel(source: ModelState, name: string): Level {
-  const levels = Object.values(source.elements).filter((el): el is Level => el.kind === "level" && (el.name === name || el.id === name));
+  const levels = elementsOfKind(source.elements, "level").filter((el) => el.name === name || el.id === name);
   return levels.length === 1 && levels[0] && finite(levels[0].elevationMm) ? levels[0] : fail("A plan does not name one readable model level.");
 }
 
@@ -128,7 +130,7 @@ function safeWall(wall: Wall, id: string, level: Level, projectedLevel: Level, v
     fail("A selected wall crosses its plan crop. Expand the rectangular crop or change the wall inclusion list.");
   }
   return { ...meta(id), kind: "wall", start, end, thickness: wall.thickness, height: wall.height, wallType: "variant-plan-wall",
-    partition: { level: projectedLevel.name, zone: "default", discipline: "architecture" } };
+    partition: { ...GLOBAL_PARTITION, level: projectedLevel.name, zone: "default" } };
 }
 
 /** A paper view is rebuilt from the stated positive list. No source model records are copied into the package. */
