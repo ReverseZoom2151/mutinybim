@@ -41,7 +41,9 @@ export * from "./reference-display";
 export * from "./drawing/sheet";
 export * from "./drawing/svg";
 export * from "./documents";
-export * from "./documents/component-catalog";
+export { COMPONENT_METRICS, componentCatalogDigest, reviewComponentRatings, type ComponentCatalog, type ComponentMetric,
+  type ComponentRatingQuery, type ComponentRatingReview, type PinnedComponentCatalog } from "./documents/component-catalog";
+export * from "./documents/brand-neutral-spec";
 export * from "./commands/views";
 export * from "./commands/batch";
 export * from "./schedules/schedule";

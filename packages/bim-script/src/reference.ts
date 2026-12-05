@@ -782,6 +782,35 @@ export interface ComponentRatingReview {
   readonly format: "mutiny-component-rating-review/v1"; readonly receiptId: string;
   readonly fields: readonly { readonly metric: ComponentMetric; readonly status: string; readonly range: ComponentRange | null; readonly otherConditions: number }[];
 }
+export interface SpecDocumentPin { readonly id: string; readonly revision: string; readonly digest: string }
+export interface SpecSourceRow extends SpecDocumentPin { readonly sourceLine: string }
+export interface PrivateComponentOffer {
+  readonly format: "mutiny-private-component-offer/v1"; readonly document: SpecDocumentPin;
+  readonly catalogDigest: string; readonly variantId: string; readonly support: readonly SpecDocumentPin[];
+  readonly privateFields: { readonly vendor: string | null; readonly manufacturer: string | null; readonly sku: string | null;
+    readonly commercialReference: string | null; readonly notes: string | null; readonly quotedPrice: { readonly currency: string; readonly minor: number } | null };
+}
+export type SpecRangeBound = "minimum" | "typical" | "maximum";
+export interface BrandNeutralSpecMapping {
+  readonly format: "mutiny-brand-neutral-mapping/v1"; readonly offerDigest: string;
+  readonly requirements: readonly { readonly id: string; readonly metric: ComponentMetric; readonly conditions: ComponentConditions; readonly requiredBounds: readonly SpecRangeBound[] }[];
+  readonly confirmations: readonly { readonly id: string; readonly claimId: string; readonly claimedSource: SpecSourceRow; readonly reviewSource: SpecSourceRow }[];
+}
+export interface PinnedPrivateComponentOffer { readonly offer: PrivateComponentOffer; readonly digest: string }
+export interface PinnedBrandNeutralSpecMapping { readonly mapping: BrandNeutralSpecMapping; readonly digest: string }
+export interface BrandNeutralSpecification {
+  readonly format: "mutiny-brand-neutral-specification/v1"; readonly contentDigest: string;
+  readonly family: ComponentCatalog["variants"][number]["family"]; readonly limits: readonly string[];
+  readonly fields: readonly { readonly metric: ComponentMetric; readonly basis: "design" | "test";
+    readonly conditions: { readonly mode: ComponentConditions["mode"]; readonly ambientK: number | null; readonly inletK: number | null; readonly pressurePa: number | null };
+    readonly range: ComponentRange; readonly requiredBounds: readonly SpecRangeBound[] }[];
+}
+export interface NeutralSpecMappingReview {
+  readonly format: "mutiny-private-spec-mapping-review/v1"; readonly private: true; readonly receiptId: string;
+  readonly offer: SpecDocumentPin; readonly offerDigest: string; readonly catalogDigest: string; readonly mappingDigest: string;
+  readonly fields: readonly { readonly requirementId: string; readonly claimId: string; readonly ratingReceiptId: string;
+    readonly claimedSource: SpecSourceRow; readonly reviewSource: SpecSourceRow }[];
+}
 export interface PlanPoint { readonly x: Measure; readonly y: Measure }
 export interface FloorRoomCoverageExclusion { readonly roomId: string; readonly code: "missing" | "unsupported" | "open" | "other_level" | "outside"; readonly reason: string }
 export interface FloorRoomCoverageRegion { readonly min: PlanPoint; readonly max: PlanPoint; readonly area: Measure; readonly roomIds: readonly string[] }

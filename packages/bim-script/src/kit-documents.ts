@@ -1,4 +1,6 @@
 import { componentCatalogDigest, reviewComponentRatings, type ComponentRatingQuery, type PinnedComponentCatalog } from "@permitzip/bim-kernel";
+import { brandNeutralMappingDigest, brandNeutralSpecification, privateComponentOfferDigest, reviewNeutralSpecMapping,
+  type PinnedBrandNeutralSpecMapping, type PinnedPrivateComponentOffer } from "@permitzip/bim-kernel";
 import {
   DETAIL_LINE_STYLES,
   HATCH_PATTERNS,
@@ -1309,6 +1311,13 @@ export const documents = {
   componentCatalogDigest,
   reviewComponentRatings(catalog: PinnedComponentCatalog, request: ComponentRatingQuery) {
     return reviewComponentRatings(structuredClone(catalog), structuredClone(request));
+  },
+  privateComponentOfferDigest, brandNeutralMappingDigest,
+  brandNeutralSpecification(offer: PinnedPrivateComponentOffer, catalog: PinnedComponentCatalog, mapping: PinnedBrandNeutralSpecMapping) {
+    return brandNeutralSpecification(structuredClone(offer), structuredClone(catalog), structuredClone(mapping));
+  },
+  reviewNeutralSpecMapping(offer: PinnedPrivateComponentOffer, catalog: PinnedComponentCatalog, mapping: PinnedBrandNeutralSpecMapping) {
+    return reviewNeutralSpecMapping(structuredClone(offer), structuredClone(catalog), structuredClone(mapping));
   },
   /** Creates the standard takeoff schedule, with the editor's quantity-only handoff. */
   takeoffSchedule(ctx: ScriptContext, input: { readonly name?: string; readonly id?: string } = {}): string {

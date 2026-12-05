@@ -94,6 +94,34 @@ export default defineScript({
 
 export const KIT_ENTRIES: readonly KitEntry[] = [
   {
+    name: "documents.privateComponentOfferDigest",
+    summary: "Pin a separately retained private offer, catalog revision and supporting documents.",
+    signature: "privateComponentOfferDigest(offer: PrivateComponentOffer): string",
+    topics: ["offer", "private source", "catalog", "pin"],
+    example: KIT_EXAMPLE_SOURCES["brand-neutral-spec"] ?? "",
+  },
+  {
+    name: "documents.brandNeutralMappingDigest",
+    summary: "Pin the confirmed, required performance rows and the exact private offer they cite.",
+    signature: "brandNeutralMappingDigest(mapping: BrandNeutralSpecMapping): string",
+    topics: ["specification", "confirmation", "required bounds", "pin"],
+    example: KIT_EXAMPLE_SOURCES["brand-neutral-spec"] ?? "",
+  },
+  {
+    name: "documents.brandNeutralSpecification",
+    summary: "Project only confirmed, condition-matched ranges onto a generic draft. Identifiers, prices, private source citations and their hashes never enter the public payload.",
+    signature: "brandNeutralSpecification(offer: PinnedPrivateComponentOffer, catalog: PinnedComponentCatalog, mapping: PinnedBrandNeutralSpecMapping): BrandNeutralSpecification",
+    topics: ["specification", "component", "catalog", "allowlist", "privacy"],
+    example: KIT_EXAMPLE_SOURCES["brand-neutral-spec"] ?? "",
+  },
+  {
+    name: "documents.reviewNeutralSpecMapping",
+    summary: "Review the private citations behind a brand-neutral draft. Keep this receipt internal.",
+    signature: "reviewNeutralSpecMapping(offer: PinnedPrivateComponentOffer, catalog: PinnedComponentCatalog, mapping: PinnedBrandNeutralSpecMapping): NeutralSpecMappingReview",
+    topics: ["specification", "private offer", "citations", "mapping"],
+    example: KIT_EXAMPLE_SOURCES["brand-neutral-spec"] ?? "",
+  },
+  {
     name: "documents.componentCatalogDigest",
     summary: "Pin one retained component catalog. Unit kinds, each reported bound and its exact conditions are checked; a digest does not verify certification.",
     signature: "componentCatalogDigest(catalog: ComponentCatalog): string",

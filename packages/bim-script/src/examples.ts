@@ -24,6 +24,12 @@ export const KIT_EXAMPLES_PATH = "packages/bim-script/examples";
 
 const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
+    name: "brand-neutral-spec",
+    title: "Brand-neutral specification",
+    builds: "Projects confirmed technical ranges from a synthetic private offer and keeps citations separate.",
+    topics: ["components", "catalog", "specification", "private offer"],
+  },
+  {
     name: "component-ratings",
     title: "Component ratings at measured conditions",
     builds: "Compares tested output and nameplate input from one exact synthetic variant. Carries the conditions and bounds, never promoting a nameplate line into design performance.",
