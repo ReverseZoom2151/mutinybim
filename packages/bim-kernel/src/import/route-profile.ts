@@ -39,7 +39,7 @@ export function importProfileBendRow(p: ImportProduct, ctx: ImportRuleContext): 
   }
   return null;
 }
-/** Never turn a generic .DATA. or .ELECTRICAL. distribution group into a route profile. */
+/** A distribution enum alone does not identify a profiled route. */
 export function profileGroup(p: ImportProduct, ctx: ImportRuleContext, row: ServiceDef): ImportGroup | null {
   const groups = p.groupIds.flatMap((id) => {
     const group = ctx.group(id);
