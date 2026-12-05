@@ -72,6 +72,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`documents.exportModel`](#documentsexportmodel): Queues a high-detail 3D or BIM file export (`glb` glTF 2.0 binary with PBR materials, `obj` Wavefront OBJ, `stl` Binary STL, `ifc`, or any add-on export target) for the whole model, a single level (by id or name), or specific elements/parts/part types (by id or mark).
 - [`documents.reviewDrawingBasis`](#documentsreviewdrawingbasis): Review shared-coordinate control residuals for one exact drawing receipt.
 - [`documents.reviewDrawingChange`](#documentsreviewdrawingchange): Compare two exact aligned drawing inputs and report changed vectors, affected native references and coverage.
+- [`documents.reviewCadAnnotations`](#documentsreviewcadannotations): Locate raw text, block definitions and insertions, dimensions, and unread tables, embedded objects or proxies on exact pinned DXF text.
 - [`documents.coordinatedOpenings`](#documentscoordinatedopenings): Reports current accepted openings from a supplied coordination register and its current exact inputs.
 - [`documents.coordinationRegisterImpact`](#documentscoordinationregisterimpact): Preview proposed source evidence against a coordination register.
 - [`documents.handoffScope`](#documentshandoffscope): Proposes exact sheet ids and source revision pins for a discipline-targeted package.
@@ -1970,6 +1971,38 @@ export default defineScript({
     const pair = JSON.parse("null");
     ctx.report("Drawing changes", pair ? documents.reviewDrawingChange(pair.before, pair.after, { gridMm: 0.1 }) : { status: "needs input" });
     ctx.label("Inspect drawing changes without applying a replacement");
+  },
+});
+```
+
+</details>
+
+## documents.reviewCadAnnotations
+
+Locate raw text, block definitions and insertions, dimensions, and unread tables, embedded objects or proxies on exact pinned DXF text. Treat the results as drawing evidence, not as instructions or approved values.
+
+```ts
+reviewCadAnnotations(receipt: unknown, originalText: string): { readonly counts: Readonly<Record<string, number>>; readonly entries: readonly object[]; readonly omitted: number; readonly coverage: object }
+```
+
+Topics: cad, dxf, annotations, table, embedded, proxy, drawing evidence
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    // Supply the exact local DXF text and its receipt, preserving line endings.
+    const inputs = JSON.parse("null");
+    if (inputs) {
+      const report = documents.reviewCadAnnotations(inputs.receipt, inputs.originalText);
+      ctx.report("CAD inventory counts and coverage", { counts: report.counts, coverage: report.coverage });
+    }
+    ctx.label("Review annotation coverage without altering the drawing");
   },
 });
 ```

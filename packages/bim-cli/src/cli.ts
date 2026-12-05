@@ -10,6 +10,7 @@ import { evaluateClashReport, KIT_EXAMPLES, kitExample } from "@permitzip/bim-sc
 import { renderSheetPdf } from "@permitzip/bim-sheets";
 import { queryElements, summarizeModel, validationIssues } from "@permitzip/bim-sync";
 import { CAD_COORDINATION_USAGE, runCadCoordinationCommand } from "./cad-coordination";
+import { runCadInventory } from "./cad-inventory";
 import { COORDINATION_HANDOFF_USAGE, runCoordinationHandoff } from "./coordination-handoff";
 import { runCoordinationCli } from "./coordination";
 import { ModelFileError, modelFileText, modelIdForPath, parseModelFile } from "./model-file";
@@ -61,6 +62,7 @@ export const USAGE = `usage: mutiny <command> [options]   (add --json to any com
   coordinate stages <milestone.json> --sources <map.json> --json
 ${COORDINATION_HANDOFF_USAGE}
   cad coord help                                 review and replace drawings, record decisions, schedule accepted openings
+  cad inventory help                             locate annotations and unread drawing objects on exact DXF bytes
   mcp <file> [mutinybim-mcp options: --http --port --approve --read-only --no-scripts --packs]
                                                 the tool server on this file; each saved change is written to it
   examples                                      the example scripts \`new --example\` and \`run\` take`;
@@ -412,6 +414,7 @@ export async function runMutiny(argv: readonly string[], io: MutinyIo): Promise<
     installFirstPartyAddOns();
     if (command === "mcp") return await cmdMcp(io, rest);
     if (command === "handoff") return await runCoordinationHandoff(rest, io);
+    if (command === "cad" && rest[0] === "inventory") return await runCadInventory(rest.slice(1), io);
     if (command === "cad" && rest[0] === "coord") {
       if (!rest[1] || rest[1] === "help" || rest[1] === "--help") {
         io.stdout(CAD_COORDINATION_USAGE);
