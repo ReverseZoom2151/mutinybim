@@ -94,6 +94,20 @@ export default defineScript({
 
 export const KIT_ENTRIES: readonly KitEntry[] = [
   {
+    name: "cost.procurementPlanDigest",
+    summary: "Pin a separately retained procurement plan before reviewing it. The digest does not approve spend or confirm a date.",
+    signature: "procurementPlanDigest(plan: ProcurementPlan): string",
+    topics: ["procurement", "plan", "source pin", "budget", "schedule"],
+    example: KIT_EXAMPLE_SOURCES["procurement-only-ledger"] ?? "",
+  },
+  {
+    name: "cost.reviewProcurement",
+    summary: "Review procurement-only rows against exact named budget and estimate inputs and retained schedule citations. Keeps stable budget and event identities across revisions, excludes geometry, design and sheets, and never derives payment status.",
+    signature: "reviewProcurement(budget: PinnedCostReport, estimate: PinnedCostReport, map: PinnedProcurementPlan, previous?: ProcurementLedger): ProcurementLedger",
+    topics: ["procurement", "exclusions", "budget", "schedule", "review", "revisions"],
+    example: KIT_EXAMPLE_SOURCES["procurement-only-ledger"] ?? "",
+  },
+  {
     name: "cost.reconcile",
     summary: "Compare exact approved budget and detailed estimate snapshots with the same scope and currency. Report missing lines, explicit rounding tolerance, material differences and exact source rows. No edits or rates.",
     signature: "reconcile(budget: PinnedCostReport, estimate: PinnedCostReport, options: { readonly roundingTolerance: MoneyAmount }): CostReconciliation",

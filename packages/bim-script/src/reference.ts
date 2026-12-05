@@ -767,6 +767,26 @@ export interface CostReport {
   readonly scope: CostReportScope; readonly lines: readonly CostReportLine[];
 }
 export interface PinnedCostReport { readonly report: CostReport; readonly digest: string }
+export interface ProcurementSourceRow { readonly id: string; readonly revision: string; readonly digest: string; readonly sourceLine: string }
+export type ProcurementDate = { readonly timing: "planned"; readonly date: string }
+  | { readonly timing: "estimated_window"; readonly earliest: string; readonly latest: string } | { readonly timing: "not_scheduled" };
+export interface ProcurementEntry {
+  readonly itemKey: string; readonly name: string; readonly category: string; readonly budgetLine: string; readonly estimateLine: string;
+  readonly source: ProcurementSourceRow; readonly exclusionReason: string;
+  readonly plannedEvent: { readonly eventId: string; readonly sourceLine: string; readonly description: string; readonly date: ProcurementDate };
+}
+export interface ProcurementPlan {
+  readonly format: "mutiny-procurement-plan/v1"; readonly id: string; readonly revision: string; readonly priorReceiptId: string | null;
+  readonly budgetDigest: string; readonly estimateDigest: string; readonly schedule: Omit<ProcurementSourceRow, "sourceLine">;
+  readonly entries: readonly ProcurementEntry[];
+}
+export interface PinnedProcurementPlan { readonly plan: ProcurementPlan; readonly digest: string }
+export interface ProcurementLedger {
+  readonly format: "mutiny-procurement-ledger/v1"; readonly receiptId: string; readonly priorReceiptId: string | null;
+  readonly rows: readonly { readonly itemKey: string; readonly name: string; readonly scope: { readonly geometry: false; readonly design: false; readonly sheets: false; readonly reason: string };
+    readonly event: ProcurementEntry["plannedEvent"]; readonly standing: "new" | "retained" | "restored" }[];
+  readonly omitted: readonly string[];
+}
 export type CostComparisonStatus = "match" | "within_rounding" | "material_difference";
 export interface CostLineComparison {
   readonly category: string; readonly line: string; readonly status: CostComparisonStatus | "missing_budget" | "missing_estimate";

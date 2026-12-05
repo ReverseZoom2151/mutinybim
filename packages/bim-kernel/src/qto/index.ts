@@ -17,4 +17,5 @@ export * from "../construction/commands";
 export * from "../cost/sources";
 export * from "../cost/price";
 export * from "../cost/reconciliation";
+export * from "../cost/procurement";
 export * from "../schedules/templates/takeoff";
