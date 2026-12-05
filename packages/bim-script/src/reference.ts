@@ -767,6 +767,26 @@ export interface CostReport {
   readonly scope: CostReportScope; readonly lines: readonly CostReportLine[];
 }
 export interface PinnedCostReport { readonly report: CostReport; readonly digest: string }
+export interface FundingSourceRow { readonly id: string; readonly revision: string; readonly digest: string; readonly sourceLine: string }
+export interface FundingAssignment {
+  readonly sourceLine: string; readonly workBreakdown: readonly string[]; readonly fundingScope: string | null;
+  readonly eligibility: "declared_eligible" | "declared_ineligible" | "unreviewed"; readonly evidence: FundingSourceRow | null;
+  readonly basis: { readonly kind: "model"; readonly key: string; readonly objects: readonly { readonly id: string; readonly version: number }[] }
+    | { readonly kind: "procurement"; readonly itemKey: string };
+  readonly boundary?: { readonly id: string; readonly source: FundingSourceRow; readonly axis: "x" | "y"; readonly coordinateMm: number };
+}
+export interface FundingMap {
+  readonly format: "mutiny-funding-map/v1"; readonly estimateDigest: string;
+  readonly model: { readonly id: string; readonly revision: number }; readonly assignments: readonly FundingAssignment[];
+}
+export interface PinnedFundingMap { readonly map: FundingMap; readonly digest: string }
+export interface FundingReview {
+  readonly format: "mutiny-funding-review/v1"; readonly receiptId: string;
+  readonly model: { readonly id: string; readonly revision: number };
+  readonly rows: readonly { readonly sourceLine: string; readonly mode: "model" | "procurement" | "unclassified"; readonly amount: MoneyAmount }[];
+  readonly counts: { readonly unclassified: number; readonly procurementOnly: number; readonly splitReview: number };
+  readonly limitations: readonly string[];
+}
 export type CostComparisonStatus = "match" | "within_rounding" | "material_difference";
 export interface CostLineComparison {
   readonly category: string; readonly line: string; readonly status: CostComparisonStatus | "missing_budget" | "missing_estimate";

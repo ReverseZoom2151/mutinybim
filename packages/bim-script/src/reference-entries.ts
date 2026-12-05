@@ -94,6 +94,27 @@ export default defineScript({
 
 export const KIT_ENTRIES: readonly KitEntry[] = [
   {
+    name: "cost.fundingBasis",
+    summary: "Read the saved model ID and revision to retain alongside exact quantity evidence. Do not mix with unsaved edits.",
+    signature: "fundingBasis(ctx: ScriptContext): { readonly id: string; readonly revision: number }",
+    topics: ["funding", "cost", "saved revision", "evidence"],
+    example: KIT_EXAMPLE_SOURCES["funding-scope"] ?? "",
+  },
+  {
+    name: "cost.fundingMapDigest",
+    summary: "Pin a retained funding classification map. A digest neither verifies a quoted source document nor grants eligibility.",
+    signature: "fundingMapDigest(map: FundingMap): string",
+    topics: ["funding", "classification", "source pin", "eligibility"],
+    example: KIT_EXAMPLE_SOURCES["funding-scope"] ?? "",
+  },
+  {
+    name: "cost.reviewFunding",
+    summary: "Report declared classifications, exact estimate lines, bounded saved quantity contributors and spatial split candidates. Procurement rows remain non-geometric. Declare reads of the quantity contributors and levels. Does not approve eligible spend.",
+    signature: "reviewFunding(ctx: ScriptContext, estimate: PinnedCostReport, map: PinnedFundingMap): FundingReview",
+    topics: ["funding", "eligibility", "estimate", "work breakdown", "procurement", "boundary", "quantity"],
+    example: KIT_EXAMPLE_SOURCES["funding-scope"] ?? "",
+  },
+  {
     name: "cost.reconcile",
     summary: "Compare exact approved budget and detailed estimate snapshots with the same scope and currency. Report missing lines, explicit rounding tolerance, material differences and exact source rows. No edits or rates.",
     signature: "reconcile(budget: PinnedCostReport, estimate: PinnedCostReport, options: { readonly roundingTolerance: MoneyAmount }): CostReconciliation",

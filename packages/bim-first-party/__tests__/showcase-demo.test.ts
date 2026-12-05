@@ -24,6 +24,15 @@ describe("createShowcaseDemoModel", () => {
   const model = createShowcaseDemoModel("showcase-test");
   const active = elementValues(model.elements).filter((el) => !("deleted" in el && el.deleted));
 
+  it("renders funding scope without pretending that boundary evidence or a budget tag establishes eligibility", () => {
+    const sheet = model.elements["sheet-g902-funding-review"];
+    expect(sheet).toMatchObject({ kind: "sheet", number: "G-902", title: "Funding scope review" });
+    const svg = sceneToSvg(buildSheetSceneFor(model, "sheet-g902-funding-review", { projectName: "Showcase" })).replace(/\u00a0/g, " ");
+    for (const word of ["FUNDING SCOPE REVIEW", "Costs!19", "Native quantity evidence", "Boundary split to review",
+      "Procurement only, no geometry", "Unclassified", "Declared eligibility is not approval"]) expect(svg).toContain(word);
+    expect(svg).not.toMatch(/\$\d|\b45000\b|\b12500\b/);
+  });
+
   it("renders a synthetic budget review without putting money amounts on the Showcase sheet", () => {
     const sheet = model.elements["sheet-g901-budget-review"];
     expect(sheet).toMatchObject({ kind: "sheet", number: "G-901", title: "Budget and estimate review" });
@@ -290,6 +299,7 @@ describe("createShowcaseDemoModel", () => {
       "E-202",
       "E-203",
       "G-901",
+      "G-902",
       "M-101",
       "M-201",
       "M-301",
@@ -322,6 +332,8 @@ describe("createShowcaseDemoModel", () => {
       const scene = buildSheetSceneFor(model, sh.id, { projectName: "MutinyBIM Showcase" });
       if (sh.number === "E-001" || sh.number === "G-901") {
         expect(scene.textBlocks?.length ?? 0).toBeGreaterThanOrEqual(2);
+      } else if (sh.number === "G-902") {
+        expect(scene.textBlocks?.length ?? 0).toBeGreaterThanOrEqual(1);
       } else {
         expect(scene.primitives.length).toBeGreaterThan(200);
       }
