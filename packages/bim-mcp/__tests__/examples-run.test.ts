@@ -17,7 +17,7 @@ import { promisify } from "node:util";
 import { danglingReferences, entityCounts, exportIfc, readStep, type StepToken } from "@permitzip/bim-ifc";
 import { runNeighbours, type BimElement, type ModelState } from "@permitzip/bim-kernel";
 import { KIT_EXAMPLES, KIT_EXAMPLE_SOURCES, type ClashReport } from "@permitzip/bim-script";
-import { runExample, type ExampleRun } from "../src/examples";
+import { runExample, runScriptThroughCoreTools, type ExampleRun } from "../src/examples";
 
 const REPO_ROOT = resolve(__dirname, "../../..");
 const DIR = resolve(__dirname, "../../bim-script/examples");
@@ -103,6 +103,25 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
     } } });
     expect(ofKind(model, "sheet")).toEqual(expect.arrayContaining([expect.objectContaining({ number: "A-103" })]));
     expect(label).toBe("Flip DEMO-1 and verify the Door Schedule handing");
+  }, 120_000);
+
+  it("room-rejoin-review: saves the setup, then reviews without a new approval or revision", async () => {
+    const { model } = await run("room-rejoin-review");
+    const read = await runScriptThroughCoreTools(model, KIT_EXAMPLE_SOURCES["room-rejoin-review"]!, {
+      repoRoot: REPO_ROOT, apply: false, values: { review: true },
+    });
+    expect(read.checked.findings).toEqual([]);
+    expect(read.applied).toBeNull();
+    expect(read.preview).not.toHaveProperty("apply_with");
+    expect(read.preview).toMatchObject({ status: "reported", report: [{ value: {
+      status: "would_rejoin", snapshot: { modelId: model.modelId, revision: model.revision },
+      parent: { id: "demo-room-rejoin" }, removedChildren: { total: 2, shown: ["demo-room-east", "demo-room-west"] },
+      references: { left: 1, total: 2, shown: [
+        { id: "demo-west-ceiling", effect: "would_leave_reference" },
+        { id: "demo-east-zone", effect: "would_remove_membership" },
+      ] },
+    } }] });
+    expect(read.model).toEqual(model);
   }, 120_000);
 
   it("small-office: two floors of walls, doors, windows, rooms from the walls, and a plan sheet each", async () => {

@@ -759,6 +759,24 @@ export function searchReference(query: string, limit = 8): readonly ReferenceHit
 const KIT_PRELUDE = `/** A quantity with its kind; build one with units.* (stored in SI). */
 export interface Measure { readonly kind: string; readonly value: number }
 export interface PlanPoint { readonly x: Measure; readonly y: Measure }
+export interface SpaceRejoinSnapshot { readonly modelId: string; readonly revision: number }
+export interface SpaceRejoinSpec { readonly spaceId: string; readonly expected?: SpaceRejoinSnapshot }
+export type SpaceRejoinEffect = "would_move_anchor" | "would_remove_record" | "would_remove_membership" | "would_leave_reference";
+export interface SpaceRejoinReference {
+  readonly id: string;
+  readonly kind: "space_load" | "zone_membership" | "ceiling_host" | "room_boundary";
+  readonly targetId: string;
+  readonly effect: SpaceRejoinEffect;
+  readonly newTargetId?: string;
+}
+export interface SpaceRejoinList<T> { readonly total: number; readonly shown: readonly T[] }
+export type SpaceRejoinReview =
+  | { readonly status: "not_checked" | "refused"; readonly message: string; readonly code?: string }
+  | { readonly status: "would_rejoin"; readonly snapshot: SpaceRejoinSnapshot;
+      readonly parent: { readonly id: string; readonly name: string; readonly number: string; readonly levelId: string };
+      readonly separationLineId: string; readonly removedChildren: SpaceRejoinList<string>;
+      readonly changedIds: SpaceRejoinList<string>; readonly removedIds: SpaceRejoinList<string>;
+      readonly createdLoadIds: SpaceRejoinList<string>; readonly references: SpaceRejoinList<SpaceRejoinReference> & { readonly left: number } };
 export interface FloorRoomCoverageExclusion { readonly roomId: string; readonly code: "missing" | "unsupported" | "open" | "other_level" | "outside"; readonly reason: string }
 export interface FloorRoomCoverageRegion { readonly min: PlanPoint; readonly max: PlanPoint; readonly area: Measure; readonly roomIds: readonly string[] }
 export interface FloorRoomCoverageAreas { readonly area: Measure; readonly regionCount: number; readonly regions: readonly FloorRoomCoverageRegion[] }
