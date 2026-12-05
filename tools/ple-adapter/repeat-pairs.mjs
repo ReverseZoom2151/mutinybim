@@ -44,15 +44,19 @@ function measuredSummary(taskIds, reports) {
         losses: seen.filter((n) => n < 0).length, unmeasured: deltas.length - seen.length },
     };
   });
-  const eligible = tasks.every((row) => row.measuredPairs === reports.length && row.startingContextAcrossRounds === "matched");
+  const inputReceipts = reports.map((result) => result.startingInputs);
+  const inputDigests = new Set(inputReceipts.filter(Boolean).map(({ publishedTrees, stagedInputs }) => `${publishedTrees}:${stagedInputs}`));
+  const startingInputsAcrossRounds = inputDigests.size > 1 ? "different" : inputReceipts.some((receipt) => !receipt) ? "not_reported" : "matched";
+  const eligible = startingInputsAcrossRounds === "matched" &&
+    tasks.every((row) => row.measuredPairs === reports.length && row.startingContextAcrossRounds === "matched");
   return {
-    tasks, allContextsMatchedAndMeasured: eligible,
+    tasks, startingInputsAcrossRounds, allContextsMatchedAndMeasured: eligible,
     meanDeltaOnFullyMatchedSet: eligible ? round(tasks.reduce((total, row) => total + row.meanMeasuredDelta, 0) / tasks.length) : null,
   };
 }
 
 /** Fresh rounds, same protected config. Partial scores remain visible, never imputed as zeros. */
-export async function executeRepetitions({ studyPath, planPath, organizer, baseline, mutiny, envPath, output, ratesPath, execute, preflight }) {
+export async function executeRepetitions({ studyPath, planPath, organizer, baseline, mutiny, envPath, output, ratesPath, execute, preflight, postflight }) {
   const bytes = await readFile(planPath);
   const saved = JSON.parse(await readFile(studyPath, "utf8"));
   const study = repetitionPlan(bytes, saved.repetitions);
@@ -79,7 +83,7 @@ export async function executeRepetitions({ studyPath, planPath, organizer, basel
     const id = `round-${String(index + 1).padStart(2, "0")}`;
     const root = join(folder, id);
     const result = await executePair({ planPath, organizer, baseline, mutiny, envPath: protectedPaths[0], output: root,
-      ratesPath: protectedPaths[1], armOrder, execute, preflight });
+      ratesPath: protectedPaths[1], armOrder, execute, preflight, postflight });
     await checkPins();
     reports.push(result);
     rounds.push({ id, armOrder: result.armOrder, measuredPairs: result.measuredPairs, officialExit: result.organizerExit,

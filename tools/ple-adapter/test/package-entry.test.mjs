@@ -62,7 +62,9 @@ test("package gates paired receipts and uses only the organizer artifact command
       tasks_revision: plan.dataset.revision, tasks: rows.map((row) => ({ id: row.task, score: row.reward, measured: row.measured, trial: row.trial })) });
     return warning && arm === "mutiny" ? 1 : 0;
   };
-  const run = (output, warning = false) => executePair({ ...sources, planPath, envPath, output, execute: produceFixture(warning), preflight: async () => {} });
+  const starting = { taskCount: 29, publishedTrees: "sha256:" + "c".repeat(64) };
+  const run = (output, warning = false) => executePair({ ...sources, planPath, envPath, output, execute: produceFixture(warning),
+    preflight: async () => ({ ...starting, stagedInputs: null }), postflight: async () => ({ ...starting, stagedInputs: "sha256:" + "d".repeat(64) }) });
   const pair = await run(pairedRun);
   assert.match(pair.artifactManifestDigests.mutiny, /^sha256:[a-f0-9]{64}$/u);
   const context = { ...sources, arm: "mutiny", pairedRun, planPath };
