@@ -91,6 +91,36 @@ function glbMetadata(bytes: Uint8Array) {
 }
 
 describe("mutiny coordinate federation", () => {
+  it("reopens only the exact scan after preview and never overwrites an earlier capture attachment", async () => {
+    const f = fixture();
+    const raw = new TextEncoder().encode("0 0 0\n1 0 0\n0 2 0\n0 0 3\n");
+    const pin = { id: "scan-east", revision: "1", sha256: sha256HexOf(raw) };
+    const evidence = f.plan.observations[0]!.fieldEvidence!;
+    evidence.artifact = pin;
+    f.disk.set(file("plan.json"), encode(f.plan));
+    await f.preview();
+    f.disk.set(file("registration.json"), encode({ id: "scan-review", frameId: f.plan.frameId, coordinateSetupId: "survey-review-1", memberId: "str-wall",
+      observedOn: "2027-01-12", artifact: pin, registration: { kind: "scan", format: "xyz", sourceUnit: "m", maximumResidual: { value: 5, unit: "mm" },
+        controls: [[0, 0, 0], [1, 0, 0], [0, 2, 0], [0, 0, 3]].map((source, vertexIndex) => ({ id: `c-${vertexIndex}`, vertexIndex,
+          source, modelMm: source.map((c) => c * 1_000) })) } }));
+    const args = ["capture", file("review.json"), "--registration", file("registration.json")];
+    const preview = await f.invoke(...args);
+    expect(preview.code).toBe(0);
+    const candidate = JSON.parse(preview.out).candidate;
+    const output = file("capture-receipt.json");
+    const rest = ["--artifact", file("local-private-capture.xyz"), "--review", "checked-controls", "--out", output];
+    expect((await f.invoke(...args, "--confirm", "0".repeat(64), ...rest)).err).toContain("Review the current registration again");
+    expect(f.disk.has(output)).toBe(false);
+    f.disk.set(rest[1]!, raw);
+    expect((await f.invoke(...args, "--confirm", candidate.sha256, ...rest)).code).toBe(0);
+    const bytes = f.disk.get(output)!;
+    expect(parse(bytes)).toMatchObject({ reviewRef: "checked-controls", candidate: { sha256: candidate.sha256, plan: { artifact: pin } } });
+    expect(new TextDecoder().decode(bytes)).not.toContain("local-private-capture.xyz");
+    expect((await f.invoke(...args, "--confirm", candidate.sha256, ...rest)).err).toContain("already exists");
+    expect(f.disk.get(output)).toEqual(bytes);
+    expect(f.disk.get(rest[1]!)).toEqual(raw);
+  });
+
   it("exports two actual native geometries into a shared millimetre frame with separate identities and original source bytes", async () => {
     const f = fixture();
     const hash = await f.preview();

@@ -269,4 +269,5 @@ export * from "./analysis";
 export * from "./math/table-lookup";
 // Review-only coordination frames pinned to authored model snapshots.
 export * from "./coordination/federation";
+export * from "./coordination/field-capture";
 export * from "./coordination/federation-scene";

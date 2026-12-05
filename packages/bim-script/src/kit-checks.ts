@@ -1,8 +1,10 @@
 import { LintEngine, readLintConfig, type Finding, type Ruleset, type Severity } from "@permitzip/bim-lint";
-import { appendFederationFieldObservations, elementValues, federationAt, prepareFederationMilestone, readFederationMilestone, verifyFederationArtifactBytes, type ModelState } from "@permitzip/bim-kernel";
+import { appendFederationFieldObservations, elementValues, federationAt, prepareFederationMilestone, prepareFieldCapture, readFederationMilestone, verifyFederationArtifactBytes, type ModelState } from "@permitzip/bim-kernel";
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import type { ScriptContext } from "./context";
 import { onWorkingWithTouched } from "./working";
+
+export type { FieldCaptureCandidate, FieldCapturePlan } from "@permitzip/bim-kernel";
 
 /**
  * `checks`: the coordination check (clashes, clearances, documents) on the
@@ -232,6 +234,8 @@ export const checks = {
   federationFieldObservations(milestone: unknown, next: unknown) {
     return appendFederationFieldObservations(milestone, next);
   },
+  /** Show the geometric check and the exact inputs for later human review. Leaves raw files and approvals with the host. */
+  fieldCaptureRegistration: prepareFieldCapture,
   /** Read supplied milestone evidence without conflating the planned and observed progress on a date. */
   federationProgress(milestone: unknown, asOf: string, inlineTextArtifacts: readonly string[] = []) {
     if (!Array.isArray(inlineTextArtifacts) || inlineTextArtifacts.length > 16 || inlineTextArtifacts.some((source) => typeof source !== "string")
