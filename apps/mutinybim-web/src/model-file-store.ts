@@ -16,11 +16,13 @@
  * folders are removed when the model is deleted.
  */
 import { createHash } from "node:crypto";
+import { parseBranchModelId } from "@permitzip/bim-kernel";
 import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { localDrawingSetFiles } from "@permitzip/bim-mcp-packs/drawings/local";
 import type { DrawingSetFiles, DrawingSetFilesFor } from "@permitzip/bim-mcp-packs/drawings/capabilities";
 import { modelFileId, type ModelFile, type ModelFileDetail, type ModelFileKind, type ModelFiles, type ModelFileSheet, type RecordedFile } from "./model-files";
+import { copyExportDirectory, createCopyExportStore, type SavedCopyFile } from "./copy-export-store";
 
 const BASE = String.raw`projects/[^/]+/building-model`;
 const SET_MODEL_FOLDER = new RegExp(String.raw`^${BASE}/sets/([^/]+)/`);
@@ -46,6 +48,7 @@ export interface ModelFileStoreOptions {
   readonly origin: string;
   /** Files are listed on Main. Do not write an artifact from a narrower branch audience. */
   readonly canPublishFrom?: (modelId: string, legacy: boolean) => Promise<boolean>;
+  readonly canExportCopy?: (input: Pick<SaveModelExportInput, "personId" | "modelId" | "approvedWrite" | "revision">) => Promise<boolean>;
 }
 
 export interface BackfillResult {
@@ -68,6 +71,8 @@ export interface SaveModelExportInput {
   readonly sha256: string;
   readonly revision: number | null;
   readonly createdAt?: string;
+  /** A saved edit or part write still requires write access to this destination. */
+  readonly approvedWrite?: boolean;
 }
 
 export interface SavedModelExport {
@@ -82,6 +87,9 @@ export interface ModelFileStore {
   setFilesFor(personId: string): DrawingSetFilesFor;
   /** Stores one 3D/BIM export under `<person>/exports/<model>/`, records it in `model_files`, and returns its authenticated download link. */
   saveExport(input: SaveModelExportInput): Promise<SavedModelExport>;
+  /** Call these only after checking the exact copy, never with a base-model grant alone. */
+  copyExports(modelId: string): Promise<readonly ModelFile[]>;
+  copyExport(modelId: string, fileId: string): Promise<SavedCopyFile | null>;
   /** Gives every set stored before the table existed its row. Runs once per data folder. */
   backfill(): Promise<BackfillResult | "done_before">;
   /** Where a file's bytes are; null when they are no longer stored. */
@@ -171,6 +179,7 @@ function detailOf(parsed: unknown): ModelFileDetail | null {
 
 export function createModelFileStore(options: ModelFileStoreOptions): ModelFileStore {
   const root = path.resolve(options.root);
+  const copies = createCopyExportStore(root, options.origin, options.canExportCopy);
 
   /** Within the store's folder, or null when `key` would leave it. */
   function inside(key: string): string | null {
@@ -220,18 +229,25 @@ export function createModelFileStore(options: ModelFileStoreOptions): ModelFileS
 
   return {
     downloadUrl,
+    copyExports: copies.list,
+    copyExport: copies.get,
 
     async saveExport(input) {
-      if (!await publishable(input.modelId)) throw new Error(NOT_PUBLISHABLE);
-      const baseModelId = input.modelId.split("~")[0] ?? input.modelId;
-      const safePerson = input.personId.replace(/[^A-Za-z0-9._-]/g, "_");
-      const safeModel = baseModelId.replace(/[^A-Za-z0-9._-]/g, "_");
+      if (parseBranchModelId(input.modelId)) {
+        if (!options.canExportCopy) throw new Error(NOT_PUBLISHABLE);
+        // The script renderer already produced this exact safe download name.
+        return copies.save(input, input.fileName);
+      }
       const safeFile =
         input.fileName
           .normalize("NFKD")
           .replace(/[^A-Za-z0-9._-]/g, "-")
           .replace(/^[.-]+/, "")
           .slice(0, 100) || "export.glb";
+      if (input.modelId.includes("~") || !await publishable(input.modelId)) throw new Error(NOT_PUBLISHABLE);
+      const baseModelId = input.modelId;
+      const safePerson = input.personId.replace(/[^A-Za-z0-9._-]/g, "_");
+      const safeModel = baseModelId.replace(/[^A-Za-z0-9._-]/g, "_");
       const createdAt = input.createdAt ?? new Date().toISOString();
       const stamp = createdAt.replace(/[:.]/g, "-");
       const storageKey = `${safePerson}/exports/${safeModel}/${stamp}-${input.sha256.slice(0, 8)}-${safeFile}`;
@@ -376,7 +392,8 @@ export function createModelFileStore(options: ModelFileStoreOptions): ModelFileS
     },
 
     async removeStored(modelId, files) {
-      const folders = new Set<string>();
+      const scopeDirectory = copyExportDirectory(modelId);
+      const folders = new Set<string>(scopeDirectory ? [scopeDirectory] : []);
       const bases = new Set<string>();
       for (const file of files) {
         const exp = STORED_EXPORT.exec(file.storage_key);

@@ -472,7 +472,8 @@ test("the base model file store refuses private-copy exports and drawing PDFs be
     personId: person, modelId: copy, target: "obj", label: "Private model", fileName: "draft.obj",
     mime: "model/obj", bytes, sha256: sha(bytes), revision: 1,
   })).rejects.toThrow("not published to Main");
-  expect(sources).toEqual([copy, copy]);
+  // Only the drawing PDF reaches the Main-publication policy. A script export never tries that path for a copy.
+  expect(sources).toEqual([copy]);
   expect(rows("SELECT count(*) AS n FROM model_files")).toEqual([{ n: 0 }]);
   await expect(stat(root)).rejects.toMatchObject({ code: "ENOENT" });
 });

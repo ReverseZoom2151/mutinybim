@@ -181,14 +181,14 @@ export class ModelStore {
     throw new Error(`[mutinybim-web] the saved file for model ${modelId} is not a model`);
   }
 
-  private async persist(modelId: string, opened: Open, copyShares = opened.copyShares): Promise<void> {
+  private async persist(modelId: string, opened: Open, copyShares = opened.copyShares, recordActivity = true): Promise<void> {
     await opened.host.main.sequencer.exportSnapshot();
     const file: ModelFile = { format: FILE_FORMAT, host: await opened.host.snapshot(), ...(copyShares.length > 0 ? { privateCopyShares: copyShares } : {}) };
     const target = this.file(modelId);
     const temp = `${target}.${process.pid}.tmp`;
     await writeFile(temp, JSON.stringify(file));
     await rename(temp, target);
-    this.onSaved(modelId);
+    if (recordActivity) this.onSaved(modelId);
   }
 
   private scheduleSave(modelId: string, opened: Open): void {
@@ -223,7 +223,7 @@ export class ModelStore {
   }
 
   /** Existing project grants reach the root; the shared lineage rules decide each copy. */
-  async copyAdmission(baseModelId: string, modelId: string, personId: string, canEditRoot: boolean): Promise<{ readonly lineage: PrincipalLineage; readonly canWrite: boolean } | null> {
+  async copyAdmission(baseModelId: string, modelId: string, personId: string, canEditRoot: boolean): Promise<{ readonly lineage: PrincipalLineage; readonly canWrite: boolean; readonly name: string } | null> {
     const opened = await this.served(baseModelId);
     const chain = await opened.host.chainOf(modelId);
     const here = chain?.[0];
@@ -233,7 +233,7 @@ export class ModelStore {
     });
     const rights = rightsOf(chain);
     const mine = rightsOn(rights, here.lineage.id);
-    return mine.has("read") ? { lineage: { lineageId: here.lineage.id, personId, rights, rightsOf }, canWrite: mine.has("edit") } : null;
+    return mine.has("read") ? { lineage: { lineageId: here.lineage.id, personId, rights, rightsOf }, canWrite: mine.has("edit"), name: here.lineage.name } : null;
   }
 
   /** Copy access settings are visible only to each private working copy's creator. */
@@ -287,6 +287,20 @@ export class ModelStore {
     const branch = await opened.host.open(requested);
     if (branch) return branch.hub;
     return parseBranchModelId(requested) ? null : opened.host.main.hub;
+  }
+
+  /** The branch may release only an exact revision present in the hosted saved snapshot. */
+  async keepExactCopyRevision(baseModelId: string, modelId: string, revision: number): Promise<boolean> {
+    const opened = await this.served(baseModelId);
+    const saved = opened.saving.then(async () => {
+      const copy = await opened.host.open(modelId);
+      if (!copy || (await copy.sequencer.head()).revision !== revision) return false;
+      // Saving the current state for a read-only export is not a model edit.
+      await this.persist(baseModelId, opened, opened.copyShares, false);
+      return (await copy.sequencer.head()).revision === revision;
+    });
+    opened.saving = saved.then(() => undefined, () => undefined);
+    return saved;
   }
 
   /** Main, its branches and saved versions for one model, opened if it isn't already. */

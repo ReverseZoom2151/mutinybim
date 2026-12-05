@@ -78,7 +78,8 @@ export interface AssistantToolsOptions {
   readonly approvals: ApprovalBook;
   readonly attach: AttachModel;
   /** Does the verified person hold edit rights on this exact copy? Null when they cannot read it. */
-  readonly canEditCopy?: (personId: string, modelId: string, base: ModelAccess) => Promise<boolean | null>;
+  readonly canEditCopy?: (personId: string, modelId: string, base: ModelAccess) => Promise<{ readonly canWrite: boolean; readonly name: string } | null>;
+  readonly keepCopyExportBasis?: (modelId: string, revision: number) => Promise<boolean>;
   /** Can this copy use the shared file destination? */
   readonly canPublishFilesFrom?: (modelId: string) => Promise<boolean>;
   /** Where scripts run (the sealed box on the hosted server). */
@@ -158,9 +159,7 @@ const LIBRARY_NAME = "your script library";
 
 function hostedExportDestinationIssue(modelId: string | undefined): string | undefined {
   if (!modelId) return "Give a saved model to receive these hosted files.";
-  // The current Files store indexes downloads under the base model.
-  // Do not publish a branch's contents to its potentially wider audience.
-  if (parseBranchModelId(modelId)) return "This host cannot save branch exports without sharing them on the base model's Files page.";
+  if (modelId.includes("~") && !parseBranchModelId(modelId)) return "Give the exact copy to receive these hosted files.";
   return undefined;
 }
 const NOT_YOURS = "That model isn't in your account or shared with you. It may have been deleted, or its owner stopped sharing it.";
@@ -349,9 +348,9 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
   async function accessToCopy(personId: string, modelId: string): Promise<{ readonly model: ModelRow; readonly access: ModelAccess } | null> {
     const found = await db.accessTo(personId, baseModelOf(modelId));
     if (!found || !parseBranchModelId(modelId) || !options.canEditCopy) return found;
-    const canEdit = await options.canEditCopy(personId, modelId, found.access);
-    if (canEdit === null) return null;
-    return { model: found.model, access: canEdit ? "edit" : "view" };
+    const copy = await options.canEditCopy(personId, modelId, found.access);
+    if (copy === null) return null;
+    return { model: { ...found.model, name: `${found.model.name} · ${copy.name}` }, access: copy.canWrite ? "edit" : "view" };
   }
 
   const sweep = setInterval(() => {
@@ -621,12 +620,16 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
               const modelId = args.model_id;
               const issue = hostedExportDestinationIssue(modelId);
               if (!modelId || issue) throw new Error(issue);
+              if (modelId !== model.modelId) throw new Error("The generated file's source is not the selected model or copy.");
               const authorizeDownload = async () => {
                 const found = await accessTo(modelId);
                 if (!found) throw new Error(NOT_YOURS);
                 if (context?.approvedWrite && found.access === "view") throw new Error(viewOnlyWords(found.model.name));
               };
               await authorizeDownload();
+              if (parseBranchModelId(modelId) && !await options.keepCopyExportBasis?.(modelId, model.revision)) {
+                throw new Error("The copy's exact saved revision is no longer available. Preview the export again.");
+              }
               return exportScriptRequests(model, requests, {
                 async persist(artifact) {
                   await authorizeDownload();
@@ -640,6 +643,7 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
                     bytes: artifact.bytes,
                     sha256: artifact.sha256,
                     revision: artifact.revision,
+                    approvedWrite: context?.approvedWrite === true,
                   });
                   return { downloadUrl: saved.downloadUrl };
                 },

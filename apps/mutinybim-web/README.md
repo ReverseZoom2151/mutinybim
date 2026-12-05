@@ -266,6 +266,14 @@ need their existing model access. The creator can change or remove their copy
 access. The hosted app disconnects affected copy sessions so the new access
 applies immediately. Main stays open. Work they already saved stays on the copy.
 
+Script exports from a copy are listed under that copy's **Saved copy exports**,
+not in Main's Files. A script proposing edits shows an export manifest but
+cannot produce a download until the exact edit is approved and saved. A
+read-only script can export the copy's saved revision directly. The download
+link does not give access by itself. Each request must still be signed in as
+someone who can open that copy. Issuing or filing drawing sets from a
+restricted copy still does not publish to Main.
+
 The hosted stores resolve personal and team grants together. A person with
 personal view and team edit can edit. Shared models appear once in **My
 models** and the assistant's model list, with the names of the teams through

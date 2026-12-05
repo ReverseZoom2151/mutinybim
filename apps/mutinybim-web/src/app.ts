@@ -244,6 +244,11 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
   const fileStore = createModelFileStore({
     root: path.join(config.dataDir, "assistant-files"), files: db.files, origin: config.origin,
     canPublishFrom: (modelId, legacy) => models.filesCanPublishFrom(modelId, legacy),
+    canExportCopy: async ({ personId, modelId, approvedWrite, revision }) => {
+      const copy = await copyExportAccess(personId, modelId);
+      if (!copy || (approvedWrite && !copy.canWrite)) return false;
+      return (await models.headFor(baseModelOf(modelId), modelId))?.revision === revision;
+    },
   });
   const throttle = new Throttle(20, 10 * 60_000);
   const mailer = options.mailer !== undefined ? options.mailer : config.mail ? smtpMailer(config.mail) : null;
@@ -371,6 +376,13 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
   // The same words whether the file never existed or its model isn't the person's to see.
   const NO_FILE = "That file isn't here. It may have been deleted with its model, or the model is no longer shared with you.";
   /** A model the person owns or that was shared with them. */
+  async function copyExportAccess(personId: string, modelId: string) {
+    const baseId = parseBranchModelId(modelId)?.baseModelId;
+    if (!baseId) return null;
+    const found = await db.accessTo(personId, baseId);
+    return found ? models.copyAdmission(baseId, modelId, personId, found.access !== "view") : null;
+  }
+
   const reachableModel = async (user: UserRow, modelId: string): Promise<{ readonly model: ModelRow; readonly access: ModelAccess }> => {
     const found = await db.accessTo(user.id, modelId);
     if (!found) throw new Refusal(404, NOT_YOURS);
@@ -1213,8 +1225,39 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
     const filesRoute = pathname.match(/^\/models\/([a-z0-9-]+)\/files$/);
     if (user && method === "GET" && filesRoute?.[1]) {
       const { model, access } = await reachableModel(user, filesRoute[1]);
+      const branchId = url.searchParams.get("branch");
+      if (branchId !== null) {
+        const scope = `${model.id}~${branchId}`;
+        const copy = await copyExportAccess(user.id, scope);
+        if (!copy) throw new Refusal(404, NO_FILE);
+        const files = await fileStore.copyExports(scope);
+        if (!await copyExportAccess(user.id, scope)) throw new Refusal(404, NO_FILE);
+        return html(res, 200, filesPage(config, user, model, copy.canWrite ? "edit" : "view", files, new Map(), { id: branchId, name: copy.name }), { "cache-control": "private, no-store" });
+      }
       const files = await db.files.of(model.id);
       return html(res, 200, filesPage(config, user, model, access, files, await fileStore.describe(files)));
+    }
+    const copyFileRoute = pathname.match(/^\/models\/([a-z0-9-]+)\/files\/copy\/([A-Za-z0-9_-]{1,64})\/(f-[0-9a-f]{32})$/);
+    if (user && method === "GET" && copyFileRoute?.[1] && copyFileRoute[2] && copyFileRoute[3]) {
+      const scope = `${copyFileRoute[1]}~${copyFileRoute[2]}`;
+      if (!await copyExportAccess(user.id, scope)) throw new Refusal(404, NO_FILE);
+      const file = await fileStore.copyExport(scope, copyFileRoute[3]);
+      const stored = file ? await fileStore.open(file) : null;
+      if (!file || !stored || stored.sizeBytes !== file.size_bytes) throw new Refusal(404, NO_FILE);
+      if (!await copyExportAccess(user.id, scope)) throw new Refusal(404, NO_FILE);
+      res.writeHead(200, {
+        "content-type": file.content_type,
+        "content-length": String(stored.sizeBytes),
+        "content-disposition": `attachment; filename="${file.download_name}"`,
+        "cache-control": "private, no-store",
+        "x-content-type-options": "nosniff",
+        etag: `"${file.sha256}"`,
+      });
+      // Someone cancelling a download isn't an error.
+      await pipeline(createReadStream(stored.path), res).catch((err: unknown) => {
+        if (errorCode(err) !== "ERR_STREAM_PREMATURE_CLOSE") throw err;
+      });
+      return;
     }
     const fileRoute = pathname.match(/^\/files\/(f-[0-9a-f]{32})$/);
     if (user && method === "GET" && fileRoute?.[1]) {
@@ -1738,7 +1781,8 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
   const hostedScripts = options.scripts ?? scriptsFor(config);
   const assistantTools = createAssistantTools({
     auth: assistantAuth, db, dataDir: config.dataDir, approvals, attach, scripts: hostedScripts, linked: linkedHosts, clientIp: ipOf,
-    canEditCopy: async (personId, modelId, access) => (await models.copyAdmission(baseModelOf(modelId), modelId, personId, access !== "view"))?.canWrite ?? null,
+    canEditCopy: async (personId, modelId, access) => models.copyAdmission(baseModelOf(modelId), modelId, personId, access !== "view"),
+    keepCopyExportBasis: (modelId, revision) => models.keepExactCopyRevision(baseModelOf(modelId), modelId, revision),
     canPublishFilesFrom: (modelId) => models.filesCanPublishFrom(modelId),
     setFiles: (personId) => fileStore.setFilesFor(personId), saveExport: (input) => fileStore.saveExport(input),
     ...(options.approvalWaitMs !== undefined ? { approvalWaitMs: options.approvalWaitMs } : {}),
