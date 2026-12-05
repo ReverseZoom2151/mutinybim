@@ -1,7 +1,8 @@
 /** @jest-environment node */
 import { DEFAULT_SETTINGS, sha256HexOf, type ModelState, type Revision } from "@permitzip/bim-kernel";
 import { InMemoryCommitStore, Sequencer, serverProtocol } from "@permitzip/bim-sync";
-import { building, checkScriptOutput, defineScript, runScript, sliceModel, units, type ScriptDefinition, type SurveyControlResult, type SurveyControlSpec } from "../src";
+import { building, checkScriptOutput, defineScript, runScript, sliceModel, units, type ScriptDefinition,
+  type SurveyBenchmarkFileReadback, type SurveyControlAttachmentSpec, type SurveyControlFileSpec, type SurveyControlResult, type SurveyControlSpec } from "../src";
 
 const FEATURES = serverProtocol().features;
 const SOURCE = { label: "Control handoff", crsCode: "LOCAL:1", horizontalDatum: "Yard Grid", verticalDatum: "Yard Datum", linearUnit: "m" } as const;
@@ -178,5 +179,83 @@ describe("reviewed coordinate-only survey control", () => {
   it("requires saved local georeferencing and the native server storage gate", async () => {
     expect((await review(empty, BASE)).result).toMatchObject({ status: "refused", reason: expect.stringContaining("saved CRS") });
     expect((await review(model, BASE, FEATURES.filter((f) => f !== "site:crs"))).result).toMatchObject({ status: "refused", reason: expect.stringContaining("older version") });
+  });
+});
+
+function attachmentFor(bytes: Buffer) {
+  const file = { format: "mutiny-survey-csv/v1", byteCount: bytes.length, digest: `sha256:${sha256HexOf(bytes)}` } as const;
+  return { attachment: { file, hex: bytes.toString("hex") }, expectedFile: file, select: "CP-2", source: SOURCE };
+}
+const ATTACHED = attachmentFor(Buffer.from("\uFEFF" + CSV.replaceAll("\n", "\r\n")));
+async function fileReview(model: ModelState, spec: SurveyControlFileSpec, readback?: true) {
+  const script = defineScript({
+    kind: "layout",
+    reads: { kinds: ["site"] },
+    parameters: {},
+    run(ctx) { ctx.report("attached control", readback ? building.verifySurveyBenchmarkFile(ctx, spec) : building.surveyControlFileReceipt(ctx, spec)); },
+  });
+  const output = await execute(model, script);
+  if (output.kind !== "edits") throw new Error("Expected an edit output.");
+  return { output, result: output.report?.[0]?.value as SurveyControlResult | SurveyBenchmarkFileReadback };
+}
+
+describe("retained survey CSV bytes", () => {
+  let model: ModelState;
+  beforeAll(async () => { model = await fixture(); });
+
+  it("uses the exact BOM and CRLF bytes while keeping all source bytes out of its report", async () => {
+    const { output, result } = await fileReview(model, ATTACHED);
+    expect(output.batches).toEqual([]);
+    expect(result).toMatchObject({ status: "preview", sourceHash: ATTACHED.expectedFile.digest, file: ATTACHED.expectedFile,
+      selected: { id: "CP-2", line: 4, easting: units.m(130.23), elevation: units.m(9.82) } });
+    expect(JSON.stringify(result)).not.toContain(ATTACHED.attachment.hex);
+    const text = await review(model, { ...BASE, csv: "\uFEFF" + CSV.replaceAll("\n", "\r\n") });
+    if (text.result.status !== "preview" || result.status !== "preview") throw new Error("Missing previews.");
+    expect(text.result.sourceHash).toBe(result.sourceHash);
+    expect(text.result.receipt).not.toBe(result.receipt);
+  });
+
+  it("rejects normalized line endings, tampered bytes, wrong digest, and invalid UTF-8 before staging", async () => {
+    const unpinned = attachmentFor(Buffer.from(CSV)), malformed = attachmentFor(Buffer.from([0xc3, 0x28]));
+    const wrongByte = { ...ATTACHED, attachment: { ...ATTACHED.attachment, hex: "00" + ATTACHED.attachment.hex.slice(2) } };
+    const { result: first } = await fileReview(model, ATTACHED);
+    if (first.status !== "preview") throw new Error("Missing preview.");
+    for (const candidate of [{ ...ATTACHED, attachment: unpinned.attachment }, wrongByte, malformed]) {
+      const read = await fileReview(model, candidate);
+      expect(read.result).toMatchObject({ status: "refused", reason: expect.stringContaining("separately retained byte pin") });
+      expect(read.output.batches).toEqual([]);
+    }
+    const newlyPinned = await fileReview(model, { ...unpinned, mode: "stage", expectedReceipt: first.receipt });
+    expect(newlyPinned.result).toMatchObject({ status: "refused", reason: expect.stringContaining("Review a new receipt") });
+    expect(newlyPinned.output.batches).toEqual([]);
+  });
+
+  it("saves only the chosen benchmark under approval and verifies bytes and the exact native row after reload", async () => {
+    const { result: first } = await fileReview(model, ATTACHED);
+    if (first.status !== "preview") throw new Error("Missing preview.");
+    const { output, result } = await fileReview(model, { ...ATTACHED, mode: "stage", expectedReceipt: first.receipt });
+    const [approved] = output.batches;
+    expect(result.status).toBe("staged");
+    expect(output.batches).toHaveLength(1);
+    if (!approved) throw new Error("Expected one native batch.");
+    const authority = await Sequencer.start(new InMemoryCommitStore(model));
+    authority.setUpgradePolicy((feature) => FEATURES.includes(feature));
+    const applied = await authority.submit({ actor: { id: "survey-reviewer", kind: "human", name: "Survey Reviewer" },
+      clientSessionId: "survey-proof", idempotencyKey: "accept-attachment", baseRevision: first.revision, command: approved });
+    expect(applied).toMatchObject({ status: "committed", revision: first.revision + 1 });
+    const reloaded = JSON.parse(JSON.stringify(await authority.head())) as ModelState;
+    const { result: checked, output: read } = await fileReview(reloaded, ATTACHED, true);
+    expect(read.batches).toEqual([]);
+    expect(checked).toEqual({ status: "verified", file: ATTACHED.expectedFile, revision: first.revision + 1, benchmarkId: "CP-2", line: 4 });
+    expect(reloaded.elements.L1).toEqual(model.elements.L1);
+    expect(JSON.stringify(reloaded)).not.toContain(ATTACHED.attachment.hex);
+    const site = reloaded.elements.site;
+    if (site?.kind !== "site" || !site.crs) throw new Error("Missing exact saved CRS.");
+    const changed = { ...site, crs: { ...site.crs, benchmarks: site.crs.benchmarks?.map((row) =>
+      row.id === "CP-2" ? { ...row, elevationMm: row.elevationMm + 1 } : row) } };
+    const wrong = { ...reloaded, elements: { ...reloaded.elements, site: changed } };
+    expect((await fileReview(wrong, ATTACHED, true)).result.status).toBe("refused");
+    const mismatchedData: SurveyControlAttachmentSpec = { ...ATTACHED, source: { ...SOURCE, linearUnit: "ft" } };
+    expect((await fileReview(reloaded, mismatchedData, true)).result.status).toBe("refused");
   });
 });

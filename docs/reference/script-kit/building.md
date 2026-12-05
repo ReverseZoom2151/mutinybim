@@ -39,6 +39,8 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.ceilingTileCenter`](#buildingceilingtilecenter): Snaps a plan point to the exact center of the nearest real-scale ACT ceiling tile cell (full cell for 2'×4' LED troffers, or pass `{ deviceWidth: units.in(24), deviceDepth: units.in(24) }` for 2'×2' HVAC diffusers/grilles seated squarely inside half of a 2'×4' bay).
 - [`building.setSiteCrs`](#buildingsetsitecrs): Sets projected CRS (`crsCode`, `crsLabel`), horizontal/vertical datum (`NAD83`/`NAVD88`), linear unit (`m`/`ft`/`ftUS`), combined grid-to-ground scale factor, and survey benchmarks on the project site.
 - [`building.siteCrs`](#buildingsitecrs): Reads the project site's projected CRS, horizontal/vertical datum, grid scale factor, and benchmarks (`null` when unset).
+- [`building.surveyControlFileReceipt`](#buildingsurveycontrolfilereceipt): Review a selected control point from exact attached UTF-8 bytes and a separately retained pin.
+- [`building.verifySurveyBenchmarkFile`](#buildingverifysurveybenchmarkfile): Reopen the retained survey bytes and verify one saved benchmark's datum, exact source line and stored coordinates.
 - [`building.surveyControlReceipt`](#buildingsurveycontrolreceipt): Review supplied control-point CSV against the saved site's exact CRS and both datums, using explicit m, ft or ftUS.
 - [`building.surfaceElevation`](#buildingsurfaceelevation): Samples elevation and slope at plan coordinates `(x, y)` on registered terrain/grading surfaces (`null` outside coverage).
 - [`building.room`](#buildingroom): A room (number, name, outline) on a level: what receptacle spacing, room schedules and room circuit templates read.
@@ -935,6 +937,82 @@ export default defineScript({
   run(ctx) {
     building.setSiteCrs(ctx, { crsCode: "EPSG:2283", horizontalDatum: "NAD83", verticalDatum: "NAVD88", linearUnit: "ftUS" });
     ctx.report("Site CRS", building.siteCrs(ctx));
+  },
+});
+```
+
+</details>
+
+## building.surveyControlFileReceipt
+
+Review a selected control point from exact attached UTF-8 bytes and a separately retained pin. Staging requires the preview receipt and normal approval. No file path or coordinate transformation.
+
+```ts
+surveyControlFileReceipt(ctx: ScriptContext, input: SurveyControlFileSpec): SurveyControlResult
+```
+
+Topics: survey, CSV, attachment, pin, review
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+import { building, defineScript, type SurveyControlFilePin } from "@permitzip/bim-script";
+
+// A synthetic file bundle. In practice, reopen exact bytes with the pin kept separately.
+const file: SurveyControlFilePin = { format: "mutiny-survey-csv/v1", byteCount: 53,
+  digest: "sha256:df30ceacb9b3dcbbd16aa5c96a4bd60d276e8b003a3f33aa46ca58623581979d" };
+const attachment = { file, hex: "efbbbf69642c65617374696e672c6e6f727468696e672c656c65766174696f6e0d0a43502d322c3132362c3234372c31312e350d0a" };
+const source = { label: "Example survey intake", crsCode: "LOCAL:SITE-1", horizontalDatum: "Site 1 Grid", verticalDatum: "Site 1 Level", linearUnit: "m" as const };
+
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["site"] },
+  parameters: {},
+  run(ctx) {
+    const input = { attachment, expectedFile: file, source, select: "CP-2" };
+    const current = building.verifySurveyBenchmarkFile(ctx, input);
+    ctx.report("Saved benchmark readback", current);
+    if (current.status !== "verified") ctx.report("Review pinned survey file first", building.surveyControlFileReceipt(ctx, input));
+    // To stage, supply the separately reviewed receipt in a new script and apply through normal approval.
+  },
+});
+```
+
+</details>
+
+## building.verifySurveyBenchmarkFile
+
+Reopen the retained survey bytes and verify one saved benchmark's datum, exact source line and stored coordinates. No edit.
+
+```ts
+verifySurveyBenchmarkFile(ctx: ScriptContext, input: SurveyControlAttachmentSpec): SurveyBenchmarkFileReadback
+```
+
+Topics: survey, CSV, attachment, benchmark, readback
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+import { building, defineScript, type SurveyControlFilePin } from "@permitzip/bim-script";
+
+// A synthetic file bundle. In practice, reopen exact bytes with the pin kept separately.
+const file: SurveyControlFilePin = { format: "mutiny-survey-csv/v1", byteCount: 53,
+  digest: "sha256:df30ceacb9b3dcbbd16aa5c96a4bd60d276e8b003a3f33aa46ca58623581979d" };
+const attachment = { file, hex: "efbbbf69642c65617374696e672c6e6f727468696e672c656c65766174696f6e0d0a43502d322c3132362c3234372c31312e350d0a" };
+const source = { label: "Example survey intake", crsCode: "LOCAL:SITE-1", horizontalDatum: "Site 1 Grid", verticalDatum: "Site 1 Level", linearUnit: "m" as const };
+
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["site"] },
+  parameters: {},
+  run(ctx) {
+    const input = { attachment, expectedFile: file, source, select: "CP-2" };
+    const current = building.verifySurveyBenchmarkFile(ctx, input);
+    ctx.report("Saved benchmark readback", current);
+    if (current.status !== "verified") ctx.report("Review pinned survey file first", building.surveyControlFileReceipt(ctx, input));
+    // To stage, supply the separately reviewed receipt in a new script and apply through normal approval.
   },
 });
 ```
