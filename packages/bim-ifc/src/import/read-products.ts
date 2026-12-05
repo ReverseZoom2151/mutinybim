@@ -1,10 +1,10 @@
 import { IMPORT_OBJECT_EVIDENCE_PER_OUTCOME, MATERIAL_ID_KEY, OUTLINE_WITH_HOLES, paramUnitBinding, recordImportObjectEvidence, type ImportGroup, type ImportGroupLink, type ImportGroupStated, type ImportPort, type ImportPortSize, type ImportProduct, type ImportSource, type ImportStorey, type ImportUnreadableObject, type ImportValue, type ImportValueParameter, type ImportValueSets, type ParamValue } from "@permitzip/bim-kernel";
-import { fromCanonical, fromSI, isUnitCode, toSI, unitAllowed, type Quantity, type UnitCode } from "@permitzip/bim-units";
+import { fromCanonical, fromSI, isUnitCode, measure, toSI, unitAllowed, type Measure, type Quantity, type UnitCode } from "@permitzip/bim-units";
 import { isIfcGuid } from "../guid";
 import { generalEntitiesOf } from "../mapping";
 import { readStep, type ReadEntity, type StepFile, type StepToken } from "../read";
 import { fittingMakeOf } from "../fitting-params";
-import { GLAZING_PSET, LEGACY_GLAZING_PSET, SHGC_PROPERTY, glazingEntity, shgcFraction } from "../glazing-pset";
+import { ENVELOPE_THERMAL_PSET, GLAZING_PSET, LEGACY_GLAZING_PSET, SHGC_PROPERTY, THERMAL_TRANSMITTANCE, THERMAL_UNIT_TYPE, openingThermalPset, shgcFraction } from "../glazing-pset";
 import { isParameterKeysSet, parameterKeys, type KeyCandidate } from "../parameter-keys";
 import { UNMAPPED_PARAMETER_SET, baselinePartParameter } from "../properties";
 import { fileUnitCode, isRatioMeasure, measureOf, unitTypeOfMeasure } from "../units";
@@ -435,11 +435,15 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
   }
 
   type PropertyRatios = Record<string, Record<string, Quantity<"dimensionless">>>;
-  const properties = (id: number, type: ReadEntity | undefined, ratios?: PropertyRatios): Record<string, Record<string, ParamValue>> => {
+  type MeasuredProperties = Record<string, Record<string, Measure>>;
+  type OpeningProperties = { readonly common: string; readonly ratios: PropertyRatios; readonly measured: MeasuredProperties };
+  const properties = (id: number, type: ReadEntity | undefined, opening?: OpeningProperties): Record<string, Record<string, ParamValue>> => {
     const out: Record<string, Record<string, ParamValue>> = {};
+    const ratios = opening?.ratios;
     const read = (psetIds: readonly number[]) => {
       let standardShgc: number | null | undefined;
       let legacyShgc: number | null | undefined;
+      let wholeOpeningU: number | null | undefined;
       for (const p of psetIds) {
         const set = file.entities.get(p);
         if (set?.type !== "IFCPROPERTYSET") continue;
@@ -462,7 +466,28 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
             }
             continue;
           }
+          if (opening && key === THERMAL_TRANSMITTANCE && name === opening.common) {
+            if (v !== null) {
+              into[key] = v;
+              // An asserted but unreadable occurrence value must not inherit its type's value.
+              wholeOpeningU = nominal?.kind === "typed" && unitTypeOfMeasure(nominal.type) === THERMAL_UNIT_TYPE && typeof v === "number"
+                ? settleThermalTransmittance(v, prop.args[3]) : null;
+            }
+            continue;
+          }
           if (key && v !== null) into[key] = v;
+        }
+      }
+      if (opening && wholeOpeningU !== undefined) {
+        // Normalize the standard per-class home to the existing registry home, without accepting
+        // a raw legacy IfcReal on an opening or conflating an overall U-value with glass-only data.
+        const effective = out[ENVELOPE_THERMAL_PSET] ??= {};
+        if (wholeOpeningU === null) {
+          delete effective[THERMAL_TRANSMITTANCE];
+          delete opening.measured[ENVELOPE_THERMAL_PSET];
+        } else {
+          effective[THERMAL_TRANSMITTANCE] = wholeOpeningU;
+          opening.measured[ENVELOPE_THERMAL_PSET] = { [THERMAL_TRANSMITTANCE]: measure("thermal_transmittance", wholeOpeningU, "W/m2.K") };
         }
       }
       const shgc = standardShgc === undefined ? legacyShgc : standardShgc;
@@ -499,6 +524,25 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
       projectUnits.set(type, factor);
     }
     return factor;
+  };
+  // Unlike millimetre geometry, an envelope rating must not guess a missing derived unit.
+  const thermalFactor = (unit: ReadEntity | undefined): number | null =>
+    unit?.type === "IFCDERIVEDUNIT" && enumOf(unit.args[1]) === THERMAL_UNIT_TYPE && refs(unit.args[0]).length > 0 ? siFactor(file, unit) : null;
+  let projectThermalFactor: number | null | undefined;
+  const settleThermalTransmittance = (value: number, explicit: StepToken | undefined): number | null => {
+    let factor: number | null;
+    if (explicit && explicit.kind !== "null") {
+      factor = thermalFactor(file.entities.get(refs(explicit)[0] ?? -1));
+    } else {
+      if (projectThermalFactor === undefined) {
+        const assignment = file.entities.get(refs(all("IFCPROJECT")[0]?.args[8])[0] ?? -1);
+        const unitsOfKind = refs(assignment?.args[0]).map((id) => file.entities.get(id)).filter((unit) => enumOf(unit?.args[1]) === THERMAL_UNIT_TYPE);
+        projectThermalFactor = unitsOfKind.length === 1 ? thermalFactor(unitsOfKind[0]) : null;
+      }
+      factor = projectThermalFactor;
+    }
+    const si = factor !== null ? value * factor : NaN;
+    return Number.isFinite(si) && si > 0 && value > 0 ? si : null;
   };
   const projectLength = opts.collectObjectEvidence ? projectUnit("LENGTHUNIT") : null;
   const measuresOpeningPositions = projectLength !== null && Math.abs(projectLength - scale / 1000) < 1e-12;
@@ -884,8 +928,9 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     const openings = openingsIn.get(e.id) ?? 0;
     const typeSets = type ? typeValues(type) : null;
     const ownSets = valueSets(psetsOf.get(e.id) ?? []);
-    const ratios: PropertyRatios | undefined = glazingEntity(entity) ? {} : undefined;
-    const sets = properties(e.id, type, ratios);
+    const common = openingThermalPset(entity);
+    const opening: OpeningProperties | undefined = common ? { common, ratios: {}, measured: {} } : undefined;
+    const sets = properties(e.id, type, opening);
     const enumAttributes = entity === "IfcDoor" || entity === "IfcWindow" ? openingEnum(entity, e, type, legacyOpenings) : undefined;    const section = entity === "IfcBeam" || general.includes("IfcBeam")
       ? sets[ELEMENT_SET]?.SectionName ?? sets.MutinyBIM_Structural?.Section
       : undefined;
@@ -931,7 +976,9 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
       ...(statedClassId ? { statedClassId } : {}),
       properties: sets,
       ...(enumAttributes ? { enumAttributes } : {}),
-      ...(ratios && Object.keys(ratios).length > 0 ? { ratios } : {}),      ...(lengths ? { lengths } : {}),
+      ...(opening && Object.keys(opening.ratios).length > 0 ? { ratios: opening.ratios } : {}),
+      ...(opening && Object.keys(opening.measured).length > 0 ? { measuredProperties: opening.measured } : {}),
+      ...(lengths ? { lengths } : {}),
       ...(typeSets ? { typeValues: typeSets } : {}),
       ...(ownSets ? { ownValues: ownSets } : {}),
       ...(fittingMake ? { fittingMake } : {}),

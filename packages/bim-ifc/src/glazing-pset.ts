@@ -3,6 +3,17 @@ export const GLAZING_PSET = "Pset_DoorWindowGlazingType";
 /** The home used by the registry and by older opening exports. Curtain walls keep their existing exchange path. */
 export const LEGACY_GLAZING_PSET = "Pset_GlazingProperties";
 export const SHGC_PROPERTY = "SolarHeatGainTransmittance";
+/** The registry's historic IFC home for an overall envelope U-value. */
+export const ENVELOPE_THERMAL_PSET = "Pset_WallCommon";
+export const THERMAL_TRANSMITTANCE = "ThermalTransmittance";
+export const THERMAL_UNIT_TYPE = "THERMALTRANSMITTANCEUNIT";
+
+/** An overall opening U-value includes its frame. It is not a seasonal, glazing-only U-value. */
+export function openingThermalPset(entity: string | undefined): string | undefined {
+  if (entity === "IfcWindow" || entity === "IfcWindowType") return "Pset_WindowCommon";
+  if (entity === "IfcDoor" || entity === "IfcDoorType") return "Pset_DoorCommon";
+  return undefined;
+}
 
 export function glazingEntity(entity: string | undefined): boolean {
   return entity === "IfcWindow" || entity === "IfcDoor" || entity === "IfcWindowType" || entity === "IfcDoorType";
