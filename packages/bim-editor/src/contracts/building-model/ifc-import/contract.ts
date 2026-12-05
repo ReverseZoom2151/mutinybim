@@ -44,6 +44,7 @@ const objectIdentity = { sourceId: z.string(), entity: z.string(), name: z.strin
 const fieldValueSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("length"), value: z.number(), unit: z.literal("mm") }),
   z.object({ kind: z.literal("boolean"), value: z.boolean() }),
+  z.object({ kind: z.literal("global-id"), value: z.string().regex(/^[0-3][0-9A-Za-z_$]{21}$/) }),
 ])
 const fieldCheckSchema = z.object({
   label: z.string(),

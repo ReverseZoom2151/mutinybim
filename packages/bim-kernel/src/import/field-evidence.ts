@@ -1,5 +1,5 @@
 import type { FieldDef } from "../registry/types";
-import type { BimElement } from "../types";
+import type { BimElement, ModelState } from "../types";
 import { rectangleAxis, verticalPrism } from "./shape";
 import type { ImportFieldCheck, ImportFieldProbe, ImportFieldValue, ImportProduct } from "./types";
 import { evidenceText } from "./object-evidence";
@@ -31,24 +31,60 @@ export function wallFieldProbes(product: ImportProduct, fields: readonly FieldDe
   return out;
 }
 
+/** A narrow plan-geometry and relationship comparison, not IFC placement or full body fidelity. */
+export function openingFieldProbes(product: ImportProduct): ImportFieldProbe[] {
+  const [solid] = product.geometry.extrusions;
+  const bounds = product.measuredOpeningPlacement && solid?.rectangle && !solid.outerBound && verticalPrism(product.geometry) ? product.geometry.bounds : null;
+  return [
+    { kind: "opening-host", label: "Host wall", sourceField: "Wall GlobalId from one IFC fill and void relationship", sourceValue: globalIdValue(product.verifiedOpeningHostId) },
+    ...(["x", "y"] as const).map((axis) => ({
+      kind: "opening-centre" as const,
+      axis,
+      label: `Plan centre ${axis.toUpperCase()}`,
+      sourceField: "Centre of the decoded IFC rectangular body bounds in proposal coordinates",
+      sourceValue: bounds ? finiteLengthValue((bounds.min[axis] + bounds.max[axis]) / 2) : null,
+    })),
+  ];
+}
+
 /** Compare to the actual landed record. Missing or later-deleted records produce no conclusion. */
-export function checkImportFields(probes: readonly ImportFieldProbe[], landed: BimElement | undefined): ImportFieldCheck[] | undefined {
-  if (!landed || landed.kind !== "wall") return undefined;
-  const values = landed.values;
-  return probes.map((probe) => {
+export function checkImportFields(probes: readonly ImportFieldProbe[], landed: BimElement | undefined, elements?: ModelState["elements"]): ImportFieldCheck[] | undefined {
+  if (!landed || (landed.kind !== "wall" && landed.kind !== "opening")) return undefined;
+  const verified = probes.flatMap((probe): ImportFieldCheck[] => {
     const { label, sourceField, sourceValue } = probe;
-    const read = probe.kind === "flag" && values && Object.hasOwn(values, probe.key) ? values[probe.key] : undefined;
-    const branchValue: ImportFieldValue | null = probe.kind === "wall-thickness" && Number.isFinite(landed.thickness)
-      ? lengthValue(landed.thickness)
-      : typeof read === "boolean" ? { kind: "boolean", value: read } : null;
+    let branchValue: ImportFieldValue | null;
+    if (landed.kind === "wall") {
+      if (probe.kind === "wall-thickness") branchValue = finiteLengthValue(landed.thickness);
+      else if (probe.kind === "flag") {
+        const values = landed.values;
+        const read = values && Object.hasOwn(values, probe.key) ? values[probe.key] : undefined;
+        branchValue = typeof read === "boolean" ? { kind: "boolean", value: read } : null;
+      } else return [];
+    } else if (probe.kind === "opening-centre") {
+      branchValue = finiteLengthValue(landed.position[probe.axis]);
+    } else if (probe.kind === "opening-host") {
+      const host = elements?.[landed.hostId];
+      branchValue = host?.kind === "wall" && landed.provenance?.source && host.provenance?.source === landed.provenance.source
+        ? globalIdValue(host.provenance.ifcGlobalId)
+        : null;
+    } else return [];
     const outcome = sourceValue === null ? "unread"
       : branchValue === null ? "not-carried"
-      : sourceValue.value === branchValue.value ? "preserved" : "changed";
-    return { label, sourceField, sourceValue, branchValue, outcome };
+      : sourceValue.kind === branchValue.kind && sourceValue.value === branchValue.value ? "preserved" : "changed";
+    return [{ label, sourceField, sourceValue, branchValue, outcome }];
   });
+  return verified.length > 0 ? verified : undefined;
 }
 
 /** Ignore floating-point noise below one millionth of a millimetre. */
 function lengthValue(value: number): ImportFieldValue {
   return { kind: "length", unit: "mm", value: Number(value.toFixed(6)) };
+}
+
+function finiteLengthValue(value: number): ImportFieldValue | null {
+  return Number.isFinite(value) ? lengthValue(value) : null;
+}
+
+function globalIdValue(value: string | undefined): ImportFieldValue | null {
+  return value && /^[0-3][0-9A-Za-z_$]{21}$/.test(value) ? { kind: "global-id", value } : null;
 }

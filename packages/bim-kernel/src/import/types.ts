@@ -168,6 +168,10 @@ export interface ImportProduct {
   readonly typeName: string | null;
   /** The element whose opening it fills (doors, windows). */
   readonly hostId: string | null;
+  /** Object evidence only. A single explicit IFC fill-to-void-to-host chain, independently of the importer's host choice. */
+  readonly verifiedOpeningHostId?: string;
+  /** Object evidence only. The reader resolved the opening's local placement chain without substituting a frame. */
+  readonly measuredOpeningPlacement?: true;
   /** How many openings the file cuts through it as separate elements (not as holes in its own outline). Absent: none. */
   readonly openings?: number;
   /** Groups it is assigned to (distribution systems), by `sourceId`. */
@@ -305,7 +309,10 @@ export interface ImportUnreadableObject extends ImportObjectIdentity {
   readonly reason: string;
 }
 
-export type ImportFieldValue = { readonly kind: "length"; readonly value: number; readonly unit: Extract<UnitFor<"length">, "mm"> } | { readonly kind: "boolean"; readonly value: boolean };
+export type ImportFieldValue =
+  | { readonly kind: "length"; readonly value: number; readonly unit: Extract<UnitFor<"length">, "mm"> }
+  | { readonly kind: "boolean"; readonly value: boolean }
+  | { readonly kind: "global-id"; readonly value: string };
 export interface ImportFieldCheck {
   readonly label: string;
   readonly sourceField: string;
@@ -315,7 +322,12 @@ export interface ImportFieldCheck {
 }
 
 export type ImportFieldProbe = Pick<ImportFieldCheck, "label" | "sourceField" | "sourceValue">
-  & ({ readonly kind: "wall-thickness" } | { readonly kind: "flag"; readonly key: string });
+  & (
+    | { readonly kind: "wall-thickness" }
+    | { readonly kind: "flag"; readonly key: string }
+    | { readonly kind: "opening-host" }
+    | { readonly kind: "opening-centre"; readonly axis: "x" | "y" }
+  );
 
 export type ImportObjectEvidenceRow = ImportUnreadableObject | (ImportObjectIdentity & (
   | { readonly outcome: "converted"; readonly elementId: ElementId; readonly classLabel: string; readonly fieldChecks?: readonly ImportFieldCheck[] }
