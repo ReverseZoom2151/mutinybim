@@ -6,7 +6,7 @@
  */
 import { runInNewContext } from "node:vm";
 import ts from "typescript";
-import { asElementId, asRevision, DEFAULT_SETTINGS, type BimElement, type DrawingUnderlay, type ModelState, type ReferenceMeasurement, type Revision } from "@permitzip/bim-kernel";
+import { asElementId, asRevision, DEFAULT_SETTINGS, measureReferenceCompoundArea, type BimElement, type DrawingUnderlay, type ModelState, type ReferenceMeasurement, type Revision } from "@permitzip/bim-kernel";
 import * as kit from "@permitzip/bim-script";
 import { PROTOCOL_FEATURES, serverProtocol } from "@permitzip/bim-sync";
 
@@ -41,10 +41,17 @@ function carryHead(): ModelState {
   const earlier = { format: "pdf", provider: "example.synthetic", ref: "floor-r1", name: "Synthetic original", page: 1, sourceDigest: "sha256:" + "1".repeat(64) } as const;
   const later = { ...earlier, ref: "floor-r2", name: "Synthetic revision", sourceDigest: "sha256:" + "2".repeat(64) };
   const calibration = { sourceOrigin: { x: 0, y: 0 }, modelOrigin: { x: 0, y: 0 }, mmPerUnit: 100, rotationDeg: 0, method: "two_points" } as const;
+  const pageSize = { x: 120, y: 120 };
+  const points = [{ x: 30, y: 20 }, { x: 70, y: 20 }, { x: 70, y: 50 }, { x: 30, y: 50 }];
+  const box = (x: number, y: number) => [{ x, y }, { x: x + 5, y }, { x: x + 5, y: y + 5 }, { x, y: y + 5 }];
+  const compoundArea = measureReferenceCompoundArea([
+    { points, deductions: [box(40, 30), box(55, 35)] },
+    { points: [{ x: 80, y: 20 }, { x: 100, y: 20 }, { x: 100, y: 45 }, { x: 80, y: 45 }], deductions: [box(87, 30)] },
+  ], pageSize, calibration.mmPerUnit);
+  if (typeof compoundArea === "string") throw new Error(compoundArea);
   const prior: ReferenceMeasurement = {
-    id: "floor", label: "Floor", kind: "area", source: earlier, pageSize: { x: 120, y: 120 }, calibration,
-    points: [{ x: 30, y: 20 }, { x: 70, y: 20 }, { x: 70, y: 50 }, { x: 30, y: 50 }],
-    quantity: { kind: "area", value: 12 }, review: "accepted",
+    id: "floor", label: "Floor", kind: "area", source: earlier, pageSize, calibration,
+    points, quantity: compoundArea.net, compoundArea, review: "accepted",
   };
   const oldDrawing: DrawingUnderlay = { id: asElementId("earlier-ref"), kind: "drawing_underlay", version: 1, authoredRev: {},
     levelId: asElementId("L1"), source: earlier, calibration, referenceMeasurements: [prior] };

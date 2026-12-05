@@ -1,6 +1,6 @@
 /** @jest-environment jsdom */
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { asElementId, asRevision, DEFAULT_SETTINGS, type DrawingUnderlay, type ModelState, type ReferenceMeasurement } from '@permitzip/bim-kernel'
+import { asElementId, asRevision, DEFAULT_SETTINGS, measureReferenceCompoundArea, type DrawingUnderlay, type ModelState, type ReferenceMeasurement } from '@permitzip/bim-kernel'
 import type { EditorUnderlaysPort } from '@permitzip/bim-editor-host'
 import { MutinyThemeProvider } from '@permitzip/bim-ui'
 import { PdfRevisionComparison } from '../src/editor/spaces/PdfRevisionComparison'
@@ -68,12 +68,23 @@ const area: ReferenceMeasurement = {
   points: [{ x: 30, y: 50 }, { x: 30, y: 70 }, { x: 5, y: 70 }, { x: 5, y: 50 }],
 }
 
-async function previewCarry(theme: 'light' | 'dark', invalid?: 'digest' | 'revision' | 'revision while verifying') {
+function compoundRow(): ReferenceMeasurement {
+  const box = (x0: number, y0: number, x1: number, y1: number) => ([[x0, y0], [x1, y0], [x1, y1], [x0, y1]] as const)
+    .map(([x, y]) => ({ x: 50 - y, y: x + 30 }))
+  const compoundArea = measureReferenceCompoundArea([
+    { points: area.points, deductions: [box(24, 25, 32, 30), box(25, 34, 33, 39)] },
+    { points: box(45, 20, 65, 40), deductions: [box(51, 27, 59, 32)] },
+  ], area.pageSize, area.calibration.mmPerUnit)
+  if (typeof compoundArea === 'string') throw new Error(compoundArea)
+  return { ...area, label: 'Reviewed compound floor', quantity: compoundArea.net, compoundArea }
+}
+
+async function previewCarry(theme: 'light' | 'dark', invalid?: 'digest' | 'revision' | 'revision while verifying', measurement = area) {
   let saved: ModelState = { modelId: 'demo', revision: asRevision(12), settings: DEFAULT_SETTINGS, connections: [],
-    elements: { u: { ...drawing, calibration: history.calibration, referenceMeasurements: [area] } } }
+    elements: { u: { ...drawing, calibration: history.calibration, referenceMeasurements: [measurement] } } }
   const submit = jest.fn(() => null)
   const moveHead = () => { saved = { ...saved, revision: asRevision(13) } }
-  const pageInfo = show(theme, invalid === 'digest' ? 'on-approval' : undefined, [area], {
+  const pageInfo = show(theme, invalid === 'digest' ? 'on-approval' : undefined, [measurement], {
     submit, editBlocked: null, readConfirmed: () => saved,
   }, invalid === 'revision while verifying' ? moveHead : undefined)
   expect(screen.getByTestId('alignment-theme')).toHaveAttribute('data-mutiny-scheme', theme)
@@ -91,13 +102,18 @@ async function previewCarry(theme: 'light' | 'dark', invalid?: 'digest' | 'revis
   }
   expect(impact.getByText('No marked overlap · not cleared')).toBeInTheDocument()
   const carry = within(screen.getByRole('region', { name: 'Review one area to carry forward' }))
-  fireEvent.change(carry.getByLabelText('Earlier area to carry'), { target: { value: JSON.stringify(['u', area.id]) } })
+  fireEvent.change(carry.getByLabelText('Earlier area to carry'), { target: { value: JSON.stringify(['u', measurement.id]) } })
   fireEvent.change(carry.getByLabelText('Later calibrated target'), { target: { value: 'u' } })
   expect(carry.getByRole('button', { name: 'Preview carry-forward' })).toBeDisabled()
   fireEvent.change(carry.getByLabelText('Why this area is still correct'), { target: { value: 'I checked the full floor outline.' } })
   fireEvent.click(carry.getByRole('button', { name: 'Preview carry-forward' }))
-  expect(carry.getByRole('img', { name: 'Reviewed area on the later drawing' }).querySelector('polygon')).toHaveAttribute('points', '20,80 40,80 40,55 20,55')
-  expect(carry.getByText(/Earlier 1\.3.*Later 1\.3/)).toBeInTheDocument()
+  const picture = carry.getByRole('img', { name: 'Reviewed area on the later drawing' })
+  expect(picture.querySelector('polygon')).toHaveAttribute('points', '20,80 40,80 40,55 20,55')
+  if (measurement.compoundArea) {
+    expect(picture.querySelectorAll('polygon')).toHaveLength(5)
+    expect(picture.querySelectorAll('polygon[stroke-dasharray]')).toHaveLength(3)
+    expect(carry.getByText(/2 regions · 3 deductions/)).toBeInTheDocument()
+  } else expect(carry.getByText(/Earlier 1\.3.*Later 1\.3/)).toBeInTheDocument()
   expect(submit).not.toHaveBeenCalled()
   if (invalid === 'revision') moveHead()
   fireEvent.click(carry.getByRole('button', { name: 'Confirm outline and record new accepted area' }))
@@ -119,6 +135,21 @@ it.each(['light', 'dark'] as const)('records only after explicit approval and tw
 
 it.each(['digest', 'revision', 'revision while verifying'] as const)('sends nothing if the %s changed after preview', async (invalid) => {
   const { carry, submit } = await previewCarry('light', invalid)
+  await waitFor(() => expect(carry.getByText(/Nothing was sent/)).toBeInTheDocument())
+  expect(submit).not.toHaveBeenCalled()
+})
+
+it.each(['light', 'dark'] as const)('shows both regions and every dashed deduction before explicit compound approval in %s', async (theme) => {
+  const measurement = compoundRow()
+  const { carry, submit, saved } = await previewCarry(theme, undefined, measurement)
+  await carry.findByText(/Reviewed area sent for saving/)
+  expect(submit).toHaveBeenCalledTimes(1)
+  expect(submit).toHaveBeenCalledWith(expect.objectContaining({ type: 'carry_forward_reference_area', fromMeasurementId: measurement.id, expectedRevision: 12 }), 'Record reviewed PDF area')
+  expect((saved.elements.u as DrawingUnderlay).referenceMeasurements).toEqual([measurement])
+})
+
+it('does not record a reviewed compound area when a source becomes unavailable on confirmation', async () => {
+  const { carry, submit } = await previewCarry('dark', 'digest', compoundRow())
   await waitFor(() => expect(carry.getByText(/Nothing was sent/)).toBeInTheDocument())
   expect(submit).not.toHaveBeenCalled()
 })

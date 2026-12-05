@@ -1,4 +1,5 @@
-import { hasUnreviewedAreaContours, movedToLater, padPdfChangeRegion, referenceGeometryOverlapsChange, REFERENCE_MEASUREMENT_MAX_POINTS, type DrawingUnderlay, type ReferenceMeasurement, type Vec2 } from '@permitzip/bim-kernel'
+import { measurePdfAreaOnLaterPage, movedToLater, padPdfChangeRegion, readSavedPdfArea, referenceAreaGeometryOverlapsChange, referenceGeometryOverlapsChange,
+  REFERENCE_MEASUREMENT_MAX_POINTS, type DrawingUnderlay, type ReferenceMeasurement, type Vec2 } from '@permitzip/bim-kernel'
 import { MAX_PDF_CHANGE_REGIONS, onPdfPage, pdfChangeRegion, type PdfChangeRegion, type PdfRigidAlignment } from '@permitzip/bim-kernel'
 import { pdfRevisionKey } from './pdf-revision-pair'
 
@@ -16,7 +17,7 @@ type ImpactRow = {
 } & (
   { readonly status: 'fresh-review'; readonly regions: readonly number[] } |
   { readonly status: 'no-marked-overlap' } |
-  { readonly status: 'not-checked'; readonly reason: 'saved-geometry' | 'outside-later-page' | 'additional-outlines' }
+  { readonly status: 'not-checked'; readonly reason: 'saved-geometry' | 'outside-later-page' | 'area-contours' }
 )
 
 export interface PdfImpactReview {
@@ -58,14 +59,21 @@ export function reviewPdfRevisionImpact(input: {
       if (rows.length === MAX_REVIEW_ROWS) { limited = true; break scan }
       const { id, label, kind, pageSize, points } = measurement
       const evidence = { underlayId: underlay.id, measurementId: id, label, kind }
-      if (hasUnreviewedAreaContours(measurement)) {
-        rows.push({ ...evidence, status: 'not-checked', reason: 'additional-outlines' })
-        continue
-      }
       const minimum = kind === 'count' ? 1 : kind === 'length' ? 2 : 3
-      if (pageSize.x !== earlierSize.x || pageSize.y !== earlierSize.y ||
+      if (!pageSize || pageSize.x !== earlierSize.x || pageSize.y !== earlierSize.y ||
+          !Array.isArray(points) ||
           points.length < minimum || points.length > REFERENCE_MEASUREMENT_MAX_POINTS || points.some((p) => !onPdfPage(p, pageSize))) {
         rows.push({ ...evidence, status: 'not-checked', reason: 'saved-geometry' })
+        continue
+      }
+      if (kind === 'area') {
+        const area = readSavedPdfArea(measurement)
+        const later = typeof area === 'string' ? area : measurePdfAreaOnLaterPage(area, alignment, laterSize, measurement.calibration.mmPerUnit)
+        if (typeof later === 'string') rows.push({ ...evidence, status: 'not-checked', reason: 'area-contours' })
+        else {
+          const hits = boundaries.flatMap((boundary, i) => referenceAreaGeometryOverlapsChange(later.regions, boundary) ? [i + 1] : [])
+          rows.push(hits.length ? { ...evidence, status: 'fresh-review', regions: hits } : { ...evidence, status: 'no-marked-overlap' })
+        }
         continue
       }
       const onLater = points.map((p) => movedToLater(p, alignment))

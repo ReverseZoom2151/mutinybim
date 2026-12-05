@@ -1,8 +1,9 @@
+import type { Measure } from "@permitzip/bim-units";
 import { pointInPolygon } from "../drawing/polygon-clip";
 import type { ModelState, Vec2 } from "../types";
-import { measureReferencePoints, REFERENCE_MEASUREMENT_MAX_ROWS } from "./reference-measurement";
+import { measureReferenceCompoundArea, REFERENCE_AREA_MAX_DEDUCTIONS, REFERENCE_AREA_MAX_REGIONS, REFERENCE_MEASUREMENT_MAX_POINTS, REFERENCE_MEASUREMENT_MAX_ROWS } from "./reference-measurement";
 import { isCalibrated } from "./space-geometry";
-import type { PdfChangeRegion, ReferenceCarryForwardReceipt, ReferenceMeasurement, ReferenceMeasurementKind, ReferencePdfSourcePin, UnderlaySource } from "./types";
+import type { PdfChangeRegion, ReferenceAreaRegion, ReferenceCarryForwardReceipt, ReferenceCompoundArea, ReferenceMeasurement, ReferenceMeasurementKind, ReferencePdfSourcePin, UnderlaySource } from "./types";
 
 export const MAX_PDF_CHANGE_REGIONS = 8;
 export const REFERENCE_AREA_CARRY_FORWARD_FEATURE = "spaces:reference-area-carry-forward";
@@ -27,7 +28,7 @@ export function validPdfPageSize(page: Vec2): boolean {
 }
 
 export function onPdfPage(point: Vec2, page: Vec2): boolean {
-  return validPdfPageSize(page) && Number.isFinite(point.x) && Number.isFinite(point.y) &&
+  return validPdfPageSize(page) && Boolean(point) && Number.isFinite(point.x) && Number.isFinite(point.y) &&
     point.x >= 0 && point.x <= page.x && point.y >= 0 && point.y <= page.y
 }
 
@@ -120,17 +121,101 @@ export interface ReferenceAreaCarryInput {
 }
 
 export function pdfMatchesReferencePin(source: UnderlaySource, pin: ReferencePdfSourcePin): source is ReferenceMeasurement["source"] {
-  return source.format === "pdf" && source.provider === pin.provider && source.ref === pin.ref &&
+  return source?.format === "pdf" && source.provider === pin.provider && source.ref === pin.ref &&
     source.page === pin.page && source.sourceDigest === pin.sourceDigest;
 }
 
-export function hasUnreviewedAreaContours(row: ReferenceMeasurement): boolean {
-  // Future or stacked drafts can carry these extra outlines even when this version only knows points.
-  return "deduction" in row || "compoundArea" in row;
+export interface SavedPdfArea {
+  readonly representation: "simple" | "deduction" | "compound";
+  readonly regions: readonly ReferenceAreaRegion[];
+  readonly measured: ReferenceCompoundArea;
 }
 
-function oneSameArea(a: number, b: number): boolean {
-  return Number.isFinite(a) && Number.isFinite(b) && a > 0 && b > 0 && Math.abs(a - b) <= 1e-10 * Math.max(a, b);
+function sameAreaMeasure(a: Measure, b: Measure | undefined): boolean {
+  return b?.kind === "area" && Number.isFinite(b.value) && b.value >= 0 &&
+    Math.abs(a.value - b.value) <= 1e-10 * Math.max(a.value, b.value);
+}
+
+function sameAreaBreakdown(a: ReferenceCompoundArea, b: ReferenceCompoundArea): boolean {
+  return sameAreaMeasure(a.gross, b.gross) && sameAreaMeasure(a.excluded, b.excluded) && sameAreaMeasure(a.net, b.net) &&
+    a.regions.length === b.regions.length && a.regions.every((part, i) => {
+      const prior = b.regions[i]!;
+      return sameAreaMeasure(part.gross, prior.gross) && sameAreaMeasure(part.excluded, prior.excluded) &&
+        sameAreaMeasure(part.net, prior.net) && part.deductions.length === prior.deductions.length &&
+        part.deductions.every((hole, j) => sameAreaMeasure(hole.excluded, prior.deductions[j]?.excluded));
+    });
+}
+
+/** Rebuild the saved area from its complete evidence. Never treat missing outlines as zero deductions. */
+export function readSavedPdfArea(row: ReferenceMeasurement): SavedPdfArea | string {
+  const missing = "The saved area does not have a complete, valid set of outlines and deductions.";
+  if (row.kind !== "area" || ("compoundArea" in row && "deduction" in row)) return missing;
+  if (!row.pageSize || !validPdfPageSize(row.pageSize) || !Number.isFinite(row.calibration?.mmPerUnit) || row.calibration.mmPerUnit <= 0) return missing;
+  let totalPoints = 0;
+  function readPoints(value: unknown): value is readonly Vec2[] {
+    if (!Array.isArray(value) || value.length < 3) return false;
+    totalPoints += value.length;
+    return totalPoints <= REFERENCE_MEASUREMENT_MAX_POINTS && value.every((p: unknown) =>
+      p !== null && typeof p === "object" && "x" in p && "y" in p && Number.isFinite(p.x) && Number.isFinite(p.y));
+  }
+  const regions: ReferenceAreaRegion[] = [];
+  let representation: SavedPdfArea["representation"] = "simple";
+  if ("compoundArea" in row) {
+    const saved = row.compoundArea;
+    if (!saved || !Array.isArray(saved.regions) || saved.regions.length < 1 || saved.regions.length > REFERENCE_AREA_MAX_REGIONS) return missing;
+    for (const region of saved.regions) {
+      if (!region || !readPoints(region.points) || !Array.isArray(region.deductions) || region.deductions.length > REFERENCE_AREA_MAX_DEDUCTIONS) return missing;
+      const deductions: (readonly Vec2[])[] = [];
+      for (const hole of region.deductions) {
+        if (!hole || !readPoints(hole.points)) return missing;
+        deductions.push(hole.points);
+      }
+      regions.push({ points: region.points, deductions });
+    }
+    // The compatibility field must describe the very same primary outline.
+    const primary = regions[0]!.points;
+    if (!Array.isArray(row.points) || row.points.length !== primary.length ||
+        primary.some((p, i) => p.x !== row.points[i]?.x || p.y !== row.points[i]?.y)) return missing;
+    representation = "compound";
+  } else {
+    if (!readPoints(row.points)) return missing;
+    const deductions: (readonly Vec2[])[] = [];
+    if ("deduction" in row) {
+      if (!row.deduction || !readPoints(row.deduction.points)) return missing;
+      deductions.push(row.deduction.points);
+      representation = "deduction";
+    }
+    regions.push({ points: row.points, deductions });
+  }
+  const measured = measureReferenceCompoundArea(regions, row.pageSize, row.calibration.mmPerUnit);
+  if (typeof measured === "string" || !sameAreaMeasure(measured.net, row.quantity) ||
+      (row.deduction && (!sameAreaMeasure(measured.gross, row.deduction.gross) || !sameAreaMeasure(measured.excluded, row.deduction.excluded))) ||
+      (row.compoundArea && !sameAreaBreakdown(measured, row.compoundArea)))
+    return "The earlier outlines do not reconcile with the accepted area and deductions.";
+  return { representation, regions, measured };
+}
+
+/** Move every contour by the same rigid fit. Refuse even a partially off-page or numerically changed area. */
+export function measurePdfAreaOnLaterPage(area: SavedPdfArea, alignment: PdfRigidAlignment, pageSize: Vec2, mmPerUnit: number):
+  { readonly regions: readonly ReferenceAreaRegion[]; readonly measured: ReferenceCompoundArea } | string {
+  const transformed = (points: readonly Vec2[]) => points.map((p) => movedToLater(p, alignment));
+  const regions = area.regions.map(({ points, deductions }) => ({ points: transformed(points), deductions: deductions.map(transformed) }));
+  if (regions.some((r) => [r.points, ...r.deductions].some((loop) => loop.some((p) => !onPdfPage(p, pageSize)))))
+    return "Part of an earlier outline is outside the later page. Measure the area again.";
+  const measured = measureReferenceCompoundArea(regions, pageSize, mmPerUnit);
+  if (typeof measured === "string" || !sameAreaBreakdown(measured, area.measured))
+    return "The later outlines do not reproduce the accepted quantities. Measure the area again.";
+  return { regions, measured };
+}
+
+/** Count contact with any outline. Without a crossing, a point detects full containment in an outer or a hole. */
+export function referenceAreaGeometryOverlapsChange(regions: readonly ReferenceAreaRegion[], change: PdfChangeRegion): boolean {
+  function touches(points: readonly Vec2[]) {
+    return points.some((p, i) => crossesMarkedRegion(p, points[(i + 1) % points.length]!, change));
+  }
+  return regions.some(({ points, deductions }) =>
+    touches(points) || deductions.some(touches) ||
+    (pointInPolygon(change.min, points, 0) && !deductions.some((loop) => pointInPolygon(change.min, loop, 0))));
 }
 
 /** Validate an explicit review on a pinned model. The editor must freshly read both remote source pins before submitting. */
@@ -147,8 +232,9 @@ export function previewReferenceAreaCarryForward(model: ModelState, c: Reference
   const prior = from?.kind === "drawing_underlay" ? from.referenceMeasurements?.find((r) => r.id === c.fromMeasurementId) : undefined;
   if (!prior || prior.review !== "accepted" || !pdfMatchesReferencePin(prior.source, c.fromSource))
     return "The earlier accepted measurement no longer matches its saved source.";
-  if (prior.kind !== "area" || hasUnreviewedAreaContours(prior))
-    return "Carry-forward is only available for one simple area outline without deductions. Trace it again on the later drawing.";
+  if (prior.kind !== "area") return "Carry-forward is available for reviewed areas. Trace this measurement again on the later drawing.";
+  const original = readSavedPdfArea(prior);
+  if (typeof original === "string") return original;
   const source = to?.kind === "drawing_underlay" ? to.source : undefined;
   if (!to || to.kind !== "drawing_underlay" || !source || !pdfMatchesReferencePin(source, c.toSource))
     return "The selected target no longer matches the later drawing's saved source.";
@@ -160,9 +246,6 @@ export function previewReferenceAreaCarryForward(model: ModelState, c: Reference
       r.carriedFrom.measurementId === c.fromMeasurementId && pdfMatchesReferencePin(r.source, c.toSource))))
     return "This area is already recorded on the later drawing.";
 
-  const original = measureReferencePoints("area", prior.points, prior.pageSize, prior.calibration.mmPerUnit);
-  if (typeof original === "string" || prior.quantity.kind !== "area" || !oneSameArea(original.value, prior.quantity.value))
-    return "The earlier outline no longer reconciles with its accepted area.";
   const alignment = alignPdfRevisionAnchors(
     { pageSize: prior.pageSize, anchors: c.earlierAnchors }, { pageSize: c.pageSize, anchors: c.laterAnchors },
   );
@@ -170,19 +253,19 @@ export function previewReferenceAreaCarryForward(model: ModelState, c: Reference
   if (!c.changedRegions.length || c.changedRegions.length > MAX_PDF_CHANGE_REGIONS ||
       c.changedRegions.some((r) => r.min.x >= r.max.x || r.min.y >= r.max.y || !pdfChangeRegion(r.min, r.max, c.pageSize)))
     return "Finish marking changed regions on the later drawing before reviewing an area.";
-  const points = prior.points.map((p) => movedToLater(p, alignment));
-  if (points.some((p) => !onPdfPage(p, c.pageSize)))
-    return "Part of the earlier outline is outside the later page. Measure the area again.";
+  const later = measurePdfAreaOnLaterPage(original, alignment, c.pageSize, to.calibration.mmPerUnit);
+  if (typeof later === "string") return later;
   const marginPt = Math.max(0.5, alignment.secondAnchorResidual);
-  if (c.changedRegions.some((r) => referenceGeometryOverlapsChange(points, "area", padPdfChangeRegion(r, marginPt))))
-    return "The earlier outline touches a marked change. Measure the area again.";
-  const quantity = measureReferencePoints("area", points, c.pageSize, to.calibration.mmPerUnit);
-  if (typeof quantity === "string" || !oneSameArea(quantity.value, original.value))
-    return "The later outline does not reproduce the accepted quantity. Measure the area again.";
+  if (c.changedRegions.some((r) => referenceAreaGeometryOverlapsChange(later.regions, padPdfChangeRegion(r, marginPt))))
+    return "The earlier area or an outline touches a marked change. Measure the area again.";
 
   return {
     id: c.measurementId, label: prior.label, kind: "area", source, calibration: to.calibration,
-    pageSize: c.pageSize, points, quantity, review: "accepted", reviewNote: c.note.trim(),
+    pageSize: c.pageSize, points: later.regions[0]!.points, quantity: later.measured.net, review: "accepted", reviewNote: c.note.trim(),
+    ...(original.representation === "compound" ? { compoundArea: later.measured } : {}),
+    ...(original.representation === "deduction" ? { deduction: {
+      points: later.regions[0]!.deductions[0]!, gross: later.measured.gross, excluded: later.measured.excluded,
+    } } : {}),
     carriedFrom: {
       method: "rigid-two-anchor/v1", modelRevision: c.expectedRevision, underlayId: c.fromUnderlayId, measurementId: prior.id,
       source: prior.source, pageSize: prior.pageSize, earlierAnchors: c.earlierAnchors, laterAnchors: c.laterAnchors,

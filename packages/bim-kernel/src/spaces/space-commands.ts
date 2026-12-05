@@ -1168,6 +1168,8 @@ function carryForwardReferenceArea(model: ModelState, c: Extract<SpaceDesignComm
   if (!peerReadsServiceFeature(REFERENCE_AREA_CARRY_FORWARD_FEATURE)) refuse("invalid_value", "This model server does not store reviewed PDF carry-forwards yet.");
   const reviewed = previewReferenceAreaCarryForward(model, c);
   if (typeof reviewed === "string") refuse("invalid_value", reviewed, [asElementId(c.fromUnderlayId), asElementId(c.underlayId)]);
+  if (reviewed.deduction) requireReferenceAreaDeduction();
+  if (reviewed.compoundArea) requireReferenceCompoundArea();
   const edit = begin(model);
   const target = current(edit, c.underlayId, "drawing_underlay", "underlay");
   put(edit, { ...target, referenceMeasurements: [...(target.referenceMeasurements ?? []), reviewed] });

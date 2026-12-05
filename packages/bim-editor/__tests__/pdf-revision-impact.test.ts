@@ -1,4 +1,4 @@
-import { asElementId, type DrawingUnderlay, type ReferenceMeasurement, type Vec2 } from '@permitzip/bim-kernel'
+import { asElementId, measureReferenceCompoundArea, measureReferencePoints, type DrawingUnderlay, type ReferenceMeasurement, type Vec2 } from '@permitzip/bim-kernel'
 import { pdfChangeRegion, reviewPdfRevisionImpact } from '../src/editor/spaces/pdf-revision-impact'
 import { alignPdfRevisionAnchors, pdfRevisionKey } from '../src/editor/spaces/pdf-revision-pair'
 
@@ -11,8 +11,9 @@ const change = { min: { x: 25, y: 18 }, max: { x: 35, y: 22 } }
 const old = (x: number, y: number): Vec2 => ({ x: 50 - y, y: x + 30 })
 
 function row(id: string, kind: ReferenceMeasurement['kind'], points: readonly Vec2[]): ReferenceMeasurement {
+  const measured = measureReferencePoints(kind, points, page, 50)
   return {
-    id, kind, points, source, label: id, review: 'accepted', pageSize: page, quantity: { kind: 'count', value: 1 },
+    id, kind, points, source, label: id, review: 'accepted', pageSize: page, quantity: typeof measured === 'string' ? { kind: 'count', value: 1 } : measured,
     calibration: { sourceOrigin: { x: 0, y: 0 }, modelOrigin: { x: 0, y: 0 }, mmPerUnit: 50, rotationDeg: 0, method: 'two_points' },
   }
 }
@@ -78,16 +79,40 @@ it('leaves unplaceable, out-of-page and unapproved evidence not checked', () => 
   ] })
 })
 
-it('does not judge a compound or deducted area by its primary outline alone', () => {
+it('does not judge missing compound or deducted contours by their primary outline alone', () => {
   const area = row('area', 'area', [old(5, 5), old(10, 5), old(10, 10), old(5, 10)])
-  const withHole = { ...area, id: 'hole', deduction: { points: [] } }
-  const withRegions = { ...area, id: 'regions', compoundArea: { regions: [] } }
+  const withHole = { ...area, id: 'hole', deduction: { points: [], gross: area.quantity, excluded: area.quantity } }
+  const withRegions = { ...area, id: 'regions', compoundArea: { regions: [], gross: area.quantity, excluded: area.quantity, net: area.quantity } }
   expect(reviewPdfRevisionImpact({ ...setup, underlays: [underlay([withHole, withRegions])] })).toMatchObject({
     rows: [
-      { measurementId: 'hole', status: 'not-checked', reason: 'additional-outlines' },
-      { measurementId: 'regions', status: 'not-checked', reason: 'additional-outlines' },
+      { measurementId: 'hole', status: 'not-checked', reason: 'area-contours' },
+      { measurementId: 'regions', status: 'not-checked', reason: 'area-contours' },
     ],
   })
+})
+
+it('checks every rotated region and deduction, distinguishes contact from a mark wholly in a hole, and never clears the evidence', () => {
+  const box = (x0: number, y0: number, x1: number, y1: number) => [old(x0, y0), old(x1, y0), old(x1, y1), old(x0, y1)]
+  const regions = [
+    { points: box(8, 10, 35, 30), deductions: [box(12, 14, 19, 19), box(24, 20, 28, 26)] },
+    { points: box(48, 27, 65, 46), deductions: [box(52, 30, 58, 35)] },
+  ]
+  const compoundArea = measureReferenceCompoundArea(regions, page, 50)
+  if (typeof compoundArea === 'string') throw new Error(compoundArea)
+  const area = { ...row('compound', 'area', regions[0]!.points), quantity: compoundArea.net, compoundArea }
+  const input = { ...setup, underlays: [underlay([area])] }
+  expect(reviewPdfRevisionImpact({ ...input, regions: [
+    { min: { x: 14, y: 15 }, max: { x: 16, y: 17 } }, // Wholly inside the first deduction
+    { min: { x: 27, y: 22 }, max: { x: 30, y: 24 } }, // Touches the second deduction
+    { min: { x: 56, y: 31 }, max: { x: 61, y: 33 } }, // Touches a deduction in region 2
+    { min: { x: 60, y: 36 }, max: { x: 64, y: 42 } }, // Entirely within material in region 2
+  ] })).toMatchObject({ rows: [{ measurementId: 'compound', status: 'fresh-review', regions: [2, 3, 4] }] })
+  expect(reviewPdfRevisionImpact({ ...input, regions: [
+    { min: { x: 14, y: 15 }, max: { x: 16, y: 17 } },
+  ] })).toMatchObject({ rows: [{ measurementId: 'compound', status: 'no-marked-overlap' }] })
+  expect(reviewPdfRevisionImpact({ ...input, laterSize: { x: 60, y: 100 }, regions: [
+    { min: { x: 14, y: 15 }, max: { x: 16, y: 17 } },
+  ] })).toMatchObject({ rows: [{ measurementId: 'compound', status: 'not-checked', reason: 'area-contours' }] })
 })
 
 it('normalizes valid corner picks, rejects narrow or off-page picks, and discloses a partial scan', () => {

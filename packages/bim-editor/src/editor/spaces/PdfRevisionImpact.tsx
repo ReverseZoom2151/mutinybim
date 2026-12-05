@@ -88,7 +88,7 @@ function MarkedChanges({ underlays, earlierKey, earlierSize, later, alignment, o
           {row.status === 'fresh-review' ? <><Badge variant="destructive">Fresh review needed</Badge><span>Touches or is near {row.regions.length === 1 ? 'region' : 'regions'} {row.regions.join(', ')}.</span></>
             : row.status === 'no-marked-overlap' ? <Badge variant="outline">No marked overlap · not cleared</Badge>
               : <><Badge variant="outline">Not checked</Badge><span>{row.reason === 'saved-geometry' ? 'Saved geometry could not be placed.' :
-                row.reason === 'additional-outlines' ? 'Additional outlines or deductions need a fresh trace.' : 'Not fully on the later page.'}</span></>}
+                row.reason === 'area-contours' ? 'All area outlines and deductions could not be verified on both pages.' : 'Not fully on the later page.'}</span></>}
         </li>)}
       </ul>}
       <Button size="sm" variant="outline" disabled={Boolean(first)} onClick={() => onDownload(regions, review)}>Download measurement impact review</Button>
