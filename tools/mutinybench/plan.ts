@@ -151,13 +151,15 @@ export interface RunOptions {
   readonly runId: string | null;
   readonly out: string | null;
   readonly requests: string | null;
+  /** What the manifest calls a request set kept outside the repository (only its hash and size are recorded otherwise). */
+  readonly requestsLabel: string | null;
   readonly approve: "auto" | "ask";
   readonly promptTemplateFile: string | null;
 }
 
 export const RUN_USAGE =
   "usage: npm run mutinybench -- [run] --agent <noop|echo|reference|reference-stdio|name> [--agent-command '<shell command with {placeholders}>'] " +
-  "[--only <id,id>] [--task <task,task>] [--repeat N] [--jobs N] [--time-limit <seconds>] [--run-id <id>] [--out <dir>] [--requests <file.jsonl>] [--approve auto|ask] [--prompt-template <file>]";
+  "[--only <id,id>] [--task <task,task>] [--repeat N] [--jobs N] [--time-limit <seconds>] [--run-id <id>] [--out <dir>] [--requests <file.jsonl>] [--requests-label <text>] [--approve auto|ask] [--prompt-template <file>]";
 
 function list(value: string): string[] {
   return value.split(",").map((s) => s.trim()).filter(Boolean);
@@ -175,6 +177,7 @@ export function parseRunArgs(argv: readonly string[]): RunOptions | { readonly e
   let runId: string | null = null;
   let out: string | null = null;
   let requests: string | null = null;
+  let requestsLabel: string | null = null;
   let approve: RunOptions["approve"] = "auto";
   let promptTemplateFile: string | null = null;
   const whole = (name: string, text: string, min: number): number => {
@@ -202,6 +205,7 @@ export function parseRunArgs(argv: readonly string[]): RunOptions | { readonly e
         if (!validFolderName(runId)) throw new Error("--run-id must be a valid folder name.");
       } else if (arg === "--out") out = value();
       else if (arg === "--requests") requests = value();
+      else if (arg === "--requests-label") requestsLabel = value();
       else if (arg === "--approve") {
         const v = value();
         if (v !== "auto" && v !== "ask") throw new Error(`--approve is auto or ask, not ${v}.`);
@@ -214,5 +218,5 @@ export function parseRunArgs(argv: readonly string[]): RunOptions | { readonly e
   } catch (err) {
     return { error: `${err instanceof Error ? err.message : String(err)} ${RUN_USAGE}` };
   }
-  return { agent: agent as string, agentCommand, only, task, repeat, jobs, timeLimitS, runId, out, requests, approve, promptTemplateFile };
+  return { agent: agent as string, agentCommand, only, task, repeat, jobs, timeLimitS, runId, out, requests, requestsLabel, approve, promptTemplateFile };
 }
