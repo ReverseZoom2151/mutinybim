@@ -1,11 +1,13 @@
+import { canonicalJson } from "../canonical";
 import { measure, type Measure } from "@permitzip/bim-units";
 import { pointInPolygon } from "../drawing/polygon-clip";
 import type { Vec2 } from "../types";
-import type { DrawingUnderlay, MeasuredReferenceAreaRegion, ReferenceAreaRegion, ReferenceCompoundArea, ReferenceMeasurement, ReferenceMeasurementKind } from "./types";
+import type { CrossPageReferenceArea, CrossPageReferenceAreaSection, DrawingUnderlay, MeasuredReferenceAreaRegion, ReferenceAreaRegion, ReferenceCompoundArea, ReferenceMeasurement, ReferenceMeasurementKind } from "./types";
 
 export const REFERENCE_MEASUREMENTS_FEATURE = "spaces:reference-measurements";
 export const REFERENCE_AREA_DEDUCTION_FEATURE = "spaces:reference-area-deduction";
 export const REFERENCE_COMPOUND_AREA_FEATURE = "spaces:reference-compound-area";
+export const CROSS_PAGE_REFERENCE_AREA_FEATURE = "spaces:cross-page-reference-area";
 export const REFERENCE_MEASUREMENT_MAX_POINTS = 200;
 export const REFERENCE_MEASUREMENT_MAX_ROWS = 200;
 export const REFERENCE_AREA_MAX_REGIONS = 16;
@@ -14,9 +16,87 @@ export const REFERENCE_SOURCE_DIGEST = /^(sha256|preview-sha256):[a-f0-9]{64}$/;
 
 export type ReferenceMeasurementStatus = "pending" | "accepted" | "omitted" | "stale" | "unverified";
 
+export interface CrossPageReferenceObservations {
+  readonly getUnderlay: (id: string) => DrawingUnderlay | undefined;
+  readonly observedDigests?: ReadonlyMap<string, string>;
+  readonly observedPageSizes?: ReadonlyMap<string, Vec2>;
+}
+
+export interface ReferencePageObservation {
+  readonly underlayId: string;
+  readonly digest: string;
+  readonly pageSize: Vec2;
+}
+
+function sectionGeometry(row: ReferenceMeasurement): readonly ReferenceAreaRegion[] {
+  return row.compoundArea?.regions.map((r) => ({ points: r.points, deductions: r.deductions.map((d) => d.points) })) ??
+    [{ points: row.points, deductions: row.deduction ? [row.deduction.points] : [] }];
+}
+
+/** Two distinct registered pages of one pinned PDF. A page-only preview hash is not a document revision. */
+export function samePdfRevisionAcrossPages(a: DrawingUnderlay, b: DrawingUnderlay): boolean {
+  const x = a.source, y = b.source;
+  return a.id !== b.id && x.format === "pdf" && y.format === "pdf" && x.provider === y.provider && x.ref === y.ref &&
+    x.page !== undefined && y.page !== undefined && x.page !== y.page &&
+    x.sourceDigest !== undefined && /^sha256:[a-f0-9]{64}$/.test(x.sourceDigest) && x.sourceDigest === y.sourceDigest;
+}
+
+function crossPageSection(underlay: DrawingUnderlay, row: ReferenceMeasurement): CrossPageReferenceAreaSection | string {
+  if (row.kind !== "area" || row.crossPageArea || row.review !== "accepted" || !underlay.calibration ||
+      referenceMeasurementStatus(underlay, row, row.source.sourceDigest) !== "accepted" ||
+      canonicalJson(underlay.calibration) !== canonicalJson(row.calibration)) return "Choose a current, accepted single-page area on each page.";
+  const measured = measureReferenceCompoundArea(sectionGeometry(row), row.pageSize, row.calibration.mmPerUnit);
+  if (typeof measured === "string") return measured;
+  if (row.quantity.kind !== "area" || !Number.isFinite(row.quantity.value) ||
+      Math.abs(measured.net.value - row.quantity.value) > Math.max(1e-12, measured.net.value * 1e-12)) return "A saved area no longer agrees with its outlines.";
+  return { ...measured, underlayId: underlay.id, measurementId: row.id, source: row.source, calibration: row.calibration, pageSize: row.pageSize };
+}
+
+/** Compose two accepted page areas. It does not align, union or subtract geometry across pages. */
+export function measureCrossPageReferenceArea(
+  first: DrawingUnderlay, firstRow: ReferenceMeasurement, second: DrawingUnderlay, secondRow: ReferenceMeasurement,
+): CrossPageReferenceArea | string {
+  if (!samePdfRevisionAcrossPages(first, second)) return "Choose two distinct pages pinned to the same PDF file revision.";
+  const a = crossPageSection(first, firstRow);
+  if (typeof a === "string") return a;
+  const b = crossPageSection(second, secondRow);
+  if (typeof b === "string") return b;
+  const gross = a.gross.value + b.gross.value, excluded = a.excluded.value + b.excluded.value, net = a.net.value + b.net.value;
+  if (![gross, excluded, net].every(Number.isFinite) || net <= 0) return "The two pages do not give a measurable total.";
+  return { gross: measure("area", gross, "m2"), excluded: measure("area", excluded, "m2"), net: measure("area", net, "m2"), sections: [a, b] };
+}
+
+export function referencePagesMatch(
+  sections: CrossPageReferenceArea["sections"], observations: readonly ReferencePageObservation[],
+): boolean {
+  return observations.length === sections.length && sections.every((section) => observations.some((seen) =>
+    seen.underlayId === section.underlayId && seen.digest === section.source.sourceDigest &&
+    seen.pageSize.x === section.pageSize.x && seen.pageSize.y === section.pageSize.y));
+}
+
 /** Current bytes are checked separately from the model's pin. No observation means no verified acceptance. */
-export function referenceMeasurementStatus(underlay: DrawingUnderlay, row: ReferenceMeasurement, observedDigest?: string): ReferenceMeasurementStatus {
+export function referenceMeasurementStatus(underlay: DrawingUnderlay, row: ReferenceMeasurement, observedDigest?: string, crossPage?: CrossPageReferenceObservations): ReferenceMeasurementStatus {
   if (row.review === "omitted") return "omitted";
+  if (row.crossPageArea) {
+    if (!crossPage) return row.review === "accepted" ? "unverified" : "pending";
+    const [a, b] = row.crossPageArea.sections;
+    const second = crossPage.getUnderlay(b.underlayId);
+    if (a.underlayId !== underlay.id || !second || !samePdfRevisionAcrossPages(underlay, second)) return "stale";
+    let unverified = false;
+    for (const [section, current] of [[a, underlay], [b, second]] as const) {
+      const component = current.referenceMeasurements?.find((r) => r.id === section.measurementId);
+      const digest = crossPage.observedDigests?.get(current.id);
+      const size = crossPage.observedPageSizes?.get(current.id);
+      if (size && (size.x !== section.pageSize.x || size.y !== section.pageSize.y)) return "stale";
+      if (!component || component.crossPageArea || component.review !== "accepted" ||
+          referenceMeasurementStatus(current, component, digest) === "stale" ||
+          canonicalJson(current.calibration ?? null) !== canonicalJson(section.calibration) ||
+          canonicalJson(component.source) !== canonicalJson(section.source) ||
+          component.pageSize.x !== section.pageSize.x || component.pageSize.y !== section.pageSize.y) return "stale";
+      if (digest === undefined || size === undefined) unverified = true;
+    }
+    return row.review === "accepted" && unverified ? "unverified" : row.review;
+  }
   const { source, calibration } = underlay;
   if (source.format !== "pdf" || source.provider !== row.source.provider || source.ref !== row.source.ref ||
       source.page !== row.source.page || source.sourceDigest !== row.source.sourceDigest ||

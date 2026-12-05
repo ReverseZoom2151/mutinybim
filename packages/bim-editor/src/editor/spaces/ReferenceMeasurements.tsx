@@ -82,7 +82,7 @@ export function ReferenceMeasurements({ projectId, underlay, submit, editBlocked
     total + region.points.length + region.deductions.reduce((sum, loop) => sum + loop.length, 0), 0)
   const canDraw = ready && !editBlocked && !verifying && pointCount < REFERENCE_MEASUREMENT_MAX_POINTS
   const canAddOutline = canDraw && typeof value !== 'string' && pointCount <= REFERENCE_MEASUREMENT_MAX_POINTS - 3
-  const rows = underlay.referenceMeasurements ?? []
+  const rows = (underlay.referenceMeasurements ?? []).filter((row) => !row.crossPageArea)
   const isOnPage = (row: typeof rows[number]) => row.source.sourceDigest === page?.digest && row.source.provider === provider && row.source.ref === ref && row.source.page === pageNo
   const selected = rows.find((row) => row.id === highlight && isOnPage(row))
   const displayRegions = selected

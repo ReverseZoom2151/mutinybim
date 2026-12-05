@@ -63,6 +63,19 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(row?.compoundArea?.regions.map((r) => r.deductions.map((d) => d.excluded.value))).toEqual([[1, 0.5], [0.5]]);
   }, 120_000);
 
+  it("pdf-cross-page-area: two scales and both deductions stay in one pending receipt", async () => {
+    const { model } = await run("pdf-cross-page-area");
+    const drawing = ofKind(model, "drawing_underlay").find((e) => e.kind === "drawing_underlay" && e.source.page === 1);
+    if (drawing?.kind !== "drawing_underlay") throw new Error("Missing first page");
+    expect(drawing.referenceMeasurements?.find((r) => r.crossPageArea)).toMatchObject({
+      review: "pending", quantity: { kind: "area", value: 20.5 },
+      crossPageArea: { gross: { value: 23 }, excluded: { value: 2.5 }, sections: [
+        { source: { page: 1 }, calibration: { mmPerUnit: 100 }, net: { value: 11 } },
+        { source: { page: 2 }, calibration: { mmPerUnit: 50 }, net: { value: 9.5 } },
+      ] },
+    });
+  }, 120_000);
+
   it("small-office: two floors of walls, doors, windows, rooms from the walls, and a plan sheet each", async () => {
     const { model: m, label } = await run("small-office");
     expect(ofKind(m, "level")).toHaveLength(2);

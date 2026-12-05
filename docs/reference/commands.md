@@ -2,7 +2,7 @@
 
 # Edit commands (ctx.edit)
 
-Every single edit a script may send with `ctx.edit`, read from the kernel's own schemas and those of the add-ons in force: 219 commands. The kit functions build these for you; reach for a command directly only when no kit function fits.
+Every single edit a script may send with `ctx.edit`, read from the kernel's own schemas and those of the add-ons in force: 220 commands. The kit functions build these for you; reach for a command directly only when no kit function fits.
 
 | Command | From |
 | --- | --- |
@@ -124,6 +124,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 | [`place_underlay`](#place_underlay) | kernel |
 | [`place_viewport`](#place_viewport) | kernel |
 | [`plan_part`](#plan_part) | kernel |
+| [`record_cross_page_reference_area`](#record_cross_page_reference_area) | kernel |
 | [`record_determination`](#record_determination) | kernel |
 | [`record_divergence`](#record_divergence) | kernel |
 | [`record_finding_disposition`](#record_finding_disposition) | kernel |
@@ -1122,6 +1123,16 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - discipline?: string
 - note?: string
 
+## record_cross_page_reference_area
+
+- underlayId: string
+- measurementId: string
+- label: string
+- firstMeasurementId: string
+- secondUnderlayId: string
+- secondMeasurementId: string
+- observedPages: unknown[]
+
 ## record_determination
 
 - determinationId: string
@@ -1250,6 +1261,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - measurementId: string
 - review: "accepted"|"omitted"|"pending"
 - observedDigest?: string
+- observedPages?: unknown[]
 - note: string
 
 ## review_submittal

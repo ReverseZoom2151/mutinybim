@@ -8,6 +8,8 @@
  * A kit file that adds a function adds its entry here in the same change.
  */
 
+import { KIT_EXAMPLE_SOURCES } from "./examples.generated";
+
 export interface KitEntry {
   /** As a script writes it: `routes.along`, `ctx.edit`, `PartBuilder.box`. */
   readonly name: string;
@@ -950,9 +952,16 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
     topics: ["PDF", "drawings", "underlay", "takeoff", "count", "length", "area", "compound area", "deduction", "record reference measurement"],
   },
   {
+    name: "documents.recordCrossPageReferenceArea",
+    summary: "Combines two accepted single-page areas on distinct pages of one pinned PDF revision. Supply two current host observations. Leaves the result pending with separate page evidence.",
+    signature: "recordCrossPageReferenceArea(ctx: ScriptContext, input: { underlayId: string; firstMeasurementId: string; secondUnderlayId: string; secondMeasurementId: string; measurementId?: string; label: string; observedPages: [{ underlayId: string; digest: string; pageSize: { x: number; y: number } }, { underlayId: string; digest: string; pageSize: { x: number; y: number } }] }): string",
+    example: KIT_EXAMPLE_SOURCES["pdf-cross-page-area"]!,
+    topics: ["PDF", "cross-page area", "takeoff"],
+  },
+  {
     name: "documents.reviewReferenceMeasurement",
-    summary: "Accept, omit, or reopen a reference PDF measurement with a reason. Accept requires a current, independently verified source digest and matching scale. Model quantities are unchanged.",
-    signature: "reviewReferenceMeasurement(ctx: ScriptContext, input: { underlayId: string; measurementId: string; review: \"accepted\" | \"omitted\" | \"pending\"; observedDigest?: string; note: string }): void",
+    summary: "Accept, omit, or reopen a reference PDF measurement with a reason. Accept requires the current verified source and scale. For a cross-page area, supply both observations. Model quantities are unchanged.",
+    signature: "reviewReferenceMeasurement(ctx: ScriptContext, input: { underlayId: string; measurementId: string; review: \"accepted\" | \"omitted\" | \"pending\"; observedDigest?: string; observedPages?: [{ underlayId: string; digest: string; pageSize: { x: number; y: number } }, { underlayId: string; digest: string; pageSize: { x: number; y: number } }]; note: string }): void",
     example: layout(`${REFERENCE_PDF}
     const measurementId = documents.recordReferenceMeasurement(ctx, measurement);
     documents.reviewReferenceMeasurement(ctx, {
@@ -2183,10 +2192,11 @@ export const KIT_RECIPES: readonly KitRecipe[] = [
       "Use documents.recordReferenceMeasurement with that exact digest, scale, page size and points. Page points are measured from the lower left. It remains pending.",
       "For an area only, add one interior opening with deductionPoints, or use compoundArea for multiple openings or separate regions. The primary region is points. Separate regions and deductions must not touch or overlap. Each deduction must stay entirely inside its region.",
       "For compound areas the handoff reports gross, deducted and net square metres for every region, with the original outlines. Use the pdf-compound-area example to see a synthetic 18 m² gross less 2 m² of deductions.",
+      "To combine two accepted areas of one pinned PDF revision, use documents.recordCrossPageReferenceArea with both verified page observations. Each page keeps its own scale and deductions. Do not count the combined area and its separate page rows together. Check for duplicate physical scope yourself. See pdf-cross-page-area.",
       "Use documents.reviewReferenceMeasurement to accept verified current evidence or omit it with a reason. Run and check the preview and wait for approval before applying.",
       "documents.takeoffSchedule creates the standard model takeoff. In its Quantity handoff dialog a person can compare selected rows and download the quantity-only snapshot.",
     ],
-    uses: ["documents.recordReferenceMeasurement", "documents.reviewReferenceMeasurement", "documents.takeoffSchedule"],
+    uses: ["documents.recordReferenceMeasurement", "documents.recordCrossPageReferenceArea", "documents.reviewReferenceMeasurement", "documents.takeoffSchedule"],
     topics: ["takeoff", "PDF", "quantity", "handoff", "reference measurement", "preflight"],
     example: layout('    documents.takeoffSchedule(ctx, { name: "Quantity handoff" });'),
   },

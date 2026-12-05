@@ -229,6 +229,22 @@ export interface ReferenceCompoundArea {
   readonly regions: readonly MeasuredReferenceAreaRegion[];
 }
 
+export interface CrossPageReferenceAreaSection extends ReferenceCompoundArea {
+  readonly underlayId: string;
+  readonly measurementId: string;
+  readonly source: ReferenceMeasurement["source"];
+  readonly calibration: UnderlayCalibration;
+  readonly pageSize: Vec2;
+}
+
+export interface CrossPageReferenceArea {
+  readonly gross: import("@permitzip/bim-units").Measure;
+  readonly excluded: import("@permitzip/bim-units").Measure;
+  readonly net: import("@permitzip/bim-units").Measure;
+  /** Separate page coordinate systems; only the areas are added. */
+  readonly sections: readonly [CrossPageReferenceAreaSection, CrossPageReferenceAreaSection];
+}
+
 /** Separate evidence, not native model quantities. Page coordinates are points with y up. */
 export interface ReferenceMeasurement {
   readonly id: string;
@@ -247,6 +263,8 @@ export interface ReferenceMeasurement {
   };
   /** All explicitly drawn regions and deductions on the same calibrated PDF page. Quantity is their net area. */
   readonly compoundArea?: ReferenceCompoundArea;
+  /** One explicitly composed receipt from two already reviewed pages. Never a single-page outline. */
+  readonly crossPageArea?: CrossPageReferenceArea;
   readonly review: ReferenceMeasurementReview;
   readonly reviewNote?: string;
 }
