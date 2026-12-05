@@ -684,6 +684,22 @@ export function searchReference(query: string, limit = 8): readonly ReferenceHit
 const KIT_PRELUDE = `/** A quantity with its kind; build one with units.* (stored in SI). */
 export interface Measure { readonly kind: string; readonly value: number }
 export interface PlanPoint { readonly x: Measure; readonly y: Measure }
+export interface PdfReviewPoint { readonly x: number; readonly y: number }
+export interface RegisteredPdfDuplicateRow { readonly underlayId: string; readonly measurementId: string; readonly observedDigest: string; readonly observedPageSize: PdfReviewPoint }
+export interface RegisteredPdfDuplicateControls { readonly underlayId: string; readonly points: [PdfReviewPoint, PdfReviewPoint] }
+export interface RegisteredPdfDuplicateInput {
+  readonly rows: [RegisteredPdfDuplicateRow, RegisteredPdfDuplicateRow];
+  readonly registration: { readonly modelAnchors: [PdfReviewPoint, PdfReviewPoint]; readonly toleranceMm: number;
+    readonly pages: [RegisteredPdfDuplicateControls, RegisteredPdfDuplicateControls] };
+}
+export type RegisteredPdfDuplicateReview = {
+  readonly format: "mutiny-registered-pdf-duplicates/v1"; readonly capture: { readonly modelId: string; readonly revision: number }; readonly receiptId: string;
+} & ({ readonly status: "not_checked"; readonly reason: "missing" | "stale" | "not_accepted" | "unsupported" | "registration_failed" | "geometry_unchecked"; readonly detail: string } |
+  { readonly status: "possible_duplicate" | "no_shared_geometry"; readonly evidence: "registered_shared_pick" | "registered_overlapping_area" | null;
+    readonly relation: "different_sources" | "different_revisions" | "different_pages" | "same_page_bytes"; readonly levelId: string; readonly worstControlResidual: Measure;
+    readonly sources: readonly { readonly underlayId: string; readonly measurementId: string; readonly label: string; readonly pageSize: PdfReviewPoint;
+      readonly source: { readonly provider: string; readonly ref: string; readonly page: number; readonly name: string; readonly sourceDigest: string } }[];
+    readonly limits: readonly string[] });
 export interface SheetPoint { readonly x: Measure; readonly y: Measure }
 export type Dim = number | { param: string; scale?: number; add?: number } | { formula: string };
 export type Length = Measure | Dim;

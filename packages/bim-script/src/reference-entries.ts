@@ -959,6 +959,13 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
     topics: ["PDF", "cross-page area", "takeoff"],
   },
   {
+    name: "documents.reviewRegisteredPdfDuplicates",
+    summary: "Check two pinned, accepted areas or count picks against the saved placements and two shared controls. A geometric match is advisory and never combines quantities or edits either source.",
+    signature: "reviewRegisteredPdfDuplicates(ctx: ScriptContext, input: RegisteredPdfDuplicateInput): RegisteredPdfDuplicateReview",
+    example: KIT_EXAMPLE_SOURCES["pdf-duplicate-review"]!,
+    topics: ["PDF", "duplicate scope", "overlap", "count", "registered revisions"],
+  },
+  {
     name: "documents.recordCrossSourceReferenceArea",
     summary: "Combine accepted areas on two to twelve pinned PDF pages. Separate scope adds areas, while an aligned union requires two matching controls on a shared level and counts overlap only once. Neither changes model takeoff.",
     signature: "recordCrossSourceReferenceArea(ctx: ScriptContext, input: { measurementId?: string; label: string; mode: \"separate_scope\" | \"aligned_union\"; components: { underlayId: string; measurementId: string }[]; observedPages: { underlayId: string; digest: string; pageSize: { x: number; y: number } }[]; registration?: { toleranceMm: number; modelAnchors: [{ x: number; y: number }, { x: number; y: number }]; pages: { underlayId: string; points: [{ x: number; y: number }, { x: number; y: number }] }[] } }): string",
