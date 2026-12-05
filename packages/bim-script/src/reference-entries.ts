@@ -1219,6 +1219,7 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
     signature: "applyReviewedLegend(ctx: ScriptContext, review: Omit<Extract<Command, { type: 'edit_reviewed_legend' }>, 'type'>): void",
     example: layout(`    // Use the IDs, digest, and revision from the operator's verified review, not from inference.\n    documents.applyReviewedLegend(ctx, { itemId: "legend-1", sheetId: "sheet-1", expectedModelId: "project-1", expectedRevision: 17, underlayId: "pdf-1", citationId: "mark-1", sourceDigest: "sha256:" + "a".repeat(64), title: "COORDINATION LEGEND", showQuantities: true });`, '{ ids: ["legend-1", "sheet-1", "pdf-1"] }'),
     topics: ["reviewed legend"],
+    needsModelContent: true,
   },
   {
     name: "documents.placeCalcBlock",
