@@ -770,6 +770,13 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
     topics: ["level", "levels", "storey", "floor level", "roof level"],
   },
   {
+    name: "building.bulkParameterReview",
+    summary: "Review one registered instance value across an exact selection. Returns a proposed command only for compatible unlocked records, keeping every untouched field and type value intact. Requires a complete saved model read.",
+    signature: "bulkParameterReview(ctx: ScriptContext, spec: BulkParameterReviewSpec): BulkParameterReview",
+    example: layout('    const review = building.bulkParameterReview(ctx, { ids: ["wall-1", "slab-1"], parameter: "architecture.is_external", value: true });\n    ctx.report("Exterior field review", review);', '{ kinds: ["wall", "slab", "organization"], levels: true }'),
+    topics: ["bulk edit", "mixed values", "instance parameter", "selection", "lock", "preview"],
+  },
+  {
     name: "building.groupAssignmentReview",
     summary: "Preview assigning eligible selected elements to an existing group. Reports how many selected elements are incompatible, locked, or already there. Returns an assign_elements_to_group command for the eligible subset, with no phase changes. Requires a complete model read and never writes.",
     signature: "groupAssignmentReview(ctx: ScriptContext, spec: { ids: readonly string[]; group: string }): GroupAssignmentReview",

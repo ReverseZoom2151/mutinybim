@@ -4,6 +4,31 @@
 
 Copy and adapt a script to build, export or check a model.
 
+## Bulk field review
+
+Reviews one registered instance field on selected Showcase records, with already-set and incompatible records separated from eligible edits.
+
+Run it: `npm run example -- bulk-parameter-review --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/bulk-parameter-review.ts`](../../packages/bim-script/examples/bulk-parameter-review.ts).
+
+```ts
+/** Review a single field for a mixed Showcase selection. No model edit is applied. */
+import { building, defineScript } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["site", "element_type", "slab", "wall", "organization", "grid", "column", "component", "beam",
+    "opening", "ceiling", "architecture.stair", "architecture.roof", "architecture.railing", "space", "part_type", "part", "mep_system",
+    "run_segment", "run_fitting", "service_catalog", "determination", "service_link", "view_template", "view", "drawing_item", "sheet",
+    "viewport", "zone", "load_point", "civil.grading_surface", "civil.feature_line", "construction_stage"] },
+  parameters: {},
+  run(ctx) {
+    ctx.report("One instance field, not applied", building.bulkParameterReview(ctx, {
+      ids: ["w-l1-print-w", "w-l1-print-s", "L1"], parameter: "architecture.is_external", value: true,
+    }));
+  },
+});
+```
+
 ## Quantity handoff with PDF reference evidence
 
 A model wall, a takeoff schedule and count, length and area from a synthetic calibrated PDF page. The length is reviewed and the other measurements stay pending.
@@ -2337,7 +2362,7 @@ export default defineScript({
   run(ctx) {
     const l1 = ctx.model.levels()[0]?.id ?? building.level(ctx, { id: "L1", name: "Level 1", elevation: ft(0) });
     const l2 =
-      ctx.model.levels().find((l) => l.name === "Level 2")?.id ??
+      ctx.model.levels().find((l) => l.kind === "level" && l.name === "Level 2")?.id ??
       building.level(ctx, { id: "L2", name: "Level 2", elevation: ft(12) });
 
     // 1. Place a roof that stops 8 ft short of the wall's west end, and bind the wall's top to it.

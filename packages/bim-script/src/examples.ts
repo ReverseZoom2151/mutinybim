@@ -24,6 +24,13 @@ export const KIT_EXAMPLES_PATH = "packages/bim-script/examples";
 
 const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
+    name: "bulk-parameter-review",
+    title: "Bulk field review",
+    builds: "Reviews one registered instance field on selected Showcase records, with already-set and incompatible records separated from eligible edits.",
+    fixture: "showcase",
+    topics: ["bulk edit", "parameters", "mixed values", "selection", "review"],
+  },
+  {
     name: "quantity-handoff",
     title: "Quantity handoff with PDF reference evidence",
     builds: "A model wall, a takeoff schedule and count, length and area from a synthetic calibrated PDF page. The length is reviewed and the other measurements stay pending.",

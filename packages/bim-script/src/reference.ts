@@ -759,6 +759,14 @@ export function searchReference(query: string, limit = 8): readonly ReferenceHit
 const KIT_PRELUDE = `/** A quantity with its kind; build one with units.* (stored in SI). */
 export interface Measure { readonly kind: string; readonly value: number }
 export interface PlanPoint { readonly x: Measure; readonly y: Measure }
+export interface BulkParameterReviewSpec { readonly ids: readonly string[]; readonly parameter: string; readonly value: string | boolean | Measure | null;
+  readonly expected?: { readonly modelId: string; readonly revision: number } }
+export type BulkParameterReview =
+  | { readonly ok: false; readonly message: string }
+  | { readonly ok: true; readonly parameter: string; readonly snapshot: { readonly modelId: string; readonly revision: number };
+    readonly total: number; readonly existing: "empty" | "uniform" | "mixed";
+    readonly rows: readonly { readonly id: string; readonly state: "eligible" | "unchanged" | "unavailable" | "incompatible" | "refused" | "other_changes"; readonly reason?: string }[];
+    readonly command: Extract<EditCommand, { type: "set_element_values" }> | null; readonly message?: string };
 export interface FloorRoomCoverageExclusion { readonly roomId: string; readonly code: "missing" | "unsupported" | "open" | "other_level" | "outside"; readonly reason: string }
 export interface FloorRoomCoverageRegion { readonly min: PlanPoint; readonly max: PlanPoint; readonly area: Measure; readonly roomIds: readonly string[] }
 export interface FloorRoomCoverageAreas { readonly area: Measure; readonly regionCount: number; readonly regions: readonly FloorRoomCoverageRegion[] }
