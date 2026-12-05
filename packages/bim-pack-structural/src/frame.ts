@@ -204,6 +204,16 @@ function readFooting(placementOf: PlacementOf, k: ComponentElement): FrameFootin
   return { id: k.id, label: nameOf(k, k.typeName || k.id), levelId: p.levelId, position: k.position, size: k.size, rotationDeg: k.rotationDeg, topZMm: at.z0 + p.offsetMm };
 }
 
+/** Read only explicitly selected modeled pads, using the frame's native placement reader. */
+export function foundationPadReferences(model: Pick<ModelState, "elements">, ids: readonly string[]): readonly (Pick<FrameFooting, "id" | "label" | "levelId" | "position" | "topZMm"> | null)[] {
+  const placementOf = placementReader(model.elements);
+  return ids.map((id) => {
+    const pad = model.elements[id];
+    const ref = pad?.kind === "component" && isFooting(pad) ? readFooting(placementOf, pad) : null;
+    return ref ? { id: ref.id, label: ref.label, levelId: ref.levelId, position: ref.position, topZMm: ref.topZMm } : null;
+  });
+}
+
 function read(elements: Elements): Frame {
   const levels = levelRows(elements);
   const unplaced: string[] = [];

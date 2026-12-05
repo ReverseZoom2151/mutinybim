@@ -4,6 +4,36 @@
 
 Copy and adapt a script to build, export or check a model.
 
+## Pad references
+
+Reports pad and anchor references, slope, and missing schedule evidence without design edits.
+
+Run it: `npm run example -- foundation-anchor-handoff --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/foundation-anchor-handoff.ts`](../../packages/bim-script/examples/foundation-anchor-handoff.ts).
+
+```ts
+/** Read modeled pads and reference rows only. Replace these synthetic IDs and pins with saved evidence. */
+import { building, defineScript, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { ids: ["ftg-1a", "ftg-2a", "anchor-page", "ground-page", "site"], levels: true },
+  parameters: {},
+  run(ctx) {
+    const anchorPage = { underlayId: "anchor-page", digest: "sha256:" + "1".repeat(64), locator: "Anchor layout, table A" };
+    const groundPage = { underlayId: "ground-page", digest: "sha256:" + "2".repeat(64), locator: "Synthetic ground schedule, row G-01" };
+    ctx.report("Foundation references and missing inputs", building.foundationHandoff(ctx, {
+      pads: ["ftg-1a", "ftg-2a"],
+      anchors: [
+        { id: "A1", padId: "ftg-1a", levelId: "L1", at: { x: units.m(0), y: units.m(0) }, levelOffset: units.mm(25), source: anchorPage },
+        { id: "A2", padId: "ftg-2a", levelId: "L1", at: { x: units.m(10), y: units.m(0) }, levelOffset: units.mm(125), source: anchorPage },
+      ],
+      lines: [{ id: "Line A", fromAnchor: "A1", toAnchor: "A2" }],
+      ground: [{ padId: "ftg-1a", station: "G-01", verticalDatum: "Synthetic datum", elevation: units.m(101), source: groundPage }],
+    }));
+  },
+});
+```
+
 ## Quantity handoff with PDF reference evidence
 
 A model wall, a takeoff schedule and count, length and area from a synthetic calibrated PDF page. The length is reviewed and the other measurements stay pending.
@@ -2337,7 +2367,7 @@ export default defineScript({
   run(ctx) {
     const l1 = ctx.model.levels()[0]?.id ?? building.level(ctx, { id: "L1", name: "Level 1", elevation: ft(0) });
     const l2 =
-      ctx.model.levels().find((l) => l.name === "Level 2")?.id ??
+      ctx.model.levels().find((l) => l.kind === "level" && l.name === "Level 2")?.id ??
       building.level(ctx, { id: "L2", name: "Level 2", elevation: ft(12) });
 
     // 1. Place a roof that stops 8 ft short of the wall's west end, and bind the wall's top to it.
