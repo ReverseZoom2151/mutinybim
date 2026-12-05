@@ -157,6 +157,7 @@ export * from "./coordination/drawing-intake";
 export * from "./coordination/coordinate-setup";
 export * from "./coordination/drawing-diff";
 export * from "./coordination/coordination-register";
+export * from "./coordination/coordination-issue-exchange";
 export * from "./coordination/aligned-drawing-review";
 export * from "./surfaces";
 export * from "./blocks";

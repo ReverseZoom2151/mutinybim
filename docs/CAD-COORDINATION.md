@@ -64,11 +64,65 @@ and exact inputs for each issue or opening. The schedule omits open,
 rejected and stale issues, including when a drawing or native contributor
 is superseded. `cad coord help` shows the exact arguments.
 
+## Exchange one issue and attach the reply
+
+Start with `cad coord status --json` on your local project. Find the item and
+its `basis.inputs`. In a selection file, choose only the evidence indices
+you intend to disclose, numbered from zero in that list. Type the shareable
+title and note separately. The packet names the original item and basis,
+standing when prepared, owner, discipline, model and level. It does not copy
+the working title, decision notes, opening schedule, full model or source
+files.
+
+```json
+{
+  "publicTitle": "EX-17 | sleeve position review",
+  "publicNote": "Please review the indicated position against the host revision.",
+  "preparedBy": "Coordination reviewer",
+  "preparedAt": "2026-01-01T10:00:00Z",
+  "evidenceIndices": [0],
+  "view": {
+    "kind": "camera",
+    "eyeMm": { "x": 2800, "y": 800, "z": 1800 },
+    "targetMm": { "x": 900, "y": 1200, "z": 1500 },
+    "up": { "x": 0, "y": 0, "z": 1 }
+  }
+}
+```
+
+Coordinates are in the issue model's reviewed frame. Alternatively use
+`{"kind":"page","evidenceIndex":0,"page":2,"u":0.3,"v":0.4}`.
+Here `evidenceIndex` is the index in the **selected** list. The pin must be a
+PDF in that frame. Page numbers start at one, and `u` and `v` are normalized
+positions from the left and top of the selected page. The CLI requires the
+exact page on a current or prior matching PDF receipt. It does not reopen the
+PDF to check the location you picked. Check it in the cited original.
+
+```text
+mutiny cad coord issue-packet review.cad.json --id sleeve-exchange --spec selection.json --out ex17.packet.json
+mutiny cad coord issue-response ex17.packet.json --spec reply.json --out ex17.response.json
+mutiny cad coord issue-receive review.cad.json --response ex17.response.json
+mutiny cad coord status review.cad.json --json
+```
+
+Inspect the packet before sharing it. These commands write private local files
+and do not send anything. Only the packet is needed to prepare the response.
+The reply specification has `responseId`, `assertedResponder`, `respondedAt` in
+UTC, `publicMessage`, and `disposition` set to `acknowledged`, `needs_changes`,
+or `proposed_resolution`. Use a new response ID for a different reply.
+
+The origin project will attach a reply only to a packet it prepared and the
+packet's original item. Importing the same response again does not add a
+duplicate or rewrite the project. Changed or superseded inputs keep the
+response visible as prior or stale evidence. The envelope digest detects
+content changes, but does not authenticate the named people. **Only a
+separate local register decision can add a current opening to the schedule.**
+
 ## Next steps
 
 - Choose sheets and exact revised sources in a [local discipline handoff](COORDINATION-HANDOFF.md).
 - Open the current and prior saved frames in [coordination playback](COORDINATION-PLAYBACK.md).
-- See sheet **Q-208** in Showcase. Ask `bim_script_reference` for `coordination-review`,
+- See sheet **Q-208** in Showcase. Ask `bim_script_reference` for `coordination-issue-exchange`, `coordination-review`,
   `documents.reviewDrawingBasis`, or `documents.reviewDrawingChange` to try
   the script side. Those helpers report on supplied evidence. They do not
   substitute for the host's approval, file access or publication controls.

@@ -2,6 +2,7 @@
 import { mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { PDFDocument } from "pdf-lib";
 import {
   acceptDrawingCoordinates, asElementId, asRevision, coordinationElementInput, DEFAULT_SETTINGS, drawingSiteAlignment,
   intakeDrawing, planCommit, siteOf, withUpgradePolicy, type Command, type DrawingCoordinateSetup, type ModelState,
@@ -57,16 +58,37 @@ test("local CLI persists exact review, native replacement and accepted-only sche
       await Promise.all([writeFile(raw, input), put(pin, receipt), put(coordinates, acceptDrawingCoordinates(receipt, setup, "reviewer"))]);
       return ["--receipt", pin, "--coordinates", coordinates, "--bytes", raw];
     }
+    async function matchingPdf(revision: string, offset: number) {
+      const doc = await PDFDocument.create();
+      doc.addPage([1100, 1100]);
+      const page = doc.addPage([1100, 1100]);
+      page.drawLine({ start: { x: 0, y: offset }, end: { x: 1000, y: offset } });
+      const bytes = await doc.save();
+      const receipt = await intakeDrawing({ source: { ...source, format: "pdf", revision }, bytes, page: 2,
+        async readPdfPage(pinnedBytes, pinnedPage) {
+          expect(pinnedPage).toBe(2);
+          expect(await PDFDocument.load(pinnedBytes).then((pdf) => pdf.getPageCount())).toBe(2);
+          return [[0, offset, 1000, offset]];
+        } }, { async savePinnedDrawing() {} });
+      const store = file(`pinned-${revision}.json`);
+      const coords = file(`pdf-setup-${revision}.json`);
+      await put(store, { receipt, bytes: Buffer.from(bytes).toString("base64"), references: [] });
+      await put(coords, acceptDrawingCoordinates(receipt, { ...setup, sourceUnit: "pdf-point", realPerPaper: 72 / 25.4 }, "reviewer"));
+      return ["--pdf-drawing", store, "--pdf-coordinates", coords];
+    }
     const first = await drawing("01", 0);
     const second = await drawing("02", 40);
+    const pdfFirst = await matchingPdf("01", 0);
+    const pdfSecond = await matchingPdf("02", 40);
     const targets = file("targets.json");
     await put(targets, [{ elementId: "wall", role: "structural", envelope: { min: point(100, 30, -1), max: point(800, 50, 300) } }]);
 
     async function run(action: string, ...args: string[]) {
       const out: string[] = [], err: string[] = [];
-      const code = await runCadCoordinationCommand([action, project, ...args, "--json"], {
+      const code = await runCadCoordinationCommand([action, ...(action === "issue-response" ? args : [project, ...args]), "--json"], {
         async readFileIfExists(f) { try { return await readFile(f); } catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return null; throw error; } },
         async writeFile(f, contents) { const tempFile = file(`atomic-${++writeId}`); await writeFile(tempFile, contents, { flag: "wx" }); await rename(tempFile, f); },
+        async writeNewFile(f, contents) { await writeFile(f, contents, { flag: "wx" }); },
         stdout: (value) => out.push(value), stderr: (value) => err.push(value), now: () => at,
       });
       return { code, value: out[0] ? JSON.parse(out[0]) : null, err: err.join("\n") };
@@ -78,7 +100,7 @@ test("local CLI persists exact review, native replacement and accepted-only sche
     }
 
     expect(await run("init", "--model", plain, ...first.slice(0, -1), second.at(-1)!, "--underlay", "before")).toMatchObject({ code: 1, err: expect.stringContaining("original drawing bytes") });
-    const initial = await ok("init", "--model", plain, ...first, "--underlay", "before");
+    const initial = await ok("init", "--model", plain, ...first, ...pdfFirst, "--underlay", "before", "--pdf-underlay", "pdf-before");
     expect(await text(plain)).toBe(original);
     const baseline = (await saved()).model as ModelState;
     expect(baseline.elements.before).toMatchObject({ kind: "drawing_underlay", source: { ref: `${initial.pin.receiptId}/${initial.pin.coordinateSetupId}` } });
@@ -95,7 +117,7 @@ test("local CLI persists exact review, native replacement and accepted-only sche
     const accepted = await ok("decide", "--id", "sleeve", "--basis", tracked.basisId, "--version", String(tracked.version), "--decision", "accepted", "--by", "reviewer", "--note", "Accepted existing opening.");
     expect((await ok("schedule")).rows[0]).toMatchObject({ mark: "O-01", ownerId: "casey", location: { atMm: { x: 220 } } });
 
-    const preview = await ok("review", ...second, "--grid-mm", "0.001", "--targets", targets);
+    const preview = await ok("review", ...second, ...pdfSecond, "--grid-mm", "0.001", "--targets", targets);
     expect(preview).toMatchObject({ applied: false, review: { changes: [{ kind: "moved", impacts: [{ ref: { elementId: "wall" }, reasons: ["intersects_after"] }] }] },
       registerImpact: { scheduleWouldExclude: [{ id: "sleeve", openingMark: "O-01", current: "accepted", afterReplacement: "stale" }] } });
     expect((await ok("status")).pendingRegisterImpact).toEqual(preview.registerImpact);
@@ -124,15 +146,15 @@ test("local CLI persists exact review, native replacement and accepted-only sche
     expect((await ok("schedule")).rows).toEqual([]);
     expect(await ok("status")).toMatchObject({ pendingStale: true, items: [{ basis: { ownerId: "casey", origin: { changeId: "frame-shift" } }, standing: { status: "stale", problems: [{ reason: "changed" }] } }] });
     expect(await run("replace", "--accept", preview.approvalId, "--by", "reviewer", "--note", "Reviewed.", "--underlay", "after")).toMatchObject({ code: 1, err: expect.stringContaining("model changed after this review") });
-    const beforeNewItem = await ok("review", ...second, "--grid-mm", "0.001", "--targets", targets);
+    const beforeNewItem = await ok("review", ...second, ...pdfSecond, "--grid-mm", "0.001", "--targets", targets);
     const priorDraft = opening(moved, initial.pin, 220);
     await put(itemFile, { ...priorDraft, id: "another-opening", opening: { ...priorDraft.opening, mark: "O-02" } });
     await ok("track", "--item", itemFile);
     expect(await run("replace", "--accept", beforeNewItem.approvalId, "--by", "reviewer", "--note", "Reviewed.", "--underlay", "after")).toMatchObject({
       code: 1, err: expect.stringContaining("coordination register changed after this review"),
     });
-    const verified = await ok("review", ...second, "--grid-mm", "0.001", "--targets", targets);
-    const landed = await ok("replace", "--accept", verified.approvalId, "--by", "reviewer", "--note", "Reviewed the new underlay.", "--underlay", "after");
+    const verified = await ok("review", ...second, ...pdfSecond, "--grid-mm", "0.001", "--targets", targets);
+    const landed = await ok("replace", "--accept", verified.approvalId, "--by", "reviewer", "--note", "Reviewed the new underlay.", "--underlay", "after", "--pdf-underlay", "pdf-after");
     expect(landed).toMatchObject({ applied: true, revision: Number(moved.revision) + 1, previousUnderlay: "before" });
     const store = await saved();
     expect(store.model.elements.before).toMatchObject({ hidden: true });
@@ -153,6 +175,54 @@ test("local CLI persists exact review, native replacement and accepted-only sche
     const modelExport = file("accepted.model.json");
     await ok("model", "--out", modelExport);
     expect(JSON.parse(await text(modelExport))).toEqual(store.model);
+
+    const pending = opening(store.model, landed.pin, 310);
+    await put(itemFile, { ...pending, id: "sleeve-exchange", title: "Private internal title",
+      inputs: [...pending.inputs, { kind: "drawing", pin: landed.pdf }], opening: { ...pending.opening, mark: "EX-17" } });
+    const item = await ok("track", "--item", itemFile);
+    const selection = file("selection.json");
+    const packetPath = file("sleeve-exchange.packet.json");
+    const responseDraft = file("reply.json");
+    const responsePath = file("sleeve-exchange.response.json");
+    const publicWords = { publicTitle: "Please review EX-17", publicNote: "Review this exact host and underlay.", preparedBy: "Example Coordinator", preparedAt: at };
+    await put(selection, { ...publicWords, evidenceIndices: [0, 2],
+      view: { kind: "camera", eyeMm: point(210, 210, 200), targetMm: point(310, 40, 100), up: point(0, 0, 1) } });
+    const packet = await ok("issue-packet", "--id", "sleeve-exchange", "--spec", selection, "--out", packetPath);
+    expect(packet).toMatchObject({ item: { id: "sleeve-exchange", basis: item.basisId, version: 0, status: "open" },
+      evidence: [expect.objectContaining({ pin: landed.pin }), expect.objectContaining({ elementId: "wall" })] });
+    expect(await text(packetPath)).not.toMatch(/Private internal title|Accepted revised position|EX-17.*diameterMm/);
+    const archived = await text(project);
+    expect(await run("issue-packet", "--id", "sleeve-exchange", "--spec", selection, "--out", packetPath)).toMatchObject({ code: 1, err: expect.stringContaining("already exists") });
+    expect(await text(project)).toBe(archived);
+    const pageSelection = file("page-selection.json");
+    const pagePacket = file("ex17.page.json");
+    const pageView = { kind: "page", evidenceIndex: 0, u: 0.3, v: 0.4 };
+    await put(pageSelection, { ...publicWords, evidenceIndices: [1], view: { ...pageView, page: 1 } });
+    expect(await run("issue-packet", "--id", "sleeve-exchange", "--spec", pageSelection, "--out", pagePacket))
+      .toMatchObject({ code: 1, err: expect.stringContaining("exact page pinned") });
+    expect(await text(project)).toBe(archived);
+    await put(pageSelection, { ...publicWords, evidenceIndices: [1], view: { ...pageView, page: 2 } });
+    expect(await ok("issue-packet", "--id", "sleeve-exchange", "--spec", pageSelection, "--out", pagePacket))
+      .toMatchObject({ item: { id: item.basis.id, basis: item.basisId }, view: { page: 2 }, evidence: [{ pin: landed.pdf }] });
+    const archivedBoth = await text(project);
+    await put(responseDraft, { responseId: "synthetic-1", assertedResponder: "Example Reviewer", respondedAt: at,
+      disposition: "proposed_resolution", publicMessage: "Position suggested. Local decision still required." });
+    await ok("issue-response", packetPath, "--spec", responseDraft, "--out", responsePath);
+    expect(await text(project)).toBe(archivedBoth);
+    expect(await ok("issue-receive", "--response", responsePath)).toMatchObject({ status: "recorded", freshness: "current_basis", itemId: "sleeve-exchange" });
+    const received = await text(project);
+    expect(await ok("issue-receive", "--response", responsePath)).toMatchObject({ status: "already_recorded" });
+    expect(await text(project)).toBe(received);
+    const receivedStatus = await ok("status");
+    expect(receivedStatus.issueExchange.responses).toHaveLength(1);
+    expect(receivedStatus.issueExchange.responseStanding).toMatchObject([{ itemId: "sleeve-exchange", freshness: "current_basis" }]);
+    expect(receivedStatus.items.filter((row: typeof item) => row.basis.id === "sleeve-exchange")).toEqual([{ ...item, standing: { status: "open", problems: [] } }]);
+    expect((await ok("schedule")).rows.map((row: { mark: string }) => row.mark)).toEqual(["O-01"]);
+    expect((await saved()).model).toEqual(store.model);
+    await writeFile(modelUpdate, modelFileText(edit(store.model, { type: "move_elements", ids: ["wall"], delta: { x: 25, y: 0 } })));
+    await ok("refresh", "--model", modelUpdate);
+    expect((await ok("status")).issueExchange.responseStanding).toMatchObject([{ itemId: "sleeve-exchange", freshness: "prior_or_stale_basis" }]);
+    expect((await ok("schedule")).rows).toEqual([]);
     expect(await text(plain)).toBe(original);
   } finally {
     if (path.dirname(dir) === temp && path.basename(dir).startsWith("mutiny-cad-coord-")) await rm(dir, { recursive: true, force: true });

@@ -1556,6 +1556,20 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
     topics: ["coordination", "openings", "schedule", "stale dependencies"],
   },
   {
+    name: "documents.coordinationIssuePacket",
+    summary: "Preview a scoped issue packet with exact selected references, current standing, owner, and one camera or cited PDF page. It does not publish or edit.",
+    signature: "coordinationIssuePacket(input: { readonly item: unknown; readonly current: readonly unknown[]; readonly selection: unknown } | { readonly example: 'synthetic-sleeve' }): { readonly sha256: string; readonly publicTitle: string; readonly publicNote: string; readonly item: { readonly id: string; readonly status: 'open' | 'stale' | 'accepted' | 'rejected' }; readonly evidence: readonly object[] }",
+    example: KIT_EXAMPLE_SOURCES["coordination-issue-exchange"]!,
+    topics: ["coordination", "issue exchange", "camera", "page", "opening", "evidence"],
+  },
+  {
+    name: "documents.coordinationIssueResponse",
+    summary: "Prepare a reply linked to an exact coordination issue packet. A proposed resolution does not approve any opening.",
+    signature: "coordinationIssueResponse(packet: unknown, draft: { readonly responseId: string; readonly assertedResponder: string; readonly respondedAt: string; readonly disposition: 'acknowledged' | 'needs_changes' | 'proposed_resolution'; readonly publicMessage: string }): object",
+    example: KIT_EXAMPLE_SOURCES["coordination-issue-exchange"]!,
+    topics: ["coordination", "issue exchange", "response", "opening", "schedule"],
+  },
+  {
     name: "documents.coordinationRegisterImpact",
     summary: "Preview proposed source evidence against a coordination register. Reports affected findings and accepted opening rows that would leave the schedule. The current report and decisions remain unchanged.",
     signature: "coordinationRegisterImpact(register: readonly unknown[], current: readonly unknown[], proposed: readonly unknown[]): { readonly affected: readonly object[]; readonly scheduleWouldExclude: readonly object[] }",
