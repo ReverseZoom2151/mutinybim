@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
-  acceptedCoordinationOpenings, buildSourceReconciliation, copyCoordinationSourceRef, previewCoordinationRegisterImpact, reviewAlignedDrawingRevisions, reviewDrawingCoordinates,
+  acceptedCoordinationOpenings, buildSourceReconciliation, copyCoordinationSourceRef, dxfProposalPreviewSvg, previewCoordinationRegisterImpact, previewDxfProposal,
+  reviewAlignedDrawingRevisions, reviewDrawingCoordinates, reviewDxfProposalAdoption,
   type AlignedDrawingReviewInput, type ClarificationDecision, type ClarificationRound, type CoordinationInput, type CoordinationRegisterItem,
-  type CoordinationSource, type CoordinationSourceRef, type DrawingCoordinateSetup, type DrawingImpactTarget, type DrawingIntakeReceipt,
+  type CoordinationSource, type CoordinationSourceRef, type DrawingCoordinateSetup, type DrawingImpactTarget, type DrawingIntakeReceipt, type DxfProposalDraft,
 } from "@permitzip/bim-kernel";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { onWorking } from "./working";
@@ -15,6 +16,17 @@ export const coordination = {
 
   reviewDrawingChange(before: AlignedDrawingReviewInput, after: AlignedDrawingReviewInput, options: { readonly gridMm: number; readonly targets?: readonly DrawingImpactTarget[] }) {
     return reviewAlignedDrawingRevisions(before, after, options);
+  },
+
+  /** Source-coordinate overlay receipts and SVG, without exporting a file or changing an accepted drawing. */
+  previewDxfProposal(base: AlignedDrawingReviewInput, proposal: DxfProposalDraft) {
+    const { receipt } = previewDxfProposal(structuredClone(base), structuredClone(proposal));
+    return { receipt, svg: dxfProposalPreviewSvg(receipt) };
+  },
+
+  /** Track newly matched geometry in the author's returned drawing, not acceptance. */
+  reviewDxfProposal(base: AlignedDrawingReviewInput, returned: AlignedDrawingReviewInput, proposal: DxfProposalDraft, approvalId: string) {
+    return reviewDxfProposalAdoption(structuredClone(base), structuredClone(returned), structuredClone(proposal), approvalId);
   },
 
   coordinatedOpenings(register: readonly CoordinationRegisterItem[], current: readonly CoordinationInput[]) {

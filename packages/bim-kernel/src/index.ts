@@ -154,6 +154,7 @@ export * from "./requirements";
 export * from "./balance";
 export * from "./spaces";
 export * from "./coordination/drawing-intake";
+export * from "./coordination/dxf-proposal";
 export * from "./coordination/coordinate-setup";
 export * from "./coordination/drawing-diff";
 export * from "./coordination/coordination-register";

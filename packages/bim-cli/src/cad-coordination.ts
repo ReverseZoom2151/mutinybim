@@ -2,8 +2,8 @@ import { createHash } from "node:crypto";
 import { resolve } from "node:path";
 import {
   acceptedCoordinationOpenings, asElementId, canonicalJson, commandSchema, coordinationElementInput, coordinationStanding,
-  decideCoordinationItem, drawingBytesMatch, drawingReceiptMatches, planAcceptedDrawingReplacement, planAlignedDrawingUnderlay, previewCoordinationRegisterImpact,
-  planCommit, reopenCoordinationItem, restoreDrawingCoordinates, reviewAlignedDrawingRevisions, trackCoordinationItem, withUpgradePolicy,
+  decideCoordinationItem, drawingBytesMatch, drawingReceiptMatches, dxfProposalPreviewSvg, planAcceptedDrawingReplacement, planAlignedDrawingUnderlay, previewCoordinationRegisterImpact,
+  planCommit, previewDxfProposal, reopenCoordinationItem, restoreDrawingCoordinates, reviewAlignedDrawingRevisions, reviewDxfProposalAdoption, trackCoordinationItem, withUpgradePolicy,
   type AlignedDrawingReviewInput, type CoordinationInput, type CoordinationItemDraft, type CoordinationRegisterItem, type DrawingImpactEnvelope,
   type DrawingImpactTarget, type DrawingIntakeReceipt, type DrawingReplacementState, type DrawingRevisionPin, type DrawingRevisionReview, type ModelState,
 } from "@permitzip/bim-kernel";
@@ -24,6 +24,9 @@ export const CAD_COORDINATION_USAGE = `mutiny cad coord <action> <project.cad.js
   status                                        detailed register and pending review
   schedule [--out <file.json>]                   only current accepted openings
   model --out <file.model.json>                  export the project's saved model head
+  overlay-preview --proposal <lines.json> [--preview <new.svg>]
+  overlay-export --proposal <lines.json> --accept <overlay-id> --out <new.dxf>
+  overlay-review --proposal <lines.json> --accept <overlay-id> --receipt <file> --coordinates <file> --bytes <returned.dxf>
 
   Use --stored-drawing <drawing-*.json> in place of --receipt and --bytes to read local editor pins.
   For a pair, give --pdf-drawing <stored-pdf.json> and --pdf-coordinates <setup-*.json> on init and review.
@@ -31,7 +34,7 @@ export const CAD_COORDINATION_USAGE = `mutiny cad coord <action> <project.cad.js
   A review saves evidence, not edits. Replace applies the exact reviewed revision to the local project.
   The original model and drawing files are never overwritten.`;
 
-type Io = Pick<MutinyIo, "readFileIfExists" | "writeFile" | "stdout" | "stderr" | "now">;
+type Io = Pick<MutinyIo, "readFileIfExists" | "writeFile" | "writeNewFile" | "stdout" | "stderr" | "now">;
 type Json = Record<string, unknown>;
 type TargetSpec = { readonly elementId: string; readonly role: DrawingImpactTarget["role"]; readonly envelope?: DrawingImpactEnvelope; readonly drawingFeatureIds?: readonly string[] };
 
@@ -73,6 +76,9 @@ const flags = {
   decide: ["id", "basis", "version", "decision", "by", "note"],
   reopen: ["id", "basis", "version", "item", "by", "note"],
   status: [], schedule: ["out"], model: ["out"],
+  "overlay-preview": ["proposal", "preview"],
+  "overlay-export": ["proposal", "accept", "out"],
+  "overlay-review": ["proposal", "accept", "receipt", "coordinates", "bytes", "stored-drawing"],
 } as const;
 type Action = keyof typeof flags;
 
@@ -339,7 +345,36 @@ export async function runCadCoordinationCommand(args: readonly string[], io: Io)
       await io.writeFile(path, encode(text));
     }
 
+    async function newOverlayFile(path: string, content: string, suffix: string): Promise<void> {
+      if (!path.toLowerCase().endsWith(suffix)) throw new Error(`Name a new ${suffix} file for the overlay.`);
+      if (!io.writeNewFile) throw new Error("This local host cannot safely create new overlay files. Use the Mutiny CLI.");
+      if (await readText(io, file) !== stored) throw new Error("The coordination project changed while working. Reopen it and try again.");
+      await io.writeNewFile(path, encode(content));
+    }
+
     switch (action) {
+      case "overlay-preview": {
+        assertActiveUnderlay(project);
+        const { receipt } = previewDxfProposal(project.active, await readJson(io, get("proposal")));
+        const target = optional("preview");
+        if (target) await newOverlayFile(target, dxfProposalPreviewSvg(receipt), ".svg");
+        return out({ ...receipt, preview: target ?? null, applied: false }, `Review ${receipt.lines.length} separate proposals against revision ${receipt.source.revision}. Export approval ID: ${receipt.approvalId}`);
+      }
+      case "overlay-export": {
+        assertActiveUnderlay(project);
+        const { receipt, dxf } = previewDxfProposal(project.active, await readJson(io, get("proposal")));
+        if (get("accept") !== receipt.approvalId) throw new Error("The reviewed overlay changed. Preview the selected proposals again before export.");
+        const target = get("out");
+        await newOverlayFile(target, dxf, ".dxf");
+        return out({ ...receipt, file: target, applied: false }, `Wrote ${target} on the separate ${receipt.layer} layer. Nothing in the model or source drawing changed.`);
+      }
+      case "overlay-review": {
+        assertActiveUnderlay(project);
+        const draft = await readJson(io, get("proposal"));
+        const next = await readAligned(io, get, optional);
+        const result = reviewDxfProposalAdoption(project.active, next, draft, get("accept"));
+        return out(result, result.rows.map((row) => `${row.id}: ${row.status}`).join("\n"));
+      }
       case "review": {
         const next = await readAligned(io, get, optional);
         const matchingPdf = await readMatchingPdf(io, get, optional, next);

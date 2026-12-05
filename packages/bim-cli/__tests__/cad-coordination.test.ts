@@ -67,6 +67,7 @@ test("local CLI persists exact review, native replacement and accepted-only sche
       const code = await runCadCoordinationCommand([action, project, ...args, "--json"], {
         async readFileIfExists(f) { try { return await readFile(f); } catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return null; throw error; } },
         async writeFile(f, contents) { const tempFile = file(`atomic-${++writeId}`); await writeFile(tempFile, contents, { flag: "wx" }); await rename(tempFile, f); },
+        async writeNewFile(f, contents) { await writeFile(f, contents, { flag: "wx" }); },
         stdout: (value) => out.push(value), stderr: (value) => err.push(value), now: () => at,
       });
       return { code, value: out[0] ? JSON.parse(out[0]) : null, err: err.join("\n") };
@@ -94,6 +95,30 @@ test("local CLI persists exact review, native replacement and accepted-only sche
     expect((await ok("schedule")).rows).toEqual([]);
     const accepted = await ok("decide", "--id", "sleeve", "--basis", tracked.basisId, "--version", String(tracked.version), "--decision", "accepted", "--by", "reviewer", "--note", "Accepted existing opening.");
     expect((await ok("schedule")).rows[0]).toMatchObject({ mark: "O-01", ownerId: "casey", location: { atMm: { x: 220 } } });
+
+    const snapshot = await text(project), sourceBefore = await readFile(first.at(-1)!);
+    const proposalFile = file("proposal.json"), proposalPreview = file("proposal.svg"), overlay = file("proposal.dxf");
+    const draft = { toleranceMm: 0.1, lines: [{ id: "offset-a8", targetLayer: "FRAMING", startMm: point(0, 40), endMm: point(1000, 40) }] };
+    await put(proposalFile, draft);
+    const offered = await ok("overlay-preview", "--proposal", proposalFile, "--preview", proposalPreview);
+    expect(await text(proposalPreview)).toContain('x1="0" y1="-40"');
+    const options = ["--proposal", proposalFile, "--accept", offered.approvalId];
+    await put(proposalFile, { ...draft, toleranceMm: 0.2 });
+    expect(await run("overlay-export", ...options, "--out", overlay)).toMatchObject({ code: 1, err: expect.stringContaining("reviewed overlay changed") });
+    await put(proposalFile, draft);
+    expect(await run("overlay-export", ...options, "--out", first.at(-1)!)).toMatchObject({ code: 1 });
+    const exported = await ok("overlay-export", ...options, "--out", overlay);
+    expect(exported).toMatchObject({ dxfSha256: offered.dxfSha256, layer: "MUTINY-PROPOSED", applied: false });
+    const repin = await intakeDrawing({ source, bytes: await readFile(overlay) }, { async savePinnedDrawing() {} });
+    expect(repin.features[0]).toMatchObject({ layer: "MUTINY-PROPOSED", points: [point(0, 40), point(1000, 40)] });
+    expect(await run("overlay-export", ...options, "--out", overlay)).toMatchObject({ code: 1 });
+    const editedReturn = file("edited-return.dxf");
+    await writeFile(editedReturn, bytes(41));
+    expect(await run("overlay-review", ...options, ...second.slice(0, -1), editedReturn))
+      .toMatchObject({ code: 1, err: expect.stringContaining("original drawing bytes") });
+    expect(await ok("overlay-review", ...options, ...second)).toMatchObject({ rows: [{ id: "offset-a8", status: "matched-in-return" }], applied: false });
+    expect(await readFile(first.at(-1)!)).toEqual(sourceBefore);
+    expect(await text(project)).toBe(snapshot);
 
     const preview = await ok("review", ...second, "--grid-mm", "0.001", "--targets", targets);
     expect(preview).toMatchObject({ applied: false, review: { changes: [{ kind: "moved", impacts: [{ ref: { elementId: "wall" }, reasons: ["intersects_after"] }] }] },

@@ -82,6 +82,11 @@ export interface PinnedDrawingStorage {
 type FeatureInput = Omit<PinnedDrawingFeature, "id">;
 interface Pair { readonly code: number; readonly value: string }
 const DXF_UNITS: Readonly<Partial<Record<number, DrawingSourceUnit>>> = { 1: "in", 2: "ft", 3: "mi", 4: "mm", 5: "cm", 6: "m", 7: "km", 10: "yd", 21: "ftUS" };
+/** Use the same recognised unit declarations when writing coordinate-preserving linework. */
+export function drawingDxfUnitCode(unit: DrawingSourceUnit): number | undefined {
+  const found = Object.entries(DXF_UNITS).find(([, candidate]) => unit === candidate);
+  return found === undefined ? undefined : Number(found[0]);
+}
 const byText = (a: string, b: string): number => a < b ? -1 : a > b ? 1 : 0;
 const digestOf = (value: string | Uint8Array): Digest => `sha256:${sha256HexOf(value)}`;
 const refKey = (value: string): string => value.trim().replace(/\\/g, "/").replace(/^\.\//, "").toLowerCase();

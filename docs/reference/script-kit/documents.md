@@ -72,6 +72,8 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`documents.exportModel`](#documentsexportmodel): Queues a high-detail 3D or BIM file export (`glb` glTF 2.0 binary with PBR materials, `obj` Wavefront OBJ, `stl` Binary STL, `ifc`, or any add-on export target) for the whole model, a single level (by id or name), or specific elements/parts/part types (by id or mark).
 - [`documents.reviewDrawingBasis`](#documentsreviewdrawingbasis): Review shared-coordinate control residuals for one exact drawing receipt.
 - [`documents.reviewDrawingChange`](#documentsreviewdrawingchange): Compare two exact aligned drawing inputs and report changed vectors, affected native references and coverage.
+- [`documents.previewDxfProposal`](#documentspreviewdxfproposal): Preview selected straight model-space lines as an overlay in the accepted DXF's coordinates.
+- [`documents.reviewDxfProposal`](#documentsreviewdxfproposal): Find uniquely new, same-layer geometry in an author's returned DXF.
 - [`documents.coordinatedOpenings`](#documentscoordinatedopenings): Reports current accepted openings from a supplied coordination register and its current exact inputs.
 - [`documents.coordinationRegisterImpact`](#documentscoordinationregisterimpact): Preview proposed source evidence against a coordination register.
 - [`documents.handoffScope`](#documentshandoffscope): Proposes exact sheet ids and source revision pins for a discipline-targeted package.
@@ -1970,6 +1972,63 @@ export default defineScript({
     const pair = JSON.parse("null");
     ctx.report("Drawing changes", pair ? documents.reviewDrawingChange(pair.before, pair.after, { gridMm: 0.1 }) : { status: "needs input" });
     ctx.label("Inspect drawing changes without applying a replacement");
+  },
+});
+```
+
+</details>
+
+## documents.previewDxfProposal
+
+Preview selected straight model-space lines as an overlay in the accepted DXF's coordinates. The receipt pins the source, transformation and output. This helper writes no file.
+
+```ts
+previewDxfProposal(base: unknown, proposal: { toleranceMm: number; lines: readonly { id: string; targetLayer: string; startMm: { x: number; y: number; z: number }; endMm: { x: number; y: number; z: number } }[] }): { readonly receipt: { readonly approvalId: string; readonly source: object; readonly layer: string; readonly dxfSha256: string }; readonly svg: string }
+```
+
+Topics: cad, dxf, change overlay, coordinates, staged edit, author return
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    // Supply the exact { receipt, coordinates } from the local CAD intake.
+    const base = JSON.parse("null");
+    const selected = { toleranceMm: 0.1, lines: [{ id: "opening-edge", targetLayer: "A-WALL", startMm: { x: 1000, y: 2000, z: 0 }, endMm: { x: 1800, y: 2000, z: 0 } }] };
+    ctx.report("Separate overlay review", base ? documents.previewDxfProposal(base, selected).receipt : { status: "needs accepted DXF" });
+  },
+});
+```
+
+</details>
+
+## documents.reviewDxfProposal
+
+Find uniquely new, same-layer geometry in an author's returned DXF. Existing segments, duplicates and lines left on the separate overlay layer are not adoption. No model or source changes.
+
+```ts
+reviewDxfProposal(base: unknown, returned: unknown, proposal: { toleranceMm: number; lines: readonly { id: string; targetLayer: string; startMm: { x: number; y: number; z: number }; endMm: { x: number; y: number; z: number } }[] }, approvalId: string): { readonly rows: readonly { readonly id: string; readonly status: string }[]; readonly coverage: object; readonly warnings: readonly string[]; readonly applied: false }
+```
+
+Topics: cad, dxf, revision, overlay adoption, drawing evidence
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    // Supply accepted original and returned { receipt, coordinates } inputs and the previewed lines/ID.
+    const inputs = JSON.parse("null");
+    ctx.report("Returned drawing matches", inputs ? documents.reviewDxfProposal(inputs.base, inputs.returned, inputs.proposal, inputs.approvalId) : { status: "needs both accepted DXFs" });
   },
 });
 ```
