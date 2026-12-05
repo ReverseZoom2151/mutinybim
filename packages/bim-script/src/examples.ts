@@ -22,6 +22,12 @@ export const KIT_EXAMPLES_PATH = "packages/bim-script/examples";
 
 const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
+    name: "review-assignments",
+    title: "Named review assignments and responses",
+    builds: "Shows how a revised file keeps its named reviewer without inheriting an earlier decision.",
+    topics: ["review assignments", "reviewer", "updated file", "receipt", "decision"],
+  },
+  {
     name: "deliverable-matrix",
     title: "Declared deliverables by phase and discipline",
     builds: "Expands a permit template into expected sheets, calculations, reports and editable files, then lays out a synthetic review sheet. Exact receipts, a scoped waiver and matching review evidence stay distinct. Nothing is issued.",

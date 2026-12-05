@@ -10,6 +10,7 @@ import {
   boxAroundAabb,
   boxForRegion,
   buildDeliverableMatrix,
+  buildReviewAssignments,
   buildSheetSceneFor,
   buildViewScene,
   builtinFormTemplate,
@@ -78,6 +79,9 @@ import {
   type ProfileSeries,
   type ProfileStructureMarker,
   type ProfileViewSpec,
+  type ReviewAssignment,
+  type ReviewAssignmentEvidence,
+  type ReviewAssignmentsReport,
   type ScheduleColumnDef,
   type ScheduleDefinition,
   type ScheduleDefinitionV2,
@@ -104,6 +108,8 @@ import {
 } from "@permitzip/bim-kernel";
 export type { DeliverableArtifact, DeliverableEvidence, DeliverableKind, DeliverableMatrix, DeliverableReceipt, DeliverableRequirement,
   DeliverableReview, DeliverableRow, DeliverableScope, DeliverableStatus, DeliverableTarget, DeliverableTemplate, IssuedDeliverableSheetManifest } from "@permitzip/bim-kernel";
+export type { ReviewAssignment, ReviewAssignmentEvidence, ReviewAssignmentRow, ReviewAssignmentsReport, ReviewChoice,
+  ReviewEvidenceArrival, ReviewReceiptReason, ReviewResponseEvidence, ReviewResponseReceipt } from "@permitzip/bim-kernel";
 import { openSchedule, scheduleV1ToV2, ScheduleDefinitionError, type ColumnValues, type RowSet } from "@permitzip/bim-kernel/schedules";
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
@@ -1312,6 +1318,14 @@ export const documents = {
   /** Show the declared checklist, not a permission to issue. Scripts cannot supply verified approvals. */
   deliverableMatrix(ctx: ScriptContext, template: DeliverableTemplate, evidence: DeliverableEvidence = {}): DeliverableMatrix {
     return onWorking(ctx, "documents.deliverableMatrix", (model) => buildDeliverableMatrix(model, template, evidence));
+  },
+
+  /** Show recorded responses and stale evidence without granting review, signature or publication authority. */
+  reviewAssignments(ctx: ScriptContext, args: { readonly template: DeliverableTemplate; readonly assignments: readonly ReviewAssignment[];
+    readonly deliveries?: DeliverableEvidence; readonly evidence?: ReviewAssignmentEvidence }): ReviewAssignmentsReport {
+    return onWorking(ctx, "documents.reviewAssignments", (model) => buildReviewAssignments(
+      buildDeliverableMatrix(model, args.template, args.deliveries), args.assignments, args.evidence,
+    ));
   },
 
   /** Reuse one exact issued sheet in a review matrix without interpreting issue metadata as a signature. */
