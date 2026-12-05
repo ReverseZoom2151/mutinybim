@@ -1181,6 +1181,13 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
     topics: ["switching", "switch leg", "0-10v", "dimmer", "occupancy sensor", "controls", "lighting control", "controlled receptacle", "emergency lighting", "ul 924"],
   },
   {
+    name: "electrical.utilityBoundary",
+    summary: "Review the service demarcation, receiving equipment and optional modeled feeder on a saved model. Keep estimate, utility-issued charge and recorded electrical design separate with saved evidence pins. No design, prices or approval are inferred.",
+    signature: "utilityBoundary(ctx: ScriptContext, input: UtilityBoundarySpec): UtilityBoundaryReport",
+    example: layout(`    const source = { underlayId: "utility-page", digest: "sha256:" + "1".repeat(64), locator: "Page 1, match line" };\n    const report = electrical.utilityBoundary(ctx, { boundary: { identifier: "Service point", endpoint: { partId: "service", connectorId: "line" }, utilitySide: "Review outside route", customerSide: "Review receiving gear", source }, receiving: { partId: "receiving", connectorId: "feeder" } });\n    ctx.report("Utility evidence", report);`, '{ ids: ["utility-page", "service", "receiving"], levels: true }'),
+    topics: ["utility", "electrical", "connection", "demarcation", "charge", "receiving equipment"],
+  },
+  {
     name: "electrical.setLuminaireIes",
     summary: "Attaches a built-in IES profile id (troffer_2x4_led, downlight_6_led, linear_pendant_led, exit_combo_wall_pack, exterior_wall_pack_led) or custom IES LM-63 text (optionally saved once in the photometric_profile catalog), plus emergency driver/battery and LLF metadata, to one or more placed luminaires or all instances of a luminaire part type.",
     signature: "setLuminaireIes(ctx: ScriptContext, target: string | PlacedPart | readonly (string | PlacedPart)[], spec: LuminaireIesSpec): void",

@@ -3,6 +3,9 @@ import { measureIn, type Measure } from "@permitzip/bim-units";
 import type { ScriptContext } from "./context";
 import type { PlacedPart } from "./kit-building";
 import { onWorking } from "./working";
+import { utilityBoundary } from "./kit-utility-boundary";
+
+export type { UtilityBoundaryReport, UtilityBoundarySpec } from "./kit-utility-boundary";
 
 /**
  * `electrical`: photometric & emergency egress lighting helpers for scripts.
@@ -260,6 +263,7 @@ function resolveLuminaireIds(
 }
 
 export const electrical = {
+  utilityBoundary,
   /**
    * Attaches a built-in IES profile id or custom IES LM-63 text (optionally saved as a
    * deduplicated model `photometric_profile` catalog entry) and emergency/LLF metadata to

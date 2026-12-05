@@ -758,6 +758,35 @@ export function searchReference(query: string, limit = 8): readonly ReferenceHit
 /** Shared types the kit's signatures use. Generated from the commands where a command defines them. */
 const KIT_PRELUDE = `/** A quantity with its kind; build one with units.* (stored in SI). */
 export interface Measure { readonly kind: string; readonly value: number }
+export interface HandoffSnapshot { readonly modelId: string; readonly revision: number }
+export interface HandoffSourcePin { readonly underlayId: string; readonly digest: string; readonly locator: string }
+export interface HandoffSourceReceipt extends HandoffSourcePin { readonly status: "pinned" | "stale" | "missing" | "unverified"; readonly page?: number }
+export interface HandoffValue<K extends string = string> { readonly kind: K; readonly value: number; readonly unit: string }
+type UtilityElectricalEndpoint = { readonly partId: string; readonly connectorId: string };
+type UtilityMoney = { readonly minor: number; readonly currency: string };
+type UtilityMoneyEvidence = { readonly amount: UtilityMoney; readonly reference: string; readonly source: HandoffSourcePin };
+type UtilityMoneyReceipt = { readonly amount: UtilityMoney | null; readonly reference: string; readonly source: HandoffSourceReceipt };
+export interface UtilityBoundarySpec {
+  readonly expected?: HandoffSnapshot;
+  readonly boundary: { readonly endpoint: UtilityElectricalEndpoint; readonly identifier: string; readonly utilitySide: string; readonly customerSide: string; readonly source: HandoffSourcePin };
+  readonly receiving: UtilityElectricalEndpoint; readonly feederId?: string; readonly feederSourcePort?: string;
+  readonly estimate?: UtilityMoneyEvidence; readonly utilityIssuedCharge?: UtilityMoneyEvidence & { readonly issuingUtility: string };
+  readonly design?: { readonly authorReference: string; readonly capacity: Measure; readonly voltage: Measure; readonly frequency: Measure; readonly source: HandoffSourcePin };
+  readonly requiredInputs?: readonly { readonly id: string; readonly description: string; readonly source?: HandoffSourcePin }[];
+}
+type UtilityEndpointReceipt = UtilityElectricalEndpoint & { readonly state: "read" | "missing_part" | "missing_connector" | "missing_level";
+  readonly levelId: string | null; readonly placement: { readonly x: HandoffValue<"length">; readonly y: HandoffValue<"length">; readonly z: HandoffValue<"length"> } | null;
+  readonly connectorVoltage: HandoffValue<"voltage"> | null };
+export interface UtilityBoundaryReport {
+  readonly schema: "utility-boundary/1"; readonly purpose: "connection_evidence_only"; readonly snapshot: HandoffSnapshot;
+  readonly boundary: { readonly identifier: string; readonly endpoint: UtilityEndpointReceipt; readonly utilitySide: string; readonly customerSide: string; readonly source: HandoffSourceReceipt };
+  readonly receiving: UtilityEndpointReceipt; readonly modeledFeeder: { readonly id: string; readonly state: "matches" | "not_read" | "different_ends" } | null;
+  readonly estimate: UtilityMoneyReceipt | null; readonly utilityIssuedCharge: (UtilityMoneyReceipt & { readonly issuingUtility: string }) | null;
+  readonly design: { readonly authorReference: string; readonly capacity: HandoffValue<"power_apparent"> | null; readonly voltage: HandoffValue<"voltage"> | null;
+    readonly frequency: HandoffValue<"frequency"> | null; readonly source: HandoffSourceReceipt } | null;
+  readonly requiredInputs: readonly { readonly id: string; readonly description: string; readonly status: "unresolved" | "reference_present"; readonly source: HandoffSourceReceipt | null }[];
+  readonly unresolved: readonly string[];
+}
 export interface PlanPoint { readonly x: Measure; readonly y: Measure }
 export interface FloorRoomCoverageExclusion { readonly roomId: string; readonly code: "missing" | "unsupported" | "open" | "other_level" | "outside"; readonly reason: string }
 export interface FloorRoomCoverageRegion { readonly min: PlanPoint; readonly max: PlanPoint; readonly area: Measure; readonly roomIds: readonly string[] }

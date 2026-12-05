@@ -24,6 +24,13 @@ export const KIT_EXAMPLES_PATH = "packages/bim-script/examples";
 
 const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
+    name: "utility-boundary",
+    title: "Utility boundary",
+    builds: "Keeps modeled equipment, responsibility, outstanding inputs and external cost evidence separate.",
+    fixture: "showcase",
+    topics: ["electrical", "utility", "service", "demarcation", "handoff"],
+  },
+  {
     name: "quantity-handoff",
     title: "Quantity handoff with PDF reference evidence",
     builds: "A model wall, a takeoff schedule and count, length and area from a synthetic calibrated PDF page. The length is reviewed and the other measurements stay pending.",
