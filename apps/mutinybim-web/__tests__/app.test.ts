@@ -84,6 +84,131 @@ afterEach(async () => {
   await rm(dataDir, { recursive: true, force: true });
 });
 
+test("only the verified author can release reviewed determination wording, with authority history across restart", async () => {
+  await start();
+  const ownerEmail = "note-owner@example.test";
+  const editorEmail = "note-editor@example.test";
+  const owner = await signUp(ownerEmail, "Account owner");
+  const editor = await signUp(editorEmail, "Different verified editor");
+  const modelId = await makeModel(owner, "Review decisions");
+  await shareByInvitation(base, dataDir, { owner, recipient: editor, modelId, email: editorEmail, role: "edit" });
+  const author = (await app!.db.userByEmail(ownerEmail))!;
+  const other = (await app!.db.userByEmail(editorEmail))!;
+  const sessions: AgentSession[] = [];
+  const wire: Record<"owner" | "editor", string[]> = { owner: [], editor: [] };
+  async function connect(which: "owner" | "editor") {
+    const [account, cookie] = which === "owner" ? [author, owner] : [other, editor];
+    const session = await AgentSession.open({
+      url: `${base.replace(/^http/, "ws")}/sync`, token: "local", modelId,
+      actor: { id: account.id, kind: "human", name: account.display_name }, timeoutMs: 4000,
+      socketFactory: (url, handles) => {
+        const ws = new WebSocket(url, { headers: { cookie } });
+        ws.on("open", handles.onOpen);
+        ws.on("message", (data) => {
+          const message = data.toString();
+          wire[which].push(message);
+          handles.onMessage(message);
+        });
+        ws.on("close", (_code, reason) => handles.onClose(reason.toString()));
+        ws.on("error", (error) => handles.onClose(error.message));
+        return ws;
+      },
+    });
+    sessions.push(session);
+    return session;
+  }
+  const note = (id: string, privateNote: string) => ({
+    type: "record_determination", determinationId: id, subject: { kind: "model" }, key: id, title: id, value: true,
+    reasoning: "Engineering review",
+    // Neither account can get publishing authority by typing a name here.
+    decidedBy: "Someone else's display name", confidence: "high", publicNote: "Earlier public summary.", privateNote,
+  } as const);
+  const old = note("predates-authorship", "Synthetic older internal detail");
+  const active = note("author-verified-note", "Synthetic internal detail must stay private");
+  const foreign = note("editor-verified-note", "Synthetic note authored by another account");
+  const words = "Reviewed wording suitable for the model audience.";
+  const pagePath = `/models/${modelId}/publish-notes`;
+  const page = (cookie = owner) => fetch(base + pagePath, { headers: { cookie } });
+  async function review(publicNote = words) {
+    const html = await (await page()).text();
+    const digest = html.match(/name="note_id" value="author-verified-note"[^>]*>[^]*?name="note_digest" value="([0-9a-f]{64})"/)?.[1];
+    if (!digest) throw new Error("Missing eligible note and digest");
+    const result = await post(pagePath, { note_id: active.determinationId, note_digest: digest, public_note: publicNote }, owner);
+    expect(result.status).toBe(303);
+    return result.headers.get("location")!;
+  }
+  const answer = (location: string, decision = "approve", cookie = owner) => post(location, { decision }, cookie);
+
+  try {
+    const ownConn = await connect("owner");
+    const otherConn = await connect("editor");
+    const { main } = await app!.models.host(modelId);
+    expect(await main.sequencer.submit({
+      idempotencyKey: "note-predates-authorship", baseRevision: 0, actor: { id: author.id, name: author.display_name, kind: "human" }, command: old,
+    })).toMatchObject({ status: "committed" });
+    expect(await ownConn.edit(active, { idempotencyKey: "first-verified-note" })).toMatchObject({ status: "saved" });
+    expect(await otherConn.edit(foreign, { idempotencyKey: "other-verified-note" })).toMatchObject({ status: "saved" });
+    const kept = await main.sequencer.changesSince(0);
+    expect(kept.find((c) => c.idempotencyKey === "note-predates-authorship")?.privateNoteOrigin).toBeUndefined();
+    expect(kept.find((c) => c.idempotencyKey === "first-verified-note")?.privateNoteOrigin).toMatchObject({ accountId: author.id, ids: [active.determinationId] });
+    expect(kept.find((c) => c.idempotencyKey === "other-verified-note")?.privateNoteOrigin).toMatchObject({ accountId: other.id, ids: [foreign.determinationId] });
+
+    expect((await page(editor)).status).toBe(404);
+    for (const scheme of ["light", "dark"] as const) {
+      await app!.db.setColorScheme(author.id, scheme);
+      const response = await page();
+      expect(response.headers.get("cache-control")).toContain("no-store");
+      const form = await response.text();
+      expect(form).toContain(`data-mutiny-scheme="${scheme}"`);
+      expect(form).toContain(active.privateNote);
+      expect(form).toContain(active.publicNote);
+      expect(form).not.toContain(old.privateNote);
+      expect(form).not.toContain(foreign.privateNote);
+      expect(form).not.toContain("privateNoteOrigin");
+    }
+    await expect((await post(pagePath, { note_id: old.determinationId, note_digest: "0".repeat(64), public_note: words }, owner)).status).toBe(409);
+    expect(await ownConn.edit({
+      type: "publish_private_note", determinationId: active.determinationId, publicNote: words,
+    }, { idempotencyKey: "refused-direct-note-publication" })).toMatchObject({ status: "refused", code: "forbidden" });
+
+    const declined = await review();
+    expect(await (await answer(declined, "decline")).text()).toContain("You declined it");
+    const stale = await review();
+    expect(await ownConn.edit({ type: "create_level", levelId: "fresh-review", name: "Review datum", elevationMm: 3000 }, { idempotencyKey: "advance-note-review" })).toMatchObject({ status: "saved" });
+    expect(await (await answer(stale)).text()).toContain("Nothing changed");
+    const approval = await review();
+    const reviewPage = await (await fetch(base + approval, { headers: { cookie: owner } })).text();
+    expect(reviewPage).toContain(words);
+    expect(reviewPage).not.toContain(active.privateNote);
+    const before = (await app!.models.head(modelId))!;
+    expect(before.elements[active.determinationId]).toMatchObject({ determination: { privateNote: active.privateNote, publicNote: active.publicNote } });
+
+    for (const session of sessions) session.close();
+    await app!.close();
+    app = null;
+    await start();
+    expect((await answer(approval, "approve", editor)).status).toBe(404);
+    const approved = await post(approval, { decision: "approve", public_note: "A different draft supplied with approval." }, owner);
+    expect(await approved.text()).toContain("Published the reviewed wording on Main");
+    const after = await app!.models.head(modelId);
+    expect(after.revision).toBe(before.revision + 1);
+    expect(after.elements[active.determinationId]).toMatchObject({ determination: { publicNote: words, value: true, decidedBy: active.decidedBy } });
+    expect(JSON.stringify(after.elements[active.determinationId])).not.toContain(active.privateNote);
+    expect(after.elements[old.determinationId]).toMatchObject({ determination: { privateNote: old.privateNote } });
+    expect(await (await answer(approval)).text()).toContain("Published the reviewed wording on Main");
+    expect((await app!.models.head(modelId)).revision).toBe(after.revision);
+    const shared = await connect("editor");
+    expect(shared.model().elements[active.determinationId]).toMatchObject({ determination: { publicNote: words } });
+    expect(JSON.stringify(shared.model())).not.toContain(old.privateNote);
+    expect(JSON.stringify(shared.model())).not.toContain(foreign.privateNote);
+    expect(wire.owner.join("\n")).toContain(active.privateNote);
+    expect(wire.owner.join("\n")).not.toContain("privateNoteOrigin");
+    expect(wire.editor.join("\n")).toContain(words);
+    expect(wire.editor.join("\n")).not.toContain(active.privateNote);
+    expect(wire.editor.join("\n")).not.toContain("privateNoteOrigin");
+  } finally { for (const session of sessions) session.close(); }
+}, 60_000);
+
 test("sign up, make a model, and see it listed; signed-out visitors are sent to log in", async () => {
   await start();
   const cookie = await signUp("sam@example.com");

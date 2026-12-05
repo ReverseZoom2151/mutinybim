@@ -2,9 +2,11 @@
 /** All messages here are JSON frames serialized by the model hub. Project at the
  * hosted transport boundary so live state, outcomes, and history use the same
  * note visibility, without changing the state the sequencer decides from. */
-export function withoutInternalNotesOnWire(data: string): string {
-  if (!data.includes('"privateNote"') && !data.includes('\\"privateNote\\"')) return data;
+export function withoutInternalNotesOnWire(data: string, includePrivateNotes = false): string {
+  if (!data.includes('"privateNoteOrigin"') && (includePrivateNotes || (!data.includes('"privateNote"') && !data.includes('\\"privateNote\\"')))) return data;
   return JSON.stringify(JSON.parse(data) as unknown, (field, value: unknown): unknown => {
+    if (field === "privateNoteOrigin") return undefined;
+    if (includePrivateNotes) return value;
     if (field === "privateNote") return undefined;
     if (field !== "authored" || !Array.isArray(value)) return value;
     // Graph changes also carry a canonical record encoded in AuthoredWrite.value.
