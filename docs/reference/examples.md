@@ -4,6 +4,41 @@
 
 Copy and adapt a script to build, export or check a model.
 
+## Electrical load basis
+
+Audits a native receptacle and a separately declared consumer for a saved revision, retaining exclusions and missing utility evidence.
+
+Run it: `npm run example -- electrical-load-basis --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/electrical-load-basis.ts`](../../packages/bim-script/examples/electrical-load-basis.ts).
+
+```ts
+/**
+ * Read-only consumer handoff. Run on the Showcase to read its R-04 receptacle.
+ * The sample source page is deliberately absent. It is not a service calculation.
+ */
+import { defineScript, electrical, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { ids: ["rec-110", "example-load-page"], partTypes: ["builtin:duplex-receptacle@1"] },
+  parameters: {},
+  run(ctx) {
+    const sheet = { underlayId: "example-load-page", digest: "sha256:" + "1".repeat(64), locator: "Consumer schedule, row P-01" };
+    const report = electrical.loadBasis(ctx, {
+      consumers: [
+        { id: "R-04", label: "Showcase wall receptacle", native: { partId: "rec-110", connectorId: "power" } },
+        { id: "P-01", label: "Schematic pump", declared: { source: sheet, facts: {
+          connectedW: units.of("power_real", 2, "kW"), connectedVa: units.of("power_apparent", 2.5, "kVA"),
+          frequency: units.of("frequency", 60, "Hz"), phase: "three_phase", inrush: units.of("current", 18, "A"),
+        } } },
+        { id: "FUTURE", label: "Future process line", exclusion: "Outside the current handoff" },
+      ],
+      onsiteSources: [{ label: "Proposed battery, separate design" }],
+    });
+    ctx.report("Electrical basis and missing inputs", report);
+  },
+});
+```
+
 ## Quantity handoff with PDF reference evidence
 
 A model wall, a takeoff schedule and count, length and area from a synthetic calibrated PDF page. The length is reviewed and the other measurements stay pending.
@@ -2337,7 +2372,7 @@ export default defineScript({
   run(ctx) {
     const l1 = ctx.model.levels()[0]?.id ?? building.level(ctx, { id: "L1", name: "Level 1", elevation: ft(0) });
     const l2 =
-      ctx.model.levels().find((l) => l.name === "Level 2")?.id ??
+      ctx.model.levels().find((l) => l.kind === "level" && l.name === "Level 2")?.id ??
       building.level(ctx, { id: "L2", name: "Level 2", elevation: ft(12) });
 
     // 1. Place a roof that stops 8 ft short of the wall's west end, and bind the wall's top to it.

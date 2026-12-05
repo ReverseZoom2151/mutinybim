@@ -6,6 +6,7 @@ IES LM-63 photometrics, normal illuminance, NFPA 101 / IBC emergency egress chec
 
 Every example below is a complete script that passes the kit's checks; the kit's tests run each one.
 
+- [`electrical.loadBasis`](#electricalloadbasis): Review saved consumer loads with separately typed power, demand, coincidence, inrush, phase and utility evidence.
 - [`electrical.setLuminaireIes`](#electricalsetluminaireies): Attaches a built-in IES profile id (troffer_2x4_led, downlight_6_led, linear_pendant_led, exit_combo_wall_pack, exterior_wall_pack_led) or custom IES LM-63 text (optionally saved once in the photometric_profile catalog), plus emergency driver/battery and LLF metadata, to one or more placed luminaires or all instances of a luminaire part type.
 - [`electrical.runPhotometrics`](#electricalrunphotometrics): Runs point-by-point IES LM-63 normal illuminance, 4-bounce spatially-resolved diffuse patch radiosity, optional CIE daylighting, and ASHRAE 90.1 LPD across active spaces/rooms on the script's live working model.
 - [`electrical.runDaylightAnalysis`](#electricalrundaylightanalysis): Runs a CIE Sky Dome + direct solar beam daylighting and Daylight Factor (DF%) study across active spaces/rooms with 4-bounce diffuse patch radiosity, glazing visible transmittance (T_vis), and 3D wall/ceiling/roof/furniture occlusion (skyModel: "cie_overcast" | "cie_clear" | "cie_intermediate").
@@ -16,6 +17,33 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`electrical.insertDisconnect`](#electricalinsertdisconnect): Places a local NEMA 3R/1 disconnect switch beside an equipment load (NEC 440.14 / 430.102) and re-routes its circuit inline (panel -> disconnect -> equipment) while preserving upstream breaker positions and One-Line topology.
 - [`electrical.removeDisconnect`](#electricalremovedisconnect): Removes an inline local disconnect switch feeding a piece of equipment and restores direct feed from its upstream panel circuit (preserving breaker positions and ratings).
 - [`electrical.setDisconnectRequirement`](#electricalsetdisconnectrequirement): Marks whether a piece of equipment requires a local disconnect switch (set required: false for integral factory disconnects or lockable breakers per NEC 430.102(B) Exception to silence equipment-missing-disconnect warnings).
+
+## electrical.loadBasis
+
+Review saved consumer loads with separately typed power, demand, coincidence, inrush, phase and utility evidence. Does not size or approve service.
+
+```ts
+loadBasis(ctx: ScriptContext, spec: ElectricalLoadBasisSpec): ElectricalLoadBasisReport
+```
+
+Topics: electrical, load basis, consumer inventory, inrush, utility, coincidence
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { ids: ["pump-1"], partTypes: ["*"] },
+  parameters: {},
+  run(ctx) {
+    const basis = electrical.loadBasis(ctx, { consumers: [{ id: "pump-1", label: "Process pump", native: { partId: "pump-1", connectorId: "power" } }, { id: "spare", label: "Future expansion", exclusion: "Separate phase not in this handoff" }], onsiteSources: [{ label: "Generator under separate review" }] });
+    ctx.report("Consumer load basis", basis);
+  },
+});
+```
+
+</details>
 
 ## electrical.setLuminaireIes
 

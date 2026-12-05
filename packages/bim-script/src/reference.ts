@@ -758,6 +758,43 @@ export function searchReference(query: string, limit = 8): readonly ReferenceHit
 /** Shared types the kit's signatures use. Generated from the commands where a command defines them. */
 const KIT_PRELUDE = `/** A quantity with its kind; build one with units.* (stored in SI). */
 export interface Measure { readonly kind: string; readonly value: number }
+export interface HandoffSnapshot { readonly modelId: string; readonly revision: number }
+export interface HandoffSourcePin { readonly underlayId: string; readonly digest: string; readonly locator: string }
+export interface HandoffSourceReceipt extends HandoffSourcePin { readonly status: "pinned" | "stale" | "missing" | "unverified"; readonly page?: number }
+export interface HandoffValue<K extends string = string> { readonly kind: K; readonly value: number; readonly unit: string }
+export interface ElectricalConsumerFacts {
+  readonly connectedW?: Measure; readonly connectedVa?: Measure; readonly frequency?: Measure; readonly demandVa?: Measure;
+  readonly coincidence?: Measure; readonly inrush?: Measure; readonly phase?: "single_phase" | "three_phase" | "dc";
+}
+export interface ElectricalConsumerRow {
+  readonly id: string; readonly label: string; readonly native?: { readonly partId: string; readonly connectorId: string };
+  readonly exclusion?: string; readonly declared?: { readonly source: HandoffSourcePin; readonly facts: ElectricalConsumerFacts };
+}
+export interface ElectricalLoadBasisSpec {
+  readonly expected?: HandoffSnapshot; readonly consumers: readonly ElectricalConsumerRow[];
+  readonly utility?: { readonly availableVa: Measure; readonly source: HandoffSourcePin };
+  readonly projectDemand?: { readonly demandVa: Measure; readonly source: HandoffSourcePin };
+  readonly onsiteSources?: readonly { readonly label: string; readonly source?: HandoffSourcePin }[];
+}
+type ElectricalReportFacts = {
+  readonly connectedW?: HandoffValue<"power_real">; readonly connectedVa?: HandoffValue<"power_apparent">;
+  readonly frequency?: HandoffValue<"frequency">; readonly demandVa?: HandoffValue<"power_apparent">; readonly coincidence?: HandoffValue<"ratio">;
+  readonly inrush?: HandoffValue<"current">; readonly phase?: "single_phase" | "three_phase" | "dc";
+};
+export interface ElectricalLoadBasisReport {
+  readonly schema: "electrical-load-basis/1"; readonly snapshot: HandoffSnapshot;
+  readonly consumers: readonly {
+    readonly id: string; readonly label: string; readonly excluded: string | null;
+    readonly native: { readonly partId: string; readonly connectorId: string; readonly state: "read" | "not_read" | "not_electrical"; readonly voltage?: HandoffValue<"voltage">; readonly poles?: number } | null;
+    readonly source: HandoffSourceReceipt | null; readonly declared: ElectricalReportFacts; readonly modeled: ElectricalReportFacts; readonly unresolved: readonly string[];
+    readonly counted: { readonly connectedW?: HandoffValue<"power_real">; readonly connectedVa?: HandoffValue<"power_apparent"> };
+  }[];
+  readonly connectedSubtotals: { readonly real: HandoffValue<"power_real"> | null; readonly apparent: HandoffValue<"power_apparent"> | null; readonly realRows: number; readonly apparentRows: number; readonly includedRows: number };
+  readonly projectDemand: { readonly value?: HandoffValue<"power_apparent">; readonly source: HandoffSourceReceipt } | null;
+  readonly utility: { readonly reportedCapacity?: HandoffValue<"power_apparent">; readonly source: HandoffSourceReceipt } | null;
+  readonly onsiteSources: readonly { readonly label: string; readonly source: HandoffSourceReceipt | null }[];
+  readonly unresolved: readonly string[]; readonly purpose: "basis_only";
+}
 export interface PlanPoint { readonly x: Measure; readonly y: Measure }
 export interface FloorRoomCoverageExclusion { readonly roomId: string; readonly code: "missing" | "unsupported" | "open" | "other_level" | "outside"; readonly reason: string }
 export interface FloorRoomCoverageRegion { readonly min: PlanPoint; readonly max: PlanPoint; readonly area: Measure; readonly roomIds: readonly string[] }

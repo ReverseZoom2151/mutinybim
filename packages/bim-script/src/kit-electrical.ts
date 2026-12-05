@@ -2,7 +2,9 @@ import { builtinPartType, elementsOfKind, type ModelState, type ParamValue, type
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import type { ScriptContext } from "./context";
 import type { PlacedPart } from "./kit-building";
+import { electricalLoadBasis } from "./kit-electrical-load-basis";
 import { onWorking } from "./working";
+export type { ElectricalConsumerFacts, ElectricalConsumerRow, ElectricalLoadBasisReport, ElectricalLoadBasisSpec } from "./kit-electrical-load-basis";
 
 /**
  * `electrical`: photometric & emergency egress lighting helpers for scripts.
@@ -260,6 +262,7 @@ function resolveLuminaireIds(
 }
 
 export const electrical = {
+  loadBasis: electricalLoadBasis,
   /**
    * Attaches a built-in IES profile id or custom IES LM-63 text (optionally saved as a
    * deduplicated model `photometric_profile` catalog entry) and emergency/LLF metadata to
