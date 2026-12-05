@@ -24,6 +24,12 @@ export const KIT_EXAMPLES_PATH = "packages/bim-script/examples";
 
 const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
+    name: "component-ratings",
+    title: "Component ratings at measured conditions",
+    builds: "Compares tested output and nameplate input from one exact synthetic variant. Carries the conditions and bounds, never promoting a nameplate line into design performance.",
+    topics: ["component", "catalog", "rating", "range", "nameplate", "test conditions"],
+  },
+  {
     name: "quantity-handoff",
     title: "Quantity handoff with PDF reference evidence",
     builds: "A model wall, a takeoff schedule and count, length and area from a synthetic calibrated PDF page. The length is reviewed and the other measurements stay pending.",

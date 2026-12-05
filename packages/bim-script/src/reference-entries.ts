@@ -8,6 +8,8 @@
  * A kit file that adds a function adds its entry here in the same change.
  */
 
+import { KIT_EXAMPLE_SOURCES } from "./examples.generated";
+
 export interface KitEntry {
   /** As a script writes it: `routes.along`, `ctx.edit`, `PartBuilder.box`. */
   readonly name: string;
@@ -91,6 +93,20 @@ export default defineScript({
 `;
 
 export const KIT_ENTRIES: readonly KitEntry[] = [
+  {
+    name: "documents.componentCatalogDigest",
+    summary: "Pin one retained component catalog. Unit kinds, each reported bound and its exact conditions are checked; a digest does not verify certification.",
+    signature: "componentCatalogDigest(catalog: ComponentCatalog): string",
+    topics: ["catalog", "component", "performance", "rating", "source pin"],
+    example: KIT_EXAMPLE_SOURCES["component-ratings"] ?? "",
+  },
+  {
+    name: "documents.reviewComponentRatings",
+    summary: "Compare exactly matching variant and measured conditions. Preserve minimum, typical and maximum and keep nameplate, test and declared design evidence separate. No model edits or suitability conclusion.",
+    signature: "reviewComponentRatings(catalog: PinnedComponentCatalog, request: ComponentRatingQuery): ComponentRatingReview",
+    topics: ["catalog", "component", "performance", "range", "conditions", "design", "nameplate"],
+    example: KIT_EXAMPLE_SOURCES["component-ratings"] ?? "",
+  },
   {
     name: "defineScript",
     summary: "A script: its kind (part, layout or route), what it reads, its typed parameters and its run. The default export of every script.",
