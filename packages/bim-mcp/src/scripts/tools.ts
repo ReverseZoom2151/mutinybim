@@ -440,13 +440,18 @@ async function runScriptFor(helpers: ScriptToolHelpers, extra: unknown, args: { 
     // Parts the script names from the host's library ride in the slice, so the sealed runner can place them (the open server holds none of its own).
     const patterns = script.reads.partTypes ?? [];
     const library = patterns.length > 0 ? libraryPartTypesFor(await (await helpers.library(extra)).partTypes(), patterns) : {};
-    const includePrivateNotes = (await helpers.includePrivateNotes?.(extra, args.project_id)) === true;
     const head = session.model();
+    const mayReadPrivateNotes = () => helpers.includePrivateNotes?.(extra, args.project_id, head.modelId);
+    const includePrivateNotes = (await mayReadPrivateNotes()) === true;
     const readSurfaces = scopedSurfaceReader(helpers, extra, modelArgs, head);
     const slice = await scriptReadSlice(head, (model) =>
       sliceModel(model, script.reads, args.selection ?? [], features, library, { includePrivateNotes }), readSurfaces);
     // Geometry from another area is available for checks. Edits are validated against the original area.
-    return { ...await runOn(helpers, extra, args.project_id, script, values, slice, head, skip), readSurfaces };
+    const result = await runOn(helpers, extra, args.project_id, script, values, slice, head, skip);
+    // The sealed run may outlast its original copy access. Do not return its
+    // report, refusal details or proposed edits when that private scope is gone.
+    if (includePrivateNotes && (await mayReadPrivateNotes()) !== true) throw new ScriptToolRefusal("Access to this model's internal notes changed while the script ran. Run it again with current access.");
+    return { ...result, readSurfaces };
   });
 }
 

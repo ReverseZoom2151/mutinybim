@@ -74,6 +74,11 @@ by address and the person signs in; there is no key to paste.
 - **Rights.** An assistant acts for the person who signed it in: their models
   and the ones shared with them, nothing else. A model shared view-only can
   be read and is refused for every change before the person is asked.
+  The model owner's signed-in assistant can read the owner's already-visible
+  internal notes through a model summary or script for that exact saved model
+  or working copy. This does not grant access to a named copy. A personal or
+  team view/edit grant still cannot reveal internal notes. External model
+  exports do not include them.
 - **Approval.** Every change asks the person: in the assistant's own approval
   box (MCP elicitation) when it has one; otherwise on `/approvals/<id>`
   (an assistant that can open links is asked to show it). The call waits

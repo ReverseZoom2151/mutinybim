@@ -221,9 +221,10 @@ export interface ScriptToolHost {
   /**
    * Host-controlled opt-in: return true only when the host verified the caller
    * (and agent acting on their behalf) is authorized to read org/team-scoped
-   * `privateNote` fields in script slices. Fail-closed: absent or false strips `privateNote`.
+   * `privateNote` fields in script slices from the exact attached model.
+   * Fail-closed: absent or false strips `privateNote`.
    */
-  includePrivateNotes?(extra: unknown, projectId: string): boolean | Promise<boolean>;
+  includePrivateNotes?(extra: unknown, projectId: string, modelId: string): boolean | Promise<boolean>;
   now?(): Date;
 }
 
@@ -245,9 +246,9 @@ export interface ReadExtensions {
   /**
    * Host-controlled opt-in: return true only when the caller (and agent acting on
    * their behalf) is authorized to read org/team-scoped `privateNote` fields in
-   * core read/search tool responses (default `false`, fail-closed).
+   * core read/search tool responses of the exact attached model (default `false`, fail-closed).
    */
-  includePrivateNotes?(extra: unknown, projectId: string): boolean | Promise<boolean>;
+  includePrivateNotes?(extra: unknown, projectId: string, modelId: string): boolean | Promise<boolean>;
 }
 
 /** What the read tools need from a host. */

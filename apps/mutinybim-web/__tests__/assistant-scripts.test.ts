@@ -34,7 +34,8 @@ import WebSocket from "ws";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react/pure";
 import { JSDOM } from "jsdom";
 import { createElement } from "react";
-import { shareByInvitation } from "../__fixtures__/invitation";
+import { confirmAddress, shareByInvitation } from "../__fixtures__/invitation";
+import { seedTeamShare } from "../__fixtures__/team-share";
 import { ApprovalNotices } from "../client/ApprovalNotices";
 import { createApp, type App } from "../src/app";
 import { HOSTED_PROJECT_ID } from "../src/assistant-tools";
@@ -700,9 +701,102 @@ test("an invited reviewer can read the shared change note but not its internal r
     expect(deniedRun.report).toBeUndefined();
     // Sharing never removed the underlying note or the owner's ability to read the model.
     const authorSummary = await call(authorAssistant, "bim_model_summary", target);
-    expect(authorSummary).toMatchObject({ provenance: { entries: [expect.objectContaining({ id: note?.id })] } });
+    expect(authorSummary).toMatchObject({ provenance: { entries: [expect.objectContaining({ id: note?.id, privateNote })] } });
+    const internal = await call(authorAssistant, "bim_run_script", { ...target, script: { source: readSource, reads } });
+    expect(internal).toMatchObject({ status: "reported", report: [{ label: "notes", value: [expect.objectContaining({ id: note?.id, privateNote, publicNote })] }] });
     expect((await app?.models.head(modelId))?.elements[note?.id ?? ""]).toMatchObject({ determination: { privateNote } });
   } finally {
     await Promise.all([authorAssistant.close(), reviewerAssistant?.close()]);
   }
+}, 120_000);
+
+test("only the hosted owner's assistant can read internal notes on an admitted saved copy after restart", async () => {
+  const ownerEmail = "scope-owner@example.test";
+  const memberEmail = "scope-member@example.test";
+  const owner = await signUp(ownerEmail, "Example owner");
+  const member = await signUp(memberEmail, "Example team member");
+  confirmAddress(dataDir, memberEmail);
+  const modelId = await makeModel(owner, "Synthetic note model");
+  const ownerRow = (await app!.db.userByEmail(ownerEmail))!;
+  const memberRow = (await app!.db.userByEmail(memberEmail))!;
+  seedTeamShare(path.join(dataDir, "accounts.sqlite"), { id: "review-team", name: "Named reviewers", ownerId: ownerRow.id, memberId: memberRow.id, modelId, role: "edit" });
+  const ownerAssistant = await connect(await signInAssistant(owner), () => "accept");
+  const memberAssistant = await connect(await signInAssistant(member));
+  const privateNote = "EXAMPLE-NOTE-OWNER-SCOPE: Check this datum before release.";
+  const publicNote = "Example change for review.";
+  const open = (cookie: string, user: { id: string; display_name: string }) => AgentSession.open({
+    url: `${base.replace(/^http/, "ws")}/sync`, token: "local", modelId,
+    actor: { id: user.id, kind: "human", name: user.display_name }, timeoutMs: 4000,
+    socketFactory: (url, handles) => {
+      const ws = new WebSocket(url, { headers: { cookie } });
+      ws.on("open", handles.onOpen);
+      ws.on("message", (data) => handles.onMessage(data.toString()));
+      ws.on("close", (_code, reason) => handles.onClose(reason.toString()));
+      ws.on("error", (error) => handles.onClose(error.message));
+      return ws;
+    },
+  });
+  const reads = { kinds: ["determination"] };
+  const readSource = `import { defineScript } from "@permitzip/bim-script";
+    export default defineScript({ kind: "layout", reads: { kinds: ["determination"] }, parameters: {}, run(ctx) {
+      ctx.report("notes", ctx.decisions.storybook({ key: "script.change_note", includePublicNotes: true, includePrivateNotes: true }).entries);
+    } });`;
+  const summary = (client: Client, target: string) => call(client, "bim_model_summary", { project_id: HOSTED_PROJECT_ID, model_id: target });
+  const read = (client: Client, target: string) => call(client, "bim_run_script", { project_id: HOSTED_PROJECT_ID, model_id: target, script: { source: readSource, reads } });
+  try {
+    const noteSource = LEVEL_SCRIPT("example-datum", "Example datum", 3500)
+      .replace("  run(ctx) {", "  run(ctx) {\n    ctx.note(" + JSON.stringify({ publicNote, privateNote }) + ");");
+    const preview = await call(ownerAssistant, "bim_run_script", { project_id: HOSTED_PROJECT_ID, model_id: modelId, script: { source: noteSource, reads: { levels: true } } });
+    expect(await call(ownerAssistant, "bim_apply_output", (preview.apply_with as { args: Body }).args)).toMatchObject({ status: "saved" });
+    expect((await app!.db.accessTo(memberRow.id, modelId))?.access).toBe("edit");
+    expect(await summary(memberAssistant, modelId)).toMatchObject({ provenance: { entries: [expect.objectContaining({ hasPublicNote: true })] } });
+    expect(JSON.stringify(await summary(memberAssistant, modelId))).not.toContain(privateNote);
+
+    const ownerMain = await open(owner, ownerRow);
+    const memberMain = await open(member, memberRow);
+    let branchId: string;
+    try {
+      const named = await ownerMain.lineageRequest({ type: "lineage_create", name: "Owner review copy", role: "private_option" });
+      if (named.type !== "lineage_saved") throw new Error(JSON.stringify(named));
+      branchId = named.lineage.id;
+      const memberOnly = await memberMain.lineageRequest({ type: "lineage_create", name: "Member review copy", role: "private_option" });
+      if (memberOnly.type !== "lineage_saved") throw new Error(JSON.stringify(memberOnly));
+      const forbidden = await summary(ownerAssistant, `${modelId}~${memberOnly.lineage.id}`);
+      expect(forbidden.provenance).toBeUndefined();
+      expect(JSON.stringify(forbidden)).not.toContain(privateNote);
+    } finally { ownerMain.close(); memberMain.close(); }
+    const copyId = `${modelId}~${branchId}`;
+    const grantPath = `/models/${modelId}/copy-access/${branchId}`;
+    expect((await post(grantPath, { email: memberEmail, copy_access: "edit" }, owner)).status).toBe(303);
+    expect(await read(ownerAssistant, copyId)).toMatchObject({ status: "reported", report: [{ label: "notes", value: [expect.objectContaining({ privateNote, publicNote })] }] });
+    expect(await summary(ownerAssistant, copyId)).toMatchObject({ provenance: { entries: [expect.objectContaining({ privateNote })] } });
+    const masked = await read(memberAssistant, copyId);
+    expect(masked).toMatchObject({ status: "reported", report: [{ label: "notes", value: [expect.objectContaining({ publicNote })] }] });
+    expect(JSON.stringify(masked)).not.toContain(privateNote);
+    const external = await call(ownerAssistant, "bim_run_script", { project_id: HOSTED_PROJECT_ID, model_id: copyId, script: { reads: {}, source: `import { defineScript } from "@permitzip/bim-script";
+      export default defineScript({ kind: "layout", reads: {}, parameters: {}, run(ctx) { ctx.export({ target: "ifc", scope: { kind: "model" }, label: "External copy", fileName: "external-copy.ifc" }); } });` } });
+    expect(external).toMatchObject({ status: "reported", exported_files: [expect.objectContaining({ target: "ifc" })] });
+    const [{ download_url }] = external.exported_files as [{ download_url: string }];
+    const file = await fetch(download_url, { headers: { cookie: owner } });
+    expect(file.status).toBe(200);
+    expect(await file.text()).not.toContain(privateNote);
+
+    expect((await post(grantPath, { recipient: memberRow.id, copy_access: "remove" }, owner)).status).toBe(303);
+    const removed = await read(memberAssistant, copyId);
+    expect(removed.report).toBeUndefined();
+    expect(JSON.stringify(removed)).not.toContain(privateNote);
+    await app!.close();
+    await start();
+    // Same signed-in assistant session and same saved scope across a server restart.
+    await ownerAssistant.listTools().catch((err: unknown) => {
+      if (!String(err).includes("fetch failed")) throw err;
+      return ownerAssistant.listTools();
+    });
+    expect(await summary(ownerAssistant, copyId)).toMatchObject({ provenance: { entries: [expect.objectContaining({ privateNote })] } });
+    const [grant] = await app!.db.assistantGrantsOf(ownerRow.id);
+    expect(grant).toBeDefined();
+    const ended = await post(`/connect/assistants/${grant!.id}/delete`, {}, owner);
+    expect(ended.status).toBe(200);
+    await expect(summary(ownerAssistant, copyId)).rejects.toThrow();
+  } finally { await Promise.all([ownerAssistant.close(), memberAssistant.close()]); }
 }, 120_000);

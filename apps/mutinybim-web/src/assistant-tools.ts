@@ -513,6 +513,15 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
     const baseCaller = localCaller(access);
     const library = new MemoryScriptLibrary(person.id);
     const accessTo = (modelId: string) => accessToCopy(person.id, modelId);
+    async function includePrivateNotes(_extra: unknown, _projectId: string, modelId: string): Promise<boolean> {
+      // A model's team/personal view or edit grant is not an internal-note grant.
+      // Apply the same owner boundary as the browser's saved model and history,
+      // and the live admission for this exact Main or working copy.
+      const base = await db.accessTo(person.id, baseModelOf(modelId));
+      if (base?.access !== "owner") return false;
+      if (parseBranchModelId(modelId) && !(await options.canEditCopy?.(person.id, modelId, base.access))) return false;
+      return db.assistantGrantExists(grant.grantId);
+    }
     const refused = (message: string, modelId: string) => ({ content: [{ type: "text" as const, text: JSON.stringify({ status: "refused", code: "forbidden", message, element_ids: [], model_id: modelId }) }], isError: true });
 
     const caller: ResolveBimCaller = async (extra, projectId, write) => {
@@ -612,6 +621,8 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
         return ready.ok ? { ok: true } : { ok: false, reason: ready.reason };
       },
       approvals: approvalsGate,
+      includePrivateNotes,
+      reads: { includePrivateNotes },
       previews: () => keptScripts,
       ...(options.saveExport
         ? {
