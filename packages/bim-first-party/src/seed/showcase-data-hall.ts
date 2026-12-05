@@ -34,6 +34,7 @@ export function showcaseDataHall(): readonly Command[] {
         { runs: [{ text: "SYNTHETIC DATA HALL ROUTING", bold: true }] },
         { runs: [{ text: "Four real native paths: open cable tray, busway envelope, cooling supply and cooling return." }] },
         { runs: [{ text: "Each path has two intentionally open ends. Capacity, product takeoffs and fabrication are not assessed." }] },
+        { runs: [{ text: "Use the data-hall-route-review script to pin a saved route’s listed dimensions and fitting family. Stock and ratings are not supplied." }] },
       ],
     },
   ];
