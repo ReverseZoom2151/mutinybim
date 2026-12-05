@@ -3,10 +3,12 @@ import {
   proposeProgressSchema,
   proposeStartedSchema,
   proposeStateSchema,
+  wallBaseRepairSavedSchema,
   type ProposeProgress,
   type ProposeStartBody,
   type ProposeStarted,
   type ProposeState,
+  type WallBaseRepairPreview,
 } from '../../contracts/building-model/ifc-import/contract'
 import type { EditorDataAnswer, EditorDataHost } from '@permitzip/bim-editor-host'
 import { EditorServiceUnavailableError } from '@permitzip/bim-editor/host/unavailable'
@@ -50,6 +52,21 @@ export function startProposalFrom(port: ProposePort, projectId: string, referenc
 
 export function fetchProposalProgressFrom(port: ProposePort, projectId: string, referenceId: string, runId: string, jobId: string): Promise<ProposeProgress> {
   return call(port, (p) => p.progress({ projectId, referenceId, runId, jobId }), proposeProgressSchema, 'Checking on the proposal')
+}
+
+export async function repairWallBaseFrom(port: NonNullable<ProposePort>, binding: {
+  readonly projectId: string; readonly referenceId: string; readonly runId: string; readonly jobId: string
+}, elementId: string, reviewed: WallBaseRepairPreview, sourceVersionId: string): Promise<number> {
+  const request = port.repairWallBase?.bind(port)
+  if (!request) throw new EditorServiceUnavailableError('Applying a reviewed IFC wall repair')
+  const saved = await call(port, () => request({
+    ...binding, branchModelId: reviewed.branchModelId, elementId, revision: reviewed.revision,
+  }), wallBaseRepairSavedSchema, 'Applying the reviewed wall repair')
+  if (saved.branchModelId !== reviewed.branchModelId || saved.elementId !== elementId ||
+    saved.revision !== reviewed.revision + 1 || saved.sourceVersionId !== sourceVersionId) {
+    throw new Error("The app did not confirm this exact repair. Open the proposal to check its saved wall.")
+  }
+  return saved.revision
 }
 
 export function stopProposalFrom(port: ProposePort, projectId: string, referenceId: string, runId: string): Promise<{ ok: boolean }> {

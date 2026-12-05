@@ -27,7 +27,7 @@ it.each(['light', 'dark'] as const)('shows a wall-base repair preview without an
   expect(screen.getByText('0 mm')).toBeVisible()
   expect(screen.getAllByText('150 mm')).toHaveLength(2)
   expect(screen.getByText('(5.9055" in Properties)')).toBeVisible()
-  expect(screen.getByText(/proposal and linked file haven.t changed/)).toBeVisible()
+  expect(screen.getByText(/preview does not edit the proposal or the linked file/)).toBeVisible()
   expect(screen.queryByRole('button', { name: /apply|save/i })).toBeNull()
   rerender(view('other'))
   expect(screen.queryByRole('button', { name: 'Preview restoring the wall base' })).toBeNull()
@@ -108,4 +108,38 @@ it('shows field-level comparisons without treating conversion as a fidelity clai
   expect(screen.getByText('Not read')).toBeVisible()
   expect(screen.getByText('Not stored')).toBeVisible()
   expect(screen.getByText(/Only the fields listed here were checked/)).toBeVisible()
+})
+
+it.each(['light', 'dark'] as const)('requires separate confirmation and shows a saved receipt only after the %s request returns', async (colorScheme) => {
+  const repairPreview = { kind: 'wall-base', branchModelId: 'site~proposal', revision: 3, unit: 'mm', currentElevation: 0, sourceElevation: 150, offsetAboveLevel: 150 }
+  const report = importReportSchema.parse({ ...summary, objectEvidence: { rows: [{ ...rows[0], repairPreview }], total: 1 } })
+  let finish: (revision: number) => void = () => undefined
+  const onRepair = jest.fn(() => new Promise<number>((resolve) => { finish = resolve }))
+  render(<MutinyThemeProvider colorScheme={colorScheme}><ImportReport repairBranchId="proposal" report={report} onRepair={onRepair} /></MutinyThemeProvider>)
+  fireEvent.click(screen.getByRole('button', { name: 'Inspect IFC objects' }))
+  fireEvent.click(screen.getByRole('button', { name: rows[0].sourceId + ' Converted' }))
+  expect(screen.queryByRole('button', { name: /Apply reviewed repair/ })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Preview restoring the wall base' }))
+  expect(onRepair).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: 'Apply reviewed repair to this branch' }))
+  expect(onRepair).toHaveBeenCalledTimes(1)
+  expect(onRepair).toHaveBeenCalledWith(rows[0].elementId, repairPreview)
+  expect(screen.getByRole('button', { name: /Saving the wall repair/ })).toBeDisabled()
+  expect(screen.queryByText(/Saved one wall-base repair/)).toBeNull()
+  finish(4)
+  expect(await screen.findByText(/Saved one wall-base repair on this proposal at Rev 4/)).toBeVisible()
+  expect(screen.queryByRole('button', { name: /Apply reviewed repair/ })).toBeNull()
+})
+
+it('does not present a stale repair failure as saved', async () => {
+  const repairPreview = { kind: 'wall-base', branchModelId: 'site~proposal', revision: 3, unit: 'mm', currentElevation: 0, sourceElevation: 150, offsetAboveLevel: 150 }
+  const report = importReportSchema.parse({ ...summary, objectEvidence: { rows: [{ ...rows[0], repairPreview }], total: 1 } })
+  const onRepair = jest.fn(async () => { throw new Error('The proposal changed. Nothing changed in this repair.') })
+  render(<MutinyThemeProvider><ImportReport repairBranchId="proposal" report={report} onRepair={onRepair} /></MutinyThemeProvider>)
+  fireEvent.click(screen.getByRole('button', { name: 'Inspect IFC objects' }))
+  fireEvent.click(screen.getByRole('button', { name: rows[0].sourceId + ' Converted' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Preview restoring the wall base' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Apply reviewed repair to this branch' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('The proposal changed.')
+  expect(screen.queryByText(/Saved one wall-base repair/)).toBeNull()
 })
