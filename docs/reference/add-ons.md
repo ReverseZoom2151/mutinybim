@@ -173,6 +173,7 @@ Grids, walls, doors, windows, openings, floors, ceilings, roofs, columns and sta
 | IFC relationships | 3 |
 | Linked model categories in plans | 4 |
 | Materials | 32 |
+| Pack reads | 1 |
 | Parameter sets | 1 |
 | Plan graphics by class | 2 |
 | Starter element types | 7 |

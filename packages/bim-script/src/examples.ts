@@ -24,6 +24,13 @@ export const KIT_EXAMPLES_PATH = "packages/bim-script/examples";
 
 const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
+    name: "roof-interface",
+    title: "Roof interface",
+    builds: "Reports roof plan access, projected footprints and inputs missing for a structural handoff.",
+    fixture: "showcase",
+    topics: ["roof", "structure", "footprint", "access", "equipment"],
+  },
+  {
     name: "quantity-handoff",
     title: "Quantity handoff with PDF reference evidence",
     builds: "A model wall, a takeoff schedule and count, length and area from a synthetic calibrated PDF page. The length is reviewed and the other measurements stay pending.",

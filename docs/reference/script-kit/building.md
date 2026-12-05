@@ -16,6 +16,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.grid`](#buildinggrid): A structural column grid line (`grid`, e.g. `1`, `A`) drawn with Revit circular bubbles across every plan, RCP, and building section; returns its id.
 - [`building.column`](#buildingcolumn): A structural or architectural column at a plan point with fixed `height` or level-tied `topLevel`/`topOffset`, optional `baseOffset`, `rotationDeg`, AISC `section`, `grade`, and `mark`; returns its id.
 - [`building.beam`](#buildingbeam): A structural beam from `from` to `to` (top aligned to `level` + optional `baseOffset`) with AISC `section`, `grade`, `elasticModulus` (E), `camber`, and `mark`; returns its id.
+- [`building.roofInterface`](#buildingroofinterface): Read a saved roof plan and selected equipment or pinned array projections.
 - [`building.footing`](#buildingfooting): A concrete pad footing (`struct.footing_pad`) centered at `at` below `level` with `width`, `depth`, `thickness`, and `mark`; returns its id.
 - [`building.curtainWall`](#buildingcurtainwall): A glazed architectural storefront / curtain wall from `from` to `to` with automatic 3D/plan mullions and optional `mullionMaterial`; returns its id.
 - [`building.moveWall`](#buildingmovewall): Move a wall by a plan delta, carrying joined walls and collinear slab/ceiling/roof edges unless `disjoin: true`.
@@ -319,6 +320,33 @@ export default defineScript({
   parameters: {},
   run(ctx) {
     building.beam(ctx, { level: "L2", from: { x: units.ft(0), y: units.ft(14) }, to: { x: units.ft(18), y: units.ft(14) }, section: "W16X26", grade: "A992", elasticModulus: units.of("stress", 29000, "ksi"), mark: "B1" });
+  },
+});
+```
+
+</details>
+
+## building.roofInterface
+
+Read a saved roof plan and selected equipment or pinned array projections. Report plan area, overlap with authored reserved areas, separate module area and source-pinned load inputs. Declare the roof, levels, equipment, part types and underlay reads. No structural assessment.
+
+```ts
+roofInterface(ctx: ScriptContext, spec: RoofInterfaceSpec): RoofInterfaceReport
+```
+
+Topics: roof, equipment footprint, PV array, access, clearance, structural handoff
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { ids: ["roof-1"], levels: true },
+  parameters: {},
+  run(ctx) {
+    const report = building.roofInterface(ctx, { roofId: "roof-1", reserve: [{ id: "Access", purpose: "access", min: { x: units.m(1), y: units.m(2) }, max: { x: units.m(2), y: units.m(8) } }] });
+    ctx.report("Roof interface", report);
   },
 });
 ```

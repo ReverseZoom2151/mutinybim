@@ -758,6 +758,35 @@ export function searchReference(query: string, limit = 8): readonly ReferenceHit
 /** Shared types the kit's signatures use. Generated from the commands where a command defines them. */
 const KIT_PRELUDE = `/** A quantity with its kind; build one with units.* (stored in SI). */
 export interface Measure { readonly kind: string; readonly value: number }
+export interface HandoffSnapshot { readonly modelId: string; readonly revision: number }
+export interface HandoffSourcePin { readonly underlayId: string; readonly digest: string; readonly locator: string }
+export interface HandoffSourceReceipt extends HandoffSourcePin { readonly status: "pinned" | "stale" | "missing" | "unverified"; readonly page?: number }
+export interface HandoffValue<K extends string = string> { readonly kind: K; readonly value: number; readonly unit: string }
+type RoofMeasuredArea = HandoffValue<"area">;
+type RoofReportPoint = { readonly x: HandoffValue<"length">; readonly y: HandoffValue<"length"> };
+export interface RoofReservation { readonly id: string; readonly purpose: "access" | "clearance"; readonly min: PlanPoint; readonly max: PlanPoint }
+export interface RoofInstallation {
+  readonly id: string;
+  readonly identity: { readonly kind: "equipment"; readonly partId: string } |
+    { readonly kind: "array"; readonly outline: readonly PlanPoint[]; readonly moduleArea?: Measure; readonly source: HandoffSourcePin };
+  readonly loads?: { readonly source: HandoffSourcePin; readonly installedMass?: Measure; readonly specifiedWeight?: Measure; readonly loadCase: string };
+}
+export interface RoofInterfaceSpec {
+  readonly expected?: HandoffSnapshot; readonly roofId: string; readonly reserve?: readonly RoofReservation[]; readonly installations?: readonly RoofInstallation[];
+}
+export interface RoofInterfaceReport {
+  readonly schema: "roof-structural-interface/1"; readonly snapshot: HandoffSnapshot; readonly purpose: "plan_coordination_only";
+  readonly roof: { readonly id: string; readonly levelId: string | null; readonly planArea: RoofMeasuredArea | null;
+    readonly reservedPlanArea: RoofMeasuredArea | null; readonly usablePlanArea: RoofMeasuredArea | null };
+  readonly reserve: readonly { readonly id: string; readonly purpose: "access" | "clearance";
+    readonly outline: readonly RoofReportPoint[]; readonly onRoofPlanArea: RoofMeasuredArea | null }[];
+  readonly installations: readonly { readonly id: string; readonly kind: "equipment" | "array"; readonly partId: string | null;
+    readonly source: HandoffSourceReceipt | null; readonly outline: readonly RoofReportPoint[]; readonly footprintPlanArea: RoofMeasuredArea | null;
+    readonly outsideRoofPlanArea: RoofMeasuredArea | null; readonly moduleArea: RoofMeasuredArea | null; readonly reservedOverlaps: readonly string[];
+    readonly loadInput: { readonly source: HandoffSourceReceipt; readonly installedMass: HandoffValue<"mass"> | null; readonly specifiedWeight: HandoffValue<"force"> | null;
+      readonly loadCase: string } | null; readonly unresolved: readonly string[] }[];
+  readonly unresolved: readonly string[];
+}
 export interface PlanPoint { readonly x: Measure; readonly y: Measure }
 export interface FloorRoomCoverageExclusion { readonly roomId: string; readonly code: "missing" | "unsupported" | "open" | "other_level" | "outside"; readonly reason: string }
 export interface FloorRoomCoverageRegion { readonly min: PlanPoint; readonly max: PlanPoint; readonly area: Measure; readonly roomIds: readonly string[] }

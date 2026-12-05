@@ -4,6 +4,34 @@
 
 Copy and adapt a script to build, export or check a model.
 
+## Roof interface
+
+Reports roof plan access, projected footprints and inputs missing for a structural handoff.
+
+Run it: `npm run example -- roof-interface --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/roof-interface.ts`](../../packages/bim-script/examples/roof-interface.ts).
+
+```ts
+/** Inspect one Showcase roof. Preview a plan reservation without modeling any clearance or installation. */
+import { building, defineScript, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { ids: ["roof-east-flat", "rtu-1", "array-page"], levels: true },
+  parameters: {},
+  run(ctx) {
+    const at = (x: number, y: number) => ({ x: units.m(x), y: units.m(y) });
+    const source = { underlayId: "array-page", digest: "sha256:" + "1".repeat(64), locator: "Synthetic PV supplier plan" };
+    ctx.report("Roof plan and missing structural inputs", building.roofInterface(ctx, {
+      roofId: "roof-east-flat", reserve: [{ id: "Example access", purpose: "access", min: at(13, 1), max: at(14, 4) }],
+      installations: [
+        { id: "RTU-1", identity: { kind: "equipment", partId: "rtu-1" } },
+        { id: "Array 1", identity: { kind: "array", outline: [at(12, 2), at(15, 2), at(15, 4), at(12, 4)], source } },
+      ],
+    }));
+  },
+});
+```
+
 ## Quantity handoff with PDF reference evidence
 
 A model wall, a takeoff schedule and count, length and area from a synthetic calibrated PDF page. The length is reviewed and the other measurements stay pending.
@@ -2337,7 +2365,7 @@ export default defineScript({
   run(ctx) {
     const l1 = ctx.model.levels()[0]?.id ?? building.level(ctx, { id: "L1", name: "Level 1", elevation: ft(0) });
     const l2 =
-      ctx.model.levels().find((l) => l.name === "Level 2")?.id ??
+      ctx.model.levels().find((l) => l.kind === "level" && l.name === "Level 2")?.id ??
       building.level(ctx, { id: "L2", name: "Level 2", elevation: ft(12) });
 
     // 1. Place a roof that stops 8 ft short of the wall's west end, and bind the wall's top to it.
