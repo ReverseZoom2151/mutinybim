@@ -79,6 +79,8 @@ export function quantityHandoff(model: ModelState, options: {
       ...(r.compoundArea ? { compoundArea: areaEvidence(r.compoundArea) } : {}),
       ...(r.crossPageArea ? { crossPageArea: {
         nonAdditive: true as const,
+        ...(r.crossPageArea.mode ? { mode: r.crossPageArea.mode } : {}),
+        ...(r.crossPageArea.alignment ? { alignment: r.crossPageArea.alignment } : {}),
         gross: r.crossPageArea.gross.value, excluded: r.crossPageArea.excluded.value, net: r.crossPageArea.net.value, unit: "m2" as const,
         sections: r.crossPageArea.sections.map((s) => ({
           underlayId: s.underlayId, measurementId: s.measurementId,

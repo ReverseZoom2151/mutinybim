@@ -2,7 +2,7 @@
 
 # Edit commands (ctx.edit)
 
-Every single edit a script may send with `ctx.edit`, read from the kernel's own schemas and those of the add-ons in force: 220 commands. The kit functions build these for you; reach for a command directly only when no kit function fits.
+Every single edit a script may send with `ctx.edit`, read from the kernel's own schemas and those of the add-ons in force: 221 commands. The kit functions build these for you; reach for a command directly only when no kit function fits.
 
 | Command | From |
 | --- | --- |
@@ -125,6 +125,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 | [`place_viewport`](#place_viewport) | kernel |
 | [`plan_part`](#plan_part) | kernel |
 | [`record_cross_page_reference_area`](#record_cross_page_reference_area) | kernel |
+| [`record_cross_source_reference_area`](#record_cross_source_reference_area) | kernel |
 | [`record_determination`](#record_determination) | kernel |
 | [`record_divergence`](#record_divergence) | kernel |
 | [`record_finding_disposition`](#record_finding_disposition) | kernel |
@@ -1133,6 +1134,15 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - secondMeasurementId: string
 - observedPages: unknown[]
 
+## record_cross_source_reference_area
+
+- measurementId: string
+- label: string
+- mode: "separate_scope"|"aligned_union"
+- components: { underlayId: string; measurementId: string }[]
+- observedPages: { underlayId: string; digest: string; pageSize: { x: number; y: number } }[]
+- registration?: { modelAnchors: unknown[]; toleranceMm: number; pages: { underlayId: string; points: unknown[] }[] }
+
 ## record_determination
 
 - determinationId: string
@@ -1261,7 +1271,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - measurementId: string
 - review: "accepted"|"omitted"|"pending"
 - observedDigest?: string
-- observedPages?: unknown[]
+- observedPages?: { underlayId: string; digest: string; pageSize: { x: number; y: number } }[]
 - note: string
 
 ## review_submittal

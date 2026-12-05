@@ -76,6 +76,18 @@ describe("examples: every showcase script runs through the core tools", () => {
     });
   }, 120_000);
 
+  it("pdf-cross-source-area: three independently pinned files contribute to one pending aligned receipt", async () => {
+    const { model } = await run("pdf-cross-source-area");
+    const underlays = ofKind(model, "drawing_underlay");
+    expect(underlays).toHaveLength(3);
+    const composed = underlays.flatMap((e) => e.kind === "drawing_underlay" ? e.referenceMeasurements ?? [] : []).find((r) => r.crossPageArea);
+    expect(composed).toMatchObject({
+      review: "pending", quantity: { kind: "area", value: 7.5 },
+      crossPageArea: { mode: "aligned_union", alignment: { overlapRemoved: { value: 2.5 }, worstResidual: { value: 0 } } },
+    });
+    expect(new Set(composed?.crossPageArea?.sections.map(({ source }) => source.sourceDigest)).size).toBe(3);
+  }, 120_000);
+
   it("small-office: two floors of walls, doors, windows, rooms from the walls, and a plan sheet each", async () => {
     const { model: m, label } = await run("small-office");
     expect(ofKind(m, "level")).toHaveLength(2);

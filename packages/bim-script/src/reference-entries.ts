@@ -959,9 +959,16 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
     topics: ["PDF", "cross-page area", "takeoff"],
   },
   {
+    name: "documents.recordCrossSourceReferenceArea",
+    summary: "Combine accepted areas on two to twelve pinned PDF pages. Separate scope adds areas, while an aligned union requires two matching controls on a shared level and counts overlap only once. Neither changes model takeoff.",
+    signature: "recordCrossSourceReferenceArea(ctx: ScriptContext, input: { measurementId?: string; label: string; mode: \"separate_scope\" | \"aligned_union\"; components: { underlayId: string; measurementId: string }[]; observedPages: { underlayId: string; digest: string; pageSize: { x: number; y: number } }[]; registration?: { toleranceMm: number; modelAnchors: [{ x: number; y: number }, { x: number; y: number }]; pages: { underlayId: string; points: [{ x: number; y: number }, { x: number; y: number }] }[] } }): string",
+    example: KIT_EXAMPLE_SOURCES["pdf-cross-source-area"]!,
+    topics: ["PDF", "multiple files", "takeoff", "registered overlap"],
+  },
+  {
     name: "documents.reviewReferenceMeasurement",
-    summary: "Accept, omit, or reopen a reference PDF measurement with a reason. Accept requires the current verified source and scale. For a cross-page area, supply both observations. Model quantities are unchanged.",
-    signature: "reviewReferenceMeasurement(ctx: ScriptContext, input: { underlayId: string; measurementId: string; review: \"accepted\" | \"omitted\" | \"pending\"; observedDigest?: string; observedPages?: [{ underlayId: string; digest: string; pageSize: { x: number; y: number } }, { underlayId: string; digest: string; pageSize: { x: number; y: number } }]; note: string }): void",
+    summary: "Accept, omit, or reopen a reference PDF measurement with a reason. Acceptance needs the current verified source and scale. Supply every observation for a composed area. Model quantities are unchanged.",
+    signature: "reviewReferenceMeasurement(ctx: ScriptContext, input: { underlayId: string; measurementId: string; review: \"accepted\" | \"omitted\" | \"pending\"; observedDigest?: string; observedPages?: { underlayId: string; digest: string; pageSize: { x: number; y: number } }[]; note: string }): void",
     example: layout(`${REFERENCE_PDF}
     const measurementId = documents.recordReferenceMeasurement(ctx, measurement);
     documents.reviewReferenceMeasurement(ctx, {

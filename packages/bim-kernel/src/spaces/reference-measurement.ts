@@ -2,12 +2,16 @@ import { canonicalJson } from "../canonical";
 import { measure, type Measure } from "@permitzip/bim-units";
 import { pointInPolygon } from "../drawing/polygon-clip";
 import type { Vec2 } from "../types";
-import type { CrossPageReferenceArea, CrossPageReferenceAreaSection, DrawingUnderlay, MeasuredReferenceAreaRegion, ReferenceAreaRegion, ReferenceCompoundArea, ReferenceMeasurement, ReferenceMeasurementKind } from "./types";
+import type { CrossPageReferenceArea, CrossPageReferenceAreaSection, CrossSourceAreaMode, CrossSourceAreaRegistration, DrawingUnderlay, MeasuredReferenceAreaRegion, ReferenceAreaRegion, ReferenceCompoundArea, ReferenceMeasurement, ReferenceMeasurementKind } from "./types";
+import { unionOfRegisteredAreas } from "./reference-area-union";
+import { sourceToModel } from "./space-geometry";
 
 export const REFERENCE_MEASUREMENTS_FEATURE = "spaces:reference-measurements";
 export const REFERENCE_AREA_DEDUCTION_FEATURE = "spaces:reference-area-deduction";
 export const REFERENCE_COMPOUND_AREA_FEATURE = "spaces:reference-compound-area";
 export const CROSS_PAGE_REFERENCE_AREA_FEATURE = "spaces:cross-page-reference-area";
+export const CROSS_SOURCE_REFERENCE_AREA_FEATURE = "spaces:cross-source-reference-area";
+export const CROSS_SOURCE_REFERENCE_MAX_PAGES = 12;
 export const REFERENCE_MEASUREMENT_MAX_POINTS = 200;
 export const REFERENCE_MEASUREMENT_MAX_ROWS = 200;
 export const REFERENCE_AREA_MAX_REGIONS = 16;
@@ -26,6 +30,18 @@ export interface ReferencePageObservation {
   readonly underlayId: string;
   readonly digest: string;
   readonly pageSize: Vec2;
+}
+
+export interface ReferenceAreaComponent {
+  readonly underlay: DrawingUnderlay;
+  readonly measurement: ReferenceMeasurement;
+}
+
+/** Multiple independently observed file pages, not an arbitrary source-provided aggregate. */
+export function isPinnedPdfPage(underlay: DrawingUnderlay): boolean {
+  const { source } = underlay;
+  return source.format === "pdf" && Number.isInteger(source.page) && (source.page ?? 0) > 0 &&
+    /^sha256:[a-f0-9]{64}$/.test(source.sourceDigest ?? "");
 }
 
 function sectionGeometry(row: ReferenceMeasurement): readonly ReferenceAreaRegion[] {
@@ -66,6 +82,84 @@ export function measureCrossPageReferenceArea(
   return { gross: measure("area", gross, "m2"), excluded: measure("area", excluded, "m2"), net: measure("area", net, "m2"), sections: [a, b] };
 }
 
+/**
+ * Separate scopes are explicitly additive, without a spatial deduplication
+ * claim. An aligned union uses only individually reviewed two-point placements
+ * on one model level and measures every gross and filled outline in that frame.
+ */
+export function measureCrossSourceReferenceArea(
+  components: readonly ReferenceAreaComponent[], mode: CrossSourceAreaMode, registration?: CrossSourceAreaRegistration,
+): CrossPageReferenceArea | string {
+  if (components.length < 2 || components.length > CROSS_SOURCE_REFERENCE_MAX_PAGES) return "Choose two to twelve registered PDF pages.";
+  if (mode !== "separate_scope" && mode !== "aligned_union") return "Choose how the page areas will be combined.";
+  const seenPages = new Set<string>(), seenUnderlays = new Set<string>(), revisions = new Map<string, string>();
+  const checked: CrossPageReferenceAreaSection[] = [];
+  for (const { underlay, measurement } of components) {
+    if (!isPinnedPdfPage(underlay)) return "Every area needs a saved page and the full pinned PDF file digest.";
+    const identity = canonicalJson([underlay.source.provider, underlay.source.ref]);
+    const digest = underlay.source.sourceDigest!;
+    if (revisions.has(identity) && revisions.get(identity) !== digest) return "Do not combine revisions of the same PDF.";
+    revisions.set(identity, digest);
+    const page = canonicalJson([digest, underlay.source.page]);
+    if (seenUnderlays.has(underlay.id) || seenPages.has(page)) return "Include each physical PDF page only once, even if it is placed or named twice.";
+    seenUnderlays.add(underlay.id);
+    seenPages.add(page);
+    const section = crossPageSection(underlay, measurement);
+    if (typeof section === "string") return section;
+    checked.push(section);
+  }
+  const sections = checked as [CrossPageReferenceAreaSection, CrossPageReferenceAreaSection, ...CrossPageReferenceAreaSection[]];
+  const area = (m2: number) => measure("area", m2, "m2");
+  const summedNet = checked.reduce((sum, section) => sum + section.net.value, 0);
+  if (mode === "separate_scope") {
+    if (registration) return "Shared registration controls belong only to an aligned union.";
+    const gross = checked.reduce((sum, section) => sum + section.gross.value, 0);
+    const excluded = checked.reduce((sum, section) => sum + section.excluded.value, 0);
+    if (![gross, excluded, summedNet].every(Number.isFinite) || !(summedNet > 0)) return "The selected outlines do not give a measurable total.";
+    return { mode, sections, gross: area(gross), excluded: area(excluded), net: area(summedNet) };
+  }
+
+  const levelId = components[0]!.underlay.levelId;
+  if (!levelId || components.some(({ underlay }) => underlay.levelId !== levelId || underlay.calibration?.method !== "two_points"))
+    return "An aligned union needs two-point registration of every page on the same saved model level.";
+  if (!registration || registration.pages.length !== checked.length || !Number.isFinite(registration.toleranceMm) ||
+      registration.toleranceMm < 0 || registration.toleranceMm > 25)
+    return "Provide two shared model control points, corresponding points on every page, and a tolerance of up to 25 mm.";
+  const [a, b] = registration.modelAnchors;
+  const span = Math.hypot(a.x - b.x, a.y - b.y);
+  if (!Number.isFinite(span) || span <= Math.max(1, registration.toleranceMm * 4)) return "Pick two well-separated shared controls.";
+  const controls = new Map(registration.pages.map(({ underlayId, points }) => [underlayId, points]));
+  let worstResidual = 0;
+  for (const section of sections) {
+    const points = controls.get(section.underlayId);
+    if (!points || Math.hypot(points[0].x - points[1].x, points[0].y - points[1].y) <= 1e-9)
+      return "Every page needs two distinct corresponding points.";
+    for (const [i, point] of points.entries()) {
+      if (!Number.isFinite(point.x) || !Number.isFinite(point.y) || point.x < 0 || point.y < 0 ||
+          point.x > section.pageSize.x || point.y > section.pageSize.y) return "Keep both registered controls on their saved page.";
+      const observed = sourceToModel(section.calibration, point), required = registration.modelAnchors[i]!;
+      const residual = Math.hypot(observed.x - required.x, observed.y - required.y);
+      if (!Number.isFinite(residual) || residual > registration.toleranceMm)
+        return "At least one page misses the shared controls. Correct its placement before measuring an aligned union.";
+      worstResidual = Math.max(worstResidual, residual);
+    }
+  }
+  const origin = sections[0].calibration.modelOrigin;
+  const regions = checked.flatMap(({ calibration, regions }) => {
+    const recentered = { ...calibration, modelOrigin: { x: calibration.modelOrigin.x - origin.x, y: calibration.modelOrigin.y - origin.y } };
+    const toPlane = (page: Vec2) => sourceToModel(recentered, page);
+    return regions.map((region) => ({ points: region.points.map(toPlane), deductions: region.deductions.map((hole) => hole.points.map(toPlane)) }));
+  });
+  const result = unionOfRegisteredAreas(regions);
+  if (!result) return "The registered outlines are too complex or their aligned union could not be measured.";
+  const net = result.net / 1e6;
+  if (net > summedNet + Math.max(1e-10, summedNet * 1e-9)) return "The aligned union does not agree with the source areas.";
+  return {
+    mode, sections, gross: area(result.gross / 1e6), excluded: area((result.gross - result.net) / 1e6), net: area(net),
+    alignment: { levelId, registration, worstResidual: measure("length", worstResidual, "mm"), overlapRemoved: area(Math.max(0, summedNet - net)) },
+  };
+}
+
 export function referencePagesMatch(
   sections: CrossPageReferenceArea["sections"], observations: readonly ReferencePageObservation[],
 ): boolean {
@@ -79,11 +173,18 @@ export function referenceMeasurementStatus(underlay: DrawingUnderlay, row: Refer
   if (row.review === "omitted") return "omitted";
   if (row.crossPageArea) {
     if (!crossPage) return row.review === "accepted" ? "unverified" : "pending";
-    const [a, b] = row.crossPageArea.sections;
-    const second = crossPage.getUnderlay(b.underlayId);
-    if (a.underlayId !== underlay.id || !second || !samePdfRevisionAcrossPages(underlay, second)) return "stale";
+    const stored = row.crossPageArea;
+    const [first, second] = stored.sections;
+    if (first.underlayId !== underlay.id) return "stale";
+    if (!stored.mode) {
+      const other = crossPage.getUnderlay(second.underlayId);
+      if (!other || stored.sections.length !== 2 || !samePdfRevisionAcrossPages(underlay, other)) return "stale";
+    }
     let unverified = false;
-    for (const [section, current] of [[a, underlay], [b, second]] as const) {
+    const components: ReferenceAreaComponent[] = [];
+    for (const section of stored.sections) {
+      const current = section === first ? underlay : crossPage.getUnderlay(section.underlayId);
+      if (!current) return "stale";
       const component = current.referenceMeasurements?.find((r) => r.id === section.measurementId);
       const digest = crossPage.observedDigests?.get(current.id);
       const size = crossPage.observedPageSizes?.get(current.id);
@@ -94,6 +195,18 @@ export function referenceMeasurementStatus(underlay: DrawingUnderlay, row: Refer
           canonicalJson(component.source) !== canonicalJson(section.source) ||
           component.pageSize.x !== section.pageSize.x || component.pageSize.y !== section.pageSize.y) return "stale";
       if (digest === undefined || size === undefined) unverified = true;
+      if (stored.mode) components.push({ underlay: current, measurement: component });
+    }
+    if (stored.mode) {
+      const current = measureCrossSourceReferenceArea(components, stored.mode, stored.alignment?.registration);
+      const sameArea = (a: Measure, b: Measure) => a.kind === b.kind &&
+        Math.abs(a.value - b.value) <= Math.max(1e-10, Math.abs(b.value) * 1e-9);
+      if (typeof current === "string" || canonicalJson(current.sections) !== canonicalJson(stored.sections) ||
+          !sameArea(current.net, row.quantity) || !sameArea(current.net, stored.net) ||
+          !sameArea(current.gross, stored.gross) || !sameArea(current.excluded, stored.excluded) ||
+          current.alignment?.levelId !== stored.alignment?.levelId ||
+          (current.alignment && stored.alignment && (!sameArea(current.alignment.overlapRemoved, stored.alignment.overlapRemoved) ||
+            !sameArea(current.alignment.worstResidual, stored.alignment.worstResidual)))) return "stale";
     }
     return row.review === "accepted" && unverified ? "unverified" : row.review;
   }

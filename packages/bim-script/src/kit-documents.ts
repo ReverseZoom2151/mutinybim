@@ -1180,6 +1180,12 @@ export const documents = {
     ctx.edit({ ...input, type: "record_cross_page_reference_area", measurementId });
     return measurementId;
   },
+  /** Records an area from pinned source files, using explicit rules for shared scope. */
+  recordCrossSourceReferenceArea(ctx: ScriptContext, input: Omit<Extract<Command, { type: "record_cross_source_reference_area" }>, "type" | "measurementId"> & { readonly measurementId?: string }): string {
+    const measurementId = input.measurementId ?? ctx.id("measurement");
+    ctx.edit({ ...input, type: "record_cross_source_reference_area", measurementId });
+    return measurementId;
+  },
   /** Reviews a measurement. Accept only after the host has verified every source page. */
   reviewReferenceMeasurement(ctx: ScriptContext, input: Omit<Extract<Command, { type: "review_reference_measurement" }>, "type">): void {
     ctx.edit({ ...input, type: "review_reference_measurement" });

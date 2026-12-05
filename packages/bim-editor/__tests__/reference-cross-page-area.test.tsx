@@ -31,7 +31,11 @@ function underlay(page: number, mmPerUnit: number): DrawingUnderlay {
 }
 
 const first = underlay(1, 100), second = underlay(2, 50)
-const otherFile = { ...underlay(3, 100), source: { ...underlay(3, 100).source, ref: 'another-file' } }
+const independent = underlay(3, 100)
+const independentSource = { ...independent.referenceMeasurements![0]!.source, ref: 'another-file',
+  name: 'Annex', sourceDigest: 'sha256:' + '4'.repeat(64) }
+const otherFile: DrawingUnderlay = { ...independent, source: independentSource,
+  referenceMeasurements: [{ ...independent.referenceMeasurements![0]!, source: independentSource }] }
 const pages = [first, second, otherFile]
 
 function enter(label: string, value: string) {
@@ -90,6 +94,42 @@ it('has no mutation controls when editing is unavailable', () => {
   const submit = setup('dark', 'Read only')
   expect(screen.queryByRole('button', { name: 'Record two pages for review' })).toBeNull()
   expect(submit).not.toHaveBeenCalled()
+})
+
+it.each(['light', 'dark'] as const)('checks three registered pages, refuses a bad control, and submits all source pins in %s', async (scheme) => {
+  jest.mocked(observeReferencePage).mockReset()
+  jest.mocked(observeReferencePage).mockImplementation(async (_port, _project, u) => ({ underlayId: u.id, digest: u.source.sourceDigest!, pageSize }))
+  const submit = setup(scheme)
+  enter('Combine PDF areas by', 'aligned_union')
+  enter('Area on this page', 'area-1')
+  for (const [page, areaId] of [[second, 'area-2'], [otherFile, 'area-3']] as const) {
+    enter('Second registered PDF page', page.id)
+    enter('Area on the second page', areaId)
+    fireEvent.click(screen.getByRole('button', { name: 'Add selected page' }))
+  }
+  enter('Combined area name', 'Reviewed extent')
+  enter('Maximum control residual (mm)', '0.05')
+  enter('Common model control A (mm)', '0, 0')
+  enter('Common model control B (mm)', '1000, 1000')
+  for (const page of pages) {
+    const description = `${page.source.name} page ${page.source.page} (${page.id})`
+    enter(`${description} control A (PDF points)`, '10, 10')
+    enter(`${description} control B (PDF points)`, page.id === second.id ? '30, 30' : '20, 20')
+  }
+  enter('Annex page 3 (pdf-3) control B (PDF points)', '21, 20')
+  expect(screen.getByText(/misses the shared controls/)).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Record source areas for review' }))
+  expect(observeReferencePage).not.toHaveBeenCalled()
+  expect(submit).not.toHaveBeenCalled()
+
+  enter('Annex page 3 (pdf-3) control B (PDF points)', '20, 20')
+  expect(screen.getByText(/overlap counted once/)).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Record source areas for review' }))
+  await waitFor(() => expect(submit).toHaveBeenCalledWith(expect.objectContaining({
+    type: 'record_cross_source_reference_area', mode: 'aligned_union',
+    components: pages.map((page, index) => ({ underlayId: page.id, measurementId: 'area-' + (index + 1) })),
+    observedPages: pages.map((page) => ({ underlayId: page.id, digest: page.source.sourceDigest, pageSize })),
+  }), 'Record area across source files for review'))
 })
 
 

@@ -766,11 +766,11 @@ function searchHits(query: string) {
 
 /** The index an agent reads once per thread: short, with where each longer answer is. `keepsScripts`: this host names scripts by id. */
 const referenceIndex = (keepsScripts: boolean) => ({
-  start_here: 'Read this once. Start from bim_script_reference({ example: "<name>" }).',
+  start_here: 'Start with bim_script_reference({ example: "<name>" }).',
   examples: KIT_EXAMPLES.map((x) => ({ name: x.name, title: x.title })),
-  workflow: "Find a recipe → write → bim_check_output → bim_run_script (preview only) → show the preview → send apply_with unchanged for approval.",
+  workflow: "Pick a recipe → write → bim_check_output → bim_run_script → show preview → send apply_with unchanged for approval.",
   ...(keepsScripts
-    ? { send_once: `Send a script's text once. Every answer about it carries script_id: next send script: { id }, and to fix an error script: { id, replace: [{ old: "<exact text>", new: "<fixed text>" }] }. apply_with.args already names the id. Worked example: bim_script_reference({ topic: "${SENDING_SCRIPTS.name}" }).` }
+    ? { send_once: `Send text once. Reuse script_id as script: { id }. Fix with script: { id, replace: [{ old: "<exact text>", new: "<fixed text>" }] }. apply_with.args names the id. See topic "${SENDING_SCRIPTS.name}".` }
     : {}),
   read_more: "search: two full matches plus names. topic: one worked recipe or function. command: exact edit fields. example: a whole script.",
   prefer: "Use one script per layout: one preview, one approval, one Undo.",
