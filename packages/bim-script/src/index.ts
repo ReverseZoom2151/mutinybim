@@ -12,6 +12,8 @@ export * from "./schemas";
 export * from "./kit-parts";
 export * from "./kit-routes";
 export * from "./kit-building";
+export type { SurveyControlFileAttachment, SurveyControlFilePin } from "./survey-file";
+export type { SurveyBenchmarkFileReadback, SurveyControlAttachmentSpec, SurveyControlFileSpec } from "./survey-control";
 export * from "./kit-documents";
 export * from "./kit-markups";
 export * from "./kit-drafting";

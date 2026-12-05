@@ -1568,6 +1568,14 @@ export interface SurveyControlSource {
 }
 export type SurveyControlSpec = { readonly csv: string; readonly source: SurveyControlSource; readonly select: string } & (
   { readonly mode?: "preview" } | { readonly mode: "stage"; readonly expectedReceipt: string });
+export interface SurveyControlFilePin { readonly format: "mutiny-survey-csv/v1"; readonly byteCount: number; readonly digest: string }
+export interface SurveyControlFileAttachment { readonly file: SurveyControlFilePin; readonly hex: string }
+export interface SurveyControlAttachmentSpec { readonly attachment: SurveyControlFileAttachment; readonly expectedFile: SurveyControlFilePin; readonly source: SurveyControlSource; readonly select: string }
+export type SurveyControlFileSpec = SurveyControlAttachmentSpec & (
+  { readonly mode?: "preview" } | { readonly mode: "stage"; readonly expectedReceipt: string });
+export type SurveyBenchmarkFileReadback = { readonly status: "refused"; readonly reason: string } | {
+  readonly status: "verified"; readonly file: SurveyControlFilePin; readonly revision: number; readonly benchmarkId: string; readonly line: number;
+};
 export interface SurveyControlComparison {
   readonly status: "compared" | "not_checked"; readonly rowsRead: number; readonly checked: number;
   readonly missingSavedPoint: number; readonly incompleteSavedPoint: number;
@@ -1576,6 +1584,7 @@ export interface SurveyControlComparison {
 }
 export type SurveyControlResult = { readonly status: "refused"; readonly reason: string } | {
   readonly status: "preview" | "staged"; readonly sourceHash: string; readonly source: SurveyControlSource; readonly receipt: string; readonly revision: number;
+  readonly file?: SurveyControlFilePin;
   readonly selected: { readonly id: string; readonly line: number; readonly easting: Measure; readonly northing: Measure; readonly elevation: Measure };
   readonly comparisons: SurveyControlComparison;
 };

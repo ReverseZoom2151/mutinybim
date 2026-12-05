@@ -1,3 +1,5 @@
+import { KIT_EXAMPLE_SOURCES } from "./examples.generated";
+
 /**
  * The kit's reference, one entry per function an agent or engineer calls:
  * what it does, its signature (what `kitDeclarations()` emits), and a
@@ -1455,6 +1457,20 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
     signature: "siteCrs(ctx: ScriptContext): SiteCrs | null",
     example: layout(`    building.setSiteCrs(ctx, { crsCode: "EPSG:2283", horizontalDatum: "NAD83", verticalDatum: "NAVD88", linearUnit: "ftUS" });\n    ctx.report("Site CRS", building.siteCrs(ctx));`, '{ levels: true, kinds: ["site"] }'),
     topics: ["site", "crs", "datum", "read site", "benchmark", "civil"],
+  },
+  {
+    name: "building.surveyControlFileReceipt",
+    summary: "Review a selected control point from exact attached UTF-8 bytes and a separately retained pin. Staging requires the preview receipt and normal approval. No file path or coordinate transformation.",
+    signature: "surveyControlFileReceipt(ctx: ScriptContext, input: SurveyControlFileSpec): SurveyControlResult",
+    example: KIT_EXAMPLE_SOURCES["survey-control-file"] ?? "",
+    topics: ["survey", "CSV", "attachment", "pin", "review"],
+  },
+  {
+    name: "building.verifySurveyBenchmarkFile",
+    summary: "Reopen the retained survey bytes and verify one saved benchmark's datum, exact source line and stored coordinates. No edit.",
+    signature: "verifySurveyBenchmarkFile(ctx: ScriptContext, input: SurveyControlAttachmentSpec): SurveyBenchmarkFileReadback",
+    example: KIT_EXAMPLE_SOURCES["survey-control-file"] ?? "",
+    topics: ["survey", "CSV", "attachment", "benchmark", "readback"],
   },
   {
     name: "building.surveyControlReceipt",

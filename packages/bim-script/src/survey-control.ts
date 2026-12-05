@@ -4,7 +4,8 @@ import {
 } from "@permitzip/bim-kernel";
 import { measure, measureIn, type Measure } from "@permitzip/bim-units";
 import type { ScriptContext } from "./context";
-import { hasSliceFeature, onWorking } from "./working";
+import { hasSliceFeature, onWorking, onWorkingWithTouched } from "./working";
+import { openSurveyControlFile, type SurveyControlFileAttachment, type SurveyControlFilePin } from "./survey-file";
 
 export interface SurveyControlSource {
   readonly label: string;
@@ -21,6 +22,12 @@ export type SurveyControlSpec = {
   /** One new native benchmark to review, identified by its exact CSV id. */
   readonly select: string;
 } & (
+  | { readonly mode?: "preview" }
+  | { readonly mode: "stage"; readonly expectedReceipt: string }
+);
+export type SurveyControlAttachmentSpec = { readonly attachment: SurveyControlFileAttachment; readonly expectedFile: SurveyControlFilePin;
+  readonly source: SurveyControlSource; readonly select: string };
+export type SurveyControlFileSpec = SurveyControlAttachmentSpec & (
   | { readonly mode?: "preview" }
   | { readonly mode: "stage"; readonly expectedReceipt: string }
 );
@@ -45,9 +52,13 @@ export type SurveyControlResult =
     readonly source: SurveyControlSource;
     readonly receipt: string;
     readonly revision: number;
+    readonly file?: SurveyControlFilePin;
     readonly selected: { readonly id: string; readonly line: number; readonly easting: Measure; readonly northing: Measure; readonly elevation: Measure };
     readonly comparisons: SurveyControlComparison;
   };
+export type SurveyBenchmarkFileReadback = { readonly status: "refused"; readonly reason: string } | {
+  readonly status: "verified"; readonly file: SurveyControlFilePin; readonly revision: number; readonly benchmarkId: string; readonly line: number;
+};
 
 type Point = { readonly id: string; readonly line: number; readonly eastingMm: number; readonly northingMm: number; readonly elevationMm: number };
 const MAX_TEXT = 16000;
@@ -121,16 +132,23 @@ function benchmark(point: Point, description?: string): SiteBenchmark {
     ...(description ? { description } : {}),
   };
 }
+const pinnedDescription = (source: SurveyControlSource, file: SurveyControlFilePin, line: number) =>
+  `${source.label}, ${file.digest}, file bytes ${file.byteCount}, line ${line}, frame sha256:${sha256HexOf(canonicalJson(source))}.`;
+function sourceOf({ label, crsCode, horizontalDatum, verticalDatum, linearUnit }: SurveyControlSource): SurveyControlSource {
+  return { label: label.trim(), crsCode, horizontalDatum, verticalDatum, linearUnit };
+}
+const refused = (reason: string): { status: "refused"; reason: string } => ({ status: "refused", reason });
 
 /** Verify a received control table in the saved datum, then optionally stage one native benchmark. */
 export function surveyControlReceipt(ctx: ScriptContext, spec: SurveyControlSpec): SurveyControlResult {
+  return reviewSurveyControl(ctx, spec);
+}
+function reviewSurveyControl(ctx: ScriptContext, spec: SurveyControlSpec, file?: SurveyControlFilePin): SurveyControlResult {
   return onWorking(ctx, "building.surveyControlReceipt", (model) => {
-    const refused = (reason: string): SurveyControlResult => ({ status: "refused", reason });
     const site = model.elements[SITE_ID];
     if (site?.kind !== "site" || !site.crs) return refused("Read the existing site and its saved CRS and datums.");
     const crs = site.crs;
-    const { label, crsCode, horizontalDatum, verticalDatum, linearUnit } = spec.source;
-    const source = { label: label.trim(), crsCode, horizontalDatum, verticalDatum, linearUnit };
+    const source = sourceOf(spec.source);
     if (!source.label || source.label.length > 120 || Array.from(source.label).some((c) => c.charCodeAt(0) < 32)) return refused("Give a plain source label of 1 to 120 characters.");
     if (!SITE_LINEAR_UNITS.includes(source.linearUnit) || !crs.linearUnit) return refused("Give explicit source units (m, ft, or ftUS) and read the site's saved units.");
     if (!source.crsCode || !source.horizontalDatum || !source.verticalDatum ||
@@ -147,11 +165,13 @@ export function surveyControlReceipt(ctx: ScriptContext, spec: SurveyControlSpec
     const prior = crs.benchmarks ?? [];
     const saved = new Map(prior.map((p) => [p.id, p]));
     if (saved.has(chosen.id)) return refused("That benchmark id is already saved. Select a new point. This does not overwrite the site.");
-    const sourceHash = `sha256:${sha256HexOf(spec.csv)}`;
+    const sourceHash = file?.digest ?? `sha256:${sha256HexOf(spec.csv)}`;
     const revision = Number(model.revision);
-    const receipt = `sha256:${sha256HexOf(canonicalJson(["survey-control-v1", model.modelId, revision, site, sourceHash, source, chosen.id]))}`;
+    const receipt = `sha256:${sha256HexOf(canonicalJson(file
+      ? ["survey-control-file-v1", model.modelId, revision, site, file, source, chosen.id]
+      : ["survey-control-v1", model.modelId, revision, site, sourceHash, source, chosen.id]))}`;
     if (spec.mode === "stage" && spec.expectedReceipt !== receipt) return refused("The source, site or selected point changed since the preview. Review a new receipt first.");
-    const description = `${source.label}, ${sourceHash}, line ${chosen.line}.`;
+    const description = file ? pinnedDescription(source, file, chosen.line) : `${source.label}, ${sourceHash}, line ${chosen.line}.`;
     const command: Extract<Command, { type: "set_site_crs" }> = {
       type: "set_site_crs", crs: { benchmarks: [...prior, benchmark(chosen, description)] },
     };
@@ -177,9 +197,44 @@ export function surveyControlReceipt(ctx: ScriptContext, spec: SurveyControlSpec
     }
     if (spec.mode === "stage") ctx.edit(command);
     return {
-      status: spec.mode === "stage" ? "staged" : "preview", source, sourceHash, receipt, revision,
+      status: spec.mode === "stage" ? "staged" : "preview", source, sourceHash, receipt, revision, ...(file ? { file } : {}),
       selected: { id: candidate.id, line: chosen.line, easting: typed(candidate.eastingMm), northing: typed(candidate.northingMm), elevation: typed(candidate.elevationMm) },
       comparisons: compare(points, saved),
     };
+  });
+}
+
+/** Review or stage a benchmark from exact retained file bytes, not a pasted table. */
+export function surveyControlFileReceipt(ctx: ScriptContext, input: SurveyControlFileSpec): SurveyControlResult {
+  return onWorkingWithTouched(ctx, "building.surveyControlFileReceipt", (_model, touched) => {
+    if (touched.length) return refused("Open the saved site revision before reviewing a survey attachment.");
+    let opened: ReturnType<typeof openSurveyControlFile>;
+    try { opened = openSurveyControlFile(input.attachment, input.expectedFile); }
+    catch { return refused("Open the exact bounded UTF-8 survey file with its separately retained byte pin."); }
+    return reviewSurveyControl(ctx, { ...input, csv: opened.csv }, opened.file);
+  });
+}
+
+/** Read the saved point back against its exact retained row. Never previews or writes a replacement. */
+export function verifySurveyBenchmarkFile(ctx: ScriptContext, input: SurveyControlAttachmentSpec): SurveyBenchmarkFileReadback {
+  return onWorkingWithTouched(ctx, "building.verifySurveyBenchmarkFile", (model, touched) => {
+    if (touched.length) return refused("Open the saved site revision before checking an attached benchmark.");
+    let opened: ReturnType<typeof openSurveyControlFile>;
+    try { opened = openSurveyControlFile(input.attachment, input.expectedFile); }
+    catch { return refused("Open the exact bounded UTF-8 survey file with its separately retained byte pin."); }
+    const source = sourceOf(input.source), site = model.elements[SITE_ID];
+    const crs = site?.kind === "site" ? site.crs : undefined;
+    if (!crs || crs.crsCode !== source.crsCode || crs.horizontalDatum !== source.horizontalDatum ||
+      crs.verticalDatum !== source.verticalDatum || !SITE_LINEAR_UNITS.includes(source.linearUnit)) {
+      return refused("The source coordinate frame and datums must exactly match the saved site.");
+    }
+    const points = readPoints(opened.csv, source.linearUnit);
+    if (typeof points === "string") return refused(points);
+    const row = points.find((point) => point.id === input.select), saved = crs.benchmarks?.find((point) => point.id === input.select);
+    if (!row || !saved || saved.description !== pinnedDescription(source, opened.file, row.line) ||
+      saved.eastingMm !== round(row.eastingMm) || saved.northingMm !== round(row.northingMm) || saved.elevationMm !== round(row.elevationMm)) {
+      return refused("The saved benchmark does not match the retained file, source line and native coordinates.");
+    }
+    return { status: "verified", file: opened.file, revision: Number(model.revision), benchmarkId: saved.id, line: row.line };
   });
 }
