@@ -45,8 +45,8 @@ export const nativeDrawingMappingSchema = z.object({
 type Create = Extract<Command, { type: "create_element" }>;
 type Place = Extract<Command, { type: "place_part" }>;
 type Route = Extract<Command, { type: "route_run" }>;
-type Architecture = Extract<Command, { type: "add_architecture" }>;
-type DrawRoom = Omit<Architecture, "rooms"> & { readonly rooms: [Architecture["rooms"][number]] };
+type RoomBatch = Extract<Command, { type: "add_architecture" }>;
+type DrawRoom = Omit<RoomBatch, "rooms"> & { readonly rooms: [RoomBatch["rooms"][number]] };
 export type NativeDrawingCommand = Create | Place | Route | DrawRoom;
 
 export function nativeDrawingTarget(command: NativeDrawingCommand): { readonly id: string; readonly kind: string } {
