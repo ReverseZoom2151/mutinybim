@@ -288,6 +288,13 @@ function applyReviewedNativeBatch(model: ModelState, proposal: NativeDrawingProp
         || row.rotationDeg !== command.rotationDeg || Object.keys(row.links ?? {}).length > 0) {
         throw new Error("The native part did not retain the reviewed type, location, direction and unjoined pose.");
       }
+    } else if (command.type === "add_architecture") {
+      const reviewed = command.rooms[0];
+      const level = model.elements[command.levelId];
+      if (row.kind !== "room" || row.number !== reviewed.number || row.name !== reviewed.name
+        || level?.kind !== "level" || row.partition?.level !== level.name || canonicalJson(row.outline) !== canonicalJson(reviewed.outline)) {
+        throw new Error("The native room did not retain the reviewed number, name, level and outline.");
+      }
     } else if (command.kind === "grid") {
       if (row.kind !== "grid" || row.label !== command.label || command.placement.kind !== "line"
         || canonicalJson(row.start) !== canonicalJson(command.placement.start) || canonicalJson(row.end) !== canonicalJson(command.placement.end)) {

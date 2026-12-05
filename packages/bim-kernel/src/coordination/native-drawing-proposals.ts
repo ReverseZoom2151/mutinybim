@@ -4,8 +4,9 @@ import { elementsOfKind } from "../store";
 import { sha256HexOf } from "../authorship/canonical";
 import { canonicalJson } from "../canonical";
 import type { Command } from "../commands";
+import { clipPolygonToConvex, decomposePolygonConvex, type ConvexClipPiece } from "../drawing/polygon-clip";
 import { round, roundVec } from "../geometry";
-import { boxOf, cleanOutline, outlineProblem } from "../spaces/space-geometry";
+import { boxOf, cleanOutline, outlineAreaMm2, outlineProblem } from "../spaces/space-geometry";
 import { normalizeAngleDeg, siteOf } from "../site";
 import type { ModelState, Vec2 } from "../types";
 import { drawingSiteAlignment, normalizeDrawingFeatures, type AcceptedDrawingCoordinates } from "./coordinate-setup";
@@ -26,6 +27,7 @@ export const nativeDrawingMappingSchema = z.object({
   layers: z.array(z.discriminatedUnion("kind", [
     z.object({ layer: token, kind: z.literal("wall"), thickness: length, height: length }).strict(),
     z.object({ layer: token, kind: z.literal("slab"), thickness: length }).strict(),
+    z.object({ layer: token, kind: z.literal("room") }).strict(),
     z.object({ layer: token, kind: z.literal("grid"), label: token.max(40) }).strict(),
     z.object({ layer: token, kind: z.literal("frame_member"), typeId: token, topOffset: offset }).strict(),
     z.object({ layer: token, kind: z.literal("part"), partTypeId: token, baseOffset: offset }).strict(),
@@ -33,25 +35,31 @@ export const nativeDrawingMappingSchema = z.object({
   ])).min(1).max(100),
   /** Exact local feature keys on the active source revision. An empty set only lists candidates. */
   select: z.array(token).max(50),
-}).strict().superRefine(({ layers, select }, ctx) => {
+  roomLabels: z.array(z.object({ localKey: token, number: token.max(40), name: token.max(120) }).strict()).max(50).optional(),
+}).strict().superRefine(({ layers, select, roomLabels }, ctx) => {
   if (new Set(layers.map((rule) => rule.layer)).size !== layers.length) ctx.addIssue({ code: "custom", path: ["layers"], message: "Map a drawing layer only once." });
   if (new Set(select).size !== select.length) ctx.addIssue({ code: "custom", path: ["select"], message: "Select each exact feature key only once." });
+  if (roomLabels && new Set(roomLabels.map((row) => row.localKey)).size !== roomLabels.length) ctx.addIssue({ code: "custom", path: ["roomLabels"], message: "Name each exact room feature only once." });
 });
 
 type Create = Extract<Command, { type: "create_element" }>;
 type Place = Extract<Command, { type: "place_part" }>;
 type Route = Extract<Command, { type: "route_run" }>;
-export type NativeDrawingCommand = Create | Place | Route;
+type Architecture = Extract<Command, { type: "add_architecture" }>;
+type DrawRoom = Omit<Architecture, "rooms"> & { readonly rooms: [Architecture["rooms"][number]] };
+export type NativeDrawingCommand = Create | Place | Route | DrawRoom;
 
 export function nativeDrawingTarget(command: NativeDrawingCommand): { readonly id: string; readonly kind: string } {
   switch (command.type) {
     case "create_element": return { id: command.elementId, kind: command.kind };
     case "place_part": return { id: command.partId, kind: "part" };
     case "route_run": return { id: command.idPrefix + "-s1", kind: "run_segment" };
+    case "add_architecture": return { id: command.rooms[0].roomId, kind: "room" };
   }
 }
 type Reason = "layer_not_mapped" | "feature_missing" | "wrong_geometry_for_layer" | "off_level" | "invalid_outline"
-  | "other_outline_crosses_or_nests" | "already_present" | "geometry_repeated" | "unsupported_dimensions" | "native_prerequisite_missing" | "grid_label_repeated";
+  | "other_outline_crosses_or_nests" | "already_present" | "geometry_repeated" | "unsupported_dimensions" | "native_prerequisite_missing" | "grid_label_repeated"
+  | "room_label_missing" | "room_number_repeated" | "room_overlap";
 
 type Candidate =
   | { readonly localKey: string; readonly featureId: string; readonly layer: string | null; readonly selected: boolean; readonly state: "proposed"; readonly elementId: string; readonly command: NativeDrawingCommand }
@@ -94,6 +102,18 @@ const MAX_FEATURES = 2_000;
 const MIN_LINE_MM = 1;
 const LEVEL_EPS_MM = 0.01;
 const PLAN_LIMIT_MM = 1e9;
+const ROOM_OUTLINE_LIMIT = 128;
+type RoomShape = { id: string; bounds: ReturnType<typeof boxOf>; pieces: readonly ConvexClipPiece[] };
+function roomOverlap(a: RoomShape, b: RoomShape) {
+  // Strict extents and positive clipped area allow ordinary common edges.
+  if (a.bounds.minX >= b.bounds.maxX || b.bounds.minX >= a.bounds.maxX || a.bounds.minY >= b.bounds.maxY || b.bounds.minY >= a.bounds.maxY) return false;
+  return a.pieces.some((one) => b.pieces.some((two) => {
+    const clipped = clipPolygonToConvex(one.vertices, two.vertices);
+    if (clipped.length < 3) return false;
+    const origin = clipped[0]!;
+    return outlineAreaMm2(clipped.map(({ x, y }) => ({ x: x - origin.x, y: y - origin.y }))) > 0.001;
+  }));
+}
 
 /** Native commands for an explicit DXF review, not changes to an underlay or inference about drafting semantics. */
 export function proposeNativeDrawing(model: ModelState, receipt: DrawingIntakeReceipt, coordinates: AcceptedDrawingCoordinates, input: unknown): NativeDrawingProposal {
@@ -110,9 +130,14 @@ export function proposeNativeDrawing(model: ModelState, receipt: DrawingIntakeRe
     throw new Error("The local site frame changed. Review the coordinates again.");
   }
   const ruleMap = new Map(mapping.layers.map((rule) => [rule.layer, rule]));
+  const roomLabels = new Map((mapping.roomLabels ?? []).map((label) => [label.localKey, label]));
+  const roomNumbers = new Map<string, number>();
+  const roomNumberKey = (number: string) => number.normalize("NFC").trim().toUpperCase();
+  for (const { number } of roomLabels.values()) roomNumbers.set(roomNumberKey(number), (roomNumbers.get(roomNumberKey(number)) ?? 0) + 1);
   const selection = new Set(mapping.select);
   const sorted = [...normalized.features].sort((a, b) => lex(a.localKey, b.localKey));
   const usableZ = (z0: number) => Number.isFinite(z0) && Math.abs(z0 - level.elevationMm) <= LEVEL_EPS_MM;
+  const usableXY = ({ x, y }: Vec2) => Number.isFinite(x) && Number.isFinite(y) && Math.max(Math.abs(x), Math.abs(y)) <= PLAN_LIMIT_MM;
   const closedBoxes = sorted.filter((feature) => feature.closed && feature.points.length >= 3 && feature.points.every((p) => usableZ(p.z))).map((feature) => ({
     id: feature.id, localKey: feature.localKey, bounds: boxOf(feature.points),
   }));
@@ -134,6 +159,7 @@ export function proposeNativeDrawing(model: ModelState, receipt: DrawingIntakeRe
     canonicalJson([kind, [start, end].sort((a, b) => a.x - b.x || a.y - b.y), ...facts]);
   const partKey = (typeId: string, position: Vec2, offsetMm: number) => canonicalJson(["part", typeId, position, offsetMm]);
   const geometryKey = (command: NativeDrawingCommand) => {
+    if (command.type === "add_architecture") return canonicalJson(["room", slabKey(command.rooms[0].outline)]);
     if (command.type === "place_part") return partKey(command.typeId, command.position, command.offsetMm ?? 0);
     if (command.type === "route_run") return lineKey("run_segment", command.points[0]!, command.points[1]!,
       command.elevationMm ?? 0, command.system.id);
@@ -168,18 +194,48 @@ export function proposeNativeDrawing(model: ModelState, receipt: DrawingIntakeRe
     if (placement?.kind !== "line" || placement.startOffsetMm !== placement.endOffsetMm) continue;
     already.add(lineKey(row.kind, row.start, row.end, placement.startOffsetMm));
   }
+  const roomLines = sorted.filter((feature) => feature.layer !== null && ruleMap.get(feature.layer)?.kind === "room");
+  if (roomLines.length > ROOM_OUTLINE_LIMIT) throw new Error("Review at most 128 features on mapped room layers at a time.");
+  const declaredRooms = new Map<string, RoomShape>();
+  for (const feature of roomLines) if (feature.closed && feature.kind === "polyline" && feature.points.length <= 64
+    && feature.points.every((p) => usableZ(p.z) && usableXY(p))) {
+    const outline = cleanOutline(feature.points.map(roundVec));
+    if (!outlineProblem(outline) && new Set(outline.map((p) => canonicalJson(p))).size === outline.length) {
+      const pieces = decomposePolygonConvex(outline);
+      if (pieces.length) declaredRooms.set(feature.localKey, { id: feature.localKey, bounds: boxOf(outline), pieces });
+    }
+  }
+  const nativeRooms = roomLines.length ? elementsOfKind(model.elements, "room").filter((room) => {
+    const frame = room.placement?.levelId ?? room.partition?.level;
+    return frame === level.id || frame === level.name;
+  }) : [];
+  const priorRooms = new Set(nativeRooms.map((room) => roomNumberKey(room.number)));
+  const priorRoomShapes = nativeRooms.flatMap((room): RoomShape[] => room.outline.length >= 3
+    ? [{ id: room.id, bounds: boxOf(room.outline), pieces: decomposePolygonConvex(room.outline) }] : []);
   const draft: Candidate[] = sorted.map((feature) => {
     const base = { localKey: feature.localKey, featureId: feature.id, layer: feature.layer, selected: selection.has(feature.localKey) };
     const refusal = (reason: Reason, detail?: string): Candidate => ({ ...base, state: "not_proposed", reason, ...(detail ? { detail } : {}) });
     const rule = feature.layer === null ? undefined : ruleMap.get(feature.layer);
     if (!rule) return refusal("layer_not_mapped");
     if (feature.points.some((p) => !usableZ(p.z))) return refusal("off_level", "This linework is not in the accepted storey's elevation plane.");
-    if (feature.points.some(({ x, y }) => !Number.isFinite(x) || !Number.isFinite(y) || Math.max(Math.abs(x), Math.abs(y)) > PLAN_LIMIT_MM)) return refusal("wrong_geometry_for_layer", "Coordinates exceed the supported native range.");
+    if (feature.points.some((p) => !usableXY(p))) return refusal("wrong_geometry_for_layer", "Coordinates exceed the supported native range.");
     const points = feature.points.map(roundVec);
     const id = "cad-native-" + hash([receipt.id, normalized.coordinateSetupId, feature.id, rule]).slice(0, 40);
     const baseCommand = { type: "create_element" as const, levelId: level.id, elementId: id };
     let command: NativeDrawingCommand;
-    if (rule.kind === "slab") {
+    if (rule.kind === "room") {
+      const shape = declaredRooms.get(feature.localKey);
+      if (!shape) return refusal("invalid_outline", "Use a simple closed room outline with at most 64 straight vertices.");
+      const label = roomLabels.get(feature.localKey);
+      if (!label) return refusal("room_label_missing", "Supply the confirmed number and name for this exact room feature.");
+      if (priorRooms.has(roomNumberKey(label.number)) || (roomNumbers.get(roomNumberKey(label.number)) ?? 0) > 1) {
+        return refusal("room_number_repeated", "Use a distinct reviewed room number on this level.");
+      }
+      const other = [...declaredRooms.values(), ...priorRoomShapes].find((candidate) => candidate !== shape && roomOverlap(shape, candidate));
+      if (other) return refusal("room_overlap", "The room outline overlaps " + other.id + ". Review those outlines separately.");
+      command = { type: "add_architecture", levelId: level.id, walls: [], openings: [], casework: [],
+        rooms: [{ roomId: id, number: label.number, name: label.name, outline: cleanOutline(points) }] };
+    } else if (rule.kind === "slab") {
       const thicknessMm = dimensionMm(rule.thickness);
       if (!supportedLength(thicknessMm)) return refusal("unsupported_dimensions", "Thickness must resolve to 1–10,000 mm.");
       if (!feature.closed || feature.kind !== "polyline" || points.length > 64) return refusal("wrong_geometry_for_layer", "Use a closed straight outline of at most 64 vertices.");
@@ -266,6 +322,7 @@ export function proposeNativeDrawing(model: ModelState, receipt: DrawingIntakeRe
   const picked = candidates.filter((row) => row.selected);
   const commands = picked.every((row) => row.state === "proposed") ? picked.flatMap((row) => row.state === "proposed" ? [row.command] : []) : [];
   const warnings = [...receipt.warnings, ...receipt.references.map((ref) => `External reference ${ref.name} was not materialized (${ref.state}).`)];
+  if (roomLines.length) warnings.push("Room outlines use explicit names and numbers. They do not establish wall coverage, occupancy, egress or an authoritative area schedule.");
   const result = {
     format: "mutiny-native-drawing-proposal-1" as const, receiptId: receipt.id, coordinateSetupId: normalized.coordinateSetupId, source: normalized.source,
     frame: normalized.frame, levelElevationMm: level.elevationMm, modelRevision: model.revision, candidates, warnings, commands,

@@ -12,13 +12,14 @@ reviewed rule and the selected local feature keys.
 | --- | --- |
 | `wall` | Straight two-point centreline, typed thickness and height. |
 | `slab` | Isolated closed straight outline, typed thickness. Other closed outlines overlapping its envelope remain unresolved instead of becoming guessed holes. |
+| `room` | Simple closed straight outline, explicit number and name in `roomLabels` for its exact feature. Adjacent rooms may share an edge. Overlapping mapped or native rooms and duplicate numbers on the level are refused. |
 | `grid` | Straight two-point axis and one explicit unique label. Map one line to each label. |
 | `frame_member` | Straight beam span, exact stored beam type with its native class and authored profile, and explicit top offset from the storey. The beam inherits that type's values. A drawing label never supplies a material, section, grade or load. |
 | `equipment` | A deliberate two-point insertion marker. Its first point is the insertion and its second establishes direction. Supply the exact stored part type and base offset. It does not interpret CAD block symbols or create or connect a type. |
 | `route` | Straight two-point centreline, exact existing duct or pressure-pipe system, explicit centreline offset, and a rectangular duct, round duct or round pipe section. Pipe material is explicit. No fittings, connections, inferred slope, insulation or equipment selection. |
 
 Lengths carry an explicit length unit. The source must declare units and the
-selected geometry must match the chosen storey's Z within 0.01 mm. No rooms,
+selected geometry must match the chosen storey's Z within 0.01 mm. No
 arcs, nested blocks, INSERTs, Xrefs, text, dimensions, turns, gravity runs or
 equipment symbols are materialized. They stay linked or get a source
 finding. The preview refuses a selected set if the actual native commands
@@ -33,6 +34,22 @@ model head. Run the separate `apply-native` action with that ID, the reviewer
 and a reason. The local file keeps every approved native element's source
 feature and retains the original underlay. Your source model and drawings are
 not overwritten. This does not merge a proposal into a live hosted model.
+
+For room outlines, first list candidates with `select: []`. Then provide
+confirmed identity for each outline independently.
+
+```json
+{
+  "layers": [{ "layer": "ROOM-OUTLINE", "kind": "room" }],
+  "select": ["handle:A1"],
+  "roomLabels": [{ "localKey": "handle:A1", "number": "102", "name": "Assembly" }]
+}
+```
+
+Room proposals create ordinary native architectural room records. The
+kernel computes area from the reviewed outline. A CAD label, embedded
+area table, adjacent geometry or matching name is not evidence of room
+use, wall coverage, occupancy, egress or an authoritative net area.
 
 A manually authored equivalent uses the same native commands as the script
 kit's `building.grid`, `building.beam`, `equipment.place` and `routes.along`.
