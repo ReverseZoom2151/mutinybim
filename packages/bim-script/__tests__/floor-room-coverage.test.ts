@@ -48,6 +48,26 @@ async function seed(): Promise<ModelState> {
       building.room(ctx, { id: "triangle-c", level, name: "Triangle C", number: "113", outline: ring(triangleC) });
       building.room(ctx, { id: "rotated-a", level, name: "Rotated A", number: "114", outline: rotate(triangleA) });
       building.space(ctx, { id: "rotated-b", level, name: "Rotated B", number: "115", outline: rotate([...triangleB].reverse()) });
+      // Use the same native placement command a saved project uses. The
+      // flat room mirror has no holes and must not be used by this report.
+      const nativeRect = (x0: number, x1: number, y0: number, y1: number) =>
+        [{ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 }];
+      building.floor(ctx, { id: "sloped-floor", level, points: rect(0, 10000, 0, 10000), thickness: units.mm(200) });
+      ctx.edit({ type: "set_element_placement", elementId: "sloped-floor", placement: {
+        kind: "area", levelId: level, outline: nativeRect(0, 10000, 0, 10000), holes: [nativeRect(7000, 8000, 2000, 3000).reverse()],
+        offsetMm: 0, vertical: "top", slope: { directionDeg: 31, rise: -0.75 },
+      } });
+      building.room(ctx, { id: "perforated-a", level, name: "Perforated A", number: "116", outline: rect(0, 6000, 0, 10000) });
+      ctx.edit({ type: "set_element_placement", elementId: "perforated-a", placement: {
+        kind: "area", levelId: level, outline: nativeRect(0, 6000, 0, 10000),
+        holes: [nativeRect(4000, 5000, 2000, 4000).reverse(), nativeRect(1000, 2000, 5000, 7000).reverse()], offsetMm: 0, vertical: "top",
+      } });
+      building.room(ctx, { id: "perforated-neighbour", level, name: "Neighbour B", number: "117", outline: rect(4000, 8000, 0, 10000) });
+      building.room(ctx, { id: "diagonal-room-hole", level, name: "Triangle with a void", number: "118", outline: ring(triangleA) });
+      ctx.edit({ type: "set_element_placement", elementId: "diagonal-room-hole", placement: {
+        kind: "area", levelId: level, outline: triangleA.map(([x, y]) => ({ x, y })),
+        holes: [[{ x: 4000, y: 1000 }, { x: 5000, y: 2000 }, { x: 6000, y: 1000 }]], offsetMm: 0, vertical: "top",
+      } });
     },
   });
   let built: ModelState | undefined;
@@ -182,15 +202,15 @@ it("preserves true area under rotation and translation while excluding a diagona
   expect(result.overlap.regions.reduce((sum, cell) => sum + cell.area.value, 0)).toBeCloseTo(23, 10);
 });
 
-it("keeps a nearly horizontal authored edge and refuses sloped or invalid stored slab rings", async () => {
+it("keeps a nearly horizontal edge and refuses unreadable slopes or invalid slab rings", async () => {
   const slab = model.elements["l-floor"];
   if (slab?.kind !== "slab" || slab.placement?.kind !== "area") throw new Error("Missing perforated slab.");
   const placement = slab.placement;
   const variant = (patch: Partial<typeof placement>): ModelState => ({
     ...model, elements: { ...model.elements, [slab.id]: { ...slab, placement: { ...placement, ...patch } } },
   });
-  const a = await run(variant({ slope: { directionDeg: 0, rise: 0.05 } }), slab.id, ["l-a"]);
-  expect(a).toMatchObject({ status: "not_checked", reason: expect.stringContaining("flat") });
+  const a = await run(variant({ slope: { directionDeg: 0, rise: Number.POSITIVE_INFINITY } }), slab.id, ["l-a"]);
+  expect(a).toMatchObject({ status: "not_checked", reason: expect.stringContaining("readable slope") });
   expect(a).not.toHaveProperty("coveredArea");
   const diagonal = placement.outline.map((p, i) => i === 1 ? { ...p, y: p.y + 0.001 } : p);
   const nearAxis = await run(variant({ outline: diagonal }), slab.id, ["l-a"]);
@@ -201,6 +221,54 @@ it("keeps a nearly horizontal authored edge and refuses sloped or invalid stored
   expect(await run(variant({ outline: crossed, holes: [] }), slab.id, ["l-a"])).toMatchObject({ status: "not_checked", reason: expect.stringContaining("slab plan") });
   const holeAtEdge = [[{ x: 0, y: 200 }, { x: 1000, y: 200 }, { x: 1000, y: 1000 }, { x: 0, y: 1000 }]];
   expect(await run(variant({ holes: holeAtEdge }), slab.id, ["l-a"])).toMatchObject({ status: "not_checked", reason: expect.stringContaining("strictly inside") });
+});
+
+it("projects selected room claims onto a single sloped slab and subtracts each footprint's own holes", async () => {
+  const room = model.elements["perforated-a"];
+  expect(room).toMatchObject({ kind: "room", placement: { kind: "area", holes: expect.arrayContaining([expect.any(Array)]) }, areaSqM: 56 });
+  const result = await run(model, "sloped-floor", ["perforated-neighbour", "perforated-a", "perforated-a"]);
+  expect(result).toMatchObject({
+    status: "checked", checkedRoomIds: ["perforated-a", "perforated-neighbour"], excluded: [],
+    floorArea: { kind: "area", value: 99 }, coveredArea: { value: 77 },
+    unclaimed: { area: { value: 22 } }, overlap: { area: { value: 18 } },
+    slabSurface: { floorArea: { value: 123.75 }, coveredArea: { value: 96.25 }, unclaimedArea: { value: 27.5 }, overlapArea: { value: 22.5 } },
+  });
+  if (result.status !== "checked") throw new Error(result.reason);
+  const surfaceSum = (regions: typeof result.unclaimed.regions) =>
+    regions.reduce((total, region) => total + (region.surfaceArea?.value ?? NaN), 0);
+  expect(surfaceSum(result.unclaimed.regions)).toBeCloseTo(27.5);
+  expect(surfaceSum(result.overlap.regions)).toBeCloseTo(22.5);
+  expect(result.slabSurface!.coveredArea.value + result.slabSurface!.unclaimedArea.value).toBeCloseTo(result.slabSurface!.floorArea.value);
+  const onlyA = await run(model, "sloped-floor", ["perforated-a"]);
+  expect(onlyA).toMatchObject({ status: "checked", coveredArea: { value: 56 }, unclaimed: { area: { value: 43 } }, overlap: { area: { value: 0 } } });
+  // When neighbour B claims A's opening, that patch is still covered by B
+  // on the slab. The claim is not overlap and isn't an opening of the slab.
+  if (onlyA.status !== "checked") throw new Error(onlyA.reason);
+  expect(result.coveredArea.value - onlyA.coveredArea.value).toBe(21);
+  expect(result.overlap.regions.some(({ min, max }) => min.x.value < 5 && max.x.value > 4 && min.y.value < 4 && max.y.value > 2)).toBe(false);
+});
+
+it("keeps a diagonal room opening scoped to that room alone", async () => {
+  const result = await run(model, "diagonal-square", ["diagonal-room-hole", "triangle-b"]);
+  expect(result).toMatchObject({ status: "checked", floorArea: { value: 100 }, coveredArea: { value: 75 },
+    unclaimed: { area: { value: 25 } }, overlap: { area: { value: 24 } } });
+  expect(result).not.toHaveProperty("slabSurface");
+  if (result.status !== "checked") throw new Error(result.reason);
+  expect(result.overlap.regions.reduce((total, cell) => total + cell.area.value, 0)).toBeCloseTo(24);
+});
+
+it("does not turn a bad room hole into a misleading area total", async () => {
+  const room = model.elements["perforated-a"];
+  if (room?.kind !== "room" || room.placement?.kind !== "area") throw new Error("Missing perforated room.");
+  const placement = room.placement;
+  const invalid = { ...model, elements: {
+    ...model.elements,
+    [room.id]: { ...room, placement: { ...placement, holes: [[{ x: 0, y: 2000 }, { x: 1000, y: 2000 }, { x: 1000, y: 3000 }, { x: 0, y: 3000 }]] } },
+  } };
+  const result = await run(invalid, "sloped-floor", ["perforated-neighbour", room.id]);
+  expect(result).toMatchObject({ status: "not_checked", excluded: [{ roomId: room.id, code: "unsupported", reason: expect.stringContaining("strictly inside") }] });
+  expect(result).not.toHaveProperty("coveredArea");
+  expect(result).not.toHaveProperty("slabSurface");
 });
 
 it("keeps the same net areas when ring winding and model origin change", () => {
