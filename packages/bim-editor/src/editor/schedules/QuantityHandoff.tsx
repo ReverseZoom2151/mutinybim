@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { elementsOfKind, freezeQuantityHandoff, quantityHandoff, type HandoffScopeItem, type ModelState } from '@permitzip/bim-kernel'
+import { elementsOfKind, freezeQuantityHandoff, quantityHandoff, type HandoffScopeItem, type ModelState, type SuppliedQuantityCsv } from '@permitzip/bim-kernel'
 import { useEditorHost } from '@permitzip/bim-editor/host'
 import { Button } from '../../ui/button'
 import { Badge } from '../../ui/badge'
@@ -11,6 +11,7 @@ import { NativeSelect } from '@permitzip/bim-ui'
 import type { SubmitCommand } from '../views-sheets/types'
 import { ReferenceMeasurements } from '../spaces/ReferenceMeasurements'
 import { observeReferencePdfs } from '../spaces/reference-pdf'
+import { SuppliedQuantityCsvPreview } from './SuppliedQuantityCsvPreview'
 
 type Props = {
   readonly model: ModelState
@@ -33,6 +34,7 @@ function QuantityHandoffDialog({ model, projectId, submit, editBlocked, onClose 
   const [tab, setTab] = useState<'handoff' | 'reference'>('handoff')
   const [underlayId, setUnderlayId] = useState('')
   const [scope, setScope] = useState<readonly HandoffScopeItem[]>([])
+  const [suppliedCsv, setSuppliedCsv] = useState<SuppliedQuantityCsv>()
   const [checked, setChecked] = useState<{ readonly underlays: typeof underlays; readonly digests: ReadonlyMap<string, string> } | null>(null)
   const [downloading, setDownloading] = useState(false)
   const [notice, setNotice] = useState('')
@@ -44,7 +46,7 @@ function QuantityHandoffDialog({ model, projectId, submit, editBlocked, onClose 
   const latest = useRef(model)
   latest.current = model
   const port = host.data.underlays
-  const report = useMemo(() => quantityHandoff(model, { scope, observedDigests: checked?.underlays === underlays ? checked.digests : undefined }), [checked, model, scope, underlays])
+  const report = useMemo(() => quantityHandoff(model, { scope, suppliedCsv, observedDigests: checked?.underlays === underlays ? checked.digests : undefined }), [checked, model, scope, suppliedCsv, underlays])
   const checking = checked?.underlays !== underlays
   const selected = underlays.find((u) => u.id === underlayId) ?? underlays[0]
   useEffect(() => {
@@ -82,7 +84,7 @@ function QuantityHandoffDialog({ model, projectId, submit, editBlocked, onClose 
         return
       }
       if (controller.signal.aborted) return
-      const fresh = freezeQuantityHandoff(quantityHandoff(model, { scope, observedDigests }))
+      const fresh = freezeQuantityHandoff(quantityHandoff(model, { scope, suppliedCsv, observedDigests }))
       if (fresh !== freezeQuantityHandoff(report)) {
         setChecked({ digests: observedDigests, underlays })
         setNotice('A source changed or could not be verified. Review the new status, then download again.')
@@ -125,6 +127,7 @@ function QuantityHandoffDialog({ model, projectId, submit, editBlocked, onClose 
             {Object.entries(report.referenceCounts).map(([status, count]) => <Badge key={status} variant="secondary">{count} PDF {status}</Badge>)}
           </div>
           <p className="text-sm text-muted-foreground">PDF measurements never add to model totals. Pending, stale, omitted, and unverified rows are included as evidence only.</p>
+          <SuppliedQuantityCsvPreview included={suppliedCsv} disabled={downloading} onInclude={setSuppliedCsv} />
           <h3 className="font-medium">Scope to check</h3>
           <p className="text-sm text-muted-foreground">
             {report.scopeDeclared ? 'Results apply only to the scope below.' : 'No scope declared. This snapshot cannot certify that everything is measured.'} Name an expected item and pick its evidence. Leave both blank to flag missing scope. To compare a PDF measurement with a model row, pick both.
