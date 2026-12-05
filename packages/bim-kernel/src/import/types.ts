@@ -172,6 +172,8 @@ export interface ImportProduct {
   readonly verifiedOpeningHostId?: string;
   /** Object evidence only. The reader resolved the opening's local placement chain without substituting a frame. */
   readonly measuredOpeningPlacement?: true;
+  /** Object evidence only. The reader verified a single direct rectangle extrusion, including its body and profile frames. */
+  readonly measuredOpeningBody?: true;
   /** How many openings the file cuts through it as separate elements (not as holes in its own outline). Absent: none. */
   readonly openings?: number;
   /** Groups it is assigned to (distribution systems), by `sourceId`. */
@@ -311,6 +313,7 @@ export interface ImportUnreadableObject extends ImportObjectIdentity {
 
 export type ImportFieldValue =
   | { readonly kind: "length"; readonly value: number; readonly unit: Extract<UnitFor<"length">, "mm"> }
+  | { readonly kind: "angle"; readonly value: number; readonly unit: Extract<UnitFor<"angle">, "deg"> }
   | { readonly kind: "boolean"; readonly value: boolean }
   | { readonly kind: "global-id"; readonly value: string };
 export interface ImportFieldCheck {
@@ -327,10 +330,19 @@ export type ImportFieldProbe = Pick<ImportFieldCheck, "label" | "sourceField" | 
     | { readonly kind: "flag"; readonly key: string }
     | { readonly kind: "opening-host" }
     | { readonly kind: "opening-centre"; readonly axis: "x" | "y" }
+    | { readonly kind: "opening-bottom" }
+    | { readonly kind: "opening-width-axis" }
   );
 
 export type ImportObjectEvidenceRow = ImportUnreadableObject | (ImportObjectIdentity & (
-  | { readonly outcome: "converted"; readonly elementId: ElementId; readonly classLabel: string; readonly fieldChecks?: readonly ImportFieldCheck[] }
+  | {
+    readonly outcome: "converted";
+    readonly elementId: ElementId;
+    readonly classLabel: string;
+    readonly fieldChecks?: readonly ImportFieldCheck[];
+    /** Separate from the original field checks so older report consumers may ignore angle values. */
+    readonly openingGeometryChecks?: readonly ImportFieldCheck[];
+  }
   | { readonly outcome: "linked"; readonly reason: string }
 ));
 
