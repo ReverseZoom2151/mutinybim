@@ -1710,6 +1710,13 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
     topics: ["coordination", "federation", "milestone", "preview"],
   },
   {
+    name: "checks.fieldCaptureRegistration",
+    summary: "Check the pose and measured controls of a photo or small point scan against a current reviewed field observation. Reports residuals and an exact candidate digest without opening files or attaching it.",
+    signature: "fieldCaptureRegistration(milestone: unknown, registration: unknown): FieldCaptureCandidate",
+    example: KIT_EXAMPLE_SOURCES["field-capture-registration"] ?? "",
+    topics: ["field capture", "camera pose", "photo control", "scan registration", "survey residual"],
+  },
+  {
     name: "checks.federationFieldObservations",
     summary: "Prepare a new milestone that appends dated field observations while preserving the previous receipt. Cite the same stable zone or element and source cut, artifact revision and digest, page, location or message, and review fidelity. This does not save, approve or change a model.",
     signature: "federationFieldObservations(milestone: unknown, next: unknown): { readonly sha256: string; readonly previousSha256: string | null }",

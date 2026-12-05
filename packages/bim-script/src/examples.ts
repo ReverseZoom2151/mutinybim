@@ -24,6 +24,12 @@ export const KIT_EXAMPLES_PATH = "packages/bim-script/examples";
 
 const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
+    name: "field-capture-registration",
+    title: "Register a reviewed field capture",
+    builds: "Checks the camera controls for a synthetic field observation. A bad landmark shows a residual before anyone attaches the original capture.",
+    topics: ["field capture", "photo", "pose", "controls", "registration"],
+  },
+  {
     name: "federation-field-observations",
     title: "Review field progress from a verified artifact",
     builds: "A synthetic field note supports an observed date once its bytes match. An expired planned finish and an incomplete field claim both stay unknown. Optionally previews a synthetic review notes sheet.",

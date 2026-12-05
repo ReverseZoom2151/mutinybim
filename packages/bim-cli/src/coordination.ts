@@ -1,7 +1,7 @@
 import path from "node:path";
 import {
-  appendFederationFieldObservations, buildFederationFrame, confirmFederationMilestone, exportFederationFrame, federationActivitiesFromNativeStages,
-  FederationError, prepareFederationMilestone, readFederationMilestone, verifyFederationArtifactBytes, type FederationFrameMode, type FederationMilestone,
+  appendFederationFieldObservations, buildFederationFrame, confirmFederationMilestone, confirmFieldCapture, exportFederationFrame, federationActivitiesFromNativeStages,
+  FederationError, prepareFederationMilestone, prepareFieldCapture, readFederationMilestone, verifyFederationArtifactBytes, type FederationFrameMode, type FederationMilestone,
 } from "@permitzip/bim-kernel";
 import type { MutinyIo } from "./cli";
 import { parseModelFile } from "./model-file";
@@ -75,7 +75,7 @@ async function checkedArtifacts(io: MutinyIo, milestone: FederationMilestone, fi
 
 export async function runCoordinationCli(io: MutinyIo, args: CoordinationCliArgs): Promise<{ readonly body: unknown; readonly message: string }> {
   const [action, file, extra] = args.positional;
-  if (!file || extra || !["preview", "observe", "frame", "stages"].includes(action ?? "")) throw new FederationError("Use mutiny coordinate <preview|observe|frame|stages> <JSON file>.");
+  if (!file || extra || !["preview", "observe", "capture", "frame", "stages"].includes(action ?? "")) throw new FederationError("Use mutiny coordinate <preview|observe|capture|frame|stages> <JSON file>.");
   if (action === "preview") {
     const out = value(args, "out");
     await newFile(io, out);
@@ -88,6 +88,26 @@ export async function runCoordinationCli(io: MutinyIo, args: CoordinationCliArgs
   }
 
   const receipt = readFederationMilestone(await jsonFile(io, file));
+  if (action === "capture") {
+    const registration = await jsonFile(io, value(args, "registration"));
+    const confirmed = args.named.get("confirm");
+    const candidate = prepareFieldCapture(receipt, registration);
+    if (!confirmed) {
+      if (args.named.has("out") || args.named.has("artifact") || args.named.has("review")) {
+        throw new FederationError("Preview the capture registration first. Use its digest with --confirm before attaching exact bytes.");
+      }
+      return { body: { status: "previewed", candidate }, message: candidate.accuracy.withinTolerance
+        ? `The controls agree within the stated tolerance. Reopen the original bytes with --confirm ${candidate.sha256}.`
+        : "The controls exceed the stated tolerance. Correct the registration before attaching it." };
+    }
+    if (candidate.sha256 !== confirmed) throw new FederationError("The capture inputs changed. Review the current registration again.");
+    if (!candidate.accuracy.withinTolerance) throw new FederationError("The controls exceed the stated tolerance. Correct the registration and review it again.");
+    const out = value(args, "out");
+    const checked = confirmFieldCapture(receipt, registration, { expectedSha256: confirmed, reviewRef: value(args, "review") },
+      await io.readFile(value(args, "artifact")));
+    await writeEvidence(io, out, encode(`${JSON.stringify(checked, null, 2)}\n`));
+    return { body: { status: "attached", receipt: checked.sha256 }, message: `Wrote the reviewed capture receipt to ${out}. No capture bytes or source model were changed or copied.` };
+  }
   if (action === "observe") {
     const out = value(args, "out");
     await newFile(io, out);
