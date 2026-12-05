@@ -35,6 +35,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.editSpace`](#buildingeditspace): Edits an existing space's `number`, `name`, `level`, `outline`, `use` (catalog id, `PinnedSpaceUse`, or `null` to clear), `occupants` (integer override or `null` to revert to the use's default density), `ceilingHeight`, `slabToSlab`, or `note`.
 - [`building.level`](#buildinglevel): A level at an elevation; returns its id.
 - [`building.groupAssignmentReview`](#buildinggroupassignmentreview): Preview assigning eligible selected elements to an existing group.
+- [`building.creationPhaseReview`](#buildingcreationphasereview): Preview Built in for selected IDs.
 - [`building.spaceInWalls`](#buildingspaceinwalls): A room found from the walls around a point: the kernel traces the enclosure and refuses an open room in words; returns the space's id.
 - [`building.ceiling`](#buildingceiling): A ceiling on a level at a height above it (`form`: flat ACT grid, soffit with vertical fascia skirt, cloud, sloped, or open_to_structure) with optional real-scale ACT `grid` (`preset: "2x4" | "2x2"` or custom `spacingX`/`spacingY`, `origin`, `rotationDeg`), `material`, and `holes`; returns its id.
 - [`building.ceilingTileCenter`](#buildingceilingtilecenter): Snaps a plan point to the exact center of the nearest real-scale ACT ceiling tile cell (full cell for 2'×4' LED troffers, or pass `{ deviceWidth: units.in(24), deviceDepth: units.in(24) }` for 2'×2' HVAC diffusers/grilles seated squarely inside half of a 2'×4' bay).
@@ -822,6 +823,33 @@ export default defineScript({
   run(ctx) {
     const review = building.groupAssignmentReview(ctx, { ids: ["wall-1", "wall-2"], group: "grp-general" });
     ctx.report("Group assignment review", review);
+  },
+});
+```
+
+</details>
+
+## building.creationPhaseReview
+
+Preview Built in for selected IDs. Shows prior phase counts and exclusions from locks or phase order. Returns a set_element_phases command for the eligible subset, with no change to Group or Demolished in. Requires a complete model read and never writes.
+
+```ts
+creationPhaseReview(ctx: ScriptContext, spec: { ids: readonly string[]; phase: string }): CreationPhaseReview
+```
+
+Topics: built in, phase, bulk edit, lock, selection, phase order
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const review = building.creationPhaseReview(ctx, { ids: ["wall-1", "wall-2"], phase: "phase-existing" });
+    ctx.report("Built in review", review);
   },
 });
 ```

@@ -15,6 +15,7 @@ import {
   lengthText,
   nearestWallFace,
   planLevelSync,
+  previewCreationPhase,
   previewGroupAssignment,
   querySurfaceElevation,
   siteOf,
@@ -27,6 +28,7 @@ import {
   type Ceiling,
   type CeilingGrid,
   type Command,
+  type CreationPhaseReview,
   type GroupAssignmentReview,
   type LevelSyncPlan,
   type MaterialLayer,
@@ -749,6 +751,11 @@ export const building = {
   groupAssignmentReview(ctx: ScriptContext, spec: { readonly ids: readonly string[]; readonly group: string }): GroupAssignmentReview {
     if (sliceOf(ctx)?.complete !== true) return { ok: false, message: "Include all model kinds before reviewing group assignment, so the review sees the current group, category and element locks." };
     return onWorking(ctx, "building.groupAssignmentReview", (model) => previewGroupAssignment(model, spec.ids, spec.group));
+  },
+  /** One review of changing only the Built in field on explicit selected ids. */
+  creationPhaseReview(ctx: ScriptContext, spec: { readonly ids: readonly string[]; readonly phase: string }): CreationPhaseReview {
+    if (sliceOf(ctx)?.complete !== true) return { ok: false, message: "Include all model kinds before reviewing Built in, so the review sees phase order and all locks." };
+    return onWorking(ctx, "building.creationPhaseReview", (model) => previewCreationPhase(model, spec.ids, spec.phase));
   },
   /** Makes the model's levels match the storeys, as one edit (levels are matched by name and height first). */
   syncLevels(ctx: ScriptContext, spec: LevelSyncSpec): void {

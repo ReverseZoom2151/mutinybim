@@ -1,5 +1,5 @@
 /** @jest-environment node */
-import { executeCommand, previewGroupAssignment, withUpgradePolicy, type Command, type ModelState } from "../src";
+import { executeCommand, planCommit, previewCreationPhase, previewGroupAssignment, withUpgradePolicy, type Command, type ModelState } from "../src";
 import { modelWith, wall } from "./a13b-fixtures";
 
 function fixture(): ModelState {
@@ -43,4 +43,59 @@ it("offers no edit if no selected record needs or can take a change, and refuses
   expect(previewGroupAssignment(model, ["already", "held"], "target")).toMatchObject({ ok: true, command: null, unchanged: 1, locked: 1 });
   expect(previewGroupAssignment(model, ["eligible"], "locked-group")).toEqual({ ok: false, message: expect.stringMatching(/locked/) });
   expect(previewGroupAssignment(model, ["eligible"], "missing")).toEqual({ ok: false, message: expect.stringMatching(/no longer available/) });
+});
+
+it("reviews Built in without claiming other fields, excludes order conflicts, and uses the existing undo path", () => {
+  let model = fixture();
+  for (const command of [
+    { type: "create_phase", phaseId: "review-renewal", name: "Renewal", after: "phase-new" },
+    { type: "set_element_phases", ids: ["already"], phaseCreated: "review-renewal" },
+    { type: "set_element_phases", ids: ["eligible"], phaseDemolished: "review-renewal" },
+  ] as const satisfies readonly Command[]) {
+    const next = executeCommand(model, command);
+    if (!next.ok) throw new Error(next.error.message);
+    model = next.model;
+  }
+  const early = wall("early", { x: 0, y: 6800 }, { x: 5000, y: 6800 });
+  model = { ...model, elements: { ...model.elements, early: { ...early, phaseCreated: "phase-existing", phaseDemolished: "phase-new" } } };
+  const ids = ["eligible", "held", "already", "element-lock", "early", "L1", "missing", "eligible"];
+  const reviewed = previewCreationPhase(model, ids, "review-renewal");
+  if (!reviewed.ok || !reviewed.command) throw new Error("Expected an eligible subset");
+  expect(reviewed).toMatchObject({
+    total: 7, phaseName: "Renewal", unchanged: 1, locked: 2, unavailable: 2, phaseOrder: 1,
+    previous: [
+      { phaseId: "phase-existing", count: 2 }, { phaseId: "phase-new", count: 2 }, { phaseId: "review-renewal", count: 1 },
+    ],
+  });
+  expect(reviewed.command).toEqual({ type: "set_element_phases", ids: ["eligible"], phaseCreated: "review-renewal" });
+  expect(previewCreationPhase(model, ["already", "held", "early"], "review-renewal")).toMatchObject({ ok: true, command: null, unchanged: 1, locked: 1, phaseOrder: 1 });
+  expect(previewCreationPhase(model, ["eligible"], "missing")).toEqual({ ok: false, message: expect.stringMatching(/no longer available/) });
+  const actor = { id: "synthetic-editor", name: "Synthetic editor", kind: "human" as const };
+  const now = () => "2026-12-03T00:00:00.000Z";
+  const before = model.elements.eligible!;
+  const apply = planCommit(model, [], { actor, baseRevision: model.revision, idempotencyKey: "phase-apply", command: reviewed.command }, now);
+  if (!apply.ok) throw new Error(apply.error.message);
+  expect(apply.model.elements.eligible).toMatchObject({ phaseCreated: "review-renewal", phaseDemolished: before.phaseDemolished });
+  expect(apply.model.elements.eligible?.groupId).toBe(before.groupId);
+  expect(apply.changeset.authored.map(({ field }) => field)).toEqual(["org.phaseCreated"]);
+  for (const id of ["held", "already", "element-lock", "early", "L1"]) expect(apply.model.elements[id]).toBe(model.elements[id]);
+  const undo = planCommit(apply.model, [], {
+    actor, baseRevision: apply.model.revision, idempotencyKey: "phase-undo", command: { type: "undo", revision: apply.changeset.revision },
+  }, now, [apply.changeset]);
+  if (!undo.ok) throw new Error(undo.error.message);
+  expect(undo.model.elements.eligible).toMatchObject({ phaseCreated: before.phaseCreated, phaseDemolished: before.phaseDemolished });
+  expect(undo.model.elements.eligible?.groupId).toBe(before.groupId);
+});
+
+it("changing one phase field never normalizes an unstated or forward-unknown sibling", () => {
+  const base = fixture();
+  const before = base.elements.eligible!;
+  const model = { ...base, elements: { ...base.elements, eligible: { ...before, phaseDemolished: "unknown-demolition" } } };
+  const review = previewCreationPhase(model, ["eligible"], "phase-new");
+  if (!review.ok || !review.command) throw new Error("Expected one Built in change");
+  const result = executeCommand(model, review.command);
+  if (!result.ok) throw new Error(result.error.message);
+  expect(result.model.elements.eligible?.phaseCreated).toBeUndefined();
+  expect(result.model.elements.eligible?.phaseDemolished).toBe("unknown-demolition");
+  expect(result.authored.map(({ field }) => field)).toEqual(["org.phaseCreated"]);
 });

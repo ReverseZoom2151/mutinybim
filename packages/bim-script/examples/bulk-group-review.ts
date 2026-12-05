@@ -1,4 +1,4 @@
-/** Preview one group change for a mixed selection, leaving its phases alone. */
+/** Review Group and Built in separately for a mixed selection. Apply neither change. */
 import { building, defineScript, units } from "@permitzip/bim-script";
 
 const at = (x: number, y: number) => ({ x: units.mm(x), y: units.mm(y) });
@@ -26,5 +26,11 @@ export default defineScript({
       throw new Error("The review should allow one of four: one is locked, one is already there, and a level does not take a group.");
     }
     ctx.report("Group assignment, not applied", review);
+
+    const phase = building.creationPhaseReview(ctx, { phase: "phase-existing", ids: [eligible, locked, already, level] });
+    if (!phase.ok || phase.command?.ids.length !== 1 || phase.command.ids[0] !== already || phase.locked !== 1 || phase.unchanged !== 1 || phase.unavailable !== 1) {
+      throw new Error("The Built in review should allow just the other wall and leave its group alone.");
+    }
+    ctx.report("Built in change, not applied", phase);
   },
 });
