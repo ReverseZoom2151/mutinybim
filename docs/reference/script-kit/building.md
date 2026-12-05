@@ -65,8 +65,8 @@ export default defineScript({
   reads: { levels: true },
   parameters: {},
   run(ctx) {
-    const lower = building.level(ctx, { name: "Level 1", elevation: units.ft(0) });
-    const upper = building.level(ctx, { name: "Level 2", elevation: units.ft(12) });
+    const lower = building.level(ctx, { name: "Copy source level", elevation: units.ft(0) });
+    const upper = building.level(ctx, { name: "Copy destination level", elevation: units.ft(12) });
     const r = equipment.place(ctx, { level: lower, type: "builtin:duplex-receptacle@1", at: { x: units.ft(2), y: units.ft(3) }, height: units.in(18), mark: "R-1" });
     const spec = { sourceLevelId: lower, targetLevelId: upper, pairs: [{ sourceId: r.id, copyId: ctx.id("part") }] };
     const preview = building.storeyPartCopy(ctx, spec);
