@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { convert } from "@permitzip/bim-units";
+import { convert, formatMeasure, measure, PROFILE_METRIC_MM } from "@permitzip/bim-units";
 import { z } from "zod";
 import { canonicalBytes, payloadDigest } from "../authorship/canonical";
 import { assetEnvelopeHeight, assetEnvelopeSection, generateAssetEnvelope } from "./asset-envelope";
@@ -108,7 +108,11 @@ function frameOf(basis: z.output<typeof basisSchema>) {
       z: rounded(d.originMm.z + p.z),
     };
     const residualMm = Math.hypot(actualSharedMm.x - control.sharedMm.x, actualSharedMm.y - control.sharedMm.y, actualSharedMm.z - control.sharedMm.z);
-    if (residualMm > d.toleranceMm) throw new Error(`Registered control ${control.id} differs by ${residualMm.toFixed(3)} mm. Review the datum before generating geometry.`);
+    if (residualMm > d.toleranceMm) {
+      const displayed = formatMeasure(measure("length", residualMm, "mm"), PROFILE_METRIC_MM,
+        { unit: basis.unit, precision: { kind: "decimals", digits: 9 }, trimZeros: true });
+      throw new Error(`Registered control ${control.id} differs by ${displayed}. Review the datum before generating geometry.`);
+    }
     return { id: control.id, actualSharedMm, expectedSharedMm: control.sharedMm, residualMm: rounded(residualMm) };
   });
   return { mode: d.mode, registered: true as const, sourceDigest: d.sourceDigest,

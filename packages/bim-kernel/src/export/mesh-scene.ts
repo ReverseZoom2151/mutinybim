@@ -934,7 +934,11 @@ function appendElementGeometry(
   creaseAngleDeg: number,
   warn: (msg: string) => void,
 ): AppendOutcome {
-  const floorMm = levelElevation(model, "levelId" in el && typeof el.levelId === "string" ? el.levelId : undefined);
+  const recordLevelId = "levelId" in el && typeof el.levelId === "string" ? el.levelId : undefined;
+  // Authored walls and beams carry their floor on the line placement, not a
+  // flat levelId. Their body profiles and beam end offsets are floor-relative.
+  const lineLevelId = (el.kind === "wall" || el.kind === "beam") && el.placement?.kind === "line" ? el.placement.levelId : undefined;
+  const floorMm = levelElevation(model, recordLevelId ?? lineLevelId);
 
   if (el.kind === "part_type") {
     appendPartTypeDefinition(builder, el, detail, radialSegments, creaseAngleDeg, warn);
