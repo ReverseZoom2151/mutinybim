@@ -8,7 +8,7 @@ import { Input } from '../../ui/input'
 import { readLocalPdfVector, type VectorTraceSuggestion } from './local-pdf-vector'
 import { hasOriginalPdfPin, type LocalPdfPin } from './verified-local-pdf'
 
-export function vectorTraceMatchesPreview(trace: VectorTraceSuggestion, pin: LocalPdfPin, size?: Vec2): boolean {
+export function vectorTraceMatchesPreview(trace: Pick<VectorTraceSuggestion, 'pin' | 'pageSize'>, pin: LocalPdfPin, size?: Vec2): boolean {
   return Boolean(size && trace.pin.ref === pin.ref && trace.pin.page === pin.page && trace.pin.digest === pin.digest &&
     trace.pageSize.x === size.x && trace.pageSize.y === size.y)
 }

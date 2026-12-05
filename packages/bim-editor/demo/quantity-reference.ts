@@ -13,6 +13,20 @@ export const SAMPLE_VECTOR_PAGES = [
   [[[20, 20], [60, 20], [60, 60], [100, 80]]],
   [[[20, 20], [80, 40]], [[40, 60], [110, 90]]],
 ] as const
+export const SAMPLE_MARKS_FILE = 'sample-vector-exemplar'
+export const SAMPLE_MARKS_ROOT = '/demo/quantity-marks'
+export const SAMPLE_MARKS_NAME = 'Synthetic vector exemplar.pdf'
+const leftMark = [[20, 20], [35, 20], [35, 35]] as const
+const rightMark = [[80, 45], [95, 45], [95, 60]] as const
+const SAMPLE_MARKS_PAGES = [
+  [leftMark, rightMark, [[160, 30], [180, 48]]],
+  [leftMark, rightMark, [[150, 20], [150, 35], [165, 35]]],
+] as const
+export type DemoVectorPage = readonly (readonly [readonly [number, number], ...ReadonlyArray<readonly [number, number]>])[]
+export const SAMPLE_VECTOR_DRAWINGS: readonly { readonly fileId: string; readonly name: string; readonly root: string; readonly pages: readonly DemoVectorPage[] }[] = [
+  { fileId: SAMPLE_VECTOR_FILE, name: SAMPLE_VECTOR_NAME, root: SAMPLE_VECTOR_ROOT, pages: SAMPLE_VECTOR_PAGES },
+  { fileId: SAMPLE_MARKS_FILE, name: SAMPLE_MARKS_NAME, root: SAMPLE_MARKS_ROOT, pages: SAMPLE_MARKS_PAGES },
+]
 
 // A synthetic floor plan, in PDF points from the lower left. Used to produce both PDF and preview.
 export const SAMPLE_REFERENCE_LINES = [
@@ -27,15 +41,16 @@ export function createDemoReferenceUnderlays(): EditorUnderlaysPort {
       return jsonAnswer({ files: projectId === project ? [{
         fileId: SAMPLE_REFERENCE_FILE, name: 'Synthetic quantity plan.pdf', format: 'pdf',
         sizeBytes: null, updatedAt: '2026-01-01T00:00:00Z', unsupportedReason: null,
-      }, {
-        fileId: SAMPLE_VECTOR_FILE, name: SAMPLE_VECTOR_NAME, format: 'pdf',
+      }, ...SAMPLE_VECTOR_DRAWINGS.map(({ fileId, name }) => ({
+        fileId, name, format: 'pdf',
         sizeBytes: null, updatedAt: '2026-01-01T00:00:00Z', unsupportedReason: null,
-      }] : [] })
+      }))] : [] })
     },
     async pageInfo({ projectId, fileId, page }) {
       if (projectId === project && fileId === SAMPLE_REFERENCE_FILE && page === 1) return fetch(`${SAMPLE_REFERENCE_ROOT}/page.json`, { cache: 'no-store' })
-      if (projectId === project && fileId === SAMPLE_VECTOR_FILE && Number.isInteger(page) && page >= 1 && page <= SAMPLE_VECTOR_PAGES.length) {
-        return fetch(`${SAMPLE_VECTOR_ROOT}/${page}/page.json`, { cache: 'no-store' })
+      const drawing = SAMPLE_VECTOR_DRAWINGS.find((sample) => sample.fileId === fileId)
+      if (projectId === project && drawing && Number.isInteger(page) && page >= 1 && page <= drawing.pages.length) {
+        return fetch(`${drawing.root}/${page}/page.json`, { cache: 'no-store' })
       }
       return new Response(JSON.stringify({ error: 'There is no such demo PDF page.' }), { status: 404 })
     },

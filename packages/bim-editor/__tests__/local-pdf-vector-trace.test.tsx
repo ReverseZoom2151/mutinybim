@@ -6,11 +6,11 @@ import { EditorHostProvider } from '../src/host'
 import { createLocalEditorHost } from '../src/host/local'
 import { ReferenceMeasurements } from '../src/editor/spaces/ReferenceMeasurements'
 import { readReferencePdf } from '../src/editor/spaces/reference-pdf'
-import { readLocalPdfVector, type VectorTraceSuggestion } from '../src/editor/spaces/local-pdf-vector'
+import { readLocalPdfStrokes, readLocalPdfVector, type LocalVectorStrokes, type VectorTraceSuggestion } from '../src/editor/spaces/local-pdf-vector'
 import type { SubmitCommand } from '../src/editor/views-sheets/types'
 
 jest.mock('../src/editor/spaces/reference-pdf')
-jest.mock('../src/editor/spaces/local-pdf-vector', () => ({ readLocalPdfVector: jest.fn() }))
+jest.mock('../src/editor/spaces/local-pdf-vector', () => ({ readLocalPdfVector: jest.fn(), readLocalPdfStrokes: jest.fn() }))
 
 const digest = `sha256:${'f'.repeat(64)}`
 const host = createLocalEditorHost({ authorityUrl: 'ws://localhost:3095/sync' })
@@ -37,6 +37,7 @@ function show(colorScheme: 'light' | 'dark', drawing = underlay, editBlocked: st
 
 beforeEach(() => {
   jest.mocked(readLocalPdfVector).mockReset()
+  jest.mocked(readLocalPdfStrokes).mockReset()
   jest.mocked(readReferencePdf).mockReset()
   jest.mocked(readReferencePdf).mockResolvedValue({
     digest, blob: new Blob(['synthetic'], { type: 'image/png' }),
@@ -134,5 +135,47 @@ it.each(['digest', 'page'] as const)('does not rebind a staged path or an in-fli
   await screen.findByText(/Pick at least 2 points/u)
   expect((screen.getByRole('button', { name: 'Record for review' }) as HTMLButtonElement).disabled).toBe(true)
   expect(screen.queryByTestId('pdf-vector-suggestion')).toBeNull()
+  expect(submit).not.toHaveBeenCalled()
+})
+
+const repeated: LocalVectorStrokes = { coverage: 'strokes', pin: pinned, pageSize, strokes: [
+  { width: 1, points: [{ x: 5, y: 5 }, { x: 15, y: 5 }, { x: 15, y: 15 }] },
+  { width: 1, points: [{ x: 40, y: 30 }, { x: 50, y: 30 }, { x: 50, y: 40 }] },
+] }
+
+it.each(['light', 'dark'] as const)('leaves repeated marks unselected until the exact exemplar is deliberately chosen in %s', async (scheme) => {
+  jest.mocked(readLocalPdfStrokes).mockResolvedValue(repeated)
+  const { submit } = show(scheme)
+  const repeats = within(screen.getByRole('region', { name: 'Repeated PDF vector marks' }))
+  fireEvent.change(repeats.getByLabelText('Original pinned PDF for repeated vector marks'), { target: { files: [file] } })
+  const selection = await repeats.findByRole('combobox', { name: 'Vector exemplar' }) as HTMLSelectElement
+  await waitFor(() => expect(selection.disabled).toBe(false))
+  expect(selection.value).toBe('0')
+  expect(repeats.queryByRole('button', { name: /marks in count draft/ })).toBeNull()
+  fireEvent.change(selection, { target: { value: '2' } })
+  fireEvent.click(await repeats.findByRole('button', { name: 'Show exact repeats on verified page' }))
+  const marks = screen.getAllByTestId('pdf-vector-repeat')
+  expect(marks.map((mark) => [mark.getAttribute('data-exemplar'), mark.querySelector('polyline')?.getAttribute('points')])).toEqual([
+    ['false', '5,95 15,95 15,85'], ['true', '40,70 50,70 50,60'],
+  ])
+  fireEvent.click(repeats.getByRole('button', { name: 'Use 2 marks in count draft' }))
+  expect(submit).not.toHaveBeenCalled()
+  fireEvent.change(screen.getByLabelText('Measurement name'), { target: { value: 'Reviewed marks only' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Record for review' }))
+  await waitFor(() => expect(submit).toHaveBeenCalledTimes(1))
+  expect(submit).toHaveBeenCalledWith(expect.objectContaining({ type: 'record_reference_measurement', kind: 'count',
+    points: [{ x: 5, y: 5 }, { x: 40, y: 30 }], expectedDigest: digest, expectedPage: { provider: 'local', ref: pinned.ref, page: pinned.page } }), 'Record PDF measurement')
+})
+
+it('allows no count draft from an ambiguous mark group', async () => {
+  jest.mocked(readLocalPdfStrokes).mockResolvedValue({ ...repeated, strokes: [...repeated.strokes, repeated.strokes[0]!] })
+  const { submit } = show('light')
+  const repeats = within(screen.getByRole('region', { name: 'Repeated PDF vector marks' }))
+  fireEvent.change(repeats.getByLabelText('Original pinned PDF for repeated vector marks'), { target: { files: [file] } })
+  const selection = await repeats.findByRole('combobox', { name: 'Vector exemplar' }) as HTMLSelectElement
+  await waitFor(() => expect(selection.disabled).toBe(false))
+  fireEvent.change(selection, { target: { value: '1' } })
+  expect(await repeats.findByText('Ambiguous · no count suggested')).toBeTruthy()
+  expect(repeats.queryByRole('button', { name: /marks in count draft/ })).toBeNull()
   expect(submit).not.toHaveBeenCalled()
 })

@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
-import { readLocalPdfVector } from '../src/editor/spaces/local-pdf-vector'
+import { readLocalPdfStrokes, readLocalPdfVector } from '../src/editor/spaces/local-pdf-vector'
+import { repeatVectorExemplar, vectorExemplars } from '../src/editor/spaces/local-pdf-repeats'
 import { localVectorPagesPdf } from './fixtures/local-vector-pages'
 
 const bytes = localVectorPagesPdf()
@@ -94,4 +95,46 @@ it('does not inspect unknown renderer versions, unsupported page coordinates or 
   expect(await readLocalPdfVector(file, pin, signal(), large.open)).toMatchObject({ coverage: 'partial' })
   const empty = document([], [])
   expect(await readLocalPdfVector(file, pin, signal(), empty.open)).toMatchObject({ coverage: 'no-suggestion' })
+})
+
+const mark = (x: number, y: number, step = 10, mirror = false, reverse = false) => {
+  const bends = mirror ? [x, y + step] : [x + step, y]
+  const first = reverse ? [x + step, y + step] : [x, y], last = reverse ? [x, y] : [x + step, y + step]
+  return [ops.stroke, [new Float32Array([0, ...first, 1, ...bends, 1, ...last])], new Float32Array([x, y, x + step, y + step])]
+}
+
+it('matches only translations of the user-selected bent stroke, preserving exact source witness marks', async () => {
+  const unrelated = [ops.stroke, [new Float32Array([0, 20, 70, 1, 45, 70])], new Float32Array([20, 70, 45, 70])]
+  const parser = document(Array(4).fill(ops.constructPath), [mark(0, 0), mark(40, 30, 10, false, true), mark(65, 75, 12), unrelated])
+  const source = await readLocalPdfStrokes(file, pin, signal(), parser.open)
+  expect(source.coverage).toBe('strokes')
+  if (source.coverage !== 'strokes') return
+  expect(vectorExemplars(source).map(({ stroke }) => stroke)).toEqual([1, 2, 3])
+  expect(repeatVectorExemplar(source, 0)).toMatchObject({ status: 'none' })
+  expect(repeatVectorExemplar(source, 1)).toMatchObject({ status: 'matches', marks: { pin, exemplar: { stroke: 1 }, points: [{ x: 0, y: 0 }, { x: 40, y: 30 }] } })
+  expect(repeatVectorExemplar(source, 2)).toMatchObject({ status: 'matches', marks: { exemplar: { stroke: 2 } } })
+  expect(repeatVectorExemplar(source, 3)).toMatchObject({ status: 'none' })
+})
+
+it.each([
+  { name: 'same box different orientation', candidate: mark(75, 15, 10, true), expected: /different shape/ },
+  { name: 'duplicate paint', candidate: mark(0, 0), expected: /overlaps/ },
+  { name: 'nearby exact mark with touching painted bounds', candidate: mark(11, 0), expected: /touches/ },
+])('does not return a count for $name', async ({ candidate, expected }) => {
+  const parser = document(Array(3).fill(ops.constructPath), [mark(0, 0), mark(40, 20), candidate])
+  const source = await readLocalPdfStrokes(file, pin, signal(), parser.open)
+  expect(source.coverage).toBe('strokes')
+  if (source.coverage !== 'strokes') return
+  expect(repeatVectorExemplar(source, 1)).toEqual({ status: 'ambiguous', reason: expect.stringMatching(expected) })
+})
+
+it('checks stroke width and respects the saved graphics state before matching', async () => {
+  const parser = document([ops.constructPath, ops.save, ops.setLineWidth, ops.restore, ops.constructPath], [mark(5, 5), null, [3], null, mark(50, 20)])
+  const difference = document([ops.constructPath, ops.setLineWidth, ops.constructPath], [mark(5, 5), [3], mark(50, 20)])
+  for (const [probe, status] of [[parser, 'matches'], [difference, 'ambiguous']] as const) {
+    const source = await readLocalPdfStrokes(file, pin, signal(), probe.open)
+    expect(source.coverage).toBe('strokes')
+    if (source.coverage !== 'strokes') return
+    expect(repeatVectorExemplar(source, 1)).toMatchObject({ status })
+  }
 })
