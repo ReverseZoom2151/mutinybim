@@ -7,6 +7,46 @@ import type { ImportObjectEvidenceView } from '../../contracts/building-model/if
 const PAGE_SIZE = 8
 const OUTCOME = { converted: 'Converted', linked: 'Still linked', unreadable: 'Unreadable' } as const
 type EvidenceRow = ImportObjectEvidenceView['rows'][number]
+type ConvertedRow = Extract<EvidenceRow, { outcome: 'converted' }>
+type FieldCheck = NonNullable<ConvertedRow['fieldChecks'] | ConvertedRow['openingGeometryChecks']>[number]
+const FIELD_OUTCOME = { preserved: 'Preserved', changed: 'Changed', unread: 'Unread', 'not-carried': 'Not carried' } as const
+const formatNumber = new Intl.NumberFormat(undefined, { maximumFractionDigits: 6, useGrouping: false })
+
+function fieldValue(value: FieldCheck['sourceValue'], whenMissing: string): string {
+  if (value === null) return whenMissing
+  if (value.kind === 'boolean') return value.value ? 'Yes' : 'No'
+  if (value.kind === 'global-id') return value.value
+  if (value.kind === 'angle') return `${formatNumber.format(value.value)}°`
+  return `${formatNumber.format(value.value)} ${value.unit}`
+}
+
+function FieldChecks({ fields }: { readonly fields: readonly FieldCheck[] | undefined }) {
+  if (!fields?.length) return <p className="text-xs text-(--mutiny-muted)">Field fidelity wasn&apos;t checked for this object.</p>
+  return (
+    <div className="flex flex-col gap-1">
+      <p className="font-medium">Fields checked at import</p>
+      <p className="text-xs text-(--mutiny-muted)">Only the fields listed here were checked. Conversion alone doesn&apos;t check geometry, relationships or other fields.</p>
+      <table className="w-full table-fixed text-left text-xs" aria-label="Fields checked at import">
+        <thead>
+          <tr><th scope="col" className="w-2/5">Field</th><th scope="col">IFC</th><th scope="col">Branch</th><th scope="col">Result</th></tr>
+        </thead>
+        <tbody>
+          {fields.map((field, i) => (
+            <tr key={i} className="border-t border-(--mutiny-border) align-top">
+              <th scope="row" className="py-1 pr-1 font-medium">
+                {field.label}
+                <span className="block break-words font-normal text-(--mutiny-muted)">{field.sourceField}</span>
+              </th>
+              <td className="break-all py-1 pr-1">{fieldValue(field.sourceValue, 'Not read')}</td>
+              <td className="break-all py-1 pr-1">{fieldValue(field.branchValue, 'Not stored')}</td>
+              <td className="py-1">{FIELD_OUTCOME[field.outcome]}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
 
 /** Source ids and outcomes of a finished proposal, distinct from the by-kind report above it. */
 export function ImportObjectEvidence({ evidence }: { readonly evidence: ImportObjectEvidenceView }) {
@@ -90,6 +130,7 @@ export function ImportObjectEvidence({ evidence }: { readonly evidence: ImportOb
                   </>
                 ) : <><dt>Reason</dt><dd>{selected.reason}</dd></>}
               </dl>
+              {selected.outcome === 'converted' && <FieldChecks fields={[...(selected.fieldChecks ?? []), ...(selected.openingGeometryChecks ?? [])]} />}
             </div>
           )}
         </div>

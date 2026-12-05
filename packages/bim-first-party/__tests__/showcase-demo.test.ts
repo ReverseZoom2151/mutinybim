@@ -12,7 +12,7 @@
  * - Renders all 12 Arch D construction sheets cleanly via `buildSheetSceneFor`
  * - Leaves the legacy `createDemoModel("f-a-demo")` mechanical fixture untouched
  */
-import { buildSheetSceneFor, buildViewScene, calloutHead, ceilingGridCellCenter, checkDetailView, columnVerticalSpan, documentIndex, elementValues, evaluateDiagram, planAutoPartMarks, resolveElementMaterial, resolveViewProps, sceneToSvg, scheduleV2Paper, tagLines, TILE_2FT_MM, TILE_4FT_MM, validateModel, visiblePlanParts } from "@permitzip/bim-kernel";
+import { buildSheetSceneFor, buildViewScene, calloutHead, ceilingGridCellCenter, checkDetailView, columnVerticalSpan, documentIndex, elementValues, evaluateDiagram, orphanedFittingReason, planAutoPartMarks, resolveElementMaterial, resolveViewProps, sceneToSvg, scheduleV2Paper, tagLines, TILE_2FT_MM, TILE_4FT_MM, validateModel, visiblePlanParts } from "@permitzip/bim-kernel";
 import { asRailing, asStair, railingCompliance, railingSpec, stairGeometry, stairLayout } from "@permitzip/bim-pack-architecture";
 import { circuitHomeRunsOnPaper, circuitJoinsOnPaper, evaluateEgressPhotometrics, evaluateNormalPhotometrics } from "@permitzip/bim-pack-electrical";
 import { createDemoModel } from "@permitzip/bim-pack-mechanical/seed";
@@ -34,6 +34,22 @@ describe("createShowcaseDemoModel", () => {
     expect(texts("view-plumb-water-enlarged")).toContain("WH-1");
     expect(calloutHead(model, { viewId: "view-plumb-water-enlarged" })).toMatchObject({ bottom: "P-101", resolved: true });
     expect(texts("view-plumb-water-l1")).toContain("P-101");
+  });
+
+  it("draws the floor slabs in a partial section whose cut line starts and ends inside the floor plate", () => {
+    const view = model.elements["view-sec-partial-west"];
+    const cut = view?.kind === "view" ? view.props?.section : undefined;
+    const scale = view?.kind === "view" ? view.props?.scale : undefined;
+    if (!cut || !scale) throw new Error("the Showcase has no partial section");
+    const cutOnPaper = Math.hypot(cut.end.x - cut.start.x, cut.end.y - cut.start.y) / scale;
+    // The Level 1 slab, the Level 2 slab and the west roof deck all lie under the whole cut line.
+    const fullWidthCuts = buildViewScene(model, "view-sec-partial-west").scene.primitives.filter((p) => {
+      if (p.kind !== "fill" || p.grey <= 0 || p.grey >= 1) return false;
+      const xs = p.points.map((q) => q.x);
+      return Math.abs(Math.max(...xs) - Math.min(...xs) - cutOnPaper) < 0.5;
+    });
+    expect(fullWidthCuts.length).toBeGreaterThanOrEqual(3);
+    expect(documentIndex(model).viewportByView.get("view-sec-partial-west")?.sheetId).toBe("sheet-a201");
   });
 
   it("passes model validation cleanly with coordinated architecture and MEP elements", () => {
@@ -878,5 +894,21 @@ describe("createShowcaseDemoModel", () => {
     expect(m101Svg).toContain("Center return grille in 2");
     expect(m101Svg).toContain("Route restroom exhaust duct up through plenum to EF-1");
     expect(m101Svg).not.toContain(">?<");
+  });
+
+  it("has zero orphaned run fittings and binds controlled studio receptacles & L2 dimmer into the Lighting Controls Diagram", () => {
+    const orphans = active.filter((el) => el.kind === "run_fitting" && orphanedFittingReason(model.elements, el) !== null);
+    expect(orphans).toEqual([]);
+
+    const rec4 = model.elements["rec-110"];
+    const rec5 = model.elements["rec-111"];
+    expect(rec4?.kind === "part" ? rec4.values["electrical.switch_leg"] : undefined).toBe("b");
+    expect(rec5?.kind === "part" ? rec5.values["electrical.switch_leg"] : undefined).toBe("b");
+    expect(model.elements["sw-e1"]?.kind).toBe("part");
+
+    const ctrlSvg = sceneToSvg(buildViewScene(model, "view-controls").scene).replace(/\u00a0/g, " ");
+    expect(ctrlSvg).toContain("SW-E1");
+    expect(ctrlSvg).toContain("HP-1-7, LP-1-3");
+    expect(ctrlSvg).toContain("11 FIXTURES");
   });
 });
