@@ -237,12 +237,29 @@ export interface CrossPageReferenceAreaSection extends ReferenceCompoundArea {
   readonly pageSize: Vec2;
 }
 
+export type CrossSourceAreaMode = "separate_scope" | "aligned_union";
+
+export interface CrossSourceAreaRegistration {
+  readonly modelAnchors: readonly [Vec2, Vec2];
+  /** Model millimetres. Agreed during review, not inferred from the source. */
+  readonly toleranceMm: number;
+  readonly pages: readonly { readonly underlayId: string; readonly points: readonly [Vec2, Vec2] }[];
+}
+
 export interface CrossPageReferenceArea {
   readonly gross: import("@permitzip/bim-units").Measure;
   readonly excluded: import("@permitzip/bim-units").Measure;
   readonly net: import("@permitzip/bim-units").Measure;
-  /** Separate page coordinate systems; only the areas are added. */
-  readonly sections: readonly [CrossPageReferenceAreaSection, CrossPageReferenceAreaSection];
+  /** Omitted by the original two-page command and its older saved records. */
+  readonly mode?: CrossSourceAreaMode;
+  readonly sections: readonly [CrossPageReferenceAreaSection, CrossPageReferenceAreaSection, ...CrossPageReferenceAreaSection[]];
+  /** The reviewed union uses the stored two-point placement of each page on this level. */
+  readonly alignment?: {
+    readonly levelId: ElementId;
+    readonly registration: CrossSourceAreaRegistration;
+    readonly worstResidual: import("@permitzip/bim-units").Measure;
+    readonly overlapRemoved: import("@permitzip/bim-units").Measure;
+  };
 }
 
 /** Separate evidence, not native model quantities. Page coordinates are points with y up. */
@@ -263,7 +280,7 @@ export interface ReferenceMeasurement {
   };
   /** All explicitly drawn regions and deductions on the same calibrated PDF page. Quantity is their net area. */
   readonly compoundArea?: ReferenceCompoundArea;
-  /** One explicitly composed receipt from two already reviewed pages. Never a single-page outline. */
+  /** One explicitly composed receipt from already reviewed pages. Never a single-page outline. */
   readonly crossPageArea?: CrossPageReferenceArea;
   readonly review: ReferenceMeasurementReview;
   readonly reviewNote?: string;

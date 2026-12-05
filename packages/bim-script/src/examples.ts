@@ -22,6 +22,12 @@ export const KIT_EXAMPLES_PATH = "packages/bim-script/examples";
 
 const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
+    name: "pdf-cross-source-area",
+    title: "Aligned PDF areas",
+    builds: "Review three pinned synthetic PDF files and count the measured overlap once using checked shared controls.",
+    topics: ["PDF", "takeoff", "cross-source area", "overlap"],
+  },
+  {
     name: "pdf-cross-page-area",
     title: "Cross-page PDF area",
     builds: "Add the accepted areas of two separately calibrated synthetic PDF pages. The pending combined receipt keeps both source sections and gives 23 m² gross less 2.5 m² of deductions.",
