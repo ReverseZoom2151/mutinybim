@@ -771,6 +771,44 @@ export interface DeliverableTemplate {
   readonly waivers?: readonly (DeliverableScope & { readonly decisionRef: string; readonly reason: string })[];
 }
 export interface DeliverableArtifact { readonly sourceId: string; readonly revision: string; readonly digest: string }
+interface ReviewAuthorRef {
+  readonly provider: string; readonly subject: string; readonly kind: "person" | "agent" | (string & {});
+  readonly displayName?: string; readonly keyId?: string; readonly onBehalfOf?: ReviewAuthorRef;
+}
+export interface ReviewAssignment {
+  readonly id: string; readonly scope: DeliverableScope; readonly reviewerOrganizationId: string;
+  readonly reviewerRole: string; readonly reviewer: ReviewAuthorRef; readonly assignedOn: string;
+}
+export interface ReviewEvidenceArrival {
+  readonly id: string; readonly assignmentId: string; readonly assignmentDigest: string;
+  readonly artifact: DeliverableArtifact; readonly arrivedOn: string;
+}
+export type ReviewChoice = "accepted" | "changes-requested" | "declined";
+export interface ReviewResponseReceipt {
+  readonly id: string; readonly assignmentId: string; readonly assignmentDigest: string; readonly artifact: DeliverableArtifact;
+  readonly arrivalId: string; readonly responder: ReviewAuthorRef; readonly decidedOn: string;
+  readonly choice: ReviewChoice; readonly delegationRef?: string;
+}
+export interface ReviewAssignmentEvidence {
+  readonly arrivals?: readonly ReviewEvidenceArrival[]; readonly responses?: readonly ReviewResponseReceipt[];
+}
+export type ReviewReceiptReason = "different-assignment" | "superseded-input" | "arrival-not-current" | "before-assignment" |
+  "before-arrival" | "reviewer-not-assigned" | "delegation-not-verified";
+export interface ReviewResponseEvidence {
+  readonly receipt: ReviewResponseReceipt; readonly authority: "assigned-person" | "verified-delegate" | null;
+  readonly reason: ReviewReceiptReason | null;
+}
+export interface ReviewAssignmentRow {
+  readonly assignment: ReviewAssignment; readonly assignmentDigest: string; readonly artifact: DeliverableArtifact | null;
+  readonly arrivals: readonly ReviewEvidenceArrival[]; readonly responses: readonly ReviewResponseEvidence[];
+  readonly response: ReviewResponseEvidence | null;
+  readonly state: "awaiting-input" | "awaiting-arrival" | "awaiting-response" | "conflicting-responses" |
+    "accepted-recorded" | "changes-requested-recorded" | "declined-recorded";
+}
+export interface ReviewAssignmentsReport {
+  readonly modelId: string; readonly modelRevision: number; readonly rows: readonly ReviewAssignmentRow[];
+  readonly delegationChecked: boolean;
+}
 export interface DeliverableReceipt extends DeliverableScope { readonly artifact: DeliverableArtifact; readonly receiptRef: string; readonly sheetId?: string }
 export interface DeliverableReview extends DeliverableScope { readonly artifact: DeliverableArtifact; readonly reviewRef: string }
 export interface DeliverableEvidence { readonly receipts?: readonly DeliverableReceipt[]; readonly reviews?: readonly DeliverableReview[] }

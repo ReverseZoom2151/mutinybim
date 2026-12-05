@@ -810,6 +810,13 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
     topics: ["deliverable matrix", "phase", "discipline", "expected sheets", "waiver", "review"],
   },
   {
+    name: "documents.reviewAssignments",
+    summary: "Track a named reviewer, responsible organization, role, exact arrival and dated response for a declared deliverable. A new file keeps the assignment but needs new evidence. Only a trusted host can verify delegated authority.",
+    signature: "reviewAssignments(ctx: ScriptContext, args: { readonly template: DeliverableTemplate; readonly assignments: readonly ReviewAssignment[]; readonly deliveries?: DeliverableEvidence; readonly evidence?: ReviewAssignmentEvidence }): ReviewAssignmentsReport",
+    example: KIT_EXAMPLE_SOURCES["review-assignments"] ?? "",
+    topics: ["review assignments", "reviewer", "delegate", "arrived evidence", "decision date"],
+  },
+  {
     name: "documents.issuedDeliverableReceipt",
     summary: "Use a retained drawing-set manifest and the digest from its exact issued page to cite receipt of the sheet. Being issued does not mean signed.",
     signature: "issuedDeliverableReceipt(scope: DeliverableScope, manifest: IssuedDeliverableSheetManifest, file: { readonly modelId: string; readonly sheetId: string; readonly digest: string }): DeliverableReceipt",

@@ -62,6 +62,14 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(result.label).toBe("Show the synthetic deliverable matrix");
   }, 120_000);
 
+  it("review-assignments: the revised file retains the reviewer, not the old decision", async () => {
+    const result = await run("review-assignments");
+    expect(result.steps).toBe(3);
+    expect(ofKind(result.model, "sheet").map((row) => field<string>(row, "number"))).toEqual(["G-962"]);
+    expect(JSON.stringify(result.model.elements)).toContain("Original — accepted-recorded");
+    expect(JSON.stringify(result.model.elements)).toContain("Revised — awaiting-arrival, same lead reviewer");
+  }, 120_000);
+
   it("small-office: IFC 4.3 preserves the storeys, typed walls and room identities", async () => {
     const { model } = await run("small-office");
     const { text } = exportIfc({
