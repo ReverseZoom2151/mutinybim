@@ -7,6 +7,7 @@
 import type { ComponentProps, ReactNode } from "react";
 import { randomUUID } from "node:crypto";
 import { Badge, Button, buttonVariants, Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle, cn, Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle, Field, FieldHint, Input, Label, NativeSelect, Separator } from "@permitzip/bim-ui";
+import type { SavedVersion } from "@permitzip/bim-kernel";
 import type { OAuthProviderConfig, QuoteConfig, WebConfig } from "./config";
 import { approvalTitle, type PendingApproval } from "./assistant-approvals";
 import type { AgentKeyRow, AssistantGrantRow, LinkedModelRow, ModelAccess, ModelCreation, ModelRow, SharedModelRow, ShareRow, UserRow } from "./db";
@@ -802,6 +803,74 @@ export function modelsPage(config: WebConfig, user: UserRow, models: readonly Mo
       )}
     </>,
     { title: "My models", user: frameUser(user), quote: config.quote, current: "models", flash: flash ?? null, scripts: ["/static/confirm.js"] },
+  );
+}
+
+/** The owner can copy a link for an existing accepted personal share. */
+export function savedSnapshotSharePage(config: WebConfig, user: UserRow, model: ModelRow, version: SavedVersion,
+  recipients: readonly { readonly name: string; readonly email: string; readonly link: string }[]): string {
+  return page(
+    <>
+      <PageTitle lede="Share this read-only summary with a colleague who already accepted a personal share. A link does not give anyone new access.">
+        Share saved snapshot
+      </PageTitle>
+      <Card>
+        <CardHeader>
+          <CardTitle>{version.name}</CardTitle>
+          <CardDescription>{model.name} · Saved revision {version.revision}</CardDescription>
+        </CardHeader>
+        <CardContent className="flex flex-col gap-3">
+          {recipients.length === 0 ? <p>No accepted personal shares yet. Invite a colleague on the model’s Share page first.</p> : (
+            <p>Copy the link beside the intended recipient. Only their account can open it. Removing their personal share disables this link even if they later get a new share.</p>
+          )}
+          {recipients.map((recipient, index) => (
+            <Field key={recipient.link}>
+              <Label htmlFor={`recipient-link-${index}`}>{recipient.name} · {recipient.email}</Label>
+              <Input id={`recipient-link-${index}`} value={recipient.link} readOnly data-testid="saved-snapshot-recipient-link" />
+            </Field>
+          ))}
+          <Button asChild size="sm" variant="outline" className="w-fit"><a href={`/models/${model.id}/share`}>Manage personal shares</a></Button>
+        </CardContent>
+      </Card>
+    </>,
+    { title: "Share saved snapshot", user: frameUser(user), quote: config.quote, current: "models" },
+  );
+}
+
+/** A pinned read, separate from the live editor and any issued drawing set. */
+export function savedSnapshotPage(config: WebConfig, user: UserRow, model: ModelRow, version: SavedVersion, snapshot: ModelSummary): string {
+  const kinds = Object.entries(snapshot.byKind).sort(([a], [b]) => a.localeCompare(b));
+  const levels = [...snapshot.levels].sort((a, b) => a.localeCompare(b));
+  return page(
+    <>
+      <PageTitle lede="A read-only summary of this named saved revision. It is not the live model, an issued drawing, or a full model export.">
+        Private saved snapshot
+      </PageTitle>
+      <Card data-testid="saved-snapshot">
+        <CardHeader>
+          <CardTitle>{version.name}</CardTitle>
+          <CardDescription>{model.name} · Saved revision {snapshot.revision}</CardDescription>
+        </CardHeader>
+        <CardContent className="flex flex-col gap-3">
+          <dl className="grid gap-3 sm:grid-cols-3">
+            <div><dt>Elements</dt><dd>{snapshot.elements}</dd></div>
+            <div><dt>Levels</dt><dd>{levels.length}</dd></div>
+            <div><dt>Connections</dt><dd>{snapshot.connections}</dd></div>
+          </dl>
+          <div>
+            <h2 className="text-sm font-semibold">Saved levels</h2>
+            {levels.length ? <ul>{levels.slice(0, 40).map((name, i) => <li key={i}>{name}</li>)}</ul> : <p>No levels in this revision.</p>}
+            {levels.length > 40 ? <p>Showing 40 of {levels.length} levels.</p> : null}
+          </div>
+          <div>
+            <h2 className="text-sm font-semibold">Elements by kind</h2>
+            {kinds.length ? <dl>{kinds.slice(0, 40).map(([kind, count]) => <div key={kind} className="flex gap-2"><dt>{kind.replaceAll("_", " ")}</dt><dd>{count}</dd></div>)}</dl> : <p>No elements in this revision.</p>}
+            {kinds.length > 40 ? <p>Showing 40 of {kinds.length} kinds.</p> : null}
+          </div>
+        </CardContent>
+      </Card>
+    </>,
+    { title: "Private saved snapshot", user: frameUser(user), quote: config.quote, current: "models" },
   );
 }
 

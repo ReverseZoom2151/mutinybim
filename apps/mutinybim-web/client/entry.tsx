@@ -73,6 +73,14 @@ const localHost = createLocalEditorHost({
 const host = {
   ...localHost,
   shell: createLocalShellHost({ connectAgentHref: '/connect' }),
+  links: {
+    hrefFor(destination: Parameters<typeof localHost.links.hrefFor>[0]): string | null {
+      if (destination.kind !== 'saved_snapshot_share') return localHost.links.hrefFor(destination)
+      const { modelRef, versionId, revision } = destination
+      if (data.access !== 'owner' || modelRef !== data.modelId || !/^[A-Za-z0-9_-]{1,100}$/.test(versionId) || !Number.isSafeInteger(revision) || revision < 0) return null
+      return `/models/${encodeURIComponent(modelRef)}/saved-snapshots/${versionId}/${revision}/share`
+    },
+  },
   capabilities: { ...localHost.capabilities, hostName: 'MutinyBIM' },
 }
 

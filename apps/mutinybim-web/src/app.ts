@@ -36,7 +36,8 @@ import { createModelFileStore } from "./model-file-store";
 import { downloadName } from "./model-files";
 import { finishSignIn, SignInError, startSignIn, type Fetch } from "./oauth";
 import { createLinkedHosts, LINK_STATE_PREFIX, readLinkKeys, type LinkedProvider, type LinkKeys } from "./linked-hosts";
-import { approvalPage, approvalsPage, assistantConsentPage, confirmEmailPage, connectPage, filesPage, forgotPage, invitationPage, landingPage, linkedOfferPage, loginPage, messagePage, modelsPage, privacyPage, quotePage, resetPage, settingsPage, sharePage, signupPage, supabaseResetPage, termsPage, type LinkedModelsView, type LinkedSwitch } from "./pages";
+import { approvalPage, approvalsPage, assistantConsentPage, confirmEmailPage, connectPage, filesPage, forgotPage, invitationPage, landingPage, linkedOfferPage, loginPage, messagePage, modelsPage, privacyPage, quotePage, resetPage, savedSnapshotPage, savedSnapshotSharePage, settingsPage, sharePage, signupPage, supabaseResetPage, termsPage, type LinkedModelsView, type LinkedSwitch } from "./pages";
+import { readSavedSnapshot, savedSnapshotVersion, snapshotRecipientPath, SnapshotUnavailable } from "./saved-snapshot";
 import { confirmMail, EMAIL_SHAPE, invitationMail, resetMail, smtpMailer, type Mailer } from "./mailer";
 import { INVITATION_DAYS, normalizeInviteEmail, type InvitationRole } from "./model-invitations";
 import { CONFIRM_LINK_HOURS, digest, hashPassword, issueEmailConfirmation, issuePasswordReset, pkcePair, randomToken, verifyPassword } from "./secrets";
@@ -196,6 +197,7 @@ function safeReturn(value: string | null | undefined, fallback = "/models"): str
  * posts, so the same-site check would refuse them.
  */
 const TOKEN_PAGE = { "referrer-policy": "strict-origin" } as const;
+const PRIVATE_SNAPSHOT_PAGE = { "cache-control": "private, no-store", "referrer-policy": "no-referrer", "x-robots-tag": "noindex, nofollow" } as const;
 
 /** An error's code or name, for logs that must not repeat its message. */
 function errorCode(err: unknown): string {
@@ -1155,6 +1157,51 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
         : access === "owner" ? "They now own it." : "They no longer have access.";
       return html(res, 200, await shareView(user, model, {
         flash: { kind: "ok", text: removed ? `Removed ${removed.display_name}’s personal share. ${remaining}` : "There was no personal share to remove." } }));
+    }
+
+    const snapshotRoute = pathname.match(/^\/models\/([a-z0-9-]{8,64})\/saved-snapshots\/([A-Za-z0-9_-]{1,100})\/(0|[1-9][0-9]{0,15})\/(share|[0-9a-f]{64})$/);
+    if (user && method === "GET" && snapshotRoute?.[1] && snapshotRoute[2] && snapshotRoute[3] && snapshotRoute[4]) {
+      const modelId = snapshotRoute[1];
+      const versionId = snapshotRoute[2];
+      const revision = Number(snapshotRoute[3]);
+      const recipient = snapshotRoute[4];
+      const missing = () => html(res, 404, messagePage(config, user, "Saved snapshot unavailable",
+        "That saved version or its personal share isn't available to this account.", { href: "/models", label: "Back to my models" }), PRIVATE_SNAPSHOT_PAGE);
+      const found = await db.accessTo(user.id, modelId);
+      if (!found || (recipient === "share" && found.access !== "owner")) return missing();
+      const recipientAllowed = async (): Promise<boolean> => {
+        const share = (await db.sharesOf(modelId)).find((candidate) => candidate.user_id === user.id);
+        const key = { modelId, versionId, revision };
+        return Boolean(share?.grant_id && snapshotRecipientPath(key, share.grant_id) === pathname);
+      };
+      if (recipient !== "share" && !(await recipientAllowed())) return missing();
+      const host = await models.host(modelId);
+      const version = await savedSnapshotVersion(host, modelId, versionId, revision);
+      if (!version) return missing();
+      let snapshot;
+      try {
+        snapshot = await readSavedSnapshot(host, version);
+      } catch (problem) {
+        if (!(problem instanceof SnapshotUnavailable)) throw problem;
+        const accessNow = await db.accessTo(user.id, modelId);
+        if (!accessNow || (recipient === "share" ? accessNow.access !== "owner" : !(await recipientAllowed()))) return missing();
+        return html(res, 409, messagePage(config, user, "Saved snapshot unavailable", problem.message,
+          { href: "/models", label: "Back to my models" }), PRIVATE_SNAPSHOT_PAGE);
+      }
+
+      // The named version and original grant must still be current after the
+      // historical read. The URL itself never grants access.
+      if (!(await savedSnapshotVersion(host, modelId, versionId, revision))) return missing();
+      if (recipient === "share") {
+        const shares = await db.sharesOf(modelId);
+        if ((await db.accessTo(user.id, modelId))?.access !== "owner") return missing();
+        return html(res, 200, savedSnapshotSharePage(config, user, found.model, version,
+          shares.filter((share) => share.grant_id).map((share) => ({
+            name: share.display_name, email: share.email, link: new URL(snapshotRecipientPath(version, share.grant_id), config.origin).href,
+          }))), PRIVATE_SNAPSHOT_PAGE);
+      }
+      if (!(await recipientAllowed()) || !await db.accessTo(user.id, modelId)) return missing();
+      return html(res, 200, savedSnapshotPage(config, user, found.model, version, snapshot), PRIVATE_SNAPSHOT_PAGE);
     }
 
     // A model's stored files (#30): anyone who can open the model can list and download them, view-only included.
