@@ -45,7 +45,7 @@ import { useDocumentIndex, useDocumentsModel } from './state/use-canvas-model'
 import { useStableHandlers } from './stable-props'
 import type { QuestionCommand } from '../contracts/bim/questions/kernel'
 import { selectionLabel as questionSelectionLabel } from './questions/question-rows'
-import { ask as askBranch } from './branches/useBranches'
+import { ask as askBranch, type BranchChannel } from './branches/useBranches'
 import { useFirmPartLibrary } from './part-editor/use-firm-part-library'
 import { BranchHeader, CANT_START_BRANCHES } from './branches/BranchHeader'
 import { useFollowThreadBranchFrom } from '@permitzip/bim-editor/editor/branches/useFollowThreadBranch'
@@ -956,6 +956,10 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   const syncChannel = sessionChrome.channel
   const socketLive = connection === 'live' || connection === 'degraded'
   const authorityModelId = config?.authority?.modelId ?? null
+  const reviewChannelIsCurrent = useCallback((channel: BranchChannel, modelId: string) => {
+    const session = sessionRef.current
+    return socketLive && session?.syncChannel() === channel && session.confirmedModel()?.modelId === modelId
+  }, [socketLive])
   const versions = useVersions({ channel: syncChannel, connected: socketLive, projectId, modelId: authorityModelId })
   const versionEntries = versions.state.status === 'ready' ? versions.state.entries : null
   const [historyDialog, setHistoryDialog] = useState<'versions' | 'responsibilities' | 'change_orders' | 'propose_merge' | 'copies' | null>(null)
@@ -4597,6 +4601,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
           }}
           channel={syncChannel}
           store={modelStore}
+          reviewChannelIsCurrent={reviewChannelIsCurrent}
         />
       ) : null}
       {historyDialog === 'responsibilities' && model ? (
