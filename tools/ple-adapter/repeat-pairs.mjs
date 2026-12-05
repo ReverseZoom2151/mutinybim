@@ -62,7 +62,8 @@ export async function executeRepetitions({ studyPath, planPath, organizer, basel
   const study = repetitionPlan(bytes, saved.repetitions);
   if (JSON.stringify(saved) !== JSON.stringify(study)) throw new Error("The pair plan or repetition settings changed.");
   const single = JSON.parse(bytes);
-  const { plan, roots } = await inspectPair({ organizer, baseline, mutiny, mode: single.mode, judge: single.judge });
+  const { plan, roots } = await inspectPair({ organizer, baseline, mutiny, mode: single.mode, judge: single.judge,
+    servedRevision: single.dataset?.revision });
   if (JSON.stringify(plan) !== JSON.stringify(single)) throw new Error("The exact input sources no longer match the repeated study.");
   const folder = join(await realpath(dirname(resolve(output))), basename(resolve(output)));
   const protectedPaths = await Promise.all([envPath, ...(ratesPath ? [ratesPath] : [])].map((path) => realpath(path)));

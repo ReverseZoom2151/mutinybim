@@ -16,7 +16,10 @@ from eval import run
 from kit import artifacts, check, stack
 
 HEX = re.compile(r"[0-9a-f]{64}")
+COMMIT = re.compile(r"[0-9a-f]{40}")
 TASK = re.compile(r"[a-z0-9][a-z0-9_-]*")
+SMOKE = "data-center-site-model"
+MODES = {"smoke": 1, "pilot": 4, "full": 29}
 
 
 def digest(value):
@@ -30,12 +33,17 @@ def published(plan):
     tasks = index["tasks"]
     pins = {item["id"]: item["sha256"] for item in tasks}
     ids = plan["taskIds"]
+    dataset = plan["dataset"]
+    served = dataset["revision"]
+    revision = dataset.get("publishedRevision", served)
     if not (
         "sha256:" + sha256(raw).hexdigest() == plan["devSpec"]
-        and index["tasks_repo"] == plan["dataset"]["repo"]
-        and index["tasks_revision"] == plan["dataset"]["revision"]
+        and index["tasks_repo"] == dataset["repo"]
+        and COMMIT.fullmatch(served) and COMMIT.fullmatch(revision)
+        and index["tasks_revision"] == revision
         and len(pins) == len(tasks) == 29
-        and len(ids) in (4, 29) and len(ids) == len(set(ids))
+        and len(ids) == MODES[plan["mode"]] and len(ids) == len(set(ids))
+        and (plan["mode"] != "smoke" or ids == [SMOKE])
         and all(TASK.fullmatch(task) and HEX.fullmatch(pins.get(task, "")) for task in ids)
     ):
         raise ValueError("the organizer index does not match the plan")

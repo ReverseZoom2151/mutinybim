@@ -19,6 +19,7 @@ const arms = ["baseline", "mutiny"];
 const files = [...ENTRY_SOURCE_FILES, ".gitattributes", "submission.yaml"].sort();
 const privateCopy = (path, row) => writeFile(path, JSON.stringify(row, null, 2) + "\n", { flag: "wx", mode: 0o600 });
 const PILOT = ["data-hall-mep-routing", "data-hall-mep-routing-offset", "data-center-site-model", "eor-review-corrections"];
+const SMOKE = "data-center-site-model";
 
 function requireThat(fact, message) { if (!fact) throw new Error(message); }
 
@@ -38,13 +39,13 @@ async function cleanRepository(directory) {
 
 /** Read the explicitly published cohort headers and task ids, not graders, task files or answers. */
 export function selection(text, mode) {
-  requireThat(["pilot", "full"].includes(mode), "Choose pilot or full.");
+  requireThat(["smoke", "pilot", "full"].includes(mode), "Choose smoke, pilot or full.");
   const repo = /^tasks_repo:\s*([^\s#]+)\s*$/mu.exec(text)?.[1];
   const revision = /^tasks_revision:\s*([0-9a-f]{40})\s*$/mu.exec(text)?.[1];
   const ids = [...text.matchAll(/^- id:[ \t]*([a-z0-9][a-z0-9_-]*)[ \t]*\r?$/gmu)].map((match) => match[1]);
   requireThat(repo === dataset && revision && ids.length === 29 && new Set(ids).size === ids.length && PILOT.every((id) => ids.includes(id)),
     "The selected organizer revision does not define the expected pinned 29-case PLE development cohort.");
-  return { repo, revision, tasks: mode === "pilot" ? [...PILOT] : ids };
+  return { repo, revision, tasks: mode === "smoke" ? [SMOKE] : mode === "pilot" ? [...PILOT] : ids };
 }
 
 async function readEntry(root, mode) {
@@ -65,8 +66,10 @@ async function readEntry(root, mode) {
 }
 
 /** Immutable plan, with no hosts or credentials written into its metadata. */
-export async function inspectPair({ organizer, baseline, mutiny, mode, judge }) {
+export async function inspectPair({ organizer, baseline, mutiny, mode, judge, servedRevision }) {
   requireThat(slug.test(judge ?? ""), "Name the intended judge explicitly.");
+  requireThat(servedRevision === undefined || (typeof servedRevision === "string" && commit.test(servedRevision)),
+    "An explicit served dataset revision must be a full lowercase commit SHA.");
   const [runner, a, b] = await Promise.all([cleanRepository(organizer), readEntry(baseline, "baseline"), readEntry(mutiny, "mutiny")]);
   requireThat(new Set([runner.root, a.entry.root, b.entry.root]).size === 3, "Use separate source trees.");
   for (const file of files) {
@@ -76,11 +79,13 @@ export async function inspectPair({ organizer, baseline, mutiny, mode, judge }) 
     a.model === b.model && a.pin === b.pin, "Both arms must share every manifest option except the generated mode and name.");
   const published = await readFile(join(runner.root, "eval", "dev_set.yaml"), "utf8");
   const cohort = selection(published, mode);
+  const revision = servedRevision ?? cohort.revision;
   return {
     plan: {
       schema: "mutiny-ple-plan/v1", mode, organizerRevision: runner.revision, devSpec: digest(published), mutinyRevision: a.pin,
-      dataset: { repo: cohort.repo, revision: cohort.revision }, taskIds: cohort.tasks, model: a.model, judge,
-      trials: 1, attempts: 3, entries: { baseline: a.entry.revision, mutiny: b.entry.revision },
+      dataset: { repo: cohort.repo, revision, ...(revision === cohort.revision ? {} : { publishedRevision: cohort.revision }) },
+      taskIds: cohort.tasks, model: a.model, judge, trials: 1, attempts: mode === "smoke" ? 1 : 3,
+      entries: { baseline: a.entry.revision, mutiny: b.entry.revision },
     },
     roots: { organizer: runner.root, baseline: a.entry.root, mutiny: b.entry.root },
   };
@@ -129,7 +134,7 @@ async function officialInputCheck(cwd, phase, path, plan) {
     const reason = {
       2: "Configure the authorized model proxy.",
       3: "The configured judge does not match the pair plan.",
-      4: "The served dataset revision does not match the pinned published cohort.",
+      4: "The served dataset revision does not match the pair plan.",
       5: "The selected task IDs and hashes do not match the published organizer index.",
       6: "The organizer could not obtain the selected authorized development files.",
       7: "A local task folder does not match its published content digest.",
@@ -151,7 +156,8 @@ export async function executePair({ planPath, organizer, baseline, mutiny, envPa
   requireThat(Array.isArray(armOrder) && armOrder.length === 2 && armOrder.includes("baseline") && armOrder.includes("mutiny"),
     "A paired run needs exactly one start for each arm.");
   const planned = JSON.parse(await readFile(planPath, "utf8"));
-  const { plan, roots } = await inspectPair({ organizer, baseline, mutiny, mode: planned.mode, judge: planned.judge });
+  const inputs = { organizer, baseline, mutiny, mode: planned.mode, judge: planned.judge, servedRevision: planned.dataset?.revision };
+  const { plan, roots } = await inspectPair(inputs);
   requireThat(JSON.stringify(planned) === JSON.stringify(plan), "The planned sources or settings changed. Make a new pair plan before running.");
   const env = await realpath(envPath);
   const out = join(await realpath(dirname(resolve(output))), basename(resolve(output)));
@@ -171,7 +177,7 @@ export async function executePair({ planPath, organizer, baseline, mutiny, envPa
   const environmentBytes = digest(await readFile(env));
   const results = new Map();
   for (const arm of armOrder) {
-    const current = await inspectPair({ organizer, baseline, mutiny, mode: plan.mode, judge: plan.judge });
+    const current = await inspectPair(inputs);
     requireThat(JSON.stringify(current.plan) === JSON.stringify(plan), "An entry or the organizer changed between planned runs.");
     requireThat(digest(await readFile(env)) === environmentBytes, "The private evaluator settings changed between planned runs.");
     const source = await preflight(roots.organizer, env, plan) ?? null;
@@ -225,9 +231,9 @@ export async function executePair({ planPath, organizer, baseline, mutiny, envPa
 
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
   const [, , command, ...args] = process.argv;
-  if (command === "plan" && args.length === 6) {
-    const [target, organizer, baseline, mutiny, mode, judge] = args;
-    const { plan } = await inspectPair({ organizer, baseline, mutiny, mode, judge });
+  if (command === "plan" && (args.length === 6 || args.length === 7)) {
+    const [target, organizer, baseline, mutiny, mode, judge, servedRevision] = args;
+    const { plan } = await inspectPair({ organizer, baseline, mutiny, mode, judge, servedRevision });
     await privateCopy(target, plan);
     process.stdout.write(`Plan pinned for ${plan.taskIds.length} pairs. No tasks ran.\n`);
   } else if (command === "run" && (args.length === 6 || args.length === 7)) {
@@ -236,7 +242,7 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     process.stdout.write(`Measured ${report.measuredPairs} / ${report.matchedTotal} pairs.\n`);
     if (!report.complete || Object.values(report.organizerExit).some((code) => code !== 0)) process.exitCode = 2;
   } else {
-    throw new Error("Usage: eval-pair.mjs plan <new-plan.json> <organizer> <baseline> <mutiny> <pilot|full> <judge>\n" +
+    throw new Error("Usage: eval-pair.mjs plan <new-plan.json> <organizer> <baseline> <mutiny> <smoke|pilot|full> <judge> [served-dataset-sha]\n" +
       "       eval-pair.mjs run <plan.json> <organizer> <baseline> <mutiny> <private.env> <new-private-run-directory> [usd-rates.json]");
   }
 }
