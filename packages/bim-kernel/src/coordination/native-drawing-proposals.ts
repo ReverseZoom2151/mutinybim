@@ -7,7 +7,9 @@ import { round, roundVec } from "../geometry";
 import { boxOf, cleanOutline, outlineProblem } from "../spaces/space-geometry";
 import { normalizeAngleDeg, siteOf } from "../site";
 import { serviceById } from "../services/registry";
+import { sizeFitsDomain } from "../routing/rules";
 import { PIPE_MATERIALS } from "../routing/types";
+import { elementsOfKind } from "../store";
 import type { ModelState, Vec2 } from "../types";
 import { drawingSiteAlignment, normalizeDrawingFeatures, type AcceptedDrawingCoordinates } from "./coordinate-setup";
 import type { DrawingIntakeReceipt } from "./drawing-intake";
@@ -16,9 +18,9 @@ const token = z.string().min(1).max(200).refine((value) => value === value.trim(
 const length = z.object({ value: z.number().finite().positive(), unit: z.enum(KIND_UNITS.length) }).strict();
 const offset = z.object({ value: z.number().finite(), unit: z.enum(KIND_UNITS.length) }).strict();
 const routeSection = z.discriminatedUnion("shape", [
-  z.object({ shape: z.literal("rectangular_duct"), width: length, height: length }).strict(),
-  z.object({ shape: z.literal("round_duct"), diameter: length }).strict(),
-  z.object({ shape: z.literal("round_pipe"), nominal: length, material: z.enum(PIPE_MATERIALS) }).strict(),
+  z.object({ shape: z.literal("rect"), width: length, height: length }).strict(),
+  z.object({ shape: z.literal("round"), diameter: length }).strict(),
+  z.object({ shape: z.literal("pipe"), nominal: length, material: z.enum(PIPE_MATERIALS) }).strict(),
 ]);
 export const nativeDrawingMappingSchema = z.object({
   layers: z.array(z.discriminatedUnion("kind", [
@@ -26,7 +28,7 @@ export const nativeDrawingMappingSchema = z.object({
     z.object({ layer: token, kind: z.literal("slab"), thickness: length }).strict(),
     z.object({ layer: token, kind: z.literal("grid"), label: token.max(40) }).strict(),
     z.object({ layer: token, kind: z.literal("frame_member"), typeId: token, topOffset: offset }).strict(),
-    z.object({ layer: token, kind: z.literal("equipment"), partTypeId: token, baseOffset: offset }).strict(),
+    z.object({ layer: token, kind: z.literal("part"), partTypeId: token, baseOffset: offset }).strict(),
     z.object({ layer: token, kind: z.literal("route"), systemId: token, centerOffset: offset, section: routeSection }).strict(),
   ])).min(1).max(100),
   /** Exact local feature keys on the active source revision. An empty set only lists candidates. */
@@ -77,11 +79,11 @@ const supportedLength = (n: number, max = 10_000) => Number.isFinite(n) && n >= 
 const boundedOffset = (n: number) => Number.isFinite(n) && Math.abs(n) <= 30_000;
 
 function routeDimensions(section: z.infer<typeof routeSection>): Route["size"] | null {
-  if (section.shape === "rectangular_duct") {
+  if (section.shape === "rect") {
     const width = dimensionMm(section.width), height = dimensionMm(section.height);
     return supportedLength(width) && supportedLength(height) ? { shape: "rect", width, height } : null;
   }
-  if (section.shape === "round_duct") {
+  if (section.shape === "round") {
     const diameter = dimensionMm(section.diameter);
     return supportedLength(diameter) ? { shape: "round", diameter } : null;
   }
@@ -144,7 +146,12 @@ export function proposeNativeDrawing(model: ModelState, receipt: DrawingIntakeRe
   const existingGridLabels = new Set<string>();
   const proposedGridLabels = new Map<string, number>();
   const already = new Set<string>();
-  for (const row of Object.values(model.elements)) {
+  for (const row of elementsOfKind(model.elements, "wall", "slab")) {
+    const frame = row.placement?.levelId ?? row.partition?.level;
+    if (frame !== level.id && frame !== level.name) continue;
+    already.add(row.kind === "wall" ? wallKey(row.start, row.end) : slabKey(row.outline));
+  }
+  for (const row of elementsOfKind(model.elements, "grid", "beam", "part", "run_segment")) {
     if (row.kind === "grid") existingGridLabels.add(row.label.trim());
     if (row.kind === "part") {
       if (row.levelId === level.id) already.add(partKey(row.typeId, row.position, row.offsetMm));
@@ -155,16 +162,11 @@ export function proposeNativeDrawing(model: ModelState, receipt: DrawingIntakeRe
         { x: row.end.x, y: row.end.y }, row.start.z, row.systemId));
       continue;
     }
-    if (row.kind !== "wall" && row.kind !== "slab" && row.kind !== "grid" && row.kind !== "beam") continue;
     const frame = row.placement?.levelId ?? row.partition?.level;
     if (frame !== level.id && frame !== level.name) continue;
-    if (row.kind === "wall") already.add(wallKey(row.start, row.end));
-    else if (row.kind === "slab") already.add(slabKey(row.outline));
-    else {
-      const placement = row.placement;
-      if (placement?.kind !== "line" || placement.startOffsetMm !== placement.endOffsetMm) continue;
-      already.add(lineKey(row.kind, row.start, row.end, placement.startOffsetMm));
-    }
+    const placement = row.placement;
+    if (placement?.kind !== "line" || placement.startOffsetMm !== placement.endOffsetMm) continue;
+    already.add(lineKey(row.kind, row.start, row.end, placement.startOffsetMm));
   }
   const draft: Candidate[] = sorted.map((feature) => {
     const base = { localKey: feature.localKey, featureId: feature.id, layer: feature.layer, selected: selection.has(feature.localKey) };
@@ -218,28 +220,27 @@ export function proposeNativeDrawing(model: ModelState, receipt: DrawingIntakeRe
           command = { ...baseCommand, kind: "beam", placement, classId: profile.classId, typeId: profile.id, baseOffsetMm };
           break;
         }
-        case "equipment": {
+        case "part": {
           const type = model.elements[rule.partTypeId];
-          if (type?.kind !== "part_type") return refusal("native_prerequisite_missing", "Choose an already-stored native part type for the reviewed equipment marker.");
+          if (type?.kind !== "part_type") return refusal("native_prerequisite_missing", "Choose an already-stored native part type for the reviewed placement marker.");
           const offsetMm = round(dimensionMm(rule.baseOffset));
-          if (!boundedOffset(offsetMm)) return refusal("unsupported_dimensions", "The reviewed equipment base offset must be within ±30,000 mm.");
+          if (!boundedOffset(offsetMm)) return refusal("unsupported_dimensions", "The reviewed part base offset must be within ±30,000 mm.");
           const rotationDeg = normalizeAngleDeg(Math.atan2(end.y - start.y, end.x - start.x) * (180 / Math.PI));
           command = { type: "place_part", partId: id, levelId: level.id, typeId: type.id, position: start, offsetMm, rotationDeg };
           break;
         }
         case "route": {
           const system = model.elements[rule.systemId];
-          const domain = rule.section.shape === "round_pipe" ? "pipe" : "duct";
-          if (system?.kind !== "mep_system" || system.domain !== domain) {
-            return refusal("native_prerequisite_missing", "Choose an already-authored native system that carries the reviewed service domain.");
-          }
-          if (domain === "pipe" && serviceById(system.systemKind)?.regime !== "pressure") return refusal("wrong_geometry_for_layer", "Only a reviewed level pressure-pipe run is placed from a 2D centreline. Other services need a separate route review.");
-          const elevationMm = round(dimensionMm(rule.centerOffset));
-          if (!boundedOffset(elevationMm)) return refusal("unsupported_dimensions", "The reviewed centre offset must be within ±30,000 mm.");
           const size = routeDimensions(rule.section);
           if (!size) return refusal("unsupported_dimensions", "The reviewed route section must resolve to 1–10,000 mm.");
-          command = { type: "route_run", idPrefix: id, levelId: level.id, domain, system: { id: system.id, kind: system.systemKind },
-            elevationMm, size, points: [start, end], insulation: null, ...(domain === "pipe" ? { slopeInPerFt: 0 } : {}) };
+          if (system?.kind !== "mep_system" || !sizeFitsDomain(size, system.domain)) {
+            return refusal("native_prerequisite_missing", "Choose an already-authored native system that carries the reviewed service domain.");
+          }
+          if (size.shape === "pipe" && serviceById(system.systemKind)?.regime !== "pressure") return refusal("wrong_geometry_for_layer", "Only a reviewed level pressure-pipe run is placed from a 2D centreline. Other services need a separate route review.");
+          const elevationMm = round(dimensionMm(rule.centerOffset));
+          if (!boundedOffset(elevationMm)) return refusal("unsupported_dimensions", "The reviewed centre offset must be within ±30,000 mm.");
+          command = { type: "route_run", idPrefix: id, levelId: level.id, domain: system.domain, system: { id: system.id, kind: system.systemKind },
+            elevationMm, size, points: [start, end], insulation: null, ...(size.shape === "pipe" ? { slopeInPerFt: 0 } : {}) };
           break;
         }
       }

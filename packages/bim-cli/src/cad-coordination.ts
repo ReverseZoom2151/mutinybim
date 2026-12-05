@@ -312,7 +312,18 @@ function nativeApprovalId(project: CoordinationProject, proposal: NativeDrawingP
 async function nativeProposal(io: Io, project: CoordinationProject, get: (name: string) => string, optional: (name: string) => string | undefined) {
   const exact = await readAligned(io, get, optional, true);
   if (canonicalJson(pinOf(exact)) !== canonicalJson(project.drawing.current)) throw new Error("Use the exact active DXF and accepted coordinates of this coordination project.");
-  return proposeNativeDrawing(project.model, exact.receipt, exact.coordinates, await readJson(io, get("mapping")));
+  const mapping = await readJson(io, get("mapping"));
+  const shapeAliases = new Map([["rectangular_duct", "rect"], ["round_duct", "round"], ["round_pipe", "pipe"]]);
+  // Preserve the published mapping names at the CLI boundary. The kernel uses stored shapes and system domains.
+  const normalized = isRecord(mapping) && Array.isArray(mapping.layers) ? { ...mapping, layers: mapping.layers.map((row: unknown) => {
+    if (!isRecord(row)) return row;
+    if (row.kind === "equipment") return { ...row, kind: "part" };
+    if (row.kind !== "route" || !isRecord(row.section) || typeof row.section.shape !== "string") return row;
+    const shape = shapeAliases.get(row.section.shape);
+    return shape ? { ...row, section: { ...row.section, shape } } : row;
+  }) } : mapping;
+  const proposal = proposeNativeDrawing(project.model, exact.receipt, exact.coordinates, normalized);
+  return { ...proposal, id: `native-drawing:${digest([proposal.id, mapping])}` };
 }
 
 function checkedTargets(value: unknown): TargetSpec[] {
