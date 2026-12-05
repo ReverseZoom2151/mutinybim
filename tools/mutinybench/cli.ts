@@ -20,6 +20,7 @@ import path from "node:path";
 import { ECHO_REPLY } from "./agents/builtin";
 import { CANARY_GUID, scanForCanary } from "./canary";
 import { GATE_USAGE, gateControls } from "./gate";
+import { isolationCommand, WORKER_USAGE } from "./isolation";
 import { paraphraseCommand } from "./paraphrase";
 import { checkReport, checkRunFolder, passKOf } from "./check-run";
 import { RUN_USAGE, parseRequestSet, parseRunArgs, validFolderName, type BenchRequest } from "./plan";
@@ -78,6 +79,10 @@ export function selftestProblems(agent: string, summaries: readonly RunSummary[]
 
 async function main(argv: readonly string[]): Promise<number> {
   const [first, ...rest] = argv;
+  if (first === "isolate") {
+    if (rest[0] === "--help") { say(WORKER_USAGE); return 0; }
+    return isolationCommand(rest, REPO_ROOT, say);
+  }
   if (first === "list") {
     const at = rest.indexOf("--requests");
     const requests = parseRequestSet(readFileSync(at >= 0 && rest[at + 1] ? path.resolve(rest[at + 1] as string) : DEFAULT_REQUESTS, "utf8"));
@@ -164,7 +169,7 @@ async function main(argv: readonly string[]): Promise<number> {
   }
   if (first === undefined || first === "--help" || first === "-h") {
     say(RUN_USAGE);
-    say("Other commands: report <run-id>, read <run-id> [--port N], selftest <run-id> [--requests <file.jsonl>], check <run-id> [--requests <file.jsonl>], list [--requests <file.jsonl>], scan <path...>, gate controls [options], paraphrase <run-a> <run-b> [options].");
+    say("Other commands: isolate --help, report <run-id>, read <run-id> [--port N], selftest <run-id> [--requests <file.jsonl>], check <run-id> [--requests <file.jsonl>], list [--requests <file.jsonl>], scan <path...>, gate controls [options], paraphrase <run-a> <run-b> [options].");
     return first === undefined ? 2 : 0;
   }
   const options = parseRunArgs(first === "run" ? rest : argv);
