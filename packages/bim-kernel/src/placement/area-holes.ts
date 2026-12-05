@@ -64,6 +64,12 @@ function checkedRing(raw: readonly Vec2[], name: string): Ring | string {
   return { points, edges, tree };
 }
 
+/** Strict ring check for readers that need an unambiguous single outline, even without holes. */
+export function areaOutlineProblem(outline: readonly Vec2[]): string | null {
+  const ring = checkedRing(outline, "outline");
+  return typeof ring === "string" ? ring : null;
+}
+
 /** Used only after ring contact has been ruled out, so boundary points cannot be mistaken for inside. */
 function inside(p: Vec2, ring: Ring): boolean {
   let within = false;

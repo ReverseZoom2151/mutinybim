@@ -9,7 +9,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.walls`](#buildingwalls): Walls along the points, one per leg; `closed` joins the last point to the first.
 - [`building.wall`](#buildingwall): One wall from `from` to `to`; returns its id. `height`, `top` and `base` as for building.walls: a partition run to the ceiling, an exterior wall up to the structure above.
 - [`building.floor`](#buildingfloor): A floor or structural deck slab with this outline (and optional stairwell/atrium `holes`, one-way `spanDirectionDeg`, live-load `occupancy`, `classId`, and `material`); returns its id.
-- [`building.floorRoomCoverage`](#buildingfloorroomcoverage): Read-only plan evidence for one flat, axis-aligned rectangular slab without holes and 1 to 64 explicitly named rooms or spaces.
+- [`building.floorRoomCoverage`](#buildingfloorroomcoverage): Read-only plan evidence for one flat slab and 1 to 64 explicitly named rooms or spaces.
 - [`building.roof`](#buildingroof): A flat, single-slope shed, two-slope gable, or four-slope hip roof (`architecture.roof`) with optional `form`, `slopeRise`, `slopeDirectionDeg`, `baseOffset`, and `material`; returns its id.
 - [`building.stair`](#buildingstair): A stair (`architecture.stair`) supporting straight runs, 90° L-shape, and 180° U-shape switchbacks with landings; returns its id.
 - [`building.railing`](#buildingrailing): A guardrail or handrail (`architecture.railing` → `IfcRailing`) along a straight run or multi-segment polyline (`glass`, `picket`, `cable`, `horizontal_bar`, or `solid`, default 42" IBC commercial height); returns its id.
@@ -137,7 +137,7 @@ export default defineScript({
 
 ## building.floorRoomCoverage
 
-Read-only plan evidence for one flat, axis-aligned rectangular slab without holes and 1 to 64 explicitly named rooms or spaces. Set reads.levels to true and add the slab and room IDs to reads.ids, or create the slab and rooms in the script. Only the supplied rooms count. Reports unclaimed and overlapping area inside the slab and up to 64 rectangles per result, without judging whether overlaps are intentional. Any unread, unsupported or open room leaves coverage not checked. For large reads, report the area totals separately from the sample rectangles.
+Read-only plan evidence for one flat slab and 1 to 64 explicitly named rooms or spaces. Edges must follow the model's X and Y axes. Concave outlines and separate slab openings are included, up to 512 total corners. Room openings, diagonal edges and slopes are not checked. Set reads.levels to true and add the slab and room IDs to reads.ids, or create them in the script. Reports unclaimed and overlapping area on the solid slab and up to 64 rectangles per result, without judging whether overlaps are intentional. An unread, unsupported or open room leaves coverage not checked. For large reads, report the area totals separately from the sample rectangles.
 
 ```ts
 floorRoomCoverage(ctx: ScriptContext, slabId: string, roomIds: readonly string[]): FloorRoomCoverage
@@ -156,11 +156,12 @@ export default defineScript({
   run(ctx) {
     const level = building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
     const rect = (x0: number, x1: number) => [{ x: units.mm(x0), y: units.mm(0) }, { x: units.mm(x1), y: units.mm(0) }, { x: units.mm(x1), y: units.mm(2000) }, { x: units.mm(x0), y: units.mm(2000) }];
-    const floor = building.floor(ctx, { level, points: rect(0, 10000), thickness: units.mm(200) });
+    const opening = [{ x: units.mm(4500), y: units.mm(500) }, { x: units.mm(5500), y: units.mm(500) }, { x: units.mm(5500), y: units.mm(1500) }, { x: units.mm(4500), y: units.mm(1500) }];
+    const floor = building.floor(ctx, { level, points: rect(0, 10000), holes: [opening], thickness: units.mm(200) });
     const a = building.room(ctx, { level, name: "Office", number: "101", outline: rect(0, 6000) });
     const b = building.room(ctx, { level, name: "Library", number: "102", outline: rect(4000, 8000) });
     const coverage = building.floorRoomCoverage(ctx, floor, [a, b]);
-    // The sample has 4 m² unclaimed and 4 m² claimed by both rooms.
+    // The 1 m² opening is not solid slab. The result is 4 m² unclaimed and 3 m² claimed by both rooms.
     ctx.report("Floor coverage for the supplied rooms", coverage);
   },
 });
