@@ -4,7 +4,7 @@ import { referenceMeasurementStatus, type ReferenceMeasurementStatus } from "../
 import { elementsOfKind } from "../store";
 import type { ModelState } from "../types";
 import { takeoffWithContributors } from "./takeoff";
-import type { SuppliedQuantityCsv } from "./supplied-csv";
+import { reviewSuppliedQuantityMarks, type SuppliedDrawingPageObservation, type SuppliedQuantityCsv } from "./supplied-csv";
 
 /** Explicit scope only. The model cannot infer what the estimator expected to find. */
 export interface HandoffScopeItem {
@@ -34,6 +34,7 @@ export function quantityHandoff(model: ModelState, options: {
   readonly observedDigests?: ReadonlyMap<string, string>;
   readonly scope?: readonly HandoffScopeItem[];
   readonly suppliedCsv?: SuppliedQuantityCsv;
+  readonly observedMarkupPages?: ReadonlyMap<string, SuppliedDrawingPageObservation>;
 } = {}) {
   const modelQuantities = takeoffWithContributors(model.elements)
     .map((row) => ({
@@ -49,8 +50,8 @@ export function quantityHandoff(model: ModelState, options: {
       value: row.value,
       contributors: row.contributors,
     }));
-  const pdfMeasurements = elementsOfKind(model.elements, "drawing_underlay")
-    .flatMap((u) => (u.referenceMeasurements ?? []).map((r) => ({
+  const underlays = elementsOfKind(model.elements, "drawing_underlay");
+  const pdfMeasurements = underlays.flatMap((u) => (u.referenceMeasurements ?? []).map((r) => ({
       underlayId: u.id as string,
       id: r.id,
       label: r.label,
@@ -98,6 +99,7 @@ export function quantityHandoff(model: ModelState, options: {
   });
   const referenceCounts: Record<ReferenceMeasurementStatus, number> = { pending: 0, accepted: 0, omitted: 0, stale: 0, unverified: 0 };
   for (const row of pdfMeasurements) referenceCounts[row.status]++;
+  const suppliedMarkups = options.suppliedCsv && reviewSuppliedQuantityMarks(options.suppliedCsv, underlays, options.observedMarkupPages);
   return {
     schema: "mutiny.quantity-handoff/1" as const,
     capture: { modelId: model.modelId, revision: model.revision, kind: "working-snapshot" as const },
@@ -107,6 +109,7 @@ export function quantityHandoff(model: ModelState, options: {
     modelQuantities,
     pdfMeasurements,
     ...(options.suppliedCsv ? { suppliedCsv: options.suppliedCsv } : {}),
+    ...(suppliedMarkups?.length ? { suppliedMarkups } : {}),
   };
 }
 

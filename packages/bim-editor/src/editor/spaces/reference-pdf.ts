@@ -1,4 +1,4 @@
-import type { DrawingUnderlay } from '@permitzip/bim-kernel'
+import type { DrawingUnderlay, SuppliedDrawingPageObservation } from '@permitzip/bim-kernel'
 import type { EditorDataHost } from '@permitzip/bim-editor-host'
 import { underlayPageInfoFrom } from './use-underlays'
 
@@ -31,14 +31,16 @@ export async function observeReferencePdfs(
   projectId: string,
   underlays: readonly DrawingUnderlay[],
   signal: AbortSignal,
+  markupIds: readonly string[] = [],
 ) {
-  const result = new Map<string, string>()
-  const toRead = underlays.filter((u) => u.referenceMeasurements?.some((r) => r.review !== 'omitted'))
+  const result = new Map<string, SuppliedDrawingPageObservation>()
+  const marks = new Set(markupIds)
+  const toRead = underlays.filter((u) => marks.has(u.id) || u.referenceMeasurements?.some((r) => r.review !== 'omitted'))
   for (let i = 0; i < toRead.length && !signal.aborted; i += 4) {
     await Promise.all(toRead.slice(i, i + 4).map(async (u) => {
       try {
-        const { digest } = await readReferencePdf(port, projectId, u.source, signal)
-        if (!signal.aborted) result.set(u.id, digest)
+        const { digest, info } = await readReferencePdf(port, projectId, u.source, signal)
+        if (!signal.aborted) result.set(u.id, { digest, size: { x: info.width, y: info.height } })
       } catch (err) {
         if (!signal.aborted) console.warn('[quantity handoff] a PDF could not be verified', { underlayId: u.id, err })
       }
