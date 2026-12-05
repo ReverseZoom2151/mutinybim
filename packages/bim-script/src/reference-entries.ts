@@ -742,6 +742,13 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
     topics: ["room", "space", "number", "occupancy", "occupants", "space use"],
   },
   {
+    name: "building.zoneCeilingAssembly",
+    summary: "Reads an exact saved native spaces-zone and compares its rooms' authored hosted ceiling heights at their stored probe points. Pins room, level, host, type and declared material/layer reference owners. Missing and ambiguous sources, partial agreement and known disagreement stay distinct. No floor, finish or assembly equivalence is inferred.",
+    signature: "zoneCeilingAssembly(ctx: ScriptContext, spec: ZoneCeilingAssemblySpec): ZoneCeilingAssemblyReport",
+    example: layout(`    // On a complete saved model with this native member-spaces zone:\n    ctx.report("Zone ceiling evidence", building.zoneCeilingAssembly(ctx, { zoneId: "thermal-east" }));`),
+    topics: ["room", "zone", "ceiling", "assembly", "material references", "authored source"],
+  },
+  {
     name: "building.editSpace",
     summary: "Edits an existing space's `number`, `name`, `level`, `outline`, `use` (catalog id, `PinnedSpaceUse`, or `null` to clear), `occupants` (integer override or `null` to revert to the use's default density), `ceilingHeight`, `slabToSlab`, or `note`.",
     signature: "editSpace(ctx: ScriptContext, spaceId: string, changes: SpaceEditSpec): void",

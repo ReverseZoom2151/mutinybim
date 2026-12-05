@@ -836,7 +836,7 @@ const referenceIndex = (keepsScripts: boolean) => ({
   ...(keepsScripts
     ? { send_once: `Send a script's text once. Every answer about it carries script_id: next send script: { id }, and to fix an error script: { id, replace: [{ old: "<exact text>", new: "<fixed text>" }] }. apply_with.args already names the id. Worked example: bim_script_reference({ topic: "${SENDING_SCRIPTS.name}" }).` }
     : {}),
-  read_more: "search: two full matches plus names. topic: exact function or recipe with example. command: ctx.edit fields. example: full script.",
+  read_more: "search: two full hits plus names. topic: function or recipe. command: edit fields. example: full script.",
   prefer: "Use one script per layout: one preview, one approval, one Undo.",
   module: 'import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script"; export default defineScript({ kind: "part" | "layout" | "route", reads, parameters, run(ctx, values) { ... } }). Import nothing else; no fetch, files, timers, Date or Math.random.',
   kit: kitByNamespace(),
