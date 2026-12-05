@@ -3,7 +3,7 @@
 import { DEFAULT_SETTINGS, ROUTING_PROFILE_FEATURE, asRevision, executeCommand, fittingBody, reviewRouteSelection,
   effectiveSnapHeadings, isLegalTurnAngle, legalRunAngles,
   withUpgradePolicy, type Command, type ModelState, type RunFitting, type RunSegment } from "@permitzip/bim-kernel";
-import { exportIfc, readStep, danglingReferences, entityCounts } from "../src";
+import { exportIfc, exportIfc4, Ifc4ProfileRefusal, readStep, danglingReferences, entityCounts } from "../src";
 
 type Route = Extract<Command, { type: "route_run" }>;
 function command(family: "tray" | "busway" | "supply" | "return"): Route {
@@ -100,4 +100,43 @@ it("writes real IFC4.3 carrier and busbar occurrences, pipe material, systems an
   expect(out.text).toMatch(/IFCDISTRIBUTIONSYSTEM.*\.CHILLEDWATER\./);
   expect(out.text).toMatch(/IFCDISTRIBUTIONPORT.*\.CABLECARRIER\..*\.DATA\./);
   expect(out.text).toMatch(/IFCDISTRIBUTIONPORT.*\.CABLE\..*\.ELECTRICAL\./);
+});
+
+it("writes valid target slots, profile-specific classes and port dimensions only in opt-in IFC4", () => {
+  const model = drawing();
+  const options = { model, project: { id: "synthetic-data-hall", name: "Synthetic data hall" }, timeStamp: "2026-01-01T00:00:00Z" };
+  const full = exportIfc(options);
+  const strict = exportIfc4(options);
+  const file = readStep(strict.text);
+  expect(file.schemas).toEqual(["IFC4"]);
+  expect(strict.report.warnings).toEqual([]);
+  expect(danglingReferences(file)).toEqual([]);
+  expect(entityCounts(file)).toMatchObject({
+    IFCCABLECARRIERSEGMENT: 2, IFCCABLECARRIERFITTING: 1, IFCCABLESEGMENT: 2, IFCCABLEFITTING: 1,
+    IFCPIPESEGMENT: 4, IFCPIPEFITTING: 2, IFCDISTRIBUTIONPORT: 24, IFCDISTRIBUTIONSYSTEM: 4, IFCRELCONNECTSPORTS: 8,
+    IFCARBITRARYCLOSEDPROFILEDEF: 2, IFCRECTANGLEPROFILEDEF: 2,
+  });
+  const pointList = [...file.entities.values()].filter((row) => row.type === "IFCCARTESIANPOINTLIST3D");
+  expect(pointList).toHaveLength(4);
+  expect(pointList.every((row) => row.args.length === 1)).toBe(true);
+  expect(strict.text).toContain("'MutinyBIM_PortProfile'");
+  expect(strict.text).toContain("'OpenWallThickness'");
+  expect(full.text).not.toContain("'MutinyBIM_PortProfile'");
+  expect(strict.report.globalIds).toEqual(full.report.globalIds);
+  expect(exportIfc(options).text).toBe(full.text);
+});
+
+it("refuses a restored profile with its lid declaration or reciprocal link missing", () => {
+  const model = drawing();
+  const left = model.elements["tray-s1"];
+  if (left?.kind !== "run_segment" || left.size.shape !== "rect") throw new Error("Missing native tray section.");
+  const expectRefusal = (bad: RunSegment, reason: RegExp) => {
+    const source = { ...model, elements: { ...model.elements, [bad.id]: bad } };
+    expect(() => exportIfc4({ model: source, project: { id: source.modelId, name: "Synthetic rejected profile" }, timeStamp: "2026-01-01T00:00:00Z" })).toThrow(Ifc4ProfileRefusal);
+    expect(() => exportIfc4({ model: source, project: { id: source.modelId, name: "Synthetic rejected profile" }, timeStamp: "2026-01-01T00:00:00Z" })).toThrow(reason);
+  };
+  const { openWallMm, ...closed } = left.size;
+  expect(openWallMm).toBe(2);
+  expectRefusal({ ...left, size: closed }, /not a straight solid supported 2-port segment|not a reciprocal/);
+  expectRefusal({ ...left, links: {} }, /not a reciprocal/);
 });

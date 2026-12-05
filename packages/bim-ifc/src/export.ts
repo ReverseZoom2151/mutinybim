@@ -339,13 +339,14 @@ interface PortFacts {
   readonly width?: number;
   readonly height?: number;
   readonly diameter?: number;
+  readonly openWallMm?: number;
   /** CFM at a duct port, GPM at a pipe port. */
   readonly flow?: number;
   readonly voltage?: number;
 }
 
 function sizeFacts(s: RunSize): PortFacts {
-  return s.shape === "rect" || s.shape === "oval" ? { width: s.width, height: s.height } : { diameter: s.shape === "round" ? s.diameter : s.shape === "pipe" ? s.nominalMm : s.tradeSizeMm };
+  return s.shape === "rect" || s.shape === "oval" ? { width: s.width, height: s.height, ...(s.shape === "rect" && s.openWallMm !== undefined ? { openWallMm: s.openWallMm } : {}) } : { diameter: s.shape === "round" ? s.diameter : s.shape === "pipe" ? s.nominalMm : s.tradeSizeMm };
 }
 
 function push<V>(m: Map<string, V[]>, k: string, v: V): void {
@@ -1684,6 +1685,13 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_SCHEMA>(opts: I
       setName = "Pset_DistributionPortTypePipe";
       length("NominalDiameter", facts.diameter, "IFCPOSITIVELENGTHMEASURE");
       design("VolumetricFlowRate", facts.flow, "gpm");
+    } else if (schema === IFC4_SCHEMA && (kind === "CABLECARRIER" || kind === "CABLE") && facts.width !== undefined && facts.height !== undefined) {
+      // Neither port enum expresses an open tray or envelope cross-section.
+      // Keep the declared dimensions as supplemental metadata, not a cable or busbar rating.
+      setName = "MutinyBIM_PortProfile";
+      length("Width", facts.width, "IFCPOSITIVELENGTHMEASURE");
+      length("Height", facts.height, "IFCPOSITIVELENGTHMEASURE");
+      length("OpenWallThickness", facts.openWallMm, "IFCPOSITIVELENGTHMEASURE");
     } else if (kind === "CABLE") {
       setName = "Pset_DistributionPortTypeCable";
       design("Voltage", facts.voltage, "V");

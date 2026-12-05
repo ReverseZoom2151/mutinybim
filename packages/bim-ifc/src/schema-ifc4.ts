@@ -1,4 +1,4 @@
-import { angleBetween, dist3, linksOf, portInfo, sameSize, type BimElement, type ModelState, type RunSize } from "@permitzip/bim-kernel";
+import { angleBetween, dist3, fittingBody, linksOf, portInfo, sameSize, straightPiece, type BimElement, type ModelState, type RunSize } from "@permitzip/bim-kernel";
 import type { StepEntity, StepGraph, StepValue } from "./step";
 
 export const IFC4_SCHEMA = "IFC4" as const;
@@ -16,6 +16,8 @@ const reject = (reason: string): never => { throw new Ifc4ProfileRefusal(reason)
 // slots, including inherited attributes, as checked on the IFC4 target schema.
 // Unknown entities are refused even if the 4.3 writer could serialize them.
 const IFC4_ARITY: Readonly<Record<string, number>> = {
+  IFCARBITRARYCLOSEDPROFILEDEF: 3, IFCPOLYLINE: 1,
+  IFCCABLECARRIERSEGMENT: 9, IFCCABLECARRIERFITTING: 9, IFCCABLESEGMENT: 9, IFCCABLEFITTING: 9,
   IFCAXIS2PLACEMENT2D: 2, IFCAXIS2PLACEMENT3D: 3, IFCBUILDING: 12, IFCBUILDINGSTOREY: 10,
   IFCCARTESIANPOINT: 1, IFCCARTESIANPOINTLIST3D: 1, IFCCIRCLEPROFILEDEF: 4, IFCDIRECTION: 1,
   IFCDISTRIBUTIONPORT: 10, IFCDISTRIBUTIONSYSTEM: 7, IFCDOOR: 13, IFCDUCTFITTING: 9, IFCDUCTSEGMENT: 9, IFCEXTRUDEDAREASOLID: 4,
@@ -37,9 +39,29 @@ const DATA_TYPES = new Set(["IFCBOOLEAN", "IFCLABEL", "IFCREAL", "IFCLENGTHMEASU
 const NON_PRODUCT = new Set(["determination", "organization", "sheet", "view", "viewport", "drawing_item", "view_template"]);
 const COMMON_FIELDS = ["architecture.is_external", "mark"];
 const OPENING_FIELDS = ["opening.sill_mm"];
-const SERVICE_TYPES = new Map([
+interface ServiceProfile {
+  readonly domain: "duct" | "pipe" | "profile";
+  readonly predefinedType: string;
+  readonly profile?: {
+    readonly open: boolean;
+    readonly segment: string;
+    readonly elbow: string;
+    readonly family: string;
+    readonly portType: string;
+  };
+}
+
+const SERVICE_TYPES = new Map<string, ServiceProfile>([
   ["supply_air", { domain: "duct", predefinedType: "AIRCONDITIONING" }],
   ["heating_water_supply", { domain: "pipe", predefinedType: "HEATING" }],
+  ["chilled_water_supply", { domain: "pipe", predefinedType: "CHILLEDWATER" }],
+  ["chilled_water_return", { domain: "pipe", predefinedType: "CHILLEDWATER" }],
+  ["electrical.data_tray", { domain: "profile", predefinedType: "DATA", profile: {
+    open: true, segment: "IFCCABLECARRIERSEGMENT", elbow: "IFCCABLECARRIERFITTING", family: "profile.data_tray.bend", portType: "CABLECARRIER",
+  } }],
+  ["electrical.busway_path", { domain: "profile", predefinedType: "ELECTRICAL", profile: {
+    open: false, segment: "IFCCABLESEGMENT", elbow: "IFCCABLEFITTING", family: "profile.busway.bend", portType: "CABLE",
+  } }],
   ["civil.storm", { domain: "pipe", predefinedType: "STORMWATER" }],
 ]);
 const TERRAIN = "civil.grading_surface";
@@ -54,11 +76,18 @@ const PIPE_TYPES = new Set(["RIGIDSEGMENT", "CULVERT", "NOTDEFINED"]);
 const bodyType = new Map([
   ["IFCWALL", "SweptSolid"], ["IFCDOOR", "SweptSolid"], ["IFCWINDOW", "SweptSolid"], ["IFCOPENINGELEMENT", "SweptSolid"],
   ["IFCDUCTSEGMENT", "SweptSolid"], ["IFCPIPESEGMENT", "SweptSolid"],
+  ["IFCCABLECARRIERSEGMENT", "SweptSolid"], ["IFCCABLESEGMENT", "SweptSolid"],
+  ["IFCCABLECARRIERFITTING", "Tessellation"], ["IFCCABLEFITTING", "Tessellation"],
   ["IFCDUCTFITTING", "Tessellation"], ["IFCPIPEFITTING", "Tessellation"], ["IFCGEOGRAPHICELEMENT", "Tessellation"],
 ]);
-const validSize = (size: RunSize, domain: string): boolean => {
+const validSize = (size: RunSize, service: ServiceProfile): boolean => {
   const positive = (v: number) => Number.isFinite(v) && v > 0;
-  return domain === "duct"
+  if (service.profile) {
+    if (size.shape !== "rect" || !positive(size.width) || !positive(size.height)) return false;
+    const wall = size.openWallMm;
+    return service.profile.open ? wall !== undefined && positive(wall) && wall < size.height && 2 * wall < size.width : wall === undefined;
+  }
+  return service.domain === "duct"
     ? size.shape === "rect" ? positive(size.width) && positive(size.height) : size.shape === "round" && positive(size.diameter)
     : size.shape === "pipe" && positive(size.nominalMm);
 };
@@ -76,6 +105,30 @@ export function assertIfc4Source(model: ModelState): void {
   }
   const storey = (name: string | undefined) => name && (byId.has(name) ? name : byName.get(name));
   if (!rows.some((el) => el.kind === "wall" || el.kind === "run_segment" || isTerrain(el.kind))) reject("The bounded profile needs a supported physical element on a named storey.");
+  // On profile routes, native centreline endpoints are the bend's work point.
+  // The actual cut faces are the port positions the writer exports.
+  type CutPose = { position: { x: number; y: number; z: number }; direction: { x: number; y: number; z: number } };
+  const poses = new Map<string, ReadonlyMap<string, CutPose>>();
+  const atCutFace = (row: typeof routes[number], name: string, nominal: CutPose): CutPose | undefined => {
+    if (row.domain !== "profile") return nominal;
+    let ports = poses.get(row.id);
+    if (!ports) {
+      if (row.kind === "run_segment") {
+        const trim = straightPiece(model.elements, row);
+        const a = portInfo(model.elements, { elementId: row.id, port: "start" });
+        const b = portInfo(model.elements, { elementId: row.id, port: "end" });
+        ports = new Map([
+          ...(a ? [["start", { position: trim.start, direction: a.direction }] as const] : []),
+          ...(b ? [["end", { position: trim.end, direction: b.direction }] as const] : []),
+        ]);
+      } else {
+        const body = fittingBody(model.elements, row);
+        ports = new Map(Object.entries(body.faces).map(([id, face]) => [id, { position: face.center, direction: face.normal }]));
+      }
+      poses.set(row.id, ports);
+    }
+    return ports.get(name);
+  };
   for (const el of rows) {
     if (el.kind === "site") {
       if (el.id !== "site" || el.location || el.climate || el.designConditions?.length) reject(`${el.id} has site data beyond the supported local/shared transform.`);
@@ -93,26 +146,30 @@ export function assertIfc4Source(model: ModelState): void {
     }
     if (el.kind === "run_segment" || el.kind === "run_fitting") {
       const system = model.elements[el.systemId];
-      if (system?.kind !== "mep_system" || system.domain !== el.domain || !SERVICE_TYPES.has(system.systemKind)
+      const service = system?.kind === "mep_system" ? SERVICE_TYPES.get(system.systemKind) : undefined;
+      if (system?.kind !== "mep_system" || system.domain !== el.domain || !service || service.domain !== el.domain
         || !byId.has(el.levelId) || storey(el.partition?.level) !== el.levelId || el.insulation) {
-        reject(`${el.id} needs an in-scope service and storey, without insulation.`);
+        return reject(`${el.id} needs an in-scope service and storey, without insulation.`);
       }
       if (el.kind === "run_segment") {
-        if (el.flex || el.branches.length || el.flow !== 0 || !validSize(el.size, el.domain) || Object.keys(el.values ?? {}).length
-          || !Number.isFinite(dist3(el.start, el.end)) || dist3(el.start, el.end) <= 0) {
+        if (el.flex || el.branches.length || el.flow !== 0 || !validSize(el.size, service) || Object.keys(el.values ?? {}).length
+          || (service.profile && el.start.z !== el.end.z) || !Number.isFinite(dist3(el.start, el.end)) || dist3(el.start, el.end) <= 0) {
           reject(`${el.id} is not a straight solid supported 2-port segment without branches, loads or custom values.`);
         }
       } else if (el.fittingType !== "elbow" || el.host || el.coefficientOverride || el.ports.length !== 2 ||
-        new Set(el.ports.map((p) => p.id)).size !== 2 || !el.ports.every((p) => p.link && validSize(p.size, el.domain))) {
+        (service.profile && (el.family !== service.profile.family || el.ports[0]?.position.z !== el.ports[1]?.position.z)) ||
+        new Set(el.ports.map((p) => p.id)).size !== 2 || !el.ports.every((p) => p.link && validSize(p.size, service))) {
         reject(`${el.id} is not a supported two-port elbow joined at both ends.`);
       }
       for (const [port, other] of linksOf(el)) {
         const peer = model.elements[other.elementId];
         const a = portInfo(model.elements, { elementId: el.id, port });
         const b = portInfo(model.elements, other);
+        const faceA = a ? atCutFace(el, port, a) : undefined;
+        const faceB = b && (peer?.kind === "run_segment" || peer?.kind === "run_fitting") ? atCutFace(peer, other.port, b) : undefined;
         if ((peer?.kind !== "run_segment" && peer?.kind !== "run_fitting") || peer.systemId !== el.systemId || peer.levelId !== el.levelId
           || b?.link?.elementId !== el.id || b.link.port !== port || !a?.size || !b.size || !sameSize(a.size, b.size)
-          || dist3(a.position, b.position) > 0.01 || angleBetween(a.direction, b.direction) < 179) {
+          || !faceA || !faceB || !(dist3(faceA.position, faceB.position) <= 0.01) || !(angleBetween(faceA.direction, faceB.direction) >= 179)) {
           reject(`${el.id}/${port} is not a reciprocal, coincident and opposed same-size joint on this service and storey.`);
         }
       }
@@ -207,6 +264,13 @@ export function assertIfc4Graph(model: ModelState, graph: StepGraph, warnings: r
     if (type === "IFCGEOGRAPHICELEMENT") requireEnum(attrs[8], TERRAIN_TYPE, type, false);
     if (type === "IFCDUCTFITTING" || type === "IFCPIPEFITTING") requireEnum(attrs[8], BEND_TYPE, type, false);
     if (type === "IFCPIPESEGMENT") requireEnum(attrs[8], PIPE_TYPES, type);
+    if (type === "IFCCABLECARRIERSEGMENT") requireEnum(attrs[8], new Set(["CABLETRAYSEGMENT"]), type, false);
+    if (type === "IFCCABLECARRIERFITTING") requireEnum(attrs[8], BEND_TYPE, type, false);
+    if (type === "IFCCABLESEGMENT") requireEnum(attrs[8], new Set(["BUSBARSEGMENT"]), type, false);
+    if (type === "IFCCABLEFITTING") {
+      requireEnum(attrs[8], new Set(["USERDEFINED"]), type, false);
+      if (readText(attrs[4]) !== "Busway bend coordination envelope") reject("A busway bend must be explicitly named as a coordination envelope.");
+    }
     if (type === "IFCRELASSIGNSTOGROUP" && deref(attrs[6])?.type === "IFCDISTRIBUTIONSYSTEM") {
       const group = readRef(attrs[6]) ?? 0;
       if (grouped.has(group)) reject("A system has more than one exported membership record.");
@@ -227,6 +291,15 @@ export function assertIfc4Graph(model: ModelState, graph: StepGraph, warnings: r
   total("IFCPIPESEGMENT", routes.filter((el) => el.kind === "run_segment" && el.domain === "pipe").length);
   total("IFCDUCTFITTING", routes.filter((el) => el.kind === "run_fitting" && el.domain === "duct").length);
   total("IFCPIPEFITTING", routes.filter((el) => el.kind === "run_fitting" && el.domain === "pipe").length);
+  for (const { profile } of SERVICE_TYPES.values()) {
+    if (!profile) continue;
+    const related = routes.filter((route) => {
+      const row = model.elements[route.systemId];
+      return row?.kind === "mep_system" && SERVICE_TYPES.get(row.systemKind)?.profile === profile;
+    });
+    total(profile.segment, related.filter((el) => el.kind === "run_segment").length);
+    total(profile.elbow, related.filter((el) => el.kind === "run_fitting").length);
+  }
   total("IFCGEOGRAPHICELEMENT", selected.filter((el) => isTerrain(el.kind)).length);
   total("IFCDISTRIBUTIONSYSTEM", selected.filter((el) => el.kind === "mep_system").length);
   total("IFCDISTRIBUTIONPORT", routes.length * 2);
@@ -236,6 +309,21 @@ export function assertIfc4Graph(model: ModelState, graph: StepGraph, warnings: r
   const nativeMembers = new Map<string, number[]>();
   for (const el of routes) {
     const ref = products.get(nativeIds[el.id] ?? "") ?? reject(`${el.id} is missing its exported product.`);
+    const system = model.elements[el.systemId];
+    const profile = system?.kind === "mep_system" ? SERVICE_TYPES.get(system.systemKind)?.profile : undefined;
+    if (profile) {
+      const entity = byHandle.get(ref);
+      const shouldBe = el.kind === "run_segment" ? profile.segment : profile.elbow;
+      if (entity?.type !== shouldBe) reject(`${el.id} was not exported as its native pathway class.`);
+      if (el.kind === "run_segment") {
+        const rep = deref(readList(deref(entity?.attrs[6])?.attrs[2])[0]);
+        const solid = deref(readList(rep?.attrs[3])[0]);
+        const profileName = deref(solid?.attrs[0])?.type;
+        if (solid?.type !== "IFCEXTRUDEDAREASOLID" || profileName !== (profile.open ? "IFCARBITRARYCLOSEDPROFILEDEF" : "IFCRECTANGLEPROFILEDEF")) {
+          reject(`${el.id} has no distinct ${profile.open ? "open section" : "rectangular envelope"}.`);
+        }
+      }
+    }
     const members = nativeMembers.get(el.systemId);
     if (members) members.push(ref);
     else nativeMembers.set(el.systemId, [ref]);
