@@ -540,6 +540,23 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
     topics: ["floor", "slab", "roof deck", "floor deck", "span direction", "holes", "stairwell", "material", "structure"],
   },
   {
+    name: "building.slabThroughOpening",
+    summary: "Preview one axis-aligned rectangular through-opening wholly inside an existing flat, area-placed native slab. Give opposite plan corners. The native placement command rejects touching the edge or another hole and preserves the outline, level, thickness and prior holes. A complete snapshot is needed to check other record changes and nearby surface-bound elements that may rely on this part of the slab. For mode 'stage', supply the revision and slab version from the preview; even a staged result still needs the ordinary script approval to land. This checks modeled geometry only, not structure or code.",
+    signature: "slabThroughOpening(ctx: ScriptContext, spec: SlabOpeningSpec): SlabOpeningResult",
+    example: layout(`    const pt = (x: number, y: number) => ({ x: units.mm(x), y: units.mm(y) });
+    const level = building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+    const slab = building.floor(ctx, { level, thickness: units.mm(200),
+      points: [pt(0, 0), pt(6000, 0), pt(6000, 5000), pt(0, 5000)] });
+    const opening = { slab, from: pt(2000, 2000), to: pt(3000, 3500) };
+    const preview = building.slabThroughOpening(ctx, opening);
+    ctx.report("Proposed 1.5 m² opening", preview);
+    // On a real model review the preview first. The staged command still needs approval to land.
+    if (preview.status === "preview") building.slabThroughOpening(ctx, {
+      ...opening, mode: "stage", expectedRevision: preview.revision, expectedSlabVersion: preview.slabVersion,
+    });`, '{ levels: true, kinds: ["slab"] }'),
+    topics: ["slab", "through opening", "stairwell", "hole", "preview"],
+  },
+  {
     name: "building.roof",
     summary: "A flat, single-slope shed, two-slope gable, or four-slope hip roof (`architecture.roof`) with optional `form`, `slopeRise`, `slopeDirectionDeg`, `baseOffset`, and `material`; returns its id.",
     signature: "roof(ctx: ScriptContext, spec: Omit<ChainSpec, \"closed\" | \"topLevel\" | \"topOffset\" | \"top\" | \"base\"> & { readonly form?: \"flat\" | \"shed\" | \"gable\" | \"hip\"; readonly slopeRise?: number; readonly slopeDirectionDeg?: number; readonly baseOffset?: Measure }): string",
