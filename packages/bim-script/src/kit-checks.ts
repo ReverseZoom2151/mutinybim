@@ -213,7 +213,7 @@ function toRawOptions(spec: ClashCheckSpec & { readonly detail?: ClashDetailLeve
 }
 
 export const checks = {
-  /** Evidence for two native straight, level, uninsulated ducts. This does not run a rule or test a required clearance. */
+  /** Geometry evidence for two ducts or for a duct against a flat slab. This does not test a required clearance. */
   clearanceEvidence(ctx: ScriptContext, spec: { readonly first: string; readonly second: string }): ClearanceEvidence {
     return onWorking(ctx, "checks.clearanceEvidence", (model) => measureClearanceEvidence(model.elements, spec.first, spec.second));
   },

@@ -17,7 +17,7 @@ import { promisify } from "node:util";
 import { danglingReferences, entityCounts, exportIfc, readStep, type StepToken } from "@permitzip/bim-ifc";
 import { runNeighbours, type BimElement, type ModelState } from "@permitzip/bim-kernel";
 import { KIT_EXAMPLES, KIT_EXAMPLE_SOURCES, type ClashReport } from "@permitzip/bim-script";
-import { runExample, type ExampleRun } from "../src/examples";
+import { runExample, runScriptThroughCoreTools, type ExampleRun } from "../src/examples";
 
 const REPO_ROOT = resolve(__dirname, "../../..");
 const DIR = resolve(__dirname, "../../bim-script/examples");
@@ -103,6 +103,21 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
     } } });
     expect(ofKind(model, "sheet")).toEqual(expect.arrayContaining([expect.objectContaining({ number: "A-103" })]));
     expect(label).toBe("Flip DEMO-1 and verify the Door Schedule handing");
+  }, 120_000);
+
+  it("slab-duct-gap: compares saved solids and curved broad bounds without an apply step", async () => {
+    const { model } = await run("slab-duct-gap");
+    const source = KIT_EXAMPLE_SOURCES["slab-duct-gap"]!;
+    const reviewed = await runScriptThroughCoreTools(model, source, { repoRoot: REPO_ROOT, apply: false, values: { review: true } });
+    expect(reviewed.checked.findings).toEqual([]);
+    expect(reviewed.preview).toMatchObject({ status: "reported", report: [
+      { value: { kind: "native-solids", basis: "flat-slab-straight-duct-lint-solids", boundsMeet: true,
+        pair: { slabId: "gap-demo-slab", ductId: "gap-demo-rect-s1", ductExterior: "includes-wrap" },
+        measurement: { kind: "gap", length: { kind: "length", value: 0.06 } } } },
+      { value: { kind: "bounds-only", boundsMeet: true, reason: "curved-duct" } },
+    ] });
+    expect(reviewed.preview).not.toHaveProperty("apply_with");
+    expect(reviewed.model).toEqual(model);
   }, 120_000);
 
   it("small-office: two floors of walls, doors, windows, rooms from the walls, and a plan sheet each", async () => {

@@ -36,6 +36,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["group", "selection", "bulk edit", "lock", "partial"],
   },
   {
+    name: "slab-duct-gap",
+    title: "Slab–duct gap",
+    builds: "Draws a simple slab over two ducts, then on a second read-only run measures a 60 mm gap to the insulated rectangular duct and reports bounds only for the round duct.",
+    topics: ["slab", "duct", "insulation", "clearance evidence", "coordination"],
+  },
+  {
     name: "small-office",
     title: "Small office",
     builds: "Two floors of a 40 x 30 ft office: exterior and interior walls, doors and windows, rooms found from the walls (open office, conference, office), and a plan of each floor on its own sheet.",

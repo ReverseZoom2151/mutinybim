@@ -6,13 +6,13 @@ Checks a script runs on its own output before a person sees it.
 
 Every example below is a complete script that passes the kit's checks; the kit's tests run each one.
 
-- [`checks.clearanceEvidence`](#checksclearanceevidence): Read the evidence behind one pair of native duct segments, not a rule result.
+- [`checks.clearanceEvidence`](#checksclearanceevidence): Read geometric evidence behind a pair, not a rule result.
 - [`checks.clashes`](#checksclashes): Configurable coordination & clash check on the model as the script has it so far: filter by clash types (hard, self, soft, clearance, dedicated_space, ceiling, placement, connectors, junctions), minSeverity, level, ids, tolerances and maxFindings.
 - [`checks.clashReport`](#checksclashreport): Structured clash & clearance report with severity/rule totals and configurable verbosity (detail: 'summary' | 'compact' | 'full').
 
 ## checks.clearanceEvidence
 
-Read the evidence behind one pair of native duct segments, not a rule result. Include the two IDs and levels in reads. For straight, level, uninsulated rectangular ducts, native-solids gives the gap or projected overlap as a length measure. If either is round or oval, bounds-only says only whether the broad-phase boxes meet. Unread and unsupported are not proof of clearance. Does not read linked models or edit anything.
+Read geometric evidence behind a pair, not a rule result. Include the two IDs and levels. Measures two straight uninsulated rectangular ducts, or a straight rectangular duct against one flat convex slab without openings. External duct wrap counts and internal liner does not enlarge the body. Curved duct sections, concave or perforated slabs give only broad-phase evidence. Unread and unsupported are not clearance, and no records are edited.
 
 ```ts
 clearanceEvidence(ctx: ScriptContext, spec: { first: string; second: string }): ClearanceEvidence
