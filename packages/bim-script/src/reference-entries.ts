@@ -1181,6 +1181,13 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
     topics: ["switching", "switch leg", "0-10v", "dimmer", "occupancy sensor", "controls", "lighting control", "controlled receptacle", "emergency lighting", "ul 924"],
   },
   {
+    name: "electrical.loadBasis",
+    summary: "Review saved consumer loads with separately typed power, demand, coincidence, inrush, phase and utility evidence. Does not size or approve service.",
+    signature: "loadBasis(ctx: ScriptContext, spec: ElectricalLoadBasisSpec): ElectricalLoadBasisReport",
+    example: layout(`    const basis = electrical.loadBasis(ctx, { consumers: [{ id: "pump-1", label: "Process pump", native: { partId: "pump-1", connectorId: "power" } }, { id: "spare", label: "Future expansion", exclusion: "Separate phase not in this handoff" }], onsiteSources: [{ label: "Generator under separate review" }] });\n    ctx.report("Consumer load basis", basis);`, '{ ids: ["pump-1"], partTypes: ["*"] }'),
+    topics: ["electrical", "load basis", "consumer inventory", "inrush", "utility", "coincidence"],
+  },
+  {
     name: "electrical.setLuminaireIes",
     summary: "Attaches a built-in IES profile id (troffer_2x4_led, downlight_6_led, linear_pendant_led, exit_combo_wall_pack, exterior_wall_pack_led) or custom IES LM-63 text (optionally saved once in the photometric_profile catalog), plus emergency driver/battery and LLF metadata, to one or more placed luminaires or all instances of a luminaire part type.",
     signature: "setLuminaireIes(ctx: ScriptContext, target: string | PlacedPart | readonly (string | PlacedPart)[], spec: LuminaireIesSpec): void",
