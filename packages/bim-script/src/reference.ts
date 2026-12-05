@@ -891,6 +891,41 @@ export interface RouteSpec {
   height?: Measure; points: { x: Measure; y: Measure; height?: Measure }[]; from?: RouteEnd; to?: RouteEnd;
   riseStyle?: "vertical" | "45" | "60" | "22.5"; capEnd?: boolean; zone?: string; slope?: Slope; flow?: "with_points" | "against_points"; id?: string;
 }
+export interface RouteBasisInput {
+  readonly model: { readonly id: string; readonly revision: number };
+  readonly system: string; readonly members: readonly string[];
+  readonly expectedOpen?: readonly { readonly elementId: string; readonly port: string }[];
+  readonly expectedBasis?: string;
+}
+export interface RouteRegistryEvidence {
+  readonly point: string; readonly rowId: string;
+  readonly supplier: { readonly id: string; readonly version: string } | null; readonly digest: string;
+}
+export type RouteProductFact = {
+  readonly materialId: string; readonly storedSpec: string | null; readonly nominal: Measure;
+} & (
+  | { readonly state: "unavailable"; readonly reason: "product_missing" | "product_ambiguous" | "nominal_not_listed" | "nominal_ambiguous" | "incomplete_registry_row" }
+  | { readonly state: "registered_dimensions"; readonly basis: "stored_spec" | "registered_material_default";
+      readonly source: RouteRegistryEvidence; readonly productName: string; readonly catalogueSpec: string; readonly standardLabel: string;
+      readonly outside: Measure; readonly inside: Measure; readonly wall: Measure; readonly endTypes: readonly string[] }
+);
+export type RouteBasisResult =
+  | { readonly state: "not_checked"; readonly reason: string; readonly actualBasis?: string }
+  | { readonly state: "basis_report"; readonly model: RouteBasisInput["model"]; readonly basisDigest: string;
+      readonly source: RouteRegistryEvidence | null; readonly graph: RouteSelectionReview;
+      readonly members: readonly ({ readonly id: string; readonly version: number } & (
+        | { readonly state: "no_stock_product"; readonly use: "coordination_geometry" | "no_matching_registry" }
+        | { readonly state: "dimension_basis"; readonly product: RouteProductFact }
+        | { readonly state: "fitting_basis"; readonly familyId: string | null; readonly source: RouteRegistryEvidence | null;
+            readonly geometry: string | null; readonly joint: string | null;
+            readonly portProducts: readonly { readonly port: string; readonly product: RouteProductFact }[] }
+      ))[];
+      readonly readiness: "not_established"; readonly unverified: {
+        readonly stockLengths: "not_supplied"; readonly vendorPartNumbers: "not_supplied"; readonly ratings: "not_supplied";
+        readonly systemCapacity: "not_assessed"; readonly fittingCompatibilityBeyondNativeGraph: "not_assessed";
+        readonly installationAndFabrication: "not_assessed"; readonly clearance: "not_assessed";
+      };
+    };
 export interface RouteHandle { readonly prefix: string; segment(n: number): string }
 export type TopSurface = "structure above" | "ceiling" | "roof";
 export type WallTop = { level: string; offset?: Measure } | TopSurface | { to: TopSurface; elementId?: string; offset?: Measure };

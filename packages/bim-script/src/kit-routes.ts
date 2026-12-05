@@ -23,7 +23,10 @@ import {
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { levelOf } from "./levels";
+import { reviewRouteBasis, type RouteBasisInput } from "./route-basis";
 import { onWorking } from "./working";
+
+export type { RouteBasisInput, RouteBasisResult } from "./route-basis";
 
 /**
  * `routes`: the kit's route helpers. Each one builds the kernel's own
@@ -140,6 +143,10 @@ export const routes = {
   /** Review the selected native graph without modifying it or assuming its open ends are faults. */
   reviewSelection(ctx: ScriptContext, input: RouteReviewInput) {
     return onWorking(ctx, "routes.reviewSelection", (model) => reviewRouteSelection(model, input, (id) => { ctx.model.get(id); }));
+  },
+  /** Current native graph and registry facts for an explicit saved selection. No stock, rating or capacity is assumed. */
+  reviewBasis(ctx: ScriptContext, input: RouteBasisInput) {
+    return reviewRouteBasis(ctx, input);
   },
   /**
    * The fitting library routing places (the model's add-ons' families

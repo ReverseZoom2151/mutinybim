@@ -4,9 +4,9 @@
 
 Copy and adapt a script to build, export or check a model.
 
-## Check data hall route continuity
+## Check data hall route continuity and registry basis
 
-Independent native cooling supply and return systems and a review sheet. The report distinguishes selected route continuity from approved clearance, capacity or fabrication.
+Independent native cooling supply and return, cable tray and busway paths. Review-only mode pins native continuity, listed dimensions and fitting families for one saved route. It does not infer stock, ratings or fabrication approval.
 
 Run it: `npm run example -- data-hall-route-review`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/data-hall-route-review.ts`](../../packages/bim-script/examples/data-hall-route-review.ts).
 
@@ -18,8 +18,23 @@ import { building, defineScript, documents, routes, units } from "@permitzip/bim
 export default defineScript({
   kind: "layout",
   reads: { levels: true, kinds: ["mep_system", "run_segment", "run_fitting"] },
-  parameters: {},
-  run(ctx) {
+  parameters: {
+    review_basis_only: { type: "boolean", label: "Review one saved route without changes", default: false },
+    model_id: { type: "text", label: "Exact saved model ID", default: "showcase-demo" },
+    revision: { type: "number", label: "Exact saved model revision", default: 0 },
+    route_prefix: { type: "text", label: "Route member ID prefix", default: "show-hall-supply" },
+    system_id: { type: "text", label: "Exact route system ID", default: "show-hall-supply" },
+  },
+  run(ctx, values) {
+    if (values.review_basis_only) {
+      const first = `${values.route_prefix}-s1`, last = `${values.route_prefix}-s2`;
+      ctx.report("Saved route basis", routes.reviewBasis(ctx, {
+        model: { id: values.model_id, revision: values.revision }, system: values.system_id,
+        members: [first, `${values.route_prefix}-f1`, last],
+        expectedOpen: [{ elementId: first, port: "start" }, { elementId: last, port: "end" }],
+      }));
+      return;
+    }
     ctx.label("Review independent data hall cooling and electrical paths");
     ctx.note({ publicNote: "Synthetic routes demonstrate continuity only. There are no equipment, capacity or fabrication assumptions." });
     const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: units.ft(0) });
@@ -45,6 +60,7 @@ export default defineScript({
         { runs: [{ text: "Four distinct native paths: supply, return, open data tray and enclosed busway envelope." }] },
         { runs: [{ text: "Two open ends per route are intentional review boundaries." }] },
         { runs: [{ text: "Continuity does not establish clearance, performance, manufacturability, or readback." }] },
+        { runs: [{ text: "Review one saved route to pin its listed dimensions and fitting family. No stock or product rating is assumed." }] },
       ],
     });
   },

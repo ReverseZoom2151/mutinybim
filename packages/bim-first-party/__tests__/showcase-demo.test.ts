@@ -307,6 +307,7 @@ describe("createShowcaseDemoModel", () => {
       expect(svg).not.toContain("?? DIMENSION REFERENCE MISSING");
       if (sh.number === "M-152") {
         expect(svg.replace(/\u00a0/g, " ")).toContain("SYNTHETIC DATA HALL ROUTING");
+        expect(svg.replace(/\u00a0/g, " ")).toContain("Stock and ratings are not supplied.");
         for (const discipline of ["electrical", "mechanical"]) {
           const view = model.elements[`view-data-hall-${discipline}`];
           if (view?.kind !== "view") throw new Error("Missing a data hall coordination plan");

@@ -298,6 +298,13 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
     topics: ["routing", "continuity", "system", "fittings", "data hall"],
   },
   {
+    name: "routes.reviewBasis",
+    summary: "Review an exact saved route selection before staging edits. Returns the native graph, model revision, available dimensional registry rows and fitting source fingerprints. Does not substitute a missing specified product or invent stock, ratings, capacity or installation readiness.",
+    signature: "reviewBasis(ctx: ScriptContext, input: RouteBasisInput): RouteBasisResult",
+    example: KIT_EXAMPLE_SOURCES["data-hall-route-review"]!,
+    topics: ["routing", "route review", "product evidence", "supplier", "dimensions", "data hall"],
+  },
+  {
     name: "routes.along",
     summary: "A duct or pipe run through the points in order; the kernel places elbows, and `slope` makes a drain fall along it. `capEnd: true` closes the run's free end with a cap (an end cap). Conduit isn't routed yet: the kernel refuses a conduit run. A height change between two points rises straight up (`riseStyle: \"vertical\"`, the default) or on a slope of 60°, 45° or 22½° (`riseStyle: \"60\" | \"45\" | \"22.5\"`) where the run's fittings make that bend (PVC and cast iron drains have 1/6 and 1/16 bends; the kernel refuses an angle the fittings don't make, in words).",
     signature: "along(ctx: ScriptContext, spec: RouteSpec): RouteHandle",

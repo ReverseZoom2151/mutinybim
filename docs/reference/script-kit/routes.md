@@ -14,6 +14,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`routes.atRunEnd`](#routesatrunend): A route end at an open end of a run (continue a duct or pipe).
 - [`routes.openRect`](#routesopenrect): An open rectangular section with explicit wall thickness.
 - [`routes.reviewSelection`](#routesreviewselection): Review explicit native route pieces on a system using the kernel's existing connection checks.
+- [`routes.reviewBasis`](#routesreviewbasis): Review an exact saved route selection before staging edits.
 - [`routes.along`](#routesalong): A duct or pipe run through the points in order; the kernel places elbows, and `slope` makes a drain fall along it. `capEnd: true` closes the run's free end with a cap (an end cap).
 - [`routes.branch`](#routesbranch): A branch off a trunk: the kernel places the tap, tee or wye where it leaves.
 - [`routes.removeBranch`](#routesremovebranch): Cleanly removes a routed branch — its segments, elbows/transitions/caps, and its hosted trunk takeoff (`tap`, `tee`, or `wye`) — while leaving the trunk intact and freeing connected part connectors.
@@ -201,8 +202,23 @@ import { building, defineScript, documents, routes, units } from "@permitzip/bim
 export default defineScript({
   kind: "layout",
   reads: { levels: true, kinds: ["mep_system", "run_segment", "run_fitting"] },
-  parameters: {},
-  run(ctx) {
+  parameters: {
+    review_basis_only: { type: "boolean", label: "Review one saved route without changes", default: false },
+    model_id: { type: "text", label: "Exact saved model ID", default: "showcase-demo" },
+    revision: { type: "number", label: "Exact saved model revision", default: 0 },
+    route_prefix: { type: "text", label: "Route member ID prefix", default: "show-hall-supply" },
+    system_id: { type: "text", label: "Exact route system ID", default: "show-hall-supply" },
+  },
+  run(ctx, values) {
+    if (values.review_basis_only) {
+      const first = `${values.route_prefix}-s1`, last = `${values.route_prefix}-s2`;
+      ctx.report("Saved route basis", routes.reviewBasis(ctx, {
+        model: { id: values.model_id, revision: values.revision }, system: values.system_id,
+        members: [first, `${values.route_prefix}-f1`, last],
+        expectedOpen: [{ elementId: first, port: "start" }, { elementId: last, port: "end" }],
+      }));
+      return;
+    }
     ctx.label("Review independent data hall cooling and electrical paths");
     ctx.note({ publicNote: "Synthetic routes demonstrate continuity only. There are no equipment, capacity or fabrication assumptions." });
     const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: units.ft(0) });
@@ -228,6 +244,7 @@ export default defineScript({
         { runs: [{ text: "Four distinct native paths: supply, return, open data tray and enclosed busway envelope." }] },
         { runs: [{ text: "Two open ends per route are intentional review boundaries." }] },
         { runs: [{ text: "Continuity does not establish clearance, performance, manufacturability, or readback." }] },
+        { runs: [{ text: "Review one saved route to pin its listed dimensions and fitting family. No stock or product rating is assumed." }] },
       ],
     });
   },
@@ -256,8 +273,23 @@ import { building, defineScript, documents, routes, units } from "@permitzip/bim
 export default defineScript({
   kind: "layout",
   reads: { levels: true, kinds: ["mep_system", "run_segment", "run_fitting"] },
-  parameters: {},
-  run(ctx) {
+  parameters: {
+    review_basis_only: { type: "boolean", label: "Review one saved route without changes", default: false },
+    model_id: { type: "text", label: "Exact saved model ID", default: "showcase-demo" },
+    revision: { type: "number", label: "Exact saved model revision", default: 0 },
+    route_prefix: { type: "text", label: "Route member ID prefix", default: "show-hall-supply" },
+    system_id: { type: "text", label: "Exact route system ID", default: "show-hall-supply" },
+  },
+  run(ctx, values) {
+    if (values.review_basis_only) {
+      const first = `${values.route_prefix}-s1`, last = `${values.route_prefix}-s2`;
+      ctx.report("Saved route basis", routes.reviewBasis(ctx, {
+        model: { id: values.model_id, revision: values.revision }, system: values.system_id,
+        members: [first, `${values.route_prefix}-f1`, last],
+        expectedOpen: [{ elementId: first, port: "start" }, { elementId: last, port: "end" }],
+      }));
+      return;
+    }
     ctx.label("Review independent data hall cooling and electrical paths");
     ctx.note({ publicNote: "Synthetic routes demonstrate continuity only. There are no equipment, capacity or fabrication assumptions." });
     const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: units.ft(0) });
@@ -283,6 +315,78 @@ export default defineScript({
         { runs: [{ text: "Four distinct native paths: supply, return, open data tray and enclosed busway envelope." }] },
         { runs: [{ text: "Two open ends per route are intentional review boundaries." }] },
         { runs: [{ text: "Continuity does not establish clearance, performance, manufacturability, or readback." }] },
+        { runs: [{ text: "Review one saved route to pin its listed dimensions and fitting family. No stock or product rating is assumed." }] },
+      ],
+    });
+  },
+});
+```
+
+</details>
+
+## routes.reviewBasis
+
+Review an exact saved route selection before staging edits. Returns the native graph, model revision, available dimensional registry rows and fitting source fingerprints. Does not substitute a missing specified product or invent stock, ratings, capacity or installation readiness.
+
+```ts
+reviewBasis(ctx: ScriptContext, input: RouteBasisInput): RouteBasisResult
+```
+
+Topics: routing, route review, product evidence, supplier, dimensions, data hall
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+import { building, defineScript, documents, routes, units } from "@permitzip/bim-script";
+
+/** Synthetic cooling, cable tray and busway coordination paths with declared open ends. */
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["mep_system", "run_segment", "run_fitting"] },
+  parameters: {
+    review_basis_only: { type: "boolean", label: "Review one saved route without changes", default: false },
+    model_id: { type: "text", label: "Exact saved model ID", default: "showcase-demo" },
+    revision: { type: "number", label: "Exact saved model revision", default: 0 },
+    route_prefix: { type: "text", label: "Route member ID prefix", default: "show-hall-supply" },
+    system_id: { type: "text", label: "Exact route system ID", default: "show-hall-supply" },
+  },
+  run(ctx, values) {
+    if (values.review_basis_only) {
+      const first = `${values.route_prefix}-s1`, last = `${values.route_prefix}-s2`;
+      ctx.report("Saved route basis", routes.reviewBasis(ctx, {
+        model: { id: values.model_id, revision: values.revision }, system: values.system_id,
+        members: [first, `${values.route_prefix}-f1`, last],
+        expectedOpen: [{ elementId: first, port: "start" }, { elementId: last, port: "end" }],
+      }));
+      return;
+    }
+    ctx.label("Review independent data hall cooling and electrical paths");
+    ctx.note({ publicNote: "Synthetic routes demonstrate continuity only. There are no equipment, capacity or fabrication assumptions." });
+    const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: units.ft(0) });
+    const runs = [
+      { kind: "chilled_water_supply", name: "Cooling supply", y: 8, prefix: "hall-supply", domain: "pipe", size: routes.pipe(units.in(2), "steel") },
+      { kind: "chilled_water_return", name: "Cooling return", y: 24, prefix: "hall-return", domain: "pipe", size: routes.pipe(units.in(2), "steel") },
+      { kind: "electrical.data_tray", name: "Data cable tray", y: 40, prefix: "hall-tray", domain: "profile", size: routes.openRect(units.in(18), units.in(4), units.mm(2)) },
+      { kind: "electrical.busway_path", name: "Busway coordination envelope", y: 56, prefix: "hall-busway", domain: "profile", size: routes.rect(units.in(8), units.in(5)) },
+    ] as const;
+    for (const spec of runs) {
+      const system = `${spec.prefix}-system`;
+      const route = routes.along(ctx, { id: spec.prefix, level, domain: spec.domain, size: spec.size,
+        system: { id: system, kind: spec.kind, name: spec.name }, height: units.ft(11),
+        points: [{ x: units.ft(60), y: units.ft(spec.y) }, { x: units.ft(80), y: units.ft(spec.y) }, { x: units.ft(80), y: units.ft(spec.y + 12) }],
+      });
+      ctx.report(spec.name, routes.reviewSelection(ctx, { system, members: [route.segment(1), `${route.prefix}-f1`, route.segment(2)],
+        expectedOpen: [{ elementId: route.segment(1), port: "start" }, { elementId: route.segment(2), port: "end" }] }));
+    }
+    const sheet = documents.sheet(ctx, { number: "M-151", name: "DATA HALL ROUTING — SYNTHETIC", discipline: "mechanical" });
+    ctx.edit({ type: "create_text_note", itemId: ctx.id("route-proof"), ownerId: sheet, at: { x: 41, y: 58 }, width: 650,
+      paragraphs: [
+        { runs: [{ text: "SYNTHETIC DATA HALL ROUTING", bold: true }] },
+        { runs: [{ text: "Four distinct native paths: supply, return, open data tray and enclosed busway envelope." }] },
+        { runs: [{ text: "Two open ends per route are intentional review boundaries." }] },
+        { runs: [{ text: "Continuity does not establish clearance, performance, manufacturability, or readback." }] },
+        { runs: [{ text: "Review one saved route to pin its listed dimensions and fitting family. No stock or product rating is assumed." }] },
       ],
     });
   },

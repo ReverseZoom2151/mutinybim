@@ -25,8 +25,8 @@ export const KIT_EXAMPLES_PATH = "packages/bim-script/examples";
 const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
     name: "data-hall-route-review",
-    title: "Check data hall route continuity",
-    builds: "Independent native cooling supply and return systems and a review sheet. The report distinguishes selected route continuity from approved clearance, capacity or fabrication.",
+    title: "Check data hall route continuity and registry basis",
+    builds: "Independent native cooling supply and return, cable tray and busway paths. Review-only mode pins native continuity, listed dimensions and fitting families for one saved route. It does not infer stock, ratings or fabrication approval.",
     topics: ["data hall", "routing", "system", "fittings", "continuity", "pipe"],
   },
   {
