@@ -10,6 +10,10 @@ const MAX_VERTICES = 512;
 const MAX_REGIONS_PER_KIND = 64;
 const MAX_DIAGONAL_REGIONS_PER_KIND = 24;
 const area = (mm2: number): Measure => measure("area", mm2, "mm2");
+const cellArea = (mm2: number, surfaceFactor: number | undefined) => ({
+  area: area(mm2),
+  ...(surfaceFactor === undefined ? {} : { surfaceArea: area(mm2 * surfaceFactor) }),
+});
 const point = (x: number, y: number) => ({ x: measure("length", x, "mm"), y: measure("length", y, "mm") });
 
 export interface FloorRoomCoverageExclusion {
@@ -21,7 +25,10 @@ export interface FloorRoomCoverageExclusion {
 export interface FloorRoomCoverageRegion {
   readonly min: { readonly x: Measure; readonly y: Measure };
   readonly max: { readonly x: Measure; readonly y: Measure };
+  /** Horizontal plan area, even on a sloped slab. */
   readonly area: Measure;
+  /** Area of this cell lifted to the same slab face, present for a nonzero slope. */
+  readonly surfaceArea?: Measure;
   readonly roomIds: readonly string[];
   /** True cell outline for diagonal sweeps. Min and max are its bounds. */
   readonly outline?: readonly { readonly x: Measure; readonly y: Measure }[];
@@ -43,10 +50,18 @@ export type FloorRoomCoverage =
       readonly levelId: string;
       readonly checkedRoomIds: readonly string[];
       readonly excluded: readonly FloorRoomCoverageExclusion[];
+      /** Horizontal plan area; compare against the other plan-area fields. */
       readonly floorArea: Measure;
       readonly coveredArea: Measure;
       readonly unclaimed: FloorRoomCoverageAreas;
       readonly overlap: FloorRoomCoverageAreas;
+      /** Areas measured along this slab's one sloped plane, not room surface areas or 3D contact. */
+      readonly slabSurface?: {
+        readonly floorArea: Measure;
+        readonly coveredArea: Measure;
+        readonly unclaimedArea: Measure;
+        readonly overlapArea: Measure;
+      };
     };
 
 function straightRing(outline: readonly Vec2[]): readonly Vec2[] | undefined {
@@ -72,6 +87,10 @@ function nearOrigin(ring: readonly Vec2[], origin = ring[0]!): Vec2[] {
   return ring.map((p) => ({ x: p.x - origin.x, y: p.y - origin.y }));
 }
 
+function validSlope(slope: { readonly rise: number; readonly directionDeg: number } | undefined): boolean {
+  return slope === undefined || (Number.isFinite(slope.rise) && Number.isFinite(slope.directionDeg));
+}
+
 function intersects(a: Box, b: Box): boolean {
   return a.minX < b.maxX && b.minX < a.maxX && a.minY < b.maxY && b.minY < a.maxY;
 }
@@ -92,7 +111,7 @@ function stripEdges(ring: readonly Vec2[], roomId?: string): StripEdge[] {
  * the slab holes disjoint interior rings, so their crossings toggle the same
  * solid flag. One room toggles its own flag and overlapping claims count once.
  */
-function regionsOf(floor: Box, edges: readonly StripEdge[]) {
+function regionsOf(floor: Box, edges: readonly StripEdge[], surfaceFactor: number | undefined) {
   const xs = [...new Set([floor.minX, floor.maxX, ...edges.flatMap((e) => [e.minX, e.maxX])])]
     .filter((x) => floor.minX <= x && x <= floor.maxX).sort((a, b) => a - b);
   const unclaimed: FloorRoomCoverageRegion[] = [], overlap: FloorRoomCoverageRegion[] = [];
@@ -119,7 +138,7 @@ function regionsOf(floor: Box, edges: readonly StripEdge[]) {
         unclaimedCount++;
         unclaimedMm2 += mm2;
         if (unclaimed.length < MAX_REGIONS_PER_KIND) {
-          unclaimed.push({ min: point(x0, y0), max: point(x1, y1), area: area(mm2), roomIds: [] });
+          unclaimed.push({ min: point(x0, y0), max: point(x1, y1), ...cellArea(mm2, surfaceFactor), roomIds: [] });
         }
       } else {
         for (const id of active) checked.add(id);
@@ -128,7 +147,7 @@ function regionsOf(floor: Box, edges: readonly StripEdge[]) {
           overlapCount++;
           overlapMm2 += mm2;
           if (overlap.length < MAX_REGIONS_PER_KIND) {
-            overlap.push({ min: point(x0, y0), max: point(x1, y1), area: area(mm2), roomIds: [...active].sort() });
+            overlap.push({ min: point(x0, y0), max: point(x1, y1), ...cellArea(mm2, surfaceFactor), roomIds: [...active].sort() });
           }
         }
       }
@@ -139,7 +158,7 @@ function regionsOf(floor: Box, edges: readonly StripEdge[]) {
   return { checked, coveredMm2, unclaimedMm2, overlapMm2, unclaimedCount, overlapCount, unclaimed, overlap };
 }
 
-function diagonalRegionsOf(rings: readonly CoverageRing[]) {
+function diagonalRegionsOf(rings: readonly CoverageRing[], surfaceFactor: number | undefined) {
   const unclaimed: FloorRoomCoverageRegion[] = [], overlap: FloorRoomCoverageRegion[] = [];
   const checked = new Set<string>();
   let unclaimedMm2 = 0, overlapMm2 = 0, coveredMm2 = 0, unclaimedCount = 0, overlapCount = 0;
@@ -148,7 +167,7 @@ function diagonalRegionsOf(rings: readonly CoverageRing[]) {
       if (target.length >= MAX_DIAGONAL_REGIONS_PER_KIND) return;
       const { box, outline } = region();
       target.push({
-        min: point(box.minX, box.minY), max: point(box.maxX, box.maxY), area: area(mm2), roomIds: [...active].sort(),
+        min: point(box.minX, box.minY), max: point(box.maxX, box.maxY), ...cellArea(mm2, surfaceFactor), roomIds: [...active].sort(),
         outline: outline.map(({ x, y }) => point(x, y)),
       });
     };
@@ -170,10 +189,11 @@ function diagonalRegionsOf(rings: readonly CoverageRing[]) {
 }
 
 /**
- * Plan evidence for a flat, straight-edged slab and explicitly named, straight-edged rooms.
+ * Plan evidence for a straight-edged slab and explicitly named, straight-edged rooms.
  * The supplied lookup can be a model slice. Never search for other rooms.
- * A missing or unreadable room makes the answer unknown, not zero. Areas are
- * union areas within the slab's solid footprint, not per-pair sums, and do not imply a clash.
+ * A missing or unreadable room makes the answer unknown, not zero. Subtract
+ * each footprint's own holes. For a single sloped slab plane, also measure
+ * the projected regions on that plane. This does not imply 3D contact or clash.
  */
 export function floorRoomCoverage(find: (id: string) => BimElement | undefined, slabId: string, roomIds: readonly string[], levels: readonly Level[]): FloorRoomCoverage {
   const excluded: FloorRoomCoverageExclusion[] = [];
@@ -194,7 +214,7 @@ export function floorRoomCoverage(find: (id: string) => BimElement | undefined, 
   }
   const levelId = placement?.levelId ?? levelIdsByName.get(slab.partition?.level ?? "");
   if (!levelId || !levelIds.has(levelId)) return notChecked("This slab does not have a known level.");
-  if (placement?.slope) return notChecked("Only flat slabs can be checked in plan.");
+  if (!validSlope(placement?.slope)) return notChecked("This slab does not have a readable slope.");
   if (roomIds.length === 0 || roomIds.length > MAX_ROOMS) return notChecked(`Supply 1 to ${MAX_ROOMS} explicitly named rooms or spaces.`);
   const tooManyVertices = () => notChecked(`Read no more than ${MAX_VERTICES} slab, hole and room corners together.`);
   const rawFloor = placement?.outline ?? slab.outline;
@@ -213,8 +233,12 @@ export function floorRoomCoverage(find: (id: string) => BimElement | undefined, 
   const localHoles = holes.map((ring) => nearOrigin(ring, floorOutline[0]!));
   const floorProblem = holes.length ? areaHolesProblem(localOutline, localHoles) : areaOutlineProblem(localOutline);
   if (floorProblem) return notChecked(`The slab plan could not be checked: ${floorProblem}.`);
-  const { planAreaMm2 } = areaOf({ outline: localOutline, holes: localHoles });
+  const { planAreaMm2, surfaceAreaMm2 } = areaOf({ outline: localOutline, holes: localHoles, slope: placement?.slope });
   if (!(planAreaMm2 > 0) || !Number.isFinite(planAreaMm2)) return notChecked("The slab does not have a readable positive net plan area.");
+  const hasSlope = (placement?.slope?.rise ?? 0) !== 0;
+  // A single planar slope changes every partition cell by the same area ratio.
+  const surfaceFactor = hasSlope ? surfaceAreaMm2 / planAreaMm2 : undefined;
+  if (hasSlope && !Number.isFinite(surfaceAreaMm2)) return notChecked("The slab does not have a readable sloped surface area.");
   const floorBox = boxOf(floorOutline);
   const rings: CoverageRing[] = [floorOutline, ...holes].map((points) => ({ points }));
 
@@ -245,28 +269,44 @@ export function floorRoomCoverage(find: (id: string) => BimElement | undefined, 
       skip(id, "open", "The room is no longer closed. Its last outline is not current.");
       continue;
     }
-    if (room.kind === "room" && room.placement && (!roomPlacement || roomPlacement.holes?.length || roomPlacement.slope)) {
-      skip(id, "unsupported", "The room's placement is not a flat area without holes.");
+    if ((room.kind === "room" && room.placement && !roomPlacement) || !validSlope(roomPlacement?.slope)) {
+      skip(id, "unsupported", "The room's placement is not a readable plan area.");
       continue;
     }
     const outline = room.kind === "room" ? roomPlacement?.outline ?? room.outline : bounds?.kind === "outline" || bounds?.kind === "bounded" ? bounds.outline : undefined;
-    vertices += outline?.length ?? 0;
+    const rawRoomHoles = roomPlacement?.holes ?? [];
+    vertices += (outline?.length ?? 0) + rawRoomHoles.reduce((n, ring) => n + ring.length, 0);
     if (vertices > MAX_VERTICES) return tooManyVertices();
     const shape = outline && straightRing(outline);
     if (!shape || areaOutlineProblem(nearOrigin(shape))) {
       skip(id, "unsupported", "This read needs the room's own simple outline with straight edges.");
       continue;
     }
+    const roomHoles = rawRoomHoles.map(straightRing);
+    if (roomHoles.some((ring) => ring === undefined)) {
+      skip(id, "unsupported", "Each room opening needs a simple outline with straight edges.");
+      continue;
+    }
+    const holeRings = roomHoles.filter((ring) => ring !== undefined);
+    const holeProblem = areaHolesProblem(nearOrigin(shape), holeRings.map((ring) => nearOrigin(ring, shape[0]!)));
+    if (holeProblem) {
+      skip(id, "unsupported", `The room openings could not be checked: ${holeProblem}.`);
+      continue;
+    }
     candidates.push(id);
-    if (intersects(floorBox, boxOf(shape))) rings.push({ points: shape, roomId: id });
+    if (intersects(floorBox, boxOf(shape))) {
+      // The room's outline and its own interior holes toggle the SAME room
+      // flag. They never remove the slab or suppress a different room's claim.
+      for (const points of [shape, ...holeRings]) rings.push({ points, roomId: id });
+    }
   }
   if (excluded.some(({ code }) => code !== "other_level" && code !== "outside")) {
     return notChecked("Some supplied room outlines could not be checked. Coverage is unknown.");
   }
-  const diagonal = rings.every(isOrthogonal) ? undefined : diagonalRegionsOf(rings);
+  const diagonal = rings.every(isOrthogonal) ? undefined : diagonalRegionsOf(rings, surfaceFactor);
   if (diagonal?.problem === "complex") return notChecked("The supplied outlines cross too many times to check together. Read a smaller room selection.");
   if (diagonal?.problem === "unreadable") return notChecked("The diagonal plan could not be measured from these stored coordinates.");
-  const result = diagonal ? diagonal.result : regionsOf(floorBox, rings.flatMap(({ points, roomId }) => stripEdges(points, roomId)));
+  const result = diagonal ? diagonal.result : regionsOf(floorBox, rings.flatMap(({ points, roomId }) => stripEdges(points, roomId)), surfaceFactor);
   // Both calculations use the original edges. Allow only accumulated floating point roundoff.
   const roundoff = planAreaMm2 * Number.EPSILON * MAX_VERTICES * MAX_VERTICES;
   if (!result || !Number.isFinite(result.coveredMm2 + result.unclaimedMm2) || Math.abs(result.coveredMm2 + result.unclaimedMm2 - planAreaMm2) > roundoff) {
@@ -279,5 +319,11 @@ export function floorRoomCoverage(find: (id: string) => BimElement | undefined, 
     floorArea: area(planAreaMm2), coveredArea: area(result.coveredMm2),
     unclaimed: { area: area(result.unclaimedMm2), regionCount: result.unclaimedCount, regions: result.unclaimed },
     overlap: { area: area(result.overlapMm2), regionCount: result.overlapCount, regions: result.overlap },
+    ...(surfaceFactor !== undefined ? { slabSurface: {
+      floorArea: area(surfaceAreaMm2),
+      coveredArea: area(result.coveredMm2 * surfaceFactor),
+      unclaimedArea: area(result.unclaimedMm2 * surfaceFactor),
+      overlapArea: area(result.overlapMm2 * surfaceFactor),
+    } } : {}),
   };
 }

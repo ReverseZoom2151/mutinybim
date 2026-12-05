@@ -9,7 +9,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.walls`](#buildingwalls): Walls along the points, one per leg; `closed` joins the last point to the first.
 - [`building.wall`](#buildingwall): One wall from `from` to `to`; returns its id. `height`, `top` and `base` as for building.walls: a partition run to the ceiling, an exterior wall up to the structure above.
 - [`building.floor`](#buildingfloor): A floor or structural deck slab with this outline (and optional stairwell/atrium `holes`, one-way `spanDirectionDeg`, live-load `occupancy`, `classId`, and `material`); returns its id.
-- [`building.floorRoomCoverage`](#buildingfloorroomcoverage): Read-only plan evidence for one flat slab and 1 to 64 explicitly named rooms or spaces.
+- [`building.floorRoomCoverage`](#buildingfloorroomcoverage): Read-only plan evidence for one straight-edged slab and 1 to 64 explicitly named rooms or spaces, up to 512 total corners.
 - [`building.roof`](#buildingroof): A flat, single-slope shed, two-slope gable, or four-slope hip roof (`architecture.roof`) with optional `form`, `slopeRise`, `slopeDirectionDeg`, `baseOffset`, and `material`; returns its id.
 - [`building.stair`](#buildingstair): A stair (`architecture.stair`) supporting straight runs, 90° L-shape, and 180° U-shape switchbacks with landings; returns its id.
 - [`building.railing`](#buildingrailing): A guardrail or handrail (`architecture.railing` → `IfcRailing`) along a straight run or multi-segment polyline (`glass`, `picket`, `cable`, `horizontal_bar`, or `solid`, default 42" IBC commercial height); returns its id.
@@ -133,13 +133,13 @@ export default defineScript({
 
 ## building.floorRoomCoverage
 
-Read-only plan evidence for one flat slab and 1 to 64 explicitly named rooms or spaces. Straight edges may be diagonal. Concave outlines and separate slab openings are included, up to 512 total corners. Room openings, slopes and selections with too many edge crossings are not checked. Set reads.levels to true and add the slab and room IDs to reads.ids, or create them in the script. Reports unclaimed and overlapping area on the solid slab without judging whether overlaps are intentional. Region counts include every sweep cell. The report samples up to 64 rectangles per result for axis-aligned plans, or 24 cells with outlines for diagonal plans. For those cells min and max are bounds, not the shape. An unread, unsupported or open room leaves coverage not checked. For large reads, report area totals separately from the sample regions.
+Read-only plan evidence for one straight-edged slab and 1 to 64 explicitly named rooms or spaces, up to 512 total corners. Accounts for concave and diagonal edges, slab openings and holes stored on placed rooms. Keeps plan areas separate from optional slabSurface areas measured along the slab's own single plane. This does not establish 3D contact. Set reads.levels to true and add the slab and room IDs to reads.ids, or create them in the script. An unread, unsupported or opened room leaves coverage not checked. Counts include all sweep cells, with samples of up to 64 rectangles or 24 diagonal cells per result. For those cells min and max are bounds, not the shape.
 
 ```ts
 floorRoomCoverage(ctx: ScriptContext, slabId: string, roomIds: readonly string[]): FloorRoomCoverage
 ```
 
-Topics: room coverage, unclaimed slab area, room overlap, plan check, space coverage
+Topics: room coverage, unclaimed slab area, room overlap, plan check, space coverage, sloped slab, room openings
 
 <details><summary>Example script</summary>
 
@@ -150,13 +150,23 @@ export default defineScript({
   reads: { levels: true },
   parameters: {},
   run(ctx) {
+    ctx.note({ publicNote: "Set up a synthetic slab and rooms to check plan and surface coverage." });
     const level = building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
-    const p = (x: number, y: number) => ({ x: units.mm(x), y: units.mm(y) });
-    const floor = building.floor(ctx, { level, points: [p(0, 0), p(10000, 0), p(10000, 10000), p(0, 10000)], thickness: units.mm(200) });
-    const a = building.room(ctx, { level, name: "Office", number: "101", outline: [p(0, 0), p(10000, 0), p(10000, 10000)] });
-    const b = building.room(ctx, { level, name: "Library", number: "102", outline: [p(0, 0), p(10000, 0), p(0, 10000)] });
+    const nativeRect = (from: number, to: number) => [{ x: from, y: 0 }, { x: to, y: 0 }, { x: to, y: 10000 }, { x: from, y: 10000 }];
+    const point = ({ x, y }: { x: number; y: number }) => ({ x: units.mm(x), y: units.mm(y) });
+    const outer = nativeRect(0, 10000);
+    const floor = building.floor(ctx, { level, points: outer.map(point), thickness: units.mm(200) });
+    ctx.edit({ type: "set_element_placement", elementId: floor, placement: { kind: "area", levelId: level,
+      outline: outer, offsetMm: 0, vertical: "top", slope: { directionDeg: 0, rise: 0.75 } } });
+    const roomOutline = nativeRect(0, 6000);
+    const a = building.room(ctx, { level, name: "Office", number: "101", outline: roomOutline.map(point) });
+    ctx.edit({ type: "set_element_placement", elementId: a, placement: { kind: "area", levelId: level,
+      outline: roomOutline, offsetMm: 0, vertical: "top",
+      holes: [[{ x: 4000, y: 2000 }, { x: 4000, y: 4000 }, { x: 5000, y: 4000 }, { x: 5000, y: 2000 }]] } });
+    const b = building.room(ctx, { level, name: "Library", number: "102", outline: nativeRect(4000, 8000).map(point) });
     const coverage = building.floorRoomCoverage(ctx, floor, [a, b]);
-    // Each triangle claims 50 m². They share 25 m² and leave 25 m² unclaimed.
+    // 80 m² plan covered, 20 m² unclaimed, 18 m² double claimed.
+    // On the single sloped face these patches are 100, 25 and 22.5 m².
     ctx.report("Floor coverage for the supplied rooms", coverage);
   },
 });
