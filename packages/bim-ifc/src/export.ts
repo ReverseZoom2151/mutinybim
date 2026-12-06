@@ -927,6 +927,7 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
 
   // ---------------------------------------------------------------- building elements
   const products = new Map<string, Product>();
+  const nativeRoundParts = new Set<string>();
   const materialMembers = new Map<string, StepRef[]>();
   const contained = new Map<string, { readonly structure: StepRef; readonly structureGuid: string; readonly items: StepRef[] }>();
   const contain = (structureKey: string, structure: StepRef, structureGuid: string, item: StepRef) => {
@@ -1097,11 +1098,34 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
         let body: StepRef | null = null;
         if (type) {
           try {
-            if (type.definition.model && partGeometryReady()) {
+            const rules = cls.classId === el.classId && cls.classId ? registry.getClass(cls.classId)?.ifc?.import?.options : undefined;
+            const nativeSystem = rules?.nativeRoundPartSystem;
+            const native = typeof nativeSystem === "string" && rules?.nativeRoundPartCategory === type.definition.category &&
+              !type.definition.model && !el.mount;
+            const shape = native ? resolveGeometry(type.definition, el.values) : [];
+            const primitive = shape.length === 1 ? shape[0] : undefined;
+            const connectors = native ? resolveConnectors(type.definition, el.values) : [];
+            const service = typeof nativeSystem === "string" ? services.byId.get(nativeSystem) : undefined;
+            if (primitive?.kind === "cylinder" && primitive.axis === "z" && service?.ifc.system === "IfcDistributionSystem" &&
+                predefinedTypes("IfcDistributionSystem").has(service.ifc.predefinedType) && connectors.length > 0 &&
+                connectors.length === type.definition.connectors.length && connectors.every((c) => c.domain === service.connector &&
+                  c.systemKind === nativeSystem && c.shape === "round" && (c.diameter ?? 0) > 0)) {
+              const [x, y, z] = primitive.center;
+              body = geo.sweep({ x, y, z: z - primitive.height / 2 }, { x, y, z: z + primitive.height / 2 },
+                { diameter: primitive.radius * 2 });
+              if (body && cls.classId) {
+                nativeRoundParts.add(el.id);
+                bag.set("MutinyBIM_Element", { kind: "text", name: "Class", value: cls.classId });
+                bag.set("MutinyBIM_Part", { kind: "text", name: "Class", value: cls.classId });
+                bag.set("MutinyBIM_Part", { kind: "text", name: "Category", value: type.definition.category });
+                bag.set("MutinyBIM_Part", { kind: "number", name: "ConnectorCount", value: connectors.length });
+              }
+            }
+            if (!body && type.definition.model && partGeometryReady()) {
               // The same solid the screen, sheets and clash read; its feature boxes are for picking only.
               const local = partMesh(type.definition, el.values, "fine");
               body = geo.mesh(mountedPositions(local.positions, el.mount), local.indices, true);
-            } else {
+            } else if (!body) {
               if (type.definition.model) warn(`${el.id}: the geometry engine isn't loaded, so its modeled body is written as its box`);
               const box = localBounds(resolveGeometry(type.definition, el.values));
               body = geo.box({ x: box.min[0], y: box.min[1], z: box.min[2] }, { x: box.max[0], y: box.max[1], z: box.max[2] });
@@ -1801,7 +1825,15 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
         const across = def?.widthAxis ? mountPoint(el.mount, def.widthAxis) : null;
         const placement = host.placement ? geo.placement(host.placement, geo.facing({ x, y, z }, { x: dx, y: dy, z: dz }, across ? { x: across[0], y: across[1], z: across[2] } : undefined)) : null;
         const facts: PortFacts = c.shape === "rect" ? { width: c.width, height: c.height, flow: c.flow, voltage: c.voltage } : { diameter: c.diameter, flow: c.flow, voltage: c.voltage };
-        writePort(el.id, c.id, c.label, def?.flowDirection, c.domain, c.systemKind, placement, facts);
+        const portRef = writePort(el.id, c.id, c.label, def?.flowDirection, c.domain, c.systemKind, placement, facts);
+        if (portRef && nativeRoundParts.has(el.id)) {
+          const portBag = new PropertyBag();
+          portBag.set("MutinyBIM_Port", { kind: "text", name: "ConnectorId", value: c.id });
+          portBag.set("MutinyBIM_Port", { kind: "text", name: "SystemKind", value: c.systemKind });
+          const key = `${el.id}|${c.id}`;
+          const port = ports.get(key);
+          if (port) attachSets(portRef, port.guid, `port:${key}`, portBag);
+        }
       }
       for (const [connector, link] of Object.entries(el.links ?? {}).sort(([a], [b]) => (a < b ? -1 : 1))) connections.push([`${el.id}|${connector}`, `${link.elementId}|${link.port}`]);
     } else if (el.kind === "run_segment") {
