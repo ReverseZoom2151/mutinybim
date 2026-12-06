@@ -7,6 +7,9 @@ import { CIVIL_STORM_SERVICE, gradingSurfaceRecord, UTILITY_SERVICE } from "@per
 import { qty } from "@permitzip/bim-units";
 import { runMutiny, type MutinyIo } from "../src/cli";
 
+// Full core preview/apply cases launch local script workers, including cold runs on shared CI agents.
+jest.setTimeout(90_000);
+
 const id = asElementId;
 const level: Level = { kind: "level", id: id("site"), version: 1, authoredRev: {}, name: "Site", elevationMm: 0 };
 const systems = [UTILITY_SERVICE.water, UTILITY_SERVICE.sanitary, CIVIL_STORM_SERVICE];
