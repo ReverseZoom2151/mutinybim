@@ -10,6 +10,7 @@ import { evaluateClashReport, KIT_EXAMPLES, kitExample } from "@permitzip/bim-sc
 import { renderSheetPdf } from "@permitzip/bim-sheets";
 import { queryElements, summarizeModel, validationIssues } from "@permitzip/bim-sync";
 import { DrawingArchiveError, reviewArchivedDrawingPairs } from "./drawing-archive";
+import { reviewDrawingHostedOpening } from "./drawing-hosted-opening";
 import { reviewArchivedOpeningRevision } from "./opening-revision-witness";
 import { ModelFileError, modelFileText, modelIdForPath, parseModelFile } from "./model-file";
 import { makeQuantityPackage, QuantityPackageError } from "./quantity-package";
@@ -67,6 +68,9 @@ export const USAGE = `usage: mutiny <command> [options]   (add --json to any com
   review opening-revision <retained.model.json> <current.model.json>
     --retained-dxf <file.dxf> --current-dxf <file.dxf> --pair <file.json>
                                                 reopen a reviewed marker and read its named native quantity dependencies
+  review hosted-opening <saved.model.json> --drawing <original.dxf> --selection <file.json>
+    [--approve <plan-digest> --out <new.model.json>]
+                                                preview one exactly selected DXF wall opening and save a new model only with approval
   mcp <file> [mutinybim-mcp options: --http --port --approve --read-only --no-scripts --packs]
                                                 the tool server on this file; each saved change is written to it
   examples                                      the example scripts \`new --example\` and \`run\` take`;
@@ -342,6 +346,29 @@ async function cmdReviewOpeningRevision(io: MutinyIo, p: Parsed, out: Out): Prom
 async function cmdReview(io: MutinyIo, p: Parsed, out: Out): Promise<number> {
   const [kind, retained, current] = p.positional;
   if (kind === "opening-revision") return cmdReviewOpeningRevision(io, p, out);
+  if (kind === "hosted-opening") {
+    const sourcePath = p.named.get("drawing"), selectionPath = p.named.get("selection");
+    const approval = p.named.get("approve"), destination = p.named.get("out");
+    const allowed = ["drawing", "selection", "approve", "out"];
+    if (!retained || !sourcePath || !selectionPath || p.positional.length !== 2 || [...p.on].some((name) => name !== "json")
+      || [...p.named.keys()].some((name) => !allowed.includes(name)) || Boolean(approval) !== Boolean(destination)
+      || (approval !== undefined && !/^sha384:[a-f0-9]{96}$/u.test(approval)) || (destination !== undefined && !/\.model\.json$/iu.test(destination))) {
+      throw new UsageError("Use mutiny review hosted-opening <saved.model.json> --drawing <original.dxf> --selection <file.json>, with both --approve and --out to save a new model.");
+    }
+    const [modelBytes, drawingBytes, selectionBytes] = await Promise.all([
+      io.readFileIfExists(retained), io.readFileIfExists(sourcePath), io.readFileIfExists(selectionPath),
+    ]);
+    if (!modelBytes || !drawingBytes || !selectionBytes) throw new Refusal("Choose the saved model, actual retained drawing, and explicit opening selection file.");
+    const result = await reviewDrawingHostedOpening({ modelPath: retained, modelBytes, drawingBytes, selectionBytes }, io,
+      approval && destination ? { digest: approval, destination } : undefined);
+    if (result.status === "left_linked") {
+      out(result, "Drawing stays linked. No file was written. " + (result.detail ?? result.reason.replaceAll("_", " ")));
+      return 1;
+    }
+    out(result, result.status === "previewed" ? "Previewed one unfilled wall opening. Nothing was saved. Approval " + result.planDigest
+      : "Saved one unfilled wall opening to the new model file. The original model and drawing are unchanged.");
+    return 0;
+  }
   if (kind !== "drawings" || !retained || !current || p.positional.length !== 3 || [...p.on].some((flag) => flag !== "json")) {
     throw new UsageError("Use mutiny review drawings <retained.model.json> <current.model.json> with both original file pairs and underlay ids.");
   }
