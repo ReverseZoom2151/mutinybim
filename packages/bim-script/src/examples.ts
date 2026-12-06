@@ -36,6 +36,13 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["xlsx", "excel", "gantt", "schedule", "construction", "cell evidence", "planned bands"],
   },
   {
+    name: "campus-footprint-handoff",
+    title: "Review a synthetic campus footprint handoff",
+    builds: "Reads the Showcase studio and data hall footprints, ready for a separate scaffold with building-scoped levels.",
+    fixture: "showcase",
+    topics: ["campus", "footprint", "building identity", "handoff"],
+  },
+  {
     name: "data-hall-route-review",
     title: "Check data hall route continuity",
     builds: "Independent native cooling supply and return systems and a review sheet. The report distinguishes selected route continuity from approved clearance, capacity or fabrication.",

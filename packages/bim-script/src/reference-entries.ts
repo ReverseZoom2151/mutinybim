@@ -931,6 +931,20 @@ export default defineScript({
     topics: ["floor", "slab", "roof deck", "floor deck", "span direction", "holes", "stairwell", "material", "structure"],
   },
   {
+    name: "building.readCampusFootprints",
+    summary: "Read two to six explicitly selected, flat rectangular native slabs at a common datum. Returns a scoped synthetic handoff and never infers building ownership from a level name.",
+    signature: "readCampusFootprints(ctx: ScriptContext, input: CampusFootprintReview): CampusFootprintReviewResult",
+    example: KIT_EXAMPLE_SOURCES["campus-footprint-handoff"] ?? "",
+    topics: ["campus", "building identity", "footprint", "synthetic handoff"],
+  },
+  {
+    name: "building.scaffoldCampus",
+    summary: "Review rectangular footprint slabs on separately named native levels in a synthetic target. Use target model ID and revision to stage. Include all slabs and levels and the generated campus-<buildingId>-l1 and campus-<buildingId>-slab IDs in reads. Repeating exact input keeps the live records unchanged.",
+    signature: "scaffoldCampus(ctx: ScriptContext, input: CampusScaffold): CampusScaffoldResult",
+    example: KIT_EXAMPLE_SOURCES["campus-footprint-handoff"] ?? "",
+    topics: ["campus", "building identity", "footprint", "stable generation"],
+  },
+  {
     name: "building.floorRoomCoverage",
     summary: "Read-only plan evidence for one flat, axis-aligned rectangular slab without holes and 1 to 64 explicitly named rooms or spaces. Set reads.levels to true and add the slab and room IDs to reads.ids, or create the slab and rooms in the script. Only the supplied rooms count. Reports unclaimed and overlapping area inside the slab and up to 64 rectangles per result, without judging whether overlaps are intentional. Any unread, unsupported or open room leaves coverage not checked. For large reads, report the area totals separately from the sample rectangles.",
     signature: "floorRoomCoverage(ctx: ScriptContext, slabId: string, roomIds: readonly string[]): FloorRoomCoverage",

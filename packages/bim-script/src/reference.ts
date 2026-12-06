@@ -817,6 +817,31 @@ export interface DeliverableMatrix {
   readonly outstanding: readonly DeliverableScope[]; readonly approvalsChecked: boolean;
 }
 export interface PlanPoint { readonly x: Measure; readonly y: Measure }
+export interface CampusFootprintReview {
+  readonly datumLevelId: string;
+  readonly sources: readonly { readonly buildingId: string; readonly buildingType: string; readonly slabId: string }[];
+}
+export interface CampusFootprint {
+  readonly buildingId: string;
+  readonly buildingType: string;
+  readonly bounds: { readonly min: PlanPoint; readonly max: PlanPoint };
+  readonly thickness: Measure;
+}
+export interface CampusScaffold {
+  readonly datumLevelId: string;
+  readonly footprints: readonly CampusFootprint[];
+  readonly stage?: { readonly modelId: string; readonly revision: number };
+}
+export type CampusFootprintReviewResult =
+  | { readonly state: "refused"; readonly reason: string; readonly ids: readonly string[] }
+  | { readonly state: "reviewed"; readonly source: { readonly modelId: string; readonly revision: number };
+    readonly datumLevelId: string; readonly elevation: Measure; readonly footprints: readonly (CampusFootprint & {
+      readonly slabId: string; readonly nativeLevelId: string; readonly buildingStoreyKey: string })[] };
+export type CampusScaffoldResult =
+  | { readonly state: "refused"; readonly reason: string; readonly ids: readonly string[] }
+  | { readonly state: "reviewed" | "staged" | "already_present"; readonly snapshot: { readonly modelId: string; readonly revision: number };
+    readonly datumLevelId: string; readonly buildings: readonly { readonly buildingId: string; readonly buildingType: string;
+      readonly levelId: string; readonly slabId: string }[] };
 export interface FloorRoomCoverageExclusion { readonly roomId: string; readonly code: "missing" | "unsupported" | "open" | "other_level" | "outside"; readonly reason: string }
 export interface FloorRoomCoverageRegion { readonly min: PlanPoint; readonly max: PlanPoint; readonly area: Measure; readonly roomIds: readonly string[] }
 export interface FloorRoomCoverageAreas { readonly area: Measure; readonly regionCount: number; readonly regions: readonly FloorRoomCoverageRegion[] }
