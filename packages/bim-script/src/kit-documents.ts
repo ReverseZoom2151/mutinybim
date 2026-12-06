@@ -25,6 +25,10 @@ import {
   detailComponents,
   detailsLinkedToElement,
   diagramKinds,
+  designOptionSelectedIds,
+  measureDesignOption,
+  type DesignOptionBrief,
+  type DesignOptionEvidence,
   elementCoordinationTrace,
   elementsAabb,
   elementsLinkedToDetail,
@@ -1451,6 +1455,11 @@ export interface UnderlaySummary {
 }
 
 export const documents = {
+  /** Measure the drawn plan outlines named in a typed brief on this script's authorized slice. */
+  measureDesignOption(ctx: ScriptContext, brief: DesignOptionBrief): DesignOptionEvidence {
+    const records = Object.fromEntries(designOptionSelectedIds(brief).map((id) => [id, ctx.model.find(id)]));
+    return measureDesignOption(brief, records);
+  },
   /** Creates the standard takeoff schedule, with the editor's quantity-only handoff. */
   takeoffSchedule(ctx: ScriptContext, input: { readonly name?: string; readonly id?: string } = {}): string {
     const viewId = input.id ?? ctx.id("takeoff");
