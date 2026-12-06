@@ -1,6 +1,7 @@
 /** @jest-environment node */
 // SPDX-License-Identifier: Apache-2.0
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -55,8 +56,10 @@ it("reopens exactly the reviewed original PDFs for two disciplines and refuses s
           readFileIfExists: async (name) => { reads.push(name); return disk.get(name) ?? null; },
           writeFile: async () => { writes++; }, writeNewFile: async () => { writes++; return false; },
           stdout: (text) => { out += text; }, stderr: (text) => { err += text; } };
-        const code = await runMutiny(["handoff", "verify", "manifest.json", "--approval", opts.approval ?? payloadDigest(bytes),
-          "--rules", opts.rules ?? "rules.json", ...opts.files ?? files, "--json"], io);
+        if (opts.selection) disk.set("recipient.json", canonicalBytes(opts.selection));
+        const draftArgs = opts.selection ? ["--selection", "recipient.json", ...(opts.expected ? ["--receipt", opts.expected] : [])] : [];
+        const code = await runMutiny(["handoff", opts.selection ? "draft" : "verify", "manifest.json", "--approval", opts.approval ?? payloadDigest(bytes),
+          "--rules", opts.rules ?? "rules.json", ...draftArgs, ...opts.files ?? files, "--json"], io);
         return { code, out, err, reads };
       }
       const verified = await invoke();
@@ -72,7 +75,19 @@ it("reopens exactly the reviewed original PDFs for two disciplines and refuses s
       const changedPolicy = await invoke(original, { rules: "changed-rules.json" });
       const extra = await invoke(original, { files: [...files, "PRIVATE", "restricted.pdf"] });
       const metadata = await invoke({ ...original, file: "do-not-read.txt" });
-      process.stdout.write(JSON.stringify({ verified, changedAudience, modifiedManifest, wrongPdf, sensitive, internal, changedPolicy, extra, metadata, writes }));
+      const selection = { schema: "local-transmittal-selection/v1", recipient: { id: "reviewer-a", name: "Review Team A", audience: "submission", disciplines: ["architecture"] },
+        purpose: "review", attachments: ["A-101"], reviewUntil: "2099-12-01T10:00:00Z" };
+      const firstDraft = await invoke(original, { selection });
+      const draftPin = JSON.parse(firstDraft.out).digest;
+      const replay = await invoke(original, { selection, expected: draftPin });
+      const changedRecipient = await invoke(original, { selection: { ...selection, recipient: { ...selection.recipient, id: "reviewer-b" } }, expected: draftPin });
+      const changedPurpose = await invoke(original, { selection: { ...selection, purpose: "reference" }, expected: draftPin });
+      const outside = await invoke(original, { selection: { ...selection, attachments: ["S-101"] }, expected: draftPin });
+      const wrongAudience = await invoke(original, { selection: { ...selection, recipient: { ...selection.recipient, audience: "owner" } }, expected: draftPin });
+      const expired = await invoke(original, { selection: { ...selection, reviewUntil: "2000-01-01T00:00:00Z" }, expected: draftPin });
+      const replacedPdf = await invoke(original, { selection, expected: draftPin, files: ["A-101", "internal.pdf", "S-101", "structure.pdf"] });
+      process.stdout.write(JSON.stringify({ verified, changedAudience, modifiedManifest, wrongPdf, sensitive, internal, changedPolicy, extra, metadata,
+        firstDraft, replay, changedRecipient, changedPurpose, outside, wrongAudience, expired, replacedPdf, writes }));
     `;
     const result = spawnSync(process.execPath, ["--import", "tsx", "--input-type=module", "--eval", runner], { cwd: resolve("."), encoding: "utf8", timeout: 70_000 });
     expect(result.error).toBeUndefined();
@@ -95,6 +110,18 @@ it("reopens exactly the reviewed original PDFs for two disciplines and refuses s
     expect(data.extra.reads).not.toContain("restricted.pdf");
     expect(data.sensitive.err).toContain("private_price");
     expect(data.internal.err).toContain("internal_note");
+    expect(data.firstDraft.code).toBe(0);
+    expect(data.replay.out).toBe(data.firstDraft.out);
+    const { digest: draftDigest, ...draft } = JSON.parse(data.replay.out);
+    expect(draftDigest).toBe(`sha512:${createHash("sha512").update(canonicalBytes(draft)).digest("hex")}`);
+    expect(draft).toMatchObject({ circulation: "local_unsent_draft", attachments: [{ id: "A-101", discipline: "architecture", digest: payloadDigest(cases.arch) }] });
+    expect(data.replay.out).not.toContain("S-101");
+    expect(data.replay.out).not.toContain("arch.pdf");
+    for (const key of ["changedRecipient", "changedPurpose", "outside", "wrongAudience", "expired", "replacedPdf"]) {
+      expect(data[key]).toMatchObject({ code: 1, out: "" });
+    }
+    expect(data.changedRecipient.err).toContain("differ from the reviewed draft");
+    expect(data.expired.reads).toEqual(["recipient.json"]);
     expect(JSON.stringify(data)).not.toContain("RED FOX 12345");
     expect(JSON.stringify(data)).not.toContain("GREEN BIRD SECRET");
     expect(data.writes).toBe(0);

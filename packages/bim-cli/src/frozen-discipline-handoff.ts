@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-import { audienceRuleSchema, audienceSchema, canonicalBytes, payloadDigest } from "@permitzip/bim-kernel";
+import { createHash } from "node:crypto";
+import { audienceRuleSchema, audienceSchema, canonicalBytes, CONTENT_DIGEST_RE, parseDigest, payloadDigest } from "@permitzip/bim-kernel";
 import { drawings } from "@permitzip/bim-mcp-packs";
 import { z } from "zod";
 import type { MutinyIo } from "./cli";
@@ -102,4 +103,61 @@ export async function reviewHandoffFiles(
   const [manifestBytes, ruleBytes] = await Promise.all([io.readFileIfExists(manifest), io.readFileIfExists(rules)]);
   if (!manifestBytes || !ruleBytes) throw new FrozenHandoffError("The selected handoff manifest or audience rules file is missing.");
   return verifyFrozenDisciplineHandoff(manifestBytes, approval, ruleBytes, (fileId) => io.readFileIfExists(paths.get(fileId)!), ids);
+}
+
+const line = (max: number) => z.string().trim().min(1).max(max).refine((value) => !/\p{C}/u.test(value));
+const transmittalSchema = z.strictObject({
+  schema: z.literal("local-transmittal-selection/v1"),
+  recipient: z.strictObject({ id, name: line(120), audience: audienceSchema, disciplines: z.array(id).min(1).max(24) }),
+  purpose: z.enum(["review", "reference"]),
+  attachments: z.array(id).min(1).max(100),
+  reviewUntil: z.iso.datetime(),
+});
+
+/** Prepare or replay an unsent local draft. The supplied recipient scope is not a permission grant. */
+export async function reviewLocalTransmittal(
+  io: Pick<MutinyIo, "readFileIfExists">,
+  input: { manifest: string; approval: string; rules: string; files: readonly string[]; selection: string; expected?: string },
+  now: number,
+) {
+  const rawSelection = await io.readFileIfExists(input.selection);
+  if (!rawSelection) throw new FrozenHandoffError("The local recipient selection file is missing.");
+  if (rawSelection.byteLength > 16 * 1024) throw new FrozenHandoffError("The local recipient selection file is too large.");
+  const selection = readJson(transmittalSchema, rawSelection, "recipient selection");
+  const until = Date.parse(selection.reviewUntil);
+  if (!Number.isFinite(now) || !Number.isFinite(until) || until <= now) {
+    throw new FrozenHandoffError("The local transmittal review window has ended. Review the recipient and files again.");
+  }
+  const previous = input.expected === undefined ? null : parseDigest(input.expected);
+  if (input.expected !== undefined && (!CONTENT_DIGEST_RE.test(input.expected) || !previous)) {
+    throw new FrozenHandoffError("Supply an exact supported digest for the reviewed transmittal draft.");
+  }
+  const { recipient, attachments, purpose, reviewUntil } = selection;
+  if (new Set(attachments).size !== attachments.length || new Set(recipient.disciplines).size !== recipient.disciplines.length) {
+    throw new FrozenHandoffError("Recipient disciplines and selected attachments must each be distinct.");
+  }
+  const handoff = await reviewHandoffFiles(io, input.manifest, input.approval, input.rules, input.files);
+  if (recipient.audience !== handoff.audience || recipient.disciplines.some((id) => !handoff.disciplines.some((row) => row.id === id))) {
+    throw new FrozenHandoffError("The recipient's audience or discipline scope does not match this reviewed handoff.");
+  }
+  const eligible = new Map(handoff.disciplines.filter((row) => recipient.disciplines.includes(row.id)).flatMap((row) =>
+    row.pdfs.map(({ id, sha256 }) => [id, { id, discipline: row.id, digest: sha256 }] as const)));
+  const selected = attachments.map((id) => {
+    const file = eligible.get(id);
+    if (!file) throw new FrozenHandoffError("An attachment is outside the selected recipient's handoff scope.");
+    return file;
+  });
+  const body = {
+    schema: "local-transmittal-draft/v1" as const, circulation: "local_unsent_draft" as const,
+    source: { manifestDigest: handoff.manifestDigest, verificationReceipt: handoff.digest },
+    recipient, purpose, reviewUntil, attachments: selected,
+    deliveryNote: ["LOCAL TRANSMITTAL DRAFT — NOT SENT", `Recipient ${recipient.name} (${recipient.id})`, `For ${purpose}`,
+      "Selected attachments", ...selected.map(({ id, discipline, digest }) => `- ${id} (${discipline}, ${digest})`), ""].join("\n"),
+  };
+  const algorithm = previous?.alg ?? "sha512";
+  const digest = `${algorithm}:${createHash(algorithm).update(canonicalBytes(body)).digest("hex")}`;
+  if (input.expected !== undefined && digest !== input.expected) {
+    throw new FrozenHandoffError("The recipient, scope, expiry or exact attachments differ from the reviewed draft.");
+  }
+  return { ...body, digest };
 }
