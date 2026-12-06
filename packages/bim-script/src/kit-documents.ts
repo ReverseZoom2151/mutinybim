@@ -65,6 +65,7 @@ import {
   planReachRange,
   polygonBounds,
   preparePublicationReview,
+  PUBLICATION_DRAFT_PURPOSE,
   projectIssueVariant,
   resolveUnderlayFrame,
   resolveViewProps,
@@ -1530,7 +1531,7 @@ export const documents = {
     if (!draft) return {};
     const draftId = ctx.id("publication-draft");
     ctx.edit({ type: "create_sheet", sheetId: draftId, number: draft.number, name: draft.name, discipline: "general",
-      fields: { ...draft.fields, issue_purpose: "DRAFT / NOT ISSUED" },
+      fields: { ...draft.fields, issue_purpose: PUBLICATION_DRAFT_PURPOSE },
     });
     return { draftId };
   },
