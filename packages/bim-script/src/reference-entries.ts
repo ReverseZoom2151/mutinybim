@@ -1931,8 +1931,8 @@ export default defineScript({
   },
   {
     name: "ctx.decisions",
-    summary: "Typed decision-provenance & knowledge-graph helpers (`record`, `supersede`, `query`, `storybook`, `why`, `dependsOn`) for reading and recording engineering determinations in the model's Provenance Storybook.",
-    signature: "readonly decisions: { record(...); supersede(...); query(...); storybook(...); why(...); dependsOn(...) }",
+    summary: "Typed decision-provenance & knowledge-graph helpers (`record`, `supersede`, `query`, `storybook`, `evidence`, `why`, `dependsOn`) for reading and recording engineering determinations in the model's Provenance Storybook.",
+    signature: "readonly decisions: { record(...); supersede(...); query(...); storybook(...); evidence(...); why(...); dependsOn(...) }",
     example: layout(`    const story = ctx.decisions.storybook({ limit: 8 });\n    ctx.report("storybook", { active: story.activeCount, more: story.more, entries: story.entries });`),
     topics: ["decisions", "provenance", "storybook", "knowledge graph", "why", "dependsOn", "record determination"],
   },
@@ -1942,6 +1942,13 @@ export default defineScript({
     signature: "decisions.storybook(filter?: { subjectId?: string; elementIds?: readonly string[]; key?: string; includeSuperseded?: boolean; includePublicNotes?: boolean; includePrivateNotes?: boolean; includeEvidence?: boolean; pendingEvidenceOnly?: boolean; limit?: number }): StorybookIndex",
     example: layout(`    const story = ctx.decisions.storybook({ includeEvidence: true, limit: 8 });\n    ctx.report("storybook", { active: story.activeCount, more: story.more, entries: story.entries });`),
     topics: ["storybook", "provenance", "decisions", "page evidence", "spreadsheet range", "OCR review", "incremental context", "design basis", "history"],
+  },
+  {
+    name: "ctx.decisions.evidence",
+    summary: "Look up one exact determination input's existing document locator, even beyond the Storybook's first four. Pass the reviewed base revision and include that determination in the script's reads. Returns a locator and basis or a short unavailable code. It never includes input values, notes or document bytes, and never grants asset access.",
+    signature: "decisions.evidence(request: ScriptDecisionEvidenceRequest): ScriptDecisionEvidenceResult",
+    example: layout(`    const selected = ctx.decisions.evidence({ determinationId: "det-example", inputKey: "schedule.clearance", expectedBaseRevision: ctx.model.revision });\n    ctx.report("Exact source locator", selected);`, '{ ids: ["det-example"] }'),
+    topics: ["storybook", "exact evidence", "document locator", "input key", "revision", "incremental context"],
   },
   {
     name: "ctx.decisions.why",

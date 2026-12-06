@@ -46,6 +46,7 @@ function recorder(m: ModelState): { ctx: ScriptContext; sent: Command[] } {
       supersede: () => "det-2",
       query: () => [],
       storybook: () => ({ strictProvenance: false, activeCount: 0, supersededCount: 0, total: 0, returned: 0, more: 0, entries: [] }),
+      evidence: () => { throw new Error("This fixture does not look up decision evidence."); },
       why: (t) => ({ target: typeof t === "string" ? { kind: "element", id: t } : t, requirements: { items: [], more: 0 }, storybook: [] }),
       dependsOn: () => ({ targetIds: [], requirements: { items: [], more: 0, quantityDeltas: [] }, decisions: [], detailImpacts: [], serviceLinks: [] }),
     },

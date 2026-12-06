@@ -150,6 +150,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["wall", "roof", "junctions", "surface binding", "coordination", "lint", "coverage"],
   },
   {
+    name: "exact-decision-evidence",
+    title: "Exact lookup beyond the Storybook summary",
+    builds: "Seeds five synthetic source locators, looks up only the fifth, and reads it again without applying anything after the determination is saved.",
+    topics: ["storybook", "bounded evidence", "exact locator", "model revision", "drawing evidence", "spreadsheet evidence"],
+  },
+  {
     name: "drawing-evidence",
     title: "Exact drawing and worksheet evidence",
     builds: "Two distinct readings pinned to a synthetic PDF page region and worksheet cell. A separate OCR draft remains in the Storybook review queue.",

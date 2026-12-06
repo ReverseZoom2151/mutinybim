@@ -1903,6 +1903,17 @@ export interface StorybookIndex {
   readonly strictProvenance: boolean; readonly activeCount: number; readonly supersededCount: number;
   readonly total: number; readonly returned: number; readonly more: number; readonly entries: readonly StorybookEntry[];
 }
+export interface ScriptDecisionEvidenceRequest {
+  readonly determinationId: string; readonly inputKey: string; readonly expectedBaseRevision: number;
+}
+export type ScriptDecisionEvidenceResult = {
+  readonly baseRevision: number; readonly basis: "model_revision" | "working_preview";
+} & (
+  | { readonly state: "found"; readonly determinationId: string; readonly inputKey: string; readonly anchor: DocumentEvidenceAnchor }
+  | { readonly state: "unavailable";
+      readonly code: "invalid_request" | "stale_revision" | "outside_reads" | "determination_not_found" | "input_not_found" | "input_ambiguous" | "no_document_locator";
+      readonly next: string }
+);
 export interface DecisionImpactSummary {
   readonly kind: "determination" | "rule" | "requirement_state"; readonly id: string; readonly subjectId: string;
   readonly key: string; readonly title: string; readonly status: string; readonly publicNote?: string; readonly privateNote?: string;

@@ -24,8 +24,9 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`ctx.propose`](#ctxpropose): Runs a proposer on rooms: ghost placements, each with the requirement it meets and the code clause, and a summary that says whether the rooms pass.
 - [`ctx.acceptGhosts`](#ctxacceptghosts): Places the ghosts kept (all, or a filtered list) as one edit on their level, each type pinned from the starter library when the model lacks it.
 - [`ctx.note`](#ctxnote): Attaches a concise two-layer Storybook work note (`publicNote` rides on public outputs and is auto-recorded as an advisory `script.change_note` chapter when modifying the model; `privateNote` is saved on that change note, even in a run that also records or supersedes a decision; a run that saves no edits stops if given one; stored `privateNote` fields stay omitted from script/read surfaces by default unless the host explicitly authorizes `includePrivateNotes: true`).
-- [`ctx.decisions`](#ctxdecisions): Typed decision-provenance & knowledge-graph helpers (`record`, `supersede`, `query`, `storybook`, `why`, `dependsOn`) for reading and recording engineering determinations in the model's Provenance Storybook.
+- [`ctx.decisions`](#ctxdecisions): Typed decision-provenance & knowledge-graph helpers (`record`, `supersede`, `query`, `storybook`, `evidence`, `why`, `dependsOn`) for reading and recording engineering determinations in the model's Provenance Storybook.
 - [`ctx.decisions.storybook`](#ctxdecisionsstorybook): Progressive, token-bounded reader for the model's Provenance Storybook (omits `privateNote` by default unless the host authorizes it; capped at 25 chapters). `includeEvidence` gives up to four exact project-visible source locators per chapter and their total count. `pendingEvidenceOnly` lists drafts with unchecked OCR.
+- [`ctx.decisions.evidence`](#ctxdecisionsevidence): Look up one exact determination input's existing document locator, even beyond the Storybook's first four.
 - [`ctx.decisions.why`](#ctxdecisionswhy): Backward knowledge-graph query: explains why an element, system, space, zone, or determination exists by traversing requirements, rules, and matching Storybook chapters (bounded to <= 15 items).
 - [`ctx.decisions.dependsOn`](#ctxdecisionsdependson): Forward knowledge-graph blast-radius query: shows what requirements, governing determinations, linked detail views, and electrical/service links depend on an element, system, or proposed edit before you mutate it.
 - [`ctx.decisions.record`](#ctxdecisionsrecord): Records an engineering determination in the model's Provenance Storybook and returns its deterministic id.
@@ -543,10 +544,10 @@ export default defineScript({
 
 ## ctx.decisions
 
-Typed decision-provenance & knowledge-graph helpers (`record`, `supersede`, `query`, `storybook`, `why`, `dependsOn`) for reading and recording engineering determinations in the model's Provenance Storybook.
+Typed decision-provenance & knowledge-graph helpers (`record`, `supersede`, `query`, `storybook`, `evidence`, `why`, `dependsOn`) for reading and recording engineering determinations in the model's Provenance Storybook.
 
 ```ts
-readonly decisions: { record(...); supersede(...); query(...); storybook(...); why(...); dependsOn(...) }
+readonly decisions: { record(...); supersede(...); query(...); storybook(...); evidence(...); why(...); dependsOn(...) }
 ```
 
 Topics: decisions, provenance, storybook, knowledge graph, why, dependsOn, record determination
@@ -589,6 +590,33 @@ export default defineScript({
   run(ctx) {
     const story = ctx.decisions.storybook({ includeEvidence: true, limit: 8 });
     ctx.report("storybook", { active: story.activeCount, more: story.more, entries: story.entries });
+  },
+});
+```
+
+</details>
+
+## ctx.decisions.evidence
+
+Look up one exact determination input's existing document locator, even beyond the Storybook's first four. Pass the reviewed base revision and include that determination in the script's reads. Returns a locator and basis or a short unavailable code. It never includes input values, notes or document bytes, and never grants asset access.
+
+```ts
+decisions.evidence(request: ScriptDecisionEvidenceRequest): ScriptDecisionEvidenceResult
+```
+
+Topics: storybook, exact evidence, document locator, input key, revision, incremental context
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { ids: ["det-example"] },
+  parameters: {},
+  run(ctx) {
+    const selected = ctx.decisions.evidence({ determinationId: "det-example", inputKey: "schedule.clearance", expectedBaseRevision: ctx.model.revision });
+    ctx.report("Exact source locator", selected);
   },
 });
 ```
