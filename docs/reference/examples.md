@@ -716,6 +716,36 @@ export default defineScript({
 });
 ```
 
+## Check EnergyPlus opening assumptions
+
+Reads the synthetic Showcase envelope and reports the compiled input digest, defaulted opening inputs and dropped thermal openings. Runs no solver and edits nothing. The note count is also on sheet M-303.
+
+Run it: `npm run example -- envelope-compiler-notes --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/envelope-compiler-notes.ts`](../../packages/bim-script/examples/envelope-compiler-notes.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/** Read-only EnergyPlus compiler notes for the existing synthetic Showcase. */
+import { defineScript, mechanical } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: {
+    levels: true,
+    kinds: ["space", "zone", "wall", "opening", "slab", "architecture.roof", "load_point"],
+    calc: ["mech.building_envelope_summary"],
+  },
+  parameters: {},
+  run(ctx) {
+    const envelope = mechanical.envelopeSchedule(ctx);
+    ctx.report("EnergyPlus envelope input review", {
+      ok: envelope.ok,
+      epJsonDigest: envelope.simulationBasis?.epJsonDigest ?? null,
+      compilerWarnings: envelope.compilerWarnings,
+    });
+  },
+});
+```
+
 ## Electrical room
 
 A one-bedroom unit: walls and rooms, a panel, receptacles placed by NEC 210.52 wall spacing, one circuit per room from a room template, and the panel schedule on a sheet with the code's demand factors.

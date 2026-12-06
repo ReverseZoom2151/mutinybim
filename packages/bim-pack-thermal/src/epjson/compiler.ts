@@ -356,6 +356,7 @@ interface MaterialRegistry {
   readonly constructions: Record<string, Record<string, unknown>>;
   readonly warnings: string[];
   readonly warnedLegacyKeys: Set<string>;
+  readonly openingDiagnostics: Map<string, { readonly count: number; readonly examples: Set<string> }>;
 }
 
 function createMaterialRegistry(warnings: string[]): MaterialRegistry {
@@ -437,6 +438,7 @@ function createMaterialRegistry(warnings: string[]): MaterialRegistry {
     constructions,
     warnings,
     warnedLegacyKeys: new Set<string>(),
+    openingDiagnostics: new Map(),
   };
 }
 
@@ -551,6 +553,15 @@ function resolveSurfaceConstruction(
   return defaultConstructionForCategory(surface.category);
 }
 
+// Bound report size independently of the number of openings. Count compiled
+// instances, since one native opening can appear on both sides of a boundary.
+function recordOpeningDiagnostic(reg: MaterialRegistry, reason: string, id: ElementId): void {
+  const prior = reg.openingDiagnostics.get(reason);
+  const examples = prior?.examples ?? new Set<string>();
+  if (examples.size < 5) examples.add(id);
+  reg.openingDiagnostics.set(reason, { count: (prior?.count ?? 0) + 1, examples });
+}
+
 function resolveSubSurfaceConstruction(
   reg: MaterialRegistry,
   sub: AnalyticalSubSurface,
@@ -592,11 +603,20 @@ function resolveSubSurfaceConstruction(
       }
       return constName;
     }
+    recordOpeningDiagnostic(reg, "used the default door U-factor (no usable value)", sub.elementId);
     return "Const_Door_Default";
   }
 
-  const uSi = uParsed.parsedNumericSi !== undefined && uParsed.parsedNumericSi > 0 ? roundN(uParsed.parsedNumericSi, 3) : DEFAULT_WINDOW_U_SI;
-  const shgc = shgcParsed.parsedNumericSi !== undefined && shgcParsed.parsedNumericSi > 0 && shgcParsed.parsedNumericSi <= 1 ? roundN(shgcParsed.parsedNumericSi, 3) : DEFAULT_WINDOW_SHGC;
+  const u = uParsed.parsedNumericSi;
+  const g = shgcParsed.parsedNumericSi;
+  const uSi = u !== undefined && u > 0 ? roundN(u, 3) : DEFAULT_WINDOW_U_SI;
+  const shgc = g !== undefined && g > 0 && g <= 1 ? roundN(g, 3) : DEFAULT_WINDOW_SHGC;
+  if (u === undefined || !(u > 0)) {
+    recordOpeningDiagnostic(reg, "used the default window U-factor (no usable value)", sub.elementId);
+  }
+  if (g === undefined || !(g > 0 && g <= 1)) {
+    recordOpeningDiagnostic(reg, "used the default window SHGC (no usable value)", sub.elementId);
+  }
 
   if (uSi === DEFAULT_WINDOW_U_SI && shgc === DEFAULT_WINDOW_SHGC) {
     return "Const_Window_Default";
@@ -1049,6 +1069,9 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
 
     // EnergyPlus forbids windows/doors on Adiabatic or Ground surfaces.
     if (outsideBoundaryCondition === "Adiabatic" || outsideBoundaryCondition === "Ground") {
+      for (const sub of surface.subSurfaces) {
+        recordOpeningDiagnostic(matReg, `were not emitted on ${outsideBoundaryCondition} surfaces`, sub.elementId);
+      }
       continue;
     }
 
@@ -1239,6 +1262,10 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
       },
     },
   };
+
+  for (const [reason, { count, examples }] of matReg.openingDiagnostics) {
+    warnings.push(`EnergyPlus opening evidence: ${count} opening instance(s) ${reason}. Native ID examples: ${[...examples].sort().join(", ")}.`);
+  }
 
   const epJson = canonicalizeEpJson(rawDoc);
   const jsonText = `${JSON.stringify(epJson, null, 2)}\n`;

@@ -217,6 +217,9 @@ export function renderBuildingEnvelopeTable(
   lines.push(
     `EnergyPlus ${simulationBasis.epJsonVersion} Binding: Digest ${simulationBasis.epJsonShortDigest} · ${simulationBasis.counts.zones} Zones · ${simulationBasis.counts.surfaces} Surfaces · ${simulationBasis.counts.fenestrations} Fenestrations · ${simulationBasis.counts.constructions} Constructions · Solar: ${simulationBasis.solarDistribution}`,
   );
+  if (report.warnings.length > 0) {
+    lines.push(`EnergyPlus compiler notes: ${report.warnings.length}. Read the envelope schedule's compiler warnings for details.`);
+  }
   lines.push(
     `Reference: U-factors in Btu/(h-ft2-F), R-eff in h-ft2-F/Btu (includes air films). Prescriptive limits per ASHRAE 90.1-2019 Sec. 5.5 Climate Zone ${simulationBasis.climateZone}.`,
   );

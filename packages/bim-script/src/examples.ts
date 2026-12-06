@@ -96,6 +96,13 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["plumbing", "riser", "stack", "building drain", "dfu", "wsfu", "fixture units", "slope", "sanitary"],
   },
   {
+    name: "envelope-compiler-notes",
+    title: "Check EnergyPlus opening assumptions",
+    builds: "Reads the synthetic Showcase envelope and reports the compiled input digest, defaulted opening inputs and dropped thermal openings. Runs no solver and edits nothing. The note count is also on sheet M-303.",
+    fixture: "showcase",
+    topics: ["envelope", "energyplus", "opening", "window", "door", "input evidence"],
+  },
+  {
     name: "electrical-room",
     title: "Electrical room",
     builds: "A one-bedroom unit: walls and rooms, a panel, receptacles placed by NEC 210.52 wall spacing, one circuit per room from a room template, and the panel schedule on a sheet with the code's demand factors.",

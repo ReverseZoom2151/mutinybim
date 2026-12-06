@@ -285,7 +285,7 @@ export default defineScript({
   parameters: {},
   run(ctx) {
     const env = mechanical.envelopeSchedule(ctx);
-    ctx.report("Envelope & EnergyPlus basis", { wwrPct: env.overallWwrPct, uaBtuhF: env.totalUaBtuhPerF, assemblies: env.assemblies.length });
+    ctx.report("Envelope & EnergyPlus basis", { wwrPct: env.overallWwrPct, uaBtuhF: env.totalUaBtuhPerF, assemblies: env.assemblies.length, compilerWarnings: env.compilerWarnings });
   },
 });
 ```

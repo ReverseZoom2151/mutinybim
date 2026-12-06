@@ -270,6 +270,7 @@ describe("ASHRAE 90.1 / 183 building envelope & EnergyPlus 26.1 wiring", () => {
           storagePlug: storage?.plugLoadWPerFt2,
           updated,
           wwrPct: env.overallWwrPct,
+          compilerWarnings: env.compilerWarnings,
         });
       },
     });
@@ -282,6 +283,7 @@ describe("ASHRAE 90.1 / 183 building envelope & EnergyPlus 26.1 wiring", () => {
       expect(rep.officePlug).toBe(0.75);
       expect(rep.storageLpd).toBe(0.43);
       expect(rep.storagePlug).toBe(0.2);
+      expect(rep.compilerWarnings).toEqual(expect.arrayContaining([expect.stringMatching(/EnergyPlus opening evidence:.*default window SHGC/)]));
       const allCmds = res.batches.flatMap((b) => b.commands);
       expect(allCmds.some((c) => c.type === "set_element_values")).toBe(true);
     }
@@ -296,6 +298,7 @@ describe("ASHRAE 90.1 / 183 building envelope & EnergyPlus 26.1 wiring", () => {
     expect(envBlock.text).toContain("Const_NoMass_R4_38");
     expect(envBlock.text).toContain("Const_Window_U1_98_S0_34");
     expect(envBlock.text).toContain("90.1 PASS");
+    expect(envBlock.text).toContain("EnergyPlus compiler notes:");
     expect(asmBlock.text).toContain("HVAC LOAD BASIS & ENERGYPLUS 26.1 ASSUMPTIONS SCHEDULE");
     expect(asmBlock.text).toContain("DESIGN STUDIO");
     expect(asmBlock.text).toContain(report.simulationBasis.epJsonShortDigest);
@@ -314,5 +317,6 @@ describe("ASHRAE 90.1 / 183 building envelope & EnergyPlus 26.1 wiring", () => {
     expect(svg).toContain("HVAC LOAD BASIS &amp; ENERGYPLUS 26.1 ASSUMPTIONS SCHEDULE");
     expect(svg).toContain("Flat Concrete Roof Deck");
     expect(svg).toContain("Standing-Seam Metal Shed Roof");
+    expect(svg).toContain("EnergyPlus compiler notes:");
   });
 });
