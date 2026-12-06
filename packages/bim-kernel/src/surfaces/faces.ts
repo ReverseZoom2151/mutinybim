@@ -1,7 +1,6 @@
 import { asCeiling, ceilingHeightAtPoint } from "../ceilings/read";
 import { levelOf } from "../fields/providers/level-room";
 import { defineExtensionPoint } from "../packs/contract";
-import { flatSlabTopOffsetMm } from "../placement/slab-top";
 import { activePackSet } from "../packs/scope";
 import type { PackSet } from "../packs/set";
 import type { BimElement, Level, Vec2 } from "../types";
@@ -62,8 +61,8 @@ const SLAB_FACE_ROW: SurfaceFaceRow = {
     if (el.kind !== "slab") return null;
     const level = elementLevel(elements, el);
     if (!level) return null;
-    const top = level.elevationMm + flatSlabTopOffsetMm(el);
-    return { top, underside: top - el.thickness };
+    // A slab's top is its level's floor; its thickness hangs below.
+    return { top: level.elevationMm, underside: level.elevationMm - el.thickness };
   },
 };
 
