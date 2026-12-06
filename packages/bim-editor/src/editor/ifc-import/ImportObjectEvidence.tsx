@@ -48,9 +48,9 @@ function FieldChecks({ fields }: { readonly fields: readonly FieldCheck[] | unde
   )
 }
 
-type ApplyWallBase = (elementId: string, preview: RepairPreview) => Promise<number>
+type ApplyPlacementRepair = (elementId: string, preview: RepairPreview) => Promise<number>
 
-function WallBaseRepairPreview({ repair, onApply }: { readonly repair: RepairPreview; readonly onApply?: () => Promise<number> }) {
+function PlacementRepairPreview({ repair, onApply }: { readonly repair: RepairPreview; readonly onApply?: () => Promise<number> }) {
   const [open, setOpen] = useState(false)
   const [saving, setSaving] = useState(false)
   const [saved, setSaved] = useState<number>()
@@ -64,28 +64,31 @@ function WallBaseRepairPreview({ repair, onApply }: { readonly repair: RepairPre
     catch (error) { setProblem(error instanceof Error ? error.message : "The app did not confirm that the repair was saved.") }
     finally { setSaving(false) }
   }
+  const slab = repair.kind === 'slab-top'
+  const face = slab ? 'Top' : 'Base'
   const length = (value: number) => `${formatLength.format(value)} ${repair.unit}`
   return (
     <div className="flex flex-col items-start gap-2">
       <Button type="button" variant="outline" size="sm" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
-        Preview restoring the wall base
+        {slab ? "Preview restoring the slab top" : "Preview restoring the wall base"}
       </Button>
       {open && (
         <div id={id} className="flex flex-col gap-1">
           <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-1">
-            <dt>Base in proposal at Rev {repair.revision}</dt><dd>{length(repair.currentElevation)}</dd>
-            <dt>Base measured in linked IFC</dt><dd>{length(repair.sourceElevation)}</dd>
-            <dt>Base offset from level</dt>
-            <dd>{length(repair.offsetAboveLevel)} <span className="text-xs text-(--mutiny-muted)">({convert(repair.offsetAboveLevel, 'mm', 'in').toFixed(4)}&quot; in Properties)</span></dd>
+            <dt>{face} in proposal at Rev {repair.revision}</dt><dd>{length(repair.currentElevation)}</dd>
+            <dt>{face} measured in linked IFC</dt><dd>{length(repair.sourceElevation)}</dd>
+            <dt>{face} offset from level</dt>
+            <dd>{length(repair.offsetAboveLevel)} {!slab && <span className="text-xs text-(--mutiny-muted)">({convert(repair.offsetAboveLevel, 'mm', 'in').toFixed(4)}&quot; in Properties)</span>}</dd>
           </dl>
-          {saved !== undefined ? <p role="status" className="text-sm">Saved one wall-base repair on this proposal at Rev {saved}. Main and the linked IFC did not change.</p> : <>
+          {saved !== undefined ? <p role="status" className="text-sm">Saved one {slab ? 'slab-top' : 'wall-base'} repair on this proposal at Rev {saved}. Main and the linked IFC did not change.</p> : <>
             <p className="text-xs text-(--mutiny-muted)">
-              This checked one wall at the imported revision. The preview does not edit the proposal or the linked file.
+              This checked one {slab ? 'slab' : 'wall'} at the imported revision. The preview does not edit the proposal or the linked file.
               {onApply ? ' Apply only if this change is right for this branch. Main and the linked IFC will stay unchanged.'
-                : ' To make the change, open the branch, find this wall, and review Base offset in Properties.'}
+                : slab ? ' To make the change, open the branch and review this slab’s area placement.'
+                  : ' To make the change, open the branch, find this wall, and review Base offset in Properties.'}
             </p>
             {onApply && <Button type="button" size="sm" onClick={() => void apply()} disabled={saving} className="self-start whitespace-normal">
-              {saving ? 'Saving the wall repair…' : 'Apply reviewed repair to this branch'}
+              {saving ? (slab ? 'Saving the slab repair...' : 'Saving the wall repair...') : 'Apply reviewed repair to this branch'}
             </Button>}
             {problem && <Alert variant="destructive" role="alert"><AlertDescription>{problem}</AlertDescription></Alert>}
           </>}
@@ -96,10 +99,11 @@ function WallBaseRepairPreview({ repair, onApply }: { readonly repair: RepairPre
 }
 
 /** Source ids and outcomes of a finished proposal, distinct from the by-kind report above it. */
-export function ImportObjectEvidence({ evidence, repairBranchId, onRepair }: {
+export function ImportObjectEvidence({ evidence, repairBranchId, onRepair, onRepairSlab }: {
   readonly evidence: ImportObjectEvidenceView
   readonly repairBranchId?: string | null
-  readonly onRepair?: ApplyWallBase
+  readonly onRepair?: ApplyPlacementRepair
+  readonly onRepairSlab?: ApplyPlacementRepair
 }) {
   const controlId = useId()
   const searchId = useId()
@@ -185,8 +189,10 @@ export function ImportObjectEvidence({ evidence, repairBranchId, onRepair }: {
               {selected.outcome === 'converted' && <FieldChecks fields={selected.fieldChecks} />}
               {selected.outcome === 'converted' && checkedRepair && repairBranchId &&
                 parseBranchModelId(checkedRepair.branchModelId)?.branchId === repairBranchId && (
-                <WallBaseRepairPreview key={selected.elementId} repair={checkedRepair}
-                  onApply={onRepair ? () => onRepair(selected.elementId, checkedRepair) : undefined} />
+                <PlacementRepairPreview key={selected.elementId} repair={checkedRepair}
+                  onApply={checkedRepair.kind === 'slab-top'
+                    ? onRepairSlab && (() => onRepairSlab(selected.elementId, checkedRepair))
+                    : onRepair && (() => onRepair(selected.elementId, checkedRepair))} />
               )}
             </div>
           )}

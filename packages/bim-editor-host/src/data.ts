@@ -160,6 +160,8 @@ export interface EditorIfcImportPort {
     readonly elementId: string
     readonly revision: number
   }): Promise<EditorDataAnswer>
+  /** Optional. Forwards a reviewed flat slab using the same authenticated authority route and identity-only request. */
+  repairSlabTop?(input: Parameters<NonNullable<EditorIfcImportPort["repairWallBase"]>>[0]): Promise<EditorDataAnswer>
 }
 
 /** Storeys of the linked models, placed in this model. */

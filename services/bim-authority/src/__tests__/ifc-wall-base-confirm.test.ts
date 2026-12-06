@@ -5,7 +5,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { canonicalJson, verticalPrism, type Actor, type ModelState } from "@permitzip/bim-kernel";
 import { InMemoryBranchHost } from "@permitzip/bim-sync";
-import { readIfcSource } from "@permitzip/bim-ifc";
+import { exportIfc, readIfcSource } from "@permitzip/bim-ifc";
 import { hostModel, IfcText } from "../../../../packages/bim-ifc/__tests__/i9-fixtures";
 import { ImportService, InMemoryImportRuns, type ImportLandDeps } from "../import";
 import { fetchAndRead } from "../import/convert";
@@ -22,8 +22,22 @@ function wallFile(): Buffer {
   return Buffer.from(b.text());
 }
 
-async function fixture() {
-  const file = wallFile();
+function slabFile(variant: "slab" | "duplicated" | "too-high"): Buffer {
+  const b = IfcText.start("mm");
+  b.storey("Level 1", 0);
+  const solid = b.body([b.extrude(b.polygon([[0, 0], [6000, 0], [6000, 4000], [0, 4000]]), 100)]);
+  const raised = b.product("Level 1", "IFCSLAB", "Reference slab", [0, 0, variant === "too-high" ? 1200 : 300], solid, ".FLOOR.");
+  const companion = b.product("Level 1", "IFCSLAB", "Other slab", [0, 5000, -100], variant === "duplicated" ? null : solid, ".FLOOR.");
+  const text = b.text();
+  if (variant !== "duplicated") return Buffer.from(text);
+  const guid = (id: number) => new RegExp(`#${id}=IFCSLAB[(]'([^']+)'`);
+  const originalId = guid(raised).exec(text)?.[1];
+  if (!originalId || !guid(companion).test(text)) throw new Error("Missing synthetic product ID");
+  return Buffer.from(text.replace(guid(companion), `#${companion}=IFCSLAB('${originalId}'`));
+}
+
+async function fixture(kind: "wall" | "slab" | "duplicated" | "too-high" = "wall") {
+  const file = kind === "wall" ? wallFile() : slabFile(kind);
   const sha256 = createHash("sha256").update(file).digest("hex");
   let host = await InMemoryBranchHost.start(fixtureModel());
   const runs = new InMemoryImportRuns();
@@ -92,8 +106,9 @@ async function fixture() {
       const response = await fetchAt(path);
       const progress = await response.json() as NonNullable<Awaited<ReturnType<ImportService["progress"]>>>;
       if (progress.status === "done") {
-        const row = progress.report?.objectEvidence?.rows.find((x) => x.name === "Reference wall");
-        if (row?.outcome !== "converted" || !row.repairPreview || !progress.branch) throw new Error("Missing checked repair");
+        const row = progress.report?.objectEvidence?.rows.find((x) => x.name === (kind === "wall" ? "Reference wall" : "Reference slab"));
+        if (row?.outcome !== "converted" || !progress.branch) throw new Error("Missing converted element");
+        if (!row.repairPreview) throw new Error("Missing checked repair");
         const branch = await host.open(progress.branch.modelId);
         if (!branch) throw new Error("Missing branch");
         return { branch, path, branchId: progress.branch.modelId, row, preview: row.repairPreview, runId,
@@ -182,8 +197,8 @@ it("refuses other users, branch and run mismatches, dimensions from the caller, 
   } finally { await other.close(); }
 });
 
-it("does not rebase the reviewed repair across an unrelated write that wins after preflight", async () => {
-  const env = await fixture();
+it.each(["wall", "slab"] as const)("does not rebase the reviewed %s repair across an unrelated write that wins after preflight", async (kind) => {
+  const env = await fixture(kind);
   try {
     const first = await env.start();
     env.race();
@@ -195,4 +210,50 @@ it("does not rebase the reviewed repair across an unrelated write that wins afte
     expect(current.elements[first.row.elementId]).not.toHaveProperty("placement");
     expect((await first.branch.store.changesSince(first.preview.revision)).map(({ command }) => command.type)).toEqual(["create_level"]);
   } finally { await env.close(); }
+});
+
+it("reopens the exact original bytes and saved proposal, restores the slab top and leaves its neighbour alone", async () => {
+  const env = await fixture("slab");
+  try {
+    const initial = await env.main();
+    const proposal = await env.start();
+    const before = await proposal.branch.store.head();
+    expect(proposal.preview).toMatchObject({ kind: "slab-top", currentElevation: 0, sourceElevation: 400, offsetAboveLevel: 400 });
+    expect(before.elements[proposal.row.elementId]).toMatchObject({ kind: "slab", thickness: 100 });
+    expect(before.elements[proposal.row.elementId]).not.toHaveProperty("placement");
+    const shapeOf = (text: string, guid: string) => {
+      const source = readIfcSource(text, { sourceId: "ver-wall-1", label: "Synthetic evidence", disciplines: ["architecture"] });
+      const p = source.products.find((product) => product.sourceId === guid);
+      return p && verticalPrism(p.geometry);
+    };
+    const exportOf = (model: ModelState) => exportIfc({ model, project: { id: "synthetic", name: "Synthetic evidence" },
+      fileName: "synthetic.ifc", timeStamp: "2026-01-01T00:00:00Z" }).text;
+    const source = shapeOf(env.file.toString("utf8"), proposal.row.sourceId);
+    expect(source).toMatchObject({ bottom: 300, top: 400 });
+    expect(shapeOf(exportOf(before), proposal.row.sourceId)).toMatchObject({ bottom: -100, top: 0 });
+    expect((await env.fetchAt(proposal.path + "/repair", "POST", { ...proposal.body, offsetMm: 12 })).status).toBe(400);
+    expect((await env.fetchAt(proposal.path + "/repair", "POST", proposal.body, "fixture-reader")).status).toBe(404);
+    await env.restart();
+    const answer = await env.fetchAt(proposal.path + "/repair", "POST", proposal.body);
+    expect(answer.status).toBe(200);
+    expect(await answer.json()).toMatchObject({ sourceSha256: env.sha256, sourceVersionId: "ver-wall-1", revision: before.revision + 1 });
+    const reopened = await env.open(proposal.branchId);
+    if (!reopened) throw new Error("Missing saved proposal");
+    const after = await reopened.store.head();
+    expect(after.elements[proposal.row.elementId]).toMatchObject({ kind: "slab", thickness: 100, placement: { kind: "area", offsetMm: 400, vertical: "top" } });
+    expect(shapeOf(exportOf(after), proposal.row.sourceId)).toEqual(source);
+    expect(Object.keys(after.elements).filter((id) => canonicalJson(after.elements[id]) !== canonicalJson(before.elements[id]))).toEqual([proposal.row.elementId]);
+    expect(after.connections).toEqual(before.connections);
+    expect(await env.main()).toEqual(initial);
+    const bytes = Buffer.from(await (await env.fetchAt("/synthetic.ifc")).arrayBuffer());
+    expect(createHash("sha256").update(bytes).digest("hex")).toBe(env.sha256);
+    expect(bytes).toEqual(env.file);
+    expect((await env.fetchAt(proposal.path + "/repair", "POST", proposal.body)).status).toBe(409);
+  } finally { await env.close(); }
+});
+
+it.each(["duplicated", "too-high"] as const)("does not offer the scoped slab repair on a %s source", async (variant) => {
+  const env = await fixture(variant);
+  try { await expect(env.start()).rejects.toThrow("Missing checked repair"); }
+  finally { await env.close(); }
 });

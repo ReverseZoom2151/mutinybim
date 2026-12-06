@@ -1,5 +1,5 @@
 import type { FieldDef } from "../registry/types";
-import type { BimElement } from "../types";
+import type { BimElement, Slab } from "../types";
 import { rectangleAxis, verticalPrism } from "./shape";
 import type { ImportFieldCheck, ImportFieldProbe, ImportFieldValue, ImportProduct } from "./types";
 import { evidenceText } from "./object-evidence";
@@ -34,11 +34,30 @@ export function wallFieldProbes(product: ImportProduct, fields: readonly FieldDe
   return out;
 }
 
+/**
+ * A repair candidate must be a true horizontal uncut extrusion whose outline
+ * and depth already agree with the original conversion. Never repair XY, holes
+ * or thickness based on this vertical measurement.
+ */
+export function slabFieldProbes(product: ImportProduct, slab: Slab): ImportFieldProbe[] {
+  const prism = verticalPrism(product.geometry);
+  const [solid] = product.geometry.extrusions;
+  if (product.entity !== "IfcSlab" || !prism || !solid || product.openings ||
+      solid.holes?.length || Math.hypot(solid.along.x, solid.along.y) > 1e-6 ||
+      solid.base.some((p) => Math.abs(p.z - (solid.base[0]?.z ?? NaN)) > 1e-6) ||
+      !Number.isFinite(prism.top) || Math.abs(prism.top - prism.bottom - slab.thickness) > 1e-6 ||
+      prism.outline.length !== slab.outline.length || prism.outline.some((p, i) => {
+        const q = slab.outline[i];
+        return !q || Math.abs(p.x - q.x) > 1e-6 || Math.abs(p.y - q.y) > 1e-6;
+      })) return [];
+  return [{ kind: "slab-top-elevation", sourceElevation: lengthValue(prism.top) }];
+}
+
 /** Compare to the actual landed record. Missing or later-deleted records produce no conclusion. */
 export function checkImportFields(probes: readonly ImportFieldProbe[], landed: BimElement | undefined): ImportFieldCheck[] | undefined {
   if (!landed || landed.kind !== "wall") return undefined;
   const values = landed.values;
-  return probes.filter((probe) => probe.kind !== "wall-base-elevation").map((probe) => {
+  return probes.filter((probe) => probe.kind !== "wall-base-elevation" && probe.kind !== "slab-top-elevation").map((probe) => {
     const { label, sourceField, sourceValue } = probe;
     const read = probe.kind === "flag" && values && Object.hasOwn(values, probe.key) ? values[probe.key] : undefined;
     const branchValue: ImportFieldValue | null = probe.kind === "wall-thickness" && Number.isFinite(landed.thickness)

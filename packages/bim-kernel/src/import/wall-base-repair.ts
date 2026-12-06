@@ -3,11 +3,11 @@ import { executeCommand, type Command } from "../commands";
 import { TrackedReader } from "../model";
 import { editableLinePlacement } from "../placement/top-tie";
 import type { ModelState } from "../types";
-import type { ImportFieldProbe, ImportObjectEvidenceRow, ImportWallBaseRepairPreview } from "./types";
+import type { ImportFieldProbe, ImportObjectEvidenceRow, ImportPlacementRepairPreview } from "./types";
 
 type Converted = Extract<ImportObjectEvidenceRow, { outcome: "converted" }>;
 type PlacementCommand = Extract<Command, { type: "set_element_placement" }>;
-type CheckedRepair = { readonly preview: ImportWallBaseRepairPreview; readonly command: PlacementCommand };
+type CheckedRepair = { readonly preview: ImportPlacementRepairPreview; readonly command: PlacementCommand };
 
 /**
  * Check one plain wall against the native placement command on the finished proposal.

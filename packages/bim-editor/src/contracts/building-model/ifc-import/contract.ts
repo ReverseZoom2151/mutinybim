@@ -53,7 +53,7 @@ const fieldCheckSchema = z.object({
   branchValue: fieldValueSchema.nullable(),
 })
 const repairPreviewSchema = z.object({
-  kind: z.literal("wall-base"),
+  kind: z.enum(["wall-base", "slab-top"]),
   branchModelId: z.string(),
   revision: z.number().int().nonnegative(),
   unit: z.literal("mm"),
@@ -61,9 +61,9 @@ const repairPreviewSchema = z.object({
   sourceElevation: z.number().finite(),
   offsetAboveLevel: z.number().finite(),
 })
-export type WallBaseRepairPreview = z.infer<typeof repairPreviewSchema>
+export type PlacementRepairPreview = z.infer<typeof repairPreviewSchema>
 
-export const wallBaseRepairSavedSchema = z.object({
+export const placementRepairSavedSchema = z.object({
   status: z.literal("saved"),
   branchModelId: z.string(),
   elementId: z.string(),

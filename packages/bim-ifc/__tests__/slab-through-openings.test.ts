@@ -1,5 +1,5 @@
 /** @jest-environment node */
-import { DEFAULT_SETTINGS, asRevision, surfaceFaceRow, verticalPrism, type ModelState, type Vec2 } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, asRevision, flatSlabTopOffsetMm, verticalPrism, type ModelState, type Vec2 } from "@permitzip/bim-kernel";
 import { Log } from "../../bim-kernel/__tests__/a13a-fixtures";
 import { danglingReferences, exportIfc, readIfcSource, readStep, type ReadEntity, type StepFile } from "../src";
 import { elementSolids } from "../../bim-viewer-3d/src/native-geometry";
@@ -87,7 +87,7 @@ describe("the same flat slab placement in native and IFC geometry", () => {
     const model = m.head;
     const slab = model.elements.deck;
     if (slab?.kind !== "slab") throw new Error("Missing test slab.");
-    expect(surfaceFaceRow("slab")?.faceAt(slab, model.elements, { x: 2000, y: 2000 })).toEqual({ top, underside: bottom });
+    expect(flatSlabTopOffsetMm(slab)).toBe(top - 3600);
     const display = elementSolids(slab, undefined, model)[0];
     if (display?.shape !== "box") throw new Error("Missing rectangular slab display.");
     expect(display.center[1]).toBeCloseTo((top + bottom) / 2000, 9);
