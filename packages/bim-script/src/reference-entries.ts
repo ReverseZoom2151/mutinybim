@@ -1594,6 +1594,13 @@ export default defineScript({
     topics: ["exterior lighting", "site photometrics", "pole light", "bug rating", "dark sky", "light trespass", "parking lighting"],
   },
   {
+    name: "electrical.reviewNormalPhotometricSheet",
+    summary: "Review one exact saved sheet's normal lighting overlay and native summary schedule as separate evidence at a single revision. Use all model kinds from the saved model summary. Optional bounded PNG preview is a separate host output, never a print or export. No new criteria or equivalence claim.",
+    signature: "reviewNormalPhotometricSheet(ctx: ScriptContext, spec: NormalPhotometricSheetSpec): unknown",
+    example: layout(`    const receipt = electrical.reviewNormalPhotometricSheet(ctx, { modelId: "saved-model-id", revision: ctx.model.revision, sheetId: "lighting-sheet-id", planViewId: "lighting-plan-id", scheduleViewId: "light-summary-id", preview: true });\n    ctx.report("Normal lighting sheet review", receipt);`, '{ levels: true, kinds: ["sheet", "view", "viewport", "part", "part_type", "space", "wall", "catalog_entry"] }'),
+    topics: ["photometrics", "sheet review", "normal lighting", "lighting schedule", "preview", "saved revision"],
+  },
+  {
     name: "electrical.enablePhotometricOverlay",
     summary: "Toggles the 2D photometric footcandle grid, marching-squares iso-contour lines, and sub-threshold fail highlights on a floor or ceiling plan view (mode: \"off\" | \"normal\" | \"egress\").",
     signature: "enablePhotometricOverlay(ctx: ScriptContext, viewRef: string, spec: PhotometricOverlaySpec): void",

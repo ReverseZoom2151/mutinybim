@@ -1107,6 +1107,12 @@ export interface View3dSpec extends Camera3dSpec {
 }
 export type LuminaireEmergencyMode = "none" | "battery_pack" | "generator_circuit" | "inverter";
 export type PhotometricOverlayMode = "off" | "normal" | "egress" | "site";
+export interface NormalPhotometricSheetSpec {
+  readonly modelId: string; readonly revision: number; readonly sheetId: string;
+  readonly planViewId: string; readonly scheduleViewId: string;
+  /** Attach a bounded sheet image through the existing renderer. No print or issuance. */
+  readonly preview?: boolean;
+}
 export interface ExteriorPhotometricsSpec {
   readonly gridSpacing?: Measure | number; readonly propertyLineSpacing?: Measure | number;
   readonly maxPropertyLineFc?: number; readonly targetAvgFc?: number; readonly targetMinFc?: number;

@@ -384,6 +384,7 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
   let working: ModelState = initialModel;
   const calcKeys = new Map<string, CalcModelKey>();
   const steps: EditStep[] = [];
+  let savedReadPinned = false;
   const touched = new Set<string>();
   const modifiedOrDeleted = new Set<string>();
   const deletedModelIds = new Set<string>();
@@ -795,11 +796,21 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
       },
     },
   };
-  bindWorking(ctx, { model: () => working, packs: input.packs, touchedIds: () => [...touched], features, slice: input.slice });
+  bindWorking(ctx, {
+    model: () => working, packs: input.packs, touchedIds: () => [...touched], features, slice: input.slice,
+    pinSavedRead: () => {
+      if (steps.length || types.length) return false;
+      savedReadPinned = true;
+      return true;
+    },
+  });
   try {
     await definition.runWith(ctx, input.values);
   } catch (err) {
     throw withReports(err, reports);
+  }
+  if (savedReadPinned && (steps.length || types.length)) {
+    throw new ScriptRunError("A saved-state review must run separately from any model or part-type edits.");
   }
   const hasSubstantiveModelEdit = steps.some((s) => !GRAPH_ONLY_COMMAND_TYPES.has(s.type));
   const keepsChangeNote = kind !== "part" && steps.length > 0 && serverReads(GRAPH_DETERMINATIONS_FEATURE);
