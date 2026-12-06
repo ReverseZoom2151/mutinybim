@@ -75,11 +75,11 @@ test.each([
       throw new Error("Missing verified outline evidence");
     }
     const pair = layoutDesignOptionPair(spec.brief, report.outlineEvidence, report.options[0].outlineEvidence, report.options[1].outlineEvidence);
-    expect(pair).toMatchObject({ status: "laid_out", panels: [{ decision: "compared" }, { decision: "blocked" }] });
+    expect(pair).toMatchObject({ status: "laid_out", frames: [{ decision: "compared" }, { decision: "blocked" }] });
     if (pair.status !== "laid_out") throw new Error(pair.reason);
-    pair.panels[0]!.outlines[0]!.points.forEach((point, i) => {
-      expect(pair.panels[1]!.outlines[0]!.points[i]!.x - point.x).toBeCloseTo(275, 9);
-      expect(pair.panels[1]!.outlines[0]!.points[i]!.y).toEqual(point.y);
+    pair.frames[0]!.outlines[0]!.points.forEach((point, i) => {
+      expect(pair.frames[1]!.outlines[0]!.points[i]!.x - point.x).toBeCloseTo(275, 9);
+      expect(pair.frames[1]!.outlines[0]!.points[i]!.y).toEqual(point.y);
     });
     const raised = await readSavedDesignOptions(author.client, readers, { ...spec,
       options: [{ ...spec.options[0]!, saved: pin(raisedVersion) }, spec.options[1]!],

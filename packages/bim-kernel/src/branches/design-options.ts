@@ -180,7 +180,7 @@ export function compareDesignOption(brief: DesignOptionBrief, baseline: DesignOp
 export type DesignOptionPair = { readonly status: "unreviewed"; readonly reason: string } | {
   readonly status: "laid_out";
   readonly ratio: number;
-  readonly panels: readonly {
+  readonly frames: readonly {
     readonly decision: "blocked" | "unreviewed" | "compared";
     readonly outlines: readonly { readonly kind: "envelope" | "held" | "program"; readonly points: readonly Vec2[] }[];
     readonly summaries: readonly string[];
@@ -222,7 +222,7 @@ export function layoutDesignOptionPair(
   if (!(w > 0 && h > 0) || !Number.isFinite(w) || !Number.isFinite(h)) return stop("The native plan extent could not be measured.");
   const ratio = Math.ceil(Math.max(w / 245, h / 170, 1));
   const checks = [leftCheck, rightCheck] as const;
-  return { status: "laid_out", ratio, panels: raw.map((rows, i) => ({
+  return { status: "laid_out", ratio, frames: raw.map((rows, i) => ({
     decision: checks[i]!.status,
     summaries: checks[i]!.program!.slice(0, 8).map((row) => {
       const actual = row.area ? `${measureIn(row.area, "m2").toFixed(2)} m²` : "not measured";
@@ -252,9 +252,9 @@ export function designOptionPairSheetCommands(layout: Extract<DesignOptionPair, 
     sheet,
     note("key", 45, 50, 520, `SAME-SCALE PLAN REVIEW 1:${layout.ratio}   •   Solid envelope   •   Dashed retained space   •   Thin program space`),
     note("scope", 45, 68, 520, "Selected outlines only. This sheet does not issue, accept or merge either option."),
-    ...layout.panels.flatMap((panel, i): Command[] => [
-      note(`label-${i}`, 45 + i * 275, 97, 245, `${titles[i]} — ${panel.decision}`),
-      ...panel.outlines.map((row, j): Command => ({
+    ...layout.frames.flatMap((frame, i): Command[] => [
+      note(`label-${i}`, 45 + i * 275, 97, 245, `${titles[i]} — ${frame.decision}`),
+      ...frame.outlines.map((row, j): Command => ({
         type: "add_drawing_item", itemId: `${sheetId}-outline-${i}-${j}`, ownerId: sheetId,
         shape: "polyline", closed: true, points: [...row.points],
         lineStyle: { pattern: row.kind === "held" ? "dashed" : "solid", weight: row.kind === "envelope" ? "medium" : "thin" },
@@ -262,7 +262,7 @@ export function designOptionPairSheetCommands(layout: Extract<DesignOptionPair, 
       { type: "create_text_note", itemId: `${sheetId}-facts-${i}`, ownerId: sheetId, at: { x: 45 + i * 275, y: 310 }, width: 245,
         textSize: 2.8, paragraphs: [
           { runs: [{ text: "Selected areas and retained outlines (first eight)", bold: true }] },
-          ...panel.summaries.map((text) => ({ runs: [{ text }] })),
+          ...frame.summaries.map((text) => ({ runs: [{ text }] })),
         ] },
     ]),
   ];
