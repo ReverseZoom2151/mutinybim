@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { referenceMeasurementStatus, type DrawingUnderlay } from '@permitzip/bim-kernel'
+import { referenceMeasurementStatus, type Command, type DrawingUnderlay } from '@permitzip/bim-kernel'
 import { NativeSelect } from '@permitzip/bim-ui'
 import { useEditorHost } from '@permitzip/bim-editor/host'
 import { Button } from '../../ui/button'
@@ -12,6 +12,12 @@ import {
   exactSavedCitation, MAX_CITED_HEADING_MAPPINGS, nativeHeadingSchedule, previewCitedHeadingBatch,
   type CitedHeadingBatchPreview, type CitedHeadingMapping, type ScheduleHeadingContext,
 } from './cited-schedule-heading'
+import { previewCitedMixedBatch, savedLegends, type CitedLegendMapping, type LegendPreview } from './cited-legend'
+
+type Draft = CitedHeadingBatchPreview & {
+  readonly submission: Command
+  readonly legend?: { readonly mapping: CitedLegendMapping; readonly preview: LegendPreview }
+}
 
 export function CitedScheduleHeadingBatch(props: {
   readonly context: ScheduleHeadingContext
@@ -32,7 +38,12 @@ export function CitedScheduleHeadingBatch(props: {
   const [column, setColumn] = useState('')
   const [heading, setHeading] = useState('')
   const [rows, setRows] = useState<readonly CitedHeadingMapping[]>([])
-  const [preview, setPreview] = useState<CitedHeadingBatchPreview>()
+  const [preview, setPreview] = useState<Draft>()
+  const [withLegend, setWithLegend] = useState(false)
+  const [legendSource, setLegendSource] = useState('')
+  const [legendId, setLegendId] = useState('')
+  const [legendTitle, setLegendTitle] = useState('')
+  const [legendQuantities, setLegendQuantities] = useState(false)
   const [checking, setChecking] = useState(false)
   const [sent, setSent] = useState(false)
   const [notice, setNotice] = useState('')
@@ -46,9 +57,14 @@ export function CitedScheduleHeadingBatch(props: {
       })) : []
   }) : [], [open, saved, modelId, underlays])
   const chosen = sources.find((choice) => choice.key === source)
+  const legendEvidence = sources.find((choice) => choice.key === legendSource)
+  const availableLegends = open && saved?.modelId === modelId ? savedLegends(saved) : []
   const blocked = Boolean(editBlocked || !schedule?.columns.length)
+  function citations(draft: Draft) {
+    return [...draft.rows, ...(draft.legend ? [draft.legend.mapping] : [])]
+  }
   const stale = Boolean(preview && (saved?.modelId !== preview.modelId || saved.revision !== preview.revision ||
-    context.viewId !== preview.command.viewId || preview.rows.some((row) => !exactSavedCitation(saved, row.underlayId, row.citation))))
+    context.viewId !== preview.command.viewId || citations(preview).some((row) => !exactSavedCitation(saved, row.underlayId, row.citation))))
 
   function addMapping() {
     if (!chosen || !column || !heading.trim() || rows.length >= MAX_CITED_HEADING_MAPPINGS || rows.some((row) => row.columnId === column)) return
@@ -62,8 +78,15 @@ export function CitedScheduleHeadingBatch(props: {
     const snapshot = context.readConfirmed()
     if (blocked || !snapshot || snapshot.modelId !== modelId) return
     const result = previewCitedHeadingBatch(snapshot, context.viewId, rows)
-    setNotice(typeof result === 'string' ? result : '')
-    setPreview(typeof result === 'string' ? undefined : result)
+    if (typeof result === 'string') { setNotice(result); return }
+    if (withLegend) {
+      if (!legendEvidence || !legendId || !legendTitle.trim()) return
+      const mapping = { ...legendEvidence, itemId: legendId, title: legendTitle, showQuantities: legendQuantities }
+      const mixed = previewCitedMixedBatch(snapshot, result, mapping)
+      if (typeof mixed === 'string') { setNotice(mixed); return }
+      setPreview({ ...result, submission: mixed.command, legend: { mapping, preview: mixed.legend } })
+    } else setPreview({ ...result, submission: result.command })
+    setNotice('')
   }
 
   function reset() {
@@ -78,16 +101,21 @@ export function CitedScheduleHeadingBatch(props: {
     setChecking(false)
     setNotice('')
     setSent(false)
+    setWithLegend(false)
+    setLegendSource('')
+    setLegendId('')
+    setLegendTitle('')
+    setLegendQuantities(false)
   }
 
-  async function approve(draft: CitedHeadingBatchPreview) {
+  async function approve(draft: Draft) {
     if (active.current || blocked || stale || sent) return
     const stillCurrent = () => {
       const current = latest.current
       const snapshot = current.context.readConfirmed()
       return !current.editBlocked && current.projectId === projectId && current.modelId === modelId &&
         current.context.viewId === draft.command.viewId && snapshot?.modelId === draft.modelId &&
-        snapshot.revision === draft.revision && draft.rows.every((row) => exactSavedCitation(snapshot, row.underlayId, row.citation))
+        snapshot.revision === draft.revision && citations(draft).every((row) => exactSavedCitation(snapshot, row.underlayId, row.citation))
     }
     const changed = 'The saved model or a selected citation changed. Review the current batch before applying. Nothing was sent.'
     if (!stillCurrent()) { setNotice(changed); return }
@@ -96,12 +124,12 @@ export function CitedScheduleHeadingBatch(props: {
     setChecking(true)
     setNotice('')
     try {
-      for (const { citation } of draft.rows) {
+      for (const { citation } of citations(draft)) {
         await readReferenceCitation(port, projectId, citation, request.signal)
         if (request.signal.aborted) return
         if (!stillCurrent()) { setNotice(changed); return }
       }
-      const refusal = latest.current.submit(draft.command, 'Change reviewed schedule headings')
+      const refusal = latest.current.submit(draft.submission, draft.legend ? 'Change reviewed schedule headings and live legend' : 'Change reviewed schedule headings')
       if (refusal) setNotice(refusal)
       else { setSent(true); setNotice('Batch sent for saving. The schedule will show the result after confirmation.') }
     } catch (error) {
@@ -138,7 +166,29 @@ export function CitedScheduleHeadingBatch(props: {
             <Button size="sm" variant="ghost" aria-label={`Remove mapping for ${row.columnId}`} onClick={() => setRows(rows.filter(({ columnId }) => columnId !== row.columnId))}>Remove</Button>
           </li>)}
         </ul>
-        <Button size="sm" variant="outline" disabled={blocked || !rows.length} onClick={review}>Preview heading batch</Button>
+        <Button size="sm" variant="outline" disabled={!availableLegends.length} aria-pressed={withLegend}
+          onClick={() => setWithLegend(!withLegend)}>Include a live legend in this batch</Button>
+        {withLegend && <div className="flex flex-wrap gap-2">
+          <NativeSelect aria-label="Batch legend PDF citation" value={legendSource} onChange={(e) => setLegendSource(e.target.value)}>
+            <option value="">Choose an accepted legend citation</option>
+            {sources.map(({ key, citation }) => <option key={key} value={key}>{citation.source.name} · page {citation.source.page} · {citation.label}</option>)}
+          </NativeSelect>
+          <NativeSelect aria-label="Batch live legend" value={legendId} onChange={(e) => {
+            const ref = availableLegends.find((entry) => entry.blockId === e.target.value)
+            setLegendId(e.target.value)
+            setLegendTitle(ref?.title?.trim() || 'LEGEND')
+            setLegendQuantities(ref?.spec.table?.kind === 'legend' && ref.spec.table.showQuantities === true)
+          }}>
+            <option value="">Choose a live legend</option>
+            {availableLegends.map((ref) => <option key={ref.blockId} value={ref.blockId}>{ref.sheetNumber} · {ref.title?.trim() || 'LEGEND'} · {ref.blockId}</option>)}
+          </NativeSelect>
+          <Input aria-label="Batch legend title" maxLength={120} value={legendTitle} onChange={(e) => setLegendTitle(e.target.value)} />
+          <NativeSelect aria-label="Batch legend quantities" value={legendQuantities ? 'show' : 'hide'} onChange={(e) => setLegendQuantities(e.target.value === 'show')}>
+            <option value="hide">Hide quantities</option><option value="show">Show quantities</option>
+          </NativeSelect>
+        </div>}
+        <Button size="sm" variant="outline" disabled={blocked || !rows.length || (withLegend &&
+          (!legendEvidence || !legendId || !legendTitle.trim()))} onClick={review}>{withLegend ? 'Preview schedule and legend batch' : 'Preview heading batch'}</Button>
       </> : <>
         <p className="text-sm">{preview.scheduleName} · Rev {preview.revision}</p>
         <ul aria-label="Reviewed heading changes" className="space-y-1">
@@ -146,9 +196,14 @@ export function CitedScheduleHeadingBatch(props: {
             {row.columnId}: {row.before ?? 'Default heading'} → {row.heading} · {row.citation.source.name} page {row.citation.source.page} · {row.citation.source.sourceDigest}
           </li>)}
         </ul>
+        {preview.legend && <div aria-label="Reviewed legend changes" role="group" className="space-y-1 break-words rounded-md border p-2 text-sm">
+          <p>{preview.legend.preview.sheet} · {preview.legend.preview.before.title} → {preview.legend.preview.after.title}</p>
+          <p>Quantities {preview.legend.preview.before.showQuantities ? 'shown' : 'hidden'} → {preview.legend.preview.after.showQuantities ? 'shown' : 'hidden'}</p>
+          <p>{preview.legend.mapping.citation.source.name} · page {preview.legend.mapping.citation.source.page} · {preview.legend.mapping.citation.source.sourceDigest}</p>
+        </div>}
         {stale && <p role="status" className="text-sm">The saved model or a citation changed. Preview the batch again.</p>}
         {!sent && <div className="flex gap-2">
-          <Button size="sm" disabled={blocked || stale || checking} onClick={() => void approve(preview)}>{checking ? 'Checking selected sources…' : 'Approve heading batch'}</Button>
+          <Button size="sm" disabled={blocked || stale || checking} onClick={() => void approve(preview)}>{checking ? 'Checking selected sources…' : preview.legend ? 'Approve schedule and legend batch' : 'Approve heading batch'}</Button>
           <Button size="sm" variant="outline" disabled={checking} onClick={() => { setPreview(undefined); setNotice('') }}>Edit mappings</Button>
         </div>}
       </>}

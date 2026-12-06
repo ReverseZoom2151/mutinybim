@@ -292,3 +292,58 @@ it('does not send the first heading when the second source was replaced after pr
   expect(submit).not.toHaveBeenCalled()
   expect(head()).toBe(batchModel)
 })
+
+function stageMixed() {
+  fireEvent.click(screen.getByRole('button', { name: 'Propose headings from PDF pages' }))
+  const panel = within(screen.getByRole('region', { name: 'PDF-cited schedule heading batch' }))
+  fireEvent.change(panel.getByLabelText('Batch PDF citation'), { target: { value: JSON.stringify(['u', 'm']) } })
+  fireEvent.change(panel.getByLabelText('Batch schedule column'), { target: { value: 'mark' } })
+  fireEvent.change(panel.getByLabelText('Batch column heading'), { target: { value: 'Reviewed tag' } })
+  fireEvent.click(panel.getByRole('button', { name: 'Add heading mapping' }))
+  fireEvent.click(panel.getByRole('button', { name: 'Include a live legend in this batch' }))
+  fireEvent.change(panel.getByLabelText('Batch legend PDF citation'), { target: { value: JSON.stringify(['u2', 'm']) } })
+  fireEvent.change(panel.getByLabelText('Batch live legend'), { target: { value: 'lg' } })
+  fireEvent.change(panel.getByLabelText('Batch legend title'), { target: { value: 'Reviewed legend' } })
+  fireEvent.change(panel.getByLabelText('Batch legend quantities'), { target: { value: 'show' } })
+  fireEvent.click(panel.getByRole('button', { name: 'Preview schedule and legend batch' }))
+  expect(panel.getByRole('group', { name: 'Reviewed legend changes' })).toHaveTextContent('ORIGINAL LEGEND → REVIEWED LEGEND')
+  expect(panel.getByRole('group', { name: 'Reviewed legend changes' })).toHaveTextContent('Schedule detail.pdf · page 1')
+  return panel
+}
+
+it.each(['light', 'dark'] as const)('commits only the mapped heading and selected legend in one revision in %s', async (theme) => {
+  const otherLegend: DrawingItem = { ...legend, id: asElementId('other'), block: { ...legend.block!, title: 'Unselected legend' } }
+  const saved: ModelState = { ...batchModel, elements: { ...batchModel.elements, other: otherLegend } }
+  const { submit, head } = show(theme, saved)
+  const panel = stageMixed()
+  expect(submit).not.toHaveBeenCalled()
+  expect(head()).toBe(saved)
+  fireEvent.click(panel.getByRole('button', { name: 'Approve schedule and legend batch' }))
+  expect(await panel.findByText(/Batch sent for saving/)).toBeTruthy()
+  expect(submit).toHaveBeenCalledTimes(1)
+  const proposed = submit.mock.calls[0]![0]
+  expect(proposed).toMatchObject({ type: 'batch_edits', commands: [
+    { type: 'edit_schedule', viewId: 'v', steps: [{ op: 'rename_column', columnId: 'mark', heading: 'Reviewed tag' }] },
+    { type: 'edit_reviewed_legend', itemId: 'lg', title: 'Reviewed legend', showQuantities: true, sourceDigest: secondSource.sourceDigest, expectedRevision: 8 },
+  ] })
+  expect(head().revision).toBe(9)
+  expect(head().elements.v).toMatchObject({ props: { scheduleV2: { columns: [
+    { ...batchDefinition.columns[0], heading: 'Reviewed tag' }, batchDefinition.columns[1], batchDefinition.columns[2],
+  ] } } })
+  expect(head().elements.lg).toMatchObject({ block: { title: 'Reviewed legend', table: { showQuantities: true } } })
+  expect(head().elements.other).toBe(otherLegend)
+  expect(head().elements.s).toBe(sheet)
+  const omitted: ModelState = { ...saved, elements: { ...saved.elements, u2: { ...secondDrawing, referenceMeasurements: [{ ...secondRow, review: 'omitted' }] } } }
+  expect(executeCommand(omitted, proposed)).toMatchObject({ ok: false })
+  expect(omitted.elements.v).toBe(saved.elements.v)
+})
+
+it('does not send the heading when just the independently selected legend PDF changes after preview', async () => {
+  const { submit, head, invalidateSecond } = show('light', batchModel)
+  const panel = stageMixed()
+  invalidateSecond()
+  fireEvent.click(panel.getByRole('button', { name: 'Approve schedule and legend batch' }))
+  expect(await panel.findByText(/A selected source was not verified. Nothing was sent/)).toBeTruthy()
+  expect(submit).not.toHaveBeenCalled()
+  expect(head()).toBe(batchModel)
+})
