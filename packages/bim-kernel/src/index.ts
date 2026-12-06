@@ -155,6 +155,7 @@ export * from "./requirements";
 export * from "./balance";
 export * from "./spaces";
 export * from "./surfaces";
+export { flatSlabTopOffsetMm } from "./placement/slab-top";
 export * from "./blocks";
 export * from "./questions";
 export * from "./submittals";
