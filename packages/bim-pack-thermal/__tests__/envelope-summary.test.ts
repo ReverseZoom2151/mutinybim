@@ -298,6 +298,7 @@ describe("ASHRAE 90.1 / 183 building envelope & EnergyPlus 26.1 wiring", () => {
     expect(envBlock.text).toContain("90.1 PASS");
     expect(asmBlock.text).toContain("HVAC LOAD BASIS & ENERGYPLUS 26.1 ASSUMPTIONS SCHEDULE");
     expect(asmBlock.text).toContain("DESIGN STUDIO");
+    expect(asmBlock.text).toContain("19 ideal-load units. 7 native systems and 2 serving assignments not translated.");
     expect(asmBlock.text).toContain(report.simulationBasis.epJsonShortDigest);
 
     const calcRes = builtinCalcRegistry().run({ calc: "mech.building_envelope_summary", inputs: {}, model });
@@ -314,5 +315,6 @@ describe("ASHRAE 90.1 / 183 building envelope & EnergyPlus 26.1 wiring", () => {
     expect(svg).toContain("HVAC LOAD BASIS &amp; ENERGYPLUS 26.1 ASSUMPTIONS SCHEDULE");
     expect(svg).toContain("Flat Concrete Roof Deck");
     expect(svg).toContain("Standing-Seam Metal Shed Roof");
+    expect(svg).toContain("EnergyPlus HVAC coverage");
   });
 });

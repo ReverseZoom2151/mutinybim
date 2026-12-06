@@ -256,6 +256,7 @@ export interface ThermalSimulationBasisSummary {
   readonly timestepsPerHour: number;
   readonly terrain: BuildingTerrain;
   readonly counts: EpJsonCompileCounts;
+  readonly hvacCoverage: Omit<EpJsonCompileResult["hvacCoverage"], "sourceIds">;
   readonly designDays: readonly DesignDayBasisRow[];
   readonly solverProvenance: SolverProvenanceSummary;
 }
@@ -990,6 +991,12 @@ export function extractThermalEnvelopeAndAssumptions(
     timestepsPerHour: opts.timestepsPerHour ?? 4,
     terrain: opts.terrain ?? "Suburbs",
     counts: compiled.counts,
+    hvacCoverage: {
+      scope: compiled.hvacCoverage.scope,
+      emitted: compiled.hvacCoverage.emitted,
+      nativeSystems: compiled.hvacCoverage.nativeSystems,
+      nativeAssignments: compiled.hvacCoverage.nativeAssignments,
+    },
     designDays: compiled.designConditions.map(summarizeDesignDay),
     solverProvenance: inspectSolverProvenance(model),
   };

@@ -96,6 +96,13 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["plumbing", "riser", "stack", "building drain", "dfu", "wsfu", "fixture units", "slope", "sanitary"],
   },
   {
+    name: "ideal-load-export-coverage",
+    title: "Check what EnergyPlus receives from native HVAC",
+    builds: "Reads the synthetic Showcase Studio ducts and Data Hall chilled water as native coordination evidence, separate from the ideal-load units encoded in epJSON. Runs no simulation and makes no edit. See M-303 for the live coverage note.",
+    fixture: "showcase",
+    topics: ["hvac", "energyplus", "ideal loads", "hydronic", "refrigerant", "export coverage"],
+  },
+  {
     name: "electrical-room",
     title: "Electrical room",
     builds: "A one-bedroom unit: walls and rooms, a panel, receptacles placed by NEC 210.52 wall spacing, one circuit per room from a room template, and the panel schedule on a sheet with the code's demand factors.",

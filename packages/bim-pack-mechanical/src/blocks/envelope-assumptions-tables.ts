@@ -109,6 +109,7 @@ function shortSourceTag(s: LoadAssumptionSource): string {
 
 function collectDeps(report: ThermalEnvelopeAndAssumptionsReport, extraDeps: readonly ElementId[]): ElementId[] {
   const deps = new Set<ElementId>([asElementId(SITE_ID), ...extraDeps, ...report.compiled.watchedElementIds]);
+  for (const id of report.compiled.hvacCoverage.sourceIds) deps.add(id);
   return [...deps].sort();
 }
 
@@ -347,6 +348,8 @@ export function renderLoadAssumptionsTable(
   lines.push(
     `EnergyPlus ${simulationBasis.epJsonVersion} Basis: Sizing Factors ${fmtFixed(simulationBasis.coolingSizingFactor, 2)} Clg / ${fmtFixed(simulationBasis.heatingSizingFactor, 2)} Htg · Timesteps ${simulationBasis.timestepsPerHour}/hr · Terrain ${simulationBasis.terrain} · Solar ${simulationBasis.solarDistribution} · Digest ${simulationBasis.epJsonShortDigest}`,
   );
+  const hvac = simulationBasis.hvacCoverage;
+  lines.push(`EnergyPlus HVAC coverage: ${hvac.emitted.idealZoneUnits} ideal-load units. ${hvac.nativeSystems.length} native systems and ${hvac.nativeAssignments.length} serving assignments not translated.`);
   lines.push(
     `Solver Status: ${simulationBasis.solverProvenance.label} (${simulationBasis.solverProvenance.loadPointCount} thermal load points). Source tags: [Mdl]=Model authored, [Use]=Space use, [LP]=Load point, [Def]=ASHRAE 90.1/62.1 default.`,
   );

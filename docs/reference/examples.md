@@ -716,6 +716,43 @@ export default defineScript({
 });
 ```
 
+## Check what EnergyPlus receives from native HVAC
+
+Reads the synthetic Showcase Studio ducts and Data Hall chilled water as native coordination evidence, separate from the ideal-load units encoded in epJSON. Runs no simulation and makes no edit. See M-303 for the live coverage note.
+
+Run it: `npm run example -- ideal-load-export-coverage --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/ideal-load-export-coverage.ts`](../../packages/bim-script/examples/ideal-load-export-coverage.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/** Read-only evidence of what the existing EnergyPlus compiler represents. */
+import { defineScript, mechanical } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { calc: ["mech.building_envelope_summary"] },
+  parameters: {},
+  run(ctx) {
+    const envelope = mechanical.envelopeSchedule(ctx);
+    const coverage = envelope.simulationBasis?.hvacCoverage as undefined | {
+      scope: unknown;
+      emitted: unknown;
+      nativeSystems: readonly unknown[];
+      nativeAssignments: readonly unknown[];
+    };
+    ctx.report("EnergyPlus HVAC export coverage", {
+      ok: envelope.ok,
+      epJsonDigest: envelope.simulationBasis?.epJsonDigest ?? null,
+      scope: coverage?.scope ?? null,
+      emitted: coverage?.emitted ?? null,
+      nativeSystemCount: coverage?.nativeSystems.length ?? null,
+      selectedNativeSystems: coverage?.nativeSystems.slice(0, 20) ?? [],
+      nativeAssignmentCount: coverage?.nativeAssignments.length ?? null,
+      selectedNativeAssignments: coverage?.nativeAssignments.slice(0, 20) ?? [],
+    });
+  },
+});
+```
+
 ## Electrical room
 
 A one-bedroom unit: walls and rooms, a panel, receptacles placed by NEC 210.52 wall spacing, one circuit per room from a room template, and the panel schedule on a sheet with the code's demand factors.

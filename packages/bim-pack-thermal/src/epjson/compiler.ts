@@ -26,6 +26,7 @@ import {
   type Vec3,
 } from "@permitzip/bim-kernel";
 import type { ExportTargetDef, ExportTargetInput, ExportTargetOutput } from "@permitzip/bim-kernel/formats";
+import { epJsonHvacCoverage, type EpJsonHvacCoverage } from "./hvac-coverage";
 import {
   DEFAULT_EQUIPMENT_W_PER_M2,
   DEFAULT_INFILTRATION_ACH,
@@ -94,6 +95,8 @@ export interface EpJsonCompileCounts {
   readonly constructions: number;
 }
 
+export type { EpJsonHvacCoverage } from "./hvac-coverage";
+
 export interface EpJsonCompileResult {
   readonly epJson: Record<string, unknown>;
   readonly jsonText: string;
@@ -105,6 +108,7 @@ export interface EpJsonCompileResult {
   readonly watchedElementIds: readonly ElementId[];
   readonly warnings: readonly string[];
   readonly counts: EpJsonCompileCounts;
+  readonly hvacCoverage: EpJsonHvacCoverage;
   /** Exact EnergyPlus `Construction` name emitted for each analytical surface id. */
   readonly surfaceConstructionNames: ReadonlyMap<string, string>;
   /** Exact EnergyPlus `Construction` name emitted for each analytical sub-surface id. */
@@ -1241,6 +1245,13 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
   };
 
   const epJson = canonicalizeEpJson(rawDoc);
+  const hvacCoverage = epJsonHvacCoverage(model, epJson, spaceToZoneName, opts.levelId);
+  const { emitted, nativeSystems, nativeAssignments } = hvacCoverage;
+  if (nativeSystems.length > 0 || nativeAssignments.length > 0) {
+    warnings.push(
+      `HVAC input coverage: ${emitted.idealZoneUnits} ideal-load units. ${nativeSystems.length} native mechanical systems and ${nativeAssignments.length} serving assignments are not translated into HVAC equipment, routes or controls.`,
+    );
+  }
   const jsonText = `${JSON.stringify(epJson, null, 2)}\n`;
   const digest = payloadDigest(utf8Bytes(jsonText));
   const watchedElementIds = collectWatchedElementIds(model, sortedSpaces, sortedShadings);
@@ -1265,6 +1276,7 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
     watchedElementIds,
     warnings,
     counts,
+    hvacCoverage,
     surfaceConstructionNames,
     subSurfaceConstructionNames,
     solarDistribution,
@@ -1302,6 +1314,12 @@ export const THERMAL_EPJSON_EXPORT_TARGET: ExportTargetDef = {
         fenestrations: compiled.counts.fenestrations,
         shadings: compiled.counts.shadings,
         designDays: compiled.counts.designDays,
+        idealLoadUnits: compiled.hvacCoverage.emitted.idealZoneUnits,
+        airLoops: compiled.hvacCoverage.emitted.airLoops,
+        plantLoops: compiled.hvacCoverage.emitted.plantLoops,
+        coils: compiled.hvacCoverage.emitted.coils,
+        untranslatedMechanicalSystems: compiled.hvacCoverage.nativeSystems.length,
+        untranslatedServingAssignments: compiled.hvacCoverage.nativeAssignments.length,
         constructions: compiled.counts.constructions,
       },
     };
