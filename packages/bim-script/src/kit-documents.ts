@@ -1,3 +1,4 @@
+import { componentCatalogDigest, reviewComponentRatings, type ComponentRatingQuery, type PinnedComponentCatalog } from "@permitzip/bim-kernel";
 import {
   DETAIL_LINE_STYLES,
   HATCH_PATTERNS,
@@ -1450,7 +1451,14 @@ export interface UnderlaySummary {
   readonly textCount: number;
 }
 
+export type { ComponentCatalog, ComponentRatingQuery, ComponentRatingReview, PinnedComponentCatalog } from "@permitzip/bim-kernel";
+
 export const documents = {
+  componentCatalogDigest,
+  /** Report exact measured points and their declared tested extent without interpolation. */
+  reviewComponentRatings(catalog: PinnedComponentCatalog, request: ComponentRatingQuery) {
+    return reviewComponentRatings(structuredClone(catalog), structuredClone(request));
+  },
   /** Creates the standard takeoff schedule, with the editor's quantity-only handoff. */
   takeoffSchedule(ctx: ScriptContext, input: { readonly name?: string; readonly id?: string } = {}): string {
     const viewId = input.id ?? ctx.id("takeoff");
