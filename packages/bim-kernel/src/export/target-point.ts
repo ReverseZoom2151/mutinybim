@@ -3,6 +3,7 @@ import { defineExtensionPoint } from "../packs/contract";
 import { activePackSet, withModelStatePacks } from "../packs/scope";
 import type { PackSet } from "../packs/set";
 import type { ElementId, ModelState } from "../types";
+import type { MeshArtifactManifest } from "./mesh-manifest";
 
 /**
  * Where a model is written out (contract 1.9.0, `kernel.export_target` v1):
@@ -20,7 +21,9 @@ import type { ElementId, ModelState } from "../types";
 export type ExportScope =
   | { readonly kind: "model" }
   | { readonly kind: "level"; readonly levelId: ElementId }
-  | { readonly kind: "elements"; readonly ids: readonly ElementId[] };
+  | { readonly kind: "elements"; readonly ids: readonly ElementId[] }
+  | { readonly kind: "view"; readonly viewId: ElementId }
+  | { readonly kind: "sheet"; readonly sheetId: ElementId };
 export type ExportScopeKind = ExportScope["kind"];
 
 export interface ExportTargetInput {
@@ -44,6 +47,8 @@ export interface ExportTargetOutput {
   readonly warnings: readonly string[];
   /** What it wrote, counted, for the artifact row. */
   readonly counts?: Readonly<Record<string, number>>;
+  /** Present for built-in mesh targets, measured during that writer's own extraction. */
+  readonly meshManifest?: MeshArtifactManifest;
 }
 
 export interface ExportTargetDef<Out extends ExportTargetOutput = ExportTargetOutput> {
@@ -73,6 +78,7 @@ export interface ExportArtifactRow {
   readonly summary: string;
   readonly warnings: readonly string[];
   readonly counts: Readonly<Record<string, number>>;
+  readonly meshManifest?: MeshArtifactManifest;
 }
 
 const builtins: ExportTargetDef[] = [];
@@ -146,6 +152,7 @@ export function exportTo(target: string, input: ExportTargetInput): ExportedArti
         summary: out.summary,
         warnings: out.warnings,
         counts: out.counts ?? {},
+        ...(out.meshManifest ? { meshManifest: out.meshManifest } : {}),
       },
     };
   });

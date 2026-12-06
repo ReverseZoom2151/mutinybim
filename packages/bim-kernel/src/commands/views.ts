@@ -1,4 +1,4 @@
-import { lengthText, paperSizeText, unitSystemOf, type UnitSystem } from "../display-units";
+import { lengthText, paperLengthText, paperSizeText, unitSystemOf, type UnitSystem } from "../display-units";
 import { pushTo } from "../collections";
 import { cleanPolygon, polygonBounds } from "../drawing/polygon-clip";
 import { z } from "zod";
@@ -74,12 +74,13 @@ import { noteLabel, richTextNoteSchema } from "../annotation/rich-text";
 import { executeTextNoteCommand, isTextNoteCommand, textNoteCommandSchemas } from "../annotation/text-note-commands";
 import { DOCUMENT_FIELDS, documentFieldValue, propValue } from "../document-fields";
 import { dimensionPointRange, dimSpecSchema, tagSpecNeedsMaskLeaderPeers, tagSpecSchema, tagStyleCategoryOf, type DimSpec, type TagSpec } from "../annotation/annotations";
-import { DRAFTING_CAD_STANDARDS_FEATURE, DRAFTING_CATEGORIES, battSpecSchema, componentPlacementSchema, detailComponent, detailPointRange, lineStyleSchema, regionFillNeedsCadStandards, regionFillSchema } from "../annotation/detailing";
+import { DRAFTING_CAD_STANDARDS_FEATURE, DRAFTING_CALLOUTS_FEATURE, DRAFTING_CATEGORIES, battSpecSchema, componentPlacementSchema, detailComponent, detailPointRange, lineStyleSchema, regionFillNeedsCadStandards, regionFillSchema } from "../annotation/detailing";
 import { carryOrganization, organizationOf, viewOrganizationProblem } from "../organization/model";
 import { referenceDisplaySchema } from "../reference-display";
 import { boxFollowingPlanCrop, view3dPropsProblem, view3dPropsShape, withDefault3d, withoutWorking } from "../view3d";
 import { executeView3dCommand, isView3dCommand, view3dCommandSchemas } from "./view3d";
 import { formScheduleSchema } from "../schedules/forms/types";
+import { sheetTableGraphicsSchema } from "../drawing/table-graphics";
 import { UNIT_CODES, type UnitCode } from "../registry/units";
 import { diagramDefinitionSchema } from "../diagrams/definition";
 import { SYSTEM_LINE_PATTERNS } from "../routing/system-graphics";
@@ -222,6 +223,7 @@ const scheduleSchema = z
     itemize: z.boolean().optional(),
     textSizeMm: z.number().min(1.5).max(6).optional(),
     emptyText: z.string().trim().max(60).optional(),
+    graphics: sheetTableGraphicsSchema.optional(),
   })
   .strict();
 
@@ -284,7 +286,7 @@ export const scheduleV2Schema = z
     grandTotals: z.boolean(),
     itemize: z.boolean(),
     presentation: z.discriminatedUnion("kind", [z.object({ kind: z.literal("list") }).strict(), z.object({ kind: z.literal("form"), template: z.string().trim().min(1).max(80), form: formScheduleSchema.optional() }).strict()]),
-    display: z.object({ profile: z.string().trim().min(1).max(80).optional(), textSizeMm: z.number().min(1.5).max(6), emptyText: z.string().trim().max(60) }).strict(),
+    display: z.object({ profile: z.string().trim().min(1).max(80).optional(), textSizeMm: z.number().min(1.5).max(6), emptyText: z.string().trim().max(60), graphics: sheetTableGraphicsSchema.optional() }).strict(),
     pins: z.array(z.object({ id: z.string().min(1).max(120), type: z.string().min(1).max(40).optional(), revision: z.number().int().min(1), contentHash: z.string().min(1).max(100), body: z.unknown() }).strict()).max(100).readonly().optional(),
   })
   .strict();
@@ -703,6 +705,8 @@ export interface DocumentIndex {
   readonly viewportsBySheet: ReadonlyMap<string, readonly Viewport[]>;
   readonly viewportByView: ReadonlyMap<string, Viewport>;
   readonly itemsByOwner: ReadonlyMap<string, readonly DrawingItem[]>;
+  /** Tag annotations (`shape === "tag"`) indexed by their target `tag.elementId`, for O(1) delete cleanup. */
+  readonly tagsByElement: ReadonlyMap<string, readonly DrawingItem[]>;
   /** Non-printing review markups (`shape === "markup"`) grouped by sheet id, separate from CAD drawing items. */
   readonly markupsBySheet: ReadonlyMap<string, readonly DrawingItem[]>;
 }
@@ -723,6 +727,7 @@ export function documentIndex(model: Pick<ModelState, "elements" | "connections"
   const viewportsBySheet = new Map<string, Viewport[]>();
   const viewportByView = new Map<string, Viewport>();
   const itemsByOwner = new Map<string, DrawingItem[]>();
+  const tagsByElement = new Map<string, DrawingItem[]>();
   const markupsBySheet = new Map<string, DrawingItem[]>();
   for (const el of partitionMembers(model, (p) => p.zone === DOCUMENT_ZONE)) {
     switch (el.kind) {
@@ -743,14 +748,17 @@ export function documentIndex(model: Pick<ModelState, "elements" | "connections"
       case "drawing_item":
         if (!el.deleted) {
           if (el.shape === "markup") pushTo(markupsBySheet, el.ownerId, el);
-          else pushTo(itemsByOwner, el.ownerId, el);
+          else {
+            pushTo(itemsByOwner, el.ownerId, el);
+            if (el.shape === "tag" && el.tag?.elementId) pushTo(tagsByElement, el.tag.elementId, el);
+          }
         }
         break;
       default:
         break;
     }
   }
-  const built: DocumentIndex = { views, viewTemplates, sheets, viewportsBySheet, viewportByView, itemsByOwner, markupsBySheet };
+  const built: DocumentIndex = { views, viewTemplates, sheets, viewportsBySheet, viewportByView, itemsByOwner, tagsByElement, markupsBySheet };
   indexes.set(model.elements, built);
   return built;
 }
@@ -815,6 +823,7 @@ function shareDocumentIndex(from: Readonly<Record<string, BimElement>>, to: Pick
   const viewportsBySheet = new Map(prev.viewportsBySheet);
   const viewportByView = new Map(prev.viewportByView);
   const itemsByOwner = new Map(prev.itemsByOwner);
+  const tagsByElement = new Map(prev.tagsByElement);
   const markupsBySheet = new Map(prev.markupsBySheet);
   for (const elementId of changedIds) {
     const before = from[elementId];
@@ -898,8 +907,21 @@ function shareDocumentIndex(from: Readonly<Record<string, BimElement>>, to: Pick
       if (b) return;
       bucket.set(ownerId, [...list, a]);
     }
+    const bTarget = beforeLive && b?.shape === "tag" ? b.tag?.elementId : undefined;
+    const aTarget = afterLive && a?.shape === "tag" ? a.tag?.elementId : undefined;
+    if (bTarget && bTarget !== aTarget) setOrDrop(tagsByElement, bTarget, withoutId(tagsByElement.get(bTarget) ?? [], elementId));
+    if (aTarget && a) {
+      const tList = tagsByElement.get(aTarget) ?? [];
+      if (bTarget === aTarget) {
+        const next = replaced(tList, a);
+        if (!next) return;
+        tagsByElement.set(aTarget, next);
+      } else {
+        tagsByElement.set(aTarget, [...tList, a]);
+      }
+    }
   }
-  indexes.set(to.elements, { views, viewTemplates, sheets, viewportsBySheet, viewportByView, itemsByOwner, markupsBySheet });
+  indexes.set(to.elements, { views, viewTemplates, sheets, viewportsBySheet, viewportByView, itemsByOwner, tagsByElement, markupsBySheet });
 }
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
@@ -1074,6 +1096,7 @@ function checkProps(viewType: ViewElement["viewType"], props: ViewProps, viewId:
   }
   if (props.showLineCodes !== undefined && !peerReads(VIEW_SCHEMATIC_DETAIL_FEATURE)) fail("Inline service code settings can't be saved yet: the model server this model is open on is an older version. Try again once it is updated.", [viewId]);
   if (props.symbolScale !== undefined && !peerReads(VIEW_SYMBOL_SCALE_FEATURE)) fail("View symbol scale can't be saved yet: the model server this model is open on is an older version. Try again once it is updated.", [viewId]);
+  refuseUngatedCallouts(viewId, props.hiddenDraftingCategories);
   if (props.hiddenElementIds && props.hiddenElementIds.length > 0 && !peerReads(VIEW_HIDDEN_ELEMENTS_FEATURE)) fail("Hiding individual elements in a view can't be saved yet: the model server this model is open on is an older version. Try again once it is updated.", [viewId]);
   if ((props.viewTopRef !== undefined || props.browserGroup !== undefined || props.sortOrder !== undefined) && !peerReads(VIEW_RANGE_AND_BROWSER_FEATURE)) {
     fail("Level-relative view range and browser view organization can't be saved yet: the model server this model is open on is an older version. Try again once it is updated.", [viewId]);
@@ -1219,9 +1242,11 @@ function followCrop(reader: TrackedReader, docs: DocumentIndex, before: Rect, af
   const next: Viewport = { ...vp, scale, center, size };
   const paper = paperOf(sheet);
   if (!keepCenter && (center.x < 0 || center.y < 0 || center.x > paper.x || center.y > paper.y)) {
-    const at = (p: Vec2) => `(${Math.round(p.x)}, ${Math.round(p.y)})`;
+    const units = unitSystemOf(reader.model);
+    const modelMove = `(${lengthText(a.x - b.x, units)}, ${lengthText(a.y - b.y, units)})`;
+    const onPaper = (p: Vec2) => `(${paperLengthText(p.x, units)}, ${paperLengthText(p.y, units)})`;
     fail(
-      `The crop centre moves ${at({ x: a.x - b.x, y: a.y - b.y })} mm in the model, so the viewport on sheet ${sheet.number} would follow it from ${at(vp.center)} to ${at(center)} mm on paper, off the ${Math.round(paper.x)} x ${Math.round(paper.y)} mm sheet. Send keepViewportCenter: true to keep the viewport where it is, or check the crop's units (millimetres).`,
+      `The crop centre moves ${modelMove} in the model, so the viewport on sheet ${sheet.number} would follow it from ${onPaper(vp.center)} to ${onPaper(center)} on paper, off the ${paperSizeText(paper.x, paper.y, units)} sheet. Send keepViewportCenter: true to keep the viewport where it is, or check the crop's units (millimetres).`,
       [vp.id, view.id],
     );
   }
@@ -1329,7 +1354,14 @@ function detailFieldsOf(c: { lineStyle?: DrawingItem["lineStyle"]; closed?: bool
   };
 }
 
-/** References an annotation names must exist: model elements, or drawing items in the same view. */
+/** `"callouts"` is stored only when every peer reads `drafting:callouts`. Hiding tags, and drawing a callout bubble, stay on the older shape. */
+function refuseUngatedCallouts(id: string, drafting: string | readonly string[] | undefined): void {
+  const uses = drafting === "callouts" || (Array.isArray(drafting) && drafting.includes("callouts"));
+  if (uses && !peerReads(DRAFTING_CALLOUTS_FEATURE)) {
+    fail("Callouts as their own drafting category can't be saved yet: the model server this model is open on is an older version. Try again once it is updated.", [id]);
+  }
+}
+
 /** A tag's background, own leader choice or name-and-number words are stored only by peers that read them. */
 function checkTagStored(itemId: string, tag: TagSpec | undefined): void {
   if (tag && tagSpecNeedsMaskLeaderPeers(tag) && !peerReads(TAGS_MASK_LEADER_FEATURE)) {
@@ -1337,6 +1369,7 @@ function checkTagStored(itemId: string, tag: TagSpec | undefined): void {
   }
 }
 
+/** References an annotation names must exist: model elements, or drawing items in the same view. */
 function checkReferences(reader: TrackedReader, ownerId: string, itemId: string, dim: DimSpec | undefined, tag: TagSpec | undefined): void {
   const ids = [...(dim?.refs ?? []).flatMap((r) => (r ? [r.elementId] : [])), ...(tag ? [tag.elementId] : [])];
   for (const ref of ids) {
@@ -1462,6 +1495,7 @@ export function executeViewCommand(model: ModelState, command: ViewCommand): Exe
         }
         mustBeNew(model, command.viewTemplateId);
         checkCategoryOverridesPatch(command.props, command.viewTemplateId);
+        refuseUngatedCallouts(command.viewTemplateId, command.props.hiddenDraftingCategories);
         for (const vt of command.viewTypes?.length ? command.viewTypes : (["floor_plan"] as const)) {
           checkViewGraphicsPatch(vt, command.props, command.viewTemplateId);
         }
@@ -1489,6 +1523,7 @@ export function executeViewCommand(model: ModelState, command: ViewCommand): Exe
         const tpl = live(reader, command.viewTemplateId, "view_template", "The view template");
         if (command.props) {
           checkCategoryOverridesPatch(command.props, tpl.id);
+          refuseUngatedCallouts(tpl.id, command.props.hiddenDraftingCategories);
           const vts = command.viewTypes === null ? (["floor_plan"] as const) : (command.viewTypes ?? tpl.viewTypes ?? (["floor_plan"] as const));
           for (const vt of vts.length ? vts : (["floor_plan"] as const)) {
             checkViewGraphicsPatch(vt, command.props, tpl.id);
@@ -1579,6 +1614,7 @@ export function executeViewCommand(model: ModelState, command: ViewCommand): Exe
         mustBeNew(model, command.newViewId);
         const newName = command.name ?? nextCopyName(docs(), view.name);
         uniqueViewName(docs(), newName, null);
+        refuseUngatedCallouts(command.newViewId, view.props?.hiddenDraftingCategories);
         const copy: ViewElement = { ...view, ...NEW_META, id: asElementId(command.newViewId), name: newName, props: withoutWorking(view.props) };
         write(copy);
         for (const item of docs().itemsByOwner.get(view.id) ?? []) {
@@ -1991,6 +2027,7 @@ export function executeViewCommand(model: ModelState, command: ViewCommand): Exe
         checkDetail(command.shape, command, command.itemId);
         checkReferences(reader, owner.id, command.itemId, command.dim, command.tag);
         checkTagStored(command.itemId, command.tag);
+        refuseUngatedCallouts(command.itemId, command.category);
         write({
           ...NEW_META,
           id: asElementId(command.itemId),
@@ -2031,6 +2068,7 @@ export function executeViewCommand(model: ModelState, command: ViewCommand): Exe
         if (command.callout || command.points) checkCallout(reader, item.shape, callout, item.ownerId, item.id, points);
         if (command.dim || command.tag) checkReferences(reader, item.ownerId, item.id, command.dim, command.tag);
         checkTagStored(item.id, command.tag);
+        refuseUngatedCallouts(item.id, command.category);
         const { detailGroup: _group, ...kept } = item;
         const { pinned: _pin, ...base } = command.detailGroup === null ? kept : item;
         const merged: DrawingItem = {
@@ -2061,6 +2099,7 @@ export function executeViewCommand(model: ModelState, command: ViewCommand): Exe
         const intoView = target.kind === "view" && (target.viewType === "detail" || MODEL_VIEW_TYPES.has(target.viewType));
         if (target.kind !== "sheet" && !intoView) fail("Copy drawing items into a sheet, a detail view, a plan or a section.", [command.toOwnerId], "wrong_kind");
         const sources = command.itemIds.map((itemId) => live(reader, itemId, "drawing_item", "That drawing item"));
+        for (const it of sources) refuseUngatedCallouts(it.id, it.category);
         const fromOwner = sources[0]?.ownerId;
         if (sources.some((it) => it.ownerId !== fromOwner)) fail("Copy items from one sheet or view at a time.", command.itemIds);
         const newId = (old: string) => `${command.idPrefix}-${old}`.slice(0, 200);

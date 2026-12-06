@@ -1,6 +1,6 @@
 ---
 name: mutinybim-views-sheets
-description: "MutinyBIM pack for views and sheets: create, rename, duplicate and delete views, view properties and crops, 3D views with camera and crop box, sheets, title block properties, viewports and their layout, sheet notes and text notes, issue status. Use with the mutinybim core, which previews and saves view and sheet batches and prints and issues the set. Trigger on: create a view, crop, 3D view, create sheet, viewport, title block, sheet layout, sheet note."
+description: "Legacy MutinyBIM fallback family for views and sheets (18 tools; resets prompt cache mid-thread). Views, crops, 3D views, sheets, viewports, title blocks, and sheet notes are all covered by bim_run_script (documents.* / drafting.*) inside the mutinybim core — stay in core instead of enabling this pack unless you specifically need bim_set_issue_status. Trigger on: bim_set_issue_status, set issue status."
 license: Apache-2.0
 compatibility: "Needs the mutinybim MCP server with the views-sheets family turned on (bim_enable_pack, --packs views-sheets, or /packs/views-sheets/mcp under the MutinyBIM base)."
 metadata:
@@ -13,20 +13,20 @@ metadata:
 
 # MutinyBIM: views, sheets and drawing sets
 
-A family of the `mutinybim` core. Activate `mutinybim` first: it has the
-script tools, the four starting reads and the rules for every change: preview, say the change, edit with `base_revision`, report the server's
-answer, and look at every drawing you change. Turn on the `model` family
-too: it has `bim_list_views_and_sheets`, the views/sheets preview and apply
-(`bim_preview_views_sheets_edit`, `bim_apply_views_sheets_edit`), the
-pictures (`bim_render_view_image`, `bim_render_sheet_image`), printing and
-`bim_issue_set`. A sheet and a plan view per level, with their viewports, is
-one script (`documents.sheet`, `planView`, `place`; there is no sheet set
-function, so number the sheets in print order); the tools
-here are for single changes and for laying out and checking what a script
-made.
+A legacy family of the `mutinybim` core (18 tools). Activate `mutinybim` first:
+it has the script tools, the four starting reads and the rules for every change.
 
-Dimensions, tags, notes with leaders and details are the `mutinybim-drafting`
-pack; activate it too when the sheets need them.
+> **Cache-reset warning:** Loading this 18-tool family mid-thread appends ~10K+
+> tokens of tool schemas and resets LLM prompt caching. Creating and editing
+> views, crops, 3D views, sheets, viewports, title blocks, sheet layouts, and
+> notes are all covered by `bim_run_script` (`documents.*` / `drafting.*`)
+> inside the `mutinybim` core — and `documents.renderSheet` /
+> `documents.renderView` render PNGs directly inside `bim_run_script`. Enable
+> `mutinybim-views-sheets` **only** when you specifically need
+> `bim_set_issue_status`.
+
+Dimensions, tags, notes with leaders and details are also covered by scripts
+(`documents.*` / `drafting.*`) without needing `mutinybim-drafting`.
 
 ## Views, crops and sheets (each needs approval)
 
