@@ -15,9 +15,9 @@ import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { promisify } from "node:util";
 import { danglingReferences, entityCounts, exportIfc, readStep, type StepToken } from "@permitzip/bim-ifc";
-import { runNeighbours, type BimElement, type ModelState } from "@permitzip/bim-kernel";
+import { asRevision, DEFAULT_SETTINGS, runNeighbours, type BimElement, type ModelState } from "@permitzip/bim-kernel";
 import { KIT_EXAMPLES, KIT_EXAMPLE_SOURCES, type ClashReport } from "@permitzip/bim-script";
-import { runExample, type ExampleRun } from "../src/examples";
+import { runExample, runScriptThroughCoreTools, type ExampleRun } from "../src/examples";
 
 const REPO_ROOT = resolve(__dirname, "../../..");
 const DIR = resolve(__dirname, "../../bim-script/examples");
@@ -45,6 +45,36 @@ describe("examples: every showcase script runs through the core tools", () => {
     const { model: m } = await runExample(KIT_EXAMPLE_SOURCES[name] ?? "", { repoRoot: REPO_ROOT, modelId: name, start: "starter" });
     const named = ofKind(m, "level").filter((l) => field<string>(l, "name") === "Level 1");
     expect(named.map((l) => l.id)).toEqual(["level-1"]);
+  }, 120_000);
+
+  it("two-zone-thermal-preview binds separate reference loads to checked preview input without applying", async () => {
+    const start: ModelState = { modelId: "thermal-preview-test", revision: asRevision(0), elements: {}, connections: [], settings: DEFAULT_SETTINGS };
+    const source = KIT_EXAMPLE_SOURCES["two-zone-thermal-preview"] ?? "";
+    const result = await runScriptThroughCoreTools(start, source, { repoRoot: REPO_ROOT, apply: false });
+    expect(result.ok).toBe(true);
+    expect(result.applied).toBeNull();
+    expect(result.model).toBe(start);
+    expect(result.preview).toMatchObject({
+      status: "previewed",
+      report: [{ label: "Synthetic thermal preview", value: {
+        sourceRevision: 0, status: "preview_only", externalSolverRan: false, appliedLoadPoints: 0,
+        inputScope: "whole_preview_model", referenceMethod: "analytical_design_day", previewEpJsonDigest: expect.stringMatching(/^sha256:[a-f0-9]{64}$/),
+        cases: [
+          expect.objectContaining({ spaceId: "thermal-preview-studio-space", systemKind: "supply_air", coolingSensibleBtuh: expect.any(Number), coolingLatentBtuh: expect.any(Number) }),
+          expect.objectContaining({ spaceId: "thermal-preview-equipment-room-space", systemKind: "chilled_water_supply", coolingSensibleBtuh: expect.any(Number), coolingLatentBtuh: expect.any(Number) }),
+        ],
+      } }],
+    });
+    const report = result.preview?.report as readonly { value: { cases: readonly { coolingSensibleBtuh: number }[] } }[];
+    expect(report[0]!.value.cases[1]!.coolingSensibleBtuh).toBeGreaterThan(report[0]!.value.cases[0]!.coolingSensibleBtuh);
+
+    // Replacing a real selected space with a missing ID must not yield a successful zero load.
+    const broken = source.replace("spaceIds: [entry.spaceId], apply: false", 'spaceIds: ["missing-preview-space"], apply: false');
+    const invalid = await runScriptThroughCoreTools(start, broken, { repoRoot: REPO_ROOT, apply: false });
+    expect(invalid.ok).toBe(false);
+    expect(invalid.model).toBe(start);
+    expect(invalid.preview?.apply_with).toBeUndefined();
+    expect(invalid.preview?.message).toContain("The reference load did not resolve exactly one preview space");
   }, 120_000);
 
   it("budget reconciliation reports pinned line outcomes without applying anything", async () => {

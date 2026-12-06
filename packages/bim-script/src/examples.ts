@@ -96,6 +96,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["plumbing", "riser", "stack", "building drain", "dfu", "wsfu", "fixture units", "slope", "sanitary"],
   },
   {
+    name: "two-zone-thermal-preview",
+    title: "Preview a studio and equipment-room thermal layout",
+    builds: "Stages two unlike synthetic zones and open mechanical routes. Reports separate local analytical reference loads and the exact compiled preview input digest without running EnergyPlus or writing load points. Apply only for the synthetic demonstration if intended.",
+    topics: ["hvac", "thermal", "preview", "design day", "energyplus", "synthetic layout"],
+  },
+  {
     name: "electrical-room",
     title: "Electrical room",
     builds: "A one-bedroom unit: walls and rooms, a panel, receptacles placed by NEC 210.52 wall spacing, one circuit per room from a room template, and the panel schedule on a sheet with the code's demand factors.",
