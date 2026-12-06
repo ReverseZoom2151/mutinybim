@@ -1238,7 +1238,7 @@ export default defineScript({
   },
   {
     name: "documents.reviewAudienceDates",
-    summary: "Preview dates explicitly scoped for one receiving audience. Fixed dates and calendar-day offsets keep their meaning. Business days need explicit nonworking weekdays, holidays and coverage. The starting date is day zero in either direction. A missing event remains pending, an estimate stays a window, and other audiences’ dates and sources are omitted. The caller must enforce access before handing data to the script. It does not send or change anything.",
+    summary: "Preview dates explicitly scoped for one receiving audience. Fixed dates and calendar-day offsets keep their meaning. Business days need explicit nonworking weekdays, holidays and coverage. The starting date is day zero in either direction. Elapsed hours require a recorded offset timestamp and named reporting zone, never midnight inferred from a date. A missing event remains pending, an estimate stays a window, and other audiences’ dates and sources are omitted. The caller must enforce access before handing data to the script. It does not send or change anything.",
     signature: "reviewAudienceDates(input: AudienceCalendarInput): AudienceCalendarReview",
     example: layout(`    const source = { documentId: "example-brief", revision: "3", locator: "Date notes" };
     const report = documents.reviewAudienceDates({
@@ -1251,7 +1251,7 @@ export default defineScript({
       events: [{ id: "receipt", audience: "consultant", date: "2027-01-08", source }],
     });
     ctx.report("Consultant dates for review", report);`),
-    topics: ["calendar", "dates", "business days", "holidays", "pending event", "estimate", "audience", "consultant"],
+    topics: ["calendar", "dates", "business days", "elapsed hours", "time zone", "holidays", "pending event", "estimate", "audience", "consultant"],
   },
   {
     name: "documents.issueVariantPlan",

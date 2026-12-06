@@ -975,21 +975,26 @@ export interface BusinessCalendar {
   readonly nonworkingWeekdays: readonly CalendarWeekday[]; readonly holidays: readonly string[];
 }
 export type CalendarAnchor = { readonly kind: "date"; readonly date: string } | { readonly kind: "event"; readonly eventId: string };
+export type ElapsedTimeAnchor = { readonly kind: "instant"; readonly instant: string } | { readonly kind: "event"; readonly eventId: string };
 export type CalendarTermRule =
   | { readonly kind: "fixed"; readonly date: string }
   | { readonly kind: "calendar-days"; readonly from: CalendarAnchor; readonly days: number }
   | { readonly kind: "business-days"; readonly from: CalendarAnchor; readonly days: number; readonly calendar: BusinessCalendar }
   | { readonly kind: "event"; readonly eventId: string }
-  | { readonly kind: "estimate"; readonly earliest: string; readonly latest: string };
+  | { readonly kind: "estimate"; readonly earliest: string; readonly latest: string }
+  | { readonly kind: "elapsed-hours"; readonly from: ElapsedTimeAnchor; readonly hours: number; readonly timeZone: string };
 export interface AudienceCalendarTerm {
   readonly id: string; readonly audience: string; readonly label: string;
   readonly terms: { readonly agreementId: string; readonly wording: string }; readonly source: CalendarSource; readonly rule: CalendarTermRule;
 }
-export interface AudienceCalendarEvent { readonly id: string; readonly audience: string; readonly date: string; readonly source: CalendarSource }
+export interface AudienceCalendarEvent { readonly id: string; readonly audience: string; readonly date: string; readonly instant?: string; readonly source: CalendarSource }
 export interface AudienceCalendarInput { readonly audience: string; readonly terms: readonly AudienceCalendarTerm[]; readonly events?: readonly AudienceCalendarEvent[] }
 export type CalendarTermOutcome =
   | { readonly status: "fixed" | "resolved"; readonly date: string }
   | { readonly status: "pending-event"; readonly eventId: string }
+  | { readonly status: "event-time-unknown"; readonly eventId: string }
+  | { readonly status: "resolved-instant"; readonly instantUtc: string; readonly date: string;
+      readonly localTime: string; readonly timeZone: string; readonly utcOffset: string }
   | { readonly status: "outside-calendar" }
   | { readonly status: "estimated"; readonly earliest: string; readonly latest: string };
 export type ReviewedCalendarTerm = Pick<AudienceCalendarTerm, "id" | "label" | "terms" | "source" | "rule"> & { readonly outcome: CalendarTermOutcome; readonly eventSource?: CalendarSource };

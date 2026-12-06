@@ -23,12 +23,17 @@ export type CalendarAnchor =
   | { readonly kind: "date"; readonly date: string }
   | { readonly kind: "event"; readonly eventId: string };
 
+export type ElapsedTimeAnchor =
+  | { readonly kind: "instant"; readonly instant: string }
+  | { readonly kind: "event"; readonly eventId: string };
+
 export type CalendarTermRule =
   | { readonly kind: "fixed"; readonly date: string }
   | { readonly kind: "calendar-days"; readonly from: CalendarAnchor; readonly days: number }
   | { readonly kind: "business-days"; readonly from: CalendarAnchor; readonly days: number; readonly calendar: BusinessCalendar }
   | { readonly kind: "event"; readonly eventId: string }
-  | { readonly kind: "estimate"; readonly earliest: string; readonly latest: string };
+  | { readonly kind: "estimate"; readonly earliest: string; readonly latest: string }
+  | { readonly kind: "elapsed-hours"; readonly from: ElapsedTimeAnchor; readonly hours: number; readonly timeZone: string };
 
 export interface AudienceCalendarTerm {
   readonly id: string;
@@ -45,6 +50,8 @@ export interface AudienceCalendarEvent {
   readonly id: string;
   readonly audience: string;
   readonly date: string;
+  /** Optional separately recorded clock time. A civil date alone never implies midnight. */
+  readonly instant?: string;
   readonly source: CalendarSource;
 }
 
@@ -57,6 +64,9 @@ export interface AudienceCalendarInput {
 export type CalendarTermOutcome =
   | { readonly status: "fixed" | "resolved"; readonly date: string }
   | { readonly status: "pending-event"; readonly eventId: string }
+  | { readonly status: "event-time-unknown"; readonly eventId: string }
+  | { readonly status: "resolved-instant"; readonly instantUtc: string; readonly date: string;
+      readonly localTime: string; readonly timeZone: string; readonly utcOffset: string }
   | { readonly status: "outside-calendar" }
   | { readonly status: "estimated"; readonly earliest: string; readonly latest: string };
 
@@ -72,6 +82,7 @@ export interface AudienceCalendarReview {
 }
 
 const DAY_MS = 86_400_000;
+const HOUR_MS = 3_600_000;
 const MAX_OFFSET_DAYS = 3660;
 
 function required(value: string, field: string): string {
@@ -152,6 +163,40 @@ function businessDate(start: number, days: number, calendar: BusinessCalendar): 
   return at;
 }
 
+function instantOf(value: string): number {
+  const match = typeof value === "string" && /^(\d{4}-\d{2}-\d{2})T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,3})?(?:Z|[+-](?:(?:0\d|1[0-3]):[0-5]\d|14:00))$/u.exec(value);
+  if (!match || !match[1] || !Number.isFinite(Date.parse(value)) || value.endsWith("-00:00")) {
+    throw new Error("Provide an exact timestamp including seconds and a known UTC offset.");
+  }
+  dayOf(match[1]);
+  return Date.parse(value);
+}
+
+function elapsedTimeFormatter(timeZone: string): Intl.DateTimeFormat {
+  if (typeof timeZone !== "string" || (timeZone !== "UTC" && !/^[A-Za-z_]+(?:\/[A-Za-z0-9_+-]+)+$/u.test(timeZone))) {
+    throw new Error("Choose an explicit UTC or IANA time zone for this elapsed term.");
+  }
+  try {
+    return new Intl.DateTimeFormat("en-GB", { calendar: "iso8601", numberingSystem: "latn", hourCycle: "h23",
+      year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit",
+      second: "2-digit", fractionalSecondDigits: 3, timeZone, timeZoneName: "longOffset" });
+  } catch {
+    throw new Error("Choose a supported IANA time zone for this elapsed term.");
+  }
+}
+
+function reviewedInstant(ms: number, timeZone: string, formatter: Intl.DateTimeFormat): CalendarTermOutcome {
+  const instantUtc = new Date(ms).toISOString();
+  dayOf(instantUtc.slice(0, 10));
+  const parts = new Map(formatter.formatToParts(ms).map(({ type, value }) => [type, value]));
+  const date = `${parts.get("year")?.padStart(4, "0")}-${parts.get("month")}-${parts.get("day")}`;
+  dayOf(date);
+  const localTime = `${parts.get("hour")}:${parts.get("minute")}:${parts.get("second")}.${parts.get("fractionalSecond")}`;
+  const stated = parts.get("timeZoneName"), utcOffset = stated === "GMT" ? "+00:00" : stated?.replace(/^GMT/u, "");
+  if (!utcOffset || !/^[+-]\d{2}:\d{2}$/u.test(utcOffset)) throw new Error("Couldn't determine the local UTC offset for the elapsed term.");
+  return { status: "resolved-instant", instantUtc, date, localTime, timeZone, utcOffset };
+}
+
 function reviewTerm(term: AudienceCalendarTerm, events: ReadonlyMap<string, AudienceCalendarEvent>): ReviewedCalendarTerm {
   const summary = {
     id: required(term.id, "date ID"),
@@ -178,6 +223,25 @@ function reviewTerm(term: AudienceCalendarTerm, events: ReadonlyMap<string, Audi
         outcome: event ? { status: "resolved", date: event.date } : { status: "pending-event", eventId },
       };
     }
+    case "elapsed-hours": {
+      const { hours, timeZone } = rule;
+      if (!Number.isSafeInteger(hours) || Math.abs(hours) > 24 * MAX_OFFSET_DAYS) throw new Error("Choose a supported whole elapsed-hour offset.");
+      const formatter = elapsedTimeFormatter(timeZone);
+      const anchor = rule.from;
+      if (anchor?.kind !== "instant" && anchor?.kind !== "event") throw new Error("Elapsed hours need an exact instant or a named event with a recorded clock time.");
+      const from: ElapsedTimeAnchor = anchor.kind === "instant"
+        ? { kind: "instant", instant: anchor.instant }
+        : { kind: "event", eventId: required(anchor.eventId, "event ID") };
+      const reviewedRule = { kind: "elapsed-hours" as const, from, hours, timeZone };
+      const event = from.kind === "event" ? events.get(from.eventId) : undefined;
+      if (from.kind === "event" && !event) return { ...summary, rule: reviewedRule, outcome: { status: "pending-event", eventId: from.eventId } };
+      if (from.kind === "event" && !event?.instant) {
+        return { ...summary, rule: reviewedRule, eventSource: event!.source, outcome: { status: "event-time-unknown", eventId: from.eventId } };
+      }
+      const start = instantOf(from.kind === "instant" ? from.instant : event!.instant!);
+      return { ...summary, rule: reviewedRule, ...(event ? { eventSource: event.source } : {}),
+        outcome: reviewedInstant(start + hours * HOUR_MS, timeZone, formatter) };
+    }
     case "calendar-days":
     case "business-days": {
       const days = relativeDays(rule.days);
@@ -201,7 +265,7 @@ function reviewTerm(term: AudienceCalendarTerm, events: ReadonlyMap<string, Audi
       };
     }
     default:
-      throw new Error("Choose a fixed date, an explicit day offset, an event or an estimated window.");
+      throw new Error("Choose a fixed date, an explicit day or hour offset, an event or an estimated window.");
   }
 }
 
@@ -219,7 +283,9 @@ export function reviewAudienceDates(input: AudienceCalendarInput): AudienceCalen
     const id = required(event.id, "event ID");
     if (events.has(id)) throw new Error("This audience has more than one occurrence for an event; choose the source occurrence.");
     dayOf(event.date);
-    events.set(id, { id, audience, date: event.date, source: sourceOf(event.source) });
+    if (event.instant !== undefined) instantOf(event.instant);
+    events.set(id, { id, audience, date: event.date, source: sourceOf(event.source),
+      ...(event.instant === undefined ? {} : { instant: event.instant }) });
   }
   const ids = new Set<string>();
   const dates: ReviewedCalendarTerm[] = [];

@@ -25,6 +25,8 @@ export default defineScript({
           source: brief, rule: { kind: "business-days", from: { kind: "event", eventId: "receipt" }, days: 2, calendar } },
         { id: "recap", audience: "consultant", label: "Recap note", terms: { agreementId: "CONSULT", wording: "Two calendar days after receipt." },
           source: brief, rule: { kind: "calendar-days", from: { kind: "event", eventId: "receipt" }, days: 2 } },
+        { id: "clock", audience: "consultant", label: "Elapsed coordination window", terms: { agreementId: "CONSULT", wording: "24 elapsed hours after the recorded pre-DST receipt." },
+          source: brief, rule: { kind: "elapsed-hours", from: { kind: "event", eventId: "clock-receipt" }, hours: 24, timeZone: "America/New_York" } },
         { id: "kickoff", audience: "consultant", label: "Kickoff", terms: { agreementId: "CONSULT", wording: "Fixed coordination date." },
           source: brief, rule: { kind: "fixed", date: "2027-01-05" } },
         { id: "approval", audience: "consultant", label: "Approval", terms: { agreementId: "CONSULT", wording: "Date follows the approval record." },
@@ -32,7 +34,8 @@ export default defineScript({
         { id: "walk", audience: "consultant", label: "Walkthrough", terms: { agreementId: "CONSULT", wording: "Estimated only." },
           source: brief, rule: { kind: "estimate", earliest: "2027-01-19", latest: "2027-01-22" } },
       ],
-      events: [{ id: "receipt", audience: "consultant", date: "2027-01-08", source: eventSource }],
+      events: [{ id: "receipt", audience: "consultant", date: "2027-01-08", source: eventSource },
+        { id: "clock-receipt", audience: "consultant", date: "2027-03-13", instant: "2027-03-13T23:30:00-05:00", source: eventSource }],
     });
     ctx.report("Consultant dates for review", report);
     if (!values.preview_sample_sheet) return;
@@ -40,9 +43,10 @@ export default defineScript({
     ctx.note({ publicNote: "Add synthetic consultant dates to a review sheet. No dates are issued and no schedule is changed." });
     const sheet = documents.sheet(ctx, { number: "G-702", name: "Synthetic consultant dates", discipline: "general" });
     const lines = report.dates.map(({ label, outcome, source }) => {
-      const date = "date" in outcome ? outcome.date : outcome.status === "estimated"
+      const date = outcome.status === "resolved-instant" ? `${outcome.date} ${outcome.localTime} UTC${outcome.utcOffset}`
+        : "date" in outcome ? outcome.date : outcome.status === "estimated"
         ? `${outcome.earliest} to ${outcome.latest} (estimate)`
-        : outcome.status === "pending-event" ? "pending event" : "outside calendar";
+        : outcome.status === "pending-event" ? "pending event" : outcome.status === "event-time-unknown" ? "time not recorded" : "outside calendar";
       return `${label}: ${date}  [${source.documentId} r${source.revision}]`;
     });
     drafting.note(ctx, { view: sheet, at: { x: units.mm(90), y: units.mm(100) }, width: units.mm(445), textHeight: units.mm(4),

@@ -128,13 +128,13 @@ Every example below is a complete script that passes the kit's checks; the kit's
 
 ## documents.reviewAudienceDates
 
-Preview dates explicitly scoped for one receiving audience. Fixed dates and calendar-day offsets keep their meaning. Business days need explicit nonworking weekdays, holidays and coverage. The starting date is day zero in either direction. A missing event remains pending, an estimate stays a window, and other audiences’ dates and sources are omitted. The caller must enforce access before handing data to the script. It does not send or change anything.
+Preview dates explicitly scoped for one receiving audience. Fixed dates and calendar-day offsets keep their meaning. Business days need explicit nonworking weekdays, holidays and coverage. The starting date is day zero in either direction. Elapsed hours require a recorded offset timestamp and named reporting zone, never midnight inferred from a date. A missing event remains pending, an estimate stays a window, and other audiences’ dates and sources are omitted. The caller must enforce access before handing data to the script. It does not send or change anything.
 
 ```ts
 reviewAudienceDates(input: AudienceCalendarInput): AudienceCalendarReview
 ```
 
-Topics: calendar, dates, business days, holidays, pending event, estimate, audience, consultant
+Topics: calendar, dates, business days, elapsed hours, time zone, holidays, pending event, estimate, audience, consultant
 
 <details><summary>Example script</summary>
 
