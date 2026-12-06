@@ -39,6 +39,8 @@ import {
   type ResolvedSpaceInternalLoads,
 } from "../internal-loads";
 
+import { addNativeHotWaterUnit } from "./native-hot-water-unit";
+
 export {
   DEFAULT_EQUIPMENT_W_PER_M2,
   DEFAULT_INFILTRATION_ACH,
@@ -74,6 +76,8 @@ export interface EpJsonCompileOptions {
   readonly timestepsPerHour?: number;
   /** Set `run_simulation_for_weather_file_run_periods: "Yes"` when an EPW file will be attached. */
   readonly runWeatherFilePeriod?: boolean;
+  /** Explicit host-supplied saved evidence for the narrow native hot-water unit topology. Invalid evidence refuses. */
+  readonly nativeHotWaterUnit?: unknown;
   /** Optional level filter for level-scoped exports. */
   readonly levelId?: ElementId;
   /** Optional material layer set catalogue forwarded to `extractModelAnalyticalBoundaries`. */
@@ -109,6 +113,7 @@ export interface EpJsonCompileResult {
   readonly warnings: readonly string[];
   readonly counts: EpJsonCompileCounts;
   readonly hvacCoverage: EpJsonHvacCoverage;
+  readonly nativeHotWaterUnit?: ReturnType<typeof addNativeHotWaterUnit>;
   /** Exact EnergyPlus `Construction` name emitted for each analytical surface id. */
   readonly surfaceConstructionNames: ReadonlyMap<string, string>;
   /** Exact EnergyPlus `Construction` name emitted for each analytical sub-surface id. */
@@ -1244,10 +1249,19 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
     },
   };
 
+  if (opts.nativeHotWaterUnit !== undefined && (opts.runWeatherFilePeriod || (opts.version !== undefined && opts.version !== EPJSON_VERSION))) {
+    throw new Error("Native hot-water export requires EnergyPlus 26.1 design-day input. No ideal-load substitute was produced.");
+  }
+  const nativeHotWaterUnit = opts.nativeHotWaterUnit === undefined ? undefined :
+    addNativeHotWaterUnit(model, rawDoc, opts.nativeHotWaterUnit, spaceToZoneName);
   const epJson = canonicalizeEpJson(rawDoc);
   const hvacCoverage = epJsonHvacCoverage(model, epJson, spaceToZoneName, opts.levelId);
   const { emitted, nativeSystems, nativeAssignments } = hvacCoverage;
-  if (nativeSystems.length > 0 || nativeAssignments.length > 0) {
+  if (nativeHotWaterUnit) {
+    warnings.push("Native hot-water unit export: the reviewed water coil, cycling fan, district hot-water boundary, pump and single heating thermostat were encoded. Pipe heat loss and pressure drop, ventilation and cooling are not simulated by this mapping.");
+    const remainingSystems = nativeSystems.filter((system) => !nativeHotWaterUnit.systemIds.some((id) => id === system.systemId)).length;
+    if (remainingSystems) warnings.push(`HVAC input coverage: ${remainingSystems} other native mechanical systems were not translated.`);
+  } else if (nativeSystems.length > 0 || nativeAssignments.length > 0) {
     warnings.push(
       `HVAC input coverage: ${emitted.idealZoneUnits} ideal-load units. ${nativeSystems.length} native mechanical systems and ${nativeAssignments.length} serving assignments are not translated into HVAC equipment, routes or controls.`,
     );
@@ -1277,6 +1291,7 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
     warnings,
     counts,
     hvacCoverage,
+    ...(nativeHotWaterUnit ? { nativeHotWaterUnit } : {}),
     surfaceConstructionNames,
     subSurfaceConstructionNames,
     solarDistribution,
@@ -1298,6 +1313,7 @@ export const THERMAL_EPJSON_EXPORT_TARGET: ExportTargetDef = {
   write(input: ExportTargetInput): ExportTargetOutput {
     const compiled = compileModelToEpJson(input.model, {
       ...(input.scope.kind === "level" ? { levelId: input.scope.levelId } : {}),
+      ...(input.options && Object.hasOwn(input.options, "nativeHotWaterUnit") ? { nativeHotWaterUnit: input.options.nativeHotWaterUnit ?? null } : {}),
     });
     const baseName = input.fileName?.trim() || `${sanitizeEpName(input.project.name || input.model.modelId || "model")}.epjson`;
     const fileName = baseName.toLowerCase().endsWith(".epjson") ? baseName : `${baseName}.epjson`;
@@ -1318,8 +1334,11 @@ export const THERMAL_EPJSON_EXPORT_TARGET: ExportTargetDef = {
         airLoops: compiled.hvacCoverage.emitted.airLoops,
         plantLoops: compiled.hvacCoverage.emitted.plantLoops,
         coils: compiled.hvacCoverage.emitted.coils,
-        untranslatedMechanicalSystems: compiled.hvacCoverage.nativeSystems.length,
-        untranslatedServingAssignments: compiled.hvacCoverage.nativeAssignments.length,
+        untranslatedMechanicalSystems: compiled.hvacCoverage.nativeSystems.filter((system) =>
+          !compiled.nativeHotWaterUnit?.systemIds.some((id) => id === system.systemId)).length,
+        untranslatedServingAssignments: compiled.hvacCoverage.nativeAssignments.filter((assignment) =>
+          assignment.zoneId !== compiled.nativeHotWaterUnit?.zoneId).length,
+        ...(compiled.nativeHotWaterUnit ? { nativeHotWaterUnits: 1 } : {}),
         constructions: compiled.counts.constructions,
       },
     };
