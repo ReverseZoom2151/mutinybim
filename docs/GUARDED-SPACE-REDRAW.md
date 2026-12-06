@@ -23,3 +23,22 @@ this drawer. It does not generate geometry on its own.
 Run `guarded-space-redraw` on Showcase. G-907 shows the outside proposal
 being refused and the accepted preview selecting only the Plotter space. Set
 `stage_redraw: true` to preview the permitted change for normal approval.
+
+## Generate options while keeping selected spaces
+
+`building.layoutSpaceRegion` translates one explicitly drawn room inside the
+reviewed rectangle. It tries up to nine positions at the edges and center,
+using the room's existing outline, dimensions and ID. It uses the same native
+redraw guard for every choice and returns both accepted options and rejection
+reasons. Kept room IDs are explicit and use the same conservative bounds.
+A report with no options does not prove that no solution exists.
+
+Run `native-space-region-options` on Showcase. Rerunning the same normalized
+input at the same saved revision returns the same output. Copy the accepted
+option ID and the returned input digest into the parameters to preview that
+one layout. A change to the saved revision or normalized inputs calls for
+another review. Applying still requires approval. The other options are
+suggestions only and nothing saves them as branches automatically.
+
+This samples translations, not rotation, new room shapes, automatic
+adjacencies, or code compliance. Only the named kept rooms are considered.
