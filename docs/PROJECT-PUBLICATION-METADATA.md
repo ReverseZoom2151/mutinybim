@@ -9,3 +9,11 @@ Use the `publication-metadata-review` example or Showcase G-704 to try the workf
 - A missing or unconfirmed field prints `NOT CONFIRMED` in the draft's mapped fields instead of taking an earlier title-block default. A mask or registry-only value prints `WITHHELD`. This is a publication rule, not new access control over the model's actual registry.
 
 The preview writes nothing. To stage the changes, pass that review's digest and unchanged input to `documents.stagePublicationMetadata`, then use ordinary script approval to save the resulting native edit. The authority rechecks the revision, source pins and draft target in the transaction. It keeps publication evidence out of shared title-block defaults. It does not update existing sheets, issue a set or modify stored PDFs. A new review can prepare a fresh successor draft while preserving earlier artifacts.
+
+In issue preflight, a staged publication draft needs its exact paper-use
+drawing code to match the currently confirmed registry value. A pending
+alias, a withheld code, or a stale code on an older draft is a hold for that
+sheet. Review the intended code and prepare a fresh draft to clear it. This
+does not replace prior PDFs or apply to ordinary sheets outside publication
+staging. A physical site confirmed for paper may be shown without publishing
+the separate client correspondence address or registry-only identifiers.

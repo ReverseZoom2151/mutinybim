@@ -3,6 +3,7 @@ import { levelOf } from "../fields/providers/spatial";
 import { sameFloor } from "../levels";
 import { elementsOfKind } from "../store";
 import { anchorOf } from "../model";
+import { publicationCodeHoldMessage } from "../project-publication";
 import { DEFAULT_PARTITION, type BimElement, type ElementId, type ModelState, type Sheet, type Vec2, type ViewElement } from "../types";
 import { questionLabel } from "./commands";
 import { answerValidity } from "./thread";
@@ -143,7 +144,7 @@ export function issueHoldsFor(model: ModelState, sheetId: ElementId): IssueHold[
 /** Holds across several sheets, one line per question naming every sheet it holds. */
 export function issueHoldsForSheets(model: ModelState, sheetIds: readonly ElementId[]): { readonly holds: readonly IssueHold[]; readonly message: string | null } {
   const holds = sheetIds.flatMap((s) => issueHoldsFor(model, s));
-  if (holds.length === 0) return { holds, message: null };
+  if (holds.length === 0) return { holds, message: publicationCodeHoldMessage(model, sheetIds) };
   const bySheetNumber = (sid: ElementId) => {
     const sh = model.elements[sid];
     return sh?.kind === "sheet" ? sh.number : sid;

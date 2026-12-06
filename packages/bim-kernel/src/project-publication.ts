@@ -7,6 +7,7 @@ import type { ModelState } from "./types";
 export const PUBLICATION_FIELDS = ["client_address", "site_location", "official_contact", "contract_id", "drawing_project_code"] as const;
 export type PublicationField = (typeof PUBLICATION_FIELDS)[number];
 export const PROJECT_PUBLICATION_FEATURE = "organization:project_publication";
+export const PUBLICATION_DRAFT_PURPOSE = "DRAFT / NOT ISSUED";
 
 const fieldSchema = z.enum(PUBLICATION_FIELDS);
 const sourceSchema = z.object({
@@ -52,6 +53,25 @@ const draftKeys: Record<PublicationField, string> = {
 };
 
 export function publicationLabel(field: PublicationField): string { return publicationLabels[field]; }
+
+/** Check the native draft fields written by publication staging, not arbitrary PDF words or other sheets. */
+export function publicationCodeHoldMessage(model: Pick<ModelState, "elements" | "connections">, sheetIds: readonly string[]): string | null {
+  const drafts = [...new Set(sheetIds)].flatMap((id) => {
+    const sheet = model.elements[id];
+    if (sheet?.kind !== "sheet" || sheet.deleted) return [];
+    const fields = sheet.props?.fields;
+    // The full field set plus the purpose is the saved G09 draft representation.
+    return fields?.issue_purpose === PUBLICATION_DRAFT_PURPOSE && Object.values(draftKeys).every((key) => Object.hasOwn(fields, key))
+      ? [{ number: sheet.number, code: fields[draftKeys.drawing_project_code] }] : [];
+  });
+  if (!drafts.length) return null;
+  const reviewed = projectPublicationMetadataOf(model).find((row) => row.field === "drawing_project_code");
+  const currentCode = reviewed?.state === "confirmed" && reviewed.use === "draft-paper" ? reviewed.value : undefined;
+  const pending = drafts.filter(({ code }) => code === "NOT CONFIRMED" || code === "WITHHELD" || !currentCode || code !== currentCode);
+  return pending.length
+    ? `Not issued: confirm the drawing project code for paper and prepare a fresh publication draft for ${pending.map(({ number }) => number).join(", ")}.`
+    : null;
+}
 
 export function checkedPublicationClaims(input: unknown): readonly PublicationClaim[] {
   const parsed = projectPublicationClaimsSchema.safeParse(input);
