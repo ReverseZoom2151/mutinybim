@@ -395,8 +395,8 @@ export const partSourceSchema = z.discriminatedUnion("kind", [
    * Written only to peers advertising `GEOMETRY_SOLID_PROGRAM_2_FEATURE`.
    */
   z.object({ kind: z.literal("script"), key: z.string().min(1).max(120).optional(), version: z.string().min(1).max(40).optional() }),
-  /** Brought in from a linked IFC model (import/): the entity and type name it was, as a box of its extent. */
-  z.object({ kind: z.literal("ifc"), entity: z.string().min(1).max(80), typeName: z.string().min(1).max(200), boundingBoxGeometry: z.literal(true) }),
+  /** Brought in from an IFC model: `true` for the older extent-only box, `false` for a measured native primitive. */
+  z.object({ kind: z.literal("ifc"), entity: z.string().min(1).max(80), typeName: z.string().min(1).max(200), boundingBoxGeometry: z.boolean() }),
 ]);
 
 /** Default mounting/hosting behavior declared by a part type (discipline-neutral). */

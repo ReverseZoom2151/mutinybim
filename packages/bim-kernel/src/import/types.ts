@@ -91,6 +91,8 @@ export interface ImportPort {
    * unit (the reader converts). A rule keeps the ones the connector schema takes. Absent or null: the file gives none.
    */
   readonly rated?: Readonly<Record<string, number>> | null;
+  /** The connector ID and service explicitly named by a native part export, not inferred from its display name. */
+  readonly statedConnector?: { readonly id: string; readonly systemKind: string };
 }
 
 /** A port's opening: a rectangle (its width and height) or a circle (its diameter), mm. */
@@ -194,6 +196,8 @@ export interface ImportProduct {
    * that names its class). Absent: the file doesn't say.
    */
   readonly statedClassId?: string;
+  /** Scoped native part exchange facts, separate from the IFC entity's standard name and type. */
+  readonly statedPart?: { readonly classId: string; readonly category: string; readonly connectorCount: number };
   /** Property and quantity sets, by set name then property name. */
   readonly properties: Readonly<Record<string, Readonly<Record<string, ParamValue>>>>;
   /** Effective IFC enum attributes, separate from property sets. The reader resolves precedence between an occurrence and its type. */
