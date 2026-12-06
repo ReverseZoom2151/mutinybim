@@ -1,6 +1,7 @@
 export * from "./types";
 export { isQuestion, questionsIn, questionAt, QUESTION_KIND, QUESTION_FIELD, questionFingerprint } from "./element";
 export * from "./question-index";
+export { reviewNamedQuestionAssignment, type NamedQuestionReviewReport, type NamedQuestionReviewRequest } from "./named-review";
 export { executeQuestionCommand, isQuestionCommand, questionCommandSchema, questionCommandSchemas, questionLabel, type QuestionCommand, type QuestionCommandContext } from "./commands";
 export * from "./holds";
 export * from "./outcomes";

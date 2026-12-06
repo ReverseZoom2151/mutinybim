@@ -149,10 +149,13 @@ import {
   type UnifiedStorybookResult,
   type Validity,
   audienceWithheld as withheldFor,
+  reviewNamedQuestionAssignment as namedQuestionReview,
+  type NamedQuestionReviewReport,
   findImpactedSheets as impactedSheetsForDiff,
   type AudienceWithheld,
   type ImpactedSheet,
 } from "@permitzip/bim-kernel";
+import { ScriptReadError } from "./slice";
 export type { IssueVariantPlan, IssueVariantSelection, IssueVariantSheetSelection, IssueVariantViewSelection } from "@permitzip/bim-kernel";
 import { decisionTemplateFromDetermination, type DecisionTemplateItem } from "@permitzip/bim-library";
 export type { DeliverableArtifact, DeliverableEvidence, DeliverableKind, DeliverableMatrix, DeliverableReceipt, DeliverableRequirement,
@@ -1540,6 +1543,15 @@ export const documents = {
   /** Show the declared checklist, not a permission to issue. Scripts cannot supply verified approvals. */
   deliverableMatrix(ctx: ScriptContext, template: DeliverableTemplate, evidence: DeliverableEvidence = {}): DeliverableMatrix {
     return onWorking(ctx, "documents.deliverableMatrix", (model) => buildDeliverableMatrix(model, template, evidence));
+  },
+  /** Read the saved named reviewer, exact PDF pin and response freshness. Does not read the file or grant permission to answer. */
+  reviewNamedQuestionAssignment(ctx: ScriptContext, questionId: string): NamedQuestionReviewReport | null {
+    return onUneditedInput(ctx, "documents.reviewNamedQuestionAssignment", (model, slice) => {
+      if (!model || !slice || (!slice.reads.all && !slice.reads.kinds?.includes("question_answer"))) {
+        throw new ScriptReadError('Include reads.kinds: ["question_answer"] and the question and its anchored elements in reads.ids, or use reads.all.');
+      }
+      return namedQuestionReview(model, questionId);
+    });
   },
   /** Reuse one exact issued sheet in a review matrix without interpreting issue metadata as a signature. */
   issuedDeliverableReceipt: issuedSheetDeliverableReceipt,

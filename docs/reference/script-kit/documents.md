@@ -9,6 +9,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`documents.reviewAudienceDates`](#documentsreviewaudiencedates): Preview dates explicitly scoped for one receiving audience.
 - [`documents.issueVariantPlan`](#documentsissuevariantplan): Preview the named inclusion list of native plan walls and static paper notes on the working model.
 - [`documents.deliverableMatrix`](#documentsdeliverablematrix): Expand the declared deliveries by phase and discipline.
+- [`documents.reviewNamedQuestionAssignment`](#documentsreviewnamedquestionassignment): Read which named reviewer and exact saved PDF input a question is waiting on.
 - [`documents.issuedDeliverableReceipt`](#documentsissueddeliverablereceipt): Use a retained drawing-set manifest and the digest from its exact issued page to cite receipt of the sheet.
 - [`documents.technicalRoomFit`](#documentstechnicalroomfit): Compares two named native plan regions against the same placed equipment, orientation, named inlets, service clearance geometry and pinned drawing basis.
 - [`documents.sheet`](#documentssheet): A new sheet (number, name, title block, optional `discipline`, `group`, and `sortOrder` for Views & Sheets discipline grouping/ordering); returns its id.
@@ -283,6 +284,35 @@ export default defineScript({
         { runs: [{ text: "This matrix is not an approval to issue." }] }] });
     ctx.note({ publicNote: "Place a synthetic deliverable matrix for review without issuing a package." });
     ctx.label("Show the synthetic deliverable matrix");
+  },
+});
+```
+
+</details>
+
+## documents.reviewNamedQuestionAssignment
+
+Read which named reviewer and exact saved PDF input a question is waiting on. Prior responses are reported separately if the assignment or input has changed. No source bytes are opened and no permission is granted.
+
+```ts
+reviewNamedQuestionAssignment(ctx: ScriptContext, questionId: string): NamedQuestionReviewReport | null
+```
+
+Topics: named reviewer, response, assignment, source revision, PDF, review receipt
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, documents } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    // Replace this id with the saved coordination question to review.
+    const report = documents.reviewNamedQuestionAssignment(ctx, "coordination-question");
+    ctx.report("Named review", report ?? { status: "question_not_loaded" });
   },
 });
 ```

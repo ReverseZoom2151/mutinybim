@@ -335,6 +335,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - status?: "answered"|"assumed"
 - outcome?: string
 - links?: { kind: string; ref: string }[]
+- reviewedRequestDigest?: string
 - reliesOn?: { elementIds?: string[]; requirementRefs?: string[] }
 - at?: string
 

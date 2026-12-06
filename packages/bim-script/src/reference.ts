@@ -865,6 +865,13 @@ export interface DeliverableRow extends DeliverableScope {
   readonly staleReviewRefs: readonly string[]; readonly waiver?: { readonly decisionRef: string; readonly reason: string };
   readonly approval?: { readonly approvalRef: string; readonly signer: { readonly subject: string; readonly provider: string; readonly displayName?: string; readonly kind: string; readonly keyId?: string } };
 }
+export interface NamedQuestionReviewReport {
+  readonly questionId: string;
+  readonly assignment: { readonly label: string; readonly reviewer: { readonly provider: string; readonly subject: string } } | null;
+  readonly request: { readonly assignmentDigest: string; readonly inputDigest: string; readonly requestDigest: string; readonly pdf: { readonly digest: string; readonly page: number } } | null;
+  readonly status: "unassigned" | "waiting_for_reviewable_evidence" | "awaiting_response" | "response_recorded";
+  readonly responses: readonly { readonly answerId: string; readonly decidedAt: string; readonly outcome: string; readonly requestDigest: string; readonly status: "no_current_request" | "assignment_changed" | "input_changed" | "current" }[];
+}
 export interface DeliverableMatrix {
   readonly modelId: string; readonly modelRevision: number; readonly template: { readonly id: string; readonly version: string; readonly digest: string };
   readonly rows: readonly DeliverableRow[]; readonly counts: Readonly<Record<DeliverableStatus, number>>;
