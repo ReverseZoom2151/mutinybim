@@ -4,7 +4,7 @@ import { z } from "zod";
 import { LintEngine } from "./engine";
 import { activeLintRules } from "./rules";
 import { inspectLintRules, type ExtensibleRuleConfig, type RuleDef, type RuleOverride, type RuleOverrideMap } from "./rules/registry";
-import { readLintConfig, type Ruleset, type Severity } from "./types";
+import { readLintConfig, type Finding, type Ruleset, type Severity } from "./types";
 
 export const CHECK_PROFILE_STAGES = ["author", "review", "issue"] as const;
 export type CheckProfileStage = (typeof CHECK_PROFILE_STAGES)[number];
@@ -72,7 +72,7 @@ function compile(stage: CheckProfileStage, profiles: readonly CheckProfile[], ca
 }
 
 /** A read-only profile evaluation over a saved native model, without linked-model material. */
-export function evaluateCheckProfiles(model: ModelState, stage: CheckProfileStage, sources: readonly CheckProfile[], limit = 50) {
+export function evaluateCheckProfiles(model: ModelState, stage: CheckProfileStage, sources: readonly CheckProfile[], limit = 50, observe?: (findings: readonly Finding[]) => void) {
   const rules = activeLintRules();
   const profiles = sources.slice().sort((a, b) => a.layer < b.layer ? -1 : a.layer > b.layer ? 1 : 0);
   const compiled = compile(stage, profiles, rules);
@@ -96,6 +96,7 @@ export function evaluateCheckProfiles(model: ModelState, stage: CheckProfileStag
     };
   });
   const findings = engine.check({ config: compiled.config });
+  observe?.(findings);
   const severity = { error: 0, warning: 0, info: 0 };
   for (const row of findings) severity[row.severity] += 1;
   const capped = Math.max(1, Math.min(100, Math.trunc(limit)));

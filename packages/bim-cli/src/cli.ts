@@ -50,6 +50,10 @@ export const USAGE = `usage: mutiny <command> [options]   (add --json to any com
                                                 elements with the facts an agent plans an edit from
   run <script.ts | example> --model <file> [--values <json>] [--apply]
                                                 check and preview a script on the model; --apply writes the file
+  run-reviewed <script.ts> --model <file> --stage <review|issue> [--values <json>]
+               [--firm-profile <json> --firm-sha512 <digest>] [--project-profile <json> --project-sha512 <digest>]
+               [--approved-plan-sha512 <digest> --out <new.model.json>]
+                                                validate an exact script candidate and save only after explicit approval
   check <file> [--ruleset ${RULESETS.join("|")}] [--strict] [--max n]
                                                 model checks and the coordination check; exit 1 when something fails
   check <file> --stage <author|review|issue> [--firm-profile <json> --firm-sha512 <digest>]
@@ -284,6 +288,32 @@ async function cmdRun(io: MutinyIo, p: Parsed, out: Out): Promise<number> {
   return 0;
 }
 
+async function cmdRunReviewed(io: MutinyIo, p: Parsed, out: Out): Promise<number> {
+  const script = p.positional[0];
+  const model = p.named.get("model");
+  const stage = p.named.get("stage");
+  const hash = p.named.get("approved-plan-sha512");
+  const destination = p.named.get("out");
+  if (p.positional.length !== 1 || !script || !model || !stage || !!hash !== !!destination || p.on.has("apply")) {
+    throw new UsageError("Use mutiny run-reviewed <script.ts> --model <file> --stage <review|issue>. To save, supply both --approved-plan-sha512 and --out for a new file.");
+  }
+  try {
+    const report = await (await import("./run-reviewed")).runReviewedScript(io, {
+      script, model, stage, values: parseValues(p.named.get("values")), strict: p.on.has("strict"), max: positiveInt(p.named.get("max"), "max", 50),
+      firm: p.named.get("firm-profile"), firmHash: p.named.get("firm-sha512"), project: p.named.get("project-profile"), projectHash: p.named.get("project-sha512"),
+      ...(hash && destination ? { approval: { hash, destination } } : {}),
+    });
+    const text = report.status === "saved_new_model" ? "Saved approved model to " + report.destination :
+      report.status === "awaiting_approval" ? "Nothing saved. Review the candidate and approve this exact plan: " + report.planSha512 :
+      report.status === "review_blocked" ? "Nothing saved. The candidate has " + report.plan.blockers + " blocking checks." : "Nothing saved. " + String(report.reason);
+    out(report, text);
+    return report.status === "saved_new_model" || report.status === "awaiting_approval" ? 0 : 1;
+  } catch (error) {
+    if (error instanceof UsageError) throw error;
+    throw new Refusal(error instanceof Error ? error.message : String(error));
+  }
+}
+
 async function cmdCheck(io: MutinyIo, p: Parsed, out: Out): Promise<number> {
   const file = p.positional[0];
   if (["stage", "firm-profile", "firm-sha512", "project-profile", "project-sha512"].some((key) => p.named.has(key))) {
@@ -462,6 +492,8 @@ export async function runMutiny(argv: readonly string[], io: MutinyIo): Promise<
         return await cmdQuery(io, parsed, out);
       case "run":
         return await cmdRun(io, parsed, out);
+      case "run-reviewed":
+        return await cmdRunReviewed(io, parsed, out);
       case "check":
         return await cmdCheck(io, parsed, out);
       case "export":
