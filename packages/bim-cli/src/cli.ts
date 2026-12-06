@@ -45,6 +45,8 @@ export interface MutinyIo {
 export const USAGE = `usage: mutiny <command> [options]   (add --json to any command for one JSON answer on stdout)
 
   new <file> [--example <name>] [--force]       make a model file: one empty level, or what an example script builds
+  reconcile-cost-artifacts --selection <file> --budget <file> --estimate <file> --assertion <file> [--receipt <digest>]
+                                                compare exact structured cost originals, published totals and documented approval scope
   info <file>                                   what the model holds: levels, sheets, element counts, open issues
   query <file> [--kind a,b] [--level <name>] [--ids a,b] [--limit n]
                                                 elements with the facts an agent plans an edit from
@@ -436,6 +438,28 @@ export async function runMutiny(argv: readonly string[], io: MutinyIo): Promise<
     switch (command) {
       case "new":
         return await cmdNew(io, parsed, out);
+      case "reconcile-cost-artifacts": {
+        const selection = parsed.named.get("selection"), budget = parsed.named.get("budget"), estimate = parsed.named.get("estimate"),
+          assertion = parsed.named.get("assertion"), receipt = parsed.named.get("receipt");
+        const flags = ["selection", "budget", "estimate", "assertion", "receipt"];
+        if (parsed.positional.length || !selection || !budget || !estimate || !assertion ||
+            [...parsed.named.keys()].some((flag) => !flags.includes(flag)) || [...parsed.on].some((flag) => flag !== "json")) {
+          throw new UsageError("Use mutiny reconcile-cost-artifacts --selection <file> --budget <file> --estimate <file> --assertion <file> [--receipt <digest>].");
+        }
+        const { reconcileCostArtifacts } = await import("./cost-artifact-reconciliation");
+        const [scope, approved, detail, record] = await Promise.all([selection, budget, estimate, assertion].map((path) => io.readFileIfExists(path)));
+        if (!scope || !approved || !detail || !record) throw new Refusal("A selected cost original, assertion or selection file is missing.");
+        try {
+          const result = reconcileCostArtifacts({ selection: scope, budget: approved, estimate: detail, assertion: record }, receipt);
+          out(result, [`Budget ${result.comparison.budget.revision} against estimate ${result.comparison.estimate.revision}.`,
+            result.unresolved ? "Line, source or published-total differences need review." : "The selected numeric and documentary checks match within the chosen tolerance.",
+            "The issuer and signature were not authenticated.", `Local basis receipt ${result.basisDigest}`].join("\n"));
+          return result.unresolved ? 1 : 0;
+        } catch (error) {
+          if (error instanceof Error) throw new Refusal(error.message);
+          throw error;
+        }
+      }
       case "info":
         return await cmdInfo(io, parsed, out);
       case "query":
