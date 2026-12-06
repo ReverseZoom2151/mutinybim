@@ -1275,7 +1275,8 @@ export default defineScript({
 
 export default defineScript({
   kind: "layout",
-  reads: { all: true },
+  // Use the saved question id and its anchored element ids.
+  reads: { kinds: ["question_answer"], ids: ["coordination-question"] },
   parameters: {},
   run(ctx) {
     // Replace this id with the saved coordination question to review.
