@@ -68,6 +68,8 @@ describe("examples: every showcase script runs through the core tools", () => {
     });
     expect(result.steps).toBe(0);
     expect(result.model.elements["sheet-design-option-brief"]).toMatchObject({ kind: "sheet", number: "G-905" });
+    expect(result.model.elements["sheet-design-option-brief-outline-0-0"]).toMatchObject({ shape: "polyline", closed: true });
+    expect(result.model.elements["sheet-design-option-brief-outline-1-0"]).toMatchObject({ shape: "polyline", closed: true });
     expect(result.report).toMatchObject([{ label: "Native plan-outline evidence", value: { status: "measured",
       briefDigest: expect.stringMatching(/^sha256:[a-f0-9]{64}$/),
       program: [{ id: "sp-102", status: "met" }, { id: "sp-104", status: "met", shape: { area: { kind: "area", value: 50.958506 } } }],

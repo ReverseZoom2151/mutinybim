@@ -28,6 +28,7 @@ const report = await readSavedDesignOptions(baseReader, readersByModelId, {
     title: "Office fit-out",
     sources: ["Reviewed program, revision A"],
     envelopeId: "floor-slab",
+    levelIds: ["level-one"],
     program: [
       { id: "services-space", label: "Services", minimumArea: measure("area", 4, "m2"),
         priority: "required", retainOutline: true },
@@ -47,11 +48,21 @@ explicitly retained space outlines, and typed plan-area changes. Ring start
 and winding are immaterial. A moved locked outline blocks even if its area is
 the same. An unmet required minimum blocks, while a preferred minimum stays
 visible without blocking. Missing reads or unsupported geometry do not prove
-retention. The receipt includes a canonical brief digest that changes when
+retention. Name exact level IDs in the brief and script reads to include the
+selected level elevations in the lock. A missing named level leaves the lock
+unreviewed. The receipt includes a canonical brief digest that changes when
 its selected requirements or source references change.
 
+The saved review returns bounded outline evidence. Pass its base and two
+authorized option projections to `documents.drawDesignOptionPair` to stage a
+comparison sheet through normal preview and approval. The panels use the same
+plan bounds, scale, and orientation. If any selected outline is unreadable,
+the native frames differ, or the selection includes different levels within
+an option, the helper reports why it did not draw. Showcase G-905 demonstrates
+a moved flexible room beside a blocked move of a retained room.
+
 This pilot is evidence for **selected plan outlines**. It does not certify
-vertical datum changes, openings and holes, dependent hosts, overlap,
+whole-model vertical datum changes, openings and holes, dependent hosts, overlap,
 circulation, egress, engineering, or the unchanged state of everything
 outside the selection. It does not generate geometry, persist the review
 brief as a model record, merge the chosen option, or offer a dedicated

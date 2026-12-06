@@ -1,5 +1,5 @@
 /** @jest-environment node */
-import { DEFAULT_SETTINGS, asRevision, type Command, type ModelState, type SavedVersion } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, asRevision, layoutDesignOptionPair, type Command, type ModelState, type SavedVersion } from "@permitzip/bim-kernel";
 import { measure } from "@permitzip/bim-units";
 import { InMemoryBranchHost, readSavedDesignOptions, type SavedDesignOptionsSpec, type SyncClient } from "../src";
 import { attach, avery, expectAnswer, jordan, settle, type Attached } from "./support/b8-branch-host";
@@ -47,13 +47,15 @@ test.each([
     const a = await seed("Flexible change"), b = await seed("Locked change");
     await post(a.editor, { type: "edit_space", spaceId: "flex", outline: rect(plannedWidth, 4000, 4000) });
     const aVersion = await save(a.editor.client, "First proposal");
+    await post(a.editor, { type: "update_level", levelId: "L1", elevationMm: 150 });
+    const raisedVersion = await save(a.editor.client, "Raised version");
     await post(b.editor, { type: "edit_space", spaceId: "held", outline: rect(lockedArea * 500, 2000, 150) });
     const bVersion = await save(b.editor.client, "Second proposal");
     // The branch head no longer matches A's saved version.
     await post(a.editor, { type: "edit_space", spaceId: "held", outline: rect(lockedArea * 500, 2000, 250) });
     const readers = new Map([[a.branch.modelId, a.reader.client], [b.branch.modelId, b.reader.client]]);
     const spec: SavedDesignOptionsSpec = { baseModelId: modelId, frozenBase: pin(frozenBase),
-      brief: { title: "Native plan brief", sources: ["Synthetic brief rev A"], envelopeId: "shell", program: [
+      brief: { title: "Native plan brief", sources: ["Synthetic brief rev A"], envelopeId: "shell", levelIds: ["L1"], program: [
         { id: "held", label: "Held outline", minimumArea: measure("area", lockedArea, "m2"), priority: "required", retainOutline: true },
         { id: "flex", label: optionalLabel, minimumArea: measure("area", 14, "m2"), priority: "preferred" },
       ] }, options: [
@@ -69,6 +71,21 @@ test.each([
         program: [{ id: "held", retained: "changed" }, { id: "flex", status: "below_target" }] } },
     ] });
     expect(JSON.stringify(report)).not.toContain("Hidden native record name");
+    if (report.state !== "review" || report.options[0]?.state !== "reviewed" || report.options[1]?.state !== "reviewed") {
+      throw new Error("Missing verified outline evidence");
+    }
+    const pair = layoutDesignOptionPair(spec.brief, report.outlineEvidence, report.options[0].outlineEvidence, report.options[1].outlineEvidence);
+    expect(pair).toMatchObject({ status: "laid_out", panels: [{ decision: "compared" }, { decision: "blocked" }] });
+    if (pair.status !== "laid_out") throw new Error(pair.reason);
+    pair.panels[0]!.outlines[0]!.points.forEach((point, i) => {
+      expect(pair.panels[1]!.outlines[0]!.points[i]!.x - point.x).toBeCloseTo(275, 9);
+      expect(pair.panels[1]!.outlines[0]!.points[i]!.y).toEqual(point.y);
+    });
+    const raised = await readSavedDesignOptions(author.client, readers, { ...spec,
+      options: [{ ...spec.options[0]!, saved: pin(raisedVersion) }, spec.options[1]!],
+    });
+    expect(raised).toMatchObject({ options: [{ state: "reviewed", comparison: { status: "blocked", envelope: "changed",
+      program: [{ id: "held", retained: "changed" }, { id: "flex" }] } }, { state: "reviewed" }] });
     const changedBrief = await readSavedDesignOptions(author.client, readers, { ...spec, brief: { ...spec.brief, sources: ["Synthetic brief rev B"] } });
     expect(changedBrief).toMatchObject({ state: "review" });
     expect("briefDigest" in changedBrief && changedBrief.briefDigest).not.toEqual("briefDigest" in report && report.briefDigest);

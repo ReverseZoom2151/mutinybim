@@ -1,6 +1,8 @@
-import { measure, type Measure } from "@permitzip/bim-units";
+import { measure, measureIn, type Measure } from "@permitzip/bim-units";
 import { sha256HexOf } from "../authorship/canonical";
 import { canonicalJson } from "../canonical";
+import type { Command } from "../commands";
+import { resolveLevelRef } from "../levels";
 import { polygonAreaAndCentroid } from "../placement/geometric-math";
 import { SITE_ID } from "../site";
 import type { BimElement, Vec2 } from "../types";
@@ -11,6 +13,8 @@ export interface DesignOptionBrief {
   readonly sources: readonly string[];
   /** A native slab whose plan outline and level define the retained envelope. */
   readonly envelopeId: string;
+  /** Exact native level IDs when the brief must also retain elevation. */
+  readonly levelIds?: readonly string[];
   readonly program: readonly {
     readonly id: string;
     readonly label: string;
@@ -21,7 +25,7 @@ export interface DesignOptionBrief {
   }[];
 }
 
-type Shape = { readonly level: string; readonly outline: readonly Vec2[]; readonly area: Measure };
+type Shape = { readonly level: string; readonly levelElevation?: Measure; readonly outline: readonly Vec2[]; readonly area: Measure };
 type ProgramEntry = DesignOptionBrief["program"][number];
 type DesignRow = {
   readonly id: string;
@@ -51,6 +55,11 @@ export function designOptionBriefProblem(brief: DesignOptionBrief): string | nul
   if (!text(brief.title) || !text(brief.envelopeId) || brief.sources.length > 12 || !brief.sources.every(text) ||
       brief.program.length < 1 || brief.program.length > limit) return "Name a brief, its native envelope and up to 24 program spaces.";
   const ids = new Set([brief.envelopeId, SITE_ID]);
+  if ((brief.levelIds?.length ?? 0) > 8) return "Name up to eight native levels for an elevation check.";
+  for (const id of brief.levelIds ?? []) {
+    if (!text(id) || ids.has(id)) return "Name distinct native level IDs that are not program or envelope IDs.";
+    ids.add(id);
+  }
   for (const row of brief.program) {
     if (!text(row.id) || !text(row.label) || ids.has(row.id) || row.minimumArea?.kind !== "area" ||
         !Number.isFinite(row.minimumArea.value) || row.minimumArea.value <= 0 ||
@@ -89,12 +98,12 @@ function shapeOf(el: BimElement, id: string, envelope = false): Shape | null {
 }
 
 export function designOptionSelectedIds(brief: DesignOptionBrief): readonly string[] {
-  return [SITE_ID, brief.envelopeId, ...brief.program.map((row) => row.id)];
+  return [SITE_ID, brief.envelopeId, ...(brief.levelIds ?? []), ...brief.program.map((row) => row.id)];
 }
 
 function briefDigest(brief: DesignOptionBrief): string {
   const { title, sources, envelopeId, program } = brief;
-  return `sha256:${sha256HexOf(canonicalJson({ title, sources, envelopeId,
+  return `sha256:${sha256HexOf(canonicalJson({ title, sources, envelopeId, levelIds: brief.levelIds ?? [],
     program: program.map(({ id, label, minimumArea, priority, retainOutline }) =>
       ({ id, label, minimumArea: { kind: minimumArea.kind, value: minimumArea.value }, priority, retainOutline: retainOutline === true })),
   }))}`;
@@ -106,6 +115,17 @@ export function measureDesignOption(brief: DesignOptionBrief, elements: Snapshot
   if (problem) return { status: "unreviewed", reason: problem };
   const slab = own(elements, brief.envelopeId);
   const site = own(elements, SITE_ID);
+  const levelIds = brief.levelIds ?? [];
+  const levels = levelIds.flatMap((id) => {
+    const level = own(elements, id);
+    return level?.kind === "level" && level.id === id && Number.isFinite(level.elevationMm) ? [level] : [];
+  });
+  const withLevel = (value: Shape | null) => {
+    if (!value || !levelIds.length) return value;
+    if (levels.length !== levelIds.length) return null;
+    const found = resolveLevelRef(levels, value.level);
+    return found.ok ? { ...value, level: found.level.id, levelElevation: measure("length", found.level.elevationMm, "mm") } : null;
+  };
   const crs = site?.kind === "site" ? site.crs : undefined;
   const frame = site?.kind === "site" && site.id === SITE_ID ? canonicalJson({
     basePoint: site.basePoint, shared: site.basePointShared,
@@ -114,12 +134,12 @@ export function measureDesignOption(brief: DesignOptionBrief, elements: Snapshot
     trueNorth: site.trueNorthDeg, workingAngle: site.workingAngleDeg, surveyPoint: site.surveyPoint,
   }) : site === null ? "local_model_frame" : null;
   return { status: "measured", title: brief.title, briefDigest: briefDigest(brief), sources: [...brief.sources], scope: "selected_native_plan_outlines",
-    basis: { envelope: slab ? shapeOf(slab, brief.envelopeId, true) : null, frame },
+    basis: { envelope: slab ? withLevel(shapeOf(slab, brief.envelopeId, true)) : null, frame },
     program: brief.program.map((entry): DesignRow => {
       const row = { id: entry.id, label: entry.label, minimumArea: entry.minimumArea, priority: entry.priority };
       const el = own(elements, entry.id);
       if (el == null) return { ...row, shape: null, status: el === null ? "absent" : "unread" };
-      const footprint = shapeOf(el, entry.id);
+      const footprint = withLevel(shapeOf(el, entry.id));
       if (!footprint) return { ...row, shape: null, status: "unsupported" };
       return { ...row, shape: footprint, status: footprint.area.value >= entry.minimumArea.value ? "met" : "below_target" };
     }) };
@@ -155,4 +175,95 @@ export function compareDesignOption(brief: DesignOptionBrief, baseline: DesignOp
     program.some((row) => row.priority === "required" && row.status !== "met");
   return { status: blocked ? "blocked" as const : unread ? "unreviewed" as const : "compared" as const,
     scope: "selected_native_plan_outlines" as const, briefDigest: digest, frame, envelope, program };
+}
+
+export type DesignOptionPair = { readonly status: "unreviewed"; readonly reason: string } | {
+  readonly status: "laid_out";
+  readonly ratio: number;
+  readonly panels: readonly {
+    readonly decision: "blocked" | "unreviewed" | "compared";
+    readonly outlines: readonly { readonly kind: "envelope" | "held" | "program"; readonly points: readonly Vec2[] }[];
+    readonly summaries: readonly string[];
+  }[];
+};
+
+/** Place two comparable native plan outlines using one bounds, orientation and scale. Coordinates are paper mm. */
+export function layoutDesignOptionPair(
+  brief: DesignOptionBrief, base: DesignOptionEvidence, left: DesignOptionEvidence, right: DesignOptionEvidence,
+): DesignOptionPair {
+  const stop = (reason: string): DesignOptionPair => ({ status: "unreviewed", reason });
+  if (left.status !== "measured" || right.status !== "measured" || !left.basis.envelope || !right.basis.envelope) {
+    return stop("Both options need readable native slab outlines.");
+  }
+  const leftCheck = compareDesignOption(brief, base, left), rightCheck = compareDesignOption(brief, base, right);
+  if (leftCheck.frame !== "retained" || rightCheck.frame !== "retained" || !leftCheck.program || !rightCheck.program) {
+    return stop("Both options need the same brief and native coordinate frame.");
+  }
+  const raw = [left, right].map((e) => {
+    const records = [{ kind: "envelope" as const, shape: e.basis.envelope! }];
+    return [
+      ...records,
+      ...brief.program.flatMap((row, i) => {
+        const reported = e.program[i];
+        return reported?.id === row.id && reported.shape && reported.shape.level === e.basis.envelope?.level
+          ? [{ kind: row.retainOutline ? "held" as const : "program" as const, shape: reported.shape }]
+          : [];
+      }),
+    ];
+  });
+  if (raw.some((rows) => rows.length !== brief.program.length + 1)) return stop("Draw one level at a time with all selected outlines readable.");
+  const coords = raw.flatMap((rows) => rows.flatMap((row) => row.shape.outline));
+  if (coords.length < 6 || coords.length > 2000 || coords.some((p) => !Number.isFinite(p.x) || !Number.isFinite(p.y))) {
+    return stop("Select no more than 2,000 readable plan vertices.");
+  }
+  const x = coords.map((p) => p.x), y = coords.map((p) => p.y);
+  const minX = Math.min(...x), maxY = Math.max(...y);
+  const w = Math.max(...x) - minX, h = maxY - Math.min(...y);
+  if (!(w > 0 && h > 0) || !Number.isFinite(w) || !Number.isFinite(h)) return stop("The native plan extent could not be measured.");
+  const ratio = Math.ceil(Math.max(w / 245, h / 170, 1));
+  const checks = [leftCheck, rightCheck] as const;
+  return { status: "laid_out", ratio, panels: raw.map((rows, i) => ({
+    decision: checks[i]!.status,
+    summaries: checks[i]!.program!.slice(0, 8).map((row) => {
+      const actual = row.area ? `${measureIn(row.area, "m2").toFixed(2)} m²` : "not measured";
+      const delta = row.deltaArea ? `${measureIn(row.deltaArea, "m2").toFixed(2)} m² vs base` : "no delta";
+      return `${row.label} · ${actual} · ${delta} · ${row.status.replaceAll("_", " ")}${row.retained === "not_requested" ? "" : ` · lock ${row.retained}`}`;
+    }),
+    outlines: rows.map(({ kind, shape }) => ({ kind, points: shape.outline.map((p) => ({
+      x: 45 + i * 275 + (p.x - minX) / ratio, y: 120 + (maxY - p.y) / ratio,
+    })) })),
+  })) };
+}
+
+/** Create ordinary native drawing commands for the supplied plan evidence, never authority or branch edits. */
+export function designOptionPairSheetCommands(layout: Extract<DesignOptionPair, { status: "laid_out" }>, spec: {
+  readonly sheetId: string;
+  readonly number: string;
+  readonly titles: readonly [string, string];
+}): readonly Command[] {
+  const { sheetId, titles } = spec;
+  const sheet: Command = { type: "create_sheet", sheetId, number: spec.number, name: "DESIGN OPTIONS — PLAN REVIEW",
+    discipline: "general", group: "General" };
+  const note = (id: string, x: number, y: number, width: number, text: string): Command => ({
+    type: "create_text_note", itemId: `${sheetId}-${id}`, ownerId: sheetId, at: { x, y }, width,
+    textSize: 3, paragraphs: [{ runs: [{ text }] }],
+  });
+  return [
+    sheet,
+    note("key", 45, 50, 520, `SAME-SCALE PLAN REVIEW 1:${layout.ratio}   •   Solid envelope   •   Dashed retained space   •   Thin program space`),
+    note("scope", 45, 68, 520, "Selected outlines only. This sheet does not issue, accept or merge either option."),
+    ...layout.panels.flatMap((panel, i): Command[] => [
+      note(`label-${i}`, 45 + i * 275, 97, 245, `${titles[i]} — ${panel.decision}`),
+      ...panel.outlines.map((row, j): Command => ({
+        type: "add_drawing_item", itemId: `${sheetId}-outline-${i}-${j}`, ownerId: sheetId,
+        shape: "polyline", closed: true, points: [...row.points],
+        lineStyle: { pattern: row.kind === "held" ? "dashed" : "solid", weight: row.kind === "envelope" ? "medium" : "thin" },
+      })),
+      { type: "create_text_note", itemId: `${sheetId}-facts-${i}`, ownerId: sheetId, at: { x: 45 + i * 275, y: 310 }, width: 245,
+        textSize: 2.8, paragraphs: [
+          { runs: [{ text: "Selected areas and retained outlines (first eight)", bold: true }] },
+          ...panel.summaries.map((text) => ({ runs: [{ text }] })),
+        ] },
+    ]),
+  ];
 }

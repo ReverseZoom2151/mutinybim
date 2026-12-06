@@ -795,9 +795,10 @@ export interface DesignOptionBrief {
   readonly title: string;
   readonly sources: readonly string[];
   readonly envelopeId: string;
+  readonly levelIds?: readonly string[];
   readonly program: readonly { readonly id: string; readonly label: string; readonly minimumArea: Measure; readonly priority: "required" | "preferred"; readonly retainOutline?: boolean }[];
 }
-export type DesignOptionShape = { readonly level: string; readonly outline: readonly { readonly x: number; readonly y: number }[]; readonly area: Measure };
+export type DesignOptionShape = { readonly level: string; readonly levelElevation?: Measure; readonly outline: readonly { readonly x: number; readonly y: number }[]; readonly area: Measure };
 export type DesignOptionEvidence = { readonly status: "unreviewed"; readonly reason: string } | {
   readonly status: "measured";
   readonly title: string;

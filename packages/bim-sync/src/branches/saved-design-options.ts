@@ -61,14 +61,15 @@ export async function readSavedDesignOptions(base: Reader, readers: ReadonlyMap<
           return unavailable("The branch did not return the exact saved option history.");
         }
         const after = measureDesignOption(spec.brief, snapshot.elements);
-        return { ...identity, state: "reviewed" as const, saved: display(saved), comparison: compareDesignOption(spec.brief, before, after) };
+        return { ...identity, state: "reviewed" as const, saved: display(saved), outlineEvidence: after,
+          comparison: compareDesignOption(spec.brief, before, after) };
       } catch {
         return unavailable("The branch history could not be read.");
       }
     }));
     if (!exact(base, spec.baseModelId)) return stop("The base connection changed during the review.");
     return { state: "review" as const, scope: "selected_native_plan_outlines" as const, base: display(baseline),
-      briefDigest: before.status === "measured" ? before.briefDigest : null,
+      briefDigest: before.status === "measured" ? before.briefDigest : null, outlineEvidence: before,
       title: spec.brief.title, sources: [...spec.brief.sources], options };
   } catch {
     return stop("The saved option registration or base history could not be read.");
