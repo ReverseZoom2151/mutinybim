@@ -29,6 +29,7 @@ import {
 import { LocalScriptRunner } from "@permitzip/bim-script-runner/local";
 import { readClientMessage, type SyncHub } from "@permitzip/bim-sync";
 import { createEditorDemo, type EditorDemo } from "../../../packages/bim-editor/demo/server";
+import { hostedEditorInputs } from "./editor-inputs";
 import { ApprovalBook, approvalTitle } from "./assistant-approvals";
 import { approveAuthorize, checkAuthorize, errorRedirect, type AssistantAuthOptions } from "./assistant-auth";
 import { createAssistantTools, type AttachModel, type ModelEndpoint } from "./assistant-tools";
@@ -36,8 +37,9 @@ import type { OAuthProviderConfig, WebConfig } from "./config";
 import { DEFAULT_RUNNER_DIR, localScripts, ScriptSandbox, scriptsOff, sealedScripts, type HostedScripts } from "./script-sandbox";
 import { isColorScheme, openDb, type Db, type ModelAccess, type ModelRow, type ShareRole, type UserRow } from "./db";
 import { openSupabaseStore } from "./db-supabase";
+import { createThermalWorkerFetch } from "./thermal-fetch";
 import { esc, formatWhen, setWaitingApprovals, type Flash } from "./ui";
-import { ModelStore, summarize, type StarterKind } from "./models";
+import { DEFAULT_STARTER, ModelStore, isStarterKind, previewOfStarter, summarize } from "./models";
 import { ModelCreator } from "./model-creation";
 import { createModelFileStore } from "./model-file-store";
 import { downloadName } from "./model-files";
@@ -261,7 +263,7 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
     options.editor === false
       ? null
       : createEditorDemo({
-          entry: path.join(APP_DIR, "client/entry.tsx"),
+          ...hostedEditorInputs,
           outDir: process.env.MUTINYBIM_WEB_BUILD ?? path.join(config.dataDir, "editor-build"),
           // The image's sources never change: don't stat every input on each editor request.
           watchSources: process.env.NODE_ENV !== "production",
@@ -976,9 +978,13 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
       if (method === "POST") {
         const form = await readForm(req);
         const name = (form.get("name") ?? "").trim().slice(0, 120);
-        const start: StarterKind = form.get("start") === "sample" ? "sample" : "blank";
+        const start = form.get("start") ?? DEFAULT_STARTER;
         if (!name) {
           const view = await modelsView(user, { kind: "error", text: "Give the model a name." }, 400);
+          return html(res, view.status, view.body);
+        }
+        if (!isStarterKind(start) || !previewOfStarter(start)) {
+          const view = await modelsView(user, { kind: "error", text: "That model starter is not available. Choose one of the starters below." }, 400);
           return html(res, view.status, view.body);
         }
         const key = form.get("creation_key") ?? randomUUID();
@@ -1438,7 +1444,11 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
         const remoteUrl = (process.env.MUTINYBIM_THERMAL_WORKER_URL ?? process.env.THERMAL_WORKER_URL ?? "").trim();
         if (remoteUrl) {
           const apiKey = (process.env.MUTINYBIM_THERMAL_WORKER_API_KEY ?? process.env.THERMAL_WORKER_API_KEY ?? "").trim();
-          const httpSolver = new HttpThermalSolver({ endpoint: remoteUrl, ...(apiKey ? { apiKey } : {}) });
+          const httpSolver = new HttpThermalSolver({
+            endpoint: remoteUrl,
+            ...(apiKey ? { apiKey } : {}),
+            fetchFn: createThermalWorkerFetch(),
+          });
           const solved = await httpSolver.solve({ model: head });
           return json(res, solved.status === "succeeded" ? 200 : 502, {
             ok: solved.status === "succeeded",
