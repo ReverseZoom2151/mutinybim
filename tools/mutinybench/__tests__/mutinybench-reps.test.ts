@@ -2,7 +2,10 @@
  * @jest-environment node
  */
 import type { RunChecks } from "../check";
-import { checkReport } from "../check-run";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { checkReport, checkRunFolder, passKOf } from "../check-run";
 import { parseRunArgs, runKeys, type BenchRequest, type RunOptions } from "../plan";
 import { passK, passKLines, repetitionRecords } from "../reps";
 import type { RunSummary } from "../run-one";
@@ -30,9 +33,9 @@ describe("repetitions", () => {
     );
     expect(report.k).toBe(3);
     expect(report.requests).toEqual([
-      { request_id: "RJ-01", family: "route_join", k: 3, passes: 3, expected: 3, missing: 0, pass_k: true, not_counted: 0 },
-      { request_id: "RJ-02", family: "route_join", k: 3, passes: 2, expected: 3, missing: 0, pass_k: false, not_counted: 0 },
-      { request_id: "QA-01", family: "question", k: 2, passes: 2, expected: 3, missing: 0, pass_k: false, not_counted: 1 },
+      { request_id: "RJ-01", family: "route_join", k: 3, passes: 3, expected: 3, missing: 0, pass_k: true, not_counted: 0, incomplete: 0 },
+      { request_id: "RJ-02", family: "route_join", k: 3, passes: 2, expected: 3, missing: 0, pass_k: false, not_counted: 0, incomplete: 0 },
+      { request_id: "QA-01", family: "question", k: 2, passes: 2, expected: 3, missing: 0, pass_k: false, not_counted: 1, incomplete: 0 },
     ]);
     expect(report.families).toEqual([
       { family: "route_join", requests: 2, runs: 6, passes: 5, pass_k: 1 },
@@ -70,5 +73,64 @@ describe("repetitions", () => {
     const records = repetitionRecords([summary("RJ-02", 2), summary("QA-01", 1), summary("RJ-02", 1)], ["RJ-02", "QA-01"]);
     expect(records.map((r) => `${r.request_id}/${r.rep}`)).toEqual(["RJ-02/1", "RJ-02/2", "QA-01/1"]);
     expect(records[0]).toEqual({ request_id: "RJ-02", rep: 1, attribution: "agent", started_at: "a", ended_at: "b", wall_ms: 5, applied: false, model_changed: false });
+  });
+});
+
+// Required checks (reported and first patched by @5hyycjb77y on #518): a run whose verdict passes while a
+// check its request required is unchecked or missing does not count as a pass, and reopening a run judges it
+// against the ids saved in its own trace, not against a request set given later.
+describe("required checks", () => {
+  const REQUEST = { id: "QA-01", task: "question", model: "empty", setup_script: null,
+    check_positive: [{ on: "reply", any: ["ok"] }, { on: "reply", any: ["done"] }, "a person reads this one"] };
+
+  function folder(start: Record<string, unknown>): { runDir: string; done: () => void } {
+    const runDir = mkdtempSync(path.join(os.tmpdir(), "mutinybench-required-"));
+    const dir = path.join(runDir, "QA-01", "1");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(path.join(dir, "trace.jsonl"), `${JSON.stringify({ type: "run_start", run_id: "r", request_id: "QA-01", rep: 1, request: REQUEST, ...start })}\n`);
+    writeFileSync(path.join(dir, "summary.json"), JSON.stringify({ run_id: "r", request_id: "QA-01", rep: 1, attribution: "agent",
+      request: { model: "empty", setup_script: null }, model: { diff: null }, reply: { text: "ok, done" } }));
+    return { runDir, done: () => rmSync(runDir, { recursive: true, force: true }) };
+  }
+  const requests = new Map([["QA-01", REQUEST as Record<string, unknown>]]);
+
+  test("the runner saves the ids, and a run that answers all of them passes", () => {
+    const { runDir, done } = folder({ required_checks: ["positive[0]", "positive[1]"] });
+    try {
+      const results = checkRunFolder(runDir, { requests: null, requestsLabel: null });
+      expect(results[0]?.verdict).toBe("pass");
+      expect(passKOf(results, requests).requests[0]).toMatchObject({ passes: 1, pass_k: true });
+    } finally { done(); }
+  });
+
+  test("reopening with a set that drops or blurs a required check leaves the run incomplete, not passed", () => {
+    const { runDir, done } = folder({ required_checks: ["positive[0]", "positive[1]"] });
+    try {
+      for (const second of [[], [{ on: "reply", note: "no longer checked" }]]) {
+        const set = [{ ...REQUEST, check_positive: [REQUEST.check_positive[0], ...second] }];
+        const results = checkRunFolder(runDir, { requests: set, requestsLabel: "edited set" });
+        expect(results[0]?.verdict).toBe("pass");
+        const report = passKOf(results, requests, { "QA-01": 1 });
+        expect(report.requests[0]).toMatchObject({ k: 1, passes: 0, pass_k: false, incomplete: 1 });
+        const lines = checkReport(results, { name: "someone", builtin: false }, requests, { "QA-01": 1 }).lines.join("\n");
+        expect(lines).toMatch(/QA-01\/1\tPASS\t.*incomplete, a required check was not checked: positive\[1\] (missing|unchecked)/);
+      }
+    } finally { done(); }
+  });
+
+  test("a trace from before the ids were saved is judged against its own request line", () => {
+    const { runDir, done } = folder({});
+    try {
+      const set = [{ ...REQUEST, check_positive: [REQUEST.check_positive[0]] }];
+      const results = checkRunFolder(runDir, { requests: set, requestsLabel: "edited set" });
+      expect(passKOf(results, requests).requests[0]).toMatchObject({ passes: 0, pass_k: false, incomplete: 1 });
+    } finally { done(); }
+  });
+
+  test("an unchecked required check makes a passing verdict incomplete in pass^k", () => {
+    const required = { ids: ["positive[0]", "positive[1]"], missing: [], unchecked: ["positive[1]"] };
+    const report = passK([{ ...run("QA-01", 1, "pass"), required }, { ...run("QA-01", 2, "pass"), required: { ...required, unchecked: [] } }], () => "question");
+    expect(report.requests[0]).toMatchObject({ k: 2, passes: 1, pass_k: false, incomplete: 1 });
+    expect(passKLines(report).join("\n")).toMatch(/QA-01\t1\/2 passed\tpass\^2 incomplete\t\(1 passed with a required check not checked\)/);
   });
 });

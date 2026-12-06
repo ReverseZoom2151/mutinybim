@@ -210,7 +210,7 @@ One JSON object per line. `t_ms` is milliseconds since the run started.
 
 | `type` | |
 | --- | --- |
-| `run_start` | The run, the agent and the whole request line from the request set. |
+| `run_start` | The run, the agent, the whole request line from the request set, and `required_checks`: the ids of the checks that line declares in a form the checker reads (prose checks are not required). |
 | `model_ready`, `server_ready` | The starting model (id, revision, element count); the server's URL. |
 | `runner_health` | The health check before the agent: `ok`, the preview's `status` (`reported` when the runner started), `ms`, and `message` when it failed. |
 | `agent_start` | The command line as run. |
@@ -293,6 +293,12 @@ By default the checks are the request line the run was started with (the
 trace's first line). `--requests` uses another set's lines by id, for example
 reworded checks on runs made before the rewording.
 
+`checks.json` also says, under `required`, which of the checks the run must
+answer were missing or unchecked. Those ids are the `required_checks` saved in
+the trace when the run started (for an older trace, the ids its own request
+line declares), never the ids of a set given later with `--requests`, so a set
+that drops or blurs a check can't make a run complete.
+
 - `check_positive` / `check_negative`: `final_model` assertions (below);
   `trace` (`must_call_in_order`, `must_not_call`, `script_must_not_contain`,
   `applied_script_must_not_contain`: only scripts whose preview was applied);
@@ -313,7 +319,7 @@ reworded checks on runs made before the rewording.
 **Repetitions.** With `--reps k`, `check` also prints, per request, how many
 of its k runs passed and pass^k (whether all k did), then per family (the
 request's `task`) and in total, and writes them to `pass_k.json` in the run
-folder (`mutinybench.pass_k/1`). The manifest records how many trials were requested for each case. Missing, faulted and unchecked runs do not count as passing, and `pass^k` stays incomplete until all requested trials can be judged. An agent that passes one time in three shows 1/3 and no `pass^3`.
+folder (`mutinybench.pass_k/1`). The manifest records how many trials were requested for each case. Missing, faulted and unchecked runs do not count as passing, and `pass^k` stays incomplete until all requested trials can be judged. A run whose verdict passes while a required check is unchecked or missing is not counted as a pass either: its request shows `incomplete`, with how many runs passed that way. An agent that passes one time in three shows 1/3 and no `pass^3`.
 
 `final_model` assertions are written in a small, explicit language. `check`
 reads it and marks anything else unchecked rather than guessing (`check.ts`,
