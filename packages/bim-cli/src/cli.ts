@@ -52,6 +52,8 @@ export const USAGE = `usage: mutiny <command> [options]   (add --json to any com
                                                 check and preview a script on the model; --apply writes the file
   check <file> [--ruleset ${RULESETS.join("|")}] [--strict] [--max n]
                                                 model checks and the coordination check; exit 1 when something fails
+  utility-boundary-replay <model.json> --selection <file> --boundary <file> --records <file> [--receipt <digest>]
+                                                compare exact documentary utility scope with native endpoints, without granting approval
   export ifc <file> --out <file.ifc> [--name <project name>] [--time <iso>]
   export quantities <file> --sheet <number | id> --schedule <view id> --revision <n>
                                                 --out <file.zip> [--snapshot-sha256 <hash>]
@@ -442,6 +444,28 @@ export async function runMutiny(argv: readonly string[], io: MutinyIo): Promise<
         return await cmdQuery(io, parsed, out);
       case "run":
         return await cmdRun(io, parsed, out);
+      case "utility-boundary-replay": {
+        const [file] = parsed.positional, selection = parsed.named.get("selection"), boundary = parsed.named.get("boundary"),
+          records = parsed.named.get("records"), receipt = parsed.named.get("receipt");
+        const flags = ["selection", "boundary", "records", "receipt"];
+        if (!file || parsed.positional.length !== 1 || !selection || !boundary || !records ||
+            [...parsed.named.keys()].some((flag) => !flags.includes(flag)) || [...parsed.on].some((flag) => flag !== "json")) {
+          throw new UsageError("Use mutiny utility-boundary-replay <model.json> --selection <file> --boundary <file> --records <file> [--receipt <digest>].");
+        }
+        const { replayUtilityBoundary, UtilityBoundaryError } = await import("./utility-boundary-replay");
+        const [model, scope, location, docs] = await Promise.all([readModel(io, file), io.readFileIfExists(selection), io.readFileIfExists(boundary), io.readFileIfExists(records)]);
+        if (!scope || !location || !docs) throw new Refusal("The selected scope, boundary evidence or connection record file is missing.");
+        try {
+          const result = replayUtilityBoundary(model, { selection: scope, boundary: location, records: docs }, receipt);
+          out(result, [`Boundary ${result.boundary.id}, revision ${result.boundary.revision}`, result.boundary.nativeMatches ? "Documented native location and feeder ends match." : "Native location or feeder scope needs review.",
+            result.authorityEvidence ? `Cited status ${result.authorityEvidence.citedStatus.replaceAll("_", " ")} (${result.authorityEvidence.standing.replaceAll("_", " ")}). Issuer identity was not authenticated.` : "No authority record was supplied.",
+            `Local evidence receipt ${result.basisDigest}`].join("\n"));
+          return result.unresolved ? 1 : 0;
+        } catch (error) {
+          if (error instanceof UtilityBoundaryError) throw new Refusal(error.message);
+          throw error;
+        }
+      }
       case "check":
         return await cmdCheck(io, parsed, out);
       case "export":
