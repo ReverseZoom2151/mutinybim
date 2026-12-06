@@ -902,6 +902,11 @@ export interface StyledGanttReview {
   readonly format: "mutiny-styled-gantt-review-v1";
   readonly workbook: { readonly format: "mutiny-styled-gantt-cells-v1"; readonly workbookSha256: string; readonly byteLength: number; readonly sheet: string; readonly sheetPart: string; readonly dateSystem: "1900" | "1904"; readonly scope: { readonly range: string; readonly labelColumn: number; readonly dateRow: number } };
   readonly layout: StyledGanttLayout;
+  readonly cellSources?: Readonly<Record<string, {
+    readonly formulaCache?: "present" | "absent"; readonly firstMerge?: string; readonly firstConditional?: string;
+    readonly conditionalRangeUnknown?: true; readonly cellStyle?: number | "unreadable"; readonly rowStyle?: number; readonly columnStyle?: number;
+    readonly fillIssue?: "missing_style" | "base_style" | "theme" | "indexed" | "automatic" | "tint" | "unsupported_pattern";
+  }>>;
   readonly rows: readonly { readonly row: number; readonly label: string | null; readonly labelCell: string; readonly stageId?: string; readonly periods: readonly GanttCellReview[]; readonly bands: readonly { readonly label: string; readonly rgb: string; readonly confidence: "explicit_fill_and_period" | "explicit_fill_and_confirmed_period"; readonly start: string; readonly endExclusive: string; readonly sourceCells: readonly string[] }[] }[];
 }
 export type ActivityArtifactPin = SourceDocumentPin;

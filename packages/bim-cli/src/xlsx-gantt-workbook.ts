@@ -257,32 +257,38 @@ function part(rel: Relationship, from: string): string {
 }
 
 const int = (text: string | undefined): number | undefined => text !== undefined && /^\d{1,8}$/.test(text) ? Number(text) : undefined;
+type CellSource = NonNullable<StyledGanttEvidence["cellSources"]>[string];
+type StyleFact = { readonly fill: GanttCellFill; readonly issue?: CellSource["fillIssue"] };
 
-function stylesOf(source: string | null): (style: number) => GanttCellFill {
-  if (!source) return (style) => style ? { kind: "unsupported", style } : { kind: "unfilled" };
+function stylesOf(source: string | null): (style: number) => StyleFact {
+  const missing = (style: number): StyleFact => ({ fill: { kind: "unsupported", style }, issue: "missing_style" });
+  if (!source) return (style) => style ? missing(style) : { fill: { kind: "unfilled" } };
   const root = spreadsheet(xml(source), "styleSheet");
   const fills = kids(child(root, "fills"), "fill");
   const masters = kids(child(root, "cellStyleXfs"), "xf");
-  const formats = kids(child(root, "cellXfs"), "xf").map((xf, style): GanttCellFill => {
+  const formats = kids(child(root, "cellXfs"), "xf").map((xf, style): StyleFact => {
     const direct = int(attr(xf, "fillId"));
     const baseId = int(attr(xf, "xfId"));
     const base = baseId === undefined ? undefined : int(attr(masters[baseId], "fillId"));
     const applies = attr(xf, "applyFill");
-    if ((applies === "0" || applies === "false") && (direct || base)) return { kind: "inherited", style };
-    if ((direct === undefined || direct === 0) && base) return { kind: "inherited", style };
+    if (((applies === "0" || applies === "false") && (direct || base)) || ((direct === undefined || direct === 0) && base)) {
+      return { fill: { kind: "inherited", style }, issue: "base_style" };
+    }
     const fill = fills[direct ?? 0];
     const pattern = child(fill, "patternFill");
     const patternType = attr(pattern, "patternType");
-    if (patternType === "none" || (!patternType && !direct && !child(fill, "gradientFill"))) return { kind: "unfilled" };
+    if (patternType === "none" || (!patternType && !direct && !child(fill, "gradientFill"))) return { fill: { kind: "unfilled" } };
     const color = child(pattern, "fgColor");
     const argb = attr(color, "rgb")?.toUpperCase();
     const tint = attr(color, "tint");
     // Both Excel's opaque colors and Openpyxl's default alpha for cell styles carry explicit RGB.
     if (patternType === "solid" && argb && /^(?:00|FF)[\dA-F]{6}$/.test(argb) && (tint === undefined || /^[+-]?0(?:\.0+)?$/.test(tint))
-      && ["theme", "indexed", "auto"].every((key) => attr(color, key) === undefined)) return { kind: "solid", rgb: argb.slice(2), argb, style };
-    return { kind: "unsupported", style };
+      && ["theme", "indexed", "auto"].every((key) => attr(color, key) === undefined)) return { fill: { kind: "solid", rgb: argb.slice(2), argb, style } };
+    const issue = !fill ? "missing_style" : attr(color, "theme") !== undefined ? "theme" : attr(color, "indexed") !== undefined ? "indexed"
+      : attr(color, "auto") !== undefined ? "automatic" : tint !== undefined && !/^[+-]?0(?:\.0+)?$/.test(tint) ? "tint" : "unsupported_pattern";
+    return { fill: { kind: "unsupported", style }, issue };
   });
-  return (style) => formats[style] ?? { kind: "unsupported", style };
+  return (style) => formats[style] ?? missing(style);
 }
 
 function stringOf(row: XmlNode): string {
@@ -309,26 +315,33 @@ function valueOf(cell: XmlNode, shared: readonly string[]): GanttCellValue {
 }
 
 type Bound = NonNullable<ReturnType<typeof ganttRangeBounds>>;
+function cite(range: Bound): string {
+  const first = ganttCellAddress(range.firstColumn, range.firstRow);
+  const last = ganttCellAddress(range.lastColumn, range.lastRow);
+  return first === last ? first : `${first}:${last}`;
+}
 function includes(range: Bound, c: number, r: number): boolean {
   return c >= range.firstColumn && c <= range.lastColumn && r >= range.firstRow && r <= range.lastRow;
 }
 
-function conditionalRanges(root: XmlNode): readonly Bound[] | null {
+function conditionalRanges(root: XmlNode): { readonly ranges: readonly Bound[]; readonly unknown: boolean } {
   const result: Bound[] = [];
   const pending = [root];
+  let unknown = false;
   for (let i = 0; i < pending.length; i++) {
     const node = pending[i]!;
     for (const child of node.children) pending.push(child);
     if (node.name !== "conditionalFormatting") continue;
     const ref = attr(node, "sqref") ?? node.children.find((c) => c.name === "sqref")?.text;
-    if (!ref?.trim()) return null;
+    if (!ref?.trim()) { unknown = true; continue; }
     for (const range of ref.trim().split(/\s+/)) {
       const bounds = ganttRangeBounds(range);
-      if (!bounds || result.length >= 1024) return null;
+      if (result.length >= 1024) return { ranges: result, unknown: true };
+      if (!bounds) { unknown = true; continue; }
       result.push(bounds);
     }
   }
-  return result;
+  return { ranges: result, unknown };
 }
 
 /** Read the selected worksheet directly from pinned XLSX bytes. No formula evaluation, writes or link fetches. */
@@ -362,13 +375,17 @@ export function readXlsxGanttEvidence(bytes: Uint8Array, layout: StyledGanttLayo
   const { dateRow } = layout;
   const { firstColumn, lastColumn, firstRow, lastRow, labelColumn } = selected;
   const present = new Map<string, XmlNode>();
-  const styledRows = new Set<number>();
-  const styledColumns = new Set<number>();
+  const styledRows = new Map<number, number>();
+  const styledColumns = new Map<number, number>();
   for (const row of kids(child(sheet, "cols"), "col")) {
-    if (!int(attr(row, "style"))) continue;
+    const style = int(attr(row, "style"));
+    if (!style) continue;
     const min = int(attr(row, "min")), max = int(attr(row, "max"));
     if (!min || !max || min > max || max > 16_384) throw new Error("The XLSX column styling range is invalid.");
-    for (let i = Math.max(min, firstColumn); i <= Math.min(max, lastColumn); i++) styledColumns.add(i);
+    for (let i = Math.max(min, firstColumn); i <= Math.min(max, lastColumn); i++) {
+      if (!styledColumns.has(i)) styledColumns.set(i, style);
+    }
+    if (labelColumn >= min && labelColumn <= max && !styledColumns.has(labelColumn)) styledColumns.set(labelColumn, style);
   }
   const seenRows = new Set<number>();
   for (const row of kids(child(sheet, "sheetData"), "row")) {
@@ -376,7 +393,8 @@ export function readXlsxGanttEvidence(bytes: Uint8Array, layout: StyledGanttLayo
     if (!rowIndex || rowIndex > 1_048_576 || seenRows.has(rowIndex)) throw new Error("An XLSX row has an invalid, repeated or implicit reference.");
     seenRows.add(rowIndex);
     if (rowIndex !== dateRow && (rowIndex < firstRow || rowIndex > lastRow)) continue;
-    if (int(attr(row, "s"))) styledRows.add(rowIndex);
+    const style = int(attr(row, "s"));
+    if (style) styledRows.set(rowIndex, style);
     for (const cell of kids(row, "c")) {
       const p = ganttCellPosition(attr(cell, "r") ?? "");
       if (!p || p.row !== rowIndex) throw new Error("An XLSX cell in the selected rows has an invalid or implicit reference.");
@@ -388,17 +406,30 @@ export function readXlsxGanttEvidence(bytes: Uint8Array, layout: StyledGanttLayo
   }
 
   const cells: Record<string, { readonly value: GanttCellValue; readonly fill: GanttCellFill }> = {};
+  const cellSources: Record<string, CellSource> = {};
   function record(c: number, r: number) {
     const name = ganttCellAddress(c, r);
     const cell = present.get(name);
     const s = attr(cell, "s");
     const style = int(s);
     const value = cell ? valueOf(cell, shared) : { kind: "blank" as const };
-    const fill: GanttCellFill = merges.some((range) => includes(range!, c, r)) ? { kind: "merged" }
-      : cf === null || cf.some((range) => includes(range, c, r)) ? { kind: "conditional" }
-      : s !== undefined ? style === undefined ? { kind: "unsupported" } : fillOf(style)
-      : styledRows.has(r) || styledColumns.has(c) ? { kind: "inherited" } : { kind: "unfilled" };
+    const merge = merges.find((range) => includes(range!, c, r));
+    const conditional = cf.ranges.find((range) => includes(range, c, r));
+    const rowStyle = styledRows.get(r), columnStyle = styledColumns.get(c);
+    const direct = style === undefined ? undefined : fillOf(style);
+    const fill: GanttCellFill = merge ? { kind: "merged" } : cf.unknown || conditional ? { kind: "conditional" }
+      : s !== undefined ? direct?.fill ?? { kind: "unsupported" }
+      : rowStyle || columnStyle ? { kind: "inherited" } : { kind: "unfilled" };
     cells[name] = { value, fill };
+    const source: CellSource = {
+      ...(value.kind === "formula" ? { formulaCache: child(cell, "v")?.text.trim() ? "present" : "absent" } : {}),
+      ...(merge ? { firstMerge: cite(merge) } : {}), ...(conditional ? { firstConditional: cite(conditional) } : {}),
+      ...(cf.unknown ? { conditionalRangeUnknown: true } : {}),
+      ...(s !== undefined ? { cellStyle: style ?? "unreadable" } : {}),
+      ...(rowStyle ? { rowStyle } : {}), ...(columnStyle ? { columnStyle } : {}),
+      ...(direct?.issue ? { fillIssue: direct.issue } : {}),
+    };
+    if (Object.keys(source).length) cellSources[name] = source;
   }
   for (let c = firstColumn; c <= lastColumn; c++) record(c, dateRow);
   for (let r = firstRow; r <= lastRow; r++) {
@@ -408,5 +439,6 @@ export function readXlsxGanttEvidence(bytes: Uint8Array, layout: StyledGanttLayo
   const date1904 = attr(child(workbook, "workbookPr"), "date1904");
   if (date1904 !== undefined && !["0", "1", "true", "false"].includes(date1904)) throw new Error("The XLSX date system is invalid.");
   return { format: "mutiny-styled-gantt-cells-v1", workbookSha256: `sha256:${createHash("sha256").update(bytes).digest("hex")}`, byteLength: bytes.length,
-    sheet: layout.sheet, sheetPart, dateSystem: date1904 === "1" || date1904 === "true" ? "1904" : "1900", scope: selected.scope, cells };
+    sheet: layout.sheet, sheetPart, dateSystem: date1904 === "1" || date1904 === "true" ? "1904" : "1900", scope: selected.scope, cells,
+    ...(Object.keys(cellSources).length ? { cellSources } : {}) };
 }

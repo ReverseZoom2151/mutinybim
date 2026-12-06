@@ -7,6 +7,15 @@ label column, header row, weekly or monthly periods, and the fill legend.
 
 A formula header (even if it has a cached result) and a merged header do not
 provide independently readable dates. Their timeline bars remain unknown.
+Look up a header, label or timeline address in **cellSources** to see why it
+needs review. The report retains whether a formula cache was present, the
+first matching merged and conditional ranges, and the declared cell, row and
+column style indices. The top-left cell of a cited merged range is its anchor,
+not a value copied to other cells. An unreadable conditional range is flagged
+even where no readable range can be cited. Theme, indexed, automatic, tinted
+and inherited fills are not converted into guessed legend colors. The report
+does not contain formula text or cached results.
+
 After a reviewer checks the missing dates, add this optional **confirmedDates**
 object to the layout JSON. Replace the illustrative digest with the exact
 **workbookSha256** in the initial report. Use the same sheet and period.

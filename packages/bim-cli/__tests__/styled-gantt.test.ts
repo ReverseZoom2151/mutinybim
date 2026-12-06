@@ -94,6 +94,10 @@ test("monthly native cell fills yield separate planned bands with exact workbook
   expect(review.rows[0]!.periods.filter((c) => c.confidence === "unknown").map(({ cell, reason }) => [cell, reason])).toEqual([["D5", "unfilled"], ["G5", "unsupported_fill"], ["H5", "unknown_color"]]);
   expect(review.rows[1]).toMatchObject({ label: "Cutover", bands: [{ sourceCells: ["H6"] }] });
   expect(review.rows[1]!.periods.slice(0, 3)).toMatchObject([{ reason: "inherited_fill" }, { reason: "inherited_fill" }, { reason: "unsupported_fill" }]);
+  expect(review.cellSources).toMatchObject({
+    G5: { cellStyle: 3, fillIssue: "theme" }, B6: { rowStyle: 1 }, C6: { cellStyle: 6, rowStyle: 1, fillIssue: "base_style" },
+    D6: { cellStyle: 5, rowStyle: 1, fillIssue: "tint" },
+  });
 });
 
 test("weekly 1904 serials cross New Year and merged or conditional cells stay unknown", () => {
@@ -113,6 +117,40 @@ test("a formula cache, the Excel phantom day and an inconsistent weekly axis do 
   const review = reviewStyledGantt(readXlsxGanttEvidence(bytes, weeks), weeks);
   expect(review.rows[0]!.bands).toEqual([]);
   expect(review.rows[0]!.periods).toMatchObject(["unsupported_date", "unsupported_date", "conflicting_date", "conflicting_date"].map((reason) => ({ confidence: "unknown", reason: "unknown_period", period: { reason } })));
+});
+
+test("retains independent workbook citations without exposing formulas or using their cached results", () => {
+  const bytes = workbook(`<row r="2">${inline("B2", "2026-01-05")}<c r="C2"><f>INTERNAL_EXPRESSION()</f><v>46034</v></c><c r="D2"><f t="shared" si="2"/><v/></c>${inline("E2", "2026-01-26")}</row>
+    <row r="5">${inline("A5", "Merged label")}${fill("B5")}${fill("C5", 3)}${fill("D5")}${fill("E5")}</row>`, {
+    extraSheetXml: '<cols><col min="4" max="4" style="2"/></cols><mergeCells><mergeCell ref="A5:A6"/><mergeCell ref="C5:C6"/></mergeCells><conditionalFormatting sqref="$C$5:D6"/>',
+  });
+  const evidence = readXlsxGanttEvidence(bytes, weeks);
+  const review = documents.reviewStyledGantt(JSON.parse(JSON.stringify(evidence)), weeks);
+  expect(review).toEqual(reviewStyledGantt(evidence, weeks));
+  expect(review.cellSources).toMatchObject({
+    C2: { formulaCache: "present" }, D2: { formulaCache: "absent", columnStyle: 2 },
+    A5: { firstMerge: "A5:A6" }, C5: { firstMerge: "C5:C6", firstConditional: "C5:D6", cellStyle: 3, fillIssue: "theme" },
+    D5: { firstConditional: "C5:D6", cellStyle: 1, columnStyle: 2 },
+  });
+  expect(review.rows[0]).toMatchObject({ label: null, bands: [{ sourceCells: ["B5"] }, { sourceCells: ["E5"] }] });
+  expect(review.rows[0]!.periods[1]!.period).toMatchObject({ status: "unknown", reason: "unsupported_date" });
+  expect(JSON.stringify({ evidence, review })).not.toMatch(/INTERNAL_EXPRESSION|46034/);
+  expect(() => documents.reviewStyledGantt({ ...evidence, cellSources: { C5: { firstMerge: "A5:A6" } } }, weeks)).toThrow("invalid cell source");
+  expect(() => documents.reviewStyledGantt({ ...evidence, cellSources: { B2: { formulaCache: "present" } } }, weeks)).toThrow("invalid cell source");
+  const replay = documents.reviewStyledGantt({ ...evidence, cellSources: { C2: { formulaCache: "present", formula: "UNRETAINED" } } }, weeks);
+  expect(replay.cellSources).toEqual({ C2: { formulaCache: "present" } });
+});
+
+test("an unreadable conditional range stays uncertain without erasing a readable adjacent citation", () => {
+  const evidence = readXlsxGanttEvidence(monthFixture({
+    extraSheetXml: '<conditionalFormatting sqref="D5:E5 INVALID"/><conditionalFormatting sqref="H6"/>',
+  }), monthly);
+  const review = reviewStyledGantt(evidence, monthly);
+  expect(review.rows.flatMap((row) => row.bands)).toEqual([]);
+  expect(review.cellSources).toMatchObject({
+    B5: { conditionalRangeUnknown: true }, D5: { conditionalRangeUnknown: true, firstConditional: "D5:E5" },
+    H6: { conditionalRangeUnknown: true, firstConditional: "H6" },
+  });
 });
 
 test("rejects unverifiable package parts and ambiguous review inputs without opening outside the archive", () => {

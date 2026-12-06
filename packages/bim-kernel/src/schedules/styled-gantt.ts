@@ -29,6 +29,18 @@ export interface StyledGanttLayout {
 export type GanttCellValue = { readonly kind: "text" | "date" | "number"; readonly raw: string } | { readonly kind: "formula" | "unknown" | "blank" };
 export type GanttCellFill = { readonly kind: "solid"; readonly rgb: string; readonly argb: string; readonly style: number } | { readonly kind: "unfilled" } | { readonly kind: "unsupported" | "inherited" | "conditional" | "merged"; readonly style?: number };
 
+export interface GanttCellSource {
+  /** Presence only. Neither formula text nor its cached result is retained. */
+  readonly formulaCache?: "present" | "absent";
+  readonly firstMerge?: string;
+  readonly firstConditional?: string;
+  readonly conditionalRangeUnknown?: true;
+  readonly cellStyle?: number | "unreadable";
+  readonly rowStyle?: number;
+  readonly columnStyle?: number;
+  readonly fillIssue?: "missing_style" | "base_style" | "theme" | "indexed" | "automatic" | "tint" | "unsupported_pattern";
+}
+
 /** Host-read OOXML evidence. Scripts receive only this plain value, never a filename or archive reader. */
 export interface StyledGanttEvidence {
   readonly format: "mutiny-styled-gantt-cells-v1";
@@ -39,6 +51,7 @@ export interface StyledGanttEvidence {
   readonly dateSystem: "1900" | "1904";
   readonly scope: { readonly range: string; readonly labelColumn: number; readonly dateRow: number };
   readonly cells: Readonly<Record<string, { readonly value: GanttCellValue; readonly fill: GanttCellFill }>>;
+  readonly cellSources?: Readonly<Record<string, GanttCellSource>>;
 }
 
 type DatePeriod = { readonly start: string; readonly endExclusive: string };
@@ -62,8 +75,9 @@ export interface GanttBand extends DatePeriod {
 
 export interface StyledGanttReview {
   readonly format: "mutiny-styled-gantt-review-v1";
-  readonly workbook: Omit<StyledGanttEvidence, "cells">;
+  readonly workbook: Omit<StyledGanttEvidence, "cells" | "cellSources">;
   readonly layout: StyledGanttLayout;
+  readonly cellSources?: StyledGanttEvidence["cellSources"];
   readonly rows: readonly { readonly row: number; readonly label: string | null; readonly labelCell: string; readonly stageId?: string; readonly periods: readonly GanttCellReview[]; readonly bands: readonly GanttBand[] }[];
 }
 
@@ -73,6 +87,53 @@ const MAX_EXCEL_COL = 16_384;
 const MAX_CELLS = 25_000;
 const blank = { value: { kind: "blank" }, fill: { kind: "unfilled" } } as const;
 const object = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
+
+function canonicalRange(range: NonNullable<ReturnType<typeof ganttRangeBounds>>): string {
+  const first = ganttCellAddress(range.firstColumn, range.firstRow);
+  const last = ganttCellAddress(range.lastColumn, range.lastRow);
+  return first === last ? first : `${first}:${last}`;
+}
+
+function readCellSources(raw: unknown, cells: StyledGanttEvidence["cells"]): StyledGanttEvidence["cellSources"] {
+  if (raw === undefined) return undefined;
+  if (!object(raw)) throw new Error("Workbook cell sources must be an object.");
+  const entries = Object.entries(raw);
+  if (entries.length > Object.keys(cells).length) throw new Error("Workbook cell sources must match retained cells.");
+  const sources: Record<string, GanttCellSource> = {};
+  const issues = new Set(["missing_style", "base_style", "theme", "indexed", "automatic", "tint", "unsupported_pattern"]);
+  const style = (value: unknown): value is number => typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 99_999_999;
+  for (const [address, entry] of entries) {
+    const position = ganttCellPosition(address);
+    if (!position || !Object.hasOwn(cells, address) || !object(entry)) throw new Error("Workbook cell sources must match retained cells.");
+    const { formulaCache, firstMerge, firstConditional, conditionalRangeUnknown, cellStyle, rowStyle, columnStyle, fillIssue } = entry;
+    const validRange = (value: unknown) => {
+      if (value === undefined) return true;
+      const bounds = typeof value === "string" && value.length <= 24 ? ganttRangeBounds(value) : null;
+      return bounds && value === canonicalRange(bounds) && position.column >= bounds.firstColumn && position.column <= bounds.lastColumn
+        && position.row >= bounds.firstRow && position.row <= bounds.lastRow;
+    };
+    if ((formulaCache !== undefined && ((formulaCache !== "present" && formulaCache !== "absent") || cells[address]?.value.kind !== "formula"))
+      || !validRange(firstMerge) || !validRange(firstConditional)
+      || (conditionalRangeUnknown !== undefined && conditionalRangeUnknown !== true)
+      || (cellStyle !== undefined && cellStyle !== "unreadable" && !style(cellStyle))
+      || (rowStyle !== undefined && !style(rowStyle)) || (columnStyle !== undefined && !style(columnStyle))
+      || (fillIssue !== undefined && (typeof fillIssue !== "string" || !issues.has(fillIssue)))) {
+      throw new Error(`Evidence for ${address} has an invalid cell source.`);
+    }
+    // Whitelist facts on replay. Never forward a formula, cache value, or arbitrary XML.
+    sources[address] = {
+      ...(formulaCache === undefined ? {} : { formulaCache }),
+      ...(firstMerge === undefined ? {} : { firstMerge: firstMerge as string }),
+      ...(firstConditional === undefined ? {} : { firstConditional: firstConditional as string }),
+      ...(conditionalRangeUnknown === undefined ? {} : { conditionalRangeUnknown }),
+      ...(cellStyle === undefined ? {} : { cellStyle }),
+      ...(rowStyle === undefined ? {} : { rowStyle }),
+      ...(columnStyle === undefined ? {} : { columnStyle }),
+      ...(fillIssue === undefined ? {} : { fillIssue: fillIssue as GanttCellSource["fillIssue"] }),
+    };
+  }
+  return sources;
+}
 
 /** Decode the same explicit JSON layout at both the file and script boundaries. */
 export function readStyledGanttLayout(value: unknown): StyledGanttLayout {
@@ -143,7 +204,8 @@ export function readStyledGanttCells(data: unknown): StyledGanttEvidence {
     cells[address] = { value: read, fill: color };
   }
   const { workbookSha256, byteLength, sheet, sheetPart, dateSystem, scope } = data;
-  return { format: "mutiny-styled-gantt-cells-v1", workbookSha256, byteLength, sheet, sheetPart, dateSystem, scope: { range: scope.range as string, labelColumn: scope.labelColumn as number, dateRow: scope.dateRow as number }, cells };
+  const cellSources = readCellSources(data.cellSources, cells);
+  return { format: "mutiny-styled-gantt-cells-v1", workbookSha256, byteLength, sheet, sheetPart, dateSystem, scope: { range: scope.range as string, labelColumn: scope.labelColumn as number, dateRow: scope.dateRow as number }, cells, ...(cellSources ? { cellSources } : {}) };
 }
 
 export function ganttCellAddress(column: number, row: number): string {
@@ -287,7 +349,8 @@ export function reviewStyledGantt(evidence: StyledGanttEvidence, layout: StyledG
   const rows = [];
   for (let row = firstRow; row <= lastRow; row++) {
     const labelCell = ganttCellAddress(labelColumn, row);
-    const value = evidence.cells[labelCell]?.value;
+    const labelEvidence = evidence.cells[labelCell];
+    const value = labelEvidence?.fill.kind === "merged" ? undefined : labelEvidence?.value;
     const label = value?.kind === "text" || value?.kind === "number" ? value.raw.trim() || null : null;
     const periods: GanttCellReview[] = [];
     const bands: { -readonly [K in keyof GanttBand]: K extends "sourceCells" ? string[] : GanttBand[K] }[] = [];
@@ -313,6 +376,7 @@ export function reviewStyledGantt(evidence: StyledGanttEvidence, layout: StyledG
     const stageId = layout.stageByRow?.[String(row)];
     rows.push({ row, label, labelCell, ...(stageId ? { stageId } : {}), periods, bands });
   }
-  const { cells: _cells, ...workbook } = evidence;
-  return { format: "mutiny-styled-gantt-review-v1", workbook, layout: { ...layout, ...(confirmedDates ? { confirmedDates } : {}), legend: [...legend].map(([rgb, label]) => ({ rgb, label })) }, rows };
+  const { cells: _cells, cellSources, ...workbook } = evidence;
+  return { format: "mutiny-styled-gantt-review-v1", workbook, layout: { ...layout, ...(confirmedDates ? { confirmedDates } : {}), legend: [...legend].map(([rgb, label]) => ({ rgb, label })) }, rows,
+    ...(cellSources ? { cellSources } : {}) };
 }
