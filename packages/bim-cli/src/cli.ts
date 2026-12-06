@@ -56,6 +56,8 @@ export const USAGE = `usage: mutiny <command> [options]   (add --json to any com
   export quantities <file> --sheet <number | id> --schedule <view id> --revision <n>
                                                 --out <file.zip> [--snapshot-sha256 <hash>]
   render sheet <number | id> --model <file> --out <file.svg | .png | .pdf> [--dpi n]
+  assembly-evidence-review <model.json> --selection <file> --requirements <file> --listings <file> --installation <file> [--receipt <digest>]
+                                                compare exact documented fire assembly evidence without certifying a design
   schedule gantt <file.xlsx> --layout <file.json> [--out <review.json>] [--evidence <cells.json>] [--json]
                                                 read styled planned bands and cite their workbook cells, without editing a model
   mcp <file> [mutinybim-mcp options: --http --port --approve --read-only --no-scripts --packs]
@@ -444,6 +446,28 @@ export async function runMutiny(argv: readonly string[], io: MutinyIo): Promise<
         return await cmdRun(io, parsed, out);
       case "check":
         return await cmdCheck(io, parsed, out);
+      case "assembly-evidence-review": {
+        const [file] = parsed.positional, selection = parsed.named.get("selection"), requirements = parsed.named.get("requirements"),
+          listings = parsed.named.get("listings"), installation = parsed.named.get("installation"), receipt = parsed.named.get("receipt");
+        const flags = ["selection", "requirements", "listings", "installation", "receipt"];
+        if (!file || parsed.positional.length !== 1 || !selection || !requirements || !listings || !installation ||
+            [...parsed.named.keys()].some((flag) => !flags.includes(flag)) || [...parsed.on].some((flag) => flag !== "json")) {
+          throw new UsageError("Use mutiny assembly-evidence-review <model.json> --selection <file> --requirements <file> --listings <file> --installation <file> [--receipt <digest>].");
+        }
+        const { inspectAssemblyEvidence, AssemblyEvidenceError } = await import("./assembly-evidence-review");
+        const [model, scope, required, tested, current] = await Promise.all([readModel(io, file), io.readFileIfExists(selection),
+          io.readFileIfExists(requirements), io.readFileIfExists(listings), io.readFileIfExists(installation)]);
+        if (!scope || !required || !tested || !current) throw new Refusal("The selection, requirements, tested listing or documented installation file is missing.");
+        try {
+          const result = inspectAssemblyEvidence(model, { selection: scope, requirements: required, listings: tested, installation: current }, receipt);
+          out(result, [`Documented evidence review. No design has been certified.`, ...result.rows.map(({ id, state, issues }) =>
+            `${id} ${state.replaceAll("_", " ")}${issues.length ? ` (${issues.join(", ")})` : ""}`), `Local basis receipt ${result.basisDigest}`].join("\n"));
+          return result.rows.some(({ state }) => state === "unverified") ? 1 : 0;
+        } catch (error) {
+          if (error instanceof AssemblyEvidenceError) throw new Refusal(error.message);
+          throw error;
+        }
+      }
       case "export":
         return await cmdExport(io, parsed, out);
       case "render":
