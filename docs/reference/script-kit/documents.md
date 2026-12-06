@@ -32,7 +32,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`documents.takeoffSchedule`](#documentstakeoffschedule): Creates the standard takeoff schedule and returns its view id.
 - [`documents.recordReferenceMeasurement`](#documentsrecordreferencemeasurement): Records source points from a calibrated PDF as pending evidence.
 - [`documents.recordCrossPageReferenceArea`](#documentsrecordcrosspagereferencearea): Combines two accepted single-page areas on distinct pages of one pinned PDF revision.
-- [`documents.reviewRegisteredPdfDuplicates`](#documentsreviewregisteredpdfduplicates): Check two pinned, accepted areas or count picks against the saved placements and two shared controls.
+- [`documents.reviewRegisteredPdfDuplicates`](#documentsreviewregisteredpdfduplicates): Check two pinned, accepted areas, count picks, or lengths against the saved placements and two shared controls.
 - [`documents.recordCrossSourceReferenceArea`](#documentsrecordcrosssourcereferencearea): Combine accepted areas on two to twelve pinned PDF pages.
 - [`documents.reviewReferenceMeasurement`](#documentsreviewreferencemeasurement): Accept, omit, or reopen a reference PDF measurement with a reason.
 - [`documents.tag`](#documentstag): A tag on one element in a plan view (its mark, size or the right text for its kind), with a leader, optional segment attachment fraction (`anchorT`) / `anchorPoint` avoiding inline codes, and optional `showDetailRef` (`SEE DETAIL X/P-501`); returns the tag's id.
@@ -870,7 +870,7 @@ export default defineScript({
 
 ## documents.reviewRegisteredPdfDuplicates
 
-Check two pinned, accepted areas or count picks against the saved placements and two shared controls. A geometric match is advisory and never combines quantities or edits either source.
+Check two pinned, accepted areas, count picks, or lengths against the saved placements and two shared controls. Crossings alone do not share a length. A geometric match is advisory and never combines quantities or edits either source.
 
 ```ts
 reviewRegisteredPdfDuplicates(ctx: ScriptContext, input: RegisteredPdfDuplicateInput): RegisteredPdfDuplicateReview
@@ -885,6 +885,7 @@ Topics: PDF, duplicate scope, overlap, count, registered revisions
 import { defineScript, documents, type RegisteredPdfDuplicateInput } from "@permitzip/bim-script";
 
 // Replace both IDs and independently reopened observations with your retained reviewer inputs.
+// The two saved rows must be like-for-like: areas, count picks, or polyline lengths.
 const input: RegisteredPdfDuplicateInput = {
   rows: [
     { underlayId: "demo-floor-a", measurementId: "outline", observedDigest: "sha256:" + "3".repeat(64), observedPageSize: { x: 100, y: 80 } },

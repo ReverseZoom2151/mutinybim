@@ -9,8 +9,11 @@ not move pages to make them agree.
 The pair can include different files or separately retained revisions of
 the same file. Each retains its identity in the receipt. An identical
 count pick or overlap between occupied area outlines is only a possible
-duplicate. Holes, touching boundaries and merely nearby picks are not
-filled overlap or coincident picks. Wrong bindings, unsupported geometry
+duplicate. A positive shared collinear span can also flag two length traces,
+including reversed or differently segmented traces. A point crossing,
+endpoint touch, or nearby parallel trace is not a shared length. Holes,
+touching boundaries and merely nearby picks are not filled overlap or
+coincident picks. Wrong bindings, unsupported geometry
 and failed registration are not checked.
 
 This report never adds, subtracts or combines quantities. It does not

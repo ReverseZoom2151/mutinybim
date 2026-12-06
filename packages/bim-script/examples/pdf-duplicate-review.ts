@@ -2,6 +2,7 @@
 import { defineScript, documents, type RegisteredPdfDuplicateInput } from "@permitzip/bim-script";
 
 // Replace both IDs and independently reopened observations with your retained reviewer inputs.
+// The two saved rows must be like-for-like: areas, count picks, or polyline lengths.
 const input: RegisteredPdfDuplicateInput = {
   rows: [
     { underlayId: "demo-floor-a", measurementId: "outline", observedDigest: "sha256:" + "3".repeat(64), observedPageSize: { x: 100, y: 80 } },
