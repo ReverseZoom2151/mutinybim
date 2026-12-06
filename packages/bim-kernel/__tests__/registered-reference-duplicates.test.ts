@@ -31,7 +31,12 @@ function fixture(revision = false, twoLevels = false): ModelState {
     add("outline", "area", box(0, 0, 40, 40), i ? undefined : box(10, 10, 20, 20));
     add("same-pick", "count", i ? [p(10, 20)] : [p(25, 10)]);
     add("line", "length", [p(2, 2), p(12, 12)]);
+    if (!i) add("baseline", "length", [p(22, 10), p(30, 10), p(35, 10)]);
     if (i) {
+      add("reversed-span", "length", [p(25, 20), p(12, 20), p(8, 20)]);
+      add("crossing", "length", [p(14, 14), p(14, 28)]);
+      add("end-touch", "length", [p(30, 20), p(36, 20)]);
+      add("nearby-parallel", "length", [p(12, 20.0004), p(25, 20.0004)]);
       add("only-within-deduction", "area", box(2, 22, 10, 10));
       add("edge-touch", "area", box(40, 0, 10, 10));
       add("moved-pick", "count", [p(10.01, 20)]);
@@ -72,8 +77,19 @@ test("wrong pins, extent, placement or frame never give the clear result", () =>
   expect(reviewRegisteredPdfDuplicates(fixture(false, true), distinct)).toMatchObject({ status: "not_checked", reason: "registration_failed" });
   expect(reviewRegisteredPdfDuplicates(m, { ...distinct, registration: { ...reg, modelAnchors: [p(2_507, 1_000), p(3_000, 1_500)] } }))
     .toMatchObject({ status: "not_checked", reason: "registration_failed" });
-  expect(reviewRegisteredPdfDuplicates(m, input("line", "line"))).toMatchObject({ status: "not_checked", reason: "unsupported" });
+  expect(reviewRegisteredPdfDuplicates(m, input("line", "outline"))).toMatchObject({ status: "not_checked", reason: "unsupported" });
   expect(reviewRegisteredPdfDuplicates(m, input("missing", "outline"))).toMatchObject({ status: "not_checked", reason: "missing" });
   const omitted = commit(m, { type: "review_reference_measurement", underlayId: "pdf-b", measurementId: "outline", review: "omitted", note: "Replaced." });
   expect(reviewRegisteredPdfDuplicates(omitted, distinct)).toMatchObject({ status: "not_checked", reason: "not_accepted" });
+});
+
+test("flags a reversed shared length span across exact revisions, never a point crossing, touch or nearby parallel trace", () => {
+  const m = fixture(true), before = freezeQuantityHandoff(quantityHandoff(m));
+  const result = reviewRegisteredPdfDuplicates(m, input("baseline", "reversed-span"));
+  expect(result).toMatchObject({ status: "possible_duplicate", evidence: "registered_shared_line_span", relation: "different_revisions" });
+  expect(result).not.toHaveProperty("total");
+  for (const row of ["crossing", "end-touch", "nearby-parallel"]) {
+    expect(reviewRegisteredPdfDuplicates(m, input("baseline", row))).toMatchObject({ status: "no_shared_geometry", evidence: null });
+  }
+  expect(freezeQuantityHandoff(quantityHandoff(m))).toBe(before);
 });

@@ -960,7 +960,7 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
   },
   {
     name: "documents.reviewRegisteredPdfDuplicates",
-    summary: "Check two pinned, accepted areas or count picks against the saved placements and two shared controls. A geometric match is advisory and never combines quantities or edits either source.",
+    summary: "Check two pinned, accepted areas, count picks, or lengths against the saved placements and two shared controls. Crossings alone do not share a length. A geometric match is advisory and never combines quantities or edits either source.",
     signature: "reviewRegisteredPdfDuplicates(ctx: ScriptContext, input: RegisteredPdfDuplicateInput): RegisteredPdfDuplicateReview",
     example: KIT_EXAMPLE_SOURCES["pdf-duplicate-review"]!,
     topics: ["PDF", "duplicate scope", "overlap", "count", "registered revisions"],
