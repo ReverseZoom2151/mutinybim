@@ -1,6 +1,6 @@
 /** @jest-environment node */
 import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
-import { asElementId, type BimElement, type RunFitting, type RunSize } from "@permitzip/bim-kernel";
+import { asElementId, type BimElement, type RunFitting, type RunSegment, type RunSize } from "@permitzip/bim-kernel";
 import { danglingReferences, exportIfc, readStep, type ReadEntity } from "../src";
 import { ofType, ref, refs, text } from "./a13a-ifc-support";
 import { PROJECT_ID, syntheticModel, TIME_STAMP } from "./c5i-model";
@@ -166,10 +166,95 @@ it("writes the six smooth Showcase elbows and names the six hosted taps whose co
       expect(f.fittingType).toBe("tap");
       expect(cover.args[6]).toEqual({ kind: "null" });
       expect(warningFor(out, f.id)).toBe(true);
+      expect(out.report.warnings.some((w) => w.startsWith(`${f.id}:`) && w.includes("the trunk wrap is exported without a cutout"))).toBe(true);
       reported.push(f.id);
     }
   }
   expect(emitted.sort()).toEqual(["ra-main-f1", "ra-main-f2", "ra-main-f3", "ra-main-f4", "sa-main-f1", "sa-main-f2"]);
   expect(reported.sort()).toEqual([1, 2, 3, 4, 5, 6].map((n) => `hvac-flex-${n}-f1`));
   expect(danglingReferences(file)).toEqual([]);
+});
+
+/** One raw native record pair with a reciprocal, face-bound conical tap. */
+function tapFixture(label: string, kind: "wrap" | "liner", t: number, top: boolean) {
+  const pos = { x: 2000, y: 2000, z: 2500 };
+  const hostId = asElementId(`${label}-host`);
+  const tapId = asElementId(label);
+  const fitting: RunFitting = {
+    ...base, id: tapId, kind: "run_fitting", fittingType: "tap", label, domain: "duct",
+    systemId: asElementId("ducts"), levelId: asElementId("lvl-1"), position: pos, family: "duct.tap.conical",
+    host: { segmentId: hostId, s: 1000, side: 1, ...(top ? { face: "top" } : {}) },
+    ports: [{ id: "branch", size: { shape: "round", diameter: 203.2 },
+      position: top ? { ...pos, z: 2750 } : { ...pos, y: 2250 },
+      direction: top ? { x: 0, y: 0, z: 1 } : { x: 0, y: 1, z: 0 } }],
+    insulation: { kind, thicknessMm: t, material: "Synthetic insulation" },
+  };
+  const host: RunSegment = {
+    ...base, kind: "run_segment", id: hostId, domain: "duct", systemId: fitting.systemId, levelId: fitting.levelId,
+    start: { ...pos, x: 1000 }, end: { ...pos, x: 3000 }, size: { shape: "rect", width: 500, height: 500 },
+    branches: [tapId], links: {}, flow: 0,
+  };
+  return { host, fitting };
+}
+
+it.each([
+  ["wrap", false],
+  ["liner", true],
+] as const)("offsets a conical tap's %s normally along the cone and cylinder with both original trim planes", (kind, top) => {
+  const t = 25.4;
+  const { host, fitting } = tapFixture("conical", kind, t, top);
+  const out = exportModel([top ? { ...host, insulation: { kind: "liner", thicknessMm: 15 } } : host, fitting]);
+  const { file, get, lookup, faceSet } = examine(out);
+  const { host: tap, cover } = lookup(fitting.id);
+  const shell = faceSet(cover), original = faceSet(tap);
+  expectClosed(shell);
+  expect(ref(get(ref(cover, 5)), 0)).toBe(ref(tap, 5));
+  expect(warningFor(out, fitting.id)).toBe(false);
+  expect(danglingReferences(file)).toEqual([]);
+
+  const axis = top ? 2 : 1;
+  const originalMouth = original.points[0]![axis];
+  const rad = (p: [number, number, number]) => top ? Math.hypot(p[0], p[1]) : Math.hypot(p[0], p[2]);
+  const point = (station: number, inner: boolean) => shell.points[(station * 2 + Number(inner)) * 32]!;
+  const unaffected = kind === "wrap";
+  const delta = kind === "wrap" ? t : -t;
+  const m = (101.6 - 127) / 71.12;
+  const perpendicular = (p: [number, number, number]) => (rad(p) - 127 - m * (p[axis] - originalMouth)) / Math.hypot(1, m);
+  expect(originalMouth).toBe(250);
+  expect(point(0, !unaffected)[axis]).toBe(originalMouth);
+  expect(point(0, unaffected)[axis]).toBe(originalMouth);
+  expect(point(2, !unaffected)[axis]).toBeCloseTo(originalMouth + 101.6, 2);
+  expect(point(2, unaffected)[axis]).toBeCloseTo(originalMouth + 101.6, 2);
+  expect(shell.points.every((p) => p[axis] >= originalMouth)).toBe(true);
+  for (const ring of [point(0, !unaffected), point(1, !unaffected)]) {
+    expect(Math.abs(perpendicular(ring) - delta)).toBeLessThan(0.01);
+  }
+  expect(point(1, unaffected)[axis]).toBeCloseTo(originalMouth + 71.12, 2);
+  expect(Math.abs(point(1, !unaffected)[axis] - (originalMouth + 71.12 + (delta - delta * Math.hypot(1, m)) / m))).toBeLessThan(0.01);
+  expect(rad(point(2, !unaffected))).toBeCloseTo(101.6 + delta, 2);
+  expect(rad(point(2, unaffected))).toBeCloseTo(101.6, 2);
+});
+
+it("holds an exact conical loft when the host surface, opening or insulation cannot support it", () => {
+  const make = (name: string) => tapFixture(name, "wrap", 25.4, false);
+  const wrapped = make("wrapped-trunk");
+  const curved = make("round-trunk");
+  const oversize = make("overhung-mouth");
+  const noBacklink = make("detached");
+  const displaced = make("inside-trunk");
+  const liner = tapFixture("blocked-conical-liner", "liner", 110, false);
+  const out = exportModel([
+    { ...wrapped.host, insulation: { kind: "wrap", thicknessMm: 51 } }, wrapped.fitting,
+    { ...curved.host, size: { shape: "round", diameter: 500 } }, curved.fitting,
+    { ...oversize.host, size: { shape: "rect", width: 500, height: 300 } }, oversize.fitting,
+    { ...noBacklink.host, branches: [] }, noBacklink.fitting,
+    displaced.host, { ...displaced.fitting, ports: displaced.fitting.ports.map((p) => ({ ...p, position: { ...p.position, y: p.position.y - 1 } })) },
+    liner.host, liner.fitting,
+  ]);
+  const { lookup } = examine(out);
+  for (const { fitting } of [wrapped, curved, oversize, noBacklink, displaced, liner]) {
+    expect(lookup(fitting.id).cover.args[6]).toEqual({ kind: "null" });
+    expect(warningFor(out, fitting.id)).toBe(true);
+  }
+  expect(out.report.warnings.some((w) => w.startsWith("wrapped-trunk:") && w.includes("the trunk wrap is exported without a cutout"))).toBe(true);
 });
