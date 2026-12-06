@@ -15,6 +15,12 @@ export { resolveAreaLevel, resolveLevelRef } from "./level-ref";
 export { registerBimScriptTools, approvalIo, SEALED_MACHINE_WORDS, type ScriptToolHelpers, type ScriptToolOptions } from "./scripts/tools";
 export { renderScriptRequests } from "./scripts/render-images";
 export {
+  exportScriptRequests,
+  type ExportArtifactToPersist,
+  type ExportScriptRequestsOptions,
+  type PersistedExportLocation,
+} from "./scripts/export-files";
+export {
   HOST_STEP_TOOL_NAMES,
   LEGACY_TOOL_SCRIPT_EQUIVALENTS,
   appendLegacyToolNudge,
@@ -49,9 +55,29 @@ export {
   type KeptPreview,
   type KeptScript,
   type KeptValues,
+  type ReplacementResult,
   type ScriptPreviewStore,
   type ScriptReplacement,
 } from "./scripts/previews";
+export {
+  DEFAULT_EXCERPT_RADIUS,
+  DEFAULT_GREP_CONTEXT,
+  MAX_GREP_CONTEXT,
+  MAX_GREP_MATCHES,
+  MAX_GREP_PATTERN_CHARS,
+  MAX_SLICE_LINES,
+  buildLineExcerpt,
+  buildReplaceFailedExcerpt,
+  extractErrorLineNumber,
+  formatNumberedLines,
+  grepScriptSource,
+  isSafeRegexPattern,
+  sliceScriptSource,
+  type ScriptGrepHunk,
+  type ScriptGrepResult,
+  type ScriptSourceRange,
+  type ScriptSourceSlice,
+} from "./scripts/source-inspect";
 export { editsChange, outputHash, partTypesChange, type ScriptChangeReport } from "./scripts/change-summary";
 export { classMembers, registerBimNetworkReadTools, registerBimSummaryReadTools } from "./reads/tools";
 export { chainOf, notPlacedYet, questionsList, withDesignFacts } from "./reads/design-reads";

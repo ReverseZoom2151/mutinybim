@@ -19,9 +19,17 @@ import { WebSocketServer, type WebSocket } from "ws";
 import { parseBranchModelId } from "@permitzip/bim-kernel";
 import { TOOL_FAMILIES } from "@permitzip/bim-mcp";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
+import {
+  AnalyticalDesignDaySolver,
+  HttpThermalSolver,
+  compileModelToEpJson,
+  extractThermalEnvelopeAndAssumptions,
+  validateEpJsonDocument,
+} from "@permitzip/bim-pack-thermal";
 import { LocalScriptRunner } from "@permitzip/bim-script-runner/local";
 import { readClientMessage, type SyncHub } from "@permitzip/bim-sync";
 import { createEditorDemo, type EditorDemo } from "../../../packages/bim-editor/demo/server";
+import { hostedEditorInputs } from "./editor-inputs";
 import { ApprovalBook, approvalTitle } from "./assistant-approvals";
 import { approveAuthorize, checkAuthorize, errorRedirect, type AssistantAuthOptions } from "./assistant-auth";
 import { createAssistantTools, type AttachModel, type ModelEndpoint } from "./assistant-tools";
@@ -29,8 +37,9 @@ import type { OAuthProviderConfig, WebConfig } from "./config";
 import { DEFAULT_RUNNER_DIR, localScripts, ScriptSandbox, scriptsOff, sealedScripts, type HostedScripts } from "./script-sandbox";
 import { isColorScheme, openDb, type Db, type ModelAccess, type ModelRow, type ShareRole, type UserRow } from "./db";
 import { openSupabaseStore } from "./db-supabase";
+import { createThermalWorkerFetch } from "./thermal-fetch";
 import { esc, formatWhen, setWaitingApprovals, type Flash } from "./ui";
-import { ModelStore, summarize, type StarterKind } from "./models";
+import { DEFAULT_STARTER, ModelStore, isStarterKind, previewOfStarter, summarize } from "./models";
 import { ModelCreator } from "./model-creation";
 import { createModelFileStore } from "./model-file-store";
 import { downloadName } from "./model-files";
@@ -254,7 +263,7 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
     options.editor === false
       ? null
       : createEditorDemo({
-          entry: path.join(APP_DIR, "client/entry.tsx"),
+          ...hostedEditorInputs,
           outDir: process.env.MUTINYBIM_WEB_BUILD ?? path.join(config.dataDir, "editor-build"),
           // The image's sources never change: don't stat every input on each editor request.
           watchSources: process.env.NODE_ENV !== "production",
@@ -969,9 +978,13 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
       if (method === "POST") {
         const form = await readForm(req);
         const name = (form.get("name") ?? "").trim().slice(0, 120);
-        const start: StarterKind = form.get("start") === "sample" ? "sample" : "blank";
+        const start = form.get("start") ?? DEFAULT_STARTER;
         if (!name) {
           const view = await modelsView(user, { kind: "error", text: "Give the model a name." }, 400);
+          return html(res, view.status, view.body);
+        }
+        if (!isStarterKind(start) || !previewOfStarter(start)) {
+          const view = await modelsView(user, { kind: "error", text: "That model starter is not available. Choose one of the starters below." }, 400);
           return html(res, view.status, view.body);
         }
         const key = form.get("creation_key") ?? randomUUID();
@@ -1412,6 +1425,72 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
       return json(res, 200, { projectNumber: "", references: [], authority: branch ? { url: syncUrl, modelId: `${model.id}~${branch}`, mainModelId: model.id, branchId: branch } : { url: syncUrl, modelId: model.id } });
     }
 
+    // Authenticated thermal simulation, ASHRAE 90.1/183 envelope summary, and EnergyPlus 26.1 epJSON export.
+    if (pathname === "/api/thermal/run" || pathname === "/api/thermal/envelope" || pathname === "/api/thermal/epjson") {
+      if (!user) return json(res, 401, { error: "You are signed out. Log in again." });
+      const rawModelId = (url.searchParams.get("model") ?? "").trim();
+      if (!rawModelId) return json(res, 400, { error: "Pass ?model=<model id>." });
+      const baseModelId = parseBranchModelId(rawModelId)?.baseModelId ?? rawModelId;
+      const { model } = await reachableModel(user, baseModelId);
+      const head = await models.headFor(model.id, rawModelId);
+      if (!head) return json(res, 404, { error: "No such branch on this model." });
+
+      if (method === "POST" && pathname === "/api/thermal/run") {
+        const compiled = compileModelToEpJson(head);
+        const validation = validateEpJsonDocument(compiled.epJson);
+        if (!validation.ok) {
+          return json(res, 422, { ok: false, engine: "epjson_compiler", errors: validation.errors, warnings: compiled.warnings });
+        }
+        const remoteUrl = (process.env.MUTINYBIM_THERMAL_WORKER_URL ?? process.env.THERMAL_WORKER_URL ?? "").trim();
+        if (remoteUrl) {
+          const apiKey = (process.env.MUTINYBIM_THERMAL_WORKER_API_KEY ?? process.env.THERMAL_WORKER_API_KEY ?? "").trim();
+          const httpSolver = new HttpThermalSolver({
+            endpoint: remoteUrl,
+            ...(apiKey ? { apiKey } : {}),
+            fetchFn: createThermalWorkerFetch(),
+          });
+          const solved = await httpSolver.solve({ model: head });
+          return json(res, solved.status === "succeeded" ? 200 : 502, {
+            ok: solved.status === "succeeded",
+            mode: "http_worker",
+            engineVersion: solved.engineVersion,
+            result: solved,
+            counts: compiled.counts,
+          });
+        }
+        const refSolver = new AnalyticalDesignDaySolver();
+        const solved = await refSolver.solve({ model: head });
+        return json(res, 200, {
+          ok: solved.status === "succeeded",
+          mode: "ashrae_design_day_reference",
+          result: solved,
+          counts: compiled.counts,
+        });
+      }
+
+      if (method === "GET" && pathname === "/api/thermal/epjson") {
+        const compiled = compileModelToEpJson(head);
+        const safeName = (head.modelId || "mutinybim").replace(/[^A-Za-z0-9._-]+/g, "_");
+        return send(res, 200, "application/json; charset=utf-8", compiled.jsonText, {
+          "x-energyplus-digest": compiled.digest,
+          "content-disposition": `attachment; filename="${safeName}-energyplus-26.1.epJSON"`,
+        });
+      }
+
+      if (method === "GET" && pathname === "/api/thermal/envelope") {
+        const report = extractThermalEnvelopeAndAssumptions(head);
+        return json(res, 200, {
+          assemblies: report.assemblies,
+          byOrientation: report.byOrientation,
+          totals: report.totals,
+          spaceAssumptions: report.spaceAssumptions,
+          simulationBasis: report.simulationBasis,
+          warnings: report.warnings,
+        });
+      }
+      return json(res, 405, { error: "Method not allowed." });
+    }
+
     const editorPage = pathname.match(/^\/m\/([a-z0-9-]+)\/?$/);
     if (user && method === "GET" && editorPage?.[1]) {
       const { model, access } = await reachableModel(user, editorPage[1]);
@@ -1585,7 +1664,7 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
   };
 
   const hostedScripts = options.scripts ?? scriptsFor(config);
-  const assistantTools = createAssistantTools({ auth: assistantAuth, db, dataDir: config.dataDir, approvals, attach, scripts: hostedScripts, linked: linkedHosts, clientIp: ipOf, setFiles: (personId) => fileStore.setFilesFor(personId), ...(options.approvalWaitMs !== undefined ? { approvalWaitMs: options.approvalWaitMs } : {}) });
+  const assistantTools = createAssistantTools({ auth: assistantAuth, db, dataDir: config.dataDir, approvals, attach, scripts: hostedScripts, linked: linkedHosts, clientIp: ipOf, setFiles: (personId) => fileStore.setFilesFor(personId), saveExport: (input) => fileStore.saveExport(input), ...(options.approvalWaitMs !== undefined ? { approvalWaitMs: options.approvalWaitMs } : {}) });
 
   async function connectView(user: UserRow, newKey: string | null, flash?: Flash): Promise<string> {
     const linkedLabels: string[] = [];
