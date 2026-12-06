@@ -12,12 +12,14 @@ import type { SubmitCommand } from '../views-sheets/types'
 import { CrossPageAreaMeasurements } from '../spaces/CrossPageAreaMeasurements'
 import { ReferenceMeasurements } from '../spaces/ReferenceMeasurements'
 import { observeReferencePdfs } from '../spaces/reference-pdf'
+import { RegisteredPdfDuplicateDecisionReopen } from './RegisteredPdfDuplicateDecisionReopen'
 
 type Props = {
   readonly model: ModelState
   readonly projectId: string
   readonly submit: SubmitCommand
   readonly editBlocked: string | null
+  readonly getSavedModel?: () => ModelState | null
 }
 
 export function QuantityHandoffButton(props: Props) {
@@ -28,7 +30,7 @@ export function QuantityHandoffButton(props: Props) {
   </>
 }
 
-function QuantityHandoffDialog({ model, projectId, submit, editBlocked, onClose }: Props & { readonly onClose: () => void }) {
+function QuantityHandoffDialog({ model, projectId, submit, editBlocked, getSavedModel, onClose }: Props & { readonly onClose: () => void }) {
   const host = useEditorHost()
   const underlays = useMemo(() => elementsOfKind(model.elements, 'drawing_underlay').filter((u) => u.source.format === 'pdf'), [model.elements])
   const [tab, setTab] = useState<'handoff' | 'reference'>('handoff')
@@ -115,6 +117,7 @@ function QuantityHandoffDialog({ model, projectId, submit, editBlocked, onClose 
         <Button size="sm" variant={tab === 'reference' ? 'default' : 'outline'} aria-pressed={tab === 'reference'} onClick={() => setTab('reference')}>PDF measurements</Button>
       </div>
       <div className="max-h-[65vh] space-y-3 overflow-y-auto p-1">
+        {tab === 'reference' && getSavedModel && <RegisteredPdfDuplicateDecisionReopen projectId={projectId} modelId={model.modelId} getSavedModel={getSavedModel} />}
         {tab === 'reference' ? selected ? <>
           <NativeSelect aria-label="Reference PDF page" value={selected.id} onChange={(e) => setUnderlayId(e.target.value)}>
             {underlays.map((u) => <option key={u.id} value={u.id}>{u.source.name} · page {u.source.page}</option>)}

@@ -88,7 +88,8 @@ import {
   type ViewportTitle,
   type VisualStyle,
 } from "@permitzip/bim-kernel";
-import { reviewRegisteredPdfDuplicates, type RegisteredPdfDuplicateInput } from "@permitzip/bim-kernel";
+import { prepareRegisteredPdfDuplicateDecision, reopenRegisteredPdfDuplicateDecision, reviewRegisteredPdfDuplicates,
+  type RegisteredPdfDuplicateDisposition, type RegisteredPdfDuplicateInput, type RegisteredPdfDuplicateObservations } from "@permitzip/bim-kernel";
 import { openSchedule, scheduleV1ToV2, ScheduleDefinitionError, type ColumnValues, type RowSet } from "@permitzip/bim-kernel/schedules";
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
@@ -1166,6 +1167,18 @@ export const documents = {
     return onWorkingWithTouched(ctx, "documents.reviewRegisteredPdfDuplicates", (model, touched) => {
       if (touched.length) throw new ScriptRunError("Review possible duplicates against a saved revision before proposing any model edits.");
       return reviewRegisteredPdfDuplicates(model, structuredClone(input));
+    });
+  },
+  prepareRegisteredPdfDuplicateDecision(ctx: ScriptContext, input: RegisteredPdfDuplicateInput, disposition: RegisteredPdfDuplicateDisposition) {
+    return onWorkingWithTouched(ctx, "documents.prepareRegisteredPdfDuplicateDecision", (model, touched) => {
+      if (touched.length) throw new ScriptRunError("Review possible duplicates against a saved revision before proposing any model edits.");
+      return prepareRegisteredPdfDuplicateDecision(model, structuredClone(input), structuredClone(disposition));
+    });
+  },
+  reopenRegisteredPdfDuplicateDecision(ctx: ScriptContext, receipt: unknown, observations: RegisteredPdfDuplicateObservations) {
+    return onWorkingWithTouched(ctx, "documents.reopenRegisteredPdfDuplicateDecision", (model, touched) => {
+      if (touched.length) throw new ScriptRunError("Reopen decisions against a saved revision before proposing any model edits.");
+      return reopenRegisteredPdfDuplicateDecision(model, structuredClone(receipt), structuredClone(observations));
     });
   },
   /** Creates the standard takeoff schedule, with the editor's quantity-only handoff. */

@@ -695,11 +695,26 @@ export interface RegisteredPdfDuplicateInput {
 export type RegisteredPdfDuplicateReview = {
   readonly format: "mutiny-registered-pdf-duplicates/v1"; readonly capture: { readonly modelId: string; readonly revision: number }; readonly receiptId: string;
 } & ({ readonly status: "not_checked"; readonly reason: "missing" | "stale" | "not_accepted" | "unsupported" | "registration_failed" | "geometry_unchecked"; readonly detail: string } |
-  { readonly status: "possible_duplicate" | "no_shared_geometry"; readonly evidence: "registered_shared_pick" | "registered_overlapping_area" | null;
+  { readonly status: "possible_duplicate" | "no_shared_geometry"; readonly evidence: "registered_shared_pick" | "registered_overlapping_area" | "registered_shared_line_span" | null;
     readonly relation: "different_sources" | "different_revisions" | "different_pages" | "same_page_bytes"; readonly levelId: string; readonly worstControlResidual: Measure;
     readonly sources: readonly { readonly underlayId: string; readonly measurementId: string; readonly label: string; readonly pageSize: PdfReviewPoint;
       readonly source: { readonly provider: string; readonly ref: string; readonly page: number; readonly name: string; readonly sourceDigest: string } }[];
     readonly limits: readonly string[] });
+export interface RegisteredPdfDuplicateDisposition {
+  readonly scopeIds: [string, string]
+  readonly outcome: "same_scope" | "different_scopes" | "needs_review"
+  readonly reason: string
+}
+export interface RegisteredPdfDuplicateDecision {
+  readonly format: "mutiny-registered-pdf-duplicate-decision/v1"
+  readonly modelId: string; readonly reviewedRevision: number; readonly input: RegisteredPdfDuplicateInput
+  readonly disposition: RegisteredPdfDuplicateDisposition; readonly basisDigest: string; readonly receiptId: string
+  readonly geometry: "possible_duplicate" | "no_shared_geometry" | "different_quantity_kinds"
+}
+export interface RegisteredPdfDuplicateObservation { readonly underlayId: string; readonly digest: string; readonly pageSize: PdfReviewPoint }
+export type RegisteredPdfDuplicateObservations = [RegisteredPdfDuplicateObservation, RegisteredPdfDuplicateObservation];
+export type RegisteredPdfDuplicateDecisionResult = { readonly kind: "withheld"; readonly reason: string } |
+  { readonly kind: "recorded"; readonly decision: RegisteredPdfDuplicateDecision };
 export interface SheetPoint { readonly x: Measure; readonly y: Measure }
 export type Dim = number | { param: string; scale?: number; add?: number } | { formula: string };
 export type Length = Measure | Dim;

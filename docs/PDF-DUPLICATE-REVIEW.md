@@ -23,3 +23,22 @@ new measurement. Continue to make scope decisions separately.
 Use the pdf-duplicate-review example with two saved accepted rows and
 your independently reopened file observations. The script cannot open
 source files itself.
+
+## Save and reopen a scope decision
+
+Use the same selected two accepted rows, independently reopened PDF page
+observations and shared model controls. State both item scope IDs, a reason,
+and whether the scopes are the same, distinct or unresolved. Similar labels
+and coincident coordinates never select a disposition. A same-scope decision
+requires matching IDs and supported common geometry. Different quantity kinds
+can be reviewed separately, but are never compared geometrically.
+
+Save the returned decision object as local JSON. In the editor, use **Quantity
+handoff → PDF measurements → Reopen a PDF duplicate decision**. It uses the
+current acknowledged saved model and reopens exactly the two authorized PDF
+pages. Scripts can instead pass the retained receipt and fresh observations to
+the reopen helper. A changed source, page extent, retained measurement or
+level withholds the decision. Unrelated saved edits do not rewrite it.
+
+This is an advisory integrity receipt, not a signature, approval, issue or
+model edit. All amounts and takeoff outputs stay separate and unchanged.
