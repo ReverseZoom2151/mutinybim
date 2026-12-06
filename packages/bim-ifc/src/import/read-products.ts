@@ -193,6 +193,45 @@ function siFactor(file: StepFile, u: ReadEntity | undefined, depth = 0): number 
   return null;
 }
 
+/** Powers of the SI base units, in IfcDimensionalExponents order: length, mass, time, current, temperature, amount, luminous intensity. */
+type Dimensions = readonly [number, number, number, number, number, number, number];
+
+/** The dimensions of the SI unit names a derived unit is commonly built from. A name not here is not read. */
+const SI_NAME_DIMENSIONS: Readonly<Record<string, Dimensions>> = {
+  METRE: [1, 0, 0, 0, 0, 0, 0], SQUARE_METRE: [2, 0, 0, 0, 0, 0, 0], CUBIC_METRE: [3, 0, 0, 0, 0, 0, 0],
+  GRAM: [0, 1, 0, 0, 0, 0, 0], SECOND: [0, 0, 1, 0, 0, 0, 0], AMPERE: [0, 0, 0, 1, 0, 0, 0],
+  KELVIN: [0, 0, 0, 0, 1, 0, 0], DEGREE_CELSIUS: [0, 0, 0, 0, 1, 0, 0], MOLE: [0, 0, 0, 0, 0, 1, 0], CANDELA: [0, 0, 0, 0, 0, 0, 1],
+  WATT: [2, 1, -3, 0, 0, 0, 0], JOULE: [2, 1, -2, 0, 0, 0, 0], NEWTON: [1, 1, -2, 0, 0, 0, 0], PASCAL: [-1, 1, -2, 0, 0, 0, 0],
+};
+
+/** A thermal transmittance, W/(m²·K): kg·s⁻³·K⁻¹. */
+const THERMAL_TRANSMITTANCE_DIMENSIONS: Dimensions = [0, 1, -3, 0, -1, 0, 0];
+
+/**
+ * The dimensions of a file unit, from the SI units it is built of: a derived unit adds its elements' dimensions times
+ * their exponents, and a converted unit has its base unit's. Null: a unit this can't take apart.
+ */
+function dimensionsOf(file: StepFile, u: ReadEntity | undefined, depth = 0): Dimensions | null {
+  if (!u || depth > 4) return null;
+  if (u.type === "IFCSIUNIT") return SI_NAME_DIMENSIONS[enumOf(u.args[3]) ?? ""] ?? null;
+  if (u.type === "IFCCONVERSIONBASEDUNIT" || u.type === "IFCCONVERSIONBASEDUNITWITHOFFSET") {
+    const measure = file.entities.get(refs(u.args[3])[0] ?? -1);
+    return measure ? dimensionsOf(file, file.entities.get(refs(measure.args[1])[0] ?? -1), depth + 1) : null;
+  }
+  if (u.type === "IFCDERIVEDUNIT") {
+    const out = [0, 0, 0, 0, 0, 0, 0];
+    for (const id of refs(u.args[0])) {
+      const element = file.entities.get(id);
+      const base = dimensionsOf(file, file.entities.get(refs(element?.args[0])[0] ?? -1), depth + 1);
+      const exponent = value(element?.args[1]);
+      if (base === null || typeof exponent !== "number") return null;
+      base.forEach((power, i) => { out[i]! += power * exponent; });
+    }
+    return out as unknown as Dimensions;
+  }
+  return null;
+}
+
 /** The unit type each kind of quantity in a quantity set is measured in (a plain number has none). */
 const QUANTITY_UNIT_TYPE: Readonly<Record<string, string | null>> = {
   IFCQUANTITYLENGTH: "LENGTHUNIT",
@@ -584,9 +623,14 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     }
     return factor;
   };
-  // Unlike millimetre geometry, an envelope rating must not guess a missing derived unit.
-  const thermalFactor = (unit: ReadEntity | undefined): number | null =>
-    unit?.type === "IFCDERIVEDUNIT" && enumOf(unit.args[1]) === THERMAL_UNIT_TYPE && refs(unit.args[0]).length > 0 ? siFactor(file, unit) : null;
+  // Unlike millimetre geometry, an envelope rating must not guess a missing derived unit. The label alone is not
+  // enough: a unit called a thermal transmittance whose elements make W·K/m² (not W/(m²·K)) puts the number in no
+  // unit this knows, so the rating is left out, as for any unit that can't be read.
+  const thermalFactor = (unit: ReadEntity | undefined): number | null => {
+    if (unit?.type !== "IFCDERIVEDUNIT" || enumOf(unit.args[1]) !== THERMAL_UNIT_TYPE || refs(unit.args[0]).length === 0) return null;
+    const dimensions = dimensionsOf(file, unit);
+    return dimensions && dimensions.every((power, i) => power === THERMAL_TRANSMITTANCE_DIMENSIONS[i]) ? siFactor(file, unit) : null;
+  };
   let projectThermalFactor: number | null | undefined;
   const settleThermalTransmittance = (value: number, explicit: StepToken | undefined): number | null => {
     let factor: number | null;

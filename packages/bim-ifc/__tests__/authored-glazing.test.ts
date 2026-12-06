@@ -245,6 +245,61 @@ it("does not turn a wrong measure, wrong unit, dangling unit or glass-only ratin
   expect(valuesOf(renamed).get("D1")?.[U_KEY]).toBeUndefined();
 });
 
+/** A copy of the project's thermal unit with its own elements, the kelvin raised to `kelvin`, named by W1's U-value. */
+function withW1ThermalUnit(input: string, kelvin: number): string {
+  const file = readStep(input);
+  const thermal = ofType(file, "IFCDERIVEDUNIT").find((unit) => text(unit, 1) === U_UNIT_TYPE)!;
+  let next = Math.max(...file.entities.keys()) + 1;
+  const elements = refs(thermal, 0).map((id) => {
+    const element = file.entities.get(id)!;
+    const unit = ref(element, 0);
+    const exponent = text(file.entities.get(unit), 3) === "KELVIN" ? kelvin : (element.args[1] as { value: number }).value;
+    return `#${next++}=IFCDERIVEDUNITELEMENT(#${unit},${exponent});`;
+  });
+  const unitId = next;
+  const original = new RegExp("^#" + thermal.id + "=(.*);\\r?$", "m").exec(input)![1]!;
+  const copy = `#${unitId}=${original.replace(/^IFCDERIVEDUNIT\(\([^)]*\)/, `IFCDERIVEDUNIT((${elements.map((line) => line.split("=")[0]).join(",")})`)};`;
+  const at = input.lastIndexOf("ENDSEC;");
+  const added = input.slice(0, at) + [...elements, copy].join("\n") + "\n" + input.slice(at);
+  const property = glazingProperty(file, named(file, "IFCWINDOW", "W1"), WINDOW_COMMON, U_PROP);
+  return changeStep(added, property, (row) => row.replace(/,\$\);$/, ",#" + unitId + ");"));
+}
+
+it("refuses an explicit U-value unit whose dimensions are not W/(m²·K), and keeps the other ratings through a round trip", () => {
+  const { text: input } = openingUFixture();
+  // The copy as written (K^-1) is a valid explicit unit: W1 lands in it.
+  expect(valuesOf(withW1ThermalUnit(input, -1)).get("W1")?.[U_KEY]).toBe(1.47);
+
+  // Only the kelvin exponent changed, from -1 to +1: the label and the scale are the same, the dimensions are not.
+  const wrong = withW1ThermalUnit(input, 1);
+  const first = valuesOf(wrong);
+  expect(first.get("W1")?.[U_KEY]).toBeUndefined();
+  expect(first.get("W1")?.[KEY]).toBe(0.6);
+  expect(first.get("W2")?.[U_KEY]).toBe(1.25);
+
+  const plan = read(wrong);
+  const model: ModelState = { ...hostModel(), settings: DEFAULT_SETTINGS,
+    elements: { ...hostModel().elements, ...Object.fromEntries(plan.records.map((record) => [record.id, record])) } as Readonly<Record<ElementId, BimElement>> };
+  const again = exportIfc({ model, project: { id: "u-dimensions", name: "Synthetic opening ratings" }, timeStamp: "2026-12-01T00:00:00" }).text;
+  const reparsed = readStep(again);
+  expect(glazingProperty(reparsed, named(reparsed, "IFCWINDOW", "W1"), WINDOW_COMMON, U_PROP)).toBeUndefined();
+  expectUProperty(glazingProperty(reparsed, named(reparsed, "IFCWINDOW", "W2"), WINDOW_COMMON, U_PROP), 1.25);
+  const second = valuesOf(again);
+  expect(second.get("W1")?.[U_KEY]).toBeUndefined();
+  expect(second.get("W1")?.[KEY]).toBe(0.6);
+  expect(second.get("W2")?.[U_KEY]).toBe(1.25);
+});
+
+it("refuses every U-value in a project thermal unit whose dimensions are not W/(m²·K)", () => {
+  const { text: input } = openingUFixture();
+  const file = readStep(input);
+  const thermal = ofType(file, "IFCDERIVEDUNIT").find((unit) => text(unit, 1) === U_UNIT_TYPE)!;
+  const kelvin = refs(thermal, 0).map((id) => file.entities.get(id)).find((element) => text(file.entities.get(ref(element!, 0)), 3) === "KELVIN");
+  const wrong = valuesOf(changeStep(input, kelvin, (row) => row.replace(/,-1\);$/, ",1);")));
+  for (const mark of ["W1", "W2", "D1"]) expect(wrong.get(mark)?.[U_KEY]).toBeUndefined();
+  expect(wrong.get("W1")?.[KEY]).toBe(0.6);
+});
+
 const VT = "architecture.glazing_visible_transmittance";
 const VR = "architecture.glazing_visible_reflectance";
 const SU = "architecture.glazing_summer_u_value";

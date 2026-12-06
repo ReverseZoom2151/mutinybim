@@ -14,8 +14,10 @@ Normalized fractions accept zero as an authored value, and authored boolean
 false is distinct from absence. Thicknesses, layer counts, thermal ratings and
 glazing area fractions must be positive to publish as standard fields. A
 missing rating is not zero. A foreign value whose unit cannot be settled is
-not copied. For an explicitly asserted but unusable occurrence field, the
-other independently authored values remain available.
+not copied, and a U-value unit must work out to W/(m²·K) from its parts, not
+just carry the thermal transmittance label. For an explicitly asserted but
+unusable occurrence field, the other independently authored values remain
+available.
 
 This is property exchange, not glass geometry generation, thermal or lighting
 calculation, or an inference about what type of glass was specified.
