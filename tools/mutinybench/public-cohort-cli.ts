@@ -4,6 +4,7 @@ import path from "node:path";
 import { fingerprintModel } from "./fingerprint";
 import type { RunSummary } from "./run-one";
 import { gradePublicCase, publicCohortCases, stagePublicCohort, type PublicCohort } from "./public-cohort";
+import { qualifyPublicCohort } from "./public-cohort-qualification";
 
 const files = path.resolve(__dirname, "requests");
 const readJson = <T>(file: string): T => JSON.parse(readFileSync(file, "utf8")) as T;
@@ -38,13 +39,18 @@ function report(run: string, cohort: PublicCohort): void {
 }
 
 try {
-  const [action, file] = process.argv.slice(2);
-  if ((action !== "stage" && action !== "report") || !file || process.argv.length !== 4) {
-    throw new Error("Use `public-cohort-cli.ts stage <new-directory>` or `public-cohort-cli.ts report <run-directory>`.");
-  }
+  const [action, ...args] = process.argv.slice(2);
   const cohort = readJson<PublicCohort>(path.join(files, "public-cohort.json"));
-  if (action === "stage") stagePublicCohort(files, path.resolve(file), cohort);
-  else report(path.resolve(file), cohort);
+  if (action === "stage" && args.length === 1) stagePublicCohort(files, path.resolve(args[0]!), cohort);
+  else if (action === "report" && args.length === 1) report(path.resolve(args[0]!), cohort);
+  else if (action === "qualify" && (args.length === 4 || (args.length === 6 && args[4] === "--only" && args[5]))) {
+    const [reference, noop, claim, wrongTarget] = args;
+    const receipt = qualifyPublicCohort(files, cohort, { reference: reference!, noop: noop!, claim: claim!, wrongTarget: wrongTarget! }, args[5]?.split(",") ?? []);
+    process.stdout.write(`${JSON.stringify(receipt, null, 2)}\n`);
+    if (!receipt.ready) process.exitCode = 1;
+  } else {
+    throw new Error("Use stage <new-directory>, report <run-directory> or qualify <reference-run> <noop-run> <claim-run> <wrong-target-run> [--only <id,id>].");
+  }
 } catch (error) {
   process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
   process.exitCode = 2;

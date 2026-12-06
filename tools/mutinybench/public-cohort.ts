@@ -85,8 +85,7 @@ function companionPath(p: string): string {
   return p;
 }
 
-/** Materialize a reviewable public subset with real reference and alternate-target companion scripts. */
-export function stagePublicCohort(sourceDir: string, out: string, cohort: PublicCohort): void {
+export function readPublicCohortSources(sourceDir: string, cohort: PublicCohort) {
   const entries = publicCohortCases(readFileSync(path.join(sourceDir,"requests.v3.jsonl"), "utf8"), cohort);
   const references = entries.map((entry) => {
     const reference = companionPath(String(entry.request.reference_script));
@@ -98,6 +97,17 @@ export function stagePublicCohort(sourceDir: string, out: string, cohort: Public
     }
     return { entry, reference, setup, control: replayWrongTarget(entry.spec, referenceSource) };
   });
+  const lines = (wrong: boolean) => references.map(({entry}) => JSON.stringify({
+    ...entry.request,
+    cohort_scope: { mayChange: entry.spec.mayChange, mayRemove: entry.spec.mayRemove },
+    ...(wrong ? { reference_script: `controls/public-cohort/${entry.spec.id}.ts` } : {}),
+  })).join("\n") + "\n";
+  return { references, requestText: lines(false), wrongRequestText: lines(true) };
+}
+
+/** Materialize a reviewable public subset with real reference and alternate-target companion scripts. */
+export function stagePublicCohort(sourceDir: string, out: string, cohort: PublicCohort): void {
+  const { references, requestText, wrongRequestText } = readPublicCohortSources(sourceDir, cohort);
   mkdirSync(out); // Require a new directory, so an earlier cohort can never be silently overwritten.
   for (const { entry, reference, setup, control } of references) {
     for (const file of [reference, setup]) if (file) {
@@ -109,11 +119,6 @@ export function stagePublicCohort(sourceDir: string, out: string, cohort: Public
     mkdirSync(path.dirname(dest), { recursive: true });
     writeFileSync(dest, control);
   }
-  const lines = (wrong: boolean) => references.map(({entry}) => JSON.stringify({
-    ...entry.request,
-    cohort_scope: { mayChange: entry.spec.mayChange, mayRemove: entry.spec.mayRemove },
-    ...(wrong ? { reference_script: `controls/public-cohort/${entry.spec.id}.ts` } : {}),
-  })).join("\n") + "\n";
-  writeFileSync(path.join(out, "requests.public-cohort.jsonl"), lines(false));
-  writeFileSync(path.join(out, "requests.public-cohort-wrong.jsonl"), lines(true));
+  writeFileSync(path.join(out, "requests.public-cohort.jsonl"), requestText);
+  writeFileSync(path.join(out, "requests.public-cohort-wrong.jsonl"), wrongRequestText);
 }
