@@ -21,17 +21,19 @@ export function LocalPdfVectorRepeats({ pin, verifiedPreviewSize, canUse, onLoca
   const [reading, setReading] = useState(false)
   const [scan, setScan] = useState<Awaited<ReturnType<typeof readLocalPdfStrokes>> | null>(null)
   const [selection, setSelection] = useState(0)
+  const [allowTurns, setAllowTurns] = useState(false)
   const active = useRef<AbortController | null>(null)
   useEffect(() => () => active.current?.abort(), [])
   const source = scan?.coverage === 'strokes' ? scan : undefined
   const matchesPreview = Boolean(source && vectorTraceMatchesPreview(source, pin, verifiedPreviewSize))
   const examples = source ? vectorExemplars(source) : []
-  const repeat = source && selection ? repeatVectorExemplar(source, selection) : undefined
+  const repeat = source && selection ? repeatVectorExemplar(source, selection, allowTurns ? 'right-angle-rotations' : 'translations') : undefined
   function clear() {
     active.current?.abort()
     setReading(false)
     setScan(null)
     setSelection(0)
+    setAllowTurns(false)
     onLocate(undefined)
   }
   async function read(file: File) {
@@ -51,7 +53,7 @@ export function LocalPdfVectorRepeats({ pin, verifiedPreviewSize, canUse, onLoca
 
   return <section aria-label="Repeated PDF vector marks" className="space-y-2 border-t pt-3">
     <h3 className="text-sm font-medium">Match one PDF vector exemplar</h3>
-    <p className="text-xs text-muted-foreground">Choose a bent stroke on the exact pinned page. This only finds identical translations of that stroke. It does not name a symbol or count objects automatically.</p>
+    <p className="text-xs text-muted-foreground">Choose a bent stroke on the exact pinned page. Identical translations are checked by default. You can opt into exact right-angle rotations without changing scale or mirroring. This does not name a symbol or count objects automatically.</p>
     {hasOriginalPdfPin(pin) ? <div className="flex flex-wrap items-center gap-2">
       <Input aria-label="Original pinned PDF for repeated vector marks" type="file" accept=".pdf,application/pdf" className="max-w-sm" onChange={(event) => {
         const file = event.currentTarget.files?.[0]
@@ -70,11 +72,18 @@ export function LocalPdfVectorRepeats({ pin, verifiedPreviewSize, canUse, onLoca
           Stroke {stroke} · ({point.x.toFixed(2)}, {point.y.toFixed(2)}) pt · {points.length} vertices
         </option>)}
       </NativeSelect>
+      <Button size="sm" variant="outline" aria-pressed={allowTurns} disabled={!matchesPreview}
+        onClick={() => { setAllowTurns(!allowTurns); onLocate(undefined) }}>Include right-angle rotations</Button>
       {!matchesPreview && <p className="text-xs text-muted-foreground">No matching verified preview is available.</p>}
       {repeat && repeat.status !== 'matches' && <div role="status" className="text-sm"><Badge variant="secondary">
         {repeat.status === 'ambiguous' ? 'Ambiguous · no count suggested' : 'No repeats suggested'}</Badge> {repeat.reason}</div>}
       {repeat?.status === 'matches' && <div className="space-y-2 rounded-md border p-2 text-sm">
-        <p role="status">{repeat.marks.matches.length} exact translated marks, including the exemplar. Verify what they represent on this page.</p>
+        <p role="status">{repeat.marks.matches.length} exact {allowTurns ? 'translated or right-angle rotated' : 'translated'} marks, including the exemplar. Verify what they represent on this page.</p>
+        {allowTurns && <ul aria-label="Exact matching orientations" className="space-y-1">
+          {repeat.marks.matches.map(({ stroke, rotations }) => <li key={stroke}>
+            Stroke {stroke}: {rotations.map((angle) => angle === 0 ? 'translation' : `${angle} degrees`).join(' or ')}
+          </li>)}
+        </ul>}
         <div className="flex flex-wrap gap-2">
           <Button size="sm" variant="outline" disabled={!matchesPreview} onClick={() => onLocate(repeat.marks)}>Show exact repeats on verified page</Button>
           <Button size="sm" variant="outline" disabled={!matchesPreview || !canUse} onClick={() => onUse(repeat.marks)}>Use {repeat.marks.points.length} marks in count draft</Button>

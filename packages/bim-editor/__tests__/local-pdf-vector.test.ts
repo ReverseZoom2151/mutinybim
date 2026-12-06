@@ -138,3 +138,26 @@ it('checks stroke width and respects the saved graphics state before matching', 
     expect(repeatVectorExemplar(source, 1)).toMatchObject({ status })
   }
 })
+
+it('checks exact quarter turns only when requested, skips different scales, and refuses a mirrored look-alike', async () => {
+  const shape = (points: [number, number][]) => {
+    const xs = points.map(([x]) => x), ys = points.map(([, y]) => y)
+    return [ops.stroke, [new Float32Array(points.flatMap(([x, y], i) => [i ? 1 : 0, x, y]))],
+      new Float32Array([Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)])]
+  }
+  const original = shape([[5, 5], [21, 5], [21, 12]])
+  const turned = shape([[47, 30], [47, 46], [40, 46]])
+  const scaled = shape([[20, 75], [52, 75], [52, 89]])
+  const mirrored = shape([[91, 5], [75, 5], [75, 12]])
+  const parser = (strokes: ReturnType<typeof shape>[]) => document(Array(strokes.length).fill(ops.constructPath), strokes).open
+  const plain = await readLocalPdfStrokes(file, pin, signal(), parser([original, turned, scaled]))
+  expect(plain.coverage).toBe('strokes')
+  if (plain.coverage !== 'strokes') return
+  expect(repeatVectorExemplar(plain, 1)).toMatchObject({ status: 'none' })
+  expect(repeatVectorExemplar(plain, 1, 'right-angle-rotations')).toMatchObject({ status: 'matches',
+    marks: { pin, matches: [{ stroke: 1, rotations: [0] }, { stroke: 2, rotations: [90] }], points: [{ x: 5, y: 5 }, { x: 40, y: 46 }] } })
+  const withMirror = await readLocalPdfStrokes(file, pin, signal(), parser([original, turned, mirrored]))
+  expect(withMirror.coverage).toBe('strokes')
+  if (withMirror.coverage !== 'strokes') return
+  expect(repeatVectorExemplar(withMirror, 1, 'right-angle-rotations')).toMatchObject({ status: 'ambiguous' })
+})
