@@ -11,6 +11,8 @@ import { Input } from '../../ui/input'
 import { PdfRevisionImpact } from './PdfRevisionImpact'
 import { ReviewedPdfCarryForward, type PdfCarryForwardContext } from './ReviewedPdfCarryForward'
 import type { PdfChangeRegion, PdfImpactReview } from './pdf-revision-impact'
+import { PdfScheduleImpactReview } from './PdfScheduleImpactReview'
+import { verifyScheduleImpact, type ReviewedScheduleImpact } from './pdf-schedule-impact'
 import { MAX_IMPACT_PAIRS, collectPdfImpactSet, impactEvidenceKey, type ReviewedImpactPair } from './pdf-revision-impact-set'
 import { alignPdfRevisionAnchors, onPdfPage, pdfRevisionSourceReceipt, pinnedPdfRevisions, readPinnedPdfRevision, revisionPairProblem, revisionSvgMatrix, type PinnedPdfRevision } from './pdf-revision-pair'
 
@@ -27,8 +29,11 @@ function RevisionWorkspace({ projectId, underlays, carry }: ComparisonProps) {
   const port = useEditorHost().data.underlays
   const latest = useRef(underlays)
   latest.current = underlays
+  const latestCarry = useRef(carry)
+  latestCarry.current = carry
   const active = useRef<AbortController | null>(null)
   const [pairs, setPairs] = useState<readonly ReviewedImpactPair[]>([])
+  const [scheduleLinks, setScheduleLinks] = useState<readonly ReviewedScheduleImpact[]>([])
   const [notice, setNotice] = useState('')
   const [checking, setChecking] = useState(false)
   useEffect(() => () => active.current?.abort(), [])
@@ -61,7 +66,10 @@ function RevisionWorkspace({ projectId, underlays, carry }: ComparisonProps) {
       const report = await collectPdfImpactSet(port, projectId, underlays, pairs, request.signal)
       if (request.signal.aborted) return
       if (latest.current !== underlays) throw new Error('The saved drawing evidence changed during verification. Check again.')
-      downloadJson(report, 'pdf-revision-impact-set.json')
+      const snapshot = scheduleLinks.length ? latestCarry.current?.readConfirmed() : null
+      if (scheduleLinks.length && !snapshot) throw new Error('Save the current model before rechecking the schedule links.')
+      const scheduleImpact = snapshot ? verifyScheduleImpact(snapshot, pairs, scheduleLinks) : undefined
+      downloadJson(scheduleImpact ? { ...report, scheduleImpact } : report, 'pdf-revision-impact-set.json')
     } catch (problem) {
       if (!request.signal.aborted) setNotice(`Nothing was downloaded. ${problem instanceof Error ? problem.message : 'The impact set could not be verified.'}`)
     } finally {
@@ -93,8 +101,15 @@ function RevisionWorkspace({ projectId, underlays, carry }: ComparisonProps) {
         <p>{pair.review.rows.filter((row) => row.status === 'fresh-review').length} measurements need fresh review · {pair.regions.length} marked regions</p>
         <Button size="sm" variant="outline" disabled={checking} onClick={() => {
           setPairs(pairs.filter((p) => p !== pair)); setNotice('')
+          setScheduleLinks((rows) => rows.filter((row) => row.locator.earlierKey !== pair.earlier.key))
         }}>Remove pair {i + 1}</Button>
       </li>)}</ul>
+      {carry && <PdfScheduleImpactReview pairs={pairs} saved={carry.readConfirmed} links={scheduleLinks} disabled={checking}
+        onRemove={(link) => setScheduleLinks((rows) => rows.filter((r) => r !== link))}
+        onKeep={(link) => setScheduleLinks((rows) => [
+          ...rows.filter((r) => !(r.locator.earlierKey === link.locator.earlierKey && r.locator.underlayId === link.locator.underlayId &&
+            r.locator.measurementId === link.locator.measurementId)), link,
+        ])} />}
       <Button size="sm" variant="outline" disabled={checking} onClick={() => void downloadSet()}>
         {checking ? 'Checking retained page pairs…' : 'Download checked impact set'}
       </Button>
