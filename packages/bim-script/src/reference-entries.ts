@@ -2058,7 +2058,7 @@ export default defineScript({
   },
   {
     name: "documents.reviewExternalPlot",
-    summary: "Check supplied paper dimensions, title-block observations and the measured interval between labelled scale controls. An unreadable control is not a pass. The local plot-receipt command reads the original PDF; the kit never claims to have inspected bytes or rendered a native sheet.",
+    summary: "Check supplied paper dimensions, title-block observations and measured scale intervals. An optional perpendicular span checks the second direction. An unreadable control is not a pass. The local plot-receipt command reads the original PDF; the kit never claims to have inspected bytes or rendered a native sheet.",
     signature: "reviewExternalPlot(expected: ExternalPlotExpectation, evidence: ExternalPlotEvidence): ExternalPlotAssessment",
     example: KIT_EXAMPLE_SOURCES["external-plot-review"]!,
     topics: ["sheets", "PDF", "plot", "external author", "paper size", "scale", "title block", "receipt"],

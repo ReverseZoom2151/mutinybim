@@ -10,4 +10,4 @@ export * from "./print-notes";
 export * from "./blocks";
 export * from "./qr";
 export { inspectAudiencePdfSurfaces } from "./audience-pdf-surfaces";
-export { pdfPointsToMm, receivedMediaBox } from "./external-plot-page";
+export { pdfPointsToMm, readReceivedMediaBoxes, receivedMediaBox } from "./external-plot-page";

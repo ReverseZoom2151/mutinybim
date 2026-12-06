@@ -783,16 +783,19 @@ export interface ExternalPlotExpectation {
   readonly page: number; readonly paper: PlotPaperMm; readonly paperToleranceMm: number; readonly sheetNumber: string;
   readonly titleBlock: { readonly region: { left: number; top: number; right: number; bottom: number }; readonly numberText: string; readonly titleText: string; readonly revisionText: string };
   readonly scale: { readonly denominator: number; readonly modelDistanceMm: number; readonly firstLabel: string; readonly secondLabel: string; readonly toleranceMm: number };
+  readonly crossScale?: { readonly modelDistanceMm: number; readonly firstLabel: string; readonly secondLabel: string; readonly toleranceMm: number };
 }
 export interface ExternalPlotEvidence {
   readonly page: number; readonly visiblePaper: PlotPaperMm; readonly mediaPaper: PlotPaperMm;
   readonly titleBlock: { readonly number: boolean; readonly title: boolean; readonly revision: boolean };
   readonly scaleAnchors: readonly [PlotPointMm, PlotPointMm] | null;
+  readonly crossScaleAnchors?: readonly [PlotPointMm, PlotPointMm] | null;
 }
 export interface ExternalPlotAssessment {
   readonly status: "needs_review" | "matches_selected_controls";
-  readonly issues: readonly ("wrong_page" | "paper_size" | "visible_size" | "title_block" | "scale_unobserved" | "wrong_scale")[];
+  readonly issues: readonly ("wrong_page" | "paper_size" | "visible_size" | "title_block" | "scale_unobserved" | "wrong_scale" | "cross_scale_unobserved" | "wrong_cross_scale" | "scale_controls_not_perpendicular")[];
   readonly expectedSpanMm: number; readonly measuredSpanMm: number | null; readonly evidenceOrigin: "supplied_measurements_only";
+  readonly crossScale?: { readonly expectedSpanMm: number; readonly measuredSpanMm: number | null; readonly angleDeg: number | null };
 }
 export interface TechnicalRoomFitSpec { readonly equipmentId: string; readonly drawingBasisIds: readonly string[]; readonly inletIds: readonly string[]; readonly clearanceIds: readonly string[]; readonly variants: readonly { readonly name: string; readonly regionId: string }[]; }
 export interface TechnicalRoomFitReport { readonly basisId: string; readonly review: "geometry_only"; readonly basis: object; readonly variants: readonly object[]; readonly notChecked: readonly string[]; }
