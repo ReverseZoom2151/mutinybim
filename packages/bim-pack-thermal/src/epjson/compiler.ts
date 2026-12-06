@@ -94,6 +94,21 @@ export interface EpJsonCompileCounts {
   readonly constructions: number;
 }
 
+type SurfaceConstructionSource = "layer-set" | "surface-r" | "surface-u" | "assembly-resistance" | "category-default";
+type LayerSetEvidence = {
+  readonly id: string;
+  readonly status: "used" | "catalogue-not-supplied" | "not-in-catalogue" | "no-usable-layers";
+};
+
+/** Records choices already made by the compiler, never an engineering assessment. */
+export interface SurfaceConstructionEvidence {
+  readonly constructionName: string;
+  readonly source: SurfaceConstructionSource;
+  readonly layerSet?: LayerSetEvidence;
+  readonly epSurfaceName: string;
+  readonly sourceElementId?: ElementId;
+}
+
 export interface EpJsonCompileResult {
   readonly epJson: Record<string, unknown>;
   readonly jsonText: string;
@@ -107,6 +122,8 @@ export interface EpJsonCompileResult {
   readonly counts: EpJsonCompileCounts;
   /** Exact EnergyPlus `Construction` name emitted for each analytical surface id. */
   readonly surfaceConstructionNames: ReadonlyMap<string, string>;
+  /** Actual emitted construction basis by analytical surface id. Not written into the epJSON. */
+  readonly surfaceConstructionEvidence: ReadonlyMap<string, SurfaceConstructionEvidence>;
   /** Exact EnergyPlus `Construction` name emitted for each analytical sub-surface id. */
   readonly subSurfaceConstructionNames: ReadonlyMap<string, string>;
   /** Resolved EnergyPlus `Building.solar_distribution` mode. */
@@ -495,40 +512,49 @@ function resolveSurfaceConstruction(
   reg: MaterialRegistry,
   surface: AnalyticalSurface,
   layerSets?: ReadonlyMap<string, MaterialLayerSet>,
-): string {
+): Pick<SurfaceConstructionEvidence, "constructionName" | "source" | "layerSet"> {
   recordLegacyThermalWarning(reg, surface.sourceElementId, surface.id, surface.uValue);
   recordLegacyThermalWarning(reg, surface.sourceElementId, surface.id, surface.rValue);
 
-  if (surface.materialLayerSetId && layerSets) {
-    const set = layerSets.get(surface.materialLayerSetId);
-    if (set && set.layers.length > 0) {
-      const constName = sanitizeEpName(`Const_LayerSet_${set.id}`);
-      if (!reg.constructions[constName]) {
-        const layerNames: string[] = [];
-        for (const layer of set.layers) {
-          if (layer.thicknessMm <= 0) continue;
-          layerNames.push(ensureMaterialLayer(reg, layer.materialId, layer.thicknessMm));
-        }
-        if (layerNames.length > 0) {
-          const entry: Record<string, unknown> = { outside_layer: layerNames[0] };
-          for (let i = 1; i < Math.min(layerNames.length, 10); i++) {
-            entry[`layer_${i + 1}`] = layerNames[i];
-          }
-          reg.constructions[constName] = entry;
-        }
+  const layerSetId = surface.materialLayerSetId;
+  const set = layerSetId ? layerSets?.get(layerSetId) : undefined;
+  if (layerSetId && set?.layers.length) {
+    const constName = sanitizeEpName(`Const_LayerSet_${set.id}`);
+    if (!reg.constructions[constName]) {
+      const layerNames: string[] = [];
+      for (const layer of set.layers) {
+        if (layer.thicknessMm <= 0) continue;
+        layerNames.push(ensureMaterialLayer(reg, layer.materialId, layer.thicknessMm));
       }
-      if (reg.constructions[constName]) return constName;
+      if (layerNames.length > 0) {
+        const entry: Record<string, unknown> = { outside_layer: layerNames[0] };
+        for (let i = 1; i < Math.min(layerNames.length, 10); i++) {
+          entry[`layer_${i + 1}`] = layerNames[i];
+        }
+        reg.constructions[constName] = entry;
+      }
     }
+    if (reg.constructions[constName]) return {
+      constructionName: constName, source: "layer-set", layerSet: { id: layerSetId, status: "used" },
+    };
   }
+  const layerSet: LayerSetEvidence | undefined = layerSetId ? {
+    id: layerSetId,
+    status: !layerSets ? "catalogue-not-supplied" : !set ? "not-in-catalogue" : "no-usable-layers",
+  } : undefined;
 
   // Explicit R-value or U-value on the surface/assembly
   let rSi: number | null = null;
+  let source: SurfaceConstructionSource = "category-default";
   if (surface.rValue?.parsedNumericSi !== undefined && surface.rValue.parsedNumericSi > 0) {
     rSi = surface.rValue.parsedNumericSi;
+    source = "surface-r";
   } else if (surface.uValue?.parsedNumericSi !== undefined && surface.uValue.parsedNumericSi > 0) {
     rSi = Math.max(0.05, 1 / surface.uValue.parsedNumericSi - R_AIR_FILMS_SI);
+    source = "surface-u";
   } else if (surface.assemblyThermal && surface.assemblyThermal.rSiM2KPerW > 0) {
     rSi = Math.max(0.05, surface.assemblyThermal.rSiM2KPerW - R_AIR_FILMS_SI);
+    source = "assembly-resistance";
   }
 
   if (rSi !== null && Number.isFinite(rSi)) {
@@ -547,10 +573,36 @@ function resolveSurfaceConstruction(
     if (!reg.constructions[constName]) {
       reg.constructions[constName] = { outside_layer: matName };
     }
-    return constName;
+    return { constructionName: constName, source, ...(layerSet ? { layerSet } : {}) };
   }
 
-  return defaultConstructionForCategory(surface.category);
+  return { constructionName: defaultConstructionForCategory(surface.category), source: "category-default", ...(layerSet ? { layerSet } : {}) };
+}
+
+/** Bounded, deterministic export warnings, independent of the number of surfaces. */
+function constructionWarnings(evidence: Iterable<SurfaceConstructionEvidence>): string[] {
+  const groups = new Map<string, { count: number; examples: string[] }>();
+  function add(reason: string, example: string) {
+    let entry = groups.get(reason);
+    if (!entry) {
+      entry = { count: 0, examples: [] };
+      groups.set(reason, entry);
+    }
+    entry.count++;
+    if (entry.examples.length < 5) entry.examples.push(example);
+  }
+  for (const row of evidence) {
+    const use = `${row.epSurfaceName} → ${row.constructionName}`;
+    if (row.source === "category-default") add("used a built-in category construction instead of a resolved layer set or thermal value", use);
+    if (row.layerSet && row.layerSet.status !== "used") {
+      const reason = row.layerSet.status === "catalogue-not-supplied" ? "referenced a layer set but no catalogue was supplied" :
+        row.layerSet.status === "not-in-catalogue" ? "referenced a layer set missing from the supplied catalogue" :
+          "referenced a layer set with no usable layers";
+      add(reason, `${use} (layer set ${row.layerSet.id})`);
+    }
+  }
+  return [...groups].map(([reason, group]) =>
+    `EnergyPlus construction evidence: ${group.count} surface(s) ${reason}. Examples: ${group.examples.join(", ")}.`);
 }
 
 // Bound report size independently of the number of openings. Count compiled
@@ -748,6 +800,7 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
     },
   };
   const surfaceConstructionNames = new Map<string, string>();
+  const surfaceConstructionEvidence = new Map<string, SurfaceConstructionEvidence>();
   const subSurfaceConstructionNames = new Map<string, string>();
 
   const spaceToZoneName = new Map<ElementId, string>();
@@ -787,8 +840,12 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
         continue;
       }
       const surfName = makeUniqueName(`${zoneName}_${s.id}`, usedSurfaceNames);
-      const constructionName = resolveSurfaceConstruction(matReg, s, opts.materialLayerSets);
+      const construction = resolveSurfaceConstruction(matReg, s, opts.materialLayerSets);
+      const { constructionName } = construction;
       surfaceConstructionNames.set(s.id, constructionName);
+      surfaceConstructionEvidence.set(s.id, {
+        ...construction, epSurfaceName: surfName, ...(s.sourceElementId ? { sourceElementId: s.sourceElementId } : {}),
+      });
       const pending: PendingSurface = {
         name: surfName,
         spaceId: sp.spaceId,
@@ -1263,6 +1320,7 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
     },
   };
 
+  warnings.push(...constructionWarnings(surfaceConstructionEvidence.values()));
   for (const [reason, { count, examples }] of matReg.openingDiagnostics) {
     warnings.push(`EnergyPlus opening evidence: ${count} opening instance(s) ${reason}. Native ID examples: ${[...examples].sort().join(", ")}.`);
   }
@@ -1293,6 +1351,7 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
     warnings,
     counts,
     surfaceConstructionNames,
+    surfaceConstructionEvidence,
     subSurfaceConstructionNames,
     solarDistribution,
   };

@@ -2181,6 +2181,7 @@ export interface BuildingEnvelopeScheduleResult {
   readonly spaceAssumptions: readonly Record<string, unknown>[];
   readonly simulationBasis: Record<string, unknown> | null;
   readonly totals: Record<string, unknown> | null;
+  readonly compilerWarnings: readonly string[];
   readonly issues: readonly { readonly severity: string; readonly message: string }[];
   readonly raw: CalcRun;
 }
