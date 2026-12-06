@@ -758,7 +758,21 @@ export interface WallGapEnd {
   readonly at: { readonly x: number; readonly y: number };
   readonly fixed: { readonly x: number; readonly y: number };
 }
-/** A verified wall extension and the scope to review, or why one cannot be offered. Never writes. */
+/** Selects an offered wall direction on the same model revision. */
+export interface WallGapDirection {
+  readonly modelId: string;
+  readonly revision: number;
+  readonly fromWallId: string;
+  readonly fromEnd: "start" | "end";
+  readonly targetWallId: string;
+  readonly targetEnd: "start" | "end";
+}
+export interface WallGapOption {
+  readonly direction: WallGapDirection;
+  readonly from: WallGapEnd;
+  readonly target: WallGapEnd;
+}
+/** A verified extension, explicitly selectable directions, or why the room cannot safely close. Never writes. */
 export type WallGapRepairPreview =
   | {
       readonly ok: true;
@@ -769,8 +783,10 @@ export type WallGapRepairPreview =
       readonly reviewIds: readonly string[];
       readonly outline: readonly { readonly x: number; readonly y: number }[];
       readonly command: Extract<EditCommand, { type: "move_line_end" }>;
+      readonly areaM2: number;
+      readonly direction?: WallGapDirection;
     }
-  | { readonly ok: false; readonly message: string };
+  | { readonly ok: false; readonly message: string; readonly choices?: readonly WallGapOption[] };
 export interface FittingFamily { readonly id: string; readonly name: string; readonly domain: string; readonly fittingTypes: readonly string[]; readonly shapes: readonly string[]; readonly description: string }
 export interface StarterType { readonly id: string; readonly definition: PartTypeDefinition }
 /** A coordination finding: the rule, the elements, where, and what to do. */

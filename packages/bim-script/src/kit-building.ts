@@ -37,6 +37,7 @@ import {
   type SurfacesAtResult,
   type SyncStorey,
   type Wall,
+  type WallGapDirection,
   type WallGapRepairPreview,
 } from "@permitzip/bim-kernel";
 import { activePackSet } from "@permitzip/bim-kernel/packs";
@@ -791,13 +792,13 @@ export const building = {
     return command.spaceId;
   },
   /** One short straight wall extension that closes the room at the point, or why none can be offered. Never writes. */
-  wallGapRepairPreview(ctx: ScriptContext, spec: Pick<SpaceInWallsSpec, "level" | "inside">): WallGapRepairPreview {
+  wallGapRepairPreview(ctx: ScriptContext, spec: Pick<SpaceInWallsSpec, "level" | "inside"> & { readonly direction?: WallGapDirection }): WallGapRepairPreview {
     // A partial slice could hide a second candidate, a hosted opening or a
     // room that opens when the wall moves. Don't infer uniqueness from it.
     if (sliceOf(ctx)?.complete !== true) {
       return { ok: false, message: "This run reads only part of the model. Include all model elements and connections before checking for a wall-gap repair." };
     }
-    return onWorking(ctx, "building.wallGapRepairPreview", (model) => previewWallGapRepair(model, asElementId(levelOf(ctx, spec.level)), planMm(spec.inside, "Point inside the room")));
+    return onWorking(ctx, "building.wallGapRepairPreview", (model) => previewWallGapRepair(model, asElementId(levelOf(ctx, spec.level)), planMm(spec.inside, "Point inside the room"), spec.direction));
   },
   /** Walls along the points (one wall per leg). `closed` joins the last point to the first; `top` runs their tops to a level, the structure above, a ceiling or a roof, `base` stands them on the slab below. */
   walls(ctx: ScriptContext, spec: ChainSpec): ChainHandle {

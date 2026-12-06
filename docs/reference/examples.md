@@ -6,13 +6,13 @@ Whole scripts that each build something complete. Copy the closest one and chang
 
 ## Review a short wall gap
 
-Draws an open room with a short wall-end gap and reports one verified extension, leaving the walls as drawn for review.
+Draws two open rooms and checks a single extension and two explicitly reviewable directions, leaving both gaps untouched.
 
 Run it: `npm run example -- wall-gap-review`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/wall-gap-review.ts`](../../packages/bim-script/examples/wall-gap-review.ts).
 
 ```ts
 /**
- * Draw an open room with a short wall-end gap and report a verified extension.
+ * Draw two open rooms, showing one clear extension and a choice at one isolated join.
  * The script leaves the gap untouched so the person can review it on the plan.
  */
 import { building, defineScript, units } from "@permitzip/bim-script";
@@ -35,6 +35,23 @@ export default defineScript({
     const preview = building.wallGapRepairPreview(ctx, { level, inside: at(3500, 2100) });
     if (!preview.ok) throw new Error(preview.message);
     ctx.report("Verified extension, not applied", preview);
+
+    wall("choice-south", at(9000, 0), at(15_000, 0));
+    wall("choice-east", at(15_000, 0), at(15_000, 4000));
+    const directionWall = wall("choice-north-east", at(12_125, 4000), at(15_000, 4000));
+    wall("choice-north-west", at(9000, 4000), at(11_875, 4000));
+    wall("choice-west", at(9000, 4000), at(9000, 0));
+    const inside = at(12_500, 2100);
+    const alternatives = building.wallGapRepairPreview(ctx, { level, inside });
+    if (alternatives.ok || !alternatives.choices) throw new Error("Expected two verified directions.");
+    ctx.report("Two alternate directions, neither applied", alternatives.choices);
+    // This synthetic example explicitly asks about the east segment. For a live
+    // drawing use the direction the person chose after reviewing the alternatives.
+    const direction = alternatives.choices.find((candidate) => candidate.from.wallId === directionWall)?.direction;
+    if (!direction) throw new Error("The requested segment was not an option.");
+    const chosen = building.wallGapRepairPreview(ctx, { level, inside, direction });
+    if (!chosen.ok) throw new Error(chosen.message);
+    ctx.report("Checked the chosen wall and room area, not applied", chosen);
   },
 });
 ```

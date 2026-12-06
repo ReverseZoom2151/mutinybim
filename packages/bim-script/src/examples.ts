@@ -24,7 +24,7 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
     name: "wall-gap-review",
     title: "Review a short wall gap",
-    builds: "Draws an open room with a short wall-end gap and reports one verified extension, leaving the walls as drawn for review.",
+    builds: "Draws two open rooms and checks a single extension and two explicitly reviewable directions, leaving both gaps untouched.",
     topics: ["walls", "room from walls", "wall gap", "repair preview", "architecture"],
   },
   {

@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useMemo, useState } from 'react'
-import { boundingElementWords, lengthText, previewRoomFromWalls, previewWallGapRepair, spaceAt, unitSystemOf, type Command, type ElementId, type ModelState, type Vec2, type ViewOnPaper, type WallGapRepairPreview } from '@permitzip/bim-kernel'
+import { boundingElementWords, lengthText, previewRoomFromWalls, previewWallGapRepair, spaceAt, unitSystemOf, type Command, type ElementId, type ModelState, type Vec2, type ViewOnPaper, type WallGapDirection, type WallGapOption, type WallGapRepairPreview } from '@permitzip/bim-kernel'
 import { Button, Card } from '@permitzip/bim-ui'
 import { measureIn } from '@permitzip/bim-units'
 import { newElementId } from '../placement'
@@ -52,7 +52,7 @@ interface Props {
 }
 
 type Repair = Extract<WallGapRepairPreview, { ok: true }>
-type PendingRepair = { readonly levelId: ElementId; readonly seed: Vec2; readonly model: ModelState; readonly proposal: Repair }
+type PendingRepair = { readonly levelId: ElementId; readonly seed: Vec2; readonly model: ModelState; readonly proposal: Repair | null; readonly choices: readonly WallGapOption[] }
 
 function affectedWords(model: ModelState, ids: readonly ElementId[]): string {
   return ids.map((id) => {
@@ -114,10 +114,11 @@ export function WallsRoomTool({ model, levelId, view, z, paperPerPixel, toPaper,
     if (now.kind === 'gap' && now.at) {
       const proposal = previewWallGapRepair(model, levelId, seed)
       if (!proposal.ok) {
+        if (proposal.choices?.length) setPending({ model, levelId, seed, proposal: null, choices: proposal.choices })
         hint(proposal.message)
         return
       }
-      setPending({ model, levelId, seed, proposal })
+      setPending({ model, levelId, seed, proposal, choices: [] })
       hint('Review the proposed wall extension. Nothing has changed.')
       return
     }
@@ -135,9 +136,21 @@ export function WallsRoomTool({ model, levelId, view, z, paperPerPixel, toPaper,
     onDrawn(spaceId)
   }
 
-  const apply = () => {
+  const choose = (direction: WallGapDirection) => {
     if (!pending || stale) return
-    const checked = previewWallGapRepair(model, levelId, pending.seed)
+    const checked = previewWallGapRepair(model, levelId, pending.seed, direction)
+    if (!checked.ok) {
+      setPending(null)
+      hint(checked.message)
+      return
+    }
+    setPending({ ...pending, proposal: checked })
+    hint('Review the chosen wall extension. Nothing has changed.')
+  }
+
+  const apply = () => {
+    if (!pending?.proposal || stale) return
+    const checked = previewWallGapRepair(model, levelId, pending.seed, pending.proposal.direction)
     if (!checked.ok) {
       setPending(null)
       hint(checked.message)
@@ -208,17 +221,26 @@ export function WallsRoomTool({ model, levelId, view, z, paperPerPixel, toPaper,
       ) : null}
       {pending && reviewOrigin ? (
         <g transform={`translate(${reviewOrigin.x} ${reviewOrigin.y}) scale(${paperPerPixel})`}>
-          <foreignObject width={340} height={230}>
+          <foreignObject width={340} height={pending.choices.length ? 280 : 230}>
             <Card className="gap-2 p-3 text-xs" aria-label="Review wall gap repair" onPointerDown={(e) => e.stopPropagation()} data-testid="wall-gap-repair-review">
-              <p role="status">{stale ? 'The model changed. Cancel and pick the gap again.' : `Extend ${pending.proposal.from.label} by ${lengthText(measureIn(pending.proposal.gap, 'mm'), unitSystemOf(model))} to meet ${pending.proposal.target.label}.`}</p>
-              {!stale ? (
+              <p role="status">{stale ? 'The model changed. Cancel and pick the gap again.' : proposal
+                ? `Extend ${proposal.from.label} by ${lengthText(measureIn(proposal.gap, 'mm'), unitSystemOf(model))} to meet ${proposal.target.label}.`
+                : 'Both directions close the same room. Choose which wall to extend.'}</p>
+              {!stale && pending.choices.length ? <div className="flex flex-wrap gap-2">
+                {pending.choices.map((option) => <Button key={option.from.wallId} type="button" size="sm" variant="outline"
+                  aria-pressed={proposal?.from.wallId === option.from.wallId} onClick={() => choose(option.direction)}>
+                  Extend {option.from.label}
+                </Button>)}
+              </div> : null}
+              {proposal ? (
                 <div className="max-h-24 space-y-1 overflow-auto break-words">
-                  <p>Changes {affectedWords(model, pending.proposal.changedIds)}.</p>
-                  {pending.proposal.reviewIds.length ? <p>Also review {affectedWords(model, pending.proposal.reviewIds)}.</p> : null}
+                  <p>Changes {affectedWords(model, proposal.changedIds)}.</p>
+                  <p>Closes {formatFt2(proposal.areaM2 * FT2_PER_M2)} without placing a space.</p>
+                  {proposal.reviewIds.length ? <p>Also review {affectedWords(model, proposal.reviewIds)}.</p> : null}
                 </div>
               ) : null}
               <div className="flex flex-wrap gap-2">
-                <Button type="button" size="sm" onClick={apply} disabled={stale}>Apply wall extension</Button>
+                {pending.proposal ? <Button type="button" size="sm" onClick={apply} disabled={stale}>Apply wall extension</Button> : null}
                 <Button type="button" size="sm" variant="outline" onClick={() => { setPending(null); hint('Wall extension cancelled. Nothing changed.') }}>Cancel</Button>
               </div>
             </Card>

@@ -132,6 +132,8 @@ export default defineScript({
 /** Each declared type against the runtime type it stands for (kernel G, library L, kit R). */
 const CHECKS: readonly (readonly [string, string])[] = [
   ["WallGapEnd", "Same<K.WallGapEnd, G.WallGapEnd>"],
+  ["WallGapDirection", "Same<K.WallGapDirection, G.WallGapDirection>"],
+  ["WallGapOption", "Same<K.WallGapOption, G.WallGapOption>"],
   ["RunAngleConstraintsInput", "Same<K.RunAngleConstraintsInput, G.RunAngleConstraintsInput>"],
   ["LegalRunAngles", "Same<K.LegalRunAngles, G.LegalRunAngles>"],
   ["ViewTemplateSummary", "Same<K.ViewTemplateSummary, R.ViewTemplateSummary>"],
