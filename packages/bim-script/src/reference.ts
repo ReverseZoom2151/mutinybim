@@ -838,6 +838,20 @@ export interface DeliverableMatrix {
   readonly outstanding: readonly DeliverableScope[]; readonly approvalsChecked: boolean;
 }
 export interface PlanPoint { readonly x: Measure; readonly y: Measure }
+export interface PassageRouteSpec {
+  readonly levelId: string; readonly roomIds: readonly string[]; readonly doorIds: readonly string[];
+  readonly start: PlanPoint; readonly end: PlanPoint;
+  readonly via?: readonly { readonly roomId: string; readonly points: readonly PlanPoint[] }[];
+  readonly expected?: { readonly modelId: string; readonly revision: number };
+}
+export type PassageRouteSection =
+  | { readonly kind: "room_sample"; readonly roomId: string; readonly at: PlanPoint; readonly from: PlanPoint; readonly to: PlanPoint; readonly width: Measure }
+  | { readonly kind: "modeled_door_cut"; readonly doorId: string; readonly hostId: string; readonly width: Measure };
+export type PassageRouteEvidence =
+  | { readonly status: "not_checked"; readonly message: string; readonly sourceId?: string }
+  | { readonly status: "measured"; readonly scope: "selected_floor_plan_samples_and_modeled_door_cuts";
+      readonly snapshot: { readonly modelId: string; readonly revision: number }; readonly levelId: string;
+      readonly path: readonly PlanPoint[]; readonly sections: readonly PassageRouteSection[]; readonly limitingSampledWidth: Measure; readonly limitingIndexes: readonly number[] };
 export interface FloorRoomCoverageExclusion { readonly roomId: string; readonly code: "missing" | "unsupported" | "open" | "other_level" | "outside"; readonly reason: string }
 export interface FloorRoomCoverageRegion { readonly min: PlanPoint; readonly max: PlanPoint; readonly area: Measure; readonly roomIds: readonly string[] }
 export interface FloorRoomCoverageAreas { readonly area: Measure; readonly regionCount: number; readonly regions: readonly FloorRoomCoverageRegion[] }

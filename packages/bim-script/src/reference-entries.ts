@@ -1099,6 +1099,13 @@ export default defineScript({
     topics: ["room", "space", "number", "occupancy", "occupants", "space use"],
   },
   {
+    name: "building.passageRouteEvidence",
+    summary: "Measures floor-plan midpoint sections and modeled door cuts on a supplied room and door sequence. Uses saved wall-bounded rooms, checks every explicit leg including optional per-room waypoints, and verifies both faces of every door. Reports the checked centerline separately from the sampled sections. Unread geometry or a modeled obstruction withholds the result. Needs a complete saved model. Not clear opening width, headroom, route search or compliance.",
+    signature: "passageRouteEvidence(ctx: ScriptContext, spec: PassageRouteSpec): PassageRouteEvidence",
+    example: layout(`    // On a complete saved model with the selected rooms and door:\n    ctx.report("Measured passage", building.passageRouteEvidence(ctx, { levelId: "level-1", roomIds: ["w-room", "e-room"], doorIds: ["between"], start: { x: units.m(1), y: units.m(0.7) }, end: { x: units.m(5), y: units.m(0.7) }, via: [{ roomId: "w-room", points: [{ x: units.m(2), y: units.m(0.5) }] }] }));`),
+    topics: ["passage", "room", "modeled door cut", "sampled width", "bottleneck"],
+  },
+  {
     name: "building.editSpace",
     summary: "Edits an existing space's `number`, `name`, `level`, `outline`, `use` (catalog id, `PinnedSpaceUse`, or `null` to clear), `occupants` (integer override or `null` to revert to the use's default density), `ceilingHeight`, `slabToSlab`, or `note`.",
     signature: "editSpace(ctx: ScriptContext, spaceId: string, changes: SpaceEditSpec): void",

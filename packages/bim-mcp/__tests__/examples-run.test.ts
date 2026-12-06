@@ -17,7 +17,7 @@ import { promisify } from "node:util";
 import { danglingReferences, entityCounts, exportIfc, readStep, type StepToken } from "@permitzip/bim-ifc";
 import { runNeighbours, type BimElement, type ModelState } from "@permitzip/bim-kernel";
 import { KIT_EXAMPLES, KIT_EXAMPLE_SOURCES, type ClashReport } from "@permitzip/bim-script";
-import { runExample, type ExampleRun } from "../src/examples";
+import { runExample, runScriptThroughCoreTools, type ExampleRun } from "../src/examples";
 
 const REPO_ROOT = resolve(__dirname, "../../..");
 const DIR = resolve(__dirname, "../../bim-script/examples");
@@ -139,6 +139,31 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
     } } });
     expect(ofKind(model, "sheet")).toEqual(expect.arrayContaining([expect.objectContaining({ number: "A-103" })]));
     expect(label).toBe("Flip DEMO-1 and verify the Door Schedule handing");
+  }, 120_000);
+
+  it("passage-widths: reviews an authored turn and shared door on one saved revision", async () => {
+    const { model } = await run("passage-widths");
+    const reviewed = await runScriptThroughCoreTools(model, KIT_EXAMPLE_SOURCES["passage-widths"]!, {
+      repoRoot: REPO_ROOT, apply: false, values: { review: true },
+    });
+    expect(reviewed.preview).toMatchObject({ status: "reported", report: [{ value: {
+      status: "measured", snapshot: { modelId: model.modelId, revision: model.revision }, limitingSampledWidth: { value: 0.85 }, limitingIndexes: [2],
+      path: [
+        { x: { value: 1 }, y: { value: 0.7 } },
+        { x: { value: 2 }, y: { value: 0.5 } },
+        { x: { value: expect.closeTo(2.9, 10) }, y: { value: expect.closeTo(0.7, 10) } },
+        { x: { value: expect.closeTo(3.1, 10) }, y: { value: expect.closeTo(0.7, 10) } },
+        { x: { value: 5 }, y: { value: 0.7 } },
+      ],
+      sections: [
+        { kind: "room_sample", roomId: "passage-west" },
+        { kind: "room_sample", roomId: "passage-west" },
+        { kind: "modeled_door_cut", doorId: "passage-door", hostId: "passage-divider-1", width: { value: 0.85 } },
+        { kind: "room_sample", roomId: "passage-east", width: { value: 1.2 } },
+      ],
+    } }] });
+    expect(reviewed.preview).not.toHaveProperty("apply_with");
+    expect(reviewed.model).toEqual(model);
   }, 120_000);
 
   it("small-office: two floors of walls, doors, windows, rooms from the walls, and a plan sheet each", async () => {
