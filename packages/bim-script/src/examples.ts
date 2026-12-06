@@ -150,6 +150,13 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["wall", "roof", "junctions", "surface binding", "coordination", "lint", "coverage"],
   },
   {
+    name: "native-structural-bay-revision",
+    title: "Native structural bay span revision",
+    fixture: "showcase",
+    builds: "Two different synthetic structural bays with native footings, columns, beams, foundation and framing plans, a live section, and span dimensions that follow an approved edit on S-990.",
+    topics: ["structure", "framing", "foundation", "building section", "dimensions", "parametric study"],
+  },
+  {
     name: "drawing-evidence",
     title: "Exact drawing and worksheet evidence",
     builds: "Two distinct readings pinned to a synthetic PDF page region and worksheet cell. A separate OCR draft remains in the Storybook review queue.",
