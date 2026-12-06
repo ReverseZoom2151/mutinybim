@@ -1,5 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import { asElementId, asRevision, DEFAULT_SETTINGS, type BimElement, type Level, type ModelState, type ViewOnPaper, type Wall } from '@permitzip/bim-kernel'
+import { MutinyThemeProvider } from '@permitzip/bim-ui'
 import { WallsRoomTool } from '../src/editor/spaces/walls-room-tool'
 
 const make = (id: string) => ({ id: asElementId(id), version: 1, authoredRev: {} })
@@ -28,15 +29,15 @@ const view = {
 } as unknown as ViewOnPaper
 const pick = () => fireEvent(screen.getByTestId('walls-room-hit'), new MouseEvent('pointerdown', { bubbles: true, button: 0 }))
 
-function open(model: ModelState) {
+function open(model: ModelState, colorScheme: 'light' | 'dark' = 'light') {
   const submit = jest.fn(() => null)
   const hint = jest.fn()
   const onDrawn = jest.fn()
   const onCancel = jest.fn()
   const tool = (head: ModelState) => (
-    <svg><WallsRoomTool model={head} levelId={level.id} view={view} z={0} paperPerPixel={1}
+    <MutinyThemeProvider colorScheme={colorScheme}><svg><WallsRoomTool model={head} levelId={level.id} view={view} z={0} paperPerPixel={1}
       toPaper={(p) => ({ x: p.x / 10, y: p.y / 10 })} paperOf={() => ({ x: 350, y: 210 })}
-      submit={submit} hint={hint} onDrawn={onDrawn} onCancel={onCancel} /></svg>
+      submit={submit} hint={hint} onDrawn={onDrawn} onCancel={onCancel} /></svg></MutinyThemeProvider>
   )
   const mounted = render(tool(model))
   return { ...mounted, tool, submit, hint, onDrawn }
@@ -69,10 +70,34 @@ it('cancels without writing and disables an already reviewed extension when the 
   expect(submit).not.toHaveBeenCalled()
 })
 
-it('does not present an Apply action for a gap with two valid directions', () => {
-  const { submit, hint } = open(modelWith(true))
+it.each(['light', 'dark'] as const)('requires an explicit, separate direction and approval in %s', (theme) => {
+  const { submit, hint } = open(modelWith(true), theme)
   pick()
-  expect(screen.queryByTestId('wall-gap-repair-review')).toBeNull()
+  const review = screen.getByTestId('wall-gap-repair-review')
+  expect(review.closest<HTMLElement>('[data-mutiny-root]')?.dataset.mutinyScheme).toBe(theme)
   expect(hint).toHaveBeenLastCalledWith(expect.stringMatching(/More than one/))
+  expect(screen.queryByRole('button', { name: 'Apply wall extension' })).toBeNull()
+  expect(screen.queryByTestId('wall-gap-repair-geometry')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Extend wall north-west' }))
+  expect(screen.getByRole('button', { name: 'Extend wall north-west' }).getAttribute('aria-pressed')).toBe('true')
+  expect(screen.getByTestId('wall-gap-repair-geometry').getAttribute('data-moving-wall')).toBe('north-west')
+  expect(screen.getByText(/without placing a space/)).toBeDefined()
+  expect(submit).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: 'Apply wall extension' }))
+  expect(submit).toHaveBeenCalledTimes(1)
+  expect(submit).toHaveBeenCalledWith({ type: 'move_line_end', elementId: 'north-west', end: 'start', to: { x: 3125, y: 4000 } }, 'Extend wall to close room gap')
+})
+
+it('does not pick or apply a once-valid direction on a changed saved model', () => {
+  const model = modelWith(true)
+  const { submit, rerender, tool } = open(model)
+  pick()
+  fireEvent.click(screen.getByRole('button', { name: 'Extend wall north' }))
+  rerender(tool({ ...model, revision: asRevision(1) }))
+  expect(screen.queryByRole('button', { name: 'Extend wall north' })).toBeNull()
+  expect(screen.queryByTestId('wall-gap-repair-geometry')).toBeNull()
+  const apply = screen.getByRole('button', { name: 'Apply wall extension' }) as HTMLButtonElement
+  expect(apply.disabled).toBe(true)
+  fireEvent.click(apply)
   expect(submit).not.toHaveBeenCalled()
 })

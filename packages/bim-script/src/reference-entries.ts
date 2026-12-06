@@ -737,8 +737,8 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
   },
   {
     name: "building.wallGapRepairPreview",
-    summary: "Finds one short straight wall-end extension that closes the room around the picked point, or explains why it cannot suggest one. Returns both wall ends, the measured gap, model records it would change, related records to review, and the existing move_line_end command. It never writes. Requires a complete model read so a partial slice cannot hide nearby walls or affected openings and spaces. See the wall-gap-review example.",
-    signature: "wallGapRepairPreview(ctx: ScriptContext, spec: { level: string; inside: PlanPoint }): WallGapRepairPreview",
+    summary: "Checks a short straight wall-end extension at a picked room. If the same isolated join allows two directions with the same room footprint, it lists the alternatives and requires an explicit reviewed direction. Returns both wall ends, the measured gap, model records it would change, related records to review, and the existing move_line_end command. It never writes. Requires a complete model read so a partial slice cannot hide nearby walls or affected openings and spaces. See the wall-gap-review example.",
+    signature: "wallGapRepairPreview(ctx: ScriptContext, spec: { level: string; inside: PlanPoint; direction?: WallGapDirection }): WallGapRepairPreview",
     example: layout('    const review = building.wallGapRepairPreview(ctx, { level: "L1", inside: { x: units.ft(9), y: units.ft(6) } });\n    ctx.report("Wall gap repair", review);'),
     topics: ["wall gap", "open room", "repair wall end", "room from walls"],
   },
