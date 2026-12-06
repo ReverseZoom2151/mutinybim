@@ -43,6 +43,7 @@ export interface LocalHostOptions {
   readonly includePrivateNotes?: boolean;
   /** Optional directory where local script exports (`ctx.export` / `documents.exportModel`) are written. Defaults to `<tmpdir>/mutinybim-exports`. */
   readonly exportsDir?: string;
+  readonly preIssueModelExport?: BimToolHost["preIssueModelExport"];
 }
 
 export const LOCAL_RUNS_WHERE = "in a fresh local process (1 GB, 30 s, 2 MB; this computer only, not network-sealed)";
@@ -91,6 +92,7 @@ export function createLocalHost(options: LocalHostOptions): LocalHost {
     previews: () => kept,
     renderImages: (_extra, _args, model, requests) => renderScriptRequests(model, requests),
     exportFiles: localScriptFileExporter(options.exportsDir),
+    ...(options.preIssueModelExport ? { preIssueModelExport: options.preIssueModelExport } : {}),
     ...(allowPrivateNotes
       ? {
           includePrivateNotes: () => true,

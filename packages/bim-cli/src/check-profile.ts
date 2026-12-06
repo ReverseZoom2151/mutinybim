@@ -70,3 +70,22 @@ export async function runCheckProfile(io: MutinyIo, opts: CheckProfileFiles & {
   const model = parseModelFile(decode(modelBytes), opts.modelPath);
   return evaluateSavedCheck(model, checkSha512(modelBytes), stage, inputs, opts);
 }
+
+/** Pin profiles by startup configuration and re-read those exact bytes before every saved-model artifact. */
+export async function savedModelIssueCheck(io: MutinyIo, files: Omit<CheckProfileFiles, "stage">) {
+  const basis = { ...files, stage: "issue" };
+  const initial = await loadCheckProfiles(io, basis);
+  if (!initial.inputs.length) throw new Error("Supply a firm or project issue profile with its exact SHA-512 digest.");
+  return async (model: ModelState) => {
+    try {
+      const current = await loadCheckProfiles(io, basis);
+      const checked = evaluateSavedCheck(model, checkSha512(canonicalJson(model)), current.stage, current.inputs, { strict: false, max: 10 });
+      if (checked.status === "pass") return { status: "clear" as const };
+      return { status: "blocked" as const,
+        reason: `The saved-model issue check at revision ${model.revision} has ${checked.blockers} blocking result(s). No file was written.` };
+    } catch {
+      return { status: "blocked" as const,
+        reason: "The pinned issue profiles could not be verified and run. No file was written." };
+    }
+  };
+}

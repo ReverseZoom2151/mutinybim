@@ -120,6 +120,7 @@ export type LocalPacksFactory = (host: LocalHost, filesDir: string) => readonly 
 export interface GivenModelServer {
   readonly server: LocalModelServer;
   readonly where: string;
+  readonly preIssueModelExport?: LocalHost["preIssueModelExport"];
 }
 
 export async function startCli(options: CliOptions, repoRoot: string, packsFor?: LocalPacksFactory, given?: GivenModelServer): Promise<Started> {
@@ -127,7 +128,8 @@ export async function startCli(options: CliOptions, repoRoot: string, packsFor?:
   installFirstPartyAddOns();
   const server = given ? given.server : options.modelServer ? remoteModelServer(options.modelServer, options.models) : startInMemoryModelServer();
   if (!given && !options.modelServer) for (const id of options.models) await server.seed(starterModel(id));
-  const host = createLocalHost({ server, repoRoot, approve: options.approve, readOnly: options.readOnly, scripts: options.scripts });
+  const host = createLocalHost({ server, repoRoot, approve: options.approve, readOnly: options.readOnly, scripts: options.scripts,
+    ...(given?.preIssueModelExport ? { preIssueModelExport: given.preIssueModelExport } : {}) });
   const where = given ? given.where : options.modelServer ? `the model server at ${redactAddress(options.modelServer)}` : "an in-memory model server (nothing is kept after it stops)";
   const instructions =
     `Models here: ${options.models.join(", ")} (on ${where}); project_id may be left out. ` +

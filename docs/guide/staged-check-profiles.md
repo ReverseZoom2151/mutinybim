@@ -45,3 +45,15 @@ mutiny run-reviewed change.ts --model building.model.json --stage issue --firm-p
 The first invocation performs the normal syntax check and native preview, then applies the proposal only to a disposable in-memory model so the fuller lint runs against the candidate. A blocked candidate gets diagnostics but no approval hash. A passing candidate gets a hash covering the exact source model and script bytes, inputs, native output, check configuration and observed findings. Check the report before using the hash. The second invocation repeats those checks and refuses stale evidence. It publishes only to a new file, never replacing the source model or an existing destination.
 
 This lane reviews model edits only. Requested rendered images and exports are rejected without publishing files. Use the existing saved-revision export workflow separately. The local script runner is for scripts you trust, and the approval hash represents an explicit CLI instruction, not a signature or authorization to issue drawings.
+
+## Opt-in pre-issue check on local model exports
+
+Start the existing file-backed MCP server with a pinned declarative profile:
+
+```text
+mutiny mcp model.json --issue-firm-profile firm.json --issue-firm-sha512 <hex>
+```
+
+The optional project pair is `--issue-project-profile` and `--issue-project-sha512`. No settings change without these flags. The issue-stage profile bytes are checked at startup and reopened by exact digest before every saved-model artifact. The profile runs on the complete native saved revision, not the script's selected working area. Required unavailable checks, validation issues and configured lint errors block the file. The writer is not called if the checked revision is no longer current.
+
+An editing preview still only lists the intended exports. Approval can save the model edit and then withhold its file if the saved revision fails the check. A read-only script uses the same optional check on its saved revision. The flags do not install a tool, change library exports, grant access, or publish or issue an engineering deliverable.
