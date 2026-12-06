@@ -19,4 +19,8 @@ A **Location checked** badge means the named pinned page and its current origina
 
 Select **Include CSV evidence in snapshot** to keep the CSV digest, row numbers, supplied units and mark results in the working JSON. Download rechecks the exact drawings. If those results change between review and download, review the new status before trying again. The snapshot is not an issued record and does not add a model element, mark up a native sheet or change an original file.
 
+Append an `item_id` column to any of the documented headers to import IDs alongside their exact source line and supplied unit. Every duplicate ID is withheld rather than treating the first instance as authoritative. A blank quantity is also withheld. Enter `0` for a stated zero.
+
+Use **Choose individual CSV lines** to include just the reviewed rows. A marked line is selectable only after its location checks. Rechecking a changed, unavailable, or invalid marked line withholds its supplied quantity from the selected snapshot. The receipt still identifies the source CSV and distinguishes unselected lines from excluded lines.
+
 Limits are 256 KiB, 200 data rows, up to 20 named PDF underlays and 64 points per mark. The preview paginates larger lists without omitting rows.

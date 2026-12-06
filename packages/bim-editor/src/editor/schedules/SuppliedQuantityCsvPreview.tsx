@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import {
-  MAX_QUANTITY_CSV_BYTES, QUANTITY_CSV_MARK_HEADER, stageQuantityCsv,
+  MAX_QUANTITY_CSV_BYTES, QUANTITY_CSV_MARK_HEADER, selectSuppliedQuantityCsv, stageQuantityCsv,
   type DrawingUnderlay, type SuppliedQuantityCsv, type SuppliedQuantityMarkReview,
 } from '@permitzip/bim-kernel'
 import type { EditorDataHost } from '@permitzip/bim-editor-host'
@@ -51,9 +51,12 @@ export function SuppliedQuantityCsvPreview({ included, disabled, onInclude, cand
 }) {
   const [markLine, setMarkLine] = useState<number>()
   const [page, setPage] = useState(0)
+  const [lines, setLines] = useState<ReadonlySet<number>>()
   const picked = drawingReview?.marks.find((entry) => entry.line === markLine && entry.state === 'on_page')
   const drawing = picked?.state === 'on_page' ? drawingReview?.underlays.find((u) => u.id === picked.mark.drawingId) : undefined
   const markByLine = new Map(drawingReview?.marks.map((entry) => [entry.line, entry]))
+  const eligible = candidate?.rows.filter((row) => !row.markup || (!drawingReview?.checking && markByLine.get(row.line)?.state === 'on_page')) ?? []
+  const selected = eligible.filter((row) => lines?.has(row.line))
   const rows = [...(candidate?.rows ?? []), ...(candidate?.excluded ?? [])].sort((a, b) => a.line - b.line)
   const size = 20
   const pages = Math.ceil(rows.length / size)
@@ -68,6 +71,7 @@ export function SuppliedQuantityCsvPreview({ included, disabled, onInclude, cand
     onStage(undefined)
     setMarkLine(undefined)
     setPage(0)
+    setLines(undefined)
     setError(undefined)
     onInclude(undefined)
     try {
@@ -84,7 +88,7 @@ export function SuppliedQuantityCsvPreview({ included, disabled, onInclude, cand
       {drawingReview && <details className="space-y-1 text-xs">
         <summary>CSV drawing mark format and saved drawing pins</summary>
         <code className="block break-all">{QUANTITY_CSV_MARK_HEADER}</code>
-        <p>Use point, polyline or polygon. Enter X and Y in PDF points from the lower left. Separate pairs with | and do not repeat the first point in a polygon. Use the displayed drawing ID, page and SHA-256 value exactly.</p>
+        <p>Use point, polyline or polygon. Enter X and Y in PDF points from the lower left. Separate pairs with | and do not repeat the first point in a polygon. Use the displayed drawing ID, page and SHA-256 value exactly. Append item_id to track exact item IDs and withhold duplicates.</p>
         <ul className="max-h-24 overflow-y-auto break-all">
           {drawingReview.underlays.map(({ id, source }) => (
             <li key={id}>{source.name} · ID {id} · page {source.page} · {source.sourceDigest?.startsWith('sha256:') ? source.sourceDigest : 'Original PDF not pinned'}</li>
@@ -100,13 +104,25 @@ export function SuppliedQuantityCsvPreview({ included, disabled, onInclude, cand
       {error && <Alert role="alert"><AlertDescription>{error}</AlertDescription></Alert>}
       {candidate && <div className="space-y-2" data-testid="staged-quantity-csv">
         <p className="break-words text-sm">{candidate.source.name} · {candidate.rows.length} supplied · {candidate.excluded.length} excluded</p>
-        <Badge variant="secondary">{included === candidate ? 'Included as evidence only' : 'Not included yet'}</Badge>
+        <Badge variant="secondary">{included ? 'Included as evidence only' : 'Not included yet'}</Badge>
+        <Button size="sm" variant="outline" aria-pressed={Boolean(lines)} disabled={disabled} onClick={() => {
+          setLines(lines ? undefined : new Set())
+          onInclude(undefined)
+        }}>Choose individual CSV lines</Button>
         <ul className="max-h-44 space-y-1 overflow-y-auto text-xs">
           {rows.slice(pageIndex * size, (pageIndex + 1) * size).map((row) => {
             if ('reason' in row) return <li key={row.line}>Line {row.line} excluded · {row.reason}</li>
             const review = markByLine.get(row.line)
             return <li key={row.line} className="space-y-1 break-words">
-              <span>Line {row.line} · {row.label} · {number.format(measureIn(row.quantity, row.sourceUnit))} {row.sourceUnit}{row.markupNote ? ` · Note: ${row.markupNote}` : ''}</span>
+              <span>Line {row.line} · {row.label} · {number.format(measureIn(row.quantity, row.sourceUnit))} {row.sourceUnit}{row.itemId ? ` · ID: ${row.itemId}` : ''}{row.markupNote ? ` · Note: ${row.markupNote}` : ''}</span>
+              {lines && <Button size="sm" variant="outline" aria-pressed={lines.has(row.line)}
+                disabled={disabled || (!lines.has(row.line) && !eligible.includes(row))} onClick={() => {
+                  const next = new Set(lines)
+                  if (next.has(row.line)) next.delete(row.line)
+                  else next.add(row.line)
+                  setLines(next)
+                  onInclude(undefined)
+                }}>Include line {row.line}</Button>}
               {row.markup && (drawingReview?.checking ? <p role="status">Checking the pinned drawing…</p> : review ? <>
                 <Badge variant="secondary">{markStatus[review.state]}</Badge>
                 {review.state === 'on_page'
@@ -124,8 +140,11 @@ export function SuppliedQuantityCsvPreview({ included, disabled, onInclude, cand
           <span>Rows {pageIndex * size + 1}–{Math.min(rows.length, (pageIndex + 1) * size)} of {rows.length}</span>
           <Button size="sm" variant="outline" disabled={pageIndex + 1 === pages} onClick={() => { setMarkLine(undefined); setPage(pageIndex + 1) }}>Next rows</Button>
         </div>}
-        <Button size="sm" variant="outline" disabled={disabled || candidate.rows.length === 0 || (Boolean(drawingReview?.checking) && candidate.rows.some((row) => row.markup !== undefined))} onClick={() => onInclude(included === candidate ? undefined : candidate)}>
-          {included === candidate ? 'Remove CSV evidence' : 'Include CSV evidence in snapshot'}
+        {lines && selected.length !== lines.size && <p role="status" className="text-xs">A chosen mark is not currently verified. Wait for its check or remove the line from this selection.</p>}
+        <Button size="sm" variant="outline" disabled={disabled || (!included && (lines ? selected.length === 0 || selected.length !== lines.size :
+          candidate.rows.length === 0 || (Boolean(drawingReview?.checking) && candidate.rows.some((row) => row.markup !== undefined))))}
+          onClick={() => onInclude(included ? undefined : lines ? selectSuppliedQuantityCsv(candidate, new Set(selected.map((row) => row.line))) : candidate)}>
+          {included ? 'Remove CSV evidence' : lines ? 'Include selected CSV lines in snapshot' : 'Include CSV evidence in snapshot'}
         </Button>
       </div>}
     </section>

@@ -28,12 +28,14 @@ export interface SuppliedQuantityCsv {
   readonly rows: readonly {
     readonly line: number;
     readonly label: string;
+    readonly itemId?: string;
     readonly quantity: Measure;
     readonly sourceUnit: UnitCode;
     readonly markupNote?: string;
     readonly markup?: SuppliedQuantityMark | { readonly invalid: string };
   }[];
   readonly excluded: readonly { readonly line: number; readonly reason: string }[];
+  readonly selection?: { readonly notSelectedLines: readonly number[] };
 }
 
 export const MAX_QUANTITY_CSV_BYTES = 256 * 1024;
@@ -138,6 +140,13 @@ export function suppliedQuantityMarkPageIds(csv: SuppliedQuantityCsv | undefined
   return [...new Set(csv?.rows.flatMap(({ markup }) => markup && !("invalid" in markup) ? [markup.drawingId] : []))];
 }
 
+/** A snapshot selection keeps file and line provenance without importing the withheld values. */
+export function selectSuppliedQuantityCsv(csv: SuppliedQuantityCsv, lines: ReadonlySet<number>): SuppliedQuantityCsv {
+  const rows = csv.rows.filter((row) => lines.has(row.line));
+  if (!rows.length || rows.length !== lines.size) throw new Error("Select at least one valid CSV data line from this file.");
+  return { ...csv, rows, selection: { notSelectedLines: csv.rows.filter((row) => !lines.has(row.line)).map((row) => row.line) } };
+}
+
 export function stageQuantityCsv(raw: string, source: SuppliedQuantityCsv["source"]): SuppliedQuantityCsv {
   if (!source.name.trim() || source.name.length > 200 || !/^sha256:[a-f0-9]{64}$/.test(source.digest)) {
     throw new Error("This local CSV needs a readable filename and SHA-256 snapshot hash.");
@@ -145,16 +154,29 @@ export function stageQuantityCsv(raw: string, source: SuppliedQuantityCsv["sourc
   if (new TextEncoder().encode(raw).byteLength > MAX_QUANTITY_CSV_BYTES) throw new Error("Choose a UTF-8 CSV no larger than 256 KiB.");
   const [header, ...data] = records(raw.replace(/^\ufeff/, ""));
   const heading = header?.cells.map((c) => c.trim()).join(",");
-  const hasMarks = heading === QUANTITY_CSV_MARK_HEADER;
-  if (heading !== "label,kind,quantity,unit" && heading !== TEXT_HEADER && !hasMarks) {
-    throw new Error("Use the header label,kind,quantity,unit with optional markup_note, or the complete drawing-mark header.");
+  const hasIds = heading?.endsWith(",item_id") === true;
+  const profile = hasIds ? heading!.slice(0, -",item_id".length) : heading;
+  const hasMarks = profile === QUANTITY_CSV_MARK_HEADER;
+  if (!heading || header?.cells.length !== heading.split(",").length ||
+      (profile !== "label,kind,quantity,unit" && profile !== TEXT_HEADER && !hasMarks)) {
+    throw new Error("Use the header label,kind,quantity,unit with optional markup_note, or the complete drawing-mark header. Append item_id to use item IDs.");
   }
   const rows: SuppliedQuantityCsv["rows"][number][] = [], excluded: SuppliedQuantityCsv["excluded"][number][] = [];
   const markPages = new Set<string>();
+  const ids = new Map<string, number>();
+  if (hasIds) for (const { cells } of data) {
+    if (cells.length !== header!.cells.length) continue;
+    const itemId = cells.at(-1)!.trim();
+    if (itemId) ids.set(itemId, (ids.get(itemId) ?? 0) + 1);
+  }
   for (const { line, cells } of data) {
-    const [label, kind, value, unit, markupNote, ...markFields] = cells.map((c) => c.trim());
+    const fields = cells.map((c) => c.trim());
+    const itemId = hasIds ? fields.pop() : undefined;
+    const [label, kind, value, unit, markupNote, ...markFields] = fields;
     const exclude = (reason: string) => excluded.push({ line, reason });
     if (cells.length !== header!.cells.length) { exclude("The row has the wrong number of columns."); continue; }
+    if (hasIds && (!itemId || itemId.length > 120 || /[\u0000-\u001f]/u.test(itemId))) { exclude("Give the row a readable item ID of up to 120 characters."); continue; }
+    if (itemId && (ids.get(itemId) ?? 0) > 1) { exclude(`Duplicate item ID "${itemId}". Every occurrence was withheld.`); continue; }
     if (!label || label.length > 120 || (markupNote?.length ?? 0) > 250) { exclude("Give each row a label of up to 120 characters and a markup note of up to 250."); continue; }
     if (kind !== "count" && kind !== "length" && kind !== "area" && kind !== "volume" && kind !== "mass") {
       exclude("Use count, length, area, volume, or mass for kind."); continue;
@@ -170,7 +192,7 @@ export function stageQuantityCsv(raw: string, source: SuppliedQuantityCsv["sourc
         if (markPages.size === MAX_MARK_PAGES) markup = { invalid: "Use at most 20 named PDF underlays per CSV." };
         else markPages.add(markup.drawingId);
       }
-      rows.push({ line, label, quantity, sourceUnit: code, ...(markupNote ? { markupNote } : {}), ...(markup ? { markup } : {}) });
+      rows.push({ line, label, quantity, sourceUnit: code, ...(itemId ? { itemId } : {}), ...(markupNote ? { markupNote } : {}), ...(markup ? { markup } : {}) });
     } catch { exclude("The unit does not match the kind, or the quantity is out of range."); }
   }
   return { source, status: "evidence_only", rows, excluded };

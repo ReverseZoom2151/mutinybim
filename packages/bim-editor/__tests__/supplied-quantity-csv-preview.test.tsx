@@ -17,10 +17,10 @@ afterEach(() => {
   else Reflect.deleteProperty(globalThis.crypto, 'subtle')
 })
 
-function Subject() {
+function Subject({ onChange }: { readonly onChange?: (value: SuppliedQuantityCsv | undefined) => void } = {}) {
   const [included, setIncluded] = useState<SuppliedQuantityCsv>()
   const [candidate, setCandidate] = useState<SuppliedQuantityCsv>()
-  return <SuppliedQuantityCsvPreview included={included} disabled={false} onInclude={setIncluded} candidate={candidate} onStage={setCandidate} />
+  return <SuppliedQuantityCsvPreview included={included} disabled={false} onInclude={(value) => { setIncluded(value); onChange?.(value) }} candidate={candidate} onStage={setCandidate} />
 }
 
 it.each(['light', 'dark'] as const)('checks a local CSV and lets a person opt into supplied-only evidence in %s', async (colorScheme) => {
@@ -40,4 +40,28 @@ it('binds evidence to the exact local bytes and refuses a read-size mismatch', a
   const staged = await readSuppliedQuantityCsv(file)
   expect(staged.source).toEqual({ name: 'synthetic.csv', digest: `sha256:${createHash('sha256').update(bytes).digest('hex')}` })
   await expect(readSuppliedQuantityCsv({ name: file.name, size: file.size + 1, arrayBuffer: () => file.arrayBuffer() })).rejects.toThrow(/changed/)
+})
+
+it.each(['light', 'dark'] as const)('lets a reviewer include exactly one typed line and visibly withholds the others in %s', async (colorScheme) => {
+  const data = new TextEncoder().encode('label,kind,quantity,unit,item_id\nKeep,area,2,ft2,A\nOther,length,5,m,B\nD1,count,1,ea,D\nD2,count,1,ea,D\nBlank,count,,ea,Z\n')
+  const input = new File([data], 'items.csv', { type: 'text/csv' })
+  Object.defineProperty(input, 'arrayBuffer', { value: async () => data.buffer })
+  const onChange = jest.fn()
+  render(<MutinyThemeProvider colorScheme={colorScheme} data-testid="selection-theme"><Subject onChange={onChange} /></MutinyThemeProvider>)
+  expect(screen.getByTestId('selection-theme')).toHaveAttribute('data-mutiny-scheme', colorScheme)
+  fireEvent.change(screen.getByLabelText('Choose local quantity CSV'), { target: { files: [input] } })
+  expect(await screen.findByText(/Line 2 · Keep · 2 ft2 · ID: A/)).toBeVisible()
+  expect(screen.getAllByText(/Duplicate item ID/)).toHaveLength(2)
+  fireEvent.click(screen.getByRole('button', { name: 'Choose individual CSV lines' }))
+  const include = screen.getByRole('button', { name: 'Include selected CSV lines in snapshot' })
+  expect(include).toBeDisabled()
+  expect(screen.queryByRole('button', { name: 'Include line 4' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Include line 6' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Include line 2' }))
+  fireEvent.click(include)
+  expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({
+    source: { name: 'items.csv', digest: `sha256:${createHash('sha256').update(data).digest('hex')}` },
+    selection: { notSelectedLines: [3] },
+    rows: [expect.objectContaining({ line: 2, itemId: 'A', sourceUnit: 'ft2' })],
+  }))
 })

@@ -1,5 +1,5 @@
 import { measure } from '@permitzip/bim-units';
-import { freezeQuantityHandoff, QUANTITY_CSV_MARK_HEADER, quantityHandoff, stageQuantityCsv, suppliedQuantityMarkPageIds } from '../src';
+import { freezeQuantityHandoff, QUANTITY_CSV_MARK_HEADER, quantityHandoff, selectSuppliedQuantityCsv, stageQuantityCsv, suppliedQuantityMarkPageIds } from '../src';
 import { commit, threeOffices } from './q7-fixtures';
 
 const source = { name: 'synthetic-takeoff.csv', digest: `sha256:${'a'.repeat(64)}` };
@@ -44,6 +44,44 @@ describe('pinned CSV drawing marks', () => {
     ['r1', { digest, size: { x: 100, y: 80 } }],
     ['r2', { digest, size: { x: 30, y: 20 } }],
   ]);
+
+  it('exports only chosen unique item IDs with exact source lines and units, not blank or displaced quantities', () => {
+    const staged = stageQuantityCsv([
+      QUANTITY_CSV_MARK_HEADER + ',item_id',
+      marker('Checked', 'r1', 1, digest, 'point', '0 80') + ',A-01',
+      'Unchosen,length,10,ft,Original note,,,,,,A-02',
+      'Blank,count,,ea,,,,,,,A-03',
+      'Duplicate one,count,4,ea,,,,,,,D-01',
+      'Duplicate two,count,4,ea,,,,,,,D-01',
+      'Mixed units,area,12,ft2,,,,,,,A-04',
+      'Explicit zero,count,0,ea,,,,,,,A-05',
+    ].join('\n'), source);
+    expect(staged.excluded.map(({ line }) => line)).toEqual([4, 5, 6]);
+    expect(staged.excluded[1]?.reason).toMatch(/Duplicate item ID/);
+    expect(staged.rows.map(({ itemId }) => itemId)).toEqual(['A-01', 'A-02', 'A-04', 'A-05']);
+    expect(() => selectSuppliedQuantityCsv(staged, new Set([2, 4]))).toThrow(/valid CSV/);
+    const selected = selectSuppliedQuantityCsv(staged, new Set([8, 2, 7]));
+    const report = quantityHandoff(model, { suppliedCsv: selected, observedMarkupPages: observed });
+    const reopened = JSON.parse(freezeQuantityHandoff(report));
+    expect(reopened.suppliedCsv).toMatchObject({
+      source, selection: { notSelectedLines: [3] },
+      rows: [
+        { line: 2, itemId: 'A-01', sourceUnit: 'ea' },
+        { line: 7, itemId: 'A-04', sourceUnit: 'ft2' },
+        { line: 8, itemId: 'A-05', quantity: { value: 0 } },
+      ],
+    });
+    expect(reopened.suppliedCsv.rows).toHaveLength(3);
+    expect(reopened.suppliedCsv.excluded).toHaveLength(3);
+    expect(reopened.suppliedMarkups).toEqual([expect.objectContaining({ line: 2, state: 'on_page' })]);
+    expect(report.modelQuantities).toEqual(quantityHandoff(model).modelQuantities);
+    const changed = new Map(observed);
+    changed.set('r1', { digest: 'sha256:' + 'c'.repeat(64), size: { x: 100, y: 80 } });
+    const stale = quantityHandoff(model, { suppliedCsv: selected, observedMarkupPages: changed });
+    expect(stale.suppliedCsv?.rows.map(({ line }) => line)).toEqual([7, 8]);
+    expect(stale.suppliedCsv?.excluded.some(({ line }) => line === 2)).toBe(true);
+    expect(stale.suppliedMarkups).toEqual([expect.objectContaining({ line: 2, state: 'stale' })]);
+  });
 
   it('pins point, path and outline independently to the exact page without measuring the stated quantity', () => {
     const suppliedCsv = stageQuantityCsv([
