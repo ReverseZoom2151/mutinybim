@@ -728,13 +728,8 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
   const context = g.add("IFCGEOMETRICREPRESENTATIONCONTEXT", [$, str("Model"), { int: 3 }, real(1e-5), world, g.add("IFCDIRECTION", [list([real(north.x), real(north.y)])])]);
   const bodyContext = g.add("IFCGEOMETRICREPRESENTATIONSUBCONTEXT", [str("Body"), str("Model"), { derived: true }, { derived: true }, { derived: true }, { derived: true }, context, $, en("MODEL_VIEW"), $]);
   const geo = new GeometryWriter(g, bodyContext);
-  let axisContext: StepRef | null = null;
-  const linearShape = (points: readonly Vec3[], at: Vec3): StepRef => {
-    axisContext ??= g.add("IFCGEOMETRICREPRESENTATIONSUBCONTEXT", [str("Axis"), str("Model"), { derived: true }, { derived: true }, { derived: true }, { derived: true }, context, $, en("MODEL_VIEW"), $]);
-    const line = g.add("IFCPOLYLINE", [list(points.map((p) => geo.point({ x: p.x - at.x, y: p.y - at.y, z: p.z - at.z })))]);
-    const shape = g.add("IFCSHAPEREPRESENTATION", [axisContext, str("Axis"), str("Curve3D"), list([line])]);
-    return g.add("IFCPRODUCTDEFINITIONSHAPE", [$, $, list([shape])]);
-  };
+  let axisContext: StepRef | undefined;
+  const sharedAxisContext = (): StepRef => axisContext ??= g.add("IFCGEOMETRICREPRESENTATIONSUBCONTEXT", [str("Axis"), str("Model"), { derived: true }, { derived: true }, { derived: true }, { derived: true }, context, $, en("MODEL_VIEW"), $]);
   const siteRecord = els["site"];
   if (siteRecord?.kind === "site") {
     if (!northKnown) warn(`${siteRecord.id}: the site's true north is not a number, so the file is written with plan north as true north. Set true north again, then export again.`);
@@ -1190,15 +1185,20 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
       const name = `${dimensions}${shapeName} ${systemName || cls.classLabel || el.domain}`;
       const bounds = el.domain === "profile" ? straightPiece(els, el) : el;
       // Flex is the tube the 3D view draws along its curve. A duct with flat sides lies the way the kernel draws it, as its ports and the fittings at its ends do: plumb, nothing else says which way it is turned.
+      const flexible = !!el.flex && el.size.shape === "round" && cls.entity === "IfcDuctSegment";
       const body = el.flex
         ? (() => {
             const mesh = fittingMesh({ family: null, tubes: [{ rings: flexRings(el), faceted: false }], plates: [], faces: {}, takeoffs: {} });
-            return geo.mesh(mesh.positions, mesh.indices, false);
+            const axis = flexible ? {
+              context: sharedAxisContext(),
+              points: flexPoints(el),
+            } : undefined;
+            return geo.mesh(mesh.positions, mesh.indices, false, axis);
           })()
         : s.shape === "rect" && s.openWallMm !== undefined
           ? geo.sweepOpenSection(bounds.start, bounds.end, s.width, s.height, s.openWallMm)
           : geo.sweep(bounds.start, bounds.end, bodySectionOf(s), hasFlatSides(s) ? widthAxisOf(el.id, () => segmentWidthAxis(els, el)) : undefined);
-      product = writeElement(el, cls, name, null, placement, body);
+      product = writeElement(el, flexible ? { ...cls, predefinedType: "FLEXIBLESEGMENT" } : cls, name, null, placement, body);
       for (const [dimension, value] of Object.entries(section)) {
         if (!(value > 0)) continue;
         const path = `run.${dimension}`;
@@ -1370,7 +1370,7 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
         const at = points?.[0];
         if (at && points && points.length >= 2) {
           const floorMm = placementLevel ? (levelElevations.get(placementLevel) ?? 0) : 0;
-          body = linearShape(points, at);
+          body = geo.curveOnly(sharedAxisContext(), points.map((p) => ({ x: p.x - at.x, y: p.y - at.y, z: p.z - at.z })));
           placement = geo.placement(frame, geo.axis({ ...at, z: at.z - floorMm }));
         } else warn(el.id + ": this " + (row?.label ?? el.kind).toLowerCase() + " has no resolved 3D curve. Its name is in the file, but its placement and curve are not. Check its points and elevations before exporting again.");
       } else if (solidFace) {

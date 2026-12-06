@@ -45,6 +45,8 @@ export const OUTLINE_WITH_HOLES = "an outline with holes";
 /** What the reader understood of a product's shape. */
 export interface ImportGeometry {
   readonly extrusions: readonly ImportExtrusion[];
+  /** Explicit product Axis curve in the host frame, never inferred from tessellation. */
+  readonly axis?: readonly ImportPoint[];
   /** World box of everything it read (extrusions, boxes, mapped shapes). Null: no shape it could read. */
   readonly bounds: { readonly min: ImportPoint; readonly max: ImportPoint } | null;
   /** Why the shape couldn't be read exactly ("a curved surface", "a boolean cut"), when it couldn't. */
