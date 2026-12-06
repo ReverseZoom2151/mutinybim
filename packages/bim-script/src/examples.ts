@@ -150,6 +150,13 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["wall", "roof", "junctions", "surface binding", "coordination", "lint", "coverage"],
   },
   {
+    name: "structural-beam-sheet-evidence",
+    title: "Native beam calculation evidence on S-301",
+    fixture: "showcase",
+    builds: "Report one Showcase beam's actual native S-301 cells, service-gravity inputs, explicit units and revision/run key without a design approval.",
+    topics: ["structure", "beam", "deflection", "sheet", "schedule", "model revision", "evidence"],
+  },
+  {
     name: "drawing-evidence",
     title: "Exact drawing and worksheet evidence",
     builds: "Two distinct readings pinned to a synthetic PDF page region and worksheet cell. A separate OCR draft remains in the Storybook review queue.",

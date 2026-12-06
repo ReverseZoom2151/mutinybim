@@ -2721,6 +2721,43 @@ export default defineScript({
 });
 ```
 
+## Native beam calculation evidence on S-301
+
+Report one Showcase beam's actual native S-301 cells, service-gravity inputs, explicit units and revision/run key without a design approval.
+
+Run it: `npm run example -- structural-beam-sheet-evidence --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/structural-beam-sheet-evidence.ts`](../../packages/bim-script/examples/structural-beam-sheet-evidence.ts).
+
+```ts
+/**
+ * Read the synthetic Showcase's G2-B4 beam row as the native sheet prints it.
+ * The evidence carries the calculation run key and base revision. It does
+ * not adopt criteria, authorize an edit, or stand in for engineering review.
+ */
+import { defineScript } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { calc: ["struct.beam_sheet_evidence"] },
+  parameters: {},
+  run(ctx) {
+    if (!ctx.model.find("sheet-s301")) {
+      ctx.report("Beam sheet evidence", { note: "Open the synthetic Showcase to read S-301." });
+      return;
+    }
+    const result = ctx.calc({
+      calc: "struct.beam_sheet_evidence",
+      inputs: { beam_id: "bm-l2-b4", sheet_id: "sheet-s301", schedule_view_id: "view-sched-beams", expected_base_revision: ctx.model.revision },
+    });
+    if (!result.ok) throw new Error(result.reason);
+    ctx.report("Beam sheet evidence", {
+      runKey: result.run.runKey,
+      evidence: result.run.detail,
+      issues: result.run.issues,
+    });
+  },
+});
+```
+
 ## Exact drawing and worksheet evidence
 
 Two distinct readings pinned to a synthetic PDF page region and worksheet cell. A separate OCR draft remains in the Storybook review queue.
