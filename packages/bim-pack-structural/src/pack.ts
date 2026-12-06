@@ -22,6 +22,7 @@ import {
 } from "@permitzip/bim-pack/runtime";
 import { STRUCTURAL_MANIFEST } from "@permitzip/bim-kernel/packs";
 import { STRUCTURAL_BODIES } from "./bodies";
+import { BEAM_SHEET_EVIDENCE_CALC } from "./beam-sheet-evidence";
 import { SIMPLE_BEAM_CALC } from "./calc";
 import { GRAVITY_LOAD_SERVICE, STRUCT_CLASSES, STRUCT_PARAMETER_SET } from "./catalog";
 import { STRUCTURAL_CLASSES } from "./classes";
@@ -73,7 +74,7 @@ export const STRUCTURAL_PACK = definePack(STRUCTURAL_MANIFEST, [
   contribute(SPACE_USE_POINT, STRUCT_SPACE_USES),
   contribute(SPACE_USE_RATE_VALUE_POINT, STRUCT_RATE_VALUES),
   contribute(LINT_RULE_POINT, [FOOTING_UNSUPPORTED_RULE]),
-  contribute(CALC_POINT, [SIMPLE_BEAM_CALC]),
+  contribute(CALC_POINT, [SIMPLE_BEAM_CALC, BEAM_SHEET_EVIDENCE_CALC]),
   contribute(LIBRARY_ROWS_POINT, [...STRUCT_LIBRARY_ROWS, ...STRUCTURAL_SCHEDULE_TEMPLATES]),
   contribute(CLASS_PLAN_GRAPHICS_POINT, STRUCTURAL_PLAN_GRAPHICS),
   contribute(CLASS_SOLIDS_POINT, STRUCTURAL_BODIES),
