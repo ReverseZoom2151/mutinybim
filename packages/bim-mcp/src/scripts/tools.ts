@@ -956,12 +956,12 @@ export function registerBimScriptTools(server: McpServer, helpers: ScriptToolHel
       title: "Script kit reference",
       annotations: READ_ONLY_TOOL,
       description:
-          'Start here before writing a script (read index once). No args: examples, workflow, kit index. stage: recipes and declared add-ons. search/topic/example/command: lookup. library: list/read saved scripts. script_id (or library:"read") + lines/grep/context: inspect or search.',
+        "Read once before writing a script. No args: index. stage: recipes. search/topic/example/command: lookup. library: saved scripts. script_id: inspect.",
       inputSchema: {
         example: z.string().min(1).max(80).optional(),
         search: z.string().min(1).max(200).optional(),
           stage: z.enum(RECIPE_STAGES).optional(),
-          target_add_ons: z.array(z.enum(RECIPE_PACKS)).max(RECIPE_PACKS.length).optional(),
+          target_add_ons: z.array(z.string()).optional(),
         topic: z.string().min(1).max(120).optional(),
         command: z.string().min(1).max(80).optional(),
         library: z.enum(["list", "read"]).optional(),
@@ -978,6 +978,11 @@ export function registerBimScriptTools(server: McpServer, helpers: ScriptToolHel
           if (args.stage || args.target_add_ons) {
             if (!args.stage || args.example || args.command || args.topic || args.library || args.key || args.version || args.script_id || args.lines || args.grep || args.context !== undefined) {
               return failure("Use a stage with optional search and target_add_ons, without other reference selectors.");
+            }
+            const packs = args.target_add_ons;
+            if (packs && (packs.length > RECIPE_PACKS.length || new Set(packs).size !== packs.length ||
+              packs.some((pack) => !RECIPE_PACKS.some((known) => known === pack)))) {
+              return failure("List each known target add-on at most once: " + RECIPE_PACKS.join(", ") + ".");
             }
             return json(stageAnswer(args.stage, args.search, args.target_add_ons, await machineWords(helpers, extra)));
           }
