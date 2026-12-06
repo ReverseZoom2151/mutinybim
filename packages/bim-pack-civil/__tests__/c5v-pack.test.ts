@@ -128,8 +128,16 @@ describe("civil pack contract", () => {
     expect(serviceById("civil.storm")?.id).toBe("civil.storm");
     expect(pipeMaterialRow("civil.rcp")?.fallback).toBe("pe");
     expect(withPackSet(set, () => serviceById("storm"))).toBe(serviceById("storm"));
+    // The device rows and three explicit profile import homes are all present.
+    expect(set.items(CLASS_POINT).filter((row) => row.id.startsWith("electrical.")).map((row) => row.id)).toEqual([
+      "electrical.data_tray_segment",
+      "electrical.busway_path_segment",
+      "electrical.busway_path_elbow",
+      "electrical.receptacle",
+      "electrical.lighting_control",
+    ]);
     expect(set.contributors(CLASS_POINT)).toEqual([
-      { packId: "electrical", packName: "Electrical", version: "1.0.0", count: 2 },
+      { packId: "electrical", packName: "Electrical", version: "1.0.0", count: 5 },
       { packId: "architecture", packName: "Architecture", version: "1.0.0", count: 10 },
       { packId: "struct", packName: "Structural", version: "0.1.0", count: 9 },
       { packId: "civil", packName: "Civil", version: "0.1.0", count: 45 },
