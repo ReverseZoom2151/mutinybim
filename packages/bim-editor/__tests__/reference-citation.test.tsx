@@ -115,6 +115,56 @@ it('keeps the original source and highlight if the placed pin cannot be verified
   expect(submit).not.toHaveBeenCalled()
 })
 
+it.each(['light', 'dark'] as const)('opens a saved annotation locator without treating it as permission in %s', async (colorScheme) => {
+  let denyHistorical = false
+  const pageInfo = jest.fn(async ({ fileId }: Parameters<EditorUnderlaysPort['pageInfo']>[0]) =>
+    fileId === 'historical' && denyHistorical ? jsonAnswer({}, 403) : jsonAnswer(info(fileId === 'historical' ? pinnedSource : replacement)))
+  const host = createLocalEditorHost({ authorityUrl: 'ws://localhost:3095/sync', underlays: port(pageInfo) })
+  const submit = jest.fn(() => null)
+  const fixture = (placed: DrawingUnderlay) => <MutinyThemeProvider colorScheme={colorScheme} data-testid="locator-theme"><EditorHostProvider host={host}>
+    <ReferenceMeasurements projectId="demo" underlay={placed} submit={submit} editBlocked="Read only" />
+  </EditorHostProvider></MutinyThemeProvider>
+  const view = render(fixture(underlay))
+  expect(screen.getByTestId('locator-theme').getAttribute('data-mutiny-scheme')).toBe(colorScheme)
+  fireEvent.click(screen.getByRole('button', { name: 'Open cited page' }))
+  const first = await screen.findByRole('img', { name: 'Verified PDF page with the saved measurement highlighted' })
+  const crop = first.getAttribute('viewBox')
+  fireEvent.click(screen.getByText('Show exact citation locator'))
+  const locator = screen.getByLabelText<HTMLInputElement>('Exact citation locator').value
+  expect(JSON.parse(locator)).toEqual(['mutiny.pdf-citation/1', 'demo', 'underlay', 'm1', 'local', 'historical', 2, digest,
+    'length', [120, 100], [[20, 10], [50, 20]], row.quantity.value])
+  fireEvent.click(screen.getByRole('button', { name: 'Back to PDF measurements' }))
+  const enter = screen.getByText('Open an exact saved citation')
+  fireEvent.click(enter)
+  const input = screen.getByLabelText('Saved citation locator')
+  const open = screen.getByRole('button', { name: 'Open saved citation locator' })
+  const historicalReads = () => pageInfo.mock.calls.filter(([r]) => r.fileId === 'historical').length
+  const before = historicalReads()
+  fireEvent.change(input, { target: { value: locator.replace('historical', 'arbitrary') } })
+  fireEvent.click(open)
+  expect(screen.getByText(/No exact accepted citation is available/)).toBeTruthy()
+  expect(historicalReads()).toBe(before)
+  expect(pageInfo.mock.calls.some(([r]) => r.fileId === 'arbitrary')).toBe(false)
+  fireEvent.change(input, { target: { value: locator } })
+  fireEvent.click(open)
+  const reopened = await screen.findByRole('img', { name: 'Verified PDF page with the saved measurement highlighted' })
+  expect(reopened.getAttribute('viewBox')).toBe(crop)
+  expect(reopened.querySelector('polyline')?.getAttribute('points')).toBe('20,90 50,80')
+  view.rerender(fixture({ ...underlay, referenceMeasurements: [{ ...row, review: 'omitted' }] }))
+  expect(screen.getByText(/This exact saved citation is no longer available/)).toBeTruthy()
+  expect(screen.queryByRole('img')).toBeNull()
+  expect(revokeUrl).toHaveBeenCalledWith('blob:page-3')
+  view.rerender(fixture(underlay))
+  fireEvent.click(screen.getByRole('button', { name: 'Back to PDF measurements' }))
+  denyHistorical = true
+  fireEvent.click(screen.getByText('Open an exact saved citation'))
+  fireEvent.change(screen.getByLabelText('Saved citation locator'), { target: { value: locator } })
+  fireEvent.click(screen.getByRole('button', { name: 'Open saved citation locator' }))
+  expect(await screen.findByText('Cited source unavailable')).toBeTruthy()
+  expect(screen.queryByRole('img')).toBeNull()
+  expect(submit).not.toHaveBeenCalled()
+})
+
 it.each(['light', 'dark'] as const)('keeps independent zoom, placed focus, and cited marks in %s', async (colorScheme) => {
   const third = { ...replacement, ref: 'third', name: 'Third plan.pdf', page: 4, sourceDigest: `sha256:${'c'.repeat(64)}` }
   const submit = jest.fn(() => null)

@@ -14,6 +14,7 @@ import type { SubmitCommand } from '../views-sheets/types'
 import { CalibrateUnderlayDialog } from './CalibrateUnderlayDialog'
 import { readReferencePdf } from './reference-pdf'
 import { ReferenceCitation } from './ReferenceCitation'
+import { findReferenceCitation, referenceCitationLocator } from './reference-citation'
 
 export function ReferenceMeasurements({ projectId, underlay, submit, editBlocked }: {
   readonly projectId: string
@@ -33,7 +34,9 @@ export function ReferenceMeasurements({ projectId, underlay, submit, editBlocked
   const [verifying, setVerifying] = useState(false)
   const [calibrating, setCalibrating] = useState(false)
   const [highlight, setHighlight] = useState<string | null>(null)
-  const [citation, setCitation] = useState<ReferenceMeasurement | null>(null)
+  const [citation, setCitation] = useState<{ readonly locator: string; readonly row: ReferenceMeasurement } | null>(null)
+  const [locatorInput, setLocatorInput] = useState('')
+  const [locatorProblem, setLocatorProblem] = useState(false)
   const [reload, setReload] = useState(0)
   const [coordinates, setCoordinates] = useState({ x: '', y: '' })
   useEffect(() => {
@@ -108,10 +111,36 @@ export function ReferenceMeasurements({ projectId, underlay, submit, editBlocked
     if (!refused) setNote('')
   }
 
-  if (citation) return <ReferenceCitation projectId={projectId} row={citation} placedSource={underlay.source} onBack={() => setCitation(null)} />
+  function openCitation(row: ReferenceMeasurement) {
+    setLocatorProblem(false)
+    setCitation({ row, locator: referenceCitationLocator(projectId, underlay.id, row) })
+  }
+  if (citation) {
+    if (!findReferenceCitation(projectId, underlay, citation.locator)) return <section aria-label="PDF source citation" className="space-y-3">
+      <Button size="sm" variant="outline" onClick={() => setCitation(null)}>Back to PDF measurements</Button>
+      <p role="status" className="text-sm">This exact saved citation is no longer available. No other annotation or revision was opened.</p>
+    </section>
+    return <ReferenceCitation projectId={projectId} row={citation.row} locator={citation.locator} placedSource={underlay.source}
+      onBack={() => setCitation(null)} />
+  }
 
   return (
     <section aria-label="PDF reference measurements" className="flex flex-col gap-3">
+      <details className="space-y-2 rounded-md border p-2 text-sm">
+        <summary>Open an exact saved citation</summary>
+        <p className="text-xs text-muted-foreground">Paste a citation locator for this drawing. It does not grant access to any source.</p>
+        <div className="flex flex-wrap gap-2">
+          <Input aria-label="Saved citation locator" value={locatorInput} onChange={(event) => {
+            setLocatorInput(event.target.value); setLocatorProblem(false)
+          }} />
+          <Button size="sm" variant="outline" disabled={!locatorInput.trim()} onClick={() => {
+            const row = findReferenceCitation(projectId, underlay, locatorInput)
+            if (row) openCitation(row)
+            else setLocatorProblem(true)
+          }}>Open saved citation locator</Button>
+        </div>
+        {locatorProblem && <p role="status">No exact accepted citation is available for this locator in the current drawing.</p>}
+      </details>
       {editBlocked && <p className="text-sm text-muted-foreground">{editBlocked}</p>}
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       {failure ? <div className="flex flex-wrap items-center gap-2"><p role="alert" className="text-sm">{failure}</p><Button size="sm" variant="outline" onClick={() => setReload((n) => n + 1)}>Retry page</Button></div> : null}
@@ -158,7 +187,7 @@ export function ReferenceMeasurements({ projectId, underlay, submit, editBlocked
           const status = referenceMeasurementStatus(underlay, row, page?.digest)
           return <li key={row.id} className="flex flex-wrap items-center gap-2 rounded-md border p-2 text-sm">
             <span>{row.label} · {formatMeasure(row.quantity, PROFILE_METRIC_MM)}</span><Badge variant="secondary">{status}</Badge>
-            {row.review === 'accepted' ? <Button variant="link" size="sm" onClick={() => setCitation(row)}>Open cited page</Button> :
+              {row.review === 'accepted' ? <Button variant="link" size="sm" onClick={() => openCitation(row)}>Open cited page</Button> :
               row.source.sourceDigest === page?.digest && row.source.ref === ref && row.source.page === pageNo ? <Button variant="link" size="sm" onClick={() => setHighlight(row.id)}>Show on page</Button> : null}
             {!editBlocked && status === 'pending' ? <Button variant="outline" size="sm" onClick={() => void review(row.id, 'accepted')} disabled={!ready || !note.trim() || verifying}>Accept</Button> : null}
             {!editBlocked && status !== 'omitted' ? <Button variant="ghost" size="sm" onClick={() => void review(row.id, 'omitted')} disabled={!note.trim() || verifying}>Omit</Button> : null}

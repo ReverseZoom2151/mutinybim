@@ -7,6 +7,24 @@ type Citation = Pick<ReferenceMeasurement, 'source' | 'pageSize' | 'points' | 'r
 type Source = DrawingUnderlay['source']
 export type PinnedReferencePdf = ReferenceMeasurement['source']
 
+/** A locator is tailored to a saved record, not a path, share grant, or trust claim. */
+export function referenceCitationLocator(projectId: string, underlayId: string, row: ReferenceMeasurement): string {
+  const { source, pageSize, kind, points, quantity } = row
+  return JSON.stringify(['mutiny.pdf-citation/1', projectId, underlayId, row.id, source.provider, source.ref,
+    source.page, source.sourceDigest, kind, [pageSize.x, pageSize.y], points.map(({ x, y }) => [x, y]), quantity.value])
+}
+
+/** Resolve only inside currently available, accepted model records before reading any source bytes. */
+export function findReferenceCitation(projectId: string, underlay: DrawingUnderlay, text: string): ReferenceMeasurement | undefined {
+  let locator: unknown
+  try { locator = JSON.parse(text) } catch { return undefined }
+  if (!Array.isArray(locator) || locator.length !== 12 || locator[0] !== 'mutiny.pdf-citation/1' ||
+      locator[1] !== projectId || locator[2] !== underlay.id || typeof locator[3] !== 'string') return undefined
+  const canonical = JSON.stringify(locator)
+  return underlay.referenceMeasurements?.find((row) => row.id === locator[3] && row.review === 'accepted' &&
+    isPinnedReferencePdf(row.source) && referenceCitationLocator(projectId, underlay.id, row) === canonical)
+}
+
 export function isPinnedReferencePdf(source: Source): source is PinnedReferencePdf {
   return source.format === 'pdf' && Boolean(source.ref) && Number.isInteger(source.page) && source.page! > 0 &&
     typeof source.sourceDigest === 'string' && REFERENCE_SOURCE_DIGEST.test(source.sourceDigest)
