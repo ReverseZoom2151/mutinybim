@@ -8,6 +8,7 @@
  */
 import { randomUUID } from "node:crypto";
 import {
+  isMainReviewMarker,
   shareRole,
   toAgentKey,
   toApproval,
@@ -220,6 +221,16 @@ export function openSupabaseStore(options: SupabaseStoreOptions): WebStore {
     },
     async setColorScheme(id, scheme) {
       await request(`/rest/v1/users?${new URLSearchParams({ id: eq(id) })}`, { method: "PATCH", body: { color_scheme: scheme } });
+    },
+    async mainReviewMarker(userId, modelId) {
+      const row = await selectOne("main_review_markers", { select: "versionId:version_id,revision", user_id: eq(userId), model_id: eq(modelId) });
+      return isMainReviewMarker(row) ? { versionId: row.versionId, revision: row.revision } : null;
+    },
+    async setMainReviewMarker(userId, modelId, marker) {
+      await request("/rest/v1/main_review_markers?on_conflict=user_id,model_id", {
+        method: "POST", prefer: "resolution=merge-duplicates",
+        body: { user_id: userId, model_id: modelId, version_id: marker.versionId, revision: marker.revision },
+      });
     },
 
     async userByIdentity(provider, subject) {

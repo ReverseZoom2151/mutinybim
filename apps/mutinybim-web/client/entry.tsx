@@ -20,6 +20,7 @@ import { registerOptInAddOns } from '../../../packages/bim-editor/demo/opt-in-ad
 registerOptInAddOns()
 import { AiError, ask, providerName, readAiSettings } from './ai'
 import { ApprovalNotices } from './ApprovalNotices'
+import { hostedReviewPreferences } from './review-preferences'
 
 interface PageData {
   readonly modelId: string
@@ -76,9 +77,10 @@ const localHost = createLocalEditorHost({
 const host = {
   ...localHost,
   shell: createLocalShellHost({ connectAgentHref: '/connect' }),
-  // This page is served only to a signed-in model member. The current
-  // preferences store is tab memory, not an account-synced receipt.
-  capabilities: { ...localHost.capabilities, hostName: 'MutinyBIM', reviewerProgress: 'tab' as const },
+  preferences: hostedReviewPreferences(localHost.preferences, {
+    providerId: localHost.identity.provider?.id ?? 'host', userId: data.userId, modelId: data.modelId,
+  }),
+  capabilities: { ...localHost.capabilities, hostName: 'MutinyBIM', reviewerProgress: 'account' as const, accountReviewModelId: data.modelId },
 }
 
 /** The theme choice is kept in the account, so the model list and the editor agree. */
