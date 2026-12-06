@@ -1190,6 +1190,14 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
                 bag.set("MutinyBIM_Part", { kind: "text", name: "Class", value: cls.classId });
                 bag.set("MutinyBIM_Part", { kind: "text", name: "Category", value: type.definition.category });
                 bag.set("MutinyBIM_Part", { kind: "number", name: "ConnectorCount", value: connectors.length });
+                // The class has its own instance fields beside the part type's parameters.
+                const classValues: Record<string, ParamValue> = {};
+                for (const field of parameterRegistry.fieldsFor(cls.classId)) {
+                  if (!field.key || field.binding !== "instance" || !field.ifc || !("pset" in field.ifc)) continue;
+                  const value = el.values[field.key];
+                  if (value !== undefined) classValues[field.key] = value;
+                }
+                parameterValues(bag, classValues, undefined, cls.entity);
               }
             }
             if (!body && type.definition.model && partGeometryReady()) {
