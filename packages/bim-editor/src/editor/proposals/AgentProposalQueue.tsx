@@ -1,0 +1,426 @@
+'use client'
+
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react'
+import type { BimElement, ModelDiffSummary, ModelState } from '@permitzip/bim-kernel'
+import { Check, Eye, Inbox, MessageSquareWarning, X, XCircle } from 'lucide-react'
+import { toast } from 'sonner'
+import { Alert, AlertDescription, AlertTitle } from '../../ui/alert'
+import { Badge } from '../../ui/badge'
+import { Button } from '../../ui/button'
+import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '../../ui/empty'
+import { ScrollArea } from '../../ui/scroll-area'
+import { Spinner } from '../../ui/spinner'
+import { Textarea } from '../../ui/textarea'
+import { buildDiffSolids } from '../branches/diff-solids'
+import type { VisualCompareViewer } from '../branches/VisualBranchDiff'
+
+export interface QueuedAgentProposal {
+  readonly id: string
+  readonly title: string
+  readonly summary: string
+  readonly agent: string
+  readonly modelId: string
+  readonly baseRevision: number
+  readonly currentRevision: number
+  readonly stale: boolean
+  readonly createdAt: string
+  readonly status: 'pending' | 'approved' | 'returned' | 'declined'
+  readonly landedRevision?: number
+  readonly feedback?: { readonly note: string; readonly elementId?: string; readonly at: string }
+  readonly stepCount: number
+  readonly diff: ModelDiffSummary
+  readonly beforeElements: Readonly<Record<string, BimElement | null>>
+  readonly afterElements: Readonly<Record<string, BimElement | null>>
+}
+
+const POLL_MS = 5000
+const SIDES = [
+  { side: 'both', label: 'Both' },
+  { side: 'before', label: 'Before' },
+  { side: 'after', label: 'After' },
+] as const
+
+export interface UseAgentProposalQueueResult {
+  readonly available: boolean
+  readonly proposals: readonly QueuedAgentProposal[]
+  readonly pendingCount: number
+  readonly loading: boolean
+  readonly error: string | null
+  readonly refresh: () => Promise<void>
+}
+
+export function useAgentProposalQueue(modelId: string | null): UseAgentProposalQueueResult {
+  const [available, setAvailable] = useState(false)
+  const [proposals, setProposals] = useState<readonly QueuedAgentProposal[]>([])
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  const refresh = useCallback(async () => {
+    if (!modelId || typeof fetch !== 'function') return
+    try {
+      const res = await fetch(`/api/dev/proposals?model=${encodeURIComponent(modelId)}`, { cache: 'no-store' })
+      if (res.status === 404) {
+        setAvailable(false)
+        setProposals([])
+        return
+      }
+      if (!res.ok) throw new Error(`Proposal queue returned ${res.status}`)
+      const data = (await res.json()) as { proposals?: QueuedAgentProposal[] }
+      setAvailable(true)
+      setProposals(Array.isArray(data.proposals) ? data.proposals : [])
+      setError(null)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not reach proposal queue.')
+    } finally {
+      setLoading(false)
+    }
+  }, [modelId])
+
+  useEffect(() => {
+    if (!modelId) return
+    setLoading(true)
+    void refresh()
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') void refresh()
+    }, POLL_MS)
+    return () => window.clearInterval(timer)
+  }, [modelId, refresh])
+
+  const pendingCount = useMemo(() => proposals.filter((p) => p.status === 'pending').length, [proposals])
+  return { available, proposals, pendingCount, loading, error, refresh }
+}
+
+export interface AgentProposalQueueDrawerProps {
+  readonly queue: UseAgentProposalQueueResult
+  readonly model: ModelState | null
+  readonly viewer: VisualCompareViewer | null
+  readonly selectedIds: readonly string[]
+  readonly open: boolean
+  readonly onOpenChange: (open: boolean) => void
+  readonly onShowInModel: (ids: readonly string[], label?: string) => void
+}
+
+export function AgentProposalQueueDrawer({
+  queue,
+  model,
+  viewer,
+  selectedIds,
+  open,
+  onOpenChange,
+  onShowInModel,
+}: AgentProposalQueueDrawerProps) {
+  const [activeId, setActiveId] = useState<string | null>(null)
+  const [side, setSide] = useState<(typeof SIDES)[number]['side']>('both')
+  const [isolate, setIsolate] = useState(false)
+  const [busyId, setBusyId] = useState<string | null>(null)
+  const [returningId, setReturningId] = useState<string | null>(null)
+  const [note, setNote] = useState('')
+  const [pinnedId, setPinnedId] = useState<string | null>(null)
+
+  const active = useMemo(() => {
+    if (queue.proposals.length === 0) return null
+    return queue.proposals.find((p) => p.id === activeId) ?? queue.proposals.find((p) => p.status === 'pending') ?? queue.proposals[0] ?? null
+  }, [queue.proposals, activeId])
+
+  const solids = useMemo(() => {
+    if (!open || !model || !active || active.status !== 'pending' || active.diff.changedIds.length === 0) return null
+    return buildDiffSolids(model, active.beforeElements, active.afterElements, active.diff.changedIds)
+  }, [open, model, active])
+
+  useLayoutEffect(() => {
+    if (!viewer) return
+    if (!open || !active || active.status !== 'pending' || active.diff.changedIds.length === 0) {
+      viewer.setRedlineComparison(null)
+      viewer.setHighlight(null)
+      if (isolate) viewer.setFocusIsolation(null)
+      return
+    }
+    const idSet = new Set(active.diff.changedIds)
+    viewer.setRedlineComparison(solids && solids.geometricCount > 0 ? { before: solids.before, after: solids.after } : null)
+    viewer.setHighlight(idSet)
+    if (isolate) viewer.setFocusIsolation(idSet)
+    else viewer.setFocusIsolation(null)
+    return () => {
+      viewer.setRedlineComparison(null)
+      viewer.setHighlight(null)
+      viewer.setFocusIsolation(null)
+    }
+  }, [viewer, open, active, solids, isolate])
+
+  useLayoutEffect(() => {
+    if (!viewer || !open) return
+    viewer.setRedlineComparisonSide(side)
+  }, [viewer, open, side])
+
+  const act = useCallback(
+    async (id: string, action: 'approve' | 'return' | 'decline', payload?: Record<string, unknown>) => {
+      setBusyId(id)
+      try {
+        const res = await fetch(`/api/dev/proposals/${encodeURIComponent(id)}/${action}`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(payload ?? {}),
+        })
+        const data = (await res.json()) as { ok?: boolean; message?: string; revision?: number }
+        if (!res.ok || data.ok === false) {
+          toast.error(data.message ?? `Could not ${action} proposal.`)
+          return
+        }
+        if (action === 'approve') toast.success(`Applied to model at Rev ${data.revision ?? 'head'}.`)
+        else if (action === 'return') {
+          toast.info('Returned proposal to agent with your note.')
+          setReturningId(null)
+          setNote('')
+          setPinnedId(null)
+        } else {
+          toast.info('Proposal declined. Nothing changed.')
+        }
+        await queue.refresh()
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : `Could not ${action} proposal.`)
+      } finally {
+        setBusyId(null)
+      }
+    },
+    [queue],
+  )
+
+  if (!open) return null
+
+  const diffRows = active ? [...active.diff.added, ...active.diff.modified, ...active.diff.removed] : []
+  const effectivePin = pinnedId ?? selectedIds[0] ?? diffRows[0]?.id ?? null
+
+  return (
+    <aside
+      aria-label="Agent change review queue"
+      data-testid="agent-proposal-queue-drawer"
+      className="pointer-events-auto absolute right-3 top-3 z-20 flex max-h-[80vh] w-[26rem] flex-col rounded-md border border-border bg-background text-foreground shadow-md"
+    >
+      <div className="flex items-center justify-between gap-2 border-b border-border px-3 py-2">
+        <div className="flex items-center gap-1.5 text-sm font-medium">
+          <Inbox className="size-4 text-muted-foreground" aria-hidden />
+          <span>Agent review queue</span>
+          <Badge variant={queue.pendingCount > 0 ? 'default' : 'secondary'}>{queue.pendingCount} pending</Badge>
+        </div>
+        <Button type="button" size="sm" variant="ghost" onClick={() => onOpenChange(false)} aria-label="Close review queue">
+          <X className="size-4" />
+        </Button>
+      </div>
+
+      <ScrollArea className="min-h-0 flex-1">
+        <div className="flex flex-col gap-3 p-3 text-xs">
+          {queue.loading && queue.proposals.length === 0 ? (
+            <div className="flex items-center gap-2 py-4 text-muted-foreground">
+              <Spinner />
+              <span>Loading proposals…</span>
+            </div>
+          ) : queue.error ? (
+            <Alert variant="destructive">
+              <AlertTitle>Queue unavailable</AlertTitle>
+              <AlertDescription>{queue.error}</AlertDescription>
+            </Alert>
+          ) : queue.proposals.length === 0 ? (
+            <Empty>
+              <EmptyHeader>
+                <EmptyTitle>No agent proposals</EmptyTitle>
+                <EmptyDescription>When an assistant stages model changes for review, they appear here with a live 3D visual diff.</EmptyDescription>
+              </EmptyHeader>
+            </Empty>
+          ) : (
+            <>
+              <div className="flex flex-col gap-1.5">
+                {queue.proposals.map((item) => {
+                  const isSelected = active?.id === item.id
+                  return (
+                    <Button
+                      key={item.id}
+                      type="button"
+                      variant={isSelected ? 'secondary' : 'outline'}
+                      className="h-auto flex-col items-start gap-1 whitespace-normal px-2.5 py-2 text-left"
+                      onClick={() => setActiveId(item.id)}
+                      data-testid={`proposal-item-${item.id}`}
+                    >
+                      <div className="flex w-full items-center justify-between gap-2">
+                        <span className="font-medium text-foreground">{item.title}</span>
+                        <Badge variant={item.status === 'pending' ? 'default' : item.status === 'approved' ? 'secondary' : 'outline'}>
+                          {item.status}
+                        </Badge>
+                      </div>
+                      <div className="flex w-full items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                        <span>{item.agent} · {item.stepCount} step{item.stepCount === 1 ? '' : 's'}</span>
+                        {item.status === 'pending' ? (
+                          <span>+{item.diff.counts.added} / ~{item.diff.counts.modified} / -{item.diff.counts.removed}</span>
+                        ) : item.landedRevision !== undefined ? (
+                          <span>Landed Rev {item.landedRevision}</span>
+                        ) : null}
+                      </div>
+                    </Button>
+                  )
+                })}
+              </div>
+
+              {active ? (
+                <div className="flex flex-col gap-2 rounded-md border border-border p-2.5" data-testid="proposal-detail">
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <strong className="text-xs font-semibold text-foreground">{active.title}</strong>
+                      {active.stale ? <Badge variant="destructive">Model moved</Badge> : null}
+                    </div>
+                    <p className="text-muted-foreground">{active.summary}</p>
+                    <p className="text-[11px] text-muted-foreground">
+                      Proposed by <strong className="font-medium text-foreground">{active.agent}</strong> at Rev {active.baseRevision}
+                    </p>
+                  </div>
+
+                  {active.status === 'pending' ? (
+                    <>
+                      <div className="flex flex-wrap items-center justify-between gap-1 border-y border-border py-1.5">
+                        <div className="flex items-center gap-1" role="group" aria-label="Proposal visual diff mode">
+                          {SIDES.map(({ side: value, label }) => (
+                            <Button
+                              key={value}
+                              type="button"
+                              size="sm"
+                              variant={side === value ? 'secondary' : 'outline'}
+                              className="h-6 px-2 text-xs"
+                              aria-pressed={side === value}
+                              onClick={() => setSide(value)}
+                            >
+                              {label}
+                            </Button>
+                          ))}
+                        </div>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant={isolate ? 'secondary' : 'outline'}
+                          className="h-6 px-2 text-xs"
+                          aria-pressed={isolate}
+                          onClick={() => setIsolate((v) => !v)}
+                        >
+                          <Eye className="mr-1 size-3" aria-hidden />
+                          {isolate ? 'Isolated' : 'Isolate'}
+                        </Button>
+                      </div>
+
+                      <div className="flex flex-col gap-1.5">
+                        {diffRows.map((row) => (
+                          <div key={row.id} className="rounded border border-border p-1.5">
+                            <div className="flex items-center justify-between gap-1">
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                className="h-auto px-1 py-0.5 text-left text-xs font-medium"
+                                onClick={() => {
+                                  setPinnedId(row.id)
+                                  onShowInModel([row.id], `${row.label} (${row.status})`)
+                                }}
+                              >
+                                {row.label}
+                              </Button>
+                              <Badge variant={row.status === 'removed' ? 'destructive' : row.status === 'added' ? 'secondary' : 'outline'}>
+                                {row.status}
+                              </Badge>
+                            </div>
+                            <div className="px-1 text-[11px] text-muted-foreground">
+                              {row.kind} · <code>{row.id}</code>
+                            </div>
+                            {row.fields.length > 0 ? (
+                              <ul className="mt-1 space-y-0.5 border-t border-border pt-1 px-1 text-[11px]">
+                                {row.fields.slice(0, 4).map((f) => (
+                                  <li key={f.path} className="break-words">
+                                    <span className="font-medium text-foreground">{f.path}</span>:{' '}
+                                    <span className="text-muted-foreground line-through">{f.before}</span> →{' '}
+                                    <span className="text-foreground">{f.after}</span>
+                                  </li>
+                                ))}
+                              </ul>
+                            ) : null}
+                          </div>
+                        ))}
+                      </div>
+
+                      {returningId === active.id ? (
+                        <div className="flex flex-col gap-2 border-t border-border pt-2">
+                          <div className="text-[11px] text-muted-foreground">
+                            Pinned element: <code>{effectivePin ?? 'none'}</code> (click any diff item above to pin)
+                          </div>
+                          <Textarea
+                            value={note}
+                            onChange={(e) => setNote(e.target.value)}
+                            placeholder="Tell the agent what to revise before applying…"
+                            rows={2}
+                            className="text-xs"
+                            data-testid="proposal-return-note"
+                          />
+                          <div className="flex items-center gap-1.5">
+                            <Button
+                              type="button"
+                              size="sm"
+                              disabled={busyId !== null || note.trim().length === 0}
+                              onClick={() => void act(active.id, 'return', { note, ...(effectivePin ? { elementId: effectivePin } : {}) })}
+                              data-testid="proposal-return-submit"
+                            >
+                              Send feedback
+                            </Button>
+                            <Button type="button" size="sm" variant="ghost" onClick={() => setReturningId(null)}>
+                              Cancel
+                            </Button>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="flex flex-wrap items-center gap-1.5 border-t border-border pt-2">
+                          <Button
+                            type="button"
+                            size="sm"
+                            disabled={busyId !== null}
+                            onClick={() => void act(active.id, 'approve')}
+                            data-testid="proposal-approve"
+                          >
+                            {busyId === active.id ? <Spinner /> : <Check className="mr-1 size-3.5" aria-hidden />}
+                            Approve &amp; apply
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            disabled={busyId !== null}
+                            onClick={() => setReturningId(active.id)}
+                            data-testid="proposal-return-open"
+                          >
+                            <MessageSquareWarning className="mr-1 size-3.5" aria-hidden />
+                            Return
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            disabled={busyId !== null}
+                            onClick={() => void act(active.id, 'decline')}
+                            data-testid="proposal-decline"
+                          >
+                            <XCircle className="mr-1 size-3.5" aria-hidden />
+                            Decline
+                          </Button>
+                        </div>
+                      )}
+                    </>
+                  ) : active.feedback ? (
+                    <Alert>
+                      <AlertTitle>Returned for changes</AlertTitle>
+                      <AlertDescription>
+                        {active.feedback.note}
+                        {active.feedback.elementId ? <> (pinned <code>{active.feedback.elementId}</code>)</> : null}
+                      </AlertDescription>
+                    </Alert>
+                  ) : null}
+                </div>
+              ) : null}
+            </>
+          )}
+        </div>
+      </ScrollArea>
+    </aside>
+  )
+}

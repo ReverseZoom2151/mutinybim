@@ -1,0 +1,192 @@
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Discipline-agnostic model comparison bedrock.
+ *
+ * Compares two `ModelState` snapshots (or bounded `state_at` slices) and
+ * classifies every added, modified, and removed record with shallow/nested
+ * field-level before/after diffs. Private notes (`privateNote` / `privateNotes`)
+ * are stripped fail-closed before comparison so internal firm notes can never
+ * leak into branch diffs, agent review queues, or shared UIs.
+ */
+import { withoutPrivateNote } from "./records";
+import type { BimElement, ModelState } from "../types";
+
+export type ElementDiffStatus = "added" | "modified" | "removed";
+
+export interface ElementFieldDiff {
+  readonly path: string;
+  readonly before: string;
+  readonly after: string;
+}
+
+export interface ElementRecordDiff {
+  readonly id: string;
+  readonly kind: string;
+  readonly label: string;
+  readonly status: ElementDiffStatus;
+  readonly fields: readonly ElementFieldDiff[];
+}
+
+export interface ModelDiffCounts {
+  readonly added: number;
+  readonly modified: number;
+  readonly removed: number;
+  readonly total: number;
+}
+
+export interface ModelDiffSummary {
+  readonly added: readonly ElementRecordDiff[];
+  readonly modified: readonly ElementRecordDiff[];
+  readonly removed: readonly ElementRecordDiff[];
+  readonly counts: ModelDiffCounts;
+  readonly changedIds: readonly string[];
+}
+
+export interface CompareModelOptions {
+  /** Optional subset of element IDs to inspect (defaults to the union of both snapshots). */
+  readonly ids?: readonly string[];
+  /** Maximum changed fields reported per element (defaults to 24). */
+  readonly maxFieldsPerElement?: number;
+}
+
+const SKIP_KEYS = new Set([
+  "id",
+  "version",
+  "revision",
+  "updatedAt",
+  "createdAt",
+  "privateNote",
+  "privateNotes",
+  "deleted",
+]);
+
+function isLiveElement(el: BimElement | null | undefined): el is BimElement {
+  return el !== undefined && el !== null && !("deleted" in el && (el as { deleted?: boolean }).deleted === true);
+}
+
+function recordLabel(el: BimElement): string {
+  const rec = el as unknown as Record<string, unknown>;
+  const mark = typeof rec.mark === "string" && rec.mark.trim() ? rec.mark.trim() : "";
+  const number = typeof rec.number === "string" && rec.number.trim() ? rec.number.trim() : "";
+  const name = typeof rec.name === "string" && rec.name.trim() ? rec.name.trim() : "";
+  const title = typeof rec.title === "string" && rec.title.trim() ? rec.title.trim() : "";
+  const label = typeof rec.label === "string" && rec.label.trim() ? rec.label.trim() : "";
+  if (mark && name) return `${mark} — ${name}`;
+  if (number && name) return `${number} — ${name}`;
+  return mark || number || name || title || label || el.id;
+}
+
+function formatValue(value: unknown): string {
+  if (value === undefined) return "(none)";
+  if (value === null) return "(empty)";
+  if (typeof value === "string") return value.length > 96 ? `${value.slice(0, 93)}...` : value;
+  if (typeof value === "number" || typeof value === "boolean") return String(value);
+  try {
+    const json = JSON.stringify(value);
+    return json.length > 96 ? `${json.slice(0, 93)}...` : json;
+  } catch {
+    return String(value);
+  }
+}
+
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+
+function collectFieldDiffs(
+  before: unknown,
+  after: unknown,
+  prefix: string,
+  out: ElementFieldDiff[],
+  limit: number,
+  depth = 0,
+): void {
+  if (out.length >= limit) return;
+  if (Object.is(before, after)) return;
+  if (isPlainObject(before) && isPlainObject(after) && depth < 3) {
+    const keys = [...new Set([...Object.keys(before), ...Object.keys(after)])].sort();
+    for (const key of keys) {
+      if (out.length >= limit) return;
+      if (SKIP_KEYS.has(key)) continue;
+      const nextPath = prefix ? `${prefix}.${key}` : key;
+      collectFieldDiffs(before[key], after[key], nextPath, out, limit, depth + 1);
+    }
+    return;
+  }
+  const bStr = formatValue(before);
+  const aStr = formatValue(after);
+  if (bStr === aStr) return;
+  out.push({ path: prefix || "record", before: bStr, after: aStr });
+}
+
+/**
+ * Compares two element maps (for example from a `state_at` branch compare or
+ * two `ModelState` heads). Private notes are stripped fail-closed before any
+ * comparison runs.
+ */
+export function compareModelSnapshots(
+  beforeElements: Readonly<Record<string, BimElement | null | undefined>>,
+  afterElements: Readonly<Record<string, BimElement | null | undefined>>,
+  idsOrOptions?: readonly string[] | CompareModelOptions,
+): ModelDiffSummary {
+  const opts: CompareModelOptions = Array.isArray(idsOrOptions) ? { ids: idsOrOptions } : ((idsOrOptions as CompareModelOptions | undefined) ?? {});
+  const maxFields = opts.maxFieldsPerElement ?? 24;
+  const candidateIds = opts.ids
+    ? [...new Set(opts.ids)].sort()
+    : [...new Set([...Object.keys(beforeElements), ...Object.keys(afterElements)])].sort();
+
+  const added: ElementRecordDiff[] = [];
+  const modified: ElementRecordDiff[] = [];
+  const removed: ElementRecordDiff[] = [];
+
+  for (const id of candidateIds) {
+    const rawBefore = beforeElements[id];
+    const rawAfter = afterElements[id];
+    const liveBefore = isLiveElement(rawBefore);
+    const liveAfter = isLiveElement(rawAfter);
+    if (!liveBefore && !liveAfter) continue;
+
+    if (!liveBefore && liveAfter) {
+      const cleanAfter = withoutPrivateNote(rawAfter, null);
+      added.push({ id, kind: cleanAfter.kind, label: recordLabel(cleanAfter), status: "added", fields: [] });
+      continue;
+    }
+    if (liveBefore && !liveAfter) {
+      const cleanBefore = withoutPrivateNote(rawBefore, null);
+      removed.push({ id, kind: cleanBefore.kind, label: recordLabel(cleanBefore), status: "removed", fields: [] });
+      continue;
+    }
+
+    const cleanBefore = withoutPrivateNote(rawBefore!, null);
+    const cleanAfter = withoutPrivateNote(rawAfter!, null);
+    const fields: ElementFieldDiff[] = [];
+    collectFieldDiffs(cleanBefore, cleanAfter, "", fields, maxFields);
+    if (fields.length > 0) {
+      modified.push({ id, kind: cleanAfter.kind, label: recordLabel(cleanAfter), status: "modified", fields });
+    }
+  }
+
+  const changedIds = [
+    ...added.map((r) => r.id),
+    ...modified.map((r) => r.id),
+    ...removed.map((r) => r.id),
+  ];
+
+  return {
+    added,
+    modified,
+    removed,
+    counts: {
+      added: added.length,
+      modified: modified.length,
+      removed: removed.length,
+      total: changedIds.length,
+    },
+    changedIds,
+  };
+}
+
+/** Compares two complete `ModelState` snapshots fail-closed on private notes. */
+export function compareModels(before: ModelState, after: ModelState, options?: CompareModelOptions): ModelDiffSummary {
+  return compareModelSnapshots(before.elements, after.elements, options);
+}
