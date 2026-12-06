@@ -12,6 +12,7 @@ import type { SubmitCommand } from '../views-sheets/types'
 import { ReferenceMeasurements } from '../spaces/ReferenceMeasurements'
 import { observeReferencePdfs } from '../spaces/reference-pdf'
 import { CitedScheduleHeading } from './CitedScheduleHeading'
+import { CitedScheduleHeadingBatch } from './CitedScheduleHeadingBatch'
 import { CitedLegendProposal } from './CitedLegendProposal'
 import type { ScheduleHeadingContext } from './cited-schedule-heading'
 
@@ -122,6 +123,8 @@ function QuantityHandoffDialog({ model, projectId, submit, editBlocked, schedule
           <NativeSelect aria-label="Reference PDF page" value={selected.id} onChange={(e) => setUnderlayId(e.target.value)}>
             {underlays.map((u) => <option key={u.id} value={u.id}>{u.source.name} · page {u.source.page}</option>)}
           </NativeSelect>
+          {scheduleHeading && <CitedScheduleHeadingBatch key={JSON.stringify([projectId, model.modelId, scheduleHeading.viewId])}
+            context={scheduleHeading} projectId={projectId} modelId={model.modelId} underlays={underlays} submit={submit} editBlocked={editBlocked} />}
           <ReferenceMeasurements key={selected.id} projectId={projectId} underlay={selected} submit={submit} editBlocked={editBlocked}
             renderCitationDetail={scheduleHeading ? (citation) => <>
               <CitedScheduleHeading model={model} projectId={projectId} underlayId={selected.id}

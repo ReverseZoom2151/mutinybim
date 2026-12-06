@@ -32,6 +32,11 @@ const sheet: Sheet = { id: asElementId('s'), version: 1, authoredRev: {}, kind: 
 const legend: DrawingItem = { id: asElementId('lg'), version: 1, authoredRev: {}, kind: 'drawing_item', ownerId: sheet.id, shape: 'field_block',
   partition, points: [{ x: 30, y: 120 }], block: { title: 'Original legend', template: 'Original legend', table: { kind: 'legend', showQuantities: false, groupBy: 'category' } } }
 const model: ModelState = { modelId: 'demo', revision: asRevision(8), elements: { v: view, u: drawing, s: sheet, lg: legend }, connections: [], settings: DEFAULT_SETTINGS }
+const secondSource = { ...source, ref: 'reviewed-two', page: 1, name: 'Schedule detail.pdf', sourceDigest: `sha256:${'c'.repeat(64)}` } as const
+const secondRow: ReferenceMeasurement = { ...row, source: secondSource, label: 'Saved naming evidence' }
+const secondDrawing: DrawingUnderlay = { ...drawing, id: asElementId('u2'), source: secondSource, referenceMeasurements: [secondRow] }
+const batchDefinition: ScheduleDefinitionV2 = { ...definition, columns: [...definition.columns, { kind: 'field', id: 'alternate', path: 'name', heading: 'Unselected' }] }
+const batchModel: ModelState = { ...model, elements: { ...model.elements, u2: secondDrawing, v: { ...view, props: { scheduleV2: batchDefinition } } } }
 const previousFetch = globalThis.fetch
 Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: () => 'blob:verified' })
 Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: () => undefined })
@@ -41,11 +46,13 @@ beforeEach(() => {
 afterAll(() => { globalThis.fetch = previousFetch })
 
 function show(theme: 'light' | 'dark', initial = model, missingOriginal = false) {
-  let head = initial, fileChanged = missingOriginal, changeOnNextRead = false
-  const reads = jest.fn(async () => {
+  let head = initial, fileChanged = missingOriginal, secondChanged = false, changeOnNextRead = false
+  const reads = jest.fn(async ({ fileId }: { fileId: string }) => {
+    const served = fileId === secondSource.ref ? secondSource : source
+    const invalid = served === secondSource ? secondChanged : fileChanged
     if (changeOnNextRead) { changeOnNextRead = false; head = { ...head, revision: asRevision(head.revision + 1) } }
-    return jsonAnswer({ fileId: source.ref, name: source.name, page: source.page, pageCount: 2, format: 'pdf', width: 120, height: 100,
-      imageUrl: '/drawing.png', lineworkUrl: null, sourceDigest: fileChanged ? `sha256:${'b'.repeat(64)}` : source.sourceDigest })
+    return jsonAnswer({ fileId: served.ref, name: served.name, page: served.page, pageCount: 2, format: 'pdf', width: 120, height: 100,
+      imageUrl: '/drawing.png', lineworkUrl: null, sourceDigest: invalid ? `sha256:${'b'.repeat(64)}` : served.sourceDigest })
   })
   const host = createLocalEditorHost({ authorityUrl: 'ws://localhost:3095/sync', underlays: {
     pageInfo: reads, candidates: async () => jsonAnswer({ files: [] }), linework: async () => jsonAnswer({ segments: [] }),
@@ -69,7 +76,7 @@ function show(theme: 'light' | 'dark', initial = model, missingOriginal = false)
   fireEvent.click(screen.getByRole('button', { name: 'PDF measurements' }))
   fireEvent.click(screen.getByRole('button', { name: 'Open cited page' }))
   return {
-    submit, reads, head: () => head, invalidate: () => { fileChanged = true }, changeOnVerify: () => { changeOnNextRead = true },
+    submit, reads, head: () => head, invalidate: () => { fileChanged = true }, invalidateSecond: () => { secondChanged = true }, changeOnVerify: () => { changeOnNextRead = true },
     savedNewRevision: () => { head = { ...head, revision: asRevision(head.revision + 1) }; mounted.rerender(fixture(head)) },
   }
 }
@@ -235,4 +242,53 @@ it('does not plan a change from an unsaved review, unknown column, unchanged val
   const form: ViewElement = { ...view, props: { scheduleV2: { ...definition, presentation: { kind: 'form', template: 'panel' } } } }
   expect(previewCitedScheduleHeading({ ...model, elements: { ...model.elements, v: form } }, 'v', 'u', row, 'mark', 'Changed')).toMatch(/existing column/)
   expect(canonicalJson(model)).toBe(unchanged)
+})
+
+function stageBatch() {
+  fireEvent.click(screen.getByRole('button', { name: 'Propose headings from PDF pages' }))
+  const panel = within(screen.getByRole('region', { name: 'PDF-cited schedule heading batch' }))
+  function mapping(id: string, column: string, heading: string) {
+    fireEvent.change(panel.getByLabelText('Batch PDF citation'), { target: { value: JSON.stringify([id, 'm']) } })
+    fireEvent.change(panel.getByLabelText('Batch schedule column'), { target: { value: column } })
+    fireEvent.change(panel.getByLabelText('Batch column heading'), { target: { value: heading } })
+    fireEvent.click(panel.getByRole('button', { name: 'Add heading mapping' }))
+  }
+  mapping('u', 'mark', 'Reviewed tag')
+  mapping('u2', 'name', 'Reviewed name')
+  mapping('u2', 'alternate', 'Remove this mapping')
+  fireEvent.click(panel.getByRole('button', { name: 'Remove mapping for alternate' }))
+  fireEvent.click(panel.getByRole('button', { name: 'Preview heading batch' }))
+  expect(panel.getByRole('list', { name: 'Reviewed heading changes' }).childElementCount).toBe(2)
+  expect(panel.queryByText(/Remove this mapping/)).toBeNull()
+  return panel
+}
+
+it.each(['light', 'dark'] as const)('reviews selected headings from two pinned pages and writes one atomic command in %s', async (theme) => {
+  const { submit, head } = show(theme, batchModel)
+  const panel = stageBatch()
+  expect(submit).not.toHaveBeenCalled()
+  expect(head()).toBe(batchModel)
+  fireEvent.click(panel.getByRole('button', { name: 'Approve heading batch' }))
+  expect(await panel.findByText(/Batch sent for saving/)).toBeTruthy()
+  expect(submit).toHaveBeenCalledTimes(1)
+  expect(submit).toHaveBeenCalledWith({ type: 'edit_schedule', viewId: 'v', steps: [
+    { op: 'rename_column', columnId: 'mark', heading: 'Reviewed tag', expectedRevision: 8 },
+    { op: 'rename_column', columnId: 'name', heading: 'Reviewed name', expectedRevision: 8 },
+  ] }, 'Change reviewed schedule headings')
+  expect(head().elements.v).toMatchObject({ props: { scheduleV2: { columns: [
+    { ...batchDefinition.columns[0], heading: 'Reviewed tag' }, { ...batchDefinition.columns[1], heading: 'Reviewed name' }, batchDefinition.columns[2],
+  ] } } })
+  expect(head().elements.u).toBe(drawing)
+  expect(head().elements.u2).toBe(secondDrawing)
+  expect(head().elements.lg).toBe(legend)
+})
+
+it('does not send the first heading when the second source was replaced after preview', async () => {
+  const { submit, head, invalidateSecond } = show('light', batchModel)
+  const panel = stageBatch()
+  invalidateSecond()
+  fireEvent.click(panel.getByRole('button', { name: 'Approve heading batch' }))
+  expect(await panel.findByText(/A selected source was not verified. Nothing was sent/)).toBeTruthy()
+  expect(submit).not.toHaveBeenCalled()
+  expect(head()).toBe(batchModel)
 })
