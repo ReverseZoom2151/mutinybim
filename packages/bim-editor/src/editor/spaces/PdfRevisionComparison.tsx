@@ -8,7 +8,9 @@ import { normalizedToSource } from '../../contracts/bim/underlays/formats'
 import { Alert, AlertDescription, AlertTitle } from '../../ui/alert'
 import { Button } from '../../ui/button'
 import { Input } from '../../ui/input'
+import { correspondenceDraft, initialCorrespondenceFields, PdfRevisionCorrespondence, type CorrespondenceFields } from './PdfRevisionCorrespondence'
 import { adjacentSheetOverlapPt2, adjacentSheetViewBox, checkSheetSeam, composeAdjacentSheetAlignment, sheetChainViewBox, type SheetSeamCheck, SHEET_SEAM_ANCHOR_CLEARANCE_PT, SHEET_SEAM_TOLERANCE_PT } from './pdf-adjacent-seam'
+import { reviewPdfRevisionCorrespondence } from './pdf-revision-correspondence'
 import { alignPdfRevisionAnchors, onPdfPage, pdfRevisionSourceReceipt, pinnedPdfRevisions, readPinnedPdfRevision, revisionPairProblem, revisionSvgMatrix, type PdfPairMode, type PdfRigidAlignment, type PinnedPdfRevision } from './pdf-revision-pair'
 
 export function PdfRevisionComparison({ projectId, underlays, mode = 'revision' }: {
@@ -135,6 +137,7 @@ function ComparePair({ projectId, earlier, later, adjacent, capture, included }:
   const [firstSeam, setFirstSeam] = useState<Vec2>()
   const [secondSeam, setSecondSeam] = useState<Vec2>()
   const [checkRevision, setCheckRevision] = useState(false)
+  const [landmark, setLandmark] = useState<CorrespondenceFields>()
   const [layer, setLayer] = useState<'blend' | 'earlier' | 'later'>('blend')
   const firstSide = adjacent ? 'First' : 'Earlier'
   const secondSide = adjacent ? 'Second' : 'Later'
@@ -148,6 +151,7 @@ function ComparePair({ projectId, earlier, later, adjacent, capture, included }:
     setFirstSeam(undefined)
     setSecondSeam(undefined)
     setCheckRevision(false)
+    setLandmark(undefined)
     function open(revision: PinnedPdfRevision, side: PageSide) {
       return readPinnedPdfRevision(port, projectId, revision, request.signal).catch((err: unknown) => {
         throw new Error(`${side} ${adjacent ? 'sheet' : 'revision'} unavailable. ${err instanceof Error ? err.message : 'Its pinned preview could not be verified.'}`)
@@ -175,6 +179,11 @@ function ComparePair({ projectId, earlier, later, adjacent, capture, included }:
   const alignment = alignPdfRevisionAnchors(ea, la)
   const seam = (adjacent || checkRevision) && typeof alignment !== 'string'
     ? checkSheetSeam({ ...ea, seam: firstSeam }, { ...la, seam: secondSeam }, alignment) : undefined
+  const draft = landmark && correspondenceDraft(landmark)
+  const correspondence = draft && reviewPdfRevisionCorrespondence({ ...ea, seam: firstSeam }, { ...la, seam: secondSeam }, draft)
+  const reviewedRegion = draft?.region
+  const showRegion = reviewedRegion && reviewedRegion.min.x < reviewedRegion.max.x && reviewedRegion.min.y < reviewedRegion.max.y
+    && onPdfPage(reviewedRegion.min, ea.pageSize) && onPdfPage(reviewedRegion.max, ea.pageSize)
   const { x: width, y: height } = loaded.earlier.pageSize
   const destination = {
     nameChanged: earlier.source.name !== later.source.name,
@@ -194,6 +203,7 @@ function ComparePair({ projectId, earlier, later, adjacent, capture, included }:
     else setLaterAnchors(points)
     setFirstSeam(undefined)
     setSecondSeam(undefined)
+    setLandmark(undefined)
   }
   function download() {
     if (typeof alignment === 'string') return
@@ -212,6 +222,9 @@ function ComparePair({ projectId, earlier, later, adjacent, capture, included }:
       ...(checkRevision ? { independentControl: {
         earlierPoint: firstSeam, laterPoint: secondSeam, result: seam, tolerancePt: SHEET_SEAM_TOLERANCE_PT,
       } } : {}),
+      ...(draft?.name && correspondence ? { landmarkCorrespondence: {
+        scope: 'one_reviewer_selected_landmark', ...draft, result: correspondence, tolerancePt: SHEET_SEAM_TOLERANCE_PT,
+      } } : {}),
     }
     const url = URL.createObjectURL(new Blob([JSON.stringify(receipt, null, 2) + '\n'], { type: 'application/json' }))
     const link = document.createElement('a')
@@ -227,10 +240,10 @@ function ComparePair({ projectId, earlier, later, adjacent, capture, included }:
     <div className="grid gap-3 sm:grid-cols-2">
       <AnchorPage side={firstSide} page={loaded.earlier} name={pageName(earlier)} anchors={earlierAnchors}
         onAnchors={(points) => fitAgain(firstSide, points)} onImageError={() => failedImage(firstSide)}
-        seam={seam ? { point: firstSeam, setPoint: (point) => { capture?.(); setFirstSeam(point) }, label: adjacent ? 'seam point' : 'check point' } : undefined} />
+        seam={seam ? { point: firstSeam, setPoint: (point) => { capture?.(); setFirstSeam(point); setLandmark(undefined) }, label: adjacent ? 'seam point' : 'check point' } : undefined} />
       <AnchorPage side={secondSide} page={loaded.later} name={pageName(later)} anchors={laterAnchors}
         onAnchors={(points) => fitAgain(secondSide, points)} onImageError={() => failedImage(secondSide)}
-        seam={seam ? { point: secondSeam, setPoint: (point) => { capture?.(); setSecondSeam(point) }, label: adjacent ? 'seam point' : 'check point' } : undefined} />
+        seam={seam ? { point: secondSeam, setPoint: (point) => { capture?.(); setSecondSeam(point); setLandmark(undefined) }, label: adjacent ? 'seam point' : 'check point' } : undefined} />
     </div>
     {typeof alignment === 'string' ? <p role="status" className="text-sm">{alignment}{adjacent && ' Seam not checked.'}</p> : <>
       <div className="flex flex-wrap items-center gap-2">
@@ -242,8 +255,10 @@ function ComparePair({ projectId, earlier, later, adjacent, capture, included }:
           <option value="earlier">{firstSide} only</option><option value="later">{secondSide} only</option>
         </NativeSelect>
         {!adjacent && <Button size="sm" variant="outline" aria-pressed={checkRevision} onClick={() => {
-          setCheckRevision(!checkRevision); setFirstSeam(undefined); setSecondSeam(undefined)
+          setCheckRevision(!checkRevision); setFirstSeam(undefined); setSecondSeam(undefined); setLandmark(undefined)
         }}>Check independent revision point</Button>}
+        {!adjacent && <Button size="sm" variant="outline" aria-pressed={Boolean(landmark)}
+          onClick={() => setLandmark(landmark ? undefined : initialCorrespondenceFields)}>Review landmark correspondence</Button>}
         <Button size="sm" variant="outline" onClick={download}>{adjacent ? 'Download seam review' : 'Download alignment review'}</Button>
         {capture && <Button size="sm" variant="outline" disabled={!seam || seam.status === 'not-checked' || included}
           onClick={() => { if (seam && seam.status !== 'not-checked') capture({ earlier: loaded.earlier, later: loaded.later, alignment, seam }) }}>
@@ -258,6 +273,12 @@ function ComparePair({ projectId, earlier, later, adjacent, capture, included }:
         {!adjacent && checkRevision && <>
           {layer !== 'later' && firstSeam && <SeamMark point={firstSeam} page={ea.pageSize} label="C1" />}
           {layer !== 'earlier' && secondSeam && <g transform={matrix}><SeamMark point={secondSeam} page={la.pageSize} label="C2" /></g>}
+        </>}
+        {!adjacent && draft && <>
+          {showRegion && <rect x={reviewedRegion.min.x} y={height - reviewedRegion.max.y} width={reviewedRegion.max.x - reviewedRegion.min.x}
+            height={reviewedRegion.max.y - reviewedRegion.min.y} fill="none" stroke="var(--mutiny-selection)" strokeDasharray="4 2" vectorEffect="non-scaling-stroke" />}
+          {layer !== 'later' && draft.earlier && onPdfPage(draft.earlier, ea.pageSize) && <SeamMark point={draft.earlier} page={ea.pageSize} label="E" />}
+          {layer !== 'earlier' && draft.later && onPdfPage(draft.later, la.pageSize) && <g transform={matrix}><SeamMark point={draft.later} page={la.pageSize} label="L" /></g>}
         </>}
         {adjacent && <>
           {layer !== 'later' && <rect width={width} height={height} fill="none" stroke="var(--mutiny-selection)" vectorEffect="non-scaling-stroke" />}
@@ -279,6 +300,7 @@ function ComparePair({ projectId, earlier, later, adjacent, capture, included }:
           `Independent control ${seam.status === 'mismatch' ? 'mismatch' : 'within tolerance'}. Offset ${seam.offsetPt.toFixed(2)} PDF points.`}</p>
         <p className="text-xs text-muted-foreground">A matching control does not establish that the sheets are unchanged or that they are revisions of the same work.</p>
       </>}
+      {landmark && correspondence && !adjacent && <PdfRevisionCorrespondence fields={landmark} onChange={setLandmark} result={correspondence} />}
       {seam && adjacent ? <>
         <p role="status" className="text-sm">{seam.status === 'not-checked' ? `Seam not checked. ${seam.reason === 'near-fit-points'
           ? `Pick a seam feature at least ${SHEET_SEAM_ANCHOR_CLEARANCE_PT} PDF points from both fit anchors on each sheet.`
