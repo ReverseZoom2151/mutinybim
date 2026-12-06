@@ -12,7 +12,8 @@ const level: Level = { kind: "level", id: id("site"), version: 1, authoredRev: {
 const systems = [UTILITY_SERVICE.water, UTILITY_SERVICE.sanitary, CIVIL_STORM_SERVICE];
 const layers = ["WATER", "SAN", "STORM"];
 const pipes = layers.flatMap((layer, i): BimElement[] => {
-  const system: MepSystem = { kind: "mep_system", id: id(layer + "-sys"), version: 1, authoredRev: {}, name: layer, systemKind: systems[i]!, domain: "pipe" };
+  const system: MepSystem = { kind: "mep_system", id: id(layer + "-sys"), version: 1, authoredRev: {}, name: layer, systemKind: systems[i]!, domain: "pipe",
+    ...(i > 0 ? { design: { pipe: { slopes: [{ maxNominalIn: 6, inPerFt: 0.125 }] } } } : {}) };
   const segment: RunSegment = { kind: "run_segment", id: id(layer), version: 1, authoredRev: {}, levelId: level.id, systemId: system.id,
     domain: "pipe", size: { shape: "pipe", nominalMm: 101.6, material: "pvc" },
     start: { x: 1000, y: (i + 1) * 1000, z: 1100 }, end: { x: 3000, y: (i + 1) * 1000, z: 1050 },
@@ -45,6 +46,7 @@ const sha = (s: string | Uint8Array) => createHash("sha512").update(s).digest("h
 
 function dwg(segments: readonly Segment[]): Uint8Array {
   const doc = new CadDocument(ACadVersion.AC1018);
+  if (!doc.header) throw new Error("Missing synthetic DWG header.");
   doc.header.insUnits = UnitsType.Meters;
   const byName = new Map(layers.map((name) => [name, new Layer(name)]));
   for (const layer of byName.values()) doc.layers!.add(layer);
@@ -58,11 +60,11 @@ function dwg(segments: readonly Segment[]): Uint8Array {
   return DwgWriter.writeToBuffer(doc);
 }
 
-async function run(after: string | Uint8Array, change: Record<string, unknown> = {}) {
+async function run(after: string | Uint8Array, change: Record<string, unknown> = {}, options: { mode?: string; args?: string[]; saved?: ModelState; destinationExists?: boolean } = {}) {
   const useDwg = typeof after !== "string";
   const before = useDwg ? dwg([water, san, storm]) : dxf([water, san, storm]);
   const suffix = useDwg ? ".dwg" : ".dxf";
-  const saved = JSON.stringify(model);
+  const saved = JSON.stringify(options.saved ?? model);
   const files: Record<string, string | Uint8Array> = { ["before" + suffix]: before, ["after" + suffix]: after, "native.json": saved, "basis.json": JSON.stringify({
     schema: "civil.cad-utility-revision-basis/v1", nativeSha512: sha(saved), baselineSha512: sha(before), revisedSha512: sha(after),
     datum: "SYNTHETIC LOCAL CONTROL", surfaceId: ground.id, unit: "m", offsetMm: [0, 0, 0],
@@ -71,11 +73,12 @@ async function run(after: string | Uint8Array, change: Record<string, unknown> =
   let output = "";
   let error = "";
   const writeFile = jest.fn();
+  const writeNewFile = jest.fn(async (_name: string, _bytes: Uint8Array) => !options.destinationExists);
   const io: MutinyIo = { repoRoot: process.cwd(), readFile: async (name) => typeof files[name] === "string" ? Buffer.from(files[name]) : files[name]!,
-    readFileIfExists: async () => null, writeFile, stdout: (s) => { output = s; }, stderr: (s) => { error = s; } };
-  const code = await runMutiny(["utility", "review-cad", "before" + suffix, "after" + suffix, "native.json", "basis.json"], io);
+    readFileIfExists: async () => null, writeFile, writeNewFile, stdout: (s) => { output = s; }, stderr: (s) => { error = s; } };
+  const code = await runMutiny(["utility", options.mode ?? "review-cad", "before" + suffix, "after" + suffix, "native.json", "basis.json", ...(options.args ?? [])], io);
   expect(writeFile).not.toHaveBeenCalled();
-  return { code, error, report: output ? JSON.parse(output) : null };
+  return { code, error, report: output ? JSON.parse(output) : null, writes: writeNewFile.mock.calls };
 }
 
 test("pins the model and both actual DXFs and isolates a reversed sanitary invert revision", async () => {
@@ -109,4 +112,69 @@ test("uses the same evidence path on actual binary DWGs", async () => {
   const result = await run(dwg([water, revisedSan, storm]));
   expect(result).toMatchObject({ code: 0, error: "" });
   expect(result.report.rows[1].revisionDelta).toEqual({ startInvertMm: 0, endInvertMm: -50 });
+});
+
+test("previews the audited pitch through the native host and applies only with the exact approval to a new file", async () => {
+  const cad = dxf([water, revisedSan, storm]);
+  const preview = await run(cad, {}, { mode: "preview-cad", args: ["SAN"] });
+  expect(preview).toMatchObject({ code: 0, error: "", writes: [], report: { status: "previewed", nothing_changed: true,
+    changes: { creates: 0, edits: 1, deletes: 0 } } });
+  const result = await run(cad, {}, { mode: "apply-cad", args: ["SAN", preview.report.planSha512, "new.model.json"] });
+  expect(result).toMatchObject({ code: 0, error: "", report: { status: "saved_new_model", savedRevision: 5 } });
+  expect(result.writes).toHaveLength(1);
+  const reopened = JSON.parse(new TextDecoder().decode(result.writes[0]![1])) as ModelState;
+  expect(reopened.elements.SAN).toMatchObject({ end: { x: 3000, y: 2000, z: 1000 }, values: { [START_INVERT_KEY]: 1000, [END_INVERT_KEY]: 900 } });
+  expect(reopened.elements.WATER).toEqual(model.elements.WATER);
+  expect(reopened.elements.STORM).toEqual(model.elements.STORM);
+  expect(reopened.connections).toEqual(model.connections);
+  expect(await run(cad, {}, { mode: "apply-cad", args: ["SAN", "0".repeat(128), "new.model.json"] })).toMatchObject({
+    code: 1, writes: [], error: expect.stringContaining("approval") });
+  expect(await run(cad, {}, { mode: "apply-cad", args: ["SAN", preview.report.planSha512, "native.json"], destinationExists: true })).toMatchObject({
+    code: 1, error: expect.stringContaining("No file was replaced.") });
+});
+
+test("refuses a plan shift, split line, or connected native target before preview", async () => {
+  const select = { mode: "preview-cad", args: ["SAN"] };
+  expect(await run(dxf([water, ["SAN", 1, 2, 1, 3.025, 2, 0.9], storm]), {}, select)).toMatchObject({
+    code: 1, writes: [], error: expect.stringContaining("plan position") });
+  expect(await run(dxf([water, ["SAN", 1, 2, 1, 2, 2, 0.95], ["SAN", 2, 2, 0.95, 3, 2, 0.9], storm]), {}, select)).toMatchObject({
+    code: 1, writes: [], error: expect.stringContaining("split") });
+  const saved = { ...model, elements: { ...model.elements, SAN: { ...model.elements.SAN as RunSegment, links: { end: { elementId: id("STORM"), port: "start" } } } } };
+  expect(await run(dxf([water, revisedSan, storm]), {}, { ...select, saved })).toMatchObject({ code: 1, writes: [], error: expect.stringContaining("two open ends") });
+});
+
+test.each([
+  ["WATER", ["WATER", 1, 1, 1.1, 3, 1, 1.025] as Segment],
+  ["STORM", ["STORM", 1, 3, 1.2, 3, 3, 1.125] as Segment],
+])("uses the reviewed elevation role when previewing and saving %s", async (segment, replacement) => {
+  const cad = dxf([water, san, storm].map((line) => line[0] === segment ? replacement : line));
+  const preview = await run(cad, {}, { mode: "preview-cad", args: [segment] });
+  expect(preview).toMatchObject({ code: 0, error: "", writes: [], report: { status: "previewed", scope: { targetInverts: [1000, 925] } } });
+  const result = await run(cad, {}, { mode: "apply-cad", args: [segment, preview.report.planSha512, "new.model.json"] });
+  expect(result).toMatchObject({ code: 0, error: "", report: { status: "saved_new_model" } });
+  const saved = JSON.parse(new TextDecoder().decode(result.writes[0]![1])) as ModelState;
+  expect(saved.elements[segment]).toMatchObject({ end: { z: 1025 }, values: { [END_INVERT_KEY]: 925 } });
+});
+
+test("rejects a stale approval even when all mutable input digests are re-pinned", async () => {
+  const cad = dxf([water, revisedSan, storm]);
+  const preview = await run(cad, {}, { mode: "preview-cad", args: ["SAN"] });
+  expect(preview.code).toBe(0);
+  const saved = { ...model, revision: asRevision(5) };
+  expect(await run(cad, {}, { saved, mode: "apply-cad", args: ["SAN", preview.report.planSha512, "new.model.json"] })).toMatchObject({
+    code: 1, writes: [], error: expect.stringContaining("approval") });
+});
+
+test("lets the recorded project gravity rule refuse an excessively flat sanitary revision", async () => {
+  const cad = dxf([water, ["SAN", 1, 2, 1, 3, 2, 0.998], storm]);
+  expect(await run(cad, {}, { mode: "preview-cad", args: ["SAN"] })).toMatchObject({
+    code: 1, writes: [], error: expect.stringContaining("flatter") });
+});
+
+test("does not guess a minimum slope for a site drain with no recorded rules", async () => {
+  const sanitary = model.elements["SAN-sys"] as MepSystem;
+  const { design: _design, ...withoutDesign } = sanitary;
+  const saved = { ...model, elements: { ...model.elements, "SAN-sys": withoutDesign } };
+  expect(await run(dxf([water, revisedSan, storm]), {}, { saved, mode: "preview-cad", args: ["SAN"] })).toMatchObject({
+    code: 1, writes: [], error: expect.stringContaining("minimum-slope table") });
 });
