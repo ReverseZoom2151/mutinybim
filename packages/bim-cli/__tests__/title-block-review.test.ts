@@ -1,6 +1,7 @@
 /** @jest-environment node */
 // SPDX-License-Identifier: Apache-2.0
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdtemp, readFile, readdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -89,3 +90,56 @@ it("checks actual selected PDF cells for swapped IDs, a blank exception and unfi
   expect(stale).toMatchObject({ exit: 1, report: null, stderr: expect.stringMatching(/original PDF bytes no longer match/) });
   expect((await readdir(root)).length).toBe(10); // No command creates or replaces a PDF or a receipt file.
 }, 90_000);
+
+it("keeps a declared verifier omission on exactly its revision, original PDF, metadata source and selected cells", async () => {
+  const root = await mkdtemp(join(tmpdir(), "mutiny-title-scope-"));
+  const at = (name: string) => join(root, name);
+  const fields = ["project_name", "project_number", "contract_number", "checked_by", "sheet_revision"] as const;
+  const regions = fields.map((field, i) => ({ field, region: { left: 0.58, top: 0.15 + i * 0.13, right: 0.99, bottom: 0.23 + i * 0.13 } }));
+  const hash = (bytes: Uint8Array, alg: "sha384" | "sha512") => `${alg}:${createHash(alg).update(bytes).digest("hex")}`;
+  const reviewed: ReviewedTitleProfile = {
+    ...profile, source: { id: "current-review-basis", digest: hash(new TextEncoder().encode("Metadata for R2"), "sha512") },
+    disciplines: [{ discipline: "mechanical", signatures: [{ field: "checked_by", expectation: "required" }] }],
+  };
+  const expectedRevision = { sheetId: "M-205", text: "R2", sourceDigest: reviewed.source.digest };
+  async function plot(revision: string) {
+    const doc = await PDFDocument.create();
+    const page = doc.addPage([600, 300]);
+    const values = [reviewed.projectName, reviewed.projectNumber.value, reviewed.contractNumber.value, "", revision];
+    values.forEach((value, i) => {
+      page.drawText(fields[i]!, { x: 200, y: 300 * (1 - 0.2 - i * 0.13), size: 9 });
+      if (value) page.drawText(value, { x: 360, y: 300 * (1 - 0.2 - i * 0.13), size: 9 });
+    });
+    return doc.save();
+  }
+  const current = await plot("R2"), old = await plot("R1");
+  async function check(name: string, original: Uint8Array, overrides: Record<string, unknown> = {}, alg: "sha384" | "sha512" = "sha384") {
+    const pdf = at(`${name}.pdf`), req = at(`${name}.json`);
+    await writeFile(pdf, original);
+    await writeFile(req, JSON.stringify({ profile: reviewed, discipline: "mechanical", pdf: { id: "received-title", origin: "stamped_pdf", digest: hash(original, alg), page: 1 },
+      regions, revision: expectedRevision, ...overrides }));
+    const run = spawnSync(process.execPath, [resolve("packages/bim-cli/bin/mutiny.mjs"), "title-block-review", pdf, "--expect", req, "--json"], { encoding: "utf8", timeout: 20_000 });
+    expect(run.error).toBeUndefined();
+    expect(new Uint8Array(await readFile(pdf))).toEqual(original);
+    if (!run.stdout.trim().startsWith("{")) throw new Error(run.stderr || run.stdout || "Missing title-block receipt.");
+    return { exit: run.status, report: JSON.parse(run.stdout) };
+  }
+  const preview = await check("blank", current);
+  expect(preview).toMatchObject({ exit: 1, report: { status: "needs_review", revision: { sheetId: "M-205", standing: "match" },
+    fields: expect.arrayContaining([{ field: "checked_by", status: "required_blank" }]), signatureEvidence: "text_only_not_verified" } });
+  expect(preview.report.scopeDigest).toMatch(/^sha512:[a-f0-9]{128}$/);
+  expect(preview.report.digest).toMatch(/^sha512:[a-f0-9]{128}$/);
+  const verifierOmission = { scopeDigest: preview.report.scopeDigest, decisionRef: "review-42", reason: "Synthetic reviewer role is intentionally omitted on this sheet only." };
+  const accepted = await check("omission", current, { verifierOmission });
+  expect(accepted).toMatchObject({ exit: 0, report: { status: "matches_reviewed_fields", verifierOmission: { decisionRef: "review-42", standing: "applied" },
+    fields: expect.arrayContaining([{ field: "checked_by", status: "exception_blank", reason: verifierOmission.reason }]), signatureEvidence: "text_only_not_verified" } });
+  const stale = await check("older-stamped", old, { verifierOmission }, "sha512");
+  expect(stale).toMatchObject({ exit: 1, report: { revision: { standing: "mismatch" }, verifierOmission: { standing: "stale" } } });
+  const unrelatedMetadata = { ...reviewed, source: { ...reviewed.source, digest: hash(new TextEncoder().encode("Replacement basis"), "sha512") } };
+  expect(await check("replacement-basis", current, { verifierOmission, profile: unrelatedMetadata })).toMatchObject({ exit: 1, report: { revision: { standing: "source_changed" }, verifierOmission: { standing: "stale" } } });
+  expect(await check("missing-cell", current, { verifierOmission, regions: regions.filter((value) => value.field !== "checked_by") })).toMatchObject({ exit: 1,
+    report: { verifierOmission: { standing: "stale" }, fields: expect.arrayContaining([{ field: "checked_by", status: "unobserved" }]) } });
+  const moved = regions.map((item) => item.field === "checked_by" ? { ...item, region: { ...item.region, left: 0.60 } } : item);
+  expect(await check("moved-cell", current, { verifierOmission, regions: moved })).toMatchObject({ exit: 1,
+    report: { verifierOmission: { standing: "stale" }, fields: expect.arrayContaining([{ field: "checked_by", status: "required_blank" }]) } });
+}, 120_000);

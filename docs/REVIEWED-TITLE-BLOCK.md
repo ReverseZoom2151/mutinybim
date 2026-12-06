@@ -4,7 +4,7 @@ Use separate project and contract identifiers. The project number identifies the
 
 `documents.bindReviewedTitleBlock` can set those three identifiers on a selected unissued native sheet, cover or index. Run it through the ordinary script preview and apply flow. It refuses to modify a sheet with a revision record, a discipline without an exact reviewed assignment, or a library title block with no sheet-data slot. It does not populate any signature, seal, checker name or engineer name. The Showcase G-025 plate and the `reviewed-title-block` example use synthetic identifiers.
 
-For an existing received or stamped PDF, run the **read-only** local comparison. This never updates that PDF. The `original.pdf` argument is the actual file and the request provides its exact `sha256:` digest. The following example illustrates the request shape. Replace both digests before using it.
+For an existing received or stamped PDF, run the **read-only** local comparison. This never updates that PDF. The `original.pdf` argument is the actual file and the request provides its exact `sha256:`, `sha384:` or `sha512:` digest. Prefer SHA-512 for archival records. The following example uses legacy SHA-256 to illustrate the request shape. Replace both digests before using it.
 
 ```json
 {
@@ -40,3 +40,9 @@ mutiny title-block-review original.pdf --expect review.json
 ```
 
 Each region is a non-overlapping value cell in fractions from the visible page's top left. Select values, not the label next to a value. The comparison reports matches, mismatches and unobserved cells for the named fields. A visually absent signature needs human review. The command can tell when a selected cell has no **selectable text** or contains a placeholder, not whether a handwritten signature, image, stamp or digital signature exists or is valid. PDFs with no selectable text, including wholly scanned pages, require separate manual review. The `stamped_pdf` tag records the operator's classification, not authentication. Omitted cells do not count as a blank-field exception.
+
+## Review one exact sheet revision
+
+Add a `revision` object with `sheetId`, `text` (the expected printed revision) and `sourceDigest` (the exact reviewed profile source digest for that sheet). Select a separate `sheet_revision` value cell in `regions`. The report distinguishes matching revision text, an older or different revision, a revision that was not observed, and a different metadata source. A stamp does not override any of those results.
+
+If the reviewed discipline normally requires `checked_by` but it is intentionally omitted on this particular sheet, keep the cell selected and run one comparison to obtain the `scopeDigest`. Then add `verifierOmission` with that digest, a local `decisionRef`, and the `reason` for this single omission. The decision only applies if there is an observed blank, the revision matches, and the same PDF, page, metadata profile, discipline and cell selections are reviewed again. Moving the selected cell, selecting a different file or using a newer profile needs a new review. A missing cell or a placeholder is not a blank. The omission does not apply to other signature fields or convey any authorization to issue, sign or republish the PDF. Revision-bound receipts and scope digests use SHA-512.
