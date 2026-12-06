@@ -17,6 +17,8 @@ import { branchFitsTrunk, connectorDomainOf, fittingLabel, sameSize, sizeFitsDom
 import { convert, isUnitCode } from "@permitzip/bim-units";
 import { familyMismatch, fittingFamilies, fittingFamily, resolveParams, type FittingFamily } from "../routing/fittings/library";
 import { jointIssue, pipeParams } from "../routing/pipe/families";
+import { isGravity } from "../routing/pipe/design";
+import { isPitchedOrLevel } from "../routing/pipe/gravity";
 import { accessoryIssue, hostedPipeIssues } from "../routing/pipe/run-checks";
 import { pipeTurnAngles } from "../routing/pipe/turn-angles";
 import { PIPE_TURN_TOLERANCE_DEG, type RunIssue } from "../routing/validate";
@@ -689,6 +691,37 @@ function partOpening(level: Level, port: ImportPort, far: ImportJoin, part: Part
   return { at: { x: round(here.x), y: round(here.y), z: round(here.z - level.elevationMm) }, away: dir3({ x: -facing.x, y: -facing.y, z: -facing.z }), size, link: { elementId: part.id, port: far.connector }, run: null };
 }
 
+/**
+ * A straight transition may be pitched where a draining run enters a level
+ * equipment connector. The route places the transition along the run, not the
+ * equipment's level connector. Recover that axis only if both fitting ports
+ * explicitly confirm it and the plan directions are still straight.
+ */
+function pitchedTransition(
+  ends: readonly FittingOpening[],
+  ports: readonly ImportPort[],
+  system: MepSystem,
+  level: Level,
+): readonly FittingOpening[] {
+  const partIndex = ends.findIndex((e) => e.run === null);
+  const part = ends[partIndex];
+  const run = ends[1 - partIndex];
+  if (!part || !run?.run || ends.length !== 2 || !isGravity(system.systemKind) || !isPitchedOrLevel(run.run.segment)) return ends;
+  if (Math.abs(part.away.z) > 1e-6 || Math.abs(run.away.z) < 1e-6) return ends;
+  const againstRun = { x: -run.away.x, y: -run.away.y, z: -run.away.z };
+  const expectedInPlan = dir3({ ...againstRun, z: 0 });
+  if (angleBetween(part.away, expectedInPlan) > 0.5 || dot3(part.away, againstRun) < 0.999) return ends;
+  // Same alignment tolerance as route_run's endpoint. Each measured fitting
+  // port must also meet its mate and agree with the pitched physical axis.
+  if (!ends.every((end, i) => {
+    const { direction, position } = ports[i] ?? {};
+    const expected = i === partIndex ? againstRun : run.away;
+    if (!direction || !position || angleBetween(expected, direction) > 0.5) return false;
+    return dist3(end.at, { x: position.x, y: position.y, z: position.z - level.elevationMm }) <= MEET_MM;
+  })) return ends;
+  return ends.map((end, i) => i === partIndex ? { ...end, away: againstRun } : end);
+}
+
 /** A bend, a transition or an end cap, read from what its openings join: the ends, directions and sizes of straight pieces, and a part's connection points. */
 function pointFitting(p: ImportProduct, ctx: ImportRuleContext, level: Level, shape: FittingType): ImportRuleResult {
   const ends: FittingOpening[] = [];
@@ -725,10 +758,12 @@ function pointFitting(p: ImportProduct, ctx: ImportRuleContext, level: Level, sh
       ? { ...end, size: { ...runSize, nominalMm: end.size.diameter } }
       : end,
   ) : ends;
-  const [a, b] = sizedEnds;
-  if (!a || sizedEnds.some((e) => !sizeFitsDomain(e.size, domain))) return fail("the part's connection point it joins isn't a size these runs have");
+  if (sizedEnds.length === 0 || sizedEnds.some((e) => !sizeFitsDomain(e.size, domain))) return fail("the part's connection point it joins isn't a size these runs have");
   const system = systemOfRun(ctx, run);
   if (typeof system === "string") return fail(system);
+  const measuredEnds = domain === "pipe" && shape === TRANSITION_SHAPE ? pitchedTransition(sizedEnds, p.ports, system, level) : sizedEnds;
+  const [a, b] = measuredEnds;
+  if (!a) return fail("the file doesn't say what its openings join");
   let angleDeg: number | undefined;
   if (b) {
     if (dist3(a.at, b.at) > MEET_MM) return fail("its openings aren't at one point, the way a fitting here meets its runs");
@@ -748,7 +783,7 @@ function pointFitting(p: ImportProduct, ctx: ImportRuleContext, level: Level, sh
     }
   }
   const ids = openingIds(p.ports);
-  const ports: RunPort[] = sizedEnds.map((e, i) => ({ id: ids[i] ?? String(i), position: e.at, direction: e.away, size: e.size, link: e.link }));
+  const ports: RunPort[] = measuredEnds.map((e, i) => ({ id: ids[i] ?? String(i), position: e.at, direction: e.away, size: e.size, link: e.link }));
   const make = fileMake(p, { fittingType: shape, domain, sizes: sizedEnds.map((e) => e.size), systemKind: system.systemKind, ...(angleDeg !== undefined ? { angleDeg } : {}) });
   const record: RunFitting = {
     ...fittingBase(ctx, p, level, run.segment, system),
