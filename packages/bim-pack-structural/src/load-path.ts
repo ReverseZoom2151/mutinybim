@@ -159,11 +159,13 @@ class Buckets<T extends { readonly position: Vec2 }> {
   }
 }
 
-function bearingColumn(columns: Buckets<FrameColumn>, beam: FrameBeam, at: Vec2, z: number): FrameColumn | null {
+function bearingColumn(columns: Buckets<FrameColumn>, at: Vec2, z: number): FrameColumn | null {
   let best: FrameColumn | null = null;
   let bestD = Infinity;
   for (const c of columns.near(at)) {
-    const reaches = c.topLevelId === beam.levelId || Math.abs(c.topZMm - z) <= BEARING_HEIGHT_MM || (c.baseZMm < z - 100 && z <= c.topZMm + BEARING_HEIGHT_MM);
+    // Sharing a datum does not make the column reach the beam. The resolved
+    // top includes its offset, while a continuous column may also pass through.
+    const reaches = Math.abs(c.topZMm - z) <= BEARING_HEIGHT_MM || (c.baseZMm < z - 100 && z <= c.topZMm + BEARING_HEIGHT_MM);
     const d = dist(c.position, at);
     if (reaches && d <= c.radiusMm + BEARING_SLACK_MM && d < bestD) {
       best = c;
@@ -438,8 +440,8 @@ function build(model: ModelState): Built {
       problems.push(`${w.beam.label}: ${err.message}`);
       continue;
     }
-    const startCol = bearingColumn(columnBuckets, w.beam, w.beam.start, w.beam.startZMm);
-    const endCol = bearingColumn(columnBuckets, w.beam, w.beam.end, w.beam.endZMm);
+    const startCol = bearingColumn(columnBuckets, w.beam.start, w.beam.startZMm);
+    const endCol = bearingColumn(columnBuckets, w.beam.end, w.beam.endZMm);
     own.set(w.beam.id, toQuantities(addVectors(start, end)));
     shares.set(w.beam.id, { startColumnId: startCol?.id ?? null, endColumnId: endCol?.id ?? null, start, end });
     if (startCol) addChild(startCol.id, w.beam.id);
