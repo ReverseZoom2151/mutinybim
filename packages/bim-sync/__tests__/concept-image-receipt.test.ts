@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm, rmdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { asRevision, DEFAULT_SETTINGS, type Command, type ModelState, type View3dCamera } from "@permitzip/bim-kernel";
-import { InMemoryBranchHost, prepareConceptImageReceipt, reviewConceptImageReceipt } from "../src";
+import { InMemoryBranchHost, prepareConceptImageReceipt, prepareConceptPixelFeedback, readConceptPixelFeedback, reviewConceptImageReceipt } from "../src";
 import { attach, avery, expectAnswer, jordan, settle, type Attached } from "./support/b8-branch-host";
 
 // Synthetic 2 × 1 RGB PNG with two pixels and valid IHDR, IDAT and IEND chunks.
@@ -23,7 +23,7 @@ test("a durable concept PNG stays distinct from drawings and visibly stales afte
   const main = attach(host.main.hub, avery, "plant-main", { modelId: initial.modelId });
   const clients = [main.client];
   const dir = await mkdtemp(join(tmpdir(), "mutiny-concept-view-"));
-  const pngFile = join(dir, "concept.png"), jsonFile = join(dir, "concept.json");
+  const pngFile = join(dir, "concept.png"), jsonFile = join(dir, "concept.json"), feedbackFile = join(dir, "feedback.json");
   try {
     await settle();
     await post(main, { type: "create_level", levelId: "L1", name: "Plant ground", elevationMm: 0 });
@@ -49,6 +49,21 @@ test("a durable concept PNG stays distinct from drawings and visibly stales afte
     await writeFile(jsonFile, prepared.serialized, { flag: "wx" });
     const same = await reviewConceptImageReceipt(edit.client, prepared.serialized, png);
     expect(same).toMatchObject({ state: "same_revision", checkedRevision: named.revision, label: prepared.label, receipt: prepared.receipt });
+    const draft = { pixel: { x: 1, y: 0 }, intent: "request_native_review", text: "Check the hood position independently" } as const;
+    const feedback = await prepareConceptPixelFeedback(edit.client, prepared.serialized, png, draft);
+    expect(feedback).toMatchObject({ state: "prepared", feedback: { anchor: { kind: "concept_pixel", imageReceiptDigest: prepared.receipt.digest,
+      pixel: draft.pixel }, intent: "request_native_review", text: draft.text } });
+    if (feedback.state !== "prepared") throw new Error(feedback.reason);
+    await writeFile(feedbackFile, feedback.serialized, { flag: "wx" });
+    expect(await readConceptPixelFeedback(edit.client, prepared.serialized, png, feedback.serialized)).toMatchObject({ state: "read",
+      marker: { over: "original_image_only", xFraction: 0.75, yFraction: 0.5 }, review: { state: "needs_native_selection" },
+      label: expect.stringMatching(/not a native element or drawing location/) });
+    expect(await prepareConceptPixelFeedback(edit.client, prepared.serialized, png, { ...draft, pixel: { x: 2, y: 0 } }))
+      .toMatchObject({ state: "not_available", reason: expect.stringMatching(/outside/) });
+    expect(await prepareConceptPixelFeedback(edit.client, prepared.serialized, png, { ...draft, pixel: { x: 0, y: 0.5 } }))
+      .toMatchObject({ state: "not_available" });
+    const nativeTarget = { ...draft, elementId: "wall" };
+    expect(await prepareConceptPixelFeedback(edit.client, prepared.serialized, png, nativeTarget)).toMatchObject({ state: "not_available" });
     expect(await served.store.head()).toEqual(before);
     await post(edit, { type: "create_element", elementId: "wall", kind: "wall", levelId: "L1",
       placement: { kind: "line", start: { x: 0, y: 500 }, end: { x: 4000, y: 500 } }, size: { thicknessMm: 200 } });
@@ -65,6 +80,13 @@ test("a durable concept PNG stays distinct from drawings and visibly stales afte
     const stale = await reviewConceptImageReceipt(reader.client, sameReceipt, sameBytes);
     expect(stale).toMatchObject({ state: "stale", checkedRevision: progressed.revision, label: prepared.label,
       receipt: prepared.receipt, detail: expect.stringMatching(/Older concept image.*saved model is now at revision/) });
+    const checkedFeedback = await readFile(feedbackFile, "utf8");
+    expect(await readConceptPixelFeedback(reader.client, sameReceipt, sameBytes, checkedFeedback)).toMatchObject({ state: "historical",
+      feedback: feedback.feedback, marker: { over: "original_image_only", xFraction: 0.75, yFraction: 0.5 }, review: { state: "historical_request" } });
+    expect(await prepareConceptPixelFeedback(reader.client, sameReceipt, sameBytes, draft)).toMatchObject({ state: "not_available" });
+    expect(await readConceptPixelFeedback(main.client, sameReceipt, sameBytes, checkedFeedback)).toMatchObject({ state: "not_available" });
+    expect(await readConceptPixelFeedback(reader.client, sameReceipt, sameBytes, checkedFeedback.replace("hood", "different object")))
+      .toMatchObject({ state: "not_available" });
     expect(await fresh.store.head()).toEqual(progressed);
     const corrupt = Buffer.from(sameBytes);
     corrupt[45] = corrupt[45]! ^ 1;
@@ -81,10 +103,12 @@ test("a durable concept PNG stays distinct from drawings and visibly stales afte
     if (revised.state !== "prepared") throw new Error(revised.detail);
     expect(revised.receipt.image).toEqual(prepared.receipt.image);
     expect(revised.receipt.cameraDigest).not.toBe(prepared.receipt.cameraDigest);
+    expect(await readConceptPixelFeedback(edit.client, revised.serialized, png, checkedFeedback)).toMatchObject({
+      state: "not_available", reason: expect.stringMatching(/different exact saved concept image/) });
     expect(await reviewConceptImageReceipt(edit.client, sameReceipt, sameBytes)).toMatchObject({ state: "stale", receipt: prepared.receipt });
   } finally {
     clients.forEach((client) => client.dispose());
-    await Promise.all([rm(pngFile, { force: true }), rm(jsonFile, { force: true })]);
+    await Promise.all([rm(pngFile, { force: true }), rm(jsonFile, { force: true }), rm(feedbackFile, { force: true })]);
     await rmdir(dir);
   }
 });

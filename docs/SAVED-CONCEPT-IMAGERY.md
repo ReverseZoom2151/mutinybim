@@ -23,3 +23,25 @@ image, or publish anything into an issued set. Store both files with the
 normal workspace access controls. Reading a receipt does not grant option
 access. This is a sync API for an existing authorized host, not a new viewer
 or approval flow.
+
+## Keep feedback on the original concept pixel
+
+Use `prepareConceptPixelFeedback` with the checked current image and its
+receipt. Coordinates are zero-based integer pixels in the original image,
+from its top-left. Keep the returned feedback JSON beside the source pair.
+It is caller-owned text. Store it privately unless an existing permission
+and sharing workflow explicitly allows sharing it.
+
+`readConceptPixelFeedback` checks the same authorized native history, full
+image bytes and exact image receipt again. Its marker is at the pixel centre,
+relative to the full original image. Use the actual image content rectangle,
+not any surrounding letterbox. Even if a replacement has the same size or
+pixels, a different receipt cannot pick up the old marker. A historical
+marker appears only when reopening its original, older image.
+
+Use `request_native_review` to flag a concern for someone to revisit. It
+never creates a question anchor or edit from an image coordinate. A reviewer
+must separately select a current element or drawing region using native
+review. The receipt contains no actor assertion, permission, phase change
+or issue disposition. It does not publish to a review queue or add an editor
+panel.
