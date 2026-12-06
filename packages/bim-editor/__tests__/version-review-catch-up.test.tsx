@@ -38,12 +38,14 @@ function fixture() {
   }))
   const channel = { request, branchesAvailable: () => true, branch: () => null }
   const scene = ({ user = 'reviewer-a', colorScheme = 'light', histories = liveVersions, currentModel = modelId,
-    project = projectId, stale = false, authenticated = true }: {
+    project = projectId, stale = false, authenticated = true, accountMain }: {
       user?: string; colorScheme?: 'light' | 'dark'; histories?: readonly SavedVersion[]; currentModel?: string; project?: string; stale?: boolean; authenticated?: boolean
+      accountMain?: string
     } = {}) => (
     <EditorHostProvider host={{
       ...host, preferences, identity: { userId: user, displayName: 'Reviewer' },
-      capabilities: { ...host.capabilities, ...(authenticated ? { reviewerProgress: 'tab' as const } : {}) },
+      capabilities: { ...host.capabilities, ...(authenticated ? accountMain
+        ? { reviewerProgress: 'account' as const, accountReviewModelId: accountMain } : { reviewerProgress: 'tab' as const } : {}) },
     }}>
       <MutinyThemeProvider colorScheme={colorScheme}><SharedOverlays>
         <VersionsDialog
@@ -83,6 +85,8 @@ test.each(['light', 'dark'] as const)('private catch-up stays separate for two r
   expect(panel().getByRole('status')).toHaveTextContent('2 newer saved revisions.')
   fireEvent.click(panel().getByRole('button', { name: 'Go to first newer version' }))
   expect(document.activeElement).toHaveTextContent('Checkpoint 12')
+  fireEvent.click(panel().getByRole('button', { name: 'Go to reviewed checkpoint' }))
+  expect(document.activeElement).toHaveTextContent('Checkpoint 10')
   expect(request).toHaveBeenCalledTimes(1)
   expect(changed).not.toHaveBeenCalled()
 
@@ -109,6 +113,7 @@ test('a removed marker or cached version list does not invent a catch-up count',
   rerender(scene())
   expect(panel().getByRole('status')).toHaveTextContent("Your marked saved version isn't available.")
   expect(panel().queryByRole('button', { name: /Go to first/ })).toBeNull()
+  expect(panel().queryByRole('button', { name: 'Go to reviewed checkpoint' })).toBeNull()
   rerender(scene({ stale: true }))
   expect(panel().getByRole('status')).toHaveTextContent('Saved versions are not current.')
   expect(panel().queryByRole('button', { name: /Mark revision/ })).toBeNull()
@@ -116,6 +121,21 @@ test('a removed marker or cached version list does not invent a catch-up count',
   rerender(scene())
   expect(panel().getByRole('status')).toHaveTextContent('Saved versions are not current.')
   expect(request).toHaveBeenCalledTimes(1)
+})
+
+test('only the configured Main model uses account progress and other scopes remain separate and tab-only', async () => {
+  const { scene, update } = fixture()
+  const { rerender } = render(scene({ accountMain: modelId }))
+  const panel = () => within(screen.getByRole('region', { name: 'Your version catch-up' }))
+  expect(panel().getByText(/Only your account sees this marker/)).toBeVisible()
+  fireEvent.click(panel().getByRole('button', { name: 'Mark revision 10 reviewed' }))
+  await panel().findByText('Reviewed through revision 10 · Checkpoint 10')
+  const branch = 'test-branch'
+  update(saved(5, branch))
+  rerender(scene({ accountMain: modelId, currentModel: branch }))
+  expect(panel().getByText(/lost on reload/)).toBeVisible()
+  expect(panel().getByText('No saved version marked reviewed yet.')).toBeVisible()
+  expect(panel().queryByRole('button', { name: 'Go to reviewed checkpoint' })).toBeNull()
 })
 
 test('a checkpoint superseded before clicking is not marked, and anonymous hosts never offer the control', async () => {

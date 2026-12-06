@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useMemo, useRef, useState } from 'react'
-import type { EditorPreferenceValue } from '@permitzip/bim-editor-host'
+import { reviewProgressNamespace, type EditorPreferenceValue } from '@permitzip/bim-editor-host'
 import type { SavedVersion } from '@permitzip/bim-kernel'
 import { Alert, AlertDescription, AlertTitle, Button, Card, Spinner } from '@permitzip/bim-ui'
 import { useEditorHost } from '../../host'
@@ -39,9 +39,10 @@ export interface ReviewCatchUpProps {
 /** Anonymous and shared local identities never enter the preference hook. */
 export function ReviewCatchUp(props: ReviewCatchUpProps) {
   const host = useEditorHost()
-  const scope = host.capabilities.reviewerProgress
+  const { reviewerProgress: capability, accountReviewModelId } = host.capabilities
+  const scope = capability === 'account' && accountReviewModelId && accountReviewModelId !== props.modelId ? 'tab' : capability
   if (!scope || !host.identity.userId.trim()) return null
-  const namespace = `building_model.review_progress/v1:${JSON.stringify([host.identity.provider?.id ?? 'host', host.identity.userId, props.projectId, props.modelId])}`
+  const namespace = reviewProgressNamespace(host.identity.provider?.id ?? 'host', host.identity.userId, props.projectId, props.modelId)
   return <PersonalReviewCatchUp key={namespace} {...props} namespace={namespace} scope={scope} />
 }
 
@@ -65,7 +66,7 @@ function PersonalReviewCatchUp({ namespace, scope, modelId, entries, channel, sa
   const changes = new Set(later.map((version) => version.revision)).size
 
   async function markLatest() {
-    if (!latest || !channel || !current || savedListStale || !preferences.loaded || busy) return
+    if (!latest || !channel || !current || savedListStale || !preferences.loaded || preferences.readUnavailable || busy) return
     const attempt = ++request.current
     setPending(readScope)
     setProblem(null)
@@ -99,6 +100,7 @@ function PersonalReviewCatchUp({ namespace, scope, modelId, entries, channel, sa
       </p>
       {!current || savedListStale ? <p role="status" className="text-sm">Saved versions are not current. Refresh to check what changed.</p> :
         !preferences.loaded ? <p role="status" className="text-sm"><Spinner aria-hidden /> Loading your marker…</p> :
+          preferences.readUnavailable ? <p role="status" className="text-sm">Your account marker could not be read. Reload the page to try again.</p> :
           <div role="status" className="text-sm">
             {marked ? <><p>Reviewed through revision {marked.revision} · {marked.name}</p><p>{changes === 0 ? 'No newer named saved revisions.' : `${changes} newer saved revision${changes === 1 ? '' : 's'}.`}</p></> :
               marker !== null ? <p>Your marked saved version isn't available. It cannot be used to count changes.</p> :
@@ -108,8 +110,9 @@ function PersonalReviewCatchUp({ namespace, scope, modelId, entries, channel, sa
       {error ? <Alert><AlertTitle>Review marker not saved</AlertTitle><AlertDescription>{error}</AlertDescription></Alert> : null}
       <div className="flex flex-wrap gap-2">
         {!current || savedListStale || error ? <Button type="button" size="sm" variant="outline" onClick={refresh}>Refresh versions</Button> : null}
+        {current && !savedListStale && marked ? <Button type="button" size="sm" variant="outline" onClick={() => jumpTo(`saved:${marked.versionId}`)}>Go to reviewed checkpoint</Button> : null}
         {current && !savedListStale && firstLater ? <Button type="button" size="sm" variant="outline" onClick={() => jumpTo(`saved:${firstLater.versionId}`)}>Go to first newer version</Button> : null}
-        {current && !savedListStale && preferences.loaded && latest && latest.revision !== marked?.revision ? (
+        {current && !savedListStale && preferences.loaded && !preferences.readUnavailable && latest && latest.revision !== marked?.revision ? (
           <Button type="button" size="sm" disabled={busy} onClick={() => void markLatest()}>
             {busy ? <Spinner aria-hidden /> : null} Mark revision {latest.revision} reviewed
           </Button>
