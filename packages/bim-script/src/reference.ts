@@ -805,6 +805,24 @@ export interface BrandNeutralSpecification {
     readonly conditions: { readonly mode: ComponentConditions["mode"]; readonly ambientK: number | null; readonly inletK: number | null; readonly pressurePa: number | null };
     readonly range: ComponentRange; readonly requiredBounds: readonly SpecRangeBound[] }[];
 }
+export interface PinnedSpecInputs {
+  readonly offer: PinnedPrivateComponentOffer; readonly catalog: PinnedComponentCatalog; readonly mapping: PinnedBrandNeutralSpecMapping;
+}
+export interface SupplierSubstitutionScope {
+  readonly format: "mutiny-supplier-substitution/v1";
+  readonly audience: { readonly kind: "project_internal"; readonly projectId: string; readonly teamId: string };
+  readonly model: { readonly id: string; readonly revision: number };
+  readonly type: { readonly id: string; readonly version: number };
+  readonly placements: readonly { readonly id: string; readonly version: number }[];
+  readonly baselineSpecDigest: string;
+}
+export interface PinnedSupplierSubstitutionScope { readonly scope: SupplierSubstitutionScope; readonly digest: string }
+export interface SupplierSubstitutionReview {
+  readonly standing: "unresolved" | "different_ratings" | "same_reviewed_ratings";
+  readonly count: { readonly value: number; readonly unit: "each"; readonly contributors: readonly string[] };
+  readonly checks: readonly { readonly metric: string; readonly status: SupplierSubstitutionReview["standing"] }[];
+  readonly receiptId: string;
+}
 export interface NeutralSpecMappingReview {
   readonly format: "mutiny-private-spec-mapping-review/v1"; readonly private: true; readonly receiptId: string;
   readonly offer: SpecDocumentPin; readonly offerDigest: string; readonly catalogDigest: string; readonly mappingDigest: string;

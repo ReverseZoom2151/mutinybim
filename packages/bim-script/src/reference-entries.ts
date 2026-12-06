@@ -115,6 +115,22 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
     example: KIT_EXAMPLE_SOURCES["brand-neutral-spec"] ?? "",
   },
   {
+    name: "documents.supplierSubstitutionScopeDigest",
+    summary: "Pin the exact saved model, native part type, all its placed instances, the public baseline spec and the declared internal audience. Does not grant access.",
+    signature: "supplierSubstitutionScopeDigest(scope: SupplierSubstitutionScope): string",
+    topics: ["supplier", "substitution", "saved revision", "evidence"],
+    example: KIT_EXAMPLE_SOURCES["brand-neutral-spec"] ?? "",
+  },
+  {
+    name: "documents.reviewSupplierSubstitution",
+    summary: "Read a complete saved model and compare two privately retained offers under the design baseline's rated conditions and required bounds. Report exact native counts without model edits, approval, or publication.",
+    signature: "reviewSupplierSubstitution(ctx: ScriptContext, baseline: PinnedSpecInputs, candidate: PinnedSpecInputs, input: PinnedSupplierSubstitutionScope): SupplierSubstitutionReview",
+    topics: ["supplier", "substitution", "quantity", "component", "private"],
+    example: `// In run(ctx), with all model kinds declared and the pins supplied by the reviewer:
+const receipt = documents.reviewSupplierSubstitution(ctx, baselinePins, candidatePins, retainedScope);
+ctx.report("Internal substitution review", { standing: receipt.standing, count: receipt.count.value });`,
+  },
+  {
     name: "documents.reviewNeutralSpecMapping",
     summary: "Review the private citations behind a brand-neutral draft. Keep this receipt internal.",
     signature: "reviewNeutralSpecMapping(offer: PinnedPrivateComponentOffer, catalog: PinnedComponentCatalog, mapping: PinnedBrandNeutralSpecMapping): NeutralSpecMappingReview",

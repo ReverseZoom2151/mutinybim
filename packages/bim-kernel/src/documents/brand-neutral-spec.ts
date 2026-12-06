@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import { z } from "zod";
+import { elementsOfKind } from "../store";
+import { takeoffWithContributors } from "../qto/takeoff";
+import type { ModelState } from "../types";
 import { canonicalBytes, payloadDigest } from "../authorship/canonical";
 import { COMPONENT_METRICS, componentConditionsSchema, reviewComponentRatings, type ComponentMetric,
   type PinnedComponentCatalog } from "./component-catalog";
@@ -33,6 +36,12 @@ export const privateComponentOfferDigest = (input: PrivateComponentOffer): strin
 export const brandNeutralMappingDigest = (input: BrandNeutralSpecMapping): string => hash(mapping.parse(input));
 const documentKey = ({ id, revision, digest }: z.output<typeof document>) => JSON.stringify([id, revision, digest]);
 
+class UnresolvedRating extends Error {
+  constructor(readonly metric: ComponentMetric) {
+    super(`Required performance field ${metric} has no confirmed comparable value at the requested conditions and bounds.`);
+  }
+}
+
 function resolve(pinnedOffer: PinnedPrivateComponentOffer, catalog: PinnedComponentCatalog, pinnedMap: PinnedBrandNeutralSpecMapping) {
   const exactOffer = offer.parse(pinnedOffer.offer), exactMap = mapping.parse(pinnedMap.mapping);
   if (hash(exactOffer) !== pinnedOffer.digest || hash(exactMap) !== pinnedMap.digest || exactMap.offerDigest !== pinnedOffer.digest
@@ -55,7 +64,7 @@ function resolve(pinnedOffer: PinnedPrivateComponentOffer, catalog: PinnedCompon
     const proof = field.evidence.find((evidence) => evidence.id === confirmation.claimId && evidence.basis !== "nameplate"
       && knownSources.has(documentKey(evidence.source)) && hash(evidence.source) === hash(confirmation.claimedSource));
     if (field.status !== "comparable" || !field.range || !proof || requirement.requiredBounds.some((key) => field.range?.[key] === null)) {
-      throw new Error(`Required performance field ${requirement.metric} has no confirmed comparable value at the requested conditions and bounds.`);
+      throw new UnresolvedRating(requirement.metric);
     }
     const key = hash({ metric: requirement.metric, conditions: reviewed.conditions });
     if (seenConditions.has(key)) throw new Error("Name each comparable performance field and condition combination only once.");
@@ -89,3 +98,85 @@ export function reviewNeutralSpecMapping(pinnedOffer: PinnedPrivateComponentOffe
   return { ...body, receiptId: hash(body) };
 }
 export type NeutralSpecMappingReview = ReturnType<typeof reviewNeutralSpecMapping>;
+
+/** Keep the audience declaration and native binding separate from the public spec. */
+const substitutionSchema = z.strictObject({
+  format: z.literal("mutiny-supplier-substitution/v1"),
+  audience: z.strictObject({ kind: z.literal("project_internal"), projectId: label, teamId: label }),
+  model: z.strictObject({ id: label, revision: z.number().int().nonnegative() }),
+  type: z.strictObject({ id: label, version: z.number().int().nonnegative() }),
+  placements: z.array(z.strictObject({ id: label, version: z.number().int().nonnegative() })).min(1).max(500),
+  baselineSpecDigest: digest,
+});
+export type SupplierSubstitutionScope = z.input<typeof substitutionSchema>;
+export type PinnedSupplierSubstitutionScope = { readonly scope: SupplierSubstitutionScope; readonly digest: string };
+export type PinnedSpecInputs = { readonly offer: PinnedPrivateComponentOffer; readonly catalog: PinnedComponentCatalog; readonly mapping: PinnedBrandNeutralSpecMapping };
+
+export function supplierSubstitutionScopeDigest(input: SupplierSubstitutionScope): string {
+  return hash(substitutionSchema.parse(input));
+}
+
+/**
+ * Compare independently reviewed performance on an exact saved native type and its placed count.
+ * This local report is not an approval or a publication operation. The caller must be allowed to
+ * supply the private inputs. Audience is an exact declared scope, not an access grant.
+ */
+export function reviewSupplierSubstitution(model: ModelState, baseline: PinnedSpecInputs, candidate: PinnedSpecInputs, input: PinnedSupplierSubstitutionScope) {
+  const scope = substitutionSchema.parse(input.scope);
+  if (hash(scope) !== input.digest) throw new Error("The substitution scope no longer matches its retained pin.");
+  if (scope.model.id !== model.modelId || scope.model.revision !== model.revision) {
+    throw new Error("Review the substitution against the exact saved model revision.");
+  }
+  const type = model.elements[scope.type.id];
+  if (!type || type.kind !== "part_type" || ("deleted" in type && type.deleted === true) || type.version !== scope.type.version) {
+    throw new Error("The exact saved native part type is not available.");
+  }
+  const placed = elementsOfKind(model.elements, "part").filter((part) => part.typeId === type.id && !part.planned && !("deleted" in part && part.deleted === true));
+  const expected = new Map(scope.placements.map(({ id, version }) => [id, version]));
+  if (expected.size !== scope.placements.length || placed.length !== expected.size || placed.some((part) => expected.get(part.id) !== part.version)) {
+    throw new Error("Retain every exact placed instance of the reviewed part type once. Planned placements are excluded.");
+  }
+  const counted = new Set(takeoffWithContributors(model.elements)
+    .filter((line) => line.measure.kind === "count")
+    .flatMap((line) => line.contributors.filter((row) => row.value === 1 && expected.has(row.elementId)).map((row) => row.elementId)));
+  if (counted.size !== placed.length) throw new Error("The exact native count was not available.");
+  const required = brandNeutralSpecification(baseline.offer, baseline.catalog, baseline.mapping);
+  if (required.contentDigest !== scope.baselineSpecDigest) {
+    throw new Error("The retained baseline requirement does not match the reviewed native scope.");
+  }
+  let proposed: BrandNeutralSpecification | null = null;
+  let unsupportedMetric: ComponentMetric | null = null;
+  try {
+    proposed = brandNeutralSpecification(candidate.offer, candidate.catalog, candidate.mapping);
+  } catch (error) {
+    if (!(error instanceof UnresolvedRating)) throw error;
+    unsupportedMetric = error.metric;
+  }
+  const exactField = (field: BrandNeutralSpecification["fields"][number]) => hash({ metric: field.metric, conditions: field.conditions });
+  const comparable = new Map(proposed?.fields.map((row) => [exactField(row), row]));
+  const checks = required.fields.map((field) => {
+    const row = comparable.get(exactField(field));
+    const status = !row || row.range.unit !== field.range.unit || row.basis !== field.basis || proposed?.family !== required.family
+      ? "unresolved" as const
+      : field.requiredBounds.some((key) => row.range[key] === null) ? "unresolved" as const
+      : field.requiredBounds.some((key) => row.range[key] !== field.range[key]) ? "different_ratings" as const : "same_reviewed_ratings" as const;
+    return { metric: field.metric, conditions: field.conditions, status };
+  });
+  const result = {
+    format: "mutiny-supplier-substitution-review/v1" as const,
+    audience: scope.audience, model: scope.model, type: scope.type,
+    count: { value: counted.size, unit: "each" as const, contributors: [...counted].sort() },
+    scopeDigest: input.digest, baselineSpecDigest: required.contentDigest, candidateSpecDigest: proposed?.contentDigest ?? null,
+    unsupportedMetric, checks,
+    standing: checks.some((row) => row.status === "unresolved") ? "unresolved" as const
+      : checks.some((row) => row.status === "different_ratings") ? "different_ratings" as const : "same_reviewed_ratings" as const,
+    limitations: ["For the named internal project team. No disclosure rights are granted by this report.",
+      "Matching the reviewed fields does not establish fit, system performance, contract equivalence, or approval."],
+  };
+  // Keep the private inputs in the hash of the internal receipt only. Never return their pins on the public spec.
+  return { ...result, receiptId: hash({ result,
+    baseline: [baseline.offer.digest, baseline.catalog.digest, baseline.mapping.digest],
+    candidate: [candidate.offer.digest, candidate.catalog.digest, candidate.mapping.digest],
+  }) };
+}
+export type SupplierSubstitutionReview = ReturnType<typeof reviewSupplierSubstitution>;

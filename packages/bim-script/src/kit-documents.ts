@@ -1,6 +1,6 @@
 import { componentCatalogDigest, reviewComponentRatings, type ComponentRatingQuery, type PinnedComponentCatalog } from "@permitzip/bim-kernel";
-import { brandNeutralMappingDigest, brandNeutralSpecification, privateComponentOfferDigest, reviewNeutralSpecMapping,
-  type PinnedBrandNeutralSpecMapping, type PinnedPrivateComponentOffer } from "@permitzip/bim-kernel";
+import { brandNeutralMappingDigest, brandNeutralSpecification, privateComponentOfferDigest, reviewNeutralSpecMapping, reviewSupplierSubstitution, supplierSubstitutionScopeDigest,
+  type PinnedBrandNeutralSpecMapping, type PinnedPrivateComponentOffer, type PinnedSpecInputs, type PinnedSupplierSubstitutionScope } from "@permitzip/bim-kernel";
 import {
   DETAIL_LINE_STYLES,
   HATCH_PATTERNS,
@@ -111,7 +111,7 @@ import {
   type FormatStandardNoteOptions,
 } from "./standard-notes";
 import { drafting, type DetailViewSpec } from "./kit-drafting";
-import { onWorking } from "./working";
+import { onWorking, onWorkingWithTouched, sliceOf } from "./working";
 
 /**
  * `documents`: sheets, views and schedules, each one of the
@@ -1315,6 +1315,15 @@ export const documents = {
   privateComponentOfferDigest, brandNeutralMappingDigest,
   brandNeutralSpecification(offer: PinnedPrivateComponentOffer, catalog: PinnedComponentCatalog, mapping: PinnedBrandNeutralSpecMapping) {
     return brandNeutralSpecification(structuredClone(offer), structuredClone(catalog), structuredClone(mapping));
+  },
+  supplierSubstitutionScopeDigest,
+  /** An internal review only. All private evidence is supplied by the caller, never discovered or shared. */
+  reviewSupplierSubstitution(ctx: ScriptContext, baseline: PinnedSpecInputs, candidate: PinnedSpecInputs, input: PinnedSupplierSubstitutionScope) {
+    return onWorkingWithTouched(ctx, "documents.reviewSupplierSubstitution", (model, touched) => {
+      if (touched.length) throw new ScriptRunError("Review supplier substitutions against the saved revision before editing the model.");
+      if (sliceOf(ctx)?.complete !== true) throw new ScriptRunError("Include all model kinds before verifying every placement of a part type.");
+      return reviewSupplierSubstitution(model, structuredClone(baseline), structuredClone(candidate), structuredClone(input));
+    });
   },
   reviewNeutralSpecMapping(offer: PinnedPrivateComponentOffer, catalog: PinnedComponentCatalog, mapping: PinnedBrandNeutralSpecMapping) {
     return reviewNeutralSpecMapping(structuredClone(offer), structuredClone(catalog), structuredClone(mapping));
