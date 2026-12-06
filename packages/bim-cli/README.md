@@ -40,3 +40,43 @@ python packages/bim-cli/__tests__/fixtures/verify-quantity-package.py test-hando
 The last step is an optional independent verification with OpenPyXL and
 PyMuPDF. It reads the workbook and the PDF back and checks them against the
 fixture's known dimensions and the recorded hashes.
+
+## Verify one retained clarification round
+
+```sh
+node packages/bim-cli/bin/mutiny.mjs clarification-evidence review.json filing=filing.pdf query=query.pdf response=response.pdf revised=revised.pdf --plan-digest "sha256:<reviewed-plan-hash>" --model saved.model.json --rules audience-rules.json --json
+```
+
+The operator supplies exact local files. The command does not find assets, infer
+a page from filenames, issue a document, or give anyone access. The plan pin
+comes from outside the plan. Review the plan before retaining its hash.
+
+Use a JSON plan with `schema: "retained-clarification-plan/v1"`, `round`,
+`questionId`, `decisionIds`, `modelDigest` (SHA-256 of exact saved JSON),
+`audience` (the same label used by the existing audience preflight),
+`reviewedPreflightDigest` and `stages`. Select one record and one saved
+direct whole-PDF-page anchor for each stage: `filing`, `query`, `response`
+and `revised_drawing`. An example of a stage entry is:
+
+```json
+{
+  "stage": "revised_drawing",
+  "recordId": "drawing-decision-7",
+  "anchor": {
+    "assetRef": "revised",
+    "digest": "sha256:<exact-PDF-hash>",
+    "reading": "direct",
+    "locator": { "kind": "pdf_page", "page": 2 }
+  }
+}
+```
+
+The earlier audience receipt must use the same PDF IDs, sorted by ID, and the
+same review rules. The command reopens every exact PDF, checks the reviewed
+audience and supported file surfaces, and checks each saved 1-based page in the
+PDF page tree. An ID is not a path or a permission grant. Scan-only pages, OCR,
+regions, spreadsheets, and other kinds of evidence are not supported here.
+
+The result identifies both sides of any recorded disagreement. It does not
+choose a winner, copy claims' text or private notes, verify signatures, interpret
+an RFI addressee as authorization, or deliver anything.

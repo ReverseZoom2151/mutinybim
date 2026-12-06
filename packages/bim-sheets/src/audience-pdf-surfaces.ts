@@ -57,3 +57,8 @@ export async function inspectAudiencePdfSurfaces(bytes: Uint8Array, artifactId: 
   }
   return evidence;
 }
+
+/** Actual count from the exact PDF page tree, not a caller-declared page count. */
+export async function evidencePdfPageCount(bytes: Uint8Array): Promise<number> {
+  return (await PDFDocument.load(bytes, { updateMetadata: false })).getPageCount();
+}
