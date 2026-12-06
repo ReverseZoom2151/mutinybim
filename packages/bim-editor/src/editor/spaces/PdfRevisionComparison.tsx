@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useMemo, useState, type MouseEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
 import { NativeSelect } from '@permitzip/bim-ui'
 import type { DrawingUnderlay, Vec2 } from '@permitzip/bim-kernel'
 import { useEditorHost } from '@permitzip/bim-editor/host'
@@ -11,17 +11,64 @@ import { Input } from '../../ui/input'
 import { PdfRevisionImpact } from './PdfRevisionImpact'
 import { ReviewedPdfCarryForward, type PdfCarryForwardContext } from './ReviewedPdfCarryForward'
 import type { PdfChangeRegion, PdfImpactReview } from './pdf-revision-impact'
+import { MAX_IMPACT_PAIRS, collectPdfImpactSet, impactEvidenceKey, type ReviewedImpactPair } from './pdf-revision-impact-set'
 import { alignPdfRevisionAnchors, onPdfPage, pdfRevisionSourceReceipt, pinnedPdfRevisions, readPinnedPdfRevision, revisionPairProblem, revisionSvgMatrix, type PinnedPdfRevision } from './pdf-revision-pair'
 
-export function PdfRevisionComparison({ projectId, underlays, carry }: {
+type ComparisonProps = {
   readonly projectId: string; readonly underlays: readonly DrawingUnderlay[]; readonly carry?: PdfCarryForwardContext
-}) {
+}
+
+export function PdfRevisionComparison(props: ComparisonProps) {
+  return <RevisionWorkspace key={props.projectId} {...props} />
+}
+
+function RevisionWorkspace({ projectId, underlays, carry }: ComparisonProps) {
   const choices = useMemo(() => pinnedPdfRevisions(underlays), [underlays])
+  const port = useEditorHost().data.underlays
+  const latest = useRef(underlays)
+  latest.current = underlays
+  const active = useRef<AbortController | null>(null)
+  const [pairs, setPairs] = useState<readonly ReviewedImpactPair[]>([])
+  const [notice, setNotice] = useState('')
+  const [checking, setChecking] = useState(false)
+  useEffect(() => () => active.current?.abort(), [])
   const [earlierKey, chooseEarlier] = useState('')
   const [laterKey, chooseLater] = useState('')
   const earlier = choices.find((r) => r.key === earlierKey), later = choices.find((r) => r.key === laterKey)
   const problem = earlier && later ? revisionPairProblem(earlier, later) : undefined
   const options = choices.map(({ key, source }) => <option key={key} value={key}>{source.name} · page {source.page} · {source.sourceDigest.slice(-10)}</option>)
+  function keep(entry: ReviewedImpactPair) {
+    if (active.current) return
+    const existing = pairs.find((r) => r.earlier.key === entry.earlier.key)
+    if (existing && existing.later.key !== entry.later.key) {
+      setNotice('An earlier page already has a later page in this set. Remove its pair before changing the mapping.')
+      return
+    }
+    if (!existing && pairs.length === MAX_IMPACT_PAIRS) {
+      setNotice(`This review set already has ${MAX_IMPACT_PAIRS} pairs.`)
+      return
+    }
+    setPairs(existing ? pairs.map((p) => p === existing ? entry : p) : [...pairs, entry])
+    setNotice('Pair kept in this review set. Nothing was changed in the model.')
+  }
+  async function downloadSet() {
+    if (active.current) return
+    const request = new AbortController()
+    active.current = request
+    setChecking(true)
+    setNotice('')
+    try {
+      const report = await collectPdfImpactSet(port, projectId, underlays, pairs, request.signal)
+      if (request.signal.aborted) return
+      if (latest.current !== underlays) throw new Error('The saved drawing evidence changed during verification. Check again.')
+      downloadJson(report, 'pdf-revision-impact-set.json')
+    } catch (problem) {
+      if (!request.signal.aborted) setNotice(`Nothing was downloaded. ${problem instanceof Error ? problem.message : 'The impact set could not be verified.'}`)
+    } finally {
+      active.current = null
+      if (!request.signal.aborted) setChecking(false)
+    }
+  }
   return <section aria-label="Compare pinned PDF revisions" className="space-y-3">
     <h3 className="font-medium">Compare pinned PDF revisions</h3>
     <p className="text-sm text-muted-foreground">Choose the earlier and later page yourself. Pick the same two features, in the same order, on each page. The preview does not edit the PDFs or carry measurements forward.</p>
@@ -36,19 +83,44 @@ export function PdfRevisionComparison({ projectId, underlays, carry }: {
       </div>
       {problem && <p role="alert" className="text-sm text-destructive">{problem}</p>}
       {earlier && later && !problem && <ComparePair key={JSON.stringify([projectId, earlier.key, earlier.pageSize, later.key, later.pageSize])}
-        projectId={projectId} earlier={earlier} later={later} underlays={underlays} carry={carry} />}
+        projectId={projectId} earlier={earlier} later={later} underlays={underlays} carry={carry} keep={keep} />}
     </>}
+    {pairs.length > 0 && <section aria-label="PDF revision impact set" className="space-y-2 border-t pt-3">
+      <h4 className="font-medium">PDF revision impact set</h4>
+      <p className="text-sm text-muted-foreground">Only the marked regions on these explicitly paired sheets were checked. No carry-forward was approved by this set.</p>
+      <ul className="space-y-2">{pairs.map((pair, i) => <li key={pair.earlier.key} className="space-y-1 rounded-md border p-2 text-sm">
+        <p>{pair.earlier.source.name} · page {pair.earlier.source.page} · {pair.earlier.source.sourceDigest.slice(-10)} → {pair.later.source.name} · page {pair.later.source.page} · {pair.later.source.sourceDigest.slice(-10)}</p>
+        <p>{pair.review.rows.filter((row) => row.status === 'fresh-review').length} measurements need fresh review · {pair.regions.length} marked regions</p>
+        <Button size="sm" variant="outline" disabled={checking} onClick={() => {
+          setPairs(pairs.filter((p) => p !== pair)); setNotice('')
+        }}>Remove pair {i + 1}</Button>
+      </li>)}</ul>
+      <Button size="sm" variant="outline" disabled={checking} onClick={() => void downloadSet()}>
+        {checking ? 'Checking retained page pairs…' : 'Download checked impact set'}
+      </Button>
+    </section>}
+    {notice && <p role="status" className="text-sm">{notice}</p>}
   </section>
+}
+
+function downloadJson(receipt: unknown, name: string) {
+  const url = URL.createObjectURL(new Blob([JSON.stringify(receipt, null, 2) + '\n'], { type: 'application/json' }))
+  const link = document.createElement('a')
+  link.href = url
+  link.download = name
+  link.click()
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
 type OpenPage = { readonly url: string; readonly pageSize: Vec2 }
 type Loaded = { readonly state: 'loading' } | { readonly state: 'unavailable'; readonly reason: string } |
   { readonly state: 'ready'; readonly earlier: OpenPage; readonly later: OpenPage }
 
-function ComparePair({ projectId, earlier, later, underlays, carry }: {
+function ComparePair({ projectId, earlier, later, underlays, carry, keep }: {
   readonly projectId: string; readonly earlier: PinnedPdfRevision; readonly later: PinnedPdfRevision
   readonly underlays: readonly DrawingUnderlay[]
   readonly carry?: PdfCarryForwardContext
+  readonly keep: (entry: ReviewedImpactPair) => void
 }) {
   const port = useEditorHost().data.underlays
   const [loaded, setLoaded] = useState<Loaded>({ state: 'loading' })
@@ -100,12 +172,7 @@ function ComparePair({ projectId, earlier, later, underlays, carry }: {
       later: { source: pdfRevisionSourceReceipt(later.source), ...la }, laterToEarlier: alignment,
       ...(impact ? { impact: { approvedAlignment: true, coordinatePage: 'later', coverage: 'marked-regions-only', ...impact } } : {}),
     }
-    const url = URL.createObjectURL(new Blob([JSON.stringify(receipt, null, 2) + '\n'], { type: 'application/json' }))
-    const link = document.createElement('a')
-    link.href = url
-    link.download = impact ? 'pdf-revision-impact.json' : 'pdf-revision-alignment.json'
-    link.click()
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+    downloadJson(receipt, impact ? 'pdf-revision-impact.json' : 'pdf-revision-alignment.json')
   }
   return <>
     <div className="grid gap-3 sm:grid-cols-2">
@@ -134,6 +201,10 @@ function ComparePair({ projectId, earlier, later, underlays, carry }: {
       <PdfRevisionImpact key={JSON.stringify([ea.anchors, la.anchors])} underlays={underlays} earlierKey={earlier.key} earlierSize={ea.pageSize}
         later={loaded.later} alignment={alignment} onImageError={() => failedImage('Later')}
         onDownload={(regions, review) => download({ regions, review })}
+        onKeep={(regions, review) => keep({
+          earlier: { ...earlier, ...ea }, later: { ...later, ...la }, alignment, regions, review,
+          evidenceKey: impactEvidenceKey(underlays, earlier.key),
+        })}
         renderCarry={carry ? (regions, impact) => <ReviewedPdfCarryForward key={JSON.stringify(regions)}
           projectId={projectId} underlays={underlays} earlier={{ ...earlier, pageSize: ea.pageSize }} later={{ ...later, ...loaded.later }}
           earlierAnchors={earlierAnchors} laterAnchors={laterAnchors} regions={regions} impact={impact} context={carry} /> : undefined} />
