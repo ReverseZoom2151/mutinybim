@@ -110,7 +110,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`documents.exportDecisionTemplate`](#documentsexportdecisiontemplate): Extract a live project Storybook determination into a reusable Firm Decision Library template (`DecisionTemplateItem`).
 - [`documents.addCodeReference`](#documentsaddcodereference): Record a model-linked project Code Reference / Study (`rule`) in your own words (never third-party code text), anchored to elements/spaces and linked to Storybook decisions or RFIs.
 - [`documents.audienceWithheld`](#documentsaudiencewithheld): Before sharing, issuing or exporting, counts the private notes a reader would not see: every legacy `privateNote` and every other firm's `privateNotes`, across all record kinds.
-- [`documents.impactedSheets`](#documentsimpactedsheets): Lists every drawing sheet impacted by the script's staged edits (or a specific list of element ids), with paper-space highlight boxes (mm) for affected viewports, schedules, and sheet notes.
+- [`documents.impactedSheets`](#documentsimpactedsheets): Finds impacted drawing sheets for staged edits or explicit element IDs within the script’s declared model records.
 - [`documents.codeReferences`](#documentscodereferences): List project Code References / Studies from both local `rule` records and any bound external `kernel.requirements_source` code library snapshots, optionally filtered by discipline or element id.
 - [`documents.scheduleFields`](#documentsschedulefields): What a schedule can list and show: every class (no argument), or each named class's fields (path, label, type, unit, how it totals) and relationships for aggregate columns.
 - [`documents.autoTag`](#documentsautotag): Tag every untagged element of `categories` (`duct`, `pipe`, `air_terminal`, `equipment`, `fixture`, `part`, `room`, `space`, `opening`) in a view as movable `DrawingItem` tags placed clear of linework and other tags.
@@ -3556,7 +3556,7 @@ export default defineScript({
 
 ## documents.impactedSheets
 
-Lists every drawing sheet impacted by the script's staged edits (or a specific list of element ids), with paper-space highlight boxes (mm) for affected viewports, schedules, and sheet notes.
+Finds impacted drawing sheets for staged edits or explicit element IDs within the script’s declared model records. It returns paper-space highlight boxes (mm) for affected viewports, schedules, and sheet notes.
 
 ```ts
 impactedSheets(ctx: ScriptContext, elementIds?: readonly string[]): readonly { readonly sheetId: string; readonly number: string; readonly name: string; readonly discipline: string; readonly changedElementIds: readonly string[]; readonly reasons: readonly string[]; readonly highlights: readonly { readonly elementId: string; readonly status: "added" | "modified" | "removed"; readonly label: string; readonly min: { readonly x: number; readonly y: number }; readonly max: { readonly x: number; readonly y: number }; readonly viewportId?: string }[] }[]
@@ -3570,7 +3570,7 @@ Topics: sheets, impact, diff, redline, review, viewport, schedule
 import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
 export default defineScript({
   kind: "layout",
-  reads: { all: true },
+  reads: { levels: true, ids: ["dc-crah-1"], kinds: ["sheet", "view", "view_template", "viewport", "drawing_item"] },
   parameters: {},
   run(ctx) {
     const sheets = documents.impactedSheets(ctx, ["dc-crah-1"]);

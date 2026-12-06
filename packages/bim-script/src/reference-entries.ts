@@ -2361,9 +2361,9 @@ export default defineScript({
   },
   {
     name: "documents.impactedSheets",
-    summary: "Lists every drawing sheet impacted by the script's staged edits (or a specific list of element ids), with paper-space highlight boxes (mm) for affected viewports, schedules, and sheet notes.",
+    summary: "Finds impacted drawing sheets for staged edits or explicit element IDs within the script’s declared model records. It returns paper-space highlight boxes (mm) for affected viewports, schedules, and sheet notes.",
     signature: "impactedSheets(ctx: ScriptContext, elementIds?: readonly string[]): readonly { readonly sheetId: string; readonly number: string; readonly name: string; readonly discipline: string; readonly changedElementIds: readonly string[]; readonly reasons: readonly string[]; readonly highlights: readonly { readonly elementId: string; readonly status: \"added\" | \"modified\" | \"removed\"; readonly label: string; readonly min: { readonly x: number; readonly y: number }; readonly max: { readonly x: number; readonly y: number }; readonly viewportId?: string }[] }[]",
-    example: layout(`    const sheets = documents.impactedSheets(ctx, ["dc-crah-1"]);\n    ctx.report("Impacted sheets", sheets.map((s) => s.number));`, "{ all: true }"),
+    example: layout(`    const sheets = documents.impactedSheets(ctx, ["dc-crah-1"]);\n    ctx.report("Impacted sheets", sheets.map((s) => s.number));`, '{ levels: true, ids: ["dc-crah-1"], kinds: ["sheet", "view", "view_template", "viewport", "drawing_item"] }'),
     topics: ["sheets", "impact", "diff", "redline", "review", "viewport", "schedule"],
   },
   {

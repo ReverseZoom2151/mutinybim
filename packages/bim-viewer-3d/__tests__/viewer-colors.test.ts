@@ -37,18 +37,32 @@ describe("3D view colors come from the theme", () => {
     expect(hex(palette.edge.color)).toBe(DEFAULT_VIEWER_COLORS.edges);
   });
 
-  it("keeps dashed previous and solid applied outlines legible when the theme changes", () => {
+  it("keeps historical red and applied green outlines and fills distinct through a theme switch", () => {
     const palette = new ViewerPalette({ hover: "#224488", selectionOutline: "#996600" });
-    const { redlineBefore, redlineAfter } = palette;
-    expect(hex(redlineBefore.color)).toBe("#224488");
-    expect(hex(redlineAfter.color)).toBe("#996600");
+    const { redlineBefore, redlineAfter, redlineBeforeFill, redlineAfterFill } = palette;
+    const redlineColors = () => [redlineBefore, redlineBeforeFill, redlineAfter, redlineAfterFill].map(({ color }) => hex(color));
+    const expected = ["#dc2626", "#dc2626", "#16a34a", "#16a34a"];
+    expect(redlineColors()).toEqual(expected);
     expect(redlineBefore).toBeInstanceOf(THREE.LineDashedMaterial);
+    expect(redlineAfter).toBeInstanceOf(THREE.LineBasicMaterial);
     expect(redlineAfter).not.toBeInstanceOf(THREE.LineDashedMaterial);
-    expect(redlineBefore.depthTest).toBe(false);
-    expect(redlineAfter.depthTest).toBe(false);
+    for (const outline of [redlineBefore, redlineAfter]) {
+      expect(outline.depthTest).toBe(false);
+      expect(outline.depthWrite).toBe(false);
+    }
+    for (const fill of [redlineBeforeFill, redlineAfterFill]) {
+      expect(fill.transparent).toBe(true);
+      expect(fill.opacity).toBe(0.26);
+      expect(fill.depthWrite).toBe(false);
+    }
+    expect(hex(palette.hover.color)).toBe("#224488");
+    expect(hex(palette.selectedEdge.color)).toBe("#996600");
     palette.apply({ hover: "#99ccff", selectionOutline: "#ffee88" });
-    expect(hex(redlineBefore.color)).toBe("#99ccff");
-    expect(hex(redlineAfter.color)).toBe("#ffee88");
+    expect(hex(palette.hover.color)).toBe("#99ccff");
+    expect(hex(palette.selectedEdge.color)).toBe("#ffee88");
+    expect(palette.redlineBefore).toBe(redlineBefore);
+    expect(palette.redlineAfter).toBe(redlineAfter);
+    expect(redlineColors()).toEqual(expected);
   });
 
   it("logs and keeps the default for a color it can't read", () => {
