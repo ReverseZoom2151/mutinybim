@@ -2,10 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, rmdir, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { PDFDocument, StandardFonts } from "pdf-lib";
+import { PDFDocument, PDFHexString, PDFName, PDFOperator, PDFOperatorNames, StandardFonts } from "pdf-lib";
 
 const expected = {
   page: 1, sheetNumber: "A-124", paper: { widthMm: 841, heightMm: 594 }, paperToleranceMm: 1,
@@ -72,6 +72,76 @@ it("checks original author bytes and refuses physical A1 shrink, content-only sh
   const absent = await check("unobserved", await authorPdf({ titleOnPaper: false, missing: true }));
   expect(absent).toMatchObject({ exit: 1, receipt: { assessment: { status: "needs_review",
     issues: ["title_block", "scale_unobserved"], measuredSpanMm: null } } });
+}, 90_000);
+
+it("keeps exact per-page PDF declarations separate from physical plot controls and unsupported CAD-layer coverage", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "mutiny-author-plot-declarations-"));
+  const file = join(dir, "original.pdf"), manifest = join(dir, "manifest.json");
+  const batchOut = join(dir, "batch-receipt.json"), singleOut = join(dir, "single-receipt.json");
+  try {
+    const doc = await PDFDocument.create();
+    const font = await doc.embedFont(StandardFonts.Helvetica);
+    const groupName = "Servicii – coordonare";
+    const register = (name: string) => doc.context.register(doc.context.obj({ Type: "OCG", Name: PDFHexString.fromText(name) }));
+    const group = register(groupName), similarlyNamed = register(groupName + " 2"), duplicate = register(groupName), unchecked = register("another declaration unrelated to this request");
+    doc.catalog.set(PDFName.of("OCProperties"), doc.context.obj({ OCGs: [group, similarlyNamed, duplicate, unchecked], D: { BaseState: "ON" } }));
+    const ocmd = doc.context.register(doc.context.obj({ Type: "OCMD", OCGs: [group], P: "AllOn" }));
+    const pages = Array.from({ length: 6 }, (_, index) => ({
+      ...expected, page: index + 1, sheetNumber: `P-0${index + 1}`,
+      titleBlock: { ...expected.titleBlock, numberText: `P-0${index + 1}` },
+      pdfDeclarations: { fontNames: [index === 2 ? "Courier" : "Helvetica"], optionalContentGroups: [groupName] },
+    }));
+    for (const [i, controls] of pages.entries()) {
+      const page = doc.addPage([pt(841), pt(594)]);
+      for (const [text, x, y] of [
+        [controls.sheetNumber, 700, 95], ["SYNTHETIC LEVEL PLAN", 700, 85], ["REV R2", 700, 75],
+        ["PLOT CONTROL A", 100, 250], ["PLOT CONTROL B", i === 1 ? 190 : 200, 250],
+      ] as const) page.drawText(text, { x: pt(x), y: pt(y), size: 12, font });
+      const choices = i === 0 ? [group, group, unchecked] : i === 3 ? [similarlyNamed] : i === 4 ? [group, duplicate] : i === 5 ? [ocmd] : [group];
+      const refs = Object.fromEntries(choices.map((ref, j) => [`L${j}`, ref]));
+      page.node.Resources()!.set(PDFName.of("Properties"), doc.context.obj(refs));
+      for (const name of Object.keys(refs)) {
+        page.pushOperators(PDFOperator.of(PDFOperatorNames.BeginMarkedContentSequence, [PDFName.of("OC"), PDFName.of(name)]));
+        page.drawLine({ start: { x: pt(110), y: pt(320) }, end: { x: pt(240), y: pt(360) } });
+        page.pushOperators(PDFOperator.of(PDFOperatorNames.EndMarkedContent));
+      }
+    }
+    const bytes = await doc.save();
+    const pin = `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
+    await writeFile(file, bytes);
+    async function run(expectation: unknown, out: string) {
+      await writeFile(manifest, JSON.stringify(expectation));
+      const result = spawnSync(process.execPath, [resolve("packages/bim-cli/bin/mutiny.mjs"), "plot-receipt", file,
+        "--expect", manifest, "--out", out, "--json"], { encoding: "utf8", timeout: 30_000 });
+      if (result.error) throw result.error;
+      if (!result.stdout.trim().startsWith("{")) throw new Error(result.stderr || result.stdout || "No plot receipt.");
+      const receipt = JSON.parse(result.stdout);
+      expect(JSON.parse(await readFile(out, "utf8"))).toEqual(receipt);
+      expect(await readFile(file)).toEqual(Buffer.from(bytes));
+      expect(receipt.source).toEqual({ sha256: pin.slice(7), bytes: bytes.length });
+      expect(result.stdout).not.toContain("another declaration unrelated to this request");
+      return { status: result.status, receipt };
+    }
+    const { status, receipt } = await run({ schema: "external-plot-batch/v1", sourceSha256: pin, pages }, batchOut);
+    const fontIssue = "pdf_font_declaration_not_verified", groupIssue = "pdf_optional_content_group_not_verified";
+    expect(status).toBe(1);
+    expect(receipt.assessment).toEqual({ status: "needs_review", failedPages: [2, 3, 4, 5, 6], unlistedPages: [] });
+    expect(receipt.pages.map((page: { assessment: { issues: string[] } }) => page.assessment.issues)).toEqual([
+      [], ["wrong_scale"], [fontIssue], [groupIssue], [groupIssue], [groupIssue],
+    ]);
+    expect(receipt.pages[0].pdfDeclarations).toEqual({ scope: "pdf_page_resource_declarations_only", externalCadPrintLayerCoverage: "unsupported",
+      fontNames: [{ name: "Helvetica", state: "observed_declaration" }], optionalContentGroups: [{ name: groupName, state: "observed_declaration" }] });
+    expect(receipt.pages[1].pdfDeclarations).toEqual(receipt.pages[0].pdfDeclarations);
+    expect(receipt.pages[2].pdfDeclarations.fontNames[0]).toEqual({ name: "Courier", state: "not_observed" });
+    expect(receipt.pages.slice(3).map((page: { pdfDeclarations: { optionalContentGroups: { state: string }[] } }) =>
+      page.pdfDeclarations.optionalContentGroups[0]!.state)).toEqual(["not_observed", "ambiguous", "unverifiable"]);
+    expect(await run(pages[0], singleOut)).toMatchObject({ status: 0, receipt: {
+      schema: "external-plot-receipt/v1", renderOrigin: "external_author_pdf", pdfDeclarations: receipt.pages[0].pdfDeclarations,
+    } });
+  } finally {
+    for (const path of [file, manifest, batchOut, singleOut]) await rm(path, { force: true });
+    await rmdir(dir);
+  }
 }, 90_000);
 
 it("checks a complete pinned author set and independently detects cross-axis scale, collinearity and missing titles", async () => {
