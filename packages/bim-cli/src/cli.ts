@@ -60,7 +60,8 @@ export const USAGE = `usage: mutiny <command> [options]   (add --json to any com
   render sheet <number | id> --model <file> --out <file.svg | .png | .pdf> [--dpi n]
   schedule gantt <file.xlsx> --layout <file.json> [--out <review.json>] [--evidence <cells.json>] [--json]
                                                 read styled planned bands and cite their workbook cells, without editing a model
-  survey inspect <file.las> [--json]             inspect bounded uncompressed survey points without importing them
+  survey inspect <file.las | .ply | .csv | .xyz> [--columns x,y,z] [--header] [--json]
+                                                inspect bounded survey points without importing them
   mcp <file> [mutinybim-mcp options: --http --port --approve --read-only --no-scripts --packs]
                                                 the tool server on this file; each saved change is written to it
   examples                                      the example scripts \`new --example\` and \`run\` take`;
@@ -428,7 +429,7 @@ export async function runMutiny(argv: readonly string[], io: MutinyIo): Promise<
   try {
     if (command === "survey") {
       if (rest[0] !== "inspect") throw new UsageError("Use mutiny survey inspect.");
-      return await (await import("./survey-las")).runSurveyLas(rest.slice(1), io);
+      return await (await import("./survey-inspect")).runSurveyInspect(rest.slice(1), io);
     }
     if (command === "schedule") {
       if (rest[0] !== "gantt") throw new UsageError("Use mutiny schedule gantt.");

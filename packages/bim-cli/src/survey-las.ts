@@ -1,64 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 import { createHash } from "node:crypto";
-import type { MutinyIo } from "./cli";
+import { maxBytes, maxPoints, MiB, pointCloudCursor, view, type Vec } from "./point-cloud-stream";
 
-const MiB = 1024 * 1024;
-const maxBytes = 250_000_000;
-const maxPoints = 10_000_000;
 const minRecord = [20, 28, 26, 34, 57, 63, 30, 36, 38, 59, 67];
-type Vec = [number, number, number];
-const view = (bytes: Uint8Array) => new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 const digest = (data: Uint8Array) => `sha512:${createHash("sha512").update(data).digest("hex")}`;
-
-/** Hash each original chunk exactly once. Only one fixed-size request is retained across chunk boundaries. */
-function cursor(input: AsyncIterator<Uint8Array>) {
-  const hash = createHash("sha512");
-  let chunk: Uint8Array = new Uint8Array(), index = 0, consumed = 0, loaded = 0, done = false;
-  async function next() {
-    const result = await input.next();
-    if (result.done) { done = true; return; }
-    chunk = result.value;
-    index = 0;
-    if (!chunk.byteLength || chunk.byteLength > MiB) throw new Error("Read the survey source in nonempty chunks of at most 1 MiB.");
-    loaded += chunk.byteLength;
-    if (loaded > maxBytes) throw new Error("The LAS source exceeds this inspection's 250 MB byte limit.");
-    hash.update(chunk);
-  }
-  async function take(size: number) {
-    if (!Number.isSafeInteger(size) || size < 0 || size > MiB) throw new Error("A LAS read is out of bounds.");
-    if (size === 0) return new Uint8Array();
-    if (index >= chunk.byteLength && !done) await next();
-    if (!done && index + size <= chunk.byteLength) {
-      const read = chunk.subarray(index, index + size);
-      index += size;
-      consumed += size;
-      return read;
-    }
-    const data = new Uint8Array(size);
-    for (let at = 0; at < size;) {
-      if (index >= chunk.byteLength && !done) await next();
-      if (done) throw new Error("The LAS source ends before its declared header, records or points.");
-      const count = Math.min(size - at, chunk.byteLength - index);
-      data.set(chunk.subarray(index, index + count), at);
-      index += count;
-      at += count;
-      consumed += count;
-    }
-    return data;
-  }
-  async function skip(count: number) {
-    if (!Number.isSafeInteger(count) || count < 0 || consumed + count > maxBytes) throw new Error("A declared LAS offset is out of bounds.");
-    while (count > 0) {
-      const size = Math.min(count, MiB);
-      await take(size);
-      count -= size;
-    }
-  }
-  return { take, skip, position: () => consumed, async finish() {
-    while (!done) await next();
-    return { byteLength: loaded, digest: `sha512:${hash.digest("hex")}` };
-  } };
-}
 
 /**
  * Inspect bounded uncompressed LAS 1.2–1.4 point coordinates with exact source provenance.
@@ -66,7 +11,7 @@ function cursor(input: AsyncIterator<Uint8Array>) {
  */
 export async function inspectSurveyLas(chunks: AsyncIterable<Uint8Array>) {
   const input = chunks[Symbol.asyncIterator]();
-  const c = cursor(input);
+  const c = pointCloudCursor(input);
   try {
     const first = await c.take(227);
     if (new TextDecoder().decode(first.subarray(0, 4)) !== "LASF") throw new Error("This is not a LAS source.");
@@ -155,19 +100,4 @@ export async function inspectSurveyLas(chunks: AsyncIterable<Uint8Array>) {
       uninterpretedTrailingBytes: source.byteLength - endRead, importsGeometry: false as const,
     };
   } finally { await input.return?.(); }
-}
-
-export async function runSurveyLas(args: readonly string[], io: MutinyIo): Promise<number> {
-  try {
-    const [file, ...flags] = args;
-    if (!file || flags.some((flag) => flag !== "--json") || flags.length > 1) throw new Error("Use mutiny survey inspect <file.las> [--json].");
-    if (/\.(?:laz|e57)$/iu.test(file)) throw new Error("LAZ and E57 are not read here. Keep the original and provide an uncompressed LAS copy with source conversion provenance.");
-    if (!/\.las$/iu.test(file) || !io.streamFile) throw new Error("This command needs a local uncompressed .las file and a streaming file reader.");
-    const review = await inspectSurveyLas(io.streamFile(file));
-    io.stdout(JSON.stringify(review, null, 2));
-    return 0;
-  } catch (error) {
-    io.stderr(error instanceof Error ? error.message : String(error));
-    return 1;
-  }
 }
