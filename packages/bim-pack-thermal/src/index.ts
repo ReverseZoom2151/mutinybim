@@ -2,6 +2,7 @@
 
 export * from "./internal-loads";
 export * from "./epjson/compiler";
+export { nativeHotWaterUnitEvidenceSchema, type NativeHotWaterUnitEvidence } from "./epjson/native-hot-water-unit";
 export * from "./epjson/schema-check";
 export * from "./envelope-summary";
 export * from "./solver/types";
