@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { ModelState } from "@permitzip/bim-kernel";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -32,6 +33,7 @@ export type { Attribution } from "./attribution";
 export interface RunSummary {
   readonly schema: typeof SUMMARY_SCHEMA;
   readonly run_id: string;
+  readonly evidence_sha512?: { readonly before: string | null; readonly after: string | null; readonly trace: string };
   readonly request_id: string;
   readonly rep: number;
   readonly agent: { readonly name: string; readonly command: string };
@@ -139,6 +141,8 @@ export function runFolder(runDir: string, requestId: string, rep: number): strin
   return path.join(runDir, requestId, String(rep));
 }
 
+const sha512 = (bytes: string | Buffer) => createHash("sha512").update(bytes).digest("hex");
+
 export async function runOne(options: RunOneOptions): Promise<RunSummary> {
   const { request, rep } = options;
   const dir = runFolder(options.runDir, request.id, rep);
@@ -157,9 +161,12 @@ export async function runOne(options: RunOneOptions): Promise<RunSummary> {
   const t0 = Date.now();
   const now = () => Date.now() - t0;
   const tracePath = path.join(dir, "trace.jsonl");
+  const traceDigest = createHash("sha512");
   let environment: EnvironmentFault | null = null;
   const emit = (event: TraceEvent) => {
-    appendFileSync(tracePath, `${JSON.stringify(event)}\n`);
+    const bytes = `${JSON.stringify(event)}\n`;
+    appendFileSync(tracePath, bytes);
+    traceDigest.update(bytes);
     if (environment === null && event.type === "tool_call_end") environment = environmentFault([event]);
   };
   const recorder = new WireRecorder(emit, now);
@@ -173,6 +180,8 @@ export async function runOne(options: RunOneOptions): Promise<RunSummary> {
   emit({ type: "run_start", t_ms: 0, schema: TRACE_SCHEMA, at: startedAt.toISOString(), run_id: options.runId, request_id: request.id, rep, agent: options.agentName, request });
 
   let before: ModelState | null = null;
+  let beforeDigest: string | null = null;
+  let afterDigest: string | null = null;
   let session: Session | null = null;
   let exit: AgentExit | null = null;
   let command = "";
@@ -181,6 +190,7 @@ export async function runOne(options: RunOneOptions): Promise<RunSummary> {
   let mark = now();
   try {
     before = await options.model();
+    beforeDigest = sha512(JSON.stringify(before));
     emit({ type: "model_ready", t_ms: now(), model_id: before.modelId, revision: before.revision, elements: Object.keys(before.elements).length });
   } catch (err) {
     failed("model", err);
@@ -269,7 +279,9 @@ export async function runOne(options: RunOneOptions): Promise<RunSummary> {
       const fp = fingerprintModel(after);
       afterFp = fp.model_fp;
       diff = diffFingerprints(beforeFp ?? fp, fp);
-      writeFileSync(path.join(dir, "model-after.json"), JSON.stringify(after));
+      const bytes = JSON.stringify(after);
+      writeFileSync(path.join(dir, "model-after.json"), bytes);
+      afterDigest = sha512(bytes);
       emit({ type: "model_captured", t_ms: now(), revision: after.revision, model_fp: fp.model_fp, diff });
     } catch (err) {
       failed("capture", err);
@@ -340,6 +352,7 @@ export async function runOne(options: RunOneOptions): Promise<RunSummary> {
     },
   };
   emit({ type: "run_end", t_ms: now(), attribution, reply: summary.reply, usage: summary.usage, flags: summary.flags });
-  writeAtomic(path.join(dir, "summary.json"), `${JSON.stringify(summary, null, 2)}\n`);
-  return summary;
+  const evidenced: RunSummary = { ...summary, evidence_sha512: { before: beforeDigest, after: afterDigest, trace: traceDigest.digest("hex") } };
+  writeAtomic(path.join(dir, "summary.json"), `${JSON.stringify(evidenced, null, 2)}\n`);
+  return evidenced;
 }

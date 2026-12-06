@@ -71,6 +71,37 @@ export function selftestProblems(agent: string, summaries: readonly RunSummary[]
 
 async function main(argv: readonly string[]): Promise<number> {
   const [first, ...rest] = argv;
+  if (first === "policy-audit") {
+    const runId = rest[0];
+    const args = new Map<string, string>();
+    const allowed = new Set(["--request", "--rep", "--stage", "--out", "--manifest-sha512", "--firm-profile", "--firm-sha512", "--project-profile", "--project-sha512"]);
+    for (let i = 1; i < rest.length; i += 2) {
+      const key = rest[i]!;
+      const value = rest[i + 1];
+      if (!allowed.has(key) || !value || value.startsWith("--") || args.has(key)) throw new Error("Unknown, duplicate or incomplete policy audit option.");
+      args.set(key, value);
+    }
+    const requestId = args.get("--request");
+    const stage = args.get("--stage") ?? "issue";
+    if (!runId || !validFolderName(runId) || !requestId || (stage !== "author" && stage !== "review" && stage !== "issue")) {
+      throw new Error("Use mutinybench policy-audit <run-id> --request <id> [--rep 1] [--stage issue] [--out <run-root>].");
+    }
+    const { auditPolicyCase, readAuditProfile } = await import("./policy-audit");
+    const profiles = (["firm", "project"] as const).flatMap((layer) => {
+      const file = args.get("--" + layer + "-profile");
+      const hash = args.get("--" + layer + "-sha512");
+      if (!file && !hash) return [];
+      if (!file || !hash) throw new Error("Supply both the profile path and its SHA-512.");
+      const row = readAuditProfile(file, hash);
+      if (row.profile.layer !== layer) throw new Error("The profile is in the wrong layer.");
+      return [row];
+    });
+    const report = auditPolicyCase(path.join(path.resolve(args.get("--out") ?? DEFAULT_OUT), runId), {
+      requestId, rep: Number(args.get("--rep") ?? 1), stage, profiles, manifestSha512: args.get("--manifest-sha512"),
+    });
+    say(JSON.stringify(report, null, 2));
+    return report.status === "pass" ? 0 : 1;
+  }
   if (first === "list") {
     const at = rest.indexOf("--requests");
     const requests = parseRequestSet(readFileSync(at >= 0 && rest[at + 1] ? path.resolve(rest[at + 1] as string) : DEFAULT_REQUESTS, "utf8"));
@@ -126,7 +157,7 @@ async function main(argv: readonly string[]): Promise<number> {
   }
   if (first === undefined || first === "--help" || first === "-h") {
     say(RUN_USAGE);
-    say("Other commands: report <run-id>, read <run-id> [--port N], selftest <run-id>, check <run-id> [--requests <file.jsonl>], list [--requests <file.jsonl>].");
+    say("Other commands: policy-audit <run-id> --request <id> [--stage issue], report <run-id>, read <run-id> [--port N], selftest <run-id>, check <run-id> [--requests <file.jsonl>], list [--requests <file.jsonl>].");
     return first === undefined ? 2 : 0;
   }
   const options = parseRunArgs(first === "run" ? rest : argv);
