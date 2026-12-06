@@ -8,7 +8,7 @@ import { EditorHostProvider } from '../src/host'
 import { createLocalEditorHost, jsonAnswer } from '../src/host/local'
 
 const later = { format: 'pdf', page: 2, provider: 'local', ref: 'placed', name: 'Plan.pdf', sourceDigest: `sha256:${'b'.repeat(64)}` } as const
-const earlier = { ...later, page: 1, ref: 'prior', sourceDigest: `sha256:${'a'.repeat(64)}` } as const
+const earlier = { ...later, page: 1, ref: 'prior', name: 'Earlier plan.pdf', sourceDigest: `sha256:${'a'.repeat(64)}` } as const
 const history: ReferenceMeasurement = {
   id: 'm', label: 'Reviewed length', kind: 'length', source: earlier, pageSize: { x: 120, y: 100 }, points: [{ x: 30, y: 40 }, { x: 30, y: 80 }],
   calibration: { sourceOrigin: { x: 0, y: 0 }, modelOrigin: { x: 0, y: 0 }, rotationDeg: 0, mmPerUnit: 50, method: 'two_points' },
@@ -113,4 +113,49 @@ it.each(['before', 'during'] as const)('does not open a replacement when a pinne
   expect(screen.getByText(/Earlier revision unavailable.*No other source was substituted/)).toBeTruthy()
   expect(screen.queryByLabelText('Earlier anchor x')).toBeNull()
   expect(objectUrl).not.toHaveBeenCalled()
+})
+
+it.each(['light', 'dark'] as const)('reports an independent mismatch despite a zero-residual two-point fit in %s', async (scheme) => {
+  show(scheme)
+  expect(screen.getByText(/^Unpaired/)).toBeTruthy()
+  choose('Earlier', earlier.sourceDigest)
+  choose('Later', later.sourceDigest)
+  await screen.findByRole('img', { name: 'Earlier verified PDF preview' })
+  anchor('Earlier', '20', '50'); anchor('Earlier', '90', '50')
+  anchor('Later', '20', '50'); anchor('Later', '90', '50')
+  expect(screen.getByText(/Name changed. Page number changed. Source location changed/)).toBeTruthy()
+  expect(screen.getByText(/Second alignment anchor offset 0.00/)).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Check independent revision point' }))
+  expect(screen.getByText(/Independent control not checked/)).toBeTruthy()
+  const check = (side: 'Earlier' | 'Later', y: string) => {
+    fireEvent.change(screen.getByLabelText(`${side} check point x`), { target: { value: '50' } })
+    fireEvent.change(screen.getByLabelText(`${side} check point y`), { target: { value: y } })
+    fireEvent.click(screen.getByRole('button', { name: `Add ${side.toLowerCase()} check point` }))
+  }
+  check('Earlier', '65')
+  check('Later', '35')
+  expect(screen.getByText(/Independent control mismatch. Offset 30.00 PDF points./)).toBeTruthy()
+  const click = jest.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined)
+  try {
+    fireEvent.click(screen.getByRole('button', { name: 'Download alignment review' }))
+    const receipt = objectUrl.mock.calls.find(([blob]) => blob.type === 'application/json')?.[0]
+    const json = await new Promise<unknown>((resolve, reject) => {
+      const read = new FileReader()
+      read.onload = () => resolve(JSON.parse(String(read.result)))
+      read.onerror = reject
+      read.readAsText(receipt!)
+    })
+    expect(json).toMatchObject({
+      status: 'comparison-only', earlier: { source: earlier }, later: { source: later },
+      destination: { nameChanged: true, pageChanged: true, locatorChanged: true },
+      independentControl: { earlierPoint: { x: 50, y: 65 }, laterPoint: { x: 50, y: 35 }, result: { status: 'mismatch', offsetPt: 30 } },
+    })
+  } finally { click.mockRestore() }
+  fireEvent.click(screen.getByRole('button', { name: 'Clear later check point' }))
+  check('Later', '65')
+  expect(screen.getByText(/Independent control within tolerance. Offset 0.00 PDF points./)).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Undo later anchor' }))
+  anchor('Later', '90', '50')
+  expect(screen.getByText(/Independent control not checked/)).toBeTruthy()
+  expect(drawing.referenceMeasurements).toEqual([history])
 })
