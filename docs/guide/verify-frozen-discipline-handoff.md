@@ -48,3 +48,20 @@ The receipt says `verified_not_delivered`. It rechecks only the supported
 surfaces of the selected PDFs under the given rules. It does not validate the
 reviewer's identity, read an unrelated source model, prove the content of
 unsupported PDF surfaces, or substitute for an audience approval.
+# Recipient-specific local draft
+
+After choosing a recipient and separately reviewing their scope, use `mutiny handoff draft` with the same manifest, approval digest, audience rules, and complete PDF inventory. Add `--selection recipient.json --json` to print the draft and its delivery note. Give the selection this shape:
+
+```json
+{
+  "schema": "local-transmittal-selection/v1",
+  "recipient": { "id": "review-team-a", "name": "Review Team A", "audience": "submission", "disciplines": ["architecture"] },
+  "purpose": "review",
+  "attachments": ["A-101"],
+  "reviewUntil": "2099-12-01T10:00:00Z"
+}
+```
+
+Set `reviewUntil` to the actual local review deadline in UTC. The example date is synthetic. Use logical PDF IDs from the manifest, not file paths. The draft lists only selected attachments inside the declared recipient scope. Save its digest separately after review, then pass it back with `--receipt` to recheck the same draft. A changed recipient, selection, deadline, source artifact, or review rules cannot reopen the previous draft. An expired review refuses before reading the handoff files.
+
+The command prints the local draft only. It does not copy files, transmit anything, authenticate a recipient, grant access, or create a signature. Before actual delivery, use your normal recipient and release checks.

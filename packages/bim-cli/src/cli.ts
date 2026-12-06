@@ -70,6 +70,8 @@ export const USAGE = `usage: mutiny <command> [options]   (add --json to any com
   audience-preflight <request.json> [--receipt <digest> --out <new-local-dir>]
   handoff verify <manifest.json> --approval <sha256:hash> --rules <rules.json> <id> <file.pdf> [<id> <file.pdf> ...]
                                                 reopen an exact reviewed multi-discipline PDF handoff without copying or sending it
+  handoff draft <manifest.json> --approval <sha256:hash> --rules <rules.json> --selection <recipient.json> [--receipt <digest>] <id> <file.pdf> ...
+                                                prepare or reopen a local recipient-specific draft without sending anything
   title-block-review <original.pdf> --expect <review.json>
   examples                                      the example scripts \`new --example\` and \`run\` take`;
 
@@ -486,12 +488,19 @@ export async function runMutiny(argv: readonly string[], io: MutinyIo): Promise<
       case "handoff": {
         const [action, manifest, ...files] = parsed.positional;
         const approval = parsed.named.get("approval"), rules = parsed.named.get("rules");
-        if (action !== "verify" || !manifest || !approval || !rules || files.length < 4 || files.length % 2 !== 0 ||
-            [...parsed.named.keys()].some((flag) => flag !== "approval" && flag !== "rules") || [...parsed.on].some((flag) => flag !== "json")) {
-          throw new UsageError("Use mutiny handoff verify <manifest.json> --approval <sha256:hash> --rules <rules.json> <id> <file.pdf> ...");
+        const selection = parsed.named.get("selection"), expected = parsed.named.get("receipt");
+        const allowed = action === "draft" ? ["approval", "rules", "selection", "receipt"] : ["approval", "rules"];
+        if ((action !== "verify" && action !== "draft") || !manifest || !approval || !rules || files.length < 4 || files.length % 2 !== 0 ||
+            (action === "draft" && !selection) || [...parsed.named.keys()].some((flag) => !allowed.includes(flag)) || [...parsed.on].some((flag) => flag !== "json")) {
+          throw new UsageError("Use mutiny handoff verify or handoff draft (see mutiny --help for exact inputs).");
         }
-        const { reviewHandoffFiles, FrozenHandoffError } = await import("./frozen-discipline-handoff");
+        const { reviewHandoffFiles, reviewLocalTransmittal, FrozenHandoffError } = await import("./frozen-discipline-handoff");
         try {
+          if (action === "draft" && selection) {
+            const result = await reviewLocalTransmittal(io, { manifest, approval, rules, files, selection, ...(expected === undefined ? {} : { expected }) }, Date.now());
+            out(result, `${result.deliveryNote}Draft receipt ${result.digest}.`);
+            return 0;
+          }
           const result = await reviewHandoffFiles(io, manifest, approval, rules, files);
           out(result, `Verified the exact ${result.audience} handoff from ${result.disciplines.length} disciplines. Nothing was sent. Receipt ${result.digest}.`);
           return 0;
