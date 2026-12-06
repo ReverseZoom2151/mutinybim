@@ -1776,6 +1776,13 @@ export default defineScript({
     topics: ["underlay", "cad", "revision compare", "drawing changes", "linework"],
   },
   {
+    name: "documents.reviewUnderlayOpeningImpacts",
+    summary: "Check named saved wall openings on the level shared by two saved CAD or vector PDF underlays. List only openings whose plan footprint contacts changed stored linework. This is a review hint, not a source match, approval, or quantity change.",
+    signature: "reviewUnderlayOpeningImpacts(ctx: ScriptContext, beforeId: string, afterId: string, opts: { readonly openingIds: readonly string[]; readonly grid: Measure }): UnderlayOpeningImpactReport",
+    example: layout(`    const before = ctx.model.ofKind("drawing_underlay").find((el) => el.id === "plan-r1");\n    const after = ctx.model.ofKind("drawing_underlay").find((el) => el.id === "plan-r2");\n    const opening = ctx.model.ofKind("opening").find((el) => el.id === "door-entry");\n    if (before && after && opening) {\n      ctx.report("Opening revision contacts", documents.reviewUnderlayOpeningImpacts(ctx, before.id, after.id, { openingIds: [opening.id], grid: units.mm(1) }));\n    } else {\n      ctx.report("Opening revision contacts", "Choose two saved underlays and a saved opening on their level.");\n    }`, '{ levels: true, kinds: ["drawing_underlay", "opening", "wall"] }'),
+    topics: ["underlay", "revision compare", "opening", "drawing changes"],
+  },
+  {
     name: "markups.sheetsWithMarkups",
     summary: "Lists every sheet in the drawing set that carries review markups matching status (default \"open\"), with counts, paper bounds, and overlapped viewports.",
     signature: "sheetsWithMarkups(ctx: ScriptContext, opts?: { status?: MarkupStatus | \"all\" }): readonly MarkedSheetSummary[]",
