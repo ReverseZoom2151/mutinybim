@@ -1,5 +1,5 @@
 /** @jest-environment node */
-import { DEFAULT_SETTINGS, asRevision, type ModelState } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, UNDERLAYS_CAD_3D_FEATURE, asRevision, type ModelState } from "@permitzip/bim-kernel";
 import { building, defineScript, documents, runScript, sliceModel, units } from "../src";
 
 it("reports the supplied original file digest without treating an unpinned linked drawing as checked", async () => {
@@ -18,7 +18,7 @@ it("reports the supplied original file digest without treating an unpinned linke
       ctx.report("CAD sources", documents.underlays(ctx));
     },
   });
-  const output = await runScript(script, { slice: sliceModel(model, script.manifest.reads, [], []), values: {}, scriptHash: "sha256:cad-source" });
+  const output = await runScript(script, { slice: sliceModel(model, script.manifest.reads, [], [UNDERLAYS_CAD_3D_FEATURE]), values: {}, scriptHash: "sha256:cad-source" });
   expect(output.kind).toBe("edits");
   if (output.kind !== "edits") throw new Error("expected editable preview");
   const insertions = output.batches.flatMap((batch) => batch.commands).filter((command) => command.type === "place_underlay");
