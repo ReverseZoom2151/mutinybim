@@ -38,7 +38,8 @@ it.each(cases)("%s accounts for its IFC import after running the public script",
     connections: [],
     settings: DEFAULT_SETTINGS,
   };
-  const proposal = importIfc(text, { model: target, referenceId: "reference", sourceId: name, sourceKey: "a1", label: name, disciplines });
+  const input = { model: target, referenceId: "reference", sourceId: name, sourceKey: "a1", label: name, disciplines };
+  const proposal = importIfc(text, input);
   // Admit the element schema versions of the installed packs, not source design criteria.
   const landed = withUpgradePolicy(() => true, () => landImport(target, proposal.records));
   const records = new Map(proposal.records.map((record) => [record.id, record]));
@@ -75,6 +76,19 @@ it.each(cases)("%s accounts for its IFC import after running the public script",
       expect.stringMatching(/no live run segment/),
       expect.stringMatching(/no live run segment/),
     ]);
+
+
+    const groups = proposal.report.pipeSlopeReview?.groups ?? [];
+    expect(groups.map(({ status }) => status)).toEqual(["not_reviewed", "not_reviewed"]);
+    const reviewed = importIfc(text, { ...input, reviewedPipeSlopeGroups: groups.map(({ sourceGroupId }) => sourceGroupId) });
+    expect(reviewed.report.pipeSlopeReview?.groups.map(({ status }) => status)).toEqual(["planned", "planned"]);
+    expect(reviewed.report.stayLinked).toBe(proposal.report.stayLinked);
+    expect(reviewed.records.map(({ id }) => id).sort()).toEqual([...records.keys()].sort());
+
+    const reviewedLanding = withUpgradePolicy(() => true, () => landImport(target, reviewed.records));
+    expect(reviewedLanding.dropped).toEqual([]);
+    expect(reviewedLanding.dependents).toEqual([]);
+    expect(Object.keys(reviewedLanding.model.elements).sort()).toEqual([...records.keys()].sort());
   } else {
     expect(landed.dropped).toEqual([]);
   }
