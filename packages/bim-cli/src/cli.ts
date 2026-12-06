@@ -52,6 +52,9 @@ export const USAGE = `usage: mutiny <command> [options]   (add --json to any com
                                                 check and preview a script on the model; --apply writes the file
   check <file> [--ruleset ${RULESETS.join("|")}] [--strict] [--max n]
                                                 model checks and the coordination check; exit 1 when something fails
+  check <file> --stage <author|review|issue> [--firm-profile <json> --firm-sha512 <digest>]
+               [--project-profile <json> --project-sha512 <digest>] [--strict] [--max n]
+                                                read-only checks with exact additive rules and profile provenance
   export ifc <file> --out <file.ifc> [--name <project name>] [--time <iso>]
   export quantities <file> --sheet <number | id> --schedule <view id> --revision <n>
                                                 --out <file.zip> [--snapshot-sha256 <hash>]
@@ -283,6 +286,23 @@ async function cmdRun(io: MutinyIo, p: Parsed, out: Out): Promise<number> {
 
 async function cmdCheck(io: MutinyIo, p: Parsed, out: Out): Promise<number> {
   const file = p.positional[0];
+  if (["stage", "firm-profile", "firm-sha512", "project-profile", "project-sha512"].some((key) => p.named.has(key))) {
+    const stage = p.named.get("stage");
+    if (!file || !stage || p.named.has("ruleset")) throw new UsageError("Use mutiny check <file> --stage <author|review|issue> without --ruleset when applying check profiles.");
+    try {
+      const report = await (await import("./check-profile")).runCheckProfile(io, {
+        stage, modelPath: file, firm: p.named.get("firm-profile"), firmHash: p.named.get("firm-sha512"),
+        project: p.named.get("project-profile"), projectHash: p.named.get("project-sha512"),
+        strict: p.on.has("strict"), max: positiveInt(p.named.get("max"), "max", 50),
+      });
+      out(report, report.status.toUpperCase() + " (" + stage + "): " + report.blockers + " blocking checks; " +
+        report.totalFindings + " lint findings, " + report.notChecked + " configured rules not checked.");
+      return report.status === "pass" ? 0 : 1;
+    } catch (error) {
+      if (error instanceof UsageError) throw error;
+      throw new Refusal(error instanceof Error ? error.message : String(error));
+    }
+  }
   const model = await readModel(io, file);
   const ruleset = (p.named.get("ruleset") ?? "coordination") as Ruleset;
   if (!(RULESETS as readonly string[]).includes(ruleset)) throw new UsageError(`--ruleset is ${RULESETS.join(", ")}; not ${ruleset}.`);
