@@ -114,6 +114,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["civil", "grading", "landxml", "tin", "cut and fill", "earthwork", "site plan", "contours", "crs", "ftus", "profile view", "storm profile", "hgl"],
   },
   {
+    name: "utility-ground-profile",
+    title: "Utility cover against one named terrain surface",
+    builds: "Creates two synthetic TIN surfaces and a copper pipe on a nonzero datum. Reports sampled native pipe invert, crown, ground, cover and gradient, with gaps and declared uncertainty kept explicit.",
+    topics: ["civil", "utility", "cover", "profile", "landxml", "terrain", "uncertainty"],
+  },
+  {
     name: "fuel-gas-hybrid-pressure",
     title: "Commercial fuel gas (hybrid 2 psi / 7 in. w.c.)",
     builds: "A commercial kitchen and mechanical room supplied at 2 psi natural gas through a line pressure regulator to 7 in. w.c. appliances, with shutoff valve, drip leg, combustion exhaust/intake venting, IFGC 2021 zone-by-zone gas sizing, and a plan, live riser diagram, and gas schedules on sheet P-401.",

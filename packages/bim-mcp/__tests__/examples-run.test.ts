@@ -17,7 +17,7 @@ import { promisify } from "node:util";
 import { danglingReferences, entityCounts, exportIfc, readStep, type StepToken } from "@permitzip/bim-ifc";
 import { runNeighbours, type BimElement, type ModelState } from "@permitzip/bim-kernel";
 import { KIT_EXAMPLES, KIT_EXAMPLE_SOURCES, type ClashReport } from "@permitzip/bim-script";
-import { runExample, type ExampleRun } from "../src/examples";
+import { runExample, runScriptThroughCoreTools, type ExampleRun } from "../src/examples";
 
 const REPO_ROOT = resolve(__dirname, "../../..");
 const DIR = resolve(__dirname, "../../bim-script/examples");
@@ -67,6 +67,79 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(result.steps).toBe(3);
     expect(ofKind(result.model, "sheet").map((row) => field<string>(row, "number"))).toEqual(["G-992"]);
     expect(result.label).toBe("Show the synthetic deliverable matrix");
+  }, 120_000);
+
+  it("utility-ground-profile uses only the chosen TIN and reports gaps, native crown and explicit uncertainty", async () => {
+    const result = await run("utility-ground-profile");
+    const value = (result.report?.[0]?.value) as { segments: Record<string, unknown>[] };
+    expect(result.report?.[0]?.value).toMatchObject({
+      surfaceId: "gs-existing-profile", purpose: "sampled_reference_only", verticalUncertaintyMm: 25,
+    });
+    expect(value.segments).toEqual([expect.objectContaining({
+      id: "profile-pipe-s1", state: "partial_ground_samples", outerDiameterMm: 53.975, diameterBasis: "pipe_dimension_table",
+      invertBasis: "native_centerline_and_outer_diameter",
+      coverage: { known: 8, requested: 11, missingStationsMm: [4000, 5000, 6000] },
+      samples: expect.arrayContaining([
+        expect.objectContaining({ stationMm: 2000, groundElevationMm: 5200, terrainGradientPct: 10,
+          invertElevationMm: expect.closeTo(3973.0125, 6), crownElevationMm: expect.closeTo(4026.9875, 6),
+          coverMm: expect.closeTo(1173.0125, 6),
+          coverUncertaintyMm: { low: expect.closeTo(1148.0125, 6), high: expect.closeTo(1198.0125, 6) } }),
+        expect.objectContaining({ stationMm: 5000, groundElevationMm: null, terrainGradientPct: null, coverMm: null, coverUncertaintyMm: null }),
+        expect.objectContaining({ stationMm: 8000, groundElevationMm: 6500, terrainGradientPct: 50 }),
+      ]),
+    })]);
+    // Both chosen/alternate native surfaces are also actual geospatial bodies in IFC.
+    const exchange = exportIfc({ model: result.model, project: { id: "synthetic-profile", name: "Synthetic profile" }, timeStamp: "2026-01-01T00:00:00Z" });
+    const file = readStep(exchange.text);
+    expect(entityCounts(file)).toMatchObject({ IFCGEOGRAPHICELEMENT: 2, IFCPIPESEGMENT: 1 });
+    expect(danglingReferences(file)).toEqual([]);
+    expect(exchange.report.globalIds["gs-existing-profile"]).toBeTruthy();
+    expect(exchange.report.globalIds["gs-proposed-gap-fill"]).toBeTruthy();
+  }, 120_000);
+
+  it("utility-ground-profile reads a saved selection without editing, and refuses missing TINs or duplicate pipes", async () => {
+    const { model } = await run("utility-ground-profile");
+    const source = (surfaceId: string, segmentIds: string[], spacingMm = 1000) => `
+      import { civil, defineScript, units } from "@permitzip/bim-script";
+      export default defineScript({
+        kind: "layout",
+        reads: { levels: true, kinds: ["run_segment", "civil.grading_surface"] },
+        parameters: {},
+        run(ctx) { ctx.report("Profile", civil.utilityGroundProfile(ctx, {
+          surfaceId: ${JSON.stringify(surfaceId)}, segmentIds: ${JSON.stringify(segmentIds)}, spacing: units.mm(${spacingMm}),
+        })); },
+      });
+    `;
+    const read = (surfaceId: string, segmentIds: string[]) => runScriptThroughCoreTools(model, source(surfaceId, segmentIds), {
+      repoRoot: REPO_ROOT, apply: false, acceptReports: true,
+    });
+    const proposed = await read("gs-proposed-gap-fill", ["profile-pipe-s1", "unknown"]);
+    expect(proposed.preview).toMatchObject({ status: "reported",
+      report: [{ label: "Profile", value: { surfaceId: "gs-proposed-gap-fill", baseModelRevision: model.revision, verticalUncertaintyMm: null,
+        segments: [
+          expect.objectContaining({ state: "all_sampled_points_have_ground",
+            coverage: { known: 11, requested: 11, missingStationsMm: [] },
+            samples: expect.arrayContaining([expect.objectContaining({ stationMm: 5000, groundElevationMm: 8000, coverUncertaintyMm: null })]) }),
+          { id: "unknown", state: "not_read", reason: "straight_native_pipe_not_read", samples: [] },
+        ],
+      } }],
+    });
+    expect(proposed.model).toEqual(model);
+    expect(proposed.applied).toBeNull();
+    const missing = await read("missing-surface", ["profile-pipe-s1"]);
+    expect(JSON.stringify(missing.preview)).toContain("no other surface is substituted");
+    expect(missing.model).toEqual(model);
+    const repeated = await read("gs-proposed-gap-fill", ["profile-pipe-s1", "profile-pipe-s1"]);
+    expect(JSON.stringify(repeated.preview)).toContain("distinct pipe segments");
+    expect(repeated.model).toEqual(model);
+    const pipe = model.elements["profile-pipe-s1"];
+    if (pipe?.kind !== "run_segment") throw new Error("Missing synthetic pipe");
+    const longModel = { ...model, elements: { ...model.elements, [pipe.id]: { ...pipe, end: { ...pipe.end, x: 26_000 } } } };
+    const dense = await runScriptThroughCoreTools(longModel, source("gs-existing-profile", [pipe.id], 50), {
+      repoRoot: REPO_ROOT, apply: false, acceptReports: true,
+    });
+    expect(JSON.stringify(dense.preview)).toContain("exceeds 512 stations");
+    expect(dense.model).toEqual(longModel);
   }, 120_000);
 
   it("wall-junctions CLI prints both reports and saves the repaired model", async () => {

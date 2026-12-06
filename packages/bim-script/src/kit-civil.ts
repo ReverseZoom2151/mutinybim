@@ -63,6 +63,14 @@ function slugId(prefix: string, name: string): string {
   return `${prefix}-${slug || "item"}`;
 }
 
+export interface CivilUtilityGroundProfileSpec {
+  readonly surfaceId: string;
+  readonly segmentIds: readonly string[];
+  readonly spacing: Measure | number;
+  /** Operator-supplied symmetric vertical allowance. Absent means unknown, not zero. */
+  readonly verticalUncertainty?: Measure | number;
+}
+
 export type CivilFeatureLineRole =
   | "building_pad"
   | "curb_top"
@@ -613,6 +621,12 @@ export const civil = {
   /** Reads pipe cover depths and 3D utility crossing clearances (`civil.site_diagnostics`). */
   siteDiagnostics(ctx: ScriptContext, options: { readonly surfaceId?: string } = {}): unknown {
     return ctx.read("civil.site_diagnostics", options);
+  },
+
+  /** Samples exactly one named grading surface above selected native pipes. Missing samples stay unknown. */
+  utilityGroundProfile(ctx: ScriptContext, spec: CivilUtilityGroundProfileSpec): unknown {
+    return ctx.read("civil.utility_ground_profile", { surfaceId: spec.surfaceId, segmentIds: spec.segmentIds,
+      spacingMm: lengthMm(spec.spacing, "Profile spacing"), ...(spec.verticalUncertainty === undefined ? {} : { verticalUncertaintyMm: lengthMm(spec.verticalUncertainty, "Vertical uncertainty") }) });
   },
 
   /** Places the live HEC-22 Inlet Capacity Curve sheet chart (`civil.inlet_capacity_curve`) onto `sheet`. */
