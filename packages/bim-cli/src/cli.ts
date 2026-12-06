@@ -68,6 +68,8 @@ export const USAGE = `usage: mutiny <command> [options]   (add --json to any com
   mcp <file> [mutinybim-mcp options: --http --port --approve --read-only --no-scripts --packs]
                                                 the tool server on this file; each saved change is written to it
   audience-preflight <request.json> [--receipt <digest> --out <new-local-dir>]
+  clarification-evidence <plan.json> <asset=path>... --plan-digest <digest> --model <file> --rules <file>
+                                                reopen exact saved clarification PDF pages without delivering them
   title-block-review <original.pdf> --expect <review.json>
   examples                                      the example scripts \`new --example\` and \`run\` take`;
 
@@ -480,6 +482,23 @@ export async function runMutiny(argv: readonly string[], io: MutinyIo): Promise<
         const result = await runAudiencePreflight(request, parsed.named.get("out"), parsed.named.get("receipt"));
         out(result, JSON.stringify(result, null, 2));
         return result.status === "reviewable" ? 0 : 1;
+      }
+      case "clarification-evidence": {
+        const [plan, ...files] = parsed.positional;
+        const planDigest = parsed.named.get("plan-digest"), model = parsed.named.get("model"), rules = parsed.named.get("rules");
+        if (!plan || !planDigest || !model || !rules || files.length < 1 || files.length > 4
+            || [...parsed.named.keys()].some((flag) => !["plan-digest", "model", "rules"].includes(flag))
+            || [...parsed.on].some((flag) => flag !== "json")) {
+          throw new UsageError("Use mutiny clarification-evidence <plan.json> <asset=path>... --plan-digest <digest> --model <file> --rules <file>.");
+        }
+        const { RetainedClarificationError, verifyRetainedClarification } = await import("./retained-clarification");
+        try {
+          const result = await verifyRetainedClarification(io, { plan, planDigest, model, rules, files });
+          out(result, JSON.stringify(result, null, 2));
+        } catch (error) {
+          throw new Refusal(error instanceof RetainedClarificationError ? error.message : "The retained clarification review could not be completed.");
+        }
+        return 0;
       }
       case "title-block-review": {
         const [original] = parsed.positional, selection = parsed.named.get("expect");
