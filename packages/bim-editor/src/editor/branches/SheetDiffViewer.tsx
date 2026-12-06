@@ -9,6 +9,7 @@ import {
   type SheetImpactHighlight,
 } from '@permitzip/bim-kernel'
 import {
+  ChevronsLeftRight,
   Columns2,
   Contrast,
   ExternalLink,
@@ -93,8 +94,16 @@ export function SheetDiffViewer({
   const [halftoneContext, setHalftoneContext] = useState(true)
   const [showCallouts, setShowCallouts] = useState(true)
   const [swipePct, setSwipePct] = useState(50)
+  const [draggingSwipe, setDraggingSwipe] = useState(false)
   const viewportRef = useRef<HTMLDivElement | null>(null)
   const paperRef = useRef<HTMLDivElement | null>(null)
+
+  const updateSwipeFromClientX = useCallback((clientX: number) => {
+    const rect = paperRef.current?.getBoundingClientRect()
+    if (!rect || rect.width <= 0) return
+    const pct = Math.round(Math.max(0, Math.min(100, ((clientX - rect.left) / rect.width) * 100)))
+    setSwipePct(pct)
+  }, [])
 
   // Compute native halftone-context + vivid crimson/emerald diff scenes via kernel bedrock.
   const { overlaySvg, beforeHiSvg, afterHiSvg, rawBeforeSvg, rawAfterSvg, paper } = useMemo(() => {
@@ -442,9 +451,57 @@ export function SheetDiffViewer({
                     ) : null}
                     {calloutOverlay}
                     <div
-                      className="pointer-events-none absolute inset-y-0 w-0.5 bg-primary shadow-sm"
+                      role="slider"
+                      tabIndex={0}
+                      aria-label="Drag to swipe between before and after sheet"
+                      aria-valuemin={0}
+                      aria-valuemax={100}
+                      aria-valuenow={swipePct}
+                      data-testid="sheet-diff-swipe-handle"
+                      className="pointer-events-auto absolute inset-y-0 z-20 -ml-3 flex w-6 cursor-ew-resize items-center justify-center touch-none focus:outline-none"
                       style={{ left: `${swipePct}%` }}
-                    />
+                      onMouseDown={(e) => e.stopPropagation()}
+                      onPointerDown={(e) => {
+                        e.stopPropagation()
+                        e.preventDefault()
+                        e.currentTarget.setPointerCapture(e.pointerId)
+                        setDraggingSwipe(true)
+                        updateSwipeFromClientX(e.clientX)
+                      }}
+                      onPointerMove={(e) => {
+                        if (!draggingSwipe) return
+                        e.stopPropagation()
+                        updateSwipeFromClientX(e.clientX)
+                      }}
+                      onPointerUp={(e) => {
+                        if (!draggingSwipe) return
+                        e.stopPropagation()
+                        if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                          e.currentTarget.releasePointerCapture(e.pointerId)
+                        }
+                        setDraggingSwipe(false)
+                      }}
+                      onPointerCancel={() => setDraggingSwipe(false)}
+                      onKeyDown={(e) => {
+                        const step = e.shiftKey ? 10 : 2
+                        if (e.key === 'ArrowLeft') {
+                          e.preventDefault()
+                          setSwipePct((p) => Math.max(0, p - step))
+                        } else if (e.key === 'ArrowRight') {
+                          e.preventDefault()
+                          setSwipePct((p) => Math.min(100, p + step))
+                        }
+                      }}
+                    >
+                      <div className="pointer-events-none h-full w-0.5 bg-primary shadow-sm" />
+                      <div
+                        className={`pointer-events-none absolute top-1/2 -translate-y-1/2 flex size-7 items-center justify-center rounded-full border border-background bg-primary text-primary-foreground shadow-md transition-transform ${
+                          draggingSwipe ? 'scale-110' : 'hover:scale-105'
+                        }`}
+                      >
+                        <ChevronsLeftRight className="size-4" aria-hidden />
+                      </div>
+                    </div>
                   </>
                 ) : mode === 'before' ? (
                   <>

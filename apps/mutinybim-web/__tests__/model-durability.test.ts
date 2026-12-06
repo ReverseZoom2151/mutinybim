@@ -231,3 +231,60 @@ test("a deleted model's file is not written again by a page that is still connec
     logged.mockRestore();
   }
 });
+
+test("browser saves and confirmSavedRevision share one write queue without colliding on disk", async () => {
+  const writer = heldWriter();
+  let inFlight = 0;
+  let maxInFlight = 0;
+  const serializedCheckWriter = async (target: string, data: string): Promise<void> => {
+    inFlight += 1;
+    maxInFlight = Math.max(maxInFlight, inFlight);
+    try {
+      await writer.write(target, data);
+    } finally {
+      inFlight -= 1;
+    }
+  };
+
+  const store = new ModelStore(dir, () => {}, serializedCheckWriter);
+  await store.create("m-durable-queue", "blank");
+  const hub = await store.hubFor("m-durable-queue", null);
+  if (!hub) throw new Error("no hub");
+  const a = page(hub, "m-durable-queue");
+  await settle();
+
+  const logged = jest.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    writer.hold();
+    a.client.submit(level("level-browser", 3000));
+    await settle();
+
+    // Concurrent agent commit + confirmSavedRevision arrive while the browser edit write is still held on disk.
+    const host = await store.host("m-durable-queue");
+    const agentCommitPromise = host.main.sequencer.submit({
+      idempotencyKey: "agent-queue-1",
+      baseRevision: 1,
+      actor: { id: "agent", name: "Agent", kind: "agent" },
+      command: level("level-agent", 6000),
+    });
+    const confirmedPromise = store.confirmSavedRevision("m-durable-queue", 2);
+    await settle();
+
+    writer.release();
+    const [agentCommit, confirmed] = await Promise.all([agentCommitPromise, confirmedPromise]);
+    for (let i = 0; i < 200 && a.outcomes.length === 0; i++) await settle();
+
+    expect(agentCommit.status).toBe("committed");
+    expect(confirmed).toBe(true);
+    expect(a.outcomes.map((o) => o.status)).toEqual(["committed"]);
+    expect(maxInFlight).toBe(1);
+    expect(logged).not.toHaveBeenCalled();
+
+    const reopened = await new ModelStore(dir).head("m-durable-queue");
+    expect(reopened.revision).toBe(2);
+    expect(Object.keys(reopened.elements)).toEqual(expect.arrayContaining(["level-browser", "level-agent"]));
+  } finally {
+    logged.mockRestore();
+    await store.flush();
+  }
+});

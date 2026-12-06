@@ -14,6 +14,7 @@
  * This is the single-machine store. A deployment that outgrows it points the
  * editor at a model server with a Postgres commit store instead.
  */
+import { randomBytes } from "node:crypto";
 import { mkdir, open, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { canonicalJson, DEFAULT_SETTINGS, executeCommand, isBuildingStoryLevel, modelSetupOf, parseBranchModelId, type ModelState, type Sheet } from "@permitzip/bim-kernel";
@@ -154,10 +155,19 @@ export function summarize(model: ModelState): ModelSummary {
 /** Writes a model's file so that a reader has the old file or the new one, never part of one. */
 export type ModelFileWriter = (target: string, data: string) => Promise<void>;
 
+function tempPath(target: string): string {
+  return `${target}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
+}
+
 async function writeThenRename(target: string, data: string): Promise<void> {
-  const temp = `${target}.${process.pid}.tmp`;
-  await writeFile(temp, data);
-  await rename(temp, target);
+  const temp = tempPath(target);
+  try {
+    await writeFile(temp, data);
+    await rename(temp, target);
+  } catch (err) {
+    await unlink(temp).catch(() => {});
+    throw err;
+  }
 }
 
 /** A failed write is tried again after this long, doubling up to the cap. */
@@ -275,7 +285,6 @@ export class ModelStore {
 
   private async persist(modelId: string, opened: Open, copyShares = opened.copyShares, recordActivity = true, requiredRevision?: number): Promise<boolean> {
     const main = opened.host.main.sequencer;
-    if (requiredRevision !== undefined) await main.exportSnapshot();
     const file: ModelFile = { format: FILE_FORMAT, host: await opened.host.snapshot(), ...(copyShares.length > 0 ? { privateCopyShares: copyShares } : {}) };
     if (requiredRevision !== undefined && file.host.main.head.revision !== requiredRevision) return false;
     const target = this.file(modelId);
@@ -283,15 +292,20 @@ export class ModelStore {
     if (requiredRevision === undefined) {
       await this.writeFileSafely(target, body);
     } else {
-      const temp = `${target}.${process.pid}.tmp`;
-      const handle = await open(temp, "w");
-      try { await handle.writeFile(body); await handle.sync(); }
-      finally { await handle.close(); }
-      if ((await main.head()).revision !== requiredRevision) {
+      const temp = tempPath(target);
+      try {
+        const handle = await open(temp, "w");
+        try { await handle.writeFile(body); await handle.sync(); }
+        finally { await handle.close(); }
+        if ((await main.head()).revision !== requiredRevision) {
+          await unlink(temp).catch(() => {});
+          return false;
+        }
+        await rename(temp, target);
+      } catch (err) {
         await unlink(temp).catch(() => {});
-        return false;
+        throw err;
       }
-      await rename(temp, target);
     }
     if (recordActivity) this.onSaved(modelId);
     return requiredRevision === undefined || (await main.head()).revision === requiredRevision;
@@ -307,6 +321,8 @@ export class ModelStore {
   /** Prove this exact Main revision reached the saved model file, or give no receipt. */
   async confirmSavedRevision(modelId: string, revision: number): Promise<boolean> {
     const opened = await this.served(modelId);
+    // Drain the sequencer BEFORE entering the shared disk write queue so Saver's pending write can finish without deadlock.
+    await opened.host.main.sequencer.exportSnapshot();
     return this.queueSave(modelId, opened, revision);
   }
 
@@ -314,7 +330,8 @@ export class ModelStore {
     const saved = await this.load(modelId);
     const started: { opened: Open | null } = { opened: null };
     const saver = new Saver(modelId, async () => {
-      if (started.opened) await this.persist(modelId, started.opened);
+      // Share the same per-model write queue as confirmSavedRevision and copy-share updates so no two writes race on disk.
+      if (started.opened) await this.queueSave(modelId, started.opened);
     });
     // An edit is durable, and its author answered, once the write that holds it has landed (#519).
     const host = await InMemoryBranchHost.start(saved.head, {}, null, {}, saved.host ?? undefined, { save: () => saver.save() });
