@@ -19,6 +19,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`civil.stormNetwork`](#civilstormnetwork): Reads storm drainage network runoff, Manning full-flow pipe capacity, and upstream/downstream structure trace (`civil.storm_network`).
 - [`civil.siteDiagnostics`](#civilsitediagnostics): Reads storm pipe cover depths against grading surfaces and 3D utility crossing clearances (`civil.site_diagnostics`).
 - [`civil.utilityGroundProfile`](#civilutilitygroundprofile): Samples one named native grading surface above selected pipes, reporting known and missing ground, invert, crown, cover, terrain gradient and optional declared vertical uncertainty.
+- [`civil.plotUtilityGroundProfile`](#civilplotutilitygroundprofile): Exports a station/elevation SVG from one saved grading surface and one saved native pipe.
 - [`civil.placeInletChart`](#civilplaceinletchart): Places a live printable FHWA HEC-22 Inlet Capacity Curve chart (`civil.inlet_capacity_curve`) onto a sheet.
 - [`civil.fireFlow`](#civilfireflow): ISO/IFC Appendix B fire flow, duration & storage (`civil.fire_flow`).
 - [`civil.utilityDemand`](#civilutilitydemand): Potable water & Harmon sanitary GPD/GPM demand (`civil.utility_demand`).
@@ -384,6 +385,32 @@ export default defineScript({
   run(ctx) {
     const profile = civil.utilityGroundProfile(ctx, { surfaceId: "gs-existing-profile", segmentIds: ["profile-pipe-s1"], spacing: units.m(1), verticalUncertainty: units.mm(25) });
     ctx.report("Sampled utility cover", profile);
+  },
+});
+```
+
+</details>
+
+## civil.plotUtilityGroundProfile
+
+Exports a station/elevation SVG from one saved grading surface and one saved native pipe. Ground gaps stay open. The file names its saved revision and does not add a view or sheet. Run the utility-ground-profile example once to create the synthetic selection, then run this as a separate read-only script.
+
+```ts
+plotUtilityGroundProfile(ctx: ScriptContext, spec: CivilUtilityGroundProfilePlotSpec): void
+```
+
+Topics: civil, terrain, cover, profile, plot, svg, export
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { ids: ["gs-existing-profile", "profile-pipe-s1"] },
+  parameters: {},
+  run(ctx) {
+    civil.plotUtilityGroundProfile(ctx, { surfaceId: "gs-existing-profile", segmentId: "profile-pipe-s1", units: "m" });
   },
 });
 ```

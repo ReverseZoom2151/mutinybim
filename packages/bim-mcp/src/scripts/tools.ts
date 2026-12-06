@@ -3,6 +3,8 @@ import { createHash } from "node:crypto";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { DEFAULT_SETTINGS, canonicalJson, elementCount, elementLevel, elementValues, executeCommand, gatedRecordFeatures, isDeterminationRecord, surfaceBoundPlacement, withUpgradePolicy, type BimElement, type ModelState } from "@permitzip/bim-kernel";
+import { exportTargets } from "@permitzip/bim-kernel/formats";
+import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
 import { contentHashOf, makeItem, scriptItemSchema, scriptReadsSchema, type ScriptItem, type ScriptReads } from "@permitzip/bim-library";
 import {
   CLASH_DETAIL_LEVELS,
@@ -1257,8 +1259,14 @@ export function registerBimScriptTools(server: McpServer, helpers: ScriptToolHel
         }
         if (exportRequests.length > 0) {
           try {
-            await drawingEngine(helpers);
             const targetModel = previewModel();
+            const proposedEdits = got.output.kind === "edits" ? got.output.steps > 0 : got.output.types.length > 0;
+            if (proposedEdits) {
+              const savedOnly = withModelStatePacks(targetModel, () => exportTargets().find(
+                (target) => target.savedRevisionOnly && exportRequests.some((request) => request.target === target.id)));
+              if (savedOnly) throw new Error(`${savedOnly.label} needs a saved model revision. Make a separate read-only export after approval.`);
+            }
+            await drawingEngine(helpers);
             exportedFiles = helpers.exportFiles
               ? await helpers.exportFiles(extra, { project_id: args.project_id, model_id: args.model_id }, targetModel, exportRequests)
               : await exportScriptRequests(targetModel, exportRequests);

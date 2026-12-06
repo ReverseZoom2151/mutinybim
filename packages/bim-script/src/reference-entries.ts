@@ -2732,6 +2732,13 @@ export default defineScript({
     topics: ["civil", "utility", "cover", "terrain", "profile", "uncertainty"],
   },
   {
+    name: "civil.plotUtilityGroundProfile",
+    summary: "Exports a station/elevation SVG from one saved grading surface and one saved native pipe. Ground gaps stay open. The file names its saved revision and does not add a view or sheet. Run the utility-ground-profile example once to create the synthetic selection, then run this as a separate read-only script.",
+    signature: "plotUtilityGroundProfile(ctx: ScriptContext, spec: CivilUtilityGroundProfilePlotSpec): void",
+    example: layout(`    civil.plotUtilityGroundProfile(ctx, { surfaceId: "gs-existing-profile", segmentId: "profile-pipe-s1", units: "m" });`, '{ ids: ["gs-existing-profile", "profile-pipe-s1"] }'),
+    topics: ["civil", "terrain", "cover", "profile", "plot", "svg", "export"],
+  },
+  {
     name: "civil.placeInletChart",
     summary: "Places a live printable FHWA HEC-22 Inlet Capacity Curve chart (`civil.inlet_capacity_curve`) onto a sheet.",
     signature: "placeInletChart(ctx: ScriptContext, sheet: string, box: CivilInletChartBoxSpec, options?: CivilInletChartOptions): string",
