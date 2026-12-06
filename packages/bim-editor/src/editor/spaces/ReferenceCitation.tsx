@@ -38,9 +38,10 @@ function croppedViewBox(size: Vec2, base: readonly [number, number, number, numb
   return [left, top, width, height].join(' ')
 }
 
-export function ReferenceCitation({ projectId, row, placedSource, onBack }: {
+export function ReferenceCitation({ projectId, row, locator, placedSource, onBack }: {
   readonly projectId: string
   readonly row: ReferenceMeasurement
+  readonly locator: string
   readonly placedSource: DrawingUnderlay['source']
   readonly onBack: () => void
 }) {
@@ -79,6 +80,11 @@ export function ReferenceCitation({ projectId, row, placedSource, onBack }: {
       <p className="text-sm break-words">{row.source.name} · page {row.source.page}</p>
       {load.kind === 'ready' && <Badge variant="secondary">{row.source.sourceDigest.startsWith('preview-') ? 'Pinned preview verified' : 'Cited revision verified'}</Badge>}
     </div>
+    {load.kind === 'ready' && <details className="space-y-2 rounded-md border p-2 text-sm">
+      <summary>Show exact citation locator</summary>
+      <p className="text-xs text-muted-foreground">Copy this text to reopen the same saved annotation and region in an authorized drawing view.</p>
+      <Input aria-label="Exact citation locator" readOnly value={locator} />
+    </details>}
     {load.kind === 'loading' && <p role="status" className="text-sm">Verifying the cited page…</p>}
     {load.kind === 'unavailable' && <Alert variant="destructive">
       <AlertTitle>Cited source unavailable</AlertTitle>
