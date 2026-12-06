@@ -459,3 +459,30 @@ across the four small examples and the flagship showcase. `list --requests
 | `agents/` | The built-in agents and the stdio bridge. |
 
 Type check: `npx tsc -p tools/mutinybench`. Tests: `npx jest tools/mutinybench`.
+
+### Recheck a retained run at a policy stage
+
+`policy-audit` is a read-only offline check of one captured case. New runs record
+SHA-512 of the saved starting model, final model and trace. This command reopens
+all three exact files, recomputes the request verdict, and evaluates the same
+named rule stage on both models. It reports saved-model evidence separately
+from the full request, so a reply check or an unchecked requirement is still
+visible even when the expected geometry changed. Existing captures that lack
+exact pins need to be rerun for this command.
+
+```text
+npm run mutinybench -- policy-audit <run-id> --request ED-03 --rep 1 --stage issue --out <run-root>
+```
+
+Optional `--firm-profile` and `--project-profile` each require the corresponding
+`--firm-sha512` or `--project-sha512`, using the same schema as
+[staged check profiles](../../docs/guide/staged-check-profiles.md). For an
+independently retained manifest pin, add `--manifest-sha512`.
+
+Exit 0 requires a fully checked request and no native errors or required
+unavailable rules. A failed or not-checked outcome returns 1. Required
+missing data is not a pass. Existing errors are visible even when none were
+introduced by the run. The report shows observed input and output token totals
+only when the agent reported them. It does not infer cache counters or claim
+that extra checks saved tokens. The selected run is not changed, no agent is
+started, and this command is not part of default CI.
