@@ -1,4 +1,4 @@
-import { adjacentSheetViewBox, checkSheetSeam } from '../src/editor/spaces/pdf-adjacent-seam'
+import { adjacentSheetOverlapPt2, adjacentSheetViewBox, composeAdjacentSheetAlignment, secondPointInFirst, checkSheetSeam } from '../src/editor/spaces/pdf-adjacent-seam'
 import { alignPdfRevisionAnchors, pinnedPdfRevisions, revisionPairProblem } from '../src/editor/spaces/pdf-revision-pair'
 import { asElementId, type DrawingUnderlay } from '@permitzip/bim-kernel'
 
@@ -49,4 +49,14 @@ it('accepts distinct pages of one original in sheet mode, never the same page or
   expect(revisionPairProblem(first!, first!, 'adjacent')).toMatch(/two different pinned pages/)
   expect(revisionPairProblem(first!, { ...first!, source: { ...first!.source, ref: 'duplicate' } }, 'adjacent')).toMatch(/two different pinned pages/)
   expect(revisionPairProblem(first!, { ...second!, source: { ...second!.source, sourceDigest: `sha256:${'b'.repeat(64)}` } }, 'adjacent')).toMatch(/different versions/)
+})
+
+it('composes translation in the rotated middle frame and clips real paper overlap', () => {
+  const rotate = { cos: 0, sin: 1, angleDeg: 90, translation: { x: 100, y: 0 }, secondAnchorResidual: 0 }
+  const move = { cos: 1, sin: 0, angleDeg: 0, translation: { x: 40, y: 5 }, secondAnchorResidual: 0 }
+  const composed = composeAdjacentSheetAlignment(rotate, move)
+  expect(secondPointInFirst({ x: 0, y: 0 }, composed)).toEqual({ x: 95, y: 40 })
+  expect(secondPointInFirst({ x: 1, y: 0 }, composed)).toEqual({ x: 95, y: 41 })
+  expect(adjacentSheetOverlapPt2({ x: 90, y: 30 }, { x: 40, y: 20 }, rotate)).toBe(300)
+  expect(adjacentSheetOverlapPt2({ x: 10, y: 10 }, { x: 40, y: 20 }, rotate)).toBe(0)
 })
