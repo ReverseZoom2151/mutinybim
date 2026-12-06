@@ -110,6 +110,30 @@ It was built from the tender as issued, not as built. Most elements record in th
 python3 -c 'import gzip,json,re; E=json.loads(gzip.open("benchmarks/station-9/model/station9-c44-public.json.gz").read())["elements"].values(); print(sum(bool(re.search(r"(?i)\b(observed|inferred|assumed)\b", json.dumps(e.get("values",{})))) for e in E), "of", len(E))'
 ```
 
+## Optional door-rating evidence shadow
+
+Run the public saved snapshot against the reviewed record rows already in heavy-chain Step 26, without replay or model edits:
+
+```bash
+python3 -B benchmarks/station-9/door_rating_shadow.py
+python3 -B benchmarks/station-9/test-door-rating-shadow.py
+```
+
+The JSON receipt keeps the copied schedule label, separate native authored `arch.fire_rating`
+label, recorded plan and schedule references and review standing distinct for the exact
+door ID. The expected native field here is a copy check only: a printed label must
+match the saved authored label, and “none printed” is tested as absence, not zero
+minutes or a finding about the required rating. Model and review-source hashes identify
+exact input bytes. Use `--model <file>` to check a different saved JSON or gzip JSON
+snapshot against the same review source.
+
+The public baseline has 68 live doors. Of 28 exact reviewed rows, 25 match the records
+and three remain held. The other 40 were not checked. An in-scope discrepancy or unread
+record gives exit 1. Expected holds and out-of-scope records do not change the exit status.
+Malformed input gives exit 2. This is separate from the existing fast CI check.
+It does not reread tender documents, prove the modeled host is the right wall, resolve held
+review decisions or check field compliance.
+
 ## Verify the tender yourself
 
 The answer key cites sheets you can check against the City's own files.
