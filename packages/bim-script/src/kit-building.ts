@@ -59,6 +59,8 @@ import { pinSpaceUse, pinnedUseForCommand } from "@permitzip/bim-calc";
 import { spaceUseCatalog, spaceUseRateTargets } from "@permitzip/bim-library";
 import { measure, measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
+import { readCampusDisciplineHandoff } from "./kit-campus-disciplines";
+export type { CampusDisciplineHandoff, CampusDisciplineHandoffResult, CampusMemberCheck, CampusZoneCheck } from "./kit-campus-disciplines";
 import { readCampusFootprints, scaffoldCampus } from "./kit-campus";
 export type { CampusFootprint, CampusFootprintReview, CampusScaffold, CampusFootprintReviewResult, CampusScaffoldResult } from "./kit-campus";
 import { existingLevel, levelOf } from "./levels";
@@ -701,6 +703,7 @@ export interface SurfaceElevationSpec {
 export const building = {
   readCampusFootprints,
   scaffoldCampus,
+  readCampusDisciplineHandoff,
   /** Sets projected CRS, horizontal/vertical datum, linear unit (`m`, `ft`, `ftUS`), grid scale factor, and survey benchmarks on the project site. Pass `null` to clear. */
   setSiteCrs(ctx: ScriptContext, spec: SiteCrsSpec | null): void {
     if (spec === null) {

@@ -36,8 +36,15 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["xlsx", "excel", "gantt", "schedule", "construction", "cell evidence", "planned bands"],
   },
   {
+    name: "campus-discipline-handoff",
+    title: "Campus disciplines",
+    builds: "Read-only studio and data hall handoff. Separates exact native scopes, missing zone evidence and routes outside a building footprint.",
+    fixture: "showcase",
+    topics: ["campus", "scope", "zones", "handoff"],
+  },
+  {
     name: "campus-footprint-handoff",
-    title: "Review a synthetic campus footprint handoff",
+    title: "Campus footprints",
     builds: "Reads the Showcase studio and data hall footprints, ready for a separate scaffold with building-scoped levels.",
     fixture: "showcase",
     topics: ["campus", "footprint", "building identity", "handoff"],

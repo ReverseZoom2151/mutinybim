@@ -842,6 +842,28 @@ export type CampusScaffoldResult =
   | { readonly state: "reviewed" | "staged" | "already_present"; readonly snapshot: { readonly modelId: string; readonly revision: number };
     readonly datumLevelId: string; readonly buildings: readonly { readonly buildingId: string; readonly buildingType: string;
       readonly levelId: string; readonly slabId: string }[] };
+export interface CampusDisciplineHandoff {
+  readonly datumLevelId: string;
+  readonly expected?: { readonly modelId: string; readonly revision: number };
+  readonly buildings: readonly { readonly buildingId: string; readonly buildingType: string; readonly slabId: string;
+    readonly levelIds: readonly string[]; readonly spaceIds: readonly string[]; readonly structureIds: readonly string[];
+    readonly equipmentIds: readonly string[]; readonly zoneIds: readonly string[];
+    readonly systems: readonly { readonly systemId: string; readonly memberIds: readonly string[] }[] }[];
+}
+export interface CampusMemberCheck {
+  readonly id: string; readonly levelId?: string;
+  readonly state: "in_scope" | "unread" | "unsupported" | "other_level" | "outside_footprint" | "other_system" | "dependency_not_checked";
+}
+export interface CampusZoneCheck extends CampusMemberCheck { readonly spaceIds?: readonly string[]; readonly servingEquipmentId?: string }
+export type CampusDisciplineHandoffResult = { readonly state: "not_checked"; readonly reason: string } |
+  { readonly state: "reviewed"; readonly scope: "selected_native_plan_anchors"; readonly source: { readonly modelId: string; readonly revision: number };
+    readonly buildings: readonly { readonly buildingId: string; readonly buildingType: string; readonly footprintId: string;
+      readonly levels: readonly { readonly id: string; readonly storeyKey: string }[];
+      readonly spaces: readonly CampusMemberCheck[]; readonly structure: readonly CampusMemberCheck[];
+      readonly equipment: readonly CampusMemberCheck[]; readonly zones: readonly CampusZoneCheck[];
+      readonly systems: readonly { readonly systemId: string; readonly state: "in_scope" | "partial" | "unread" | "unsupported";
+        readonly domain?: string; readonly systemKind?: string; readonly use?: "coordination_only" | "native_route_only"; readonly members: readonly CampusMemberCheck[] }[];
+      readonly thermalBasis: "named_zone_relationships" | "not_established" }[] };
 export interface FloorRoomCoverageExclusion { readonly roomId: string; readonly code: "missing" | "unsupported" | "open" | "other_level" | "outside"; readonly reason: string }
 export interface FloorRoomCoverageRegion { readonly min: PlanPoint; readonly max: PlanPoint; readonly area: Measure; readonly roomIds: readonly string[] }
 export interface FloorRoomCoverageAreas { readonly area: Measure; readonly regionCount: number; readonly regions: readonly FloorRoomCoverageRegion[] }

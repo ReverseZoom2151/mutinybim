@@ -41,3 +41,29 @@ export, survey transforms, drawing issuance or engineering loads. Building
 type is a reviewer-supplied label in the handoff, not a restriction on shapes
 or a new native metadata field. This copies no walls, equipment, systems,
 determinations or private notes, and does not run an engineering analysis.
+
+## Carry a named discipline scope into review
+
+`campus-discipline-handoff` is a read-only follow-up on the existing
+Showcase. Supply explicitly named native levels, an anchor footprint, and
+selected spaces, structural anchors, equipment, zones, and system members
+for each synthetic building. A record is not in scope just because its
+level name agrees. The report checks its actual level ID and the existing
+insertion point, straight axis, fitting ports, or drawn space outline in the
+building rectangle. This is plan-anchor evidence, not solid containment.
+
+The Studio example checks the named ground zone's four spaces and exact
+serving RTU. If a member or the serving unit is missing or out of scope,
+that relationship stays unresolved. The Data Hall example identifies one
+cooling leg that begins outside its building footprint and does not invent
+a hall thermal zone. Tray runs are marked as coordination only. Omitted
+systems, flex curves, other shapes, clearance, complete loop topology and
+building analytics are not inferred. A partial system is not split, copied or
+converted into a building-only system.
+
+Keep the exact model ID, saved revision and separately named building/storey
+keys with the report. An `expected` pin refuses after the model changes.
+These facts can inform a later scoped thermal model and replay through the
+existing EnergyPlus compiler, but are not prepared epJSON, a zone-load result,
+or evidence that any equipment runs in EnergyPlus. Separate run evidence is
+already tracked by #474/#513. No model or worker change happens here.
