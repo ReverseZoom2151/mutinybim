@@ -1035,7 +1035,7 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
     return mesh ? geo.mesh(mesh.positions, mesh.indices, true) : null;
   };
   /** Fittings whose insulation is written with no shape, for one line in the report once every record is written. */
-  const shapelessInsulation = new Set<string>();
+  const shapelessInsulation = new Map<string, string>();
   /**
    * A run's insulation as IFC 4.3 documents a duct or pipe wrap: an `IfcCovering` `INSULATION` placed at the run and tied
    * to it by `IfcRelCoversBldgElements`, its thickness in `Qto_CoveringBaseQuantities.Width`. `body`: the hollow section
@@ -1258,10 +1258,13 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
       // Its make and settings, so they come back on import.
       putFittingMake(bag, el);
       if (el.insulation) {
-        const shell = nativeBody && !unresolved ? fittingInsulationMesh(el, nativeBody) : null;
+        const shell = nativeBody && !unresolved ? fittingInsulationMesh(el, nativeBody, trunk?.kind === "run_segment" ? trunk : undefined) : null;
         const coveringBody = shell ? geo.mesh(shell.positions, shell.indices, true) : null;
         coverings.push(writeInsulation(el, el.insulation, product, coveringBody));
-        if (!coveringBody) shapelessInsulation.add(el.id);
+        if (!coveringBody) shapelessInsulation.set(el.id,
+          nativeBody?.family?.geometry === "conical_tap" && trunk?.kind === "run_segment" && trunk.insulation?.kind === "wrap"
+            ? "the trunk wrap is exported without a cutout for this tap"
+            : "the fitting's geometry or thickness does not support a shell");
       }
     } else if (el.kind === "ceiling") {
       // The board the 3D view draws: its outline, less its holes, from its height up. In its room when it has one.
@@ -2141,8 +2144,9 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
     warn(`IFC export used ${PROXY} for ${count} building element${count === 1 ? "" : "s"} because class "${classId}" is unavailable. Check that the export host has the add-on or library that provides this class.`);
   }
   // Only fittings that are in the file: one whose writer failed was taken back with its covering.
-  const shapeless = [...shapelessInsulation].filter((id) => guids.byRecord[id] !== undefined);
-  for (const id of shapeless) warn(`${id}: its fitting insulation is in the file with its thickness but no shape: the fitting's geometry or thickness does not support a shell.`);
+  for (const [id, reason] of shapelessInsulation) if (guids.byRecord[id] !== undefined) {
+    warn(`${id}: its fitting insulation is in the file with its thickness but no shape: ${reason}.`);
+  }
   return {
     text,
     bytes: new TextEncoder().encode(text),
