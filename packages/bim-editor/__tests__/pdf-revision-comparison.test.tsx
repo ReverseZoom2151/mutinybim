@@ -63,6 +63,88 @@ function anchor(side: 'Earlier' | 'Later', x: string, y: string) {
   fireEvent.click(screen.getByRole('button', { name: `Add ${side.toLowerCase()} anchor` }))
 }
 
+it.each(['light', 'dark'] as const)('retains reviewed impact for two exact pinned pairs and refuses a replaced second sheet in %s', async (theme) => {
+  const secondOld = { ...earlier, ref: 'side-old', name: 'Detail earlier.pdf', page: 3, sourceDigest: `sha256:${'c'.repeat(64)}` }
+  const secondNew = { ...later, ref: 'side-new', name: 'Detail later.pdf', page: 4, sourceDigest: `sha256:${'d'.repeat(64)}` }
+  const first = { ...drawing, referenceMeasurements: [history, { ...history, id: 'outside', label: 'Adjacent length',
+    points: [{ x: 70, y: 40 }, { x: 70, y: 80 }] }] }
+  const second = { ...drawing, id: asElementId('u2'), source: secondNew, referenceMeasurements: [{ ...history, id: 'detail', label: 'Detail length', source: secondOld }] }
+  const drawings = [first, second]
+  const sources = [earlier, later, secondOld, secondNew]
+  let changed = false
+  const pageInfo = jest.fn(async ({ fileId, page }: Parameters<EditorUnderlaysPort['pageInfo']>[0]) => {
+    const source = sources.find((s) => s.ref === fileId)!
+    return jsonAnswer({ fileId, name: source.name, page, pageCount: 4, format: 'pdf', width: 120, height: 100,
+      imageUrl: `/${fileId}.png`, lineworkUrl: null, sourceDigest: changed && fileId === secondNew.ref ? earlier.sourceDigest : source.sourceDigest })
+  })
+  const host = createLocalEditorHost({ authorityUrl: 'ws://localhost:3095/sync', underlays: {
+    pageInfo, candidates: async () => jsonAnswer({ files: [] }), linework: async () => jsonAnswer({ segments: [] }),
+  } })
+  const submit = jest.fn(() => null)
+  const saved = (): ModelState => ({ modelId: 'demo', revision: asRevision(12), settings: DEFAULT_SETTINGS, connections: [], elements: { u: first, u2: second } })
+  const fixture = (underlays: readonly DrawingUnderlay[]) => <MutinyThemeProvider colorScheme={theme} data-testid="impact-set-theme"><EditorHostProvider host={host}>
+    <PdfRevisionComparison projectId="demo" underlays={underlays} carry={{ submit, editBlocked: null, readConfirmed: saved }} />
+  </EditorHostProvider></MutinyThemeProvider>
+  const view = render(fixture(drawings))
+  expect(screen.getByTestId('impact-set-theme')).toHaveAttribute('data-mutiny-scheme', theme)
+  async function keep(a: string, b: string, x: number) {
+    choose('Earlier', a)
+    choose('Later', b)
+    await screen.findByRole('img', { name: 'Earlier verified PDF preview' })
+    for (const side of ['Earlier', 'Later'] as const) { anchor(side, '30', '40'); anchor(side, '30', '80') }
+    fireEvent.click(screen.getByRole('button', { name: 'Use this alignment to review changes' }))
+    const impact = within(screen.getByRole('region', { name: 'Review measurement impact' }))
+    for (const [px, y] of [[x - 2, 46], [x + 2, 52]]) {
+      fireEvent.change(impact.getByLabelText('Change corner x'), { target: { value: String(px) } })
+      fireEvent.change(impact.getByLabelText('Change corner y'), { target: { value: String(y) } })
+      fireEvent.click(impact.getByRole('button', { name: 'Pick change corner' }))
+    }
+    fireEvent.click(impact.getByRole('button', { name: 'Keep pair in impact set' }))
+  }
+  await keep(earlier.sourceDigest, later.sourceDigest, 30)
+  await keep(secondOld.sourceDigest, secondNew.sourceDigest, 70)
+  const set = within(screen.getByRole('region', { name: 'PDF revision impact set' }))
+  expect(set.getByText('1 measurements need fresh review · 1 marked regions')).toBeInTheDocument()
+  expect(set.getByText('0 measurements need fresh review · 1 marked regions')).toBeInTheDocument()
+  const download = set.getByRole('button', { name: 'Download checked impact set' })
+  const clicked = jest.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined)
+  try {
+    pageInfo.mockClear()
+    fireEvent.click(download)
+    await waitFor(() => expect(clicked).toHaveBeenCalledTimes(1))
+    expect(clicked.mock.contexts[0]?.download).toBe('pdf-revision-impact-set.json')
+    expect(pageInfo.mock.calls.map(([r]) => [r.fileId, r.page])).toEqual(sources.flatMap((s) => [[s.ref, s.page], [s.ref, s.page]]))
+    const write = objectUrl.mock.calls.at(-1)![0]
+    const data = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader()
+      reader.onload = () => resolve(String(reader.result))
+      reader.onerror = reject
+      reader.readAsText(write)
+    })
+    expect(JSON.parse(data)).toMatchObject({
+      status: 'comparison-only', coverage: 'marked-regions-only',
+      pairs: [
+        { earlier: { source: earlier }, later: { source: later }, review: { rows: [
+          { measurementId: 'm', status: 'fresh-review', regions: [1] }, { measurementId: 'outside', status: 'no-marked-overlap' },
+        ] } },
+        { earlier: { source: secondOld }, later: { source: secondNew }, review: { rows: [{ measurementId: 'detail', status: 'no-marked-overlap' }] } },
+      ],
+    })
+    // Same overlap result but edited evidence must be separately reviewed.
+    const moved = { ...first, referenceMeasurements: [{ ...history, points: [{ x: 30, y: 41 }, { x: 30, y: 81 }] }, first.referenceMeasurements[1]!] }
+    view.rerender(fixture([moved, second]))
+    fireEvent.click(download)
+    expect(await screen.findByText(/reviewed evidence changed/)).toBeInTheDocument()
+    expect(clicked).toHaveBeenCalledTimes(1)
+    view.rerender(fixture(drawings))
+    changed = true
+    fireEvent.click(download)
+    expect(await screen.findByText(/Detail later.pdf, page 4: the exact pinned page could not be verified/)).toBeInTheDocument()
+    expect(clicked).toHaveBeenCalledTimes(1)
+    expect(submit).not.toHaveBeenCalled()
+  } finally { clicked.mockRestore() }
+})
+
 const area: ReferenceMeasurement = {
   ...history, id: 'floor', label: 'Reviewed floor', kind: 'area', quantity: { kind: 'area', value: 1.25 },
   points: [{ x: 30, y: 50 }, { x: 30, y: 70 }, { x: 5, y: 70 }, { x: 5, y: 50 }],

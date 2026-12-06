@@ -17,6 +17,7 @@ interface ImpactProps {
   readonly alignment: PdfRigidAlignment
   readonly onImageError: () => void
   readonly onDownload: (regions: readonly PdfChangeRegion[], review: PdfImpactReview) => void
+  readonly onKeep?: (regions: readonly PdfChangeRegion[], review: PdfImpactReview) => void
   readonly renderCarry?: (regions: readonly PdfChangeRegion[], review: PdfImpactReview) => ReactNode
 }
 
@@ -31,7 +32,7 @@ export function PdfRevisionImpact(props: ImpactProps) {
   </section>
 }
 
-function MarkedChanges({ underlays, earlierKey, earlierSize, later, alignment, onImageError, onDownload, renderCarry }: ImpactProps) {
+function MarkedChanges({ underlays, earlierKey, earlierSize, later, alignment, onImageError, onDownload, onKeep, renderCarry }: ImpactProps) {
   const [regions, setRegions] = useState<readonly PdfChangeRegion[]>([])
   const [first, setFirst] = useState<Vec2>()
   const [warning, setWarning] = useState('')
@@ -92,6 +93,7 @@ function MarkedChanges({ underlays, earlierKey, earlierSize, later, alignment, o
         </li>)}
       </ul>}
       <Button size="sm" variant="outline" disabled={Boolean(first)} onClick={() => onDownload(regions, review)}>Download measurement impact review</Button>
+      {onKeep && <Button size="sm" variant="outline" disabled={Boolean(first) || review.limited} onClick={() => onKeep(regions, review)}>Keep pair in impact set</Button>}
       {!first && !review.limited ? renderCarry?.(regions, review) : null}
     </>}
     <p className="text-xs text-muted-foreground">The impact review alone does not change previous acceptance or move measurements to the later revision.</p>
