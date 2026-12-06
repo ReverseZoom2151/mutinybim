@@ -799,6 +799,25 @@ export interface SupplierSubmittal {
   readonly datasheets: readonly SubmittalDatasheet[]; readonly claimedCertifications: readonly SubmittalCertificationClaim[];
 }
 export interface PinnedSupplierSubmittal { readonly submittal: SupplierSubmittal; readonly digest: string }
+export interface SubmittalRevisionInput {
+  readonly pin: PinnedSupplierSubmittal; readonly catalog: PinnedComponentCatalog; readonly observed: readonly SubmittalPageObservation[];
+}
+export interface SubmittalApplicabilityScope {
+  readonly format: "mutiny-submittal-applicability/v1"; readonly previousDigest: string; readonly currentDigest: string;
+  readonly checks: readonly { readonly itemKey: string; readonly metric: ComponentMetric; readonly conditions: ComponentConditions;
+    readonly requiredBounds: readonly ("minimum" | "typical" | "maximum")[];
+    readonly anchor: SubmittalPageObservation & { readonly sourceLine: string;
+      readonly region: { readonly x: number; readonly y: number; readonly width: number; readonly height: number } } }[];
+}
+export interface PinnedSubmittalApplicabilityScope { readonly scope: SubmittalApplicabilityScope; readonly digest: string }
+export interface SubmittalRevisionComparison {
+  readonly receiptId: string; readonly private: true;
+  readonly previous: SubmittalDocumentPin; readonly current: SubmittalDocumentPin;
+  readonly pageChanges: readonly { readonly id: string; readonly status: "added" | "removed" | "unresolved" | "changed" | "unchanged" | "same_page_bytes_new_source" }[];
+  readonly equipmentChanges: readonly { readonly itemKey: string; readonly clearedIssues: readonly string[]; readonly newIssues: readonly string[] }[];
+  readonly applicability: readonly { readonly itemKey: string; readonly metric: ComponentMetric;
+    readonly status: "period_unconfirmed" | "selection_unresolved" | "visual_evidence_unresolved" | "rating_unresolved" | "reported_conditions_match" }[];
+}
 export interface SupplierSubmittalReview {
   readonly format: "mutiny-submittal-review/v1"; readonly private: true; readonly receiptId: string;
   readonly model: SubmittalSelectionBasis["model"]; readonly submittal: SubmittalDocumentPin; readonly catalogDigest: string; readonly asOf: string;

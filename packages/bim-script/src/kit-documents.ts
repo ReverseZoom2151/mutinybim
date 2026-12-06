@@ -1,6 +1,6 @@
 import { componentCatalogDigest, reviewComponentRatings, type ComponentRatingQuery, type PinnedComponentCatalog } from "@permitzip/bim-kernel";
-import { reviewSupplierSubmittal, submittalSelectionBasis, supplierSubmittalDigest, type PinnedSupplierSubmittal,
-  type SubmittalPageObservation } from "@permitzip/bim-kernel";
+import { compareSupplierSubmittalRevisions, reviewSupplierSubmittal, submittalApplicabilityScopeDigest, submittalSelectionBasis, supplierSubmittalDigest,
+  type PinnedSubmittalApplicabilityScope, type PinnedSupplierSubmittal, type SubmittalPageObservation, type SubmittalRevisionInput } from "@permitzip/bim-kernel";
 import {
   DETAIL_LINE_STYLES,
   HATCH_PATTERNS,
@@ -1317,6 +1317,14 @@ export const documents = {
     return onWorkingWithTouched(ctx, "documents.submittalSelectionBasis", (model, touched) => {
       if (touched.length) throw new ScriptRunError("Review supplier submittals against a saved revision before proposing any model edits.");
       return submittalSelectionBasis(model, structuredClone(ids));
+    });
+  },
+  submittalApplicabilityScopeDigest,
+  /** A private comparison of two exact packages against the same saved native selection. */
+  compareSupplierSubmittalRevisions(ctx: ScriptContext, previous: SubmittalRevisionInput, current: SubmittalRevisionInput, scope: PinnedSubmittalApplicabilityScope, date: string) {
+    return onWorkingWithTouched(ctx, "documents.compareSupplierSubmittalRevisions", (model, touched) => {
+      if (touched.length) throw new ScriptRunError("Review both supplier packages against the saved revision before editing the model.");
+      return compareSupplierSubmittalRevisions(model, structuredClone(previous), structuredClone(current), structuredClone(scope), date);
     });
   },
   reviewSupplierSubmittal(ctx: ScriptContext, input: PinnedSupplierSubmittal, catalog: PinnedComponentCatalog, observed: readonly SubmittalPageObservation[], date: string) {
