@@ -2094,8 +2094,8 @@ export default defineScript({
   },
   {
     name: "documents.previewScheduleRebase",
-    summary: "Review a new implementation anchor without changing the model or the approved schedule. Weekly lanes shift by whole calendar weeks and monthly lanes keep their day if it exists. Offsets are relative to the parent lane's date or the common anchor. Preparatory intervals keep their prior dates. Missing dates and overlaps with preparation call for review, not automatic changes.",
-    signature: "previewScheduleRebase(input: { readonly approved: unknown; readonly proposed: unknown; readonly targetAnchor: unknown }): ScheduleRebasePreview",
+    summary: "Review a new implementation anchor without changing the model or the approved schedule. Weekly lanes shift by whole calendar weeks and monthly lanes keep their day if it exists. Offsets are relative to the parent lane's date or the common anchor. Preparatory intervals keep their prior dates. An exact-proposal dependency list can delay successors on their own lanes. Missing dates, cycles and fixed preparation conflicts call for review.",
+    signature: "previewScheduleRebase(input: { readonly approved: unknown; readonly proposed: unknown; readonly targetAnchor: unknown; readonly logic?: unknown }): ScheduleRebasePreview",
     example: KIT_EXAMPLE_SOURCES["schedule-baseline-rebase"] ?? "",
     topics: ["schedule", "rebase", "weekly", "monthly", "nested schedule", "planned periods", "baseline", "implementation anchor"],
   },

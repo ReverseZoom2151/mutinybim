@@ -2317,10 +2317,10 @@ export default defineScript({
 
 ## documents.previewScheduleRebase
 
-Review a new implementation anchor without changing the model or the approved schedule. Weekly lanes shift by whole calendar weeks and monthly lanes keep their day if it exists. Offsets are relative to the parent lane's date or the common anchor. Preparatory intervals keep their prior dates. Missing dates and overlaps with preparation call for review, not automatic changes.
+Review a new implementation anchor without changing the model or the approved schedule. Weekly lanes shift by whole calendar weeks and monthly lanes keep their day if it exists. Offsets are relative to the parent lane's date or the common anchor. Preparatory intervals keep their prior dates. An exact-proposal dependency list can delay successors on their own lanes. Missing dates, cycles and fixed preparation conflicts call for review.
 
 ```ts
-previewScheduleRebase(input: { readonly approved: unknown; readonly proposed: unknown; readonly targetAnchor: unknown }): ScheduleRebasePreview
+previewScheduleRebase(input: { readonly approved: unknown; readonly proposed: unknown; readonly targetAnchor: unknown; readonly logic?: unknown }): ScheduleRebasePreview
 ```
 
 Topics: schedule, rebase, weekly, monthly, nested schedule, planned periods, baseline, implementation anchor
@@ -2355,7 +2355,12 @@ export default defineScript({
   },
   run(ctx, v) {
     const proposed = { id: approved.id, revision: "working-2", status: "proposed", anchor, basedOn: documents.pinApprovedSchedule(approved), lanes: [main, supplier] };
-    const report = documents.previewScheduleRebase({ approved, proposed, targetAnchor: v.requested_anchor });
+    const input = { approved, proposed, targetAnchor: v.requested_anchor };
+    const exact = documents.previewScheduleRebase(input);
+    const report = documents.previewScheduleRebase({ ...input, logic: { proposal: exact.proposed.pin, dependencies: [{
+      id: "assembly-before-install", from: { laneId: "main", bandId: "assembly" }, to: { laneId: "supplier", bandId: "install" },
+      relation: "FS", lag: { days: 0, calendar: "calendar_days" },
+    }] } });
     ctx.report("Planned-only schedule rebase", report);
     if (!v.preview_sample_sheet) return;
     ctx.note({ publicNote: "Add a synthetic note illustrating a schedule rebase preview. No approved or planned dates are changed." });
@@ -2364,7 +2369,7 @@ export default defineScript({
     const when = (window: (typeof report.proposed.lanes)[number]["bands"][number]["after"]) => window.kind === "dated"
       ? `${window.start} to ${window.endExclusive}` : "unresolved";
     const lines = report.proposed.lanes.flatMap((lane) => lane.bands.map((range) =>
-      `${range.label}: ${when(range.before)} → ${when(range.after)}${range.phase === "pre_implementation" ? " (held fixed)" : ""}`));
+      `${range.label}: ${when(range.before)} → ${when(range.after)}${range.phase === "pre_implementation" ? " (held fixed)" : range.dependencyDelayPeriods ? " (waits for its prerequisite)" : ""}`));
     drafting.note(ctx, { view: sheet, at: { x: units.mm(90), y: units.mm(120) }, width: units.mm(380), textHeight: units.mm(4),
       text: ["SYNTHETIC REBASE  /  PLANNED ONLY", `Baseline: ${report.approved.pin.revision}; working: ${report.proposed.pin.revision}`,
         `Requested implementation anchor: ${report.proposed.requestedAnchor}; period ends are exclusive.`, ...lines].join("\n") });

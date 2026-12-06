@@ -2082,7 +2082,7 @@ export const documents = {
     catch (error) { throw new ScriptRunError(error instanceof Error ? error.message : String(error)); }
   },
   /** Preview a new working implementation anchor with preparation held fixed. No dates are applied. */
-  previewScheduleRebase(input: { readonly approved: unknown; readonly proposed: unknown; readonly targetAnchor: unknown }): ScheduleRebasePreview {
+  previewScheduleRebase(input: { readonly approved: unknown; readonly proposed: unknown; readonly targetAnchor: unknown; readonly logic?: unknown }): ScheduleRebasePreview {
     try { return reviewPlannedRebase(input); }
     catch (error) { throw new ScriptRunError(error instanceof Error ? error.message : String(error)); }
   },
