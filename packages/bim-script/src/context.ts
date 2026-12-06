@@ -10,9 +10,11 @@ import {
   partsOfChangedTypes,
   dependsOn,
   directTouchedIdsOf,
+  documentEvidenceOf,
   elementsOfKind,
   executeCommand,
   isEditBatchCommand,
+  isDeterminationRecord,
   linkedDetailImpacts,
   proposersFor,
   runProposer,
@@ -25,6 +27,7 @@ import {
   type CommandError,
   type DecisionImpactSummary,
   type DependsOnAnswer,
+  type DocumentEvidenceAnchor,
   type GhostPlacement,
   type InputRef,
   type ModelState,
@@ -159,6 +162,22 @@ export interface ScriptDependsOnResult {
   readonly serviceLinks: readonly string[];
 }
 
+export interface ScriptDecisionEvidenceRequest {
+  readonly determinationId: string;
+  readonly inputKey: string;
+  readonly expectedBaseRevision: number;
+}
+
+export type ScriptDecisionEvidenceResult =
+  { readonly baseRevision: number; readonly basis: "model_revision" | "working_preview" } & (
+    | { readonly state: "found"; readonly determinationId: string; readonly inputKey: string; readonly anchor: DocumentEvidenceAnchor }
+    | {
+      readonly state: "unavailable";
+      readonly code: "invalid_request" | "stale_revision" | "outside_reads" | "determination_not_found" | "input_not_found" | "input_ambiguous" | "no_document_locator";
+      readonly next: string;
+    }
+  );
+
 /** Typed decision-provenance & knowledge-graph helpers on `ScriptContext` (`ctx.decisions`). */
 export interface ScriptDecisions {
   /** Records a determination via `record_determination` and returns its id. */
@@ -169,6 +188,8 @@ export interface ScriptDecisions {
   query(filter?: DecisionQueryFilter): readonly DecisionImpactSummary[];
   /** Progressive, token-bounded Provenance Storybook reader (capped at <= 25 entries; `privateNote` omitted by default unless host authorized `includePrivateNotes: true`). */
   storybook(filter?: StorybookIndexOptions): StorybookIndex;
+  /** One exact existing locator at the script's base revision, with no notes, input values or access to the asset itself. */
+  evidence(request: ScriptDecisionEvidenceRequest): ScriptDecisionEvidenceResult;
   /** Backward knowledge-graph traversal: why an element, system, space, zone, or decision exists (requirements + Storybook entries). */
   why(target: string | NodeRef, opts?: { readonly limit?: number; readonly includePrivateNotes?: boolean }): ScriptWhyResult;
   /** Forward knowledge-graph blast-radius traversal: requirements, governed decisions, linked details, and service links impacted if the target changes. */
@@ -513,6 +534,33 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
         return withPackSet(input.packs, () =>
           storybookIndex(working, { ...filter, limit, includePrivateNotes: allowPrivate(filter.includePrivateNotes) }),
         );
+      },
+      evidence(request) {
+        const baseRevision = input.slice.revision;
+        const basis = steps.length > 0 ? "working_preview" as const : "model_revision" as const;
+        const common = { baseRevision, basis };
+        type Code = Extract<ScriptDecisionEvidenceResult, { state: "unavailable" }>["code"];
+        const unavailable = (code: Code, next: string): ScriptDecisionEvidenceResult => ({ ...common, state: "unavailable", code, next });
+        const boundedKey = (s: unknown): s is string => typeof s === "string" && s.length > 0 && s.length <= 200 && s.trim() === s;
+        if (!request || !boundedKey(request.determinationId) || !boundedKey(request.inputKey) ||
+            !Number.isSafeInteger(request.expectedBaseRevision) || request.expectedBaseRevision < 0)
+          return unavailable("invalid_request", "Give the exact determination ID, exact input key, and the base revision you reviewed.");
+        if (request.expectedBaseRevision !== baseRevision)
+          return unavailable("stale_revision", "Re-read the model at the new base revision before reviewing this locator.");
+        const { determinationId, inputKey } = request;
+        if (decisionReadIssue(input.slice, working, "evidence", { ids: [determinationId] }))
+          return unavailable("outside_reads", "Name this determination in reads.ids or include determination in reads.kinds.");
+        const record = working.elements[determinationId];
+        if (!isDeterminationRecord(record))
+          return unavailable("determination_not_found", "Check the selected determination ID in the readable model.");
+        const matching = (record.determination.inputs ?? []).filter((entry) => entry?.key === inputKey);
+        if (matching.length > 1)
+          return unavailable("input_ambiguous", "This determination repeats the exact input key. Review that record rather than choosing a locator by order.");
+        const match = matching[0];
+        if (!match) return unavailable("input_not_found", "Check the exact input key on the selected determination.");
+        const anchor = documentEvidenceOf(match.evidence);
+        if (!anchor) return unavailable("no_document_locator", "This input has no readable document locator. Review its original source.");
+        return { ...common, state: "found", determinationId, inputKey, anchor };
       },
       why(target, opts = {}) {
         const limit = Math.max(1, Math.min(opts.limit ?? 5, 15));
