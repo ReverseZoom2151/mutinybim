@@ -1,6 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import {
   compareModelSnapshots,
   findImpactedSheets,
@@ -63,6 +64,12 @@ export interface VisualBranchDiffProps {
   readonly onOpenChange: (open: boolean) => void
   readonly onShowInModel: (ids: readonly string[], label?: string) => void
   readonly onOpenSheet?: (sheetId: string) => void
+  /** Render flush inside the right-hand `]` ResizableSideRail instead of as a floating pop-out. */
+  readonly docked?: boolean
+  /** Canvas overlay mount element where `SheetDiffViewer` renders so it isn't clipped by the rail. */
+  readonly overlayHost?: HTMLElement | null
+  /** Live pixel width of the docked right-hand `]` rail for `SheetDiffViewer` layout. */
+  readonly rightInsetPx?: number
 }
 
 export function VisualBranchDiff({
@@ -76,6 +83,9 @@ export function VisualBranchDiff({
   onOpenChange,
   onShowInModel,
   onOpenSheet,
+  docked = false,
+  overlayHost = null,
+  rightInsetPx = 0,
 }: VisualBranchDiffProps) {
   const options = useMemo<readonly { readonly value: string; readonly target: CompareTarget }[]>(() => {
     const list: { value: string; target: CompareTarget }[] = []
@@ -268,44 +278,52 @@ export function VisualBranchDiff({
   const targetLabel = currentBranch ? currentBranch.name : (activeOption?.target.label ?? 'Branch')
   const allRows = load.status === 'ready' ? [...load.diff.added, ...load.diff.modified, ...load.diff.removed] : []
 
+  const sheetOverlay =
+    activeSheet && beforeModel && afterModel ? (
+      <SheetDiffViewer
+        sheet={activeSheet}
+        beforeModel={beforeModel}
+        afterModel={afterModel}
+        baseLabel={baseLabel}
+        targetLabel={targetLabel}
+        mode={sheetMode}
+        onModeChange={(m) => {
+          setSheetMode(m)
+          if (m === 'overlay') setSide('both')
+          else if (m === 'before') setSide('before')
+          else if (m === 'after') setSide('after')
+        }}
+        focusRequest={focusRequest}
+        rightInsetPx={docked ? rightInsetPx : 408}
+        onClose={() => {
+          setActiveSheetId(null)
+          setFocusRequest(null)
+        }}
+        {...(onOpenSheet
+          ? {
+              onOpenSheet: (sheetId: string) => {
+                setActiveSheetId(null)
+                onOpenSheet(sheetId)
+              },
+            }
+          : {})}
+      />
+    ) : null
+
   return (
     <>
-      {activeSheet && beforeModel && afterModel ? (
-        <SheetDiffViewer
-          sheet={activeSheet}
-          beforeModel={beforeModel}
-          afterModel={afterModel}
-          baseLabel={baseLabel}
-          targetLabel={targetLabel}
-          mode={sheetMode}
-          onModeChange={(m) => {
-            setSheetMode(m)
-            if (m === 'overlay') setSide('both')
-            else if (m === 'before') setSide('before')
-            else if (m === 'after') setSide('after')
-          }}
-          focusRequest={focusRequest}
-          onClose={() => {
-            setActiveSheetId(null)
-            setFocusRequest(null)
-          }}
-          {...(onOpenSheet
-            ? {
-                onOpenSheet: (sheetId: string) => {
-                  setActiveSheetId(null)
-                  onOpenSheet(sheetId)
-                },
-              }
-            : {})}
-        />
-      ) : null}
+      {sheetOverlay ? (overlayHost ? createPortal(sheetOverlay, overlayHost) : sheetOverlay) : null}
 
       <aside
         aria-label="Visual branch comparison"
         data-testid="visual-branch-diff-drawer"
-        className="pointer-events-auto absolute right-3 top-3 z-30 flex max-h-[82vh] w-96 flex-col rounded-md border border-border bg-background text-foreground shadow-md"
+        className={
+          docked
+            ? 'flex min-h-0 flex-1 flex-col text-foreground'
+            : 'pointer-events-auto absolute right-3 top-3 z-30 flex max-h-[82vh] w-96 flex-col rounded-md border border-border bg-background text-foreground shadow-md'
+        }
       >
-        <div className="flex items-center justify-between gap-2 border-b border-border px-3 py-2">
+        <div className={docked ? 'flex items-center justify-between gap-2 border-b border-border pb-2' : 'flex items-center justify-between gap-2 border-b border-border px-3 py-2'}>
           <div className="flex items-center gap-1.5 text-sm font-medium">
             <GitCompare className="size-4 text-muted-foreground" aria-hidden />
             <span>Compare branches</span>
@@ -315,7 +333,7 @@ export function VisualBranchDiff({
           </Button>
         </div>
 
-        <div className="flex flex-col gap-2 border-b border-border px-3 py-2 text-xs">
+        <div className={docked ? 'flex flex-col gap-2 border-b border-border py-2 text-xs' : 'flex flex-col gap-2 border-b border-border px-3 py-2 text-xs'}>
           {options.length === 0 ? (
             <p className="text-muted-foreground">No other open working copies to compare yet. Create a branch to compare changes.</p>
           ) : (
@@ -409,8 +427,8 @@ export function VisualBranchDiff({
           )}
         </div>
 
-        <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden">
-          <div className="flex w-full min-w-0 flex-col gap-3 p-3 text-xs">
+        <div className={docked ? 'flex w-full min-w-0 flex-col gap-3 pt-2.5 text-xs' : 'min-h-0 flex-1 overflow-y-auto overflow-x-hidden'}>
+          <div className={docked ? 'flex w-full min-w-0 flex-col gap-3 text-xs' : 'flex w-full min-w-0 flex-col gap-3 p-3 text-xs'}>
             {load.status === 'loading' ? (
               <div className="flex items-center gap-2 py-4 text-muted-foreground">
                 <Spinner />

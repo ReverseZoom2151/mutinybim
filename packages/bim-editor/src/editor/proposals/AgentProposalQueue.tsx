@@ -1,6 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import {
   findImpactedSheets,
   type BimElement,
@@ -114,6 +115,12 @@ export interface AgentProposalQueueDrawerProps {
   readonly onOpenChange: (open: boolean) => void
   readonly onShowInModel: (ids: readonly string[], label?: string) => void
   readonly onOpenSheet?: (sheetId: string) => void
+  /** Render flush inside the right-hand `]` ResizableSideRail instead of as a floating pop-out. */
+  readonly docked?: boolean
+  /** Canvas overlay mount element where `SheetDiffViewer` renders so it isn't clipped by the rail. */
+  readonly overlayHost?: HTMLElement | null
+  /** Live pixel width of the docked right-hand `]` rail for `SheetDiffViewer` layout. */
+  readonly rightInsetPx?: number
 }
 
 export function AgentProposalQueueDrawer({
@@ -125,6 +132,9 @@ export function AgentProposalQueueDrawer({
   onOpenChange,
   onShowInModel,
   onOpenSheet,
+  docked = false,
+  overlayHost = null,
+  rightInsetPx = 0,
 }: AgentProposalQueueDrawerProps) {
   const [activeId, setActiveId] = useState<string | null>(null)
   const [side, setSide] = useState<(typeof SIDES)[number]['side']>('both')
@@ -240,57 +250,66 @@ export function AgentProposalQueueDrawer({
   const diffRows = active ? [...active.diff.added, ...active.diff.modified, ...active.diff.removed] : []
   const effectivePin = pinnedId ?? selectedIds[0] ?? diffRows[0]?.id ?? null
 
+  const sheetOverlay =
+    activeSheet && beforeModel && afterModel && active ? (
+      <SheetDiffViewer
+        sheet={activeSheet}
+        beforeModel={beforeModel}
+        afterModel={afterModel}
+        baseLabel={`Current (Rev ${active.currentRevision})`}
+        targetLabel={`Proposal (${active.agent})`}
+        mode={sheetMode}
+        onModeChange={(m) => {
+          setSheetMode(m)
+          if (m === 'overlay') setSide('both')
+          else if (m === 'before') setSide('before')
+          else if (m === 'after') setSide('after')
+        }}
+        focusRequest={focusRequest}
+        rightInsetPx={docked ? rightInsetPx : 440}
+        onClose={() => {
+          setActiveSheetId(null)
+          setFocusRequest(null)
+        }}
+        {...(onOpenSheet
+          ? {
+              onOpenSheet: (sheetId: string) => {
+                setActiveSheetId(null)
+                onOpenSheet(sheetId)
+              },
+            }
+          : {})}
+      />
+    ) : null
+
   return (
     <>
-      {activeSheet && beforeModel && afterModel && active ? (
-        <SheetDiffViewer
-          sheet={activeSheet}
-          beforeModel={beforeModel}
-          afterModel={afterModel}
-          baseLabel={`Current (Rev ${active.currentRevision})`}
-          targetLabel={`Proposal (${active.agent})`}
-          mode={sheetMode}
-          onModeChange={(m) => {
-            setSheetMode(m)
-            if (m === 'overlay') setSide('both')
-            else if (m === 'before') setSide('before')
-            else if (m === 'after') setSide('after')
-          }}
-          focusRequest={focusRequest}
-          drawerReserveClass="pr-[27.5rem]"
-          onClose={() => {
-            setActiveSheetId(null)
-            setFocusRequest(null)
-          }}
-          {...(onOpenSheet
-            ? {
-                onOpenSheet: (sheetId: string) => {
-                  setActiveSheetId(null)
-                  onOpenSheet(sheetId)
-                },
-              }
-            : {})}
-        />
-      ) : null}
+      {sheetOverlay ? (overlayHost ? createPortal(sheetOverlay, overlayHost) : sheetOverlay) : null}
 
       <aside
         aria-label="Agent change review queue"
         data-testid="agent-proposal-queue-drawer"
-        className="pointer-events-auto absolute right-3 top-3 z-30 flex max-h-[82vh] w-[26rem] flex-col rounded-md border border-border bg-background text-foreground shadow-md"
+        className={
+          docked
+            ? 'flex min-h-0 flex-1 flex-col text-foreground'
+            : 'pointer-events-auto absolute right-3 top-3 z-30 flex max-h-[82vh] w-[26rem] flex-col rounded-md border border-border bg-background text-foreground shadow-md'
+        }
       >
-        <div className="flex items-center justify-between gap-2 border-b border-border px-3 py-2">
-          <div className="flex items-center gap-1.5 text-sm font-medium">
-            <Inbox className="size-4 text-muted-foreground" aria-hidden />
-            <span>Agent review queue</span>
-            <Badge variant={queue.pendingCount > 0 ? 'default' : 'secondary'}>{queue.pendingCount} pending</Badge>
+        <div className={docked ? 'flex items-center justify-between gap-2 border-b border-border pb-2' : 'flex items-center justify-between gap-2 border-b border-border px-3 py-2'}>
+          <div className="flex min-w-0 items-center gap-1.5 text-sm font-medium">
+            <Inbox className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+            <span className="truncate">{docked ? 'Review queue' : 'Agent review queue'}</span>
+            <Badge className="shrink-0 whitespace-nowrap" variant={queue.pendingCount > 0 ? 'default' : 'secondary'}>
+              {queue.pendingCount} pending
+            </Badge>
           </div>
-          <Button type="button" size="sm" variant="ghost" onClick={() => onOpenChange(false)} aria-label="Close review queue">
+          <Button type="button" size="sm" variant="ghost" className="shrink-0" onClick={() => onOpenChange(false)} aria-label="Close review queue">
             <X className="size-4" />
           </Button>
         </div>
 
-        <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden">
-          <div className="flex w-full min-w-0 flex-col gap-3 p-3 text-xs">
+        <div className={docked ? 'flex w-full min-w-0 flex-col gap-3 pt-2.5 text-xs' : 'min-h-0 flex-1 overflow-y-auto overflow-x-hidden'}>
+          <div className={docked ? 'flex w-full min-w-0 flex-col gap-3 text-xs' : 'flex w-full min-w-0 flex-col gap-3 p-3 text-xs'}>
             {queue.loading && queue.proposals.length === 0 ? (
               <div className="flex items-center gap-2 py-4 text-muted-foreground">
                 <Spinner />

@@ -38,8 +38,8 @@ export interface SheetDiffViewerProps {
   readonly onModeChange?: (mode: SheetDiffMode) => void
   /** Explicit one-shot focus request (only zooms when `nonce` increments, never on background polls). */
   readonly focusRequest?: { readonly elementId: string; readonly nonce: number } | null
-  /** Horizontal reserve for the floating right-hand review drawer (defaults to 25.5rem). */
-  readonly drawerReserveClass?: string
+  /** Live pixel width of the docked right-hand `]` rail so the diff viewer stops flush at its edge. */
+  readonly rightInsetPx?: number
   readonly onClose: () => void
   readonly onOpenSheet?: (sheetId: string) => void
 }
@@ -76,7 +76,7 @@ export function SheetDiffViewer({
   mode: controlledMode,
   onModeChange,
   focusRequest,
-  drawerReserveClass = 'pr-[25.5rem]',
+  rightInsetPx = 0,
   onClose,
   onOpenSheet,
 }: SheetDiffViewerProps) {
@@ -171,20 +171,37 @@ export function SheetDiffViewer({
   const beforeDisplaySvg = halftoneContext ? (beforeHiSvg ?? rawBeforeSvg) : rawBeforeSvg
   const afterDisplaySvg = halftoneContext ? (afterHiSvg ?? rawAfterSvg) : rawAfterSvg
 
-  const calloutOverlay = showCallouts && sheet.highlights.length > 0 ? (
+  const visibleHighlights = useMemo(
+    () =>
+      sheet.highlights.filter((h) => {
+        if (mode === 'before') return h.status !== 'added'
+        if (mode === 'after') return h.status !== 'removed'
+        return true
+      }),
+    [sheet.highlights, mode],
+  )
+
+  // Scale callout stroke & corner tag cleanly in screen-proportional size so zooming to 200%+ never balloons banners over drawing text.
+  const calloutScale = 1 / Math.max(1, zoomControl.zoom)
+
+  const calloutOverlay = showCallouts && visibleHighlights.length > 0 ? (
     <svg
       viewBox={`0 0 ${paper.x} ${paper.y}`}
       className="pointer-events-none absolute inset-0 h-full w-full"
       aria-label="Sheet change callouts"
     >
-      {sheet.highlights.map((h, i) => {
+      {visibleHighlights.map((h, i) => {
         const { stroke, fill } = highlightColor(h.status)
         const w = Math.max(4, h.max.x - h.min.x)
         const hh = Math.max(4, h.max.y - h.min.y)
-        const sw = Math.max(0.35, paper.x * 0.001)
-        const fs = Math.max(2.6, paper.x * 0.005)
-        const pillText = `${h.label} (${h.status})`
-        const pillW = Math.min(paper.x - h.min.x - 2, Math.max(26, pillText.length * fs * 0.64 + sw * 4))
+        const sw = Math.max(0.18, paper.x * 0.00055) * calloutScale
+        const fs = Math.max(1.7, paper.x * 0.0032) * calloutScale
+        const prefix = h.status === 'added' ? '+' : h.status === 'removed' ? '−' : '~'
+        const pillText = `${prefix} ${h.label}`
+        const padX = fs * 0.45
+        const pillH = fs * 1.45
+        const pillW = Math.min(paper.x - h.min.x - 1, Math.max(fs * 4, pillText.length * fs * 0.6 + padX * 2))
+        const pillY = Math.max(1, h.min.y - pillH - sw * 1.5)
         return (
           <g key={`${h.elementId}-${h.viewportId ?? i}`}>
             <rect
@@ -195,21 +212,24 @@ export function SheetDiffViewer({
               fill={fill}
               stroke={stroke}
               strokeWidth={sw}
-              strokeDasharray={`${sw * 3} ${sw * 1.8}`}
-              rx={sw}
+              strokeDasharray={`${sw * 3.5} ${sw * 2}`}
+              rx={sw * 1.2}
             />
             <rect
               x={h.min.x}
-              y={Math.max(1, h.min.y - fs * 1.65)}
+              y={pillY}
               width={pillW}
-              height={fs * 1.5}
-              fill={stroke}
-              rx={sw * 0.7}
+              height={pillH}
+              fill="#ffffff"
+              fillOpacity={0.92}
+              stroke={stroke}
+              strokeWidth={sw * 0.9}
+              rx={sw * 1.2}
             />
             <text
-              x={h.min.x + sw * 2}
-              y={Math.max(fs, h.min.y - fs * 0.5)}
-              fill="#ffffff"
+              x={h.min.x + padX}
+              y={pillY + pillH * 0.74}
+              fill={stroke}
               fontSize={fs}
               fontFamily="system-ui, -apple-system, sans-serif"
               fontWeight={600}
@@ -225,21 +245,22 @@ export function SheetDiffViewer({
   return (
     <div
       data-testid="sheet-diff-viewer"
-      className="pointer-events-auto absolute inset-0 z-20 flex flex-col bg-muted text-foreground"
+      style={{ right: rightInsetPx }}
+      className="pointer-events-auto absolute inset-y-0 left-0 z-20 flex flex-col bg-muted text-foreground"
     >
       {/* Top toolbar */}
-      <div className={`flex flex-wrap items-center justify-between gap-2 border-b border-border bg-background px-3 py-2 text-xs shadow-xs ${drawerReserveClass}`}>
-        <div className="flex min-w-0 items-center gap-2">
-          <Badge variant="secondary" className="font-mono">
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 border-b border-border bg-background px-3 py-2 text-xs shadow-xs">
+        <div className="flex min-w-0 max-w-full flex-1 items-center gap-2 overflow-hidden">
+          <Badge variant="secondary" className="shrink-0 font-mono">
             {sheet.number}
           </Badge>
-          <span className="truncate font-medium">{sheet.name}</span>
-          <span className="hidden text-muted-foreground sm:inline">
+          <span className="min-w-0 truncate font-medium">{sheet.name}</span>
+          <span className="hidden shrink-0 text-muted-foreground xl:inline">
             ({baseLabel} → {targetLabel})
           </span>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5">
           <div className="flex items-center gap-1" role="group" aria-label="Sheet comparison mode">
             {MODES.map((m) => (
               <Button
@@ -287,7 +308,7 @@ export function SheetDiffViewer({
             data-testid="sheet-diff-callouts"
           >
             <Eye className="mr-1 size-3" aria-hidden />
-            Callouts ({sheet.highlights.length})
+            Callouts ({visibleHighlights.length})
           </Button>
 
           <div className="flex items-center gap-1 border-l border-border pl-1.5">
@@ -334,7 +355,7 @@ export function SheetDiffViewer({
       </div>
 
       {/* Color legend & swipe control */}
-      <div className={`flex flex-wrap items-center justify-between gap-2 border-b border-border bg-background/85 px-3 py-1 text-[11px] text-muted-foreground ${drawerReserveClass}`}>
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-background/85 px-3 py-1 text-[11px] text-muted-foreground">
         <div className="flex flex-wrap items-center gap-3">
           <span className="inline-flex items-center gap-1">
             <span className="inline-block size-2.5 rounded-xs bg-zinc-400" /> Unchanged (halftone)
@@ -365,8 +386,8 @@ export function SheetDiffViewer({
         ) : null}
       </div>
 
-      {/* Main interactive stage — exact unobstructed width beside the drawer, driven by useDrawingZoom */}
-      <div className={`relative flex min-h-0 flex-1 ${drawerReserveClass}`}>
+      {/* Main interactive stage — stops flush at the docked `]` rail via rightInsetPx, driven by useDrawingZoom */}
+      <div className="relative flex min-h-0 flex-1">
         <div
           ref={viewportRef}
           className="relative h-full w-full cursor-grab overflow-hidden active:cursor-grabbing select-none touch-none"

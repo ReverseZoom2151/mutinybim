@@ -771,8 +771,15 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   const drawingSection = verticalViewTool !== null && planOpen
   /** A 3D camera (the free model, a 3D view or a section's live model) fills the canvas. */
   const live3dOpen = open.kind !== 'hub' && !showDrawing && !planOpen && !(open.kind === 'model' && open.mode === 'plan')
+  const authorityModelId = config?.authority?.modelId ?? null
+  const [reviewPanel, setReviewPanel] = useState<'none' | 'branch_diff' | 'proposals'>('none')
+  const [reviewRailExpandNonce, setReviewRailExpandNonce] = useState(0)
+  const [sheetDiffHost, setSheetDiffHost] = useState<HTMLDivElement | null>(null)
+  const [knownBranches, setKnownBranches] = useState<readonly BranchRef[]>([])
+  const proposalQueue = useAgentProposalQueue(authorityModelId)
+  const reviewRailActive = !redlineReview && (reviewPanel === 'branch_diff' || (reviewPanel === 'proposals' && proposalQueue.available))
   const canShowRunMeasure = live3dOpen && !scheduleGridOpen
-  const propertiesOpen = selection !== null || (!showDrawing && openView !== null) || (canShowRunMeasure && runEndPins !== null)
+  const propertiesOpen = reviewRailActive || selection !== null || (!showDrawing && openView !== null) || (canShowRunMeasure && runEndPins !== null)
   const livePlanOpen = !showDrawing && (planOpen || (open.kind === 'model' && open.mode === 'plan'))
   // A saved 3D view keeps its projection; the free model and sections use this tab's choice.
   const viewItemKey = open.kind === 'model' || open.kind === 'hub' ? null : `${open.kind}:${open.id}`
@@ -1003,10 +1010,6 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   // Branches, versions, responsibilities, merges and change orders (round 8b) ride the same model socket.
   const syncChannel = sessionChrome.channel
   const socketLive = connection === 'live' || connection === 'degraded'
-  const authorityModelId = config?.authority?.modelId ?? null
-  const [reviewPanel, setReviewPanel] = useState<'none' | 'branch_diff' | 'proposals'>('none')
-  const [knownBranches, setKnownBranches] = useState<readonly BranchRef[]>([])
-  const proposalQueue = useAgentProposalQueue(authorityModelId)
   const readConfirmedHead = useCallback((channel: BranchChannel) => {
     const session = sessionRef.current
     return session?.syncChannel() === channel ? session.confirmedModel() : null
@@ -3800,7 +3803,13 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                   <Button
                     size="sm"
                     variant={reviewPanel === 'branch_diff' ? 'secondary' : 'outline'}
-                    onClick={() => setReviewPanel((cur) => (cur === 'branch_diff' ? 'none' : 'branch_diff'))}
+                    onClick={() => {
+                      setReviewPanel((cur) => {
+                        const next = cur === 'branch_diff' ? 'none' : 'branch_diff'
+                        if (next !== 'none') setReviewRailExpandNonce((n) => n + 1)
+                        return next
+                      })
+                    }}
                     data-testid="visual-branch-diff-toggle"
                   >
                     <GitCompare className="mr-1 size-3.5" aria-hidden />
@@ -3810,7 +3819,13 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                     <Button
                       size="sm"
                       variant={reviewPanel === 'proposals' ? 'secondary' : 'outline'}
-                      onClick={() => setReviewPanel((cur) => (cur === 'proposals' ? 'none' : 'proposals'))}
+                      onClick={() => {
+                        setReviewPanel((cur) => {
+                          const next = cur === 'proposals' ? 'none' : 'proposals'
+                          if (next !== 'none') setReviewRailExpandNonce((n) => n + 1)
+                          return next
+                        })
+                      }}
                       data-testid="agent-proposal-queue-toggle"
                     >
                       <Inbox className="mr-1 size-3.5" aria-hidden />
@@ -4141,56 +4156,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
               )}
             </ModelFromStore>
           )}
-          {!redlineReview && reviewPanel === 'branch_diff' && (
-            <ModelFromStore store={modelStore}>
-              {(shown) => (
-                <VisualBranchDiff
-                  channel={syncChannel}
-                  connected={socketLive}
-                  model={shown}
-                  currentBranch={syncChannel?.branch() ?? null}
-                  branches={knownBranches}
-                  viewer={viewer}
-                  open
-                  onOpenChange={(isOpen) => {
-                    if (!isOpen) setReviewPanel('none')
-                  }}
-                  onShowInModel={(ids, label) => {
-                    openItem({ kind: 'model', mode: '3d' })
-                    focusElementsIn3d(ids, label)
-                  }}
-                  onOpenSheet={(sheetId) => {
-                    setReviewPanel('none')
-                    openItem({ kind: 'sheet', id: sheetId }, 'drawing', false)
-                  }}
-                />
-              )}
-            </ModelFromStore>
-          )}
-          {!redlineReview && reviewPanel === 'proposals' && proposalQueue.available && (
-            <ModelFromStore store={modelStore}>
-              {(shown) => (
-                <AgentProposalQueueDrawer
-                  queue={proposalQueue}
-                  model={shown}
-                  viewer={viewer}
-                  selectedIds={selectedIds}
-                  open
-                  onOpenChange={(isOpen) => {
-                    if (!isOpen) setReviewPanel('none')
-                  }}
-                  onShowInModel={(ids, label) => {
-                    openItem({ kind: 'model', mode: '3d' })
-                    focusElementsIn3d(ids, label)
-                  }}
-                  onOpenSheet={(sheetId) => {
-                    setReviewPanel('none')
-                    openItem({ kind: 'sheet', id: sheetId }, 'drawing', false)
-                  }}
-                />
-              )}
-            </ModelFromStore>
-          )}
+          <div ref={setSheetDiffHost} className="pointer-events-none absolute inset-0 z-20" />
           {focusIsolation && live3dOpen && (
             <div
               className="pointer-events-none absolute inset-x-3 top-3 z-20 flex justify-center"
@@ -4720,19 +4686,83 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
           )}
           {workflows.overlays}
           {propertiesOpen && (
-            // Opaque over a drawing or a schedule pane: what sits underneath must not show through.
+            // Opaque over a drawing, schedule pane, or docked review panel: what sits underneath must not show through.
             <ResizableSideRail
               ref={propertiesRef}
               side="right"
               surface={PROPERTIES_SURFACE}
-              title="Properties"
+              title={
+                !redlineReview && reviewPanel === 'branch_diff'
+                  ? 'Compare branches'
+                  : !redlineReview && reviewPanel === 'proposals' && proposalQueue.available
+                    ? 'Agent review queue'
+                    : 'Properties'
+              }
               defaultWidthPx={PROPERTIES_DEFAULT_WIDTH_PX}
               shortcut={sidebarShortcuts?.right}
+              expandNonce={reviewRailExpandNonce}
+              keepMounted
               onWidthChange={setPropertiesWidth}
-              className={`absolute inset-y-0 right-0 border-l shadow-sm ${propertiesSurfaceClass(showDrawing, scheduleGridOpen)}`}
+              className={`absolute inset-y-0 right-0 z-30 border-l shadow-sm ${propertiesSurfaceClass(showDrawing, scheduleGridOpen || reviewRailActive)}`}
               bodyClassName="gap-3 p-3"
             >
-              {canShowRunMeasure && (runEndPins || (selection?.kind === 'authored' && selection.element.kind === 'run_segment')) && (
+              {!redlineReview && reviewPanel === 'branch_diff' ? (
+                <ModelFromStore store={modelStore}>
+                  {(shown) => (
+                    <VisualBranchDiff
+                      docked
+                      overlayHost={sheetDiffHost}
+                      rightInsetPx={besidePropertiesRight(propertiesOpen, propertiesWidth)}
+                      channel={syncChannel}
+                      connected={socketLive}
+                      model={shown}
+                      currentBranch={syncChannel?.branch() ?? null}
+                      branches={knownBranches}
+                      viewer={viewer}
+                      open
+                      onOpenChange={(isOpen) => {
+                        if (!isOpen) setReviewPanel('none')
+                      }}
+                      onShowInModel={(ids, label) => {
+                        openItem({ kind: 'model', mode: '3d' })
+                        focusElementsIn3d(ids, label)
+                      }}
+                      onOpenSheet={(sheetId) => {
+                        setReviewPanel('none')
+                        openItem({ kind: 'sheet', id: sheetId }, 'drawing', false)
+                      }}
+                    />
+                  )}
+                </ModelFromStore>
+              ) : !redlineReview && reviewPanel === 'proposals' && proposalQueue.available ? (
+                <ModelFromStore store={modelStore}>
+                  {(shown) => (
+                    <AgentProposalQueueDrawer
+                      docked
+                      overlayHost={sheetDiffHost}
+                      rightInsetPx={besidePropertiesRight(propertiesOpen, propertiesWidth)}
+                      queue={proposalQueue}
+                      model={shown}
+                      viewer={viewer}
+                      selectedIds={selectedIds}
+                      open
+                      onOpenChange={(isOpen) => {
+                        if (!isOpen) setReviewPanel('none')
+                      }}
+                      onShowInModel={(ids, label) => {
+                        openItem({ kind: 'model', mode: '3d' })
+                        focusElementsIn3d(ids, label)
+                      }}
+                      onOpenSheet={(sheetId) => {
+                        setReviewPanel('none')
+                        openItem({ kind: 'sheet', id: sheetId }, 'drawing', false)
+                      }}
+                    />
+                  )}
+                </ModelFromStore>
+              ) : (
+                <>
+                  {canShowRunMeasure && (runEndPins || (selection?.kind === 'authored' && selection.element.kind === 'run_segment')) && (
                 <RunEndMeasurement
                   savedStore={measureStore}
                   selectedRunId={selection?.kind === 'authored' && selection.element.kind === 'run_segment' ? selection.element.id : null}
@@ -4871,6 +4901,8 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                   />
                 )
               })()}
+                </>
+              )}
             </ResizableSideRail>
           )}
           {showStats && !showDrawing && <ViewerStatsReadout feed={statsFeed} />}

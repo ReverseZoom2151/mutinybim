@@ -240,7 +240,7 @@ export async function seedShowcaseProposals(queue: DevProposalQueue, mainModelId
         typeId: "showcase:dc-crah-unit@1",
         levelId: "L1",
         discipline: "mechanical",
-        position: { x: Math.round(156 * FT), y: Math.round(69 * FT) },
+        position: { x: Math.round(178 * FT), y: Math.round(69 * FT) },
         offsetMm: 0,
         rotationDeg: 0,
         mark: "CRAH-1B",
