@@ -36,6 +36,21 @@ export default defineScript({
   parameters: {},
   run(ctx) {
     ctx.report("Advisory PDF duplicate review", documents.reviewRegisteredPdfDuplicates(ctx, input));
+    const local = documents.prepareRegisteredPdfDuplicateDecision(ctx, input, {
+      scopeIds: ["finish-package-east", "finish-package-west"], outcome: "different_scopes",
+      reason: "The two scopes are listed separately in the reviewed package.",
+    });
+    ctx.report("Local scope decision", local);
+    // Save local.decision as JSON only after reviewing it. On a later read,
+    // supply new observations from both original PDF pages instead of trusting
+    // stored hashes or source names from the JSON.
+    if (local.kind === "recorded") {
+      const [a, b] = input.rows;
+      ctx.report("Recheck the retained scope decision", documents.reopenRegisteredPdfDuplicateDecision(ctx, local.decision, [
+        { underlayId: a.underlayId, digest: a.observedDigest, pageSize: a.observedPageSize },
+        { underlayId: b.underlayId, digest: b.observedDigest, pageSize: b.observedPageSize },
+      ]));
+    }
   },
 });
 ```

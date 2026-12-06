@@ -966,6 +966,20 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
     topics: ["PDF", "duplicate scope", "overlap", "count", "registered revisions"],
   },
   {
+    name: "documents.prepareRegisteredPdfDuplicateDecision",
+    summary: "Make a separate local JSON receipt for an explicit item scope decision on two accepted pinned PDF measurements. Different quantity kinds are not geometrically compared. Never changes quantities or approval.",
+    signature: "prepareRegisteredPdfDuplicateDecision(ctx: ScriptContext, input: RegisteredPdfDuplicateInput, disposition: RegisteredPdfDuplicateDisposition): RegisteredPdfDuplicateDecisionResult",
+    example: KIT_EXAMPLE_SOURCES["pdf-duplicate-review"]!,
+    topics: ["PDF", "duplicate scope", "receipt"],
+  },
+  {
+    name: "documents.reopenRegisteredPdfDuplicateDecision",
+    summary: "Match a retained local duplicate decision to the exact saved measurements and fresh observations of both original PDF pages. It is an advisory receipt, not a signature, approval or model write.",
+    signature: "reopenRegisteredPdfDuplicateDecision(ctx: ScriptContext, receipt: unknown, observations: RegisteredPdfDuplicateObservations): RegisteredPdfDuplicateDecisionResult",
+    example: KIT_EXAMPLE_SOURCES["pdf-duplicate-review"]!,
+    topics: ["PDF", "duplicate scope", "receipt"],
+  },
+  {
     name: "documents.recordCrossSourceReferenceArea",
     summary: "Combine accepted areas on two to twelve pinned PDF pages. Separate scope adds areas, while an aligned union requires two matching controls on a shared level and counts overlap only once. Neither changes model takeoff.",
     signature: "recordCrossSourceReferenceArea(ctx: ScriptContext, input: { measurementId?: string; label: string; mode: \"separate_scope\" | \"aligned_union\"; components: { underlayId: string; measurementId: string }[]; observedPages: { underlayId: string; digest: string; pageSize: { x: number; y: number } }[]; registration?: { toleranceMm: number; modelAnchors: [{ x: number; y: number }, { x: number; y: number }]; pages: { underlayId: string; points: [{ x: number; y: number }, { x: number; y: number }] }[] } }): string",

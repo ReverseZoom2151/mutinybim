@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-import { asElementId, freezeQuantityHandoff, quantityHandoff, reviewRegisteredPdfDuplicates,
-  type ModelState, type RegisteredPdfDuplicateInput } from "../src";
+import { mkdtempSync, readFileSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { asElementId, freezeQuantityHandoff, prepareRegisteredPdfDuplicateDecision, quantityHandoff, reviewRegisteredPdfDuplicates,
+  reopenRegisteredPdfDuplicateDecision, type ModelState, type RegisteredPdfDuplicateInput, type RegisteredPdfDuplicateObservations } from "../src";
 import { commit, threeOffices } from "./q7-fixtures";
 
 const p = (x: number, y: number) => ({ x, y });
@@ -92,4 +95,56 @@ test("flags a reversed shared length span across exact revisions, never a point 
     expect(reviewRegisteredPdfDuplicates(m, input("baseline", row))).toMatchObject({ status: "no_shared_geometry", evidence: null });
   }
   expect(freezeQuantityHandoff(quantityHandoff(m))).toBe(before);
+});
+
+function fresh(review: RegisteredPdfDuplicateInput): RegisteredPdfDuplicateObservations {
+  const [a, b] = review.rows;
+  const observe = (r: typeof a) => ({ underlayId: r.underlayId, digest: r.observedDigest, pageSize: r.observedPageSize });
+  return [observe(a), observe(b)];
+}
+
+test("saves and reopens separate scope for a coincident mark on a retained revision without altering amounts", () => {
+  const model = fixture(true), review = input("same-pick", "same-pick");
+  const totals = freezeQuantityHandoff(quantityHandoff(model)), before = JSON.stringify(model);
+  const scope = { outcome: "different_scopes", scopeIds: ["finish-east", "device-east"], reason: "Two item roles share this location." } as const;
+  const recorded = prepareRegisteredPdfDuplicateDecision(model, review, { ...scope, scopeIds: [...scope.scopeIds] });
+  expect(recorded).toMatchObject({ kind: "recorded", decision: { geometry: "possible_duplicate", disposition: scope } });
+  if (recorded.kind !== "recorded") throw new Error(recorded.reason);
+  const dir = mkdtempSync(join(tmpdir(), "pdf-scope-review-"));
+  const file = join(dir, "decision.json"), snapshot = join(dir, "model.json");
+  try {
+    writeFileSync(file, JSON.stringify(recorded.decision), { flag: "wx" });
+    writeFileSync(snapshot, before, { flag: "wx" });
+    const reopenedModel = JSON.parse(readFileSync(snapshot, "utf8")) as ModelState;
+    const receipt: unknown = JSON.parse(readFileSync(file, "utf8"));
+    expect(reopenRegisteredPdfDuplicateDecision(reopenedModel, receipt, fresh(review))).toEqual(recorded);
+    expect(freezeQuantityHandoff(quantityHandoff(reopenedModel))).toBe(totals);
+    const later = commit(reopenedModel, { type: "create_level", levelId: "unrelated", name: "Unrelated level", elevationMm: 3000 });
+    expect(reopenRegisteredPdfDuplicateDecision(later, receipt, fresh(review))).toEqual(recorded);
+    const replacement = fresh(review);
+    replacement[1] = { ...replacement[1], digest: "sha256:" + "7".repeat(64) };
+    expect(reopenRegisteredPdfDuplicateDecision(reopenedModel, receipt, replacement)).toMatchObject({ kind: "withheld", reason: expect.stringContaining("source") });
+    expect(reopenRegisteredPdfDuplicateDecision({ ...reopenedModel, modelId: "other-model" }, receipt, fresh(review))).toMatchObject({ kind: "withheld" });
+    expect(reopenRegisteredPdfDuplicateDecision(reopenedModel, { ...recorded.decision, disposition: { ...scope, reason: "Substituted rationale." } }, fresh(review))).toMatchObject({ kind: "withheld" });
+    const changed = commit(reopenedModel, { type: "review_reference_measurement", underlayId: "pdf-b", measurementId: "same-pick",
+      review: "accepted", observedDigest: digestB, note: "A new review of the same bytes." });
+    expect(reopenRegisteredPdfDuplicateDecision(changed, receipt, fresh(review))).toMatchObject({ kind: "withheld", reason: expect.stringContaining("measurement") });
+    expect(JSON.stringify(model)).toBe(before);
+  } finally { unlinkSync(file); unlinkSync(snapshot); rmdirSync(dir); }
+});
+
+test("supports separately declared kinds without comparing them and never resolves a misspelled item ID", () => {
+  const model = fixture(), mixed = input("baseline", "outline");
+  expect(prepareRegisteredPdfDuplicateDecision(model, mixed, {
+    scopeIds: ["edge", "filled"], outcome: "different_scopes", reason: "Line versus occupied area.",
+  })).toMatchObject({ kind: "recorded", decision: { geometry: "different_quantity_kinds" } });
+  expect(prepareRegisteredPdfDuplicateDecision(model, mixed, {
+    scopeIds: ["edge", "edge"], outcome: "same_scope", reason: "An invalid merger attempt.",
+  })).toMatchObject({ kind: "withheld", reason: expect.stringContaining("comparable") });
+  expect(prepareRegisteredPdfDuplicateDecision(model, input("same-pick", "same-pick"), {
+    scopeIds: ["insulation", "insulaton"], outcome: "same_scope", reason: "Similar spelling is not identity.",
+  })).toMatchObject({ kind: "withheld", reason: expect.stringContaining("scope IDs") });
+  expect(prepareRegisteredPdfDuplicateDecision(model, input("same-pick", "moved-pick"), {
+    scopeIds: ["insulation", "insulation"], outcome: "needs_review", reason: "An apparent revision move needs a human check.",
+  })).toMatchObject({ kind: "recorded", decision: { geometry: "no_shared_geometry", disposition: { outcome: "needs_review" } } });
 });

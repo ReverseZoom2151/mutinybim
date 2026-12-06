@@ -13,7 +13,7 @@ export * from "./kit-parts";
 export * from "./kit-routes";
 export * from "./kit-building";
 export * from "./kit-documents";
-export type { RegisteredPdfDuplicateInput, RegisteredPdfDuplicateReview } from "@permitzip/bim-kernel";
+export type { RegisteredPdfDuplicateInput, RegisteredPdfDuplicateReview, RegisteredPdfDuplicateDecision, RegisteredPdfDuplicateDecisionResult, RegisteredPdfDuplicateDisposition, RegisteredPdfDuplicateObservations } from "@permitzip/bim-kernel";
 export * from "./kit-markups";
 export * from "./kit-drafting";
 export * from "./kit-checks";
