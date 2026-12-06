@@ -13,6 +13,20 @@ function isLive(el: BimElement | null | undefined): el is BimElement {
   return el !== undefined && el !== null && !('deleted' in el && (el as { deleted?: boolean }).deleted === true)
 }
 
+export function applyElementOverrides(
+  baseModel: ModelState,
+  overrides: Readonly<Record<string, BimElement | null | undefined>>,
+  ids: readonly string[],
+): ModelState {
+  const nextElements: Record<string, BimElement> = { ...baseModel.elements }
+  for (const id of ids) {
+    const ov = overrides[id]
+    if (ov === null || ov === undefined) delete nextElements[id]
+    else nextElements[id] = ov
+  }
+  return { ...baseModel, elements: nextElements }
+}
+
 function solidsForElement(model: ModelState, id: string): readonly Solid[] {
   const el = model.elements[id]
   if (!isLive(el)) return []
@@ -29,18 +43,8 @@ export function buildDiffSolids(
   afterOverrides: Readonly<Record<string, BimElement | null | undefined>>,
   changedIds: readonly string[],
 ): DiffSolidsResult {
-  const beforeElements: Record<string, BimElement> = { ...baseModel.elements }
-  const afterElements: Record<string, BimElement> = { ...baseModel.elements }
-  for (const id of changedIds) {
-    const b = beforeOverrides[id]
-    if (b === null || b === undefined) delete beforeElements[id]
-    else beforeElements[id] = b
-    const a = afterOverrides[id]
-    if (a === null || a === undefined) delete afterElements[id]
-    else afterElements[id] = a
-  }
-  const beforeModel: ModelState = { ...baseModel, elements: beforeElements }
-  const afterModel: ModelState = { ...baseModel, elements: afterElements }
+  const beforeModel = applyElementOverrides(baseModel, beforeOverrides, changedIds)
+  const afterModel = applyElementOverrides(baseModel, afterOverrides, changedIds)
 
   const before: Solid[] = []
   const after: Solid[] = []

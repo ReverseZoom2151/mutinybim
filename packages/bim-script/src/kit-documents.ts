@@ -149,7 +149,9 @@ import {
   type UnifiedStorybookResult,
   type Validity,
   audienceWithheld as withheldFor,
+  findImpactedSheets as impactedSheetsForDiff,
   type AudienceWithheld,
+  type ImpactedSheet,
 } from "@permitzip/bim-kernel";
 export type { IssueVariantPlan, IssueVariantSelection, IssueVariantSheetSelection, IssueVariantViewSelection } from "@permitzip/bim-kernel";
 import { decisionTemplateFromDetermination, type DecisionTemplateItem } from "@permitzip/bim-library";
@@ -183,7 +185,7 @@ import {
   type FormatStandardNoteOptions,
 } from "./standard-notes";
 import { drafting, type DetailViewSpec } from "./kit-drafting";
-import { onWorking, onWorkingWithTouched, sliceOf } from "./working";
+import { onUneditedInput, onWorking, onWorkingWithTouched, sliceOf } from "./working";
 
 /**
  * `documents`: sheets, views and schedules, each one of the
@@ -4125,6 +4127,33 @@ export const documents = {
         ...(opts?.planeThickness !== undefined ? { planeThicknessMm: mm(opts.planeThickness, "Plane thickness") } : {}),
       };
       return checkUnderlayAlignment(model, target.id, kernelOpts);
+    });
+  },
+  /**
+   * Lists every drawing sheet impacted by the script's staged edits (or by a
+   * specific list of element ids), with paper-space highlight boxes (mm) for
+   * each affected viewport, schedule, or sheet note.
+   */
+  impactedSheets(ctx: ScriptContext, elementIds?: readonly string[]): readonly ImpactedSheet[] {
+    return onWorking(ctx, "documents.impactedSheets", (afterModel) => {
+      const beforeModel = onUneditedInput(ctx, "documents.impactedSheets", (m) => m) ?? afterModel;
+      if (elementIds && elementIds.length > 0) {
+        const synthetic = {
+          added: [],
+          modified: elementIds.map((id) => ({
+            id,
+            kind: (afterModel.elements[id] ?? beforeModel.elements[id])?.kind ?? "element",
+            label: id,
+            status: "modified" as const,
+            fields: [],
+          })),
+          removed: [],
+          counts: { added: 0, modified: elementIds.length, removed: 0, total: elementIds.length },
+          changedIds: [...elementIds],
+        };
+        return impactedSheetsForDiff(beforeModel, afterModel, synthetic);
+      }
+      return impactedSheetsForDiff(beforeModel, afterModel);
     });
   },
 };

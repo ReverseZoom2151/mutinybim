@@ -53,6 +53,7 @@ const SKIP_KEYS = new Set([
   "id",
   "version",
   "revision",
+  "authoredRev",
   "updatedAt",
   "createdAt",
   "privateNote",

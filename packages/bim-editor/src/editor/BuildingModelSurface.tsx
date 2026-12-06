@@ -4159,6 +4159,10 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                     openItem({ kind: 'model', mode: '3d' })
                     focusElementsIn3d(ids, label)
                   }}
+                  onOpenSheet={(sheetId) => {
+                    setReviewPanel('none')
+                    openItem({ kind: 'sheet', id: sheetId }, 'drawing', false)
+                  }}
                 />
               )}
             </ModelFromStore>
@@ -4178,6 +4182,10 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                   onShowInModel={(ids, label) => {
                     openItem({ kind: 'model', mode: '3d' })
                     focusElementsIn3d(ids, label)
+                  }}
+                  onOpenSheet={(sheetId) => {
+                    setReviewPanel('none')
+                    openItem({ kind: 'sheet', id: sheetId }, 'drawing', false)
                   }}
                 />
               )}
