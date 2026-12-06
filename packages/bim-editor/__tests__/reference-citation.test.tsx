@@ -115,6 +115,54 @@ it('keeps the original source and highlight if the placed pin cannot be verified
   expect(submit).not.toHaveBeenCalled()
 })
 
+it.each(['light', 'dark'] as const)('keeps independent zoom, placed focus, and cited marks in %s', async (colorScheme) => {
+  const third = { ...replacement, ref: 'third', name: 'Third plan.pdf', page: 4, sourceDigest: `sha256:${'c'.repeat(64)}` }
+  const submit = jest.fn(() => null)
+  const host = createLocalEditorHost({ authorityUrl: 'ws://localhost:3095/sync', underlays: port(async ({ fileId }) =>
+    jsonAnswer(info(fileId === 'historical' ? pinnedSource : fileId === 'third' ? third : replacement))) })
+  const fixture = (placed: DrawingUnderlay) => <MutinyThemeProvider colorScheme={colorScheme} data-testid="split-theme"><EditorHostProvider host={host}>
+    <ReferenceMeasurements projectId="demo" underlay={placed} submit={submit} editBlocked="Read only" />
+  </EditorHostProvider></MutinyThemeProvider>
+  const view = render(fixture(underlay))
+  expect(screen.getByTestId('split-theme').getAttribute('data-mutiny-scheme')).toBe(colorScheme)
+  fireEvent.click(screen.getByRole('button', { name: 'Open cited page' }))
+  const cited = await screen.findByRole('img', { name: 'Verified PDF page with the saved measurement highlighted' })
+  fireEvent.click(screen.getByRole('button', { name: 'Show full page' }))
+  fireEvent.change(screen.getByLabelText('Cited page zoom'), { target: { value: '2' } })
+  expect(cited.getAttribute('viewBox')).toBe('30 25 60 50')
+  fireEvent.click(screen.getByRole('button', { name: 'Show saved measurement marks' }))
+  expect(screen.getByRole('button', { name: 'Show saved measurement marks' }).getAttribute('aria-pressed')).toBe('false')
+  expect(screen.getByRole('img', { name: 'Verified cited PDF page with marks hidden' })).toBe(cited)
+  expect(cited.querySelector('polyline')).toBeNull()
+
+  fireEvent.click(screen.getByRole('button', { name: 'Split with placed page' }))
+  const placed = await screen.findByRole('img', { name: 'Verified placed PDF full page' })
+  fireEvent.change(screen.getByLabelText('Placed page zoom'), { target: { value: '4' } })
+  expect(placed.getAttribute('viewBox')).toBe('45 37.5 30 25')
+  fireEvent.change(screen.getByLabelText('Placed focus X'), { target: { value: '140' } })
+  fireEvent.change(screen.getByLabelText('Placed focus Y'), { target: { value: '80' } })
+  const focus = screen.getByRole<HTMLButtonElement>('button', { name: 'Focus placed point' })
+  expect(focus.disabled).toBe(true)
+  fireEvent.change(screen.getByLabelText('Placed focus X'), { target: { value: '95' } })
+  fireEvent.click(focus)
+  expect(placed.getAttribute('viewBox')).toBe('80 7.5 30 25')
+  expect(cited.getAttribute('viewBox')).toBe('30 25 60 50')
+
+  fireEvent.click(screen.getByRole('button', { name: 'Close split view' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Split with placed page' }))
+  const reopened = await screen.findByRole('img', { name: 'Verified placed PDF detail' })
+  expect(reopened.getAttribute('viewBox')).toBe('80 7.5 30 25')
+  expect(cited.querySelector('polyline')).toBeNull()
+  view.rerender(fixture({ ...underlay, source: third }))
+  expect(screen.getByRole('img', { name: 'Verified placed PDF detail' })).toBe(reopened)
+  fireEvent.click(screen.getByRole('button', { name: 'Close split view' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Split with placed page' }))
+  expect((await screen.findByRole('img', { name: 'Verified placed PDF full page' })).getAttribute('viewBox')).toBe('0 0 120 100')
+  expect(cited.getAttribute('viewBox')).toBe('30 25 60 50')
+  expect(cited.querySelector('polyline')).toBeNull()
+  expect(submit).not.toHaveBeenCalled()
+})
+
 it('holds the original split pin across an active placement change until the user reopens it', async () => {
   const third = { ...replacement, ref: 'third', name: 'Third plan.pdf', page: 4, sourceDigest: `sha256:${'c'.repeat(64)}` }
   const submit = jest.fn(() => null)
