@@ -536,3 +536,40 @@ export function parseCadFile(bytes: Uint8Array, opts: ReadCadOptions = {}): Read
     warnings,
   };
 }
+
+/** A single exact, top-level model-space LINE selected by its reviewed ASCII DXF handle. */
+export type CadOpeningMarker =
+  | { readonly state: "found"; readonly layer: string; readonly unit: CadUnit; readonly start: { readonly x: number; readonly y: number }; readonly end: { readonly x: number; readonly y: number } }
+  | { readonly state: "missing" | "ambiguous" | "unsupported" };
+
+/** No path lookup, drawing repair, block flattening or geometric matching. Any inability to prove the handle is explicit. */
+export function inspectCadOpeningMarker(bytes: Uint8Array, handle: string): CadOpeningMarker {
+  if (!/^[1-9A-F][0-9A-F]{0,12}$/u.test(handle) || !bytes.length || bytes.length > 8 * 1024 * 1024
+    || DxfReader.isBinaryStream(bytes) || detectFormat(bytes, {}) !== "dxf") return { state: "unsupported" };
+  const lines = new TextDecoder().decode(bytes).replace(/[\r\n]+$/u, "").split(/\r\n|\n|\r/u);
+  if (lines.length < 4 || lines.length % 2 !== 0 || lines.at(-2)?.trim() !== "0" || lines.at(-1)?.trim() !== "EOF") return { state: "unsupported" };
+  // Detect repeated handle definitions before a CAD reader can merge or discard a duplicate.
+  let definitions = 0;
+  for (let i = 0; i < lines.length; i += 2) {
+    if (lines[i]?.trim() === "5" && lines[i + 1]?.trim().toUpperCase().replace(/^0+/u, "") === handle) definitions++;
+    if (definitions > 1) return { state: "ambiguous" };
+  }
+  if (definitions !== 1) return { state: "missing" };
+  try {
+    const native = new DxfReader(bytes).read();
+    const entities = native.modelSpace?.entities;
+    const unit = unitsTypeToCadUnit(native.header?.insUnits);
+    if (!entities || !unit) return { state: "unsupported" };
+    const exact = [...entities].filter((el) => el.handle === Number.parseInt(handle, 16));
+    if (exact.length > 1) return { state: "ambiguous" };
+    const line = exact[0];
+    if (!(line instanceof Line)) return { state: "unsupported" };
+    const { startPoint: a, endPoint: b } = line;
+    const layer = line.layer?.name;
+    if (!layer || ![a.x, a.y, a.z, b.x, b.y, b.z].every(Number.isFinite)
+      || a.z !== 0 || b.z !== 0 || (a.x === b.x && a.y === b.y)) return { state: "unsupported" };
+    return { state: "found", layer, unit, start: { x: a.x, y: a.y }, end: { x: b.x, y: b.y } };
+  } catch {
+    return { state: "unsupported" };
+  }
+}

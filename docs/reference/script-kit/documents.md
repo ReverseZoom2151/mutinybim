@@ -2788,7 +2788,7 @@ export default defineScript({
 
 ## documents.recordOpeningReview
 
-Stages a proposed or accepted Storybook review of an existing opening. Pins its wall, level and any supplied drawing and related elements. Applying uses normal approval. No host cut or permit approval.
+Stages a proposed or accepted Storybook review of an existing opening. Pins its wall, level and any supplied drawing and related elements. With a retained drawing, sourcePairDigest can pin a manifest of two explicitly reviewed originals and their approved marker. Applying uses normal approval. No host cut or permit approval.
 
 ```ts
 recordOpeningReview(ctx: ScriptContext, spec: OpeningReviewSpec): string

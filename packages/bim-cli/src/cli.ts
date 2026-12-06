@@ -10,6 +10,7 @@ import { evaluateClashReport, KIT_EXAMPLES, kitExample } from "@permitzip/bim-sc
 import { renderSheetPdf } from "@permitzip/bim-sheets";
 import { queryElements, summarizeModel, validationIssues } from "@permitzip/bim-sync";
 import { DrawingArchiveError, reviewArchivedDrawingPairs } from "./drawing-archive";
+import { reviewArchivedOpeningRevision } from "./opening-revision-witness";
 import { ModelFileError, modelFileText, modelIdForPath, parseModelFile } from "./model-file";
 import { makeQuantityPackage, QuantityPackageError } from "./quantity-package";
 
@@ -63,6 +64,9 @@ export const USAGE = `usage: mutiny <command> [options]   (add --json to any com
     --retained-dxf <file.dxf> --retained-dxf-id <id> --retained-pdf <file.pdf> --retained-pdf-id <id>
     --current-dxf <file.dxf> --current-dxf-id <id> --current-pdf <file.pdf> --current-pdf-id <id>
                                                 reopen exact originals and pinned PDF pages without editing or copying any file
+  review opening-revision <retained.model.json> <current.model.json>
+    --retained-dxf <file.dxf> --current-dxf <file.dxf> --pair <file.json>
+                                                reopen a reviewed marker and read its named native quantity dependencies
   mcp <file> [mutinybim-mcp options: --http --port --approve --read-only --no-scripts --packs]
                                                 the tool server on this file; each saved change is written to it
   examples                                      the example scripts \`new --example\` and \`run\` take`;
@@ -310,8 +314,34 @@ async function cmdCheck(io: MutinyIo, p: Parsed, out: Out): Promise<number> {
   return ok ? 0 : 1;
 }
 
+async function cmdReviewOpeningRevision(io: MutinyIo, p: Parsed, out: Out): Promise<number> {
+  const [, retained, current] = p.positional;
+  if (!retained || !current || p.positional.length !== 3 || [...p.on].some((flag) => flag !== "json")) {
+    throw new UsageError("Choose two saved snapshots and the approved pair of DXFs.");
+  }
+  const flags = ["retained-dxf", "current-dxf", "pair"];
+  for (const flag of p.named.keys()) if (!flags.includes(flag)) throw new UsageError("--" + flag + " is not an opening revision option.");
+  for (const flag of flags) if (!p.named.get(flag)?.trim()) throw new UsageError("--" + flag + " is required for opening revision review.");
+  const read = async (label: string, file: string) => {
+    const bytes = await io.readFileIfExists(file);
+    if (!bytes) throw new Refusal("The selected " + label + " is unavailable.");
+    return bytes;
+  };
+  const [before, after, dxfA, dxfB, pair] = await Promise.all([
+    read("retained model", retained), read("current model", current), read("retained DXF", p.named.get("retained-dxf")!),
+    read("current DXF", p.named.get("current-dxf")!), read("reviewed manifest", p.named.get("pair")!),
+  ]);
+  const result = await reviewArchivedOpeningRevision({ modelPath: retained, modelBytes: before, dxf: dxfA }, { modelPath: current, modelBytes: after, dxf: dxfB }, pair);
+  const words = result.status === "unverified" ? "Opening revision is unverified: " + result.reason.replaceAll("_", " ")
+    : result.status === "marker_changed" ? "The reviewed DXF opening marker changed. The named native quantities need review and were not altered."
+    : "The reviewed DXF opening marker is unchanged. The named native quantities were not altered.";
+  out(result, words);
+  return result.status === "unverified" ? 1 : 0;
+}
+
 async function cmdReview(io: MutinyIo, p: Parsed, out: Out): Promise<number> {
   const [kind, retained, current] = p.positional;
+  if (kind === "opening-revision") return cmdReviewOpeningRevision(io, p, out);
   if (kind !== "drawings" || !retained || !current || p.positional.length !== 3 || [...p.on].some((flag) => flag !== "json")) {
     throw new UsageError("Use mutiny review drawings <retained.model.json> <current.model.json> with both original file pairs and underlay ids.");
   }
