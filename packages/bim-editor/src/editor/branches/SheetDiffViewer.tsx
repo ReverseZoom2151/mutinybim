@@ -22,6 +22,7 @@ import {
 } from 'lucide-react'
 import { Badge } from '../../ui/badge'
 import { Button } from '../../ui/button'
+import { useDrawingZoom } from '../views-sheets/drawing-zoom'
 
 export type SheetDiffMode = 'overlay' | 'swipe' | 'side-by-side' | 'before' | 'after'
 
@@ -32,22 +33,17 @@ export interface SheetDiffViewerProps {
   readonly baseLabel: string
   readonly targetLabel: string
   readonly focusElementId?: string | null
+  /** Horizontal reserve for the floating right-hand review drawer (defaults to 25.5rem). */
+  readonly drawerReserveClass?: string
   readonly onClose: () => void
   readonly onOpenSheet?: (sheetId: string) => void
 }
 
-function tintSvg(svg: string, strokeColor: string, fillColor: string): string {
-  // Retint ink strokes/fills for Bluebeam-style red/green sheet comparison while leaving paper white intact.
-  return svg
-    .replace(/stroke="#(?:000000|000|111111|1e293b|0f172a|222222|333333|444444|555555|666666|777777|888888|999999|374151|475569|64748b|18181b|27272a)"/gi, `stroke="${strokeColor}"`)
-    .replace(/fill="#(?:000000|000|111111|1e293b|0f172a|222222|333333|444444|555555|666666|374151|475569|18181b|27272a)"/gi, `fill="${fillColor}"`)
-}
-
-function parseViewBox(svg: string): { readonly w: number; readonly h: number } {
+function parseViewBox(svg: string): { readonly x: number; readonly y: number } {
   const m = /viewBox="[^"]*?\s+([\d.]+)\s+([\d.]+)"/.exec(svg)
-  const w = m ? Number(m[1]) : 914
-  const h = m ? Number(m[2]) : 610
-  return { w: Number.isFinite(w) && w > 0 ? w : 914, h: Number.isFinite(h) && h > 0 ? h : 610 }
+  const x = m ? Number(m[1]) : 914
+  const y = m ? Number(m[2]) : 610
+  return { x: Number.isFinite(x) && x > 0 ? x : 914, y: Number.isFinite(y) && y > 0 ? y : 610 }
 }
 
 function highlightColor(status: SheetImpactHighlight['status']): { stroke: string; fill: string } {
@@ -75,6 +71,8 @@ const MODES: readonly { readonly id: SheetDiffMode; readonly label: string }[] =
   { id: 'after', label: 'Target' },
 ]
 
+const SPREAD_GAP_MM = 24
+
 export function SheetDiffViewer({
   sheet,
   beforeModel,
@@ -82,35 +80,37 @@ export function SheetDiffViewer({
   baseLabel,
   targetLabel,
   focusElementId,
+  drawerReserveClass = 'pr-[25.5rem]',
   onClose,
   onOpenSheet,
 }: SheetDiffViewerProps) {
   const [mode, setMode] = useState<SheetDiffMode>('overlay')
   const [showCallouts, setShowCallouts] = useState(true)
   const [swipePct, setSwipePct] = useState(50)
-  const [zoom, setZoom] = useState(1)
-  const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 })
-  const draggingRef = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(null)
-  const stageRef = useRef<HTMLDivElement | null>(null)
+  const viewportRef = useRef<HTMLDivElement | null>(null)
+  const paperRef = useRef<HTMLDivElement | null>(null)
 
-  const { beforeSvg, afterSvg, beforeTinted, afterTinted, paper } = useMemo(() => {
+  const { beforeSvg, afterSvg, paper } = useMemo(() => {
     const bSvg = renderSheetSafe(beforeModel, sheet.sheetId)
     const aSvg = renderSheetSafe(afterModel, sheet.sheetId)
     const sample = aSvg ?? bSvg ?? ''
-    const dims = parseViewBox(sample)
     return {
       beforeSvg: bSvg,
       afterSvg: aSvg,
-      beforeTinted: bSvg ? tintSvg(bSvg, '#dc2626', '#dc2626') : null,
-      afterTinted: aSvg ? tintSvg(aSvg, '#15803d', '#15803d') : null,
-      paper: dims,
+      paper: parseViewBox(sample),
     }
   }, [beforeModel, afterModel, sheet.sheetId])
 
-  const fitPage = useCallback(() => {
-    setZoom(1)
-    setPan({ x: 0, y: 0 })
-  }, [])
+  // Side-by-side lays out two sheets across one virtual spread so the exact same
+  // useDrawingZoom primitive handles both single-sheet and side-by-side panning/zooming.
+  const spreadPaper = useMemo(
+    () => (mode === 'side-by-side' ? { x: paper.x * 2 + SPREAD_GAP_MM, y: paper.y } : paper),
+    [mode, paper],
+  )
+
+  // Shared sheet camera primitive (exact same trackpad/pinch/mouse-wheel/drag feel as normal sheets).
+  const zoomControl = useDrawingZoom(viewportRef, paperRef, spreadPaper)
+  const { fit, zoomToPaperBox } = zoomControl
 
   const zoomToHighlights = useCallback(
     (onlyElementId?: string | null) => {
@@ -119,64 +119,26 @@ export function SheetDiffViewer({
         : sheet.highlights
       const boxes = targetHighlights.length > 0 ? targetHighlights : sheet.highlights
       if (boxes.length === 0) {
-        fitPage()
+        fit()
         return
       }
       const minX = Math.min(...boxes.map((b) => b.min.x))
       const minY = Math.min(...boxes.map((b) => b.min.y))
       const maxX = Math.max(...boxes.map((b) => b.max.x))
       const maxY = Math.max(...boxes.map((b) => b.max.y))
-      const cx = (minX + maxX) / 2
-      const cy = (minY + maxY) / 2
-      const boxW = Math.max(40, maxX - minX + 60)
-      const boxH = Math.max(30, maxY - minY + 45)
-      const nextZoom = Math.max(1.25, Math.min(5, Math.min(paper.w / boxW, paper.h / boxH)))
-      const stage = stageRef.current
-      if (!stage) {
-        setZoom(nextZoom)
-        setPan({ x: 0, y: 0 })
-        return
-      }
-      const rect = stage.getBoundingClientRect()
-      const fitScale = Math.min((rect.width - 48) / paper.w, (rect.height - 48) / paper.h)
-      const dxPaper = paper.w / 2 - cx
-      const dyPaper = paper.h / 2 - cy
-      setZoom(nextZoom)
-      setPan({ x: dxPaper * fitScale * nextZoom, y: dyPaper * fitScale * nextZoom })
+      zoomToPaperBox({ min: { x: minX, y: minY }, max: { x: maxX, y: maxY } })
     },
-    [fitPage, paper.h, paper.w, sheet.highlights],
+    [fit, sheet.highlights, zoomToPaperBox],
   )
 
   useEffect(() => {
     if (focusElementId) zoomToHighlights(focusElementId)
-    else fitPage()
-  }, [focusElementId, sheet.sheetId, zoomToHighlights, fitPage])
-
-  const handleWheel = useCallback((e: React.WheelEvent<HTMLDivElement>) => {
-    e.preventDefault()
-    const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15
-    setZoom((z) => Math.max(0.5, Math.min(8, z * factor)))
-  }, [])
-
-  const handlePointerDown = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0) return
-    draggingRef.current = { startX: e.clientX, startY: e.clientY, origX: pan.x, origY: pan.y }
-    e.currentTarget.setPointerCapture(e.pointerId)
-  }, [pan.x, pan.y])
-
-  const handlePointerMove = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
-    const d = draggingRef.current
-    if (!d) return
-    setPan({ x: d.origX + (e.clientX - d.startX), y: d.origY + (e.clientY - d.startY) })
-  }, [])
-
-  const handlePointerUp = useCallback(() => {
-    draggingRef.current = null
-  }, [])
+    else fit()
+  }, [focusElementId, sheet.sheetId, zoomToHighlights, fit])
 
   const calloutOverlay = showCallouts && sheet.highlights.length > 0 ? (
     <svg
-      viewBox={`0 0 ${paper.w} ${paper.h}`}
+      viewBox={`0 0 ${paper.x} ${paper.y}`}
       className="pointer-events-none absolute inset-0 h-full w-full"
       aria-label="Sheet change callouts"
     >
@@ -184,10 +146,10 @@ export function SheetDiffViewer({
         const { stroke, fill } = highlightColor(h.status)
         const w = Math.max(4, h.max.x - h.min.x)
         const hh = Math.max(4, h.max.y - h.min.y)
-        const sw = Math.max(0.6, paper.w * 0.0016)
-        const fs = Math.max(3.2, paper.w * 0.0062)
+        const sw = Math.max(0.6, paper.x * 0.0016)
+        const fs = Math.max(3.2, paper.x * 0.0062)
         const pillText = `${h.label} (${h.status})`
-        const pillW = Math.min(paper.w - h.min.x - 2, Math.max(26, pillText.length * fs * 0.64 + sw * 4))
+        const pillW = Math.min(paper.x - h.min.x - 2, Math.max(26, pillText.length * fs * 0.64 + sw * 4))
         return (
           <g key={`${h.elementId}-${h.viewportId ?? i}`}>
             <rect
@@ -225,15 +187,41 @@ export function SheetDiffViewer({
     </svg>
   ) : null
 
-  const aspectRatio = `${paper.w} / ${paper.h}`
-
   return (
     <div
       data-testid="sheet-diff-viewer"
       className="pointer-events-auto absolute inset-0 z-20 flex flex-col bg-muted text-foreground"
     >
-      {/* Top toolbar — shifted right margin when drawer is open on the right */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-background px-3 py-2 pr-[25rem] text-xs shadow-xs">
+      {/* Universal color-matrix filters: tints ANY ink (black, gray, or colored MEP/discipline ink) to red/green while keeping white paper pure white */}
+      <svg className="pointer-events-none absolute size-0 overflow-hidden" aria-hidden>
+        <defs>
+          <filter id="mutiny-sheet-diff-red" colorInterpolationFilters="sRGB">
+            <feColorMatrix
+              type="matrix"
+              values="
+                0.04 0.08 0.02 0 0.86
+                0.26 0.50 0.09 0 0.15
+                0.26 0.50 0.09 0 0.15
+                0    0    0    1 0
+              "
+            />
+          </filter>
+          <filter id="mutiny-sheet-diff-green" colorInterpolationFilters="sRGB">
+            <feColorMatrix
+              type="matrix"
+              values="
+                0.27 0.54 0.11 0 0.08
+                0.15 0.29 0.06 0 0.50
+                0.23 0.45 0.08 0 0.24
+                0    0    0    1 0
+              "
+            />
+          </filter>
+        </defs>
+      </svg>
+
+      {/* Top toolbar */}
+      <div className={`flex flex-wrap items-center justify-between gap-2 border-b border-border bg-background px-3 py-2 text-xs shadow-xs ${drawerReserveClass}`}>
         <div className="flex min-w-0 items-center gap-2">
           <Badge variant="secondary" className="font-mono">
             {sheet.number}
@@ -256,7 +244,7 @@ export function SheetDiffViewer({
                 aria-pressed={mode === m.id}
                 onClick={() => {
                   setMode(m.id)
-                  if (m.id === 'side-by-side') fitPage()
+                  if (m.id === 'side-by-side') fit()
                 }}
                 data-testid={`sheet-diff-mode-${m.id}`}
               >
@@ -282,14 +270,16 @@ export function SheetDiffViewer({
           </Button>
 
           <div className="flex items-center gap-1 border-l border-border pl-1.5">
-            <Button type="button" size="sm" variant="outline" className="h-6 px-1.5" onClick={() => setZoom((z) => Math.max(0.5, z / 1.25))} aria-label="Zoom out">
+            <Button type="button" size="sm" variant="outline" className="h-6 px-1.5" onClick={zoomControl.zoomOut} aria-label="Zoom out">
               <ZoomOut className="size-3" />
             </Button>
-            <span className="min-w-10 text-center font-mono text-[11px]">{Math.round(zoom * 100)}%</span>
-            <Button type="button" size="sm" variant="outline" className="h-6 px-1.5" onClick={() => setZoom((z) => Math.min(8, z * 1.25))} aria-label="Zoom in">
+            <span className="min-w-10 text-center font-mono text-[11px]" data-testid="sheet-diff-zoom-pct">
+              {zoomControl.percent}%
+            </span>
+            <Button type="button" size="sm" variant="outline" className="h-6 px-1.5" onClick={zoomControl.zoomIn} aria-label="Zoom in">
               <ZoomIn className="size-3" />
             </Button>
-            <Button type="button" size="sm" variant="outline" className="h-6 px-2 text-xs" onClick={fitPage}>
+            <Button type="button" size="sm" variant="outline" className="h-6 px-2 text-xs" onClick={fit}>
               <Maximize2 className="mr-1 size-3" aria-hidden />
               Fit
             </Button>
@@ -323,7 +313,7 @@ export function SheetDiffViewer({
       </div>
 
       {/* Color legend & swipe control */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-background/85 px-3 py-1 pr-[25rem] text-[11px] text-muted-foreground">
+      <div className={`flex flex-wrap items-center justify-between gap-2 border-b border-border bg-background/85 px-3 py-1 text-[11px] text-muted-foreground ${drawerReserveClass}`}>
         <div className="flex flex-wrap items-center gap-3">
           {mode === 'overlay' ? (
             <>
@@ -359,109 +349,100 @@ export function SheetDiffViewer({
         ) : null}
       </div>
 
-      {/* Main interactive canvas stage (padded on right so drawer never covers the sheet center) */}
-      <div
-        ref={stageRef}
-        onWheel={handleWheel}
-        onPointerDown={handlePointerDown}
-        onPointerMove={handlePointerMove}
-        onPointerUp={handlePointerUp}
-        onPointerCancel={handlePointerUp}
-        className="relative flex min-h-0 flex-1 cursor-grab items-center justify-center overflow-hidden p-4 pr-[25.5rem] active:cursor-grabbing select-none"
-      >
-        {mode === 'side-by-side' ? (
-          <div
-            className="grid w-full max-w-full grid-cols-2 gap-4"
-            style={{ transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`, transformOrigin: 'center center' }}
-          >
-            <div className="flex flex-col gap-1">
-              <div className="text-center text-[11px] font-medium text-red-700">Base: {baseLabel}</div>
-              <div className="relative w-full overflow-hidden rounded-xs border border-border bg-white shadow-md" style={{ aspectRatio }}>
-                {beforeSvg ? (
-                  <div className="absolute inset-0 [&>svg]:h-full [&>svg]:w-full" dangerouslySetInnerHTML={{ __html: beforeSvg }} />
-                ) : (
-                  <div className="flex h-full items-center justify-center text-xs text-muted-foreground">Sheet did not exist in {baseLabel}</div>
-                )}
-                {calloutOverlay}
+      {/* Main interactive stage — exact unobstructed width beside the drawer, driven by useDrawingZoom */}
+      <div className={`relative flex min-h-0 flex-1 ${drawerReserveClass}`}>
+        <div
+          ref={viewportRef}
+          className="relative h-full w-full cursor-grab overflow-hidden active:cursor-grabbing select-none touch-none"
+          data-testid="sheet-diff-viewport"
+        >
+          <div ref={paperRef} style={zoomControl.paperStyle} className="will-change-transform">
+            {mode === 'side-by-side' ? (
+              <div className="grid h-full w-full grid-cols-2 gap-3">
+                <div className="relative h-full w-full overflow-hidden rounded-xs border border-border bg-white shadow-md">
+                  <div className="pointer-events-none absolute left-2 top-2 z-10 rounded bg-red-600/90 px-1.5 py-0.5 text-[10px] font-medium text-white shadow-xs">
+                    Base: {baseLabel}
+                  </div>
+                  {beforeSvg ? (
+                    <div className="absolute inset-0 [&>svg]:h-full [&>svg]:w-full" dangerouslySetInnerHTML={{ __html: beforeSvg }} />
+                  ) : (
+                    <div className="flex h-full items-center justify-center text-xs text-muted-foreground">Sheet did not exist in {baseLabel}</div>
+                  )}
+                  {calloutOverlay}
+                </div>
+                <div className="relative h-full w-full overflow-hidden rounded-xs border border-border bg-white shadow-md">
+                  <div className="pointer-events-none absolute left-2 top-2 z-10 rounded bg-green-700/90 px-1.5 py-0.5 text-[10px] font-medium text-white shadow-xs">
+                    Target: {targetLabel}
+                  </div>
+                  {afterSvg ? (
+                    <div className="absolute inset-0 [&>svg]:h-full [&>svg]:w-full" dangerouslySetInnerHTML={{ __html: afterSvg }} />
+                  ) : (
+                    <div className="flex h-full items-center justify-center text-xs text-muted-foreground">Sheet removed in {targetLabel}</div>
+                  )}
+                  {calloutOverlay}
+                </div>
               </div>
-            </div>
-            <div className="flex flex-col gap-1">
-              <div className="text-center text-[11px] font-medium text-green-700">Target: {targetLabel}</div>
-              <div className="relative w-full overflow-hidden rounded-xs border border-border bg-white shadow-md" style={{ aspectRatio }}>
-                {afterSvg ? (
-                  <div className="absolute inset-0 [&>svg]:h-full [&>svg]:w-full" dangerouslySetInnerHTML={{ __html: afterSvg }} />
-                ) : (
-                  <div className="flex h-full items-center justify-center text-xs text-muted-foreground">Sheet removed in {targetLabel}</div>
-                )}
-                {calloutOverlay}
-              </div>
-            </div>
-          </div>
-        ) : (
-          <div
-            className="relative max-h-full max-w-full overflow-hidden rounded-xs border border-border bg-white shadow-lg"
-            style={{
-              aspectRatio,
-              height: 'min(100%, 74vh)',
-              transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
-              transformOrigin: 'center center',
-            }}
-          >
-            {mode === 'overlay' ? (
-              <>
-                {beforeTinted ? (
-                  <div
-                    className="absolute inset-0 opacity-75 [&>svg]:h-full [&>svg]:w-full"
-                    dangerouslySetInnerHTML={{ __html: beforeTinted }}
-                  />
-                ) : null}
-                {afterTinted ? (
-                  <div
-                    className="absolute inset-0 opacity-80 mix-blend-multiply [&>svg]:h-full [&>svg]:w-full"
-                    dangerouslySetInnerHTML={{ __html: afterTinted }}
-                  />
-                ) : null}
-                {calloutOverlay}
-              </>
-            ) : mode === 'swipe' ? (
-              <>
-                {beforeSvg ? (
-                  <div className="absolute inset-0 [&>svg]:h-full [&>svg]:w-full" dangerouslySetInnerHTML={{ __html: beforeSvg }} />
-                ) : null}
-                {afterSvg ? (
-                  <div
-                    className="absolute inset-0 [&>svg]:h-full [&>svg]:w-full"
-                    style={{ clipPath: `inset(0 0 0 ${swipePct}%)` }}
-                    dangerouslySetInnerHTML={{ __html: afterSvg }}
-                  />
-                ) : null}
-                {calloutOverlay}
-                <div
-                  className="pointer-events-none absolute inset-y-0 w-0.5 bg-primary shadow-sm"
-                  style={{ left: `${swipePct}%` }}
-                />
-              </>
-            ) : mode === 'before' ? (
-              <>
-                {beforeSvg ? (
-                  <div className="absolute inset-0 [&>svg]:h-full [&>svg]:w-full" dangerouslySetInnerHTML={{ __html: beforeSvg }} />
-                ) : (
-                  <div className="flex h-full items-center justify-center text-xs text-muted-foreground">Sheet did not exist in {baseLabel}</div>
-                )}
-                {calloutOverlay}
-              </>
             ) : (
-              <>
-                {afterSvg ? (
-                  <div className="absolute inset-0 [&>svg]:h-full [&>svg]:w-full" dangerouslySetInnerHTML={{ __html: afterSvg }} />
+              <div className="relative h-full w-full overflow-hidden rounded-xs border border-border bg-white shadow-lg">
+                {mode === 'overlay' ? (
+                  <>
+                    {beforeSvg ? (
+                      <div
+                        className="absolute inset-0 [&>svg]:h-full [&>svg]:w-full"
+                        style={{ filter: 'url(#mutiny-sheet-diff-red)' }}
+                        dangerouslySetInnerHTML={{ __html: beforeSvg }}
+                      />
+                    ) : null}
+                    {afterSvg ? (
+                      <div
+                        className="absolute inset-0 mix-blend-multiply [&>svg]:h-full [&>svg]:w-full"
+                        style={{ filter: 'url(#mutiny-sheet-diff-green)' }}
+                        dangerouslySetInnerHTML={{ __html: afterSvg }}
+                      />
+                    ) : null}
+                    {calloutOverlay}
+                  </>
+                ) : mode === 'swipe' ? (
+                  <>
+                    {beforeSvg ? (
+                      <div className="absolute inset-0 [&>svg]:h-full [&>svg]:w-full" dangerouslySetInnerHTML={{ __html: beforeSvg }} />
+                    ) : null}
+                    {afterSvg ? (
+                      <div
+                        className="absolute inset-0 [&>svg]:h-full [&>svg]:w-full"
+                        style={{ clipPath: `inset(0 0 0 ${swipePct}%)` }}
+                        dangerouslySetInnerHTML={{ __html: afterSvg }}
+                      />
+                    ) : null}
+                    {calloutOverlay}
+                    <div
+                      className="pointer-events-none absolute inset-y-0 w-0.5 bg-primary shadow-sm"
+                      style={{ left: `${swipePct}%` }}
+                    />
+                  </>
+                ) : mode === 'before' ? (
+                  <>
+                    {beforeSvg ? (
+                      <div className="absolute inset-0 [&>svg]:h-full [&>svg]:w-full" dangerouslySetInnerHTML={{ __html: beforeSvg }} />
+                    ) : (
+                      <div className="flex h-full items-center justify-center text-xs text-muted-foreground">Sheet did not exist in {baseLabel}</div>
+                    )}
+                    {calloutOverlay}
+                  </>
                 ) : (
-                  <div className="flex h-full items-center justify-center text-xs text-muted-foreground">Sheet removed in {targetLabel}</div>
+                  <>
+                    {afterSvg ? (
+                      <div className="absolute inset-0 [&>svg]:h-full [&>svg]:w-full" dangerouslySetInnerHTML={{ __html: afterSvg }} />
+                    ) : (
+                      <div className="flex h-full items-center justify-center text-xs text-muted-foreground">Sheet removed in {targetLabel}</div>
+                    )}
+                    {calloutOverlay}
+                  </>
                 )}
-                {calloutOverlay}
-              </>
+              </div>
             )}
           </div>
-        )}
+        </div>
       </div>
     </div>
   )

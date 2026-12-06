@@ -40,6 +40,12 @@ export interface ModelDiffSummary {
   readonly removed: readonly ElementRecordDiff[];
   readonly counts: ModelDiffCounts;
   readonly changedIds: readonly string[];
+  /** True when `model.settings` (project metadata, units, catalogs) changed between snapshots. */
+  readonly settingsChanged?: boolean;
+  /** True when `model.connections` (duct/pipe/circuit graph edges) changed between snapshots. */
+  readonly connectionsChanged?: boolean;
+  /** Element IDs at the endpoints of any added or removed connections. */
+  readonly connectionEndpointIds?: readonly string[];
 }
 
 export interface CompareModelOptions {
@@ -187,7 +193,57 @@ export function compareModelSnapshots(
   };
 }
 
-/** Compares two complete `ModelState` snapshots fail-closed on private notes. */
+function connectionKey(c: unknown): string {
+  try {
+    return JSON.stringify(c);
+  } catch {
+    return String(c);
+  }
+}
+
+function connectionEndpoints(c: unknown): string[] {
+  if (!c || typeof c !== "object") return [];
+  const rec = c as Record<string, unknown>;
+  const out: string[] = [];
+  for (const side of [rec.from, rec.to, rec.a, rec.b]) {
+    if (typeof side === "string") out.push(side);
+    else if (side && typeof side === "object") {
+      const id = (side as { elementId?: unknown; id?: unknown }).elementId ?? (side as { id?: unknown }).id;
+      if (typeof id === "string") out.push(id);
+    }
+  }
+  for (const key of ["fromId", "toId", "sourceId", "targetId", "elementId"]) {
+    if (typeof rec[key] === "string") out.push(rec[key] as string);
+  }
+  return out;
+}
+
+/** Compares two complete `ModelState` snapshots fail-closed on private notes (elements, connections, and settings). */
 export function compareModels(before: ModelState, after: ModelState, options?: CompareModelOptions): ModelDiffSummary {
-  return compareModelSnapshots(before.elements, after.elements, options);
+  const base = compareModelSnapshots(before.elements, after.elements, options);
+  const settingsChanged = JSON.stringify(before.settings) !== JSON.stringify(after.settings);
+  const bConns = before.connections ?? [];
+  const aConns = after.connections ?? [];
+  const bSet = new Set(bConns.map(connectionKey));
+  const aSet = new Set(aConns.map(connectionKey));
+  const endpointSet = new Set<string>();
+  let connectionsChanged = false;
+  for (const c of bConns) {
+    if (!aSet.has(connectionKey(c))) {
+      connectionsChanged = true;
+      for (const ep of connectionEndpoints(c)) endpointSet.add(ep);
+    }
+  }
+  for (const c of aConns) {
+    if (!bSet.has(connectionKey(c))) {
+      connectionsChanged = true;
+      for (const ep of connectionEndpoints(c)) endpointSet.add(ep);
+    }
+  }
+  if (!settingsChanged && !connectionsChanged) return base;
+  return {
+    ...base,
+    ...(settingsChanged ? { settingsChanged: true } : {}),
+    ...(connectionsChanged ? { connectionsChanged: true, connectionEndpointIds: [...endpointSet].sort() } : {}),
+  };
 }

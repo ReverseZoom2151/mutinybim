@@ -240,6 +240,7 @@ export function AgentProposalQueueDrawer({
           baseLabel={`Current (Rev ${active.currentRevision})`}
           targetLabel={`Proposal (${active.agent})`}
           focusElementId={focusElementId}
+          drawerReserveClass="pr-[27.5rem]"
           onClose={() => {
             setActiveSheetId(null)
             setFocusElementId(null)

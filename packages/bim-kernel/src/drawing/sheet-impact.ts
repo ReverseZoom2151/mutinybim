@@ -1,11 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 /**
- * Sheet impact analysis bedrock.
+ * Sheet impact & sheet-scene diff bedrock.
  *
  * Given two model snapshots (`beforeModel` and `afterModel`) and an optional
- * `ModelDiffSummary`, determines which drawing sheets are affected by the
- * changes and computes exact paper-space highlight rectangles (mm) for every
- * changed record, viewport element, annotation, and schedule on each sheet.
+ * `ModelDiffSummary`, determines every drawing sheet affected by the changes
+ * and computes exact paper-space highlight rectangles (mm) for every changed
+ * record, viewport element, schedule row, diagram, legend/keynote block, plan
+ * note, detail item, connection, setting, and governance/spec reference.
+ *
+ * Built on kernel rendering primitives so it stays dynamically aligned as new
+ * element kinds, schedules, diagrams, and sheet widgets are added:
+ *  1. Direct sheet & sheet-owned items (notes, specs, markups, details, tags, legends, keynotes).
+ *  2. Unified `drawScheduleView` diff across ALL schedule types (v1, v2 list/form, panel, index).
+ *  3. Computed / diagram viewport diff (`buildViewScene`) for one-line, risers, air schematics, controls.
+ *  4. Spatial & view-owned items (notes, details, dimensions, callouts) in every graphical view type.
+ *  5. Generic recursive indirect link propagation (`part_type` -> instances, specs/RFIs/determinations -> targets, connections -> endpoints).
+ *  6. Universal `diffSheetScenes` primitive-diff safety net for settings, connections, or any unmapped/future kind.
  *
  * Shared across the editor's Visual Branch Diff, Agent Proposal Review Queue,
  * and `@permitzip/bim-script` (`documents.impactedSheets`).
@@ -18,11 +28,14 @@ import type { DrawingItem } from "../documents";
 import { levelOf } from "../fields/providers/level-room";
 import { compareModels, type ElementDiffStatus, type ModelDiffSummary } from "../graph/model-diff";
 import { viewLevelNames } from "../levels";
-import { evaluateSchedule } from "../schedules/schedule";
+import { drawScheduleView } from "../schedules/view";
 import { DEFAULT_PARTITION, type BimElement, type ModelState, type Sheet, type Vec2, type ViewElement } from "../types";
 import { viewMapping } from "../view-mapping/mapping";
 import { elementsAabb } from "../view3d";
-import { frameForViewport, modelToPaper, sheetViewports, visiblePlanParts, type ViewFrame } from "./views";
+import { renderKeynotesBlockPrimitives } from "./keynote-block";
+import { renderLegendBlockPrimitives } from "./legend-block";
+import type { Primitive } from "./sheet";
+import { buildSheetSceneFor, buildViewScene, frameForViewport, modelToPaper, sheetViewports, visiblePlanParts, type ViewFrame } from "./views";
 
 export interface SheetPaperRect {
   readonly min: Vec2;
@@ -48,6 +61,12 @@ export interface ImpactedSheet {
   readonly highlights: readonly SheetImpactHighlight[];
 }
 
+export interface SheetSceneDiffResult {
+  readonly changed: boolean;
+  readonly changedPrimitiveCount: number;
+  readonly box: SheetPaperRect | null;
+}
+
 function isLive(el: BimElement | null | undefined): el is BimElement {
   return el !== undefined && el !== null && !("deleted" in el && (el as { deleted?: boolean }).deleted === true);
 }
@@ -71,7 +90,118 @@ function unionBoxes(boxes: readonly SheetPaperRect[]): SheetPaperRect | null {
 }
 
 function drawnItemBox(item: DrawingItem, toPaper: (p: Vec2) => Vec2): SheetPaperRect | null {
-  return detailItemBounds(item, toPaper) ?? unionBoxes(item.points.map((p) => toPaper(p)).map((p) => ({ min: p, max: p })));
+  const base = detailItemBounds(item, toPaper) ?? unionBoxes(item.points.map((p) => toPaper(p)).map((p) => ({ min: p, max: p })));
+  if (base && item.note) {
+    const noteRec = item.note as unknown as { width?: number; widthMm?: number; paragraphs?: readonly unknown[] };
+    const w = typeof noteRec.widthMm === "number" ? noteRec.widthMm : typeof noteRec.width === "number" ? noteRec.width : 80;
+    const lines = Math.max(1, noteRec.paragraphs?.length ?? 1);
+    const h = Math.max(12, lines * ((item.textSize ?? 3.5) * 1.6));
+    return {
+      min: base.min,
+      max: { x: Math.max(base.max.x, base.min.x + w), y: Math.max(base.max.y, base.min.y + h) },
+    };
+  }
+  return base;
+}
+
+function primitiveBounds(p: Primitive): SheetPaperRect | null {
+  switch (p.kind) {
+    case "line":
+      return {
+        min: { x: Math.min(p.a.x, p.b.x), y: Math.min(p.a.y, p.b.y) },
+        max: { x: Math.max(p.a.x, p.b.x), y: Math.max(p.a.y, p.b.y) },
+      };
+    case "rect":
+      return { min: p.at, max: { x: p.at.x + p.size.x, y: p.at.y + p.size.y } };
+    case "circle":
+      return { min: { x: p.at.x - p.r, y: p.at.y - p.r }, max: { x: p.at.x + p.r, y: p.at.y + p.r } };
+    case "fill":
+    case "stroke":
+      return unionBoxes(p.points.map((pt) => ({ min: pt, max: pt })));
+    case "text": {
+      const approxW = Math.max(p.size, p.text.length * p.size * 0.58);
+      const x0 = p.anchor === "middle" ? p.at.x - approxW / 2 : p.anchor === "end" ? p.at.x - approxW : p.at.x;
+      return { min: { x: x0, y: p.at.y - p.size }, max: { x: x0 + approxW, y: p.at.y + p.size * 0.35 } };
+    }
+    default:
+      return null;
+  }
+}
+
+function primitiveKey(p: Primitive): string {
+  switch (p.kind) {
+    case "line":
+      return `L:${p.a.x.toFixed(2)},${p.a.y.toFixed(2)},${p.b.x.toFixed(2)},${p.b.y.toFixed(2)},${p.pen}`;
+    case "rect":
+      return `R:${p.at.x.toFixed(2)},${p.at.y.toFixed(2)},${p.size.x.toFixed(2)},${p.size.y.toFixed(2)}`;
+    case "circle":
+      return `C:${p.at.x.toFixed(2)},${p.at.y.toFixed(2)},${p.r.toFixed(2)}`;
+    case "text":
+      return `T:${p.at.x.toFixed(2)},${p.at.y.toFixed(2)},${p.size.toFixed(2)},${p.text}`;
+    case "fill":
+      return `F:${p.points.length}:${p.grey.toFixed(2)}:${p.points[0]?.x.toFixed(1) ?? 0},${p.points[0]?.y.toFixed(1) ?? 0}`;
+    case "stroke":
+      return `S:${p.points.length}:${p.widthMm.toFixed(2)}:${p.points[0]?.x.toFixed(1) ?? 0},${p.points[0]?.y.toFixed(1) ?? 0}`;
+    default:
+      return JSON.stringify(p);
+  }
+}
+
+function diffPrimitiveLists(
+  before: readonly Primitive[],
+  after: readonly Primitive[],
+): { readonly changed: boolean; readonly box: SheetPaperRect | null; readonly changedCount: number } {
+  const beforeCounts = new Map<string, number>();
+  for (const p of before) {
+    const k = primitiveKey(p);
+    beforeCounts.set(k, (beforeCounts.get(k) ?? 0) + 1);
+  }
+  const afterCounts = new Map<string, number>();
+  for (const p of after) {
+    const k = primitiveKey(p);
+    afterCounts.set(k, (afterCounts.get(k) ?? 0) + 1);
+  }
+
+  let changedCount = 0;
+  const diffBoxes: SheetPaperRect[] = [];
+  for (const p of after) {
+    const k = primitiveKey(p);
+    if ((afterCounts.get(k) ?? 0) !== (beforeCounts.get(k) ?? 0)) {
+      changedCount++;
+      const b = primitiveBounds(p);
+      if (b) diffBoxes.push(b);
+    }
+  }
+  for (const p of before) {
+    const k = primitiveKey(p);
+    if ((beforeCounts.get(k) ?? 0) !== (afterCounts.get(k) ?? 0)) {
+      changedCount++;
+      const b = primitiveBounds(p);
+      if (b) diffBoxes.push(b);
+    }
+  }
+  if (changedCount === 0) return { changed: false, box: null, changedCount: 0 };
+  const merged = unionBoxes(diffBoxes);
+  return {
+    changed: true,
+    changedCount,
+    box: merged
+      ? { min: { x: merged.min.x - 2, y: merged.min.y - 2 }, max: { x: merged.max.x + 2, y: merged.max.y + 2 } }
+      : null,
+  };
+}
+
+/**
+ * Reusable kernel primitive: compares the rendered `SheetScene` primitives of a
+ * single sheet between `beforeModel` and `afterModel`, returning whether any
+ * drawn line, fill, text, schedule cell, diagram node, or title-block field
+ * changed along with the tight paper-space bounding box (mm) of the change.
+ */
+export function diffSheetScenes(beforeModel: ModelState, afterModel: ModelState, sheetId: string): SheetSceneDiffResult {
+  const beforeScene = buildSheetSceneFor(beforeModel, sheetId, { projectName: "", includeMarkups: true, includeResolvedMarkups: false });
+  const afterScene = buildSheetSceneFor(afterModel, sheetId, { projectName: "", includeMarkups: true, includeResolvedMarkups: false });
+  const res = diffPrimitiveLists(beforeScene.primitives, afterScene.primitives);
+  return { changed: res.changed, changedPrimitiveCount: res.changedCount, box: res.box };
 }
 
 function elementDiscipline(el: BimElement): string | null {
@@ -87,6 +217,77 @@ function elementLevelName(model: ModelState, el: BimElement): string | null {
   return lvl?.name ?? null;
 }
 
+const REF_SINGLE_KEYS = new Set(["id", "elementId", "sheetId", "viewId", "panelId", "circuitId", "hostId", "targetId", "subjectId"]);
+const REF_LIST_KEYS = new Set(["elementIds", "sheetIds", "viewIds", "memberIds", "spaceIds", "drawingBasisIds"]);
+
+/**
+ * Generically expands changed record ids to any directly referenced target ids
+ * across nested payloads (determinations, RFIs, specs, circuits, panels, links,
+ * and `part_type` -> placed instances) without maintaining a hardcoded kind list.
+ */
+function expandLinkedIds(
+  beforeModel: ModelState,
+  afterModel: ModelState,
+  directChangedIds: readonly string[],
+): { readonly expandedIds: readonly string[]; readonly linkSourceById: ReadonlyMap<string, string> } {
+  const expanded = new Set<string>(directChangedIds);
+  const linkSourceById = new Map<string, string>();
+  const changedPartTypeIds = new Set<string>();
+
+  const addRef = (target: unknown, sourceId: string) => {
+    if (typeof target !== "string" || !target.trim() || expanded.has(target)) return;
+    if (beforeModel.elements[target] || afterModel.elements[target]) {
+      expanded.add(target);
+      linkSourceById.set(target, sourceId);
+    }
+  };
+
+  const scanObj = (obj: unknown, sourceId: string, depth: number) => {
+    if (!obj || typeof obj !== "object" || depth > 3) return;
+    if (Array.isArray(obj)) {
+      for (const item of obj) scanObj(item, sourceId, depth + 1);
+      return;
+    }
+    const rec = obj as Record<string, unknown>;
+    for (const [k, v] of Object.entries(rec)) {
+      if (k === "privateNote" || k === "privateNotes" || k === "authoredRev" || k === "ownerId") continue;
+      if (REF_SINGLE_KEYS.has(k)) {
+        addRef(v, sourceId);
+      } else if (REF_LIST_KEYS.has(k) && Array.isArray(v)) {
+        for (const item of v) addRef(item, sourceId);
+      } else if (v && typeof v === "object") {
+        scanObj(v, sourceId, depth + 1);
+      }
+    }
+  };
+
+  for (const id of directChangedIds) {
+    for (const el of [beforeModel.elements[id], afterModel.elements[id]]) {
+      if (!isLive(el)) continue;
+      const rec = el as unknown as Record<string, unknown>;
+      if (el.kind === "part_type" && typeof rec.typeId === "string") {
+        changedPartTypeIds.add(rec.typeId);
+      }
+      scanObj(rec, id, 0);
+    }
+  }
+
+  if (changedPartTypeIds.size > 0) {
+    for (const model of [beforeModel, afterModel]) {
+      for (const el of Object.values(model.elements)) {
+        if (!isLive(el) || el.kind !== "part") continue;
+        const typeId = (el as unknown as { typeId?: string }).typeId;
+        if (typeId && changedPartTypeIds.has(typeId) && !expanded.has(el.id)) {
+          expanded.add(el.id);
+          linkSourceById.set(el.id, typeId);
+        }
+      }
+    }
+  }
+
+  return { expandedIds: [...expanded], linkSourceById };
+}
+
 function projectElementOntoViewport(
   model: ModelState,
   view: ViewElement,
@@ -96,6 +297,14 @@ function projectElementOntoViewport(
 ): SheetPaperRect | null {
   const el = model.elements[elementId];
   if (!isLive(el)) return null;
+
+  // 1. View-owned drafting / detail / plan-note / tag / dimension items (works on ALL view types incl. detail & drafting views)
+  const index = documentIndex(model);
+  const drawn = (index.itemsByOwner.get(view.id) ?? []).find((i) => i.id === elementId);
+  if (drawn && !drawn.deleted && drawn.points.length > 0) {
+    const box = drawnItemBox(drawn, (p) => modelToPaper(frame, p));
+    if (box) return { min: { x: box.min.x - 2, y: box.min.y - 2 }, max: { x: box.max.x + 2, y: box.max.y + 2 } };
+  }
 
   const viewLvls = viewLevelNames(model, view.props?.level);
   if (viewLvls && viewLvls.size > 0 && (view.viewType === "floor_plan" || view.viewType === "ceiling_plan")) {
@@ -111,13 +320,6 @@ function projectElementOntoViewport(
     if (viewDisc && elDisc && viewDisc !== "coordination" && viewDisc !== "general" && !disciplineCovers(viewDisc, elDisc)) {
       return null;
     }
-  }
-
-  const index = documentIndex(model);
-  const drawn = (index.itemsByOwner.get(view.id) ?? []).find((i) => i.id === elementId);
-  if (drawn && !drawn.deleted && drawn.points.length > 0) {
-    const box = drawnItemBox(drawn, (p) => modelToPaper(frame, p));
-    if (box) return { min: { x: box.min.x - 2, y: box.min.y - 2 }, max: { x: box.max.x + 2, y: box.max.y + 2 } };
   }
 
   let mapping: ReturnType<typeof viewMapping> | null = null;
@@ -148,36 +350,102 @@ function projectElementOntoViewport(
   };
 }
 
-function scheduleDiffChanged(beforeModel: ModelState, afterModel: ModelState, view: ViewElement): boolean {
-  const def = (view.props as { schedule?: Parameters<typeof evaluateSchedule>[1] } | undefined)?.schedule;
-  if (!def) return false;
+/** Checks ANY schedule viewport (v1, v2 list/form, form/panel, sheet index, 4D/5D) via `drawScheduleView`. */
+function scheduleViewportDiff(
+  beforeModel: ModelState,
+  afterModel: ModelState,
+  view: ViewElement,
+  topLeft: Vec2,
+): { readonly changed: boolean; readonly box: SheetPaperRect | null } {
+  if (!view.props?.schedule && !view.props?.scheduleV2 && !view.props?.formSchedule) {
+    return { changed: false, box: null };
+  }
   try {
-    const b = evaluateSchedule(beforeModel, def);
-    const a = evaluateSchedule(afterModel, def);
-    return JSON.stringify(b.rows) !== JSON.stringify(a.rows);
+    const bPrims: Primitive[] = [];
+    const aPrims: Primitive[] = [];
+    drawScheduleView(bPrims, beforeModel, view.props, topLeft);
+    drawScheduleView(aPrims, afterModel, view.props, topLeft);
+    return diffPrimitiveLists(bPrims, aPrims);
+  } catch {
+    return { changed: false, box: null };
+  }
+}
+
+/** Checks computed diagram viewports (one-line, risers, schematics, lighting controls) via `buildViewScene`. */
+function computedViewportDiff(beforeModel: ModelState, afterModel: ModelState, view: ViewElement): boolean {
+  const props = view.props as { diagram?: unknown } | undefined;
+  if (!props?.diagram) return false;
+  try {
+    const b = buildViewScene(beforeModel, view.id);
+    const a = buildViewScene(afterModel, view.id);
+    return diffPrimitiveLists(b.scene.primitives, a.scene.primitives).changed;
   } catch {
     return false;
   }
 }
 
+/** Checks dynamic sheet-level Legend and Keynote blocks for rendered content changes. */
+function dynamicBlockDiff(
+  beforeModel: ModelState,
+  afterModel: ModelState,
+  item: DrawingItem,
+): { readonly changed: boolean; readonly box: SheetPaperRect | null } {
+  const block = (item as unknown as { block?: { kind?: string; table?: unknown } }).block;
+  if (!block || (block.kind !== "legend" && block.kind !== "keynotes")) return { changed: false, box: null };
+  try {
+    const render = (model: ModelState): readonly Primitive[] =>
+      block.kind === "legend"
+        ? renderLegendBlockPrimitives(model, item, block.table as Parameters<typeof renderLegendBlockPrimitives>[2]).primitives
+        : renderKeynotesBlockPrimitives(model, item, block.table as Parameters<typeof renderKeynotesBlockPrimitives>[2]).primitives;
+    return diffPrimitiveLists(render(beforeModel), render(afterModel));
+  } catch {
+    return { changed: false, box: null };
+  }
+}
+
+export interface FindImpactedSheetsOptions {
+  /**
+   * When true, always runs full rendered `SheetScene` primitive comparison on
+   * sheets not already matched by fast geometric/schedule/link rules. Defaults
+   * to automatic (runs automatically when settings/connections changed or when
+   * any changed record has no geometric/schedule/link hit).
+   */
+  readonly verifyWithSceneDiff?: boolean;
+}
+
 /**
  * Finds all drawing sheets impacted by the difference between `beforeModel` and
  * `afterModel`, along with exact paper-space highlight boxes (mm) for changed
- * elements, schedule viewports, and sheet-owned annotations.
+ * elements, schedule rows, diagrams, legends, keynotes, plan notes, details, and annotations.
  */
 export function findImpactedSheets(
   beforeModel: ModelState,
   afterModel: ModelState,
   precomputedDiff?: ModelDiffSummary,
+  options?: FindImpactedSheetsOptions,
 ): readonly ImpactedSheet[] {
   const diff = precomputedDiff ?? compareModels(beforeModel, afterModel);
-  if (diff.changedIds.length === 0) return [];
+  const settingsChanged = diff.settingsChanged ?? JSON.stringify(beforeModel.settings) !== JSON.stringify(afterModel.settings);
+  const connectionsChanged = diff.connectionsChanged ?? false;
+  const baseChangedIds = [...new Set([...diff.changedIds, ...(diff.connectionEndpointIds ?? [])])];
+  if (baseChangedIds.length === 0 && !settingsChanged && !connectionsChanged) return [];
 
   const statusById = new Map<string, { status: ElementDiffStatus; label: string }>();
   for (const r of diff.added) statusById.set(r.id, { status: "added", label: r.label });
   for (const r of diff.modified) statusById.set(r.id, { status: "modified", label: r.label });
   for (const r of diff.removed) statusById.set(r.id, { status: "removed", label: r.label });
-  const changedSet = new Set(diff.changedIds);
+
+  const { expandedIds, linkSourceById } = expandLinkedIds(beforeModel, afterModel, baseChangedIds);
+  for (const id of expandedIds) {
+    if (!statusById.has(id)) {
+      const el = afterModel.elements[id] ?? beforeModel.elements[id];
+      const rec = el as unknown as { mark?: string; name?: string; number?: string } | undefined;
+      const label = rec?.mark || rec?.number || rec?.name || id;
+      statusById.set(id, { status: "modified", label });
+    }
+  }
+  const directChangedSet = new Set(baseChangedIds);
+  const changedSet = new Set(expandedIds);
 
   const sheetIds = new Set<string>();
   for (const el of Object.values(afterModel.elements)) {
@@ -190,6 +458,8 @@ export function findImpactedSheets(
   const beforeIdx = documentIndex(beforeModel);
   const afterIdx = documentIndex(afterModel);
   const impacted: (ImpactedSheet & { readonly sortOrder: number })[] = [];
+  const matchedSheetIds = new Set<string>();
+  const matchedDirectIds = new Set<string>();
 
   for (const sheetId of sheetIds) {
     const afterSheet =
@@ -213,37 +483,63 @@ export function findImpactedSheets(
         reasons.push(r);
       }
     };
+    const recordHit = (id: string) => {
+      hitElements.add(id);
+      matchedDirectIds.add(id);
+      const src = linkSourceById.get(id);
+      if (src) matchedDirectIds.add(src);
+    };
 
     // 1. Direct sheet record change
-    if (changedSet.has(sheetId)) {
-      hitElements.add(sheetId);
+    if (directChangedSet.has(sheetId)) {
+      recordHit(sheetId);
       const st = statusById.get(sheetId)?.status ?? "modified";
       addReason(st === "added" ? "New sheet added" : st === "removed" ? "Sheet removed" : "Sheet title block or properties changed");
     }
 
-    // 2. Direct sheet-owned drawing items (notes, markups, detail items, tags, dimensions)
+    // 2. Sheet-owned drawing items (notes, specs, markups, details, dimensions, tags, dynamic legend/keynote blocks)
+    const checkedBlocks = new Set<string>();
     for (const idx of [beforeIdx, afterIdx]) {
       const ownItems = [...(idx.itemsByOwner.get(sheetId) ?? []), ...(idx.markupsBySheet.get(sheetId) ?? [])];
       for (const item of ownItems) {
-        if (!changedSet.has(item.id)) continue;
-        const info = statusById.get(item.id);
-        if (!info) continue;
-        hitElements.add(item.id);
-        addReason(item.note ? `Sheet note ${info.status}` : `Sheet annotation "${info.label}" ${info.status}`);
-        const box = item.markup ? markupBounds(item) : drawnItemBox(item, (p) => p);
-        if (box && !highlights.some((h) => h.elementId === item.id && !h.viewportId)) {
-          highlights.push({
-            elementId: item.id,
-            status: info.status,
-            label: info.label,
-            min: { x: box.min.x - 3, y: box.min.y - 3 },
-            max: { x: box.max.x + 3, y: box.max.y + 3 },
-          });
+        if (changedSet.has(item.id)) {
+          const info = statusById.get(item.id);
+          if (info) {
+            recordHit(item.id);
+            addReason(item.note ? `Sheet note ${info.status}` : `Sheet item "${info.label}" ${info.status}`);
+            const box = item.markup ? markupBounds(item) : drawnItemBox(item, (p) => p);
+            if (box && !highlights.some((h) => h.elementId === item.id && !h.viewportId)) {
+              highlights.push({
+                elementId: item.id,
+                status: info.status,
+                label: info.label,
+                min: { x: box.min.x - 3, y: box.min.y - 3 },
+                max: { x: box.max.x + 3, y: box.max.y + 3 },
+              });
+            }
+          }
+        } else if (!checkedBlocks.has(item.id) && beforeSheet && afterSheet) {
+          checkedBlocks.add(item.id);
+          const bd = dynamicBlockDiff(beforeModel, afterModel, item);
+          if (bd.changed) {
+            recordHit(item.id);
+            const blockKind = (item as unknown as { block?: { kind?: string } }).block?.kind ?? "block";
+            addReason(`Dynamic ${blockKind} block updated`);
+            if (bd.box) {
+              highlights.push({
+                elementId: item.id,
+                status: "modified",
+                label: `${blockKind} updated`,
+                min: bd.box.min,
+                max: bd.box.max,
+              });
+            }
+          }
         }
       }
     }
 
-    // 3. Viewports & schedule viewports on the sheet
+    // 3. Viewports: ALL schedules, computed diagrams, and graphical views (plan, RCP, section, elevation, detail, drafting, 3d)
     const vpPairs = [
       ...(afterSheet ? sheetViewports(afterModel, afterSheet).map((p) => ({ ...p, model: afterModel })) : []),
       ...(beforeSheet ? sheetViewports(beforeModel, beforeSheet).map((p) => ({ ...p, model: beforeModel })) : []),
@@ -260,8 +556,9 @@ export function findImpactedSheets(
         max: { x: frame.center.x + frame.size.x / 2, y: frame.center.y + frame.size.y / 2 },
       };
 
-      if (changedSet.has(viewport.id) || changedSet.has(view.id)) {
-        hitElements.add(changedSet.has(view.id) ? view.id : viewport.id);
+      if (directChangedSet.has(viewport.id) || directChangedSet.has(view.id)) {
+        const hitId = directChangedSet.has(view.id) ? view.id : viewport.id;
+        recordHit(hitId);
         addReason(`Viewport "${view.name}" updated`);
         highlights.push({
           elementId: view.id,
@@ -274,11 +571,33 @@ export function findImpactedSheets(
       }
 
       if (view.viewType === "schedule") {
-        if (beforeSheet && afterSheet && scheduleDiffChanged(beforeModel, afterModel, view)) {
-          hitElements.add(view.id);
-          addReason(`Schedule "${view.name}" rows changed`);
+        if (beforeSheet && afterSheet) {
+          const sd = scheduleViewportDiff(beforeModel, afterModel, view, vpBox.min);
+          if (sd.changed) {
+            recordHit(view.id);
+            for (const id of baseChangedIds) matchedDirectIds.add(id);
+            addReason(`Schedule "${view.name}" updated`);
+            const box = sd.box ?? vpBox;
+            highlights.push({
+              elementId: baseChangedIds[0] ?? view.id,
+              status: "modified",
+              label: view.name,
+              min: box.min,
+              max: box.max,
+              viewportId: viewport.id,
+            });
+          }
+        }
+        continue;
+      }
+
+      if ((view.props as { diagram?: unknown } | undefined)?.diagram) {
+        if (beforeSheet && afterSheet && computedViewportDiff(beforeModel, afterModel, view)) {
+          recordHit(view.id);
+          for (const id of baseChangedIds) matchedDirectIds.add(id);
+          addReason(`Diagram "${view.name}" updated`);
           highlights.push({
-            elementId: diff.changedIds[0] ?? view.id,
+            elementId: baseChangedIds[0] ?? view.id,
             status: "modified",
             label: view.name,
             min: vpBox.min,
@@ -289,12 +608,11 @@ export function findImpactedSheets(
         continue;
       }
 
-      // Graphical viewport (plan, RCP, section, elevation, detail, 3d)
       const isPlan = view.viewType === "floor_plan" || view.viewType === "ceiling_plan";
       const beforePlanParts = isPlan && beforeSheet ? visiblePlanParts(beforeModel, view) : null;
       const afterPlanParts = isPlan && afterSheet ? visiblePlanParts(afterModel, view) : null;
       let vpMatchedCount = 0;
-      for (const id of diff.changedIds) {
+      for (const id of expandedIds) {
         const info = statusById.get(id);
         if (!info) continue;
         const projAfter = afterSheet ? projectElementOntoViewport(afterModel, view, frame, id, afterPlanParts) : null;
@@ -302,7 +620,7 @@ export function findImpactedSheets(
         const boxes = [projBefore, projAfter].filter((b): b is SheetPaperRect => b !== null);
         const merged = unionBoxes(boxes);
         if (!merged) continue;
-        hitElements.add(id);
+        recordHit(id);
         vpMatchedCount++;
         highlights.push({
           elementId: id,
@@ -319,6 +637,7 @@ export function findImpactedSheets(
     }
 
     if (hitElements.size > 0) {
+      matchedSheetIds.add(sheet.id);
       const sheetRec = sheet as unknown as { title?: string; name?: string; discipline?: string; sortOrder?: number };
       impacted.push({
         sheetId: sheet.id,
@@ -330,6 +649,54 @@ export function findImpactedSheets(
         highlights,
         sortOrder: sheetRec.sortOrder ?? 9999,
       });
+    }
+  }
+
+  // 4. Universal Scene-Diff Fallback: if settings or connections changed, OR if ANY
+  // changed record didn't map to any sheet via Tier-1 (even when other records in
+  // the same diff did match), compare rendered SheetScene primitives on remaining
+  // sheets so NO visual sheet change can ever be missed.
+  const hasUnmappedChanges = baseChangedIds.some((id) => !matchedDirectIds.has(id));
+  const shouldRunSceneFallback = options?.verifyWithSceneDiff ?? (settingsChanged || connectionsChanged || hasUnmappedChanges);
+  if (shouldRunSceneFallback) {
+    for (const sheetId of sheetIds) {
+      if (matchedSheetIds.has(sheetId)) continue;
+      const afterSheet =
+        isLive(afterModel.elements[sheetId]) && afterModel.elements[sheetId]?.kind === "sheet"
+          ? (afterModel.elements[sheetId] as Sheet)
+          : null;
+      const beforeSheet =
+        isLive(beforeModel.elements[sheetId]) && beforeModel.elements[sheetId]?.kind === "sheet"
+          ? (beforeModel.elements[sheetId] as Sheet)
+          : null;
+      if (!beforeSheet || !afterSheet) continue;
+      try {
+        const sd = diffSheetScenes(beforeModel, afterModel, sheetId);
+        if (!sd.changed) continue;
+        const sheetRec = afterSheet as unknown as { title?: string; name?: string; discipline?: string; sortOrder?: number };
+        impacted.push({
+          sheetId: afterSheet.id,
+          number: afterSheet.number,
+          name: sheetRec.title || sheetRec.name || afterSheet.number,
+          discipline: sheetRec.discipline ?? "general",
+          changedElementIds: baseChangedIds.length > 0 ? [...baseChangedIds] : [sheetId],
+          reasons: [settingsChanged ? "Project settings or title block changed on sheet" : "Rendered sheet graphics or text changed"],
+          highlights: sd.box
+            ? [
+                {
+                  elementId: baseChangedIds[0] ?? sheetId,
+                  status: "modified",
+                  label: "Sheet content changed",
+                  min: sd.box.min,
+                  max: sd.box.max,
+                },
+              ]
+            : [],
+          sortOrder: sheetRec.sortOrder ?? 9999,
+        });
+      } catch {
+        // Ignore sheets that cannot be rendered in isolation
+      }
     }
   }
 
