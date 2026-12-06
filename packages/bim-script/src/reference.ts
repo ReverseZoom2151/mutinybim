@@ -834,6 +834,7 @@ export interface SpaceRegionLayout {
   readonly moveSpaceId: string;
   readonly keepSpaceIds: readonly string[];
   /** Copy the selection from a prior report to stage one option for approval. */
+  readonly anchorPattern?: SpaceAnchorPattern;
   readonly stage?: { readonly id: string; readonly inputDigest: string };
 }
 
@@ -848,6 +849,21 @@ export type SpaceRegionLayoutReport =
   | { readonly state: "reviewed" | "staged"; readonly policy: "rectangular-anchors-v1"; readonly modelId: string; readonly baseRevision: number;
     readonly inputDigest: string; readonly moveSpaceId: string; readonly keptIds: readonly string[]; readonly options: readonly SpaceRegionLayoutOption[];
     readonly rejected: readonly { readonly id: string; readonly reason: string }[]; readonly selectedId?: string };
+export type SpaceAnchorPattern = "edges-and-center" | "corners-only" | "center-cross";
+export interface PortableSpaceFamily { readonly version: 1; readonly engine: "rectangular-anchors-v1";
+  readonly anchorPattern: SpaceAnchorPattern; readonly minimumRetainedSpaces: number }
+export type SpaceFamilyExport = { readonly state: "exported"; readonly digest: string; readonly serialized: string } |
+  { readonly state: "refused"; readonly reason: string };
+export type SpaceFamilyRead = { readonly state: "read"; readonly format: "mutiny.room-placement-family.v1";
+  readonly definition: PortableSpaceFamily; readonly digest: string } | { readonly state: "refused"; readonly reason: string };
+export interface SpaceFamilyLayout {
+  readonly serialized: string;
+  readonly target: Pick<SpaceRegionLayout, "levelId" | "region" | "moveSpaceId" | "keepSpaceIds">;
+  readonly stage?: { readonly id: string; readonly applicationDigest: string };
+}
+export type SpaceFamilyLayoutReport = { readonly state: "refused"; readonly reason: string; readonly elementIds: readonly string[] } |
+  { readonly state: "reviewed" | "staged"; readonly familyDigest: string; readonly applicationDigest: string;
+    readonly layout: Exclude<SpaceRegionLayoutReport, { state: "refused" }> };
 export interface FloorRoomCoverageExclusion { readonly roomId: string; readonly code: "missing" | "unsupported" | "open" | "other_level" | "outside"; readonly reason: string }
 export interface FloorRoomCoverageRegion { readonly min: PlanPoint; readonly max: PlanPoint; readonly area: Measure; readonly roomIds: readonly string[] }
 export interface FloorRoomCoverageAreas { readonly area: Measure; readonly regionCount: number; readonly regions: readonly FloorRoomCoverageRegion[] }

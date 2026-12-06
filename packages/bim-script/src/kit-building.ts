@@ -65,6 +65,11 @@ import { ScriptRunError, type ScriptContext } from "./context";
 import { existingLevel, levelOf } from "./levels";
 import { ScriptReadError } from "./slice";
 import { hasSliceFeature, onWorking, onWorkingIfAny, sliceOf } from "./working";
+import { packSpaceFamily, readSpaceFamily, SPACE_ANCHOR_PATTERNS, spaceFamilyApplicationDigest, type SpaceAnchorPattern,
+  type SpaceFamilyLayout, type SpaceFamilyLayoutReport } from "./kit-space-placement-family";
+export type { PortableSpaceFamily, SpaceAnchorPattern, SpaceFamilyExport, SpaceFamilyRead,
+  SpaceFamilyLayout, SpaceFamilyLayoutReport } from "./kit-space-placement-family";
+
 
 /**
  * `building` and `equipment`: the kit's helpers for the building and what
@@ -112,6 +117,8 @@ export interface SpaceRegionLayout {
   readonly region: SpaceRegionRedraw["region"];
   readonly moveSpaceId: string;
   readonly keepSpaceIds: readonly string[];
+  /** Which subset of the existing plan anchors to sample. Defaults to edges and center. */
+  readonly anchorPattern?: SpaceAnchorPattern;
   /** Copy the selection from a prior report to stage one option for approval. */
   readonly stage?: { readonly id: string; readonly inputDigest: string };
 }
@@ -759,6 +766,8 @@ export const building = {
       const region = { min: planMm(input.region.min, "region min"), max: planMm(input.region.max, "region max") };
       if (![region.min.x, region.min.y, region.max.x, region.max.y].every(Number.isFinite) ||
         !(region.min.x < region.max.x && region.min.y < region.max.y)) return refusal("Draw a finite region with positive width and height.");
+      const anchorPattern = input.anchorPattern ?? "edges-and-center";
+      if (!SPACE_ANCHOR_PATTERNS.includes(anchorPattern)) return refusal("Choose a supported plan anchor pattern.");
       const keptIds = [...input.keepSpaceIds].sort();
       if (keptIds.length > 16 || new Set(keptIds).size !== keptIds.length || keptIds.includes(input.moveSpaceId)) {
         return refusal("Choose one space to move and up to 16 different spaces to keep.");
@@ -777,7 +786,7 @@ export const building = {
       const baseRevision = model.revision;
       const modelId = model.modelId;
       const inputDigest = "sha256:" + sha256HexOf(canonicalJson({ policy, modelId, baseRevision, levelId: input.levelId, region,
-        moveSpaceId: input.moveSpaceId, outline, held }));
+        moveSpaceId: input.moveSpaceId, outline, held, ...(anchorPattern === "edges-and-center" ? {} : { anchorPattern }) }));
       if (input.stage && input.stage.inputDigest !== inputDigest) return refusal("The model, saved revision or layout inputs changed. Review the options again.");
       const minX = Math.min(...outline.map((p) => p.x));
       const minY = Math.min(...outline.map((p) => p.y));
@@ -797,6 +806,8 @@ export const building = {
       let selected: RedrawSpacesInRegion | undefined;
       anchors(region.min.y, region.max.y, depth).forEach((y, row) => {
         anchors(region.min.x, region.max.x, width).forEach((x, col) => {
+          if ((anchorPattern === "corners-only" && (row === 1 || col === 1)) ||
+            (anchorPattern === "center-cross" && row !== 1 && col !== 1)) return;
           const key = canonicalJson([x, y]);
           if (tried.has(key)) return;
           tried.add(key);
@@ -820,6 +831,29 @@ export const building = {
     if (planned.step) ctx.edit(planned.step);
     return planned.report;
   },
+  packSpaceFamily,
+  readSpaceFamily,
+
+  /** Apply a portable placement definition to a fresh native target scope. */
+  layoutSpaceFamily(ctx: ScriptContext, input: SpaceFamilyLayout): SpaceFamilyLayoutReport {
+    const family = readSpaceFamily(input.serialized);
+    if (family.state !== "read") return { ...family, elementIds: [] };
+    const { levelId, region, moveSpaceId, keepSpaceIds } = input.target;
+    if (new Set(keepSpaceIds).size < family.definition.minimumRetainedSpaces) {
+      return { state: "refused", reason: "Name the retained rooms required by this family on the target model.", elementIds: [] };
+    }
+    const target = { levelId, region, moveSpaceId, keepSpaceIds, anchorPattern: family.definition.anchorPattern };
+    const report = building.layoutSpaceRegion(ctx, target);
+    if (report.state === "refused") return report;
+    const applicationDigest = spaceFamilyApplicationDigest(family.digest, report.inputDigest);
+    if (!input.stage) return { state: "reviewed", familyDigest: family.digest, applicationDigest, layout: report };
+    if (input.stage.applicationDigest !== applicationDigest) {
+      return { state: "refused", reason: "This placement preview needs a fresh review of this family and target model.", elementIds: [] };
+    }
+    const staged = building.layoutSpaceRegion(ctx, { ...target, stage: { id: input.stage.id, inputDigest: report.inputDigest } });
+    return staged.state === "refused" ? staged : { state: "staged", familyDigest: family.digest, applicationDigest, layout: staged };
+  },
+
   /** Sets projected CRS, horizontal/vertical datum, linear unit (`m`, `ft`, `ftUS`), grid scale factor, and survey benchmarks on the project site. Pass `null` to clear. */
   setSiteCrs(ctx: ScriptContext, spec: SiteCrsSpec | null): void {
     if (spec === null) {

@@ -24,6 +24,13 @@ export const KIT_EXAMPLES_PATH = "packages/bim-script/examples";
 
 const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
+    name: "space-placement-family",
+    title: "Reuse a room placement policy",
+    builds: "Exports a reusable family containing only anchor policy and retained-room count. Reopens it on a separately saved target model to propose native options without loading the source project.",
+    fixture: "showcase",
+    topics: ["portable family", "room placement", "reusable policy", "retained space"],
+  },
+  {
     name: "native-space-region-options",
     title: "Generate options while keeping selected rooms",
     builds: "Read-only native placement options for the synthetic Showcase Plotter room. Copy a returned option ID and the layout digest to stage that option for normal approval.",

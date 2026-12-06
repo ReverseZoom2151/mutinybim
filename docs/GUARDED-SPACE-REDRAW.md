@@ -42,3 +42,23 @@ suggestions only and nothing saves them as branches automatically.
 
 This samples translations, not rotation, new room shapes, automatic
 adjacencies, or code compliance. Only the named kept rooms are considered.
+
+## Reuse a neutral room-placement family
+
+Use `building.packSpaceFamily` to produce the small versioned JSON policy.
+The export accepts only the version, supported engine, anchor pattern
+and minimum retained-room count. It cannot export a model ID, geometry,
+project names, notes, decisions, receipts or permissions. Save the returned
+text independently. `building.readSpaceFamily` verifies its version and
+canonical digest before use.
+
+`building.layoutSpaceFamily` binds it to explicit spaces and an outline
+region from the target model. It uses the same native redraw guard as
+`layoutSpaceRegion`. Only the target-specific application digest from a fresh
+review can stage one of the returned IDs. It never transfers an approval
+or creates a branch.
+
+Run `space-placement-family` on Showcase. In a separate target, replace the
+example's room IDs and rectangle with that model's own inputs. The family
+policy stays identical, but the available placements and application digest
+are specific to the target model and revision.

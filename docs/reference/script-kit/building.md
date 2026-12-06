@@ -9,6 +9,9 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.walls`](#buildingwalls): Walls along the points, one per leg; `closed` joins the last point to the first.
 - [`building.wall`](#buildingwall): One wall from `from` to `to`; returns its id. `height`, `top` and `base` as for building.walls: a partition run to the ceiling, an exterior wall up to the structure above.
 - [`building.floor`](#buildingfloor): A floor or structural deck slab with this outline (and optional stairwell/atrium `holes`, one-way `spanDirectionDeg`, live-load `occupancy`, `classId`, and `material`); returns its id.
+- [`building.packSpaceFamily`](#buildingpackspacefamily): Serialize a neutral versioned placement policy only.
+- [`building.readSpaceFamily`](#buildingreadspacefamily): Reopen a portable family and verify its supported version and content digest.
+- [`building.layoutSpaceFamily`](#buildinglayoutspacefamily): Bind a portable placement family to explicit drawn spaces and a region on the target model.
 - [`building.layoutSpaceRegion`](#buildinglayoutspaceregion): Generate up to nine placements of one drawn room without changing its shape.
 - [`building.redrawSpaceRegion`](#buildingredrawspaceregion): Review or stage replacement outlines for selected drawn spaces inside a rectangle on one native level.
 - [`building.floorRoomCoverage`](#buildingfloorroomcoverage): Read-only plan evidence for one flat, axis-aligned rectangular slab without holes and 1 to 64 explicitly named rooms or spaces.
@@ -132,6 +135,144 @@ export default defineScript({
   parameters: {},
   run(ctx) {
     building.floor(ctx, { level: "L2", points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(30), y: units.ft(0) }, { x: units.ft(30), y: units.ft(20) }, { x: units.ft(0), y: units.ft(20) }], thickness: units.in(6), classId: "struct.floor_deck", spanDirectionDeg: 90, occupancy: "office_space", material: "architecture.concrete_slab" });
+  },
+});
+```
+
+</details>
+
+## building.packSpaceFamily
+
+Serialize a neutral versioned placement policy only. The strict input has no model IDs, geometry, free text, notes, approvals or proposals.
+
+```ts
+packSpaceFamily(input: PortableSpaceFamily): SpaceFamilyExport
+```
+
+Topics: portable family, room-placement policy, neutral export
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+import { building, defineScript, units } from "@permitzip/bim-script";
+
+const point = (x: number, y: number) => ({ x: units.mm(x), y: units.mm(y) });
+
+export default defineScript({
+  kind: "layout",
+  reads: { ids: ["L1", "sp-102", "sp-105"] },
+  parameters: {
+    family_capsule: { type: "text", label: "Previously exported family, or blank for the example", default: "" },
+    option_id: { type: "text", label: "Option to stage from the target review", default: "" },
+    application_digest: { type: "text", label: "Digest of that target review", default: "" },
+  },
+  run(ctx, values) {
+    ctx.label("Reuse a neutral room-placement family on the saved target layout");
+    const prepared = building.packSpaceFamily({ version: 1, engine: "rectangular-anchors-v1", anchorPattern: "corners-only", minimumRetainedSpaces: 1 });
+    if (prepared.state === "refused") {
+      ctx.report("Portable room-placement family", prepared);
+      return;
+    }
+    const serialized = values.family_capsule || prepared.serialized;
+    ctx.report("Portable room-placement family", values.family_capsule ? building.readSpaceFamily(serialized) : prepared);
+    const outcome = building.layoutSpaceFamily(ctx, { serialized, target: { levelId: "L1", moveSpaceId: "sp-105", keepSpaceIds: ["sp-102"],
+      region: { min: point(14200, 6200), max: point(17200, 8800) } },
+      ...(values.option_id ? { stage: { id: values.option_id, applicationDigest: values.application_digest } } : {}) });
+    if (outcome.state === "staged") ctx.note({ publicNote: "Stage only the room-placement option independently reviewed on this saved model." });
+    ctx.report("Target-specific layout", outcome);
+  },
+});
+```
+
+</details>
+
+## building.readSpaceFamily
+
+Reopen a portable family and verify its supported version and content digest. No project data or model authority comes with the result.
+
+```ts
+readSpaceFamily(serialized: string): SpaceFamilyRead
+```
+
+Topics: portable family, verify policy, read template
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+import { building, defineScript, units } from "@permitzip/bim-script";
+
+const point = (x: number, y: number) => ({ x: units.mm(x), y: units.mm(y) });
+
+export default defineScript({
+  kind: "layout",
+  reads: { ids: ["L1", "sp-102", "sp-105"] },
+  parameters: {
+    family_capsule: { type: "text", label: "Previously exported family, or blank for the example", default: "" },
+    option_id: { type: "text", label: "Option to stage from the target review", default: "" },
+    application_digest: { type: "text", label: "Digest of that target review", default: "" },
+  },
+  run(ctx, values) {
+    ctx.label("Reuse a neutral room-placement family on the saved target layout");
+    const prepared = building.packSpaceFamily({ version: 1, engine: "rectangular-anchors-v1", anchorPattern: "corners-only", minimumRetainedSpaces: 1 });
+    if (prepared.state === "refused") {
+      ctx.report("Portable room-placement family", prepared);
+      return;
+    }
+    const serialized = values.family_capsule || prepared.serialized;
+    ctx.report("Portable room-placement family", values.family_capsule ? building.readSpaceFamily(serialized) : prepared);
+    const outcome = building.layoutSpaceFamily(ctx, { serialized, target: { levelId: "L1", moveSpaceId: "sp-105", keepSpaceIds: ["sp-102"],
+      region: { min: point(14200, 6200), max: point(17200, 8800) } },
+      ...(values.option_id ? { stage: { id: values.option_id, applicationDigest: values.application_digest } } : {}) });
+    if (outcome.state === "staged") ctx.note({ publicNote: "Stage only the room-placement option independently reviewed on this saved model." });
+    ctx.report("Target-specific layout", outcome);
+  },
+});
+```
+
+</details>
+
+## building.layoutSpaceFamily
+
+Bind a portable placement family to explicit drawn spaces and a region on the target model. Generate native room options with the usual redraw guard. Only a fresh target-specific family review digest can stage an option for ordinary approval.
+
+```ts
+layoutSpaceFamily(ctx: ScriptContext, input: SpaceFamilyLayout): SpaceFamilyLayoutReport
+```
+
+Topics: portable family, target binding, placement regenerate, review
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+import { building, defineScript, units } from "@permitzip/bim-script";
+
+const point = (x: number, y: number) => ({ x: units.mm(x), y: units.mm(y) });
+
+export default defineScript({
+  kind: "layout",
+  reads: { ids: ["L1", "sp-102", "sp-105"] },
+  parameters: {
+    family_capsule: { type: "text", label: "Previously exported family, or blank for the example", default: "" },
+    option_id: { type: "text", label: "Option to stage from the target review", default: "" },
+    application_digest: { type: "text", label: "Digest of that target review", default: "" },
+  },
+  run(ctx, values) {
+    ctx.label("Reuse a neutral room-placement family on the saved target layout");
+    const prepared = building.packSpaceFamily({ version: 1, engine: "rectangular-anchors-v1", anchorPattern: "corners-only", minimumRetainedSpaces: 1 });
+    if (prepared.state === "refused") {
+      ctx.report("Portable room-placement family", prepared);
+      return;
+    }
+    const serialized = values.family_capsule || prepared.serialized;
+    ctx.report("Portable room-placement family", values.family_capsule ? building.readSpaceFamily(serialized) : prepared);
+    const outcome = building.layoutSpaceFamily(ctx, { serialized, target: { levelId: "L1", moveSpaceId: "sp-105", keepSpaceIds: ["sp-102"],
+      region: { min: point(14200, 6200), max: point(17200, 8800) } },
+      ...(values.option_id ? { stage: { id: values.option_id, applicationDigest: values.application_digest } } : {}) });
+    if (outcome.state === "staged") ctx.note({ publicNote: "Stage only the room-placement option independently reviewed on this saved model." });
+    ctx.report("Target-specific layout", outcome);
   },
 });
 ```

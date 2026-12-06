@@ -931,6 +931,27 @@ export default defineScript({
     topics: ["floor", "slab", "roof deck", "floor deck", "span direction", "holes", "stairwell", "material", "structure"],
   },
   {
+    name: "building.packSpaceFamily",
+    summary: "Serialize a neutral versioned placement policy only. The strict input has no model IDs, geometry, free text, notes, approvals or proposals.",
+    signature: "packSpaceFamily(input: PortableSpaceFamily): SpaceFamilyExport",
+    example: KIT_EXAMPLE_SOURCES["space-placement-family"] ?? "",
+    topics: ["portable family", "room-placement policy", "neutral export"],
+  },
+  {
+    name: "building.readSpaceFamily",
+    summary: "Reopen a portable family and verify its supported version and content digest. No project data or model authority comes with the result.",
+    signature: "readSpaceFamily(serialized: string): SpaceFamilyRead",
+    example: KIT_EXAMPLE_SOURCES["space-placement-family"] ?? "",
+    topics: ["portable family", "verify policy", "read template"],
+  },
+  {
+    name: "building.layoutSpaceFamily",
+    summary: "Bind a portable placement family to explicit drawn spaces and a region on the target model. Generate native room options with the usual redraw guard. Only a fresh target-specific family review digest can stage an option for ordinary approval.",
+    signature: "layoutSpaceFamily(ctx: ScriptContext, input: SpaceFamilyLayout): SpaceFamilyLayoutReport",
+    example: KIT_EXAMPLE_SOURCES["space-placement-family"] ?? "",
+    topics: ["portable family", "target binding", "placement regenerate", "review"],
+  },
+  {
     name: "building.layoutSpaceRegion",
     summary: "Generate up to nine placements of one drawn room without changing its shape. Name the level, the moved room, and each kept room in reads. The native redraw guard checks each placement. Copy an accepted ID and the input digest from the review to stage an option; staging still needs normal approval. This is a grid sample, not a room-program or engineering solver.",
     signature: "layoutSpaceRegion(ctx: ScriptContext, input: SpaceRegionLayout): SpaceRegionLayoutReport",
