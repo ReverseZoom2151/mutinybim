@@ -10,6 +10,7 @@ import { evaluateClashReport, KIT_EXAMPLES, kitExample } from "@permitzip/bim-sc
 import { renderSheetPdf } from "@permitzip/bim-sheets";
 import { queryElements, summarizeModel, validationIssues } from "@permitzip/bim-sync";
 import { DrawingArchiveError, reviewArchivedDrawingPairs } from "./drawing-archive";
+import { reviewArchivedDrawingXrefs } from "./drawing-xref-archive";
 import { ModelFileError, modelFileText, modelIdForPath, parseModelFile } from "./model-file";
 import { makeQuantityPackage, QuantityPackageError } from "./quantity-package";
 
@@ -63,6 +64,8 @@ export const USAGE = `usage: mutiny <command> [options]   (add --json to any com
     --retained-dxf <file.dxf> --retained-dxf-id <id> --retained-pdf <file.pdf> --retained-pdf-id <id>
     --current-dxf <file.dxf> --current-dxf-id <id> --current-pdf <file.pdf> --current-pdf-id <id>
                                                 reopen exact originals and pinned PDF pages without editing or copying any file
+  review drawing-xrefs <saved.model.json> --manifest <file.json> --manifest-digest <digest>
+    --copies <file.json>                         reopen pinned CAD dependencies from explicit bytes only
   mcp <file> [mutinybim-mcp options: --http --port --approve --read-only --no-scripts --packs]
                                                 the tool server on this file; each saved change is written to it
   examples                                      the example scripts \`new --example\` and \`run\` take`;
@@ -310,8 +313,37 @@ async function cmdCheck(io: MutinyIo, p: Parsed, out: Out): Promise<number> {
   return ok ? 0 : 1;
 }
 
+async function cmdReviewDrawingXrefs(io: MutinyIo, p: Parsed, out: Out): Promise<number> {
+  const [, modelPath] = p.positional;
+  if (!modelPath || p.positional.length !== 2 || [...p.on].some((flag) => flag !== "json")) {
+    throw new UsageError("Use mutiny review drawing-xrefs <saved.model.json> with a pinned manifest and explicit copies.");
+  }
+  const flags = ["manifest", "manifest-digest", "copies"];
+  for (const flag of p.named.keys()) if (!flags.includes(flag)) throw new UsageError("--" + flag + " is not an Xref review option.");
+  for (const flag of flags) if (!p.named.get(flag)?.trim()) throw new UsageError("--" + flag + " is required for Xref review.");
+  const readSelected = async (label: string, path: string) => {
+    const data = await io.readFileIfExists(path);
+    if (!data) throw new Refusal("The selected " + label + " is unavailable.");
+    return data;
+  };
+  const [modelBytes, manifestBytes, copiesBytes] = await Promise.all([
+    readSelected("snapshot", modelPath), readSelected("Xref manifest", p.named.get("manifest")!),
+    readSelected("explicit copies", p.named.get("copies")!),
+  ]);
+  const receipt = await reviewArchivedDrawingXrefs({ modelPath, modelBytes, manifestBytes, copiesBytes, manifestDigest: p.named.get("manifest-digest")! });
+  const diagnostics = [
+    ...receipt.drawings.flatMap((drawing) => drawing.state === "reopened" ? [] : ["  " + drawing.slot + ": " + drawing.state.replaceAll("_", " ")]),
+    ...receipt.edges.flatMap((edge) => edge.state === "listed" ? []
+      : ["  " + edge.from + ("to" in edge ? " → " + edge.to : "") + ": " + edge.state.replaceAll("_", " ")]),
+    ...receipt.unopenedPins.map((slot) => "  " + slot + ": not reached from the root"),
+  ];
+  out(receipt, ["CAD Xref archive is " + receipt.status + " for revision " + String(receipt.revision) + ". Receipt " + receipt.digest + ".", ...diagnostics].join("\n"));
+  return receipt.status === "complete" ? 0 : 1;
+}
+
 async function cmdReview(io: MutinyIo, p: Parsed, out: Out): Promise<number> {
   const [kind, retained, current] = p.positional;
+  if (kind === "drawing-xrefs") return cmdReviewDrawingXrefs(io, p, out);
   if (kind !== "drawings" || !retained || !current || p.positional.length !== 3 || [...p.on].some((flag) => flag !== "json")) {
     throw new UsageError("Use mutiny review drawings <retained.model.json> <current.model.json> with both original file pairs and underlay ids.");
   }

@@ -1,6 +1,7 @@
 import {
   ACadVersion,
   Arc,
+  BlockTypeFlags,
   Circle,
   Color,
   DwgReader,
@@ -195,6 +196,46 @@ function xyzOf(p: XYZ | { readonly x: number; readonly y: number; readonly z?: n
   return { x: Number(p?.x ?? 0), y: Number(p?.y ?? 0), z: Number(p?.z ?? 0) };
 }
 
+/** Decode only the supplied bytes. No external drawing path is resolved here. */
+function readCadDocument(bytes: Uint8Array, format: "dwg" | "dxf", fileName?: string): CadDocument {
+  try {
+    return format === "dwg" ? new DwgReader(new Uint8Array(bytes).buffer).read() : new DxfReader(bytes).read();
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : String(err);
+    throw new Error('Could not parse ' + format.toUpperCase() + ' file' + (fileName ? ' "' + fileName + '"' : '') + ': ' + reason);
+  }
+}
+
+/** Inspect references in the native block table, even when the drawing has no vector entities. */
+export function inspectCadExternalDrawings(bytes: Uint8Array, expectedFormat: "dwg" | "dxf"): readonly (string | null)[] {
+  const format = detectFormat(bytes, {});
+  if (format !== expectedFormat) throw new Error("The selected bytes do not have the expected CAD format.");
+  if (format === "dxf") {
+    const decoder = new TextDecoder();
+    const tail = decoder.decode(bytes.subarray(Math.max(0, bytes.length - 8192)));
+    if (DxfReader.isBinaryStream(bytes)) {
+      if (!tail.endsWith("\u0000EOF\u0000")) throw new Error("The binary DXF has no terminal EOF group.");
+    } else {
+      const header = decoder.decode(bytes.subarray(0, 8192));
+      if (!/(?:^|\n)[\t ]*0[\t ]*\r?\n[\t ]*SECTION[\t ]*\r?\n/u.test(header)
+        || !/(?:^|\n)[\t ]*0[\t ]*\r?\n[\t ]*EOF[\t\r\n ]*$/u.test(tail)) {
+        throw new Error("The text DXF does not have the expected SECTION and EOF groups.");
+      }
+    }
+  }
+  const doc = readCadDocument(bytes, format);
+  if (!doc.blockRecords) throw new Error("The CAD block table is unavailable.");
+  const declarations: (string | null)[] = [];
+  for (const block of doc.blockRecords) {
+    const sourcePath = block.blockEntity?.xRefPath?.trim();
+    if (sourcePath || (block.combinedFlags & (BlockTypeFlags.XRef | BlockTypeFlags.XRefOverlay))) {
+      declarations.push(sourcePath || null);
+      if (declarations.length > 128) throw new Error("The drawing has more than 128 external drawing declarations.");
+    }
+  }
+  return declarations;
+}
+
 /**
  * Parse a binary DWG (AC1009–AC1032) or ASCII/binary DXF buffer into normalized
  * `UnderlayVectorData` ready for `place_underlay` (horizontal or vertical 3D planes).
@@ -205,13 +246,7 @@ export function parseCadFile(bytes: Uint8Array, opts: ReadCadOptions = {}): Read
   }
   const format = detectFormat(bytes, opts);
   const warnings: string[] = [];
-  let doc: CadDocument;
-  try {
-    doc = format === "dwg" ? new DwgReader(new Uint8Array(bytes).buffer).read() : new DxfReader(bytes).read();
-  } catch (err) {
-    const reason = err instanceof Error ? err.message : String(err);
-    throw new Error(`Could not parse ${format.toUpperCase()} file${opts.fileName ? ` "${opts.fileName}"` : ""}: ${reason}`);
-  }
+  const doc = readCadDocument(bytes, format, opts.fileName);
 
   const maxSegments = Math.min(UNDERLAY_MAX_SEGMENTS, Math.max(100, opts.maxSegments ?? UNDERLAY_MAX_SEGMENTS));
   const maxTexts = Math.min(UNDERLAY_MAX_TEXTS, Math.max(50, opts.maxTexts ?? UNDERLAY_MAX_TEXTS));
