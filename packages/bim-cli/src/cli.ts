@@ -58,6 +58,8 @@ export const USAGE = `usage: mutiny <command> [options]   (add --json to any com
   render sheet <number | id> --model <file> --out <file.svg | .png | .pdf> [--dpi n]
   schedule gantt <file.xlsx> --layout <file.json> [--out <review.json>] [--evidence <cells.json>] [--json]
                                                 read styled planned bands and cite their workbook cells, without editing a model
+  interface-review <model.json> --selection <review.json> [--receipt <digest>] [<source-id> <file> ...]
+                                                compare a local responsibility review with its native interface and source bytes
   mcp <file> [mutinybim-mcp options: --http --port --approve --read-only --no-scripts --packs]
                                                 the tool server on this file; each saved change is written to it
   examples                                      the example scripts \`new --example\` and \`run\` take`;
@@ -448,6 +450,35 @@ export async function runMutiny(argv: readonly string[], io: MutinyIo): Promise<
         return await cmdExport(io, parsed, out);
       case "render":
         return await cmdRender(io, parsed, out);
+      case "interface-review": {
+        const [file, ...sources] = parsed.positional, selection = parsed.named.get("selection"), receipt = parsed.named.get("receipt");
+        if (!file || !selection || sources.length % 2 !== 0 || sources.length > 48 ||
+            [...parsed.named.keys()].some((flag) => flag !== "selection" && flag !== "receipt") || [...parsed.on].some((flag) => flag !== "json")) {
+          throw new UsageError("Use mutiny interface-review <model.json> --selection <review.json> [--receipt <digest>] [<source-id> <file> ...].");
+        }
+        const read = new Map<string, () => Promise<Uint8Array | null>>();
+        for (let i = 0; i < sources.length; i += 2) {
+          const id = sources[i]!, path = sources[i + 1]!;
+          if (read.has(id)) throw new Refusal("Supply a source only once.");
+          read.set(id, () => io.readFileIfExists(path));
+        }
+        const selectionBytes = await io.readFileIfExists(selection);
+        if (!selectionBytes || selectionBytes.byteLength > 32 * 1024) throw new Refusal("Choose a readable interface review selection under 32 KiB.");
+        let selected: unknown;
+        try { selected = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(selectionBytes)); }
+        catch { throw new Refusal("The interface review selection is not readable JSON."); }
+        const { inspectInterfaceResponsibility, InterfaceReviewError } = await import("./interface-responsibility-review");
+        try {
+          const result = await inspectInterfaceResponsibility(await readModel(io, file), selected, read, receipt);
+          out(result, [`${result.zone.name} · ${result.interface.id}`, `Review ${result.review.replaceAll("_", " ")}`,
+            ...result.roles.map(({ role, standing, reviewedParty }) => `${role} ${reviewedParty?.label ?? standing.replaceAll("_", " ")}`),
+            `Local review receipt ${result.basisDigest}`].join("\n"));
+          return result.review === "review_stale" || (receipt && result.roles.some((role) => role.standing === "needs_review")) ? 1 : 0;
+        } catch (error) {
+          if (error instanceof InterfaceReviewError) throw new Refusal(error.message);
+          throw error;
+        }
+      }
       case "examples":
         return cmdExamples(out);
       default:
