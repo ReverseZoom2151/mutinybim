@@ -7,13 +7,16 @@ describe("Showcase DevProposalQueue", () => {
     const host = await InMemoryBranchHost.start(createShowcaseDemoModel("showcase-proposals-test"));
     const queue = new DevProposalQueue(host, () => "2026-12-05T00:00:00.000Z");
     const seeded = await seedShowcaseProposals(queue, "showcase-proposals-test");
-    expect(seeded).toHaveLength(2);
+    expect(seeded).toHaveLength(3);
 
     const beforeHead = await host.main.sequencer.head();
     expect(beforeHead.elements["dc-crah-1b-proposed"]).toBeUndefined();
 
     const listed = await queue.list("showcase-proposals-test");
-    expect(listed).toHaveLength(2);
+    expect(listed).toHaveLength(3);
+    const docProp = listed.find((p) => p.id === "prop-mep-schedule-notes-detail")!;
+    expect(docProp).toBeDefined();
+    expect(docProp.diff.changedIds).toEqual(expect.arrayContaining(["ef-1", "note-g706-action-review", "note-wh-addendum1-detail"]));
     const crahProp = listed.find((p) => p.id === "prop-mep-crah-standby")!;
     expect(crahProp.status).toBe("pending");
     expect(crahProp.diff.counts.added).toBeGreaterThanOrEqual(1);

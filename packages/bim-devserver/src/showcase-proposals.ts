@@ -10,10 +10,12 @@ import {
   asRevision,
   compareModels,
   executeCommand,
+  noteContentFingerprint,
   withoutPrivateNote,
   withUpgradePolicy,
   type BimElement,
   type Command,
+  type DrawingItem,
   type ModelDiffSummary,
   type ModelState,
 } from "@permitzip/bim-kernel";
@@ -207,6 +209,11 @@ export class DevProposalQueue {
     return { ok: true, proposal: view! };
   }
 
+  async headOf(modelId: string): Promise<ModelState | null> {
+    const served = await this.host.open(modelId);
+    return served ? served.sequencer.head() : null;
+  }
+
   async decline(id: string): Promise<{ readonly ok: true; readonly proposal: DevProposalView } | { readonly ok: false; readonly message: string }> {
     const rec = this.items.find((p) => p.id === id);
     if (!rec) return { ok: false, message: `Proposal "${id}" was not found.` };
@@ -287,6 +294,72 @@ export async function seedShowcaseProposals(queue: DevProposalQueue, mainModelId
         confidence: "high",
       } as Command,
     ],
+  }));
+
+  const head = await queue.headOf(mainModelId);
+  const g706Note = head?.elements["note-g706-action-review"] as DrawingItem | undefined;
+  const g706Paragraphs = g706Note?.note?.paragraphs ?? [];
+  const addendumCommands: Command[] = [
+    {
+      type: "set_parameters",
+      id: "ef-1",
+      scope: "type",
+      values: { exhaust_cfm: 425, mca: 2.8 },
+    } as Command,
+    {
+      type: "set_parameters",
+      id: "ef-1",
+      scope: "instance",
+      values: { serves: "Restrooms 102, 202 & Janitor (Addendum 1)" },
+    } as Command,
+    ...(g706Note
+      ? [
+          {
+            type: "edit_text_note",
+            itemId: "note-g706-action-review",
+            expectedContent: noteContentFingerprint(g706Note),
+            paragraphs: [
+              ...g706Paragraphs,
+              {
+                runs: [
+                  {
+                    text: "6. ADDENDUM 1 SPEC NOTE: EF-1 increased from 300 CFM to 425 CFM (2.8 A MCA); verify acoustic curb & balancing.",
+                    bold: true,
+                  },
+                ],
+              },
+            ],
+          } as Command,
+        ]
+      : []),
+    {
+      type: "create_text_note",
+      itemId: "note-wh-addendum1-detail",
+      ownerId: "view-detail-wh-assembly",
+      at: { x: -560, y: 1180 },
+      width: 1450,
+      textSize: 3.2,
+      paragraphs: [
+        {
+          runs: [
+            {
+              text: "ADDENDUM 1: ROUTE 1\" THERMAL EXPANSION RELIEF INDIRECTLY TO FLOOR SINK WITH 2\" AIR GAP.",
+              bold: true,
+            },
+          ],
+        },
+      ],
+    } as Command,
+  ];
+
+  made.push(await queue.enqueue({
+    id: "prop-mep-schedule-notes-detail",
+    title: "Addendum 1: Update EF-1 schedule (425 CFM), G-706 spec note & P-501 detail",
+    summary: "Bumps EF-1 exhaust capacity on M-101 Exhaust Fan Schedule (300 → 425 CFM), appends Addendum 1 verification note on G-706, and adds relief-drain callout to P-501 Water Heater Detail.",
+    agent: "MEP Documentation Agent",
+    modelId: mainModelId,
+    publicNote: "Addendum 1 schedule, specification note, and plumbing detail update.",
+    commands: addendumCommands,
   }));
 
   return made;

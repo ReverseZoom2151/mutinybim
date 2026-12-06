@@ -20,7 +20,7 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '../../ui/empty
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../../ui/select'
 import { Spinner } from '../../ui/spinner'
 import { applyElementOverrides, buildDiffSolids } from './diff-solids'
-import { SheetDiffViewer } from './SheetDiffViewer'
+import { SheetDiffViewer, type SheetDiffMode } from './SheetDiffViewer'
 import { ask, type BranchChannel } from './useBranches'
 
 export type VisualCompareViewer = Pick<
@@ -106,11 +106,12 @@ export function VisualBranchDiff({
     [options, pickedValue],
   )
   const [side, setSide] = useState<(typeof SIDES)[number]['side']>('both')
-  const [isolate, setIsolate] = useState(false)
+  const [sheetMode, setSheetMode] = useState<SheetDiffMode>('overlay')
+  const [isolate, setIsolate] = useState(true)
   const [nonce, setNonce] = useState(0)
   const [load, setLoad] = useState<CompareLoadState>({ status: 'idle' })
   const [activeSheetId, setActiveSheetId] = useState<string | null>(null)
-  const [focusElementId, setFocusElementId] = useState<string | null>(null)
+  const [focusRequest, setFocusRequest] = useState<{ readonly elementId: string; readonly nonce: number } | null>(null)
 
   const retry = useCallback(() => setNonce((n) => n + 1), [])
 
@@ -118,7 +119,7 @@ export function VisualBranchDiff({
     userPickedRef.current = true
     setPickedValue(value)
     setActiveSheetId(null)
-    setFocusElementId(null)
+    setFocusRequest(null)
   }, [])
 
   // Reset auto-probe whenever drawer closes
@@ -127,7 +128,7 @@ export function VisualBranchDiff({
       userPickedRef.current = false
       autoProbedRef.current = false
       setActiveSheetId(null)
-      setFocusElementId(null)
+      setFocusRequest(null)
     }
   }, [open])
 
@@ -276,10 +277,17 @@ export function VisualBranchDiff({
           afterModel={afterModel}
           baseLabel={baseLabel}
           targetLabel={targetLabel}
-          focusElementId={focusElementId}
+          mode={sheetMode}
+          onModeChange={(m) => {
+            setSheetMode(m)
+            if (m === 'overlay') setSide('both')
+            else if (m === 'before') setSide('before')
+            else if (m === 'after') setSide('after')
+          }}
+          focusRequest={focusRequest}
           onClose={() => {
             setActiveSheetId(null)
-            setFocusElementId(null)
+            setFocusRequest(null)
           }}
           {...(onOpenSheet
             ? {
@@ -345,7 +353,9 @@ export function VisualBranchDiff({
                       aria-pressed={side === value}
                       onClick={() => {
                         setSide(value)
-                        if (activeSheetId) setActiveSheetId(null)
+                        if (activeSheetId) {
+                          setSheetMode(value === 'both' ? 'overlay' : value)
+                        }
                       }}
                     >
                       {label}
@@ -461,7 +471,7 @@ export function VisualBranchDiff({
                             className="h-auto w-full min-w-0 flex-col items-start gap-0.5 overflow-hidden whitespace-normal px-2 py-1.5 text-left"
                             onClick={() => {
                               setActiveSheetId(isOpenSheet ? null : s.sheetId)
-                              setFocusElementId(null)
+                              setFocusRequest(null)
                             }}
                             data-testid={`impacted-sheet-${s.number}`}
                           >
@@ -501,7 +511,7 @@ export function VisualBranchDiff({
                           className="h-auto justify-start px-1 py-0.5 text-left text-xs font-medium"
                           onClick={() => {
                             if (activeSheetId) {
-                              setFocusElementId(row.id)
+                              setFocusRequest((prev) => ({ elementId: row.id, nonce: (prev?.nonce ?? 0) + 1 }))
                             } else {
                               onShowInModel([row.id], `${row.label} (${row.status})`)
                             }

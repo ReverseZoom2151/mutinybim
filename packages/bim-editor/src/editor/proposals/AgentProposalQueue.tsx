@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   findImpactedSheets,
   type BimElement,
@@ -17,7 +17,7 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '../../ui/empty
 import { Spinner } from '../../ui/spinner'
 import { Textarea } from '../../ui/textarea'
 import { applyElementOverrides, buildDiffSolids } from '../branches/diff-solids'
-import { SheetDiffViewer } from '../branches/SheetDiffViewer'
+import { SheetDiffViewer, type SheetDiffMode } from '../branches/SheetDiffViewer'
 import type { VisualCompareViewer } from '../branches/VisualBranchDiff'
 
 export interface QueuedAgentProposal {
@@ -60,6 +60,7 @@ export function useAgentProposalQueue(modelId: string | null): UseAgentProposalQ
   const [proposals, setProposals] = useState<readonly QueuedAgentProposal[]>([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const lastJsonRef = useRef<string>('')
 
   const refresh = useCallback(async () => {
     if (!modelId || typeof fetch !== 'function') return
@@ -67,13 +68,21 @@ export function useAgentProposalQueue(modelId: string | null): UseAgentProposalQ
       const res = await fetch(`/api/dev/proposals?model=${encodeURIComponent(modelId)}`, { cache: 'no-store' })
       if (res.status === 404) {
         setAvailable(false)
-        setProposals([])
+        if (lastJsonRef.current !== '[]') {
+          lastJsonRef.current = '[]'
+          setProposals([])
+        }
         return
       }
       if (!res.ok) throw new Error(`Proposal queue returned ${res.status}`)
-      const data = (await res.json()) as { proposals?: QueuedAgentProposal[] }
+      const raw = await res.text()
       setAvailable(true)
-      setProposals(Array.isArray(data.proposals) ? data.proposals : [])
+      // Avoid replacing React state on identical 5s polls so sheet diff views keep zoom/pan intact.
+      if (raw !== lastJsonRef.current) {
+        lastJsonRef.current = raw
+        const data = JSON.parse(raw) as { proposals?: QueuedAgentProposal[] }
+        setProposals(Array.isArray(data.proposals) ? data.proposals : [])
+      }
       setError(null)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not reach proposal queue.')
@@ -119,13 +128,14 @@ export function AgentProposalQueueDrawer({
 }: AgentProposalQueueDrawerProps) {
   const [activeId, setActiveId] = useState<string | null>(null)
   const [side, setSide] = useState<(typeof SIDES)[number]['side']>('both')
-  const [isolate, setIsolate] = useState(false)
+  const [sheetMode, setSheetMode] = useState<SheetDiffMode>('overlay')
+  const [isolate, setIsolate] = useState(true)
   const [busyId, setBusyId] = useState<string | null>(null)
   const [returningId, setReturningId] = useState<string | null>(null)
   const [note, setNote] = useState('')
   const [pinnedId, setPinnedId] = useState<string | null>(null)
   const [activeSheetId, setActiveSheetId] = useState<string | null>(null)
-  const [focusElementId, setFocusElementId] = useState<string | null>(null)
+  const [focusRequest, setFocusRequest] = useState<{ readonly elementId: string; readonly nonce: number } | null>(null)
 
   const active = useMemo(() => {
     if (queue.proposals.length === 0) return null
@@ -135,7 +145,7 @@ export function AgentProposalQueueDrawer({
   useEffect(() => {
     if (!open) {
       setActiveSheetId(null)
-      setFocusElementId(null)
+      setFocusRequest(null)
     }
   }, [open])
 
@@ -239,11 +249,18 @@ export function AgentProposalQueueDrawer({
           afterModel={afterModel}
           baseLabel={`Current (Rev ${active.currentRevision})`}
           targetLabel={`Proposal (${active.agent})`}
-          focusElementId={focusElementId}
+          mode={sheetMode}
+          onModeChange={(m) => {
+            setSheetMode(m)
+            if (m === 'overlay') setSide('both')
+            else if (m === 'before') setSide('before')
+            else if (m === 'after') setSide('after')
+          }}
+          focusRequest={focusRequest}
           drawerReserveClass="pr-[27.5rem]"
           onClose={() => {
             setActiveSheetId(null)
-            setFocusElementId(null)
+            setFocusRequest(null)
           }}
           {...(onOpenSheet
             ? {
@@ -305,7 +322,7 @@ export function AgentProposalQueueDrawer({
                         onClick={() => {
                           setActiveId(item.id)
                           setActiveSheetId(null)
-                          setFocusElementId(null)
+                          setFocusRequest(null)
                         }}
                         data-testid={`proposal-item-${item.id}`}
                       >
@@ -355,7 +372,9 @@ export function AgentProposalQueueDrawer({
                                 aria-pressed={side === value}
                                 onClick={() => {
                                   setSide(value)
-                                  if (activeSheetId) setActiveSheetId(null)
+                                  if (activeSheetId) {
+                                    setSheetMode(value === 'both' ? 'overlay' : value)
+                                  }
                                 }}
                               >
                                 {label}
@@ -425,7 +444,7 @@ export function AgentProposalQueueDrawer({
                                     className="h-auto w-full min-w-0 flex-col items-start gap-0.5 overflow-hidden whitespace-normal px-2 py-1.5 text-left"
                                     onClick={() => {
                                       setActiveSheetId(isOpenSheet ? null : s.sheetId)
-                                      setFocusElementId(null)
+                                      setFocusRequest(null)
                                     }}
                                     data-testid={`proposal-sheet-${s.number}`}
                                   >
@@ -460,8 +479,11 @@ export function AgentProposalQueueDrawer({
                                   className="h-auto px-1 py-0.5 text-left text-xs font-medium"
                                   onClick={() => {
                                     setPinnedId(row.id)
-                                    if (activeSheetId) setFocusElementId(row.id)
-                                    else onShowInModel([row.id], `${row.label} (${row.status})`)
+                                    if (activeSheetId) {
+                                      setFocusRequest((prev) => ({ elementId: row.id, nonce: (prev?.nonce ?? 0) + 1 }))
+                                    } else {
+                                      onShowInModel([row.id], `${row.label} (${row.status})`)
+                                    }
                                   }}
                                 >
                                   {row.label}

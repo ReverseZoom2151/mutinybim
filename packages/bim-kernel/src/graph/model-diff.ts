@@ -100,6 +100,16 @@ function isPlainObject(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 
+function rawValueEqual(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (typeof a !== typeof b || a === null || b === null) return false;
+  try {
+    return JSON.stringify(a) === JSON.stringify(b);
+  } catch {
+    return false;
+  }
+}
+
 function collectFieldDiffs(
   before: unknown,
   after: unknown,
@@ -120,10 +130,10 @@ function collectFieldDiffs(
     }
     return;
   }
+  if (rawValueEqual(before, after)) return;
   const bStr = formatValue(before);
   const aStr = formatValue(after);
-  if (bStr === aStr) return;
-  out.push({ path: prefix || "record", before: bStr, after: aStr });
+  out.push({ path: prefix || "record", before: bStr, after: aStr === bStr ? `${aStr} (updated)` : aStr });
 }
 
 /**

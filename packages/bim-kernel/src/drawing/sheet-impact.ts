@@ -22,6 +22,7 @@
  */
 import { detailItemBounds } from "../annotation/detailing";
 import { markupBounds } from "../annotation/markups";
+import type { TextBlock } from "../annotation/text-note";
 import { documentIndex } from "../commands/views";
 import { disciplineCovers } from "../disciplines/registry";
 import type { DrawingItem } from "../documents";
@@ -65,6 +66,306 @@ export interface SheetSceneDiffResult {
   readonly changed: boolean;
   readonly changedPrimitiveCount: number;
   readonly box: SheetPaperRect | null;
+}
+
+export interface SheetDiffScenes {
+  readonly changed: boolean;
+  readonly changedPrimitiveCount: number;
+  readonly box: SheetPaperRect | null;
+  /** Unchanged sheet context in architectural halftone + vivid crimson (Before) + vivid emerald (After). */
+  readonly overlayScene: ReturnType<typeof buildSheetSceneFor> | null;
+  /** Unchanged sheet context in architectural halftone + vivid crimson (Before/Removed) only. */
+  readonly beforeHighlightScene: ReturnType<typeof buildSheetSceneFor> | null;
+  /** Unchanged sheet context in architectural halftone + vivid emerald (After/Added) only. */
+  readonly afterHighlightScene: ReturnType<typeof buildSheetSceneFor> | null;
+  /** Full-ink original Base sheet (for Swipe / Side-by-side). */
+  readonly rawBeforeScene: ReturnType<typeof buildSheetSceneFor> | null;
+  /** Full-ink original Target sheet (for Swipe / Side-by-side). */
+  readonly rawAfterScene: ReturnType<typeof buildSheetSceneFor> | null;
+}
+
+const HALFTONE_INK = "#9ca3af";
+const HALFTONE_FILL = "#e5e7eb";
+const DIFF_BEFORE_COLOR = "#dc2626";
+const DIFF_AFTER_COLOR = "#15803d";
+
+function asHalftonePrimitive(p: Primitive): Primitive {
+  switch (p.kind) {
+    case "line":
+      return { ...p, tone: "screened", color: HALFTONE_INK };
+    case "rect":
+      return { ...p, color: HALFTONE_INK };
+    case "circle":
+      return { ...p, tone: "screened", color: HALFTONE_INK };
+    case "fill":
+      // Preserve opaque white text masks / paper backgrounds; soften shaded fills to light halftone
+      return p.grey >= 0.95 ? p : { ...p, tone: "screened", color: HALFTONE_FILL };
+    case "stroke":
+      return { ...p, color: HALFTONE_INK, opacity: Math.min(p.opacity ?? 1, 0.38) };
+    case "text":
+      return { ...p, tone: "screened", color: HALFTONE_INK };
+    default:
+      return p;
+  }
+}
+
+function asDiffAccentPrimitive(p: Primitive, color: string): Primitive {
+  switch (p.kind) {
+    case "line":
+      return { ...p, tone: "ink", color, widthMm: Math.max(p.widthMm ?? 0, 0.42) };
+    case "rect":
+      return { ...p, color, widthMm: Math.max(p.widthMm ?? 0, 0.42) };
+    case "circle":
+      return { ...p, tone: "ink", color, widthMm: Math.max(p.widthMm ?? 0, 0.42) };
+    case "fill":
+      return p.grey >= 0.95 ? p : { ...p, tone: "ink", color };
+    case "stroke":
+      return { ...p, color, preserveColor: true };
+    case "text":
+      return { ...p, tone: "ink", color, bold: true };
+    default:
+      return p;
+  }
+}
+
+function partitionPrimitives(
+  before: readonly Primitive[],
+  after: readonly Primitive[],
+): {
+  readonly unchanged: readonly Primitive[];
+  readonly removed: readonly Primitive[];
+  readonly added: readonly Primitive[];
+  readonly box: SheetPaperRect | null;
+} {
+  const remainingAfter = new Map<string, number>();
+  for (const p of after) {
+    const k = primitiveKey(p);
+    remainingAfter.set(k, (remainingAfter.get(k) ?? 0) + 1);
+  }
+  const unchanged: Primitive[] = [];
+  const removed: Primitive[] = [];
+  const diffBoxes: SheetPaperRect[] = [];
+
+  for (const p of before) {
+    const k = primitiveKey(p);
+    const n = remainingAfter.get(k) ?? 0;
+    if (n > 0) {
+      remainingAfter.set(k, n - 1);
+      unchanged.push(p);
+    } else {
+      removed.push(p);
+      const b = primitiveBounds(p);
+      if (b) diffBoxes.push(b);
+    }
+  }
+
+  // Remaining unmatched items in `after` are genuinely added/changed primitives
+  const remainingBefore = new Map<string, number>();
+  for (const p of before) {
+    const k = primitiveKey(p);
+    remainingBefore.set(k, (remainingBefore.get(k) ?? 0) + 1);
+  }
+  const added: Primitive[] = [];
+  for (const p of after) {
+    const k = primitiveKey(p);
+    const n = remainingBefore.get(k) ?? 0;
+    if (n > 0) {
+      remainingBefore.set(k, n - 1);
+    } else {
+      added.push(p);
+      const b = primitiveBounds(p);
+      if (b) diffBoxes.push(b);
+    }
+  }
+
+  const merged = unionBoxes(diffBoxes);
+  return {
+    unchanged,
+    removed,
+    added,
+    box: merged
+      ? { min: { x: merged.min.x - 2, y: merged.min.y - 2 }, max: { x: merged.max.x + 2, y: merged.max.y + 2 } }
+      : null,
+  };
+}
+
+function recolorTextBlock(
+  block: TextBlock,
+  colorForLine: (lineKey: string, text: string) => string,
+): TextBlock {
+  return {
+    ...block,
+    layout: {
+      ...block.layout,
+      lines: block.layout.lines.map((line, li) => {
+        const lineText = line.pieces.map((p) => p.text).join("");
+        const key = `${block.itemId}:${li}:${lineText}`;
+        const color = colorForLine(key, lineText);
+        return {
+          ...line,
+          pieces: line.pieces.map((p) => ({ ...p, color })),
+          underlines: line.underlines.map((u) => ({ ...u, color })),
+        };
+      }),
+    },
+  };
+}
+
+function diffTextBlocks(
+  beforeBlocks: readonly TextBlock[],
+  afterBlocks: readonly TextBlock[],
+): {
+  readonly changedCount: number;
+  readonly overlayBlocks: readonly TextBlock[];
+  readonly beforeBlocksColored: readonly TextBlock[];
+  readonly afterBlocksColored: readonly TextBlock[];
+  readonly box: SheetPaperRect | null;
+} {
+  const beforeMap = new Map(beforeBlocks.map((b) => [b.itemId, b]));
+
+  const beforeLineSet = new Map<string, Set<string>>();
+  for (const b of beforeBlocks) {
+    beforeLineSet.set(b.itemId, new Set(b.layout.lines.map((l) => l.pieces.map((p) => p.text).join(""))));
+  }
+  const afterLineSet = new Map<string, Set<string>>();
+  for (const b of afterBlocks) {
+    afterLineSet.set(b.itemId, new Set(b.layout.lines.map((l) => l.pieces.map((p) => p.text).join(""))));
+  }
+
+  let changedCount = 0;
+  const boxes: SheetPaperRect[] = [];
+  const beforeColored: TextBlock[] = [];
+  const afterColored: TextBlock[] = [];
+  const overlayBlocks: TextBlock[] = [];
+
+  for (const b of beforeBlocks) {
+    const aLines = afterLineSet.get(b.itemId);
+    let blockChanged = !aLines;
+    const colored = recolorTextBlock(b, (_k, lineText) => {
+      if (!aLines || !aLines.has(lineText)) {
+        blockChanged = true;
+        changedCount++;
+        return DIFF_BEFORE_COLOR;
+      }
+      return HALFTONE_INK;
+    });
+    beforeColored.push(colored);
+    if (!aLines) overlayBlocks.push(colored);
+    if (blockChanged) {
+      boxes.push({
+        min: b.origin,
+        max: { x: b.origin.x + Math.max(20, b.layout.width), y: b.origin.y + Math.max(10, b.layout.height) },
+      });
+    }
+  }
+
+  for (const a of afterBlocks) {
+    const bLines = beforeLineSet.get(a.itemId);
+    let blockChanged = !bLines;
+    const colored = recolorTextBlock(a, (_k, lineText) => {
+      if (!bLines || !bLines.has(lineText)) {
+        blockChanged = true;
+        changedCount++;
+        return DIFF_AFTER_COLOR;
+      }
+      return HALFTONE_INK;
+    });
+    afterColored.push(colored);
+    overlayBlocks.push(colored);
+    // Also keep any removed lines from `before` visible in overlay if block existed in both
+    const bPrev = beforeMap.get(a.itemId);
+    if (bPrev && bLines) {
+      const aSet = afterLineSet.get(a.itemId)!;
+      const removedOnlyLines = bPrev.layout.lines.filter((l) => !aSet.has(l.pieces.map((p) => p.text).join("")));
+      if (removedOnlyLines.length > 0) {
+        overlayBlocks.push({
+          ...bPrev,
+          mask: false,
+          layout: {
+            ...bPrev.layout,
+            lines: removedOnlyLines.map((l) => ({
+              ...l,
+              pieces: l.pieces.map((p) => ({ ...p, color: DIFF_BEFORE_COLOR })),
+              underlines: l.underlines.map((u) => ({ ...u, color: DIFF_BEFORE_COLOR })),
+            })),
+          },
+        });
+      }
+    }
+    if (blockChanged) {
+      boxes.push({
+        min: a.origin,
+        max: { x: a.origin.x + Math.max(20, a.layout.width), y: a.origin.y + Math.max(10, a.layout.height) },
+      });
+    }
+  }
+
+  return {
+    changedCount,
+    overlayBlocks,
+    beforeBlocksColored: beforeColored,
+    afterBlocksColored: afterColored,
+    box: unionBoxes(boxes),
+  };
+}
+
+/**
+ * Reusable kernel primitive: builds halftone-context + vivid crimson/emerald
+ * diff `SheetScene` layers for a single sheet between `beforeModel` and
+ * `afterModel`, so unchanged architecture/MEP/title-block/schedule/note context
+ * stays legible in light halftone while every changed line, symbol, schedule
+ * cell, note paragraph, or detail pops unmistakably.
+ */
+export function buildSheetDiffScenes(beforeModel: ModelState, afterModel: ModelState, sheetId: string): SheetDiffScenes {
+  const hasBefore = isLive(beforeModel.elements[sheetId]) && beforeModel.elements[sheetId]?.kind === "sheet";
+  const hasAfter = isLive(afterModel.elements[sheetId]) && afterModel.elements[sheetId]?.kind === "sheet";
+  const rawBeforeScene = hasBefore
+    ? buildSheetSceneFor(beforeModel, sheetId, { projectName: "", includeMarkups: true, includeResolvedMarkups: false })
+    : null;
+  const rawAfterScene = hasAfter
+    ? buildSheetSceneFor(afterModel, sheetId, { projectName: "", includeMarkups: true, includeResolvedMarkups: false })
+    : null;
+
+  const baseMeta = rawAfterScene ?? rawBeforeScene;
+  if (!baseMeta) {
+    return {
+      changed: false,
+      changedPrimitiveCount: 0,
+      box: null,
+      overlayScene: null,
+      beforeHighlightScene: null,
+      afterHighlightScene: null,
+      rawBeforeScene: null,
+      rawAfterScene: null,
+    };
+  }
+
+  const { unchanged, removed, added, box: primBox } = partitionPrimitives(
+    rawBeforeScene?.primitives ?? [],
+    rawAfterScene?.primitives ?? [],
+  );
+  const tbDiff = diffTextBlocks(rawBeforeScene?.textBlocks ?? [], rawAfterScene?.textBlocks ?? []);
+
+  const halftone = unchanged.map(asHalftonePrimitive);
+  const redBefore = removed.map((p) => asDiffAccentPrimitive(p, DIFF_BEFORE_COLOR));
+  const greenAfter = added.map((p) => asDiffAccentPrimitive(p, DIFF_AFTER_COLOR));
+  const mergedBox = unionBoxes([primBox, tbDiff.box].filter((b): b is SheetPaperRect => b !== null));
+  const totalChanged = removed.length + added.length + tbDiff.changedCount;
+
+  return {
+    changed: totalChanged > 0,
+    changedPrimitiveCount: totalChanged,
+    box: mergedBox,
+    overlayScene: { ...baseMeta, primitives: [...halftone, ...redBefore, ...greenAfter], textBlocks: tbDiff.overlayBlocks },
+    beforeHighlightScene: rawBeforeScene
+      ? { ...rawBeforeScene, primitives: [...halftone, ...redBefore], textBlocks: tbDiff.beforeBlocksColored }
+      : null,
+    afterHighlightScene: rawAfterScene
+      ? { ...rawAfterScene, primitives: [...halftone, ...greenAfter], textBlocks: tbDiff.afterBlocksColored }
+      : null,
+    rawBeforeScene,
+    rawAfterScene,
+  };
 }
 
 function isLive(el: BimElement | null | undefined): el is BimElement {
@@ -198,10 +499,8 @@ function diffPrimitiveLists(
  * changed along with the tight paper-space bounding box (mm) of the change.
  */
 export function diffSheetScenes(beforeModel: ModelState, afterModel: ModelState, sheetId: string): SheetSceneDiffResult {
-  const beforeScene = buildSheetSceneFor(beforeModel, sheetId, { projectName: "", includeMarkups: true, includeResolvedMarkups: false });
-  const afterScene = buildSheetSceneFor(afterModel, sheetId, { projectName: "", includeMarkups: true, includeResolvedMarkups: false });
-  const res = diffPrimitiveLists(beforeScene.primitives, afterScene.primitives);
-  return { changed: res.changed, changedPrimitiveCount: res.changedCount, box: res.box };
+  const res = buildSheetDiffScenes(beforeModel, afterModel, sheetId);
+  return { changed: res.changed, changedPrimitiveCount: res.changedPrimitiveCount, box: res.box };
 }
 
 function elementDiscipline(el: BimElement): string | null {
