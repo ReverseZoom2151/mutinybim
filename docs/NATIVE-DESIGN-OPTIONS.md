@@ -103,3 +103,26 @@ option pins, and changed base, brief, recipe or declared constraint policy.
 That comparison reads the receipts but not their geometry or permissions.
 It establishes input and saved-version identity, not how the edits were made
 or who prepared the local file.
+
+## Host-owned shared option catalog
+
+A host can opt into `SavedDesignOptionCatalog` with its existing authenticated
+model readers, edit grant and a trusted store. A publisher must have the
+base-model grant and read rights to every named option. Publishing records
+the authenticated actor and time in the catalog only. Identical receipts
+reuse the original entry and do not change the actor or time.
+
+Catalog listing and opening revalidate the caller's current base and branch
+readers and the exact named versions, rather than trusting who published a
+receipt. The listing returns at most 20 visible entries and does not reveal
+inaccessible entries or their metadata. A missing, inaccessible or expired
+entry returns the same unavailable result. The catalog does not preserve
+history if someone deletes a named version.
+
+The reference in-memory store supports a snapshot/restore round-trip for
+single-machine hosts. Treat the store and its snapshot as host data, not a
+public model export. The adapter does not add a hosted endpoint, a database
+migration, permission defaults, a UI, or access to any previously private
+branch. An adopting host must supply its real authorization resolver and
+storage policy. A model's native revision and the options always remain in
+their existing stores.

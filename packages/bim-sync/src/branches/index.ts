@@ -3,6 +3,7 @@ export * from "./history";
 export * from "./saved-wall-comparison";
 export * from "./saved-design-options";
 export * from "./saved-design-option-batch";
+export * from "./saved-design-option-catalog";
 export * from "./coverage";
 export * from "./registry";
 export * from "./service";

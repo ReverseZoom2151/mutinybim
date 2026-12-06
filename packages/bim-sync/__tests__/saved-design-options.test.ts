@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DEFAULT_SETTINGS, asRevision, canonicalJson, layoutDesignOptionPair, sha256HexOf, type Command, type ModelState, type SavedVersion } from "@permitzip/bim-kernel";
 import { measure } from "@permitzip/bim-units";
-import { compareSavedDesignOptionBatches, InMemoryBranchHost, prepareSavedDesignOptionBatch, readSavedDesignOptions, reopenSavedDesignOptionBatch, type SavedDesignOptionsSpec, type SyncClient } from "../src";
+import { compareSavedDesignOptionBatches, InMemoryBranchHost, InMemorySavedOptionBatchCatalogStore, SavedDesignOptionCatalog, prepareSavedDesignOptionBatch, readSavedDesignOptions, reopenSavedDesignOptionBatch, type SavedDesignOptionsSpec, type SyncClient } from "../src";
 import { attach, avery, expectAnswer, jordan, settle, type Attached } from "./support/b8-branch-host";
 
 const rect = (w: number, d: number, x = 0, y = 0) => [
@@ -167,6 +167,26 @@ test("durably retains two native option rounds and reopens exact history without
       brief: { ...missingOutline.brief, envelopeId: "nonexistent-floor" } }, { round: "Missing outline", recipe }))
       .toMatchObject({ state: "not_reviewed", reason: expect.stringMatching(/base version or typed brief/) });
 
+    const guestBase = attach(host.main.hub, jordan, "read-only-publisher", { modelId, canWrite: false });
+    clients.push(guestBase.client);
+    await settle();
+    const store = new InMemorySavedOptionBatchCatalogStore();
+    const catalog = new SavedDesignOptionCatalog<"owner" | "guest">(store, async (principal, exact) => {
+      const reader = principal === "owner" ? exact === modelId ? author.client : readers.get(exact)
+        : exact === modelId ? guestBase.client : undefined;
+      return reader ? { actorId: (principal === "owner" ? avery : jordan).id, canPublish: principal === "owner", reader } : null;
+    }, () => "2026-01-01T00:00:00.000Z");
+    expect(await catalog.publish("guest", modelId, first.serialized)).toEqual({ state: "not_available" });
+    const firstEntry = await catalog.publish("owner", modelId, first.serialized);
+    expect(firstEntry).toMatchObject({ state: "published", entry: { id: first.receipt.digest, round: "First round", publishedBy: avery.id } });
+    expect(await catalog.publish("owner", modelId, first.serialized)).toEqual(firstEntry);
+    expect(await catalog.publish("owner", modelId, second.serialized)).toMatchObject({ state: "published", entry: { id: second.receipt.digest } });
+    expect(store.snapshot()).toHaveLength(2);
+    expect(await catalog.list("guest", modelId)).toEqual([]);
+    expect(await catalog.open("guest", modelId, first.receipt.digest)).toEqual({ state: "not_available" });
+    const hostPath = join(dir, "authority.json");
+    await writeFile(hostPath, JSON.stringify({ catalog: store.snapshot(), native: await host.snapshot() }), { flag: "wx" });
+
     const firstPath = join(dir, "first.json"), secondPath = join(dir, "second.json");
     await writeFile(firstPath, first.serialized, { flag: "wx" });
     await writeFile(secondPath, second.serialized, { flag: "wx" });
@@ -197,6 +217,39 @@ test("durably retains two native option rounds and reopens exact history without
     const forged = canonicalJson({ ...body, digest: "sha256:" + sha256HexOf(canonicalJson(body)) });
     expect(await reopenSavedDesignOptionBatch(author.client, fresh, forged))
       .toMatchObject({ state: "not_reviewed", reason: expect.stringMatching(/revalidated/) });
+    const stored = JSON.parse(await readFile(hostPath, "utf8")) as {
+      catalog: ReturnType<typeof store.snapshot>; native: Awaited<ReturnType<typeof host.snapshot>>;
+    };
+    const restarted = await InMemoryBranchHost.start(initial, {}, null, {}, stored.native);
+    const reopenedStore = new InMemorySavedOptionBatchCatalogStore(stored.catalog);
+    const reopenedBase = attach(restarted.main.hub, jordan, "catalog-restarted-base", { modelId, canWrite: false });
+    clients.push(reopenedBase.client);
+    const reopenedBranches = new Map<string, SyncClient>();
+    for (const exact of models) {
+      const branch = await restarted.open(exact);
+      if (!branch) throw new Error("Missing authoritative option after restart.");
+      const reader = attach(branch.hub, jordan, "catalog-restarted-branch", { modelId: exact, canWrite: false });
+      clients.push(reader.client);
+      reopenedBranches.set(exact, reader.client);
+    }
+    await settle();
+    const allowed = new Set([modelId, ...models]);
+    const reopenedCatalog = new SavedDesignOptionCatalog(reopenedStore, async (_principal: string, exact) => {
+      const reader = exact === modelId ? reopenedBase.client : reopenedBranches.get(exact);
+      return reader && allowed.has(exact) ? { actorId: jordan.id, canPublish: false, reader } : null;
+    });
+    expect(await reopenedCatalog.list("reader", modelId)).toMatchObject([{ id: second.receipt.digest }, { id: first.receipt.digest }]);
+    expect(await reopenedCatalog.open("reader", modelId, first.receipt.digest)).toMatchObject({ state: "opened", entry: { publishedBy: avery.id },
+      evidence: { review: { options: expected([9, 12]) } } });
+    expect(await reopenedCatalog.open("reader", "other-base", first.receipt.digest)).toEqual({ state: "not_available" });
+    allowed.delete(models[0]!);
+    expect(await reopenedCatalog.list("reader", modelId)).toMatchObject([{ id: second.receipt.digest }]);
+    expect(await reopenedCatalog.open("reader", modelId, first.receipt.digest)).toEqual({ state: "not_available" });
+    expect(await reopenedCatalog.open("reader", modelId, "sha256:" + "1".repeat(64))).toEqual({ state: "not_available" });
+    await restarted.registry.deleteVersion(models[3]!, options[3]!.saved.versionId);
+    expect(await reopenedCatalog.list("reader", modelId)).toEqual([]);
+    expect(await reopenedCatalog.open("reader", modelId, second.receipt.digest)).toEqual({ state: "not_available" });
+    expect(await restarted.main.store.head()).toEqual(baseline);
     expect(await host.main.store.head()).toEqual(baseline);
   } finally {
     clients.forEach((client) => client.dispose());

@@ -38,7 +38,8 @@ const stop = (reason: string) => ({ state: "not_reviewed" as const, reason });
 const hasOutlines = (evidence: VerifiedReview["outlineEvidence"]) => evidence.status === "measured" &&
   !!evidence.basis.envelope && evidence.basis.frame !== null && evidence.program.every((row) => row.shape !== null);
 
-function parseReceipt(serialized: string): SavedDesignOptionBatchReceipt | null {
+/** Parse and check the catalog receipt content only. This does not authorize or verify native history. */
+export function decodeSavedDesignOptionBatch(serialized: string): SavedDesignOptionBatchReceipt | null {
   if (serialized.length > maxChars) return null;
   try {
     const parsed = receiptSchema.safeParse(JSON.parse(serialized));
@@ -79,7 +80,7 @@ export async function prepareSavedDesignOptionBatch(
 export async function reopenSavedDesignOptionBatch(
   base: Reader, readers: ReadonlyMap<string, Reader>, serialized: string,
 ): Promise<{ readonly state: "reopened"; readonly receipt: SavedDesignOptionBatchReceipt; readonly review: VerifiedReview } | ReturnType<typeof stop>> {
-  const receipt = parseReceipt(serialized);
+  const receipt = decodeSavedDesignOptionBatch(serialized);
   if (!receipt) return stop("This is not an intact supported native option batch receipt.");
   const review = await readSavedDesignOptions(base, readers, receipt);
   if (review.state !== "review" || !hasOutlines(review.outlineEvidence) ||
@@ -99,7 +100,7 @@ type Replay =
 
 /** Classifies saved receipts without reading their geometry or asserting how their options were made. */
 export function compareSavedDesignOptionBatches(left: string, right: string): Replay {
-  const a = parseReceipt(left), b = parseReceipt(right);
+  const a = decodeSavedDesignOptionBatch(left), b = decodeSavedDesignOptionBatch(right);
   if (!a || !b) return { state: "not_compared", reason: "Compare two intact supported native option batch receipts." };
   const changed: Drift[] = [];
   if (a.baseModelId !== b.baseModelId || a.frozenBase.versionId !== b.frozenBase.versionId || a.frozenBase.revision !== b.frozenBase.revision) changed.push("base");
