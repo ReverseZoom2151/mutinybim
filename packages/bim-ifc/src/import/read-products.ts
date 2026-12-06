@@ -500,8 +500,7 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     }
     return factor;
   };
-  const projectLength = opts.collectObjectEvidence ? projectUnit("LENGTHUNIT") : null;
-  const measuresOpeningPositions = projectLength !== null && Math.abs(projectLength - scale / 1000) < 1e-12;
+  const readsProjectLengths = () => { const length = projectUnit("LENGTHUNIT"); return length !== null && Math.abs(length - scale / 1000) < 1e-12; };
 
   /** Diameter properties on the pipe or its type, with the pipe's own property taking precedence. */
   const runNominalMm = (id: number, type: ReadEntity | undefined): number | undefined => {
@@ -779,13 +778,13 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     if (volts !== undefined) rated.voltage = Math.round(volts * 1e6) / 1e6;
     return { size, ...(Object.keys(rated).length > 0 ? { rated } : {}) };
   };
-  const readPort = (pid: number): ImportPort[] => {
+  const readPort = (pid: number, requireMeasured = false): ImportPort[] => {
     const port = file.entities.get(pid);
     const id = port ? globalIdOf(port) : null;
     if (!port || !id) return [];
     // Only a local placement says where a port is: with none, or on a grid or an alignment, it has no position here.
     const placed = geo.entity(port.args[5]);
-    const frame = placed?.type === "IFCLOCALPLACEMENT" ? world(port.args[5]) : null;
+    const frame = placed?.type === "IFCLOCALPLACEMENT" && (!requireMeasured || geo.readsLocalPlacement(port.args[5])) ? world(port.args[5]) : null;
     // Its placement's own z axis is the way it faces and its own x axis runs along its width, read only where the file writes them out.
     const own = frame ? geo.entity(placed?.args[1]) : null;
     const stated = (i: number): boolean => own?.type === "IFCAXIS2PLACEMENT3D" && geo.entity(own.args[i])?.type === "IFCDIRECTION";
@@ -872,13 +871,15 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     }
     const widthIndex = ownIndex(entity, "OverallWidth");
     const heightIndex = ownIndex(entity, "OverallHeight");
-    const ports = (portsOf.get(e.id) ?? []).flatMap(readPort);
+    const flexible = entity === "IfcDuctSegment" && predefinedType === "FLEXIBLESEGMENT";
+    const axis = flexible && readsProjectLengths() && geo.readsLocalPlacement(placementRef) ? geo.readPolylineAxis(e.args[6], frame) : undefined;
+    const ports = (portsOf.get(e.id) ?? []).flatMap((pid) => readPort(pid, flexible));
     const host = filledHost.get(e.id);
     const hostId = host !== undefined ? gid(host) : null;
     const filling = fillingOpening?.get(e.id);
     const openingType = filling != null && !ambiguousOpenings?.has(filling) ? file.entities.get(filling)?.type : undefined;
     const verifiedOpeningHostId = (openingType === "IFCOPENINGELEMENT" || openingType === "IFCOPENINGSTANDARDCASE") && isIfcGuid(hostId) ? hostId : undefined;
-    const measuredOpeningPlacement = measuresOpeningPositions && (entity === "IfcDoor" || entity === "IfcWindow" || general.includes("IfcDoor") || general.includes("IfcWindow"))
+    const measuredOpeningPlacement = opts.collectObjectEvidence && readsProjectLengths() && (entity === "IfcDoor" || entity === "IfcWindow" || general.includes("IfcDoor") || general.includes("IfcWindow"))
       && geo.readsLocalPlacement(placementRef);
     const measuredOpeningBody = measuredOpeningPlacement && geo.readsRectangularBody(e.args[6]);
     const openings = openingsIn.get(e.id) ?? 0;
@@ -924,7 +925,7 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
       ...(sectionName ? { sectionName } : {}),
       ...(openings > 0 ? { openings } : {}),
       groupIds: groupsOf.get(e.id) ?? [],
-      geometry: { extrusions: shape.extrusions, bounds: boundsOf(shape.points), unread: shape.unread ?? (shape.holed ? OUTLINE_WITH_HOLES : null) },
+      geometry: { extrusions: shape.extrusions, ...(axis ? { axis } : {}), bounds: boundsOf(shape.points), unread: shape.unread ?? (shape.holed ? OUTLINE_WITH_HOLES : null) },
       placement: local ? { origin: frame.o, xAxis: frame.x, zAxis: frame.z, bounds: boundsIn(frame, shape.points) } : null,
       ...(lineFace ? { lineFace } : {}),
       ...(entity === "IfcColumn" && typeof topStorey === "string" && topStorey ? { topStoreyId: topStorey } : {}),

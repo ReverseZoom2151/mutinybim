@@ -8,7 +8,7 @@
  */
 import { flexPoints, flexRings, type BimElement, type RunSegment } from "@permitzip/bim-kernel";
 import type { ReadEntity } from "../src";
-import { ref, refs } from "./a13a-ifc-support";
+import { ref, refs, text } from "./a13a-ifc-support";
 import { dist, dot, exportShowcase, type ShowcaseFile, type V3 } from "./showcase-ports-support";
 
 let x: ShowcaseFile;
@@ -28,7 +28,7 @@ const levelZ = (seg: RunSegment): number => {
 function bodyOf(product: ReadEntity): { types: string[]; points: V3[] } {
   const frame = x.frameOf(ref(product, 5));
   const shape = x.get(ref(product, 6));
-  const items = refs(shape, 2).flatMap((rep) => refs(x.get(rep), 3)).map(x.get);
+  const items = refs(shape, 2).map(x.get).filter((rep) => text(rep, 1) === "Body").flatMap((rep) => refs(rep, 3)).map(x.get);
   const points = items.flatMap((item) => {
     if (item.type !== "IFCTRIANGULATEDFACESET") return [];
     const list = x.get(ref(item, 0)).args[0];
