@@ -982,6 +982,16 @@ export interface RouteSpec {
   height?: Measure; points: { x: Measure; y: Measure; height?: Measure }[]; from?: RouteEnd; to?: RouteEnd;
   riseStyle?: "vertical" | "45" | "60" | "22.5"; capEnd?: boolean; zone?: string; slope?: Slope; flow?: "with_points" | "against_points"; id?: string;
 }
+export interface PipeSystemHandoffSpec {
+  /** Exact saved context for all three reads. */
+  readonly modelId: string;
+  readonly revision: number;
+  readonly systemId: string;
+  readonly diagramId: string;
+  /** At most 16 exact native pipe segment IDs. Never expanded from the system. */
+  readonly pipeIds: readonly string[];
+}
+
 export interface RouteHandle { readonly prefix: string; segment(n: number): string }
 export type TopSurface = "structure above" | "ceiling" | "roof";
 export type WallTop = { level: string; offset?: Measure } | TopSurface | { to: TopSurface; elementId?: string; offset?: Measure };

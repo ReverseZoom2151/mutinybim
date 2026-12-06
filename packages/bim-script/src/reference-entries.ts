@@ -632,6 +632,13 @@ export default defineScript({
     topics: ["routing", "cable tray", "open section", "dimensions"],
   },
   {
+    name: "routes.reviewPipeSystemHandoff",
+    summary: "Check exact saved native pipe IDs against their live riser or isometric selection and quantity. Use all model kinds from the saved model summary so the diagram is evaluated on a complete slice. Geometry and engineering-input fingerprints compare revisions. The diagram fingerprint records selection IDs, not rendered positions, and axis lengths are not procurement quantities.",
+    signature: "reviewPipeSystemHandoff(ctx: ScriptContext, spec: PipeSystemHandoffSpec): unknown",
+    example: layout(`    const receipt = routes.reviewPipeSystemHandoff(ctx, { modelId: "saved-model-id", revision: ctx.model.revision, systemId: "existing-pipe-system-id", diagramId: "existing-isometric-id", pipeIds: ["existing-run-id"] });\n    ctx.report("Pipe system handoff", receipt);`, '{ levels: true, kinds: ["mep_system", "run_segment", "run_fitting", "part", "part_type", "view", "load_point", "service_link"] }'),
+    topics: ["pipe", "riser", "isometric", "takeoff", "quantity", "saved revision", "handoff"],
+  },
+  {
     name: "routes.reviewSelection",
     summary: "Review explicit native route pieces on a system using the kernel's existing connection checks. Report tracked sizes, fitting families, disjoint components, intentionally open ports and missing inputs. This does not claim clearance, ratings, fabrication or valid export.",
     signature: "reviewSelection(ctx: ScriptContext, input: { system: string; members: readonly string[]; expectedOpen?: readonly { elementId: string; port: string }[] }): RouteSelectionReview",

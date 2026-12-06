@@ -13,6 +13,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`routes.atConnector`](#routesatconnector): A route end at a placed part's connector (equipment, a fixture, a device).
 - [`routes.atRunEnd`](#routesatrunend): A route end at an open end of a run (continue a duct or pipe).
 - [`routes.openRect`](#routesopenrect): An open rectangular section with explicit wall thickness.
+- [`routes.reviewPipeSystemHandoff`](#routesreviewpipesystemhandoff): Check exact saved native pipe IDs against their live riser or isometric selection and quantity.
 - [`routes.reviewSelection`](#routesreviewselection): Review explicit native route pieces on a system using the kernel's existing connection checks.
 - [`routes.along`](#routesalong): A duct or pipe run through the points in order; the kernel places elbows, and `slope` makes a drain fall along it. `capEnd: true` closes the run's free end with a cap (an end cap).
 - [`routes.branch`](#routesbranch): A branch off a trunk: the kernel places the tap, tee or wye where it leaves.
@@ -230,6 +231,33 @@ export default defineScript({
         { runs: [{ text: "Continuity does not establish clearance, performance, manufacturability, or readback." }] },
       ],
     });
+  },
+});
+```
+
+</details>
+
+## routes.reviewPipeSystemHandoff
+
+Check exact saved native pipe IDs against their live riser or isometric selection and quantity. Use all model kinds from the saved model summary so the diagram is evaluated on a complete slice. Geometry and engineering-input fingerprints compare revisions. The diagram fingerprint records selection IDs, not rendered positions, and axis lengths are not procurement quantities.
+
+```ts
+reviewPipeSystemHandoff(ctx: ScriptContext, spec: PipeSystemHandoffSpec): unknown
+```
+
+Topics: pipe, riser, isometric, takeoff, quantity, saved revision, handoff
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["mep_system", "run_segment", "run_fitting", "part", "part_type", "view", "load_point", "service_link"] },
+  parameters: {},
+  run(ctx) {
+    const receipt = routes.reviewPipeSystemHandoff(ctx, { modelId: "saved-model-id", revision: ctx.model.revision, systemId: "existing-pipe-system-id", diagramId: "existing-isometric-id", pipeIds: ["existing-run-id"] });
+    ctx.report("Pipe system handoff", receipt);
   },
 });
 ```

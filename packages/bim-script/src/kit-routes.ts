@@ -24,6 +24,8 @@ import { measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { levelOf } from "./levels";
 import { onWorking } from "./working";
+import { reviewPipeSystemHandoff, type PipeSystemHandoffSpec } from "./pipe-system-handoff";
+export type { PipeSystemHandoffSpec } from "./pipe-system-handoff";
 
 /**
  * `routes`: the kit's route helpers. Each one builds the kernel's own
@@ -137,6 +139,10 @@ function levelHeightMm(ctx: ScriptContext, levelId: string): number {
 }
 
 export const routes = {
+  reviewPipeSystemHandoff(ctx: ScriptContext, spec: PipeSystemHandoffSpec) {
+    return reviewPipeSystemHandoff(ctx, spec);
+  },
+
   /** Review the selected native graph without modifying it or assuming its open ends are faults. */
   reviewSelection(ctx: ScriptContext, input: RouteReviewInput) {
     return onWorking(ctx, "routes.reviewSelection", (model) => reviewRouteSelection(model, input, (id) => { ctx.model.get(id); }));
