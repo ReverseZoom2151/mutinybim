@@ -76,6 +76,12 @@ it('cannot promote an accepted saved row using an observation of a different has
   })
 })
 
+it('cannot treat missing or empty explicitly selected placements as an unrestricted saved receipt', () => {
+  for (const selection of [new Set<string>(), new Set(['placed', 'deleted'])]) {
+    expect(() => savedQuantityReceipt(acknowledgedModel, new Map(), selection)).toThrow('The saved PDF placement selection is empty or changed.')
+  }
+})
+
 it('requires a connected full snapshot, never a partial or optimistic subscription', () => {
   const fixtureSession = (status: string, interested: boolean, deviceOffline = false) => ({
     status, deviceOffline, client: { currentInterest: () => interested ? {} : undefined, confirmedModel: () => acknowledgedModel, view: () => unsavedModel },

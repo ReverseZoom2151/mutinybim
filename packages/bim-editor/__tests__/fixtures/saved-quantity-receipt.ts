@@ -22,8 +22,8 @@ const drawing: DrawingUnderlay = {
     { ...row, id: 'omitted', label: 'Excluded manually', review: 'omitted', quantity: { kind: 'length', value: 555 } },
   ],
 }
-function extra(ref: string, digest: string, label: string, quantity: number): DrawingUnderlay {
-  const pin = { ...source, ref, name: `${ref}.pdf`, sourceDigest: digest }
+function extra(ref: string, digest: string, label: string, quantity: number, page = 1): DrawingUnderlay {
+  const pin = { ...source, ref, name: `${ref}.pdf`, page, sourceDigest: digest }
   return { ...drawing, id: asElementId(ref), source: pin, referenceMeasurements: [
     { ...row, id: ref, label, source: pin, quantity: { kind: 'length', value: quantity } },
   ] }
@@ -35,7 +35,7 @@ const wall: Wall = {
 export const acknowledgedModel: ModelState = {
   modelId: 'demo-receipt', revision: asRevision(8), elements: {
     placed: drawing, unavailable: extra('unavailable', changedHash, 'Unverified plan', 444),
-    swapped: extra('swapped', thirdHash, 'Source differed', 333),
+    swapped: extra('swapped', thirdHash, 'Source differed', 333, 2),
     preview: extra('preview', imageHash, 'Preview-only sheet', 4), wall,
   }, connections: [], settings: DEFAULT_SETTINGS,
 }
