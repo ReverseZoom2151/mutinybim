@@ -184,12 +184,25 @@ describe("importIfc: run fittings and the joins through them (#59, #66)", () => 
     });
     expect(landImport(empty(), unreviewed.records).dropped).toHaveLength(2);
     expect(unreviewed.report.notes).toContain("Reviewed slope criteria not supplied for 2 file system(s). Destination slope rules still apply.");
+    expect(unreviewed.report.pipeSlopeReview).toEqual({ total: 2, groups: expect.arrayContaining(reviewedPipeSlopeGroups.map((sourceGroupId) =>
+      expect.objectContaining({ sourceGroupId, status: "not_reviewed", bands: [
+        { maxNominalIn: 2.5, inPerFt: 0.25 }, { maxNominalIn: 12, inPerFt: 0.125 },
+      ] }),
+    )) });
     const one = importIfc(ifc, { model: empty(), ...PLAN, ...READ, reviewedPipeSlopeGroups: reviewedPipeSlopeGroups.slice(0, 1) });
     expect(landImport(empty(), one.records).dropped).toHaveLength(1);
+    expect(Object.fromEntries(one.report.pipeSlopeReview?.groups.map((row) => [row.sourceGroupId, row.status]) ?? [])).toEqual({
+      [reviewedPipeSlopeGroups[0]!]: "planned",
+      [reviewedPipeSlopeGroups[1]!]: "not_reviewed",
+    });
     const invalid = ifc.replace('"inPerFt":0.125', '"inPerFt":-0.125');
     expect(invalid).not.toBe(ifc);
     const malformed = importIfc(invalid, { model: empty(), ...PLAN, ...READ, reviewedPipeSlopeGroups });
     expect(landImport(empty(), malformed.records).dropped).toHaveLength(1);
+    expect(malformed.report.pipeSlopeReview?.total).toBe(1);
+    const source = readIfcSource(ifc, READ);
+    const noRuns = planIfcImport({ ...source, products: [] }, { model: empty(), ...PLAN, reviewedPipeSlopeGroups });
+    expect(noRuns.report.pipeSlopeReview?.groups.map((row) => row.status)).toEqual(["not_planned", "not_planned"]);
     const plan = importIfc(ifc, { model: empty(), ...PLAN, ...READ, reviewedPipeSlopeGroups });
     const { twin } = twins(model, globalIds, plan);
     const landed = landImport(empty(), plan.records);

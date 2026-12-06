@@ -382,6 +382,18 @@ export interface IfcImportReport {
   readonly summary: string;
   /** A bounded receipt for a finished proposal. Older reports do not have one. */
   readonly objectEvidence?: ImportObjectEvidence;
+  /** Source-declared slope criteria. A planned criterion is not a landed record or engineering approval. */
+  readonly pipeSlopeReview?: {
+    readonly total: number;
+    readonly groups: readonly ImportPipeSlopeReviewRow[];
+  };
+}
+
+export interface ImportPipeSlopeReviewRow {
+  readonly sourceGroupId: string;
+  readonly name: string;
+  readonly bands: NonNullable<PipeDesign["slopes"]>;
+  readonly status: "not_reviewed" | "planned" | "not_planned";
 }
 
 /** What an import writes: every record new, each carrying `provenance`. */
