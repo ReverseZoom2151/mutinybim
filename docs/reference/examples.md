@@ -2472,7 +2472,7 @@ export default defineScript({
 });
 ```
 
-## Native equipment mounting and connection evidence
+## Equipment mounts and joins
 
 Places mounted equipment on two synthetic levels. Compares the same facing ports before and after a native join, reports a different opening as incompatible, and leaves a missing route unresolved.
 
@@ -2551,7 +2551,7 @@ export default defineScript({
 });
 ```
 
-## Native subsystem layout and interface evidence
+## Native subsystem routes
 
 Places two synthetic assemblies on different levels. The greenhouse has hydronic and gutter routes, a screen and climate connector reference, and an unresolved fertigation route. A separate mechanical room uses the same contract for supply air.
 
