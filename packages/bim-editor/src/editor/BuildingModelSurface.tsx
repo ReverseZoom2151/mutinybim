@@ -1,5 +1,6 @@
 'use client'
 
+import { confirmedExportSource } from './export-3d/saved-export-source'
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type ReactElement } from 'react'
 import { clientOnly as dynamic } from '@permitzip/bim-editor/client-only'
 import { useEditorNavigation } from '@permitzip/bim-editor/host'
@@ -1007,6 +1008,8 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   // A branch switch on the same model server keeps the session; edits still saving make it wait, and the address goes back.
   const switchAuthorityUrl = config?.authority?.url ?? null
   const switchModelId = config?.authority?.modelId ?? null
+  const readSavedExportModel = useCallback((shownModelId: string | null) =>
+    confirmedExportSource(sessionRef.current?.syncChannel(), switchModelId, shownModelId), [switchModelId])
   useEffect(() => {
     const session = sessionRef.current
     if (!session || switchAuthorityUrl === null || switchModelId === null) return
@@ -5167,6 +5170,8 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
             model={shown}
             sheets={index?.sheets ?? []}
             selectedIds={selectedIds}
+            readSavedExportModel={readSavedExportModel}
+            meshReferenceIds={request?.kind === 'export_3d' ? currentReferences.map((reference) => reference.id) : undefined}
             save={setSaveState}
             canEdit={canEdit}
             blockedReason={blockedReason}
