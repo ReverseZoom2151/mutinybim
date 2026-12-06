@@ -20,3 +20,4 @@ export * from "../cost/price";
 export * from "../cost/reconciliation";
 export * from "../cost/integrity";
 export * from "../schedules/templates/takeoff";
+export { procurementPlanDigest, reviewProcurementLedger, reviewProcurementScopeSet, type PinnedProcurementPlan, type ProcurementLedger, type ProcurementPlan, type ProcurementScopeSet } from "../cost/procurement";

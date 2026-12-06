@@ -115,6 +115,27 @@ const SAMPLE_COST_BOOK = `const ownerParty = { kind: "owner", id: "owner-1", lab
 
 const KIT_ENTRIES_ALL: readonly KitEntry[] = [
   {
+    name: "cost.procurementPlanDigest",
+    summary: "Pin a separately retained procurement plan before reviewing it. The digest does not approve spend or confirm a date.",
+    signature: "procurementPlanDigest(plan: ProcurementPlan): string",
+    topics: ["procurement", "plan", "source pin", "budget", "schedule"],
+    example: KIT_EXAMPLE_SOURCES["procurement-only-ledger"] ?? "",
+  },
+  {
+    name: "cost.reviewProcurement",
+    summary: "Review procurement-only rows against exact named budget and estimate inputs and retained schedule citations, purchased quantities and phase windows. Keeps stable budget and event identities across revisions, excludes geometry, design and sheets, and never derives payment status.",
+    signature: "reviewProcurement(budget: PinnedCostReport, estimate: PinnedCostReport, map: PinnedProcurementPlan, previous?: ProcurementLedger): ProcurementLedger",
+    topics: ["procurement", "exclusions", "budget", "schedule", "review", "revisions"],
+    example: KIT_EXAMPLE_SOURCES["procurement-only-ledger"] ?? "",
+  },
+  {
+    name: "cost.reviewProcurementScopeSet",
+    summary: "Review retained procurement ledgers side by side. Keep matching local item keys separate by project and scope. No cross-scope or BIM quantity totals.",
+    signature: "reviewProcurementScopeSet(ledgers: readonly ProcurementLedger[]): ProcurementScopeSet",
+    topics: ["procurement", "scope", "quantities", "phase"],
+    example: KIT_EXAMPLE_SOURCES["procurement-only-ledger"] ?? "",
+  },
+  {
     name: "cost.auditIntegrity",
     summary: "Pricing Integrity Lint: compare the working model against a previously captured PricingBaseline (stored outside the model). Flags added, modified, deleted, reclassified, or restaged elements with exact quantity deltas, optional live cost delta, and visualDiff ID sets for 3D/2D highlighting.",
     signature: "auditIntegrity(ctx: ScriptContext, baseline: PricingBaseline, options?: AuditPricingIntegrityOptions): PricingIntegrityAudit",

@@ -24,6 +24,12 @@ export const KIT_EXAMPLES_PATH = "packages/bim-script/examples";
 
 const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
+    name: "procurement-only-ledger",
+    title: "Procurement-only work and exclusions",
+    builds: "Keeps a non-model workshop line in exact budget and date evidence, excluded from design and sheet scope. Reports evidence without creating any model records.",
+    topics: ["procurement", "exclusions", "budget", "schedule", "review", "scope"],
+  },
+  {
     name: "schedule-baseline-rebase",
     title: "Preview nested schedule baselines",
     builds: "A synthetic monthly and nested weekly schedule. The approved January plan stays pinned, the working implementation moves, and preparation stays on its original dates. Previews a synthetic notes sheet by default. Set preview_sample_sheet to false for just the report.",

@@ -9,6 +9,12 @@ import {
   priceQuantityDeltas,
   priceTakeoff,
   reconcileCostReports,
+  procurementPlanDigest,
+  reviewProcurementLedger,
+  reviewProcurementScopeSet,
+  type PinnedCostReport,
+  type PinnedProcurementPlan,
+  type ProcurementLedger,
   takeoffTotals,
   type AuditPricingIntegrityOptions,
   type BidLevelingComparison,
@@ -40,6 +46,10 @@ export type {
   CostReportScope,
   CostRollup,
   CostSourceDef,
+  PinnedProcurementPlan,
+  ProcurementLedger,
+  ProcurementPlan,
+  ProcurementScopeSet,
   LaborRateComponent,
   PinnedCostReport,
   PinnedCurrencyRate,
@@ -111,4 +121,13 @@ export const cost = {
   reportDigest: costReportDigest,
   /** Reconcile an approved budget against a detailed estimate with exact line/category rollups. */
   reconcile: reconcileCostReports,
+  procurementPlanDigest,
+  /** Review the exact sourced phase window and purchase quantity as non-geometric planning evidence. */
+  reviewProcurement(budget: PinnedCostReport, estimate: PinnedCostReport, map: PinnedProcurementPlan, previous?: ProcurementLedger) {
+    return reviewProcurementLedger(structuredClone(budget), structuredClone(estimate), structuredClone(map), structuredClone(previous));
+  },
+  /** Read retained scopes side by side without coalescing local IDs, costs or quantities. */
+  reviewProcurementScopeSet(ledgers: readonly ProcurementLedger[]) {
+    return reviewProcurementScopeSet(structuredClone(ledgers));
+  },
 };
