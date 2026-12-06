@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { PDFDocument, StandardFonts } from "pdf-lib";
@@ -72,4 +72,58 @@ it("checks original author bytes and refuses physical A1 shrink, content-only sh
   const absent = await check("unobserved", await authorPdf({ titleOnPaper: false, missing: true }));
   expect(absent).toMatchObject({ exit: 1, receipt: { assessment: { status: "needs_review",
     issues: ["title_block", "scale_unobserved"], measuredSpanMm: null } } });
+}, 90_000);
+
+it("checks a complete pinned author set and independently detects cross-axis scale, collinearity and missing titles", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "mutiny-author-plot-batch-"));
+  const source = join(dir, "author-set.pdf"), manifest = join(dir, "manifest.json");
+  const labels = { firstLabel: "CROSS CONTROL A", secondLabel: "CROSS CONTROL B" };
+  const pages = Array.from({ length: 4 }, (_, i) => ({ ...expected, page: i + 1, sheetNumber: `A-12${i + 4}`,
+    titleBlock: { ...expected.titleBlock, numberText: `A-12${i + 4}` },
+    crossScale: { ...labels, modelDistanceMm: 10000, toleranceMm: 0.5 },
+  }));
+  async function pdf(withDefects: boolean) {
+    const doc = await PDFDocument.create();
+    const font = await doc.embedFont(StandardFonts.Helvetica);
+    for (const [i, expectation] of pages.entries()) {
+      const page = doc.addPage([pt(841), pt(594)]);
+      for (const [text, x, y] of [
+        [expectation.sheetNumber, 700, 95], [withDefects && i === 2 ? "ANOTHER TITLE" : "SYNTHETIC LEVEL PLAN", 700, 85], ["REV R2", 700, 75],
+        ["PLOT CONTROL A", 100, 250], ["PLOT CONTROL B", 200, 250],
+        [labels.firstLabel, 350, 380], [labels.secondLabel, withDefects && i === 3 ? 450 : 350, withDefects && i === 3 ? 380 : withDefects && i === 1 ? 462 : 480],
+      ] as const) page.drawText(text, { x: pt(x), y: pt(y), size: 12, font });
+    }
+    return doc.save();
+  }
+  const digest = (bytes: Uint8Array) => `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
+  const good = await pdf(false), flawed = await pdf(true);
+  async function invoke(label: string, actual: Uint8Array, expectedDigest: string, expectedPages = pages) {
+    await writeFile(source, actual);
+    await writeFile(manifest, JSON.stringify({ schema: "external-plot-batch/v1", sourceSha256: expectedDigest, pages: expectedPages }));
+    const target = join(dir, `${label}.json`);
+    const run = spawnSync(process.execPath, [resolve("packages/bim-cli/bin/mutiny.mjs"), "plot-receipt", source, "--expect", manifest, "--out", target, "--json"], { encoding: "utf8", timeout: 20_000 });
+    expect(run.error).toBeUndefined();
+    expect(new Uint8Array(await readFile(source))).toEqual(actual);
+    const receipt = run.stdout.trim().startsWith("{") ? JSON.parse(run.stdout) : undefined;
+    if (receipt?.schema) expect(JSON.parse(await readFile(target, "utf8"))).toEqual(receipt);
+    return { exit: run.status, receipt, target, output: run.stderr + run.stdout };
+  }
+  const valid = await invoke("full", good, digest(good), [...pages].reverse());
+  expect(valid).toMatchObject({ exit: 0, receipt: { schema: "external-plot-batch-receipt/v1", renderOrigin: "external_author_pdf", sourcePages: 4,
+    assessment: { status: "matches_selected_controls", failedPages: [], unlistedPages: [] } } });
+  expect(valid.receipt.pages.map((item: { evidence: { page: number } }) => item.evidence.page)).toEqual([1, 2, 3, 4]);
+  expect(valid.receipt.pages[1].assessment.crossScale.angleDeg).toBeCloseTo(90, 5);
+  const defect = await invoke("defects", flawed, digest(flawed));
+  expect(defect).toMatchObject({ exit: 1, receipt: { assessment: { status: "needs_review", failedPages: [2, 3, 4], unlistedPages: [] } } });
+  expect(defect.receipt.pages[1].assessment.issues).toEqual(["wrong_cross_scale"]);
+  expect(defect.receipt.pages[1].assessment.measuredSpanMm).toBeCloseTo(100, 5);
+  expect(defect.receipt.pages[1].assessment.crossScale.measuredSpanMm).toBeCloseTo(82, 5);
+  expect(defect.receipt.pages[2].assessment.issues).toEqual(["title_block"]);
+  expect(defect.receipt.pages[3].assessment.issues).toEqual(["scale_controls_not_perpendicular"]);
+  const omitted = await invoke("omitted", good, digest(good), pages.slice(0, 3));
+  expect(omitted).toMatchObject({ exit: 1, receipt: { assessment: { failedPages: [], unlistedPages: [4] } } });
+  const stale = await invoke("stale", flawed, digest(good));
+  expect(stale.exit).not.toBe(0);
+  expect(stale.output).toMatch(/no longer matches the retained batch digest/);
+  await expect(stat(stale.target)).rejects.toMatchObject({ code: "ENOENT" });
 }, 90_000);
