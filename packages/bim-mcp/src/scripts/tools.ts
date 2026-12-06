@@ -1150,7 +1150,7 @@ export function registerBimScriptTools(server: McpServer, helpers: ScriptToolHel
     {
       title: "Run a script (preview)",
       annotations: READ_ONLY_TOOL,
-      description: `Preview: run a script ${options.runsWhere ?? SEALED_MACHINE_WORDS} and check its output. Saves no model edits; returns changes, optional clashes, apply_with and script_id. ctx.reviewActions lists staged model edits and excluded exports without writing files.`,
+      description: `Preview: run a script ${options.runsWhere ?? SEALED_MACHINE_WORDS} and check its output. Saves no model edits; returns changes, optional clashes, apply_with and script_id.`,
       inputSchema: { project_id: target.project_id, model_id: target.model_id.optional(), ...area, script: scriptArg, values: valuesArg, selection: selectionArg, clashes: clashesArg },
     },
     async (args, extra) => {
