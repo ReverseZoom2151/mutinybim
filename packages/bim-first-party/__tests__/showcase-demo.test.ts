@@ -12,7 +12,7 @@
  * - Renders all 12 Arch D construction sheets cleanly via `buildSheetSceneFor`
  * - Leaves the legacy `createDemoModel("f-a-demo")` mechanical fixture untouched
  */
-import { buildSheetSceneFor, buildViewScene, calloutHead, ceilingGridCellCenter, checkDetailView, columnVerticalSpan, documentIndex, elementValues, evaluateDiagram, orphanedFittingReason, planAutoPartMarks, resolveElementMaterial, resolveViewProps, sceneToSvg, scheduleV2Paper, tagLines, TILE_2FT_MM, TILE_4FT_MM, validateModel, visiblePlanParts } from "@permitzip/bim-kernel";
+import { buildSheetSceneFor, buildViewScene, calloutHead, ceilingGridCellCenter, checkDetailView, columnVerticalSpan, documentIndex, elementValues, evaluateDiagram, orphanedFittingReason, planAutoPartMarks, resolveElementMaterial, resolveViewProps, sceneToSvg, scheduleV2Paper, tagLines, TILE_2FT_MM, TILE_4FT_MM, validateModel, visiblePlanParts, visibleViewLevelElements } from "@permitzip/bim-kernel";
 import { asRailing, asStair, railingCompliance, railingSpec, stairGeometry, stairLayout } from "@permitzip/bim-pack-architecture";
 import { circuitHomeRunsOnPaper, circuitJoinsOnPaper, evaluateEgressPhotometrics, evaluateNormalPhotometrics } from "@permitzip/bim-pack-electrical";
 import { createDemoModel } from "@permitzip/bim-pack-mechanical/seed";
@@ -60,9 +60,9 @@ describe("createShowcaseDemoModel", () => {
     expect(count("level")).toBe(4);
     expect(count("wall")).toBeGreaterThanOrEqual(25);
     expect(count("opening")).toBeGreaterThanOrEqual(17);
-    expect(count("space")).toBe(9);
-    expect(count("grid")).toBe(7);
-    expect(count("architecture.roof")).toBe(2);
+    expect(count("space")).toBe(19);
+    expect(count("grid")).toBe(17);
+    expect(count("architecture.roof")).toBe(3);
     expect(count("architecture.stair")).toBe(1);
     expect(count("part")).toBeGreaterThanOrEqual(70);
     expect(count("run_segment")).toBeGreaterThanOrEqual(45);
@@ -256,13 +256,14 @@ describe("createShowcaseDemoModel", () => {
     }
   });
 
-  it("renders all 37 Arch D sheets cleanly, including the asset basis proof, with no unresolved callouts and passing normal + egress photometrics", () => {
+  it("renders all expected Arch D sheets cleanly with resolved callouts and passing normal + egress photometrics", () => {
     const sheets = active.filter((el): el is Extract<typeof el, { kind: "sheet" }> => el.kind === "sheet");
     expect(sheets.map((s) => s.number).sort()).toEqual([
       "A-101",
       "A-102",
       "A-103",
       "A-104",
+      "A-151",
       "A-201",
       "A-301",
       "A-302",
@@ -277,11 +278,16 @@ describe("createShowcaseDemoModel", () => {
       "E-001",
       "E-101",
       "E-102",
+      "E-152",
       "E-201",
       "E-202",
       "E-203",
       "G-057",
+      "G-721",
+      "G-901",
+      "G-902",
       "M-101",
+      "M-152",
       "M-201",
       "M-301",
       "M-302",
@@ -294,12 +300,13 @@ describe("createShowcaseDemoModel", () => {
       "P-501",
       "S-101",
       "S-102",
+      "S-151",
       "S-201",
       "S-301",
     ]);
 
     const normal = evaluateNormalPhotometrics(model, { gridSpacingFt: 2, interReflectance: true });
-    expect(normal.spaces.length).toBe(9);
+    expect(normal.spaces.length).toBe(19);
     expect(normal.failingSpaces).toBe(0);
     expect(normal.pass).toBe(true);
 
@@ -315,12 +322,50 @@ describe("createShowcaseDemoModel", () => {
         expect(scene.textBlocks?.length ?? 0).toBeGreaterThanOrEqual(2);
       } else if (sh.number === "G-057") {
         expect(scene.textBlocks?.length ?? 0).toBeGreaterThanOrEqual(1);
+      } else if (sh.number === "M-152" || sh.number === "A-151" || sh.number === "S-151" || sh.number === "E-152") {
+        expect(scene.textBlocks?.length ?? 0).toBeGreaterThanOrEqual(1);
+      } else if (sh.number === "G-721" || sh.number === "G-901" || sh.number === "G-902") {
+        // Expanded into bordered CAD table primitives (plus live graphical plan viewports on G-721 and G-901)
+        expect(scene.primitives.length).toBeGreaterThan(60);
       } else {
         expect(scene.primitives.length).toBeGreaterThan(200);
       }
       const svg = sceneToSvg(scene);
       expect(svg).toContain("<svg");
       expect(svg).not.toContain("?? DIMENSION REFERENCE MISSING");
+      if (sh.number === "A-151") {
+        expect(svg.replace(/\u00a0/g, " ")).toContain("BUILDING B — TIER III ENTERPRISE DATA CENTER");
+      }
+      if (sh.number === "E-152") {
+        expect(svg.replace(/\u00a0/g, " ")).toContain("BUILDING B — DATA HALL OVERHEAD CABLE TRAY GRID");
+        const view = model.elements["view-data-hall-electrical"];
+        if (view?.kind !== "view") throw new Error("Missing view-data-hall-electrical");
+        const visible = visibleViewLevelElements(model, view).filter((el) => el.id.startsWith("show-hall-"));
+        expect(visible.filter((el) => el.kind === "run_segment").length).toBeGreaterThanOrEqual(24);
+      }
+      if (sh.number === "M-152") {
+        expect(svg.replace(/\u00a0/g, " ")).toContain("BUILDING B — DATA HALL ROUTING");
+        const view = model.elements["view-data-hall-mechanical"];
+        if (view?.kind !== "view") throw new Error("Missing view-data-hall-mechanical");
+        const visible = visibleViewLevelElements(model, view).filter((el) => el.id.startsWith("show-hall-"));
+        expect(visible.filter((el) => el.kind === "run_segment").length).toBeGreaterThanOrEqual(14);
+        expect(buildViewScene(model, view.id).scene.primitives.length).toBeGreaterThan(40);
+      }
+      if (sh.number === "G-721") {
+        const plainSvg = svg.replace(/\u00a0/g, " ");
+        expect(plainSvg).toContain("stage-campus-b-shell");
+        expect(plainSvg).toContain("stage-campus-b-mep");
+      }
+      if (sh.number === "G-901") {
+        const plainSvg = svg.replace(/\u00a0/g, " ");
+        expect(plainSvg).toContain("Open data cable tray");
+        expect(plainSvg).toContain("Liquid cooling supply");
+      }
+      if (sh.number === "G-902") {
+        const plainSvg = svg.replace(/\u00a0/g, " ");
+        expect(plainSvg).toContain("A-151");
+        expect(plainSvg).toContain("M-152");
+      }
       if (sh.number === "G-057") {
         const plain = svg.replace(/\u00a0/g, " ");
         expect(plain).toContain("Growing hall");
@@ -482,9 +527,9 @@ describe("createShowcaseDemoModel", () => {
     const lp = structuralLoadPath(model);
     expect(lp.unsupportedBeamEnds).toEqual([]);
     expect(lp.problems).toEqual([]);
-    expect(lp.beams.length).toBeGreaterThanOrEqual(30);
-    expect(lp.columns.length).toBe(24);
-    expect(lp.footings.length).toBe(15);
+    expect(lp.beams.length).toBeGreaterThanOrEqual(68);
+    expect(lp.columns.length).toBe(48);
+    expect(lp.footings.length).toBe(39);
     for (const f of lp.footings) {
       expect(f.load.total).toBeGreaterThan(0);
     }
