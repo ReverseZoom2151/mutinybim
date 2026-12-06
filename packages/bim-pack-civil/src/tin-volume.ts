@@ -1,5 +1,6 @@
 import { qty, subtract, to, type Quantity } from "@permitzip/bim-units";
 import type { GradingSurface, TinFace } from "./surfaces";
+import { terrainOverlayBudget } from "./site-work-budget";
 
 /**
  * Cut and fill between two TIN surfaces, over the ground both of them cover.
@@ -24,8 +25,8 @@ import type { GradingSurface, TinFace } from "./surfaces";
  * Vertical faces have no plan area and add nothing.
  *
  * This is an on-demand calculation, not an edit of the building model. It
- * compares every triangle pair, so it is for a site TIN (see `MAX_TIN_FACES`),
- * not a scan, and it does not walk the rest of the model.
+ * uses a spatial grid with work ceilings for dense overlap, so it is for a
+ * site TIN (see `MAX_TIN_FACES`), not a scan, and does not walk the rest of the model.
  *
  * Lengths are converted to metres with bim-units before the geometry, and the
  * totals are returned as volume and area quantities.
@@ -270,7 +271,7 @@ function area(m2: number): Quantity<"area"> {
 }
 
 /** 2D uniform grid over the overlap bounding box so `cutFillBetween` skips non-overlapping triangle pairs in O(1). */
-function buildTriGrid(tris: readonly Tri[], minX: number, minY: number, maxX: number, maxY: number, lenEps: number): {
+function buildTriGrid(tris: readonly Tri[], minX: number, minY: number, maxX: number, maxY: number, lenEps: number, reserve: (entries: number) => void): {
   readonly cols: number;
   readonly rows: number;
   readonly invW: number;
@@ -297,6 +298,7 @@ function buildTriGrid(tris: readonly Tri[], minX: number, minY: number, maxX: nu
     const c1 = clampCol(t.maxX + lenEps);
     const r0 = clampRow(t.minY - lenEps);
     const r1 = clampRow(t.maxY + lenEps);
+    reserve((c1 - c0 + 1) * (r1 - r0 + 1));
     for (let r = r0; r <= r1; r++) {
       const rowOff = r * cols;
       for (let c = c0; c <= c1; c++) buckets[rowOff + c]!.push(idx);
@@ -344,7 +346,8 @@ export function cutFillBetween(existing: GradingSurface, proposed: GradingSurfac
     const ovMaxX = Math.min(exBox.maxX, prBox.maxX);
     const ovMaxY = Math.min(exBox.maxY, prBox.maxY);
     if (ovMaxX >= ovMinX - lenEps && ovMaxY >= ovMinY - lenEps) {
-      const grid = buildTriGrid(pr.tris, ovMinX, ovMinY, ovMaxX, ovMaxY, lenEps);
+      const budget = terrainOverlayBudget("Terrain cut and fill");
+      const grid = buildTriGrid(pr.tris, ovMinX, ovMinY, ovMaxX, ovMaxY, lenEps, budget.grid);
       const seen = new Uint32Array(pr.tris.length);
       let stamp = 0;
       const clampCol = (x: number) => Math.max(0, Math.min(grid.cols - 1, Math.floor((x - grid.originX) * grid.invW)));
@@ -364,6 +367,7 @@ export function cutFillBetween(existing: GradingSurface, proposed: GradingSurfac
           const rowOff = r * grid.cols;
           for (let c = c0; c <= c1; c++) {
             const bucket = grid.buckets[rowOff + c]!;
+            budget.scan(bucket.length);
             for (let k = 0; k < bucket.length; k++) {
               const bIdx = bucket[k]!;
               if (seen[bIdx] === stamp) continue;

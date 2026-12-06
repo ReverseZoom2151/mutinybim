@@ -19,7 +19,7 @@ import { solveStormHydraulics } from "./hec22";
 import { exportLandXmlPipeNetworks } from "./landxml-networks";
 import { solveStormNetwork, stormOptionsIn } from "./network";
 import { GRADING_SURFACE_KIND, gradingSurfaceStats, readGradingSurfaces } from "./surfaces";
-import { analyzeSiteUtilities } from "./utility-checks";
+import { analyzeSiteUtilitiesBounded } from "./utility-checks";
 import { evaluateSiteStatistics } from "./site-zoning";
 import { evaluateEscPlan } from "./esc";
 import { evaluateLandscaping } from "./landscaping";
@@ -391,7 +391,7 @@ export const CIVIL_SITE_UTILITIES_READ: PackReadDef = {
     const opts = typeof input === "object" && input !== null
       ? (input as { minWaterCoverFt?: unknown; minSanitaryCoverFt?: unknown; minHorizontalSeparationFt?: unknown; minVerticalSeparationIn?: unknown })
       : {};
-    const analysis = analyzeSiteUtilities(model, {
+    const analysis = analyzeSiteUtilitiesBounded(model, {
       units: unitSystemOf(model),
       ...(typeof opts.minWaterCoverFt === "number" && Number.isFinite(opts.minWaterCoverFt) ? { minWaterCoverFt: opts.minWaterCoverFt } : {}),
       ...(typeof opts.minSanitaryCoverFt === "number" && Number.isFinite(opts.minSanitaryCoverFt) ? { minSanitaryCoverFt: opts.minSanitaryCoverFt } : {}),

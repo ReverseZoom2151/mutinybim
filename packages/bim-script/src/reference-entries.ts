@@ -2761,7 +2761,7 @@ export default defineScript({
   },
   {
     name: "civil.siteUtilities",
-    summary: "Reads site utility pipes, appurtenances, cover, separation & handoffs (`civil.site_utilities`).",
+    summary: "Reads site utility pipes, appurtenances, cover, separation & handoffs (`civil.site_utilities`). This script read refuses an over-budget site analysis instead of reporting partial results.",
     signature: "siteUtilities(ctx: ScriptContext, options?: CivilSiteUtilitiesSpec): unknown",
     example: layout(`    const util = civil.siteUtilities(ctx);\n    ctx.report("Site utilities", util);`, '{ levels: true, kinds: ["part", "run_segment", "mep_system", "civil.grading_surface"] }'),
     topics: ["civil", "site utilities", "water", "fire main", "sanitary", "separation", "cover", "handoff", "quantities"],

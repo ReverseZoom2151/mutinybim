@@ -22,6 +22,7 @@ npm run perf:bim:ci                 # the gate: 250k synthetic building and the 
 npm run perf:bim -- --suites=parts  # one suite, day to day
 npm run perf:suites                 # the perf tests that build a full-size model, one per process
 npm run perf:suites -- --only=k9,o8 # some of them
+npm run perf:suites -- --only=civ7 # native site TIN and mixed utility workload
 ```
 
 `perf:bim` writes `results.json` and `report.md` under `.perf-results/`. The
@@ -30,6 +31,13 @@ work was incremental.
 
 Close other heavy programs first; a busy machine is marked "noisy" in the
 report. A 250k run needs about 4 GB of free memory.
+
+The `civ7` site row uses the same deterministic fixture at either 1,152 faces
+per TIN and 300 runs (XS), or 7,200 faces per TIN and 900 runs (other tiers).
+It prints cut/fill overlay time, bounded utility analysis time and whole-process
+peak RSS from a separate Node process, excluding the Jest parent's compilation
+and memory. The larger fixture deliberately stays under the native 8,000-face
+LandXML limit. It does not measure survey file ingestion or network I/O.
 
 ## Absolute and relative budgets
 

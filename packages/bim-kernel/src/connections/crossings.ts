@@ -66,6 +66,8 @@ export interface RunCrossingOptions {
   readonly outerDiameterMm?: (segment: RunSegment, elements: Elements) => number | undefined;
   /** Optional override for a segment's centerline Z elevation at `t` in [0, 1], in mm. */
   readonly centerlineZMm?: (segment: RunSegment, t: number, elements: Elements) => number | undefined;
+  /** Optional caller budget that may throw before grid or candidate work; never returns partial crossings. */
+  readonly reserveWork?: (phase: "grid" | "pairs", count: number) => void;
 }
 
 export interface CrossingClearanceRules {
@@ -307,7 +309,7 @@ function chooseCellSizeMm(items: readonly PreparedSegment[], minHorizontalCleara
   return Math.min(50_000, Math.max(floor, median));
 }
 
-function insertIntoGrid(grid: Map<number | string, number[]>, item: PreparedSegment, inflateMm: number, cellSize: number): void {
+function insertIntoGrid(grid: Map<number | string, number[]>, item: PreparedSegment, inflateMm: number, cellSize: number, reserve?: (count: number) => void): void {
   const minCx = Math.floor((item.minX - inflateMm) / cellSize);
   const maxCx = Math.floor((item.maxX + inflateMm) / cellSize);
   const minCy = Math.floor((item.minY - inflateMm) / cellSize);
@@ -323,6 +325,7 @@ function insertIntoGrid(grid: Map<number | string, number[]>, item: PreparedSegm
   };
 
   if (spanX * spanY <= MAX_AABB_CELLS_BEFORE_DDA) {
+    reserve?.(spanX * spanY);
     for (let cx = minCx; cx <= maxCx; cx++) {
       for (let cy = minCy; cy <= maxCy; cy++) {
         pushCell(cx, cy);
@@ -334,6 +337,7 @@ function insertIntoGrid(grid: Map<number | string, number[]>, item: PreparedSegm
   // Long diagonal segment: step along the segment centerline and cover inflated neighborhoods without filling the full AABB.
   const steps = Math.max(1, Math.ceil(item.lengthMm / (cellSize * 0.5)));
   const rCells = Math.ceil(inflateMm / cellSize);
+  reserve?.((steps + 1) * (2 * rCells + 1) ** 2);
   const visited = new Set<number | string>();
   for (let i = 0; i <= steps; i++) {
     const t = i / steps;
@@ -406,7 +410,7 @@ export function findRunCrossings(elements: Elements, opts: RunCrossingOptions = 
   }
 
   const n = prepared.length;
-  if (n < 2) return [];
+  if (n < 2 || !prepared.some((item) => item.inA) || !prepared.some((item) => item.inB)) return [];
 
   const cellSize = opts.cellSizeMm !== undefined && opts.cellSizeMm > 0 ? opts.cellSizeMm : chooseCellSizeMm(prepared, minHoriz);
   const grid = new Map<number | string, number[]>();
@@ -414,7 +418,7 @@ export function findRunCrossings(elements: Elements, opts: RunCrossingOptions = 
 
   for (const item of prepared) {
     const inflate = checkHorizontal ? halfHoriz + item.halfWidthMm : 0;
-    insertIntoGrid(grid, item, inflate, cellSize);
+    insertIntoGrid(grid, item, inflate, cellSize, opts.reserveWork ? (count) => opts.reserveWork?.("grid", count) : undefined);
   }
 
   const zOf = (item: PreparedSegment, t: number): number => {
@@ -429,6 +433,7 @@ export function findRunCrossings(elements: Elements, opts: RunCrossingOptions = 
   for (const bucket of grid.values()) {
     const len = bucket.length;
     if (len < 2) continue;
+    opts.reserveWork?.("pairs", (len * (len - 1)) / 2);
     for (let p = 0; p < len; p++) {
       const i = bucket[p]!;
       const itemI = prepared[i]!;

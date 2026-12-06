@@ -499,7 +499,7 @@ export default defineScript({
 
 ## civil.siteUtilities
 
-Reads site utility pipes, appurtenances, cover, separation & handoffs (`civil.site_utilities`).
+Reads site utility pipes, appurtenances, cover, separation & handoffs (`civil.site_utilities`). This script read refuses an over-budget site analysis instead of reporting partial results.
 
 ```ts
 siteUtilities(ctx: ScriptContext, options?: CivilSiteUtilitiesSpec): unknown
