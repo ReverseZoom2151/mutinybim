@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { canonicalBytes, payloadDigest } from "../authorship/canonical";
 import { PAPER_SIZES, type DrawingItem, type TitleBlockType, type Viewport } from "../documents";
-import { asElementId, DEFAULT_SETTINGS, type BimElement, type Level, type ModelState, type Sheet, type Vec2, type ViewElement, type Wall } from "../types";
+import { asElementId, asRevision, DEFAULT_SETTINGS, type BimElement, type Level, type ModelState, type Sheet, type Vec2, type ViewElement, type Wall } from "../types";
 import { issueHoldsForSheets } from "../questions/holds";
 import { GLOBAL_PARTITION } from "../partition";
 import { elementsOfKind } from "../store";
@@ -154,7 +154,8 @@ export function projectIssueVariant(source: ModelState, input: IssueVariantSelec
   const next = (kind: string) => kind + "-" + (++serial);
   for (const select of input.sheets) {
     const elements: Record<string, BimElement> = {};
-    const model: ModelState = { modelId: "issue-variant-preview", revision: source.revision, settings: DEFAULT_SETTINGS, connections: [], elements };
+    // The projected render has no relationship to revisions that only touched excluded records.
+    const model: ModelState = { modelId: "issue-variant-preview", revision: asRevision(0), settings: DEFAULT_SETTINGS, connections: [], elements };
     const sourceSheet = placed(source, select.sheetId, "sheet");
     const number = text(select.number, "the public page number");
     const title = text(select.title, "the public page title");

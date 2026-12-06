@@ -6,11 +6,12 @@ import { mergeSheetPdfs, type SetPage } from "./set-pdf";
 import { renderDrawingSet } from "./set-issue";
 
 export interface IssueVariantReceipt {
-  readonly schema: "prepared-issue-variant/v1";
+  readonly schema: "prepared-issue-variant/v2";
   readonly status: "prepared_not_issued";
   readonly id: string;
   readonly name: string;
-  readonly snapshot: { readonly digest: string; readonly revision: number };
+  /** Binds only this variant's public pages and plotting options, never the saved source. */
+  readonly projectionDigest: string;
   readonly options: { readonly monochrome: boolean };
   readonly pages: readonly { readonly number: string; readonly title: string; readonly page: number; readonly appearanceDigest: string }[];
   readonly pdf: { readonly file: "review.pdf"; readonly bytes: number; readonly digest: string };
@@ -23,18 +24,33 @@ export interface PreparedIssueVariant {
   readonly pdf: Uint8Array;
 }
 
+/** Keep this alongside the source and selections, never in either audience's download. */
+export interface IssueVariantPairReceipt {
+  readonly schema: "prepared-issue-variant-pair/v1";
+  readonly status: "prepared_not_issued";
+  readonly snapshot: { readonly digest: string; readonly revision: number };
+  readonly variants: readonly { readonly id: string; readonly projectionDigest: string; readonly receiptDigest: string; readonly pdfDigest: string }[];
+}
+
+export interface PreparedIssueVariantPair {
+  readonly variants: readonly PreparedIssueVariant[];
+  readonly internalReceipt: IssueVariantPairReceipt;
+  readonly internalReceiptBytes: Uint8Array;
+  readonly internalReceiptDigest: string;
+}
+
 const RENDERER = "MutinyBIM variant preview";
 
 /**
- * Prepare both restricted previews from one immutable snapshot. No issue, signature,
- * download location, source model, or sibling variant is added to a public receipt.
+ * Prepare both restricted previews from one immutable snapshot, with a separate internal
+ * receipt for the shared source. No source fingerprint or sibling is added to an audience receipt.
  */
-export async function prepareIssueVariants(
+export async function prepareIssueVariantPair(
   source: ModelState,
   expectedSnapshot: string,
   variants: readonly IssueVariantSelection[],
   noteFonts: NoteFontSource = nodeNoteFonts(),
-): Promise<readonly PreparedIssueVariant[]> {
+): Promise<PreparedIssueVariantPair> {
   const snapshot = canonicalBytes(source);
   if (payloadDigest(snapshot) !== expectedSnapshot) throw new Error("The saved model no longer matches the retained snapshot. Review both variants again.");
   if (!Array.isArray(variants) || variants.length !== 2 ||
@@ -47,25 +63,37 @@ export async function prepareIssueVariants(
   const plans = variants.map((variant) => projectIssueVariant(frozen, variant));
   const result: PreparedIssueVariant[] = [];
   for (const { plan, projectLabel, pages } of plans) {
+    const projectionDigest = payloadDigest(canonicalBytes({ schema: "issue-variant-projection/v1", renderer: RENDERER, projectLabel, plan }));
     const rendered: SetPage[] = [];
     for (const [i, { model, sheetId }] of pages.entries()) {
       const expected = plan.sheets[i]!;
       const drawn = await renderDrawingSet(model, { sheets: [sheetId], projectName: projectLabel,
-        title: plan.name, renderer: RENDERER, snapshotSha256: expectedSnapshot.slice(7), noteFonts, monochrome: plan.monochrome });
+        title: plan.name, renderer: RENDERER, snapshotSha256: projectionDigest.slice(7), noteFonts, monochrome: plan.monochrome });
       if (drawn.references.length !== 0 || drawn.sheets.length !== 1 || drawn.sheets[0]?.number !== expected.number ||
           drawn.sheetPdfs.length !== 1 || drawn.printNotes.length !== 0) throw new Error(`The prepared page ${expected.number} differs from its clean preflight. Review its paper layout and dependencies.`);
       rendered.push({ number: expected.number, title: expected.title, bytes: drawn.sheetPdfs[0]!.bytes });
     }
-    const merged = await mergeSheetPdfs(rendered, { title: plan.name, renderer: RENDERER,
-      modelRevision: frozen.revision, snapshotSha256: expectedSnapshot.slice(7) });
+    const merged = await mergeSheetPdfs(rendered, { title: plan.name, renderer: RENDERER, projectionSha256: projectionDigest.slice(7) });
     const parsed = await PDFDocument.load(merged.bytes, { updateMetadata: false });
     if (parsed.getPageCount() !== pages.length || merged.pages.length !== pages.length) throw new Error("The prepared PDF does not contain the exact planned pages.");
-    const receipt: IssueVariantReceipt = { schema: "prepared-issue-variant/v1", status: "prepared_not_issued", id: plan.id, name: plan.name,
-      snapshot: { digest: expectedSnapshot, revision: frozen.revision }, options: { monochrome: plan.monochrome },
+    const receipt: IssueVariantReceipt = { schema: "prepared-issue-variant/v2", status: "prepared_not_issued", id: plan.id, name: plan.name,
+      projectionDigest, options: { monochrome: plan.monochrome },
       pages: merged.pages.map((page, i) => ({ number: page.number, title: page.title, page: page.page, appearanceDigest: plan.sheets[i]!.appearanceDigest })),
       pdf: { file: "review.pdf", bytes: merged.bytes.byteLength, digest: payloadDigest(merged.bytes) } };
     const receiptBytes = canonicalBytes(receipt);
     result.push({ receipt, receiptBytes, receiptDigest: payloadDigest(receiptBytes), pdf: merged.bytes });
   }
-  return result;
+  const internalReceipt: IssueVariantPairReceipt = {
+    schema: "prepared-issue-variant-pair/v1", status: "prepared_not_issued", snapshot: { digest: expectedSnapshot, revision: frozen.revision },
+    variants: result.map(({ receipt, receiptDigest }) => ({ id: receipt.id, projectionDigest: receipt.projectionDigest, receiptDigest, pdfDigest: receipt.pdf.digest })),
+  };
+  const internalReceiptBytes = canonicalBytes(internalReceipt);
+  return { variants: result, internalReceipt, internalReceiptBytes, internalReceiptDigest: payloadDigest(internalReceiptBytes) };
+}
+
+/** Prepare only the audience-safe files. Use `prepareIssueVariantPair` to also retain the internal proof. */
+export async function prepareIssueVariants(
+  source: ModelState, expectedSnapshot: string, variants: readonly IssueVariantSelection[], noteFonts?: NoteFontSource,
+): Promise<readonly PreparedIssueVariant[]> {
+  return (await prepareIssueVariantPair(source, expectedSnapshot, variants, noteFonts)).variants;
 }

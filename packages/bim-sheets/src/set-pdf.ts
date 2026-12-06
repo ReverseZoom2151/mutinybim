@@ -21,14 +21,21 @@ export interface RenderedSet {
   readonly pages: ReadonlyArray<{ readonly number: string; readonly title: string; readonly page: number }>;
 }
 
-export async function mergeSheetPdfs(sheets: readonly SetPage[], meta: PdfMetadata): Promise<RenderedSet> {
+type ProjectionPdfMetadata = Pick<PdfMetadata, "title" | "renderer"> & { readonly projectionSha256: string };
+
+export async function mergeSheetPdfs(sheets: readonly SetPage[], meta: PdfMetadata | ProjectionPdfMetadata): Promise<RenderedSet> {
   if (sheets.length === 0) throw new Error("A drawing set needs at least one sheet.");
   const doc = await PDFDocument.create();
   doc.setTitle(meta.title);
-  doc.setSubject(meta.subject ?? `Model revision ${meta.modelRevision}`);
+  doc.setSubject("projectionSha256" in meta ? "Audience-scoped review" : meta.subject ?? `Model revision ${meta.modelRevision}`);
   doc.setProducer(meta.renderer);
   doc.setCreator("MutinyBIM");
-  doc.setKeywords([`model-revision:${meta.modelRevision}`, `snapshot-sha256:${meta.snapshotSha256}`, `sheets:${sheets.map((s) => s.number).join(",")}`]);
+  const sheetList = `sheets:${sheets.map((s) => s.number).join(",")}`;
+  if ("projectionSha256" in meta) {
+    doc.setKeywords([`projection-sha256:${meta.projectionSha256}`, sheetList]);
+  } else {
+    doc.setKeywords([`model-revision:${meta.modelRevision}`, `snapshot-sha256:${meta.snapshotSha256}`, sheetList]);
+  }
   // Same fixed dates as a single sheet: one snapshot + renderer gives the same bytes.
   const epoch = new Date("2026-01-01T00:00:00.000Z");
   doc.setCreationDate(epoch);
