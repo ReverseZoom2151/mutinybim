@@ -49,6 +49,7 @@ export function PdfRevisionComparison({ projectId, underlays, mode = 'revision' 
       </div>
       {chainProblem && <p role="alert" className="text-sm text-destructive">{chainProblem}</p>}
       {problem && <p role="alert" className="text-sm text-destructive">{problem}</p>}
+      {!adjacent && (!earlier || !later) && <p role="status" className="text-sm">Unpaired. Choose both pinned revisions before comparing their geometry.</p>}
       {earlier && later && !problem && (third ? !chainProblem && <ReviewSheetChain
         key={JSON.stringify([projectId, ...[earlier, later, third].map(({ key, pageSize }) => [key, pageSize])])}
         projectId={projectId} first={earlier} middle={later} last={third} /> :
@@ -133,6 +134,7 @@ function ComparePair({ projectId, earlier, later, adjacent, capture, included }:
   const [laterAnchors, setLaterAnchors] = useState<readonly Vec2[]>([])
   const [firstSeam, setFirstSeam] = useState<Vec2>()
   const [secondSeam, setSecondSeam] = useState<Vec2>()
+  const [checkRevision, setCheckRevision] = useState(false)
   const [layer, setLayer] = useState<'blend' | 'earlier' | 'later'>('blend')
   const firstSide = adjacent ? 'First' : 'Earlier'
   const secondSide = adjacent ? 'Second' : 'Later'
@@ -145,6 +147,7 @@ function ComparePair({ projectId, earlier, later, adjacent, capture, included }:
     setLaterAnchors([])
     setFirstSeam(undefined)
     setSecondSeam(undefined)
+    setCheckRevision(false)
     function open(revision: PinnedPdfRevision, side: PageSide) {
       return readPinnedPdfRevision(port, projectId, revision, request.signal).catch((err: unknown) => {
         throw new Error(`${side} ${adjacent ? 'sheet' : 'revision'} unavailable. ${err instanceof Error ? err.message : 'Its pinned preview could not be verified.'}`)
@@ -170,9 +173,14 @@ function ComparePair({ projectId, earlier, later, adjacent, capture, included }:
   </Alert>
   const ea = { anchors: earlierAnchors, pageSize: loaded.earlier.pageSize }, la = { anchors: laterAnchors, pageSize: loaded.later.pageSize }
   const alignment = alignPdfRevisionAnchors(ea, la)
-  const seam = adjacent && typeof alignment !== 'string'
+  const seam = (adjacent || checkRevision) && typeof alignment !== 'string'
     ? checkSheetSeam({ ...ea, seam: firstSeam }, { ...la, seam: secondSeam }, alignment) : undefined
   const { x: width, y: height } = loaded.earlier.pageSize
+  const destination = {
+    nameChanged: earlier.source.name !== later.source.name,
+    pageChanged: earlier.source.page !== later.source.page,
+    locatorChanged: earlier.source.provider !== later.source.provider || earlier.source.ref !== later.source.ref,
+  }
   function failedImage(side: PageSide) {
     capture?.()
     setLoaded({ state: 'unavailable', reason: `${side} ${adjacent ? 'sheet' : 'revision'} unavailable. Its verified preview could not be displayed.` })
@@ -200,7 +208,10 @@ function ComparePair({ projectId, earlier, later, adjacent, capture, included }:
       secondToFirst: alignment, seam, seamTolerancePt: SHEET_SEAM_TOLERANCE_PT,
     } : {
       schema: 'mutiny.pdf-revision-alignment/1', status: 'comparison-only', units: 'PDF points from lower left',
-      ...pair, laterToEarlier: alignment,
+      ...pair, laterToEarlier: alignment, destination,
+      ...(checkRevision ? { independentControl: {
+        earlierPoint: firstSeam, laterPoint: secondSeam, result: seam, tolerancePt: SHEET_SEAM_TOLERANCE_PT,
+      } } : {}),
     }
     const url = URL.createObjectURL(new Blob([JSON.stringify(receipt, null, 2) + '\n'], { type: 'application/json' }))
     const link = document.createElement('a')
@@ -216,10 +227,10 @@ function ComparePair({ projectId, earlier, later, adjacent, capture, included }:
     <div className="grid gap-3 sm:grid-cols-2">
       <AnchorPage side={firstSide} page={loaded.earlier} name={pageName(earlier)} anchors={earlierAnchors}
         onAnchors={(points) => fitAgain(firstSide, points)} onImageError={() => failedImage(firstSide)}
-        seam={seam ? { point: firstSeam, setPoint: (point) => { capture?.(); setFirstSeam(point) } } : undefined} />
+        seam={seam ? { point: firstSeam, setPoint: (point) => { capture?.(); setFirstSeam(point) }, label: adjacent ? 'seam point' : 'check point' } : undefined} />
       <AnchorPage side={secondSide} page={loaded.later} name={pageName(later)} anchors={laterAnchors}
         onAnchors={(points) => fitAgain(secondSide, points)} onImageError={() => failedImage(secondSide)}
-        seam={seam ? { point: secondSeam, setPoint: (point) => { capture?.(); setSecondSeam(point) } } : undefined} />
+        seam={seam ? { point: secondSeam, setPoint: (point) => { capture?.(); setSecondSeam(point) }, label: adjacent ? 'seam point' : 'check point' } : undefined} />
     </div>
     {typeof alignment === 'string' ? <p role="status" className="text-sm">{alignment}{adjacent && ' Seam not checked.'}</p> : <>
       <div className="flex flex-wrap items-center gap-2">
@@ -230,6 +241,9 @@ function ComparePair({ projectId, earlier, later, adjacent, capture, included }:
           <option value="blend">{adjacent ? 'Both sheets' : 'Blend both revisions'}</option>
           <option value="earlier">{firstSide} only</option><option value="later">{secondSide} only</option>
         </NativeSelect>
+        {!adjacent && <Button size="sm" variant="outline" aria-pressed={checkRevision} onClick={() => {
+          setCheckRevision(!checkRevision); setFirstSeam(undefined); setSecondSeam(undefined)
+        }}>Check independent revision point</Button>}
         <Button size="sm" variant="outline" onClick={download}>{adjacent ? 'Download seam review' : 'Download alignment review'}</Button>
         {capture && <Button size="sm" variant="outline" disabled={!seam || seam.status === 'not-checked' || included}
           onClick={() => { if (seam && seam.status !== 'not-checked') capture({ earlier: loaded.earlier, later: loaded.later, alignment, seam }) }}>
@@ -241,6 +255,10 @@ function ComparePair({ projectId, earlier, later, adjacent, capture, included }:
         {layer !== 'earlier' && <image href={loaded.later.url} width={loaded.later.pageSize.x} height={loaded.later.pageSize.y}
           preserveAspectRatio="none" transform={matrix} opacity={!adjacent && layer === 'blend' ? 0.5 : 1} onError={() => failedImage(secondSide)} />}
         <AnchorMarks anchors={ea.anchors} page={ea.pageSize} />
+        {!adjacent && checkRevision && <>
+          {layer !== 'later' && firstSeam && <SeamMark point={firstSeam} page={ea.pageSize} label="C1" />}
+          {layer !== 'earlier' && secondSeam && <g transform={matrix}><SeamMark point={secondSeam} page={la.pageSize} label="C2" /></g>}
+        </>}
         {adjacent && <>
           {layer !== 'later' && <rect width={width} height={height} fill="none" stroke="var(--mutiny-selection)" vectorEffect="non-scaling-stroke" />}
           {layer !== 'earlier' && <rect width={la.pageSize.x} height={la.pageSize.y} transform={matrix} fill="none" stroke="var(--mutiny-selection)" strokeDasharray="4 2" vectorEffect="non-scaling-stroke" />}
@@ -249,7 +267,19 @@ function ComparePair({ projectId, earlier, later, adjacent, capture, included }:
         </>}
       </svg>
       <p className="text-sm">{adjacent ? 'Alignment fit, second to first' : 'Later to earlier'}: {alignment.angleDeg.toFixed(2)}° rotation · {alignment.translation.x.toFixed(2)}, {alignment.translation.y.toFixed(2)} PDF points from the lower left. Second alignment anchor offset {alignment.secondAnchorResidual.toFixed(2)} points.</p>
-      {seam ? <>
+      {!adjacent && <p className="text-sm">
+        {destination.nameChanged ? 'Name changed. ' : 'Name unchanged. '}
+        {destination.pageChanged ? 'Page number changed. ' : 'Page number unchanged. '}
+        {destination.locatorChanged ? 'Source location changed.' : 'Source location unchanged.'}
+      </p>}
+      {seam && !adjacent && <>
+        <p role="status" className="text-sm">{seam.status === 'not-checked' ?
+          seam.reason === 'near-fit-points' ? `Independent control not checked. Pick a point at least ${SHEET_SEAM_ANCHOR_CLEARANCE_PT} PDF points from each fit anchor.` :
+            'Independent control not checked. Pick the same distinct point on both revisions.' :
+          `Independent control ${seam.status === 'mismatch' ? 'mismatch' : 'within tolerance'}. Offset ${seam.offsetPt.toFixed(2)} PDF points.`}</p>
+        <p className="text-xs text-muted-foreground">A matching control does not establish that the sheets are unchanged or that they are revisions of the same work.</p>
+      </>}
+      {seam && adjacent ? <>
         <p role="status" className="text-sm">{seam.status === 'not-checked' ? `Seam not checked. ${seam.reason === 'near-fit-points'
           ? `Pick a seam feature at least ${SHEET_SEAM_ANCHOR_CLEARANCE_PT} PDF points from both fit anchors on each sheet.`
           : seam.reason === 'outside-page' ? 'The seam points must be on their own sheets.' : 'Pick the same independent seam feature on both sheets.'}`
@@ -281,19 +311,22 @@ function SeamMark({ point, page, label }: { readonly point: Vec2; readonly page:
 function AnchorPage({ side, page, name, anchors, onAnchors, onImageError, seam }: {
   readonly side: PageSide; readonly page: OpenPage; readonly name: string; readonly anchors: readonly Vec2[]
   readonly onAnchors: (points: readonly Vec2[]) => void; readonly onImageError: () => void
-  readonly seam?: { readonly point?: Vec2; readonly setPoint: (point?: Vec2) => void }
+  readonly seam?: { readonly point?: Vec2; readonly setPoint: (point?: Vec2) => void; readonly label: 'seam point' | 'check point' }
 }) {
   const [x, setX] = useState('')
   const [y, setY] = useState('')
   const point = { x: Number(x), y: Number(y) }
   const filled = anchors.length >= 2
   const pickingSeam = filled && Boolean(seam && !seam.point)
+  const checkLabel = seam?.label ?? 'seam point'
+  const capitalCheckLabel = checkLabel === 'seam point' ? 'Seam point' : 'Check point'
   const picking = !filled || pickingSeam
   function pick(p: Vec2) {
     if (!onPdfPage(p, page.pageSize)) return
     if (!filled) onAnchors([...anchors, p])
     else if (pickingSeam) seam?.setPoint(p)
-    if (picking && (side === 'First' || side === 'Second')) { setX(''); setY('') }
+    if (picking && seam) { setX(''); setY('') }
+    else if (picking && (side === 'First' || side === 'Second')) { setX(''); setY('') }
   }
   function click(event: MouseEvent<HTMLImageElement>) {
     const b = event.currentTarget.getBoundingClientRect()
@@ -310,14 +343,14 @@ function AnchorPage({ side, page, name, anchors, onAnchors, onImageError, seam }
         {seam?.point && <SeamMark point={seam.point} page={page.pageSize} label="S" />}
       </svg>
     </div>
-    <p className="text-xs text-muted-foreground">{pickingSeam ? 'Pick the independent seam point in the preview or enter PDF points from the lower left.'
-      : seam?.point ? 'Seam point picked.'
+    <p className="text-xs text-muted-foreground">{pickingSeam ? `Pick the independent ${checkLabel} in the preview or enter PDF points from the lower left.`
+      : seam?.point ? `${capitalCheckLabel} picked.`
         : filled ? 'Both anchors picked.' : `Pick anchor ${anchors.length + 1} in the preview or enter PDF points from the lower left.`}</p>
     <div className="flex flex-wrap items-center gap-2">
-      <Input aria-label={`${side} ${pickingSeam ? 'seam point' : 'anchor'} x`} type="number" step="any" placeholder="Page x" className="w-24" value={x} onChange={(e) => setX(e.target.value)} />
-      <Input aria-label={`${side} ${pickingSeam ? 'seam point' : 'anchor'} y`} type="number" step="any" placeholder="Page y" className="w-24" value={y} onChange={(e) => setY(e.target.value)} />
-      <Button size="sm" variant="outline" aria-label={`Add ${side.toLowerCase()} ${pickingSeam ? 'seam point' : 'anchor'}`} disabled={!picking || !x || !y || !onPdfPage(point, page.pageSize)} onClick={() => pick(point)}>{pickingSeam ? 'Add seam point' : 'Add anchor'}</Button>
-      {seam?.point && <Button size="sm" variant="ghost" aria-label={`Clear ${side.toLowerCase()} seam point`} onClick={() => seam.setPoint(undefined)}>Clear seam point</Button>}
+      <Input aria-label={`${side} ${pickingSeam ? checkLabel : 'anchor'} x`} type="number" step="any" placeholder="Page x" className="w-24" value={x} onChange={(e) => setX(e.target.value)} />
+      <Input aria-label={`${side} ${pickingSeam ? checkLabel : 'anchor'} y`} type="number" step="any" placeholder="Page y" className="w-24" value={y} onChange={(e) => setY(e.target.value)} />
+      <Button size="sm" variant="outline" aria-label={`Add ${side.toLowerCase()} ${pickingSeam ? checkLabel : 'anchor'}`} disabled={!picking || !x || !y || !onPdfPage(point, page.pageSize)} onClick={() => pick(point)}>{pickingSeam ? `Add ${checkLabel}` : 'Add anchor'}</Button>
+      {seam?.point && <Button size="sm" variant="ghost" aria-label={`Clear ${side.toLowerCase()} ${checkLabel}`} onClick={() => seam.setPoint(undefined)}>Clear {checkLabel}</Button>}
       <Button size="sm" variant="ghost" aria-label={`Undo ${side.toLowerCase()} anchor`} disabled={!anchors.length} onClick={() => onAnchors(anchors.slice(0, -1))}>Undo anchor</Button>
     </div>
   </div>
