@@ -2171,7 +2171,7 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
   }
   // Only fittings that are in the file: one whose writer failed was taken back with its covering.
   const shapeless = [...shapelessInsulation].filter((id) => guids.byRecord[id] !== undefined);
-  for (const id of shapeless) warn(`${id}: its fitting insulation is in the file with its thickness and material but no shape: the fitting's geometry or thickness does not support a shell.`);
+  for (const id of shapeless) warn(`${id}: its fitting insulation is in the file with its thickness but no shape: the fitting's geometry or thickness does not support a shell.`);
   return {
     text,
     bytes: new TextEncoder().encode(text),
