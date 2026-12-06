@@ -2,6 +2,7 @@ import {
   IMPORT_CHUNK_SIZE,
   IMPORT_RETRIES,
   checkImportFields,
+  checkImportSlabTopRepair,
   checkImportWallBaseRepair,
   importChunks,
   importRefusals,
@@ -180,14 +181,15 @@ function withObjectEvidence(plan: IfcImportPlan, report: IfcImportReport, refuse
         let repairPreview: Extract<ImportObjectEvidenceRow, { outcome: "converted" }>["repairPreview"];
         if (!checkedRepair && branchHead && probes && actorId) {
           try {
-            const repair = checkImportWallBaseRepair(branchHead, report.source.id, row, probes, actorId);
+            const repair = checkImportWallBaseRepair(branchHead, report.source.id, row, probes, actorId)
+              ?? checkImportSlabTopRepair(branchHead, report.source.id, row, probes, actorId);
             if (repair) {
               checkedRepair = true;
               repairPreview = repair.preview;
             }
           } catch (error) {
             checkedRepair = true;
-            console.warn("[bim-authority/import] couldn't check the optional wall repair", { modelId: branchHead.modelId, elementId: row.elementId, error });
+            console.warn("[bim-authority/import] couldn't check the optional placement repair", { modelId: branchHead.modelId, elementId: row.elementId, error });
           }
         }
         rows.push({ ...row, ...(fieldChecks ? { fieldChecks } : {}), ...(repairPreview ? { repairPreview } : {}) });

@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { BRANCHES_IMPORT_FEATURE, checkImportWallBaseRepair, parseBranchModelId, withUpgradePolicy, type Actor, type BranchRef, type IfcImportReport, type ImportSource, type ModelState } from "@permitzip/bim-kernel";
+import { BRANCHES_IMPORT_FEATURE, checkImportSlabTopRepair, checkImportWallBaseRepair, parseBranchModelId, withUpgradePolicy, type Actor, type BranchRef, type IfcImportReport, type ImportSource, type ModelState } from "@permitzip/bim-kernel";
 import { BRANCH_NAME_TAKEN, BranchRefusal } from "@permitzip/bim-sync";
 import { ConvertRefusal, type ConvertInput, type RunningConvert } from "./convert";
 import { ImportRefusal, landImportOnBranch, type ImportLandDeps } from "./land";
@@ -13,7 +13,7 @@ import type { ImportRunRow, ImportRunStore } from "./runs";
  *   POST /models/:model/import             start (anyone who can read Main)
  *   GET  /models/:model/import/:run        progress and report (the person who started it)
  *   POST /models/:model/import/:run/cancel stop it
- *   POST /models/:model/import/:run/repair confirm one server-reviewed wall base on the finished copy
+ *   POST /models/:model/import/:run/repair confirm one server-reviewed placement on the finished copy
  *
  * The host calls them as the person (their own sign-in), after recording the
  * data-use agreement and minting a short-lived address for the file. The
@@ -170,7 +170,7 @@ export class ImportService {
         if (!body.success) json(res, 400, { error: "Confirm the wall from its exact import review. No dimensions are accepted here." });
         else {
           const answer = await this.repair(modelId, m[2], login, token, body.data);
-          if (!answer) json(res, 404, { error: "This wall repair is not available on that proposal." });
+          if (!answer) json(res, 404, { error: "This repair is not available on that proposal." });
           else json(res, 200, answer);
         }
         return true;
@@ -203,28 +203,29 @@ export class ImportService {
     const row = rows.find((e) => e.outcome === "converted" && e.elementId === input.elementId);
     if (row?.outcome !== "converted" || !row.repairPreview) return null;
     const checked = row.repairPreview;
-    if (checked.kind !== "wall-base" || checked.unit !== "mm" || checked.branchModelId !== input.branchModelId ||
+    if ((checked.kind !== "wall-base" && checked.kind !== "slab-top") || checked.unit !== "mm" || checked.branchModelId !== input.branchModelId ||
         checked.revision !== input.revision || !Number.isFinite(checked.sourceElevation)) return null;
     if (!this.deps.canRepairBranch || !(await this.deps.canRepairBranch(login, input.branchModelId, token))) return null;
 
     const sequencer = await this.deps.landDeps(modelId).openBranch(input.branchModelId);
     const head = await sequencer.head();
     if (head.modelId !== input.branchModelId || head.revision !== checked.revision) {
-      throw new ImportRefusal("The proposal has changed since this repair was reviewed. Open the branch to review its current wall. Nothing changed.");
+      throw new ImportRefusal("The proposal has changed since this repair was reviewed. Open the branch to review its current geometry. Nothing changed.");
     }
     const actor: Actor = { id: login.userId, name: "Proposal author", kind: "human" };
-    const plan = () => checkImportWallBaseRepair(head, run.sourceVersionId, row, [
-      { kind: "wall-base-elevation", sourceElevation: { kind: "length", unit: "mm", value: checked.sourceElevation } },
-    ], actor.id);
+    const sourceElevation = { kind: "length", unit: "mm", value: checked.sourceElevation } as const;
+    const plan = () => checked.kind === "slab-top"
+      ? checkImportSlabTopRepair(head, run.sourceVersionId, row, [{ kind: "slab-top-elevation", sourceElevation }], actor.id)
+      : checkImportWallBaseRepair(head, run.sourceVersionId, row, [{ kind: "wall-base-elevation", sourceElevation }], actor.id);
     const policy = sequencer.upgradePolicy?.();
     const repair = policy ? withUpgradePolicy(policy, plan) : plan();
     if (!repair?.command || repair.preview.offsetAboveLevel !== checked.offsetAboveLevel ||
         repair.preview.currentElevation !== checked.currentElevation || repair.preview.sourceElevation !== checked.sourceElevation) {
-      throw new ImportRefusal("This wall no longer matches the checked repair. Open the proposal to review it. Nothing changed.");
+      throw new ImportRefusal("This object no longer matches the checked repair. Open the proposal to review it. Nothing changed.");
     }
     const outcome = await sequencer.submit({
-      idempotencyKey: "import-wall-base-" + run.id,
-      clientSessionId: "import-wall-base-" + run.id,
+      idempotencyKey: "import-placement-" + run.id,
+      clientSessionId: "import-placement-" + run.id,
       actor,
       baseRevision: checked.revision,
       command: repair.command,

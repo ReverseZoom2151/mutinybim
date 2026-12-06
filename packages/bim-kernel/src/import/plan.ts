@@ -14,7 +14,7 @@ import { closeLinks } from "./links";
 import { importElementId, importedPartPortId, importedUnnamedValues } from "./rules";
 import { unnamedValuesNote } from "./values";
 import { evidenceText, IMPORT_OBJECT_EVIDENCE_PER_OUTCOME, recordImportObjectEvidence } from "./object-evidence";
-import { wallFieldProbes } from "./field-evidence";
+import { slabFieldProbes, wallFieldProbes } from "./field-evidence";
 import type { IfcImportPlan, IfcImportReport, ImportClassLine, ImportFieldProbe, ImportGroup, ImportJoin, ImportObjectEvidenceRow, ImportPort, ImportProduct, ImportSource } from "./types";
 
 /**
@@ -322,8 +322,13 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
     const landed = made.landsAs === cls.id ? cls : (registry.getClass(made.landsAs) ?? cls);
     if (own && convertedRows && convertedRows.length < IMPORT_OBJECT_EVIDENCE_PER_OUTCOME) {
       recordImportObjectEvidence(convertedRows, product, { outcome: "converted", elementId: own.id, classLabel: evidenceText(landed.label, 120) });
-      if (fieldProbes && convertedRows[convertedRows.length - 1]?.elementId === own.id && choice.rule.id === "kernel.wall" && own.kind === "wall") {
-        const probes = wallFieldProbes(product, withPackParameters(registry).fieldsFor(cls.id), source.explicitMetricLength);
+      if (fieldProbes && convertedRows[convertedRows.length - 1]?.elementId === own.id) {
+        const probes = choice.rule.id === "kernel.wall" && own.kind === "wall"
+          ? wallFieldProbes(product, withPackParameters(registry).fieldsFor(cls.id), source.explicitMetricLength)
+          : choice.rule.id === "kernel.slab" && own.kind === "slab" && source.explicitMetricLength && source.duplicateIfcRootIds &&
+              /^[0-3][0-9A-Za-z_$]{21}$/.test(product.sourceId) && !source.duplicateIfcRootIds.has(product.sourceId)
+            ? slabFieldProbes(product, own)
+            : [];
         if (probes.length > 0) fieldProbes.set(own.id, probes);
       }
     }

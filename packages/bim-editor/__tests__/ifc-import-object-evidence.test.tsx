@@ -143,3 +143,26 @@ it('does not present a stale repair failure as saved', async () => {
   expect(await screen.findByRole('alert')).toHaveTextContent('The proposal changed.')
   expect(screen.queryByText(/Saved one wall-base repair/)).toBeNull()
 })
+
+it.each(['light', 'dark'] as const)('uses the dedicated slab host only after approval in %s', async (colorScheme) => {
+  const repairPreview = { kind: 'slab-top', branchModelId: 'site~proposal', revision: 3, unit: 'mm', currentElevation: 0, sourceElevation: 400, offsetAboveLevel: 400 }
+  const report = importReportSchema.parse({ ...summary, objectEvidence: { rows: [{ ...rows[0], entity: 'IfcSlab', repairPreview }], total: 1 } })
+  const onRepair = jest.fn(async () => 4)
+  const onRepairSlab = jest.fn(async () => 4)
+  const view = (withSlabHost: boolean) => <MutinyThemeProvider colorScheme={colorScheme}>
+    <ImportReport repairBranchId="proposal" report={report} onRepair={onRepair} onRepairSlab={withSlabHost ? onRepairSlab : undefined} />
+  </MutinyThemeProvider>
+  const { rerender } = render(view(false))
+  fireEvent.click(screen.getByRole('button', { name: 'Inspect IFC objects' }))
+  fireEvent.click(screen.getByRole('button', { name: rows[0].sourceId + ' Converted' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Preview restoring the slab top' }))
+  expect(screen.getByText('Top in proposal at Rev 3')).toBeVisible()
+  expect(screen.getByText('Top measured in linked IFC')).toBeVisible()
+  expect(screen.queryByRole('button', { name: /Apply reviewed repair/ })).toBeNull()
+  rerender(view(true))
+  expect(onRepairSlab).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: 'Apply reviewed repair to this branch' }))
+  expect(onRepairSlab).toHaveBeenCalledWith(rows[0].elementId, repairPreview)
+  expect(onRepair).not.toHaveBeenCalled()
+  expect(await screen.findByText(/Saved one slab-top repair on this proposal at Rev 4/)).toBeVisible()
+})

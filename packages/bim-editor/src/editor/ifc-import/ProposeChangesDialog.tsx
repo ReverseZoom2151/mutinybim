@@ -15,9 +15,9 @@ import { ScrollArea } from '../../ui/scroll-area'
 import { Spinner } from '../../ui/spinner'
 import { withBranch } from '../../contracts/building-model/branch-href'
 import { linkedDisciplinesLabel } from '../../contracts/building-model/linked-contract'
-import { PROPOSE_WORDS, type ImportReportView, type ProposeProgress, type ProposeState, type WallBaseRepairPreview } from '../../contracts/building-model/ifc-import/contract'
+import { PROPOSE_WORDS, type ImportReportView, type ProposeProgress, type ProposeState, type PlacementRepairPreview } from '../../contracts/building-model/ifc-import/contract'
 import { useEditorHost } from '@permitzip/bim-editor/host'
-import { fetchProposalProgressFrom, fetchProposeStateFrom, repairWallBaseFrom, startProposalFrom, stopProposalFrom } from './propose-api'
+import { fetchProposalProgressFrom, fetchProposeStateFrom, repairPlacementFrom, startProposalFrom, stopProposalFrom } from './propose-api'
 import { ImportObjectEvidence } from './ImportObjectEvidence'
 
 /**
@@ -195,12 +195,12 @@ function ProposeFlow({ projectId, reference, set, onClose }: { readonly projectI
 
   if (phase.kind === 'running') {
     const sourceVersionId = phase.progress?.report?.source.id
-    const repair: ApplyWallBase | undefined = ifcImport?.repairWallBase && sourceVersionId
-      ? (elementId, preview) => repairWallBaseFrom(ifcImport, {
+    const repair: ApplyPlacementRepair | undefined = (ifcImport?.repairWallBase || ifcImport?.repairSlabTop) && sourceVersionId
+      ? (elementId, preview) => repairPlacementFrom(ifcImport, {
         projectId, referenceId: reference.id, runId: phase.runId, jobId: phase.jobId,
       }, elementId, preview, sourceVersionId) : undefined
     return <RunningView label={state.reference.label} describe={describe} phase={phase} pollError={pollError} onStop={() => void stop()}
-      onOpen={openBranch} onClose={onClose} onAgain={() => void start(state)} onRepair={repair} />
+      onOpen={openBranch} onClose={onClose} onAgain={() => void start(state)} onRepair={ifcImport?.repairWallBase ? repair : undefined} onRepairSlab={ifcImport?.repairSlabTop ? repair : undefined} />
   }
 
   const alreadyAccepted = state.agreement.acceptedAt !== null
@@ -260,7 +260,7 @@ function ProposeFlow({ projectId, reference, set, onClose }: { readonly projectI
   )
 }
 
-type ApplyWallBase = (elementId: string, preview: WallBaseRepairPreview) => Promise<number>
+type ApplyPlacementRepair = (elementId: string, preview: PlacementRepairPreview) => Promise<number>
 
 function RunningView({
   label,
@@ -272,6 +272,7 @@ function RunningView({
   onClose,
   onAgain,
   onRepair,
+  onRepairSlab,
 }: {
   readonly label: string
   readonly describe: string
@@ -281,7 +282,8 @@ function RunningView({
   readonly onOpen: (branchId: string) => void
   readonly onClose: () => void
   readonly onAgain: () => void
-  readonly onRepair?: ApplyWallBase
+  readonly onRepair?: ApplyPlacementRepair
+  readonly onRepairSlab?: ApplyPlacementRepair
 }) {
   const p = phase.progress
   const status = p?.status ?? 'converting'
@@ -312,7 +314,7 @@ function RunningView({
           <AlertDescription>{p?.error ?? 'Main didn\u2019t change.'}</AlertDescription>
         </Alert>
       )}
-      {p?.report && <ImportReport report={p.report} repairBranchId={status === 'done' ? p.branchId : null} onRepair={status === 'done' ? onRepair : undefined} />}
+      {p?.report && <ImportReport report={p.report} repairBranchId={status === 'done' ? p.branchId : null} onRepair={status === 'done' ? onRepair : undefined} onRepairSlab={status === 'done' ? onRepairSlab : undefined} />}
       <DialogFooter>
         {inFlight ? (
           <>
@@ -351,10 +353,11 @@ function RunningView({
 }
 
 /** What converted and what stays as the linked model, by kind, with the reasons. */
-export function ImportReport({ report, repairBranchId, onRepair }: {
+export function ImportReport({ report, repairBranchId, onRepair, onRepairSlab }: {
   readonly report: ImportReportView
   readonly repairBranchId?: string | null
-  readonly onRepair?: ApplyWallBase
+  readonly onRepair?: ApplyPlacementRepair
+  readonly onRepairSlab?: ApplyPlacementRepair
 }) {
   const left = report.classes.filter((c) => c.linked.length > 0)
   return (
@@ -374,7 +377,7 @@ export function ImportReport({ report, repairBranchId, onRepair }: {
         </ScrollArea>
       )}
       {report.notes.length > 0 && <p className="text-muted-foreground text-xs">{report.notes.slice(0, 5).join('. ')}{report.notes.length > 5 ? ` (and ${report.notes.length - 5} more)` : ''}.</p>}
-      {report.objectEvidence && <ImportObjectEvidence evidence={report.objectEvidence} repairBranchId={repairBranchId} onRepair={onRepair} />}
+      {report.objectEvidence && <ImportObjectEvidence evidence={report.objectEvidence} repairBranchId={repairBranchId} onRepair={onRepair} onRepairSlab={onRepairSlab} />}
     </div>
   )
 }

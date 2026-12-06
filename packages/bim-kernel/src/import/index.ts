@@ -9,4 +9,5 @@ export * from "./plan";
 export * from "./apply";
 export { IMPORT_OBJECT_EVIDENCE_PER_OUTCOME, recordImportObjectEvidence } from "./object-evidence";
 export { checkImportFields } from "./field-evidence";
+export { checkImportSlabTopRepair } from "./slab-top-repair";
 export { checkImportWallBaseRepair } from "./wall-base-repair";

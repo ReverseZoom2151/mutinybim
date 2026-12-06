@@ -759,11 +759,17 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
   const unreadableObjects: ImportUnreadableObject[] | undefined = opts.collectObjectEvidence ? [] : undefined;
   const shapeless = new Map<string, number>();
   const noShape = "it has no shape of its own (its parts may come in on their own)";
+  const sourceIds = opts.collectObjectEvidence ? new Set<string>() : undefined;
+  const duplicateIfcRootIds = opts.collectObjectEvidence ? new Set<string>() : undefined;
   let seen = 0;
   for (const e of file.entities.values()) {
-    if (NOT_PRODUCTS.has(e.type) || groupIds.has(e.id)) continue;
     const sourceId = globalIdOf(e);
     if (!sourceId) continue;
+    if (sourceIds && /^[0-3][0-9A-Za-z_$]{21}$/.test(sourceId)) {
+      if (sourceIds.has(sourceId)) duplicateIfcRootIds?.add(sourceId);
+      else sourceIds.add(sourceId);
+    }
+    if (NOT_PRODUCTS.has(e.type) || groupIds.has(e.id)) continue;
     const placementRef = e.args[5];
     const placement = placementRef?.kind === "ref" ? file.entities.get(placementRef.id) : undefined;
     const placed = placement !== undefined && PLACEMENTS.has(placement.type);
@@ -882,7 +888,7 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
   for (const [entity, count] of shapeless) unreadable.push({ entity, count, reason: noShape });
   return {
     id: opts.sourceId, label: opts.label, disciplines: opts.disciplines, storeys, groups, products, unreadable,
-    ...(unreadableObjects ? { unreadableObjects, ...(hasOneExplicitMetricLength(file, all("IFCPROJECT")) ? { explicitMetricLength: true } : {}) } : {}),
+    ...(unreadableObjects ? { unreadableObjects, duplicateIfcRootIds, ...(hasOneExplicitMetricLength(file, all("IFCPROJECT")) ? { explicitMetricLength: true } : {}) } : {}),
   };
 }
 
