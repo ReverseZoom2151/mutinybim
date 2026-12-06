@@ -20,7 +20,9 @@ Limits are 10,000,000 positions and 250 MB of uncompressed original bytes per
 inspection. Unsupported or inconsistent headers are refused. This command
 does not interpret classification, color, waveform or extra attributes, or
 generate a terrain mesh. LAZ and E57 need a separately made uncompressed LAS
-copy with recorded conversion provenance.
+copy with recorded conversion provenance. See
+[Verify a prepared survey conversion](verify-survey-conversion.md) to compare
+explicit retained controls against that copy.
 
 ## Vertex PLY and delimited points
 
