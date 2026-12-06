@@ -957,13 +957,14 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
   },
   {
     name: "documents.calibrateReferenceMeasurementAxes",
-    summary: "Correct a stretched PDF page with separate known horizontal and vertical spans. Uses page axes only and does not change model tracing or mix with regional scales.",
-    signature: "calibrateReferenceMeasurementAxes(ctx: ScriptContext, input: { underlayId: string; calibrationId?: string; expectedDigest: string; pageSize: { x: number; y: number }; horizontal: { a: { x: number; y: number }; b: { x: number; y: number }; distanceMm: number }; vertical: { a: { x: number; y: number }; b: { x: number; y: number }; distanceMm: number } }): string",
+    summary: "Correct a stretched PDF page with separate known horizontal and vertical spans. An optional independent diagonal with a stated tolerance checks the correction without fitting it. Does not change model tracing or mix with regional scales.",
+    signature: "calibrateReferenceMeasurementAxes(ctx: ScriptContext, input: { underlayId: string; calibrationId?: string; expectedDigest: string; pageSize: { x: number; y: number }; horizontal: { a: { x: number; y: number }; b: { x: number; y: number }; distanceMm: number }; vertical: { a: { x: number; y: number }; b: { x: number; y: number }; distanceMm: number }; diagonal?: { a: { x: number; y: number }; b: { x: number; y: number }; distanceMm: number; toleranceMm: number } }): string",
     example: layout(`${REFERENCE_PDF}
     const axesCalibrationId = documents.calibrateReferenceMeasurementAxes(ctx, {
       underlayId, expectedDigest: digest, pageSize: measurement.pageSize,
       horizontal: { a: { x: 20, y: 20 }, b: { x: 120, y: 20 }, distanceMm: 5000 },
       vertical: { a: { x: 20, y: 20 }, b: { x: 20, y: 60 }, distanceMm: 3000 },
+      diagonal: { a: { x: 20, y: 20 }, b: { x: 120, y: 60 }, distanceMm: Math.hypot(5000, 3000), toleranceMm: 1 },
     });
     documents.recordReferenceMeasurement(ctx, { underlayId, expectedDigest: digest, pageSize: measurement.pageSize, points: [{ x: 20, y: 20 }, { x: 120, y: 60 }], kind: "length", label: "Corrected diagonal", axesCalibrationId });`),
     topics: ["PDF", "drawings", "underlay", "takeoff", "stretched scan", "independent axes"],

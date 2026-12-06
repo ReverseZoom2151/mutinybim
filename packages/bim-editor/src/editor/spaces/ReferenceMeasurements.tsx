@@ -2,7 +2,7 @@
 
 import { useEffect, useState, type MouseEvent } from 'react'
 import {
-  isCalibrated, measureReferencePoints, referenceAxesKey, referenceMeasurementStatus, referenceRegionFor, referenceRegionKey,
+  calibrateReferenceAxes, isCalibrated, measureReferencePoints, referenceAxesKey, referenceMeasurementStatus, referenceRegionFor, referenceRegionKey,
   REFERENCE_MEASUREMENT_MAX_POINTS, REFERENCE_MEASUREMENT_MAX_REGIONS, type DrawingUnderlay, type ReferenceMeasurementKind, type ReferenceMeasurementReview, type Vec2,
 } from '@permitzip/bim-kernel'
 import { formatMeasure, PROFILE_METRIC_MM } from '@permitzip/bim-units'
@@ -24,7 +24,18 @@ type RegionDraft = {
   distance: string
   points: readonly Vec2[]
 }
-type AxesDraft = { horizontalMm: string; verticalMm: string; points: readonly Vec2[] }
+type AxesDraft = { horizontalMm: string; verticalMm: string; diagonalMm: string; toleranceMm: string; checkDiagonal: boolean; points: readonly Vec2[] }
+
+function axesInput(draft: AxesDraft) {
+  const [ha, hb, va, vb, a, b] = draft.points
+  if (!ha || !hb || !va || !vb || !draft.horizontalMm || !draft.verticalMm) return null
+  if (draft.checkDiagonal && (!a || !b || !draft.diagonalMm || !draft.toleranceMm)) return null
+  return {
+    horizontal: { a: ha, b: hb, distanceMm: Number(draft.horizontalMm) },
+    vertical: { a: va, b: vb, distanceMm: Number(draft.verticalMm) },
+    ...(draft.checkDiagonal && a && b ? { diagonal: { a, b, distanceMm: Number(draft.diagonalMm), toleranceMm: Number(draft.toleranceMm) } } : {}),
+  }
+}
 
 function boundsFrom(a: Vec2, b: Vec2) {
   return { min: { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y) }, max: { x: Math.max(a.x, b.x), y: Math.max(a.y, b.y) } }
@@ -86,9 +97,12 @@ export function ReferenceMeasurements({ projectId, underlay, submit, editBlocked
   const displayPoints = regionDraft?.points ?? axesDraft?.points ?? selected?.points ?? points
   const displayKind = regionDraft || axesDraft ? 'count' : selected?.kind ?? kind
   const bounds = regionDraft?.points[0] && regionDraft.points[1] ? boundsFrom(regionDraft.points[0], regionDraft.points[1]) : null
-  const targetPoints = axesDraft || regionDraft?.method === 'two_points' ? 4 : 2
-  const axisGuides = axesDraft ? [axesDraft.points.slice(0, 2), axesDraft.points.slice(2, 4)] :
-    axes && pinned ? [[axes.horizontal.a, axes.horizontal.b], [axes.vertical.a, axes.vertical.b]] : []
+  const targetPoints = axesDraft?.checkDiagonal ? 6 : axesDraft || regionDraft?.method === 'two_points' ? 4 : 2
+  const draftInput = axesDraft ? axesInput(axesDraft) : null
+  const proposedAxes = draftInput ? calibrateReferenceAxes(pageSize, draftInput.horizontal, draftInput.vertical, draftInput.diagonal) : undefined
+  const axisGuides = axesDraft ? [axesDraft.points.slice(0, 2), axesDraft.points.slice(2, 4), axesDraft.points.slice(4, 6)] :
+    axes && pinned ? [[axes.horizontal.a, axes.horizontal.b], [axes.vertical.a, axes.vertical.b],
+      ...(axes.diagonalControl ? [[axes.diagonalControl.a, axes.diagonalControl.b]] : [])] : []
   const drafting = regionDraft !== null || axesDraft !== null
   const canDraw = !editBlocked && !verifying && (drafting ? pinned && !underlay.locked && (regionDraft?.points.length ?? axesDraft?.points.length ?? 4) < targetPoints :
     ready && (!regions || regions.regions.length > 0) && points.length < REFERENCE_MEASUREMENT_MAX_POINTS)
@@ -98,14 +112,23 @@ export function ReferenceMeasurements({ projectId, underlay, submit, editBlocked
     if (regionDraft) {
       setRegionDraft((draft) => draft && draft.points.length < targetPoints ? { ...draft, points: [...draft.points, point] } : draft)
     } else if (axesDraft) {
-      setAxesDraft((draft) => {
-        if (!draft || draft.points.length >= 4) return draft
-        const [h, , v] = draft.points
-        // The second point of each pair is locked to the selected axis.
-        const picked = draft.points.length === 1 && h ? { x: point.x, y: h.y } :
-          draft.points.length === 3 && v ? { x: v.x, y: point.y } : point
-        return { ...draft, points: [...draft.points, picked] }
-      })
+      const [h, , v] = axesDraft.points
+      const isHorizontal = axesDraft.points.length === 1 && h
+      const isVertical = axesDraft.points.length === 3 && v
+      const a = isHorizontal || isVertical
+      let picked = point
+      if (a) {
+        const along = Math.abs(isHorizontal ? point.x - a.x : point.y - a.y)
+        const across = Math.abs(isHorizontal ? point.y - a.y : point.x - a.x)
+        // Allow sub-point pointing noise, but never silently turn a skewed span into an axis.
+        if (across > Math.min(0.5, 0.005 * along)) {
+          setError('That picked span is off axis. Re-pick the matching end. Skewed spans are not corrected.')
+          return
+        }
+        picked = isHorizontal ? { x: point.x, y: a.y } : { x: a.x, y: point.y }
+      }
+      setError(null)
+      setAxesDraft({ ...axesDraft, points: [...axesDraft.points, picked] })
     } else {
       setPoints((ps) => [...ps, point])
     }
@@ -151,15 +174,12 @@ export function ReferenceMeasurements({ projectId, underlay, submit, editBlocked
     if (!refused) { setPoints([]); setLabel('') }
   }
   async function saveAxes() {
-    if (!axesDraft) return
-    const [ha, hb, va, vb] = axesDraft.points
-    if (!ha || !hb || !va || !vb) return
+    if (!draftInput || !proposedAxes || typeof proposedAxes === 'string') return
     const digest = await checkCurrent()
     if (!digest) return
     const refused = submit({
       type: 'calibrate_reference_measurement_axes', underlayId: underlay.id, calibrationId: newElementId('pdf-axes'), expectedDigest: digest, pageSize,
-      horizontal: { a: ha, b: hb, distanceMm: Number(axesDraft.horizontalMm) },
-      vertical: { a: va, b: vb, distanceMm: Number(axesDraft.verticalMm) },
+      ...draftInput,
     }, 'Calibrate independent PDF axes')
     setError(refused)
     if (!refused) { setAxesDraft(null); setPoints([]) }
@@ -217,22 +237,33 @@ export function ReferenceMeasurements({ projectId, underlay, submit, editBlocked
           {!editBlocked && !underlay.locked && !drafting && !axes && <Button size="sm" variant="outline" className="self-start" disabled={verifying || (regions?.regions.length ?? 0) >= REFERENCE_MEASUREMENT_MAX_REGIONS} onClick={() => {
             setError(null); setHighlight(null); setRegionDraft({ label: '', method: 'two_points', scale: '', distance: '', points: [] })
           }}>Add calibrated region</Button>}
-          {axes && <p className="text-sm">Independent X/Y calibration is active for this page. Horizontal span {axes.horizontal.distanceMm.toLocaleString()} mm · vertical span {axes.vertical.distanceMm.toLocaleString()} mm.</p>}
+          {axes && <p className="text-sm">Independent X/Y calibration is active for this page. Horizontal span {axes.horizontal.distanceMm.toLocaleString()} mm · vertical span {axes.vertical.distanceMm.toLocaleString()} mm. {axes.diagonalControl ?
+            `Independent diagonal residual ${axes.diagonalControl.residualMm.toFixed(2)} mm, tolerance ${axes.diagonalControl.toleranceMm} mm.` : 'Independent diagonal not checked.'}</p>}
           {!editBlocked && !underlay.locked && !drafting && !regions && <Button size="sm" variant="outline" className="self-start" disabled={verifying} onClick={() => {
-            setError(null); setHighlight(null); setAxesDraft({ horizontalMm: '', verticalMm: '', points: [] })
+            setError(null); setHighlight(null); setAxesDraft({ horizontalMm: '', verticalMm: '', diagonalMm: '', toleranceMm: '', checkDiagonal: false, points: [] })
           }}>{axes ? 'Recalibrate X and Y' : 'Set independent X/Y scales'}</Button>}
           {axesDraft && <>
-            <p className="text-xs text-muted-foreground" role="status">{axesDraft.points.length < 2 ? 'Pick the ends of a known horizontal dimension. The second point stays horizontal.' :
-              axesDraft.points.length < 4 ? 'Pick the ends of a known vertical dimension. The second point stays vertical.' : 'Check both known distances before saving.'}</p>
+            <p className="text-xs text-muted-foreground" role="status">{axesDraft.points.length < 2 ? 'Pick the ends of a known horizontal dimension. Off-axis picks are refused.' :
+              axesDraft.points.length < 4 ? 'Pick the ends of a known vertical dimension. Off-axis picks are refused.' :
+              axesDraft.checkDiagonal && axesDraft.points.length < 6 ? 'Pick the ends of an independently known diagonal dimension.' : 'Check the known distances before saving.'}</p>
             <p className="text-sm">Use this only for a stretched scan with known dimensions on both axes. It replaces the prior measurement scale but does not move or stretch the model overlay.</p>
             <div className="flex flex-wrap items-center gap-2">
               <Input aria-label="Horizontal known distance in millimetres" type="number" placeholder="Horizontal distance (mm)" className="w-52" value={axesDraft.horizontalMm} onChange={(e) => setAxesDraft({ ...axesDraft, horizontalMm: e.target.value })} />
               <Input aria-label="Vertical known distance in millimetres" type="number" placeholder="Vertical distance (mm)" className="w-52" value={axesDraft.verticalMm} onChange={(e) => setAxesDraft({ ...axesDraft, verticalMm: e.target.value })} />
+              <Button variant="outline" size="sm" aria-pressed={axesDraft.checkDiagonal} disabled={verifying} onClick={() =>
+                setAxesDraft({ ...axesDraft, checkDiagonal: !axesDraft.checkDiagonal, points: axesDraft.points.slice(0, 4) })}>Check independent diagonal</Button>
+              {axesDraft.checkDiagonal && <>
+                <Input aria-label="Diagonal known distance in millimetres" type="number" value={axesDraft.diagonalMm}
+                  onChange={(e) => setAxesDraft({ ...axesDraft, diagonalMm: e.target.value })} />
+                <Input aria-label="Diagonal tolerance in millimetres" type="number" value={axesDraft.toleranceMm}
+                  onChange={(e) => setAxesDraft({ ...axesDraft, toleranceMm: e.target.value })} />
+              </>}
               <Button variant="outline" size="sm" disabled={!axesDraft.points.length || verifying} onClick={() => setAxesDraft({ ...axesDraft, points: axesDraft.points.slice(0, -1) })}>Undo axis point</Button>
-              <Button size="sm" disabled={Boolean(editBlocked) || underlay.locked || verifying || axesDraft.points.length !== 4 ||
-                !(Number(axesDraft.horizontalMm) > 0 && Number(axesDraft.verticalMm) > 0)} onClick={() => void saveAxes()}>Save X/Y scales</Button>
+              <Button size="sm" disabled={Boolean(editBlocked) || underlay.locked || verifying || !proposedAxes || typeof proposedAxes === 'string'} onClick={() => void saveAxes()}>Save X/Y scales</Button>
               <Button variant="ghost" size="sm" disabled={verifying} onClick={() => { setAxesDraft(null); setError(null) }}>Cancel X/Y calibration</Button>
             </div>
+            {typeof proposedAxes === 'string' ? <p role="status" className="text-sm">{proposedAxes}</p> :
+              proposedAxes?.diagonalControl && <p role="status" className="text-sm">Independent diagonal residual {proposedAxes.diagonalControl.residualMm.toFixed(2)} mm. This checks only one span.</p>}
           </>}
           {regionDraft && <>
             {!regions && <p className="text-sm">Saving the first region switches this page to regional scales. Earlier whole-page measurements are kept and marked stale.</p>}

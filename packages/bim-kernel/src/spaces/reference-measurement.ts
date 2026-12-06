@@ -1,11 +1,12 @@
 import { measure, type Measure } from "@permitzip/bim-units";
 import { canonicalJson } from "../canonical";
 import type { Vec2 } from "../types";
-import type { DrawingUnderlay, ReferenceAxisSpan, ReferenceMeasurement, ReferenceMeasurementAxes, ReferenceMeasurementKind, ReferenceMeasurementRegion, ReferenceMeasurementRegions, ReferenceRegionBounds } from "./types";
+import type { DrawingUnderlay, ReferenceAxisControl, ReferenceAxisSpan, ReferenceMeasurement, ReferenceMeasurementAxes, ReferenceMeasurementKind, ReferenceMeasurementRegion, ReferenceMeasurementRegions, ReferenceRegionBounds } from "./types";
 
 export const REFERENCE_MEASUREMENTS_FEATURE = "spaces:reference-measurements";
 export const REFERENCE_MEASUREMENT_REGIONS_FEATURE = "spaces:reference-measurement-regions";
 export const REFERENCE_MEASUREMENT_AXES_FEATURE = "spaces:reference-measurement-axes";
+export const REFERENCE_AXIS_CONTROL_FEATURE = "spaces:reference-axis-control";
 export const REFERENCE_MEASUREMENT_MAX_POINTS = 200;
 export const REFERENCE_MEASUREMENT_MAX_ROWS = 200;
 export const REFERENCE_MEASUREMENT_MAX_REGIONS = 32;
@@ -30,12 +31,12 @@ export function referenceMeasurementStatus(underlay: DrawingUnderlay, row: Refer
 }
 
 export function referenceAxesKey(axes: ReferenceMeasurementAxes): string {
-  const { calibrationId, pageSize, horizontal, vertical, mmPerXUnit, mmPerYUnit } = axes;
-  return canonicalJson({ calibrationId, pageSize, horizontal, vertical, mmPerXUnit, mmPerYUnit });
+  const { calibrationId, pageSize, horizontal, vertical, mmPerXUnit, mmPerYUnit, diagonalControl } = axes;
+  return canonicalJson({ calibrationId, pageSize, horizontal, vertical, mmPerXUnit, mmPerYUnit, ...(diagonalControl ? { diagonalControl } : {}) });
 }
 
 /** Only explicit spans parallel to the visible PDF axes can establish separate corrections. */
-export function calibrateReferenceAxes(pageSize: Vec2, horizontal: ReferenceAxisSpan, vertical: ReferenceAxisSpan): Omit<ReferenceMeasurementAxes, "calibrationId"> | string {
+export function calibrateReferenceAxes(pageSize: Vec2, horizontal: ReferenceAxisSpan, vertical: ReferenceAxisSpan, diagonal?: ReferenceAxisControl): Omit<ReferenceMeasurementAxes, "calibrationId"> | string {
   const bounds = { min: { x: 0, y: 0 }, max: pageSize };
   if (![pageSize.x, pageSize.y].every((v) => Number.isFinite(v) && v > 0) ||
       ![horizontal.a, horizontal.b, vertical.a, vertical.b].every((p) => referencePointInBounds(p, bounds)))
@@ -46,7 +47,19 @@ export function calibrateReferenceAxes(pageSize: Vec2, horizontal: ReferenceAxis
   if (x <= 1e-9 || y <= 1e-9) return "Each reference span must have two distinct points.";
   const mmPerXUnit = horizontal.distanceMm / x, mmPerYUnit = vertical.distanceMm / y;
   if (![mmPerXUnit, mmPerYUnit].every((v) => v > 0 && Number.isFinite(v))) return "Each reference span needs a positive known distance.";
-  return { pageSize, horizontal, vertical, mmPerXUnit, mmPerYUnit };
+  const axes = { pageSize, horizontal, vertical, mmPerXUnit, mmPerYUnit };
+  if (!diagonal) return axes;
+  const dx = Math.abs(diagonal.b.x - diagonal.a.x), dy = Math.abs(diagonal.b.y - diagonal.a.y);
+  if (![diagonal.a, diagonal.b].every((p) => referencePointInBounds(p, bounds)) || dx <= 1e-9 || dy <= 1e-9)
+    return "An independent check needs two on-page points with different X and Y coordinates.";
+  if (!Number.isFinite(diagonal.distanceMm) || diagonal.distanceMm <= 0 ||
+      !Number.isFinite(diagonal.toleranceMm) || diagonal.toleranceMm < 0 || diagonal.toleranceMm >= diagonal.distanceMm)
+    return "Enter a positive known diagonal distance and a smaller, nonnegative tolerance.";
+  const predicted = Math.hypot(dx * mmPerXUnit, dy * mmPerYUnit);
+  const residualMm = Math.abs(predicted - diagonal.distanceMm);
+  if (!Number.isFinite(residualMm) || residualMm > diagonal.toleranceMm)
+    return "The independent diagonal does not match these X/Y scales within the stated tolerance. A skewed or warped scan cannot use this correction.";
+  return { ...axes, diagonalControl: { ...diagonal, residualMm } };
 }
 
 export function referenceRegionKey(region: ReferenceMeasurementRegion): string {

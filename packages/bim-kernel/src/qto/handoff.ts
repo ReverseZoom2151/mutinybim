@@ -64,6 +64,10 @@ export function quantityHandoff(model: ModelState, options: {
         pageSize: r.axes.pageSize, mmPerXUnit: r.axes.mmPerXUnit, mmPerYUnit: r.axes.mmPerYUnit,
         horizontal: { a: r.axes.horizontal.a, b: r.axes.horizontal.b, distanceMm: r.axes.horizontal.distanceMm },
         vertical: { a: r.axes.vertical.a, b: r.axes.vertical.b, distanceMm: r.axes.vertical.distanceMm },
+        ...(r.axes.diagonalControl ? { diagonalControl: {
+          a: r.axes.diagonalControl.a, b: r.axes.diagonalControl.b, distanceMm: r.axes.diagonalControl.distanceMm,
+          toleranceMm: r.axes.diagonalControl.toleranceMm, residualMm: r.axes.diagonalControl.residualMm,
+        } } : {}),
       } } : { calibration: {
         sourceOrigin: r.calibration.sourceOrigin, modelOrigin: r.calibration.modelOrigin,
         mmPerUnit: r.calibration.mmPerUnit, rotationDeg: r.calibration.rotationDeg, method: r.calibration.method,

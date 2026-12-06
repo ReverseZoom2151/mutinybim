@@ -18,6 +18,7 @@ export default defineScript({
     const a = { x: 20, y: 20 }, b = { x: 120, y: 20 }, c = { x: 120, y: 60 }, d = { x: 20, y: 60 };
     const axesCalibrationId = documents.calibrateReferenceMeasurementAxes(ctx, { underlayId, pageSize, expectedDigest,
       horizontal: { a, b, distanceMm: 4000 }, vertical: { a, b: d, distanceMm: 4000 },
+      diagonal: { a, b: c, distanceMm: Math.hypot(4000, 4000), toleranceMm: 1 },
     });
     const evidence = { underlayId, pageSize, expectedDigest, axesCalibrationId };
     documents.recordReferenceMeasurement(ctx, { ...evidence, label: "Corrected square diagonal", kind: "length", points: [a, c] });

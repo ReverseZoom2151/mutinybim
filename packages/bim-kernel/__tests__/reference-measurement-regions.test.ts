@@ -111,3 +111,26 @@ it("preserves old receipts and never revives one after removing its region, even
   expect(referenceMeasurementStatus(view(replaced), measured, view(replaced).source.sourceDigest)).toBe("stale");
   expect(freezeQuantityHandoff(quantityHandoff(legacy))).toBe(originalReceipt);
 });
+
+it("keeps three adjacent named scales independent and refuses to reuse their exact receipts after source replacement", () => {
+  const start = commit(prepare(), add("Annex", bounds(80, 0, 20, 100), 400));
+  const [plan, detail, annex] = view(start).referenceRegions!.regions;
+  const samples = [
+    { id: "plan interior", region: plan, points: [point(10, 10), point(25, 10)], expected: 0.3 },
+    { id: "annex interior", region: annex, points: [point(82, 10), point(97, 10)], expected: 0.6 },
+    { id: "detail interior", region: detail, points: [point(110, 10), point(125, 10)], expected: 1.35 },
+  ];
+  let model = start;
+  for (const { id, region, points, expected } of samples) {
+    model = commit(model, record(id, points, region));
+    expect(view(model).referenceMeasurements?.at(-1)?.quantity.value).toBeCloseTo(expected);
+    model = commit(model, { type: "review_reference_measurement", underlayId, measurementId: id,
+      review: "accepted", observedDigest: digest, note: "The original regional span was verified." });
+  }
+  expect(tryCommit(model, record("Cross both seams", [point(60, 10), point(130, 10)], plan)).ok).toBe(false);
+  const oldRows = view(model).referenceMeasurements!;
+  const newDigest = `sha256:${"5".repeat(64)}`;
+  const changed = commit(model, { type: "replace_reference_pdf", underlayId, source: { ...source, sourceDigest: newDigest } });
+  expect(view(changed).referenceMeasurements).toEqual(oldRows);
+  expect(oldRows.map((row) => referenceMeasurementStatus(view(changed), row, newDigest))).toEqual(["stale", "stale", "stale"]);
+});
