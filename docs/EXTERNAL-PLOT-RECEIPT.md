@@ -36,6 +36,21 @@ For two-dimensional scale evidence, add `crossScale` to the page expectation. It
 
 For a complete author plot set, `--expect` also accepts an object with `schema` set to `external-plot-batch/v1`, `sourceSha256` set to the retained complete PDF digest (including `sha256:`), and `pages` set to the page expectations above. List each page and expected sheet number once. A batch checks up to 64 pages from one retained source, reports each page separately and names pages omitted from the manifest. A failed or unlisted page prevents a clean batch receipt. A different PDF digest refuses the review before a receipt is written. The command still does not issue, publish or certify the drawings.
 
-The review only applies to the selected intervals and title-block phrases. It does not infer a scale from a label, check other viewports, verify fonts or CAD layers, perform OCR, or establish that a graphic printed correctly on a physical printer. Missing or ambiguous text anchors do not count as a measurement. A plot with only raster images, CAD outlines, or nonextractable text needs manual review or new explicit control marks. The digest is a content identifier, not a signature or approval.
+You can optionally add `pdfDeclarations` to any page expectation. This makes specific original PDF resource declarations required on that page, independently of paper, crop, title and scale.
+
+```json
+{
+  "pdfDeclarations": {
+    "fontNames": ["Helvetica"],
+    "optionalContentGroups": ["Coordination notes"]
+  }
+}
+```
+
+Use the exact case-sensitive names from the original PDF. Font names are `/BaseFont` entries in that page's PDF resources, including the subset prefix if written. An optional content group must be registered by the PDF and referenced by that page's `/Properties`. A same-named group elsewhere in the PDF, a similarly named group, ambiguous names, or unsupported resource structure cannot meet the requirement. The receipt returns observations only for the names requested. It will need review if a required declaration cannot be verified, even if the scale checks pass.
+
+This checks declarations only. It does not prove that the declared font was used, embedded or reproduced correctly, or that a group was printed, visible, or represented a CAD layer. Original CAD print-layer coverage remains explicitly unsupported, including flattened plots and content nested outside the supported page-resource scope.
+
+The review only applies to the selected intervals, title-block phrases and requested declarations. It does not infer a scale from a label, check other viewports, perform OCR, or establish that a graphic printed correctly on a physical printer. Missing or ambiguous text anchors do not count as a measurement. A plot with only raster images, CAD outlines, or nonextractable text needs manual review or new explicit control marks. The digest is a content identifier, not a signature or approval.
 
 See G-024 in Showcase and request `bim_script_reference({ example: "external-plot-review" })`. The scripts compare supplied measurements only. The local command is what observes original PDF bytes.
