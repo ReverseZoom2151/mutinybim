@@ -5,7 +5,7 @@ import { elementsOfKind } from "../store";
 import type { ModelState } from "../types";
 import { takeoffWithContributors } from "./takeoff";
 import { handoffAreaBases, quantityAllowance, type HandoffAllowanceInput } from "./handoff-allowance";
-export { handoffAreaBases, type HandoffAllowanceInput } from "./handoff-allowance";
+export { handoffAreaBases, validAllowancePolicy, type HandoffAllowanceInput } from "./handoff-allowance";
 
 /** Explicit scope only. The model cannot infer what the estimator expected to find. */
 export interface HandoffScopeItem {
