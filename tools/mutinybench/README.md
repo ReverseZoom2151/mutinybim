@@ -422,6 +422,32 @@ is the 100-request v2 draft with its 58 reference scripts
 across the four small examples and the flagship showcase. `list --requests
 <file>` lists another set.
 
+## Qualify selected public cohort cases
+
+Before using a public cohort case in a score, check that today's reference still
+passes and that the three cheap controls actually fail the same saved-model
+checker. Use the existing public cohort staging command and run just the cases
+being reviewed. For example, with `$out` an empty scratch location outside Git:
+
+```sh
+node --import tsx tools/mutinybench/public-cohort-cli.ts stage "$out/staged"
+npm run mutinybench -- --out "$out" --run-id reference --agent reference --only AR-06 --requests "$out/staged/requests.public-cohort.jsonl"
+npm run mutinybench -- --out "$out" --run-id noop --agent noop --only AR-06 --requests "$out/staged/requests.public-cohort.jsonl"
+npm run mutinybench -- --out "$out" --run-id claim --agent echo --only AR-06 --requests "$out/staged/requests.public-cohort.jsonl"
+npm run mutinybench -- --out "$out" --run-id wrong --agent reference --only AR-06 --requests "$out/staged/requests.public-cohort-wrong.jsonl"
+node --import tsx tools/mutinybench/public-cohort-cli.ts qualify "$out/reference" "$out/noop" "$out/claim" "$out/wrong" --only AR-06
+```
+
+Qualification reads the first complete trial in each named arm. It checks the
+exact staged set, common runtime and setup basis, and that both scripted arms
+really saved the expected scripts. It distinguishes missing evidence, drift in
+the starting model, a failed reference and a shortcut that passes. A refused
+wrong-target replay is unverified, not accepted as a good negative. The JSON
+receipt carries the outcomes and evidence hashes but not the transcripts or
+model contents. It does not rerun agents, produce a benchmark score, authenticate the
+capture host, claim readiness for unselected cases, or replace the separate
+five-repeat score protocol.
+
 ## Not built yet, on purpose
 
 - Scoring, aggregate numbers, a leaderboard, a CI gate. `check` gives each
