@@ -9,6 +9,8 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`documents.privateComponentOfferDigest`](#documentsprivatecomponentofferdigest): Pin a separately retained private offer, catalog revision and supporting documents.
 - [`documents.brandNeutralMappingDigest`](#documentsbrandneutralmappingdigest): Pin the confirmed, required performance rows and the exact private offer they cite.
 - [`documents.brandNeutralSpecification`](#documentsbrandneutralspecification): Project only confirmed, condition-matched ranges onto a generic draft.
+- [`documents.supplierSubstitutionScopeDigest`](#documentssuppliersubstitutionscopedigest): Pin the exact saved model, native part type, all its placed instances, the public baseline spec and the declared internal audience.
+- [`documents.reviewSupplierSubstitution`](#documentsreviewsuppliersubstitution): Read a complete saved model and compare two privately retained offers under the design baseline's rated conditions and required bounds.
 - [`documents.reviewNeutralSpecMapping`](#documentsreviewneutralspecmapping): Review the private citations behind a brand-neutral draft.
 - [`documents.componentCatalogDigest`](#documentscomponentcatalogdigest): Pin one retained component catalog.
 - [`documents.reviewComponentRatings`](#documentsreviewcomponentratings): Compare exactly matching variant and measured conditions.
@@ -240,6 +242,77 @@ export default defineScript({
     ctx.report("Brand-neutral specification draft", documents.brandNeutralSpecification(offerPin, catalogPin, mapPin));
   },
 });
+```
+
+</details>
+
+## documents.supplierSubstitutionScopeDigest
+
+Pin the exact saved model, native part type, all its placed instances, the public baseline spec and the declared internal audience. Does not grant access.
+
+```ts
+supplierSubstitutionScopeDigest(scope: SupplierSubstitutionScope): string
+```
+
+Topics: supplier, substitution, saved revision, evidence
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+import { defineScript, documents, type BrandNeutralSpecMapping, type ComponentCatalog, type PrivateComponentOffer } from "@permitzip/bim-script";
+
+const offerDoc = { id: "private-synthetic-offer", revision: "01", digest: "sha256:" + "1".repeat(64) };
+const source = { ...offerDoc, sourceLine: "Example!6" };
+const conditions = { mode: "heating", ambient: { value: 7, unit: "degC" }, inletTemperature: null, pressure: null } as const;
+const catalog: ComponentCatalog = { format: "mutiny-component-catalog/v1", id: "synthetic-catalog", revision: "01", variants: [
+  { id: "sample-variant", componentId: "private-order-id", modelVariant: "private-catalog-variant", family: "heat_provider", ratings: [
+    { id: "confirmed-output", source, metric: "heating_output", basis: "test", conditions,
+      range: { unit: "kW", minimum: 8, typical: 9, maximum: 10 } },
+  ] },
+] };
+
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    // Synthetic citations. Use retained pins and confirmed field mappings on an actual project.
+    const catalogPin = { catalog, digest: documents.componentCatalogDigest(catalog) };
+    const offer: PrivateComponentOffer = { format: "mutiny-private-component-offer/v1", document: offerDoc,
+      catalogDigest: catalogPin.digest, variantId: "sample-variant", support: [],
+      privateFields: { vendor: "Example Private Vendor", manufacturer: null, sku: "PRIVATE-STOCK-44", commercialReference: null,
+        notes: "Internal example note", quotedPrice: { currency: "USD", minor: 12345678 } } };
+    const offerPin = { offer, digest: documents.privateComponentOfferDigest(offer) };
+    const mapping: BrandNeutralSpecMapping = { format: "mutiny-brand-neutral-mapping/v1", offerDigest: offerPin.digest,
+      requirements: [{ id: "required-output", conditions, metric: "heating_output", requiredBounds: ["minimum", "maximum"] }],
+      confirmations: [{ id: "required-output", claimId: "confirmed-output", claimedSource: source,
+        reviewSource: { id: "synthetic-review", revision: "01", digest: "sha256:" + "2".repeat(64), sourceLine: "Review#1" } }] };
+    const mapPin = { mapping, digest: documents.brandNeutralMappingDigest(mapping) };
+    // The internal mapping review is deliberately not reported in this public draft.
+    ctx.report("Brand-neutral specification draft", documents.brandNeutralSpecification(offerPin, catalogPin, mapPin));
+  },
+});
+```
+
+</details>
+
+## documents.reviewSupplierSubstitution
+
+Read a complete saved model and compare two privately retained offers under the design baseline's rated conditions and required bounds. Report exact native counts without model edits, approval, or publication.
+
+```ts
+reviewSupplierSubstitution(ctx: ScriptContext, baseline: PinnedSpecInputs, candidate: PinnedSpecInputs, input: PinnedSupplierSubstitutionScope): SupplierSubstitutionReview
+```
+
+Topics: supplier, substitution, quantity, component, private
+
+<details><summary>Example script</summary>
+
+```ts
+// In run(ctx), with all model kinds declared and the pins supplied by the reviewer:
+const receipt = documents.reviewSupplierSubstitution(ctx, baselinePins, candidatePins, retainedScope);
+ctx.report("Internal substitution review", { standing: receipt.standing, count: receipt.count.value });
 ```
 
 </details>
