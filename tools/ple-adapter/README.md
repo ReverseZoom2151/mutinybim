@@ -177,6 +177,20 @@ matching observed settings. The dataset pin is separate. Neither the organizer
 nor the sponsor interface exposes a shared seed in these receipts, so the
 study cannot claim equal model randomness.
 
+For later review, record the SHA-256 of `repeated.json` in a separate trusted
+handoff. Reopen the private completed study offline with that exact digest:
+
+```bash
+node tools/ple-adapter/repeat-pairs.mjs verify "$private/pilot.json" "$private/study-run" "sha256:<saved-digest>"
+```
+
+Verification checks every round summary against the study, both arms' exact
+organizer result and export receipt files, and recomputes the score and
+coverage summary. It never writes to the run or starts the organizer, model,
+or judge. It does not regrade, authenticate the source of the saved digest,
+reopen artifact bytes, or verify historical execution. Starting context and
+input coverage remain what the pinned round receipts observed.
+
 ## Package an already completed development round
 
 Only package after both authorized runs measured all 29 development tasks and

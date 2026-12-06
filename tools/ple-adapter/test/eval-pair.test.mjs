@@ -1,17 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { executePair, inspectPair, selection } from "../eval-pair.mjs";
 import { contextReceipts, makeCounters } from "../diagnostics.mjs";
 import { prepareEntry } from "../prepare-entry.mjs";
-import { executeRepetitions, repetitionPlan } from "../repeat-pairs.mjs";
+import { executeRepetitions, repetitionPlan, verifyRepetitions } from "../repeat-pairs.mjs";
 
 const git = promisify(execFile);
+const digest = (bytes) => "sha256:" + createHash("sha256").update(bytes).digest("hex");
 const ids = ["data-hall-mep-routing", "data-hall-mep-routing-offset", "data-center-site-model", "eor-review-corrections",
   ...Array.from({ length: 25 }, (_, index) => `synthetic-${index}`)];
 const index = `tasks_repo: google/physical-engineerings-last-exam\ntasks_revision: ${"1".repeat(40)}\ntasks:\n${ids.map((id) => `- id: ${id}\n`).join("")}`;
@@ -128,6 +131,41 @@ test("run pins both exact entries, executes the official command shape with the 
     assert.equal(intact.meanDeltaOnFullyMatchedSet, 0.3);
     assert.equal(intact.allContextsMatchedAndMeasured, true);
     assert.equal(intact.startingInputsAcrossRounds, "matched");
+    const intactOutput = join(root, "intact");
+    const reportPath = join(intactOutput, "repeated.json");
+    const reportBytes = await readFile(reportPath);
+    const reopen = { planPath, output: intactOutput, reportDigest: digest(reportBytes) };
+    const verified = await verifyRepetitions(reopen);
+    assert.deepEqual(verified, { reportDigest: reopen.reportDigest, verifiedRounds: 2, verifiedOrganizerReceipts: 8,
+      allContextsMatchedAndMeasured: true, meanDeltaOnFullyMatchedSet: 0.3, organizerFinishedCleanly: true });
+    const cli = fileURLToPath(new URL("../repeat-pairs.mjs", import.meta.url));
+    const cliCheck = await git(process.execPath, [cli, "verify", planPath, intactOutput, reopen.reportDigest]);
+    assert.deepEqual(JSON.parse(cliCheck.stdout), verified);
+    const mixedOutput = join(root, "repeated");
+    const mixedVerified = await verifyRepetitions({ ...reopen, output: mixedOutput,
+      reportDigest: digest(await readFile(join(mixedOutput, "repeated.json"))) });
+    assert.equal(mixedVerified.meanDeltaOnFullyMatchedSet, null);
+    assert.equal(mixedVerified.allContextsMatchedAndMeasured, false);
+    const foreignPlan = join(root, "other-plan.json");
+    await writeFile(foreignPlan, JSON.stringify({ ...plan, judge: "different-judge" }));
+    await assert.rejects(verifyRepetitions({ ...reopen, planPath: foreignPlan }), /plan or round count/u);
+    for (const [parts, field] of [
+      [["repeated.json"], "meanDeltaOnFullyMatchedSet"],
+      [["round-02", "paired.json"], "measuredPairs"],
+      [["round-02", "mutiny", "results.json"], "task_count"],
+      [["round-02", "baseline", "export.json"], "task_count"],
+    ]) {
+      const path = join(intactOutput, ...parts), original = await readFile(path);
+      const changed = Buffer.from(JSON.stringify({ ...JSON.parse(original), [field]: 0 }));
+      await writeFile(path, changed);
+      await assert.rejects(verifyRepetitions(reopen), /digest did not match/u);
+      if (parts.length === 1) {
+        await assert.rejects(verifyRepetitions({ ...reopen, reportDigest: digest(changed) }), /aggregate does not match/u);
+      }
+      await writeFile(path, original);
+    }
+    assert.deepEqual(await readFile(reportPath), reportBytes);
+    assert.deepEqual(await verifyRepetitions(reopen), verified);
     const acrossRounds = await executeRepetitions({ ...roots, studyPath, planPath, envPath, output: join(root, "drift-across-rounds"),
       execute: fake(false), preflight, postflight: async (cwd, run, current) => ({ ...await postflight(cwd, run, current),
         stagedInputs: "sha256:" + (basename(dirname(run)) === "round-01" ? "b" : "c").repeat(64) }) });
