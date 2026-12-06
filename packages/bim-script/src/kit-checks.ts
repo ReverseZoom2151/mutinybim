@@ -4,7 +4,7 @@ import { measureIn, type Measure } from "@permitzip/bim-units";
 import type { ScriptContext } from "./context";
 import { onWorking, onWorkingWithTouched, sliceOf } from "./working";
 import { evaluateGroupedLint, type GroupedLintOptions, type GroupedLintReport } from "./grouped-lint";
-export type { GroupedLintOptions, GroupedLintReport, LintFindingGroup, LintFindingSample, LintRuleCheck } from "./grouped-lint";
+export type { GroupedLintOptions, GroupedLintReport, LintFindingGroup, LintFindingSample, LintFindingPage, LintFindingPageCursor, LintFindingPageRequest, LintRuleCheck } from "./grouped-lint";
 
 /**
  * `checks`: the coordination check (clashes, clearances, documents) on the
