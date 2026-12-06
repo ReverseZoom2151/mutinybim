@@ -16,6 +16,7 @@ interface Working {
   readonly touchedIds?: () => readonly string[];
   readonly features?: ReadonlySet<string>;
   readonly slice?: ModelSlice;
+  readonly pinSavedRead?: () => boolean;
 }
 
 const WORKING = new WeakMap<ScriptContext, Working>();
@@ -59,4 +60,9 @@ export function hasSliceFeature(ctx: ScriptContext, feature: string): boolean {
 /** The input slice backing this script, when run through `runScript`. */
 export function sliceOf(ctx: ScriptContext): ModelSlice | undefined {
   return WORKING.get(ctx)?.slice;
+}
+
+/** A saved-state receipt cannot be mixed into a script that changes its render model. */
+export function pinSavedRead(ctx: ScriptContext): boolean {
+  return WORKING.get(ctx)?.pinSavedRead?.() === true;
 }

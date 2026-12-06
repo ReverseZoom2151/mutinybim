@@ -12,6 +12,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`electrical.exportRadiance`](#electricalexportradiance): Exports the live working model into standard LBNL Radiance scene text files (`materialsRad`, `geometryRad`, `luminairesRad`, `skyRad`, `sensorGridPts`, `iesFiles`, and `oconv`/`rtrace`/`rpict`/`evalglare` commands) using exact kernel.material LRV/T_vis and luminaire IES webs — zero runtime Radiance dependency.
 - [`electrical.runEgressLightingCheck`](#electricalrunegresslightingcheck): Runs NFPA 101 §7.9.2.1 / IBC §1008.3.5 emergency egress lighting compliance (initial ≥1.0 avg / ≥0.1 min fc and 90-minute ≥0.6 avg / ≥0.06 min fc, max:min ≤40:1) using strictly emergency-backed fixtures along corridors, 3D multi-flight stair treads/landings, exit discharge pads, or explicit egress paths (supports calculationMode: "simplified" | "detailed").
 - [`electrical.runExteriorPhotometrics`](#electricalrunexteriorphotometrics): Exterior site lighting footcandle grid, property-line trespass, BUG rating & luminaire schedule (`electrical.photometrics_site`).
+- [`electrical.reviewNormalPhotometricSheet`](#electricalreviewnormalphotometricsheet): Review one exact saved sheet's normal lighting overlay and native summary schedule as separate evidence at a single revision.
 - [`electrical.enablePhotometricOverlay`](#electricalenablephotometricoverlay): Toggles the 2D photometric footcandle grid, marching-squares iso-contour lines, and sub-threshold fail highlights on a floor or ceiling plan view (mode: "off" | "normal" | "egress").
 - [`electrical.insertDisconnect`](#electricalinsertdisconnect): Places a local NEMA 3R/1 disconnect switch beside an equipment load (NEC 440.14 / 430.102) and re-routes its circuit inline (panel -> disconnect -> equipment) while preserving upstream breaker positions and One-Line topology.
 - [`electrical.removeDisconnect`](#electricalremovedisconnect): Removes an inline local disconnect switch feeding a piece of equipment and restores direct feed from its upstream panel circuit (preserving breaker positions and ratings).
@@ -186,6 +187,33 @@ export default defineScript({
   run(ctx) {
     const res = electrical.runExteriorPhotometrics(ctx, { gridSpacing: units.ft(10), maxPropertyLineFc: 0.5 });
     ctx.report("Exterior photometrics", res);
+  },
+});
+```
+
+</details>
+
+## electrical.reviewNormalPhotometricSheet
+
+Review one exact saved sheet's normal lighting overlay and native summary schedule as separate evidence at a single revision. Use all model kinds from the saved model summary. Optional bounded PNG preview is a separate host output, never a print or export. No new criteria or equivalence claim.
+
+```ts
+reviewNormalPhotometricSheet(ctx: ScriptContext, spec: NormalPhotometricSheetSpec): unknown
+```
+
+Topics: photometrics, sheet review, normal lighting, lighting schedule, preview, saved revision
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["sheet", "view", "viewport", "part", "part_type", "space", "wall", "catalog_entry"] },
+  parameters: {},
+  run(ctx) {
+    const receipt = electrical.reviewNormalPhotometricSheet(ctx, { modelId: "saved-model-id", revision: ctx.model.revision, sheetId: "lighting-sheet-id", planViewId: "lighting-plan-id", scheduleViewId: "light-summary-id", preview: true });
+    ctx.report("Normal lighting sheet review", receipt);
   },
 });
 ```
