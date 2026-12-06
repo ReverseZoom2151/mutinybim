@@ -13,6 +13,7 @@ import { Input } from '../../ui/input'
 import { Progress } from '../../ui/progress'
 import { ScrollArea } from '../../ui/scroll-area'
 import { Spinner } from '../../ui/spinner'
+import { ImportHandoff } from './ImportHandoff'
 import { withBranch } from '../../contracts/building-model/branch-href'
 import { linkedDisciplinesLabel } from '../../contracts/building-model/linked-contract'
 import { PROPOSE_WORDS, type ImportReportView, type ProposeProgress, type ProposeState } from '../../contracts/building-model/ifc-import/contract'
@@ -296,6 +297,7 @@ function RunningView({
         </Alert>
       )}
       {status === 'done' && <p className="text-sm font-medium">{PROPOSE_WORDS.done}</p>}
+      {status === 'done' && p?.report && p.branchId && <ImportHandoff report={p.report} branchId={p.branchId} />}
       {(status === 'failed' || status === 'cancelled') && (
         <Alert variant={status === 'failed' ? 'destructive' : 'default'}>
           <AlertTitle>{status === 'failed' ? "It didn't finish" : PROPOSE_WORDS.stopped}</AlertTitle>
