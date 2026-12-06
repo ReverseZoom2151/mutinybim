@@ -29,6 +29,18 @@ export const sha512 = (bytes: string | Uint8Array): string => `sha512:${createHa
 export const snapshotDigest = (snapshot: unknown): string => sha512(canonicalJson(snapshot));
 const DAY = 24 * 60;
 
+export function validateOperationWindows(windows: readonly OperationWindow[]): void {
+  assert.ok(windows.length > 0 && windows.length <= 48, "Expected 1–48 operating windows per space");
+  let last = 0;
+  for (const { fromMinute, toMinute, mode } of windows) {
+    assert.ok(Number.isInteger(fromMinute) && Number.isInteger(toMinute) &&
+      fromMinute === last && toMinute > fromMinute && toMinute <= DAY, "Operating windows must cover the reference day without gaps or overlaps");
+    assert.ok(mode === "normal" || mode === "setback", "Unknown operation mode");
+    last = toMinute;
+  }
+  assert.equal(last, DAY, "Operating windows do not cover the whole reference day");
+}
+
 function verifySnapshot(snapshot: OperationsSnapshot, expected: string, basis: OperationsBasis): Map<string, readonly OperationWindow[]> {
   assert.match(expected, /^sha512:[0-9a-f]{128}$/);
   assert.equal(snapshotDigest(snapshot), expected, "Snapshot bytes do not match the retained content pin");
@@ -43,15 +55,7 @@ function verifySnapshot(snapshot: OperationsSnapshot, expected: string, basis: O
   const result = new Map<string, readonly OperationWindow[]>();
   for (const { spaceId, windows } of snapshot.schedules) {
     assert.ok(ids.has(spaceId) && !result.has(spaceId), "Unknown or duplicate operator schedule scope");
-    assert.ok(windows.length > 0 && windows.length <= 48, "Expected 1–48 operating windows per space");
-    let last = 0;
-    for (const { fromMinute, toMinute, mode } of windows) {
-      assert.ok(Number.isInteger(fromMinute) && Number.isInteger(toMinute) &&
-        fromMinute === last && toMinute > fromMinute && toMinute <= DAY, "Operating windows must cover the reference day without gaps or overlaps");
-      assert.ok(mode === "normal" || mode === "setback", "Unknown operation mode");
-      last = toMinute;
-    }
-    assert.equal(last, DAY, "Operating windows do not cover the whole reference day");
+    validateOperationWindows(windows);
     result.set(spaceId, windows);
   }
   assert.equal(result.size, ids.size, "Missing operator schedule in pinned space scope");
