@@ -22,3 +22,14 @@ mutiny utility apply-cad prior.dxf revised.dxf site.model.json basis.json sanita
 ```
 
 Preview runs the standard script checks and shows the one-pipe change without saving. Review the endpoint elevations and endpoint cover, then copy the exact preview's `planSha512` into the apply command. This is the local operator's explicit instruction, not a signature. The command reopens every pinned input, rechecks the plan using native slope rules, checks the resulting pipe and unrelated records, and publishes only to a new model file. It updates centerline geometry and both recorded inverts together, with no change to links or the source files. This is not a continuous-cover or compliance determination. Importing new pipes, moving endpoints in plan, or changing the connected network is a separate workflow.
+
+## Add a surveyed pipe that was not in the baseline
+
+To create a new native pipe, choose a dedicated revised CAD layer with one 3D vector. The layer must have no prior geometry and cannot already be bound to a native pipe in the review basis. The selected template is an existing pipe on the intended system and level. The new pipe uses the template's native size and material, but does not copy its connections or other recorded values. Choose an unused ID prefix.
+
+```text
+mutiny utility preview-new-cad prior.dxf revised.dxf site.model.json basis.json sanitary-1 new-survey-run NEW-SAN invert
+mutiny utility apply-new-cad prior.dxf revised.dxf site.model.json basis.json sanitary-1 new-survey-run NEW-SAN invert <planSha512> revised-site.model.json
+```
+
+As with the pitch workflow, the plan hash pins all inputs and the exact operation. It saves only to a new file. The router must produce exactly one run with the surveyed endpoints and no changes elsewhere. The command refuses flattened or split lines and exact or partially overlapping duplicates, allowing for coordinate rounding by the CAD reader. It identifies nearby saved pipe endpoints within the model's connector tolerance, but leaves them disconnected. A survey line alone does not establish a connection, clearance, or whole-run cover.

@@ -65,6 +65,9 @@ export const USAGE = `usage: mutiny <command> [options]   (add --json to any com
   utility preview-cad <baseline> <revised> <model> <basis> <segment-id>
   utility apply-cad <baseline> <revised> <model> <basis> <segment-id> <approved-plan-sha512> <new.model.json>
                                                 preview one eligible pipe pitch and save only to a new model after approval
+  utility preview-new-cad <baseline> <revised> <model> <basis> <template-id> <new-prefix> <layer> <invert|centerline|crown>
+  utility apply-new-cad <baseline> <revised> <model> <basis> <template-id> <new-prefix> <layer> <invert|centerline|crown> <approved-plan-sha512> <new.model.json>
+                                                preview and save a surveyed pipe on an existing system, without adding connections
   examples                                      the example scripts \`new --example\` and \`run\` take`;
 
 /** The command was not understood: the usage follows. */
@@ -436,7 +439,7 @@ export async function runMutiny(argv: readonly string[], io: MutinyIo): Promise<
     installFirstPartyAddOns();
     if (command === "utility") {
       const mode = rest[0];
-      if (mode !== "review-cad" && mode !== "preview-cad" && mode !== "apply-cad") throw new UsageError("Use mutiny utility review-cad, preview-cad or apply-cad.");
+      if (mode !== "review-cad" && mode !== "preview-cad" && mode !== "apply-cad" && mode !== "preview-new-cad" && mode !== "apply-new-cad") throw new UsageError("Use mutiny utility review-cad, preview-cad, apply-cad, preview-new-cad or apply-new-cad.");
       return await (await import("./cad-utility-review")).runCadUtilityReview(mode, rest.slice(1), io);
     }
     if (command === "mcp") return await cmdMcp(io, rest);

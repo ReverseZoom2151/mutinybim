@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { createHash } from "node:crypto";
-import { canonicalJson, END_INVERT_KEY, START_INVERT_KEY, VERTICAL_OFFSET_KEY, type ModelState, type RunSegment } from "@permitzip/bim-kernel";
+import { canonicalJson, END_INVERT_KEY, START_INVERT_KEY, VERTICAL_OFFSET_KEY, type MepSystem, type ModelState, type RunSegment } from "@permitzip/bim-kernel";
 import { runScriptThroughCoreTools } from "@permitzip/bim-mcp/examples";
 import { UTILITY_SERVICE, type reviewCadUtilityRevision } from "@permitzip/bim-pack-civil";
 import type { MutinyIo } from "./cli";
@@ -9,6 +9,21 @@ import { modelFileText } from "./model-file";
 const same = (left: unknown, right: unknown) => canonicalJson(left) === canonicalJson(right);
 const precise = (left: number, right: number) => Math.abs(left - right) <= 0.001 + 1e-9;
 const round = (n: number) => Math.round(n * 1000) / 1000;
+
+export function assertSiteDrainMinimum(system: MepSystem, nominalMm: number, inPerFt: number): number | null {
+  if (system.systemKind === UTILITY_SERVICE.water) return null;
+  const nominalIn = nominalMm / 25.4;
+  const bands = system.design?.pipe?.slopes;
+  const sorted = [...(bands ?? [])].sort((a, b) => a.maxNominalIn - b.maxNominalIn);
+  if (!sorted.length || sorted.some((band, i) => !Number.isFinite(band.maxNominalIn) || !Number.isFinite(band.inPerFt) ||
+    band.maxNominalIn <= 0 || band.inPerFt <= 0 || (i > 0 && band.maxNominalIn === sorted[i - 1]!.maxNominalIn))) {
+    throw new Error("The project must record a valid minimum-slope table for this site drain before adopting CAD elevations.");
+  }
+  const band = sorted.find((entry) => nominalIn <= entry.maxNominalIn);
+  if (!band) throw new Error("The recorded minimum-slope table does not cover this pipe size.");
+  if (inPerFt + 1e-9 < band.inPerFt) throw new Error("The surveyed pipe is flatter than the minimum slope recorded on the project system.");
+  return band.inPerFt;
+}
 
 type Review = ReturnType<typeof reviewCadUtilityRevision>;
 function pitchPlan(model: ModelState, review: Review, segmentId: string, basisSha512: string) {
@@ -44,20 +59,7 @@ function pitchPlan(model: ModelState, review: Review, segmentId: string, basisSh
   const inPerFt = Math.abs(targetZ[1] - targetZ[0]) / length * 12;
   const system = model.elements[seg.systemId];
   if (system?.kind !== "mep_system" || seg.size.shape !== "pipe") throw new Error("Cannot read the native pipe system or size.");
-  let minimumInPerFt: number | null = null;
-  if (system.systemKind !== UTILITY_SERVICE.water) {
-    const nominalIn = seg.size.nominalMm / 25.4;
-    const bands = system.design?.pipe?.slopes;
-    const sorted = [...(bands ?? [])].sort((a, b) => a.maxNominalIn - b.maxNominalIn);
-    if (!sorted.length || sorted.some((band, i) => !Number.isFinite(band.maxNominalIn) || !Number.isFinite(band.inPerFt) ||
-      band.maxNominalIn <= 0 || band.inPerFt <= 0 || (i > 0 && band.maxNominalIn === sorted[i - 1]!.maxNominalIn))) {
-      throw new Error("The project must record a valid minimum-slope table for this site drain before adopting CAD elevations.");
-    }
-    const band = sorted.find((entry) => nominalIn <= entry.maxNominalIn);
-    if (!band) throw new Error("The recorded minimum-slope table does not cover this pipe size.");
-    minimumInPerFt = band.inPerFt;
-    if (inPerFt + 1e-9 < minimumInPerFt) throw new Error("The surveyed pipe is flatter than the minimum slope recorded on the project system.");
-  }
+  const minimumInPerFt = assertSiteDrainMinimum(system, seg.size.nominalMm, inPerFt);
   const scope = {
     schema: "civil.cad-utility-pitch-plan/v1", modelId: model.modelId, revision: model.revision, segmentId, segmentVersion: seg.version,
     nativeSha512: review.nativeSha512, baselineSha512: review.baselineSha512, revisedSha512: review.revisedSha512, basisSha512,

@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { parseCadFile } from "@permitzip/bim-cad";
 import { cadUtilityReviewBasis, reviewCadUtilityRevision } from "@permitzip/bim-pack-civil";
+import { runCadUtilityAddition } from "./cad-utility-addition";
 import { runCadUtilityEdit } from "./cad-utility-edit";
 import type { MutinyIo } from "./cli";
 import { parseModelFile } from "./model-file";
@@ -37,12 +38,14 @@ function readCad(bytes: Uint8Array, path: string, unit: "mm" | "cm" | "m", selec
   return { lines, flattenedLayers };
 }
 
-export async function runCadUtilityReview(mode: "review-cad" | "preview-cad" | "apply-cad", args: readonly string[], io: MutinyIo): Promise<number> {
-  const [beforePath, afterPath, modelPath, basisPath, segmentId, approvedHash, destination] = args;
-  const count = mode === "review-cad" ? 4 : mode === "preview-cad" ? 5 : 7;
+export async function runCadUtilityReview(mode: "review-cad" | "preview-cad" | "apply-cad" | "preview-new-cad" | "apply-new-cad", args: readonly string[], io: MutinyIo): Promise<number> {
+  const [beforePath, afterPath, modelPath, basisPath, segmentId, ...options] = args;
+  const adding = mode === "preview-new-cad" || mode === "apply-new-cad";
+  const count = mode === "review-cad" ? 4 : mode === "preview-cad" ? 5 : mode === "apply-cad" ? 7 : mode === "preview-new-cad" ? 8 : 10;
   if (!beforePath || !afterPath || !modelPath || !basisPath || args.length !== count) {
     io.stderr("Use mutiny utility " + mode + " <baseline.dxf|dwg> <revised.dxf|dwg> <model.json> <basis.json>" +
-      (mode === "review-cad" ? "" : mode === "preview-cad" ? " <segment-id>" : " <segment-id> <approved-plan-sha512> <new.model.json>"));
+      (mode === "review-cad" ? "" : adding ? " <template-id> <new-prefix> <layer> <invert|centerline|crown>" : " <segment-id>") +
+      (mode.startsWith("apply") ? " <approved-plan-sha512> <new.model.json>" : ""));
     return 2;
   }
   try {
@@ -54,11 +57,18 @@ export async function runCadUtilityReview(mode: "review-cad" | "preview-cad" | "
     ]);
     const selected = new Set(basis.bindings.map((row) => row.layer));
     const model = parseModelFile(decode(modelBytes), modelPath);
-    const review = reviewCadUtilityRevision(model,
-      readCad(before, beforePath, basis.unit, selected), readCad(after, afterPath, basis.unit, selected), basis);
+    const basisSha512 = createHash("sha512").update(basisBytes).digest("hex");
+    if (adding) selected.add(options[1]!);
+    const prior = readCad(before, beforePath, basis.unit, selected);
+    const revised = readCad(after, afterPath, basis.unit, selected);
+    if (adding) {
+      return await runCadUtilityAddition(model, basis, prior, revised, segmentId!, options[0]!, options[1]!, options[2]!, basisSha512, io,
+        mode === "apply-new-cad" ? { hash: options[3]!, destination: options[4]! } : null);
+    }
+    const review = reviewCadUtilityRevision(model, prior, revised, basis);
     if (mode !== "review-cad") {
-      return await runCadUtilityEdit(model, review, segmentId!, createHash("sha512").update(basisBytes).digest("hex"), io,
-        mode === "apply-cad" ? { hash: approvedHash!, destination: destination! } : null);
+      return await runCadUtilityEdit(model, review, segmentId!, basisSha512, io,
+        mode === "apply-cad" ? { hash: options[0]!, destination: options[1]! } : null);
     }
     io.stdout(JSON.stringify(review, null, 2));
     return 0;
