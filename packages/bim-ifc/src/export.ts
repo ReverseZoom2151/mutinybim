@@ -83,6 +83,7 @@ import {
 import { activePackSet } from "@permitzip/bim-kernel/packs";
 import { elementTypeOf, elementTypeValue } from "@permitzip/bim-kernel/elements";
 import { LEGACY_QUANTITY_KEYS, QUANTITY_BINDINGS, fromSI, toSI, type LegacyQuantityKey, type UnitCode } from "@permitzip/bim-units";
+import { fittingInsulationMesh } from "./fitting-insulation";
 import { GeometryWriter, type Section, type Vec3 } from "./geometry";
 import { sortGridAxes } from "./grid-axes";
 import { derivedIfcGuid, isIfcGuid, isUuid, projectNamespace, relationshipIfcGuid, uuidToIfcGuid } from "./guid";
@@ -1242,9 +1243,12 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
       const placement = geo.placement(frame, geo.axis(at));
       let body: StepRef | null = null;
       let unresolved = false;
+      let nativeBody: ReturnType<typeof fittingBody> | null = null;
+      const relative = (positions: readonly number[]) => positions.map((v, i) => v - (i % 3 === 0 ? at.x : i % 3 === 1 ? at.y : at.z));
       try {
-        const mesh = fittingMesh(fittingBody(els, el));
-        body = geo.mesh(mesh.positions.map((v, i) => v - (i % 3 === 0 ? at.x : i % 3 === 1 ? at.y : at.z)), mesh.indices, false);
+        nativeBody = fittingBody(els, el);
+        const mesh = fittingMesh(nativeBody);
+        body = geo.mesh(relative(mesh.positions), mesh.indices, false);
       } catch (err) {
         console.error("[bim-ifc] fitting geometry did not resolve; exported as a leg to each port", { fittingId: el.id, err });
         unresolved = true;
@@ -1262,9 +1266,10 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
       // Its make and settings, so they come back on import.
       putFittingMake(bag, el);
       if (el.insulation) {
-        // Its thickness and material travel; a shape around a fitting's body isn't written yet.
-        coverings.push(writeInsulation(el, el.insulation, product, null));
-        shapelessInsulation.add(el.id);
+        const shell = nativeBody && !unresolved ? fittingInsulationMesh(el, nativeBody) : null;
+        const coveringBody = shell ? geo.mesh(shell.positions, shell.indices, true) : null;
+        coverings.push(writeInsulation(el, el.insulation, product, coveringBody));
+        if (!coveringBody) shapelessInsulation.add(el.id);
       }
     } else if (el.kind === "ceiling") {
       // The board the 3D view draws: its outline, less its holes, from its height up. In its room when it has one.
@@ -2165,8 +2170,8 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
     warn(`IFC export used ${PROXY} for ${count} building element${count === 1 ? "" : "s"} because class "${classId}" is unavailable. Check that the export host has the add-on or library that provides this class.`);
   }
   // Only fittings that are in the file: one whose writer failed was taken back with its covering.
-  const shapeless = [...shapelessInsulation].filter((id) => guids.byRecord[id] !== undefined).length;
-  if (shapeless > 0) warn(`Insulation on ${shapeless} fitting${shapeless === 1 ? " is" : "s is"} in the file with its thickness and material but no shape: a shape around a fitting isn't written yet.`);
+  const shapeless = [...shapelessInsulation].filter((id) => guids.byRecord[id] !== undefined);
+  for (const id of shapeless) warn(`${id}: its fitting insulation is in the file with its thickness and material but no shape: the fitting's geometry or thickness does not support a shell.`);
   return {
     text,
     bytes: new TextEncoder().encode(text),
