@@ -10,7 +10,13 @@ export default defineScript({
   },
   parameters: {},
   run(ctx) {
-    for (const zoneId of ["zone-thermal-rtu1", "zone-vent-rtu1"]) {
+    const zoneIds = ["zone-thermal-rtu1", "zone-vent-rtu1"];
+    const available = new Set(ctx.model.ofKind("zone").map((zone) => String(zone.id)));
+    if (!zoneIds.every((id) => available.has(id))) {
+      ctx.report("Zone review needs the existing Showcase zones", { missing: zoneIds.filter((id) => !available.has(id)) });
+      return;
+    }
+    for (const zoneId of zoneIds) {
       ctx.report(zoneId, mechanical.psychrometricZoneReview(ctx, zoneId));
     }
   },
