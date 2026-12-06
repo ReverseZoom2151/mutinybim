@@ -1,8 +1,9 @@
 import { LintEngine, readLintConfig, type Finding, type Ruleset, type Severity } from "@permitzip/bim-lint";
-import { elementValues, type ModelState } from "@permitzip/bim-kernel";
+import { elementValues, reviewOwnerSurveyIntake, type ModelState, type OwnerSurveyIntakeReview } from "@permitzip/bim-kernel";
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import type { ScriptContext } from "./context";
-import { onWorkingWithTouched } from "./working";
+import { sliceAsModel } from "./slice";
+import { onWorkingWithTouched, sliceOf } from "./working";
 
 /**
  * `checks`: the coordination check (clashes, clearances, documents) on the
@@ -207,6 +208,12 @@ function toRawOptions(spec: ClashCheckSpec & { readonly detail?: ClashDetailLeve
 }
 
 export const checks = {
+  /** Compare disclosed survey declarations to the saved site's known controls, not preview edits. */
+  ownerSurveyIntake(ctx: ScriptContext, input: unknown): OwnerSurveyIntakeReview {
+    const slice = sliceOf(ctx);
+    if (!slice) throw new Error("Open a saved model and rerun the owner intake review.");
+    return reviewOwnerSurveyIntake(sliceAsModel(slice), input);
+  },
   /** Every matching finding (worst first): rule, elements, location and fix hint. Supports filtering by `types`, `minSeverity`, `scope`, tolerances, and `maxFindings`. */
   clashes(ctx: ScriptContext, spec: ClashCheckSpec = {}): readonly Finding[] {
     const raw = toRawOptions(spec);

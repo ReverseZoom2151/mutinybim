@@ -1979,6 +1979,13 @@ export default defineScript({
     topics: ["query decisions", "provenance", "determinations", "rules"],
   },
   {
+    name: "checks.ownerSurveyIntake",
+    summary: "Review disclosed source revision, intended recipient, owner consent record, independent datum and units, site benchmarks or unhosted part insertion, and separate survey and engineering observations. Shows missing evidence without opening files, certifying coordinates, granting access, or changing the saved model.",
+    signature: "ownerSurveyIntake(ctx: ScriptContext, input: unknown): OwnerSurveyIntakeReview",
+    example: KIT_EXAMPLE_SOURCES["owner-survey-intake"] ?? "",
+    topics: ["survey", "owner intake", "site datum", "coordinate control", "source revision"],
+  },
+  {
     name: "building.setSiteCrs",
     summary: "Sets projected CRS (`crsCode`, `crsLabel`), horizontal/vertical datum (`NAD83`/`NAVD88`), linear unit (`m`/`ft`/`ftUS`), combined grid-to-ground scale factor, and survey benchmarks on the project site. Pass `null` to clear.",
     signature: "setSiteCrs(ctx: ScriptContext, spec: SiteCrsSpec | null): void",
