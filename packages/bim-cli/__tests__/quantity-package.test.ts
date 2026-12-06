@@ -4,13 +4,13 @@ import { spawnSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { strFromU8, unzipSync } from "fflate";
-import { PDFDocument } from "pdf-lib";
+import { PDFArray, PDFDocument, PDFRawStream, decodePDFRawStream } from "pdf-lib";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { asRevision, type ModelState } from "@permitzip/bim-kernel";
 import { runExample } from "@permitzip/bim-mcp/examples";
 import { runMutiny, type MutinyIo } from "../src/cli";
 import { modelFileText } from "../src/model-file";
-import { makeQuantityPackage } from "../src/quantity-package";
+import { makeEstimatorQuantityHandoff, makeQuantityPackage } from "../src/quantity-package";
 import { staticWorkbook } from "../src/workbook";
 
 const repoRoot = path.resolve(__dirname, "../../..");
@@ -116,6 +116,72 @@ test("the old snapshot hash refuses an amended model even at the same revision",
   expect(next.receipt.identity.snapshotSha256).not.toEqual(old.receipt.identity.snapshotSha256);
   expect(json(unzipSync(old.bytes), "report.json").lines[1].value).toBe(5.432);
 });
+
+test("the separate estimator package exposes native quantities and no authored commercial or drawing text", async () => {
+  const sheet = model.elements["qto-sheet"], view = model.elements["lower-wall-quantities"];
+  if (sheet?.kind !== "sheet" || view?.kind !== "view" || !view.props?.scheduleV2) throw new Error("Missing native quantity sheet or schedule");
+  const commercial = "SUPPLIER ALPHA PRIVATE RATE";
+  const contaminant: ModelState = { ...model, modelId: "PRIVATE-PROJECT-NAME", elements: { ...model.elements,
+    [sheet.id]: { ...sheet, title: commercial },
+    [view.id]: { ...view, name: commercial, props: { ...view.props, scheduleV2: { ...view.props.scheduleV2,
+      columns: view.props.scheduleV2.columns.map((column, i) => i === 0 ? { ...column, heading: commercial } : column) } } },
+  } };
+  const legacy = await makeQuantityPackage(contaminant, options);
+  expect(strFromU8(required(unzipSync(legacy.bytes), "report.json"))).toContain(commercial);
+  const result = await makeEstimatorQuantityHandoff(contaminant, options);
+  expect(result.digest).toBe(`sha512:${createHash("sha512").update(result.bytes).digest("hex")}`);
+  const archive = unzipSync(result.bytes);
+  expect(Object.keys(archive).sort()).toEqual(["quantities.pdf", "quantities.xlsx", "receipt.json", "report.json"]);
+  const report = json(archive, "report.json");
+  const receipt = json(archive, "receipt.json");
+  expect(report).toMatchObject({ exclusions: { referenceMeasurements: 1, measuredOutsideSchedule: 2, scheduledButUnmeasured: 0 },
+    lines: [{ line: 1, measure: "Net face area", unit: "m2", contributors: [{ elementRef: expect.stringMatching(/^sha512:[a-f0-9]{128}$/) }] },
+      { line: 2, measure: "Length", unit: "m", value: 5.432 }] });
+  expect(report.lines[0].value).toBeCloseTo(5.432 * 3 - 0.9 * 2.1, 8);
+  expect(receipt.outputs).toHaveLength(3);
+  for (const artifact of receipt.outputs) {
+    const bytes = required(archive, artifact.name);
+    expect(artifact.length).toBe(bytes.length);
+    expect(artifact.digest).toBe(`sha512:${createHash("sha512").update(bytes).digest("hex")}`);
+  }
+  const book = unzipSync(required(archive, "quantities.xlsx"));
+  const cells = strFromU8(required(book, "xl/worksheets/sheet1.xml"));
+  expect(cells).toContain(`<v>${report.lines[0].value}</v>`);
+  expect(cells).toContain("<v>5.432</v>");
+  const pdf = await PDFDocument.load(required(archive, "quantities.pdf"));
+  expect(pdf.getTitle()).toBe("Quantity-only estimator handoff");
+  const contents = pdf.getPage(0).node.Contents();
+  const streams = contents instanceof PDFArray ? contents.asArray().map((ref) => pdf.context.lookup(ref)) : [contents];
+  const printed = streams.flatMap((stream) => stream instanceof PDFRawStream ? [strFromU8(decodePDFRawStream(stream).decode())] : []).join("\n");
+  const glyphs = (text: string) => Buffer.from(text).toString("hex").toUpperCase();
+  expect(printed).toContain(glyphs("5.432"));
+  expect(printed).toContain(glyphs(String(report.lines[0].value)));
+  for (const excluded of [commercial, "PRIVATE-PROJECT-NAME", "Level 1 plan", "lower-wall-quantities"]) {
+    expect(printed).not.toContain(glyphs(excluded));
+    expect([...Object.values(book), required(archive, "report.json"), required(archive, "receipt.json")].map((part) => strFromU8(part)).join("\n")).not.toContain(excluded);
+  }
+}, 60_000);
+
+test("preparation and exact read-only replay use the saved quantity scope and refuse a different archive or revision", async () => {
+  const common = ["model.json", "--sheet", "Q-101", "--schedule", "lower-wall-quantities", "--revision", "1", "--json"];
+  const prepared = await cli({}, ["quantity-handoff", "prepare", ...common, "--out", "estimator.zip"]);
+  expect(prepared.code).toBe(0);
+  const packed = prepared.files.get("estimator.zip");
+  if (!packed) throw new Error("No prepared estimator package");
+  const retained = JSON.parse(prepared.output.join("")).digest;
+  const replay = (archive: Uint8Array, pin: string, snapshot = model) => cli({
+    readFileIfExists: async (name) => name === "estimator.zip" ? archive : name === "model.json" ? new TextEncoder().encode(modelFileText(snapshot)) : null,
+    writeNewFile: async () => { throw new Error("Replay must not write an artifact"); },
+  }, ["quantity-handoff", "verify", ...common, "--package", "estimator.zip", "--digest", pin]);
+  const good = await replay(packed, retained);
+  expect(good.code).toBe(0);
+  expect(JSON.parse(good.output.join(""))).toMatchObject({ status: "matches_saved_scope", digest: retained });
+  const wrong = new Uint8Array([0x50, 0x4b, 0x01, 0x02]);
+  expect((await replay(wrong, retained)).errors.join(" ")).toContain("not match the retained package digest");
+  const selfPin = `sha512:${createHash("sha512").update(wrong).digest("hex")}`;
+  expect((await replay(wrong, selfPin)).errors.join(" ")).toContain("cannot be reproduced");
+  expect((await replay(packed, retained, { ...model, revision: asRevision(2) })).errors.join(" ")).toContain("not requested revision 1");
+}, 60_000);
 
 test("formula-like or XML-looking drawing data stays in text cells", () => {
   const xlsx = staticWorkbook([{ name: "Text", cells: [["=1+1", '<>&"\'', "_xABCD_"], [1]] }]);

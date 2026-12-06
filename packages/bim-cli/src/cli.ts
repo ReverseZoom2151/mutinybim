@@ -10,7 +10,7 @@ import { evaluateClashReport, KIT_EXAMPLES, kitExample } from "@permitzip/bim-sc
 import { renderSheetPdf } from "@permitzip/bim-sheets";
 import { queryElements, summarizeModel, validationIssues } from "@permitzip/bim-sync";
 import { ModelFileError, modelFileText, modelIdForPath, parseModelFile } from "./model-file";
-import { makeQuantityPackage, QuantityPackageError } from "./quantity-package";
+import { makeEstimatorQuantityHandoff, makeQuantityPackage, QuantityPackageError, verifyEstimatorQuantityHandoff } from "./quantity-package";
 
 /**
  * `mutiny`: work with a model file without the editor, for scripting, CI and
@@ -55,6 +55,8 @@ export const USAGE = `usage: mutiny <command> [options]   (add --json to any com
   export ifc <file> --out <file.ifc> [--name <project name>] [--time <iso>]
   export quantities <file> --sheet <number | id> --schedule <view id> --revision <n>
                                                 --out <file.zip> [--snapshot-sha256 <hash>]
+  quantity-handoff <prepare|verify> <file> --sheet <sheet> --schedule <view> --revision <n>
+                                                prepare with --out <file.zip>, or verify with --package <file.zip> --digest <retained>
   render sheet <number | id> --model <file> --out <file.svg | .png | .pdf> [--dpi n]
   schedule gantt <file.xlsx> --layout <file.json> [--out <review.json>] [--evidence <cells.json>] [--json]
                                                 read styled planned bands and cite their workbook cells, without editing a model
@@ -341,6 +343,33 @@ async function cmdExport(io: MutinyIo, p: Parsed, out: Out): Promise<number> {
   return 0;
 }
 
+async function cmdQuantityHandoff(io: MutinyIo, p: Parsed, out: Out): Promise<number> {
+  const [action, file] = p.positional, sheet = p.named.get("sheet"), viewId = p.named.get("schedule"), revision = p.named.get("revision") ?? "";
+  const snapshotSha256 = p.named.get("snapshot-sha256"), target = p.named.get("out"), received = p.named.get("package"), retained = p.named.get("digest");
+  const allowed = ["sheet", "schedule", "revision", "snapshot-sha256", ...(action === "prepare" ? ["out"] : ["package", "digest"])];
+  if (!file || p.positional.length !== 2 || !sheet || !viewId || !/^\d+$/.test(revision) || !Number.isSafeInteger(Number(revision)) ||
+      (snapshotSha256 !== undefined && !/^[0-9a-f]{64}$/.test(snapshotSha256)) || [...p.named.keys()].some((flag) => !allowed.includes(flag)) ||
+      [...p.on].some((flag) => flag !== "json") || !(action === "prepare" && target && /\.zip$/i.test(target) || action === "verify" && received && retained)) {
+    throw new UsageError("Use mutiny quantity-handoff prepare or verify with a saved model, selected sheet/schedule and revision. See --help for the package flags.");
+  }
+  const model = await readModel(io, file);
+  const options = { sheet, viewId, revision: Number(revision), ...(snapshotSha256 === undefined ? {} : { snapshotSha256 }) };
+  if (action === "prepare" && target) {
+    if (!io.writeNewFile) throw new Refusal("This host cannot write a new package without replacing an existing file.");
+    if (await io.readFileIfExists(target)) throw new Refusal(`${target} is already there. Choose another filename.`);
+    const prepared = await makeEstimatorQuantityHandoff(model, options);
+    if (!await io.writeNewFile(target, prepared.bytes)) throw new Refusal(`${target} is already there. Choose another filename.`);
+    out({ status: "written", receipt: prepared.receipt, digest: prepared.digest }, `Wrote the local quantity-only package. Retain its digest separately. ${prepared.digest}`);
+    return 0;
+  }
+  if (!received || !retained) throw new UsageError("Supply the package and independently retained digest.");
+  const bytes = await io.readFileIfExists(received);
+  if (!bytes) throw new Refusal("The selected estimator package is missing.");
+  const result = await verifyEstimatorQuantityHandoff(model, options, bytes, retained);
+  out({ status: "matches_saved_scope", ...result }, `The retained PDF, workbook, report and receipt match the exact saved scope. ${result.digest}`);
+  return 0;
+}
+
 async function cmdRender(io: MutinyIo, p: Parsed, out: Out): Promise<number> {
   const [what, which] = p.positional;
   const file = p.named.get("model");
@@ -446,6 +475,8 @@ export async function runMutiny(argv: readonly string[], io: MutinyIo): Promise<
         return await cmdCheck(io, parsed, out);
       case "export":
         return await cmdExport(io, parsed, out);
+      case "quantity-handoff":
+        return await cmdQuantityHandoff(io, parsed, out);
       case "render":
         return await cmdRender(io, parsed, out);
       case "examples":
