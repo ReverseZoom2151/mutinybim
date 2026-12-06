@@ -1219,6 +1219,51 @@ export interface ClashReport {
   readonly by_rule: Readonly<Record<string, number>>;
   readonly findings?: readonly unknown[];
 }
+export interface CommissioningPlan {
+  id: string; modelId: string; modelRevision: number;
+  systems: { id: string; label: string;
+    target: { kind: "routed-system"; systemId: string; anchorRunIds: string[] } | { kind: "service-link"; systemId: string };
+    components: { elementId: string; discipline: string }[];
+    tests: { id: string; label: string; discipline: string; componentIds: string[] }[];
+    manuals: { id: string; label: string; discipline: string; componentId: string; purpose: "operate" | "maintain" }[];
+  }[];
+}
+export interface CommissioningSource {
+  sourceId: string; version: string; sha256?: string; digest?: string; recordedBy: string; date: string;
+  kind: "installation-record" | "test-report" | "operating-manual" | "maintenance-manual" | "warranty";
+}
+export interface CommissioningReceipt { id: string; system: string; modelRevision: number; source: CommissioningSource; }
+export interface CommissioningInstallation extends CommissioningReceipt { componentId: string; assetTag: string; inspectionRef: string; componentPin?: string; }
+export interface CommissioningTest extends CommissioningReceipt {
+  testId: string; outcome: "pass" | "fail" | "inconclusive"; methodRef: string; installations: string[];
+  installationPins?: { id: string; digest: string }[];
+}
+export interface CommissioningManual extends CommissioningReceipt { manualId: string; installationId: string; installationPin?: string; }
+export interface CommissioningEvidence { installations?: CommissioningInstallation[]; tests?: CommissioningTest[]; manuals?: CommissioningManual[]; }
+export interface CommissioningHandover {
+  readonly modelId: string; readonly modelRevision: number; readonly planId: string;
+  readonly modelRead: "saved-model" | "declared-slice"; readonly sourceChecks: "declared_pins_only"; readonly sha256: string;
+  readonly systems: readonly {
+    readonly id: string; readonly label: string; readonly target: CommissioningPlan["systems"][number]["target"];
+    readonly scopeStatus: "declared-connected-routes" | "declared-service-link" | "scope-unavailable";
+    readonly unreadAnchors: readonly string[]; readonly unlistedNativeMembers: readonly string[];
+    readonly components: readonly (CommissioningPlan["systems"][number]["components"][number] & CommissioningEvidenceRow<CommissioningInstallation> & {
+      readonly basis: "in-declared-scope" | "outside-declared-scope" | "model-record-unavailable" | "unverified-scope";
+      readonly componentPin: string | null; readonly currentInstallationPin: string | null;
+    })[];
+    readonly tests: readonly (CommissioningPlan["systems"][number]["tests"][number] & CommissioningEvidenceRow<CommissioningTest>)[];
+    readonly manuals: readonly (CommissioningPlan["systems"][number]["manuals"][number] & CommissioningEvidenceRow<CommissioningManual>)[];
+    readonly coverage: readonly { readonly discipline: string; readonly outstanding: readonly string[];
+      readonly installations: { readonly recorded: number; readonly declared: number };
+      readonly tests: { readonly passing: number; readonly declared: number };
+      readonly manuals: { readonly recorded: number; readonly declared: number };
+    }[];
+  }[];
+}
+export interface CommissioningEvidenceRow<T> {
+  readonly state: "recorded" | "recorded-pass" | "recorded-fail" | "inconclusive" | "missing" | "stale" | "blocked" | "wrong-document" | "conflicting";
+  readonly current: T | null; readonly prior: readonly T[];
+}
 export type DetailLineStyleId = "thin" | "medium" | "wide" | "heavy" | "hidden" | "overhead" | "dashed" | "match" | "center" | "phantom" | "dotted";
 export type LineWeight2D = "thin" | "medium" | "wide" | "heavy";
 export type LinePattern2D = "solid" | "dashed" | "hidden" | "center" | "phantom" | "dotted";

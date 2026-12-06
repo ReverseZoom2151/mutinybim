@@ -1,8 +1,11 @@
 import { LintEngine, readLintConfig, type Finding, type Ruleset, type Severity } from "@permitzip/bim-lint";
-import { elementValues, type ModelState } from "@permitzip/bim-kernel";
+import { buildCommissioningHandover, elementValues, type CommissioningEvidence, type CommissioningHandover, type CommissioningPlan, type ModelState } from "@permitzip/bim-kernel";
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import type { ScriptContext } from "./context";
-import { onWorkingWithTouched } from "./working";
+import { sliceAsModel } from "./slice";
+import { onWorkingWithTouched, sliceOf } from "./working";
+
+export type { CommissioningEvidence, CommissioningHandover, CommissioningPlan } from "@permitzip/bim-kernel";
 
 /**
  * `checks`: the coordination check (clashes, clearances, documents) on the
@@ -207,6 +210,12 @@ function toRawOptions(spec: ClashCheckSpec & { readonly detail?: ClashDetailLeve
 }
 
 export const checks = {
+  /** Read the original saved input slice, never changes that only exist in the current preview. */
+  commissioningHandover(ctx: ScriptContext, plan: Omit<CommissioningPlan, "modelId">, evidence?: CommissioningEvidence): CommissioningHandover {
+    const slice = sliceOf(ctx);
+    if (!slice) throw new Error("Open a saved model and rerun the handover review.");
+    return buildCommissioningHandover(sliceAsModel(slice), { ...plan, modelId: slice.modelId }, evidence, { completeModel: slice.complete === true });
+  },
   /** Every matching finding (worst first): rule, elements, location and fix hint. Supports filtering by `types`, `minSeverity`, `scope`, tolerances, and `maxFindings`. */
   clashes(ctx: ScriptContext, spec: ClashCheckSpec = {}): readonly Finding[] {
     const raw = toRawOptions(spec);

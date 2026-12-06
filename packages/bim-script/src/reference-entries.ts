@@ -1,5 +1,3 @@
-import { KIT_EXAMPLE_SOURCES } from "./examples.generated";
-
 /**
  * The kit's reference, one entry per function an agent or engineer calls:
  * what it does, its signature (what `kitDeclarations()` emits), and a
@@ -9,6 +7,8 @@ import { KIT_EXAMPLE_SOURCES } from "./examples.generated";
  *
  * A kit file that adds a function adds its entry here in the same change.
  */
+
+import { KIT_EXAMPLE_SOURCES } from "./examples.generated";
 
 export interface KitEntry {
   /** As a script writes it: `routes.along`, `ctx.edit`, `PartBuilder.box`. */
@@ -2054,6 +2054,13 @@ export default defineScript({
     signature: "refreshBuiltins(ctx: ScriptContext, opts?: { typeIds?: readonly string[]; mode?: \"symbols\" | \"full\" }): readonly { typeId: string; familyName: string; typeName: string }[]",
     example: layout(`    const updated = parts.refreshBuiltins(ctx);\n    ctx.report("refreshed", updated.length);`),
     topics: ["refresh symbols", "upgrade part types", "built-in symbols", "annotative symbols", "stale symbols", "refreshBuiltins"],
+  },
+  {
+    name: "checks.commissioningHandover",
+    summary: "Review declared installation records, tests and manuals against saved system scope. A warranty cannot prove installation. Exact native member and installation pins distinguish retained evidence from stale evidence. This review does not open files, verify signatures or treat preview edits as saved.",
+    signature: "commissioningHandover(ctx: ScriptContext, plan: Omit<CommissioningPlan, \"modelId\">, evidence?: CommissioningEvidence): CommissioningHandover",
+    example: KIT_EXAMPLE_SOURCES["commissioning-handover"] ?? "",
+    topics: ["commissioning", "asset handover", "installed component", "test report", "operation manual"],
   },
   {
     name: "checks.clashes",

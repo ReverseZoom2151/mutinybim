@@ -24,6 +24,12 @@ export const KIT_EXAMPLES_PATH = "packages/bim-script/examples";
 
 const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
+    name: "commissioning-handover",
+    title: "Review saved commissioning evidence",
+    builds: "Prepares a synthetic native system, then reports installed records, test results and a missing manual when rerun on its saved revision.",
+    topics: ["commissioning", "handover", "recorded test", "manual", "warranty"],
+  },
+  {
     name: "schedule-baseline-rebase",
     title: "Preview nested schedule baselines",
     builds: "A synthetic monthly and nested weekly schedule. The approved January plan stays pinned, the working implementation moves, and preparation stays on its original dates. Previews a synthetic notes sheet by default. Set preview_sample_sheet to false for just the report.",
