@@ -18,6 +18,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`routes.branch`](#routesbranch): A branch off a trunk: the kernel places the tap, tee or wye where it leaves.
 - [`routes.removeBranch`](#routesremovebranch): Cleanly removes a routed branch — its segments, elbows/transitions/caps, and its hosted trunk takeoff (`tap`, `tee`, or `wye`) — while leaving the trunk intact and freeing connected part connectors.
 - [`routes.deleteRun`](#routesdeleterun): Cleanly removes an entire routed run by id `prefix`, `handle`, connected `segment`, or explicit `ids`, deleting every segment, elbow, transition, cap, and hosted takeoff together without leaving orphaned fittings.
+- [`routes.reviewVerticalPipeRiser`](#routesreviewverticalpiperiser): Review a plumb native pipe route through exact saved stories on an existing system, with split run ports and unresolved takeoff intent.
 - [`routes.drop`](#routesdrop): The route, then straight down (or up) at its last point to a height above another level; the kernel cuts the riser at each floor.
 - [`routes.connectInto`](#routesconnectinto): Connects open ends (fixture connectors, run ends) into a run or the nearest one, with the system's fittings and slope.
 - [`routes.legalAngles`](#routeslegalangles): Returns the legal plan headings and discrete elbow turn angles (`allowsAnyAngle`, `turnAnglesDeg`, `planStepsDeg`, `headingsDeg`, `maxTurnDeg`) for any pipe, duct, or conduit run.
@@ -393,6 +394,35 @@ export default defineScript({
   run(ctx) {
     const run = routes.along(ctx, { id: "temp-cw", level: "L1", domain: "pipe", size: routes.pipe(units.in(1), "copper"), system: { id: "cw-1", kind: "domestic_cold_water" }, height: units.ft(9), points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(15), y: units.ft(0) }, { x: units.ft(15), y: units.ft(8) }] });
     routes.deleteRun(ctx, { handle: run });
+  },
+});
+```
+
+</details>
+
+## routes.reviewVerticalPipeRiser
+
+Review a plumb native pipe route through exact saved stories on an existing system, with split run ports and unresolved takeoff intent. No size, material or connection is guessed.
+
+```ts
+reviewVerticalPipeRiser(ctx: ScriptContext, spec: VerticalPipeRiserSpec): unknown
+```
+
+Topics: pipe, vertical, riser, story, port, unresolved, review
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["mep_system", "run_segment", "run_fitting"] },
+  parameters: {},
+  run(ctx) {
+    const levels = ctx.model.levels();
+    if (levels.length < 2) { ctx.report("Prerequisite", "Read a saved two-story model with an existing pipe system."); return; }
+    const prospective = routes.reviewVerticalPipeRiser(ctx, { modelId: "saved-model-id", revision: ctx.model.revision, systemId: "saved-pipe-system-id", lowerLevelId: levels[0]!.id, upperLevelId: levels[1]!.id, at: { x: units.ft(0), y: units.ft(0) }, lowerHeight: units.ft(1), upperHeight: units.ft(1), size: { shape: "pipe", nominalMm: 25.4, material: "copper" }, riserId: "reviewed-riser" });
+    ctx.report("Riser review", prospective);
   },
 });
 ```

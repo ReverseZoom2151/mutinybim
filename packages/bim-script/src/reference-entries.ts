@@ -667,6 +667,13 @@ export default defineScript({
     topics: ["delete run", "remove run", "teardown", "reroute", "orphan fitting", "clean delete", "prefix"],
   },
   {
+    name: "routes.reviewVerticalPipeRiser",
+    summary: "Review a plumb native pipe route through exact saved stories on an existing system, with split run ports and unresolved takeoff intent. No size, material or connection is guessed.",
+    signature: "reviewVerticalPipeRiser(ctx: ScriptContext, spec: VerticalPipeRiserSpec): unknown",
+    example: layout(`    const levels = ctx.model.levels();\n    if (levels.length < 2) { ctx.report("Prerequisite", "Read a saved two-story model with an existing pipe system."); return; }\n    const prospective = routes.reviewVerticalPipeRiser(ctx, { modelId: "saved-model-id", revision: ctx.model.revision, systemId: "saved-pipe-system-id", lowerLevelId: levels[0]!.id, upperLevelId: levels[1]!.id, at: { x: units.ft(0), y: units.ft(0) }, lowerHeight: units.ft(1), upperHeight: units.ft(1), size: { shape: "pipe", nominalMm: 25.4, material: "copper" }, riserId: "reviewed-riser" });\n    ctx.report("Riser review", prospective);`, '{ levels: true, kinds: ["mep_system", "run_segment", "run_fitting"] }'),
+    topics: ["pipe", "vertical", "riser", "story", "port", "unresolved", "review"],
+  },
+  {
     name: "routes.drop",
     summary: "The route, then straight down (or up) at its last point to a height above another level; the kernel cuts the riser at each floor.",
     signature: "drop(ctx: ScriptContext, spec: RouteSpec & { toLevel: string; heightAbove: Measure }): RouteHandle",

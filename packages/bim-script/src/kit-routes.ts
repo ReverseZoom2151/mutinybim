@@ -24,6 +24,8 @@ import { measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { levelOf } from "./levels";
 import { onWorking } from "./working";
+import { reviewVerticalPipeRiser, type VerticalPipeRiserSpec } from "./vertical-pipe-riser";
+export type { VerticalPipeRiserSpec } from "./vertical-pipe-riser";
 
 /**
  * `routes`: the kit's route helpers. Each one builds the kernel's own
@@ -137,6 +139,10 @@ function levelHeightMm(ctx: ScriptContext, levelId: string): number {
 }
 
 export const routes = {
+  reviewVerticalPipeRiser(ctx: ScriptContext, spec: VerticalPipeRiserSpec) {
+    return reviewVerticalPipeRiser(ctx, spec);
+  },
+
   /** Review the selected native graph without modifying it or assuming its open ends are faults. */
   reviewSelection(ctx: ScriptContext, input: RouteReviewInput) {
     return onWorking(ctx, "routes.reviewSelection", (model) => reviewRouteSelection(model, input, (id) => { ctx.model.get(id); }));

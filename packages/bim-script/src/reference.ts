@@ -982,6 +982,31 @@ export interface RouteSpec {
   height?: Measure; points: { x: Measure; y: Measure; height?: Measure }[]; from?: RouteEnd; to?: RouteEnd;
   riseStyle?: "vertical" | "45" | "60" | "22.5"; capEnd?: boolean; zone?: string; slope?: Slope; flow?: "with_points" | "against_points"; id?: string;
 }
+export interface VerticalPipeRiserSpec {
+  /** Exact saved copy and revision being reviewed. */
+  readonly modelId: string;
+  readonly revision: number;
+  /** Existing authored pipe system and distinct saved building story IDs. */
+  readonly systemId: string;
+  readonly lowerLevelId: string;
+  readonly upperLevelId: string;
+  /** World plan position. */
+  readonly at: { readonly x: Measure; readonly y: Measure };
+  /** Heights above the respective story datums. */
+  readonly lowerHeight: Measure;
+  readonly upperHeight: Measure;
+  /** Explicit dimension and material. This helper never chooses a pipe size. */
+  readonly size: Extract<RunSize, { readonly shape: "pipe" }>;
+  /** A caller-chosen stable ID prefix for the proposed pieces. */
+  readonly riserId: string;
+  /** Requested takeoff stories to report. No branches are attached. At most eight. */
+  readonly branchLevels?: readonly string[];
+  /** Explicitly ask the native route to place its terminal cap, otherwise the end stays open. */
+  readonly capEnd?: boolean;
+  /** Absent: review only. True: put the checked operation in the normal script approval preview. */
+  readonly stage?: boolean;
+}
+
 export interface RouteHandle { readonly prefix: string; segment(n: number): string }
 export type TopSurface = "structure above" | "ceiling" | "roof";
 export type WallTop = { level: string; offset?: Measure } | TopSurface | { to: TopSurface; elementId?: string; offset?: Measure };
