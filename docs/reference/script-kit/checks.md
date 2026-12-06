@@ -6,8 +6,36 @@ Checks a script runs on its own output before a person sees it.
 
 Every example below is a complete script that passes the kit's checks; the kit's tests run each one.
 
+- [`checks.reviewDoorRatingSources`](#checksreviewdoorratingsources): Review exact saved door schedule rows, wall type ratings, and pinned source references against a recorded adopted edition.
 - [`checks.clashes`](#checksclashes): Configurable coordination & clash check on the model as the script has it so far: filter by clash types (hard, self, soft, clearance, dedicated_space, ceiling, placement, connectors, junctions), minSeverity, level, ids, tolerances and maxFindings.
 - [`checks.clashReport`](#checksclashreport): Structured clash & clearance report with severity/rule totals and configurable verbosity (detail: 'summary' | 'compact' | 'full').
+
+## checks.reviewDoorRatingSources
+
+Review exact saved door schedule rows, wall type ratings, and pinned source references against a recorded adopted edition. Use all model kinds from the saved model summary. Missing, mismatched and unreviewed sources stay not checked. Does not read document bytes, derive a required rating, or approve compliance.
+
+```ts
+reviewDoorRatingSources(ctx: ScriptContext, spec: DoorRatingSourcesSpec): unknown
+```
+
+Topics: doors, fire rating, source pins, adopted edition, schedule, rated wall
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["opening", "wall", "element_type", "view", "rule", "determination"] },
+  parameters: {},
+  run(ctx) {
+    const source = checks.reviewDoorRatingSources(ctx, { modelId: "saved-model-id", revision: ctx.model.revision, scheduleViewId: "door-schedule-id", codeReferenceId: "rule:specification-id", adoptedDeterminationId: "adopted-edition-id", doorIds: ["native-door-id"] });
+    ctx.report("Door rating sources", source);
+  },
+});
+```
+
+</details>
 
 ## checks.clashes
 
