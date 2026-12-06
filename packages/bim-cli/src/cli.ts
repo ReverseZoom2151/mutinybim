@@ -46,6 +46,8 @@ export const USAGE = `usage: mutiny <command> [options]   (add --json to any com
 
   new <file> [--example <name>] [--force]       make a model file: one empty level, or what an example script builds
   info <file>                                   what the model holds: levels, sheets, element counts, open issues
+  foundation-source-review <model.json> --selection <selection.json> --source <rows.json> [--receipt <digest>]
+                                                reopen exact anchor, ground and reaction source rows for reference only
   query <file> [--kind a,b] [--level <name>] [--ids a,b] [--limit n]
                                                 elements with the facts an agent plans an edit from
   run <script.ts | example> --model <file> [--values <json>] [--apply]
@@ -438,6 +440,26 @@ export async function runMutiny(argv: readonly string[], io: MutinyIo): Promise<
         return await cmdNew(io, parsed, out);
       case "info":
         return await cmdInfo(io, parsed, out);
+      case "foundation-source-review": {
+        const [file] = parsed.positional, selection = parsed.named.get("selection"), source = parsed.named.get("source"), receipt = parsed.named.get("receipt");
+        if (!file || parsed.positional.length !== 1 || !selection || !source ||
+            [...parsed.named.keys()].some((flag) => flag !== "selection" && flag !== "source" && flag !== "receipt") || [...parsed.on].some((flag) => flag !== "json")) {
+          throw new UsageError("Use mutiny foundation-source-review <model.json> --selection <selection.json> --source <rows.json> [--receipt <digest>].");
+        }
+        const { inspectFoundationSource, FoundationSourceError } = await import("./foundation-source-review");
+        const [model, scope, rows] = await Promise.all([readModel(io, file), io.readFileIfExists(selection), io.readFileIfExists(source)]);
+        if (!scope || !rows) throw new Refusal("The selected scope or supplier source file is missing.");
+        try {
+          const result = inspectFoundationSource(model, scope, rows, receipt);
+          out(result, [`Foundation source review for ${result.pads.length} native pads`,
+            result.unresolved ? "Some reference inputs are unresolved." : "Selected reference inputs are present. No design has been checked.",
+            `Local evidence receipt ${result.basisDigest}`].join("\n"));
+          return result.unresolved || result.standing === "review_stale" ? 1 : 0;
+        } catch (error) {
+          if (error instanceof FoundationSourceError) throw new Refusal(error.message);
+          throw error;
+        }
+      }
       case "query":
         return await cmdQuery(io, parsed, out);
       case "run":
