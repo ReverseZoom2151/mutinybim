@@ -11,6 +11,11 @@ export interface UnderlayControlReviewSpec {
   readonly controls: readonly { readonly benchmarkId: string; readonly source: { readonly x: number; readonly y: number; readonly z?: number } }[];
   /** Digest returned by an earlier review. Unrelated model revisions do not invalidate it. */
   readonly expectedBasisDigest?: string;
+  /** Check separate points against an already reviewed setup, without fitting or altering the saved transform. */
+  readonly independentCheck?: {
+    readonly acceptedSetupDigest: string;
+    readonly setupControls: UnderlayControlReviewSpec["controls"];
+  };
 }
 
 export interface UnderlayControlReview {
@@ -21,12 +26,19 @@ export interface UnderlayControlReview {
   readonly sourceEvidence: "stored_underlay_vectors";
   readonly sourceUnit: string;
   readonly toleranceMm: number;
+  readonly independentCheck?: {
+    readonly acceptedSetupDigest: string;
+    readonly currentSetupDigest: string;
+    readonly status: "accepted_setup" | "stale_setup" | "setup_not_aligned" | "overlapping_controls";
+  };
   readonly controls: readonly {
     readonly benchmarkId: string;
     readonly status: "within_tolerance" | "outside_tolerance" | "missing_source_point" | "missing_benchmark";
     readonly actualSharedMm?: SharedCoordinates;
     readonly expectedSharedMm?: SharedCoordinates;
     readonly residualMm?: number;
+    readonly horizontalResidualMm?: number;
+    readonly verticalResidualMm?: number;
   }[];
 }
 
@@ -35,6 +47,11 @@ const order = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
 
 /** Reuse the native underlay transform and site frame, never a second survey/calibration solver. */
 export function underlayControlReview(model: ModelState, spec: UnderlayControlReviewSpec): UnderlayControlReview {
+  const { independentCheck } = spec;
+  const setup = independentCheck === undefined ? undefined : underlayControlReview(model, {
+    underlayId: spec.underlayId, crsCode: spec.crsCode, horizontalDatum: spec.horizontalDatum, verticalDatum: spec.verticalDatum,
+    tolerance: spec.tolerance, controls: independentCheck.setupControls, expectedBasisDigest: independentCheck.acceptedSetupDigest,
+  });
   const toleranceMm = measureIn(spec.tolerance, "mm");
   if (!Number.isFinite(toleranceMm) || toleranceMm <= 0) throw new Error("Choose a positive control tolerance.");
   if (spec.controls.length < 2 || spec.controls.length > 32) throw new Error("Choose two to thirty-two distinct control points.");
@@ -72,6 +89,7 @@ export function underlayControlReview(model: ModelState, spec: UnderlayControlRe
     site: { basePoint: site.basePoint, basePointShared: site.basePointShared, trueNorthDeg: site.trueNorthDeg, crs: crs.crsCode, horizontalDatum: crs.horizontalDatum, verticalDatum: crs.verticalDatum },
     controls: controls.map((c) => ({ ...c, benchmark: sitesById.get(c.benchmarkId) ?? null })),
     toleranceMm,
+    ...(independentCheck ? { acceptedSetupDigest: independentCheck.acceptedSetupDigest } : {}),
   }));
   const endpoints = new Set<string>();
   for (const [ax, ay, bx, by] of u.vectors.segments) {
@@ -95,13 +113,30 @@ export function underlayControlReview(model: ModelState, spec: UnderlayControlRe
     }
     const expectedSharedMm = { eastWest: benchmark.eastingMm, northSouth: benchmark.northingMm, elevation: benchmark.elevationMm };
     const actualSharedMm = modelToShared(site, underlayPointToModel3d(frame, u.calibration, c, c.z));
-    const residualMm = Math.hypot(actualSharedMm.eastWest - expectedSharedMm.eastWest, actualSharedMm.northSouth - expectedSharedMm.northSouth, actualSharedMm.elevation - expectedSharedMm.elevation);
-    results.push({ benchmarkId: c.benchmarkId, status: residualMm <= toleranceMm ? "within_tolerance" : "outside_tolerance", expectedSharedMm, actualSharedMm, residualMm });
+    const horizontalResidualMm = Math.hypot(actualSharedMm.eastWest - expectedSharedMm.eastWest, actualSharedMm.northSouth - expectedSharedMm.northSouth);
+    const verticalResidualMm = actualSharedMm.elevation - expectedSharedMm.elevation;
+    const residualMm = Math.hypot(horizontalResidualMm, verticalResidualMm);
+    results.push({ benchmarkId: c.benchmarkId, status: residualMm <= toleranceMm ? "within_tolerance" : "outside_tolerance",
+      expectedSharedMm, actualSharedMm, residualMm, horizontalResidualMm, verticalResidualMm });
   }
   const baseline = results.some((a) => results.some((b) => a.actualSharedMm && b.actualSharedMm
     && Math.hypot(a.actualSharedMm.eastWest - b.actualSharedMm.eastWest, a.actualSharedMm.northSouth - b.actualSharedMm.northSouth) > 2 * toleranceMm));
-  const status = spec.expectedBasisDigest !== undefined && spec.expectedBasisDigest !== basisDigest ? "stale_basis"
+  const independent: UnderlayControlReview["independentCheck"] = independentCheck && setup ? (() => {
+    const setupIds = new Set(independentCheck.setupControls.map((point) => point.benchmarkId));
+    const setupPoints = new Set(independentCheck.setupControls.map(({ source }) => pointKey(source.x, source.y, source.z ?? 0)));
+    const sameBenchmarkCoordinates = (a: SharedCoordinates | undefined, b: SharedCoordinates | undefined) =>
+      a !== undefined && b !== undefined && a.eastWest === b.eastWest && a.northSouth === b.northSouth && a.elevation === b.elevation;
+    const overlaps = controls.some((point) => setupIds.has(point.benchmarkId) || setupPoints.has(pointKey(point.x, point.y, point.z)))
+      || results.some((point) => setup.controls.some((fit) => sameBenchmarkCoordinates(point.expectedSharedMm, fit.expectedSharedMm)));
+    return {
+      acceptedSetupDigest: independentCheck.acceptedSetupDigest, currentSetupDigest: setup.basisDigest,
+      status: setup.status === "stale_basis" ? "stale_setup" : setup.status !== "aligned" ? "setup_not_aligned"
+        : overlaps ? "overlapping_controls" : "accepted_setup",
+    };
+  })() : undefined;
+  const status = (spec.expectedBasisDigest !== undefined && spec.expectedBasisDigest !== basisDigest) || independent?.status === "stale_setup" ? "stale_basis"
+    : independent && independent.status !== "accepted_setup" ? "insufficient_controls"
     : results.some((c) => c.status === "outside_tolerance") ? "mismatch"
     : !baseline || results.some((c) => c.status !== "within_tolerance") ? "insufficient_controls" : "aligned";
-  return { modelRevision: model.revision, underlayId: spec.underlayId, basisDigest, status, sourceEvidence: "stored_underlay_vectors", sourceUnit, toleranceMm, controls: results };
+  return { modelRevision: model.revision, underlayId: spec.underlayId, basisDigest, status, sourceEvidence: "stored_underlay_vectors", sourceUnit, toleranceMm, controls: results, ...(independent ? { independentCheck: independent } : {}) };
 }

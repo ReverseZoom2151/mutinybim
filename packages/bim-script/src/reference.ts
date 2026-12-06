@@ -1416,17 +1416,28 @@ export interface UnderlayControlReviewSpec {
   readonly tolerance: Measure;
   readonly controls: readonly { readonly benchmarkId: string; readonly source: { readonly x: number; readonly y: number; readonly z?: number } }[];
   readonly expectedBasisDigest?: string;
+  readonly independentCheck?: {
+    readonly acceptedSetupDigest: string;
+    readonly setupControls: UnderlayControlReviewSpec["controls"];
+  };
 }
 export interface UnderlayControlReview {
   readonly modelRevision: number; readonly underlayId: string; readonly basisDigest: string;
   readonly status: "aligned" | "mismatch" | "insufficient_controls" | "stale_basis";
   readonly sourceEvidence: "stored_underlay_vectors"; readonly sourceUnit: string; readonly toleranceMm: number;
+  readonly independentCheck?: {
+    readonly acceptedSetupDigest: string;
+    readonly currentSetupDigest: string;
+    readonly status: "accepted_setup" | "stale_setup" | "setup_not_aligned" | "overlapping_controls";
+  };
   readonly controls: readonly {
     readonly benchmarkId: string;
     readonly status: "within_tolerance" | "outside_tolerance" | "missing_source_point" | "missing_benchmark";
     readonly actualSharedMm?: { readonly eastWest: number; readonly northSouth: number; readonly elevation: number };
     readonly expectedSharedMm?: { readonly eastWest: number; readonly northSouth: number; readonly elevation: number };
     readonly residualMm?: number;
+    readonly horizontalResidualMm?: number;
+    readonly verticalResidualMm?: number;
   }[];
 }
 export interface UnderlayAlignmentReport {
