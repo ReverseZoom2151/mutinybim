@@ -21,6 +21,7 @@ import { authoredFieldValue, finish, refuse, withReportingSettings, type Authore
 import { elementKindTable, type ElementKindItem, type ElementKindValue } from "./registry/element-kind-point";
 import { kindRowOf, storedField, writeKindValue } from "./kinds";
 import { isEmptyStarterLevel } from "./commands/levels";
+import { applyTextReplaces, textReplaceOpsSchema } from "./annotation/text-patch";
 import {
   asElementId,
   readModelSettings,
@@ -133,6 +134,8 @@ export const partCommandSchemas = [
     /** null clears a value back to the type's value or default. */
     /** Type parameter names. A pack parameter (`civil.invert_elevation`) is refused with a pointer: it is set with set_element_values. */
     values: z.record(z.union([z.string().regex(PARAM_NAME), z.string().regex(PACK_PARAMETER_KEY)]), z.union([paramValueSchema, z.null()])).optional(),
+    /** Targeted find-and-replace on existing string parameters (schedule cells, notes, serves, sequences) without resending the whole string. */
+    textReplace: z.record(z.union([z.string().regex(PARAM_NAME), z.string().regex(PACK_PARAMETER_KEY)]), textReplaceOpsSchema).optional(),
     mark: z.string().max(40).optional(),
     /** Instance scope: turn the part over or onto its side ("as_drawn" puts it back). Disconnect its runs first. */
     mount: z.enum(["as_drawn", ...PART_MOUNTS]).optional(),
@@ -764,16 +767,30 @@ function renameBoundScheduleViews(reader: TrackedReader, working: Record<string,
 function setParameters(model: ModelState, command: Extract<PartCommand, { type: "set_parameters" }>): ExecuteResult {
   const reader = new TrackedReader(model);
   const el = reader.get(asElementId(command.id));
-  const changes = command.values ?? {};
-  const packKey = Object.keys(changes).find((k) => PACK_PARAMETER_KEY.test(k));
+  const rawValues = command.values ?? {};
+  const textReplace = command.textReplace ?? {};
+  const allKeys = [...Object.keys(rawValues), ...Object.keys(textReplace)];
+  const packKey = allKeys.find((k) => PACK_PARAMETER_KEY.test(k));
   if (packKey !== undefined) refuse("invalid_value", `${packKey} is a pack parameter, not one of the part type's; set it with set_element_values`, [el.id]);
-  if (Object.keys(changes).length === 0 && command.mark === undefined && command.mount === undefined && command.intakes === undefined) refuse("invalid_value", "Nothing to change: give at least one value");
+  for (const k of Object.keys(textReplace)) {
+    if (k in rawValues) refuse("invalid_value", `Pass either values.${k} or textReplace.${k}, not both`, [el.id]);
+  }
+  if (allKeys.length === 0 && command.mark === undefined && command.mount === undefined && command.intakes === undefined) refuse("invalid_value", "Nothing to change: give at least one value");
   const working = draftElements(model.elements);
   const authored: AuthoredWrite[] = [];
   if (command.scope === "type") {
     if (command.mark !== undefined) refuse("invalid_value", "Mark belongs to each part, not its type; change it on the part");
     if (command.mount !== undefined || command.intakes !== undefined) refuse("invalid_value", "Mount and hoods are set on each part, not its type; change them with scope instance");
     const type = el.kind === "part" ? requireKind(reader.get(el.typeId), "part_type") : requireKind(el, "part_type");
+    const changes: Record<string, ParamValue | null> = { ...rawValues };
+    for (const [k, ops] of Object.entries(textReplace)) {
+      const paramDef = type.definition.typeParams.find((p) => p.name === k);
+      const cur = type.definition.typeValues[k] ?? paramDef?.default;
+      if (typeof cur !== "string") {
+        refuse("invalid_value", `${type.definition.typeName} has no text value for type parameter ${k} to patch`, [type.id]);
+      }
+      changes[k] = applyTextReplaces(cur, ops, `${type.definition.typeName}.${k}`, [type.id]);
+    }
     const typeValues = mergeValues(type.definition.typeValues, changes);
     const known = new Set(type.definition.typeParams.map((p) => p.name));
     for (const name of Object.keys(changes)) {
@@ -796,6 +813,15 @@ function setParameters(model: ModelState, command: Extract<PartCommand, { type: 
   switch (el.kind) {
     case "part": {
       const type = requireKind(reader.get(el.typeId), "part_type");
+      const changes: Record<string, ParamValue | null> = { ...rawValues };
+      for (const [k, ops] of Object.entries(textReplace)) {
+        const paramDef = type.definition.instanceParams.find((p) => p.name === k);
+        const cur = el.values[k] ?? type.definition.typeValues[k] ?? paramDef?.default;
+        if (typeof cur !== "string") {
+          refuse("invalid_value", `${el.mark || type.definition.typeName} has no text value for parameter ${k} to patch`, [el.id]);
+        }
+        changes[k] = applyTextReplaces(cur, ops, `${el.mark || el.id}.${k}`, [el.id]);
+      }
       const values = mergeValues(el.values, changes);
       const bad = instanceValueIssues(type.definition, values)[0];
       if (bad) refuse("invalid_value", `${el.mark || type.definition.typeName}: ${bad.message}`, [el.id]);
@@ -825,9 +851,10 @@ function setParameters(model: ModelState, command: Extract<PartCommand, { type: 
     }
     default: {
       // A kind an add-on owns (a leaf or a unit of the original connected network): its own values and a mark, through the same command as any part.
+      if (Object.keys(textReplace).length > 0) refuse("invalid_value", `${label(el)} has no text parameters to patch here`, [el.id]);
       const row = elementKindTable().row(el.kind);
       if (!row?.values?.length || !("mark" in el) || typeof el.mark !== "string") return refuse("wrong_kind", `${label(el)} has no parameters to set here`, [el.id]);
-      return setKindValues(reader, working, el, row, changes, command.mark, authored);
+      return setKindValues(reader, working, el, row, rawValues, command.mark, authored);
     }
   }
 }

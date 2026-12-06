@@ -102,6 +102,7 @@ export * from "./routing/system-label";
 export * from "./routing/pipe/commands";
 export * from "./routing/system-graphics";
 export * from "./annotation/rich-text";
+export * from "./annotation/text-patch";
 export * from "./annotation/text-layout";
 export * from "./annotation/text-note";
 export * from "./annotation/text-note-commands";

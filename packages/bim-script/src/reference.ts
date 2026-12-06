@@ -1371,9 +1371,14 @@ export interface DraftNoteSpec {
   width?: Measure; textHeight?: Measure; align?: NoteAlign; bold?: boolean; italic?: boolean; underline?: boolean;
   mask?: boolean; textStyleId?: string; leaders?: readonly DraftLeaderSpec[]; id?: string;
 }
+export interface TextReplaceOp { old: string; new: string; all?: boolean }
 export interface DraftEditNoteSpec {
   /** The text note's id (what drafting.note returned, or its id in the model). */
   note: string; text?: string; paragraphs?: DraftNoteSpec["paragraphs"];
+  replace?: readonly TextReplaceOp[];
+  append?: string | DraftNoteSpec["paragraphs"];
+  insertAt?: { at: number; text?: string; paragraphs?: DraftNoteSpec["paragraphs"] };
+  removeParagraphs?: readonly number[];
   textHeight?: Measure; align?: NoteAlign; bold?: boolean; italic?: boolean; underline?: boolean; mask?: boolean;
 }
 export interface CalloutStackEntry { text: string; to?: PlanPoint | readonly PlanPoint[]; arrow?: NoteLeaderArrow; bold?: boolean; id?: string }

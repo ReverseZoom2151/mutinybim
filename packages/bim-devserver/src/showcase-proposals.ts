@@ -298,7 +298,6 @@ export async function seedShowcaseProposals(queue: DevProposalQueue, mainModelId
 
   const head = await queue.headOf(mainModelId);
   const g706Note = head?.elements["note-g706-action-review"] as DrawingItem | undefined;
-  const g706Paragraphs = g706Note?.note?.paragraphs ?? [];
   const addendumCommands: Command[] = [
     {
       type: "set_parameters",
@@ -318,16 +317,9 @@ export async function seedShowcaseProposals(queue: DevProposalQueue, mainModelId
             type: "edit_text_note",
             itemId: "note-g706-action-review",
             expectedContent: noteContentFingerprint(g706Note),
-            paragraphs: [
-              // Also revise one word in checklist line 3 ("excluded" -> "verified") to exercise kernel word-level spec diffing alongside appending line 6.
-              ...g706Paragraphs.map((p) => ({
-                ...p,
-                runs: p.runs.map((r) =>
-                  r.text.includes("The IFC export is excluded.")
-                    ? { ...r, text: r.text.replace("The IFC export is excluded.", "The IFC export is verified.") }
-                    : r,
-                ),
-              })),
+            // Kernel-level targeted text patch: revises one word in line 3 and appends line 6 without resending the full note.
+            replace: [{ old: "The IFC export is excluded.", new: "The IFC export is verified." }],
+            appendParagraphs: [
               {
                 runs: [
                   {

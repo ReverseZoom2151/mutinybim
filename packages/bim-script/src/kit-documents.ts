@@ -152,6 +152,7 @@ import {
   findImpactedSheets as impactedSheetsForDiff,
   type AudienceWithheld,
   type ImpactedSheet,
+  type TextReplaceOp,
 } from "@permitzip/bim-kernel";
 export type { IssueVariantPlan, IssueVariantSelection, IssueVariantSheetSelection, IssueVariantViewSelection } from "@permitzip/bim-kernel";
 import { decisionTemplateFromDetermination, type DecisionTemplateItem } from "@permitzip/bim-library";
@@ -662,6 +663,16 @@ export interface SetSheetSpec {
   readonly name?: string;
   readonly titleBlock?: SheetSpec["titleBlock"];
   readonly fields?: SheetSpec["fields"];
+  /** Targeted find-and-replace on existing title-block fields without replacing them whole. */
+  readonly fieldReplace?: Readonly<Record<string, readonly TextReplaceOp[]>>;
+  /** Full replacement revision table. */
+  readonly revisions?: readonly { readonly number: string; readonly date: string; readonly description: string }[];
+  /** Targeted keyed patch on the sheet's revision table (mutually exclusive with `revisions`). */
+  readonly revisionPatch?: {
+    readonly upsert?: readonly { readonly number: string; readonly date: string; readonly description: string }[];
+    readonly remove?: readonly string[];
+    readonly replace?: readonly { readonly number: string; readonly replace: readonly TextReplaceOp[] }[];
+  };
   /** Set the discipline, or null to clear it. */
   readonly discipline?: string | null;
   /** Set the browser group, or null to clear it so the discipline names the heading. */
@@ -1223,7 +1234,14 @@ export interface KeynoteListOptions {
 export interface UpdateKeynoteListOptions {
   readonly title?: string;
   readonly tableName?: string;
+  /** Replace the full keynote list (mutually exclusive with upsertKeynotes/removeKeynotes/keynoteReplace). */
   readonly keynotes?: readonly { readonly key: string; readonly text: string; readonly group?: string }[];
+  /** Targeted patch: insert new keynotes or update existing keynotes matching `key` in place. */
+  readonly upsertKeynotes?: readonly { readonly key: string; readonly text: string; readonly group?: string }[];
+  /** Targeted patch: remove keynotes by `key`. */
+  readonly removeKeynotes?: readonly string[];
+  /** Targeted patch: find-and-replace inside individual keynotes by `key`. */
+  readonly keynoteReplace?: readonly { readonly key: string; readonly replace: readonly TextReplaceOp[] }[];
   readonly keyBadge?: KeynoteBadgeShape;
   readonly showGroups?: boolean;
   readonly showColumnHeaders?: boolean;
@@ -1575,6 +1593,9 @@ export const documents = {
       ...(changes.name !== undefined ? { name: changes.name } : {}),
       ...(changes.titleBlock !== undefined ? { titleBlock: changes.titleBlock } : {}),
       ...(changes.fields !== undefined ? { fields: changes.fields } : {}),
+      ...(changes.fieldReplace !== undefined ? { fieldReplace: changes.fieldReplace } : {}),
+      ...(changes.revisions !== undefined ? { revisions: changes.revisions } : {}),
+      ...(changes.revisionPatch !== undefined ? { revisionPatch: changes.revisionPatch } : {}),
       ...(changes.discipline !== undefined ? { discipline: changes.discipline } : {}),
       ...(changes.group !== undefined ? { group: changes.group } : {}),
       ...(changes.sortOrder !== undefined ? { sortOrder: changes.sortOrder } : {}),
@@ -3290,6 +3311,31 @@ export const documents = {
     itemId: string,
     changes: UpdateKeynoteListOptions,
   ): void {
+    const hasKeynotePatch = Boolean(changes.upsertKeynotes?.length || changes.removeKeynotes?.length || changes.keynoteReplace?.length);
+    if (changes.keynotes !== undefined && hasKeynotePatch) {
+      throw new Error("documents.updateKeynoteList: pass either full keynotes or targeted patch fields (upsertKeynotes/removeKeynotes/keynoteReplace), not both.");
+    }
+    const hasTableLayoutChange =
+      changes.tableName !== undefined ||
+      changes.keynotes !== undefined ||
+      changes.keyBadge !== undefined ||
+      changes.showGroups !== undefined ||
+      changes.showColumnHeaders !== undefined;
+    if (hasKeynotePatch && !hasTableLayoutChange) {
+      // Pure kernel-level keyed patch: no full table replacement required.
+      ctx.edit({
+        type: "edit_field_block",
+        itemId,
+        ...(changes.title !== undefined ? { title: changes.title, template: changes.title } : {}),
+        keynotePatch: {
+          ...(changes.upsertKeynotes ? { upsert: changes.upsertKeynotes } : {}),
+          ...(changes.removeKeynotes ? { remove: changes.removeKeynotes } : {}),
+          ...(changes.keynoteReplace ? { replace: changes.keynoteReplace } : {}),
+        },
+        ...(changes.graphics !== undefined ? { graphics: changes.graphics } : {}),
+      });
+      return;
+    }
     const existing = onWorking(ctx, "documents.updateKeynoteList", (m) => {
       const el = m.elements[itemId];
       if (!el || el.kind !== "drawing_item" || el.shape !== "field_block" || el.block?.table?.kind !== "keynotes") {
@@ -3303,7 +3349,7 @@ export const documents = {
     const nextShowGroups = changes.showGroups !== undefined ? changes.showGroups : cur.showGroups;
     const nextShowColumnHeaders = changes.showColumnHeaders !== undefined ? changes.showColumnHeaders : cur.showColumnHeaders;
     const nextGraphics = changes.graphics === null ? undefined : changes.graphics !== undefined ? changes.graphics : cur.graphics;
-    const nextKeynotes = (changes.keynotes ?? cur.table.keynotes).map((k) => ({
+    const baseKeynotes = (changes.keynotes ?? cur.table.keynotes).map((k) => ({
       key: k.key,
       text: k.text,
       ...(k.group !== undefined ? { group: k.group } : {}),
@@ -3319,7 +3365,7 @@ export const documents = {
           id: cur.table.id,
           revision: cur.table.revision,
           name: changes.tableName ?? changes.title ?? cur.table.name,
-          keynotes: nextKeynotes,
+          keynotes: baseKeynotes,
         },
         ...(nextKeyBadge !== undefined ? { keyBadge: nextKeyBadge } : {}),
         ...(nextShowGroups !== undefined ? { showGroups: nextShowGroups } : {}),
@@ -3328,6 +3374,17 @@ export const documents = {
       },
       ...(changes.graphics === null ? { graphics: null } : {}),
     });
+    if (hasKeynotePatch) {
+      ctx.edit({
+        type: "edit_field_block",
+        itemId,
+        keynotePatch: {
+          ...(changes.upsertKeynotes ? { upsert: changes.upsertKeynotes } : {}),
+          ...(changes.removeKeynotes ? { remove: changes.removeKeynotes } : {}),
+          ...(changes.keynoteReplace ? { replace: changes.keynoteReplace } : {}),
+        },
+      });
+    }
   },
   /** Lists the reusable standard general-notes & specification sets available by discipline so scripts never rewrite boilerplate from scratch. */
   listStandardNoteSets(discipline?: string): readonly StandardNoteSetSummary[] {
