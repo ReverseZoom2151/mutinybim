@@ -1,4 +1,4 @@
-import { registerBuiltinExportTarget, registerBuiltinImportSource, type ExportTargetDef, type ExportTargetOutput, type ImportSourceDef } from "@permitzip/bim-kernel/formats";
+import { exportRecordEvidenceIds, registerBuiltinExportTarget, registerBuiltinImportSource, type ExportTargetDef, type ExportTargetOutput, type ImportSourceDef } from "@permitzip/bim-kernel/formats";
 import { exportIfc, type IfcExportReport } from "./export";
 import { readIfcSource } from "./import";
 
@@ -38,6 +38,7 @@ export const IFC_EXPORT_TARGET: ExportTargetDef<IfcTargetOutput> = {
       ...(input.fileName !== undefined ? { fileName: input.fileName } : {}),
       ...(input.author !== undefined ? { author: input.author } : {}),
       ...(input.organization !== undefined ? { organization: input.organization } : {}),
+      ...(input.options?.recordEvidenceIds !== undefined ? { recordEvidenceIds: exportRecordEvidenceIds(input.options.recordEvidenceIds) } : {}),
     });
     const c = result.report.counts;
     return {
@@ -47,6 +48,7 @@ export const IFC_EXPORT_TARGET: ExportTargetDef<IfcTargetOutput> = {
       warnings: result.report.warnings,
       counts: { ...c },
       report: result.report,
+      ...(result.report.recordEvidence ? { recordEvidence: result.report.recordEvidence } : {}),
     };
   },
 };

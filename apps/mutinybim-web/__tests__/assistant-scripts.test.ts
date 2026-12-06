@@ -176,6 +176,9 @@ async function approveInEditor(cookie: string, modelId: string, modelName: strin
     expect(answers).toEqual(["decision=approve"]);
   } finally {
     cleanup();
+    // React's scheduler can still hold a setImmediate task that reads `window`.
+    // Let it run while the JSDOM globals exist, or it throws after they are removed.
+    for (let i = 0; i < 3; i++) await new Promise<void>((resolve) => setImmediate(resolve));
     dom.window.close();
     for (const [key, original] of originals) {
       if (original) Object.defineProperty(globalThis, key, original);
