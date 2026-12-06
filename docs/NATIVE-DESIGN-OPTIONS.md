@@ -126,3 +126,22 @@ migration, permission defaults, a UI, or access to any previously private
 branch. An adopting host must supply its real authorization resolver and
 storage policy. A model's native revision and the options always remain in
 their existing stores.
+
+## Compare two exact catalog options
+
+Call `catalog.comparePair(principal, baseModelId, selection)` with the
+catalog batch digest and two distinct `{ branchId, versionId, revision }`
+pins. Only the exact versions named in that receipt count. The current head
+or a newer version is not substituted. The adapter reopens both options with
+the same current catalog authorization as `open`.
+
+If the saved outlines prove the same site frame, native level and level
+elevation, the result provides the existing side-by-side plan frames and
+one common-origin outline pair per selected native record. An overlay or
+comparison UI can use those coordinates without aligning the drawings by
+eye. It also gives changed native IDs and typed right-minus-left plan areas.
+A shifted outline still counts as changed when its area is unchanged. The
+existing comparison sheet's draft commands can consume the returned frames.
+
+This comparison covers selected plan outlines only. It adds no interactive
+viewer, room access or egress analysis, geometry approvals or merge action.

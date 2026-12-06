@@ -180,12 +180,19 @@ export function compareDesignOption(brief: DesignOptionBrief, baseline: DesignOp
 export type DesignOptionPair = { readonly status: "unreviewed"; readonly reason: string } | {
   readonly status: "laid_out";
   readonly ratio: number;
+  readonly modelPlanOrigin: Vec2;
   readonly frames: readonly {
     readonly decision: "blocked" | "unreviewed" | "compared";
     readonly outlines: readonly { readonly kind: "envelope" | "held" | "program"; readonly points: readonly Vec2[] }[];
     readonly summaries: readonly string[];
   }[];
 };
+
+const PAIR_LEFT_MM = 45;
+const PAIR_TOP_MM = 120;
+const PAIR_STEP_MM = 275;
+const projectPlan = (point: Vec2, origin: Vec2, ratio: number): Vec2 =>
+  ({ x: (point.x - origin.x) / ratio, y: (origin.y - point.y) / ratio });
 
 /** Place two comparable native plan outlines using one bounds, orientation and scale. Coordinates are paper mm. */
 export function layoutDesignOptionPair(
@@ -222,17 +229,67 @@ export function layoutDesignOptionPair(
   if (!(w > 0 && h > 0) || !Number.isFinite(w) || !Number.isFinite(h)) return stop("The native plan extent could not be measured.");
   const ratio = Math.ceil(Math.max(w / 245, h / 170, 1));
   const checks = [leftCheck, rightCheck] as const;
-  return { status: "laid_out", ratio, frames: raw.map((rows, i) => ({
+  const modelPlanOrigin = { x: minX, y: maxY };
+  return { status: "laid_out", ratio, modelPlanOrigin, frames: raw.map((rows, i) => ({
     decision: checks[i]!.status,
     summaries: checks[i]!.program!.slice(0, 8).map((row) => {
       const actual = row.area ? `${measureIn(row.area, "m2").toFixed(2)} m²` : "not measured";
       const delta = row.deltaArea ? `${measureIn(row.deltaArea, "m2").toFixed(2)} m² vs base` : "no delta";
       return `${row.label} · ${actual} · ${delta} · ${row.status.replaceAll("_", " ")}${row.retained === "not_requested" ? "" : ` · lock ${row.retained}`}`;
     }),
-    outlines: rows.map(({ kind, shape }) => ({ kind, points: shape.outline.map((p) => ({
-      x: 45 + i * 275 + (p.x - minX) / ratio, y: 120 + (maxY - p.y) / ratio,
-    })) })),
+    outlines: rows.map(({ kind, shape }) => ({ kind, points: shape.outline.map((p) => {
+      const shared = projectPlan(p, modelPlanOrigin, ratio);
+      return { x: PAIR_LEFT_MM + i * PAIR_STEP_MM + shared.x, y: PAIR_TOP_MM + shared.y };
+    }) })),
   })) };
+}
+
+export type DesignOptionPairDelta = { readonly status: "unreviewed"; readonly reason: string } | {
+  readonly status: "compared";
+  readonly scope: "selected_native_plan_outlines";
+  readonly levelId: string;
+  readonly elevation: Measure;
+  readonly pair: Extract<DesignOptionPair, { status: "laid_out" }>;
+  readonly changedNativeIds: readonly string[];
+  readonly rows: readonly {
+    readonly id: string;
+    readonly label: string;
+    readonly change: "unchanged" | "outline_changed";
+    readonly leftArea: Measure;
+    readonly rightArea: Measure;
+    readonly rightMinusLeftArea: Measure;
+    /** Left and right outlines at one paper origin, so a host can overlay exactly the selected row. */
+    readonly commonOriginOutline: readonly [readonly Vec2[], readonly Vec2[]];
+  }[];
+};
+
+/** A strict left-to-right outline comparison, with no draft, record or view changes. */
+export function compareNativeDesignOptionPair(
+  brief: DesignOptionBrief, base: DesignOptionEvidence, left: DesignOptionEvidence, right: DesignOptionEvidence,
+): DesignOptionPairDelta {
+  const pair = layoutDesignOptionPair(brief, base, left, right);
+  if (pair.status !== "laid_out") return pair;
+  // The legacy review sheet may show blocked alternatives without confirmed elevations.
+  // A common-origin overlay must also prove a common native level plane.
+  if (left.status !== "measured" || right.status !== "measured") return { status: "unreviewed", reason: "Read both saved options." };
+  const a = left.basis.envelope, b = right.basis.envelope;
+  const elevation = a?.levelElevation;
+  if (!a || !b || !elevation || !b.levelElevation || a.level !== b.level || !brief.levelIds?.includes(a.level) ||
+    canonicalJson(elevation) !== canonicalJson(b.levelElevation)) {
+    return { status: "unreviewed", reason: "The options need the same pinned native level and saved elevation for an overlay." };
+  }
+  const native = [{ id: brief.envelopeId, label: "Envelope", left: a, right: b }, ...brief.program.map((row, i) => ({
+    id: row.id, label: row.label, left: left.program[i]!.shape!, right: right.program[i]!.shape!,
+  }))];
+  const rows = native.map((entry) => {
+    const overlap = (shape: Shape) => shape.outline.map((point) => projectPlan(point, pair.modelPlanOrigin, pair.ratio));
+    const change = canonicalJson(entry.left.outline) === canonicalJson(entry.right.outline) ? "unchanged" as const : "outline_changed" as const;
+    return { id: entry.id, label: entry.label, change, leftArea: entry.left.area, rightArea: entry.right.area,
+      rightMinusLeftArea: measure("area", entry.right.area.value - entry.left.area.value, "m2"),
+      commonOriginOutline: [overlap(entry.left), overlap(entry.right)] as const };
+  });
+  return { status: "compared", scope: "selected_native_plan_outlines", levelId: a.level, elevation,
+    changedNativeIds: rows.filter((row) => row.change === "outline_changed").map((row) => row.id), pair, rows };
 }
 
 /** Create ordinary native drawing commands for the supplied plan evidence, never authority or branch edits. */

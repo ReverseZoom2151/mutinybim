@@ -2,7 +2,7 @@
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DEFAULT_SETTINGS, asRevision, canonicalJson, layoutDesignOptionPair, sha256HexOf, type Command, type ModelState, type SavedVersion } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, asRevision, canonicalJson, compareNativeDesignOptionPair, layoutDesignOptionPair, sha256HexOf, type Command, type ModelState, type SavedVersion } from "@permitzip/bim-kernel";
 import { measure } from "@permitzip/bim-units";
 import { compareSavedDesignOptionBatches, InMemoryBranchHost, InMemorySavedOptionBatchCatalogStore, SavedDesignOptionCatalog, prepareSavedDesignOptionBatch, readSavedDesignOptions, reopenSavedDesignOptionBatch, type SavedDesignOptionsSpec, type SyncClient } from "../src";
 import { attach, avery, expectAnswer, jordan, settle, type Attached } from "./support/b8-branch-host";
@@ -84,11 +84,24 @@ test.each([
       expect(pair.frames[1]!.outlines[0]!.points[i]!.x - point.x).toBeCloseTo(275, 9);
       expect(pair.frames[1]!.outlines[0]!.points[i]!.y).toEqual(point.y);
     });
+    const delta = compareNativeDesignOptionPair(spec.brief, report.outlineEvidence, report.options[0].outlineEvidence, report.options[1].outlineEvidence);
+    expect(delta).toMatchObject({ status: "compared", levelId: "L1", elevation: { kind: "length", value: 0 },
+      changedNativeIds: ["held", "flex"], rows: [{ id: "shell", change: "unchanged" },
+        { id: "held", change: "outline_changed", rightMinusLeftArea: { kind: "area", value: 0 } },
+        { id: "flex", change: "outline_changed", rightMinusLeftArea: { kind: "area", value: (2500 - plannedWidth) * 0.004 } }] });
+    if (delta.status !== "compared") throw new Error(delta.reason);
+    expect(delta.rows[0]!.commonOriginOutline[0]).toEqual(delta.rows[0]!.commonOriginOutline[1]);
+    expect(delta.rows[1]!.commonOriginOutline[0]).not.toEqual(delta.rows[1]!.commonOriginOutline[1]);
     const raised = await readSavedDesignOptions(author.client, readers, { ...spec,
       options: [{ ...spec.options[0]!, saved: pin(raisedVersion) }, spec.options[1]!],
     });
     expect(raised).toMatchObject({ options: [{ state: "reviewed", comparison: { status: "blocked", envelope: "changed",
       program: [{ id: "held", retained: "changed" }, { id: "flex" }] } }, { state: "reviewed" }] });
+    if (raised.state !== "review" || raised.options[0]?.state !== "reviewed" || raised.options[1]?.state !== "reviewed") {
+      throw new Error("Missing raised option evidence");
+    }
+    expect(compareNativeDesignOptionPair(spec.brief, raised.outlineEvidence, raised.options[0].outlineEvidence, raised.options[1].outlineEvidence))
+      .toMatchObject({ status: "unreviewed", reason: expect.stringMatching(/same pinned native level and saved elevation/) });
     const changedBrief = await readSavedDesignOptions(author.client, readers, { ...spec, brief: { ...spec.brief, sources: ["Synthetic brief rev B"] } });
     expect(changedBrief).toMatchObject({ state: "review" });
     expect("briefDigest" in changedBrief && changedBrief.briefDigest).not.toEqual("briefDigest" in report && report.briefDigest);
@@ -242,7 +255,25 @@ test("durably retains two native option rounds and reopens exact history without
     expect(await reopenedCatalog.open("reader", modelId, first.receipt.digest)).toMatchObject({ state: "opened", entry: { publishedBy: avery.id },
       evidence: { review: { options: expected([9, 12]) } } });
     expect(await reopenedCatalog.open("reader", "other-base", first.receipt.digest)).toEqual({ state: "not_available" });
+    const choose = ({ branchId, saved }: typeof first.receipt.options[number]) => ({ branchId, versionId: saved.versionId, revision: saved.revision });
+    const selection = { batchId: first.receipt.digest, left: choose(first.receipt.options[0]!), right: choose(first.receipt.options[1]!) };
+    const exact = await reopenedCatalog.comparePair("reader", modelId, selection);
+    expect(exact).toMatchObject({ state: "compared", selection, frozenBase: pin(frozenBase), briefDigest: first.receipt.briefDigest,
+      evidence: { changedNativeIds: ["staging"], rows: [{ id: "shell", change: "unchanged" }, { id: "service", change: "unchanged" },
+        { id: "staging", change: "outline_changed", leftArea: { value: 9 }, rightArea: { value: 12 }, rightMinusLeftArea: { kind: "area", value: 3 } }] } });
+    if (exact.state !== "compared") throw new Error("Missing exact comparison");
+    expect(exact.evidence.rows[1]!.commonOriginOutline[0]).toEqual(exact.evidence.rows[1]!.commonOriginOutline[1]);
+    expect(await reopenedCatalog.comparePair("reader", modelId, { ...selection, left: selection.right, right: selection.left }))
+      .toMatchObject({ state: "compared", evidence: { rows: [{ id: "shell" }, { id: "service" }, { id: "staging", rightMinusLeftArea: { value: -3 } }] } });
+    expect(await reopenedCatalog.comparePair("reader", modelId, { ...selection, right: { ...selection.right, revision: selection.right.revision + 1 } }))
+      .toEqual({ state: "not_available" });
+    expect(await reopenedCatalog.comparePair("reader", modelId, { ...selection, right: choose(second.receipt.options[0]!) }))
+      .toEqual({ state: "not_available" });
+    expect(await reopenedCatalog.comparePair("reader", modelId, { ...selection, right: selection.left })).toEqual({ state: "not_available" });
+    expect(await reopenedCatalog.comparePair("reader", "other-base", selection)).toEqual({ state: "not_available" });
+
     allowed.delete(models[0]!);
+    expect(await reopenedCatalog.comparePair("reader", modelId, selection)).toEqual({ state: "not_available" });
     expect(await reopenedCatalog.list("reader", modelId)).toMatchObject([{ id: second.receipt.digest }]);
     expect(await reopenedCatalog.open("reader", modelId, first.receipt.digest)).toEqual({ state: "not_available" });
     expect(await reopenedCatalog.open("reader", modelId, "sha256:" + "1".repeat(64))).toEqual({ state: "not_available" });

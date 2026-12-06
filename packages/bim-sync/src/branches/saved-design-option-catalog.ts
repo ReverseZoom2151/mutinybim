@@ -1,4 +1,4 @@
-import { branchModelId, canonicalJson } from "@permitzip/bim-kernel";
+import { branchModelId, canonicalJson, compareNativeDesignOptionPair, type DesignOptionPairDelta } from "@permitzip/bim-kernel";
 import type { SyncClient } from "../client";
 import { decodeSavedDesignOptionBatch, reopenSavedDesignOptionBatch, type SavedDesignOptionBatchReceipt } from "./saved-design-option-batch";
 
@@ -78,6 +78,18 @@ export interface SavedOptionBatchCatalogEntry {
   readonly publishedAt: string;
 }
 
+export interface CatalogOptionPairPin {
+  readonly branchId: string;
+  readonly versionId: string;
+  readonly revision: number;
+}
+export interface CatalogOptionPairSpec {
+  readonly batchId: string;
+  readonly left: CatalogOptionPairPin;
+  readonly right: CatalogOptionPairPin;
+}
+type Compared = Extract<DesignOptionPairDelta, { status: "compared" }>;
+
 const no = (): Unavailable => ({ state: "not_available" });
 const summary = (row: StoredOptionBatch, receipt: SavedDesignOptionBatchReceipt): SavedOptionBatchCatalogEntry =>
   ({ id: row.id, round: receipt.round, baseModelId: row.baseModelId, publishedBy: row.publishedBy, publishedAt: row.publishedAt });
@@ -137,6 +149,29 @@ export class SavedDesignOptionCatalog<Principal> {
       const verified = await this.verify(principal, base, baseModelId, row.serialized, id);
       return verified ? { state: "opened", entry: summary(row, verified.receipt), evidence: verified } : no();
     } catch { return no(); }
+  }
+
+  /** Compare exact receipt pins, never current heads, latest versions, or client-supplied geometry. */
+  async comparePair(principal: Principal, baseModelId: string, selected: CatalogOptionPairSpec): Promise<
+    { readonly state: "compared"; readonly entry: SavedOptionBatchCatalogEntry; readonly selection: CatalogOptionPairSpec; readonly briefDigest: string;
+      readonly frozenBase: SavedDesignOptionBatchReceipt["frozenBase"]; readonly evidence: Compared } |
+    { readonly state: "not_comparable"; readonly reason: string } | Unavailable> {
+    if (selected.left.branchId === selected.right.branchId) return no();
+    const opened = await this.open(principal, baseModelId, selected.batchId);
+    if (opened.state !== "opened") return no();
+    const { entry, evidence: { receipt, review } } = opened;
+    const find = (pin: CatalogOptionPairPin) => receipt.options.some((option) => option.branchId === pin.branchId &&
+      option.saved.versionId === pin.versionId && option.saved.revision === pin.revision) ?
+      review.options.find((option) => option.branchId === pin.branchId && option.state === "reviewed" &&
+        option.saved.versionId === pin.versionId && option.saved.revision === pin.revision) : undefined;
+    const left = find(selected.left), right = find(selected.right);
+    if (left?.state !== "reviewed" || right?.state !== "reviewed") return no();
+    const evidence = compareNativeDesignOptionPair(receipt.brief, review.outlineEvidence, left.outlineEvidence, right.outlineEvidence);
+    if (evidence.status !== "compared") return { state: "not_comparable", reason: evidence.reason };
+    return { state: "compared", entry, selection: { batchId: entry.id,
+      left: { branchId: left.branchId, versionId: left.saved.versionId, revision: left.saved.revision },
+      right: { branchId: right.branchId, versionId: right.saved.versionId, revision: right.saved.revision } },
+    briefDigest: receipt.briefDigest, frozenBase: receipt.frozenBase, evidence };
   }
 
   /** No hidden counts, titles, actors, branch IDs or listing gaps are reported. */
