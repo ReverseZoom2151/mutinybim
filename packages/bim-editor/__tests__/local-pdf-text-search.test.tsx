@@ -6,12 +6,12 @@ import { EditorHostProvider } from '../src/host'
 import { createLocalEditorHost } from '../src/host/local'
 import { ReferenceMeasurements } from '../src/editor/spaces/ReferenceMeasurements'
 import { readReferencePdf } from '../src/editor/spaces/reference-pdf'
-import { readLocalPdfText } from '../src/editor/spaces/local-pdf-text'
+import { readLocalPdfTextPages } from '../src/editor/spaces/local-pdf-text'
 
 jest.mock('../src/editor/spaces/reference-pdf')
 jest.mock('../src/editor/spaces/local-pdf-text', () => ({
   ...jest.requireActual('../src/editor/spaces/local-pdf-text'),
-  readLocalPdfText: jest.fn(),
+  readLocalPdfTextPages: jest.fn(),
 }))
 
 const digest = `sha256:${'f'.repeat(64)}`
@@ -35,7 +35,7 @@ function show(colorScheme: 'light' | 'dark', drawing = underlay) {
 }
 
 beforeEach(() => {
-  jest.mocked(readLocalPdfText).mockReset()
+  jest.mocked(readLocalPdfTextPages).mockReset()
   jest.mocked(readReferencePdf).mockResolvedValue({
     digest, blob: new Blob(['synthetic'], { type: 'image/png' }),
     info: { fileId: pinned.ref, name: pinned.name, format: 'pdf', page: pinned.page, pageCount: 2, width: 120, height: 100, imageUrl: '/synthetic.png', lineworkUrl: null },
@@ -43,14 +43,14 @@ beforeEach(() => {
 })
 
 it.each(['light', 'dark'] as const)('shows a source-linked text run and locates only a valid anchor in %s', async (colorScheme) => {
-  jest.mocked(readLocalPdfText).mockResolvedValue({ coverage: 'read', pin: pinned, pageSize, runs: [
+  jest.mocked(readLocalPdfTextPages).mockResolvedValue([{ coverage: 'read', pin: pinned, pageSize, runs: [
     { text: 'Panel LP-1', anchor: { x: 45, y: 70 } }, { text: 'Panel A-1', anchor: { x: 30, y: 80 } }, { text: 'LP-1 diagram note' },
-  ] })
+  ] }])
   const { submit, search } = show(colorScheme)
   expect(screen.getByTestId('search-theme').getAttribute('data-mutiny-scheme')).toBe(colorScheme)
   fireEvent.change(search.getByLabelText('Original pinned PDF from this device'), { target: { files: [sample] } })
-  const query = await search.findByLabelText('Find text on the pinned PDF page')
-  expect(readLocalPdfText).toHaveBeenCalledWith(sample, pinned, expect.any(AbortSignal))
+  const query = await search.findByLabelText('Find text on the selected PDF pages')
+  expect(readLocalPdfTextPages).toHaveBeenCalledWith(sample, pinned, [2], expect.any(AbortSignal))
   fireEvent.change(query, { target: { value: 'lp-1' } })
   expect(search.getByText('2 matching text runs')).toBeTruthy()
   expect(search.getByText('Coordination plan.pdf · page 2 · page citation only')).toBeTruthy()
@@ -61,36 +61,68 @@ it.each(['light', 'dark'] as const)('shows a source-linked text run and locates 
   expect(origin.getAttribute('cy')).toBe('30')
   fireEvent.click(search.getByRole('button', { name: 'Clear local text' }))
   expect(screen.queryByTestId('pdf-text-origin')).toBeNull()
-  expect(search.queryByLabelText('Find text on the pinned PDF page')).toBeNull()
+  expect(search.queryByLabelText('Find text on the selected PDF pages')).toBeNull()
   expect(submit).not.toHaveBeenCalled()
 })
 
 it('does not imply an image-only page was searched', async () => {
-  jest.mocked(readLocalPdfText).mockResolvedValue({ coverage: 'no-embedded-text', pin: pinned, pageSize, runs: [] })
+  jest.mocked(readLocalPdfTextPages).mockResolvedValue([{ coverage: 'no-embedded-text', pin: pinned, pageSize, runs: [] }])
   const { search } = show('light')
   fireEvent.change(search.getByLabelText('Original pinned PDF from this device'), { target: { files: [sample] } })
   expect(await search.findByText(/Image-only or outlined text was not searched/)).toBeTruthy()
-  expect(search.queryByLabelText('Find text on the pinned PDF page')).toBeNull()
+  expect(search.queryByLabelText('Find text on the selected PDF pages')).toBeNull()
 })
 
 it('offers a page citation without a location action when the preview or its size does not match', async () => {
-  jest.mocked(readLocalPdfText).mockResolvedValue({ coverage: 'partial', pin: pinned, pageSize: { x: 122, y: 100 }, runs: [
+  jest.mocked(readLocalPdfTextPages).mockResolvedValue([{ coverage: 'partial', pin: pinned, pageSize: { x: 122, y: 100 }, runs: [
     { text: 'Fan outline', anchor: { x: 45, y: 70 } },
-  ] })
+  ] }])
   const { search } = show('light')
   fireEvent.change(search.getByLabelText('Original pinned PDF from this device'), { target: { files: [sample] } })
-  const query = await search.findByLabelText('Find text on the pinned PDF page')
+  const query = await search.findByLabelText('Find text on the selected PDF pages')
   fireEvent.change(query, { target: { value: 'fan' } })
   expect(search.getByText('Read partially')).toBeTruthy()
   expect(search.getByText(/Coordination plan\.pdf · page 2/)).toBeTruthy()
   expect(search.queryByRole('button', { name: /Locate text/ })).toBeNull()
   fireEvent.change(query, { target: { value: 'absent' } })
-  expect(search.getByText('No matches in the part of the text that was read.')).toBeTruthy()
+  expect(search.getByText(/No matches in the part of the text that was read/)).toBeTruthy()
 })
 
 it('leaves a preview-only pin unread', async () => {
   const { search } = show('light', { ...underlay, source: { ...underlay.source, sourceDigest: `preview-${digest}` } })
   expect(await search.findByText(/A rendered page preview cannot verify PDF text/)).toBeTruthy()
   expect(search.queryByLabelText('Original pinned PDF from this device')).toBeNull()
-  expect(readLocalPdfText).not.toHaveBeenCalled()
+  expect(readLocalPdfTextPages).not.toHaveBeenCalled()
+})
+
+it('searches explicitly selected pages across one pinned revision without offering an anchor on a different page', async () => {
+  jest.mocked(readLocalPdfTextPages).mockResolvedValue([
+    { coverage: 'read', pin: { ...pinned, page: 1 }, pageSize, runs: [{ text: 'Door A-10', anchor: { x: 30, y: 40 } }] },
+    { coverage: 'read', pin: pinned, pageSize, runs: [{ text: 'Door B-10', anchor: { x: 60, y: 80 } }] },
+    { coverage: 'not-read', pin: { ...pinned, page: 3 }, reason: 'Missing page.' },
+  ])
+  const { submit, search } = show('light')
+  fireEvent.change(search.getByLabelText('PDF pages to search'), { target: { value: '1, 2, 3' } })
+  fireEvent.change(search.getByLabelText('Original pinned PDF from this device'), { target: { files: [sample] } })
+  const query = await search.findByLabelText('Find text on the selected PDF pages')
+  expect(readLocalPdfTextPages).toHaveBeenCalledWith(sample, pinned, [1, 2, 3], expect.any(AbortSignal))
+  fireEvent.change(query, { target: { value: 'door' } })
+  expect(search.getByText('2 matching text runs')).toBeTruthy()
+  expect(search.getByText(/Coordination plan.pdf · page 1/)).toBeTruthy()
+  expect(search.getByText(/Coordination plan.pdf · page 2/)).toBeTruthy()
+  expect(search.queryByRole('button', { name: 'Locate text match 1 on the verified page' })).toBeNull()
+  fireEvent.click(search.getByRole('button', { name: 'Locate text match 2 on the verified page' }))
+  expect(screen.getByTestId('pdf-text-origin').getAttribute('cx')).toBe('60')
+  fireEvent.change(query, { target: { value: 'absent' } })
+  expect(search.getByText(/Some selected pages were not fully searched/)).toBeTruthy()
+  expect(search.getByText(/Missing page/)).toBeTruthy()
+  expect(submit).not.toHaveBeenCalled()
+})
+
+it('rejects invalid page selectors before touching the local file', () => {
+  const { search } = show('dark')
+  fireEvent.change(search.getByLabelText('PDF pages to search'), { target: { value: '1, -3' } })
+  fireEvent.change(search.getByLabelText('Original pinned PDF from this device'), { target: { files: [sample] } })
+  expect(search.getByText(/Provide up to 12 positive page numbers/)).toBeTruthy()
+  expect(readLocalPdfTextPages).not.toHaveBeenCalled()
 })

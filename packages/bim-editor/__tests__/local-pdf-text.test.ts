@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import type { PDFPageProxy } from 'pdfjs-dist'
-import { findLocalPdfText, readLocalPdfText, type LocalPdfTextPin } from '../src/editor/spaces/local-pdf-text'
+import { findLocalPdfText, findLocalPdfTextPages, readLocalPdfText, readLocalPdfTextPages, type LocalPdfTextPin } from '../src/editor/spaces/local-pdf-text'
 
 const bytes = new TextEncoder().encode('synthetic pinned original bytes')
 const file = { size: bytes.byteLength, arrayBuffer: async () => bytes.slice().buffer }
@@ -66,4 +66,39 @@ it('caps an extracted page and returned matches without calling an incomplete re
   expect(matches.hits).toHaveLength(50)
   expect(matches.hits.at(-1)?.text).toBe('Panel 49')
   expect(parser.destroy).toHaveBeenCalledTimes(1)
+})
+
+it('verifies once and indexes only selected distinct pages with their own exact citations and coverage', async () => {
+  const parser = document([])
+  parser.getPage.mockImplementation(async (page) => {
+    if (page === 2) throw new Error('an unreadable content stream')
+    const items = page === 3 ? [text('Window W-13', 44, 60)] : []
+    return (await document(items).getPage(page))
+  })
+  const open = jest.fn(async () => ({ ...await parser.open(), promise: Promise.resolve({ numPages: 5, getPage: parser.getPage }) }))
+  const arrayBuffer = jest.fn(file.arrayBuffer)
+  const pages = await readLocalPdfTextPages({ ...file, arrayBuffer }, pin, [3, 2, 3, 1, 10], signal(), open)
+  expect(open).toHaveBeenCalledTimes(1)
+  expect(arrayBuffer).toHaveBeenCalledTimes(1)
+  expect(parser.getPage.mock.calls).toEqual([[3], [2], [1]])
+  expect(parser.destroy).toHaveBeenCalledTimes(1)
+  expect(pages.map((page) => [page.pin.page, page.coverage])).toEqual([[3, 'read'], [2, 'not-read'], [1, 'no-embedded-text'], [10, 'not-read']])
+  expect(findLocalPdfTextPages(pages, 'window')).toMatchObject({
+    incomplete: true, matches: 1, hits: [{ pin: { ...pin, page: 3 }, run: { text: 'Window W-13' } }],
+  })
+  expect(findLocalPdfTextPages(pages, 'missing')).toEqual({ incomplete: true, matches: 0, hits: [] })
+})
+
+it('does not open stale bytes or silently truncate an excessive requested page list', async () => {
+  const { open } = document([])
+  const arrayBuffer = jest.fn(file.arrayBuffer)
+  const requested = Array.from({ length: 13 }, (_, i) => i + 1)
+  const guardedFile = { ...file, arrayBuffer }
+  expect(await readLocalPdfTextPages(guardedFile, pin, requested, signal(), open)).toMatchObject([{ coverage: 'not-read' }])
+  expect(arrayBuffer).not.toHaveBeenCalled()
+  const wrongDigest = { ...pin, digest: `sha256:${'0'.repeat(64)}` }
+  expect(await readLocalPdfTextPages(guardedFile, wrongDigest, [1, 2], signal(), open)).toMatchObject([
+    { coverage: 'not-read', pin: { ...wrongDigest, page: 1 } }, { coverage: 'not-read', pin: wrongDigest },
+  ])
+  expect(open).not.toHaveBeenCalled()
 })
