@@ -133,10 +133,10 @@ export default defineScript({
 
 ## building.floorRoomCoverage
 
-Read-only plan evidence for one straight-edged slab and 1 to 64 explicitly named rooms or spaces, up to 512 total corners. Accounts for concave and diagonal edges, slab openings and holes stored on placed rooms. Keeps plan areas separate from optional slabSurface areas measured along the slab's own single plane. This does not establish 3D contact. Set reads.levels to true and add the slab and room IDs to reads.ids, or create them in the script. An unread, unsupported or opened room leaves coverage not checked. Counts include all sweep cells, with samples of up to 64 rectangles or 24 diagonal cells per result. For those cells min and max are bounds, not the shape.
+Read-only plan evidence for one straight-edged slab and 1 to 64 explicitly named rooms or spaces, up to 512 total corners. Accounts for concave and diagonal edges, slab openings and holes stored on placed rooms. Keeps plan areas separate from optional slabSurface areas measured along the slab's own single plane. Plan mode does not establish 3D contact. Set reads.levels to true and add the slab and room IDs to reads.ids, or create them in the script. An unread, unsupported or opened room leaves coverage not checked. Counts include all sweep cells, with samples of up to 64 rectangles or 24 diagonal cells per result. For those cells min and max are bounds, not the shape. Use horizontal_contact to require matching modeled horizontal slab tops and room floor planes, not installed contact.
 
 ```ts
-floorRoomCoverage(ctx: ScriptContext, slabId: string, roomIds: readonly string[]): FloorRoomCoverage
+floorRoomCoverage(ctx: ScriptContext, slabId: string, roomIds: readonly string[], mode?: FloorRoomCoverageMode): FloorRoomCoverage
 ```
 
 Topics: room coverage, unclaimed slab area, room overlap, plan check, space coverage, sloped slab, room openings
@@ -168,6 +168,8 @@ export default defineScript({
     // 80 m² plan covered, 20 m² unclaimed, 18 m² double claimed.
     // On the single sloped face these patches are 100, 25 and 22.5 m².
     ctx.report("Floor coverage for the supplied rooms", coverage);
+    const flat = building.floor(ctx, { level, points: outer.map(point), thickness: units.mm(200) });
+    ctx.report("Modeled horizontal contact", building.floorRoomCoverage(ctx, flat, [b], "horizontal_contact"));
   },
 });
 ```

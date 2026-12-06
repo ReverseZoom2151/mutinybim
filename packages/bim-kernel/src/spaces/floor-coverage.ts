@@ -18,8 +18,10 @@ const point = (x: number, y: number) => ({ x: measure("length", x, "mm"), y: mea
 
 export interface FloorRoomCoverageExclusion {
   readonly roomId: string;
-  readonly code: "missing" | "unsupported" | "open" | "other_level" | "outside";
+  readonly code: "missing" | "unsupported" | "open" | "other_level" | "outside" | "vertical_separation";
   readonly reason: string;
+  /** Room's floor minus slab top, for a known vertical separation. */
+  readonly verticalGap?: Measure;
 }
 
 export interface FloorRoomCoverageRegion {
@@ -41,11 +43,15 @@ export interface FloorRoomCoverageAreas {
   readonly regions: readonly FloorRoomCoverageRegion[];
 }
 
+export type FloorRoomCoverageMode = "plan" | "horizontal_contact";
+
 export type FloorRoomCoverage =
   | { readonly status: "not_checked"; readonly slabId: string; readonly reason: string; readonly excluded: readonly FloorRoomCoverageExclusion[] }
   | {
       readonly status: "checked";
-      readonly scope: "supplied_rooms_only";
+      readonly scope: "supplied_rooms_only" | "horizontal_contact";
+      /** The checked slab top, present only for horizontal contact. */
+      readonly contactElevation?: Measure;
       readonly slabId: string;
       readonly levelId: string;
       readonly checkedRoomIds: readonly string[];
@@ -193,11 +199,15 @@ function diagonalRegionsOf(rings: readonly CoverageRing[], surfaceFactor: number
  * The supplied lookup can be a model slice. Never search for other rooms.
  * A missing or unreadable room makes the answer unknown, not zero. Subtract
  * each footprint's own holes. For a single sloped slab plane, also measure
- * the projected regions on that plane. This does not imply 3D contact or clash.
+ * the projected regions on that plane. Optional horizontal contact checks
+ * the modeled slab top and room floor datums before building the same planar
+ * partition. Neither mode reports installed contact or a volume clash.
  */
-export function floorRoomCoverage(find: (id: string) => BimElement | undefined, slabId: string, roomIds: readonly string[], levels: readonly Level[]): FloorRoomCoverage {
+export function floorRoomCoverage(find: (id: string) => BimElement | undefined, slabId: string, roomIds: readonly string[], levels: readonly Level[],
+  mode: FloorRoomCoverageMode = "plan"): FloorRoomCoverage {
   const excluded: FloorRoomCoverageExclusion[] = [];
   const notChecked = (reason: string): FloorRoomCoverage => ({ status: "not_checked", slabId, reason, excluded });
+  if (mode !== "plan" && mode !== "horizontal_contact") return notChecked("Choose plan or horizontal contact coverage.");
   const slab = find(slabId);
   if (!slab) return notChecked("The slab is not in this read. Add its ID to the script's reads.");
   if (slab.kind !== "slab") return notChecked("Choose one slab to check.");
@@ -207,14 +217,24 @@ export function floorRoomCoverage(find: (id: string) => BimElement | undefined, 
   // an ID. Only a unique exact name is evidence of that ID. Don't apply view
   // matching heuristics, which can deliberately conflate different levels.
   const levelIdsByName = new Map<string, string | undefined>();
-  const levelIds = new Set<string>();
+  const levelsById = new Map<string, Level>();
   for (const level of levels) {
-    levelIds.add(level.id);
+    levelsById.set(level.id, level);
     levelIdsByName.set(level.name, levelIdsByName.has(level.name) ? undefined : level.id);
   }
   const levelId = placement?.levelId ?? levelIdsByName.get(slab.partition?.level ?? "");
-  if (!levelId || !levelIds.has(levelId)) return notChecked("This slab does not have a known level.");
+  if (!levelId || !levelsById.has(levelId)) return notChecked("This slab does not have a known level.");
   if (!validSlope(placement?.slope)) return notChecked("This slab does not have a readable slope.");
+  let contactTop: number | undefined;
+  if (mode === "horizontal_contact") {
+    const level = levelsById.get(levelId)!;
+    if ((placement?.slope?.rise ?? 0) !== 0 || !Number.isFinite(slab.thickness) || slab.thickness <= 0 ||
+        !Number.isFinite(level.elevationMm) || (placement && (placement.vertical !== "top" || !Number.isFinite(placement.offsetMm)))) {
+      return notChecked("Contact needs a straight-edged horizontal slab with its top at a known level and offset.");
+    }
+    contactTop = level.elevationMm + (placement?.offsetMm ?? 0);
+    if (!Number.isFinite(contactTop)) return notChecked("The slab top elevation could not be read.");
+  }
   if (roomIds.length === 0 || roomIds.length > MAX_ROOMS) return notChecked(`Supply 1 to ${MAX_ROOMS} explicitly named rooms or spaces.`);
   const tooManyVertices = () => notChecked(`Read no more than ${MAX_VERTICES} slab, hole and room corners together.`);
   const rawFloor = placement?.outline ?? slab.outline;
@@ -257,11 +277,11 @@ export function floorRoomCoverage(find: (id: string) => BimElement | undefined, 
     const bounds = room.kind === "space" ? room.bounds : undefined;
     const roomPlacement = room.kind === "room" && room.placement?.kind === "area" ? room.placement : undefined;
     const roomLevel = room.kind === "room" ? roomPlacement?.levelId ?? levelIdsByName.get(room.partition?.level ?? "") : room.levelId;
-    if (!roomLevel || !levelIds.has(roomLevel) || (bounds?.kind === "bounded" && bounds.levelId !== roomLevel)) {
+    if (!roomLevel || !levelsById.has(roomLevel) || (bounds?.kind === "bounded" && bounds.levelId !== roomLevel)) {
       skip(id, "unsupported", "This room's level is missing or ambiguous. Read the model's levels and check the room's level.");
       continue;
     }
-    if (roomLevel !== levelId) {
+    if (mode === "plan" && roomLevel !== levelId) {
       skip(id, "other_level", "This room is on another level.");
       continue;
     }
@@ -293,6 +313,23 @@ export function floorRoomCoverage(find: (id: string) => BimElement | undefined, 
       skip(id, "unsupported", `The room openings could not be checked: ${holeProblem}.`);
       continue;
     }
+    if (contactTop !== undefined) {
+      const roomDatum = levelsById.get(roomLevel)!.elevationMm;
+      const bottom = roomDatum + (roomPlacement?.offsetMm ?? 0);
+      if (!Number.isFinite(bottom) || (roomPlacement && (roomPlacement.vertical !== "bottom" || (roomPlacement.slope?.rise ?? 0) !== 0))) {
+        skip(id, "unsupported", "Contact needs a readable horizontal lower room face.");
+        continue;
+      }
+      const gap = bottom - contactTop;
+      // This is modeled coincidence. Do not equate any engineering clearance with contact.
+      const roundoff = Math.max(1, Math.abs(bottom), Math.abs(contactTop)) * Number.EPSILON * 4;
+      if (Math.abs(gap) > roundoff) {
+        excluded.push({ roomId: id, code: "vertical_separation",
+          reason: "The modeled room floor is at a different elevation from the slab top.",
+          verticalGap: measure("length", gap, "mm") });
+        continue;
+      }
+    }
     candidates.push(id);
     if (intersects(floorBox, boxOf(shape))) {
       // The room's outline and its own interior holes toggle the SAME room
@@ -300,7 +337,7 @@ export function floorRoomCoverage(find: (id: string) => BimElement | undefined, 
       for (const points of [shape, ...holeRings]) rings.push({ points, roomId: id });
     }
   }
-  if (excluded.some(({ code }) => code !== "other_level" && code !== "outside")) {
+  if (excluded.some(({ code }) => code !== "other_level" && code !== "outside" && code !== "vertical_separation")) {
     return notChecked("Some supplied room outlines could not be checked. Coverage is unknown.");
   }
   const diagonal = rings.every(isOrthogonal) ? undefined : diagonalRegionsOf(rings, surfaceFactor);
@@ -315,7 +352,9 @@ export function floorRoomCoverage(find: (id: string) => BimElement | undefined, 
   for (const id of candidates) if (!result.checked.has(id)) skip(id, "outside", "No positive area of this room lies on the solid slab.");
   excluded.sort((a, b) => a.roomId < b.roomId ? -1 : a.roomId > b.roomId ? 1 : 0);
   return {
-    status: "checked", scope: "supplied_rooms_only", slabId, levelId, checkedRoomIds: candidates.filter((id) => result.checked.has(id)), excluded,
+    status: "checked", scope: mode === "plan" ? "supplied_rooms_only" : "horizontal_contact", slabId, levelId,
+    ...(contactTop === undefined ? {} : { contactElevation: measure("length", contactTop, "mm") }),
+    checkedRoomIds: candidates.filter((id) => result.checked.has(id)), excluded,
     floorArea: area(planAreaMm2), coveredArea: area(result.coveredMm2),
     unclaimed: { area: area(result.unclaimedMm2), regionCount: result.unclaimedCount, regions: result.unclaimed },
     overlap: { area: area(result.overlapMm2), regionCount: result.overlapCount, regions: result.overlap },
