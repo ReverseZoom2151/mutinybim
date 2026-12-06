@@ -1060,6 +1060,12 @@ own words. Every name is trade-neutral.
   the value is left out and the import report says why. Door operations and window partitioning
   use this path. No stored model shape or protocol change.
 
+- 1.14.0 (Dec 6 2026), additive: element-kind rows can describe a resolved model-space
+  3D polyline with `ifcCurve` for physical linear features without a solid. The
+  exporter writes a standard `Axis` / `Curve3D` representation; a null answer
+  leaves the named occurrence without a curve or invented placement. A declared
+  solid face takes precedence. No model storage or protocol changes.
+
 ## Version plan
 
 - 1.6.0: round 8b.

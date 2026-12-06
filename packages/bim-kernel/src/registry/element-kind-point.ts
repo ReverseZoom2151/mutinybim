@@ -3,6 +3,7 @@ import type { KernelErrorCode } from "../model";
 import { defineExtensionPoint } from "../packs/contract";
 import { activePackSet } from "../packs/scope";
 import type { PackSet } from "../packs/set";
+import type { RunPoint } from "../routing/types";
 import type { BimElement, ConnectorEnd, ElementId, ModelSettings, ParamValue, Vec2 } from "../types";
 import type { ObjectClass } from "./types";
 import { kindRowFaceProblems, type KindPickShapeFace, type KindPlanGraphicsFace, type KindSectionGraphicsFace, type KindCreateFace, type KindSolidFace, type KindSurfaceQueryFace, type KindSymbolFace, type KindTagTextFace } from "./kind-row-faces";
@@ -198,6 +199,8 @@ export interface ElementKindItem {
   readonly spansLevels?: boolean;
   /** Contract 1.11.0: its body for sections, 3D views and plan hiding (registry/kind-row-faces.ts). */
   readonly solid?: KindSolidFace;
+  /** A physical linear feature's exact IFC curve in model millimetres, not a solid or a plan projection. Null if unresolved. */
+  ifcCurve?(el: BimElement, elements: Readonly<Record<string, BimElement>>): readonly RunPoint[] | null;
   /** Optional elevation/slope query evaluator for queryable surfaces (terrain, grading, ground meshes). */
   readonly surfaceQuery?: KindSurfaceQueryFace;
   /**

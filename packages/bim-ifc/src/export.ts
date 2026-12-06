@@ -728,6 +728,13 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
   const context = g.add("IFCGEOMETRICREPRESENTATIONCONTEXT", [$, str("Model"), { int: 3 }, real(1e-5), world, g.add("IFCDIRECTION", [list([real(north.x), real(north.y)])])]);
   const bodyContext = g.add("IFCGEOMETRICREPRESENTATIONSUBCONTEXT", [str("Body"), str("Model"), { derived: true }, { derived: true }, { derived: true }, { derived: true }, context, $, en("MODEL_VIEW"), $]);
   const geo = new GeometryWriter(g, bodyContext);
+  let axisContext: StepRef | null = null;
+  const linearShape = (points: readonly Vec3[], at: Vec3): StepRef => {
+    axisContext ??= g.add("IFCGEOMETRICREPRESENTATIONSUBCONTEXT", [str("Axis"), str("Model"), { derived: true }, { derived: true }, { derived: true }, { derived: true }, context, $, en("MODEL_VIEW"), $]);
+    const line = g.add("IFCPOLYLINE", [list(points.map((p) => geo.point({ x: p.x - at.x, y: p.y - at.y, z: p.z - at.z })))]);
+    const shape = g.add("IFCSHAPEREPRESENTATION", [axisContext, str("Axis"), str("Curve3D"), list([line])]);
+    return g.add("IFCPRODUCTDEFINITIONSHAPE", [$, $, list([shape])]);
+  };
   const siteRecord = els["site"];
   if (siteRecord?.kind === "site") {
     if (!northKnown) warn(`${siteRecord.id}: the site's true north is not a number, so the file is written with plan north as true north. Set true north again, then export again.`);
@@ -1071,7 +1078,8 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
     // A separation line bounds rooms and is never built.
     const cls: ResolvedIfcClass = el.kind === "space_separator" ? { ...resolved, entity: "IfcVirtualElement", predefinedType: "BOUNDARY", note: null } : resolved;
     const levelId = levelOf(el);
-    const frame = frameOf(placementLevelOf(el));
+    const placementLevel = placementLevelOf(el);
+    const frame = frameOf(placementLevel);
     const bag = new PropertyBag();
     let product: Product;
     let spaceHint: string | null = null;
@@ -1341,10 +1349,31 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
       const rotation = numberField(el, "rotationDeg") ?? 0;
       const offsetZ = el.kind === "component" && el.placement?.kind === "point" ? el.placement.offsetMm : 0;
       // A kind whose row states a body (a roof, a stair): placed in its storey's frame, where that body is measured.
-      const solidFace = kindRowOf(el.kind)?.solid;
-      const placement = solidFace ? geo.placement(frame, geo.axis({ x: 0, y: 0, z: 0 })) : p ? geo.placement(frame, geo.turned({ x: p.x, y: p.y, z: p.z + offsetZ }, rotation)) : null;
+      const row = kindRowOf(el.kind);
+      const solidFace = row?.solid;
+      const curveFace = row?.ifcCurve;
+      let placement = solidFace ? geo.placement(frame, geo.axis({ x: 0, y: 0, z: 0 })) : p && !curveFace ? geo.placement(frame, geo.turned({ x: p.x, y: p.y, z: p.z + offsetZ }, rotation)) : null;
       let body: StepRef | null = null;
-      if (solidFace) {
+      if (curveFace && !solidFace) {
+        let points: readonly Vec3[] | null = null;
+        try {
+          const supplied = curveFace(el, els);
+          if (supplied && supplied.every((q) => [q.x, q.y, q.z].every(Number.isFinite))) {
+            points = supplied.filter((q, i) => {
+              const last = supplied[i - 1];
+              return last === undefined || q.x !== last.x || q.y !== last.y || q.z !== last.z;
+            });
+          }
+        } catch (err) {
+          console.error("[bim-ifc] a kind's curve did not resolve; exported without a curve", { elementId: el.id, kind: el.kind, err });
+        }
+        const at = points?.[0];
+        if (at && points && points.length >= 2) {
+          const floorMm = placementLevel ? (levelElevations.get(placementLevel) ?? 0) : 0;
+          body = linearShape(points, at);
+          placement = geo.placement(frame, geo.axis({ ...at, z: at.z - floorMm }));
+        } else warn(el.id + ": this " + (row?.label ?? el.kind).toLowerCase() + " has no resolved 3D curve. Its name is in the file, but its placement and curve are not. Check its points and elevations before exporting again.");
+      } else if (solidFace) {
         // The same blocks the 3D view and sections draw, from above project zero to above its storey.
         const storey = levelId ? els[levelId] : undefined;
         const floorMm = storey?.kind === "level" ? storey.elevationMm : 0;
