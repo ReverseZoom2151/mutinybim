@@ -1,10 +1,12 @@
 /** @jest-environment node */
 import { createShowcaseDemoModel } from "../src/seed/showcase";
 import {
+  buildSheetDiffScenes,
   compareModels,
   diffSheetScenes,
   executeCommand,
   findImpactedSheets,
+  noteContentFingerprint,
   withUpgradePolicy,
   type Command,
 } from "@permitzip/bim-kernel";
@@ -138,5 +140,60 @@ describe("findImpactedSheets & diffSheetScenes — universal E2E coverage", () =
     const connDiff = compareModels(base, withConn);
     expect(connDiff.connectionsChanged).toBe(true);
     expect(connDiff.connectionEndpointIds).toEqual(["dc-crah-1", "rtu-1"]);
+  });
+
+  test("kernel buildSheetDiffScenes diffs single-word spec note edits at token granularity with exact textBlockFor bounds", () => {
+    const base = createShowcaseDemoModel();
+    const targetSheet = Object.values(base.elements).find((el) => el.kind === "sheet" && el.number === "G-706");
+    if (!targetSheet || targetSheet.kind !== "sheet") throw new Error("missing sheet G-706");
+
+    // Create a brand-new arbitrary synthetic note (independent of Showcase seed IDs) and edit a single word.
+    const addedRes = executeCommand(base, {
+      type: "create_text_note",
+      itemId: "synth-spec-note",
+      ownerId: targetSheet.id,
+      at: { x: 25, y: 180 },
+      width: 240,
+      textSize: 3.0,
+      paragraphs: [{ runs: [{ text: "All chilled water piping shall be Schedule 40 carbon steel." }] }],
+    });
+    expect(addedRes.ok).toBe(true);
+    if (!addedRes.ok) return;
+    const beforeModel = addedRes.model;
+    const createdItem = beforeModel.elements["synth-spec-note"];
+    expect(createdItem?.kind).toBe("drawing_item");
+    if (!createdItem || createdItem.kind !== "drawing_item") return;
+
+    const editedRes = executeCommand(beforeModel, {
+      type: "edit_text_note",
+      itemId: "synth-spec-note",
+      expectedContent: noteContentFingerprint(createdItem),
+      paragraphs: [{ runs: [{ text: "All chilled water piping shall be Schedule 80 carbon steel." }] }],
+    });
+    expect(editedRes.ok).toBe(true);
+    if (!editedRes.ok) return;
+    const afterModel = editedRes.model;
+
+    const scenes = buildSheetDiffScenes(beforeModel, afterModel, targetSheet.id);
+    expect(scenes.changed).toBe(true);
+
+    const beforeBlock = scenes.beforeHighlightScene?.textBlocks?.find((b) => b.itemId === "synth-spec-note");
+    const afterBlock = scenes.afterHighlightScene?.textBlocks?.find((b) => b.itemId === "synth-spec-note");
+    expect(beforeBlock).toBeDefined();
+    expect(afterBlock).toBeDefined();
+
+    // Only the changed token ("40" -> "80") gets crimson/emerald; unchanged words stay halftone gray (#9ca3af)!
+    const beforePieces = beforeBlock!.layout.lines.flatMap((l) => l.pieces);
+    const afterPieces = afterBlock!.layout.lines.flatMap((l) => l.pieces);
+    expect(beforePieces.filter((p) => p.color === "#dc2626").map((p) => p.text.trim())).toEqual(["40"]);
+    expect(afterPieces.filter((p) => p.color === "#15803d").map((p) => p.text.trim())).toEqual(["80"]);
+    expect(afterPieces.some((p) => p.color === "#9ca3af" && p.text.includes("All chilled water piping"))).toBe(true);
+
+    // Highlight box matches the full note layout width (240mm), never truncated to an 80mm stub!
+    const impacted = findImpactedSheets(beforeModel, afterModel, compareModels(beforeModel, afterModel));
+    const g706 = impacted.find((s) => s.sheetId === targetSheet.id);
+    const hi = g706?.highlights.find((h) => h.elementId === "synth-spec-note");
+    expect(hi).toBeDefined();
+    expect((hi!.max.x - hi!.min.x)).toBeGreaterThan(200);
   });
 });

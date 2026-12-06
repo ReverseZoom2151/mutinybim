@@ -319,7 +319,15 @@ export async function seedShowcaseProposals(queue: DevProposalQueue, mainModelId
             itemId: "note-g706-action-review",
             expectedContent: noteContentFingerprint(g706Note),
             paragraphs: [
-              ...g706Paragraphs,
+              // Also revise one word in checklist line 3 ("excluded" -> "verified") to exercise kernel word-level spec diffing alongside appending line 6.
+              ...g706Paragraphs.map((p) => ({
+                ...p,
+                runs: p.runs.map((r) =>
+                  r.text.includes("The IFC export is excluded.")
+                    ? { ...r, text: r.text.replace("The IFC export is excluded.", "The IFC export is verified.") }
+                    : r,
+                ),
+              })),
               {
                 runs: [
                   {
@@ -336,14 +344,14 @@ export async function seedShowcaseProposals(queue: DevProposalQueue, mainModelId
       type: "create_text_note",
       itemId: "note-wh-addendum1-detail",
       ownerId: "view-detail-wh-assembly",
-      at: { x: -560, y: 1180 },
-      width: 1450,
-      textSize: 3.2,
+      at: { x: 1067, y: 760 },
+      width: 68,
+      textSize: 2.0,
       paragraphs: [
         {
           runs: [
             {
-              text: "ADDENDUM 1: ROUTE 1\" THERMAL EXPANSION RELIEF INDIRECTLY TO FLOOR SINK WITH 2\" AIR GAP.",
+              text: 'ADDENDUM 1: ROUTE 1" THERMAL EXPANSION RELIEF INDIRECTLY TO FLOOR SINK WITH 2" AIR GAP.',
               bold: true,
             },
           ],

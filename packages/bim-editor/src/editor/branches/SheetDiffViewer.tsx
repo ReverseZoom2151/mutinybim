@@ -97,12 +97,44 @@ export function SheetDiffViewer({
   const [draggingSwipe, setDraggingSwipe] = useState(false)
   const viewportRef = useRef<HTMLDivElement | null>(null)
   const paperRef = useRef<HTMLDivElement | null>(null)
+  const afterClipRef = useRef<HTMLDivElement | null>(null)
+  const handleRef = useRef<HTMLDivElement | null>(null)
+  const sliderRef = useRef<HTMLInputElement | null>(null)
+  const pctLabelRef = useRef<HTMLSpanElement | null>(null)
+  const swipePctRef = useRef(50)
+  const swipeRafRef = useRef<number | null>(null)
 
-  const updateSwipeFromClientX = useCallback((clientX: number) => {
-    const rect = paperRef.current?.getBoundingClientRect()
-    if (!rect || rect.width <= 0) return
-    const pct = Math.round(Math.max(0, Math.min(100, ((clientX - rect.left) / rect.width) * 100)))
-    setSwipePct(pct)
+  const applySwipeToDom = useCallback((pct: number) => {
+    swipePctRef.current = pct
+    const formatted = `${pct.toFixed(3)}%`
+    if (afterClipRef.current) afterClipRef.current.style.clipPath = `inset(0 0 0 ${formatted})`
+    if (handleRef.current) {
+      handleRef.current.style.left = formatted
+      handleRef.current.setAttribute('aria-valuenow', String(Math.round(pct)))
+    }
+    if (sliderRef.current) sliderRef.current.value = String(pct)
+    if (pctLabelRef.current) pctLabelRef.current.textContent = `${Math.round(pct)}%`
+  }, [])
+
+  const scheduleSwipeFromClientX = useCallback(
+    (clientX: number) => {
+      const rect = paperRef.current?.getBoundingClientRect()
+      if (!rect || rect.width <= 0) return
+      const pct = Math.max(0, Math.min(100, ((clientX - rect.left) / rect.width) * 100))
+      swipePctRef.current = pct
+      if (swipeRafRef.current !== null) return
+      swipeRafRef.current = requestAnimationFrame(() => {
+        swipeRafRef.current = null
+        applySwipeToDom(swipePctRef.current)
+      })
+    },
+    [applySwipeToDom],
+  )
+
+  useEffect(() => {
+    return () => {
+      if (swipeRafRef.current !== null) cancelAnimationFrame(swipeRafRef.current)
+    }
   }, [])
 
   // Compute native halftone-context + vivid crimson/emerald diff scenes via kernel bedrock.
@@ -190,66 +222,89 @@ export function SheetDiffViewer({
     [sheet.highlights, mode],
   )
 
-  // Scale callout stroke & corner tag cleanly in screen-proportional size so zooming to 200%+ never balloons banners over drawing text.
-  const calloutScale = 1 / Math.max(1, zoomControl.zoom)
+  // Exact screen-pixel sizing via live paperWidthPx / paper.x so callout outlines (1.5px) and labels (11px) stay crisp and readable at EVERY zoom level and paper size, with automatic vertical staggering when badges overlap.
+  const paperWidthPx =
+    typeof zoomControl.paperStyle.width === 'number' && zoomControl.paperStyle.width > 0
+      ? zoomControl.paperStyle.width
+      : paper.x
+  const pxPerMm = Math.max(0.15, paperWidthPx / Math.max(1, paper.x))
 
-  const calloutOverlay = showCallouts && visibleHighlights.length > 0 ? (
-    <svg
-      viewBox={`0 0 ${paper.x} ${paper.y}`}
-      className="pointer-events-none absolute inset-0 h-full w-full"
-      aria-label="Sheet change callouts"
-    >
-      {visibleHighlights.map((h, i) => {
-        const { stroke, fill } = highlightColor(h.status)
-        const w = Math.max(4, h.max.x - h.min.x)
-        const hh = Math.max(4, h.max.y - h.min.y)
-        const sw = Math.max(0.18, paper.x * 0.00055) * calloutScale
-        const fs = Math.max(1.7, paper.x * 0.0032) * calloutScale
-        const prefix = h.status === 'added' ? '+' : h.status === 'removed' ? '−' : '~'
-        const pillText = `${prefix} ${h.label}`
-        const padX = fs * 0.45
-        const pillH = fs * 1.45
-        const pillW = Math.min(paper.x - h.min.x - 1, Math.max(fs * 4, pillText.length * fs * 0.6 + padX * 2))
-        const pillY = Math.max(1, h.min.y - pillH - sw * 1.5)
-        return (
-          <g key={`${h.elementId}-${h.viewportId ?? i}`}>
-            <rect
-              x={h.min.x}
-              y={h.min.y}
-              width={w}
-              height={hh}
-              fill={fill}
-              stroke={stroke}
-              strokeWidth={sw}
-              strokeDasharray={`${sw * 3.5} ${sw * 2}`}
-              rx={sw * 1.2}
-            />
-            <rect
-              x={h.min.x}
-              y={pillY}
-              width={pillW}
-              height={pillH}
-              fill="#ffffff"
-              fillOpacity={0.92}
-              stroke={stroke}
-              strokeWidth={sw * 0.9}
-              rx={sw * 1.2}
-            />
-            <text
-              x={h.min.x + padX}
-              y={pillY + pillH * 0.74}
-              fill={stroke}
-              fontSize={fs}
-              fontFamily="system-ui, -apple-system, sans-serif"
-              fontWeight={600}
-            >
-              {pillText}
-            </text>
-          </g>
-        )
-      })}
-    </svg>
-  ) : null
+  const calloutOverlay = useMemo(() => {
+    if (!showCallouts || visibleHighlights.length === 0) return null
+    const sw = 1.5 / pxPerMm
+    const fs = 11 / pxPerMm
+    const padX = 6 / pxPerMm
+    const pillH = 18 / pxPerMm
+    const gap = 3 / pxPerMm
+    const placedPills: { x0: number; y0: number; x1: number; y1: number }[] = []
+
+    return (
+      <svg
+        viewBox={`0 0 ${paper.x} ${paper.y}`}
+        className="pointer-events-none absolute inset-0 h-full w-full"
+        aria-label="Sheet change callouts"
+      >
+        {visibleHighlights.map((h, i) => {
+          const { stroke, fill } = highlightColor(h.status)
+          const w = Math.max(4, h.max.x - h.min.x)
+          const hh = Math.max(4, h.max.y - h.min.y)
+          const prefix = h.status === 'added' ? '+' : h.status === 'removed' ? '−' : '~'
+          const pillText = `${prefix} ${h.label}`
+          const pillW = Math.min(
+            paper.x - Math.max(1, h.min.x) - 1,
+            Math.max(fs * 3.5, pillText.length * fs * 0.64 + padX * 2),
+          )
+          const pillX = Math.max(1, Math.min(paper.x - pillW - 1, h.min.x))
+          let pillY = Math.max(1, h.min.y - pillH - gap)
+          for (let tries = 0; tries < 6; tries++) {
+            const overlaps = placedPills.some(
+              (p) => pillX < p.x1 + gap && pillX + pillW > p.x0 - gap && pillY < p.y1 + gap && pillY + pillH > p.y0 - gap,
+            )
+            if (!overlaps) break
+            pillY = Math.max(1, pillY - pillH - gap)
+          }
+          placedPills.push({ x0: pillX, y0: pillY, x1: pillX + pillW, y1: pillY + pillH })
+
+          return (
+            <g key={`${h.elementId}-${h.viewportId ?? i}`}>
+              <rect
+                x={h.min.x}
+                y={h.min.y}
+                width={w}
+                height={hh}
+                fill={fill}
+                stroke={stroke}
+                strokeWidth={sw}
+                strokeDasharray={`${sw * 3.5} ${sw * 2}`}
+                rx={sw * 1.5}
+              />
+              <rect
+                x={pillX}
+                y={pillY}
+                width={pillW}
+                height={pillH}
+                fill="#ffffff"
+                fillOpacity={0.95}
+                stroke={stroke}
+                strokeWidth={sw * 0.85}
+                rx={sw * 1.8}
+              />
+              <text
+                x={pillX + padX}
+                y={pillY + pillH * 0.72}
+                fill={stroke}
+                fontSize={fs}
+                fontFamily="system-ui, -apple-system, sans-serif"
+                fontWeight={600}
+              >
+                {pillText}
+              </text>
+            </g>
+          )
+        })}
+      </svg>
+    )
+  }, [showCallouts, visibleHighlights, paper.x, paper.y, pxPerMm])
 
   return (
     <div
@@ -381,16 +436,25 @@ export function SheetDiffViewer({
           <label className="flex items-center gap-2 text-foreground">
             <span>{baseLabel}</span>
             <input
+              ref={sliderRef}
               type="range"
               min={0}
               max={100}
-              value={swipePct}
-              onChange={(e) => setSwipePct(Number(e.target.value))}
+              step={0.1}
+              defaultValue={swipePct}
+              onInput={(e) => applySwipeToDom(Number((e.target as HTMLInputElement).value))}
+              onChange={(e) => {
+                const v = Number(e.target.value)
+                applySwipeToDom(v)
+                setSwipePct(v)
+              }}
               className="w-40 accent-primary"
               aria-label="Swipe between base and target sheet"
               data-testid="sheet-diff-swipe-slider"
             />
-            <span>{targetLabel} ({swipePct}%)</span>
+            <span>
+              {targetLabel} (<span ref={pctLabelRef}>{Math.round(swipePct)}%</span>)
+            </span>
           </label>
         ) : null}
       </div>
@@ -444,34 +508,36 @@ export function SheetDiffViewer({
                     ) : null}
                     {afterDisplaySvg ? (
                       <div
-                        className="absolute inset-0 [&>svg]:h-full [&>svg]:w-full"
-                        style={{ clipPath: `inset(0 0 0 ${swipePct}%)` }}
+                        ref={afterClipRef}
+                        className="absolute inset-0 will-change-[clip-path] [&>svg]:h-full [&>svg]:w-full"
+                        style={{ clipPath: `inset(0 0 0 ${swipePct.toFixed(3)}%)` }}
                         dangerouslySetInnerHTML={{ __html: afterDisplaySvg }}
                       />
                     ) : null}
                     {calloutOverlay}
                     <div
+                      ref={handleRef}
                       role="slider"
                       tabIndex={0}
                       aria-label="Drag to swipe between before and after sheet"
                       aria-valuemin={0}
                       aria-valuemax={100}
-                      aria-valuenow={swipePct}
+                      aria-valuenow={Math.round(swipePct)}
                       data-testid="sheet-diff-swipe-handle"
-                      className="pointer-events-auto absolute inset-y-0 z-20 -ml-3 flex w-6 cursor-ew-resize items-center justify-center touch-none focus:outline-none"
-                      style={{ left: `${swipePct}%` }}
+                      className="pointer-events-auto absolute inset-y-0 z-20 -ml-3 flex w-6 cursor-ew-resize items-center justify-center touch-none will-change-[left] focus:outline-none"
+                      style={{ left: `${swipePct.toFixed(3)}%` }}
                       onMouseDown={(e) => e.stopPropagation()}
                       onPointerDown={(e) => {
                         e.stopPropagation()
                         e.preventDefault()
                         e.currentTarget.setPointerCapture(e.pointerId)
                         setDraggingSwipe(true)
-                        updateSwipeFromClientX(e.clientX)
+                        scheduleSwipeFromClientX(e.clientX)
                       }}
                       onPointerMove={(e) => {
                         if (!draggingSwipe) return
                         e.stopPropagation()
-                        updateSwipeFromClientX(e.clientX)
+                        scheduleSwipeFromClientX(e.clientX)
                       }}
                       onPointerUp={(e) => {
                         if (!draggingSwipe) return
@@ -479,17 +545,30 @@ export function SheetDiffViewer({
                         if (e.currentTarget.hasPointerCapture(e.pointerId)) {
                           e.currentTarget.releasePointerCapture(e.pointerId)
                         }
+                        if (swipeRafRef.current !== null) {
+                          cancelAnimationFrame(swipeRafRef.current)
+                          swipeRafRef.current = null
+                        }
+                        applySwipeToDom(swipePctRef.current)
+                        setSwipePct(swipePctRef.current)
                         setDraggingSwipe(false)
                       }}
-                      onPointerCancel={() => setDraggingSwipe(false)}
+                      onPointerCancel={() => {
+                        setSwipePct(swipePctRef.current)
+                        setDraggingSwipe(false)
+                      }}
                       onKeyDown={(e) => {
                         const step = e.shiftKey ? 10 : 2
                         if (e.key === 'ArrowLeft') {
                           e.preventDefault()
-                          setSwipePct((p) => Math.max(0, p - step))
+                          const next = Math.max(0, swipePctRef.current - step)
+                          applySwipeToDom(next)
+                          setSwipePct(next)
                         } else if (e.key === 'ArrowRight') {
                           e.preventDefault()
-                          setSwipePct((p) => Math.min(100, p + step))
+                          const next = Math.min(100, swipePctRef.current + step)
+                          applySwipeToDom(next)
+                          setSwipePct(next)
                         }
                       }}
                     >

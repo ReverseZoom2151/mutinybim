@@ -22,7 +22,8 @@
  */
 import { detailItemBounds } from "../annotation/detailing";
 import { markupBounds } from "../annotation/markups";
-import type { TextBlock } from "../annotation/text-note";
+import { pieceCharX, type GlyphPiece, type LaidOutLine, type UnderlineBar } from "../annotation/text-layout";
+import { textBlockFor, type TextBlock } from "../annotation/text-note";
 import { documentIndex } from "../commands/views";
 import { disciplineCovers } from "../disciplines/registry";
 import type { DrawingItem } from "../documents";
@@ -189,25 +190,132 @@ function partitionPrimitives(
   };
 }
 
-function recolorTextBlock(
-  block: TextBlock,
-  colorForLine: (lineKey: string, text: string) => string,
-): TextBlock {
+interface WordToken {
+  readonly text: string;
+  readonly piece: GlyphPiece;
+  readonly x: number;
+  readonly width: number;
+}
+
+function tokenizeLineToWords(line: LaidOutLine): readonly WordToken[] {
+  const tokens: WordToken[] = [];
+  for (const piece of line.pieces) {
+    const xs = pieceCharX(piece);
+    const totalEnd = piece.x + piece.width;
+    const re = /\S+|\s+/g;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(piece.text)) !== null) {
+      const start = m.index;
+      const end = start + m[0].length;
+      const x0 = xs[start] ?? piece.x;
+      const x1 = end < xs.length ? xs[end]! : totalEnd;
+      tokens.push({ text: m[0], piece, x: x0, width: Math.max(0, x1 - x0) });
+    }
+  }
+  return tokens;
+}
+
+/** LCS matching indices for token or line arrays (small N <= ~200, exact & deterministic). */
+function lcsMatchedIndices(a: readonly string[], b: readonly string[]): { readonly inA: ReadonlySet<number>; readonly inB: ReadonlySet<number> } {
+  const m = a.length;
+  const n = b.length;
+  if (m === 0 || n === 0 || m * n > 20_000) {
+    const bSet = new Set(b);
+    const aSet = new Set(a);
+    return {
+      inA: new Set(a.map((v, i) => (bSet.has(v) ? i : -1)).filter((i) => i >= 0)),
+      inB: new Set(b.map((v, i) => (aSet.has(v) ? i : -1)).filter((i) => i >= 0)),
+    };
+  }
+  const dp: Int32Array[] = Array.from({ length: m + 1 }, () => new Int32Array(n + 1));
+  for (let i = m - 1; i >= 0; i--) {
+    for (let j = n - 1; j >= 0; j--) {
+      dp[i]![j] = a[i] === b[j] ? dp[i + 1]![j + 1]! + 1 : Math.max(dp[i + 1]![j]!, dp[i]![j + 1]!);
+    }
+  }
+  const inA = new Set<number>();
+  const inB = new Set<number>();
+  let i = 0;
+  let j = 0;
+  while (i < m && j < n) {
+    if (a[i] === b[j]) {
+      inA.add(i);
+      inB.add(j);
+      i++;
+      j++;
+    } else if (dp[i + 1]![j]! >= dp[i]![j + 1]!) {
+      i++;
+    } else {
+      j++;
+    }
+  }
+  return { inA, inB };
+}
+
+function colorLineTokens(
+  line: LaidOutLine,
+  tokens: readonly WordToken[],
+  matched: ReadonlySet<number>,
+  diffColor: string,
+  strikeRemoved: boolean,
+): { readonly line: LaidOutLine; readonly changedTokens: number } {
+  const pieces: GlyphPiece[] = [];
+  const strikes: UnderlineBar[] = [];
+  let changedTokens = 0;
+
+  for (let i = 0; i < tokens.length; i++) {
+    const tok = tokens[i]!;
+    const isWhitespace = /^\s+$/.test(tok.text);
+    const isUnchanged = matched.has(i) || isWhitespace;
+    const color = isUnchanged ? HALFTONE_INK : diffColor;
+    if (!isUnchanged) {
+      changedTokens++;
+      if (strikeRemoved && tok.width > 0) {
+        strikes.push({
+          x0: tok.x,
+          x1: tok.x + tok.width,
+          y: line.baseline - tok.piece.em * 0.3,
+          thickness: Math.max(0.18, tok.piece.em * 0.06),
+          color: diffColor,
+        });
+      }
+    }
+    const prev = pieces[pieces.length - 1];
+    if (prev && prev.color === color && prev.face === tok.piece.face && prev.em === tok.piece.em && Math.abs(prev.x + prev.width - tok.x) < 0.05) {
+      pieces[pieces.length - 1] = { ...prev, text: prev.text + tok.text, width: prev.width + tok.width };
+    } else {
+      pieces.push({
+        text: tok.text,
+        x: tok.x,
+        width: tok.width,
+        baseline: tok.piece.baseline,
+        face: tok.piece.face,
+        em: tok.piece.em,
+        color,
+        ...(tok.piece.marker ? { marker: true as const } : {}),
+      });
+    }
+  }
+
+  const hasChange = changedTokens > 0;
   return {
-    ...block,
-    layout: {
-      ...block.layout,
-      lines: block.layout.lines.map((line, li) => {
-        const lineText = line.pieces.map((p) => p.text).join("");
-        const key = `${block.itemId}:${li}:${lineText}`;
-        const color = colorForLine(key, lineText);
-        return {
-          ...line,
-          pieces: line.pieces.map((p) => ({ ...p, color })),
-          underlines: line.underlines.map((u) => ({ ...u, color })),
-        };
-      }),
+    changedTokens,
+    line: {
+      ...line,
+      pieces,
+      underlines: [
+        ...line.underlines.map((u) => ({ ...u, color: hasChange ? diffColor : HALFTONE_INK })),
+        ...strikes,
+      ],
     },
+  };
+}
+
+function colorWholeLine(line: LaidOutLine, color: string): LaidOutLine {
+  return {
+    ...line,
+    pieces: line.pieces.map((p) => ({ ...p, color })),
+    underlines: line.underlines.map((u) => ({ ...u, color })),
   };
 }
 
@@ -222,15 +330,7 @@ function diffTextBlocks(
   readonly box: SheetPaperRect | null;
 } {
   const beforeMap = new Map(beforeBlocks.map((b) => [b.itemId, b]));
-
-  const beforeLineSet = new Map<string, Set<string>>();
-  for (const b of beforeBlocks) {
-    beforeLineSet.set(b.itemId, new Set(b.layout.lines.map((l) => l.pieces.map((p) => p.text).join(""))));
-  }
-  const afterLineSet = new Map<string, Set<string>>();
-  for (const b of afterBlocks) {
-    afterLineSet.set(b.itemId, new Set(b.layout.lines.map((l) => l.pieces.map((p) => p.text).join(""))));
-  }
+  const afterMap = new Map(afterBlocks.map((b) => [b.itemId, b]));
 
   let changedCount = 0;
   const boxes: SheetPaperRect[] = [];
@@ -238,64 +338,125 @@ function diffTextBlocks(
   const afterColored: TextBlock[] = [];
   const overlayBlocks: TextBlock[] = [];
 
+  const lineText = (l: LaidOutLine): string => l.pieces.map((p) => p.text).join("");
+
+  // Blocks removed completely
   for (const b of beforeBlocks) {
-    const aLines = afterLineSet.get(b.itemId);
-    let blockChanged = !aLines;
-    const colored = recolorTextBlock(b, (_k, lineText) => {
-      if (!aLines || !aLines.has(lineText)) {
-        blockChanged = true;
-        changedCount++;
-        return DIFF_BEFORE_COLOR;
-      }
-      return HALFTONE_INK;
+    if (afterMap.has(b.itemId)) continue;
+    changedCount += Math.max(1, b.layout.lines.length);
+    const redBlock: TextBlock = {
+      ...b,
+      layout: { ...b.layout, lines: b.layout.lines.map((l) => colorWholeLine(l, DIFF_BEFORE_COLOR)) },
+    };
+    beforeColored.push(redBlock);
+    overlayBlocks.push(redBlock);
+    boxes.push({
+      min: b.origin,
+      max: { x: b.origin.x + Math.max(12, b.layout.width), y: b.origin.y + Math.max(6, b.layout.height) },
     });
-    beforeColored.push(colored);
-    if (!aLines) overlayBlocks.push(colored);
-    if (blockChanged) {
-      boxes.push({
-        min: b.origin,
-        max: { x: b.origin.x + Math.max(20, b.layout.width), y: b.origin.y + Math.max(10, b.layout.height) },
-      });
-    }
   }
 
+  // Blocks added completely or modified in place (word-level diffing!)
   for (const a of afterBlocks) {
-    const bLines = beforeLineSet.get(a.itemId);
-    let blockChanged = !bLines;
-    const colored = recolorTextBlock(a, (_k, lineText) => {
-      if (!bLines || !bLines.has(lineText)) {
+    const b = beforeMap.get(a.itemId);
+    if (!b) {
+      changedCount += Math.max(1, a.layout.lines.length);
+      const greenBlock: TextBlock = {
+        ...a,
+        layout: { ...a.layout, lines: a.layout.lines.map((l) => colorWholeLine(l, DIFF_AFTER_COLOR)) },
+      };
+      afterColored.push(greenBlock);
+      overlayBlocks.push(greenBlock);
+      boxes.push({
+        min: a.origin,
+        max: { x: a.origin.x + Math.max(12, a.layout.width), y: a.origin.y + Math.max(6, a.layout.height) },
+      });
+      continue;
+    }
+
+    const bTexts = b.layout.lines.map(lineText);
+    const aTexts = a.layout.lines.map(lineText);
+    const lineMatch = lcsMatchedIndices(bTexts, aTexts);
+
+    // Pair unmatched lines that share a paragraph/position for word-level in-sentence diffing!
+    const unmatchedB = b.layout.lines.map((_, i) => i).filter((i) => !lineMatch.inA.has(i));
+    const unmatchedA = a.layout.lines.map((_, i) => i).filter((i) => !lineMatch.inB.has(i));
+    const pairedBToA = new Map<number, number>();
+    const pairedAToB = new Map<number, number>();
+    const usedA = new Set<number>();
+    for (const bi of unmatchedB) {
+      const bLine = b.layout.lines[bi]!;
+      const cand = unmatchedA.find((ai) => !usedA.has(ai) && a.layout.lines[ai]!.paragraph === bLine.paragraph);
+      if (cand !== undefined) {
+        pairedBToA.set(bi, cand);
+        pairedAToB.set(cand, bi);
+        usedA.add(cand);
+      }
+    }
+
+    let blockChanged = false;
+    const bOutLines: LaidOutLine[] = [];
+    const aOutLines: LaidOutLine[] = [];
+    const deletedOnlyLines: LaidOutLine[] = [];
+
+    for (let bi = 0; bi < b.layout.lines.length; bi++) {
+      const bLine = b.layout.lines[bi]!;
+      if (lineMatch.inA.has(bi)) {
+        bOutLines.push(colorWholeLine(bLine, HALFTONE_INK));
+      } else {
         blockChanged = true;
-        changedCount++;
-        return DIFF_AFTER_COLOR;
+        const pairedAi = pairedBToA.get(bi);
+        if (pairedAi !== undefined) {
+          const bToks = tokenizeLineToWords(bLine);
+          const aToks = tokenizeLineToWords(a.layout.lines[pairedAi]!);
+          const tokMatch = lcsMatchedIndices(bToks.map((t) => t.text), aToks.map((t) => t.text));
+          const res = colorLineTokens(bLine, bToks, tokMatch.inA, DIFF_BEFORE_COLOR, true);
+          changedCount += Math.max(1, res.changedTokens);
+          bOutLines.push(res.line);
+        } else {
+          changedCount++;
+          const redLine = colorWholeLine(bLine, DIFF_BEFORE_COLOR);
+          bOutLines.push(redLine);
+          deletedOnlyLines.push(redLine);
+        }
       }
-      return HALFTONE_INK;
-    });
-    afterColored.push(colored);
-    overlayBlocks.push(colored);
-    // Also keep any removed lines from `before` visible in overlay if block existed in both
-    const bPrev = beforeMap.get(a.itemId);
-    if (bPrev && bLines) {
-      const aSet = afterLineSet.get(a.itemId)!;
-      const removedOnlyLines = bPrev.layout.lines.filter((l) => !aSet.has(l.pieces.map((p) => p.text).join("")));
-      if (removedOnlyLines.length > 0) {
-        overlayBlocks.push({
-          ...bPrev,
-          mask: false,
-          layout: {
-            ...bPrev.layout,
-            lines: removedOnlyLines.map((l) => ({
-              ...l,
-              pieces: l.pieces.map((p) => ({ ...p, color: DIFF_BEFORE_COLOR })),
-              underlines: l.underlines.map((u) => ({ ...u, color: DIFF_BEFORE_COLOR })),
-            })),
-          },
-        });
+    }
+
+    for (let ai = 0; ai < a.layout.lines.length; ai++) {
+      const aLine = a.layout.lines[ai]!;
+      if (lineMatch.inB.has(ai)) {
+        aOutLines.push(colorWholeLine(aLine, HALFTONE_INK));
+      } else {
+        blockChanged = true;
+        const pairedBi = pairedAToB.get(ai);
+        if (pairedBi !== undefined) {
+          const bToks = tokenizeLineToWords(b.layout.lines[pairedBi]!);
+          const aToks = tokenizeLineToWords(aLine);
+          const tokMatch = lcsMatchedIndices(bToks.map((t) => t.text), aToks.map((t) => t.text));
+          const res = colorLineTokens(aLine, aToks, tokMatch.inB, DIFF_AFTER_COLOR, false);
+          changedCount += Math.max(1, res.changedTokens);
+          aOutLines.push(res.line);
+        } else {
+          changedCount++;
+          aOutLines.push(colorWholeLine(aLine, DIFF_AFTER_COLOR));
+        }
       }
+    }
+
+    beforeColored.push({ ...b, layout: { ...b.layout, lines: bOutLines } });
+    const afterBlock: TextBlock = { ...a, layout: { ...a.layout, lines: aOutLines } };
+    afterColored.push(afterBlock);
+    overlayBlocks.push(afterBlock);
+    if (deletedOnlyLines.length > 0) {
+      overlayBlocks.push({ ...b, mask: false, layout: { ...b.layout, lines: deletedOnlyLines } });
     }
     if (blockChanged) {
       boxes.push({
         min: a.origin,
-        max: { x: a.origin.x + Math.max(20, a.layout.width), y: a.origin.y + Math.max(10, a.layout.height) },
+        max: {
+          x: Math.max(a.origin.x + Math.max(12, a.layout.width), b.origin.x + Math.max(12, b.layout.width)),
+          y: Math.max(a.origin.y + Math.max(6, a.layout.height), b.origin.y + Math.max(6, b.layout.height)),
+        },
       });
     }
   }
@@ -391,18 +552,19 @@ function unionBoxes(boxes: readonly SheetPaperRect[]): SheetPaperRect | null {
 }
 
 function drawnItemBox(item: DrawingItem, toPaper: (p: Vec2) => Vec2): SheetPaperRect | null {
-  const base = detailItemBounds(item, toPaper) ?? unionBoxes(item.points.map((p) => toPaper(p)).map((p) => ({ min: p, max: p })));
-  if (base && item.note) {
-    const noteRec = item.note as unknown as { width?: number; widthMm?: number; paragraphs?: readonly unknown[] };
-    const w = typeof noteRec.widthMm === "number" ? noteRec.widthMm : typeof noteRec.width === "number" ? noteRec.width : 80;
-    const lines = Math.max(1, noteRec.paragraphs?.length ?? 1);
-    const h = Math.max(12, lines * ((item.textSize ?? 3.5) * 1.6));
-    return {
-      min: base.min,
-      max: { x: Math.max(base.max.x, base.min.x + w), y: Math.max(base.max.y, base.min.y + h) },
-    };
+  if (item.shape === "text") {
+    const tb = textBlockFor(item, toPaper);
+    if (tb) {
+      return {
+        min: tb.origin,
+        max: {
+          x: tb.origin.x + Math.max(8, tb.layout.width),
+          y: tb.origin.y + Math.max(4, tb.layout.height),
+        },
+      };
+    }
   }
-  return base;
+  return detailItemBounds(item, toPaper) ?? unionBoxes(item.points.map((p) => toPaper(p)).map((p) => ({ min: p, max: p })));
 }
 
 function primitiveBounds(p: Primitive): SheetPaperRect | null {
