@@ -1995,6 +1995,17 @@ export interface DhwrDesignSpec {
   readonly supplyTempF?: number; readonly returnTempF?: number; readonly pumpGpm?: number; readonly pumpHeadFt?: number;
   readonly bufferTankGal?: number; readonly aquastatLowF?: number; readonly aquastatHighF?: number;
 }
+export interface PipeGradeChainSpec {
+  readonly segmentIds: readonly string[];
+  readonly fixedEnd: "start" | "end";
+  readonly fall: "away_from_fixed" | "toward_fixed";
+  readonly slope: Measure;
+  readonly stage?: boolean;
+}
+export type PipeGradeChainEvidence =
+  | { readonly status: "not_checked" | "refused"; readonly reason: string; readonly excludedIds: readonly string[] }
+  | { readonly status: "previewed" | "staged"; readonly fixedInvert: Measure; readonly changedIds: readonly string[];
+      readonly legs: readonly { readonly segmentId: string; readonly from: "start" | "end"; readonly before: PipeGradeFrame; readonly after: PipeGradeFrame }[] };
 export interface PipeGradePreviewSpec {
   readonly segmentId: string; readonly slope: Measure; readonly fallToward: "start" | "end"; readonly fixedEnd: "start" | "end"; readonly stage?: boolean;
 }

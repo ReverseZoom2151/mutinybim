@@ -2,7 +2,7 @@
 import { DEFAULT_SETTINGS, type ModelState, type Revision } from "@permitzip/bim-kernel";
 import { serverProtocol } from "@permitzip/bim-sync";
 import { measureIn } from "@permitzip/bim-units";
-import { building, checkScriptOutput, defineScript, plumbing, routes, runScript, sliceModel, units, type PipeGradePreview, type PipeGradePreviewSpec, type ScriptDefinition } from "../src";
+import { building, checkScriptOutput, defineScript, plumbing, routes, runScript, sliceModel, units, type PipeGradePreview, type PipeGradePreviewSpec, type PipeGradeChainEvidence, type PipeGradeChainSpec, type ScriptDefinition } from "../src";
 
 const features = serverProtocol().features;
 const exec = (model: ModelState, script: ScriptDefinition) => runScript(script, { slice: sliceModel(model, script.manifest.reads, [], features), values: {}, scriptHash: "grade-fixture" });
@@ -79,4 +79,81 @@ it("withholds missing level evidence and a native slope refusal, even when asked
   const unchanged = await preview(model, { slope: units.of("slope", 0, "in/ft"), stage: true });
   expect(unchanged.report).toMatchObject({ status: "refused", reason: expect.stringMatching(/already slopes/) });
   expect(unchanged.output.batches).toEqual([]);
+});
+
+
+async function makeChain(turned: boolean) {
+  let ids: readonly string[] = [];
+  let head: ModelState | undefined;
+  const seed = defineScript({ kind: "route", reads: { levels: true }, parameters: {}, run(ctx) {
+    const level = building.level(ctx, { id: "base", name: "Base", elevation: units.m(2) });
+    const leg = routes.along(ctx, { level, domain: "pipe", size: routes.pipe(units.in(1), "copper"),
+      system: { id: "water", kind: "domestic_cold_water", name: "Synthetic water" }, height: units.ft(5),
+      points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(10), y: units.ft(0) },
+        ...(turned ? [{ x: units.ft(10), y: units.ft(10) }] : [])] });
+    if (turned) ids = [leg.segment(1), leg.segment(2)];
+    else {
+      ctx.edit({ type: "split_run", idPrefix: "cut", segmentId: leg.segment(1), atMm: 1524 });
+      ids = [leg.segment(1), "cut-s1"];
+    }
+    building.level(ctx, { id: "unrelated", name: "Unrelated", elevation: units.m(8) });
+  } });
+  const empty: ModelState = { modelId: "grade-chain", revision: 0 as Revision, elements: {}, connections: [], settings: DEFAULT_SETTINGS };
+  const accepted = checkScriptOutput(empty, await exec(empty, seed), { features, pictures: false, onAfterEdits(next) { head = next; } });
+  if (!accepted.ok || !head || ids.length !== 2) throw new Error("Missing native split/turn fixture.");
+  return { head, ids };
+}
+
+async function chain(head: ModelState, ids: readonly string[], patch: Partial<PipeGradeChainSpec> = {}, partial = false) {
+  const script = defineScript({ kind: "route", reads: { ids: partial ? [...ids] : Object.keys(head.elements) }, parameters: {}, run(ctx) {
+    ctx.report("Grade chain", plumbing.previewPipeGradeChain(ctx, { segmentIds: ids, fixedEnd: "start", fall: "away_from_fixed", slope: grade, ...patch }));
+  } });
+  const output = await exec(head, script);
+  if (output.kind !== "edits") throw new Error(JSON.stringify(output));
+  return { output, report: output.report?.[0]?.value as PipeGradeChainEvidence };
+}
+
+it.each([false, true])("applies a verified fixed-invert grade across two legs (turned=%s)", async (turned) => {
+  const { head, ids } = await makeChain(turned);
+  const old = JSON.stringify(head);
+  const previewed = await chain(head, ids);
+  expect(previewed.report).toMatchObject({ status: "previewed", legs: expect.any(Array) });
+  expect(previewed.output.batches).toEqual([]);
+  const staged = await chain(head, ids, { stage: true });
+  expect(staged.report).toMatchObject({ status: "staged", legs: expect.any(Array) });
+  if (staged.report.status !== "staged") throw new Error(JSON.stringify(staged.report));
+  expect(staged.report.legs).toHaveLength(2);
+  expect(staged.report.fixedInvert).toEqual(staged.report.legs[0]?.after.invert?.start);
+  expect(staged.report.fixedInvert).toEqual(staged.report.legs[0]?.before.invert?.start);
+  for (const leg of staged.report.legs) expect(measureIn(leg.after.slope, "in/ft")).toBeCloseTo(0.25, 4);
+  let after: ModelState | undefined;
+  const checked = checkScriptOutput(head, staged.output, { features, pictures: false, onAfterEdits(next) { after = next; } });
+  expect(checked.ok).toBe(true);
+  if (!after) throw new Error("Expected resulting model.");
+  const saved = after.elements[ids[0]!], oldRun = head.elements[ids[0]!];
+  if (saved?.kind !== "run_segment" || oldRun?.kind !== "run_segment") throw new Error("Missing native leg.");
+  expect(saved.start).toEqual(oldRun.start);
+  expect(after.elements.unrelated).toEqual(head.elements.unrelated);
+  expect(after.connections).toEqual(head.connections);
+  expect(JSON.stringify(head)).toBe(old);
+});
+
+it("refuses an unsafe or unresolved chain without staging any of its earlier legs", async () => {
+  const { head, ids } = await makeChain(false);
+  const unselected = await chain(head, [...ids].reverse(), { stage: true });
+  expect(unselected.report).toMatchObject({ status: "refused" });
+  expect(unselected.output.batches).toEqual([]);
+  const partial = await chain(head, ids, { stage: true }, true);
+  expect(partial.report).toMatchObject({ status: "not_checked", reason: expect.stringMatching(/complete native/) });
+  expect(partial.output.batches).toEqual([]);
+  const tooSteep = await chain(head, ids, { stage: true, slope: units.of("slope", 24, "in/ft") });
+  expect(tooSteep.report).toMatchObject({ status: "refused" });
+  expect(tooSteep.output.batches).toEqual([]);
+  const last = head.elements[ids[1]!];
+  if (last?.kind !== "run_segment") throw new Error("Missing last leg.");
+  const attached: ModelState = { ...head, elements: { ...head.elements, [last.id]: { ...last, links: { ...last.links,
+    end: { elementId: last.id, port: "start" } } } } };
+  const anchored = await chain(attached, ids, { stage: true });
+  expect(anchored.report).toMatchObject({ status: "refused", reason: expect.stringMatching(/attached beyond/) });
+  expect(anchored.output.batches).toEqual([]);
 });

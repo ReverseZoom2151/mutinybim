@@ -2805,6 +2805,13 @@ export default defineScript({
     topics: ["plumbing", "pipe slope", "pipe grade", "fixed end", "invert"],
   },
   {
+    name: "plumbing.previewPipeGradeChain",
+    summary: "Check two to twelve exact pipe legs in order from a fixed end on a complete native read. Supports direct joints and checked two-port elbows on the same system, datum and known bore. The moving end must be free. Any unresolved leg, host, branch, native refusal, or edit beyond the selection stops the whole proposal. Before and after elevations and inverts are measured on the native result. stage: true stages the edits for existing person approval. Does not size the pipe or change system slope rules.",
+    signature: "previewPipeGradeChain(ctx: ScriptContext, spec: PipeGradeChainSpec): PipeGradeChainEvidence",
+    example: route(`    const leg = routes.along(ctx, { level: "L1", domain: "pipe", size: routes.pipe(units.in(1), "copper"), system: { id: "sample-water", kind: "domestic_cold_water", name: "Sample water" }, height: units.ft(5), points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(10), y: units.ft(0) }] });\n    ctx.edit({ type: "split_run", idPrefix: "cut", segmentId: leg.segment(1), atMm: 1524 });\n    ctx.report("Checked grade chain", plumbing.previewPipeGradeChain(ctx, { segmentIds: [leg.segment(1), "cut-s1"], fixedEnd: "start", fall: "away_from_fixed", slope: units.of("slope", 0.25, "in/ft") }));`),
+    topics: ["pipe grade", "fixed invert", "connected pipe grade", "pipe legs", "grade preview"],
+  },
+  {
     name: "plumbing.setSystemDesign",
     summary: "Configures design inputs on a pipe system via `set_system_design`: fuel gas (inlet pressure, allowable drop, `longest_length` vs `branch_length`, natural gas/propane, heating value), domestic water (static pressure, WS-1 `flowTest` curve, demand curve, fixed losses), DHWR (`dhwr` loop settings), storm (`rainfallInPerHr`), and drainage slopes/rules.",
     signature: "setSystemDesign(ctx: ScriptContext, systemRef: string, spec: PlumbingSystemDesignSpec): { readonly systemId: string }",
