@@ -12,6 +12,8 @@ export interface PassageRouteSpec {
   readonly doorIds: readonly string[];
   readonly start: PlanPoint;
   readonly end: PlanPoint;
+  /** Explicit intermediate points in travel order, grouped by the exact room containing them. */
+  readonly via?: readonly { readonly roomId: string; readonly points: readonly PlanPoint[] }[];
   readonly expected?: { readonly modelId: string; readonly revision: number };
 }
 
@@ -26,6 +28,8 @@ export type PassageRouteEvidence =
       readonly scope: "selected_floor_plan_samples_and_modeled_door_cuts";
       readonly snapshot: { readonly modelId: string; readonly revision: number };
       readonly levelId: string;
+      /** The checked centerline only, including each crossing between the two door faces. */
+      readonly path: readonly PlanPoint[];
       readonly sections: readonly PassageRouteSection[];
       readonly limitingSampledWidth: Measure;
       readonly limitingIndexes: readonly number[];
@@ -36,6 +40,7 @@ type Edge = readonly [Vec2, Vec2];
 type NotChecked = Extract<PassageRouteEvidence, { status: "not_checked" }>;
 const MAX_ROOMS = 8;
 const MAX_EDGES = 96;
+const MAX_WAYPOINTS_PER_ROOM = 8;
 const MAX_OBSTACLES = 256;
 const EPS = 0.01; // mm. Reject ambiguous touches rather than snapping a requested route.
 const no = (message: string, sourceId?: string): NotChecked => ({ status: "not_checked", message, ...(sourceId ? { sourceId } : {}) });
@@ -209,21 +214,46 @@ function read(model: ModelState, spec: PassageRouteSpec): PassageRouteEvidence {
   if (!start || !end || !strictInterior(start, rooms[0]!.bounds.outline) || !strictInterior(end, rooms.at(-1)!.bounds.outline)) {
     return no("Supply authored start and end points strictly inside the first and last selected rooms.");
   }
+  const waypoints = new Map<string, Vec2[]>();
+  if (spec.via !== undefined) {
+    if (!Array.isArray(spec.via) || spec.via.length > rooms.length) return no("Choose at most one waypoint list per selected room.");
+    for (const entry of spec.via as NonNullable<PassageRouteSpec["via"]>) {
+      const room = rooms.find(({ id }) => id === entry?.roomId);
+      if (!room || waypoints.has(room.id) || !Array.isArray(entry.points) || entry.points.length < 1 ||
+          entry.points.length > MAX_WAYPOINTS_PER_ROOM) {
+        return no(`Choose one list of one to ${MAX_WAYPOINTS_PER_ROOM} intermediate points for each selected room with turns.`, entry?.roomId);
+      }
+      const points: Vec2[] = [];
+      for (const candidate of entry.points) {
+        const point = planMm(candidate);
+        if (!point || !strictInterior(point, room.bounds.outline)) {
+          return no("Each intermediate point must be strictly inside its selected room.", room.id);
+        }
+        points.push(point);
+      }
+      waypoints.set(room.id, points);
+    }
+  }
   let from = start;
+  const path = [start];
   const sections: PassageRouteSection[] = [], segments: Edge[] = [];
   for (const [i, room] of rooms.entries()) {
     const doorId = spec.doorIds[i];
     const door = doorId === undefined ? null : doorway(model, level, doorId, room, rooms[i + 1]!);
     if (door && "status" in door) return door;
-    const to = door?.across[0] ?? end;
-    const section = roomSection(room, from, to);
-    if ("status" in section) return section;
-    sections.push(section.row);
-    segments.push([from, to], section.section);
+    for (const to of [...(waypoints.get(room.id) ?? []), door?.across[0] ?? end]) {
+      const section = roomSection(room, from, to);
+      if ("status" in section) return section;
+      path.push(to);
+      sections.push(section.row);
+      segments.push([from, to], section.section);
+      from = to;
+    }
     if (door) {
       sections.push(door.row);
       segments.push(door.across);
       from = door.across[1];
+      path.push(from);
     }
   }
   const obstruction = obstacles(model, level, rooms, segments);
@@ -231,7 +261,7 @@ function read(model: ModelState, spec: PassageRouteSpec): PassageRouteEvidence {
   const min = Math.min(...sections.map((s) => s.width.value));
   return { status: "measured", scope: "selected_floor_plan_samples_and_modeled_door_cuts",
     snapshot: { modelId: model.modelId, revision: model.revision }, levelId: level.id,
-    sections, limitingSampledWidth: { kind: "length", value: min },
+    path: path.map(reportPoint), sections, limitingSampledWidth: { kind: "length", value: min },
     limitingIndexes: sections.flatMap((s, i) => Math.abs(s.width.value - min) <= EPS / 1000 ? [i] : []) };
 }
 

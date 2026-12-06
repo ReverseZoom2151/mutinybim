@@ -114,6 +114,7 @@ export default defineScript({
       if (!level) throw new Error("Save the synthetic setup first.");
       ctx.report("Measured passage", building.passageRouteEvidence(ctx, {
         levelId: level.id, roomIds: ["passage-west", "passage-east"], doorIds: ["passage-door"], start: at(1, 0.7), end: at(5, 0.7),
+        via: [{ roomId: "passage-west", points: [at(2, 0.5)] }],
       }));
       return;
     }
