@@ -108,6 +108,20 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
     example: KIT_EXAMPLE_SOURCES["supplier-submittal"] ?? "",
   },
   {
+    name: "documents.submittalApplicabilityScopeDigest",
+    summary: "Pin the exact pair of supplier submittals and the authored datasheet region and rating conditions to review.",
+    signature: "submittalApplicabilityScopeDigest(scope: SubmittalApplicabilityScope): string",
+    topics: ["supplier", "submittal", "document", "conditions", "revision"],
+    example: KIT_EXAMPLE_SOURCES["supplier-submittal"] ?? "",
+  },
+  {
+    name: "documents.compareSupplierSubmittalRevisions",
+    summary: "Compare observed page revisions and an exact saved native selection. Flag a stale package, missing visual evidence, or unmatched rating conditions without assuming approval or interpreting the pixels.",
+    signature: "compareSupplierSubmittalRevisions(ctx: ScriptContext, previous: SubmittalRevisionInput, current: SubmittalRevisionInput, scope: PinnedSubmittalApplicabilityScope, date: string): SubmittalRevisionComparison",
+    topics: ["supplier", "submittal", "document", "model", "applicability", "revision"],
+    example: KIT_EXAMPLE_SOURCES["supplier-submittal"] ?? "",
+  },
+  {
     name: "documents.reviewSupplierSubmittal",
     summary: "Compare retained cover, bill, selected equipment, datasheets and claimed certifications. Keep page slots, group byte-identical views and report discrepancies without choosing a winner.",
     signature: "reviewSupplierSubmittal(ctx: ScriptContext, input: PinnedSupplierSubmittal, catalog: PinnedComponentCatalog, observed: readonly SubmittalPageObservation[], date: string): SupplierSubmittalReview",

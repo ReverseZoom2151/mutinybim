@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { defineScript, documents, type ComponentCatalog, type SupplierSubmittal } from "@permitzip/bim-script";
+import { defineScript, documents, type ComponentCatalog, type SupplierSubmittal, type SubmittalApplicabilityScope } from "@permitzip/bim-script";
 
 const source = { id: "synthetic-submittal", revision: "02", digest: "sha256:" + "1".repeat(64) };
 const conditions = { mode: "dimensions", ambient: null, inletTemperature: null, pressure: null } as const;
@@ -37,7 +37,19 @@ export default defineScript({
       claimedCertifications: [{ slot: "claim", variantId: "sample-small", scheme: "Example program", reference: "Statement 12" }],
     };
     const observed = slots.map(({ id: slot, source, page, pageDigest }) => ({ slot, source, page, pageDigest }));
-    ctx.report("Internal supplier submittal", documents.reviewSupplierSubmittal(ctx, { submittal, digest: documents.supplierSubmittalDigest(submittal) },
-      catalogPin, observed, "2027-01-15"));
+    const previous = { pin: { submittal, digest: documents.supplierSubmittalDigest(submittal) }, catalog: catalogPin, observed };
+    ctx.report("Internal supplier submittal", documents.reviewSupplierSubmittal(ctx, previous.pin, catalogPin, observed, "2027-01-15"));
+
+    const revisedSlots = slots.map((slot) => slot.id === "bill" ? { ...slot, pageDigest: "sha256:" + "7".repeat(64) } : slot);
+    const revised: SupplierSubmittal = { ...submittal, revision: "03", slots: revisedSlots,
+      bill: [{ itemKey: "unit", variantId: "sample-small", quantity: 1, slot: "bill", row: "Line 4" }] };
+    const current = { pin: { submittal: revised, digest: documents.supplierSubmittalDigest(revised) }, catalog: catalogPin,
+      observed: revisedSlots.map(({ id: slot, source, page, pageDigest }) => ({ slot, source, page, pageDigest })) };
+    const sheet = current.observed.find((slot) => slot.slot === "small-data")!;
+    const scope: SubmittalApplicabilityScope = { format: "mutiny-submittal-applicability/v1", previousDigest: previous.pin.digest,
+      currentDigest: current.pin.digest, checks: [{ itemKey: "unit", metric: "overall_width", conditions, requiredBounds: ["typical"],
+        anchor: { ...sheet, sourceLine: "Datasheet#1", region: { x: 0.1, y: 0.2, width: 0.3, height: 0.2 } } }] };
+    ctx.report("Internal submittal revision comparison", documents.compareSupplierSubmittalRevisions(ctx, previous, current,
+      { scope, digest: documents.submittalApplicabilityScopeDigest(scope) }, "2027-01-15"));
   },
 });

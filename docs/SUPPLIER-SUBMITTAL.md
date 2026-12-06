@@ -22,3 +22,11 @@ private with the source package.
 Run the `supplier-submittal` example on the synthetic Showcase model to see
 the duplicate views, differing cover and bill and exact selected part and
 type. The review does not modify the model.
+
+## Comparing supplier revisions
+
+Use the same saved native selection for both packages so the comparison shows supplier changes, not unrelated model changes. Retain the package and catalogue pins and reopen the observed pages for both revisions. The comparison keeps each slot visible and distinguishes changed page bytes from the same bytes in a new source or page position. The equipment panel data identifies discrepancies that cleared and discrepancies that appeared.
+
+For each required measurement, retain the exact datasheet page, observed page digest, normalized page rectangle, source row and rating conditions in a `mutiny-submittal-applicability/v1` scope. The rectangle tells the reviewer where to look. It does not interpret or authenticate the pixels. The catalogue claim must identify that same source row on the retained revision.
+
+An expired or unstated package, an unresolved model/BOM selection, an unobserved datasheet or an incompatible test condition cannot produce a reported condition match. The result remains private and does not choose a product or verify a certification. See the worked `supplier-submittal` example and its core-tool tests.

@@ -2,7 +2,7 @@
 import { z } from "zod";
 import { canonicalBytes, payloadDigest } from "../authorship/canonical";
 import { asElementId, type ModelState } from "../types";
-import { componentCatalogDigest, type PinnedComponentCatalog } from "./component-catalog";
+import { COMPONENT_METRICS, componentCatalogDigest, componentConditionsSchema, reviewComponentRatings, type ComponentMetric, type PinnedComponentCatalog } from "./component-catalog";
 
 const label = z.string().min(1).max(240).refine((value) => value === value.trim() && !/\p{Cc}/u.test(value));
 const digest = z.string().regex(/^sha256:[a-f0-9]{64}$/u);
@@ -128,3 +128,95 @@ export function reviewSupplierSubmittal(model: Pick<ModelState, "modelId" | "rev
   return { ...body, receiptId: hash(body) };
 }
 export type SupplierSubmittalReview = ReturnType<typeof reviewSupplierSubmittal>;
+
+const unitPosition = z.number().finite().min(0).max(1);
+const region = z.strictObject({ x: unitPosition, y: unitPosition, width: unitPosition.positive(), height: unitPosition.positive() })
+  .refine(({ x, y, width, height }) => x + width <= 1 && y + height <= 1);
+const conditionScope = z.strictObject({
+  format: z.literal("mutiny-submittal-applicability/v1"),
+  previousDigest: digest, currentDigest: digest,
+  checks: z.array(z.strictObject({
+    itemKey: label, metric: z.enum(Object.keys(COMPONENT_METRICS) as ComponentMetric[]), conditions: componentConditionsSchema,
+    requiredBounds: z.array(z.enum(["minimum", "typical", "maximum"])).min(1).max(3),
+    anchor: observation.extend({ region, sourceLine: label }),
+  })).min(1).max(80),
+});
+export type SubmittalApplicabilityScope = z.input<typeof conditionScope>;
+export type PinnedSubmittalApplicabilityScope = { readonly scope: SubmittalApplicabilityScope; readonly digest: string };
+export type SubmittalRevisionInput = {
+  readonly pin: PinnedSupplierSubmittal; readonly catalog: PinnedComponentCatalog; readonly observed: readonly SubmittalPageObservation[];
+};
+export const submittalApplicabilityScopeDigest = (input: SubmittalApplicabilityScope): string => hash(conditionScope.parse(input));
+
+/** Compare supplier packages against one exact saved native selection and retained review conditions. */
+export function compareSupplierSubmittalRevisions(model: Pick<ModelState, "modelId" | "revision" | "elements">,
+  previous: SubmittalRevisionInput, current: SubmittalRevisionInput, input: PinnedSubmittalApplicabilityScope, date: string) {
+  const request = conditionScope.parse(input.scope);
+  if (hash(request) !== input.digest || request.previousDigest !== previous.pin.digest || request.currentDigest !== current.pin.digest) {
+    throw new Error("Open the exact supplier revisions named by the retained applicability scope.");
+  }
+  const old = reviewSupplierSubmittal(model, previous.pin, previous.catalog, previous.observed, date);
+  const next = reviewSupplierSubmittal(model, current.pin, current.catalog, current.observed, date);
+  if (old.submittal.id !== next.submittal.id || old.submittal.revision === next.submittal.revision) {
+    throw new Error("Compare two distinct revisions of the same supplier package.");
+  }
+  const before = new Map(old.slots.map((slot) => [slot.id, slot]));
+  const after = new Map(next.slots.map((slot) => [slot.id, slot]));
+  const pageChanges = [...new Set([...before.keys(), ...after.keys()])].sort(order).map((id) => {
+    const earlier = before.get(id), later = after.get(id);
+    const status = !earlier ? "added" as const : !later ? "removed" as const
+      : earlier.status !== "matched" || later.status !== "matched" ? "unresolved" as const
+      : earlier.pageDigest !== later.pageDigest || earlier.role !== later.role ? "changed" as const
+      : hash(pageFacts(earlier)) === hash(pageFacts(later)) ? "unchanged" as const : "same_page_bytes_new_source" as const;
+    return { id, status, previous: earlier ?? null, current: later ?? null };
+  });
+  const byItem = new Map(next.equipment.map((item) => [item.itemKey, item]));
+  const previousItems = new Map(old.equipment.map((item) => [item.itemKey, item]));
+  const equipmentChanges = [...new Set([...previousItems.keys(), ...byItem.keys()])].sort(order).map((itemKey) => {
+    const earlier = previousItems.get(itemKey) ?? null, later = byItem.get(itemKey) ?? null;
+    const issues = new Set(later?.issues ?? []);
+    const earlierIssues = new Set(earlier?.issues ?? []);
+    return { itemKey, previous: earlier, current: later,
+      clearedIssues: [...earlierIssues].filter((issue) => !issues.has(issue)),
+      newIssues: [...issues].filter((issue) => !earlierIssues.has(issue)) };
+  });
+  const seen = new Set<string>();
+  const applicability = request.checks.map((check) => {
+    const item = byItem.get(check.itemKey), slot = after.get(check.anchor.slot);
+    const common = { itemKey: check.itemKey, metric: check.metric, conditions: check.conditions, anchor: check.anchor };
+    const fail = (status: "period_unconfirmed" | "selection_unresolved" | "visual_evidence_unresolved" | "rating_unresolved") => ({
+      ...common, status, native: item?.selectedModel ?? [], evidence: null,
+    });
+    const checkKey = hash({ itemKey: check.itemKey, metric: check.metric, conditions: check.conditions });
+    if (seen.has(checkKey) || new Set(check.requiredBounds).size !== check.requiredBounds.length) {
+      throw new Error("Review each condition and required bound only once.");
+    }
+    seen.add(checkKey);
+    if (next.validity.status !== "within_period") return fail("period_unconfirmed");
+    if (!item || item.issues.length || !item.authoredVariant || !item.selectedModel.length) return fail("selection_unresolved");
+    if (!slot || slot.role !== "datasheet" || slot.status !== "matched" || hash(pageFacts(slot)) !== hash(pageFacts(check.anchor))
+      || !next.datasheets.some((sheet) => sheet.slot === slot.id && sheet.variantId === item.authoredVariant && sheet.pageMatched)) {
+      return fail("visual_evidence_unresolved");
+    }
+    const reviewed = reviewComponentRatings(current.catalog, {
+      variantId: item.authoredVariant, metrics: [check.metric], conditions: check.conditions, purpose: "design_comparison",
+    });
+    const field = reviewed.fields[0];
+    const proof = field?.evidence.find((e) => e.basis !== "nameplate" && e.source.sourceLine === check.anchor.sourceLine
+      && e.source.id === slot.source.id && e.source.revision === slot.source.revision && e.source.digest === slot.source.digest);
+    if (field?.status !== "comparable" || !field.range || !proof || check.requiredBounds.some((key) => field.range?.[key] === null)) {
+      return fail("rating_unresolved");
+    }
+    return { ...common, status: "reported_conditions_match" as const, native: item.selectedModel,
+      evidence: { range: field.range, basis: proof.basis, receiptId: reviewed.receiptId } };
+  });
+  const body = {
+    format: "mutiny-submittal-revision-comparison/v1" as const, private: true as const,
+    model: next.model, previous: old.submittal, current: next.submittal, scopeDigest: input.digest, asOf: next.asOf,
+    previousValidity: old.validity, currentValidity: next.validity, pageChanges, equipmentChanges, applicability,
+    limits: ["The page region names where to look for evidence. It does not interpret or authenticate the pixels.",
+      "A condition match compares reported measurements only. It does not certify the item, approve selection, or choose a replacement."],
+  };
+  return { ...body, receiptId: hash(body) };
+}
+export type SubmittalRevisionComparison = ReturnType<typeof compareSupplierSubmittalRevisions>;
