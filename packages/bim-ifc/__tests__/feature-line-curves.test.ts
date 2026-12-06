@@ -54,7 +54,7 @@ function reopened(model: ModelState) {
     });
   }
   expect(danglingReferences(file)).toEqual([]);
-  return { out, entity, points };
+  return { out, file, geo, entity, points };
 }
 
 beforeAll(() => installFirstPartyAddOns());
@@ -102,6 +102,21 @@ it("leaves unresolved authored elevations and collapsed lines without a false an
 it("reopens all eight Showcase curves in order without inventing editable civil models", () => {
   const showcase = createShowcaseDemoModel("native-showcase-feature-curves");
   const result = reopened(showcase);
+  const axisContexts = [...result.file.entities.values()].filter((row) =>
+    row.type === "IFCGEOMETRICREPRESENTATIONSUBCONTEXT" && row.args[0]?.kind === "string" && row.args[0].value === "Axis");
+  expect(axisContexts).toHaveLength(1);
+  const shapes = [...result.file.entities.values()].filter((row) =>
+    row.type === "IFCSHAPEREPRESENTATION" && row.args[1]?.kind === "string" && row.args[1].value === "Axis");
+  expect(shapes).toHaveLength(14);
+  expect(shapes.every((shape) => result.geo.entity(shape.args[0])?.id === axisContexts[0]?.id)).toBe(true);
+  const flex = [...result.file.entities.values()].filter((row) =>
+    row.type === "IFCDUCTSEGMENT" && row.args[8]?.kind === "enum" && row.args[8].value === "FLEXIBLESEGMENT");
+  expect(flex).toHaveLength(6);
+  for (const product of flex) {
+    const rep = result.geo.entity(product.args[6]);
+    const identifiers = list(rep?.args[2]).map((item) => result.geo.entity(item)?.args[1]);
+    expect(identifiers).toEqual([{ kind: "string", value: "Body" }, { kind: "string", value: "Axis" }]);
+  }
   const lines = Object.values(showcase.elements).filter((record) => String(record.kind) === "civil.feature_line");
   expect(lines).toHaveLength(8);
   for (const record of lines) {
