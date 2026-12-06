@@ -1,6 +1,6 @@
 'use client'
 
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type Ref } from 'react'
 import { Box, Download } from 'lucide-react'
 import { toast } from 'sonner'
 import {
@@ -10,7 +10,11 @@ import {
 } from '@permitzip/bim-kernel'
 import {
   exportTo,
+  type ExportArtifactRow,
   type ExportScope,
+  type MeshArtifactManifest,
+  type MeshExclusion,
+  type MeshIdSample,
 } from '@permitzip/bim-kernel/formats'
 import { Alert, AlertDescription, AlertTitle } from '../../ui/alert'
 import { Badge } from '../../ui/badge'
@@ -22,20 +26,44 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '.
 import { Spinner } from '../../ui/spinner'
 import { initPartGeometry } from '../../contracts/bim/part-geometry'
 
-type Export3dFormat = 'glb' | 'obj' | 'stl'
+type Export3dFormat = 'glb' | 'obj' | 'stl' | 'dwg' | 'dxf'
 type Export3dDetail = 'fine' | 'medium' | 'coarse'
 type Export3dUnit = 'm' | 'mm' | 'in' | 'ft'
 type Export3dUpAxis = 'y' | 'z'
-type ScopeChoice = 'selected' | 'model' | `level:${string}`
+type CadVersion = 'AC1015' | 'AC1018' | 'AC1024' | 'AC1032'
+type CadMode = '3d' | '2d'
+type ScopeChoice = 'selected' | 'model' | `level:${string}` | `view:${string}` | `sheet:${string}`
 
-interface LastExportSummary {
-  readonly fileName: string
-  readonly sizeBytes: number
-  readonly meshCount: number
-  readonly triangleCount: number
-  readonly warningCount: number
-  readonly skippedParts: readonly string[]
-  readonly warnings: readonly string[]
+const isCadFormat = (f: Export3dFormat): f is 'dwg' | 'dxf' => f === 'dwg' || f === 'dxf'
+
+interface ExportContext {
+  readonly model: ModelState
+  readonly key: string
+}
+
+type ExportReview =
+  | { readonly state: 'preparing'; readonly context: ExportContext }
+  | { readonly state: 'outdated'; readonly context: ExportContext }
+  | { readonly state: 'failed'; readonly context: ExportContext; readonly message: string }
+  | { readonly state: 'review'; readonly context: ExportContext; readonly row: ExportArtifactRow; readonly manifest: MeshArtifactManifest | null;
+      readonly scopeName: string; readonly blob: Blob | null }
+  | { readonly state: 'downloaded'; readonly context: ExportContext; readonly fileName: string }
+
+const sameContext = (a: ExportContext, b: ExportContext) => a.model === b.model && a.key === b.key
+const NO_GEOMETRY = 'No 3D geometry matched the selected scope. Select a placed part, wall, slab, or duct/pipe run, or export the entire model.'
+const EXCLUSION_LABELS: Record<MeshExclusion, string> = {
+  missing: 'Not found in this model',
+  planned: 'Planned, not placed',
+  'no-geometry': 'No 3D geometry',
+  'no-provider': 'No geometry provider',
+  'non-physical': 'Not a physical object',
+  'void-only': 'Void only',
+}
+const SOURCE_FRAMES: Record<MeshArtifactManifest['sourceFrame'], string> = {
+  model: 'Model coordinates',
+  'part-type-local': 'Part type local coordinates',
+  mixed: 'Model and part type local coordinates',
+  empty: 'No written geometry',
 }
 
 function formatBytes(bytes: number): string {
@@ -56,18 +84,85 @@ function safeStem(raw: string): string {
   )
 }
 
-function triggerDownload(bytes: Uint8Array, mime: string, fileName: string): void {
-  const copy = new Uint8Array(bytes.byteLength)
-  copy.set(bytes)
-  const blob = new Blob([copy], { type: mime })
+function triggerDownload(blob: Blob, fileName: string): void {
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
-  a.href = url
-  a.download = fileName
-  document.body.appendChild(a)
-  a.click()
-  a.remove()
-  window.setTimeout(() => URL.revokeObjectURL(url), 10_000)
+  try {
+    a.href = url
+    a.download = fileName
+    document.body.appendChild(a)
+    a.click()
+  } finally {
+    a.remove()
+    window.setTimeout(() => URL.revokeObjectURL(url), 10_000)
+  }
+}
+
+function MeshIds({ sample }: { readonly sample: MeshIdSample }) {
+  return <>
+    {sample.ids.length > 0 && <span className="block break-all text-muted-foreground">{sample.ids.join(', ')}</span>}
+    {sample.ids.length < sample.count && <span className="block text-muted-foreground">Showing {sample.ids.length} of {sample.count.toLocaleString()} IDs.</span>}
+  </>
+}
+
+function ArtifactReview({ row, manifest, scopeName, sectionRef }: Pick<Extract<ExportReview, { state: 'review' }>, 'row' | 'manifest' | 'scopeName'> & {
+  readonly sectionRef: Ref<HTMLElement>
+}) {
+  if (!manifest) {
+    const entities = row.counts.entities ?? 0
+    const layers = row.counts.layers ?? 0
+    return <section ref={sectionRef} aria-label="Prepared CAD export" className="flex min-w-0 flex-col gap-2 rounded-md border border-border px-3 py-2 text-sm">
+      <h3 className="font-medium">Review prepared CAD file</h3>
+      <div className="flex flex-wrap items-center gap-2">
+        <Badge variant="secondary">{row.fileName}</Badge>
+        <span>{formatBytes(row.byteLength)} · {entities.toLocaleString()} entities · {layers.toLocaleString()} layers</span>
+      </div>
+      <dl className="grid gap-1">
+        <div><dt className="inline font-medium">Scope </dt><dd className="inline">{scopeName} · working model revision {row.revision}</dd></div>
+        <div><dt className="inline font-medium">Format </dt><dd className="inline">{row.target.toUpperCase()} ({row.mediaType})</dd></div>
+      </dl>
+      {row.warnings.length > 0 && <div>
+        <strong>Writer notes ({row.warnings.length.toLocaleString()})</strong>
+        <ul>{row.warnings.slice(0, 3).map((text, i) => <li key={i} className="break-words text-muted-foreground">{text}</li>)}</ul>
+        {row.warnings.length > 3 && <p className="text-muted-foreground">Showing the first 3 notes.</p>}
+      </div>}
+      <p className="break-all text-xs text-muted-foreground">File digest {row.digest}</p>
+    </section>
+  }
+  const origin = manifest.originMm
+  const originLabel = origin ? `${manifest.centered ? 'Recentered' : 'Preserved'}. Export origin in source coordinates: (${origin.join(', ')}) mm.` : 'No origin was written.'
+  return <section ref={sectionRef} aria-label="Prepared 3D export" className="flex min-w-0 flex-col gap-2 rounded-md border border-border px-3 py-2 text-sm">
+    <h3 className="font-medium">Review prepared file</h3>
+    <div className="flex flex-wrap items-center gap-2">
+      <Badge variant="secondary">{row.fileName}</Badge>
+      <span>{formatBytes(row.byteLength)} · {(row.counts.triangles ?? 0).toLocaleString()} triangles</span>
+    </div>
+    <dl className="grid gap-1">
+      <div><dt className="inline font-medium">Scope </dt><dd className="inline">{scopeName} · working model revision {row.revision}</dd></div>
+      <div><dt className="inline font-medium">Coordinates </dt><dd className="inline">{manifest.unit}, {manifest.upAxis.toUpperCase()}-up, right handed · {SOURCE_FRAMES[manifest.sourceFrame]}. {originLabel}
+        {row.target === 'stl' ? ' STL does not store a unit label.' : ''}</dd></div>
+      <div><dt className="inline font-medium">Geometry detail </dt><dd className="inline">{manifest.detail}</dd></div>
+    </dl>
+    <div>
+      <strong>Included {manifest.included.count.toLocaleString()} {manifest.included.count === 1 ? 'object' : 'objects'}</strong>
+      <MeshIds sample={manifest.included} />
+    </div>
+    {manifest.excluded.length > 0 ? <div>
+      <strong>Not written in this scope</strong>
+      <ul className="grid gap-1">
+        {manifest.excluded.map((sample) => <li key={sample.reason}>
+          {EXCLUSION_LABELS[sample.reason]} ({sample.count.toLocaleString()})
+          <MeshIds sample={sample} />
+        </li>)}
+      </ul>
+    </div> : <p>No exclusions reported in this scope.</p>}
+    {row.warnings.length > 0 && <div>
+      <strong>Writer notes ({row.warnings.length.toLocaleString()})</strong>
+      <ul>{row.warnings.slice(0, 3).map((text, i) => <li key={i} className="break-words text-muted-foreground">{text}</li>)}</ul>
+      {row.warnings.length > 3 && <p className="text-muted-foreground">Showing the first 3 notes.</p>}
+    </div>}
+    <p className="break-all text-xs text-muted-foreground">File digest {row.digest}</p>
+  </section>
 }
 
 export function Export3dDialog({
@@ -88,31 +183,87 @@ export function Export3dDialog({
         .sort((a, b) => a.elevationMm - b.elevationMm),
     [model.elements],
   )
+  const views = useMemo(
+    () =>
+      elementsOfKind(model.elements, 'view')
+        .filter((v) => !('deleted' in v && v.deleted))
+        .sort((a, b) => a.name.localeCompare(b.name)),
+    [model.elements],
+  )
+  const sheets = useMemo(
+    () =>
+      elementsOfKind(model.elements, 'sheet')
+        .filter((s) => !('deleted' in s && s.deleted))
+        .sort((a, b) => a.number.localeCompare(b.number)),
+    [model.elements],
+  )
   const hasSelection = selectedIds.length > 0
   const [format, setFormat] = useState<Export3dFormat>('glb')
   const [scopeChoice, setScopeChoice] = useState<ScopeChoice>(hasSelection ? 'selected' : 'model')
   const [detail, setDetail] = useState<Export3dDetail>('fine')
   const [unit, setUnit] = useState<Export3dUnit>('in')
   const [upAxis, setUpAxis] = useState<Export3dUpAxis>('y')
+  const [cadVersion, setCadVersion] = useState<CadVersion>('AC1018')
+  const [cadMode, setCadMode] = useState<CadMode>('3d')
   const [centerAtOrigin, setCenterAtOrigin] = useState<boolean>(hasSelection && selectedIds.length === 1)
-  const [exporting, setExporting] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const [lastSummary, setLastSummary] = useState<LastExportSummary | null>(null)
+  const [result, setResult] = useState<ExportReview | null>(null)
+  const [downloadError, setDownloadError] = useState<string | null>(null)
+  const inputKey = JSON.stringify([model.modelId, model.revision, projectName, selectedIds, scopeChoice, format, detail, unit, upAxis, cadVersion, cadMode, centerAtOrigin])
+  const context: ExportContext = { model, key: inputKey }
+  const latest = useRef(context)
+  latest.current = context
+  const active = useRef<ExportContext | null>(null)
+  const downloadable = useRef<Extract<ExportReview, { state: 'review' }> | null>(null)
+  const reviewSection = useRef<HTMLElement | null>(null)
+  const current = result && sameContext(result.context, context) ? result : null
+  const preparing = current?.state === 'preparing'
+  const ready = current?.state === 'review' && current.blob !== null
+  const scopeProblem = scopeChoice === 'selected' && !hasSelection ? 'The selection is now empty. Pick another export scope.' :
+    scopeChoice.startsWith('level:') && !levels.some((level) => `level:${level.id}` === scopeChoice) ? 'That level is no longer available. Pick another export scope.' :
+    scopeChoice.startsWith('view:') && (!isCadFormat(format) || !views.some((v) => `view:${v.id}` === scopeChoice)) ? 'Pick DWG or DXF format (or another scope) to export a 2D view.' :
+    scopeChoice.startsWith('sheet:') && (!isCadFormat(format) || !sheets.some((s) => `sheet:${s.id}` === scopeChoice)) ? 'Pick DWG or DXF format (or another scope) to export a paper-space sheet.' : null
+  useEffect(() => {
+    const now = { model, key: inputKey }
+    if (active.current && !sameContext(active.current, now)) active.current = null
+    if (downloadable.current && !sameContext(downloadable.current.context, now)) downloadable.current = null
+    setResult((old) => {
+      if (!old || sameContext(old.context, now)) return old
+      return old.state === 'review' || old.state === 'preparing' || old.state === 'outdated' ? { state: 'outdated', context: now } : null
+    })
+    setDownloadError(null)
+  }, [model, inputKey])
+  useEffect(() => () => { active.current = null; downloadable.current = null }, [])
+  useEffect(() => {
+    if (current?.state === 'review') reviewSection.current?.scrollIntoView?.({ block: 'nearest' })
+  }, [current])
 
+  const resetReview = () => {
+    active.current = null
+    downloadable.current = null
+    setResult(null)
+    setDownloadError(null)
+  }
   const handleScopeChange = (next: ScopeChoice) => {
+    resetReview()
     setScopeChoice(next)
     setCenterAtOrigin(next === 'selected' && selectedIds.length === 1)
   }
 
-  const runExport = async () => {
-    setExporting(true)
-    setError(null)
+  const prepare = async () => {
+    if (active.current || scopeProblem) return
+    const request = context
+    active.current = request
+    downloadable.current = null
+    const isCurrent = () => active.current === request && sameContext(latest.current, request)
+    setResult({ state: 'preparing', context: request })
+    setDownloadError(null)
     try {
-      await initPartGeometry()
       let scope: ExportScope
+      let scopeName: string
       let stem = safeStem(projectName || model.modelId || 'building-model')
-      if (scopeChoice === 'selected' && selectedIds.length > 0) {
+      if (scopeChoice === 'selected') {
         scope = { kind: 'elements', ids: selectedIds.map((id) => asElementId(id)) }
+        scopeName = `Selected elements (${scope.ids.length.toLocaleString()})`
         if (selectedIds.length === 1) {
           const el = model.elements[selectedIds[0]!]
           if (el && el.kind === 'part' && el.mark.trim()) stem = safeStem(el.mark)
@@ -125,12 +276,31 @@ export function Export3dDialog({
         const levelId = scopeChoice.slice('level:'.length)
         const level = levels.find((l) => l.id === levelId)
         scope = { kind: 'level', levelId: asElementId(levelId) }
+        scopeName = `Level: ${level?.name ?? levelId} (${levelId})`
         stem = `${stem}-${safeStem(level?.name ?? levelId)}`
+      } else if (scopeChoice.startsWith('view:')) {
+        const viewId = scopeChoice.slice('view:'.length)
+        const view = views.find((v) => v.id === viewId)
+        scope = { kind: 'view', viewId: asElementId(viewId) }
+        scopeName = `2D View: ${view?.name ?? viewId}`
+        stem = `${stem}-${safeStem(view?.name ?? viewId)}`
+      } else if (scopeChoice.startsWith('sheet:')) {
+        const sheetId = scopeChoice.slice('sheet:'.length)
+        const sheet = sheets.find((s) => s.id === sheetId)
+        scope = { kind: 'sheet', sheetId: asElementId(sheetId) }
+        scopeName = `Sheet: ${sheet ? `${sheet.number} ${sheet.title}` : sheetId}`
+        stem = `${stem}-${safeStem(sheet?.number ?? sheetId)}`
       } else {
         scope = { kind: 'model' }
+        scopeName = 'Entire model'
       }
+      if (isCadFormat(format)) {
+        await import('@permitzip/bim-cad')
+      }
+      await initPartGeometry()
+      if (!isCurrent()) return
       const fileName = `${stem}.${format}`
-      const res = exportTo(format, {
+      const { bytes, row } = exportTo(format, {
         model,
         project: { id: model.modelId || 'model', name: projectName || model.modelId || 'Building Model' },
         timeStamp: new Date().toISOString(),
@@ -141,57 +311,71 @@ export function Export3dDialog({
           centerAtOrigin,
           ...(format !== 'glb' ? { unit } : {}),
           ...(format === 'obj' ? { upAxis } : {}),
+          ...(isCadFormat(format) ? { version: cadVersion, mode: cadMode } : {}),
         },
       })
-      const bytes = res.bytes
-      const counts = res.row.counts
-      const meshCount = counts.objects ?? 0
-      const triangleCount = counts.triangles ?? 0
-      const warningCount = res.row.warnings.length
-      const skippedParts: string[] = []
-      if ((counts.skipped_planned ?? 0) > 0) skippedParts.push(`${counts.skipped_planned} planned`)
-      if ((counts.skipped_no_geometry ?? 0) > 0) skippedParts.push(`${counts.skipped_no_geometry} no geometry`)
-      if ((counts.skipped_no_provider ?? 0) > 0) skippedParts.push(`${counts.skipped_no_provider} no provider`)
-      if (meshCount === 0 || triangleCount === 0) {
-        setError('No 3D geometry matched the selected scope. Select a placed part, wall, slab, or duct/pipe run, or export the entire model.')
-        return
+      const manifest = row.meshManifest ?? null
+      if (!isCadFormat(format) && !manifest) throw new Error('The writer did not return review evidence. No file was downloaded.')
+      // Blob snapshots the bytes now. Confirmation only sends this one cached file, never runs the writer again.
+      const hasContent = isCadFormat(format)
+        ? bytes.byteLength > 0 && (row.counts.entities ?? 0) > 0
+        : (manifest?.included.count ?? 0) > 0 && (row.counts.triangles ?? 0) > 0
+      const blob = hasContent ? new Blob([new Uint8Array(bytes)], { type: row.mediaType }) : null
+      if (isCurrent()) {
+        const review = { state: 'review', context: request, row, manifest, scopeName, blob } as const
+        downloadable.current = blob ? review : null
+        setResult(review)
       }
-      triggerDownload(bytes, res.row.mediaType, fileName)
-      setLastSummary({ fileName, sizeBytes: bytes.byteLength, meshCount, triangleCount, warningCount, skippedParts, warnings: res.row.warnings })
-      toast.success(`Exported ${fileName} (${triangleCount.toLocaleString()} triangles, ${formatBytes(bytes.byteLength)}).`)
     } catch (err) {
-      console.error('[Export3dDialog] 3D export failed', err)
-      const msg = err instanceof Error ? err.message : '3D export failed.'
-      setError(msg)
-      toast.error(msg)
+      if (isCurrent()) {
+        console.error('[Export3dDialog] 3D export failed', err)
+        const message = err instanceof Error ? err.message : '3D export failed.'
+        setResult({ state: 'failed', context: request, message })
+        toast.error(message)
+      }
     } finally {
-      setExporting(false)
+      if (active.current === request) active.current = null
+    }
+  }
+
+  const downloadPrepared = () => {
+    if (current?.state !== 'review' || !current.blob || downloadable.current !== current || !sameContext(latest.current, current.context)) return
+    downloadable.current = null
+    try {
+      triggerDownload(current.blob, current.row.fileName)
+      setResult({ state: 'downloaded', context: current.context, fileName: current.row.fileName })
+      toast.success(`Download started for ${current.row.fileName} (${formatBytes(current.row.byteLength)}).`)
+    } catch (err) {
+      if (sameContext(latest.current, current.context)) downloadable.current = current
+      setDownloadError(err instanceof Error ? err.message : 'The download failed. Try the prepared file again.')
     }
   }
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open) onClose() }}>
-      <DialogContent className="sm:max-w-lg">
+        <DialogContent className="max-h-[85vh] grid-cols-1 grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden sm:max-w-lg">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Box className="size-4 text-muted-foreground" />
-            Export 3D Model / Object
+            Export 3D Model / AutoCAD DWG
           </DialogTitle>
           <DialogDescription>
-            Export high-detail 3D meshes with materials and solid geometry for SketchUp, Blender, Rhino, or CAD software.
+            Export the building model, a level, selected objects, or a 2D view/sheet to AutoCAD DWG/DXF or 3D mesh (GLB, OBJ, STL).
           </DialogDescription>
         </DialogHeader>
 
-        <div className="grid gap-4 py-2">
+        <div className="grid min-h-0 min-w-0 grid-cols-1 gap-4 overflow-y-auto py-2">
           <div className="grid gap-2">
             <Label htmlFor="export-3d-format">Format</Label>
-            <Select value={format} onValueChange={(v) => setFormat(v as Export3dFormat)}>
-              <SelectTrigger id="export-3d-format" data-testid="export-3d-format">
+            <Select value={format} onValueChange={(v) => { resetReview(); const next = v as Export3dFormat; setFormat(next); if (!isCadFormat(next) && (scopeChoice.startsWith('view:') || scopeChoice.startsWith('sheet:'))) setScopeChoice('model') }}>
+              <SelectTrigger id="export-3d-format" className="w-full min-w-0" data-testid="export-3d-format">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="glb">GLB — glTF 2.0 Binary (Recommended: SketchUp, Blender, Rhino, PBR materials)</SelectItem>
-                <SelectItem value="obj">OBJ — Wavefront OBJ (CAD, SketchUp, Rhino, custom units)</SelectItem>
+                <SelectItem value="dwg">DWG — AutoCAD Binary Drawing (3D model, 2D plan/section, or sheet)</SelectItem>
+                <SelectItem value="dxf">DXF — AutoCAD Drawing Exchange (universal CAD interoperability)</SelectItem>
+                <SelectItem value="glb">GLB — glTF 2.0 Binary (SketchUp, Blender, Rhino, PBR materials)</SelectItem>
+                <SelectItem value="obj">OBJ — Wavefront OBJ (SketchUp, Rhino, custom units)</SelectItem>
                 <SelectItem value="stl">STL — Binary STL (3D printing, mesh CAD)</SelectItem>
               </SelectContent>
             </Select>
@@ -204,7 +388,7 @@ export function Export3dDialog({
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                {hasSelection && (
+                {(hasSelection || scopeChoice === 'selected') && (
                   <SelectItem value="selected">
                     Selected elements ({selectedIds.length})
                   </SelectItem>
@@ -215,14 +399,56 @@ export function Export3dDialog({
                     Level: {l.name}
                   </SelectItem>
                 ))}
+                {isCadFormat(format) && views.map((v) => (
+                  <SelectItem key={v.id} value={`view:${v.id}`}>
+                    2D View: {v.name}
+                  </SelectItem>
+                ))}
+                {isCadFormat(format) && sheets.map((s) => (
+                  <SelectItem key={s.id} value={`sheet:${s.id}`}>
+                    Sheet: {s.number} — {s.title}
+                  </SelectItem>
+                ))}
               </SelectContent>
             </Select>
           </div>
 
+          {isCadFormat(format) && (
+            <div className="grid grid-cols-2 gap-3">
+              <div className="grid gap-2">
+                <Label htmlFor="export-cad-version">AutoCAD release</Label>
+                <Select value={cadVersion} onValueChange={(v) => { resetReview(); setCadVersion(v as CadVersion) }}>
+                  <SelectTrigger id="export-cad-version" data-testid="export-cad-version">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="AC1018">AutoCAD 2004 (AC1018 · broadest compatibility)</SelectItem>
+                    <SelectItem value="AC1032">AutoCAD 2018 (AC1032)</SelectItem>
+                    <SelectItem value="AC1015">AutoCAD 2000 (AC1015)</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              {!scopeChoice.startsWith('view:') && !scopeChoice.startsWith('sheet:') && (
+                <div className="grid gap-2">
+                  <Label htmlFor="export-cad-mode">CAD geometry</Label>
+                  <Select value={cadMode} onValueChange={(v) => { resetReview(); setCadMode(v as CadMode) }}>
+                    <SelectTrigger id="export-cad-mode" data-testid="export-cad-mode">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="3d">3D geometry (AIA discipline layers)</SelectItem>
+                      <SelectItem value="2d">2D flat XY projection</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+              )}
+            </div>
+          )}
+
           <div className="grid grid-cols-2 gap-3">
             <div className="grid gap-2">
               <Label htmlFor="export-3d-detail">Geometry detail</Label>
-              <Select value={detail} onValueChange={(v) => setDetail(v as Export3dDetail)}>
+              <Select value={detail} onValueChange={(v) => { resetReview(); setDetail(v as Export3dDetail) }}>
                 <SelectTrigger id="export-3d-detail" data-testid="export-3d-detail">
                   <SelectValue />
                 </SelectTrigger>
@@ -244,7 +470,7 @@ export function Export3dDialog({
             ) : (
               <div className="grid gap-2">
                 <Label htmlFor="export-3d-unit">Unit</Label>
-                <Select value={unit} onValueChange={(v) => setUnit(v as Export3dUnit)}>
+                <Select value={unit} onValueChange={(v) => { resetReview(); setUnit(v as Export3dUnit) }}>
                   <SelectTrigger id="export-3d-unit" data-testid="export-3d-unit">
                     <SelectValue />
                   </SelectTrigger>
@@ -262,7 +488,7 @@ export function Export3dDialog({
           {format === 'obj' && (
             <div className="grid gap-2">
               <Label htmlFor="export-3d-up">Up axis</Label>
-              <Select value={upAxis} onValueChange={(v) => setUpAxis(v as Export3dUpAxis)}>
+              <Select value={upAxis} onValueChange={(v) => { resetReview(); setUpAxis(v as Export3dUpAxis) }}>
                 <SelectTrigger id="export-3d-up">
                   <SelectValue />
                 </SelectTrigger>
@@ -278,7 +504,7 @@ export function Export3dDialog({
             <Checkbox
               id="export-3d-center"
               checked={centerAtOrigin}
-              onCheckedChange={(checked) => setCenterAtOrigin(checked === true)}
+              onCheckedChange={(checked) => { resetReview(); setCenterAtOrigin(checked === true) }}
             />
             <div className="grid gap-0.5 leading-snug">
               <Label htmlFor="export-3d-center" className="cursor-pointer font-normal">
@@ -290,52 +516,32 @@ export function Export3dDialog({
             </div>
           </div>
 
-          {error && (
+          {(scopeProblem || downloadError || current?.state === 'failed' || (current?.state === 'review' && current.blob === null)) && (
             <Alert variant="destructive">
               <AlertTitle>Export failed</AlertTitle>
-              <AlertDescription>{error}</AlertDescription>
+              <AlertDescription>{scopeProblem ?? downloadError ?? (current?.state === 'failed' ? current.message : NO_GEOMETRY)}</AlertDescription>
             </Alert>
           )}
 
-          {lastSummary && (
-            <div className="flex flex-col gap-1.5 rounded-md border border-border bg-muted/40 px-3 py-2 text-xs">
-              <div className="flex flex-wrap items-center gap-2">
-                <Badge variant="secondary">{lastSummary.fileName}</Badge>
-                <span className="text-muted-foreground">
-                  {lastSummary.meshCount} {lastSummary.meshCount === 1 ? 'object' : 'objects'} · {lastSummary.triangleCount.toLocaleString()} triangles · {formatBytes(lastSummary.sizeBytes)}
-                </span>
-              </div>
-              {lastSummary.skippedParts.length > 0 && (
-                <span className="text-muted-foreground">
-                  Skipped: {lastSummary.skippedParts.join(', ')}
-                </span>
-              )}
-              {lastSummary.warnings.length > 0 && (
-                <span className="text-muted-foreground">
-                  {lastSummary.warnings[0]}
-                </span>
-              )}
-            </div>
-          )}
+          {current?.state === 'review' && <ArtifactReview row={current.row} manifest={current.manifest} scopeName={current.scopeName} sectionRef={reviewSection} />}
+          {current?.state === 'outdated' && <p role="status" className="text-sm">The model or selection changed. Prepare another export preview.</p>}
+          {current?.state === 'downloaded' && <p role="status" className="text-sm">Download started for {current.fileName}.</p>}
         </div>
 
         <DialogFooter>
-          <Button type="button" variant="outline" onClick={onClose} disabled={exporting}>
+          <Button type="button" variant="outline" onClick={onClose}>
             Close
           </Button>
-          <Button type="button" onClick={() => void runExport()} disabled={exporting} data-testid="export-3d-download">
-            {exporting ? (
+          {ready ? <Button type="button" onClick={downloadPrepared} data-testid="export-3d-download">
+            <Download className="mr-2 size-4" />Confirm and download {format.toUpperCase()}
+          </Button> : <Button type="button" onClick={() => void prepare()} disabled={preparing || Boolean(scopeProblem)} data-testid="export-3d-prepare">
+            {preparing ? (
               <>
-                <Spinner className="mr-2 size-4" />
-                Exporting…
+                <Spinner className="mr-2 size-4" aria-hidden="true" />
+                Preparing file…
               </>
-            ) : (
-              <>
-                <Download className="mr-2 size-4" />
-                Download {format.toUpperCase()}
-              </>
-            )}
-          </Button>
+            ) : 'Prepare export preview'}
+          </Button>}
         </DialogFooter>
       </DialogContent>
     </Dialog>

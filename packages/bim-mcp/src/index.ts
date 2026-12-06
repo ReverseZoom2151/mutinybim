@@ -16,7 +16,6 @@ export { registerBimScriptTools, approvalIo, SEALED_MACHINE_WORDS, type ScriptTo
 export { renderScriptRequests } from "./scripts/render-images";
 export {
   exportScriptRequests,
-  localScriptFileExporter,
   type ExportArtifactToPersist,
   type ExportScriptRequestsOptions,
   type PersistedExportLocation,
@@ -56,9 +55,29 @@ export {
   type KeptPreview,
   type KeptScript,
   type KeptValues,
+  type ReplacementResult,
   type ScriptPreviewStore,
   type ScriptReplacement,
 } from "./scripts/previews";
+export {
+  DEFAULT_EXCERPT_RADIUS,
+  DEFAULT_GREP_CONTEXT,
+  MAX_GREP_CONTEXT,
+  MAX_GREP_MATCHES,
+  MAX_GREP_PATTERN_CHARS,
+  MAX_SLICE_LINES,
+  buildLineExcerpt,
+  buildReplaceFailedExcerpt,
+  extractErrorLineNumber,
+  formatNumberedLines,
+  grepScriptSource,
+  isSafeRegexPattern,
+  sliceScriptSource,
+  type ScriptGrepHunk,
+  type ScriptGrepResult,
+  type ScriptSourceRange,
+  type ScriptSourceSlice,
+} from "./scripts/source-inspect";
 export { editsChange, outputHash, partTypesChange, type ScriptChangeReport } from "./scripts/change-summary";
 export { classMembers, registerBimNetworkReadTools, registerBimSummaryReadTools } from "./reads/tools";
 export { chainOf, notPlacedYet, questionsList, withDesignFacts } from "./reads/design-reads";
