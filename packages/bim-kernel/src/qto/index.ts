@@ -19,4 +19,5 @@ export * from "../cost/sources";
 export * from "../cost/price";
 export * from "../cost/reconciliation";
 export * from "../cost/integrity";
+export { prepareCurrencyEvidence, reopenCurrencyEvidence, type CurrencyEvidenceReceipt } from "../cost/currency-evidence";
 export * from "../schedules/templates/takeoff";
