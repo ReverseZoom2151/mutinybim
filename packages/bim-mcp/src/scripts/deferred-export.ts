@@ -28,6 +28,8 @@ export function scriptExportManifest(
         ...(r.centerAtOrigin === undefined ? {} : { center_at_origin: r.centerAtOrigin }),
         ...(r.unit === undefined ? {} : { unit: r.unit }),
         ...(r.upAxis === undefined ? {} : { up_axis: r.upAxis }),
+        ...(r.version === undefined ? {} : { version: r.version }),
+        ...(r.mode === undefined ? {} : { mode: r.mode }),
       },
     })),
   };
@@ -38,8 +40,10 @@ export function describeScriptExports(requests: readonly ScriptExportRequest[]):
   return requests.map((r) => {
     const scope = r.scope.kind === "model" ? "whole model"
       : r.scope.kind === "level" ? `level ${r.scope.levelId}`
+      : r.scope.kind === "view" ? `view ${r.scope.viewId}`
+      : r.scope.kind === "sheet" ? `sheet ${r.scope.sheetId}`
       : `${r.scope.ids.length} named element(s)`;
-    const settings = [r.detail, r.unit, r.upAxis && `${r.upAxis}-up`, r.centerAtOrigin !== undefined && (r.centerAtOrigin ? "centred" : "not centred")].filter(Boolean);
+    const settings = [r.detail, r.unit, r.upAxis && `${r.upAxis}-up`, r.version, r.mode, r.centerAtOrigin !== undefined && (r.centerAtOrigin ? "centred" : "not centred")].filter(Boolean);
     return `Export ${JSON.stringify(r.label)} as ${r.target} (${[scope, ...settings].join(", ")})${r.fileName ? ` to ${JSON.stringify(r.fileName)}` : ""}.`;
   });
 }

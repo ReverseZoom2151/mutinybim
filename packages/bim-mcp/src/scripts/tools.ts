@@ -53,6 +53,7 @@ import { confirmedExportModel, describeScriptExports, exportedFileFields, export
 import { PROJECT_SCHEMAS, type CoreSchemas } from "../schemas";
 import { editsChange, outputHash, partTypesChange, type ScriptChangeRefusal, type ScriptChangeReport, type ScriptEditChangeReport } from "./change-summary";
 import { KEPT_SCRIPT_KEEP_MS, SCRIPT_EXPIRED_WORDS, applyReplacements, keepScript, notePreview, previewOf, readKeptScript, type KeptPreview, type KeptScript, type ScriptPreviewStore } from "./previews";
+import { buildLineExcerpt, buildReplaceFailedExcerpt, extractErrorLineNumber, grepScriptSource, sliceScriptSource, type ScriptSourceRange } from "./source-inspect";
 import { SCRIPT_APPLY_TOOL, SCRIPT_SAVE_PART_TYPE_TOOL, scriptRunAllowed } from "./tier";
 
 /** The script tools' host (kept under its first name for the hosts that already build one). */
@@ -123,7 +124,7 @@ const SEED_PREFIX = "sha256:";
 
 const MODEL_ID = z.string().min(1).max(200);
 const area = { level: z.string().min(1).max(40).optional(), zone: z.string().min(1).max(40).optional() };
-const readsArg = z.record(z.string(), z.unknown()).describe('{levels?, kinds?, ids?: [..] | "selection", partTypes?}');
+const readsArg = z.record(z.string(), z.unknown());
 const replaceArg = z.array(z.object({ old: z.string().min(1).max(20_000), new: z.string().max(50_000), all: z.boolean().optional() })).min(1).max(40);
 const scriptArg = z
   .union([
@@ -131,8 +132,8 @@ const scriptArg = z
     z.object({ key: z.string().min(1).max(120), version: z.string().min(1).max(40) }),
     z.object({ id: z.string().min(1).max(80), replace: replaceArg.optional(), reads: readsArg.optional() }),
   ])
-  .describe("{source, reads} you wrote (send it once); a saved {key, version}; or {id}: the script_id an answer gave, with replace: [{old, new}] to change it.");
-const valuesArg = z.record(z.string(), z.union([z.string().max(400), z.number(), z.boolean()])).optional().describe("SI values (metres).");
+  .describe("{source, reads?} once, saved {key, version}, or {id, replace?: [{old, new}]}");
+const valuesArg = z.record(z.string(), z.union([z.string().max(400), z.number(), z.boolean()])).optional().describe("SI values (m).");
 const selectionArg = z.array(z.string().min(1).max(200)).max(5000).optional();
 const hashArg = z.string().regex(/^sha256:[a-f0-9]{64}$/);
 
@@ -150,10 +151,14 @@ interface ResolvedScript {
   readonly from: "inline" | "saved" | "kept" | "changed";
 }
 
-type Resolved = { readonly ok: true; readonly script: ResolvedScript } | { readonly ok: false; readonly message: string; readonly scriptId?: string };
+type Resolved = { readonly ok: true; readonly script: ResolvedScript } | { readonly ok: false; readonly message: string; readonly scriptId?: string; readonly excerpt?: string };
 
 const FIX_WITH = "To fix it send script: { id: <script_id>, replace: [{ old, new }] } with only the text that changes, not the whole script.";
 const NO_KEPT_SCRIPTS = "This server keeps no scripts between calls, so it has no script ids: send the whole script as { source, reads }.";
+
+function inspectHint(scriptId: string): string {
+  return `Inspect the kept script with bim_script_reference({ script_id: "${scriptId}", lines: { start, end } }) or bim_script_reference({ script_id: "${scriptId}", grep: "<pattern>" }), then patch with script: { id: "${scriptId}", replace: [{ old, new }] }.`;
+}
 
 function clip(text: string, max = MAX_MESSAGE_CHARS): string {
   return text.length <= max ? text : `${text.slice(0, max)}… (${text.length - max} more characters cut)`;
@@ -227,7 +232,7 @@ export function declaredReadsProblem(source: string): string | null {
 
 type ScriptText =
   | { readonly ok: true; readonly source: string; readonly reads: ScriptReads | null; readonly readsProblem: string | null; readonly base: KeptScript | null; readonly changed: boolean }
-  | { readonly ok: false; readonly message: string; readonly scriptId?: string };
+  | { readonly ok: false; readonly message: string; readonly scriptId?: string; readonly excerpt?: string };
 
 /** The text and reads of a script sent inline or named by id (with its replacements made). */
 async function scriptText(store: ScriptPreviewStore | null, ownerId: string, arg: Exclude<ScriptArg, { key: string }>, now: number): Promise<ScriptText> {
@@ -245,7 +250,12 @@ async function scriptText(store: ScriptPreviewStore | null, ownerId: string, arg
   if (!base) return { ok: false, message: SCRIPT_EXPIRED_WORDS };
   if (!arg.replace && arg.reads === undefined) return { ok: true, source: base.source, reads: base.reads, readsProblem: null, base, changed: false };
   const replaced = arg.replace ? applyReplacements(base.source, arg.replace) : { ok: true as const, source: base.source };
-  if (!replaced.ok) return { ok: false, message: replaced.message, scriptId: base.id };
+  if (!replaced.ok) {
+    const excerpt = replaced.failedOld
+      ? buildReplaceFailedExcerpt(replaced.sourceAfterPrior ?? base.source, replaced.failedOld, replaced.matchedLines)
+      : undefined;
+    return { ok: false, message: replaced.message, scriptId: base.id, ...(excerpt ? { excerpt } : {}) };
+  }
   if (arg.reads !== undefined) {
     const reads = scriptReadsSchema.safeParse(arg.reads);
     return { ok: true, source: replaced.source, reads: reads.success ? reads.data : null, readsProblem: reads.success ? null : readsProblemWords(arg.reads, reads.error.issues), base, changed: true };
@@ -299,13 +309,25 @@ async function resolveScript(helpers: ScriptToolHost, extra: unknown, lib: Scrip
   // Kept before it is checked, so a script that can't run yet is fixed by id, not sent again.
   const kept = !text.changed && text.base ? text.base : await keepQuietly(store, lib.callerId, text.source, text.reads, now);
   const issues = checkScriptSource(text.source);
-  if (issues.length > 0) return { ok: false, message: `The script can't run: it ${issues.join(" It ")}`, ...(kept ? { scriptId: kept.id } : {}) };
+  if (issues.length > 0) {
+    const message = `The script can't run: it ${issues.join(" It ")}`;
+    const errLine = extractErrorLineNumber(message);
+    const excerpt = errLine !== null ? buildLineExcerpt(text.source, errLine) : null;
+    return { ok: false, message, ...(kept ? { scriptId: kept.id } : {}), ...(excerpt ? { excerpt } : {}) };
+  }
   return { ok: true, script: { source: text.source, reads: text.reads, seed: inlineSeed(text.source, text.reads), saved: null, kept, from: "source" in arg ? "inline" : text.changed ? "changed" : "kept" } };
 }
 
 /** What a failed resolve answers: the words, and the script's id when it was kept (so the fix is a replacement). */
 function unresolved(resolved: Extract<Resolved, { ok: false }>): ToolResult {
-  return json({ status: "refused", message: resolved.message, ...idPart(resolved.scriptId, true), nothing_changed: true });
+  return json({
+    status: "refused",
+    message: resolved.message,
+    ...(resolved.excerpt ? { excerpt: resolved.excerpt } : {}),
+    ...idPart(resolved.scriptId, true),
+    ...(resolved.excerpt && resolved.scriptId ? { fix_hint: inspectHint(resolved.scriptId) } : {}),
+    nothing_changed: true,
+  });
 }
 
 type RunValues = Record<string, string | number | boolean>;
@@ -633,19 +655,30 @@ function blockingDecisionFields(message: string, head?: ModelState, includePriva
     : {};
 }
 
-function stoppedBody(stopped: Extract<ScriptRunResult, { ok: false }>, repeated: boolean, scriptId?: string, head?: ModelState, includePrivateNotes = false) {
+function stoppedBody(
+  stopped: Extract<ScriptRunResult, { ok: false }>,
+  repeated: boolean,
+  scriptId?: string,
+  head?: ModelState,
+  includePrivateNotes = false,
+  source?: string,
+) {
   const cap = stopped.code.startsWith("cap_");
   const machine = stopped.code === "runner_error";
   const words = runFailureWords(stopped, RUNNER_CONTRACT);
+  const errLine = !machine && source ? (extractErrorLineNumber(words) ?? extractErrorLineNumber(stopped.message)) : null;
+  const excerpt = errLine !== null && source ? buildLineExcerpt(source, errLine) : null;
   return {
     status: "stopped",
     code: stopped.code,
     message: clip(words),
+    ...(excerpt ? { excerpt } : {}),
     ...(stopped.code === "step_refused" ? { kernel_code: stopped.kernel_code, element_ids: stopped.element_ids } : {}),
     ...blockingDecisionFields(words, head, includePrivateNotes),
     ...(cap ? { retry: "Change the script or its values first; this exact run will stop the same way and is not run again in this thread." } : {}),
     ...(repeated ? { not_run: true } : {}),
     ...(scriptId && machine ? { script_id: scriptId, retry_with: `script: { id: "${scriptId}" }` } : idPart(scriptId, true)),
+    ...(!machine && scriptId && excerpt ? { fix_hint: inspectHint(scriptId) } : {}),
     nothing_changed: true,
   };
 }
@@ -782,22 +815,24 @@ const SENDING_SCRIPTS = {
     "script: { id }: a script this server already has, by the script_id an answer gave.",
     "script: { id, replace: [{ old, new }] }: that script with exact text replaced. old must be in the script exactly once (all: true changes every place). The answer carries the changed script's own script_id.",
     "script: { key, version }: a script saved in the library.",
+    'Inspect kept or saved script source: bim_script_reference({ script_id, lines: { start, end } | grep, context }) (<=120 lines/read) or library: "read" with key.',
   ],
   example: [
     'bim_check_output({ script: { source: "<the whole script>", reads: { levels: true } } }) → { status: "ok", script_id: "scr_1a2b…" }',
-    'bim_run_script({ model_id, script: { id: "scr_1a2b…" } }) → { status: "stopped", message: "The script stopped: Line 9: Step 1 (create_level) was refused: …", script_id: "scr_1a2b…" }',
+    'bim_run_script({ model_id, script: { id: "scr_1a2b…" } }) → { status: "stopped", message: "The script stopped: Line 9: Step 1 (create_level) was refused: …", script_id: "scr_1a2b…", excerpt: "…" }',
+    'bim_script_reference({ script_id: "scr_1a2b…", grep: "elevationMm", context: 2 }) → numbered matches around the line to patch',
     'bim_run_script({ model_id, script: { id: "scr_1a2b…", replace: [{ old: "elevationMm: 400 ", new: "elevationMm: 4000 " }] } }) → { status: "previewed", script_id: "scr_9f8e…", apply_with: { tool: "bim_apply_output", args: { model_id, base_revision, script: { id: "scr_9f8e…" }, output_hash, label, steps, changes, approval } } }',
     'bim_apply_output(apply_with.args, unchanged) → the person approves → { status: "saved" }',
   ],
   rules: [
     `An id is yours alone and lasts ${KEPT_HOURS} hours. After that the answer is "That preview has expired": send the script again.`,
     "Landing by id runs the script with exactly what its preview ran with (model, level or zone, values, selection). To change any of them, preview again.",
-    "A replacement whose old text isn't in the script, or is there more than once, changes nothing and says which one.",
-    "After an error change only what the message names: one or two replacements, never the whole script again.",
+    "A replacement whose old text isn't in the script, or is there more than once, changes nothing and says which one (with a numbered excerpt).",
+    "After an error change only what the message/excerpt names: inspect with bim_script_reference({ script_id, lines | grep }) if needed, then send one or two replacements — never the whole script again.",
   ],
 } as const;
 
-const SENDING_WORDS = ["script id", "script_id", "replace", "replacement", "patch", "resend", "send a script", "sending", "fix a script", "apply by id"];
+const SENDING_WORDS = ["script id", "script_id", "replace", "replacement", "patch", "resend", "send a script", "sending", "fix a script", "apply by id", "inspect script", "read script", "script lines", "script grep"];
 
 /** One function, recipe or tool topic by its exact name (any case), whole; null when there is none. */
 function referenceTopic(name: string) {
@@ -832,30 +867,25 @@ function searchHits(query: string) {
 
 /** The index an agent reads once per thread: short, with where each longer answer is. `keepsScripts`: this host names scripts by id. */
 const referenceIndex = (keepsScripts: boolean) => ({
-  start_here: 'Read this once. Start from bim_script_reference({ example: "<name>" }).',
+  start_here: 'bim_script_reference({ example: "<name>" })',
   examples: KIT_EXAMPLES.map((x) => ({ name: x.name, title: x.title })),
-  workflow: "Find a recipe → write → bim_check_output → bim_run_script (preview only) → show the preview → send apply_with unchanged for approval.",
+  workflow: "recipe → write → bim_check_output → bim_run_script → preview → bim_apply_output(apply_with).",
   ...(keepsScripts
-    ? { send_once: `Send a script's text once. Every answer about it carries script_id: next send script: { id }, and to fix an error script: { id, replace: [{ old: "<exact text>", new: "<fixed text>" }] }. apply_with.args already names the id. Worked example: bim_script_reference({ topic: "${SENDING_SCRIPTS.name}" }).` }
+    ? { send_once: `Send source once; reuse script_id as script: { id } or { id, replace: [{ old, new }] }. Topic: "${SENDING_SCRIPTS.name}".` }
     : {}),
-  read_more: "search: two full matches plus names. topic: exact function or recipe with example. command: ctx.edit fields. example: full script.",
-  prefer: "Use one script per layout: one preview, one approval, one Undo.",
-  module: 'import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script"; export default defineScript({ kind: "part" | "layout" | "route", reads, parameters, run(ctx, values) { ... } }). Import nothing else; no fetch, files, timers, Date or Math.random.',
+  read_more: "search | topic | command | example",
+  module: 'import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, cost, schedule, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script"; export default defineScript({ kind: "part"|"layout"|"route", reads, parameters, run(ctx, values) {} }). No other imports/IO.',
   kit: kitByNamespace(),
-  /** The jobs an engineer names, each with a worked example: read one with topic (topic: "Schedules") for its steps and script. */
   tasks: Object.fromEntries([...KIT_RECIPES, connectorEndTypesRecipe()].map((r) => [r.task, r.name])),
   rules: {
-    levels: "Level args are level ids (`building.level`, `ctx.model.levels()`, `reads.levels: true`). Kit helpers also accept a unique level name; raw `ctx.edit` takes ids only.",
-    parts: 'Part scripts (`kind: "part"`) build part types: `parts.part` → bodies → `connector` → `ctx.parts.define(typeId, builder.build())`. End types: `bim_script_reference({ topic: "Connector end types" })`. Example: `topic: "PartBuilder.connector"`.',
-    part_types_in_layouts: 'Layout/route scripts list type ids in `reads.partTypes` ("acme.rtu.*" globs work) and place via `equipment.place`; never call `ctx.parts.define`.',
-    reads: 'Declare what calls read (`wall` for `building.spaceInWalls`; `run_segment`/`run_fitting`/`mep_system` when editing connected equipment). `bim_check_output` flags missing reads.',
-    provenance: 'Under `strictProvenance`, mutating scripts record `ctx.note({ publicNote, privateNote? })` or `ctx.decisions.record`. On `blocking_decisions`, confirm before `ctx.decisions.supersede`. Topic: "Provenance, locked decisions and detail staleness".',
-    see_values: "`ctx.report(label, value)` returns values in `bim_run_script` (50 reports, 16 KB/run); read-only scripts still run. Don't throw to inspect values.",
-    units: '`units.*` returns measures for kit helpers; raw `ctx.edit` takes plain mm (`units.in_(len, "mm")`).',
-    await: "Await every async call and return from `run()` when done.",
+    levels: "Use level IDs (`building.level`, `ctx.model.levels()`, `reads.levels: true`).",
+    parts: 'Part scripts: `parts.part` → bodies → `connector` → `ctx.parts.define`. Layout scripts use `reads.partTypes` + `equipment.place`.',
+    reads: 'Declare reads (`wall` for `spaceInWalls`; `run_segment`/`run_fitting`/`mep_system` for routes).',
+    provenance: '`strictProvenance`: pass `ctx.note`/`ctx.decisions.record`; clear `blocking_decisions` via `ctx.decisions.supersede`.',
+    see_values: "Use `ctx.report(label, value)` (50 reports, 16 KB/run); await async calls.",
+    units: 'Kit takes `units.*`; raw `ctx.edit` takes mm.',
   },
-  limits: "one result ≤ 500 steps (one undo step); 1 GB memory, 30 s, 2 MB output; a run that hits a cap is not run again unchanged.",
-  outside_clients: "Agents outside this server may run the open-source kit themselves and send its output to bim_apply_output ({ output, provenance }); the kernel re-checks every step and a person still approves.",
+  limits: "500 steps (one Undo), 1 GB, 30 s, 2 MB. External output accepted by bim_apply_output.",
 });
 
 /** How a gated tool reaches the person through the client (MCP elicitation), when the client can. */
@@ -899,7 +929,7 @@ export function registerBimScriptTools(server: McpServer, helpers: ScriptToolHel
       title: "Script kit reference",
       annotations: READ_ONLY_TOOL,
       description:
-        'Start here before writing a MutinyBIM script; read the index once per thread. No arguments: whether scripts can run here, the example scripts, the workflow, the kit\'s functions by name. search: a topic ("rooftop unit", "drain slope", "sheet per level"). topic: one function or recipe by name, whole. example: one whole example script ("rooftop-unit", "small-office", "plumbing-riser", "electrical-room"). command: one ctx.edit command\'s fields. library: list or read saved scripts.',
+        'Start here before writing a script (read index once). No args: examples, workflow, kit index. search/topic/example/command: reference lookup. library: list/read saved scripts. script_id (or library:"read") + lines/grep/context: inspect lines (<=120) or search.',
       inputSchema: {
         example: z.string().min(1).max(80).optional(),
         search: z.string().min(1).max(200).optional(),
@@ -908,10 +938,23 @@ export function registerBimScriptTools(server: McpServer, helpers: ScriptToolHel
         library: z.enum(["list", "read"]).optional(),
         key: z.string().max(120).optional(),
         version: z.string().max(40).optional(),
+        script_id: z.string().min(1).max(120).optional(),
+        lines: z.object({ start: z.number().int().min(1), end: z.number().int().min(1).optional() }).optional(),
+        grep: z.string().min(1).max(200).optional(),
+        context: z.number().int().min(0).max(5).optional(),
       },
     },
     async (args, extra) => {
       try {
+        if (args.script_id && args.library) {
+          return failure("Pass either script_id or library, not both.");
+        }
+        if (args.lines && args.lines.end !== undefined && args.lines.end < args.lines.start) {
+          return failure("lines.end must be greater than or equal to lines.start.");
+        }
+        if (args.script_id) {
+          return await keptScriptInspectAnswer(helpers, extra, args.script_id, { lines: args.lines, grep: args.grep, context: args.context });
+        }
         if (args.example) {
           const x = kitExample(args.example);
           if (!x) {
@@ -977,7 +1020,12 @@ export function registerBimScriptTools(server: McpServer, helpers: ScriptToolHel
           const hits = searchHits(args.search);
           return json({ search: args.search, hits, ...(hits.length === 0 ? { message: "Nothing on that topic. Try a shorter word (wall, run, part, sheet) or ask for the index (no arguments)." } : {}) });
         }
-        if (args.library) return await libraryAnswer(helpers, extra, args.library, args.key, args.version);
+        if (args.library) {
+          return await libraryAnswer(helpers, extra, args.library, args.key, args.version, { lines: args.lines, grep: args.grep, context: args.context });
+        }
+        if (args.lines !== undefined || args.grep !== undefined || args.context !== undefined) {
+          return failure('Pass script_id or library: "read" (with key) when using lines, grep, or context.');
+        }
         const blocked = await machineWords(helpers, extra);
         return json({ script_machine: blocked ? { ready: false, message: blocked } : { ready: true }, ...referenceIndex(helpers.previews !== undefined) });
       } catch (err) {
@@ -1006,12 +1054,24 @@ export function registerBimScriptTools(server: McpServer, helpers: ScriptToolHel
           const now = nowMs(helpers);
           const ownerId = store ? (await helpers.library(extra)).callerId : "";
           const text = await scriptText(store, ownerId, args.script, now);
-          if (!text.ok) return json({ status: "has_issues", message: text.message, ...idPart(text.scriptId, true) });
+          if (!text.ok) {
+            return json({
+              status: "has_issues",
+              message: text.message,
+              ...(text.excerpt ? { excerpt: text.excerpt } : {}),
+              ...idPart(text.scriptId, true),
+              ...(text.excerpt && text.scriptId ? { fix_hint: inspectHint(text.scriptId) } : {}),
+            });
+          }
           const findings: { line: number; rule: string; message: string }[] = [...(await syntaxFindings(text.source)), ...lintScript(text.source)].sort((a, b) => a.line - b.line);
           if (!text.reads) findings.push({ line: 0, rule: "shape", message: text.readsProblem ?? "Give the script's reads." });
           const listed = capped(findings, MAX_FINDINGS);
           body.findings = listed.shown.map((f) => ({ line: f.line, rule: f.rule, message: f.message }));
           if (listed.more > 0) body.more_findings = listed.more;
+          const firstLineFinding = findings.find((f) => f.line > 0);
+          const excerptLine = firstLineFinding?.line ?? findings.map((f) => extractErrorLineNumber(f.message)).find((n): n is number => n !== null) ?? null;
+          const excerpt = excerptLine !== null ? buildLineExcerpt(text.source, excerptLine) : null;
+          if (excerpt) body.excerpt = excerpt;
           ok = findings.length === 0;
           checkedReads = text.reads;
           const warnings: { line: number; rule: string; message: string }[] = [...(text.reads ? readsWarnings(text.source, text.reads) : []), ...kitUseWarnings(text.source)];
@@ -1022,6 +1082,7 @@ export function registerBimScriptTools(server: McpServer, helpers: ScriptToolHel
           if (warnings.length > 0) body.warnings = capped(warnings.sort((a, b) => a.line - b.line), MAX_FINDINGS).shown.map((w) => ({ line: w.line, rule: w.rule, message: w.message }));
           const kept = text.reads ? (!text.changed && text.base ? text.base : await keepQuietly(store, ownerId, text.source, text.reads, now)) : null;
           scriptId = kept?.id;
+          if (excerpt && scriptId) body.fix_hint = inspectHint(scriptId);
         }
         if ((args.script || args.output) && args.model_id && args.project_id) {
           const modelArgs = { project_id: args.project_id, model_id: args.model_id, level: args.level, zone: args.zone };
@@ -1127,9 +1188,23 @@ export function registerBimScriptTools(server: McpServer, helpers: ScriptToolHel
             stopped.set(stoppedKey(resolved.script.seed, values, run.slice.revision), got.stopped);
             STOPPED.set(conv, stopped);
           }
-          return json(stoppedBody(got.stopped, repeated, sid, run.head, allowPriv));
+          return json(stoppedBody(got.stopped, repeated, sid, run.head, allowPriv, resolved.script.source));
         }
-        if ("refused" in got) return json({ status: "has_issues", message: clip(got.refused), kernel_code: got.kernel_code, element_ids: got.element_ids, ...blockingDecisionFields(got.refused, run.head, allowPriv), ...idPart(sid, true), nothing_changed: true });
+        if ("refused" in got) {
+          const errLine = extractErrorLineNumber(got.refused);
+          const excerpt = errLine !== null ? buildLineExcerpt(resolved.script.source, errLine) : null;
+          return json({
+            status: "has_issues",
+            message: clip(got.refused),
+            ...(excerpt ? { excerpt } : {}),
+            kernel_code: got.kernel_code,
+            element_ids: got.element_ids,
+            ...blockingDecisionFields(got.refused, run.head, allowPriv),
+            ...idPart(sid, true),
+            ...(sid && excerpt ? { fix_hint: inspectHint(sid) } : {}),
+            nothing_changed: true,
+          });
+        }
         const manifest = run.result.ok ? run.result.manifest : undefined;
         if (!resolved.script.saved && manifest && canonicalJson(manifest.reads) !== canonicalJson(resolved.script.reads)) {
           // The same text kept with the reads it declares, so the next run names an id instead of sending the script again.
@@ -1369,7 +1444,7 @@ export function registerBimScriptTools(server: McpServer, helpers: ScriptToolHel
         const run = await runScriptFor(helpers, extra, { ...args, selection: bound.selection }, resolved.script, bound.values);
         const got = await checked(helpers, run);
         const allowPriv = run.slice.includePrivateNotes === true;
-        if ("stopped" in got) return json(stoppedBody(got.stopped, false, undefined, run.head, allowPriv));
+        if ("stopped" in got) return json(stoppedBody(got.stopped, false, undefined, run.head, allowPriv, resolved.script.source));
         if ("refused" in got) return json({ status: "refused", message: clip(got.refused), kernel_code: got.kernel_code, element_ids: got.element_ids, ...blockingDecisionFields(got.refused, run.head, allowPriv), nothing_changed: true });
         const differs = mismatch(args, got, run);
         if (differs) return json({ ...differs, nothing_changed: true });
@@ -1430,7 +1505,7 @@ export function registerBimScriptTools(server: McpServer, helpers: ScriptToolHel
         const run = await runScriptFor(helpers, extra, args, resolved.script, values);
         const got = await checked(helpers, run);
         const allowPriv = run.slice.includePrivateNotes === true;
-        if ("stopped" in got) return json(stoppedBody(got.stopped, false, undefined, run.head, allowPriv));
+        if ("stopped" in got) return json(stoppedBody(got.stopped, false, undefined, run.head, allowPriv, resolved.script.source));
         if ("refused" in got) return json({ status: "refused", message: clip(got.refused), kernel_code: got.kernel_code, element_ids: got.element_ids, ...blockingDecisionFields(got.refused, run.head, allowPriv), nothing_changed: true });
         if (got.output.kind !== "part_types") return json({ status: "refused", message: "This script makes edits; land them with bim_apply_output.", nothing_changed: true });
         if (got.hash !== args.output_hash) return json({ status: "stale_preview", message: "The script's output now differs from the preview, so nothing was saved.", nothing_changed: true });
@@ -1533,11 +1608,45 @@ export function registerBimScriptTools(server: McpServer, helpers: ScriptToolHel
   );
 }
 
-/** `bim_script_reference({ library })`: saved scripts (list), or one script's source and manifest (read). */
-async function libraryAnswer(helpers: ScriptToolHelpers, extra: unknown, action: "list" | "read", key?: string, version?: string): Promise<ToolResult> {
+interface SourceInspectArgs {
+  readonly lines?: ScriptSourceRange | undefined;
+  readonly grep?: string | undefined;
+  readonly context?: number | undefined;
+}
+
+/** `bim_script_reference({ script_id, lines | grep })`: inspect a kept script's numbered lines or grep matches. */
+async function keptScriptInspectAnswer(
+  helpers: ScriptToolHelpers,
+  extra: unknown,
+  scriptId: string,
+  inspect: SourceInspectArgs,
+): Promise<ToolResult> {
+  const store = helpers.previews?.(extra) ?? null;
+  if (!store) return json({ found: false, script_id: scriptId, message: NO_KEPT_SCRIPTS });
+  const ownerId = (await helpers.library(extra)).callerId;
+  const kept = await readKeptScript(store, ownerId, scriptId, nowMs(helpers));
+  if (!kept) return json({ found: false, script_id: scriptId, message: SCRIPT_EXPIRED_WORDS });
+  if (inspect.grep !== undefined) {
+    return json({ script_id: kept.id, reads: kept.reads, ...grepScriptSource(kept.source, inspect.grep, inspect.context) });
+  }
+  return json({ script_id: kept.id, reads: kept.reads, ...sliceScriptSource(kept.source, inspect.lines ?? { start: 1 }) });
+}
+
+/** `bim_script_reference({ library })`: saved scripts (list), or one script's source and manifest (read, optional lines/grep). */
+async function libraryAnswer(
+  helpers: ScriptToolHelpers,
+  extra: unknown,
+  action: "list" | "read",
+  key?: string,
+  version?: string,
+  inspect: SourceInspectArgs = {},
+): Promise<ToolResult> {
   const lib = await helpers.library(extra);
   const scripts = (await lib.scripts()).map((s) => ({ scope: s.scope, item: s.body }));
   if (action === "list") {
+    if (inspect.lines !== undefined || inspect.grep !== undefined || inspect.context !== undefined) {
+      return failure('lines, grep, and context require script_id or library: "read" with key (not library: "list").');
+    }
     const rows = await Promise.all(
       scripts.map(async ({ scope, item }) => {
         const hash = item.contentHash ?? contentHashOf(makeItem("script", item));
@@ -1555,6 +1664,12 @@ async function libraryAnswer(helpers: ScriptToolHelpers, extra: unknown, action:
       ...(version !== undefined ? { version } : {}),
       message: `No script ${key ?? "(key missing)"}${version ? ` ${version}` : ""}. List them first: bim_script_reference({ library: "list" }).`,
     });
+  }
+  if (inspect.grep !== undefined) {
+    return json({ key: item.key, version: item.version, name: item.name, manifest: item.manifest, run_with: { key: item.key, version: item.version }, ...grepScriptSource(item.source, inspect.grep, inspect.context) });
+  }
+  if (inspect.lines !== undefined) {
+    return json({ key: item.key, version: item.version, name: item.name, manifest: item.manifest, run_with: { key: item.key, version: item.version }, ...sliceScriptSource(item.source, inspect.lines) });
   }
   return json({ key: item.key, version: item.version, name: item.name, manifest: item.manifest, source: item.source, run_with: { key: item.key, version: item.version } });
 }
