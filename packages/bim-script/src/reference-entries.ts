@@ -2725,6 +2725,13 @@ export default defineScript({
     topics: ["civil", "cover depth", "utility crossing", "clearance", "storm", "diagnostics"],
   },
   {
+    name: "civil.utilityGroundProfile",
+    summary: "Samples one named native grading surface above selected pipes, reporting known and missing ground, invert, crown, cover, terrain gradient and optional declared vertical uncertainty. It does not substitute another surface or check continuous cover. With many stations, report a subset or summary to stay inside the script report size limit.",
+    signature: "utilityGroundProfile(ctx: ScriptContext, spec: CivilUtilityGroundProfileSpec): unknown",
+    example: layout(`    const profile = civil.utilityGroundProfile(ctx, { surfaceId: "gs-existing-profile", segmentIds: ["profile-pipe-s1"], spacing: units.m(1), verticalUncertainty: units.mm(25) });\n    ctx.report("Sampled utility cover", profile);`, '{ levels: true, kinds: ["run_segment", "civil.grading_surface"] }'),
+    topics: ["civil", "utility", "cover", "terrain", "profile", "uncertainty"],
+  },
+  {
     name: "civil.placeInletChart",
     summary: "Places a live printable FHWA HEC-22 Inlet Capacity Curve chart (`civil.inlet_capacity_curve`) onto a sheet.",
     signature: "placeInletChart(ctx: ScriptContext, sheet: string, box: CivilInletChartBoxSpec, options?: CivilInletChartOptions): string",

@@ -18,6 +18,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`civil.detentionRouting`](#civildetentionrouting): Computes USDA NRCS TR-55 Curve Number runoff, unit hydrograph, and Modified Puls detention pond or underground chamber routing (`civil.detention_routing`).
 - [`civil.stormNetwork`](#civilstormnetwork): Reads storm drainage network runoff, Manning full-flow pipe capacity, and upstream/downstream structure trace (`civil.storm_network`).
 - [`civil.siteDiagnostics`](#civilsitediagnostics): Reads storm pipe cover depths against grading surfaces and 3D utility crossing clearances (`civil.site_diagnostics`).
+- [`civil.utilityGroundProfile`](#civilutilitygroundprofile): Samples one named native grading surface above selected pipes, reporting known and missing ground, invert, crown, cover, terrain gradient and optional declared vertical uncertainty.
 - [`civil.placeInletChart`](#civilplaceinletchart): Places a live printable FHWA HEC-22 Inlet Capacity Curve chart (`civil.inlet_capacity_curve`) onto a sheet.
 - [`civil.fireFlow`](#civilfireflow): ISO/IFC Appendix B fire flow, duration & storage (`civil.fire_flow`).
 - [`civil.utilityDemand`](#civilutilitydemand): Potable water & Harmon sanitary GPD/GPM demand (`civil.utility_demand`).
@@ -356,6 +357,33 @@ export default defineScript({
   run(ctx) {
     const diag = civil.siteDiagnostics(ctx);
     ctx.report("Site diagnostics", diag);
+  },
+});
+```
+
+</details>
+
+## civil.utilityGroundProfile
+
+Samples one named native grading surface above selected pipes, reporting known and missing ground, invert, crown, cover, terrain gradient and optional declared vertical uncertainty. It does not substitute another surface or check continuous cover. With many stations, report a subset or summary to stay inside the script report size limit.
+
+```ts
+utilityGroundProfile(ctx: ScriptContext, spec: CivilUtilityGroundProfileSpec): unknown
+```
+
+Topics: civil, utility, cover, terrain, profile, uncertainty
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["run_segment", "civil.grading_surface"] },
+  parameters: {},
+  run(ctx) {
+    const profile = civil.utilityGroundProfile(ctx, { surfaceId: "gs-existing-profile", segmentIds: ["profile-pipe-s1"], spacing: units.m(1), verticalUncertainty: units.mm(25) });
+    ctx.report("Sampled utility cover", profile);
   },
 });
 ```
