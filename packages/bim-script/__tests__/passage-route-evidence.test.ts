@@ -113,3 +113,44 @@ it("does not route around a native concave wall notch or measure a different roo
   expect(result.evidence).not.toHaveProperty("limitingSampledWidth");
   expect(result.result.steps).toBe(0);
 });
+
+
+it("checks independent authored turns and reports the known room and door bottlenecks separately", async () => {
+  const offset = fixture(identity, true);
+  const via = [{ roomId: "west", points: [at(1200, 300), at(2300, 300), at(2600, 680)].map(toPlan) }];
+  const moved = await run(offset.m, { ...offset.spec, via });
+  expect(moved.result.steps).toBe(0);
+  expect(moved.evidence).toMatchObject({
+    status: "measured", limitingSampledWidth: { value: expect.closeTo(0.3, 10) }, limitingIndexes: [1],
+  });
+  if (moved.evidence.status !== "measured") throw new Error(moved.evidence.message);
+  expect(moved.evidence.path.slice(1, 4)).toEqual(via[0]?.points);
+  expect(moved.evidence.sections[1]).toMatchObject({
+    kind: "room_sample", from: { y: { value: expect.closeTo(0.1, 10) } }, to: { y: { value: expect.closeTo(0.4, 10) } },
+  });
+
+  const wide = fixture();
+  const second = await run(wide.m, { ...wide.spec, via: [{ roomId: "east", points: [toPlan(at(4200, 1050))] }] });
+  expect(second.evidence).toMatchObject({
+    status: "measured", limitingSampledWidth: { value: 0.85 }, limitingIndexes: [1],
+  });
+});
+
+it("refuses a crossed notch, off-room waypoint, duplicated point, missing door and obstructed turn", async () => {
+  const { m, spec } = fixture(identity, true);
+  const inWest = (points: Vec2[]): PassageRouteSpec => ({ ...spec, via: [{ roomId: "west", points: points.map(toPlan) }] });
+  const route = inWest([at(1200, 300), at(2300, 300), at(2600, 680)]);
+  const cases: readonly [ModelState, PassageRouteSpec, RegExp][] = [
+    [m, inWest([at(2300, 700)]), /straight leg leaves/],
+    [m, inWest([at(5100, 800)]), /strictly inside/],
+    [m, inWest([at(1000, 700)]), /has no length/],
+    [m, { ...route, doorIds: ["unread-door"] }, /exact native door/],
+    [column(m, at(1750, 300)), route, /obstruction/],
+  ];
+  for (const [saved, input, reason] of cases) {
+    const { evidence, result } = await run(saved, input);
+    expect(evidence).toMatchObject({ status: "not_checked", message: expect.stringMatching(reason) });
+    expect(evidence).not.toHaveProperty("limitingSampledWidth");
+    expect(result.steps).toBe(0);
+  }
+});
