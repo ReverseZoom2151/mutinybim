@@ -1,7 +1,7 @@
 'use client'
 
 import { useMemo, useState } from 'react'
-import { handoffAreaBases, type HandoffAllowanceInput, type quantityHandoff } from '@permitzip/bim-kernel'
+import { handoffAreaBases, validAllowancePolicy, type HandoffAllowanceInput, type quantityHandoff } from '@permitzip/bim-kernel'
 import { Alert, AlertDescription, Button, Input, NativeSelect } from '@permitzip/bim-ui'
 import { measure, type Measure } from '@permitzip/bim-units'
 
@@ -18,14 +18,19 @@ export function QuantityAllowancePreview({ report, disabled, onPlan }: {
   const [chosen, setChosen] = useState('')
   const [waste, setWaste] = useState('')
   const [pack, setPack] = useState('')
+  const [policyLabel, setPolicyLabel] = useState('')
+  const [policyVersion, setPolicyVersion] = useState('')
   const basis = choices.find((row) => encodeURIComponent(row.modelKey) === chosen)
   const percent = waste.trim() === '' ? NaN : Number(waste)
   const areaPerPack = pack.trim() === '' ? undefined : Number(pack)
+  const policy = policyLabel.trim() || policyVersion.trim() ? { label: policyLabel, version: policyVersion } : undefined
+  const policyValid = !policy || validAllowancePolicy(policy)
   const valid = Number.isFinite(percent) && percent >= 0 && percent <= 1000 &&
-    (areaPerPack === undefined || (Number.isFinite(areaPerPack) && areaPerPack > 0))
+    (areaPerPack === undefined || (Number.isFinite(areaPerPack) && areaPerPack > 0)) && policyValid
   const preview = () => {
     if (!basis || !valid) return
     onPlan({ modelKey: basis.modelKey, expectedGross: basis.gross, expectedNet: basis.net,
+      expectedContributors: basis.contributors, ...(policy ? { policy } : {}),
       waste: measure('ratio', percent, '%'), ...(areaPerPack === undefined ? {} : { packageArea: measure('area', areaPerPack, 'm2') }) })
   }
   if (!choices.length && !report.planning) return null
@@ -43,8 +48,15 @@ export function QuantityAllowancePreview({ report, disabled, onPlan }: {
         <Input aria-label="Area per package (m²)" type="number" min="0" step="any" placeholder="m² per package" className="w-32" value={pack} disabled={disabled} onChange={(e) => { setPack(e.target.value); onPlan(undefined) }} />
         <Button size="sm" variant="outline" disabled={disabled || !basis || !valid} onClick={preview}>Preview allowance</Button>
       </div>
+      <div className="flex flex-wrap gap-2">
+        <Input aria-label="Allowance policy name" maxLength={100} placeholder="Policy name (optional)" className="w-44" value={policyLabel} disabled={disabled} onChange={(e) => { setPolicyLabel(e.target.value); onPlan(undefined) }} />
+        <Input aria-label="Allowance policy version" maxLength={48} placeholder="Policy version" className="w-32" value={policyVersion} disabled={disabled} onChange={(e) => { setPolicyVersion(e.target.value); onPlan(undefined) }} />
+      </div>
+      {!policyValid && <p className="text-xs text-muted-foreground">Enter both a policy name and a version. A version can contain letters, numbers, periods, underscores and hyphens.</p>}
       {report.planning?.status === 'not_checked' && <Alert><AlertDescription>The basis changed or these assumptions could not be calculated. Choose the current model row and preview again.</AlertDescription></Alert>}
       {planned && <dl className="grid grid-cols-[1fr_auto] gap-x-3 gap-y-1 text-sm" data-testid="quantity-allowance-receipt">
+        <dt>Policy reference</dt><dd>{planned.policy ? `${planned.policy.label} (${planned.policy.version})` : 'Not specified'}</dd>
+        <dt>Contributing elements</dt><dd>{number.format(planned.basis.contributors.length)}</dd>
         <dt>Gross face area</dt><dd>{areaText(planned.basis.gross)}</dd>
         <dt>Openings deducted</dt><dd>{areaText(planned.basis.openingsDeduction)}</dd>
         <dt>Net face area</dt><dd>{areaText(planned.basis.net)}</dd>
