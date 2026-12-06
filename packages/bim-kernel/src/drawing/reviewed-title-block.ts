@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { z } from "zod";
+import { CONTENT_DIGEST_RE } from "../graph/document-evidence";
 import type { Sheet } from "../types";
 
 const safeText = (n: number) => z.string().trim().min(1).max(n).refine((s) => !/\p{Cc}/u.test(s), "Use one printable field value.");
@@ -13,7 +14,7 @@ export const signatureFieldPolicySchema = z.discriminatedUnion("expectation", [
 
 export const reviewedTitleProfileSchema = z.object({
   status: z.literal("reviewed"),
-  source: z.object({ id: safeText(60), digest: z.string().regex(/^sha256:[a-f0-9]{64}$/) }).strict(),
+  source: z.object({ id: safeText(60), digest: z.string().regex(CONTENT_DIGEST_RE) }).strict(),
   projectName: safeText(100),
   projectNumber: z.object({ kind: z.literal("project_number"), value: safeText(48) }).strict(),
   contractNumber: z.object({ kind: z.literal("contract_number"), value: safeText(48) }).strict(),
