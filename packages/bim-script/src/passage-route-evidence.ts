@@ -190,7 +190,8 @@ function obstacles(model: ModelState, level: Level, rooms: readonly BoundedSpace
   return null;
 }
 
-function read(model: ModelState, spec: PassageRouteSpec): PassageRouteEvidence {
+/** Trusted host helper: supply the complete, already authorized saved snapshot, never a selected record slice. */
+export function readNativePassageEvidence(model: ModelState, spec: PassageRouteSpec): PassageRouteEvidence {
   if (spec.expected && (model.modelId !== spec.expected.modelId || model.revision !== spec.expected.revision)) return no("The saved model or revision changed. Select the passage again.");
   if (!Array.isArray(spec.roomIds) || !Array.isArray(spec.doorIds) || spec.roomIds.length < 2 || spec.roomIds.length > MAX_ROOMS ||
       spec.doorIds.length !== spec.roomIds.length - 1 || !exact(spec.levelId) || [...spec.roomIds, ...spec.doorIds].some((id) => !exact(id)) ||
@@ -269,5 +270,5 @@ function read(model: ModelState, spec: PassageRouteSpec): PassageRouteEvidence {
 export function passageRouteEvidence(ctx: ScriptContext, spec: PassageRouteSpec): PassageRouteEvidence {
   if (sliceOf(ctx)?.complete !== true) return no("Read the complete saved model before checking a passage. Obstructions and wall or room records may be unread.");
   return onWorkingWithTouched(ctx, "building.passageRouteEvidence", (model, touched) => touched.length
-    ? no("Review the saved passage before staging any other edits in the script.") : read(model, spec));
+    ? no("Review the saved passage before staging any other edits in the script.") : readNativePassageEvidence(model, spec));
 }

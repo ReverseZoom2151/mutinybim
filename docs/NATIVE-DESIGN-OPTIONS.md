@@ -166,3 +166,9 @@ The status is `recorded_selection_only`. It changes no model, accepts no
 model edit and never grants merge or issuance approval. This is a host
 adapter and snapshot-capable test/dev store, not a hosted endpoint, a
 policy for public rationale, or a method for replacing an earlier decision.
+
+### Optional modeled access comparison
+
+A trusted host can run `compareSavedOptionAccess` alongside the existing area review. It does not expose a new tool or route. Pass two explicit selected paths, with the same level, destination rooms, and endpoints. Waypoints and door selections can differ. The comparison reopens both exact option versions and checks each path on its complete saved snapshot. It also revalidates the catalog and the host's whole-model read standing before returning anything.
+
+The host must supply an authenticated complete-snapshot opener and a final read check. A selected record history response, an ungranted model link, and a client-supplied snapshot cannot supply that contract. A denied or wrong snapshot returns no evidence. A permitted but obstructed or unreadable path is instead marked not checked. An optional width is a declared project sample target, not a code limit. The reported difference is only between modeled samples or cuts. It does not establish installed clear width, maneuvering, or compliance. The existing decision recorder is separate and does not change either option.
