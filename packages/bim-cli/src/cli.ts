@@ -72,7 +72,8 @@ export const USAGE = `usage: mutiny <command> [options]   (add --json to any com
   template help                                 preview a value-free reference template or scaffold a new workspace
   variants help                                prepare two restricted review PDFs from one retained snapshot
   intake help                                   read the project intake board or preview a discipline brief
-  mcp <file> [mutinybim-mcp options: --http --port --approve --read-only --no-scripts --packs]
+  mcp <file> [mutinybim-mcp options] [--issue-firm-profile <file> --issue-firm-sha512 <hex>]
+                                   [--issue-project-profile <file> --issue-project-sha512 <hex>]
                                                 the tool server on this file; each saved change is written to it
   audience-preflight <request.json> [--receipt <digest> --out <new-local-dir>]
   title-block-review <original.pdf> --expect <review.json>
@@ -432,8 +433,27 @@ async function cmdMcp(io: MutinyIo, rest: readonly string[]): Promise<number> {
   const [file, ...flags] = rest;
   if (!file || file.startsWith("--")) throw new UsageError("mutiny mcp <file> [--http [--port 3333]] [--approve ask|auto] [--read-only] [--no-scripts] [--packs <family,…>]");
   if (flags.includes("--model") || flags.includes("--model-server")) throw new UsageError("mutiny mcp serves the one model in its file; --model and --model-server are mutinybim-mcp's.");
-  const options = parseMcpArgs(flags);
+  const keys = new Map([
+    ["--issue-firm-profile", "firm"], ["--issue-firm-sha512", "firmHash"],
+    ["--issue-project-profile", "project"], ["--issue-project-sha512", "projectHash"],
+  ]);
+  const issueFlags: Record<string, string> = {};
+  const mcpFlags: string[] = [];
+  for (let i = 0; i < flags.length; i++) {
+    const flag = flags[i]!;
+    const key = keys.get(flag);
+    if (!key) { mcpFlags.push(flag); continue; }
+    const value = flags[++i];
+    if (!value || value.startsWith("--") || Object.hasOwn(issueFlags, key)) throw new UsageError(`Supply ${flag} once with a value.`);
+    issueFlags[key] = value;
+  }
+  const options = parseMcpArgs(mcpFlags);
   if ("error" in options) throw new UsageError(options.error.replace(/usage: mutinybim-mcp.*/s, "").trim());
+  const preIssueModelExport = Object.keys(issueFlags).length
+    ? await (await import("./check-profile")).savedModelIssueCheck(io, issueFlags).catch((error: unknown) => {
+        throw new Refusal(error instanceof Error ? error.message : String(error));
+      })
+    : undefined;
   const model = await readModel(io, file);
   let backedUp = false;
   let writing: Promise<void> = Promise.resolve();
@@ -455,7 +475,8 @@ async function cmdMcp(io: MutinyIo, rest: readonly string[]): Promise<number> {
     },
   });
   await server.seed(model);
-  const started = await startCli({ ...options, models: [model.modelId] }, io.repoRoot, io.packsFor, { server, where: `the model file ${file} (each saved change is written to it; the file as it was is kept as ${file}.bak)` });
+  const started = await startCli({ ...options, models: [model.modelId] }, io.repoRoot, io.packsFor, { server, where: `the model file ${file} (each saved change is written to it; the file as it was is kept as ${file}.bak)`,
+      ...(preIssueModelExport ? { preIssueModelExport } : {}) });
   io.stderr(`[mutiny] serving ${file} (model ${model.modelId})${started.url ? ` at ${started.url}` : " on stdio"}. Stop with Ctrl+C.`);
   try {
     await (io.untilStopped ? io.untilStopped() : new Promise<void>(() => {}));

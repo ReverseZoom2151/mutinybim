@@ -97,6 +97,27 @@ export async function writeScriptExports(
     : exportScriptRequests(model, requests);
 }
 
+/**
+ * Check the artifact's exact saved model before invoking a writer. Read-only and approved editing
+ * exports use the same gate. A separately built library part artifact does not use this model policy.
+ */
+export async function writeSavedScriptExports(
+  helpers: ScriptToolHost,
+  extra: unknown,
+  args: ModelArgs,
+  model: ModelState,
+  requests: readonly ScriptExportRequest[],
+  approvedWrite: boolean,
+): Promise<readonly ScriptExportedFile[]> {
+  if (helpers.preIssueModelExport) {
+    const result = await helpers.preIssueModelExport(model);
+    if (result?.status !== "clear") throw new Error(result?.reason ?? "The saved-model issue check did not clear this export.");
+    // Do not write a newer head if the check took time.
+    await confirmedExportModel(helpers, extra, args, model);
+  }
+  return writeScriptExports(helpers, extra, args, model, requests, approvedWrite);
+}
+
 /** An optional effect of the existing apply. Never export a rebase, a predicted revision, or the newer head. */
 export function exportsAfterSave(
   helpers: ScriptToolHost,
@@ -114,7 +135,7 @@ export function exportsAfterSave(
     try {
       await drawingEngine();
       const model = await confirmedExportModel(helpers, extra, args, { modelId: basis.modelId, revision: saved.revision });
-      return exportedFileFields(await writeScriptExports(helpers, extra, args, model, requests, true));
+      return exportedFileFields(await writeSavedScriptExports(helpers, extra, args, model, requests, true));
     } catch (error) {
       return { export_note: `The edit was saved, but file export did not finish: ${error instanceof Error ? error.message : String(error)}` };
     }

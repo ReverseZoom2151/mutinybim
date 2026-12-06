@@ -218,6 +218,10 @@ export interface ScriptToolHost {
   readonly renderImages?: ScriptImageRenderer;
   /** Optional host-side exporter for `ctx.export` / `documents.exportModel` requests (writes 3D/BIM files and returns download links or paths). */
   readonly exportFiles?: ScriptFileExporter;
+  /** Trusted host opt-in before writing an artifact from the exact complete saved model. Not a model-edit gate. */
+  readonly preIssueModelExport?: (model: ModelState) => Promise<
+    { readonly status: "clear" } | { readonly status: "blocked"; readonly reason: string }
+  >;
   /** Reason this host cannot attach artifacts to the requested destination, before proposing an edit. */
   readonly exportDestinationIssue?: (args: { readonly project_id: string; readonly model_id?: string }) => string | undefined;
   /**
