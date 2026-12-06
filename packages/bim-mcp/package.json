@@ -15,6 +15,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./local": "./src/local/index.ts",
+    "./examples": "./src/examples.ts",
     "./scripts/tier": "./src/scripts/tier.ts"
   },
   "bin": {
@@ -32,6 +33,7 @@
   },
   "peerDependencies": {
     "@modelcontextprotocol/sdk": "^1.32.0",
+    "@permitzip/bim-cad": "*",
     "@permitzip/bim-editor": "*",
     "@permitzip/bim-first-party": "*",
     "@permitzip/bim-kernel": "*",
