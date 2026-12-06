@@ -126,6 +126,36 @@ describe("findImpactedSheets & diffSheetScenes — universal E2E coverage", () =
     expect(impacted.map((s) => s.number)).toContain("P-101");
   });
 
+  it("finds drawing impacts through placed instances when their saved part type changes", () => {
+    const part = base.elements["dc-crah-1"];
+    if (part?.kind !== "part") throw new Error("expected a placed part");
+    const type = base.elements[part.typeId];
+    if (type?.kind !== "part_type") throw new Error("expected the part's saved type");
+    const after = {
+      ...base,
+      elements: {
+        ...base.elements,
+        [type.id]: { ...type, definition: { ...type.definition, name: "Revised Data Hall Unit" } },
+      },
+    };
+    const impacted = findImpactedSheets(base, after);
+    expect(impacted.find((sheet) => sheet.number === "M-152")?.changedElementIds).toContain(part.id);
+    expect(impacted.find((sheet) => sheet.number === "C-100")).toBeUndefined();
+  });
+
+  it("finds both drawn ends of a changed native service link", () => {
+    const link = base.elements["fdr-hp1"];
+    if (link?.kind !== "service_link") throw new Error("expected a saved service link");
+    const after = {
+      ...base,
+      elements: { ...base.elements, [link.id]: { ...link, description: "Revised source description" } },
+    };
+    const impacted = findImpactedSheets(base, after);
+    const changed = impacted.flatMap((sheet) => sheet.changedElementIds);
+    expect(changed).toEqual(expect.arrayContaining([link.source.elementId, link.members[0]?.elementId]));
+    expect(impacted.find((sheet) => sheet.number === "C-100")).toBeUndefined();
+  });
+
   it("detects connection and settings changes in compareModels", () => {
     const withSettings = {
       ...base,
