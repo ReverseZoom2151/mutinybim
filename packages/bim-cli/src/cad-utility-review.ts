@@ -38,13 +38,15 @@ function readCad(bytes: Uint8Array, path: string, unit: "mm" | "cm" | "m", selec
   return { lines, flattenedLayers };
 }
 
-export async function runCadUtilityReview(mode: "review-cad" | "preview-cad" | "apply-cad" | "preview-new-cad" | "apply-new-cad", args: readonly string[], io: MutinyIo): Promise<number> {
+export async function runCadUtilityReview(mode: "review-cad" | "preview-cad" | "apply-cad" | "preview-new-cad" | "apply-new-cad" | "preview-join-cad" | "apply-join-cad", args: readonly string[], io: MutinyIo): Promise<number> {
   const [beforePath, afterPath, modelPath, basisPath, segmentId, ...options] = args;
-  const adding = mode === "preview-new-cad" || mode === "apply-new-cad";
-  const count = mode === "review-cad" ? 4 : mode === "preview-cad" ? 5 : mode === "apply-cad" ? 7 : mode === "preview-new-cad" ? 8 : 10;
+  const joining = mode === "preview-join-cad" || mode === "apply-join-cad";
+  const adding = joining || mode === "preview-new-cad" || mode === "apply-new-cad";
+  const count = mode === "review-cad" ? 4 : mode === "preview-cad" ? 5 : mode === "apply-cad" ? 7 : mode === "preview-new-cad" ? 8 : mode === "apply-new-cad" ? 10 : mode === "preview-join-cad" ? 11 : 13;
   if (!beforePath || !afterPath || !modelPath || !basisPath || args.length !== count) {
     io.stderr("Use mutiny utility " + mode + " <baseline.dxf|dwg> <revised.dxf|dwg> <model.json> <basis.json>" +
       (mode === "review-cad" ? "" : adding ? " <template-id> <new-prefix> <layer> <invert|centerline|crown>" : " <segment-id>") +
+      (joining ? " <new-end> <existing-pipe-id> <existing-end>" : "") +
       (mode.startsWith("apply") ? " <approved-plan-sha512> <new.model.json>" : ""));
     return 2;
   }
@@ -63,7 +65,8 @@ export async function runCadUtilityReview(mode: "review-cad" | "preview-cad" | "
     const revised = readCad(after, afterPath, basis.unit, selected);
     if (adding) {
       return await runCadUtilityAddition(model, basis, prior, revised, segmentId!, options[0]!, options[1]!, options[2]!, basisSha512, io,
-        mode === "apply-new-cad" ? { hash: options[3]!, destination: options[4]! } : null);
+        mode.startsWith("apply") ? { hash: options[joining ? 6 : 3]!, destination: options[joining ? 7 : 4]! } : null,
+        joining ? { newEnd: options[3]!, segmentId: options[4]!, existingEnd: options[5]! } : null);
     }
     const review = reviewCadUtilityRevision(model, prior, revised, basis);
     if (mode !== "review-cad") {

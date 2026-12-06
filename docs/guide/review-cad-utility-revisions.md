@@ -33,3 +33,14 @@ mutiny utility apply-new-cad prior.dxf revised.dxf site.model.json basis.json sa
 ```
 
 As with the pitch workflow, the plan hash pins all inputs and the exact operation. It saves only to a new file. The router must produce exactly one run with the surveyed endpoints and no changes elsewhere. The command refuses flattened or split lines and exact or partially overlapping duplicates, allowing for coordinate rounding by the CAD reader. It identifies nearby saved pipe endpoints within the model's connector tolerance, but leaves them disconnected. A survey line alone does not establish a connection, clearance, or whole-run cover.
+
+## Explicitly join a new surveyed pipe to one saved end
+
+Use this variant only when the intended junction is known. In addition to the creation inputs, name `start` or `end` on the new vector, the exact saved pipe ID, and `start` or `end` on that saved pipe.
+
+```text
+mutiny utility preview-join-cad prior.dxf revised.dxf site.model.json basis.json sanitary-1 new-survey-run NEW-SAN invert start sanitary-1 end
+mutiny utility apply-join-cad prior.dxf revised.dxf site.model.json basis.json sanitary-1 new-survey-run NEW-SAN invert start sanitary-1 end <planSha512> joined-site.model.json
+```
+
+The two ends must be open, already coincide, face one another and have the same native size, material and system. If the saved invert at the junction is recorded, it must agree with the surveyed invert. Gravity pipes must fall through the joint. The native connection check refuses angled or incompatible ends. Apply creates one pipe and updates only the selected saved endpoint link. Neither pipe snaps, and no other contact becomes a connection. Approval for an open pipe does not approve a join. Tees, branches, valves, fittings and multi-junction adoption are not inferred by this workflow.
