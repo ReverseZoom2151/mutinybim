@@ -30,6 +30,7 @@ import { MANNING_EQUATION, type CivilCitation } from "./citations";
 import { circularPartialFlow } from "./hec22";
 import { CIVIL_PACK_ID, CIVIL_PARAM, CIVIL_STORM_SERVICE } from "./ids";
 import { GRADING_SURFACE_KIND, gradingSurfaceQuery, readGradingSurfaces } from "./surfaces";
+import { siteWorkCounter } from "./site-work-budget";
 import {
   GPM_PER_CFS,
   HAZEN_WILLIAMS_CITATION,
@@ -424,9 +425,27 @@ export function analyzeSiteUtilities(
   model: Pick<ModelState, "elements" | "settings">,
   opts?: SiteUtilityAnalysisOptions,
 ): SiteUtilityAnalysis {
+  return analyzeSiteUtilitiesWork(model, opts);
+}
+
+/** Bounded explicit analysis for script previews, with no change to automatic lint scope. */
+export function analyzeSiteUtilitiesBounded(
+  model: Pick<ModelState, "elements" | "settings">,
+  opts?: SiteUtilityAnalysisOptions,
+): SiteUtilityAnalysis {
+  return analyzeSiteUtilitiesWork(model, opts, true);
+}
+
+function analyzeSiteUtilitiesWork(
+  model: Pick<ModelState, "elements" | "settings">,
+  opts?: SiteUtilityAnalysisOptions,
+  bounded = false,
+): SiteUtilityAnalysis {
   const elements = model.elements;
   const units = opts?.units ?? unitSystemOf(model);
   const surface = resolveGradingSurfaceEvaluator(elements);
+  const coverBudget = bounded ? siteWorkCounter("Site utility cover", "sample stations", 128_000) : null;
+  const coverStepMm = opts?.coverSampleStepMm !== undefined && opts.coverSampleStepMm > 0 ? opts.coverSampleStepMm : 1000;
 
   const systemsById = new Map<string, MepSystem>();
   for (const sys of elementsOfKind(elements, "mep_system")) {
@@ -462,11 +481,12 @@ export function analyzeSiteUtilities(
 
     let coverResult: RunCoverDepthResult | null = null;
     if (surface.elevationAt) {
+      coverBudget?.(lengthMm <= EPS ? 1 : Math.max(1, Math.ceil(lengthMm / coverStepMm)) + 1);
       coverResult = evaluateRunCoverDepth(seg, surface.elevationAt, {
         outerDiameterMm: odMm,
         minCoverMm: minRequiredCoverMm,
         invertAt: (t) => inverts.startMm + t * (inverts.endMm - inverts.startMm),
-        ...(opts?.coverSampleStepMm !== undefined ? { sampleStepMm: opts.coverSampleStepMm } : {}),
+        sampleStepMm: coverStepMm,
       });
       if (coverResult.meetsMinCover === false && coverResult.minCoverMm !== null) {
         const pt = coverResult.minCoverPointMm ?? {
@@ -569,11 +589,14 @@ export function analyzeSiteUtilities(
   const minHorizMm = opts?.minHorizontalSeparationMm ?? DEFAULT_MIN_HORIZ_SEPARATION_MM;
   const minVertMm = opts?.minVerticalSeparationMm ?? DEFAULT_MIN_VERT_SEPARATION_MM;
 
+  const gridBudget = bounded ? siteWorkCounter("Site utility crossings", "grid probes", 1_000_000) : null;
+  const pairBudget = bounded ? siteWorkCounter("Site utility crossings", "candidate pair visits", 2_000_000) : null;
   const rawCrossings = findRunCrossings(elements, {
     systemKindsA: WATER_SYSTEM_KINDS,
     systemKindsB: SEWER_STORM_SYSTEM_KINDS,
     minHorizontalClearanceMm: minHorizMm,
     excludeConnected: true,
+    ...(gridBudget && pairBudget ? { reserveWork: (phase, count) => (phase === "grid" ? gridBudget : pairBudget)(count) } : {}),
     outerDiameterMm: (seg) => segmentOuterDiamMm(seg),
     centerlineZMm: (seg, t, els) => {
       const od = segmentOuterDiamMm(seg);

@@ -6,6 +6,7 @@ import { TIN_PRISMOIDAL_VOLUME } from "./citations";
 import { importLandXml } from "./landxml";
 import { GRADING_SURFACE_KIND, gradingSurfaceRecord, readGradingSurfaces, type GradingSurface } from "./surfaces";
 import { cutFillBetween } from "./tin-volume";
+import { CivilSiteWorkLimit } from "./site-work-budget";
 
 /**
  * `civil.import_landxml_surfaces` writes one element per TIN. The mesh is the
@@ -121,7 +122,13 @@ export const SURFACE_CUT_FILL_CALC = defineCalc({
     if (!existing || !proposed) {
       return { values: [], steps: [], issues: [...missing.map((message) => ({ severity: "error" as const, message, cite: [] as [] })), ...problems.map((message) => ({ severity: "warning" as const, message, cite: [] as [] })), review], detail: null };
     }
-    const result = cutFillBetween(existing, proposed);
+    let result: ReturnType<typeof cutFillBetween>;
+    try {
+      result = cutFillBetween(existing, proposed);
+    } catch (error) {
+      if (!(error instanceof CivilSiteWorkLimit)) throw error;
+      return { values: [], steps: [], issues: [{ severity: "error", message: error.message, cite: [] }, review], detail: null };
+    }
     const cutYd3 = to(result.cut, "yd3");
     const fillYd3 = to(result.fill, "yd3");
     const netYd3 = to(result.net, "yd3");

@@ -38,6 +38,7 @@ const SUITES = [
   ["t8", "packages/bim-kernel/__tests__/t8-tap-hosting-perf.test.ts", () => ({ T8_PERF: "1" })],
   ["e12", "packages/bim-pack-electrical/__tests__/e12-perf.test.ts", () => ({ E12_PERF: "1" })],
   ["p12", "packages/bim-pack-plumbing/__tests__/p12-perf.test.ts", () => ({ P12_PERF: "1" })],
+  ["civ7", "packages/bim-pack-civil/__tests__/site-work-perf.test.ts", (t) => ({ CIV7_PERF: "1", CIV7_PERF_TIER: t })],
   ["a11", "packages/bim-pack/__tests__/a11-perf.test.ts", () => ({ A11_PERF: "1" })],
   ["k8", "packages/bim-pack/__tests__/k8-switch-perf.test.ts", (t) => ({ K8_PERF: "1", K8_PERF_SCALE: t })],
   ["k9", "packages/bim-pack/__tests__/k9-perf.test.ts", (t) => ({ K9_PERF: "1", K9_PERF_SCALE: t })],

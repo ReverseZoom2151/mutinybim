@@ -5,6 +5,7 @@ import { defineCalc } from "@permitzip/bim-pack/runtime";
 import { TIN_PRISMOIDAL_VOLUME, type CivilCitation } from "./citations";
 import { GRADING_SURFACE_KIND, readGradingSurfaces, type GradingSurface, type TinFace } from "./surfaces";
 import { cutFillBetween, type CutFillResult } from "./tin-volume";
+import { CivilSiteWorkLimit, terrainOverlayBudget } from "./site-work-budget";
 
 /**
  * Construction-grade earthwork balance extending `cutFillBetween`:
@@ -597,6 +598,7 @@ export function computeEarthworkBalance(
     const prW = Math.max(prMaxX - prMinX, 1e-6);
     const prH = Math.max(prMaxY - prMinY, 1e-6);
     const buckets: number[][] = Array.from({ length: gridN * gridN }, () => []);
+    const budget = terrainOverlayBudget("Earthwork balance");
     const clampG = (v: number): number => Math.max(0, Math.min(gridN - 1, v));
     for (let i = 0; i < prTris.length; i++) {
       const t = prTris[i]!;
@@ -604,6 +606,7 @@ export function computeEarthworkBalance(
       const x1 = clampG(Math.floor(((t.maxX - prMinX) / prW) * gridN));
       const y0 = clampG(Math.floor(((t.minY - prMinY) / prH) * gridN));
       const y1 = clampG(Math.floor(((t.maxY - prMinY) / prH) * gridN));
+      budget.grid((x1 - x0 + 1) * (y1 - y0 + 1));
       for (let gy = y0; gy <= y1; gy++) {
         for (let gx = x0; gx <= x1; gx++) {
           buckets[gy * gridN + gx]!.push(i);
@@ -668,6 +671,7 @@ export function computeEarthworkBalance(
       for (let gy = y0; gy <= y1; gy++) {
         for (let gx = x0; gx <= x1; gx++) {
           const bucket = buckets[gy * gridN + gx]!;
+          budget.scan(bucket.length);
           for (const prIdx of bucket) {
             if (seen[prIdx] === stamp) continue;
             seen[prIdx] = stamp;
@@ -936,13 +940,19 @@ export const EARTHWORK_BALANCE_CALC = defineCalc({
       outline: zRow.outline_mm,
     }));
 
-    const result = computeEarthworkBalance(existing, proposed, {
-      topsoilDepthMm,
-      ...(strata.length > 0 ? { strata } : {}),
-      ...(input.cut_shrink_factor !== undefined ? { cutShrinkFactor: input.cut_shrink_factor } : {}),
-      ...(input.fill_swell_factor !== undefined ? { fillSwellFactor: input.fill_swell_factor } : {}),
-      ...(zones.length > 0 ? { zones } : {}),
-    });
+    let result: EarthworkBalanceResult;
+    try {
+      result = computeEarthworkBalance(existing, proposed, {
+        topsoilDepthMm,
+        ...(strata.length > 0 ? { strata } : {}),
+        ...(input.cut_shrink_factor !== undefined ? { cutShrinkFactor: input.cut_shrink_factor } : {}),
+        ...(input.fill_swell_factor !== undefined ? { fillSwellFactor: input.fill_swell_factor } : {}),
+        ...(zones.length > 0 ? { zones } : {}),
+      });
+    } catch (error) {
+      if (!(error instanceof CivilSiteWorkLimit)) throw error;
+      return { values: [], steps: [], issues: [{ severity: "error", message: error.message, cite: [] }, review], detail: null };
+    }
 
     const topsoilYd3 = to(result.topsoilStrip, "yd3");
     const topsoilM3 = to(result.topsoilStrip, "m3");

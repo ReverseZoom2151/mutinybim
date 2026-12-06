@@ -15,9 +15,9 @@ import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { promisify } from "node:util";
 import { danglingReferences, entityCounts, exportIfc, readStep, type StepToken } from "@permitzip/bim-ifc";
-import { runNeighbours, type BimElement, type ModelState } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, asRevision, runNeighbours, type BimElement, type ModelState } from "@permitzip/bim-kernel";
 import { KIT_EXAMPLES, KIT_EXAMPLE_SOURCES, type ClashReport } from "@permitzip/bim-script";
-import { runExample, type ExampleRun } from "../src/examples";
+import { runExample, runScriptThroughCoreTools, type ExampleRun } from "../src/examples";
 
 const REPO_ROOT = resolve(__dirname, "../../..");
 const DIR = resolve(__dirname, "../../bim-script/examples");
@@ -67,6 +67,29 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(result.steps).toBe(3);
     expect(ofKind(result.model, "sheet").map((row) => field<string>(row, "number"))).toEqual(["G-992"]);
     expect(result.label).toBe("Show the synthetic deliverable matrix");
+  }, 120_000);
+
+  it("site-utility-campus previews deterministic proposed utility crossings and native fill before saving", async () => {
+    const source = KIT_EXAMPLE_SOURCES["site-utility-campus"] ?? "";
+    const start: ModelState = { modelId: "site-utility-campus", revision: asRevision(0), elements: {}, connections: [], settings: DEFAULT_SETTINGS };
+    const preview = await runScriptThroughCoreTools(start, source, { repoRoot: REPO_ROOT, apply: false });
+    expect(preview.preview).toMatchObject({ status: "previewed", steps: 5 });
+    expect(preview.model).toEqual(start);
+    expect(preview.applied).toBeNull();
+    const repeated = await run("site-utility-campus");
+    expect(repeated.report).toEqual(preview.preview?.report);
+    expect(repeated.report).toEqual([
+      { label: "Proposed utility coordination", value: expect.objectContaining({ surfaceId: "gs-proposed-campus", surfaceRole: "proposed",
+        crossings: [
+          expect.objectContaining({ segmentAId: "campus-water-s1", segmentBId: "campus-sanitary-s1", vertical_clearance_in: 73.74 }),
+          expect.objectContaining({ segmentAId: "campus-water-s1", segmentBId: "campus-storm-s1", vertical_clearance_in: 32.37 }),
+        ],
+      }) },
+      { label: "Existing-to-proposed earthwork", value: expect.objectContaining({ run: expect.objectContaining({
+        values: expect.arrayContaining([expect.objectContaining({ key: "fill_m3", value: 900 })]),
+      }) }) },
+    ]);
+    expect(repeated.kinds).toMatchObject({ "civil.grading_surface": 2, run_segment: 3, mep_system: 3 });
   }, 120_000);
 
   it("wall-junctions CLI prints both reports and saves the repaired model", async () => {
