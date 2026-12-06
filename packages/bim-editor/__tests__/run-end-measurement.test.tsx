@@ -1,6 +1,6 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { useState } from 'react'
-import { asElementId, asRevision, DEFAULT_SETTINGS, type Level, type ModelState, type RunSegment } from '@permitzip/bim-kernel'
+import { asElementId, asRevision, DEFAULT_SETTINGS, saveRunEndMeasurement, type Level, type ModelState, type RunSegment } from '@permitzip/bim-kernel'
 import { MutinyThemeProvider } from '@permitzip/bim-ui'
 import { RunEndMeasurement, type RunEndPins } from '../src/editor/RunEndMeasurement'
 import { ModelStore } from '../src/editor/model-store'
@@ -74,4 +74,63 @@ it('formats a native 3D distance in the saved model’s imperial units', () => {
   }
   render(<RunEndMeasurement savedStore={store} selectedRunId={null} pins={pins} onPins={() => undefined} unready={null} />)
   expect(screen.getByText(/^16'-4 7\/8"$/)).toBeVisible()
+})
+
+
+it.each(['light', 'dark'] as const)('opens saved typed evidence in %s without rebinding a rehosted end', async (colorScheme) => {
+  const store = new ModelStore()
+  store.publish(model, null)
+  const receipt = saveRunEndMeasurement(model, { elementId: lower.id, end: 'start' }, { elementId: upper.id, end: 'end' })
+  if (!receipt) throw new Error('No eligible file')
+  const view = render(<MutinyThemeProvider colorScheme={colorScheme}><Inspector store={store} selectedRunId={lower.id} /></MutinyThemeProvider>)
+  const input = screen.getByLabelText('Open saved measurement')
+  const file = (text: string) => ({ size: text.length, text: async () => text })
+  fireEvent.change(input, { target: { files: [file(receipt)] } })
+  expect(await screen.findByText('90°')).toBeVisible()
+  expect(screen.getByText(/^5\s?000 mm$/)).toBeVisible()
+  expect(screen.getByRole('button', { name: 'Save measurement' })).toBeVisible()
+  expect(screen.getByTestId('run-end-measurement').closest<HTMLElement>('[data-mutiny-root]')?.dataset.mutinyScheme).toBe(colorScheme)
+
+  const createDescriptor = Object.getOwnPropertyDescriptor(URL, 'createObjectURL')
+  const revokeDescriptor = Object.getOwnPropertyDescriptor(URL, 'revokeObjectURL')
+  const createUrl = jest.fn((_blob: Blob) => 'blob:saved-run-ends')
+  const revokeUrl = jest.fn()
+  const clicked = jest.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+    expect(this.download).toBe('run-end-measurement.json')
+    expect(this.href).toBe('blob:saved-run-ends')
+  })
+  Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: createUrl })
+  Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: revokeUrl })
+  try {
+    fireEvent.click(screen.getByRole('button', { name: 'Save measurement' }))
+    expect(clicked).toHaveBeenCalledTimes(1)
+    const blob = createUrl.mock.calls[0]?.[0]
+    if (!blob) throw new Error('No saved measurement bytes')
+    const downloaded = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader()
+      reader.onload = () => resolve(String(reader.result))
+      reader.onerror = reject
+      reader.readAsText(blob)
+    })
+    expect(downloaded).toBe(receipt)
+    await waitFor(() => expect(revokeUrl).toHaveBeenCalledWith('blob:saved-run-ends'))
+  } finally {
+    clicked.mockRestore()
+    if (createDescriptor) Object.defineProperty(URL, 'createObjectURL', createDescriptor)
+    else Reflect.deleteProperty(URL, 'createObjectURL')
+    if (revokeDescriptor) Object.defineProperty(URL, 'revokeObjectURL', revokeDescriptor)
+    else Reflect.deleteProperty(URL, 'revokeObjectURL')
+  }
+
+  const replacement: Level = { ...b, id: id('same-elevation-new-level') }
+  act(() => store.publish({ ...model, elements: { ...model.elements, [replacement.id]: replacement,
+    [upper.id]: { ...upper, levelId: replacement.id } } }, [upper.id, replacement.id]))
+  expect(await screen.findByText(/saved anchor no longer matches/)).toBeVisible()
+  expect(screen.queryByText('90°')).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Save measurement' })).not.toBeInTheDocument()
+
+  fireEvent.change(input, { target: { files: [file(receipt.replace('"revision":8', '"revision":9'))] } })
+  await waitFor(() => expect(screen.getByText(/Could not open an intact saved/)).toBeVisible())
+  view.unmount()
+  expect(store.getSnapshot().model?.revision).toBe(8)
 })

@@ -1,9 +1,13 @@
 'use client'
 
-import { useId, useState } from 'react'
-import { lengthText, measureRunEnds, resolveRunEndAnchor, unitSystemOf, type RunEndAnchor, type RunEndMeasurement as Answer } from '@permitzip/bim-kernel'
+import { useId, useRef, useState } from 'react'
+import {
+  lengthText, measureRunEnds, readSavedRunEndMeasurement, reopenSavedRunEndMeasurement,
+  resolveRunEndAnchor, RUN_END_MEASUREMENT_MAX_BYTES, saveRunEndMeasurement, unitSystemOf,
+  type RunEndAnchor, type RunEndMeasurement as Answer, type SavedRunEndMeasurement,
+} from '@permitzip/bim-kernel'
 import { to } from '@permitzip/bim-units'
-import { Button, Field, Label, NativeSelect } from '@permitzip/bim-ui'
+import { Button, Field, Input, Label, NativeSelect } from '@permitzip/bim-ui'
 import { selectModel, type ModelStore } from './model-store'
 import { useModelSelector } from './use-model-selector'
 
@@ -12,6 +16,7 @@ export interface RunEndPins {
   readonly revision: number
   readonly first: RunEndAnchor
   readonly second?: RunEndAnchor
+  readonly receipt?: SavedRunEndMeasurement
 }
 
 const WHY: Record<Extract<Answer, { kind: 'unavailable' }>['reason'], string> = {
@@ -36,25 +41,63 @@ export function RunEndMeasurement({ savedStore, selectedRunId, unready, pins, on
   const saved = useModelSelector(savedStore, selectModel)
   const endId = useId()
   const titleId = useId()
+  const fileId = useId()
+  const fileRead = useRef(0)
+  const [fileError, setFileError] = useState<string | null>(null)
   const [end, setEnd] = useState<RunEndAnchor['end']>('start')
   const pick = selectedRunId ? { elementId: selectedRunId, end } : null
   const picked = pick && saved ? resolveRunEndAnchor(saved.elements, pick) : null
   const canPick = !unready && picked?.kind === 'point'
   const sameModel = saved !== null && pins?.modelId === saved.modelId
   const readyAtPin = !unready && sameModel && pins?.revision === saved?.revision
-  const answer = saved && readyAtPin && pins?.second ? measureRunEnds(saved.elements, pins.first, pins.second) : null
+  const reopened = saved && sameModel && pins?.receipt ? reopenSavedRunEndMeasurement(saved, pins.receipt) : null
+  const answer = saved && readyAtPin && pins?.second
+    ? reopened ? (reopened.kind === 'reopened' ? reopened.measurement : null) : measureRunEnds(saved.elements, pins.first, pins.second)
+    : null
   const lost = saved && sameModel && pins && [pins.first, pins.second].some((anchor) => anchor && resolveRunEndAnchor(saved.elements, anchor).kind === 'unavailable')
   const pendingWords = unready ?? (!saved ? 'Waiting for the saved model.' : null)
   const pin = (role: 'first' | 'second') => {
     // Recheck the confirmed store rather than comparing to a drag or save preview.
     const snapshot = savedStore.getSnapshot().model
     if (unready || !snapshot || !pick || resolveRunEndAnchor(snapshot.elements, pick).kind !== 'point') return
+    fileRead.current++
+    setFileError(null)
     if (role === 'first') onPins({ modelId: snapshot.modelId, revision: snapshot.revision, first: pick })
-    else if (pins?.modelId === snapshot.modelId && pins.revision === snapshot.revision) onPins({ ...pins, second: pick })
+    else if (pins?.modelId === snapshot.modelId && pins.revision === snapshot.revision) {
+      onPins({ modelId: pins.modelId, revision: pins.revision, first: pins.first, second: pick })
+    }
+  }
+  const open = async (file?: File) => {
+    if (!file) return
+    const sequence = ++fileRead.current
+    try {
+      if (file.size > RUN_END_MEASUREMENT_MAX_BYTES) throw new Error('size')
+      const receipt = readSavedRunEndMeasurement(await file.text())
+      if (sequence !== fileRead.current) return
+      if (!receipt) throw new Error('format')
+      onPins({ modelId: receipt.modelId, revision: receipt.revision, first: receipt.first, second: receipt.second, receipt })
+      setFileError(null)
+    } catch {
+      if (sequence === fileRead.current) setFileError('Could not open an intact saved run-end measurement.')
+    }
+  }
+  const download = () => {
+    const model = savedStore.getSnapshot().model
+    if (unready || !model || !pins?.second || model.modelId !== pins.modelId || model.revision !== pins.revision) return
+    if (pins.receipt && reopenSavedRunEndMeasurement(model, pins.receipt).kind !== 'reopened') return
+    const text = saveRunEndMeasurement(model, pins.first, pins.second)
+    if (!text) return
+    const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }))
+    const link = document.createElement('a')
+    link.href = url
+    link.download = 'run-end-measurement.json'
+    link.click()
+    setTimeout(() => URL.revokeObjectURL(url), 0)
   }
   const unavailable = pendingWords ?? (pins && !sameModel ? 'The model or branch changed. Pin both ends again.'
     : lost ? 'A pinned end is no longer available. Pin both ends again.'
     : pins && !readyAtPin ? 'The saved revision changed. Pin both ends again.'
+    : reopened?.kind === 'unavailable' ? 'A saved anchor no longer matches its recorded run or level.'
     : answer?.kind === 'unavailable' ? WHY[answer.reason]
     : !pins && picked?.kind === 'unavailable' ? WHY[picked.reason] : null)
 
@@ -62,7 +105,7 @@ export function RunEndMeasurement({ savedStore, selectedRunId, unready, pins, on
   return (
     <section aria-labelledby={titleId} className="flex flex-col gap-2 rounded-(--mutiny-radius) border border-(--mutiny-border) p-2 text-sm" data-testid="run-end-measurement">
       <h3 id={titleId} className="font-medium">Measure between run ends in 3D</h3>
-      <p className="text-xs text-(--mutiny-muted)">Pin a centreline end on each run. This reads the straight distance, not surface clearance or routed length.</p>
+      <p className="text-xs text-(--mutiny-muted)">Pin a centreline end on each run. This reads the straight distance, not surface clearance or routed length. Saved files reopen only on the exact model and revision.</p>
       {selectedRunId && (
         <Field>
           <Label htmlFor={endId}>End of the selected run</Label>
@@ -88,10 +131,23 @@ export function RunEndMeasurement({ savedStore, selectedRunId, unready, pins, on
           <dt>3D distance</dt><dd className="font-medium">{lengthText(to(answer.distance, 'mm'), unitSystemOf(saved))}</dd>
           <dt>In plan</dt><dd>{lengthText(to(answer.inPlan, 'mm'), unitSystemOf(saved))}</dd>
           <dt>Elevation difference</dt><dd>{lengthText(to(answer.elevationDifference, 'mm'), unitSystemOf(saved))}</dd>
+          <dt>Angle into runs</dt><dd>{answer.angleIntoRuns ? `${new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 }).format(to(answer.angleIntoRuns, 'deg'))}°` : 'Unavailable'}</dd>
           <dt>Saved revision</dt><dd>{pins?.revision}</dd>
         </dl>
       )}
-      {pins && <Button type="button" variant="ghost" size="sm" className="self-start" onClick={() => onPins(null)}>Clear measurement</Button>}
+      <Field>
+        <Label htmlFor={fileId}>Open saved measurement</Label>
+        <Input id={fileId} type="file" accept=".json,application/json" onChange={(event) => {
+          const file = event.target.files?.[0]
+          event.target.value = ''
+          void open(file)
+        }} />
+      </Field>
+      {fileError && <p role="status">{fileError}</p>}
+      <div className="flex flex-wrap gap-2">
+        {!unavailable && answer?.kind === 'measured' && <Button type="button" variant="outline" size="sm" onClick={download}>Save measurement</Button>}
+        {pins && <Button type="button" variant="ghost" size="sm" onClick={() => { fileRead.current++; setFileError(null); onPins(null) }}>Clear measurement</Button>}
+      </div>
     </section>
   )
 }

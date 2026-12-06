@@ -32,6 +32,8 @@ export type RunEndMeasurement = Unavailable | {
   readonly distance: Quantity<"length">;
   readonly inPlan: Quantity<"length">;
   readonly elevationDifference: Quantity<"length">;
+  /** Angle between directions from the two chosen ends into their runs; not a fitting angle. */
+  readonly angleIntoRuns: Quantity<"angle"> | null;
 };
 
 /** Straight point-to-point distance, not routed length, body clearance or a new dimension. */
@@ -43,10 +45,22 @@ export function measureRunEnds(elements: Elements, first: RunEndAnchor, second: 
   if (first.elementId === second.elementId && first.end === second.end) return { kind: "unavailable", reason: "same_anchor" };
   const distance = dist3(a.worldMm, b.worldMm);
   if (!Number.isFinite(distance)) return { kind: "unavailable", reason: "missing_position" };
+  const direction = (ref: RunEndAnchor, from: RunPoint) => {
+    const run = elements[ref.elementId];
+    if (run?.kind !== "run_segment" || run.flex) return null;
+    const other = resolveRunEndAnchor(elements, { elementId: ref.elementId, end: ref.end === "start" ? "end" : "start" });
+    if (other.kind !== "point") return null;
+    const dx = other.worldMm.x - from.x, dy = other.worldMm.y - from.y, dz = other.worldMm.z - from.z;
+    const magnitude = Math.hypot(dx, dy, dz);
+    return magnitude > 0 && Number.isFinite(magnitude) ? { x: dx / magnitude, y: dy / magnitude, z: dz / magnitude } : null;
+  };
+  const u = direction(first, a.worldMm), v = direction(second, b.worldMm);
+  const dot = u && v ? Math.min(1, Math.max(-1, u.x * v.x + u.y * v.y + u.z * v.z)) : null;
   return {
     kind: "measured",
     distance: qty("length", distance, "mm"),
     inPlan: qty("length", Math.hypot(a.worldMm.x - b.worldMm.x, a.worldMm.y - b.worldMm.y), "mm"),
     elevationDifference: qty("length", Math.abs(a.worldMm.z - b.worldMm.z), "mm"),
+    angleIntoRuns: dot === null ? null : qty("angle", Math.acos(dot) * 180 / Math.PI, "deg"),
   };
 }
