@@ -62,6 +62,20 @@ describe("examples: every showcase script runs through the core tools", () => {
     }) }]);
   }, 120_000);
 
+  it("manual PDF Gantt anchors report the partial row without reopening the source or applying anything", async () => {
+    const result = await run("pdf-gantt-anchors");
+    expect(result.steps).toBe(0);
+    expect(result.model.revision).toBe(0);
+    expect(result.model.elements).toEqual({});
+    expect(result.report).toEqual([{ label: "Manual PDF Gantt declarations (PDF not checked)", value: expect.objectContaining({
+      sourceCheck: "not_performed",
+      rows: [
+        expect.objectContaining({ id: "survey", state: "confirmed_interval", planned: { start: "2026-02-02", endExclusive: "2026-02-09" } }),
+        expect.objectContaining({ id: "delivery", state: "pending_endpoint", planned: null }),
+      ],
+    }) }]);
+  }, 120_000);
+
   it("deliverable-matrix: reports and places only a synthetic review sheet through the core tools", async () => {
     const result = await run("deliverable-matrix");
     expect(result.steps).toBe(3);

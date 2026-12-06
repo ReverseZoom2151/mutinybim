@@ -4,6 +4,7 @@ import type { MutinyIo } from "./cli";
 import { readXlsxGanttEvidence } from "./xlsx-gantt-workbook";
 
 export const STYLED_GANTT_USAGE = "schedule gantt <file.xlsx> --layout <file.json> [--out <review.json>] [--evidence <cells.json>] [--json]";
+const PDF_GANTT_USAGE = "schedule gantt <file.pdf> --layout <anchors.json> [--out <review.json>] [--json]";
 
 type GanttIo = Pick<MutinyIo, "readFileIfExists" | "writeFile" | "stdout" | "stderr">;
 
@@ -23,21 +24,28 @@ function parseArgs(args: readonly string[]) {
     flags.set(arg, next);
   }
   const layout = flags.get("--layout");
-  if (positional.length !== 1 || !layout || !/\.xlsx$/i.test(positional[0]!)) throw new Error(`Usage: mutiny ${STYLED_GANTT_USAGE}`);
-  return { workbook: positional[0]!, layout, report: flags.get("--out"), evidence: flags.get("--evidence"), json: flags.has("--json") };
+  const pdf = /\.pdf$/i.test(positional[0] ?? "");
+  if (positional.length !== 1 || !layout || (!pdf && !/\.xlsx$/i.test(positional[0]!))) throw new Error(`Usage: mutiny ${STYLED_GANTT_USAGE}\n       mutiny ${PDF_GANTT_USAGE}`);
+  if (pdf && flags.has("--evidence")) throw new Error("The PDF layout already contains the manual anchors. Use --out for the reviewed evidence.");
+  return { input: positional[0]!, pdf, layout, report: flags.get("--out"), evidence: flags.get("--evidence"), json: flags.has("--json") };
 }
 
-/** Host-only archive read. The report can be reviewed again from the plain cell evidence without opening any file in a script. */
+/** Review workbooks or reopen a manually anchored PDF. Never write either input. */
 export async function runStyledGanttCommand(args: readonly string[], io: GanttIo): Promise<number> {
   try {
     const paths = parseArgs(args);
-    const [xlsxBytes, layoutBytes] = await Promise.all([io.readFileIfExists(paths.workbook), io.readFileIfExists(paths.layout)]);
-    if (!xlsxBytes) throw new Error(`There is no workbook ${paths.workbook}.`);
+    const [sourceBytes, layoutBytes] = await Promise.all([io.readFileIfExists(paths.input), io.readFileIfExists(paths.layout)]);
+    if (!sourceBytes) throw new Error(`There is no ${paths.pdf ? "PDF" : "workbook"} ${paths.input}.`);
     if (!layoutBytes) throw new Error(`There is no layout ${paths.layout}.`);
     if (layoutBytes.length > 1024 * 1024) throw new Error("The Gantt layout exceeds 1 MiB.");
-    const layout = readStyledGanttLayout(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(layoutBytes)));
-    const evidence = readXlsxGanttEvidence(xlsxBytes, layout);
-    const review = reviewStyledGantt(evidence, layout);
+    const workbookReview = () => {
+      const layout = readStyledGanttLayout(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(layoutBytes)));
+      const evidence = readXlsxGanttEvidence(sourceBytes, layout);
+      return { evidence, review: reviewStyledGantt(evidence, layout) };
+    };
+    const { review, evidence } = paths.pdf
+      ? { review: await (await import("./pdf-gantt-review")).reviewPdfGanttBytes(sourceBytes, layoutBytes), evidence: undefined }
+      : workbookReview();
     const outputs = [[paths.report, review], [paths.evidence, evidence]] as const;
     const names = new Set<string>();
     for (const [path] of outputs) {
@@ -49,7 +57,10 @@ export async function runStyledGanttCommand(args: readonly string[], io: GanttIo
     }
     for (const [path, data] of outputs) if (path !== undefined) await io.writeFile(path, encode(data));
     if (paths.json || !paths.report) io.stdout(`${JSON.stringify(review, null, 2)}\n`);
-    else {
+    else if ("verification" in review) {
+      const intervals = review.rows.filter((row) => row.planned).length;
+      io.stdout(`Wrote ${paths.report} with ${intervals} confirmed intervals across ${review.rows.length} rows.\n`);
+    } else {
       const bands = review.rows.reduce((total, row) => total + row.bands.length, 0);
       const unknown = review.rows.reduce((total, row) => total + row.periods.filter((cell) => cell.confidence === "unknown").length, 0);
       io.stdout(`Wrote ${paths.report} with ${bands} bands and ${unknown} unknown cells across ${review.rows.length} rows.\n`);

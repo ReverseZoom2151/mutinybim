@@ -903,6 +903,14 @@ export interface StyledGanttReview {
   readonly rows: readonly { readonly row: number; readonly label: string | null; readonly labelCell: string; readonly stageId?: string; readonly periods: readonly GanttCellReview[]; readonly bands: readonly { readonly label: string; readonly rgb: string; readonly confidence: "explicit_fill_and_period"; readonly start: string; readonly endExclusive: string; readonly sourceCells: readonly string[] }[] }[];
 }
 export type ActivityArtifactPin = SourceDocumentPin;
+export type PdfGanttPageRegion = { readonly kind: "pdf_page"; readonly page: number; readonly region: { readonly left: number; readonly top: number; readonly right: number; readonly bottom: number } };
+export type PdfGanttEndpoint = { readonly state: "pending"; readonly locator: PdfGanttPageRegion } | { readonly state: "confirmed"; readonly locator: PdfGanttPageRegion; readonly date: string; readonly reviewRef: string };
+export interface PdfGanttReview {
+  readonly format: "mutiny-pdf-gantt-review-v1"; readonly plannedOnly: true; readonly sourceCheck: "not_performed";
+  readonly source: { readonly assetRef: string; readonly digest: string };
+  readonly rows: readonly { readonly id: string; readonly label: string; readonly start: PdfGanttEndpoint; readonly endExclusive: PdfGanttEndpoint;
+    readonly state: "pending_endpoint" | "conflicting_dates" | "confirmed_interval"; readonly planned: { readonly start: string; readonly endExclusive: string } | null }[];
+}
 export type ActivitySourceLocator = { readonly kind: "cells"; readonly sheet: string; readonly range: string } | { readonly kind: "page"; readonly page: number; readonly section: string } | { readonly kind: "record"; readonly key: string };
 export interface ActivityQuantityRef { readonly key: string; readonly group: string; readonly groupLabel: string; readonly measure: string; readonly amount: { readonly value: number; readonly kind: string; readonly unit: string }; readonly elementCount: number; readonly measuredFrom: string }
 export type ActivityStageWitness = { readonly status: "found"; readonly stageId: string; readonly recordVersion: number; readonly recordDigest: string; readonly name: string; readonly plannedStart?: string; readonly plannedFinish?: string; readonly visibleMemberCount: number; readonly quantities: readonly ActivityQuantityRef[] } | { readonly status: "stage_not_in_model" | "stage_not_in_slice"; readonly stageId: string };

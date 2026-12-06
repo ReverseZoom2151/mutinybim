@@ -7,3 +7,4 @@ export { applyScheduleSteps, editableScheduleOf, scheduleStepsBetween, type Sche
 export { mapConstructionActivities, type ActivityModelCoverage, type ActivityQuantityRef, type ActivityStageWitness, type ActivityStageLink, type ActivityStageMap } from "../../construction/activity-map";
 export { pinApprovedSchedule, previewScheduleRebase, type ScheduleBaselinePin, type ScheduleCalendarWindow, type ScheduleRebaseBand, type ScheduleRebaseChange, type ScheduleRebaseLane, type ScheduleRebasePreview } from "../baseline-rebase";
 export { ganttCellAddress, ganttCellPosition, ganttRangeBounds, readStyledGanttCells, readStyledGanttLayout, reviewStyledGantt, styledGanttSelection, type GanttBand, type GanttCellFill, type GanttCellReview, type GanttCellValue, type StyledGanttEvidence, type StyledGanttLayout, type StyledGanttReview } from "../styled-gantt";
+export { reviewPdfGantt, type PdfGanttReview } from "../pdf-gantt";

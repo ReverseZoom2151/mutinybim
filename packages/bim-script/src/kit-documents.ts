@@ -140,12 +140,14 @@ import {
   previewScheduleRebase as reviewPlannedRebase,
   readStyledGanttCells,
   readStyledGanttLayout,
+  reviewPdfGantt as reviewManualPdfGantt,
   reviewStyledGantt as reviewWorkbookGantt,
   scheduleV1ToV2,
   ScheduleDefinitionError,
   type ActivityStageMap,
   type ColumnValues,
   type RowSet,
+  type PdfGanttReview,
   type ScheduleBaselinePin,
   type ScheduleRebasePreview,
   type StyledGanttReview,
@@ -2089,6 +2091,11 @@ export const documents = {
   /** Re-evaluate the exact cell range exported by `mutiny schedule gantt --evidence`; never reads a file or writes a model. */
   reviewStyledGantt(cells: unknown, layout: unknown): StyledGanttReview {
     try { return reviewWorkbookGantt(readStyledGanttCells(cells), readStyledGanttLayout(layout)); }
+    catch (error) { throw new ScriptRunError(error instanceof Error ? error.message : String(error)); }
+  },
+  /** Check disclosed manual PDF anchors only. Reopen exact PDF bytes on the authorized host. */
+  reviewPdfGantt(layout: unknown): PdfGanttReview & { readonly sourceCheck: "not_performed" } {
+    try { return { ...reviewManualPdfGantt(layout), sourceCheck: "not_performed" }; }
     catch (error) { throw new ScriptRunError(error instanceof Error ? error.message : String(error)); }
   },
   /** Record a construction RFI, assumption, or field-verify question anchored to model elements or a plan point. */

@@ -2100,6 +2100,13 @@ export default defineScript({
     topics: ["schedule", "rebase", "weekly", "monthly", "nested schedule", "planned periods", "baseline", "implementation anchor"],
   },
   {
+    name: "documents.reviewPdfGantt",
+    summary: "Review declared manual start and exclusive-end evidence for PDF schedule rows from a pinned page and region. One pending or conflicting date withholds the interval. This script reads no files and does not verify the PDF or reviewer. To reopen exact bytes and check that all cited pages exist, use `mutiny schedule gantt file.pdf --layout anchors.json` on the host.",
+    signature: "reviewPdfGantt(layout: unknown): PdfGanttReview",
+    example: KIT_EXAMPLE_SOURCES["pdf-gantt-anchors"] ?? "",
+    topics: ["pdf", "gantt", "schedule", "planned dates", "source evidence"],
+  },
+  {
     name: "documents.reviewStyledGantt",
     summary: "Read weekly or monthly planned bands from retained workbook cells, using the explicit layout and RGB legend. Pass the JSON from `mutiny schedule gantt --evidence` and its layout. Reports exact cells, dates and unknowns. It opens no workbook, edits no model, and does not infer progress.",
     signature: "reviewStyledGantt(cells: unknown, layout: unknown): StyledGanttReview",

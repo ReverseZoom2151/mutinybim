@@ -57,6 +57,7 @@ export const USAGE = `usage: mutiny <command> [options]   (add --json to any com
                                                 --out <file.zip> [--snapshot-sha256 <hash>]
   render sheet <number | id> --model <file> --out <file.svg | .png | .pdf> [--dpi n]
   schedule gantt <file.xlsx> --layout <file.json> [--out <review.json>] [--evidence <cells.json>] [--json]
+  schedule gantt <file.pdf> --layout <anchors.json> [--out <review.json>] [--json]
                                                 read styled planned bands and cite their workbook cells, without editing a model
   mcp <file> [mutinybim-mcp options: --http --port --approve --read-only --no-scripts --packs]
                                                 the tool server on this file; each saved change is written to it

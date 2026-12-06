@@ -80,6 +80,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`documents.mapConstructionActivities`](#documentsmapconstructionactivities): Review many-to-many links from pinned activity records to native construction stages.
 - [`documents.pinApprovedSchedule`](#documentspinapprovedschedule): Pin the exact existing approved planning snapshot (ID, revision and canonical SHA-256).
 - [`documents.previewScheduleRebase`](#documentspreviewschedulerebase): Review a new implementation anchor without changing the model or the approved schedule.
+- [`documents.reviewPdfGantt`](#documentsreviewpdfgantt): Review declared manual start and exclusive-end evidence for PDF schedule rows from a pinned page and region.
 - [`documents.reviewStyledGantt`](#documentsreviewstyledgantt): Read weekly or monthly planned bands from retained workbook cells, using the explicit layout and RGB legend.
 - [`documents.addQuestion`](#documentsaddquestion): Record an RFI, assumption, or field-verify question anchored to model elements or a plan point.
 - [`documents.addSubmittal`](#documentsaddsubmittal): Record a vendor submittal package offered for model elements and requirement references.
@@ -2368,6 +2369,49 @@ export default defineScript({
     drafting.note(ctx, { view: sheet, at: { x: units.mm(90), y: units.mm(120) }, width: units.mm(380), textHeight: units.mm(4),
       text: ["SYNTHETIC REBASE  /  PLANNED ONLY", `Baseline: ${report.approved.pin.revision}; working: ${report.proposed.pin.revision}`,
         `Requested implementation anchor: ${report.proposed.requestedAnchor}; period ends are exclusive.`, ...lines].join("\n") });
+  },
+});
+```
+
+</details>
+
+## documents.reviewPdfGantt
+
+Review declared manual start and exclusive-end evidence for PDF schedule rows from a pinned page and region. One pending or conflicting date withholds the interval. This script reads no files and does not verify the PDF or reviewer. To reopen exact bytes and check that all cited pages exist, use `mutiny schedule gantt file.pdf --layout anchors.json` on the host.
+
+```ts
+reviewPdfGantt(layout: unknown): PdfGanttReview
+```
+
+Topics: pdf, gantt, schedule, planned dates, source evidence
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, documents } from "@permitzip/bim-script";
+
+const region = (left: number, top: number) => ({
+  kind: "pdf_page", page: 1, region: { left, top, right: left + 0.1, bottom: top + 0.05 },
+});
+const confirmed = (left: number, top: number, date: string) => ({
+  state: "confirmed", locator: region(left, top), date, reviewRef: "synthetic-axis-review",
+});
+
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    // Illustrative source only. The CLI must verify real PDF bytes and page bounds.
+    const report = documents.reviewPdfGantt({
+      format: "mutiny-pdf-gantt-layout-v1",
+      source: { assetRef: "program-synthetic", digest: "sha512:" + "0".repeat(128) },
+      rows: [
+        { id: "survey", label: "Survey", start: confirmed(0.2, 0.2, "2026-02-02"), endExclusive: confirmed(0.5, 0.2, "2026-02-09") },
+        { id: "delivery", label: "Equipment delivery", start: confirmed(0.2, 0.3, "2026-02-09"), endExclusive: { state: "pending", locator: region(0.5, 0.3) } },
+      ],
+    });
+    ctx.report("Manual PDF Gantt declarations (PDF not checked)", report);
   },
 });
 ```
