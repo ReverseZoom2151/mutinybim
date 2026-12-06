@@ -2,6 +2,7 @@ import {
   IMPORT_CHUNK_SIZE,
   IMPORT_RETRIES,
   checkImportFields,
+  elementValues,
   importChunks,
   importRefusals,
   keptRefusing,
@@ -149,7 +150,7 @@ export async function landImportOnBranch(deps: ImportLandDeps, input: ImportLand
   }
   const ambiguous = new Set(input.source.duplicateSourceIds ?? []);
   const seen = new Set<string>();
-  for (const element of Object.values(branchElements ?? {})) {
+  for (const element of branchElements ? elementValues(branchElements) : []) {
     if (("deleted" in element && element.deleted) || !("provenance" in element) || element.provenance?.source !== input.source.id) continue;
     const id = element.provenance.ifcGlobalId;
     if (!id) continue;
