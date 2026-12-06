@@ -7,12 +7,18 @@ type PdfRow = ReturnType<typeof quantityHandoff>['pdfMeasurements'][number]
 type Exclusion = 'pending' | 'stale' | 'unverified' | 'omitted'
 type Observation = { readonly digest: string; readonly pageSize: Vec2 }
 const checkBatchSize = 4
+type SelectedPlacements = ReadonlySet<string>
+
+export function savedQuantityPlacements(model: ModelState) {
+  return elementsOfKind(model.elements, 'drawing_underlay').filter((u) =>
+    u.source.format === 'pdf' && u.referenceMeasurements?.length)
+}
 
 /** Recheck only pins with potentially eligible saved evidence, not all placed drawing pages. */
-export async function observeSavedQuantitySources(port: EditorDataHost['underlays'], projectId: string, model: ModelState, signal: AbortSignal) {
+export async function observeSavedQuantitySources(port: EditorDataHost['underlays'], projectId: string, model: ModelState, signal: AbortSignal, selected?: SelectedPlacements) {
   const found = new Map<string, Observation>()
-  const underlays = elementsOfKind(model.elements, 'drawing_underlay').filter((u) =>
-    u.source.format === 'pdf' && u.source.sourceDigest && REFERENCE_SOURCE_DIGEST.test(u.source.sourceDigest) &&
+  const underlays = savedQuantityPlacements(model).filter((u) =>
+    (!selected || selected.has(u.id)) && u.source.sourceDigest && REFERENCE_SOURCE_DIGEST.test(u.source.sourceDigest) &&
     u.referenceMeasurements?.some((row) => row.review === 'accepted' && referenceMeasurementStatus(u, row) === 'unverified'))
   for (let i = 0; i < underlays.length; i += checkBatchSize) {
     signal.throwIfAborted()
@@ -66,9 +72,14 @@ function evidenceFor(row: PdfRow, observation?: Observation) {
 }
 
 /** The caller supplies only an acknowledged, complete model snapshot. Native quantities never add the PDF rows. */
-export function savedQuantityReceipt(model: ModelState, observations: ReadonlyMap<string, Observation>) {
+export function savedQuantityReceipt(model: ModelState, observations: ReadonlyMap<string, Observation>, selected?: SelectedPlacements) {
+  const placements = selected ? savedQuantityPlacements(model).filter((u) => selected.has(u.id)).map((u) => ({
+    underlayId: u.id, provider: u.source.provider, ref: u.source.ref, page: u.source.page, name: u.source.name, digest: u.source.sourceDigest,
+  })) : undefined
+  if (selected && (!selected.size || selected.size !== placements?.length))
+    throw new Error('The saved PDF placement selection is empty or changed. Select the current pages again.')
   const handoff = quantityHandoff(model)
-  const rows = handoff.pdfMeasurements.map((r) => evidenceFor(r, observations.get(r.underlayId)))
+  const rows = handoff.pdfMeasurements.filter((r) => !selected || selected.has(r.underlayId)).map((r) => evidenceFor(r, observations.get(r.underlayId)))
   const native = handoff.modelQuantities.map(({ contributors: _contributors, ...quantity }) => quantity)
   if (native.some((row) => !Number.isFinite(row.value))) throw new Error('A saved model quantity is not a finite number. It could not be receipted.')
   const excludedCounts: Record<Exclusion, number> = { pending: 0, stale: 0, unverified: 0, omitted: 0 }
@@ -78,7 +89,8 @@ export function savedQuantityReceipt(model: ModelState, observations: ReadonlyMa
     schema: 'mutiny.saved-quantity-receipt/1' as const,
     capture: { modelId: model.modelId, revision: model.revision, kind: 'acknowledged-saved-model' as const },
     publication: 'local-receipt-not-issued' as const,
-    scope: 'saved-model-takeoff-and-separate-pdf-evidence' as const,
+    scope: selected ? 'saved-model-takeoff-and-selected-pdf-placements' as const : 'saved-model-takeoff-and-separate-pdf-evidence' as const,
+    ...(placements ? { selectedPdfPlacements: placements } : {}),
     excludedCounts, nativeQuantities: native,
     acceptedPdfQuantities: rows.filter((row) => row.status === 'accepted'), excludedPdfEvidence,
   }
@@ -116,6 +128,9 @@ export function savedQuantityReceiptCsv(receipt: SavedQuantityReceipt): string {
   })
   const rows: CsvRecord[] = [
     { record: 'receipt' },
+    ...(receipt.selectedPdfPlacements ?? []).map((r) => ({ record: 'selected_pdf_placement', underlay_id: r.underlayId,
+      source_provider: r.provider, source_ref: r.ref, source_page: r.page, source_name: r.name,
+      saved_digest: r.digest, saved_digest_kind: r.digest ? pinKind(r.digest) : 'unknown' })),
     ...receipt.nativeQuantities.map((r) => ({ record: 'native_quantity', record_status: 'saved', label: r.label,
       quantity_key: r.key, measure: r.measure, group: r.group, size: r.size, stage_id: r.stageId, type_id: r.typeId,
       quantity_kind: r.kind, unit: r.unit, quantity: r.value })),
@@ -127,4 +142,23 @@ export function savedQuantityReceiptCsv(receipt: SavedQuantityReceipt): string {
     const projected: CsvRecord = { ...meta, ...row }
     return csvColumns.map((column) => csvCell(projected[column])).join(',')
   })].join('\r\n') + '\r\n'
+}
+
+/** JSON package containing both exact files. Individual hashes detect incomplete or modified pairs. */
+export async function savedQuantityReceiptPair(receipt: SavedQuantityReceipt): Promise<string> {
+  const name = `saved-quantity-receipt-r${receipt.capture.revision}`
+  const files = await Promise.all([
+    { name: name + '.json', text: savedQuantityReceiptJson(receipt) },
+    { name: name + '.csv', text: savedQuantityReceiptCsv(receipt) },
+  ].map(async (file) => {
+    const bytes = new TextEncoder().encode(file.text)
+    const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))
+    return { ...file, encoding: 'utf-8' as const, sizeBytes: bytes.length,
+      digest: `sha256:${Array.from(hash, (byte) => byte.toString(16).padStart(2, '0')).join('')}` }
+  }))
+  return canonicalJson({
+    schema: 'mutiny.saved-quantity-receipt-pair/1', capture: receipt.capture, scope: receipt.scope,
+    publication: receipt.publication, ...(receipt.selectedPdfPlacements ? { selectedPdfPlacements: receipt.selectedPdfPlacements } : {}),
+    files,
+  }) + '\n'
 }
