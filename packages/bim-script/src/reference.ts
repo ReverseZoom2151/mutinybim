@@ -799,6 +799,36 @@ export interface ProcurementScopeSet {
     readonly items: readonly { readonly identity: { readonly projectId: string; readonly scopeId: string; readonly itemKey: string };
       readonly purchasedQuantity: ProcuredQuantity | null; readonly phaseStanding: ProcurementPhaseStanding }[] }[];
 }
+export interface PaymentObservedDocument { readonly id: string; readonly revision: string; readonly digest: string }
+export interface PaymentTriggerPlan {
+  readonly format: "mutiny-payment-trigger-plan/v1"; readonly projectId: string; readonly scopeId: string;
+  readonly contract: ProcurementSourceRow; readonly procurementReceiptId: string | null;
+  readonly milestones: readonly { readonly id: string; readonly trigger: "advance" | "delivery" | "commissioning" | "acceptance";
+    readonly percentBasisPoints: number; readonly approval: ProcurementSourceRow; readonly requiredDocuments: readonly string[];
+    readonly plannedEvent: { readonly itemKey: string; readonly eventId: string } | null }[];
+}
+export interface PaymentTriggerEvidenceRow {
+  readonly milestoneId: string; readonly slot: string; readonly document: ProcurementSourceRow; readonly receivedOn: string;
+  readonly review: { readonly decision: "accepted" | "rejected"; readonly decisionOn: string; readonly source: ProcurementSourceRow } | null;
+}
+export interface PaymentTriggerEvidence {
+  readonly format: "mutiny-payment-trigger-evidence/v1"; readonly planDigest: string; readonly entries: readonly PaymentTriggerEvidenceRow[];
+}
+export interface PinnedPaymentTriggerPlan { readonly plan: PaymentTriggerPlan; readonly digest: string }
+export interface PinnedPaymentTriggerEvidence { readonly register: PaymentTriggerEvidence; readonly digest: string }
+export interface PaymentTriggerReview {
+  readonly format: "mutiny-payment-trigger-review/v1"; readonly receiptId: string; readonly scope: { readonly projectId: string; readonly scopeId: string };
+  readonly contract: ProcurementSourceRow; readonly observedContractDigest: string | null; readonly planDigest: string; readonly evidenceDigest: string;
+  readonly procurementReceiptId: string | null;
+  readonly rows: readonly { readonly id: string; readonly trigger: PaymentTriggerPlan["milestones"][number]["trigger"]; readonly percentBasisPoints: number;
+    readonly approval: ProcurementSourceRow; readonly approvalMatches: boolean; readonly observedApprovalDigest: string | null;
+    readonly plannedEvent: { readonly itemKey: string; readonly eventId: string; readonly date: ProcurementDate } | null;
+    readonly documents: readonly { readonly slot: string; readonly status: "missing" | "unverified_document" | "received" | "unverified_review" | "accepted" | "rejected";
+      readonly evidence: PaymentTriggerEvidenceRow | null; readonly observedDigest: string | null; readonly observedReviewDigest: string | null }[];
+    readonly status: "unverified_approval" | "rejected_evidence" | "accepted_evidence_recorded" | "awaiting_evidence";
+    readonly invoiceCreated: false; readonly milestoneMarkedComplete: false; readonly payableDetermined: false }[];
+  readonly limits: readonly string[];
+}
 export type CostComparisonStatus = "match" | "within_rounding" | "material_difference";
 export interface CostLineComparison {
   readonly category: string; readonly line: string; readonly status: CostComparisonStatus | "missing_budget" | "missing_estimate";

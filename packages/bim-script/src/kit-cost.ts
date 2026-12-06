@@ -10,6 +10,12 @@ import {
   priceTakeoff,
   reconcileCostReports,
   procurementPlanDigest,
+  paymentTriggerPlanDigest,
+  paymentTriggerEvidenceDigest,
+  reviewPaymentTriggers,
+  type PaymentObservedDocument,
+  type PinnedPaymentTriggerEvidence,
+  type PinnedPaymentTriggerPlan,
   reviewProcurementLedger,
   reviewProcurementScopeSet,
   type PinnedCostReport,
@@ -46,6 +52,12 @@ export type {
   CostReportScope,
   CostRollup,
   CostSourceDef,
+  PaymentObservedDocument,
+  PaymentTriggerEvidence,
+  PaymentTriggerPlan,
+  PaymentTriggerReview,
+  PinnedPaymentTriggerEvidence,
+  PinnedPaymentTriggerPlan,
   PinnedProcurementPlan,
   ProcurementLedger,
   ProcurementPlan,
@@ -122,6 +134,12 @@ export const cost = {
   /** Reconcile an approved budget against a detailed estimate with exact line/category rollups. */
   reconcile: reconcileCostReports,
   procurementPlanDigest,
+  paymentTriggerPlanDigest,
+  paymentTriggerEvidenceDigest,
+  /** Report cited contract records only. Scripts do not receive a trusted approval verifier. */
+  reviewPaymentTriggers(plan: PinnedPaymentTriggerPlan, evidence: PinnedPaymentTriggerEvidence, observed: readonly PaymentObservedDocument[], procurement?: ProcurementLedger) {
+    return reviewPaymentTriggers(structuredClone(plan), structuredClone(evidence), structuredClone(observed), structuredClone(procurement));
+  },
   /** Review the exact sourced phase window and purchase quantity as non-geometric planning evidence. */
   reviewProcurement(budget: PinnedCostReport, estimate: PinnedCostReport, map: PinnedProcurementPlan, previous?: ProcurementLedger) {
     return reviewProcurementLedger(structuredClone(budget), structuredClone(estimate), structuredClone(map), structuredClone(previous));

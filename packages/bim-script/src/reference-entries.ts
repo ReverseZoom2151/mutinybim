@@ -115,6 +115,27 @@ const SAMPLE_COST_BOOK = `const ownerParty = { kind: "owner", id: "owner-1", lab
 
 const KIT_ENTRIES_ALL: readonly KitEntry[] = [
   {
+    name: "cost.paymentTriggerPlanDigest",
+    summary: "Pin the exact contract milestone plan, including cited approval rows and any procurement planning receipt. A digest is not approval.",
+    signature: "paymentTriggerPlanDigest(plan: PaymentTriggerPlan): string",
+    topics: ["contract", "milestone", "payment", "source pin"],
+    example: KIT_EXAMPLE_SOURCES["payment-trigger-evidence"] ?? "",
+  },
+  {
+    name: "cost.paymentTriggerEvidenceDigest",
+    summary: "Pin a separately retained milestone evidence register against the exact plan revision.",
+    signature: "paymentTriggerEvidenceDigest(register: PaymentTriggerEvidence): string",
+    topics: ["contract", "milestone", "evidence register", "source pin"],
+    example: KIT_EXAMPLE_SOURCES["payment-trigger-evidence"] ?? "",
+  },
+  {
+    name: "cost.reviewPaymentTriggers",
+    summary: "Review cited approval, document and decision digests for a contract's stated milestones. A date remains planning context. Script results do not prove authenticated approval or host readiness. Never creates an invoice, marks completion or determines a payable obligation.",
+    signature: "reviewPaymentTriggers(plan: PinnedPaymentTriggerPlan, evidence: PinnedPaymentTriggerEvidence, observed: readonly PaymentObservedDocument[], procurement?: ProcurementLedger): PaymentTriggerReview",
+    topics: ["contract", "milestone", "payment", "source review", "planning", "evidence"],
+    example: KIT_EXAMPLE_SOURCES["payment-trigger-evidence"] ?? "",
+  },
+  {
     name: "cost.procurementPlanDigest",
     summary: "Pin a separately retained procurement plan before reviewing it. The digest does not approve spend or confirm a date.",
     signature: "procurementPlanDigest(plan: ProcurementPlan): string",

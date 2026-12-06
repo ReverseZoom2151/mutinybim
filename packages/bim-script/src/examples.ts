@@ -24,6 +24,12 @@ export const KIT_EXAMPLES_PATH = "packages/bim-script/examples";
 
 const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
+    name: "payment-trigger-evidence",
+    title: "Keep acceptance evidence separate from payment",
+    builds: "Reviews a cited milestone and evidence register. A planned date never becomes an invoice or payment.",
+    topics: ["milestone", "contract", "approval", "evidence", "planning"],
+  },
+  {
     name: "procurement-only-ledger",
     title: "Procurement-only work and exclusions",
     builds: "Keeps a non-model workshop line in exact budget and date evidence, excluded from design and sheet scope. Reports evidence without creating any model records.",
