@@ -349,6 +349,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - pageSize: { x: number; y: number }
 - horizontal: { a: { x: number; y: number }; b: { x: number; y: number }; distanceMm: number }
 - vertical: { a: { x: number; y: number }; b: { x: number; y: number }; distanceMm: number }
+- diagonal?: { a: { x: number; y: number }; b: { x: number; y: number }; distanceMm: number; toleranceMm: number }
 
 ## calibrate_underlay
 

@@ -1,5 +1,5 @@
 import { asElementId, calibrateReferenceAxes, freezeQuantityHandoff, quantityHandoff, referenceAxesKey, referenceMeasurementStatus,
-  REFERENCE_MEASUREMENTS_FEATURE, type Command, type DrawingUnderlay } from "../src";
+  REFERENCE_MEASUREMENTS_FEATURE, REFERENCE_AXIS_CONTROL_FEATURE, type Command, type DrawingUnderlay } from "../src";
 import { commit, threeOffices, tryCommit } from "./q7-fixtures";
 
 const digest = `sha256:${"f".repeat(64)}`;
@@ -72,4 +72,22 @@ it("retires the prior whole-page scale and invalidates reviewed evidence on X/Y 
   const replaced = commit(accepted, { type: "replace_reference_pdf", underlayId, source: { ...place.source, sourceDigest: `sha256:${"a".repeat(64)}` } });
   expect(get(replaced).referenceAxes).toBeUndefined();
   expect(get(replaced).referenceMeasurements![1]).toEqual(row);
+});
+
+it("stores an independent diagonal as exact evidence, and refuses a mismatch without changing either axis", () => {
+  const m = commit(threeOffices(), place);
+  const diagonal = { a, b: c, distanceMm: Math.hypot(4000, 4000), toleranceMm: 1 };
+  expect(tryCommit(m, { ...correct, diagonal }, (feature) => feature !== REFERENCE_AXIS_CONTROL_FEATURE))
+    .toMatchObject({ ok: false, message: expect.stringMatching(/does not store independent PDF axis controls/) });
+  expect(tryCommit(m, { ...correct, diagonal: { ...diagonal, distanceMm: 5300 } }))
+    .toMatchObject({ ok: false, message: expect.stringMatching(/independent diagonal does not match/) });
+  expect(tryCommit(m, { ...correct, diagonal: { ...diagonal, b } }))
+    .toMatchObject({ ok: false, message: expect.stringMatching(/different X and Y coordinates/) });
+  expect(get(m).referenceAxes).toBeUndefined();
+  const calibrated = commit(m, { ...correct, diagonal });
+  const axes = get(calibrated).referenceAxes!;
+  expect(axes).toMatchObject({ mmPerXUnit: 40, mmPerYUnit: 100, diagonalControl: { ...diagonal, residualMm: 0 } });
+  expect(referenceAxesKey(axes)).not.toBe(referenceAxesKey(get(commit(m, correct)).referenceAxes!));
+  const measured = commit(calibrated, record(referenceAxesKey(axes)));
+  expect(quantityHandoff(measured).pdfMeasurements[0]).toMatchObject({ axes });
 });

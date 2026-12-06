@@ -45,7 +45,7 @@ import { isSpacesZone, KNOWN_ZONE_PURPOSES, withZoneSpaceIds, zoneBoundsOf, zone
 import {
   calibrateReferenceAxes, measureReferencePoints, referenceAxesKey, referenceBoundsOverlap, referenceMeasurementStatus, referencePointInBounds, referenceRegionFor, referenceRegionKey, validReferenceRegionBounds,
   REFERENCE_MEASUREMENT_MAX_POINTS, REFERENCE_MEASUREMENT_MAX_ROWS, REFERENCE_MEASUREMENT_MAX_REGIONS,
-  REFERENCE_MEASUREMENTS_FEATURE, REFERENCE_MEASUREMENT_REGIONS_FEATURE, REFERENCE_MEASUREMENT_AXES_FEATURE, REFERENCE_SOURCE_DIGEST,
+  REFERENCE_MEASUREMENTS_FEATURE, REFERENCE_MEASUREMENT_REGIONS_FEATURE, REFERENCE_MEASUREMENT_AXES_FEATURE, REFERENCE_AXIS_CONTROL_FEATURE, REFERENCE_SOURCE_DIGEST,
 } from "./reference-measurement";
 
 /**
@@ -266,7 +266,8 @@ export const spaceCommandSchemas = [
   z.object({ type: z.literal("delete_underlays"), underlayIds: z.array(id).min(1).max(100) }).strict(),
   z.object({ type: z.literal("replace_reference_pdf"), underlayId: id, source: pdfSource }).strict(),
   z.object({ type: z.literal("edit_reference_measurement_regions"), underlayId: id, expectedDigest: sourceDigest, pageSize: pdfPageSize, edit: regionEdit }).strict(),
-  z.object({ type: z.literal("calibrate_reference_measurement_axes"), underlayId: id, calibrationId: id, expectedDigest: sourceDigest, pageSize: pdfPageSize, horizontal: knownSpan, vertical: knownSpan }).strict(),
+  z.object({ type: z.literal("calibrate_reference_measurement_axes"), underlayId: id, calibrationId: id, expectedDigest: sourceDigest, pageSize: pdfPageSize, horizontal: knownSpan, vertical: knownSpan,
+    diagonal: knownSpan.extend({ toleranceMm: z.number().finite().nonnegative() }).optional() }).strict(),
   z.object({
     type: z.literal("record_reference_measurement"), underlayId: id, measurementId: id, label: text(120).min(1),
     expectedDigest: sourceDigest,
@@ -1100,7 +1101,9 @@ function calibrateReferenceMeasurementAxes(model: ModelState, c: Extract<SpaceDe
     refuse("invalid_value", "Open the current pinned PDF page before adjusting its axes", [u.id]);
   if (u.locked) lockedRefusal(u);
   if (u.referenceRegions) refuse("invalid_value", "Independent X/Y calibration is for a whole stretched page, not regional scales", [u.id]);
-  const scales = calibrateReferenceAxes(c.pageSize, c.horizontal, c.vertical);
+  if (c.diagonal && !peerReadsServiceFeature(REFERENCE_AXIS_CONTROL_FEATURE))
+    refuse("invalid_value", "This model server does not store independent PDF axis controls yet.", [u.id]);
+  const scales = calibrateReferenceAxes(c.pageSize, c.horizontal, c.vertical, c.diagonal);
   if (typeof scales === "string") refuse("invalid_value", scales, [u.id]);
   const axes = { ...scales, calibrationId: c.calibrationId };
   if (u.referenceAxes && referenceAxesKey(u.referenceAxes) === referenceAxesKey({ ...axes, calibrationId: u.referenceAxes.calibrationId }))

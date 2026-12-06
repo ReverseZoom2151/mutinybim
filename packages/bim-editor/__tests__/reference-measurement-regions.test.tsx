@@ -99,15 +99,29 @@ it.each(['light', 'dark'] as const)('records independent orthogonal scale eviden
   fireEvent.click(screen.getByRole('button', { name: 'Recalibrate X and Y' }))
   point(20, 20)
   point(120, 23)
+  expect(screen.getByText(/That picked span is off axis/)).toBeTruthy()
+  point(120, 20)
   point(20, 20)
   point(21, 60)
+  expect(screen.getByText(/That picked span is off axis/)).toBeTruthy()
+  point(20, 60)
   enter('Horizontal known distance in millimetres', '4500')
   enter('Vertical known distance in millimetres', '4700')
+  fireEvent.click(screen.getByRole('button', { name: 'Check independent diagonal' }))
+  point(20, 20)
+  point(120, 60)
+  enter('Diagonal known distance in millimetres', '5000')
+  enter('Diagonal tolerance in millimetres', '1')
+  expect(screen.getByText(/The independent diagonal does not match/)).toBeTruthy()
+  expect((screen.getByRole('button', { name: 'Save X/Y scales' }) as HTMLButtonElement).disabled).toBe(true)
+  expect(submit).not.toHaveBeenCalled()
+  enter('Diagonal known distance in millimetres', String(Math.hypot(4500, 4700)))
   fireEvent.click(screen.getByRole('button', { name: 'Save X/Y scales' }))
   await waitFor(() => expect(submit).toHaveBeenCalledWith(expect.objectContaining({
     type: 'calibrate_reference_measurement_axes', expectedDigest: digest, pageSize,
     horizontal: { a: anchor(20, 20), b: anchor(120, 20), distanceMm: 4500 },
     vertical: { a: anchor(20, 20), b: anchor(20, 60), distanceMm: 4700 },
+    diagonal: { a: anchor(20, 20), b: anchor(120, 60), distanceMm: Math.hypot(4500, 4700), toleranceMm: 1 },
   }), 'Calibrate independent PDF axes'))
   await screen.findByLabelText('Measurement type')
   enter('Measurement type', 'length')

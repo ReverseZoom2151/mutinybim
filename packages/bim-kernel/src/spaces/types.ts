@@ -234,6 +234,11 @@ export interface ReferenceAxisSpan {
   readonly distanceMm: number;
 }
 
+/** Optional measured diagonal used to test an axis correction, not to fit it. */
+export interface ReferenceAxisControl extends ReferenceAxisSpan {
+  readonly toleranceMm: number;
+}
+
 /** Separate X/Y corrections for one stretched PDF page. Not an overlay transform or a regional scale. */
 export interface ReferenceMeasurementAxes {
   readonly calibrationId: string;
@@ -242,6 +247,7 @@ export interface ReferenceMeasurementAxes {
   readonly vertical: ReferenceAxisSpan;
   readonly mmPerXUnit: number;
   readonly mmPerYUnit: number;
+  readonly diagonalControl?: ReferenceAxisControl & { readonly residualMm: number };
 }
 
 /** Separate evidence, not native model quantities. Page coordinates are points with y up. */
