@@ -20,3 +20,32 @@ or other native inputs in the pinned records require review. Linked hosts or
 unread dependencies do not get a fresh native pin. Declarations without such
 pins remain revision-specific. None of these fingerprints checks external file
 bytes or the identity of a reviewer.
+
+## Host-only exact file and approval review
+
+The host can call `prepareCommissioningApproval` against its resolved saved
+model and artifact store. Resolve each named asset and original version only
+within that model's authorized scope. Do not treat an asset key as a filename
+or URL. Missing and inaccessible sources are both unavailable. The preparation
+reopens and hashes the original file bytes, checks all current native members
+and declared requirements, and exposes a signing basis only where the current
+installation pins, passing test records, manuals and source bytes agree. A
+missing requirement or an unlisted native member withholds the basis.
+
+`commissioningApprovalBinding` uses that basis to prepare the canonical
+bytes a reviewer would sign. The binding includes the model, system, exact
+installation, test and manual records, declared scope and validity dates. A
+normal saved revision that leaves this basis unchanged does not force another
+signing, but an updated source or system basis must be reviewed again.
+
+`reviewCommissioningApproval` rebuilds and reopens that basis before checking
+the draft envelope. Supply the trusted host date and an independent authority
+adapter that verifies the person's ML-DSA-65 or ML-DSA-87 signature and their
+current project and system standing. The kernel checks the exact payload digest
+separately. A missing, unsupported or revoked provider remains unverified. No
+provider or key is installed by this feature. The provider cannot be supplied
+through the script kit.
+
+A verified result says only that the scoped reviewer attested to the evidence.
+It does not certify physical installation, independently interpret the source
+files, sign each source file, accept a system, or issue or send a deliverable.
