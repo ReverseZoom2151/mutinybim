@@ -62,6 +62,9 @@ export const USAGE = `usage: mutiny <command> [options]   (add --json to any com
                                                 the tool server on this file; each saved change is written to it
   utility review-cad <baseline.dxf|dwg> <revised.dxf|dwg> <model.json> <basis.json>
                                                 compare exact CAD utility revisions without changing the model
+  utility preview-cad <baseline> <revised> <model> <basis> <segment-id>
+  utility apply-cad <baseline> <revised> <model> <basis> <segment-id> <approved-plan-sha512> <new.model.json>
+                                                preview one eligible pipe pitch and save only to a new model after approval
   examples                                      the example scripts \`new --example\` and \`run\` take`;
 
 /** The command was not understood: the usage follows. */
@@ -432,8 +435,9 @@ export async function runMutiny(argv: readonly string[], io: MutinyIo): Promise<
     // The kernel carries no trade: duct, pipe and wire are first-party add-ons, installed before any model is read.
     installFirstPartyAddOns();
     if (command === "utility") {
-      if (rest[0] !== "review-cad") throw new UsageError("Use mutiny utility review-cad.");
-      return await (await import("./cad-utility-review")).runCadUtilityReview(rest.slice(1), io);
+      const mode = rest[0];
+      if (mode !== "review-cad" && mode !== "preview-cad" && mode !== "apply-cad") throw new UsageError("Use mutiny utility review-cad, preview-cad or apply-cad.");
+      return await (await import("./cad-utility-review")).runCadUtilityReview(mode, rest.slice(1), io);
     }
     if (command === "mcp") return await cmdMcp(io, rest);
     const parsed = parseFlags(rest);

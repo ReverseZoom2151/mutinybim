@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { parseCadFile } from "@permitzip/bim-cad";
 import { cadUtilityReviewBasis, reviewCadUtilityRevision } from "@permitzip/bim-pack-civil";
+import { runCadUtilityEdit } from "./cad-utility-edit";
 import type { MutinyIo } from "./cli";
 import { parseModelFile } from "./model-file";
 
@@ -36,10 +37,12 @@ function readCad(bytes: Uint8Array, path: string, unit: "mm" | "cm" | "m", selec
   return { lines, flattenedLayers };
 }
 
-export async function runCadUtilityReview(args: readonly string[], io: MutinyIo): Promise<number> {
-  const [beforePath, afterPath, modelPath, basisPath] = args;
-  if (!beforePath || !afterPath || !modelPath || !basisPath || args.length !== 4) {
-    io.stderr("Use mutiny utility review-cad <baseline.dxf|dwg> <revised.dxf|dwg> <model.json> <basis.json>.");
+export async function runCadUtilityReview(mode: "review-cad" | "preview-cad" | "apply-cad", args: readonly string[], io: MutinyIo): Promise<number> {
+  const [beforePath, afterPath, modelPath, basisPath, segmentId, approvedHash, destination] = args;
+  const count = mode === "review-cad" ? 4 : mode === "preview-cad" ? 5 : 7;
+  if (!beforePath || !afterPath || !modelPath || !basisPath || args.length !== count) {
+    io.stderr("Use mutiny utility " + mode + " <baseline.dxf|dwg> <revised.dxf|dwg> <model.json> <basis.json>" +
+      (mode === "review-cad" ? "" : mode === "preview-cad" ? " <segment-id>" : " <segment-id> <approved-plan-sha512> <new.model.json>"));
     return 2;
   }
   try {
@@ -50,8 +53,13 @@ export async function runCadUtilityReview(args: readonly string[], io: MutinyIo)
       readPinned(io, beforePath, basis.baselineSha512), readPinned(io, afterPath, basis.revisedSha512), readPinned(io, modelPath, basis.nativeSha512),
     ]);
     const selected = new Set(basis.bindings.map((row) => row.layer));
-    const review = reviewCadUtilityRevision(parseModelFile(decode(modelBytes), modelPath),
+    const model = parseModelFile(decode(modelBytes), modelPath);
+    const review = reviewCadUtilityRevision(model,
       readCad(before, beforePath, basis.unit, selected), readCad(after, afterPath, basis.unit, selected), basis);
+    if (mode !== "review-cad") {
+      return await runCadUtilityEdit(model, review, segmentId!, createHash("sha512").update(basisBytes).digest("hex"), io,
+        mode === "apply-cad" ? { hash: approvedHash!, destination: destination! } : null);
+    }
     io.stdout(JSON.stringify(review, null, 2));
     return 0;
   } catch (error) {
