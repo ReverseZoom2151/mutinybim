@@ -8,8 +8,8 @@ import { normalizedToSource } from '../../contracts/bim/underlays/formats'
 import { Alert, AlertDescription, AlertTitle } from '../../ui/alert'
 import { Button } from '../../ui/button'
 import { Input } from '../../ui/input'
-import { adjacentSheetViewBox, checkSheetSeam, SHEET_SEAM_ANCHOR_CLEARANCE_PT, SHEET_SEAM_TOLERANCE_PT } from './pdf-adjacent-seam'
-import { alignPdfRevisionAnchors, onPdfPage, pdfRevisionSourceReceipt, pinnedPdfRevisions, readPinnedPdfRevision, revisionPairProblem, revisionSvgMatrix, type PdfPairMode, type PinnedPdfRevision } from './pdf-revision-pair'
+import { adjacentSheetOverlapPt2, adjacentSheetViewBox, checkSheetSeam, composeAdjacentSheetAlignment, sheetChainViewBox, type SheetSeamCheck, SHEET_SEAM_ANCHOR_CLEARANCE_PT, SHEET_SEAM_TOLERANCE_PT } from './pdf-adjacent-seam'
+import { alignPdfRevisionAnchors, onPdfPage, pdfRevisionSourceReceipt, pinnedPdfRevisions, readPinnedPdfRevision, revisionPairProblem, revisionSvgMatrix, type PdfPairMode, type PdfRigidAlignment, type PinnedPdfRevision } from './pdf-revision-pair'
 
 export function PdfRevisionComparison({ projectId, underlays, mode = 'revision' }: {
   readonly projectId: string; readonly underlays: readonly DrawingUnderlay[]; readonly mode?: PdfPairMode
@@ -18,8 +18,11 @@ export function PdfRevisionComparison({ projectId, underlays, mode = 'revision' 
   const choices = useMemo(() => pinnedPdfRevisions(underlays), [underlays])
   const [earlierKey, chooseEarlier] = useState('')
   const [laterKey, chooseLater] = useState('')
+  const [thirdKey, chooseThird] = useState('')
   const earlier = choices.find((r) => r.key === earlierKey), later = choices.find((r) => r.key === laterKey)
+  const third = adjacent ? choices.find((r) => r.key === thirdKey) : undefined
   const problem = earlier && later ? revisionPairProblem(earlier, later, mode) : undefined
+  const chainProblem = earlier && later && third ? revisionPairProblem(later, third, 'adjacent') ?? revisionPairProblem(earlier, third, 'adjacent') : undefined
   const options = choices.map(({ key, source }) => <option key={key} value={key}>{source.name} · page {source.page} · {source.sourceDigest.slice(-10)}</option>)
   const label = adjacent ? 'Check adjacent PDF sheets' : 'Compare pinned PDF revisions'
   const firstLabel = adjacent ? 'First pinned sheet' : 'Earlier pinned page'
@@ -27,7 +30,7 @@ export function PdfRevisionComparison({ projectId, underlays, mode = 'revision' 
   return <section aria-label={label} className="space-y-3">
     <h3 className="font-medium">{label}</h3>
     <p className="text-sm text-muted-foreground">{adjacent
-      ? 'Choose two adjoining sheets yourself. Pick the same two alignment features, in order, then one other matching feature to check near the join. This is a preview only.'
+      ? 'Choose two or three adjoining sheets. For each join, pick two matching fit features in order and one independent seam feature. This is a preview only.'
       : 'Choose the earlier and later page yourself. Pick the same two features, in the same order, on each page. The preview does not edit the PDFs or carry measurements forward.'}</p>
     {adjacent && (!earlier || !later || problem) && <p role="status" className="text-sm">Seam not checked. Choose two verified pinned sheets.</p>}
     {choices.length < 2 ? <p className="text-sm">{adjacent
@@ -40,22 +43,89 @@ export function PdfRevisionComparison({ projectId, underlays, mode = 'revision' 
         <NativeSelect aria-label={secondLabel} value={later?.key ?? ''} onChange={(e) => chooseLater(e.target.value)}>
           <option value="">Choose {secondLabel.toLowerCase()}</option>{options}
         </NativeSelect>
+        {adjacent && choices.length >= 3 && <NativeSelect aria-label="Optional third pinned sheet" value={third?.key ?? ''} onChange={(e) => chooseThird(e.target.value)}>
+          <option value="">Two sheets only</option>{options}
+        </NativeSelect>}
       </div>
+      {chainProblem && <p role="alert" className="text-sm text-destructive">{chainProblem}</p>}
       {problem && <p role="alert" className="text-sm text-destructive">{problem}</p>}
-      {earlier && later && !problem && <ComparePair key={JSON.stringify([mode, projectId, earlier.key, earlier.pageSize, later.key, later.pageSize])}
-        projectId={projectId} earlier={earlier} later={later} adjacent={adjacent} />}
+      {earlier && later && !problem && (third ? !chainProblem && <ReviewSheetChain
+        key={JSON.stringify([projectId, ...[earlier, later, third].map(({ key, pageSize }) => [key, pageSize])])}
+        projectId={projectId} first={earlier} middle={later} last={third} /> :
+        <ComparePair key={JSON.stringify([mode, projectId, earlier.key, earlier.pageSize, later.key, later.pageSize])}
+          projectId={projectId} earlier={earlier} later={later} adjacent={adjacent} />)}
     </>}
   </section>
 }
 
 type OpenPage = { readonly url: string; readonly pageSize: Vec2 }
+type ChainFit = {
+  readonly earlier: OpenPage
+  readonly later: OpenPage
+  readonly alignment: PdfRigidAlignment
+  readonly seam: Exclude<SheetSeamCheck, { readonly status: 'not-checked' }>
+}
 type PageSide = 'Earlier' | 'Later' | 'First' | 'Second'
 type Loaded = { readonly state: 'loading' } | { readonly state: 'unavailable'; readonly reason: string } |
   { readonly state: 'ready'; readonly earlier: OpenPage; readonly later: OpenPage }
 
-function ComparePair({ projectId, earlier, later, adjacent }: {
+function ReviewSheetChain({ projectId, first, middle, last }: {
+  readonly projectId: string; readonly first: PinnedPdfRevision; readonly middle: PinnedPdfRevision; readonly last: PinnedPdfRevision
+}) {
+  const [firstFit, captureFirst] = useState<ChainFit>()
+  const [secondFit, captureSecond] = useState<ChainFit>()
+  const composed = firstFit && secondFit ? composeAdjacentSheetAlignment(firstFit.alignment, secondFit.alignment) : undefined
+  return <>
+    <section aria-label="First seam" className="space-y-3">
+      <h4 className="font-medium">First seam (sheets 1 and 2)</h4>
+      <ComparePair projectId={projectId} earlier={first} later={middle} adjacent capture={captureFirst} included={Boolean(firstFit)} />
+    </section>
+    <section aria-label="Second seam" className="space-y-3">
+      <h4 className="font-medium">Second seam (sheets 2 and 3)</h4>
+      <ComparePair projectId={projectId} earlier={middle} later={last} adjacent capture={captureSecond} included={Boolean(secondFit)} />
+    </section>
+    {firstFit && secondFit && composed ? <SheetChainPreview firstFit={firstFit} secondFit={secondFit} composed={composed}
+      clearFirst={() => captureFirst(undefined)} clearSecond={() => captureSecond(undefined)} /> :
+      <p role="status" className="text-sm">Include a fit with an independently checked feature for each seam to view the three-sheet preview.</p>}
+  </>
+}
+
+function SheetChainPreview({ firstFit, secondFit, composed, clearFirst, clearSecond }: {
+  readonly firstFit: ChainFit; readonly secondFit: ChainFit; readonly composed: PdfRigidAlignment
+  readonly clearFirst: () => void; readonly clearSecond: () => void
+}) {
+  const first = firstFit.earlier.pageSize
+  const middle = firstFit.later.pageSize
+  const last = secondFit.later.pageSize
+  const verifiedMiddle = middle.x === secondFit.earlier.pageSize.x && middle.y === secondFit.earlier.pageSize.y
+  if (!verifiedMiddle) return <p role="alert" className="text-sm text-destructive">The middle sheet has inconsistent preview dimensions. No chain was drawn.</p>
+  const frame = sheetChainViewBox(first, [{ size: middle, alignment: firstFit.alignment }, { size: last, alignment: composed }])
+  const counts = [firstFit, secondFit].map((fit) => adjacentSheetOverlapPt2(fit.earlier.pageSize, fit.later.pageSize, fit.alignment))
+  const matrix = (fit: PdfRigidAlignment, height: number) => `matrix(${revisionSvgMatrix(fit, first.y, height).join(' ')})`
+  return <section aria-label="Three-sheet review" className="space-y-2">
+    <svg role="img" aria-label="Three-sheet stitched PDF preview" viewBox={frame.join(' ')} className="block h-auto max-h-[45vh] w-full overflow-hidden rounded-md border">
+      <image href={firstFit.earlier.url} width={first.x} height={first.y} onError={clearFirst} />
+      <image href={firstFit.later.url} width={middle.x} height={middle.y} transform={matrix(firstFit.alignment, middle.y)} onError={clearFirst} />
+      <image href={secondFit.later.url} width={last.x} height={last.y} transform={matrix(composed, last.y)} onError={clearSecond} />
+      <g fill="none" stroke="var(--mutiny-selection)" strokeDasharray="4 2" vectorEffect="non-scaling-stroke">
+        <rect width={first.x} height={first.y} />
+        <rect width={middle.x} height={middle.y} transform={matrix(firstFit.alignment, middle.y)} />
+        <rect width={last.x} height={last.y} transform={matrix(composed, last.y)} />
+      </g>
+    </svg>
+    <ul className="space-y-1 text-sm">
+      {[firstFit, secondFit].map((fit, i) => <li key={i}>
+        Seam {i + 1}: {fit.seam.status === 'mismatch' ? 'mismatch' : 'within tolerance'}. Offset {fit.seam.offsetPt.toFixed(2)} points. Paper overlap {counts[i]?.toFixed(2)} square points.
+      </li>)}
+    </ul>
+    <p className="text-xs text-muted-foreground">Each seam tests one corresponding feature. Paper overlap is not overlap of measured model features. This preview does not edit sources or quantities.</p>
+  </section>
+}
+
+function ComparePair({ projectId, earlier, later, adjacent, capture, included }: {
   readonly projectId: string; readonly earlier: PinnedPdfRevision; readonly later: PinnedPdfRevision
   readonly adjacent: boolean
+  readonly capture?: (fit?: ChainFit) => void; readonly included?: boolean
 }) {
   const port = useEditorHost().data.underlays
   const [loaded, setLoaded] = useState<Loaded>({ state: 'loading' })
@@ -70,6 +140,7 @@ function ComparePair({ projectId, earlier, later, adjacent }: {
     const request = new AbortController()
     const urls: string[] = []
     setLoaded({ state: 'loading' })
+    capture?.()
     setEarlierAnchors([])
     setLaterAnchors([])
     setFirstSeam(undefined)
@@ -91,7 +162,7 @@ function ComparePair({ projectId, earlier, later, adjacent }: {
       if (!request.signal.aborted) setLoaded({ state: 'unavailable', reason: err instanceof Error ? err.message : 'One pinned page could not be opened.' })
     })
     return () => { request.abort(); for (const url of urls) URL.revokeObjectURL(url) }
-  }, [port, projectId, earlier, later, firstSide, secondSide, adjacent])
+  }, [port, projectId, earlier, later, firstSide, secondSide, adjacent, capture])
 
   if (loaded.state === 'loading') return <p role="status" className="text-sm">{adjacent ? 'Seam not checked. Verifying the two saved sheets…' : 'Verifying the two saved revisions…'}</p>
   if (loaded.state === 'unavailable') return <Alert variant="destructive">
@@ -103,12 +174,14 @@ function ComparePair({ projectId, earlier, later, adjacent }: {
     ? checkSheetSeam({ ...ea, seam: firstSeam }, { ...la, seam: secondSeam }, alignment) : undefined
   const { x: width, y: height } = loaded.earlier.pageSize
   function failedImage(side: PageSide) {
+    capture?.()
     setLoaded({ state: 'unavailable', reason: `${side} ${adjacent ? 'sheet' : 'revision'} unavailable. Its verified preview could not be displayed.` })
   }
   function pageName({ source }: PinnedPdfRevision) {
     return adjacent ? `${source.name} · page ${source.page}` : source.name
   }
   function fitAgain(side: PageSide, points: readonly Vec2[]) {
+    capture?.()
     if (side === firstSide) setEarlierAnchors(points)
     else setLaterAnchors(points)
     setFirstSeam(undefined)
@@ -143,10 +216,10 @@ function ComparePair({ projectId, earlier, later, adjacent }: {
     <div className="grid gap-3 sm:grid-cols-2">
       <AnchorPage side={firstSide} page={loaded.earlier} name={pageName(earlier)} anchors={earlierAnchors}
         onAnchors={(points) => fitAgain(firstSide, points)} onImageError={() => failedImage(firstSide)}
-        seam={seam ? { point: firstSeam, setPoint: setFirstSeam } : undefined} />
+        seam={seam ? { point: firstSeam, setPoint: (point) => { capture?.(); setFirstSeam(point) } } : undefined} />
       <AnchorPage side={secondSide} page={loaded.later} name={pageName(later)} anchors={laterAnchors}
         onAnchors={(points) => fitAgain(secondSide, points)} onImageError={() => failedImage(secondSide)}
-        seam={seam ? { point: secondSeam, setPoint: setSecondSeam } : undefined} />
+        seam={seam ? { point: secondSeam, setPoint: (point) => { capture?.(); setSecondSeam(point) } } : undefined} />
     </div>
     {typeof alignment === 'string' ? <p role="status" className="text-sm">{alignment}{adjacent && ' Seam not checked.'}</p> : <>
       <div className="flex flex-wrap items-center gap-2">
@@ -158,6 +231,10 @@ function ComparePair({ projectId, earlier, later, adjacent }: {
           <option value="earlier">{firstSide} only</option><option value="later">{secondSide} only</option>
         </NativeSelect>
         <Button size="sm" variant="outline" onClick={download}>{adjacent ? 'Download seam review' : 'Download alignment review'}</Button>
+        {capture && <Button size="sm" variant="outline" disabled={!seam || seam.status === 'not-checked' || included}
+          onClick={() => { if (seam && seam.status !== 'not-checked') capture({ earlier: loaded.earlier, later: loaded.later, alignment, seam }) }}>
+          {included ? 'Fit included' : 'Include checked fit'}
+        </Button>}
       </div>
       <svg role="img" aria-label={adjacent ? 'Stitched PDF sheet preview' : 'Aligned PDF revision preview'} viewBox={viewBox} className="block h-auto max-h-[45vh] w-full overflow-hidden rounded-md border">
         {layer !== 'later' && <image href={loaded.earlier.url} width={width} height={height} preserveAspectRatio="none" onError={() => failedImage(firstSide)} />}

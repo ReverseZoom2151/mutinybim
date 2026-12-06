@@ -8,7 +8,7 @@ import { EditorHostProvider } from '../src/host'
 import { createLocalEditorHost, jsonAnswer } from '../src/host/local'
 
 const digest = `sha256:${'a'.repeat(64)}`
-const pages = Object.freeze([1, 2].map((page): DrawingUnderlay => ({
+const pages = Object.freeze([1, 2, 3].map((page): DrawingUnderlay => ({
   id: asElementId(`u${page}`), kind: 'drawing_underlay', version: 1, authoredRev: {}, levelId: asElementId('level'),
   source: { format: 'pdf', page, provider: 'local', ref: 'paired', name: 'Drawings.pdf', sourceDigest: digest },
 })))
@@ -27,7 +27,7 @@ afterAll(() => { globalThis.fetch = previousFetch })
 
 function show(scheme: 'light' | 'dark', missingSecond = false) {
   const pageInfo = jest.fn(async ({ fileId, page }: Parameters<EditorUnderlaysPort['pageInfo']>[0]) => jsonAnswer({
-    fileId, name: 'Drawings.pdf', page, pageCount: 2, format: 'pdf', width: 120, height: 100, imageUrl: `/p${page}.png`, lineworkUrl: null,
+    fileId, name: 'Drawings.pdf', page, pageCount: 3, format: 'pdf', width: 120, height: 100, imageUrl: `/p${page}.png`, lineworkUrl: null,
     sourceDigest: missingSecond && page === 2 ? `sha256:${'c'.repeat(64)}` : digest,
   }))
   const host = createLocalEditorHost({ authorityUrl: 'ws://localhost:3095/sync', underlays: {
@@ -39,16 +39,18 @@ function show(scheme: 'light' | 'dark', missingSecond = false) {
   return pageInfo
 }
 
-function choose(side: 'First' | 'Second', page: number) {
+function choose(side: 'First' | 'Second' | 'Optional third', page: number) {
   const select = screen.getByLabelText(`${side} pinned sheet`)
   const option = within(select).getByRole('option', { name: new RegExp(`page ${page}`) }) as HTMLOptionElement
   fireEvent.change(select, { target: { value: option.value } })
 }
 
-function pick(side: 'First' | 'Second', x: string, y: string, what: 'anchor' | 'seam point' = 'anchor') {
-  fireEvent.change(screen.getByLabelText(`${side} ${what} x`), { target: { value: x } })
-  fireEvent.change(screen.getByLabelText(`${side} ${what} y`), { target: { value: y } })
-  fireEvent.click(screen.getByRole('button', { name: `Add ${side.toLowerCase()} ${what}` }))
+type CoordinateControls = Pick<typeof screen, 'getByLabelText' | 'getByRole'>
+
+function pick(side: 'First' | 'Second', x: string, y: string, what: 'anchor' | 'seam point' = 'anchor', controls: CoordinateControls = screen) {
+  fireEvent.change(controls.getByLabelText(`${side} ${what} x`), { target: { value: x } })
+  fireEvent.change(controls.getByLabelText(`${side} ${what} y`), { target: { value: y } })
+  fireEvent.click(controls.getByRole('button', { name: `Add ${side.toLowerCase()} ${what}` }))
 }
 
 it.each(['light', 'dark'] as const)('shows both pages of one PDF and tests a distinct seam point in %s', async (scheme) => {
@@ -105,4 +107,38 @@ it('does not check a page with the wrong digest', async () => {
   expect(await screen.findByText(/Seam not checked.*No other source was substituted/)).toBeTruthy()
   expect(screen.queryByLabelText('First anchor x')).toBeNull()
   expect(createUrl).not.toHaveBeenCalled()
+})
+
+it.each(['light', 'dark'] as const)('composes and invalidates a three-sheet check in %s', async (scheme) => {
+  const original = JSON.stringify(pages)
+  show(scheme)
+  choose('First', 1); choose('Second', 2); choose('Optional third', 2)
+  expect(screen.getByText(/two different pinned pages/)).toBeTruthy()
+  choose('Optional third', 3)
+  const firstSeam = within(screen.getByRole('region', { name: 'First seam' }))
+  const secondSeam = within(screen.getByRole('region', { name: 'Second seam' }))
+  await firstSeam.findByRole('img', { name: 'First verified PDF preview' })
+  await secondSeam.findByRole('img', { name: 'First verified PDF preview' })
+  function fit(controls: CoordinateControls, secondSeamX: string) {
+    pick('First', '100', '20', 'anchor', controls)
+    pick('First', '100', '70', 'anchor', controls)
+    pick('Second', '20', '20', 'anchor', controls)
+    pick('Second', '20', '70', 'anchor', controls)
+    pick('First', '105', '45', 'seam point', controls)
+    pick('Second', secondSeamX, '45', 'seam point', controls)
+    fireEvent.click(controls.getByRole('button', { name: 'Include checked fit' }))
+  }
+  fit(firstSeam, '25')
+  expect(screen.queryByRole('img', { name: 'Three-sheet stitched PDF preview' })).toBeNull()
+  fit(secondSeam, '30')
+  const stitched = screen.getByRole('img', { name: 'Three-sheet stitched PDF preview' })
+  expect(stitched.getAttribute('viewBox')).toBe('0 0 280 100')
+  const images = stitched.querySelectorAll('image')
+  expect(images).toHaveLength(3)
+  expect(images[2]?.getAttribute('transform')).toBe('matrix(1 0 0 1 160 0)')
+  expect(screen.getByText(/Seam 1: within tolerance. Offset 0.00 points. Paper overlap 4000.00/)).toBeTruthy()
+  expect(screen.getByText(/Seam 2: mismatch. Offset 5.00 points. Paper overlap 4000.00/)).toBeTruthy()
+  fireEvent.click(secondSeam.getByRole('button', { name: 'Clear second seam point' }))
+  expect(screen.queryByRole('img', { name: 'Three-sheet stitched PDF preview' })).toBeNull()
+  expect(JSON.stringify(pages)).toBe(original)
 })
