@@ -13,6 +13,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`mechanical.placeAccessory`](#mechanicalplaceaccessory): Inserts an inline mechanical accessory part (`typeId`, e.g. inline fan, VAV box, silencer) on a straight duct/pipe run via `insertPartOnRun`, or a hosted pipe accessory (`family`) via `place_run_accessory`.
 - [`mechanical.connectDiffusers`](#mechanicalconnectdiffusers): Connects supply diffusers and return/exhaust grilles into a duct trunk (`connect_into`), optionally setting per-terminal design `cfm` before connecting so airflow propagates upstream.
 - [`mechanical.psychrometrics`](#mechanicalpsychrometrics): Evaluates ASHRAE Fundamentals Ch. 1 moist-air properties and HVAC processes (`state`, `siteCondition`, `mix`, `coil`, `erv`) using the model's site barometric pressure by default, including cold-climate ice branch (`-100 °C` to `200 °C`) and multi-design-day DOAS/RTU lookups.
+- [`mechanical.psychrometricZoneReview`](#mechanicalpsychrometriczonereview): Reads the same live thermal load and psychrometric tables used on sheets for one exact zone.
 - [`mechanical.ventilationMultiZone`](#mechanicalventilationmultizone): Computes ASHRAE 62.1-2019 §6.2.5 / Normative Appendix A (and IMC) multi-zone system ventilation efficiency `Ev`, critical zone, and required outdoor air intake `Vot = Vou / Ev` for a model unit or explicit zones, surfacing serving-unit capacity checks and schedule conflicts.
 - [`mechanical.designDayLoads`](#mechanicaldesigndayloads): Computes ASHRAE design-day cooling (sensible, latent, total Btu/h & tons), heating (Btu/h), and supply airflow (CFM) per space from #304 3D space boundaries and site design days; pass `{ apply: true }` to persist calculated `load_point` records (`basis: "calc"`) onto each space.
 - [`mechanical.envelopeSchedule`](#mechanicalenvelopeschedule): Extracts the EnergyPlus 26.1-synced ASHRAE 90.1 / 183 building envelope schedule (walls, roofs, slabs, windows, doors, U-factors, effective R-values, SHGC, EnergyPlus construction names, cardinal WWR, Climate Zone prescriptive checks) and per-space HVAC load assumptions (LPD, plug load density, occupancy, infiltration ACH, OA, setpoints, compiled epJSON digest).
@@ -205,6 +206,33 @@ export default defineScript({
   run(ctx) {
     const peakOa = mechanical.psychrometrics(ctx, { op: "state", dryBulb: units.of("temperature", 95, "degF"), wetBulb: units.of("temperature", 76, "degF") });
     ctx.report("Peak OA", peakOa.values);
+  },
+});
+```
+
+</details>
+
+## mechanical.psychrometricZoneReview
+
+Reads the same live thermal load and psychrometric tables used on sheets for one exact zone. A shared or missing serving-unit link cannot establish whole-unit capacity.
+
+```ts
+psychrometricZoneReview(ctx: ScriptContext, zoneId: string): { loads: RenderedBlock; coil: RenderedBlock }
+```
+
+Topics: hvac, thermal, zone, psychrometric, capacity, shared equipment
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["space", "zone", "wall", "opening", "slab", "architecture.roof", "part", "part_type", "load_point"] },
+  parameters: {},
+  run(ctx) {
+    const review = mechanical.psychrometricZoneReview(ctx, "zone-thermal-rtu1");
+    ctx.report("Zone thermal review", review);
   },
 });
 ```

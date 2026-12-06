@@ -96,6 +96,13 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["plumbing", "riser", "stack", "building drain", "dfu", "wsfu", "fixture units", "slope", "sanitary"],
   },
   {
+    name: "psychrometric-zone-review",
+    title: "Check two zones on one rooftop unit",
+    builds: "Reads the existing Showcase thermal and ventilation zones. It reports their separately recorded loads and site air states, but does not rate whole equipment from one zone. Runs no solve and edits nothing.",
+    fixture: "showcase",
+    topics: ["hvac", "thermal", "psychrometrics", "zone", "shared equipment"],
+  },
+  {
     name: "electrical-room",
     title: "Electrical room",
     builds: "A one-bedroom unit: walls and rooms, a panel, receptacles placed by NEC 210.52 wall spacing, one circuit per room from a room template, and the panel schedule on a sheet with the code's demand factors.",

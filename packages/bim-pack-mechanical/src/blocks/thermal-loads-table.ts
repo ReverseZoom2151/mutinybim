@@ -463,10 +463,9 @@ function readPartTextParam(elements: Elements, part: PartInstance, key: string):
 function selectPrimaryHvacUnit(elements: Elements, scope: ThermalTableScope): PartInstance | null {
   if (scope.kind === "zone") {
     const z = elements[scope.zoneId];
-    if (z?.kind === "zone" && z.servedBy) {
-      const u = elements[z.servedBy];
-      if (u?.kind === "part") return u;
-    }
+    if (z?.kind !== "zone" || !THERMAL_ZONE_PURPOSES.has(z.purpose) || !z.servedBy) return null;
+    const unit = elements[z.servedBy];
+    return unit?.kind === "part" ? unit : null;
   }
 
   const zones = elementsOfKind(elements, "zone")
@@ -651,6 +650,31 @@ export function renderPsychrometricCoilTable(
     barometricPressurePa: baroPa,
   });
 
+  const unit = selectPrimaryHvacUnit(elements, scope);
+  const linkedZones = unit ? zonesServedBy(elements, unit.id) : [];
+  const servedZones = linkedZones.filter((z) => THERMAL_ZONE_PURPOSES.has(z.purpose));
+  if (scope.kind === "zone" && (!unit || servedZones.some((zone) => zone.id !== scope.zoneId))) {
+    for (const zone of servedZones) deps.add(zone.id);
+    if (unit) {
+      deps.add(unit.id);
+      deps.add(unit.typeId);
+    }
+    const reason = unit
+      ? `${unit.mark || unit.id} serves ${servedZones.length} declared zones. One zone cannot establish whole-unit coil, capacity or ventilation results.`
+      : "This zone has no resolved serving equipment. An unrelated unit was not used.";
+    return {
+      text: [
+        PSYCH_STATE_HEADER,
+        formatPsychStateRow("OA — Summer DB (RTU)", summerDbCond.label, oaSummer.state),
+        formatPsychStateRow("RA — Indoor Return", `${INDOOR_COOLING_DB_F}°F / ${INDOOR_COOLING_RH * 100}% RH Design`, raState),
+        `Result: ${reason}`,
+        formatSiteLine(model),
+      ].join("\n"),
+      unresolved: [unit ? "whole_unit_zone_scope" : "zone_serving_equipment"],
+      dependsOn: [...deps].sort(),
+    };
+  }
+
   // Collect space peak thermal loads in scope
   const { spaces } = scopedSpaceBoundaries(fullModel, scope);
   const allLoads = elementsOfKind(elements, "load_point");
@@ -674,7 +698,6 @@ export function renderPsychrometricCoilTable(
   }
 
   // Primary HVAC equipment + ASHRAE 62.1 Multi-Zone evaluation
-  const unit = selectPrimaryHvacUnit(elements, scope);
   const unitMark = unit ? unit.mark || unit.id : "RTU";
   const unitMfr = unit ? readPartTextParam(elements, unit, "manufacturer") : null;
   const unitModel = unit ? readPartTextParam(elements, unit, "model") : null;
@@ -687,12 +710,11 @@ export function renderPsychrometricCoilTable(
   if (unit) {
     deps.add(unit.id);
     deps.add(unit.typeId);
-    const served = zonesServedBy(elements, unit.id);
-    for (const z of served) {
+    for (const z of linkedZones) {
       deps.add(z.id);
       for (const sp of spacesOfZone(elements, z.id)) deps.add(sp.id);
     }
-    if (served.length > 0) {
+    if (linkedZones.length > 0) {
       const zoneAirflows = buildZoneAirflowsFromSpaceLoads(elements, unit.id, allLoads);
       multiZone = evaluateMultiZoneSystemFromModel(elements, unit.id, {
         standard: "ashrae_62_1",
@@ -863,6 +885,9 @@ export function renderPsychrometricCoilTable(
     }
   }
 
+  if (unit && servedZones.length > 0) {
+    lines.push(`Serving-unit links: ${unitMark} · ${servedZones.length} declared zone(s). These are assignments, not duct continuity checks.`);
+  }
   lines.push(formatSiteLine(model));
   lines.push(
     "Reference: ASHRAE Fundamentals Ch. 1 (Hyland–Wexler) moist-air psychrometrics at ISA site pressure; ASHRAE 62.1-2019 Normative Appendix A multi-zone Ev.",

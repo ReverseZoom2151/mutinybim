@@ -716,6 +716,32 @@ export default defineScript({
 });
 ```
 
+## Check two zones on one rooftop unit
+
+Reads the existing Showcase thermal and ventilation zones. It reports their separately recorded loads and site air states, but does not rate whole equipment from one zone. Runs no solve and edits nothing.
+
+Run it: `npm run example -- psychrometric-zone-review --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/psychrometric-zone-review.ts`](../../packages/bim-script/examples/psychrometric-zone-review.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/** Read-only review of two existing synthetic zones assigned to the same rooftop unit. */
+import { defineScript, mechanical } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: {
+    levels: true,
+    kinds: ["space", "zone", "wall", "opening", "slab", "architecture.roof", "part", "part_type", "load_point"],
+  },
+  parameters: {},
+  run(ctx) {
+    for (const zoneId of ["zone-thermal-rtu1", "zone-vent-rtu1"]) {
+      ctx.report(zoneId, mechanical.psychrometricZoneReview(ctx, zoneId));
+    }
+  },
+});
+```
+
 ## Electrical room
 
 A one-bedroom unit: walls and rooms, a panel, receptacles placed by NEC 210.52 wall spacing, one circuit per room from a room template, and the panel schedule on a sheet with the code's demand factors.

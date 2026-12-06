@@ -2612,6 +2612,13 @@ export default defineScript({
     topics: ["mechanical", "hvac", "psychrometrics", "enthalpy", "wet bulb", "dew point", "humidity", "coil", "erv", "doas", "mixing"],
   },
   {
+    name: "mechanical.psychrometricZoneReview",
+    summary: "Reads the same live thermal load and psychrometric tables used on sheets for one exact zone. A shared or missing serving-unit link cannot establish whole-unit capacity.",
+    signature: "psychrometricZoneReview(ctx: ScriptContext, zoneId: string): { loads: RenderedBlock; coil: RenderedBlock }",
+    example: layout(`    const review = mechanical.psychrometricZoneReview(ctx, "zone-thermal-rtu1");\n    ctx.report("Zone thermal review", review);`, '{ levels: true, kinds: ["space", "zone", "wall", "opening", "slab", "architecture.roof", "part", "part_type", "load_point"] }'),
+    topics: ["hvac", "thermal", "zone", "psychrometric", "capacity", "shared equipment"],
+  },
+  {
     name: "mechanical.ventilationMultiZone",
     summary: "Computes ASHRAE 62.1-2019 §6.2.5 / Normative Appendix A (and IMC) multi-zone system ventilation efficiency `Ev`, critical zone, and required outdoor air intake `Vot = Vou / Ev` for a model unit or explicit zones, surfacing serving-unit capacity checks and schedule conflicts.",
     signature: "ventilationMultiZone(ctx: ScriptContext, spec: VentilationMultiZoneSpec): VentilationMultiZoneResult",

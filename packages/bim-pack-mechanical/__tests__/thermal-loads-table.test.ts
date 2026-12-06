@@ -4,8 +4,11 @@
  *
  * Tests for live Sheet M-301 HVAC Loads and Psychrometric Coil block tables (#307).
  */
+import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
 import {
   asElementId,
+  buildSheetSceneFor,
+  sceneToSvg,
   asRevision,
   DEFAULT_SETTINGS,
   executeCommand,
@@ -104,5 +107,56 @@ describe("Sheet M-301 HVAC Loads & Psychrometric Coil block tables (#307)", () =
     expect(block.text).toContain("Summer 0.4% DOAS Enthalpy");
     expect(block.text).toContain("Winter 99.6% Heating");
     expect(block.text).toContain("Richmond, VA");
+  });
+
+  it("does not award whole-unit capacity to either zone on the same assigned RTU", () => {
+    const model = createShowcaseDemoModel("psychrometric-shared-unit");
+    const zoneIds = ["zone-thermal-rtu1", "zone-vent-rtu1"].map(asElementId);
+    for (const zoneId of zoneIds) {
+      const scope = { kind: "zone", zoneId } as const;
+      const coil = renderPsychrometricCoilTable(model, scope);
+      expect(coil.unresolved).toEqual(["whole_unit_zone_scope"]);
+      expect(coil.dependsOn).toEqual(expect.arrayContaining([...zoneIds, "rtu-1"]));
+      expect(coil.text).toContain("RTU-1 serves 2 declared zones");
+      expect(coil.text).toContain("RA — Indoor Return");
+      expect(coil.text).not.toMatch(/Cooling Capacity Check|Coil Sensible Load|PASS:|FAIL:/);
+      const loads = renderHvacLoadsTable(model, scope);
+      expect(loads.text).toContain("Cooling Sens (Btu/h)");
+      expect(loads.text).toContain("Cooling Lat (Btu/h)");
+      expect(loads.dependsOn).toContain(zoneId === zoneIds[0] ? "lp-thermal-sp-102" : "lp-thermal-sp-201");
+      expect(loads.dependsOn).not.toContain(zoneId === zoneIds[0] ? "lp-thermal-sp-201" : "lp-thermal-sp-102");
+    }
+    const modelCoil = renderPsychrometricCoilTable(model);
+    expect(modelCoil.text).toContain("RTU-1 Cooling Capacity Check");
+    expect(sceneToSvg(buildSheetSceneFor(model, asElementId("sheet-m301"), { projectName: "Synthetic Showcase" }))).toContain("Serving-unit links");
+  });
+
+  it("does not borrow another zone's serving equipment while an assignment is missing or dangling", () => {
+    const model = createShowcaseDemoModel("psychrometric-missing-unit");
+    const zoneId = asElementId("zone-thermal-rtu1");
+    const zone = model.elements[zoneId];
+    if (zone?.kind !== "zone") throw new Error("Missing Showcase zone fixture");
+    const { servedBy, ...unassigned } = zone;
+    expect(servedBy).toBe("rtu-1");
+    for (const record of [unassigned, { ...unassigned, servedBy: asElementId("missing-rtu") }]) {
+      const changed = { ...model, elements: { ...model.elements, [zoneId]: record } };
+      const coil = renderPsychrometricCoilTable(changed, { kind: "zone", zoneId });
+      expect(coil.unresolved).toEqual(["zone_serving_equipment"]);
+      expect(coil.text).toContain("no resolved serving equipment");
+      expect(coil.text).not.toMatch(/RTU-1|Cooling Capacity Check|Coil Sensible Load|PASS:|FAIL:/);
+      expect(coil.dependsOn).not.toContain("rtu-1");
+    }
+  });
+
+  it("keeps the existing calculation when this zone is the equipment's only documented assignment", () => {
+    const model = createShowcaseDemoModel("psychrometric-dedicated-unit");
+    const other = model.elements["zone-vent-rtu1"];
+    if (other?.kind !== "zone") throw new Error("Missing Showcase zone fixture");
+    const { servedBy, ...unassigned } = other;
+    expect(servedBy).toBe("rtu-1");
+    const changed = { ...model, elements: { ...model.elements, [other.id]: unassigned } };
+    const coil = renderPsychrometricCoilTable(changed, { kind: "zone", zoneId: asElementId("zone-thermal-rtu1") });
+    expect(coil.unresolved).not.toContain("whole_unit_zone_scope");
+    expect(coil.text).toContain("RTU-1 Cooling Capacity Check");
   });
 });

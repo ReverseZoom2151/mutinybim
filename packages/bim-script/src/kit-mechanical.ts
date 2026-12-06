@@ -1,4 +1,5 @@
 import {
+  asElementId,
   builtinPartType,
   elementsOfKind,
   insertPartOnRun,
@@ -7,6 +8,7 @@ import {
   lengthText,
   runInsulationSchema,
   runNeighbours,
+  renderTableBlock,
   sameInsulation,
   siteBarometricPressurePa,
   siteOf,
@@ -19,6 +21,7 @@ import {
   type ModelState,
   type PartInstance,
   type PartTypeDefinition,
+  type RenderedBlock,
   type RunInsulation,
   type RunSegment,
   type RunSize,
@@ -1595,6 +1598,24 @@ export const mechanical = {
       issues: res.run.issues.map((i) => ({ severity: i.severity, message: i.message })),
       raw: res,
     };
+  },
+
+  /** Read the live thermal and psychrometric tables for one named zone without applying edits. */
+  psychrometricZoneReview(ctx: ScriptContext, zoneId: string): { readonly loads: RenderedBlock; readonly coil: RenderedBlock } {
+    const slice = sliceOf(ctx);
+    const needed = ["space", "zone", "wall", "opening", "slab", "architecture.roof", "part", "part_type", "load_point"] as const;
+    const missing = needed.filter((kind) => !slice?.complete && !slice?.reads.kinds?.includes(kind));
+    if (missing.length > 0 || (!slice?.complete && !slice?.reads.levels)) {
+      throw new ScriptRunError("The zone review needs all its model records. Use reads.levels and add the following reads.kinds: " + needed.join(", ") + ".");
+    }
+    const scope = { kind: "zone", zoneId: asElementId(zoneId) } as const;
+    return onWorking(ctx, "mechanical.psychrometricZoneReview", (model) => {
+      if (model.elements[zoneId]?.kind !== "zone") throw new ScriptRunError("No readable zone with that ID.");
+      return {
+        loads: renderTableBlock(model, { kind: "mech.thermal_loads_table", scope }),
+        coil: renderTableBlock(model, { kind: "mech.psychrometric_coil_table", scope }),
+      };
+    });
   },
 
   /**
