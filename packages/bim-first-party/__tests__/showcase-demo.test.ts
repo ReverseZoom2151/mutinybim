@@ -12,7 +12,7 @@
  * - Renders all 12 Arch D construction sheets cleanly via `buildSheetSceneFor`
  * - Leaves the legacy `createDemoModel("f-a-demo")` mechanical fixture untouched
  */
-import { buildSheetSceneFor, buildViewScene, calloutHead, ceilingGridCellCenter, checkDetailView, columnVerticalSpan, documentIndex, elementValues, evaluateDiagram, orphanedFittingReason, planAutoPartMarks, resolveElementMaterial, resolveViewProps, sceneToSvg, scheduleV2Paper, tagLines, TILE_2FT_MM, TILE_4FT_MM, validateModel, visiblePlanParts, visibleViewLevelElements } from "@permitzip/bim-kernel";
+import { buildSheetSceneFor, buildViewScene, calloutHead, ceilingGridCellCenter, checkDetailView, columnVerticalSpan, documentIndex, elementValues, evaluateDiagram, executeCommand, orphanedFittingReason, planAutoPartMarks, resolveElementMaterial, resolveViewProps, sceneToSvg, scheduleV2Paper, tagLines, TILE_2FT_MM, TILE_4FT_MM, validateModel, visiblePlanParts, visibleViewLevelElements, withUpgradePolicy } from "@permitzip/bim-kernel";
 import { asRailing, asStair, railingCompliance, railingSpec, stairGeometry, stairLayout } from "@permitzip/bim-pack-architecture";
 import { circuitHomeRunsOnPaper, circuitJoinsOnPaper, evaluateEgressPhotometrics, evaluateNormalPhotometrics } from "@permitzip/bim-pack-electrical";
 import { createDemoModel } from "@permitzip/bim-pack-mechanical/seed";
@@ -536,6 +536,23 @@ describe("createShowcaseDemoModel", () => {
 
     // 4. Structural lint: zero unsupported columns (every L1 column bears on a pad footing)
     expect(footingUnsupportedAll(model)).toEqual([]);
+  });
+
+  it("updates the saved S-301 input status when a supported roof deck loses its use", () => {
+    const render = (snapshot: typeof model) => sceneToSvg(buildSheetSceneFor(snapshot, "sheet-s301", { projectName: "MutinyBIM Showcase" })).replace(/\u00a0/g, " ");
+    const initial = render(model);
+    expect(initial).toContain("INPUT STATUS");
+    expect(initial).toContain("Modeled");
+    expect(initial).not.toContain("Live incomplete");
+    const edit = withUpgradePolicy(() => true, () =>
+      executeCommand(model, { type: "set_element_values", elementIds: ["deck-roof-east"], values: { "struct.occupancy": null } }));
+    if (!edit.ok) throw new Error(edit.error.message);
+    const beam = structuralLoadPath(edit.model).beams.find((b) => b.id === "bm-l2-b4");
+    expect(beam?.liveLoadIncomplete).toBe(true);
+    expect(beam?.maxLiveDeflection).toBeUndefined();
+    expect(beam?.maxDeflection).toBeGreaterThan(0);
+    expect(render(edit.model)).toContain("Live incomplete");
+    expect(render(model)).toBe(initial);
   });
 
   it("integrates vent trees onto sanitary risers only, never onto domestic water risers", () => {

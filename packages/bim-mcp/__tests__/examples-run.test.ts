@@ -62,6 +62,17 @@ describe("examples: every showcase script runs through the core tools", () => {
     }) }]);
   }, 120_000);
 
+  it("structural-deflection-input-review reads the native S-301 rows without applying anything", async () => {
+    const result = await runExample(KIT_EXAMPLE_SOURCES["structural-deflection-input-review"] ?? "", { repoRoot: REPO_ROOT, start: "showcase" });
+    expect(result.steps).toBe(0);
+    expect(result.report).toEqual([{ label: "Beam deflection input review", value: expect.objectContaining({
+      revision: result.model.revision,
+      sheet: "S-301",
+      rows: expect.arrayContaining([expect.objectContaining({ element: "bm-l2-b4", mark: "G2-B4",
+        liveDeflection: expect.any(Number), totalDeflection: expect.any(Number), inputStatus: "Modeled" })]),
+    }) }]);
+  }, 120_000);
+
   it("deliverable-matrix: reports and places only a synthetic review sheet through the core tools", async () => {
     const result = await run("deliverable-matrix");
     expect(result.steps).toBe(3);
