@@ -140,7 +140,7 @@ export default defineScript({
 
 ## building.layoutSpaceRegion
 
-Generate up to nine placements of one drawn room without changing its shape. Name the level, the moved room, and each kept room in reads. The native redraw guard checks each placement. Copy an accepted ID and the input digest from the review to stage an option; staging still needs normal approval. This is a grid sample, not a room-program or engineering solver.
+Generate up to nine placements of one drawn room without changing its shape. Name the level, the moved room, and each kept room in reads. The native redraw guard checks each placement. Copy an accepted ID and the input digest from the review to stage an option; staging still needs normal approval. To carry reviewed saved outline changes to kept rooms, pass the earlier editBasis, exact reviewed revision and the changed kept IDs in carry. A changed room that the generator would move is a conflict. This is a grid sample, not a room-program or engineering solver.
 
 ```ts
 layoutSpaceRegion(ctx: ScriptContext, input: SpaceRegionLayout): SpaceRegionLayoutReport
@@ -152,7 +152,10 @@ Topics: space layout, native placement options, kept rooms, bounded generation, 
 
 ```ts
 // SPDX-License-Identifier: Apache-2.0
-import { building, defineScript, units } from "@permitzip/bim-script";
+import { building, defineScript, units, type SpaceRegionEditCarry } from "@permitzip/bim-script";
+
+// After reviewing the saved hand edit, replace undefined with its carry object.
+const carry: SpaceRegionEditCarry | undefined = undefined;
 
 const point = (x: number, y: number) => ({ x: units.mm(x), y: units.mm(y) });
 
@@ -167,6 +170,7 @@ export default defineScript({
     ctx.label("Review native placements for the Showcase Plotter room");
     const placement = building.layoutSpaceRegion(ctx, { levelId: "L1", moveSpaceId: "sp-105", keepSpaceIds: ["sp-102"],
       region: { min: point(14200, 6200), max: point(17200, 8800) },
+      ...(carry ? { carry } : {}),
       ...(values.option_id ? { stage: { id: values.option_id, inputDigest: values.input_digest } } : {}) });
     if (placement.state === "staged") ctx.note({ publicNote: "Translate only the selected synthetic room to a reviewed placement without changing its outline dimensions." });
     ctx.report("Native placements", placement);

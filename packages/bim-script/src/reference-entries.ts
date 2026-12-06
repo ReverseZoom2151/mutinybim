@@ -932,7 +932,7 @@ export default defineScript({
   },
   {
     name: "building.layoutSpaceRegion",
-    summary: "Generate up to nine placements of one drawn room without changing its shape. Name the level, the moved room, and each kept room in reads. The native redraw guard checks each placement. Copy an accepted ID and the input digest from the review to stage an option; staging still needs normal approval. This is a grid sample, not a room-program or engineering solver.",
+    summary: "Generate up to nine placements of one drawn room without changing its shape. Name the level, the moved room, and each kept room in reads. The native redraw guard checks each placement. Copy an accepted ID and the input digest from the review to stage an option; staging still needs normal approval. To carry reviewed saved outline changes to kept rooms, pass the earlier editBasis, exact reviewed revision and the changed kept IDs in carry. A changed room that the generator would move is a conflict. This is a grid sample, not a room-program or engineering solver.",
     signature: "layoutSpaceRegion(ctx: ScriptContext, input: SpaceRegionLayout): SpaceRegionLayoutReport",
     example: KIT_EXAMPLE_SOURCES["native-space-region-options"] ?? "",
     topics: ["space layout", "native placement options", "kept rooms", "bounded generation", "review"],

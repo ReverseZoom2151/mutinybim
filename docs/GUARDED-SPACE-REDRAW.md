@@ -42,3 +42,27 @@ suggestions only and nothing saves them as branches automatically.
 
 This samples translations, not rotation, new room shapes, automatic
 adjacencies, or code compliance. Only the named kept rooms are considered.
+
+## Carry saved hand edits into another placement review
+
+Keep `editBasis` from a saved `building.layoutSpaceRegion` review. When a
+reviewer later edits one of the held rooms in the model, use the same room,
+level and region. Replace `undefined` for the worked script’s `carry` constant
+with an object like this:
+
+```json
+{
+  "prior": { "copy": "the earlier report’s entire editBasis object" },
+  "reviewedRevision": 12,
+  "adoptHeldSpaceIds": ["sp-102"]
+}
+```
+
+This produces new placements using the current held outlines. Copied review
+pins do not transfer model or edit access. They do not prove who changed a
+room. The normal preview and apply step still require approval, and a prior
+placement digest cannot stage a carried placement. The scope only compares
+native drawn outline geometry at the same level and region, not hosts,
+metadata, room recesses, other model edits, or external projects. An unread
+or retyped room, an unselected changed held outline, any edit to the target
+outline, or a stale pin stops this carry. Nothing rewrites the hand edit.

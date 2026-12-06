@@ -64,7 +64,9 @@ import { measure, measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { existingLevel, levelOf } from "./levels";
 import { ScriptReadError } from "./slice";
-import { hasSliceFeature, onWorking, onWorkingIfAny, sliceOf } from "./working";
+import { hasSliceFeature, onWorking, onWorkingIfAny, onWorkingWithTouched, sliceOf } from "./working";
+import { reviewSpaceRegionEditCarry, spaceRegionEditBasis, type SpaceRegionEditBasis, type SpaceRegionEditCarry } from "./kit-space-edit-carry";
+export type { SpaceRegionEditBasis, SpaceRegionEditCarry } from "./kit-space-edit-carry";
 
 /**
  * `building` and `equipment`: the kit's helpers for the building and what
@@ -112,6 +114,8 @@ export interface SpaceRegionLayout {
   readonly region: SpaceRegionRedraw["region"];
   readonly moveSpaceId: string;
   readonly keepSpaceIds: readonly string[];
+  /** Carry reviewer-selected changes to saved kept rooms into the next layout. */
+  readonly carry?: SpaceRegionEditCarry;
   /** Copy the selection from a prior report to stage one option for approval. */
   readonly stage?: { readonly id: string; readonly inputDigest: string };
 }
@@ -126,7 +130,9 @@ export type SpaceRegionLayoutReport =
   | { readonly state: "refused"; readonly reason: string; readonly elementIds: readonly string[] }
   | { readonly state: "reviewed" | "staged"; readonly policy: "rectangular-anchors-v1"; readonly modelId: string; readonly baseRevision: number;
     readonly inputDigest: string; readonly moveSpaceId: string; readonly keptIds: readonly string[]; readonly options: readonly SpaceRegionLayoutOption[];
-    readonly rejected: readonly { readonly id: string; readonly reason: string }[]; readonly selectedId?: string };
+    readonly rejected: readonly { readonly id: string; readonly reason: string }[]; readonly selectedId?: string;
+    readonly editBasis?: SpaceRegionEditBasis;
+    readonly carried?: { readonly adoptedSpaceIds: readonly string[]; readonly fromRevision: number; readonly toRevision: number } };
 
 function mm(m: Measure, what: string): number {
   if (m.kind !== "length") throw new Error(`${what} is a length; the value given is a ${m.kind}.`);
@@ -754,7 +760,7 @@ export const building = {
   /** Generate native translated options using the redraw guard on every candidate. */
   layoutSpaceRegion(ctx: ScriptContext, input: SpaceRegionLayout): SpaceRegionLayoutReport {
     const policy = "rectangular-anchors-v1";
-    const planned = onWorking(ctx, "building.layoutSpaceRegion", (model): { report: SpaceRegionLayoutReport; step?: RedrawSpacesInRegion } => {
+    const planned = onWorkingWithTouched(ctx, "building.layoutSpaceRegion", (model, touched): { report: SpaceRegionLayoutReport; step?: RedrawSpacesInRegion } => {
       const refusal = (reason: string, elementIds: readonly string[] = []) => ({ report: { state: "refused", reason, elementIds } } as const);
       const region = { min: planMm(input.region.min, "region min"), max: planMm(input.region.max, "region max") };
       if (![region.min.x, region.min.y, region.max.x, region.max.y].every(Number.isFinite) ||
@@ -776,8 +782,18 @@ export const building = {
       if (missing.length) return refusal("Read each kept space as an explicitly drawn space on the reviewed level.", missing);
       const baseRevision = model.revision;
       const modelId = model.modelId;
+      const slice = sliceOf(ctx);
+      const level = ctx.model.find(input.levelId);
+      const scope = { policy, levelId: input.levelId, elevation: level?.kind === "level" ? level.elevationMm : null,
+        region, moveSpaceId: input.moveSpaceId, keptIds };
+      const editBasis = !touched.length && slice?.modelId === modelId && slice.revision === baseRevision &&
+        scope.elevation !== null && Number.isFinite(scope.elevation) ? spaceRegionEditBasis(modelId, baseRevision, scope, outline,
+          held.flatMap(({ id, outline }) => outline ? [{ id, outline }] : [])) : undefined;
+      if (input.carry !== undefined && !editBasis) return refusal("Carry edits only from the saved model, without editing in the same script.");
+      const carry = input.carry !== undefined && editBasis ? reviewSpaceRegionEditCarry(input.carry, editBasis) : undefined;
+      if (carry?.state === "conflict") return refusal(carry.reason, carry.ids.length ? carry.ids : [input.moveSpaceId]);
       const inputDigest = "sha256:" + sha256HexOf(canonicalJson({ policy, modelId, baseRevision, levelId: input.levelId, region,
-        moveSpaceId: input.moveSpaceId, outline, held }));
+        moveSpaceId: input.moveSpaceId, outline, held, ...(carry ? { carry } : {}) }));
       if (input.stage && input.stage.inputDigest !== inputDigest) return refusal("The model, saved revision or layout inputs changed. Review the options again.");
       const minX = Math.min(...outline.map((p) => p.x));
       const minY = Math.min(...outline.map((p) => p.y));
@@ -815,7 +831,9 @@ export const building = {
       });
       if (input.stage && !selected) return refusal("That option is not eligible. Choose an accepted ID and its current layout digest.", [input.moveSpaceId]);
       return { ...(selected ? { step: selected } : {}), report: { state: selected ? "staged" : "reviewed", policy, modelId, baseRevision,
-        inputDigest, moveSpaceId: input.moveSpaceId, keptIds, options, rejected, ...(input.stage ? { selectedId: input.stage.id } : {}) } };
+        inputDigest, moveSpaceId: input.moveSpaceId, keptIds, options, rejected, ...(input.stage ? { selectedId: input.stage.id } : {}),
+        ...(editBasis ? { editBasis } : {}), ...(carry ? { carried: { adoptedSpaceIds: carry.adoptedSpaceIds,
+          fromRevision: carry.fromRevision, toRevision: carry.toRevision } } : {}) } };
     });
     if (planned.step) ctx.edit(planned.step);
     return planned.report;

@@ -7,8 +7,11 @@ import { runScriptThroughCoreTools, type CoreToolRun } from "../src/examples";
 
 const repoRoot = resolve(__dirname, "../../..");
 const example = KIT_EXAMPLE_SOURCES["native-space-region-options"]!;
-const run = (model: ModelState, values?: Record<string, string>, apply = false, source = example) =>
-  runScriptThroughCoreTools(model, source, { repoRoot, values, apply, acceptReports: true });
+function run(model: ModelState, input?: Record<string, string>, apply = false, source = example) {
+  const { carry, ...values } = input ?? {};
+  const script = carry ? source.replace("const carry: SpaceRegionEditCarry | undefined = undefined;", `const carry: SpaceRegionEditCarry | undefined = ${carry};`) : source;
+  return runScriptThroughCoreTools(model, script, { repoRoot, values, apply, acceptReports: true });
+}
 function output(run: CoreToolRun): SpaceRegionLayoutReport {
   if (!run.ok) throw new Error(JSON.stringify({ stage: run.stage, checked: run.checked, preview: run.preview, applied: run.applied }));
   return (run.preview!.report as { value: SpaceRegionLayoutReport }[])[0]!.value;
@@ -69,4 +72,48 @@ test("a service workshop keeps its fixed room and untouched neighbors, and refus
   const rejected = await run(original, { option_id: "x1-y1", input_digest: reviewed.inputDigest }, true, source);
   expect(output(rejected)).toMatchObject({ state: "refused", reason: expect.stringMatching(/not eligible/) });
   expect(rejected.model).toEqual(original);
+}, 120_000);
+
+test("a saved hand-moved held room is used by the next native layout and is never rewritten", async () => {
+  const empty: ModelState = { modelId: "hand-edited-workshop", revision: asRevision(0), elements: {}, connections: [], settings: DEFAULT_SETTINGS };
+  const level = commit(empty, { type: "create_level", levelId: "L1", name: "Level 1", elevationMm: 0 });
+  const original = commit(level, { type: "create_space", spaces: [
+    { spaceId: "sp-102", levelId: "L1", number: "01", name: "Manual service bay", outline: rect(0, 0, 3000, 7000) },
+    { spaceId: "sp-105", levelId: "L1", number: "02", name: "Proposed station", outline: rect(3000, 2000, 2000, 2000) },
+    { spaceId: "sp-106", levelId: "L1", number: "03", name: "Unselected store", outline: rect(12000, 0, 2000, 2500) },
+  ] });
+  const source = example.replace("point(14200, 6200), max: point(17200, 8800)", "point(0, 0), max: point(10000, 7000)");
+  const prior = review(await run(original, undefined, false, source));
+  expect(prior.editBasis).toMatchObject({ modelId: original.modelId, revision: original.revision, held: [{ id: "sp-102" }] });
+  expect(prior.rejected.map(({ id }) => id)).toContain("x1-y1");
+  const handEdit = (model: ModelState, spaceId: string, outline: ReturnType<typeof rect>): ModelState => commit(model, {
+    type: "redraw_spaces_in_region", modelId: model.modelId, baseRevision: model.revision, levelId: "L1",
+    region: { min: { x: 0, y: 0 }, max: { x: 10000, y: 7000 } }, keepSpaceIds: [], spaces: [{ spaceId, outline }],
+  });
+  const manual = handEdit(original, "sp-102", rect(7000, 0, 3000, 7000));
+  const spec = { prior: prior.editBasis, reviewedRevision: manual.revision, adoptHeldSpaceIds: ["sp-102"] };
+  const carry = JSON.stringify(spec);
+  const next = review(await run(manual, { carry }, false, source));
+  expect(next.carried).toEqual({ adoptedSpaceIds: ["sp-102"], fromRevision: original.revision, toRevision: manual.revision });
+  expect(next.options.map(({ id }) => id)).toContain("x1-y1");
+  expect(next.rejected.map(({ id }) => id)).toContain("x3-y1");
+  const wrongDigest = await run(manual, { option_id: "x1-y1", input_digest: next.inputDigest }, true, source);
+  expect(output(wrongDigest)).toMatchObject({ state: "refused", reason: expect.stringMatching(/inputs changed/) });
+  expect(wrongDigest.model).toEqual(manual);
+  const applied = await run(manual, { carry, option_id: "x1-y1", input_digest: next.inputDigest }, true, source);
+  expect(applied.applied).toMatchObject({ status: "saved" });
+  expect(applied.model.elements["sp-105"]).toMatchObject({ bounds: { kind: "outline", outline: rect(0, 0, 2000, 2000) } });
+  for (const id of ["L1", "sp-102", "sp-106"]) expect(applied.model.elements[id]).toEqual(manual.elements[id]);
+  expect(applied.model.connections).toEqual(manual.connections);
+  const declined = await run(manual, { carry: JSON.stringify({ ...spec, adoptHeldSpaceIds: [] }) }, true, source);
+  expect(output(declined)).toMatchObject({ state: "refused", elementIds: ["sp-102"], reason: expect.stringMatching(/Select exactly/) });
+  expect(declined.model).toEqual(manual);
+  const moved = handEdit(manual, "sp-105", rect(5000, 1000, 2000, 2000));
+  const conflict = await run(moved, { carry: JSON.stringify({ ...spec, reviewedRevision: moved.revision }) }, true, source);
+  expect(output(conflict)).toMatchObject({ state: "refused", elementIds: ["sp-105"], reason: expect.stringMatching(/edited by hand/) });
+  expect(conflict.model).toEqual(moved);
+  const stale = await run(moved, { carry }, true, source);
+  expect(output(stale)).toMatchObject({ state: "refused", reason: expect.stringMatching(/reviewed revision/) });
+  const other = await run({ ...manual, modelId: "another-workshop" }, { carry }, true, source);
+  expect(output(other)).toMatchObject({ state: "refused", reason: expect.stringMatching(/saved model/) });
 }, 120_000);

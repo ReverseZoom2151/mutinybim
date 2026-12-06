@@ -828,12 +828,27 @@ export type SpaceRegionReview =
   | { readonly state: "refused"; readonly reason: string; readonly elementIds: readonly string[] }
   | { readonly state: "reviewed" | "staged"; readonly baseRevision: number; readonly changedIds: readonly string[]; readonly keptIds: readonly string[] };
 /** Generate placements for one drawn space without redesigning its shape. */
+export interface SpaceRegionEditBasis {
+  readonly version: 1;
+  readonly modelId: string;
+  readonly revision: number;
+  readonly scopeDigest: string;
+  readonly moveOutlineDigest: string;
+  readonly held: readonly { readonly id: string; readonly outlineDigest: string }[];
+  readonly digest: string;
+}
+export interface SpaceRegionEditCarry {
+  readonly prior: SpaceRegionEditBasis;
+  readonly reviewedRevision: number;
+  readonly adoptHeldSpaceIds: readonly string[];
+}
 export interface SpaceRegionLayout {
   readonly levelId: string;
   readonly region: SpaceRegionRedraw["region"];
   readonly moveSpaceId: string;
   readonly keepSpaceIds: readonly string[];
   /** Copy the selection from a prior report to stage one option for approval. */
+  readonly carry?: SpaceRegionEditCarry;
   readonly stage?: { readonly id: string; readonly inputDigest: string };
 }
 
@@ -847,7 +862,9 @@ export type SpaceRegionLayoutReport =
   | { readonly state: "refused"; readonly reason: string; readonly elementIds: readonly string[] }
   | { readonly state: "reviewed" | "staged"; readonly policy: "rectangular-anchors-v1"; readonly modelId: string; readonly baseRevision: number;
     readonly inputDigest: string; readonly moveSpaceId: string; readonly keptIds: readonly string[]; readonly options: readonly SpaceRegionLayoutOption[];
-    readonly rejected: readonly { readonly id: string; readonly reason: string }[]; readonly selectedId?: string };
+    readonly rejected: readonly { readonly id: string; readonly reason: string }[]; readonly selectedId?: string;
+    readonly editBasis?: SpaceRegionEditBasis;
+    readonly carried?: { readonly adoptedSpaceIds: readonly string[]; readonly fromRevision: number; readonly toRevision: number } };
 export interface FloorRoomCoverageExclusion { readonly roomId: string; readonly code: "missing" | "unsupported" | "open" | "other_level" | "outside"; readonly reason: string }
 export interface FloorRoomCoverageRegion { readonly min: PlanPoint; readonly max: PlanPoint; readonly area: Measure; readonly roomIds: readonly string[] }
 export interface FloorRoomCoverageAreas { readonly area: Measure; readonly regionCount: number; readonly regions: readonly FloorRoomCoverageRegion[] }
