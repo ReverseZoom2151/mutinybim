@@ -4,7 +4,7 @@ import { isIfcGuid } from "../guid";
 import { generalEntitiesOf } from "../mapping";
 import { readStep, type ReadEntity, type StepFile, type StepToken } from "../read";
 import { fittingMakeOf } from "../fitting-params";
-import { ENVELOPE_THERMAL_PSET, GLAZING_PSET, LEGACY_GLAZING_PSET, OPTICAL_PROPERTIES, SEASONAL_U_PROPERTIES, SHGC_PROPERTY, THERMAL_TRANSMITTANCE, THERMAL_UNIT_TYPE, openingThermalPset, opticalFraction, shgcFraction } from "../glazing-pset";
+import { ENVELOPE_THERMAL_PSET, GLAZING_AUXILIARY, GLAZING_PSET, LEGACY_GLAZING_PSET, OPENING_GLAZING_AREA, OPENING_GLAZING_AREA_HOME, OPTICAL_PROPERTIES, SEASONAL_U_PROPERTIES, SHGC_PROPERTY, THERMAL_TRANSMITTANCE, THERMAL_UNIT_TYPE, glassLabel, glassLayerCount, openingThermalPset, opticalFraction, positiveGlassLength, shgcFraction } from "../glazing-pset";
 import { isParameterKeysSet, parameterKeys, type KeyCandidate } from "../parameter-keys";
 import { UNMAPPED_PARAMETER_SET, baselinePartParameter } from "../properties";
 import { fileUnitCode, isRatioMeasure, measureOf, unitTypeOfMeasure } from "../units";
@@ -437,6 +437,9 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
   type PropertyRatios = Record<string, Record<string, Quantity<"dimensionless">>>;
   type MeasuredProperties = Record<string, Record<string, Measure>>;
   type OpeningProperties = { readonly common: string; readonly ratios: PropertyRatios; readonly measured: MeasuredProperties };
+  const unitlessGlazingFraction = (nominal: StepToken | undefined, v: ParamValue | null, unitless: boolean) =>
+    unitless && nominal?.kind === "typed" && isRatioMeasure(nominal.type)
+      && (nominal.type !== "IFCPOSITIVERATIOMEASURE" || (typeof v === "number" && v > 0)) ? opticalFraction(v) : null;
   const properties = (id: number, type: ReadEntity | undefined, opening?: OpeningProperties): Record<string, Record<string, ParamValue>> => {
     const out: Record<string, Record<string, ParamValue>> = {};
     const ratios = opening?.ratios;
@@ -456,11 +459,50 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
           const key = str(prop.args[0]);
           const nominal = prop.args[2];
           const v = value(nominal);
+          const unitless = !prop.args[3] || prop.args[3].kind === "null";
+          if (opening && key && name === opening.common && key === OPENING_GLAZING_AREA && v !== null) {
+            const fraction = unitlessGlazingFraction(nominal, v, unitless);
+            const own = out[OPENING_GLAZING_AREA_HOME] ??= {};
+            const measured = opening.ratios[OPENING_GLAZING_AREA_HOME] ??= {};
+            if (fraction !== null && fraction > 0) {
+              own[key] = fraction;
+              measured[key] = fromCanonical("dimensionless", fraction);
+            } else {
+              delete own[key];
+              delete measured[key];
+            }
+            continue;
+          }
+          if (opening && key && name === GLAZING_PSET) {
+            const kind = GLAZING_AUXILIARY.get(key);
+            if (kind) {
+              if (v !== null) {
+                const measureType = nominal?.kind === "typed" ? nominal.type : null;
+                if (kind === "length" && measureType === "IFCPOSITIVELENGTHMEASURE" && positiveGlassLength(v)) {
+                  const named = refs(prop.args[3])[0];
+                  const namedType = named !== undefined ? enumOf(file.entities.get(named)?.args[1]) : null;
+                  if (unitless || namedType === "LENGTHUNIT") into[key] = v;
+                  else delete into[key];
+                } else if (kind === "count") {
+                  const measured = opening.measured[name] ??= {};
+                  if (unitless && measureType === "IFCCOUNTMEASURE" && glassLayerCount(v)) {
+                    into[key] = v;
+                    measured[key] = measure("count", v, "ea");
+                  } else {
+                    delete into[key];
+                    delete measured[key];
+                  }
+                } else if (unitless && ((kind === "boolean" && measureType === "IFCBOOLEAN" && typeof v === "boolean") ||
+                    (kind === "text" && measureType === "IFCLABEL" && glassLabel(v)))) into[key] = v;
+                else delete into[key];
+              }
+              continue;
+            }
+          }
           if (ratios && key === SHGC_PROPERTY && (name === GLAZING_PSET || name === LEGACY_GLAZING_PSET)) {
             if (v === null) continue;
-            const unitless = !prop.args[3] || prop.args[3].kind === "null";
             if (name === GLAZING_PSET) {
-              standardShgc = unitless && nominal?.kind === "typed" && isRatioMeasure(nominal.type) ? shgcFraction(v) : null;
+              standardShgc = unitlessGlazingFraction(nominal, v, unitless);
             } else {
               legacyShgc = unitless ? shgcFraction(v) : null;
             }
@@ -469,12 +511,11 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
           if (opening && key && name === GLAZING_PSET && OPTICAL_PROPERTIES.has(key)) {
             if (v !== null) {
               into[key] = v;
-              const unitless = !prop.args[3] || prop.args[3].kind === "null";
-              const ratio = unitless && nominal?.kind === "typed" && isRatioMeasure(nominal.type) ? opticalFraction(v) : null;
+              const fraction = unitlessGlazingFraction(nominal, v, unitless);
               const measured = opening.ratios[name] ??= {};
               // Each property overrides its type independently. An invalid asserted occurrence is not inherited.
-              if (ratio === null) delete measured[key];
-              else measured[key] = fromCanonical("dimensionless", ratio);
+              if (fraction === null) delete measured[key];
+              else measured[key] = fromCanonical("dimensionless", fraction);
             }
             continue;
           }
@@ -949,7 +990,8 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     const common = openingThermalPset(entity);
     const opening: OpeningProperties | undefined = common ? { common, ratios: {}, measured: {} } : undefined;
     const sets = properties(e.id, type, opening);
-    const enumAttributes = entity === "IfcDoor" || entity === "IfcWindow" ? openingEnum(entity, e, type, legacyOpenings) : undefined;    const section = entity === "IfcBeam" || general.includes("IfcBeam")
+    const enumAttributes = entity === "IfcDoor" || entity === "IfcWindow" ? openingEnum(entity, e, type, legacyOpenings) : undefined;
+    const section = entity === "IfcBeam" || general.includes("IfcBeam")
       ? sets[ELEMENT_SET]?.SectionName ?? sets.MutinyBIM_Structural?.Section
       : undefined;
     const sectionName = typeof section === "string" && section.trim() ? section.trim() : undefined;

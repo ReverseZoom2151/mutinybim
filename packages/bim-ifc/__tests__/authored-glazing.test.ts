@@ -1,5 +1,5 @@
 /** @jest-environment node */
-import { DEFAULT_SETTINGS, type BimElement, type ElementId, type ModelState, type ParamValue } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, landImport, withUpgradePolicy, type BimElement, type ElementId, type ModelState, type ParamValue } from "@permitzip/bim-kernel";
 import { exportIfc, importIfc, readIfcSource, readStep, type ReadEntity, type StepFile } from "../src";
 import { twoLevels } from "../../bim-kernel/__tests__/a13a-fixtures";
 import { ofType, ref, refs, text } from "./a13a-ifc-support";
@@ -333,4 +333,128 @@ it("refuses an invalid explicit optical or seasonal occurrence without discardin
   expect(valuesOf(wrongMeasure).get("W1")?.[VT]).toBeUndefined();
   const explicitUnit = changeStep(input, visible, (row) => row.replace(/,\$\);$/, ",#" + length.id + ");"));
   expect(valuesOf(explicitUnit).get("W1")?.[VT]).toBeUndefined();
+});
+
+const AUX_FIELDS = {
+  layer_count: ["GlassLayers", "IFCCOUNTMEASURE", 3],
+  thickness_1: ["GlassThickness1", "IFCPOSITIVELENGTHMEASURE", 5],
+  thickness_2: ["GlassThickness2", "IFCPOSITIVELENGTHMEASURE", 7],
+  thickness_3: ["GlassThickness3", "IFCPOSITIVELENGTHMEASURE", 9],
+  fill_gas: ["FillGas", "IFCLABEL", "Argon"],
+  colour: ["GlassColour", "IFCLABEL", "Neutral"],
+  tempered: ["IsTempered", "IFCBOOLEAN", false],
+  laminated: ["IsLaminated", "IFCBOOLEAN", true],
+  coated: ["IsCoated", "IFCBOOLEAN", true],
+  wired: ["IsWired", "IFCBOOLEAN", false],
+  visible_transmittance: ["VisibleLightTransmittance", "IFCNORMALISEDRATIOMEASURE", 0],
+  visible_reflectance: ["VisibleLightReflectance", "IFCNORMALISEDRATIOMEASURE", 0.13],
+  solar_absorption: ["SolarAbsorption", "IFCNORMALISEDRATIOMEASURE", 0.22],
+  solar_reflectance: ["SolarReflectance", "IFCNORMALISEDRATIOMEASURE", 0.31],
+  solar_transmittance: ["SolarTransmittance", "IFCNORMALISEDRATIOMEASURE", 0.43],
+  shading_coefficient: ["ShadingCoefficient", "IFCNORMALISEDRATIOMEASURE", 0],
+} as const;
+const field = (name: keyof typeof AUX_FIELDS | "area_fraction") => "architecture.glazing_" + name;
+
+function compositionFixture() {
+  const model = twoLevels("synthetic-glazing-composition");
+  model.ok({ type: "create_element", elementId: "host", levelId: "L1", kind: "wall",
+    size: { thicknessMm: 200, heightMm: 3200 }, placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: 30_000, y: 0 } } });
+  const aux = Object.fromEntries(Object.entries(AUX_FIELDS).map(([key, [, , val]]) => ["architecture.glazing_" + key, val]));
+  model.ok({ type: "create_element_type", typeId: "glass-type", name: "Rated glazing type", forKinds: ["opening"], values: {
+    ...aux, [field("area_fraction")]: 0.8, [KEY]: 0.47, [SU]: 1.31, [U_KEY]: 2.19,
+  } });
+  const put = (mark: string, offset: number, openingType: "door" | "window", values: Readonly<Record<string, ParamValue>>, typeId?: string) =>
+    model.ok({ type: "create_hosted", elementId: mark, mark, kind: "opening", openingType, hostId: "host", s: offset, side: 1,
+      size: { widthMm: 900, heightMm: openingType === "window" ? 1200 : 2100 }, values, ...(typeId ? { typeId } : {}) });
+  put("GLASS-W", 2500, "window", { [KEY]: 0, [field("coated")]: false, [field("thickness_2")]: 8 }, "glass-type");
+  put("GLASS-D", 5000, "door", { ...aux, [KEY]: 0, [field("area_fraction")]: 0.4, [U_KEY]: 1.91, [WU]: 1.16 });
+  put("ABSENT", 7500, "window", {});
+  put("BAD", 10_000, "window", { [KEY]: -1, [field("area_fraction")]: 0, [field("layer_count")]: 0.5,
+    [field("thickness_1")]: 0, [field("colour")]: " ", [field("fill_gas")]: "A".repeat(256), [field("wired")]: "yes" });
+  return exportIfc({ model: model.head, project: { id: "opening-fields", name: "Synthetic glazing construction" },
+    timeStamp: "2026-12-01T00:00:00", fileName: "synthetic-glazing.ifc" });
+}
+
+it("writes IFC4X3 glazing template types without inferring an unprovided value", () => {
+  const input = compositionFixture();
+  const file = readStep(input.text);
+  const win = named(file, "IFCWINDOW", "GLASS-W");
+  const winType = named(file, "IFCWINDOWTYPE", "Rated glazing type");
+  const door = named(file, "IFCDOOR", "GLASS-D");
+  const absent = named(file, "IFCWINDOW", "ABSENT");
+  const invalid = named(file, "IFCWINDOW", "BAD");
+  for (const [prop, type, value] of Object.values(AUX_FIELDS)) {
+    const expectedValue = typeof value === "boolean" ? { kind: "enum", value: value ? "T" : "F" }
+      : { kind: typeof value === "string" ? "string" : "number", value };
+    for (const target of [winType, door]) {
+      const field = glazingProperty(file, target, STANDARD, prop);
+      expect(field?.args[2]).toMatchObject({ kind: "typed", type, value: expectedValue });
+      expect(field?.args[3]).toMatchObject({ kind: "null" });
+    }
+    expect(glazingProperty(file, absent, STANDARD, prop)).toBeUndefined();
+    expect(glazingProperty(file, invalid, STANDARD, prop)).toBeUndefined();
+  }
+  expectFraction(glazingProperty(file, win), 0);
+  expectFraction(glazingProperty(file, door), 0);
+  expect(glazingProperty(file, invalid)).toBeUndefined();
+  expect(glazingProperty(file, absent)).toBeUndefined();
+  for (const [target, set, val] of [[winType, WINDOW_COMMON, 0.8], [door, DOOR_COMMON, 0.4]] as const) {
+    expect(glazingProperty(file, target, set, "GlazingAreaFraction")?.args[2]).toMatchObject({
+      kind: "typed", type: "IFCPOSITIVERATIOMEASURE", value: { kind: "number", value: val },
+    });
+  }
+  expect(glazingProperty(file, door, WINDOW_COMMON, "GlazingAreaFraction")).toBeUndefined();
+  expect(glazingProperty(file, invalid, WINDOW_COMMON, "GlazingAreaFraction")).toBeUndefined();
+  expectUProperty(glazingProperty(file, door, DOOR_COMMON, U_PROP), 1.91);
+  expectUProperty(glazingProperty(file, door, STANDARD, WU_PROP), 1.16);
+  expect(glazingProperty(file, door, STANDARD, SU_PROP)).toBeUndefined();
+});
+
+it("lands zero and authored false, independent thermal ratings and optional composition", () => {
+  const input = compositionFixture();
+  const fields = valuesOf(input.text);
+  for (const [key, [, , value]] of Object.entries(AUX_FIELDS)) {
+    expect(fields.get("GLASS-D")?.["architecture.glazing_" + key]).toBe(value);
+    expect(fields.get("ABSENT")?.["architecture.glazing_" + key]).toBeUndefined();
+    expect(fields.get("BAD")?.["architecture.glazing_" + key]).toBeUndefined();
+  }
+  expect(fields.get("GLASS-W")).toMatchObject({ [KEY]: 0, [field("coated")]: false, [field("thickness_2")]: 8,
+    [field("area_fraction")]: 0.8, [U_KEY]: 2.19, [SU]: 1.31 });
+  expect(fields.get("GLASS-D")).toMatchObject({ [KEY]: 0, [field("area_fraction")]: 0.4, [U_KEY]: 1.91, [WU]: 1.16 });
+  expect(fields.get("GLASS-D")?.[SU]).toBeUndefined();
+  expect(fields.get("ABSENT")?.[KEY]).toBeUndefined();
+  expect(fields.get("BAD")?.[KEY]).toBeUndefined();
+  expect(fields.get("BAD")?.[field("area_fraction")]).toBeUndefined();
+});
+
+it("rejects a typed positive-ratio zero and a wrong thickness unit without replacing them from the type", () => {
+  const { text: input } = compositionFixture();
+  const file = readStep(input);
+  const win = named(file, "IFCWINDOW", "GLASS-W");
+  const invalidRatio = changeStep(input, glazingProperty(file, win), (line) => line.replace("IFCNORMALISEDRATIOMEASURE", "IFCPOSITIVERATIOMEASURE"));
+  const unit = ofType(file, "IFCSIUNIT").find((entity) => text(entity, 1) === "AREAUNIT");
+  expect(unit).toBeDefined();
+  const invalidThickness = changeStep(invalidRatio, glazingProperty(file, win, STANDARD, "GlassThickness2"), (line) => line.replace(/,\$\);$/, ",#" + unit?.id + ");"));
+  const fields = valuesOf(invalidThickness).get("GLASS-W");
+  expect(fields?.[KEY]).toBeUndefined();
+  expect(fields?.[field("thickness_2")]).toBeUndefined();
+  expect(fields).toMatchObject({ [field("thickness_1")]: 5, [field("coated")]: false, [U_KEY]: 2.19, [SU]: 1.31 });
+});
+
+it("reexports authored facts from actual native landing without inventing fields", () => {
+  const source = compositionFixture();
+  const host = hostModel();
+  const imported = read(source.text);
+  const landed = withUpgradePolicy(() => true, () => landImport(host, imported.records));
+  expect(landed.dropped).toEqual([]);
+  const artifact = exportIfc({ model: landed.model, project: { id: "opening-reopened", name: "Synthetic glazing readback" },
+    timeStamp: "2026-12-01T00:00:00", fileName: "synthetic-glazing-landed.ifc" });
+  const input = valuesOf(source.text);
+  const output = valuesOf(artifact.text);
+  for (const mark of ["GLASS-W", "GLASS-D", "ABSENT", "BAD"]) {
+    for (const key of [KEY, U_KEY, WU, SU, field("area_fraction"), ...Object.keys(AUX_FIELDS).map((key) => "architecture.glazing_" + key)]) {
+      expect(output.get(mark)?.[key]).toBe(input.get(mark)?.[key]);
+    }
+  }
+  expect(artifact.report.globalIds[imported.records.find((row) => row.kind === "opening" && row.mark === "GLASS-W")!.id]).toBe(source.report.globalIds["GLASS-W"]);
 });

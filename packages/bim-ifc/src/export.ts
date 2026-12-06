@@ -90,7 +90,7 @@ import { PROXY, primaryClass, resolveIfcClass, type ResolvedIfcClass } from "./m
 import { putFittingMake } from "./fitting-params";
 import { putParameterKey } from "./parameter-keys";
 import { ParameterHomes, PropertyBag, UNMAPPED_PARAMETER_SET, baselinePartParameter, baselineParameterHomes, isHomedPartParameter, registryParameterHomes, writeSets, type ParameterHome, type PropertyInput } from "./properties";
-import { ENVELOPE_THERMAL_PSET, GLAZING_PSET, LEGACY_GLAZING_PSET, OPTICAL_PROPERTIES, SEASONAL_U_PROPERTIES, SHGC_PROPERTY, THERMAL_TRANSMITTANCE, glazingEntity, openingThermalPset, opticalFraction, shgcFraction } from "./glazing-pset";
+import { ENVELOPE_THERMAL_PSET, GLAZING_AUXILIARY, GLAZING_PSET, LEGACY_GLAZING_PSET, OPENING_GLAZING_AREA, OPENING_GLAZING_AREA_HOME, OPTICAL_PROPERTIES, SEASONAL_U_PROPERTIES, SHGC_PROPERTY, THERMAL_TRANSMITTANCE, glassLabel, glassLayerCount, glazingEntity, openingThermalPset, opticalFraction, positiveGlassLength, shgcFraction } from "./glazing-pset";
 import { ownAttributes, predefinedTypes, statedEnumMembers, type StatedEnumAttribute } from "./schema-ifc4x3";
 import { $, bool, en, int, list, opt, real, str, serializeStep, StepGraph, StepValueError, type StepRef, type StepValue } from "./step";
 import { UnitSet } from "./units";
@@ -814,7 +814,23 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
     for (const [key, value] of Object.entries(values).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
       const input: PropertyInput = typeof value === "number" ? { kind: "number", name: key, value, unit: parameterUnits.get(key) } : typeof value === "boolean" ? { kind: "bool", name: key, value } : { kind: "text", name: key, value };
       const home = homes.find([key]);
-      if (home && "pset" in home && ((home.pset === ENVELOPE_THERMAL_PSET && home.property === THERMAL_TRANSMITTANCE)
+      const glazingKind = home && "pset" in home && home.pset === GLAZING_PSET ? GLAZING_AUXILIARY.get(home.property) : undefined;
+      if (home && "pset" in home && glazingKind) {
+        const name = home.property;
+        const authored: PropertyInput | null = !glazingEntity(entity) ? null
+          : glazingKind === "count" && glassLayerCount(value) ? { kind: "number", name, value, measure: "IFCCOUNTMEASURE" }
+          : glazingKind === "length" && positiveGlassLength(value) && input.kind === "number" && input.unit && isUnitCode(input.unit) && unitAllowed("length", input.unit)
+            ? { ...input, name, measure: "IFCPOSITIVELENGTHMEASURE" }
+          : glazingKind === "text" && glassLabel(value) ? { kind: "text", name, value }
+          : glazingKind === "boolean" && typeof value === "boolean" ? { kind: "bool", name, value } : null;
+        if (authored) bag.set(GLAZING_PSET, authored);
+        else bag.put(null, input, fallbackSet);
+      } else if (home && "pset" in home && home.pset === OPENING_GLAZING_AREA_HOME && home.property === OPENING_GLAZING_AREA) {
+        const set = openingThermalPset(entity);
+        const ratio = opticalFraction(value);
+        if (set && ratio !== null && ratio > 0) bag.set(set, { kind: "number", name: OPENING_GLAZING_AREA, value: ratio, measure: "IFCPOSITIVERATIOMEASURE" });
+        else bag.put(null, input, fallbackSet);
+      } else if (home && "pset" in home && ((home.pset === ENVELOPE_THERMAL_PSET && home.property === THERMAL_TRANSMITTANCE)
         || (home.pset === GLAZING_PSET && SEASONAL_U_PROPERTIES.has(home.property)))) {
         const openingPset = openingThermalPset(entity);
         const set = openingPset ? home.pset === GLAZING_PSET ? GLAZING_PSET : openingPset : undefined;
