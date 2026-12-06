@@ -1947,6 +1947,23 @@ export interface PlaceCalcBlockOptions {
 }
 export interface SlopeRatioFormatOptions { readonly decimals?: number; readonly separator?: string; readonly suffix?: string }
 export interface BearingDmsFormatOptions { readonly secondsDecimals?: number; readonly compact?: boolean }
+export type SurveyIntakeControlStanding = "matched" | "outside_tolerance" | "basis_unresolved" | "control_unavailable" | "not_provided";
+export type SurveyIntakeDatumStanding = "matches" | "source_unspecified" | "model_unspecified" | "does_not_match";
+export type SurveyIntakeUnits = "m" | "mm" | "ft" | "ftUS";
+export interface OwnerSurveyIntakeReview {
+  readonly format: "mutiny-owner-survey-review-v1"; readonly model: { readonly id: string; readonly revision: number };
+  readonly source: SourceDocumentPin; readonly supersedes: SourceDocumentPin | null;
+  readonly purpose: "site-coordination" | "owner-feasibility-review" | "design-handoff"; readonly audience: "owner" | "survey-team" | "design-team";
+  readonly reviewBasis: string; readonly ownerStanding: "not_recorded" | "not_for_this_handoff" | "declined" | "declared_for_this_handoff";
+  readonly reviewers: readonly { readonly role: "survey" | "engineering"; readonly standing: "pending" | "observed" | "reviewed" | "stale" }[];
+  readonly gaps: readonly string[];
+  readonly coordinateBasis: { readonly horizontal: SurveyIntakeDatumStanding; readonly vertical: SurveyIntakeDatumStanding;
+    readonly sourceHorizontalUnit: SurveyIntakeUnits | null; readonly sourceVerticalUnit: SurveyIntakeUnits | null; readonly modelHorizontalUnit: "m" | "ft" | "ftUS" | null };
+  readonly controls: readonly { readonly target: { readonly kind: "benchmark" | "part-insertion"; readonly id: string };
+    readonly horizontal: { readonly standing: SurveyIntakeControlStanding; readonly residualMm: number | null };
+    readonly vertical: { readonly standing: SurveyIntakeControlStanding; readonly residualMm: number | null } }[];
+  readonly standing: "review_gaps" | "disclosed_review_complete"; readonly sourceCheck: "declared_only"; readonly grantsAccess: false;
+}
 export interface SiteCrsBenchmarkSpec {
   readonly id: string; readonly name: string; readonly elevation: Measure;
   readonly easting?: Measure; readonly northing?: Measure; readonly description?: string;
