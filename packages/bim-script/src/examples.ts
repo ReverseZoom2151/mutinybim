@@ -24,6 +24,12 @@ export const KIT_EXAMPLES_PATH = "packages/bim-script/examples";
 
 const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
+    name: "penetration-interface-review",
+    title: "Propose a named equipment opening interface",
+    builds: "A synthetic wall opening, equipment and named service inlet. Records a provisional plan size, tolerance and separate sleeve and firestop owners without approving a cut or changing the accepted schedule.",
+    topics: ["penetration", "equipment", "opening", "sleeve", "firestop", "coordination"],
+  },
+  {
     name: "schedule-baseline-rebase",
     title: "Preview nested schedule baselines",
     builds: "A synthetic monthly and nested weekly schedule. The approved January plan stays pinned, the working implementation moves, and preparation stays on its original dates. Previews a synthetic notes sheet by default. Set preview_sample_sheet to false for just the report.",

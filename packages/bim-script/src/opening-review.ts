@@ -1,4 +1,7 @@
 import { elementLevel, elementsOfKind, validityOf, type BimElement, type Command, type InputRef, type ModelState } from "@permitzip/bim-kernel";
+import { insideRequestedPlan, readInterfaceBasis, stageInterfaceBasis, supportedInterfaceBasis, type OpeningInterfaceBasis, type OpeningInterfaceRequest } from "./penetration-interface-review";
+
+export type { OpeningInterfaceRequest, OpeningInterfaceBasis } from "./penetration-interface-review";
 
 const REVIEW_KEY = "coordination.opening_review";
 const OWNER = "coordination.opening_owner";
@@ -17,6 +20,8 @@ export interface OpeningReviewSpec {
   readonly disposition: "proposed" | "accepted";
   readonly drawingId?: string;
   readonly relatedElementIds?: readonly string[];
+  /** Declared wall-opening plan geometry and separate sleeve/firestop coordination owners. */
+  readonly interfaceRequest?: OpeningInterfaceRequest;
   /** Records a new decision in place of this exact earlier review, without discarding history. */
   readonly replaces?: string;
 }
@@ -34,6 +39,7 @@ export interface ReviewedOpeningRow {
   readonly decidedBy: string;
   readonly inputIds: readonly string[];
   readonly reviewedRevision: number;
+  readonly interfaceRequest?: OpeningInterfaceBasis;
 }
 
 export interface OpeningReviewSchedule {
@@ -43,6 +49,7 @@ export interface OpeningReviewSchedule {
     readonly reviewId: string;
     readonly openingId: string | null;
     readonly reason: "pending" | "superseded" | "stale" | "unchecked" | "conflicting";
+    readonly interfaceRequest?: OpeningInterfaceBasis;
   }[];
 }
 
@@ -73,7 +80,10 @@ export function planOpeningReview(model: ModelState, id: string, spec: OpeningRe
     pinned.add(dep);
     inputs.push({ key: RELATED, elementId: dep });
   }
-  for (const dep of spec.relatedElementIds ?? []) {
+  const penetration = spec.interfaceRequest ? stageInterfaceBasis(model, opening, level.id, spec.interfaceRequest, spec.disposition === "accepted") : undefined;
+  if (penetration) inputs.push(...penetration.inputs);
+  const related = new Set([...(spec.relatedElementIds ?? []), ...(penetration?.dependencies ?? [])]);
+  for (const dep of related) {
     const element = model.elements[dep];
     if (!element || removed(element)) throw new Error(`The related record "${dep}" is not available. Read it before recording a review.`);
     pinRelated(element.id);
@@ -96,6 +106,7 @@ export function planOpeningReview(model: ModelState, id: string, spec: OpeningRe
     if (old?.kind !== "determination" || old.determination.subject.id !== opening.id || old.determination.key !== REVIEW_KEY || spec.disposition !== "accepted") {
       throw new Error("To replace a review, choose an earlier review of this opening and record the new acceptance.");
     }
+    if (readInterfaceBasis(old.determination.inputs) !== undefined && !penetration) throw new Error("Carry the named penetration interface and its owners into the replacement review explicitly.");
     return { type: "supersede_determination", determinationId: spec.replaces, newDeterminationId: id, ...fields };
   }
   return {
@@ -117,7 +128,10 @@ export function openingReviewSchedule(model: ModelState, activeDrawingIds?: read
   const withheld: OpeningReviewSchedule["withheld"][number][] = [];
   for (const { id, determination: d } of reviews) {
     const openingId = d.subject.id ?? null;
-    const hold = (reason: OpeningReviewSchedule["withheld"][number]["reason"]) => withheld.push({ reviewId: id, openingId, reason });
+    const interfaceRequest = readInterfaceBasis(d.inputs);
+    const interfaceField = interfaceRequest ? { interfaceRequest } : {};
+    const hold = (reason: OpeningReviewSchedule["withheld"][number]["reason"]) => withheld.push({ reviewId: id, openingId, reason, ...interfaceField });
+    if (interfaceRequest === null) { hold("unchecked"); continue; }
     if (d.status === "draft") { hold("pending"); continue; }
     if (d.status === "superseded") { hold("superseded"); continue; }
     if (openingId && (recordedCounts.get(openingId) ?? 0) > 1) { hold("conflicting"); continue; }
@@ -137,9 +151,13 @@ export function openingReviewSchedule(model: ModelState, activeDrawingIds?: read
     if (opening?.kind !== "opening" || removed(opening) || opening.hostId !== hostId || host?.kind !== "wall" || removed(host)
       || elementLevel(model.elements, host)?.id !== levelId || level?.kind !== "level" || (drawingId && !active?.has(drawingId))
       || validityOf(model.elements, d.reliance).state !== "holds") { hold("stale"); continue; }
+    if (interfaceRequest && (!insideRequestedPlan(opening, interfaceRequest) || !supportedInterfaceBasis(model, interfaceRequest, levelId, pinned))) {
+      hold("stale"); continue;
+    }
     accepted.push({
       reviewId: id, openingId, hostId, levelId, mark: opening.mark, widthMm: opening.width, heightMm: opening.height,
       centerMm: opening.position, owner, decidedBy: d.decidedBy, inputIds: ids, reviewedRevision: d.reliance.revision,
+      ...interfaceField,
     });
   }
   const byReview = (a: { reviewId: string }, b: { reviewId: string }) => a.reviewId < b.reviewId ? -1 : a.reviewId > b.reviewId ? 1 : 0;

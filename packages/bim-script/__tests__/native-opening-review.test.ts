@@ -1,12 +1,12 @@
 /** @jest-environment node */
 import {
-  DEFAULT_SETTINGS, ELEMENTS_CREATE_FEATURE, GRAPH_DETERMINATIONS_FEATURE, UNDERLAYS_CAD_3D_FEATURE,
+  DEFAULT_SETTINGS, ELEMENTS_CREATE_FEATURE, GEOMETRY_SOLID_PROGRAM_2_FEATURE, GRAPH_DETERMINATIONS_FEATURE, UNDERLAYS_CAD_3D_FEATURE,
   asRevision, planCommit, withUpgradePolicy, type Command, type ModelState,
 } from "@permitzip/bim-kernel";
-import { building, defineScript, documents, runScript, sliceModel, units, type ScriptContext } from "../src";
+import { building, defineScript, documents, equipment, parts, routes, runScript, sliceModel, units, type ScriptContext } from "../src";
 
-const FEATURES = [ELEMENTS_CREATE_FEATURE, GRAPH_DETERMINATIONS_FEATURE, UNDERLAYS_CAD_3D_FEATURE];
-const READS = { levels: true, kinds: ["opening", "wall", "determination", "drawing_underlay"] };
+const FEATURES = [ELEMENTS_CREATE_FEATURE, GEOMETRY_SOLID_PROGRAM_2_FEATURE, GRAPH_DETERMINATIONS_FEATURE, UNDERLAYS_CAD_3D_FEATURE];
+const READS = { levels: true, kinds: ["opening", "wall", "determination", "drawing_underlay", "part", "part_type", "run_segment", "mep_system"] };
 const EMPTY: ModelState = { modelId: "opening-review-synthetic", revision: asRevision(0), elements: {}, connections: [], settings: DEFAULT_SETTINGS };
 const fixedTime = () => "2026-12-05T12:00:00.000Z";
 
@@ -93,4 +93,46 @@ it("withholds competing recorded reviews and refuses to claim an accepted schedu
   const partial = defineScript({ kind: "layout", reads: { kinds: ["opening"] }, parameters: {}, run(ctx) { documents.reviewedOpenings(ctx); } });
   await expect(runScript(partial, { slice: sliceModel(conflict, partial.manifest.reads, [], FEATURES), values: {}, scriptHash: "sha256:partial-reviews" }))
     .rejects.toThrow("Read the \"determination\" kind");
+});
+
+it("keeps a proposed penetration out of the accepted register, then stales it on an exact inlet resize", async () => {
+  const { model, review } = await fixture();
+  let equipmentId = "";
+  const withInlet = apply(model, await preview(model, (ctx) => {
+    const type = parts.part("Coordination equipment", { category: "mechanical_equipment", type: "Synthetic" });
+    type.box({ length: units.mm(500), width: units.mm(300), height: units.mm(500) });
+    ctx.edit({ type: "save_part_types", types: [{ typeId: "example.penetration-source", definition: type.build() }] });
+    equipmentId = equipment.place(ctx, { level: "L1", type: "example.penetration-source", at: { x: units.mm(2500), y: units.mm(1800) }, mark: "EQ-1" }).id;
+    routes.along(ctx, { id: "named-inlet", level: "L1", domain: "duct", system: { id: "test-air", kind: "supply_air", name: "Supply" },
+      size: routes.rect(units.mm(300), units.mm(200)), height: units.mm(1900),
+      points: [{ x: units.mm(1700), y: units.mm(0) }, { x: units.mm(1700), y: units.mm(1500) }] });
+  }));
+  const inlet = { elementId: "named-inlet-s1", port: "start" };
+  const interfaceRequest = { equipmentId, inlet, center: { x: units.mm(1700), y: units.mm(0) },
+    width: units.mm(900), height: units.mm(2000), tolerance: units.mm(5), sleeveOwner: "Mechanical installer", firestopOwner: "Specialty installer" };
+  const proposed = apply(withInlet, await preview(withInlet, (ctx) => {
+    documents.recordOpeningReview(ctx, { ...review, id: "interface-proposal", disposition: "proposed", interfaceRequest });
+  }));
+  expect(await read(proposed)).toMatchObject({ accepted: [], withheld: [{ reason: "pending", interfaceRequest: { sleeveOwner: "Mechanical installer", firestopOwner: "Specialty installer", inlet } }] });
+  await expect(preview(proposed, (ctx) => {
+    documents.recordOpeningReview(ctx, { ...review, id: "omit-interface", disposition: "accepted", replaces: "interface-proposal" });
+  })).rejects.toThrow("Carry the named penetration interface");
+  await expect(preview(proposed, (ctx) => {
+    documents.recordOpeningReview(ctx, { ...review, id: "oversize", disposition: "accepted", replaces: "interface-proposal", interfaceRequest: { ...interfaceRequest, width: units.mm(950) } });
+  })).rejects.toThrow("outside the declared plan position or size tolerance");
+  await expect(preview(proposed, (ctx) => {
+    documents.recordOpeningReview(ctx, { ...review, id: "wrong-end", disposition: "accepted", replaces: "interface-proposal", interfaceRequest: { ...interfaceRequest, inlet: { ...inlet, port: "missing" } } });
+  })).rejects.toThrow("exact named live inlet");
+  const pending = await preview(proposed, (ctx) => {
+    documents.recordOpeningReview(ctx, { ...review, id: "interface-approved", disposition: "accepted", replaces: "interface-proposal", interfaceRequest });
+    ctx.report("Opening schedule", documents.reviewedOpenings(ctx));
+  });
+  expect(report(pending)).toMatchObject({ accepted: [] });
+  const approved = apply(proposed, pending);
+  expect(await read(approved)).toMatchObject({ accepted: [{ reviewId: "interface-approved", interfaceRequest: { widthMm: 900, toleranceMm: 5, inlet }, inputIds: expect.arrayContaining([inlet.elementId, "example.penetration-source"]) }] });
+  expect(approved.elements[review.openingId]).toEqual(withInlet.elements[review.openingId]);
+  const resized = commit(approved, { type: "resize_run", segmentId: inlet.elementId, profile: { shape: "rect", width: 350, height: 200 } });
+  expect(await read(resized)).toMatchObject({ accepted: [], withheld: expect.arrayContaining([
+    expect.objectContaining({ reviewId: "interface-approved", reason: "stale", interfaceRequest: expect.objectContaining({ inlet, sleeveOwner: "Mechanical installer", firestopOwner: "Specialty installer" }) }),
+  ]) });
 });

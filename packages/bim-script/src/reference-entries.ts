@@ -2192,14 +2192,14 @@ export default defineScript({
   },
   {
     name: "documents.recordOpeningReview",
-    summary: "Stages a proposed or accepted Storybook review of an existing opening. Pins its wall, level and any supplied drawing and related elements. Applying uses normal approval. No host cut or permit approval.",
+    summary: "Stages a proposed or accepted Storybook review of an existing opening with ordinary approval. Optional interfaceRequest pins the exact equipment, live named inlet, levels and part types, provisional plan geometry and separate sleeve and firestop owners. Acceptance requires the saved plan position, width and height to match the declared tolerance. See the penetration-interface-review example. No host cut, sizing, fire rating or permit approval.",
     signature: "recordOpeningReview(ctx: ScriptContext, spec: OpeningReviewSpec): string",
     example: layout(`    const level = building.level(ctx, { id: "L1", name: "Level 1", elevation: units.mm(0) });\n    const walls = building.walls(ctx, { level, points: [{ x: units.mm(0), y: units.mm(0) }, { x: units.mm(4000), y: units.mm(0) }], thickness: units.mm(150), height: units.mm(2600) });\n    const door = building.door(ctx, { wall: walls.element(1), along: units.mm(1700), width: units.mm(900), mark: "D-101" });\n    ctx.report("Opening review", documents.recordOpeningReview(ctx, { openingId: door, owner: "Architecture", decidedBy: "Sample reviewer", reason: "Opening position reviewed on the native wall.", disposition: "proposed" }));`, '{ levels: true, kinds: ["opening", "wall", "determination"] }'),
     topics: ["opening", "review", "coordination", "approval", "evidence"],
   },
   {
     name: "documents.reviewedOpenings",
-    summary: "Reads the accepted opening schedule from the saved input slice. Withholds draft, stale, competing and unchecked reviews. Explicitly supply the reviewed active drawing IDs for drawing-dependent rows.",
+    summary: "Reads the accepted opening schedule from the saved input slice. Withholds draft, stale, competing and unchecked reviews. Includes the original provisional interface and distinct owners on held rows. Read parts, part types, run and fitting kinds as applicable for named inlet evidence. Explicitly supply the reviewed active drawing IDs for drawing-dependent rows.",
     signature: "reviewedOpenings(ctx: ScriptContext, activeDrawingIds?: readonly string[]): OpeningReviewSchedule",
     example: layout(`    ctx.report("Accepted opening reviews", documents.reviewedOpenings(ctx));`, '{ levels: true, kinds: ["determination", "opening", "wall", "drawing_underlay"] }'),
     topics: ["opening", "schedule", "review", "coordination", "evidence"],

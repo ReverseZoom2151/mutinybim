@@ -38,6 +38,17 @@ describe("examples: every showcase script runs through the core tools", () => {
     for (const f of files) expect(KIT_EXAMPLE_SOURCES[f]).toBe(readFileSync(resolve(DIR, `${f}.ts`), "utf8").replace(/\r\n/g, "\n"));
   });
 
+  it("penetration-interface-review: the core tools land only a proposed equipment opening review", async () => {
+    const result = await run("penetration-interface-review");
+    expect(ofKind(result.model, "opening")).toHaveLength(1);
+    expect(ofKind(result.model, "determination")).toEqual([expect.objectContaining({ determination: expect.objectContaining({
+      key: "coordination.opening_review", status: "draft", inputs: expect.arrayContaining([
+        expect.objectContaining({ key: "coordination.penetration.sleeve_owner", value: "Mechanical installer" }),
+        expect.objectContaining({ key: "coordination.penetration.firestop_owner", value: "Specialty installer" }),
+      ]),
+    }) })]);
+  });
+
   // A new model starts with "Level 1" (starterModel, as the tool server and the hosted app make it).
   // Each example makes a "Level 1" at the same height: it uses the one there rather than making a second,
   // which the kernel refuses ("There is already a level named Level 1").
