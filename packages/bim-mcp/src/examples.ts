@@ -104,7 +104,7 @@ export interface CoreToolRun {
 export async function runScriptThroughCoreTools(
   start: ModelState,
   source: string,
-  options: { readonly repoRoot: string; readonly apply: boolean; readonly acceptReports?: boolean; readonly values?: Readonly<Record<string, string | number | boolean>> },
+  options: { readonly repoRoot: string; readonly apply: boolean; readonly acceptReports?: boolean; readonly modelOnly?: boolean; readonly values?: Readonly<Record<string, string | number | boolean>> },
 ): Promise<CoreToolRun> {
   const modelId = start.modelId;
   // The kernel carries no trade: duct, pipe and wire are first-party add-ons, installed before any model is decided.
@@ -113,9 +113,16 @@ export async function runScriptThroughCoreTools(
   const client = new Client({ name: "mutinybim-example", version: "1.0.0" });
   try {
     await models.seed(start);
-    const host = createLocalHost({ server: models, repoRoot: options.repoRoot });
-    // The local command—not an agent request—chooses whether to send apply.
-    const server = createBimToolServer({ host: { ...host, ...(options.apply ? { approvals: hostDecidedApproval } : {}) }, schemas: LOCAL_SCHEMAS, runsWhere: LOCAL_RUNS_WHERE });
+    const local = createLocalHost({ server: models, repoRoot: options.repoRoot });
+    let nonModelRequest = false;
+    const withheld = async () => {
+      nonModelRequest = true;
+      throw new Error("This model-only review does not publish script outputs.");
+    };
+    const host = { ...local, ...(options.modelOnly ? { exportFiles: withheld, renderImages: withheld } : {}),
+      // The local command—not an agent request—chooses whether to send apply.
+      ...(options.apply ? { approvals: hostDecidedApproval } : {}) };
+    const server = createBimToolServer({ host, schemas: LOCAL_SCHEMAS, runsWhere: LOCAL_RUNS_WHERE });
     const [a, b] = InMemoryTransport.createLinkedPair();
     await Promise.all([server.connect(b), client.connect(a)]);
     const call = async (name: string, args: Body) => bodyOf(await client.callTool({ name, arguments: args }));
@@ -130,6 +137,9 @@ export async function runScriptThroughCoreTools(
     const findings = Array.isArray(checked.findings) ? checked.findings : [];
     if (findings.length > 0) return { ok: false, stage: "bim_check_output", checked, preview: null, applied: null, model: start };
     const preview = await call("bim_run_script", { model_id: modelId, script, ...(options.values ? { values: options.values } : {}) });
+    if (options.modelOnly && (nonModelRequest || preview.export_manifest !== undefined)) return { ok: false, stage: "bim_run_script", checked,
+      preview: { status: "output_request_withheld", message: "Export or render requests are out of scope for a model-only review. Remove them and preview again." },
+      applied: null, model: start };
     if (options.acceptReports && preview.status === "reported") return { ok: true, stage: "bim_run_script", checked, preview, applied: null, model: await head() };
     if (preview.status !== "previewed" || !options.apply) return { ok: preview.status === "previewed", stage: "bim_run_script", checked, preview, applied: null, model: start };
     const applied = await call("bim_apply_output", (preview.apply_with as { args: Body }).args);
