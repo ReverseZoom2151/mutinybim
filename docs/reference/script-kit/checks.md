@@ -7,6 +7,7 @@ Checks a script runs on its own output before a person sees it.
 Every example below is a complete script that passes the kit's checks; the kit's tests run each one.
 
 - [`checks.reviewDoorRatingSources`](#checksreviewdoorratingsources): Review exact saved door schedule rows, wall type ratings, and pinned source references against a recorded adopted edition.
+- [`checks.reviewDoorRatingHandover`](#checksreviewdoorratinghandover): Join a saved door source receipt, a blocking question anchored to the door and source, and the handover sheet that places its schedule and Architecture plan.
 - [`checks.clashes`](#checksclashes): Configurable coordination & clash check on the model as the script has it so far: filter by clash types (hard, self, soft, clearance, dedicated_space, ceiling, placement, connectors, junctions), minSeverity, level, ids, tolerances and maxFindings.
 - [`checks.clashReport`](#checksclashreport): Structured clash & clearance report with severity/rule totals and configurable verbosity (detail: 'summary' | 'compact' | 'full').
 
@@ -31,6 +32,33 @@ export default defineScript({
   run(ctx) {
     const source = checks.reviewDoorRatingSources(ctx, { modelId: "saved-model-id", revision: ctx.model.revision, scheduleViewId: "door-schedule-id", codeReferenceId: "rule:specification-id", adoptedDeterminationId: "adopted-edition-id", doorIds: ["native-door-id"] });
     ctx.report("Door rating sources", source);
+  },
+});
+```
+
+</details>
+
+## checks.reviewDoorRatingHandover
+
+Join a saved door source receipt, a blocking question anchored to the door and source, and the handover sheet that places its schedule and Architecture plan. Use all saved model kinds. Reports only matching saved model dispositions; they do not bind current input versions or decide authorship, applicability, approval, issue, or compliance.
+
+```ts
+reviewDoorRatingHandover(ctx: ScriptContext, spec: DoorRatingHandoverSpec): unknown
+```
+
+Topics: doors, fire rating, review handover, blocking question, finding disposition
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["opening", "wall", "element_type", "view", "rule", "determination", "sheet", "viewport", "question", "finding_disposition"] },
+  parameters: {},
+  run(ctx) {
+    const path = checks.reviewDoorRatingHandover(ctx, { modelId: "saved-model-id", revision: ctx.model.revision, doorId: "native-door-id", doorVersion: 2, sheetId: "handover-sheet-id", sheetVersion: 1, architectureViewId: "floor-plan-id", questionId: "question-id", questionVersion: 1, scheduleViewId: "door-schedule-id", codeReferenceId: "rule:specification-id", adoptedDeterminationId: "adopted-edition-id" });
+    ctx.report("Door handover path", path);
   },
 });
 ```

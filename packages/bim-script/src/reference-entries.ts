@@ -2063,6 +2063,13 @@ export default defineScript({
     topics: ["doors", "fire rating", "source pins", "adopted edition", "schedule", "rated wall"],
   },
   {
+    name: "checks.reviewDoorRatingHandover",
+    summary: "Join a saved door source receipt, a blocking question anchored to the door and source, and the handover sheet that places its schedule and Architecture plan. Use all saved model kinds. Reports only matching saved model dispositions; they do not bind current input versions or decide authorship, applicability, approval, issue, or compliance.",
+    signature: "reviewDoorRatingHandover(ctx: ScriptContext, spec: DoorRatingHandoverSpec): unknown",
+    example: layout(`    const path = checks.reviewDoorRatingHandover(ctx, { modelId: "saved-model-id", revision: ctx.model.revision, doorId: "native-door-id", doorVersion: 2, sheetId: "handover-sheet-id", sheetVersion: 1, architectureViewId: "floor-plan-id", questionId: "question-id", questionVersion: 1, scheduleViewId: "door-schedule-id", codeReferenceId: "rule:specification-id", adoptedDeterminationId: "adopted-edition-id" });\n    ctx.report("Door handover path", path);`, '{ levels: true, kinds: ["opening", "wall", "element_type", "view", "rule", "determination", "sheet", "viewport", "question", "finding_disposition"] }'),
+    topics: ["doors", "fire rating", "review handover", "blocking question", "finding disposition"],
+  },
+  {
     name: "checks.clashes",
     summary: "Configurable coordination & clash check on the model as the script has it so far: filter by clash types (hard, self, soft, clearance, dedicated_space, ceiling, placement, connectors, junctions), minSeverity, level, ids, tolerances and maxFindings. The junctions filter reports missing named roofs and uncovered wall spans.",
     signature:

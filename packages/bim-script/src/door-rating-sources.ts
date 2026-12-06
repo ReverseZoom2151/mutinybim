@@ -1,6 +1,7 @@
 import {
-  documentEvidenceOf, elementsOfKind, fieldProviderRegistry, recordValidityOf, resolveViewProps, type ModelState,
+  blockingOpenQuestions, documentEvidenceOf, documentIndex, elementsOfKind, fieldProviderRegistry, MAIN_LINEAGE, recordValidityOf, resolveViewProps, viewShowsQuestion, type ModelState,
 } from "@permitzip/bim-kernel";
+import { dispositionIndex, dispositionStanding, questionFindingRef } from "@permitzip/bim-kernel/findings";
 import { ratingSourceOf } from "@permitzip/bim-kernel/rated-routes";
 import { openSchedule, scheduleV1ToV2 } from "@permitzip/bim-kernel/schedules";
 import type { ScriptContext } from "./context";
@@ -116,4 +117,81 @@ export function reviewDoorRatingSources(ctx: ScriptContext, spec: DoorRatingSour
   // The sheet, type, and adoption could all have changed in the script's
   // preview. The receipt only uses what was saved when the script started.
   return onWorking(ctx, "checks.reviewDoorRatingSources", () => readDoorRatingSources(sliceAsModel(saved), spec));
+}
+
+/** A review locator, never an instruction to dispose or approve an item. */
+export interface DoorRatingHandoverSpec extends Omit<DoorRatingSourcesSpec, "doorIds"> {
+  readonly doorId: string;
+  readonly doorVersion: number;
+  readonly sheetId: string;
+  readonly sheetVersion: number;
+  readonly architectureViewId: string;
+  readonly questionId: string;
+  readonly questionVersion: number;
+}
+
+function readDoorRatingHandover(model: ModelState, spec: DoorRatingHandoverSpec) {
+  const sources = readDoorRatingSources(model, { ...spec, doorIds: [spec.doorId] });
+  if (sources.status === "unavailable") return sources;
+  const door = model.elements[spec.doorId];
+  const sheet = model.elements[spec.sheetId];
+  const question = blockingOpenQuestions(model.elements).find((q) => q.id === spec.questionId);
+  if (door?.kind !== "opening" || door.openingType !== "door" || absent(door) || door.version !== spec.doorVersion ||
+    sheet?.kind !== "sheet" || absent(sheet) || sheet.version !== spec.sheetVersion ||
+    !question || absent(question) || question.version !== spec.questionVersion) {
+    return unavailable("Read the exact saved door, handover sheet, and open blocking question and their versions again.");
+  }
+  if (![door.id, spec.codeReferenceId].every((id) => question.anchor.elementIds.some((anchor) => anchor === id))) {
+    return unavailable("Use a question explicitly anchored to this door and the saved fire source.");
+  }
+  const placements = documentIndex(model).viewportsBySheet.get(sheet.id) ?? [];
+  const schedulePlacements = placements.filter((p) => !p.deleted && p.viewId === sources.schedule.id);
+  const planPlacements = placements.filter((p) => !p.deleted && p.viewId === spec.architectureViewId);
+  const plan = model.elements[spec.architectureViewId];
+  if (schedulePlacements.length !== 1 || planPlacements.length !== 1 || plan?.kind !== "view" || plan.deleted || plan.viewType !== "floor_plan" ||
+    resolveViewProps(model.elements, plan).props.discipline !== "architecture" ||
+    !viewShowsQuestion(model, plan, { ...question, anchor: { elementIds: [door.id] } })) {
+    return unavailable("Find the one saved schedule and one Architecture plan showing this exact door on the handover sheet.");
+  }
+  const placement = schedulePlacements[0]!;
+  const planPlacement = planPlacements[0]!;
+  const finding = questionFindingRef(question, { model, lineageId: MAIN_LINEAGE });
+  const index = dispositionIndex(model.elements);
+  const standing = dispositionStanding(finding, index);
+  const held = standing.state === "disposed" && standing.disposition.sourceVersion === finding.source.version ?
+    index.byFinding.get(finding.id)?.find((item) => item.disposition === standing.disposition) : undefined;
+  const recordId = held?.recordId;
+  const decisionRecord = recordId ? model.elements[recordId] : undefined;
+  const row = sources.items[0];
+  const schedule = model.elements[sources.schedule.id];
+  const templates = [plan, schedule].flatMap((view) => view?.kind === "view" && view.props?.viewTemplateId ? [view.props.viewTemplateId] : []);
+  const dependencies = [door.id, sheet.id, question.id, placement.id, plan.id, planPlacement.id, sources.schedule.id, spec.codeReferenceId,
+    spec.adoptedDeterminationId, ...templates, ...(row && "host" in row && row.host ? [row.host.id, row.host.typeId] : [])];
+  // The question source version is 1 even when its anchors or evidence change.
+  // Use authored markers where present to withhold records after a known edit.
+  // A geometry or document record may lack that marker. Do not equate any
+  // finding disposition with a review of the exact current input versions.
+  const inputs = dependencies.map((id) => id ? model.elements[id] : undefined);
+  const decidedAtRevision = held?.recordedRevision;
+  const disposition = sources.status === "sources_ready_for_human_review" && held && decidedAtRevision != null && decidedAtRevision <= model.revision &&
+    decisionRecord && !absent(decisionRecord) && inputs.every((e) => e && Object.values(e.authoredRev).every((rev) => rev <= decidedAtRevision)) ?
+    { status: "saved_human_kind_record" as const, id: decisionRecord.id, version: decisionRecord.version,
+      recordedRevision: decidedAtRevision, action: held.disposition.action, scope: "main_record_only" as const, inputVersionBinding: "not_recorded" as const } :
+    { status: "no_matching_saved_record" as const };
+  return {
+    status: "review_path_read" as const, modelId: model.modelId, revision: model.revision, sources,
+    sheet: { id: sheet.id, version: sheet.version, number: sheet.number, title: sheet.title,
+      viewportId: placement.id, viewportVersion: placement.version },
+    architectureView: { id: plan.id, version: plan.version, viewportId: planPlacement.id, viewportVersion: planPlacement.version },
+    question: { id: question.id, version: question.version, number: question.number },
+    finding: { id: finding.id, source: finding.source, severity: finding.severity }, disposition,
+    notEvaluated: ["author_identity", "disposition_applicability", "approval", "sheet_issue", "life_safety_or_field_compliance"] as const,
+  };
+}
+
+/** Join the saved fire source, native door issue and sheet without writing or approving anything. */
+export function reviewDoorRatingHandover(ctx: ScriptContext, spec: DoorRatingHandoverSpec) {
+  const saved = sliceOf(ctx);
+  if (!saved?.complete) return unavailable("Load a complete saved model before reviewing the door handover.");
+  return onWorking(ctx, "checks.reviewDoorRatingHandover", () => readDoorRatingHandover(sliceAsModel(saved), spec));
 }

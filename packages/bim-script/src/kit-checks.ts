@@ -3,9 +3,9 @@ import { elementValues, type ModelState } from "@permitzip/bim-kernel";
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import type { ScriptContext } from "./context";
 import { onWorkingWithTouched } from "./working";
-import { reviewDoorRatingSources } from "./door-rating-sources";
+import { reviewDoorRatingHandover, reviewDoorRatingSources } from "./door-rating-sources";
 
-export type { DoorRatingSourcesSpec } from "./door-rating-sources";
+export type { DoorRatingHandoverSpec, DoorRatingSourcesSpec } from "./door-rating-sources";
 
 /**
  * `checks`: the coordination check (clashes, clearances, documents) on the
@@ -211,6 +211,7 @@ function toRawOptions(spec: ClashCheckSpec & { readonly detail?: ClashDetailLeve
 
 export const checks = {
   reviewDoorRatingSources,
+  reviewDoorRatingHandover,
   /** Every matching finding (worst first): rule, elements, location and fix hint. Supports filtering by `types`, `minSeverity`, `scope`, tolerances, and `maxFindings`. */
   clashes(ctx: ScriptContext, spec: ClashCheckSpec = {}): readonly Finding[] {
     const raw = toRawOptions(spec);
