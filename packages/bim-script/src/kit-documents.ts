@@ -1,4 +1,17 @@
+import { projectIntake } from "./kit-project-intake";
+import { projectTemplates } from "./kit-project-template";
 import {
+  reviewTitleBlockFields,
+  reviewedDraftTitleFields,
+  type ReviewedTitleProfile,
+  type TitleFieldObservation,
+  assessAudienceIssue,
+  type AudienceEvidence,
+  type AudienceRule,
+  type IssueAudience,
+  assessExternalPlot,
+  type ExternalPlotEvidence,
+  type ExternalPlotExpectation,
   DETAIL_LINE_STYLES,
   HATCH_PATTERNS,
   KEYNOTE_FIELD,
@@ -51,8 +64,10 @@ import {
   planAutoTopDescription,
   planReachRange,
   polygonBounds,
+  projectIssueVariant,
   resolveUnderlayFrame,
   resolveViewProps,
+  reviewAudienceDates,
   sheetLayoutCommand,
   sheetViewports,
   sheetsShowingElements,
@@ -68,6 +83,8 @@ import {
   viewCropBox3d,
   workingAngleOf,
   type Aabb3,
+  type AudienceCalendarInput,
+  type AudienceCalendarReview,
   type AutoTagCategory,
   type CadUnit,
   type Command,
@@ -84,6 +101,8 @@ import {
   type LinkedDetailRef,
   type DiagramHints,
   type KeynoteBadgeShape,
+  type IssueVariantPlan,
+  type IssueVariantSelection,
   type LookFrom,
   type ModelState,
   type OneLineSpec,
@@ -129,7 +148,13 @@ import {
   type UnifiedStorybookOptions,
   type UnifiedStorybookResult,
   type Validity,
+  audienceWithheld as withheldFor,
+  findImpactedSheets as impactedSheetsForDiff,
+  type AudienceWithheld,
+  type ImpactedSheet,
+  type TextReplaceOp,
 } from "@permitzip/bim-kernel";
+export type { IssueVariantPlan, IssueVariantSelection, IssueVariantSheetSelection, IssueVariantViewSelection } from "@permitzip/bim-kernel";
 import { decisionTemplateFromDetermination, type DecisionTemplateItem } from "@permitzip/bim-library";
 export type { DeliverableArtifact, DeliverableEvidence, DeliverableKind, DeliverableMatrix, DeliverableReceipt, DeliverableRequirement,
   DeliverableReview, DeliverableRow, DeliverableScope, DeliverableStatus, DeliverableTarget, DeliverableTemplate, IssuedDeliverableSheetManifest } from "@permitzip/bim-kernel";
@@ -151,6 +176,8 @@ import {
   type StyledGanttReview,
 } from "@permitzip/bim-kernel/schedules";
 import { measureIn, type Measure } from "@permitzip/bim-units";
+import { technicalRoomFitSchedule, type TechnicalRoomFitSpec } from "@permitzip/bim-kernel";
+export type { TechnicalRoomFitSpec } from "@permitzip/bim-kernel";
 import { ScriptRunError, type ScriptContext } from "./context";
 import type { ScriptExportRequest, ScriptRenderRequest } from "./output";
 import {
@@ -159,7 +186,7 @@ import {
   type FormatStandardNoteOptions,
 } from "./standard-notes";
 import { drafting, type DetailViewSpec } from "./kit-drafting";
-import { onWorking, onWorkingWithTouched, sliceOf } from "./working";
+import { onUneditedInput, onWorking, onWorkingWithTouched, sliceOf } from "./working";
 import { clarificationEvidenceReview, type ClarificationEvidenceReview, type ClarificationEvidenceReviewSpec } from "./clarification-evidence";
 import { sliceAsModel } from "./slice";
 
@@ -179,6 +206,8 @@ type TagSpecOf = NonNullable<AddDrawingItem["tag"]>;
 type DimOf = NonNullable<AddDrawingItem["dim"]>;
 
 export type {
+  AudienceCalendarInput,
+  AudienceCalendarReview,
   KeynoteBadgeShape,
   SheetTableBorder,
   SheetTableDivider,
@@ -636,6 +665,16 @@ export interface SetSheetSpec {
   readonly name?: string;
   readonly titleBlock?: SheetSpec["titleBlock"];
   readonly fields?: SheetSpec["fields"];
+  /** Targeted find-and-replace on existing title-block fields without replacing them whole. */
+  readonly fieldReplace?: Readonly<Record<string, readonly TextReplaceOp[]>>;
+  /** Full replacement revision table. */
+  readonly revisions?: readonly { readonly number: string; readonly date: string; readonly description: string }[];
+  /** Targeted keyed patch on the sheet's revision table (mutually exclusive with `revisions`). */
+  readonly revisionPatch?: {
+    readonly upsert?: readonly { readonly number: string; readonly date: string; readonly description: string }[];
+    readonly remove?: readonly string[];
+    readonly replace?: readonly { readonly number: string; readonly replace: readonly TextReplaceOp[] }[];
+  };
   /** Set the discipline, or null to clear it. */
   readonly discipline?: string | null;
   /** Set the browser group, or null to clear it so the discipline names the heading. */
@@ -1197,7 +1236,14 @@ export interface KeynoteListOptions {
 export interface UpdateKeynoteListOptions {
   readonly title?: string;
   readonly tableName?: string;
+  /** Replace the full keynote list (mutually exclusive with upsertKeynotes/removeKeynotes/keynoteReplace). */
   readonly keynotes?: readonly { readonly key: string; readonly text: string; readonly group?: string }[];
+  /** Targeted patch: insert new keynotes or update existing keynotes matching `key` in place. */
+  readonly upsertKeynotes?: readonly { readonly key: string; readonly text: string; readonly group?: string }[];
+  /** Targeted patch: remove keynotes by `key`. */
+  readonly removeKeynotes?: readonly string[];
+  /** Targeted patch: find-and-replace inside individual keynotes by `key`. */
+  readonly keynoteReplace?: readonly { readonly key: string; readonly replace: readonly TextReplaceOp[] }[];
   readonly keyBadge?: KeynoteBadgeShape;
   readonly showGroups?: boolean;
   readonly showColumnHeaders?: boolean;
@@ -1453,6 +1499,47 @@ export interface UnderlaySummary {
 }
 
 export const documents = {
+  /**
+   * Preview exact-audience dates without changing the model or sending anything.
+   * Business-day rules need explicit weekends, holidays and coverage. Missing
+   * events remain pending, and an estimated window never becomes a deadline.
+   */
+  reviewAudienceDates(input: AudienceCalendarInput): AudienceCalendarReview {
+    return reviewAudienceDates(input);
+  },
+  ...projectIntake,
+  /** Preview a positive list against the working copy. Does not pin, print, approve or issue the model. */
+  issueVariantPlan(ctx: ScriptContext, selection: IssueVariantSelection): IssueVariantPlan {
+    return onWorking(ctx, "documents.issueVariantPlan", (model) => projectIssueVariant(model, selection).plan);
+  },
+
+  /** Uses the existing draft sheet fields; never sets names, approvals or seal statements. */
+  bindReviewedTitleBlock(ctx: ScriptContext, sheetId: string, profile: ReviewedTitleProfile): void {
+    ctx.model.get(sheetId);
+    const fields = onWorking(ctx, "documents.bindReviewedTitleBlock", (model) => {
+      const sheet = model.elements[sheetId];
+      if (sheet?.kind !== "sheet" || sheet.deleted) throw new ScriptRunError("Choose a live, unissued draft sheet.");
+      return reviewedDraftTitleFields(sheet, profile);
+    });
+    ctx.edit({ type: "set_sheet_properties", sheetId, fields });
+  },
+
+  /** Read-only checks on supplied observations. This cannot attest an original PDF or verify a signature. */
+  reviewTitleBlock(profile: ReviewedTitleProfile, discipline: string, observations: readonly TitleFieldObservation[]) {
+    return { ...reviewTitleBlockFields(profile, discipline, observations), evidenceOrigin: "supplied_observations_only" as const };
+  },
+
+  ...projectTemplates,
+  /** Preview supplied observations. Only the local host inspects and stages exact files. */
+  reviewAudienceIssue(audience: IssueAudience, rules: readonly AudienceRule[], included: readonly AudienceEvidence[]) {
+    return { ...assessAudienceIssue(audience, rules, included), evidenceOrigin: "supplied_observations_only" as const };
+  },
+
+  /** Check already supplied evidence. This does not read a PDF or claim a native render. */
+  reviewExternalPlot(expected: ExternalPlotExpectation, evidence: ExternalPlotEvidence) {
+    return { ...assessExternalPlot(expected, evidence), evidenceOrigin: "supplied_measurements_only" as const };
+  },
+
   /** Creates the standard takeoff schedule, with the editor's quantity-only handoff. */
   takeoffSchedule(ctx: ScriptContext, input: { readonly name?: string; readonly id?: string } = {}): string {
     const viewId = input.id ?? ctx.id("takeoff");
@@ -1476,6 +1563,13 @@ export const documents = {
   },
   /** Reuse one exact issued sheet in a review matrix without interpreting issue metadata as a signature. */
   issuedDeliverableReceipt: issuedSheetDeliverableReceipt,
+  /** Compare fixed native equipment against two named technical-room plans. This is measured plan evidence, not approval. */
+  technicalRoomFit(ctx: ScriptContext, input: TechnicalRoomFitSpec) {
+    ctx.model.get(input.equipmentId);
+    for (const id of input.drawingBasisIds) ctx.model.get(id);
+    return onWorking(ctx, "documents.technicalRoomFit", (model) => technicalRoomFitSchedule(model, structuredClone(input)));
+  },
+
   /** A new sheet; returns its id. */
   sheet(ctx: ScriptContext, spec: SheetSpec): string {
     const sheetId = spec.id ?? ctx.id("sheet");
@@ -1501,6 +1595,9 @@ export const documents = {
       ...(changes.name !== undefined ? { name: changes.name } : {}),
       ...(changes.titleBlock !== undefined ? { titleBlock: changes.titleBlock } : {}),
       ...(changes.fields !== undefined ? { fields: changes.fields } : {}),
+      ...(changes.fieldReplace !== undefined ? { fieldReplace: changes.fieldReplace } : {}),
+      ...(changes.revisions !== undefined ? { revisions: changes.revisions } : {}),
+      ...(changes.revisionPatch !== undefined ? { revisionPatch: changes.revisionPatch } : {}),
       ...(changes.discipline !== undefined ? { discipline: changes.discipline } : {}),
       ...(changes.group !== undefined ? { group: changes.group } : {}),
       ...(changes.sortOrder !== undefined ? { sortOrder: changes.sortOrder } : {}),
@@ -2422,6 +2519,19 @@ export const documents = {
     }
     return recordId;
   },
+  /** Before sharing, issuing or exporting: how many private notes a reader would not see. Counts only, never note text. Omit the party for an outside audience. */
+  audienceWithheld(ctx: ScriptContext, readerPartyId?: string | null): AudienceWithheld {
+    const party = readerPartyId ?? null;
+    const slice = sliceOf(ctx);
+    return onWorking(ctx, "documents.audienceWithheld", (model) => {
+      const live = withheldFor(model, { readerPartyId: party });
+      if (slice && !slice.includePrivateNotes && slice.audienceWithheld) {
+        const base = party ? (slice.audienceWithheld.byParty?.[party] ?? slice.audienceWithheld.outside) : slice.audienceWithheld.outside;
+        return { records: base.records + live.records, notes: base.notes + live.notes };
+      }
+      return live;
+    });
+  },
   /** List all project Code References / Studies from both local `rule` records and any bound external `kernel.requirements_source` provider snapshots, optionally filtered by discipline or element id. */
   codeReferences(ctx: ScriptContext, options?: { readonly discipline?: string; readonly elementId?: string }) {
     return onWorking(ctx, "documents.codeReferences", (model) => {
@@ -3209,6 +3319,31 @@ export const documents = {
     itemId: string,
     changes: UpdateKeynoteListOptions,
   ): void {
+    const hasKeynotePatch = Boolean(changes.upsertKeynotes?.length || changes.removeKeynotes?.length || changes.keynoteReplace?.length);
+    if (changes.keynotes !== undefined && hasKeynotePatch) {
+      throw new Error("documents.updateKeynoteList: pass either full keynotes or targeted patch fields (upsertKeynotes/removeKeynotes/keynoteReplace), not both.");
+    }
+    const hasTableLayoutChange =
+      changes.tableName !== undefined ||
+      changes.keynotes !== undefined ||
+      changes.keyBadge !== undefined ||
+      changes.showGroups !== undefined ||
+      changes.showColumnHeaders !== undefined;
+    if (hasKeynotePatch && !hasTableLayoutChange) {
+      // Pure kernel-level keyed patch: no full table replacement required.
+      ctx.edit({
+        type: "edit_field_block",
+        itemId,
+        ...(changes.title !== undefined ? { title: changes.title, template: changes.title } : {}),
+        keynotePatch: {
+          ...(changes.upsertKeynotes ? { upsert: changes.upsertKeynotes } : {}),
+          ...(changes.removeKeynotes ? { remove: changes.removeKeynotes } : {}),
+          ...(changes.keynoteReplace ? { replace: changes.keynoteReplace } : {}),
+        },
+        ...(changes.graphics !== undefined ? { graphics: changes.graphics } : {}),
+      });
+      return;
+    }
     const existing = onWorking(ctx, "documents.updateKeynoteList", (m) => {
       const el = m.elements[itemId];
       if (!el || el.kind !== "drawing_item" || el.shape !== "field_block" || el.block?.table?.kind !== "keynotes") {
@@ -3222,7 +3357,7 @@ export const documents = {
     const nextShowGroups = changes.showGroups !== undefined ? changes.showGroups : cur.showGroups;
     const nextShowColumnHeaders = changes.showColumnHeaders !== undefined ? changes.showColumnHeaders : cur.showColumnHeaders;
     const nextGraphics = changes.graphics === null ? undefined : changes.graphics !== undefined ? changes.graphics : cur.graphics;
-    const nextKeynotes = (changes.keynotes ?? cur.table.keynotes).map((k) => ({
+    const baseKeynotes = (changes.keynotes ?? cur.table.keynotes).map((k) => ({
       key: k.key,
       text: k.text,
       ...(k.group !== undefined ? { group: k.group } : {}),
@@ -3238,7 +3373,7 @@ export const documents = {
           id: cur.table.id,
           revision: cur.table.revision,
           name: changes.tableName ?? changes.title ?? cur.table.name,
-          keynotes: nextKeynotes,
+          keynotes: baseKeynotes,
         },
         ...(nextKeyBadge !== undefined ? { keyBadge: nextKeyBadge } : {}),
         ...(nextShowGroups !== undefined ? { showGroups: nextShowGroups } : {}),
@@ -3247,6 +3382,17 @@ export const documents = {
       },
       ...(changes.graphics === null ? { graphics: null } : {}),
     });
+    if (hasKeynotePatch) {
+      ctx.edit({
+        type: "edit_field_block",
+        itemId,
+        keynotePatch: {
+          ...(changes.upsertKeynotes ? { upsert: changes.upsertKeynotes } : {}),
+          ...(changes.removeKeynotes ? { remove: changes.removeKeynotes } : {}),
+          ...(changes.keynoteReplace ? { replace: changes.keynoteReplace } : {}),
+        },
+      });
+    }
   },
   /** Lists the reusable standard general-notes & specification sets available by discipline so scripts never rewrite boilerplate from scratch. */
   listStandardNoteSets(discipline?: string): readonly StandardNoteSetSummary[] {
@@ -4046,6 +4192,33 @@ export const documents = {
         ...(opts?.planeThickness !== undefined ? { planeThicknessMm: mm(opts.planeThickness, "Plane thickness") } : {}),
       };
       return checkUnderlayAlignment(model, target.id, kernelOpts);
+    });
+  },
+  /**
+   * Lists every drawing sheet impacted by the script's staged edits (or by a
+   * specific list of element ids), with paper-space highlight boxes (mm) for
+   * each affected viewport, schedule, or sheet note.
+   */
+  impactedSheets(ctx: ScriptContext, elementIds?: readonly string[]): readonly ImpactedSheet[] {
+    return onWorking(ctx, "documents.impactedSheets", (afterModel) => {
+      const beforeModel = onUneditedInput(ctx, "documents.impactedSheets", (m) => m) ?? afterModel;
+      if (elementIds && elementIds.length > 0) {
+        const synthetic = {
+          added: [],
+          modified: elementIds.map((id) => ({
+            id,
+            kind: (afterModel.elements[id] ?? beforeModel.elements[id])?.kind ?? "element",
+            label: id,
+            status: "modified" as const,
+            fields: [],
+          })),
+          removed: [],
+          counts: { added: 0, modified: elementIds.length, removed: 0, total: elementIds.length },
+          changedIds: [...elementIds],
+        };
+        return impactedSheetsForDiff(beforeModel, afterModel, synthetic);
+      }
+      return impactedSheetsForDiff(beforeModel, afterModel);
     });
   },
 };

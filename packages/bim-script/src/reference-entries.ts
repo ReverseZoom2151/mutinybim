@@ -1,5 +1,3 @@
-import { KIT_EXAMPLE_SOURCES } from "./examples.generated";
-
 /**
  * The kit's reference, one entry per function an agent or engineer calls:
  * what it does, its signature (what `kitDeclarations()` emits), and a
@@ -9,6 +7,7 @@ import { KIT_EXAMPLE_SOURCES } from "./examples.generated";
  *
  * A kit file that adds a function adds its entry here in the same change.
  */
+import { KIT_EXAMPLE_SOURCES } from "./examples.generated";
 
 export interface KitEntry {
   /** As a script writes it: `routes.along`, `ctx.edit`, `PartBuilder.box`. */
@@ -555,6 +554,15 @@ export default defineScript({
     topics: ["label", "approve card", "describe"],
   },
   {
+    name: "ctx.reviewActions",
+    summary: "Require an exact model action review. The host pins the actual allowed input slice and proposed output, and apply still uses the normal approval gate. If any reviewed input changes, preview again. Export requests are listed but excluded from this model-only action, so no files are written.",
+    signature: "reviewActions(): void",
+    example: layout(`    ctx.reviewActions();
+    const sheet = documents.sheet(ctx, { number: "G-707", name: "Synthetic action receipt" });
+    ctx.report("Proposed sheet", sheet);`, '{ kinds: ["sheet"] }'),
+    topics: ["action receipt", "exact review", "preview", "approval", "excluded output", "model edits"],
+  },
+  {
     name: "ctx.report",
     summary: "Shows a value the script read or worked out to the agent: it comes back as `report` in bim_run_script's answer, beside the preview. Plain data only (numbers, text, lists, objects); at most 50 reports and 16 KB a run. A script that only reports and makes no edits still runs (nothing to apply), and a run that stops says what it reported so far. Use it instead of throwing an error to see a value.",
     signature: "report(label: string, value: unknown): void",
@@ -570,7 +578,7 @@ export default defineScript({
   },
   {
     name: "ctx.export",
-    summary: "Queues up to 6 file exports (GLB, OBJ, STL, IFC, or registered format). The host returns links or paths in `exported_files`, with `metadata.mesh_manifest` for meshes. The writer reports effective coordinates, exact counts, and sampled IDs in scope. No edits are needed. `documents.exportModel` resolves level names and part marks.",
+    summary: "Queues up to 6 file exports (GLB, OBJ, STL, IFC, or registered format). A read-only script can export the current saved revision directly. A script that changes the model or saves part types previews an `export_manifest`. Links or paths appear in `exported_files` only after explicit approval and the changes are saved. The mesh writer reports effective coordinates, exact counts, and sampled IDs in `metadata.mesh_manifest`. `documents.exportModel` resolves level names and part marks.",
     signature: "export(request: ScriptExportRequest): void",
     example: layout(`    ctx.export({ target: "glb", scope: { kind: "model" }, label: "Full model GLB", detail: "fine" });`),
     topics: ["export", "glb", "gltf", "obj", "stl", "ifc", "3d", "sketchup", "cad", "mesh", "download", "part"],
@@ -700,6 +708,24 @@ export default defineScript({
     signature: "setSystemGraphics(ctx: ScriptContext, systemId: string, changes: { colour?: string | null; pattern?: SystemLinePattern | null; weight?: SystemLineWeight | null; lineCode?: string | null }): void",
     example: route(`    routes.along(ctx, { level: "L1", domain: "pipe", size: routes.pipe(units.in(4), "pvc"), system: { id: "san-1", kind: "sanitary" }, height: units.ft(-1), points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(40), y: units.ft(0) }] });\n    routes.setSystemGraphics(ctx, "san-1", { pattern: "solid", weight: "medium", lineCode: "SAN" });`),
     topics: ["system graphics", "line pattern", "line weight", "line code", "schematic", "colour", "piping style"],
+  },
+  {
+    name: "parts.previewTypeReload",
+    summary: "Review one explicitly selected instance before replacing its current project part type with a supplied native library definition. Reports changed defaults, which stored instance overrides still apply, resolved connector changes and known route/service references. Unread or unconfirmed links are marked and the native connected-run refusal is shown when known. This is selected-instance evidence, not a whole-model save verdict, and stages nothing.",
+    signature: "previewTypeReload(ctx: ScriptContext, spec: PartTypeReloadSpec): PartReloadImpact",
+    example: layout(`    const level = building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+    const make = (setting: number, length: number) => {
+      const b = parts.part("Review demo box", { type: "Standard", category: "generic" });
+      b.instanceParam("setting", { label: "Setting", kind: "number", default: setting });
+      b.box({ length: units.mm(length), width: units.mm(400), height: units.mm(400) });
+      b.connector("front", { id: "in", label: "Inlet", domain: "duct", systemKind: "supply_air", shape: "round", diameter: units.mm(200) });
+      return b.build();
+    };
+    const typeId = "demo.reload.box";
+    ctx.edit({ type: "save_part_types", types: [{ typeId, definition: make(10, 800) }] });
+    const part = equipment.place(ctx, { level, type: typeId, at: { x: units.mm(0), y: units.mm(0) }, values: { setting: 15 } });
+    ctx.report("Review one instance before a library reload", parts.previewTypeReload(ctx, { typeId, partId: part.id, replacement: make(20, 1000) }));`, '{ levels: true, kinds: ["part", "part_type"] }'),
+    topics: ["part library", "reload", "new definition", "instance override", "connector", "preview"],
   },
   {
     name: "parts.part",
@@ -1001,6 +1027,13 @@ export default defineScript({
     topics: ["wall", "move", "join", "disjoin", "architecture"],
   },
   {
+    name: "building.compareWallAlternatives",
+    summary: "Read-only comparison of selected wall centreline lengths after two proposed native edits (move_line_end, move_wall, create_elements or delete_elements). Call before staging edits. Each proposal must name the exact model ID and saved input revision used to prepare it. Requires a complete input snapshot (up to 4096 records) and 1 to 16 selected wall IDs. Totals are for the selected IDs only, not the whole design. An absent ID is different from an unsupported record. A native refusal or a stale pin is not a measured outcome. No ID matching by position, no cost estimate, and neither edit is staged or applied. Include all model records in your script's existing reads; the helper makes no other reads.",
+    signature: "compareWallAlternatives(ctx: ScriptContext, spec: WallAlternativesSpec): WallAlternativesResult",
+    example: layout(`    // On the saved sample-office revision 7, wall-a-1 runs from (0, 0) to (4000, 0) mm.\n    const base = { modelId: "sample-office", revision: 7 };\n    const result = building.compareWallAlternatives(ctx, { wallIds: ["wall-a-1"], alternatives: [\n      { label: "Extend to the east", base, command: { type: "move_line_end", elementId: "wall-a-1", end: "end", to: { x: 5000, y: 0 } } },\n      { label: "Shorten to the west", base, command: { type: "move_line_end", elementId: "wall-a-1", end: "end", to: { x: 3000, y: 0 } } },\n    ] });\n    // The changes from the same 4 m wall are +1 m and -1 m. Nothing is applied.\n    ctx.report("Wall alternatives", result);`, '{ levels: true, kinds: ["wall"] }'),
+    topics: ["design alternatives", "compare proposed edits", "wall centreline", "saved base", "dry run"],
+  },
+  {
     name: "building.moveOpening",
     summary: "Slide a hosted door or window along its host wall by a plan delta (without moving the host wall).",
     signature: "moveOpening(ctx: ScriptContext, openingId: string, delta: PlanPoint): void",
@@ -1141,6 +1174,13 @@ export default defineScript({
     topics: ["rooms from walls", "find rooms", "room", "space", "trace rooms", "enclosure", "occupancy", "space use"],
   },
   {
+    name: "building.wallGapRepairPreview",
+    summary: "Finds one short straight wall-end extension that closes the room around the picked point, or explains why it cannot suggest one. Returns both wall ends, the measured gap, model records it would change, related records to review, and the existing move_line_end command. It never writes. Requires a complete model read so a partial slice cannot hide nearby walls or affected openings and spaces. See the wall-gap-review example.",
+    signature: "wallGapRepairPreview(ctx: ScriptContext, spec: { level: string; inside: PlanPoint }): WallGapRepairPreview",
+    example: layout('    const review = building.wallGapRepairPreview(ctx, { level: "L1", inside: { x: units.ft(9), y: units.ft(6) } });\n    ctx.report("Wall gap repair", review);'),
+    topics: ["wall gap", "open room", "repair wall end", "room from walls"],
+  },
+  {
     name: "building.ceiling",
     summary: "A ceiling on a level at a height above it (`form`: flat ACT grid, soffit with vertical fascia skirt, cloud, sloped, or open_to_structure) with optional real-scale ACT `grid` (`preset: \"2x4\" | \"2x2\"` or custom `spacingX`/`spacingY`, `origin`, `rotationDeg`), `material`, and `holes`; returns its id.",
     signature: "ceiling(ctx: ScriptContext, spec: { level: string; outline: readonly PlanPoint[]; height: Measure; space?: string; form?: \"flat\" | \"sloped\" | \"cloud\" | \"soffit\" | \"open_to_structure\"; grid?: CeilingGridSpec; holes?: readonly (readonly PlanPoint[])[]; slope?: { directionDeg: number; pitch: number }; reference?: PlanPoint; typeId?: string; material?: string; id?: string }): string",
@@ -1197,6 +1237,30 @@ export default defineScript({
     topics: ["wall host", "wall face", "rehost", "hostOnWall", "receptacle", "switch", "flush on wall", "mount on wall"],
   },
   {
+    name: "documents.reviewAudienceDates",
+    summary: "Preview dates explicitly scoped for one receiving audience. Fixed dates and calendar-day offsets keep their meaning. Business days need explicit nonworking weekdays, holidays and coverage. The starting date is day zero in either direction. A missing event remains pending, an estimate stays a window, and other audiences’ dates and sources are omitted. The caller must enforce access before handing data to the script. It does not send or change anything.",
+    signature: "reviewAudienceDates(input: AudienceCalendarInput): AudienceCalendarReview",
+    example: layout(`    const source = { documentId: "example-brief", revision: "3", locator: "Date notes" };
+    const report = documents.reviewAudienceDates({
+      audience: "consultant",
+      terms: [{ id: "markups", audience: "consultant", label: "Consultant markups",
+        terms: { agreementId: "CONSULT-15", wording: "Two business days after receipt." }, source,
+        rule: { kind: "business-days", days: 2, from: { kind: "event", eventId: "receipt" },
+          calendar: { source: { documentId: "calendar", revision: "1", locator: "January" },
+            from: "2027-01-01", through: "2027-01-31", nonworkingWeekdays: [6, 7], holidays: ["2027-01-11"] } } }],
+      events: [{ id: "receipt", audience: "consultant", date: "2027-01-08", source }],
+    });
+    ctx.report("Consultant dates for review", report);`),
+    topics: ["calendar", "dates", "business days", "holidays", "pending event", "estimate", "audience", "consultant"],
+  },
+  {
+    name: "documents.issueVariantPlan",
+    summary: "Preview the named inclusion list of native plan walls and static paper notes on the working model. The saved-snapshot CLI independently verifies and draws the two PDFs. Scripts cannot pin, print, sign or issue the model.",
+    signature: "issueVariantPlan(ctx: ScriptContext, selection: IssueVariantSelection): IssueVariantPlan",
+    example: KIT_EXAMPLE_SOURCES["issue-variants"] ?? "",
+    topics: ["issue variants", "owner", "submission", "drawing set", "scope", "preflight"],
+  },
+  {
     name: "documents.deliverableMatrix",
     summary: "Expand the declared deliveries by phase and discipline. Distinguish missing, waived, received and reviewed against exact artifact pins (with optional verified document evidence anchors). Signed standing is reserved for the trusted host and cannot be supplied by a script.",
     signature: "deliverableMatrix(ctx: ScriptContext, template: DeliverableTemplate, evidence?: DeliverableEvidence): DeliverableMatrix",
@@ -1211,6 +1275,13 @@ export default defineScript({
     topics: ["deliverable", "issue manifest", "exact sheet receipt", "digest", "drawing set"],
   },
   {
+    name: "documents.technicalRoomFit",
+    summary: "Compares two named native plan regions against the same placed equipment, orientation, named inlets, service clearance geometry and pinned drawing basis. Measures plan containment only and explicitly reports what cannot be checked.",
+    signature: "technicalRoomFit(ctx: ScriptContext, input: TechnicalRoomFitSpec): TechnicalRoomFitReport",
+    example: KIT_EXAMPLE_SOURCES["technical-room-fit"]!,
+    topics: ["technical room", "equipment fit", "space", "service clearance", "inlet", "plan variants"],
+  },
+  {
     name: "documents.sheet",
     summary: "A new sheet (number, name, title block, optional `discipline`, `group`, and `sortOrder` for Views & Sheets discipline grouping/ordering); returns its id.",
     signature: "sheet(ctx: ScriptContext, spec: { number: string; name: string; titleBlock?: TitleBlock; fields?: Record<string, string>; discipline?: string; group?: string; sortOrder?: number; id?: string }): string",
@@ -1220,7 +1291,7 @@ export default defineScript({
   {
     name: "documents.setSheet",
     summary: "Changes a sheet's number, name, title block, fields, or sidebar `discipline` / `group` / `sortOrder`. Omit a field to leave it. `null` clears `discipline`, `group`, or `sortOrder`.",
-    signature: "setSheet(ctx: ScriptContext, sheetId: string, changes: { number?: string; name?: string; titleBlock?: TitleBlock; fields?: Record<string, string>; discipline?: string | null; group?: string | null; sortOrder?: number | null }): void",
+    signature: "setSheet(ctx: ScriptContext, sheetId: string, changes: { number?: string; name?: string; titleBlock?: TitleBlock; fields?: Record<string, string>; fieldReplace?: Record<string, readonly TextReplaceOp[]>; revisions?: readonly { number: string; date: string; description: string }[]; revisionPatch?: { upsert?: readonly { number: string; date: string; description: string }[]; remove?: readonly string[]; replace?: readonly { number: string; replace: readonly TextReplaceOp[] }[] }; discipline?: string | null; group?: string | null; sortOrder?: number | null }): void",
     example: layout(`    const s = documents.sheet(ctx, { number: "M-101", name: "Mechanical plan", group: "Mechanical" });\n    documents.setSheet(ctx, s, { name: "Mechanical plan, Level 1", discipline: "mechanical", sortOrder: 401, fields: { drawn_by: "KE" } });\n    documents.setSheet(ctx, s, { discipline: null, group: null, sortOrder: null });`),
     topics: ["sheet", "rename", "title block fields", "sheet group", "sort order"],
   },
@@ -1359,10 +1430,10 @@ export default defineScript({
   },
   {
     name: "documents.editSchedule",
-    summary: "Edits a list schedule view in one undo step: add, move, remove or rename columns, filter, sort, group, totals (an equipment schedule's sort, a fixture schedule's DFU total). The same steps the grid's Columns menu and the agent's bim_schedule_define send; a form schedule (panel slots) refuses.",
+    summary: "Edits a list or form schedule view in one undo step: add, move, remove, rename or `patch_column_heading`, `rename_title`/`patch_title`, filter, sort, group, totals; on form/panel schedules: `rename_title`, `patch_title`, `upsert_form_note`, `remove_form_note`, `patch_form_note`, `patch_form_header`, `patch_form_column_heading`.",
     signature: "editSchedule(ctx: ScriptContext, viewId: string, steps: ScheduleEditStep[]): void",
-    example: layout(`    documents.editSchedule(ctx, "sched-equipment", [{ op: "rename_column", columnId: "mark", heading: "TAG" }, { op: "sort", sort: [{ path: "mark", direction: "asc" }] }, { op: "totals", show: true }]);`, "{ ids: [\"sched-equipment\"] }"),
-    topics: ["schedule", "columns", "rename column", "sort", "filter", "group", "totals"],
+    example: layout(`    documents.editSchedule(ctx, "sched-equipment", [{ op: "patch_title", replace: [{ old: "Equipment", new: "HVAC Equipment" }] }, { op: "patch_column_heading", columnId: "mark", replace: [{ old: "mark", new: "TAG" }] }, { op: "sort", sort: [{ path: "mark", direction: "asc" }] }, { op: "totals", show: true }]);`, "{ ids: [\"sched-equipment\"] }"),
+    topics: ["schedule", "columns", "rename column", "patch schedule", "form schedule", "panel schedule notes", "sort", "filter", "group", "totals"],
   },
   {
     name: "documents.schedule",
@@ -1645,7 +1716,7 @@ export default defineScript({
   {
     name: "documents.updateKeynoteList",
     summary: "Updates an existing live sheet Keynote List's `title`, `tableName`, `keynotes`, `keyBadge` (`\"box\" | \"hex\" | \"circle\" | \"plain\"`), `showGroups`, `showColumnHeaders`, or shared `graphics` (`SheetTableGraphics`, or `null` to reset) in place.",
-    signature: `updateKeynoteList(ctx: ScriptContext, itemId: string, changes: { readonly title?: string; readonly tableName?: string; readonly keynotes?: readonly { readonly key: string; readonly text: string; readonly group?: string }[]; readonly keyBadge?: ${KEYNOTE_BADGE_TYPE}; readonly showGroups?: boolean; readonly showColumnHeaders?: boolean; readonly graphics?: ${TABLE_GRAPHICS_TYPE} | null }): void`,
+    signature: `updateKeynoteList(ctx: ScriptContext, itemId: string, changes: { readonly title?: string; readonly tableName?: string; readonly keynotes?: readonly { readonly key: string; readonly text: string; readonly group?: string }[]; readonly upsertKeynotes?: readonly { readonly key: string; readonly text: string; readonly group?: string }[]; readonly removeKeynotes?: readonly string[]; readonly keynoteReplace?: readonly { readonly key: string; readonly replace: readonly TextReplaceOp[] }[]; readonly keyBadge?: ${KEYNOTE_BADGE_TYPE}; readonly showGroups?: boolean; readonly showColumnHeaders?: boolean; readonly graphics?: ${TABLE_GRAPHICS_TYPE} | null }): void`,
     example: layout(`    const sh = documents.sheet(ctx, { number: "M-101", name: "Mechanical Plan" });\n    const id = documents.keynoteList(ctx, sh, { x: units.mm(45), y: units.mm(375) }, { keynotes: [{ key: "M1", text: "Provide isolation damper and balancing test port.", group: "Ductwork" }] });\n    documents.updateKeynoteList(ctx, id, { keyBadge: "circle", showColumnHeaders: true, graphics: { border: "header_only", headerFill: "light", zebraStripe: true } });`, "{ ids: [] }"),
     topics: ["update keynote list", "keynote list", "plan reference notes", "keynote badge", "table graphics", "border"],
   },
@@ -1735,7 +1806,7 @@ export default defineScript({
   },
   {
     name: "documents.exportModel",
-    summary: "Queues a 3D mesh, BIM, or AutoCAD CAD file export (`glb`, `obj`, `stl`, `ifc`, `dwg` binary AutoCAD R2000–R2018, `dxf`, or any add-on export target) for the whole model, a single level (by id or name), specific elements/parts/part types (by id or mark), a 2D view (`{ view }`), or a paper-space sheet (`{ sheet }`).",
+    summary: "Queues a 3D mesh, BIM, or AutoCAD CAD file export (`glb`, `obj`, `stl`, `ifc`, `dwg` binary AutoCAD R2000–R2018, `dxf`, or any add-on export target) for the whole model, a single level, specific elements/parts, a 2D view (`{ view }`), or a paper-space sheet (`{ sheet }`). An editing preview reports export settings and files are written only after approval and save; export-only scripts export a saved revision directly.",
     signature: "exportModel(ctx: ScriptContext, spec?: ExportModelSpec): ScriptExportRequest",
     example: layout(`    const lv = building.level(ctx, { id: "L1", name: "Level 1", elevation: units.ft(0) });\n    const w = building.walls(ctx, { level: lv, height: units.ft(10), thickness: units.in(6), points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(20), y: units.ft(0) }] });\n    documents.exportModel(ctx, { format: "dwg", scope: "model", unit: "in", fileName: "building-3d.dwg" });\n    documents.exportModel(ctx, { format: "glb", scope: { elements: [w.element(1)] }, detail: "fine", fileName: "wall-export.glb" });`),
     topics: ["export", "export 3d", "glb", "gltf", "obj", "stl", "ifc", "dwg", "dxf", "autocad", "sketchup", "blender", "rhino", "cad", "mesh", "part", "download"],
@@ -1928,6 +1999,69 @@ export default defineScript({
     signature: "note(notes: { publicNote?: string; privateNote?: string }): void",
     example: layout(`    ctx.note({ publicNote: "Added Roof level per structural datum." });\n${ROOF}`),
     topics: ["provenance", "storybook", "publicNote", "work note", "strictProvenance", "decision log"],
+  },
+  {
+    name: "documents.projectIntakeBoard",
+    summary: "Classify explicitly supplied project document metadata. Named matches are suggestions only. A requirement needs current reviewed evidence and a complete read to be confirmed.",
+    signature: "projectIntakeBoard(input: unknown): { readonly sha256: string; readonly project: string; readonly documents: readonly object[]; readonly requirements: readonly { readonly id: string; readonly status: string }[] }",
+    example: KIT_EXAMPLE_SOURCES["discipline-brief"]!,
+    topics: ["intake board", "evidence", "document classification", "missing inputs"],
+  },
+  {
+    name: "documents.portableDisciplineBrief",
+    summary: "Prepare a discipline-scoped structured and Markdown review brief using exact confirmed source revisions. It excludes internal or unresolved facts and flags unread or truncated instructions. No files are sent.",
+    signature: "portableDisciplineBrief(input: unknown): { readonly brief: { readonly sha256: string; readonly readiness: string; readonly confirmed: readonly object[]; readonly missing: readonly object[] }; readonly markdown: string }",
+    example: KIT_EXAMPLE_SOURCES["discipline-brief"]!,
+    topics: ["discipline", "brief", "review permissions", "missing evidence"],
+  },
+  {
+    name: "documents.bindReviewedTitleBlock",
+    summary: "Preview a reviewed project name, project number and separate contract number on a selected unissued native sheet, cover or index. Requires its reviewed discipline assignment and never fills a signature or seal.",
+    signature: "bindReviewedTitleBlock(ctx: ScriptContext, sheetId: string, profile: ReviewedTitleProfile): void",
+    example: KIT_EXAMPLE_SOURCES["reviewed-title-block"]!,
+    topics: ["sheets", "title block", "cover", "index", "project number", "contract number"],
+  },
+  {
+    name: "documents.reviewTitleBlock",
+    summary: "Compare supplied title-block observations to reviewed field assignments. An omitted observation is not a blank field, and a visible name or seal statement is not verified identity. This does not read or write a PDF.",
+    signature: "reviewTitleBlock(profile: ReviewedTitleProfile, discipline: string, observations: readonly TitleFieldObservation[]): TitleBlockReview",
+    example: KIT_EXAMPLE_SOURCES["reviewed-title-block"]!,
+    topics: ["title block", "signature fields", "assignment", "review", "stamped PDF"],
+  },
+  {
+    name: "documents.sealProjectTemplate",
+    summary: "Make an exact pinned reference of reusable phase IDs, folders, deliverable slots and review policy. The template schema refuses live values, private notes and undeclared extra data.",
+    signature: "sealProjectTemplate(input: unknown): { readonly schema: 'project-reference-template/v1'; readonly template: unknown; readonly sha256: string }",
+    example: KIT_EXAMPLE_SOURCES["project-template-preview"]!,
+    topics: ["project", "template", "shared method", "scope"],
+  },
+  {
+    name: "documents.previewProjectTemplate",
+    summary: "Plan a new value-free workspace from a sealed reference. Disabled optional disciplines leave reserved slot numbers and add no folders. This helper writes no files and does not change the active model.",
+    signature: "previewProjectTemplate(template: unknown, projectId: string, enableOptional?: readonly string[]): { readonly projectId: string; readonly deliverables: readonly { readonly number: string; readonly state: string }[]; readonly folders: readonly { readonly path: string }[]; readonly liveEvidence: readonly never[]; readonly history: readonly never[]; readonly values: object }",
+    example: KIT_EXAMPLE_SOURCES["project-template-preview"]!,
+    topics: ["project", "template", "numbering", "optional disciplines"],
+  },
+  {
+    name: "documents.extractProjectTemplate",
+    summary: "Read a workspace's retained template only, rechecking its receipt. Extra project-scoped values and evidence are never copied into the reference.",
+    signature: "extractProjectTemplate(workspace: unknown): { readonly schema: 'project-reference-template/v1'; readonly template: unknown; readonly sha256: string }",
+    example: KIT_EXAMPLE_SOURCES["project-template-preview"]!,
+    topics: ["project", "template", "source provenance", "private data"],
+  },
+  {
+    name: "documents.reviewAudienceIssue",
+    summary: "Preview stated issue-audience checks on supplied observations. It reports exact source locations without quoting matched text. This helper neither reads nor prepares files. Run the local audience-preflight command on original file bytes before staging.",
+    signature: "reviewAudienceIssue(audience: IssueAudience, rules: readonly AudienceRule[], included: readonly AudienceEvidence[]): AudienceIssuePreview",
+    example: KIT_EXAMPLE_SOURCES["audience-issue-review"]!,
+    topics: ["issue", "audience", "preflight", "sheets", "publication", "privacy"],
+  },
+  {
+    name: "documents.reviewExternalPlot",
+    summary: "Check supplied paper dimensions, title-block observations and the measured interval between labelled scale controls. An unreadable control is not a pass. The local plot-receipt command reads the original PDF; the kit never claims to have inspected bytes or rendered a native sheet.",
+    signature: "reviewExternalPlot(expected: ExternalPlotExpectation, evidence: ExternalPlotEvidence): ExternalPlotAssessment",
+    example: KIT_EXAMPLE_SOURCES["external-plot-review"]!,
+    topics: ["sheets", "PDF", "plot", "external author", "paper size", "scale", "title block", "receipt"],
   },
   {
     name: "ctx.decisions",
@@ -2226,6 +2360,20 @@ export default defineScript({
     topics: ["code", "code study", "codemap", "rule", "citation", "requirements source", "compliance"],
   },
   {
+    name: "documents.audienceWithheld",
+    summary: "Before sharing, issuing or exporting, counts the private notes a reader would not see: every legacy `privateNote` and every other firm's `privateNotes`, across all record kinds. Counts only, never the text. Omit the party for an outside audience (owner, permit reviewer). Hosts apply the same rule to shared copies, live traffic, issued snapshots, exports and forks.",
+    signature: "audienceWithheld(ctx: ScriptContext, readerPartyId?: string | null): { readonly records: number; readonly notes: number }",
+    example: layout(`    const outside = documents.audienceWithheld(ctx);\n    const gc = documents.audienceWithheld(ctx, "firm:gc");\n    ctx.report("Notes an outside reader would not see", outside.notes);\n    ctx.report("Notes the contractor would not see", gc.notes);`, '{ kinds: ["determination", "question", "submittal", "rule"] }'),
+    topics: ["privacy", "private notes", "audience", "share", "issue", "export", "fork", "multi-firm", "preflight"],
+  },
+  {
+    name: "documents.impactedSheets",
+    summary: "Lists every drawing sheet impacted by the script's staged edits (or a specific list of element ids), with paper-space highlight boxes (mm) for affected viewports, schedules, and sheet notes.",
+    signature: "impactedSheets(ctx: ScriptContext, elementIds?: readonly string[]): readonly { readonly sheetId: string; readonly number: string; readonly name: string; readonly discipline: string; readonly changedElementIds: readonly string[]; readonly reasons: readonly string[]; readonly highlights: readonly { readonly elementId: string; readonly status: \"added\" | \"modified\" | \"removed\"; readonly label: string; readonly min: { readonly x: number; readonly y: number }; readonly max: { readonly x: number; readonly y: number }; readonly viewportId?: string }[] }[]",
+    example: layout(`    const sheets = documents.impactedSheets(ctx, ["dc-crah-1"]);\n    ctx.report("Impacted sheets", sheets.map((s) => s.number));`, "{ all: true }"),
+    topics: ["sheets", "impact", "diff", "redline", "review", "viewport", "schedule"],
+  },
+  {
     name: "documents.codeReferences",
     summary: "List project Code References / Studies from both local `rule` records and any bound external `kernel.requirements_source` code library snapshots, optionally filtered by discipline or element id.",
     signature: "codeReferences(ctx: ScriptContext, options?: { readonly discipline?: string; readonly elementId?: string }): readonly CodeReferenceSummary[]",
@@ -2445,10 +2593,10 @@ export default defineScript({
   {
     name: "drafting.editNote",
     summary:
-      "Changes a text note's words (`edit_text_note`) on a view or sheet: new `text` or `paragraphs`, and optionally its text height or background mask. It reads the note's content fingerprint from the script's model for you, so a note drafted earlier in the run can be edited too; to edit a note already in the model, put `\"drawing_item\"` and its sheet or view in the script's reads. If someone changes the note before the run is applied, the apply is refused as a conflict.",
+      "Changes or patches a text note (`edit_text_note`) on a view or sheet: either full `text`/`paragraphs`, OR targeted `replace: [{ old, new, all? }]`, `append`, `insertAt`, `removeParagraphs` (preserving bold/italic/size/list formatting without resending the whole note). Reads the content fingerprint automatically; refuses on concurrent conflict.",
     signature: "editNote(ctx: ScriptContext, spec: DraftEditNoteSpec): void",
-    example: layout(`    const detail = drafting.view(ctx, { name: "Edit Note Example", scale: 16 });\n    const n = drafting.note(ctx, { view: detail, at: { x: units.in(0), y: units.in(0) }, text: "SEAL JOINTS" });\n    drafting.editNote(ctx, { note: n, text: "SEAL ALL SUPPLY JOINTS\\nTEST TO 2 IN. WG" });`),
-    topics: ["edit note", "edit note text", "change note", "reword note", "text note", "fingerprint", "expectedContent", "edit_text_note", "annotation"],
+    example: layout(`    const detail = drafting.view(ctx, { name: "Edit Note Example", scale: 16 });\n    const n = drafting.note(ctx, { view: detail, at: { x: units.in(0), y: units.in(0) }, text: "SEAL JOINTS\\nTEST TO 1 IN. WG" });\n    drafting.editNote(ctx, { note: n, replace: [{ old: "1 IN. WG", new: "2 IN. WG" }], append: "VERIFY WITH TAB REPORT" });`),
+    topics: ["edit note", "patch note", "replace text", "edit note text", "change note", "reword note", "text note", "fingerprint", "expectedContent", "edit_text_note", "annotation"],
   },
   {
     name: "drafting.calloutStack",
@@ -3440,6 +3588,7 @@ export const KIT_RECIPES: readonly KitRecipe[] = [
       "Call `documents.exportModel(ctx, { format: \"dwg\", scope: \"model\", unit: \"in\" })` for 3D AutoCAD DWG (or `format: \"dxf\"`, with optional `version: \"AC1018\" | \"AC1032\"`, `mode: \"3d\" | \"2d\"`), or `scope: { view: \"Level 1 Plan\" }` / `scope: { sheet: \"A-101\" }` for 2D plan/section/sheet CAD drawings.",
       "Use `format: \"glb\"` (default, metres with PBR materials), `format: \"obj\"` (optional `unit` and `upAxis`), `format: \"stl\"`, `format: \"ifc\"`, `format: \"dwg\"`, or `format: \"dxf\"`.",
       "Export-only scripts work with no edits: `bim_run_script` executes the export and returns download links or file paths in `exported_files`.",
+      "If the script also changes the model or saves part types, the preview reports the export manifest and approved files are built only from the saved model or saved library definitions.",
     ],
     uses: ["documents.exportModel", "ctx.export"],
     topics: ["export", "export 3d", "glb", "gltf", "obj", "stl", "ifc", "dwg", "dxf", "autocad", "sketchup", "blender", "rhino", "cad", "mesh", "part export", "download"],
