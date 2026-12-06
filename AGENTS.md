@@ -46,13 +46,13 @@ example.
 - Making "all tools" the default anywhere.
 - Growing the core pack past 10 tools.
 
-## Every feature PR: Showcase + Script API + Local Devserver/MCP Verification
+## Every feature & user-facing fix PR: Showcase + Script API + Live Dev MCP Verification
 
-Every feature pull request in MutinyBIM must ship as one cohesive vertical slice:
+Every feature or user-facing fix pull request in MutinyBIM must ship as one cohesive vertical slice — **every capability must live on the Showcase product demo and be unified with the scripting API**:
 
-1. **In the Showcase project:** Demonstrate the new feature live in the Showcase model (`packages/bim-first-party/src/seed/showcase.ts`, served by `npm run demo`) so reviewers can inspect it immediately on localhost.
-2. **Unified with `@permitzip/bim-script`:** Expose every user-facing capability through `@permitzip/bim-script` (`KIT_PRELUDE`, `reference-entries.ts`, a runnable example under `packages/bim-script/examples/`, and regenerated `docs/reference/` + `llms.txt` via `npm run docs`), keeping the core MCP pack at ≤ 10 tools.
-3. **Verified locally via dev server + local dev MCP:** Before marking work ready, start `bim-devserver` (`BIM_DEV_MODEL=showcase`) and the local MCP server (`node packages/bim-mcp/bin/mutinybim-mcp.mjs --http --model-server ws://127.0.0.1:<port>/sync --model showcase-demo --approve auto`), and exercise the new scripting API end-to-end through `bim_script_reference`, `bim_run_script`, `bim_apply_output`, and read/check tools so you prove the live scripting surface behaves as expected.
+1. **In the Showcase project (mandatory):** Demonstrate the feature or fixed capability live on a Showcase sheet in `packages/bim-first-party/src/seed/showcase.ts` (served by `npm run demo`) so anyone reviewing the product demo on localhost sees it working immediately.
+2. **Unified with `@permitzip/bim-script`:** Expose every user-facing capability through `@permitzip/bim-script` (`kit-*.ts`, `reference.ts`, `reference-entries.ts`, runnable examples under `packages/bim-script/examples/`, and regenerated `docs/reference/` + `llms.txt` via `npm run docs`), keeping the core MCP pack at ≤ 10 tools.
+3. **Verified live via dev server + live dev MCP:** Before marking work ready, run `bim-devserver` (`BIM_DEV_MODEL=showcase`) and the local MCP server (`node packages/bim-mcp/bin/mutinybim-mcp.mjs --http --model-server ws://127.0.0.1:<port>/sync --model showcase-demo --approve auto`) in dev mode, and exercise the scripting API end-to-end through `bim_script_reference`, `bim_run_script`, `bim_apply_output`, and read/check tools so you prove the live scripting surface behaves as expected.
 
 ## Every screen uses the shared theme and components
 
@@ -81,3 +81,39 @@ Rules for every screen, in the editor and in every app under `apps/`:
    change, then use it. Never style a local copy instead.
 5. Printed sheets and issued PDFs are the exception: paper stays black on
    white and never reads the theme.
+
+## Post-Quantum Cryptography (PQC) — urgent policy (Dec 2026)
+
+Aligned with **NSA Cybersecurity Advisory PP-26-4956** (*Immediate Actions to
+Push Toward Post-Quantum*, Dec. 2026 Ver. 1.0, EO 14412) and **CNSS Policy 15
+(CNSA 2.0 / CNSA 1.0)**, algorithms approved in neither CNSA 2.0 nor CNSA 1.0
+(`P-256` / `ES256`, `Ed25519` / `EdDSA`, `X25519`, `DSA`, `RSA-2048`) are
+**forbidden for new work**. See [`docs/CRYPTOGRAPHY.md`](docs/CRYPTOGRAPHY.md)
+for the full inventory and migration plan.
+
+- **No unapproved classical primitives:** Never introduce new standalone
+  `Ed25519` (`EdDSA`), `P-256` (`ES256`), `X25519`, `secp256k1`, `DSA`, or
+  `RSA-2048` signing, verification, or key-exchange paths.
+- **Digital signatures (issued record drawings, formal calculations,
+  engineering reports, add-on packages, and key-log checkpoints):** Target
+  **CNSA 2.0 / NIST FIPS 204 `ML-DSA-87`** (plus NIST SP 800-208 `LMS`/`XMSS`
+  for software/firmware signing, or `SLH-DSA`). Where browser/CA hardware cannot
+  yet emit pure PQC, use **CNSA 1.0 interim fallback (`P-384` / `ES384` or
+  `RSA-3072+`)** paired with server-side `ML-DSA-87` counter-signing.
+  `SignatureEnvelope` (`packages/bim-kernel/src/authorship/envelope.ts`)
+  already supports open algorithm IDs and 64 KB signatures.
+- **PKI / CA roots & TLS 1.3 transport (PP-26-4956 Steps 2–3):** Enforce
+  **TLS 1.3** with **FIPS 203 `ML-KEM-1024`** or **IETF RFC 10024** PQ/T hybrid
+  key exchange (`SecP384r1MLKEM1024` / `X25519MLKEM768`), and verify
+  **`RSA 3K` (≥ 3072-bit) or `P-384`** as the minimum base root size when
+  standing up or engaging providers on PQC CAs.
+- **Content digests / immutable pinning:** Keep digests algorithm-agile
+  (`<alg>:<hex>` via `CONTENT_DIGEST_RE` / `parseDigest`). Prefer **`sha384` /
+  `sha512`** (CNSA 2.0 Table I) alongside `sha256` legacy read compatibility;
+  never accept `md5` or `sha1`.
+- **Scope clarity:** Professional Engineer (PE) signing and sealing apply
+  strictly to **issued record drawings, formal calculations, and engineering
+  reports** — never to live/editable BIM models (engineers do not seal working
+  models in practice) and never to Git commits or PRs (Git `Signed-off-by` is
+  only the Apache-2.0 DCO contributor attestation). Model-level authorship and
+  provenance records are internal design-history attribution only.

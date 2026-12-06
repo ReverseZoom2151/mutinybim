@@ -2,7 +2,399 @@
 
 # Example scripts
 
-Whole scripts that each build something complete. Copy the closest one and change it.
+Copy and adapt a script to build, export or check a model.
+
+## Preview nested schedule baselines
+
+A synthetic monthly and nested weekly schedule. The approved January plan stays pinned, the working implementation moves, and preparation stays on its original dates. Previews a synthetic notes sheet by default. Set preview_sample_sheet to false for just the report.
+
+Run it: `npm run example -- schedule-baseline-rebase`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/schedule-baseline-rebase.ts`](../../packages/bim-script/examples/schedule-baseline-rebase.ts).
+
+```ts
+/**
+ * Change the implementation anchor on a synthetic proposal, not on the
+ * approved plan. The optional G-712 notes sheet is only a demonstration.
+ * Set preview_sample_sheet to false to see the report without model edits.
+ */
+import { defineScript, documents, drafting, units } from "@permitzip/bim-script";
+
+const anchor = { id: "notice-to-proceed", date: "2026-01-01" };
+const main = { id: "main", label: "Main monthly plan", unit: "month", offset: 1, bands: [
+  { id: "review", label: "Prepare scope", phase: "pre_implementation", start: -1, endExclusive: 0 },
+  { id: "assembly", label: "Building assembly", phase: "implementation", start: 0, endExclusive: 1 },
+] };
+const supplier = { id: "supplier", label: "Supplier weekly plan", parentId: "main", unit: "week", offset: -1, bands: [
+  { id: "handoff", label: "Supply handoff", phase: "pre_implementation", start: -2, endExclusive: -1 },
+  { id: "install", label: "Equipment installation", phase: "implementation", start: 1, endExclusive: 3 },
+] };
+const approved = { id: "sample-program", revision: "approved-1", status: "approved", anchor, lanes: [{ ...main, offset: 0 }] };
+
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["sheet", "drawing_item"] },
+  parameters: {
+    requested_anchor: { type: "text", label: "Requested implementation anchor (YYYY-MM-DD)", default: "2026-03-01", maxLength: 10 },
+    preview_sample_sheet: { type: "boolean", label: "Preview a synthetic rebase notes sheet", default: true },
+  },
+  run(ctx, v) {
+    const proposed = { id: approved.id, revision: "working-2", status: "proposed", anchor, basedOn: documents.pinApprovedSchedule(approved), lanes: [main, supplier] };
+    const report = documents.previewScheduleRebase({ approved, proposed, targetAnchor: v.requested_anchor });
+    ctx.report("Planned-only schedule rebase", report);
+    if (!v.preview_sample_sheet) return;
+    ctx.note({ publicNote: "Add a synthetic note illustrating a schedule rebase preview. No approved or planned dates are changed." });
+    ctx.label("Preview synthetic schedule rebase notes only");
+    const sheet = documents.sheet(ctx, { number: "G-712", name: "Synthetic schedule rebase preview" });
+    const when = (window: (typeof report.proposed.lanes)[number]["bands"][number]["after"]) => window.kind === "dated"
+      ? `${window.start} to ${window.endExclusive}` : "unresolved";
+    const lines = report.proposed.lanes.flatMap((lane) => lane.bands.map((range) =>
+      `${range.label}: ${when(range.before)} → ${when(range.after)}${range.phase === "pre_implementation" ? " (held fixed)" : ""}`));
+    drafting.note(ctx, { view: sheet, at: { x: units.mm(90), y: units.mm(120) }, width: units.mm(380), textHeight: units.mm(4),
+      text: ["SYNTHETIC REBASE  /  PLANNED ONLY", `Baseline: ${report.approved.pin.revision}; working: ${report.proposed.pin.revision}`,
+        `Requested implementation anchor: ${report.proposed.requestedAnchor}; period ends are exclusive.`, ...lines].join("\n") });
+  },
+});
+```
+
+## Review styled Excel schedule evidence
+
+Two planned bands from a synthetic XLSX, separated by an unknown month, with exact cell citations. Previews a synthetic notes sheet by default. Set preview_sample_sheet to false for a read-only report. Neither mode edits a model schedule.
+
+Run it: `npm run example -- styled-gantt-review`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/styled-gantt-review.ts`](../../packages/bim-script/examples/styled-gantt-review.ts).
+
+```ts
+/**
+ * Review planned dates from a small synthetic workbook. The example can preview
+ * a sample notes sheet, never an update to planned dates. Set `preview_sample_sheet`
+ * to false for just the report. For your own file, run `mutiny schedule gantt program.xlsx
+ * --layout layout.json --evidence cells.json` locally first. Replace the
+ * two sample values below with those JSON objects. Use the CLI report itself
+ * for data too large to include in a script source.
+ */
+import { defineScript, documents, drafting, units } from "@permitzip/bim-script";
+
+const sampleLayout = { sheet: "Monthly", range: "B5:E5", labelColumn: "A", dateRow: 2, period: "month", legend: [{ rgb: "1D66B1", label: "Commissioning" }] };
+const unfilled = { kind: "unfilled" };
+const selected = { kind: "solid", rgb: "1D66B1", argb: "001D66B1", style: 2 };
+const period = (raw: string) => ({ value: { kind: "number", raw }, fill: unfilled });
+const sampleCells = {
+  format: "mutiny-styled-gantt-cells-v1",
+  workbookSha256: "sha256:d74bcc70c6d02e1da0dce27aacb6e1183420ff62440638453150290d8617ee6b",
+  byteLength: 5523,
+  sheet: "Monthly",
+  sheetPart: "xl/worksheets/sheet1.xml",
+  dateSystem: "1900",
+  scope: { range: "B5:E5", labelColumn: 1, dateRow: 2 },
+  cells: {
+    B2: period("46023"), C2: period("46054"), D2: period("46082"), E2: period("46113"),
+    A5: { value: { kind: "text", raw: "Equipment commissioning" }, fill: unfilled },
+    B5: { value: { kind: "blank" }, fill: selected }, C5: { value: { kind: "blank" }, fill: selected },
+    D5: { value: { kind: "blank" }, fill: unfilled }, E5: { value: { kind: "blank" }, fill: selected },
+  },
+};
+
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["sheet", "drawing_item"] },
+  parameters: { preview_sample_sheet: { type: "boolean", label: "Preview synthetic schedule notes sheet", default: true } },
+  run(ctx, input) {
+    const report = documents.reviewStyledGantt(sampleCells, sampleLayout);
+    // Keep tool output readable even when the supplied sheet has many rows.
+    const rows = report.rows.slice(0, 3).map((row) => ({ row: row.row, label: row.label, labelCell: row.labelCell,
+      bandCount: row.bands.length, bands: row.bands.slice(0, 6),
+      unknown: row.periods.filter((cell) => cell.confidence === "unknown").length,
+      unknownExamples: row.periods.filter((cell) => cell.confidence === "unknown").slice(0, 6) }));
+    ctx.report("Planned XLSX schedule (read only)", { workbook: report.workbook, rowCount: report.rows.length, rows });
+    if (!input.preview_sample_sheet) return;
+    ctx.note({ publicNote: "Add a synthetic workbook evidence example to illustrate planned intervals and unknown dates. No model schedule is changed." });
+    ctx.label("Preview synthetic workbook evidence notes, no schedule changes");
+    const sheet = documents.sheet(ctx, { number: "G-702", name: "Synthetic planned schedule review" });
+    drafting.note(ctx, { view: sheet, at: { x: units.mm(90), y: units.mm(120) }, width: units.mm(380), textHeight: units.mm(4),
+      text: ["SYNTHETIC WORKBOOK EVIDENCE — PLANNED ONLY", `Source: ${report.workbook.sheet} ${report.workbook.scope.range}`,
+        ...rows.flatMap((row) => row.bands.map((band) => `${band.label}: ${band.start} to ${band.endExclusive} (${band.sourceCells.join(", ")}; end excluded)`)),
+        ...rows.flatMap((row) => row.unknownExamples.map((cell) => `${cell.cell}: unknown`))].join("\n") });
+  },
+});
+```
+
+## Check data hall route continuity
+
+Independent native cooling supply and return systems and a review sheet. The report distinguishes selected route continuity from approved clearance, capacity or fabrication.
+
+Run it: `npm run example -- data-hall-route-review`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/data-hall-route-review.ts`](../../packages/bim-script/examples/data-hall-route-review.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+import { building, defineScript, documents, routes, units } from "@permitzip/bim-script";
+
+/** Synthetic cooling, cable tray and busway coordination paths with declared open ends. */
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["mep_system", "run_segment", "run_fitting"] },
+  parameters: {},
+  run(ctx) {
+    ctx.label("Review independent data hall cooling and electrical paths");
+    ctx.note({ publicNote: "Synthetic routes demonstrate continuity only. There are no equipment, capacity or fabrication assumptions." });
+    const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: units.ft(0) });
+    const runs = [
+      { kind: "chilled_water_supply", name: "Cooling supply", y: 8, prefix: "hall-supply", domain: "pipe", size: routes.pipe(units.in(2), "steel") },
+      { kind: "chilled_water_return", name: "Cooling return", y: 24, prefix: "hall-return", domain: "pipe", size: routes.pipe(units.in(2), "steel") },
+      { kind: "electrical.data_tray", name: "Data cable tray", y: 40, prefix: "hall-tray", domain: "profile", size: routes.openRect(units.in(18), units.in(4), units.mm(2)) },
+      { kind: "electrical.busway_path", name: "Busway coordination envelope", y: 56, prefix: "hall-busway", domain: "profile", size: routes.rect(units.in(8), units.in(5)) },
+    ] as const;
+    for (const spec of runs) {
+      const system = `${spec.prefix}-system`;
+      const route = routes.along(ctx, { id: spec.prefix, level, domain: spec.domain, size: spec.size,
+        system: { id: system, kind: spec.kind, name: spec.name }, height: units.ft(11),
+        points: [{ x: units.ft(60), y: units.ft(spec.y) }, { x: units.ft(80), y: units.ft(spec.y) }, { x: units.ft(80), y: units.ft(spec.y + 12) }],
+      });
+      ctx.report(spec.name, routes.reviewSelection(ctx, { system, members: [route.segment(1), `${route.prefix}-f1`, route.segment(2)],
+        expectedOpen: [{ elementId: route.segment(1), port: "start" }, { elementId: route.segment(2), port: "end" }] }));
+    }
+    const sheet = documents.sheet(ctx, { number: "M-151", name: "DATA HALL ROUTING — SYNTHETIC", discipline: "mechanical" });
+    ctx.edit({ type: "create_text_note", itemId: ctx.id("route-proof"), ownerId: sheet, at: { x: 41, y: 58 }, width: 650,
+      paragraphs: [
+        { runs: [{ text: "SYNTHETIC DATA HALL ROUTING", bold: true }] },
+        { runs: [{ text: "Four distinct native paths: supply, return, open data tray and enclosed busway envelope." }] },
+        { runs: [{ text: "Two open ends per route are intentional review boundaries." }] },
+        { runs: [{ text: "Continuity does not establish clearance, performance, manufacturability, or readback." }] },
+      ],
+    });
+  },
+});
+```
+
+## Declared deliverables by phase and discipline
+
+Expands a permit template into expected sheets, calculations, reports and editable files, then lays out a synthetic review sheet. Exact receipts, a scoped waiver and matching review evidence stay distinct. Nothing is issued.
+
+Run it: `npm run example -- deliverable-matrix`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/deliverable-matrix.ts`](../../packages/bim-script/examples/deliverable-matrix.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+// Render a synthetic deliverables checklist. The matrix itself is read-only.
+// npm run example -- deliverable-matrix
+import { defineScript, documents, type DeliverableTemplate } from "@permitzip/bim-script";
+
+const phase = "permit";
+const template: DeliverableTemplate = {
+  id: "sample-permit-matrix", version: "1",
+  rules: [
+    { phases: [phase], disciplines: ["architecture", "mechanical"],
+      requirements: [{ id: "summary", label: "Scope report", kind: "report", requiredStanding: "reviewed" }] },
+    { phases: [phase], disciplines: ["architecture"], requirements: [
+      { id: "plan", label: "Plan PDF", kind: "sheet", sheetId: "demo-plan-source", requiredStanding: "reviewed" },
+      { id: "editable", label: "Editable design", kind: "editable", requiredStanding: "received" },
+    ] },
+    { phases: [phase], disciplines: ["mechanical"],
+      requirements: [{ id: "calc", label: "Load calculation", kind: "calculation", requiredStanding: "signed" }] },
+  ],
+  waivers: [{ phase, discipline: "mechanical", deliverable: "summary", decisionRef: "sample-waiver-1", reason: "The scope report is part of the architect's handoff." }],
+};
+
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["sheet"] },
+  parameters: {},
+  run(ctx) {
+    // In a real review, measure this hash from the retained PDF. This fixture is synthetic.
+    const pageHash = "3".repeat(64);
+    const plan = documents.issuedDeliverableReceipt({ phase, discipline: "architecture", deliverable: "plan" },
+      { kind: "drawing_set", issueId: "sample-issue-1", modelId: "reference-design", modelRevision: 7,
+        sheetFiles: [{ sheetId: "demo-plan-source", file: "sample-plan.pdf", sha256: pageHash }] },
+      { modelId: "reference-design", sheetId: "demo-plan-source", digest: "sha256:" + pageHash });
+    const editable = { phase, discipline: "architecture", deliverable: "editable", receiptRef: "sample-model-intake",
+      artifact: { sourceId: "sample-plan.ifc", revision: "5", digest: "sha256:" + "4".repeat(64) } };
+    const matrix = documents.deliverableMatrix(ctx, template, { receipts: [plan, editable],
+      reviews: [{ phase, discipline: "architecture", deliverable: "plan", reviewRef: "sample-review-7", artifact: plan.artifact }] });
+    ctx.report("Declared deliverables", matrix);
+
+    // Optional demo display. Omit these edits to get only the report.
+    const sheet = documents.sheet(ctx, { number: "G-992", name: "Synthetic deliverable matrix" });
+    ctx.edit({ type: "create_text_note", itemId: ctx.id("deliverables"), ownerId: sheet, at: { x: 70, y: 120 }, width: 500, textSize: 5,
+      paragraphs: [{ runs: [{ text: "DECLARED DELIVERABLES — DEMO", bold: true }] },
+        ...matrix.rows.map((row) => ({ runs: [{ text: row.phase + " / " + row.discipline + " / " + row.label + " — " + row.status }] })),
+        { runs: [{ text: "This matrix is not an approval to issue." }] }] });
+    ctx.note({ publicNote: "Place a synthetic deliverable matrix for review without issuing a package." });
+    ctx.label("Show the synthetic deliverable matrix");
+  },
+});
+```
+
+## Map planned activities to construction stages
+
+A synthetic plan links two activities to one native stage and an activity to a second stage, keeping payment and procurement independent of geometry. Previews a synthetic notes sheet by default. Set preview_sample_sheet to false for just the report.
+
+Run it: `npm run example -- stage-activity-map`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/stage-activity-map.ts`](../../packages/bim-script/examples/stage-activity-map.ts).
+
+```ts
+/**
+ * Review synthetic activity and link records against the Showcase construction
+ * stages. If the script receives only a model slice, it reports the links but
+ * withholds stage quantities. Run with preview_sample_sheet false for no edits.
+ */
+import { defineScript, documents, drafting, units } from "@permitzip/bim-script";
+
+const activities = [
+  { id: "install-controls", label: "Install site controls", kind: "work", locator: { kind: "record", key: "install-controls" } },
+  { id: "verify-controls", label: "Review site controls", kind: "work", locator: { kind: "record", key: "verify-controls" } },
+  { id: "payment", label: "Release a planned payment", kind: "payment", locator: { kind: "record", key: "payment" } },
+  { id: "procure", label: "Order control supplies", kind: "procurement", locator: { kind: "record", key: "procure" } },
+];
+const links = [
+  { activityId: "install-controls", stageId: "esc-stage-1", locator: { kind: "record", key: "m1" }, purpose: "quantity_basis", measures: ["qto.count"] },
+  { activityId: "install-controls", stageId: "esc-stage-2", locator: { kind: "record", key: "m2" }, purpose: "context" },
+  { activityId: "verify-controls", stageId: "esc-stage-1", locator: { kind: "record", key: "m3" }, purpose: "quantity_basis", measures: ["qto.count"] },
+];
+// Bytes of each synthetic source are its JSON.stringify array above.
+const activitySource = { id: "synthetic-planned-controls", revision: "schedule-1", digest: "sha256:3a016858168f3c2727793cd3775aa181bb8d23bafcc4ab5b35bffe9625e5b3b3" };
+const mappingSource = { id: "synthetic-control-links", revision: "links-1", digest: "sha256:d8eee0792039227552c5f788c73a57df56c11892956ec81a011daacb3220d61d" };
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["construction_stage", "wall", "opening", "zone", "part", "element_type", "sheet", "drawing_item"] },
+  parameters: { preview_sample_sheet: { type: "boolean", label: "Preview synthetic mapping notes sheet", default: true } },
+  run(ctx, v) {
+    const report = documents.mapConstructionActivities(ctx, { activitySource, mappingSource, activities, links });
+    ctx.report("Planned-only activity and construction stage map", report);
+    if (!v.preview_sample_sheet) return;
+    ctx.note({ publicNote: "Add a synthetic activity mapping note for review. No stages, quantity records or actual progress are changed." });
+    ctx.label("Preview synthetic activity mapping notes only");
+    const sheet = documents.sheet(ctx, { number: "G-722", name: "Synthetic activity-to-stage map" });
+    const status = (kind: string) => kind === "withheld_incomplete_slice" ? "quantity withheld from partial model" : kind.replace(/_/g, " ");
+    const lines = report.activities.flatMap((item) => item.links.length === 0 ? [`${item.label}: no geometry`] : item.links.map((link) => `${item.label} → ${link.stageId}: ${status(link.quantityStatus)}`));
+    drafting.note(ctx, { view: sheet, at: { x: units.mm(90), y: units.mm(120) }, width: units.mm(380), textHeight: units.mm(4),
+      text: ["SYNTHETIC ACTIVITY MAP  /  PLANNED ONLY", ...lines, "A shared quantity reference is not another quantity."].join("\n") });
+  },
+});
+```
+
+## Budget and estimate reconciliation
+
+Compares exact approved budget and detailed estimate snapshots, separating missing lines, explicit rounding tolerance, and material differences without editing the model.
+
+Run it: `npm run example -- budget-reconciliation`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/budget-reconciliation.ts`](../../packages/bim-script/examples/budget-reconciliation.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+// Compare the synthetic retained snapshots with no model edits and no rates.
+// npm run example -- budget-reconciliation
+import { cost, defineScript, type CostReport } from "@permitzip/bim-script";
+
+const scope = { projectId: "sample-building", scopeId: "phase-1", basis: "direct-costs-before-tax", currency: "USD" };
+const budget: CostReport = { id: "approved-budget", revision: "R2", kind: "approved_budget", scope, lines: [
+  { category: "Shell", line: "Framing", sourceLine: "Budget!B12:F12", amount: { minor: 10000, currency: "USD" } },
+  { category: "Shell", line: "Lining", sourceLine: "Budget!B13:F13", amount: { minor: 1000, currency: "USD" } },
+  { category: "Services", line: "Equipment", sourceLine: "Budget!B17:F17", amount: { minor: 2000, currency: "USD" } },
+] };
+const estimate: CostReport = { id: "detail-estimate", revision: "R5", kind: "detail_estimate", scope, lines: [
+  { category: "Shell", line: "Framing", sourceLine: "Detail!B4:G4", amount: { minor: 4500, currency: "USD" }, objectIds: ["frame-01"] },
+  { category: "Shell", line: "Framing", sourceLine: "Detail!B5:G5", amount: { minor: 5501, currency: "USD" }, objectIds: ["frame-02"] },
+  { category: "Services", line: "Equipment", sourceLine: "Detail!B8:G8", amount: { minor: 2500, currency: "USD" }, objectIds: ["equip-01"] },
+] };
+
+// These pins came from the retained structured inputs, not the current comparison run.
+const budgetDigest = "sha256:f8c4ad76c3749f0aaebc68f126f2e6fc623c24dcc1f9406c271d0462ca0bbef6";
+const estimateDigest = "sha256:e9f0a401b60ceb87edb8c3b1ae0cf5f17980cbd9322e1ff4e665f182609d8de1";
+
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    const report = cost.reconcile({ report: budget, digest: budgetDigest }, { report: estimate, digest: estimateDigest },
+      { roundingTolerance: { minor: 1, currency: "USD" } });
+    ctx.report("Budget reconciliation", report);
+  },
+});
+```
+
+## Quantity handoff with PDF reference evidence
+
+A model wall, a takeoff schedule and count, length and area from a synthetic calibrated PDF page. The length is reviewed and the other measurements stay pending.
+
+Run it: `npm run example -- quantity-handoff`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/quantity-handoff.ts`](../../packages/bim-script/examples/quantity-handoff.ts).
+
+```ts
+/**
+ * Quantity handoff: a wall, the takeoff schedule and three separate drawing
+ * measurements. The drawing id and digest below belong to a synthetic
+ * example, not a way for a script to read or verify a host's PDF.
+ */
+import { building, defineScript, documents, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const levelId = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+    const underlayId = ctx.id("reference");
+    const sourceDigest = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    ctx.label("Quantity handoff: measure a synthetic PDF separately from the wall takeoff");
+    ctx.note({ publicNote: "Worked example for verifying and reviewing quantities taken from a reference page." });
+    building.walls(ctx, { level: levelId, points: [{ x: units.mm(0), y: units.mm(0) }, { x: units.mm(5000), y: units.mm(0) }], thickness: units.mm(200), height: units.mm(3000) });
+    ctx.edit({
+      type: "place_underlay", underlayId, levelId, opacityPct: 0,
+      source: { format: "pdf", provider: "example.synthetic", ref: "reference-quantity", name: "Synthetic quantity plan", page: 1, sourceDigest },
+    });
+    ctx.edit({
+      type: "calibrate_underlay", underlayId, expectedDigest: sourceDigest,
+      calibration: { method: "two_points", a: { x: 20, y: 20 }, b: { x: 120, y: 20 }, distanceMm: 5000 },
+    });
+    const evidence = { underlayId, expectedDigest: sourceDigest, expectedMmPerUnit: 50, pageSize: { x: 250, y: 150 } };
+    const length = documents.recordReferenceMeasurement(ctx, {
+      ...evidence, kind: "length", label: "Reference wall length", points: [{ x: 20, y: 20 }, { x: 120, y: 20 }],
+    });
+    documents.recordReferenceMeasurement(ctx, {
+      ...evidence, kind: "count", label: "Reference fixture count", points: [{ x: 40, y: 40 }, { x: 60, y: 40 }],
+    });
+    documents.recordReferenceMeasurement(ctx, {
+      ...evidence, kind: "area", label: "Reference floor area", points: [{ x: 20, y: 20 }, { x: 120, y: 20 }, { x: 120, y: 80 }, { x: 20, y: 80 }],
+    });
+    documents.reviewReferenceMeasurement(ctx, { underlayId, measurementId: length, review: "accepted", observedDigest: sourceDigest, note: "The synthetic fixture's page and scale are known." });
+    documents.takeoffSchedule(ctx, { name: "Quantity handoff example" });
+  },
+});
+```
+
+## Bulk group review
+
+Draws three walls in different groups and previews the one eligible group assignment without applying it. One wall is locked, one is already in the target group, and the level is incompatible.
+
+Run it: `npm run example -- bulk-group-review`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/bulk-group-review.ts`](../../packages/bim-script/examples/bulk-group-review.ts).
+
+```ts
+/** Preview one group change for a mixed selection, leaving its phases alone. */
+import { building, defineScript, units } from "@permitzip/bim-script";
+
+const at = (x: number, y: number) => ({ x: units.mm(x), y: units.mm(y) });
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    ctx.label("Review a group change for eligible selected walls");
+    const level = building.level(ctx, { name: "Level 1", elevation: units.ft(0) });
+    const wall = (id: string, y: number) => building.wall(ctx, { id, level, from: at(0, y), to: at(4000, y), thickness: units.mm(150), height: units.mm(3000) });
+    const eligible = wall("review-eligible", 0);
+    const locked = wall("review-locked", 1800);
+    const already = wall("review-already", 3600);
+    ctx.edit({ type: "create_group", groupId: "review-target", name: "Review target" });
+    ctx.edit({ type: "create_group", groupId: "review-held", name: "Review held" });
+    ctx.edit({ type: "assign_elements_to_group", groupId: "review-held", ids: [locked] });
+    ctx.edit({ type: "assign_elements_to_group", groupId: "review-target", ids: [already] });
+    ctx.edit({ type: "set_element_phases", ids: [eligible], phaseCreated: "phase-existing" });
+    ctx.edit({ type: "lock_group", groupId: "review-held", locked: true });
+
+    const review = building.groupAssignmentReview(ctx, { group: "review-target", ids: [eligible, locked, already, level] });
+    if (!review.ok || review.command?.ids.length !== 1 || review.command.ids[0] !== eligible || review.locked !== 1 || review.unchanged !== 1 || review.unavailable !== 1) {
+      throw new Error("The review should allow one of four: one is locked, one is already there, and a level does not take a group.");
+    }
+    ctx.report("Group assignment, not applied", review);
+  },
+});
+```
 
 ## Small office
 
@@ -85,6 +477,49 @@ export default defineScript({
 
     // What the script made, for the agent: it comes back as `report` beside the preview.
     ctx.report("Levels and rooms", made);
+  },
+});
+```
+
+## Door schedule handing
+
+A synthetic door and editable Architecture handing field on A-103. Reads the field before and after a door hinge edit, or verifies D102 on the Showcase Door Schedule.
+
+Run it: `npm run example -- door-schedule-handing`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/door-schedule-handing.ts`](../../packages/bim-script/examples/door-schedule-handing.ts).
+
+```ts
+/**
+ * Read a door's editable Architecture add-on field from the same schedule the
+ * grid opens. Flip the door using the kit, then check the new published value.
+ * Run on an empty model, or set `showcase` to true for A-103's Door Schedule.
+ */
+import { building, defineScript, documents, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["opening", "view", "wall", "element_type"] },
+  parameters: { showcase: { type: "boolean", label: "Use the Showcase Door Schedule", default: false } },
+  run(ctx, { showcase }) {
+    const mark = showcase ? "D102" : "DEMO-1";
+    let schedule = "Door Schedule";
+    if (!showcase) {
+      const level = building.level(ctx, { name: "Level 1", elevation: units.ft(0) });
+      const walls = building.walls(ctx, { level, points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(14), y: units.ft(0) }],
+        thickness: units.in(6), height: units.ft(9) });
+      building.door(ctx, { wall: walls.element(1), along: units.ft(6), width: units.in(36), mark, handing: "LHR" });
+      schedule = documents.schedule(ctx, { name: "Door Schedule", classes: ["arch.door"], columns: ["mark",
+        { id: "handing", kind: "field", path: "architecture.door_handing", heading: "HANDING" }], sort: ["mark"] });
+      const sheet = documents.sheet(ctx, { number: "A-103", name: "Door schedule demo" });
+      documents.place(ctx, sheet, schedule, { x: units.mm(225), y: units.mm(175) });
+    }
+    const before = documents.scheduleRows(ctx, schedule).rows.find((row) => row.cells.mark === mark);
+    if (!before || typeof before.cells.handing !== "string") throw new Error(`Door ${mark} has no handing in ${schedule}.`);
+    building.flipDoor(ctx, before.element, "hinge");
+    const after = documents.scheduleRows(ctx, schedule).rows.find((row) => row.key === before.key);
+    if (!after || after.cells.handing === before.cells.handing) throw new Error(`The schedule did not show the new handing for ${mark}.`);
+    if (showcase) ctx.note({ publicNote: "Demonstrate the revised hinge hand on the synthetic A-103 Door Schedule." });
+    ctx.label(`Flip ${mark} and verify the Door Schedule handing`);
+    ctx.report("Door handing", { mark, before: before.cells.handing, after: after.cells.handing });
   },
 });
 ```
@@ -745,20 +1180,23 @@ Run it: `npm run example -- civil-site`, or paste it to an assistant connected t
 
 ```ts
 /**
- * Civil site grading, CRS georeferencing, and storm profile: sets projected
- * NAD83/NAVD88 CRS (US survey feet), imports existing and proposed LandXML 1.2
- * TIN surfaces, computes prismoidal cut and fill, samples terrain elevation,
- * and places both a grading plan (C-101, 1" = 20') and a 10x vertically
- * exaggerated storm sewer profile (C-301, 1" = 50' H, 1" = 5' V).
+ * Civil site engineering, grading authoring, earthwork, and FHWA HEC-22 storm
+ * hydraulics: sets projected NAD83/NAVD88 CRS (US survey feet), imports an
+ * existing LandXML 1.2 TIN, authors building pad / curb / ADA walk feature
+ * lines, builds a composited proposed Constrained Delaunay TIN, computes
+ * shrink/swell earthwork balance, runs Kirpich Tc + HEC-22 HGL/EGL + inlet
+ * capacity + TR-55 detention routing, and lays out C-101 (Site Grading Plan)
+ * and C-301 (10x vertically exaggerated Storm Profile + live HEC-22 Inlet
+ * Capacity Curve chart).
  *
  * Run it: paste it to an assistant connected to the MutinyBIM tool server
  * ("run this script"), or `npm run example -- civil-site`.
  */
-import { defineScript, units, building, documents } from "@permitzip/bim-script";
+import { defineScript, units, building, documents, civil } from "@permitzip/bim-script";
 
 const ft = units.ft;
 
-const SITE_LANDXML = `<?xml version="1.0"?>
+const EXISTING_LANDXML = `<?xml version="1.0"?>
 <LandXML version="1.2">
   <Units><Imperial linearUnit="foot"/></Units>
   <Surfaces>
@@ -801,15 +1239,14 @@ const SITE_LANDXML = `<?xml version="1.0"?>
 
 export default defineScript({
   kind: "layout",
-  // The cut and fill calc reads the model: naming it here brings the grading surfaces it needs.
-  reads: { levels: true, calc: ["civil.surface_cut_fill"] },
+  reads: { levels: true, calc: ["civil.earthwork_balance"] },
   parameters: {},
   run(ctx) {
-    ctx.label("Civil site grading, CRS, and storm sewer profile: import TINs, compute earthwork, and lay out C-101 & C-301");
+    ctx.label("Civil site grading, feature lines, earthwork, and HEC-22 storm hydraulics (C-101 & C-301)");
 
     const siteLevel = building.level(ctx, { name: "Site", elevation: ft(0) });
 
-    // Record projected CRS, vertical datum, US survey feet, grid factor, and benchmark.
+    // 1. Projected CRS, vertical datum, US survey feet, grid factor, and benchmark.
     building.setSiteCrs(ctx, {
       crsCode: "EPSG:2283",
       crsLabel: "NAD83 / State Plane North (ftUS)",
@@ -820,25 +1257,97 @@ export default defineScript({
       benchmarks: [{ id: "bm-1", name: "BM-1", elevation: ft(100), description: "Synthetic benchmark" }],
     });
 
-    // Import both LandXML 1.2 TIN surfaces onto the Site level.
-    ctx.edit({ type: "civil.import_landxml_surfaces", landXml: SITE_LANDXML, levelId: siteLevel });
-
-    // Compute prismoidal cut, fill, net (fill - cut), and overlap area.
-    const earthwork = ctx.calc({
-      calc: "civil.surface_cut_fill",
-      inputs: { existingId: "gs-existing-grade", proposedId: "gs-proposed-pad" },
+    // 2. Import Existing Grade LandXML TIN, then author proposed feature lines and triangulate Proposed Grade.
+    civil.importLandXml(ctx, { landXml: EXISTING_LANDXML, level: siteLevel });
+    const padId = civil.featureLine(ctx, {
+      name: "Building Pad",
+      role: "building_pad",
+      closed: true,
+      level: siteLevel,
+      vertices: [
+        { x: ft(20), y: ft(25), elevation: ft(100.5), label: "FFE" },
+        { x: ft(60), y: ft(25), elevation: ft(100.5), label: "FFE" },
+        { x: ft(60), y: ft(75), elevation: ft(100.5), label: "FFE" },
+        { x: ft(20), y: ft(75), elevation: ft(100.5), label: "FFE" },
+      ],
+    });
+    const adaWalkId = civil.featureLine(ctx, {
+      name: "ADA Entry Walk",
+      role: "ada_route",
+      level: siteLevel,
+      vertices: [
+        { x: ft(20), y: ft(50), elevation: ft(100.5), label: "FFE" },
+        { x: ft(5), y: ft(50), gradePctFromPrev: -2.0, label: "EP" },
+      ],
+    });
+    const proposedId = civil.buildGradingSurface(ctx, {
+      name: "Proposed Grade",
+      role: "proposed",
+      level: siteLevel,
+      featureLineIds: [padId, adaWalkId],
+      compositeBaseSurfaceId: "gs-existing-grade",
     });
 
-    // Sample proposed elevation at pad center via kernel terrain query.
-    const padCenter = building.surfaceElevation(ctx, { x: ft(40), y: ft(50), elementId: "gs-proposed-pad" });
+    // 3. Compute topsoil-stripped, shrink/swell-adjusted prismoidal earthwork balance.
+    const earthwork = civil.earthwork(ctx, {
+      existingId: "gs-existing-grade",
+      proposedId,
+      topsoilDepth: units.in(6),
+      cutShrinkFactor: 0.85,
+      fillSwellFactor: 1.15,
+    });
 
-    // Place Civil Site Grading Plan on Sheet C-101 at engineering scale 1" = 20' (scale 240).
+    // 4. Sample proposed elevation at pad center via kernel terrain query.
+    const padCenter = building.surfaceElevation(ctx, { x: ft(40), y: ft(50), elementId: proposedId });
+
+    // 5. Run Kirpich Tc, FHWA HEC-22 HGL/EGL backwater, inlet capacity, and TR-55 detention routing.
+    const tc = civil.timeOfConcentration(ctx, {
+      method: "kirpich",
+      length: ft(350),
+      slopeFtPerFt: 0.02,
+      minInletTimeMin: 5,
+      returnPeriodYr: 10,
+    });
+    const hgl = civil.hec22Hgl(ctx, {
+      segments: [
+        { from: "CI-1", to: "SMH-1", diameter: units.in(15), flowCfs: 2.2, length: ft(50), invUpper: ft(95.6), invLower: ft(95.1), rimElev: ft(100.0) },
+        { from: "SMH-1", to: "OF-1", diameter: units.in(18), flowCfs: 3.8, length: ft(35), invUpper: ft(94.9), invLower: ft(94.55), rimElev: ft(100.0) },
+      ],
+    });
+    const inlet = civil.inletCapacity(ctx, {
+      placement: "on_grade",
+      inletType: "combo",
+      flowCfs: 2.2,
+      longitudinalSlope: 0.02,
+      crossSlope: 0.02,
+      maxSpread: ft(8),
+    });
+    const detention = civil.detentionRouting(ctx, {
+      area: 1.8,
+      rainfallIn: 4.2,
+      curveNumber: 84,
+      tcMin: 12,
+      basin: {
+        kind: "pond",
+        stages: [
+          { stage_ft: 92, area_ft2: 3500 },
+          { stage_ft: 95, area_ft2: 7500 },
+          { stage_ft: 97, area_ft2: 10500 },
+        ],
+      },
+      outlets: [
+        { kind: "orifice_circular", invert_ft: 92, diameter_ft: 0.75 },
+        { kind: "weir_rectangular", crest_ft: 95.5, length_ft: 5.0 },
+      ],
+    });
+
+    // 6. Place Civil Site Grading Plan on Sheet C-101 at engineering scale 1" = 20' (scale 240).
     const c101 = documents.sheet(ctx, { number: "C-101", name: "Civil Site Grading Plan", discipline: "civil", group: "Civil" });
     const plan = documents.planView(ctx, { level: siteLevel, name: "Site Grading Plan", scale: 240, discipline: "civil" });
     documents.place(ctx, c101, plan, { x: units.mm(260), y: units.mm(260) });
 
-    // Place 10x vertically exaggerated Storm Sewer Profile (1" = 50' H, 1" = 5' V) on Sheet C-301.
-    const c301 = documents.sheet(ctx, { number: "C-301", name: "Storm Sewer Profile", discipline: "civil", group: "Civil" });
+    // 7. Place 10x vertically exaggerated Storm Sewer Profile and live HEC-22 Inlet Capacity Curve on Sheet C-301.
+    const c301 = documents.sheet(ctx, { number: "C-301", name: "Storm Sewer Profile & Hydraulics", discipline: "civil", group: "Civil" });
     const profile = documents.profileView(ctx, {
       name: "Storm Line A Profile",
       discipline: "civil",
@@ -852,7 +1361,7 @@ export default defineScript({
       elevationMajorStep: ft(2),
       series: [
         { id: "eg", label: "EXISTING GRADE", style: "dashed", points: [{ station: ft(0), elevation: ft(100.0) }, { station: ft(50), elevation: ft(99.75) }, { station: ft(100), elevation: ft(98.5) }] },
-        { id: "fg", label: "PROPOSED GRADE", style: "solid", points: [{ station: ft(0), elevation: ft(100.0) }, { station: ft(50), elevation: ft(100.0) }, { station: ft(100), elevation: ft(99.2) }] },
+        { id: "fg", label: "PROPOSED GRADE", style: "solid", points: [{ station: ft(0), elevation: ft(100.0) }, { station: ft(50), elevation: ft(100.5) }, { station: ft(100), elevation: ft(99.2) }] },
         { id: "hgl", label: "10-YR HGL", style: "halftone", points: [{ station: ft(10), elevation: ft(97.1) }, { station: ft(60), elevation: ft(96.4) }, { station: ft(95), elevation: ft(95.8) }] },
       ],
       structures: [
@@ -868,13 +1377,81 @@ export default defineScript({
         { id: "xing-san", label: "8\" SAN CROSSING", station: ft(38), elevation: ft(93.4), diameter: units.in(8) },
       ],
       bands: [
-        { label: "PROPOSED", values: [{ station: ft(0), text: "100.00" }, { station: ft(50), text: "100.00" }, { station: ft(100), text: "99.20" }] },
+        { label: "PROPOSED", values: [{ station: ft(0), text: "100.00" }, { station: ft(50), text: "100.50" }, { station: ft(100), text: "99.20" }] },
         { label: "EXISTING", values: [{ station: ft(0), text: "100.00" }, { station: ft(50), text: "99.75" }, { station: ft(100), text: "98.50" }] },
       ],
     });
-    documents.place(ctx, c301, profile, { x: units.mm(360), y: units.mm(290) });
+    documents.place(ctx, c301, profile, { x: units.mm(260), y: units.mm(220) });
+    civil.placeInletChart(
+      ctx,
+      c301,
+      { x: units.mm(540), y: units.mm(150), width: units.mm(180), height: units.mm(115) },
+      { title: "HEC-22 INLET CAPACITY CURVE", designHeadFt: 0.35, designFlowCfs: 2.2 },
+    );
 
-    ctx.report("Earthwork cut and fill", { earthwork, padCenterElevationFt: padCenter ? Number((padCenter.elevationMm / 304.8).toFixed(2)) : null });
+    // 7. Site utilities & LandXML 1.2 <PipeNetworks> round-trip (#317 / #44):
+    //    import a gravity sanitary network, evaluate ISO fire flow, GPD demand,
+    //    Hazen-Williams + AWWA M41 thrust restraint, sanitary partial-flow hydraulics,
+    //    read live site-utility diagnostics, and export back to LandXML 1.2.
+    const pipeNetworkXml = `<?xml version="1.0" encoding="utf-8"?>
+<LandXML version="1.2">
+  <Units><Imperial linearUnit="foot" diameterUnit="inch" /></Units>
+  <PipeNetworks>
+    <PipeNetwork name="Site Sanitary" pipeNetType="sanitary">
+      <Structs>
+        <Struct name="SAN-CO-1"><Center>20 20</Center><Invert elev="95.0"/><StructGeom><CircStruct diameter="1" rimElev="100.0"/></StructGeom></Struct>
+        <Struct name="SAN-MH-1"><Center>20 80</Center><Invert elev="93.75"/><StructGeom><CircStruct diameter="4" rimElev="99.8"/></StructGeom></Struct>
+      </Structs>
+      <Pipes>
+        <Pipe name="SAN-1" refStart="SAN-CO-1" refEnd="SAN-MH-1">
+          <CircPipe diameter="6" material="PVC SDR-26" slope="0.0208" />
+        </Pipe>
+      </Pipes>
+    </PipeNetwork>
+  </PipeNetworks>
+</LandXML>`;
+    civil.importLandXmlPipeNetworks(ctx, { landXml: pipeNetworkXml, level: siteLevel, idPrefix: "lxml-" });
+    const fireFlow = civil.fireFlow(ctx, { areaFt2: 18_000, constructionType: "IIB", sprinklerReductionPct: 50 });
+    const utilityDemand = civil.utilityDemand(ctx, {
+      uses: [
+        { label: "Commercial Suite", useType: "office", areaFt2: 12_000 },
+        { label: "Service Bay", useType: "warehouse", areaFt2: 6_000 },
+      ],
+    });
+    const fireHydraulics = civil.pressureHydraulics(ctx, {
+      length: ft(120),
+      diameter: units.in(8),
+      flowGpm: 1500,
+      material: "civil.dip",
+      inletPressurePsi: 65,
+      fitting: "bend_90",
+      testPressurePsi: 150,
+    });
+    const sanitaryHydraulics = civil.sanitaryHydraulics(ctx, {
+      diameter: units.in(6),
+      slopePct: 2.08,
+      peakFlowGpm: 45,
+      material: "civil.pvc_sdr26",
+      pipeRole: "lateral",
+    });
+    const siteUtilities = civil.siteUtilities(ctx);
+    const landXmlExport = civil.exportLandXml(ctx, { linearUnit: "foot", includeSurfaces: true });
+
+    ctx.report("Civil engineering summary", {
+      proposedId,
+      padCenterElevationFt: padCenter ? Number((padCenter.elevationMm / 304.8).toFixed(2)) : null,
+      earthwork,
+      tc,
+      hgl,
+      inlet,
+      detention,
+      fireFlow,
+      utilityDemand,
+      fireHydraulics,
+      sanitaryHydraulics,
+      siteUtilities,
+      landXmlExport,
+    });
   },
 });
 ```
@@ -1783,6 +2360,404 @@ export default defineScript({
       greaseSizedUpdates: greaseSized.appliedCount,
     });
     ctx.label(`Commercial kitchen DWV + grease + indirect waste modeled and documented on sheet ${sheetNumber}`);
+  },
+});
+```
+
+## Export 3D
+
+Air handler in a room with fine GLB/OBJ exports (isolated unit + room).
+
+Run it: `npm run example -- export-3d-object`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/export-3d-object.ts`](../../packages/bim-script/examples/export-3d-object.ts).
+
+```ts
+/**
+ * Export 3D objects and models: build a detailed piece of equipment, place it
+ * in a room, and export both the isolated object (GLB + OBJ for SketchUp,
+ * Blender, Rhino, or CAD) and the full model (GLB) at fine solid detail.
+ *
+ * Run it: paste it to an assistant connected to the MutinyBIM tool server
+ * ("run this script"), or `npm run example -- export-3d-object`.
+ */
+import { defineScript, units, parts, building, equipment, documents } from "@permitzip/bim-script";
+
+const ft = units.ft;
+const inch = units.in;
+const at = (x: number, y: number) => ({ x: ft(x), y: ft(y) });
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const level = building.level(ctx, { name: "Level 1", elevation: ft(0) });
+    building.walls(ctx, {
+      level,
+      points: [at(0, 0), at(24, 0), at(24, 18), at(0, 18)],
+      closed: true,
+      thickness: inch(6),
+      height: ft(12),
+    });
+
+    // Build a detailed vertical packaged air handler with cabinet, supply collar,
+    // and top exhaust fan shroud using solid features.
+    const ahu = parts.part("Packaged Air Handler", {
+      type: "5 ton vertical",
+      category: "mechanical_equipment",
+    });
+    ahu.box({ length: inch(48), width: inch(30), height: inch(72) });
+    ahu.box(
+      { length: inch(28), width: inch(18), height: inch(10) },
+      { x: inch(0), y: inch(0), base: inch(72) },
+    );
+    ahu.cylinder(
+      { diameter: inch(16), length: inch(8), axis: "z" },
+      { x: inch(14), y: inch(0), z: inch(72) },
+    );
+    ahu.connector("top", {
+      id: "supply",
+      label: "Supply",
+      domain: "duct",
+      systemKind: "supply_air",
+      shape: "rect",
+      width: inch(24),
+      height: inch(16),
+    });
+    ctx.edit({
+      type: "save_part_types",
+      label: "Packaged air handler 5 ton",
+      types: [{ typeId: "example.ahu.5t", definition: ahu.build() }],
+    });
+
+    const unit = equipment.place(ctx, {
+      level,
+      type: "example.ahu.5t",
+      at: at(12, 9),
+      mark: "AHU-1",
+    });
+
+    // Export the isolated object centered at (0, 0, 0) in fine-detail GLB and OBJ (inches).
+    documents.exportModel(ctx, {
+      format: "glb",
+      scope: { elements: [unit.id] },
+      detail: "fine",
+      centerAtOrigin: true,
+      fileName: "AHU-1.glb",
+      label: "AHU-1 (GLB for SketchUp / Blender)",
+    });
+    documents.exportModel(ctx, {
+      format: "obj",
+      scope: { elements: [unit.id] },
+      detail: "fine",
+      centerAtOrigin: true,
+      unit: "in",
+      fileName: "AHU-1.obj",
+      label: "AHU-1 (Wavefront OBJ, inches)",
+    });
+
+    // Also export the full room + equipment scene as a single GLB.
+    documents.exportModel(ctx, {
+      format: "glb",
+      scope: "model",
+      detail: "fine",
+      fileName: "mechanical-room.glb",
+      label: "Mechanical room (GLB)",
+    });
+
+    ctx.note({
+      publicNote: "Built AHU-1 in the mechanical room and exported fine-detail GLB and OBJ files for external 3D coordination.",
+    });
+    ctx.label("Built AHU-1 and queued fine-detail GLB and OBJ exports");
+  },
+});
+```
+
+## Sheet table graphics (keynotes, schedules & legends)
+
+A mechanical sheet M-101 demonstrating unified SheetTableGraphics across Plan Reference Notes (hex key badges, column headers, groups, zebra striping), an equipment schedule, and a live model legend.
+
+Run it: `npm run example -- sheet-table-graphics`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/sheet-table-graphics.ts`](../../packages/bim-script/examples/sheet-table-graphics.ts).
+
+```ts
+/**
+ * Sheet table graphics: a single mechanical sheet combining styled Plan
+ * Reference Notes (hex key badges, column headers, box border, light header
+ * fill, zebra striping), a styled equipment schedule, and a styled live
+ * model legend using the shared `SheetTableGraphics` contract.
+ *
+ * Run it: paste it to an assistant connected to the MutinyBIM tool server
+ * ("run this script"), or `npm run example -- sheet-table-graphics`.
+ */
+import { defineScript, units, building, equipment, routes, documents } from "@permitzip/bim-script";
+
+const ft = units.ft;
+const mm = units.mm;
+const at = (x: number, y: number) => ({ x: ft(x), y: ft(y) });
+
+export default defineScript({
+  kind: "route",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const level = building.level(ctx, { name: "Level 1", elevation: ft(0) });
+
+    // Simple 36 ft x 24 ft studio suite
+    building.walls(ctx, {
+      level,
+      points: [at(0, 0), at(36, 0), at(36, 24), at(0, 24)],
+      closed: true,
+      thickness: units.in(8),
+      height: ft(12),
+    });
+    building.spaceInWalls(ctx, { level, inside: at(18, 12), number: "101", name: "Studio" });
+
+    // Equipment, air terminals, and a main supply duct so plan, schedule, keynotes, and legend all populate live
+    const rtu = equipment.place(ctx, { level, type: "builtin:rtu-5-ton@1", at: at(6, 12), height: ft(0), mark: "RTU-1" });
+    const sd1 = equipment.place(ctx, { level, type: "builtin:supply-diffuser-24@1", at: at(16, 12), height: ft(9), mark: "SD-1" });
+    const sd2 = equipment.place(ctx, { level, type: "builtin:supply-diffuser-24@1", at: at(28, 12), height: ft(9), mark: "SD-2" });
+    routes.along(ctx, {
+      level,
+      domain: "duct",
+      size: routes.rect(units.in(18), units.in(10)),
+      system: { id: "sa-1", kind: "supply_air", name: "Supply Air" },
+      height: ft(10),
+      points: [at(10, 12), at(28, 12)],
+    });
+
+    const plan = documents.planView(ctx, {
+      level,
+      name: "Level 1 - Mechanical Plan",
+      scale: 48,
+      cutHeight: ft(11),
+      discipline: "mechanical",
+    });
+
+    // Assign plan reference note keys and place keynote callout tags
+    documents.keynoteTag(ctx, { view: plan, element: rtu.id, key: "M1", at: at(6, 18) });
+    documents.keynoteTag(ctx, { view: plan, element: sd1.id, key: "M2", at: at(16, 18) });
+    documents.keynote(ctx, [sd2.id], "M2");
+
+    const sheet = documents.sheet(ctx, {
+      number: "M-101",
+      name: "Mechanical Plan & Styled Tables",
+      discipline: "mechanical",
+    });
+    documents.place(ctx, sheet, plan, { x: mm(230), y: mm(190) });
+
+    // 1. Styled Plan Reference Notes with hex badges, column headers, light header tint, and zebra striping
+    documents.keynoteList(
+      ctx,
+      sheet,
+      { x: mm(45), y: mm(360) },
+      {
+        title: "PLAN REFERENCE NOTES (KEYNOTES)",
+        keyBadge: "hex",
+        showGroups: true,
+        showColumnHeaders: true,
+        graphics: {
+          border: "box",
+          rowDivider: "hairline",
+          columnDivider: "hairline",
+          headerFill: "light",
+          zebraStripe: true,
+          titleAlign: "left",
+          maxWidthMm: 165,
+        },
+        keynotes: [
+          {
+            key: "M1",
+            text: "Mount packaged unit on 14 in. insulated roof curb; coordinate structural framing and condensate trap.",
+            group: "Equipment",
+          },
+          {
+            key: "M2",
+            text: "Provide manual balancing damper at branch takeoff; balance supply diffuser to scheduled CFM.",
+            group: "Air Distribution",
+          },
+        ],
+      },
+    );
+
+    // 2. Styled Equipment Schedule using the same shared SheetTableGraphics contract
+    const equipmentSchedule = documents.schedule(ctx, {
+      name: "Mechanical Equipment Schedule",
+      category: "mechanical_equipment",
+      columns: ["mark", "type_name", "level"],
+      graphics: {
+        border: "box",
+        headerFill: "light",
+        zebraStripe: true,
+        titleAlign: "left",
+      },
+    });
+    documents.place(ctx, sheet, equipmentSchedule, { x: mm(560), y: mm(150) });
+
+    // 3. Styled Live Model Legend using the same shared SheetTableGraphics contract
+    documents.placeLegend(
+      ctx,
+      sheet,
+      { x: mm(420), y: mm(360) },
+      {
+        discipline: "mechanical",
+        title: "MECHANICAL LEGEND",
+        graphics: {
+          border: "box",
+          rowDivider: "hairline",
+          headerFill: "light",
+        },
+      },
+    );
+
+    ctx.label("M-101 with styled hex-badge keynotes, zebra-striped equipment schedule, and live legend");
+  },
+});
+```
+
+## Wall-to-roof junctions
+
+Demonstrates detecting an uncovered roof span on an explicitly roof-bound wall with checks.clashReport({ types: ["junctions"] }), then repairing and verifying 0 findings.
+
+Run it: `npm run example -- wall-junctions`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/wall-junctions.ts`](../../packages/bim-script/examples/wall-junctions.ts).
+
+```ts
+/**
+ * Demonstrates explicit wall-to-roof junction checks:
+ * 1. Builds a 20 ft wall explicitly bound to a roof that stops 8 ft short in plan.
+ * 2. Runs `checks.clashReport(ctx, { ids: [wallId], types: ["junctions"], detail: "full" })`
+ *    and reports the uncovered 8'-0" span.
+ * 3. Extends the roof footprint to cover the full wall and re-checks to confirm 0 findings.
+ *
+ * Run locally with `npm run example -- wall-junctions`.
+ */
+import { building, checks, defineScript, units } from "@permitzip/bim-script";
+
+const { ft } = units;
+const ftMm = (n: number) => n * 304.8;
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["wall", "architecture.roof"] },
+  parameters: {},
+  run(ctx) {
+    const l1 = ctx.model.levels()[0]?.id ?? building.level(ctx, { id: "L1", name: "Level 1", elevation: ft(0) });
+    const l2 =
+      ctx.model.levels().find((l) => l.kind === "level" && l.name === "Level 2")?.id ??
+      building.level(ctx, { id: "L2", name: "Level 2", elevation: ft(12) });
+
+    // 1. Place a roof that stops 8 ft short of the wall's west end, and bind the wall's top to it.
+    const roofId = "roof-1";
+    const wallId = "wall-1";
+    ctx.edit({
+      type: "create_element",
+      kind: "architecture.roof",
+      elementId: roofId,
+      levelId: l2,
+      placement: {
+        kind: "area",
+        outline: [
+          { x: ftMm(8), y: ftMm(-2) },
+          { x: ftMm(22), y: ftMm(-2) },
+          { x: ftMm(22), y: ftMm(4) },
+          { x: ftMm(8), y: ftMm(4) },
+        ],
+      },
+      size: { thicknessMm: 254 },
+      values: { "architecture.roof_form": "flat" },
+    });
+    ctx.edit({
+      type: "create_element",
+      kind: "wall",
+      elementId: wallId,
+      levelId: l1,
+      placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: ftMm(20), y: 0 } },
+      size: { thicknessMm: 203.2 },
+      topSurface: { to: "roof", elementId: roofId },
+    });
+
+    // 2. Check bound wall-to-roof junctions: reports the 8'-0" uncovered span.
+    const before = checks.clashReport(ctx, { ids: [wallId], types: ["junctions"], detail: "full" });
+    ctx.report("Before roof extension", before);
+
+    // 3. Place a full-coverage roof, rebind the wall top to it, remove the short roof, and re-check (0 findings).
+    const fullRoofId = "roof-full";
+    ctx.edit({
+      type: "create_element",
+      kind: "architecture.roof",
+      elementId: fullRoofId,
+      levelId: l2,
+      placement: {
+        kind: "area",
+        outline: [
+          { x: ftMm(-2), y: ftMm(-2) },
+          { x: ftMm(22), y: ftMm(-2) },
+          { x: ftMm(22), y: ftMm(4) },
+          { x: ftMm(-2), y: ftMm(4) },
+        ],
+      },
+      size: { thicknessMm: 254 },
+      values: { "architecture.roof_form": "flat" },
+    });
+    ctx.edit({
+      type: "set_element_placement",
+      elementId: wallId,
+      placement: {
+        kind: "line",
+        levelId: l1,
+        start: { x: 0, y: 0 },
+        end: { x: ftMm(20), y: 0 },
+        startOffsetMm: 0,
+        endOffsetMm: 0,
+        lateral: "center",
+        vertical: "bottom",
+        topSurface: { to: "roof", elementId: fullRoofId },
+      },
+    });
+    ctx.edit({ type: "delete_elements", ids: [roofId], policy: "disconnect" });
+
+    const after = checks.clashReport(ctx, { ids: [wallId], types: ["junctions"], detail: "full" });
+    ctx.report("After roof extension", after);
+    ctx.label("Wall-to-roof junction check and repair");
+  },
+});
+```
+
+## Exact drawing and worksheet evidence
+
+Two distinct readings pinned to a synthetic PDF page region and worksheet cell. A separate OCR draft remains in the Storybook review queue.
+
+Run it: `npm run example -- drawing-evidence`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/drawing-evidence.ts`](../../packages/bim-script/examples/drawing-evidence.ts).
+
+```ts
+/** Pin competing synthetic measurements without letting the proposed OCR become a decision. */
+import { defineScript } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  parameters: {},
+  reads: { kinds: ["determination"] },
+  run(ctx) {
+    // Both originals are in packages/bim-script/examples/fixtures. A real host
+    // resolves these project asset ids and checks bytes before opening a locator.
+    const sheet = { assetRef: "g19-synthetic-drawing.pdf", digest: "sha256:3aa0540e0bc814c2abc5cba1f3f72d05ce1331b209602f7cffd44862d17d3b35" } as const;
+    const page = { kind: "pdf_page", page: 2, region: { left: 0.1, top: 0.2, right: 0.7, bottom: 0.32 } } as const;
+    const common = { subject: { kind: "model" }, key: "demo.evidence_clearance", unit: "mm", decidedBy: "Synthetic reviewer" } as const;
+    ctx.decisions.record({ ...common, title: "Synthetic clearance from drawing", value: 950,
+      reasoning: "Read the dimension directly on the synthetic drawing and kept the conflicting cell separately.",
+      inputs: [
+        { key: "drawing.clearance", value: 950, unit: "mm", evidence: { ...sheet, reading: "direct", locator: page } },
+        { key: "schedule.clearance", value: 900, unit: "mm", evidence: {
+          assetRef: "g19-synthetic-clearances.csv", digest: "sha256:939dc5645ced5464625ae4c908b63f5ad0a09ba10953936da8b324b1127f6c92",
+          reading: "direct", locator: { kind: "worksheet_cells", sheet: "Clearances", range: "B2" },
+        } },
+      ],
+    });
+    ctx.decisions.record({ ...common, title: "Synthetic OCR reading to check", value: 905, status: "draft",
+      reasoning: "The proposed scan reading has not been checked against the original.",
+      inputs: [{ key: "scan.clearance", value: 905, unit: "mm", evidence: { ...sheet, reading: "ocr_pending", locator: page } }],
+    });
+    ctx.report("Exact drawing and cell evidence", ctx.decisions.storybook({ key: common.key, includeEvidence: true, limit: 6 }).entries);
+    ctx.report("OCR awaiting review", ctx.decisions.storybook({ key: common.key, pendingEvidenceOnly: true, limit: 6 }).entries);
+    ctx.label("Pin synthetic drawing evidence and queue the unchecked OCR reading");
   },
 });
 ```

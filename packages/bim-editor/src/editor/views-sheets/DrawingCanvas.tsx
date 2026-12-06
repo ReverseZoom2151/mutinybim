@@ -5,10 +5,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { SheetTitle } from '../../contracts/building-model/sheet-title'
 import { toast } from 'sonner'
 import { escapeLeavesField, leftFieldHint } from '../escape-step'
-import { ChevronDown, Eye, EyeOff, KeyRound, Circle, Cloud, Minus, MousePointer2, MoveHorizontal, PaintBucket, PenTool, Printer, Puzzle, Rainbow, Repeat, Spline, Square, SquareDashed, Tag, Trash2, Type, Hexagon, Waves, Waypoints, ZoomIn, ZoomOut } from 'lucide-react'
-import { DEFAULT_ANNOTATION_CROP_OFFSET_MM, DEFAULT_HIGHLIGHTER_OPACITY, DEFAULT_MARKER_OPACITY, DEFAULT_NOTE_SIZE_MM, ELEV_RADIUS_MM, HEAD_RADIUS_MM, NORTH_ARROW_RADIUS_MM, boxToPaper, paperToBox, LEADER_ARROWS, NOTE_LIMITS, STANDARD_SCALES, calloutBoundaryPolygon, calloutHead, calloutLeaderAnchor, calloutSyncCommands, canonicalJson, dimensionPoints, drawDimension, elementsOfKind, elevationMarkCenter, enlargedPlanCommands, gridBubbleEndpoints, layoutDraft, leaderPrimitives, leaderStart, noteAutoShoulderPaper, noteContentFingerprint, noteLabel, noteLeadersAfterMove, noteText, normalizeParagraphs, paragraphsForCommand, polygonBounds, referencingSheet, resolveNote, sectionMarkEndpoints,  tagLines,
+import { ChevronDown, Eye, EyeOff, KeyRound, Circle, Cloud, Minus, MousePointer2, MoveHorizontal, PaintBucket, PenTool, Printer, Puzzle, Rainbow, Repeat, Spline, Square, SquareDashed, TableProperties, Tag, Trash2, Type, Hexagon, Waves, Waypoints, ZoomIn, ZoomOut } from 'lucide-react'
+import { DEFAULT_ANNOTATION_CROP_OFFSET_MM, DEFAULT_HIGHLIGHTER_OPACITY, DEFAULT_MARKER_OPACITY, DEFAULT_NOTE_SIZE_MM, ELEV_RADIUS_MM, HEAD_RADIUS_MM, NORTH_ARROW_RADIUS_MM, boxToPaper, paperToBox, LEADER_ARROWS, NOTE_LIMITS, STANDARD_SCALES, calloutBoundaryPolygon, calloutHead, calloutLeaderAnchor, calloutSyncCommands, canonicalJson, dimensionPoints, drawDimension, elementsOfKind, elevationMarkCenter, enlargedPlanCommands, gridBubbleEndpoints, layoutDraft, leaderPrimitives, leaderStart, noteAutoShoulderPaper, noteContentFingerprint, noteLabel, noteLeadersAfterMove, noteText, normalizeParagraphs, paragraphsForCommand, polygonBounds, referencingSheet, resolveBlockTableScheduleView, resolveNote, sectionMarkEndpoints,  tagLines,
   tagLinkedDetail,
-  formatSeeDetailRef, textBlockToSvg, viewportHasTitle, viewportNorthArrow, viewportTitleLayout, viewportTitleShows, cropForWindow, detailItemBounds, documentIndex, frameForViewport, modelToPaper, organizationOf, paperWorkingAngleDeg, paperToModel, planReferenceViews, rectangleLines, sceneToSvg, scaleLabel, sheetViewports, viewCrop, viewOnPaper, viewportOnPaper, LOAD_SUMMARY_TEMPLATE, asElementId, blockFieldChoices, fieldBlockTemplateProblem, renderFieldBlock, type AutoPartMarkHit, type FieldBlockSpec, type DrawingItem, type DrawingShape, type ModelState, type NoteLeader, type NoteParagraph, type Primitive, type TextBlock, type Rect, type Vec2, type ViewElement, type ViewProps, type ViewFrame, type Viewport, type ViewportTitle, type ViewBackgrounds, type ElementId, type TagSpec, scheduleViewColumns } from '@permitzip/bim-kernel'
+  formatSeeDetailRef, textBlockToSvg, viewportHasTitle, viewportNorthArrow, viewportTitleLayout, viewportTitleShows, cropForWindow, detailItemBounds, documentIndex, frameForViewport, modelToPaper, organizationOf, paperDeltaToModel, paperWorkingAngleDeg, paperToModel, planReferenceViews, rectangleLines, sceneToSvg, scaleLabel, sheetViewports, viewCrop, viewOnPaper, viewportOnPaper, LOAD_SUMMARY_TEMPLATE, asElementId, blockFieldChoices, cleanSheetTableGraphics, fieldBlockTemplateProblem, renderFieldBlock, type AutoPartMarkHit, type FieldBlockSpec, type DrawingItem, type DrawingShape, type ModelState, type NoteLeader, type NoteParagraph, type Primitive, type RunPoint, type TextBlock, type Rect, type Vec2, type ViewElement, type ViewOnPaper, type ViewProps, type ViewFrame, type Viewport, type ViewportTitle, type ViewBackgrounds, type ElementId, type TagSpec, scheduleViewColumns } from '@permitzip/bim-kernel'
 import { distributionEquipment } from '@permitzip/bim-pack-electrical'
 import type { Presence } from '@permitzip/bim-sync'
 import { NOTE_LOCK_REFRESH_MS, PresenceClock, editingNoteActivity, lockMessage, noteLocks, type NoteLock } from '@permitzip/bim-sync/note-locks'
@@ -36,6 +36,8 @@ import { PROPERTIES_DEFAULT_WIDTH_PX, PROPERTIES_SURFACE, ResizableSideRail } fr
 import { KeynotePicker } from './KeynotePicker'
 import { cleanKey, keynoteCommand } from './keynotes'
 import { useDrawnScene, type DrawingTarget } from './use-drawn-scene'
+import type { ScalarHeatmapOverlay } from '@permitzip/bim-viewer-3d'
+import { PlanScalarHeatmapLayer } from './PlanScalarHeatmapLayer'
 import type { ModelEditBridge } from '../view-input/bridge'
 import { ModelDrawingLayer } from '../view-input/ModelDrawingLayer'
 import { LevelLinesLayer } from '../view-input/LevelLinesLayer'
@@ -83,6 +85,7 @@ import { ToolHintBar } from '../ToolHintBar'
 import { CLOSES_AT_ONCE } from '../menu-close'
 import { CreateSimilarChord } from '../create-similar'
 import { ScheduleColumnGrips } from './ScheduleColumnGrips'
+import { SheetTableGraphicsSection } from './SheetTableGraphicsSection'
 import { doubleClickOpensView } from './placed-view-actions'
 import { keyTakenByModelTool, planPointerFor, type PlanPointer } from '../view-input/plan-pointer'
 import { annotationGrips, calloutBoundaryAfterGrip, gripCommand, type Grip } from './draft/grips'
@@ -91,6 +94,7 @@ import { MarkupBar } from './MarkupBar'
 import { MarkupProperties } from './MarkupProperties'
 import { RedlineGeometry } from './RedlineGeometry'
 import { useRedlineReview } from './use-redline-review'
+import { redlineReviewRequest, type RedlineReviewRequest } from './redline-review'
 import type { BranchChannel } from '../branches/useBranches'
 import { DEFAULT_MARKUP_BRUSH, SHEET_MARKUP_SHORTCUT, applyMarkupShortcut, hitTestMarkupStroke, recognizeSmartShape, simplifyMarkupStroke, type MarkupBrushState } from './markup-tools'
 import { printSheetPdf } from './print-sheet'
@@ -178,6 +182,7 @@ interface Props {
   readonly model: ModelState
   /** Existing history channel, for named targets of this sheet's accepted redline. */
   readonly historyChannel?: BranchChannel | null
+  readonly onCompareRedline3D?: (request: RedlineReviewRequest) => void
   /** Title-block fallbacks: the project's name and number and the firm. */
   readonly sheetTitle: SheetTitle
   readonly canEdit: boolean
@@ -239,6 +244,31 @@ interface Props {
   readonly onAddView?: () => void
   /** A floor or ceiling plan opened on the sheet: screen ↔ plan points through the paper, so plan tools draw in it (null: none open). */
   readonly onPlanPointer?: (pointer: PlanPointer | null) => void
+  /** Suppress the default bottom hint bar when the host surface is already displaying a transient hint/warning at bottom-3. */
+  readonly suppressHint?: boolean
+  /** Active trade-agnostic scalar heatmap overlay (space density, pressurization, velocity, critical path, or illuminance) projected onto 2D plan views. */
+  readonly scalarHeatmap?: ScalarHeatmapOverlay | null
+}
+
+type ModelNudgeKey = 'ArrowUp' | 'ArrowDown' | 'ArrowLeft' | 'ArrowRight' | 'PageUp' | 'PageDown'
+
+function isModelNudgeKey(key: string): key is ModelNudgeKey {
+  return key === 'ArrowUp' || key === 'ArrowDown' || key === 'ArrowLeft' || key === 'ArrowRight' || key === 'PageUp' || key === 'PageDown'
+}
+
+/** Unit 3D model direction for an arrow / PageUp / PageDown nudge on a 2D drawing view (respecting working_angle and section/elevation projection). */
+export function drawingModelNudgeAxis(view: ViewOnPaper, key: ModelNudgeKey): RunPoint {
+  if (key === 'PageUp') return { x: 0, y: 0, z: 1 }
+  if (key === 'PageDown') return { x: 0, y: 0, z: -1 }
+  const paperStep: Vec2 =
+    key === 'ArrowRight' ? { x: 1, y: 0 }
+    : key === 'ArrowLeft' ? { x: -1, y: 0 }
+    : key === 'ArrowDown' ? { x: 0, y: 1 }
+    : { x: 0, y: -1 }
+  const d = paperDeltaToModel(view, { x: 0, y: 0 }, paperStep)
+  if (!d) return { x: paperStep.x, y: -paperStep.y, z: 0 }
+  const len = Math.hypot(d.x, d.y, d.z)
+  return len > 1e-6 ? { x: d.x / len, y: d.y / len, z: d.z / len } : { x: paperStep.x, y: -paperStep.y, z: 0 }
 }
 
 /** Detailing: drawn the same on a sheet, in a detail view and over a plan or section. */
@@ -315,7 +345,7 @@ interface PlacedFrame {
 }
 
 /** Sheet editor and detail-view drafting canvas: the printed drawing underneath, interaction on top. */
-export function DrawingCanvas({ target, model, historyChannel = null, sheetTitle, canEdit, blockedReason, submit, onOpenView, onOpenSheet, onEditSheet, viewProperties, propertiesShortcut, tool: controlledTool, onToolChange, onToolsAvailable, backgrounds, printedPreview = false, people, selfActorId, onActivity, draft: sharedDraft, modelEdit, onActiveViewChange, onOpenTagStyles, viewportProperties, sheetImages = null, focusItem = null, placing = null, onPlaced, onPlacingCancel, spaces = null, ceilings = null, questions = null, blockFreshness, onCreateSimilar, onAutoMarkTagSimilarChange, onAddView, onPlanPointer }: Props) {
+export function DrawingCanvas({ target, model, historyChannel = null, onCompareRedline3D, sheetTitle, canEdit, blockedReason, submit, onOpenView, onOpenSheet, onEditSheet, viewProperties, propertiesShortcut, tool: controlledTool, onToolChange, onToolsAvailable, backgrounds, printedPreview = false, people, selfActorId, onActivity, draft: sharedDraft, modelEdit, onActiveViewChange, onOpenTagStyles, viewportProperties, sheetImages = null, focusItem = null, placing = null, onPlaced, onPlacingCancel, spaces = null, ceilings = null, questions = null, blockFreshness, onCreateSimilar, onAutoMarkTagSimilarChange, onAddView, onPlanPointer, suppressHint = false, scalarHeatmap = null }: Props) {
   const overlayRef = useRef<SVGSVGElement | null>(null)
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const paperRef = useRef<HTMLDivElement | null>(null)
@@ -1173,6 +1203,28 @@ export function DrawingCanvas({ target, model, historyChannel = null, sheetTitle
         else send({ type: 'batch_documents', label: `Nudge ${edits.commands.length} items`, commands: edits.commands }, 'nudge them')
         return
       }
+      if (
+        plainKey &&
+        !e.defaultPrevented &&
+        tool === 'select' &&
+        modelEdit &&
+        modelEdit.tool === 'select' &&
+        modelEdit.selectedIds.length > 0 &&
+        modelView &&
+        (!selection || selection.kind === 'viewport') &&
+        isModelNudgeKey(e.key)
+      ) {
+        e.preventDefault()
+        if (!canEdit) {
+          toast.error(blockedReason)
+          return
+        }
+        if (modelEdit.nudge) {
+          const axis = drawingModelNudgeAxis(modelView, e.key)
+          modelEdit.hint(modelEdit.nudge(modelEdit.selectedIds, e.key, e.shiftKey, axis))
+        }
+        return
+      }
       if (e.key === 'Escape' && draftInput.cancel()) return
       if (e.key === 'F8') {
         e.preventDefault()
@@ -1195,6 +1247,7 @@ export function DrawingCanvas({ target, model, historyChannel = null, sheetTitle
         }
         if (drag) setDrag(null)
         else if (tool !== 'select') setTool('select')
+        else if (modelEdit?.cancelNudge?.()) modelEdit.hint('Nudge cancelled; back where it was.')
         else if (modelEdit && modelEdit.selectedIds.length > 0) modelEdit.select(null)
         else if (selection && selection.kind !== 'viewport') {
           setSelection(null)
@@ -1375,7 +1428,7 @@ export function DrawingCanvas({ target, model, historyChannel = null, sheetTitle
     if (tool === 'tag') {
       const hit = annotatedView ? tagTargetAt(model, annotatedView, toPaperPoint, at, TAG_REACH_MM / Math.max(zoom, 0.25), { tagLike }) : null
       if (!annotatedView || !hit) {
-        toast(tagLike ? 'Hover over a matching pipe, riser, duct, conduit, or part to tag it.' : 'Hover over a pipe, riser, duct, conduit, or part to tag it, or inside a room/space.')
+        toast(tagLike ? 'Hover over a matching pipe, duct, conduit, or piece of equipment to tag it.' : 'Hover over a pipe, duct, conduit, or piece of equipment to tag it, or inside a room.')
         return
       }
       // The head goes where you clicked; a leader when that's away from the element. A room or space tag sits where you clicked inside it.
@@ -1902,7 +1955,10 @@ export function DrawingCanvas({ target, model, historyChannel = null, sheetTitle
   const selectedViewport = selection?.kind === 'viewport' ? placed.find((v) => v.viewport.id === selection.id) ?? null : null
   const selectedItem = selection?.kind === 'item' ? items.find((i) => i.id === selection.id) ?? null : null
   const selectedMarkup = selection?.kind === 'item' ? sheetMarkups.find((m) => m.id === selection.id) ?? null : null
-  const reviewedLines = useRedlineReview(model, target.kind === 'sheet' ? target.sheetId : null, !active && selectedMarkup && visibleSheetMarkups.includes(selectedMarkup) && alsoPicked.length === 0 ? selectedMarkup : null, historyChannel)
+  const reviewMarkup = !active && selectedMarkup && visibleSheetMarkups.includes(selectedMarkup) && alsoPicked.length === 0 ? selectedMarkup : null
+  const reviewSheetId = target.kind === 'sheet' ? target.sheetId : null
+  const reviewedLines = useRedlineReview(model, reviewSheetId, reviewMarkup, historyChannel)
+  const review3D = reviewSheetId && reviewMarkup ? redlineReviewRequest(model, reviewSheetId, reviewMarkup) : null
   const selectedLock = selectedItem ? (locks.get(selectedItem.id) ?? null) : null
 
   /** The open, resizing, or dragging note, laid out from the live position/box by the same engine that prints it. */
@@ -2129,6 +2185,11 @@ export function DrawingCanvas({ target, model, historyChannel = null, sheetTitle
       onSelect={(e) => {
         if (tool !== 'select' || e.button !== 0) return
         e.stopPropagation()
+        // Handle double-click directly on pointerdown before startDrag calls root.setPointerCapture(), which retargets dblclick to the parent <svg>.
+        if (e.detail >= 2 && !e.shiftKey) {
+          openPlaced(entry.viewport.id)
+          return
+        }
         if (e.shiftKey && selection?.kind === 'viewport') {
           if (entry.viewport.id === selection.id) {
             if (alsoViewports.length > 0) {
@@ -2338,6 +2399,12 @@ export function DrawingCanvas({ target, model, historyChannel = null, sheetTitle
               onChange={setMarkupBrush}
               onDone={() => setTool('select')}
               openCount={openMarkupCount}
+              totalCount={sheetMarkups.length}
+              canEdit={canEdit}
+              onClearAll={() => {
+                send({ type: 'clear_sheet_markups', sheetId: target.sheetId }, 'clear all sheet markups')
+                setSelection(null)
+              }}
             />
           ) : (
             <DraftOptionsBar
@@ -2470,6 +2537,19 @@ export function DrawingCanvas({ target, model, historyChannel = null, sheetTitle
               aria-label={active ? `Editing ${active.view.name} on the sheet` : target.kind === 'sheet' ? 'Sheet. Drop views here.' : 'Detail view drawing area'}
             >
               <RedlineGeometry lines={reviewedLines} paper={paper} />
+              {scalarHeatmap && (
+                <PlanScalarHeatmapLayer
+                  model={model}
+                  overlay={scalarHeatmap}
+                  viewports={
+                    target.kind === 'sheet'
+                      ? placed.map((entry) => ({ view: entry.view, frame: entry.frame }))
+                      : modelView
+                        ? [{ view: modelView.view, frame: modelView.frame }]
+                        : []
+                  }
+                />
+              )}
               {placed.filter((entry) => entry.viewport.id !== active?.viewport.id).map(renderFrame)}
               {active && (
                 <path
@@ -2838,6 +2918,15 @@ export function DrawingCanvas({ target, model, historyChannel = null, sheetTitle
                           }}
                           onPointerDown={(e) => {
                             if (tool !== 'select' || draftInput.active || e.button !== 0) return
+                            // Handle double-click before pressItem -> startDrag captures the pointer on the parent <svg> (which swallows child dblclick).
+                            if (e.detail >= 2 && !e.shiftKey && item.shape === 'field_block' && item.block?.table) {
+                              const linked = resolveBlockTableScheduleView(model, item.block.table.kind)
+                              if (linked) {
+                                e.stopPropagation()
+                                onOpenView(linked.viewId)
+                                return
+                              }
+                            }
                             if (e.shiftKey && selection?.kind === 'item') {
                               e.stopPropagation()
                               // Shift+click adds to (or takes from) the pick for modify operations.
@@ -2848,7 +2937,16 @@ export function DrawingCanvas({ target, model, historyChannel = null, sheetTitle
                             pressItem(e, item.id)
                           }}
                           onDoubleClick={(e) => {
-                            if (tool !== 'select' || !item.tag?.showDetailRef) return
+                            if (tool !== 'select') return
+                            if (item.shape === 'field_block' && item.block?.table) {
+                              const linked = resolveBlockTableScheduleView(model, item.block.table.kind)
+                              if (linked) {
+                                e.stopPropagation()
+                                onOpenView(linked.viewId)
+                                return
+                              }
+                            }
+                            if (!item.tag?.showDetailRef) return
                             const ref = tagLinkedDetail(model, item.tag)
                             if (!ref) return
                             e.stopPropagation()
@@ -2859,7 +2957,11 @@ export function DrawingCanvas({ target, model, historyChannel = null, sheetTitle
                             {item.shape === 'text'
                               ? item.text
                               : item.shape === 'field_block'
-                                ? (item.block?.title ?? 'Live block')
+                                ? (() => {
+                                    const title = item.block?.title ?? 'Live block'
+                                    const linked = item.block?.table ? resolveBlockTableScheduleView(model, item.block.table.kind) : null
+                                    return linked ? `${title} — Double-click to open ${linked.name} (spreadsheet)` : title
+                                  })()
                                 : item.tag
                                   ? (() => {
                                       const detailRef = item.tag.showDetailRef ? tagLinkedDetail(model, item.tag) : null
@@ -3443,7 +3545,7 @@ export function DrawingCanvas({ target, model, historyChannel = null, sheetTitle
         </div>
         </div>
         {tool === 'keynote' ? <KeynotePicker value={keynoteKey} onChange={setKeynoteKey} /> : null}
-        {toolHint && <ToolHintBar text={toolHint} testId="drawing-tool-hint" />}
+        {toolHint && !suppressHint && <ToolHintBar text={toolHint} testId="drawing-tool-hint" />}
         {calloutDraft && (
           <CalloutViewDialog
             model={model}
@@ -3513,12 +3615,17 @@ export function DrawingCanvas({ target, model, historyChannel = null, sheetTitle
               if (send({ type: 'remove_viewport', viewportId: selectedViewport.viewport.id }, 'take the view off the sheet')) setSelection(null)
             }}
           />
-          {viewportProperties?.(selectedViewport.view.id)}
+          {viewportProperties ? (
+            viewportProperties(selectedViewport.view.id)
+          ) : selectedViewport.view.viewType === 'schedule' ? (
+            <ScheduleViewportGraphics view={selectedViewport.view} canEdit={canEdit} send={send} />
+          ) : null}
           </>
         ) : selectedMarkup && alsoPicked.length === 0 ? (
           <MarkupProperties
             item={selectedMarkup}
             geometry={{ before: reviewedLines.before.length > 0, after: reviewedLines.after.length > 0 }}
+            onCompare3D={review3D && onCompareRedline3D ? () => onCompareRedline3D(review3D) : undefined}
             canEdit={canEdit}
             blockedReason={blockedReason}
             onUpdate={(patch) =>
@@ -3553,6 +3660,7 @@ export function DrawingCanvas({ target, model, historyChannel = null, sheetTitle
             blockedReason={blockedReason}
             send={send}
             freshness={blockFreshness?.(selectedItem.id)}
+            onOpenView={onOpenView}
             onDelete={() => {
               if (send({ type: 'delete_drawing_item', itemId: selectedItem.id }, 'remove from the sheet')) setSelection(null)
             }}
@@ -3864,8 +3972,8 @@ function DrawPreview({ drag }: { drag: Extract<Drag, { kind: 'draw' }> }) {
   return <rect x={Math.min(a.x, b.x)} y={Math.min(a.y, b.y)} width={Math.abs(b.x - a.x)} height={Math.abs(b.y - a.y)} fill="none" stroke={PRIMARY} strokeWidth={0.5} strokeDasharray={drag.shape === 'cloud' || drag.shape === 'callout' ? '1.5 1' : undefined} pointerEvents="none" />
 }
 
-/** A live block on the sheet (load summary): what it reads, its title and its {field} text, with today's print as the preview. */
-function FieldBlockPanel({ item, block, model, canEdit, blockedReason, send, freshness, onDelete }: { item: DrawingItem; block: FieldBlockSpec; model: ModelState; canEdit: boolean; blockedReason: string; send: (command: Parameters<SubmitCommand>[0], label: string) => boolean; freshness: React.ReactNode; onDelete: () => void }) {
+/** A live block on the sheet (load summary or live schedule table): what it reads, its title and its {field} text, with today's print as the preview. */
+function FieldBlockPanel({ item, block, model, canEdit, blockedReason, send, freshness, onOpenView, onDelete }: { item: DrawingItem; block: FieldBlockSpec; model: ModelState; canEdit: boolean; blockedReason: string; send: (command: Parameters<SubmitCommand>[0], label: string) => boolean; freshness: React.ReactNode; onOpenView: (viewId: string) => void; onDelete: () => void }) {
   const subjects = useMemo(() => distributionEquipment(model.elements).map((p) => ({ id: p.id, label: p.name })), [model])
   const fieldsFor = useCallback((subjectId: string | null) => blockFieldChoices(model, subjectId ? asElementId(subjectId) : undefined), [model])
   const preview = useCallback(
@@ -3894,15 +4002,95 @@ function FieldBlockPanel({ item, block, model, canEdit, blockedReason, send, fre
             label,
           )
         }
+        onEditGraphics={(next, label) =>
+          send({ type: 'edit_field_block', itemId: item.id, graphics: next ?? null }, label)
+        }
         onDelete={onDelete}
       />
+    )
+  }
+  if (block.table?.kind === 'keynotes') {
+    const kn = block.table
+    const rendered = renderFieldBlock(model, block)
+    const effectiveGraphics = cleanSheetTableGraphics({ ...(block.graphics ?? {}), ...(kn.graphics ?? {}) })
+    const updateKeynotes = (
+      patch: Partial<Pick<typeof kn, 'keyBadge' | 'showGroups' | 'showColumnHeaders' | 'graphics'>>,
+      label: string,
+    ) => {
+      const merged = { ...kn, ...patch }
+      const cleanedGraphics = cleanSheetTableGraphics(merged.graphics)
+      const next = {
+        kind: 'keynotes' as const,
+        sheetId: merged.sheetId,
+        table: {
+          id: merged.table.id,
+          revision: merged.table.revision,
+          name: merged.table.name,
+          keynotes: merged.table.keynotes.map((row) => ({
+            key: row.key,
+            text: row.text,
+            ...(row.group !== undefined ? { group: row.group } : {}),
+          })),
+        },
+        ...(merged.keyBadge !== undefined ? { keyBadge: merged.keyBadge } : {}),
+        ...(merged.showGroups !== undefined ? { showGroups: merged.showGroups } : {}),
+        ...(merged.showColumnHeaders !== undefined ? { showColumnHeaders: merged.showColumnHeaders } : {}),
+        ...(cleanedGraphics ? { graphics: cleanedGraphics } : {}),
+      }
+      send(
+        'graphics' in patch
+          ? { type: 'edit_field_block', itemId: item.id, table: next, graphics: cleanedGraphics ?? null }
+          : { type: 'edit_field_block', itemId: item.id, table: next },
+        label,
+      )
+    }
+    return (
+      <div className="flex flex-col gap-3" data-testid="keynotes-block-properties">
+        <div className="flex flex-col gap-0.5">
+          <span className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Keynote List</span>
+          <span className="truncate text-sm font-medium">{block.title ?? kn.table.name}</span>
+        </div>
+        {freshness}
+        <SheetTableGraphicsSection
+          graphics={effectiveGraphics}
+          canEdit={canEdit}
+          showColumns
+          defaults={{
+            border: 'box',
+            rowDivider: 'hairline',
+            columnDivider: 'hairline',
+            headerFill: 'light',
+            zebraStripe: false,
+            titleAlign: 'left',
+            columns: 1,
+            textSizeMm: 2.0,
+            cellPaddingMm: 1.8,
+          }}
+          onChange={(next, label) => updateKeynotes({ graphics: next }, label)}
+          keynoteOptions={{
+            keyBadge: kn.keyBadge,
+            showGroups: kn.showGroups,
+            showColumnHeaders: kn.showColumnHeaders,
+            onChange: (patch, label) => updateKeynotes(patch, label),
+          }}
+        />
+        <pre className="max-h-40 overflow-auto rounded border bg-muted/40 p-2 font-mono text-[11px] whitespace-pre-wrap">
+          {rendered.text}
+        </pre>
+        <Button variant="outline" size="sm" disabled={!canEdit} title={canEdit ? undefined : blockedReason} onClick={onDelete}>
+          <Trash2 data-icon="inline-start" />
+          Remove from sheet
+        </Button>
+      </div>
     )
   }
   if (block.table?.kind === 'legend') {
     const leg = block.table
     const rendered = renderFieldBlock(model, block)
+    const effectiveGraphics = cleanSheetTableGraphics({ ...(block.graphics ?? {}), ...(leg.graphics ?? {}) })
     const updateLegend = (patch: Partial<typeof leg>, label: string) => {
       const merged = { ...leg, ...patch }
+      const cleanedGraphics = cleanSheetTableGraphics(merged.graphics)
       const next = {
         kind: 'legend' as const,
         ...(merged.discipline ? { discipline: merged.discipline } : {}),
@@ -3919,8 +4107,14 @@ function FieldBlockPanel({ item, block, model, canEdit, blockedReason, send, fre
         ...(merged.lineSeparator !== undefined ? { lineSeparator: merged.lineSeparator } : {}),
         ...(merged.columns !== undefined ? { columns: merged.columns } : {}),
         ...(merged.monochromeLines !== undefined ? { monochromeLines: merged.monochromeLines } : {}),
+        ...(cleanedGraphics ? { graphics: cleanedGraphics } : {}),
       }
-      send({ type: 'edit_field_block', itemId: item.id, table: next }, label)
+      send(
+        'graphics' in patch
+          ? { type: 'edit_field_block', itemId: item.id, table: next, graphics: cleanedGraphics ?? null }
+          : { type: 'edit_field_block', itemId: item.id, table: next },
+        label,
+      )
     }
     const parseCsv = (raw: string): string[] | undefined => {
       const vals = raw
@@ -3996,43 +4190,6 @@ function FieldBlockPanel({ item, block, model, canEdit, blockedReason, send, fre
                   <SelectItem value="mark">Mark</SelectItem>
                   <SelectItem value="category">Category</SelectItem>
                   <SelectItem value="quantity">Quantity</SelectItem>
-                </SelectGroup>
-              </SelectContent>
-            </Select>
-          </div>
-          <div className="flex items-center justify-between gap-2">
-            <Label htmlFor="legend-separator" className="text-xs font-normal text-muted-foreground">Line separator</Label>
-            <Select
-              disabled={!canEdit}
-              value={leg.lineSeparator ?? 'hairline'}
-              onValueChange={(v) => updateLegend({ lineSeparator: v as 'solid' | 'hairline' | 'none' }, 'set legend separator')}
-            >
-              <SelectTrigger id="legend-separator" data-testid="legend-separator" size="sm" className="h-7 w-32 text-xs">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent className={CLOSES_AT_ONCE}>
-                <SelectGroup>
-                  <SelectItem value="hairline">Hairline</SelectItem>
-                  <SelectItem value="solid">Solid</SelectItem>
-                  <SelectItem value="none">None</SelectItem>
-                </SelectGroup>
-              </SelectContent>
-            </Select>
-          </div>
-          <div className="flex items-center justify-between gap-2">
-            <Label htmlFor="legend-columns" className="text-xs font-normal text-muted-foreground">Columns</Label>
-            <Select
-              disabled={!canEdit}
-              value={String(leg.columns ?? 1)}
-              onValueChange={(v) => updateLegend({ columns: v === '2' ? 2 : 1 }, 'set legend columns')}
-            >
-              <SelectTrigger id="legend-columns" data-testid="legend-columns" size="sm" className="h-7 w-32 text-xs">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent className={CLOSES_AT_ONCE}>
-                <SelectGroup>
-                  <SelectItem value="1">1 column</SelectItem>
-                  <SelectItem value="2">2 columns</SelectItem>
                 </SelectGroup>
               </SelectContent>
             </Select>
@@ -4145,9 +4302,62 @@ function FieldBlockPanel({ item, block, model, canEdit, blockedReason, send, fre
             />
           </div>
         </div>
+        <SheetTableGraphicsSection
+          graphics={effectiveGraphics}
+          canEdit={canEdit}
+          showColumns
+          defaults={{
+            border: 'box',
+            rowDivider: leg.lineSeparator ?? 'hairline',
+            columnDivider: 'solid',
+            headerFill: 'light',
+            zebraStripe: true,
+            titleAlign: 'left',
+            columns: leg.columns ?? 1,
+            textSizeMm: 1.9,
+            cellPaddingMm: 2.0,
+          }}
+          onChange={(next, label) => updateLegend({ graphics: next }, label)}
+        />
         <pre className="max-h-40 overflow-auto rounded border bg-muted/40 p-2 font-mono text-[11px] whitespace-pre-wrap">
           {rendered.text}
         </pre>
+        <Button variant="outline" size="sm" disabled={!canEdit} title={canEdit ? undefined : blockedReason} onClick={onDelete}>
+          <Trash2 data-icon="inline-start" />
+          Remove from sheet
+        </Button>
+      </div>
+    )
+  }
+  if (block.table) {
+    const linked = resolveBlockTableScheduleView(model, block.table.kind)
+    return (
+      <div className="flex flex-col gap-3" data-testid="table-block-properties">
+        <div className="flex flex-col gap-0.5">
+          <span className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Live Schedule Table</span>
+          <span className="truncate text-sm font-medium">{block.title ?? block.template}</span>
+        </div>
+        {freshness}
+        {linked ? (
+          <div className="flex flex-col gap-2 rounded-md border bg-muted/30 p-2.5">
+            <Button
+              size="sm"
+              className="w-full"
+              onClick={() => onOpenView(linked.viewId)}
+              data-testid="open-table-editable-schedule"
+            >
+              <TableProperties data-icon="inline-start" />
+              Edit in spreadsheet
+            </Button>
+            <p className="text-xs text-muted-foreground">
+              Opens <strong>{linked.name}</strong> for inline editing. Tip: double-click this table on the sheet anytime.
+            </p>
+          </div>
+        ) : (
+          <p className="text-xs text-muted-foreground">
+            Computed directly from the live model and updates automatically as elements or space parameters change.
+          </p>
+        )}
         <Button variant="outline" size="sm" disabled={!canEdit} title={canEdit ? undefined : blockedReason} onClick={onDelete}>
           <Trash2 data-icon="inline-start" />
           Remove from sheet
@@ -4168,6 +4378,25 @@ function FieldBlockPanel({ item, block, model, canEdit, blockedReason, send, fre
       onSave={(next, label) => send({ type: 'edit_field_block', itemId: item.id, template: next.template, title: next.title, subjectId: next.subjectId === null ? null : asElementId(next.subjectId) }, label)}
       onDelete={onDelete}
       freshness={freshness}
+      graphicsSection={
+        <SheetTableGraphicsSection
+          graphics={block.graphics}
+          canEdit={canEdit}
+          defaults={{
+            border: 'box',
+            rowDivider: 'hairline',
+            columnDivider: 'hairline',
+            headerFill: 'light',
+            zebraStripe: true,
+            titleAlign: 'left',
+            textSizeMm: 1.9,
+            cellPaddingMm: 1.6,
+          }}
+          onChange={(next, label) =>
+            send({ type: 'edit_field_block', itemId: item.id, graphics: next ?? null }, label)
+          }
+        />
+      }
     />
   )
 }
@@ -4286,6 +4515,97 @@ function ViewportProperties({
       </Tooltip>
     </div>
   )
+}
+
+function ScheduleViewportGraphics({
+  view,
+  canEdit,
+  send,
+}: {
+  readonly view: ViewElement
+  readonly canEdit: boolean
+  readonly send: (command: Parameters<SubmitCommand>[0], label: string) => boolean
+}) {
+  const form = view.props?.formSchedule
+  if (form) {
+    return (
+      <SheetTableGraphicsSection
+        graphics={form.graphics}
+        canEdit={canEdit}
+        defaults={{
+          border: 'box',
+          rowDivider: 'hairline',
+          columnDivider: 'hairline',
+          headerFill: 'none',
+          zebraStripe: false,
+          titleAlign: 'center',
+          textSizeMm: form.textSizeMm ?? 2.0,
+          cellPaddingMm: 1.2,
+        }}
+        onChange={(next, label) => {
+          const { graphics: _prev, ...rest } = form
+          send(
+            { type: 'set_view_properties', viewId: view.id, props: { formSchedule: next ? { ...rest, graphics: next } : rest } },
+            `${view.name}: ${label}`,
+          )
+        }}
+      />
+    )
+  }
+  const v2 = view.props?.scheduleV2
+  if (v2) {
+    return (
+      <SheetTableGraphicsSection
+        graphics={v2.display.graphics}
+        canEdit={canEdit}
+        defaults={{
+          border: 'box',
+          rowDivider: 'hairline',
+          columnDivider: 'hairline',
+          headerFill: 'none',
+          zebraStripe: false,
+          titleAlign: 'center',
+          textSizeMm: v2.display.textSizeMm,
+          cellPaddingMm: 1.5,
+        }}
+        onChange={(next, label) => {
+          const { graphics: _prev, ...restDisplay } = v2.display
+          const display = next ? { ...restDisplay, graphics: next } : restDisplay
+          send(
+            { type: 'set_view_properties', viewId: view.id, props: { scheduleV2: { ...v2, display } } },
+            `${view.name}: ${label}`,
+          )
+        }}
+      />
+    )
+  }
+  const v1 = view.props?.schedule
+  if (v1) {
+    return (
+      <SheetTableGraphicsSection
+        graphics={v1.graphics}
+        canEdit={canEdit}
+        defaults={{
+          border: 'box',
+          rowDivider: 'hairline',
+          columnDivider: 'hairline',
+          headerFill: 'none',
+          zebraStripe: false,
+          titleAlign: 'center',
+          textSizeMm: v1.textSizeMm ?? 2.5,
+          cellPaddingMm: 1.5,
+        }}
+        onChange={(next, label) => {
+          const { graphics: _prev, ...rest } = v1
+          send(
+            { type: 'set_view_properties', viewId: view.id, props: { schedule: next ? { ...rest, graphics: next } : rest } },
+            `${view.name}: ${label}`,
+          )
+        }}
+      />
+    )
+  }
+  return null
 }
 
 const ROTATIONS = [0, 90, -90, 45, -45, 180] as const
