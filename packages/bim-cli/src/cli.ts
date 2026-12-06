@@ -68,6 +68,9 @@ export const USAGE = `usage: mutiny <command> [options]   (add --json to any com
   utility preview-new-cad <baseline> <revised> <model> <basis> <template-id> <new-prefix> <layer> <invert|centerline|crown>
   utility apply-new-cad <baseline> <revised> <model> <basis> <template-id> <new-prefix> <layer> <invert|centerline|crown> <approved-plan-sha512> <new.model.json>
                                                 preview and save a surveyed pipe on an existing system, without adding connections
+  utility preview-join-cad <baseline> <revised> <model> <basis> <template-id> <new-prefix> <layer> <elevation-role> <new-end> <existing-id> <existing-end>
+  utility apply-join-cad <baseline> <revised> <model> <basis> <template-id> <new-prefix> <layer> <elevation-role> <new-end> <existing-id> <existing-end> <approved-plan-sha512> <new.model.json>
+                                                request a single explicit end-to-end junction for a new surveyed pipe
   examples                                      the example scripts \`new --example\` and \`run\` take`;
 
 /** The command was not understood: the usage follows. */
@@ -439,7 +442,7 @@ export async function runMutiny(argv: readonly string[], io: MutinyIo): Promise<
     installFirstPartyAddOns();
     if (command === "utility") {
       const mode = rest[0];
-      if (mode !== "review-cad" && mode !== "preview-cad" && mode !== "apply-cad" && mode !== "preview-new-cad" && mode !== "apply-new-cad") throw new UsageError("Use mutiny utility review-cad, preview-cad, apply-cad, preview-new-cad or apply-new-cad.");
+      if (mode !== "review-cad" && mode !== "preview-cad" && mode !== "apply-cad" && mode !== "preview-new-cad" && mode !== "apply-new-cad" && mode !== "preview-join-cad" && mode !== "apply-join-cad") throw new UsageError("Use mutiny utility review-cad, preview-cad, apply-cad, preview-new-cad, apply-new-cad, preview-join-cad or apply-join-cad.");
       return await (await import("./cad-utility-review")).runCadUtilityReview(mode, rest.slice(1), io);
     }
     if (command === "mcp") return await cmdMcp(io, rest);

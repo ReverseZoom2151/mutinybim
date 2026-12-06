@@ -7,6 +7,9 @@ import { CIVIL_STORM_SERVICE, gradingSurfaceRecord, UTILITY_SERVICE } from "@per
 import { qty } from "@permitzip/bim-units";
 import { runMutiny, type MutinyIo } from "../src/cli";
 
+// Full core preview/apply cases launch local script workers, including cold runs on shared CI agents.
+jest.setTimeout(90_000);
+
 const id = asElementId;
 const level: Level = { kind: "level", id: id("site"), version: 1, authoredRev: {}, name: "Site", elevationMm: 0 };
 const systems = [UTILITY_SERVICE.water, UTILITY_SERVICE.sanitary, CIVIL_STORM_SERVICE];
@@ -224,4 +227,44 @@ test("rejects partial overlap but reports a coincident saved endpoint without cr
   const saved = JSON.parse(new TextDecoder().decode(result.writes[0]![1])) as ModelState;
   expect(saved.elements["survey-added-s1"]).toMatchObject({ links: {}, branches: [] });
   expect(saved.elements.SAN).toEqual(model.elements.SAN);
+});
+
+test.each([
+  ["WATER", "centerline", 1.05, 1.025, 1],
+  ["SAN", "invert", 0.95, 0.925, 2],
+  ["STORM", "crown", 1.15, 1.125, 3],
+])("creates and joins one %s relationship only after explicit endpoint selection and approval", async (template, role, startZ, endZ, y) => {
+  const revised = dxf([water, san, storm, ["NEW", 3, y, startZ, 4, y, endZ]]);
+  const args = [template, "survey-connected", "NEW", role, "start", template, "end"];
+  const preview = await run(revised, {}, { mode: "preview-join-cad", args });
+  expect(preview).toMatchObject({ code: 0, error: "", writes: [], report: { status: "previewed", changes: { creates: 1, edits: 1, deletes: 0 },
+    scope: { junction: { newEnd: "start", existingId: template, existingEnd: "end", gapMm: 0 } } } });
+  const result = await run(revised, {}, { mode: "apply-join-cad", args: [...args, preview.report.planSha512, "joined.model.json"] });
+  expect(result).toMatchObject({ code: 0, error: "", report: { status: "saved_new_model" } });
+  const saved = JSON.parse(new TextDecoder().decode(result.writes[0]![1])) as ModelState;
+  expect(saved.elements["survey-connected-s1"]).toMatchObject({ links: { start: { elementId: template, port: "end" } }, branches: [],
+    start: { x: 3000, y: y * 1000, z: 1050 }, end: { x: 4000, y: y * 1000, z: 1025 } });
+  expect(saved.elements[template]).toMatchObject({ links: { end: { elementId: "survey-connected-s1", port: "start" } },
+    start: { x: 1000, y: y * 1000, z: 1100 }, end: { x: 3000, y: y * 1000, z: 1050 } });
+  for (const [key, element] of Object.entries(model.elements)) if (key !== template) expect(saved.elements[key]).toEqual(element);
+});
+
+test("rejects a gap, unrelated system, opposing gravity and endpoints that do not face", async () => {
+  const args = ["SAN", "survey-connected", "NEW", "invert", "start", "SAN", "end"];
+  const good = dxf([water, san, storm, ["NEW", 3, 2, 0.95, 4, 2, 0.925]]);
+  const check = (cad: string, expected: string, selection = args) =>
+    expect(run(cad, {}, { mode: "preview-join-cad", args: selection })).resolves.toMatchObject({ code: 1, writes: [], error: expect.stringContaining(expected) });
+  await check(dxf([water, san, storm, ["NEW", 3.01, 2, 0.95, 4, 2, 0.925]]), "will not snap");
+  await check(good, "same saved system", [...args.slice(0, 5), "STORM", "end"]);
+  await check(dxf([water, san, storm, ["NEW", 3, 2, 0.95, 4, 2, 0.975]]), "continuous fall");
+  await check(dxf([water, san, storm, ["NEW", 3, 2, 0.95, 3, 3, 0.925]]), "don't face");
+});
+
+test("an open-run approval is insufficient to make a connection", async () => {
+  const revised = dxf([water, san, storm, ["NEW", 3, 2, 0.95, 4, 2, 0.925]]);
+  const args = ["SAN", "survey-connected", "NEW", "invert"];
+  const open = await run(revised, {}, { mode: "preview-new-cad", args });
+  expect(open.code).toBe(0);
+  expect(await run(revised, {}, { mode: "apply-join-cad", args: [...args, "start", "SAN", "end", open.report.planSha512, "new.model.json"] }))
+    .toMatchObject({ code: 1, writes: [], error: expect.stringContaining("approval") });
 });

@@ -9,6 +9,9 @@ import { modelFileText } from "./model-file";
 
 type Basis = ReturnType<typeof cadUtilityReviewBasis.parse>;
 type Point = readonly [number, number, number];
+type End = "start" | "end";
+type JunctionSelection = { readonly newEnd: string; readonly segmentId: string; readonly existingEnd: string };
+type AdditionPlan = ReturnType<typeof additionPlan>;
 const same = (l: unknown, r: unknown) => canonicalJson(l) === canonicalJson(r);
 const round = (n: number) => Math.round(n * 1000) / 1000;
 const toleranceMm = 0.001000001;
@@ -107,10 +110,68 @@ function additionPlan(model: ModelState, basis: Basis, prior: CadUtilityRevision
   return scope;
 }
 
+function outerDiameter(pipe: RunSegment): number | undefined {
+  if (pipe.size.shape !== "pipe") return undefined;
+  const stored = pipe.values?.[OUTER_DIAMETER_KEY];
+  if (Object.hasOwn(pipe.values ?? {}, OUTER_DIAMETER_KEY)) return typeof stored === "number" && Number.isFinite(stored) ? stored : undefined;
+  const dims = pipeDims(pipe.size);
+  return dims.listed ? dims.odMm : undefined;
+}
+
+function endWhich(value: string): End {
+  if (value === "start" || value === "end") return value;
+  throw new Error("Specify start or end for each named pipe endpoint.");
+}
+
+function explicitJunction(model: ModelState, plan: AdditionPlan, selection: JunctionSelection) {
+  const newEnd = endWhich(selection.newEnd);
+  const existingEnd = endWhich(selection.existingEnd);
+  const existing = get(model, selection.segmentId);
+  if (existing?.kind !== "run_segment" || existing.domain !== "pipe" || existing.flex || existing.systemId !== plan.systemId ||
+    !same(existing.size, plan.pipeSize) || outerDiameter(existing) !== plan.outerDiameterMm) {
+    throw new Error("Name a straight native pipe on the same saved system with the same pipe size, material and outside diameter.");
+  }
+  if (existing.links[existingEnd] || ("locked" in existing && existing.locked === true)) throw new Error("The named existing pipe endpoint needs to be unlocked and open.");
+  const level = get(model, existing.levelId);
+  const levelOfNew = get(model, plan.levelId);
+  const offset = existing.values?.[VERTICAL_OFFSET_KEY] ?? 0;
+  if (level?.kind !== "level" || levelOfNew?.kind !== "level" || typeof offset !== "number" || offset !== 0) {
+    throw new Error("The junction requires an explicit level and no extra native endpoint offset.");
+  }
+  const p = existing[existingEnd];
+  const target = newEnd === "start" ? plan.targetStart : plan.targetEnd;
+  const gap = distance([p.x, p.y, p.z + level.elevationMm], [target[0], target[1], target[2] + levelOfNew.elevationMm]);
+  if (!Number.isFinite(gap) || gap > toleranceMm) throw new Error("The named endpoints do not coincide. The junction will not snap or move either pipe.");
+  const expectedInvert = newEnd === "start" ? plan.startAtInvertMm[2] : plan.endAtInvertMm[2];
+  const key = existingEnd === "start" ? START_INVERT_KEY : END_INVERT_KEY;
+  if (Object.hasOwn(existing.values ?? {}, key)) {
+    const invert = existing.values?.[key];
+    if (typeof invert !== "number" || !Number.isFinite(invert) || Math.abs(invert - expectedInvert) > toleranceMm) {
+      throw new Error("The existing pipe's recorded invert disagrees with the surveyed endpoint. Resolve the discrepancy before connecting.");
+    }
+  }
+  if (plan.serviceKind !== UTILITY_SERVICE.water) {
+    const savedFall = existing.start.z - existing.end.z;
+    const surveyedFall = plan.startAtInvertMm[2] - plan.endAtInvertMm[2];
+    const nativeDownstream = savedFall > 0 ? "end" : "start";
+    const surveyDownstream = surveyedFall > 0 ? "end" : "start";
+    if (Math.abs(savedFall) <= toleranceMm || Math.abs(surveyedFall) <= toleranceMm ||
+      (existingEnd === nativeDownstream) === (newEnd === surveyDownstream)) {
+      throw new Error("The two gravity pipes need continuous fall through the named junction.");
+    }
+  }
+  return { existing, facts: { newEnd, existingId: existing.id, existingVersion: existing.version, existingEnd, gapMm: gap,
+    policy: "explicit_native_end_to_end" as const } };
+}
+
+function withoutEditedLink({ links: _links, version: _version, authoredRev: _authoredRev, ...rest }: RunSegment) { return rest; }
+
 export async function runCadUtilityAddition(model: ModelState, basis: Basis, prior: CadUtilityRevision, revised: CadUtilityRevision,
   templateId: string, prefix: string, layer: string, zReference: string, basisSha512: string, io: MutinyIo,
-  approval: { readonly hash: string; readonly destination: string } | null): Promise<number> {
-  const scope = additionPlan(model, basis, prior, revised, templateId, prefix, layer, zReference, basisSha512);
+  approval: { readonly hash: string; readonly destination: string } | null, connection: JunctionSelection | null = null): Promise<number> {
+  const plan = additionPlan(model, basis, prior, revised, templateId, prefix, layer, zReference, basisSha512);
+  const join = connection ? explicitJunction(model, plan, connection) : null;
+  const scope = { ...plan, junction: join?.facts ?? null };
   const hash = createHash("sha512").update(canonicalJson(scope)).digest("hex");
   if (approval && approval.hash !== hash) throw new Error("The supplied approval does not match this exact addition plan. Preview again.");
   if (approval && !io.writeNewFile) throw new Error("This host cannot write a new model without replacing an existing file.");
@@ -124,6 +185,9 @@ export async function runCadUtilityAddition(model: ModelState, basis: Basis, pri
     slopeInPerFt: scope.inPerFt, flow: flow === "toward_end" ? "with_points" : "against_points" };
   const pitch = { type: "set_slope", segmentId: scope.newId, inPerFt: scope.inPerFt, flow,
     keep: flow === "toward_end" ? "upstream" : "downstream" };
+  const a = join ? { elementId: scope.newId, port: join.facts.newEnd } : null;
+  const b = join ? { elementId: join.facts.existingId, port: join.facts.existingEnd } : null;
+  const connectStep = join ? "ctx.edit(" + JSON.stringify({ type: "connect_runs", a, b }) + ");" : "";
   const source = `import { defineScript } from "@permitzip/bim-script";
 export default defineScript({ kind: "layout", reads: { kinds: ["run_segment", "mep_system"], levels: true }, parameters: {},
   run(ctx) {
@@ -136,20 +200,29 @@ export default defineScript({ kind: "layout", reads: { kinds: ["run_segment", "m
     const p = ctx.model.get(${JSON.stringify(scope.newId)});
     if (p.kind !== "run_segment" || p.start.x !== ${x} || p.start.y !== ${y} || p.end.x !== ${ex} || p.end.y !== ${ey} ||
         Math.abs(p.start.z - ${startZ}) > 0.001000001 || Math.abs(p.end.z - ${endZ}) > 0.001000001 ||
-        p.links.start || p.links.end || p.branches.length) throw new Error("The native pipe must have the exact reviewed endpoints and stay unconnected.");
+        p.links.start || p.links.end || p.branches.length) throw new Error("The native pipe must have the exact reviewed endpoints before any explicit junction.");
+    ${connectStep}
   },
 });`;
   const run = await runScriptThroughCoreTools(model, source, { repoRoot: io.repoRoot, apply: approval !== null });
   if (!run.ok || run.preview?.status !== "previewed") throw new Error("The native pipe addition was refused at " + run.stage + ": " +
     String(run.preview?.message ?? run.applied?.message ?? JSON.stringify(run.checked.findings ?? [])));
-  if (!same(run.preview.changes, { creates: 1, edits: 0, deletes: 0 })) throw new Error("The router would change more than the one new native pipe.");
+  if (!same(run.preview.changes, { creates: 1, edits: join ? 1 : 0, deletes: 0 })) throw new Error("The router would change more than the requested pipe and explicit junction.");
   if (approval) {
     const saved = get(run.model, scope.newId);
+    const allowed = new Set<string>([scope.newId, ...(join ? [join.existing.id] : [])]);
+    const unrelated = (state: ModelState) => Object.entries(state.elements).filter(([id]) => !allowed.has(id)).sort();
+    const expectedNewLinks = a && b ? { [a.port]: b } : {};
+    if (join && a && b) {
+      const connected = get(run.model, b.elementId);
+      if (connected?.kind !== "run_segment" || !same(connected.links, { ...join.existing.links, [b.port]: a }) ||
+        !same(withoutEditedLink(connected), withoutEditedLink(join.existing))) throw new Error("The exact existing endpoint did not link in place. No file was written.");
+    }
     if (saved?.kind !== "run_segment" || saved.systemId !== scope.systemId || saved.levelId !== scope.levelId || !same(saved.size, scope.pipeSize) ||
-      !same(saved.values, values) || saved.links.start || saved.links.end || saved.branches.length ||
+      !same(saved.values, values) || !same(saved.links, expectedNewLinks) || saved.branches.length ||
       !close([saved.start.x, saved.start.y, saved.start.z], [x, y, startZ]) || !close([saved.end.x, saved.end.y, saved.end.z], [ex, ey, endZ]) ||
       run.model.modelId !== model.modelId || run.model.revision <= model.revision || !same(run.model.connections, model.connections) ||
-      !same(run.model.settings, model.settings) || !same(Object.entries(run.model.elements).filter(([id]) => id !== scope.newId).sort(), Object.entries(model.elements).sort())) {
+      !same(run.model.settings, model.settings) || !same(unrelated(run.model), unrelated(model))) {
       throw new Error("Native save did not create only the specified pipe with the reviewed geometry and exact values. No file was written.");
     }
     if (!await io.writeNewFile!(approval.destination, new TextEncoder().encode(modelFileText(run.model)))) throw new Error("Destination exists. No file was replaced.");
