@@ -2,6 +2,7 @@ import { qty, to } from "@permitzip/bim-units";
 import { CALC_POINT, CHART_KIND_POINT, CLASS_POINT, COMMAND_POINT, ELEMENT_KIND_POINT, FIELD_PROVIDER_POINT, LIBRARY_ROWS_POINT, LINT_RULE_POINT, NETWORK_ADAPTER_POINT, PACK_READ_POINT, PARAMETER_SET_POINT, SERVICE_POINT, ZONE_PURPOSE_POINT, contribute, defineCalc, definePack, type BimElement, type Pack, type RuleContext, type RuleDef } from "@permitzip/bim-pack/runtime";
 import { FORM_SCHEDULE_POINT, MATERIAL_POINT, PIPE_MATERIAL_POINT, VIEW_GRAPHICS_POINT, unitSystemOf, type ModelState, type UnitSystem } from "@permitzip/bim-kernel";
 import { CIVIL_MANIFEST } from "@permitzip/bim-kernel/packs";
+import { EXPORT_TARGET_POINT } from "@permitzip/bim-kernel/formats";
 import { IMPORT_LANDXML_SURFACES_COMMAND, SURFACE_CUT_FILL_CALC } from "./grading-command";
 import { GRADING_SURFACE_KIND_ROW } from "./surfaces";
 import { CREATE_FEATURE_LINE_COMMAND, FEATURE_LINE_KIND_ROW } from "./feature-lines";
@@ -40,6 +41,7 @@ import { CIVIL_STORM_NETWORK, solveStormNetwork, stormOptionsIn, type StormNetwo
 import { CIVIL_MATERIALS } from "./materials";
 import { CIVIL_SITE_GRAPHICS_ROW } from "./site-plan-overlay";
 import { CIVIL_PACK_READS } from "./pack-reads";
+import { UTILITY_GROUND_PROFILE_SVG } from "./utility-ground-profile-plot";
 import { CIVIL_PARAMETER_SETS } from "./parameters";
 import { CIVIL_SCHEDULE_TEMPLATES } from "./schedules";
 import { CIVIL_FORM_SCHEDULES } from "./form-schedules";
@@ -218,4 +220,5 @@ export const CIVIL_PACK: Pack = definePack(CIVIL_MANIFEST, [
   contribute(LIBRARY_ROWS_POINT, CIVIL_SCHEDULE_TEMPLATES),
   contribute(FORM_SCHEDULE_POINT, CIVIL_FORM_SCHEDULES),
   contribute(PACK_READ_POINT, CIVIL_PACK_READS),
+  contribute(EXPORT_TARGET_POINT, [UTILITY_GROUND_PROFILE_SVG]),
 ]);

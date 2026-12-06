@@ -60,6 +60,8 @@ export interface ExportTargetDef<Out extends ExportTargetOutput = ExportTargetOu
   readonly mediaType: string;
   /** The scopes it can write; asked for another, `exportTo` refuses in words. */
   readonly scopes: readonly ExportScopeKind[];
+  /** Script hosts must not run this writer against speculative edits. */
+  readonly savedRevisionOnly?: boolean;
   write(input: ExportTargetInput): Out;
 }
 

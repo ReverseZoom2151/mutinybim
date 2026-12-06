@@ -40,6 +40,7 @@ const MIME_EXTENSIONS: Readonly<Record<string, string>> = {
   "model/ifc": ".ifc",
   "image/vnd.dwg": ".dwg",
   "image/vnd.dxf": ".dxf",
+  "image/svg+xml": ".svg",
 };
 
 function sanitizeFileName(raw: string, fallbackStem: string, mime: string): string {

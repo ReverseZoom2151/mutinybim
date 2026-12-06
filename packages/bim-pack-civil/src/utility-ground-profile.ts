@@ -21,10 +21,7 @@ function envelope(segment: RunSegment): { outerDiameterMm: number; source: "reco
 }
 
 /** Survey/model values only. Sampled coverage is not continuous proof or a minimum-cover decision. */
-export const CIVIL_UTILITY_GROUND_PROFILE_READ: PackReadDef = {
-  id: "civil.utility_ground_profile",
-  label: "Sample a selected grading surface above named utility pipes, including gaps and uncertainty",
-  run(model: ModelState, input: unknown) {
+export function utilityGroundProfile(model: ModelState, input: unknown) {
     const checked = schema.safeParse(input);
     if (!checked.success || new Set(checked.data.segmentIds).size !== checked.data.segmentIds.length) {
       throw new Error("Choose one native grading surface, 1–16 distinct pipe segments and a sampling spacing of 50–100,000 mm.");
@@ -72,5 +69,10 @@ export const CIVIL_UTILITY_GROUND_PROFILE_READ: PackReadDef = {
     });
     return { schema: "civil.utility-ground-profile/v1", purpose: "sampled_reference_only", baseModelRevision: model.revision,
       surfaceId: surface.id, surfaceVersion: surface.version, spacingMm: spec.spacingMm, verticalUncertaintyMm: uncertainty, segments };
-  },
+}
+
+export const CIVIL_UTILITY_GROUND_PROFILE_READ: PackReadDef = {
+  id: "civil.utility_ground_profile",
+  label: "Sample a selected grading surface above named utility pipes, including gaps and uncertainty",
+  run: utilityGroundProfile,
 };

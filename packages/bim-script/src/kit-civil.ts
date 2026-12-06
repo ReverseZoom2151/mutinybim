@@ -71,6 +71,13 @@ export interface CivilUtilityGroundProfileSpec {
   readonly verticalUncertainty?: Measure | number;
 }
 
+export interface CivilUtilityGroundProfilePlotSpec {
+  readonly surfaceId: string;
+  readonly segmentId: string;
+  readonly units?: "m" | "ft";
+  readonly fileName?: string;
+}
+
 export type CivilFeatureLineRole =
   | "building_pad"
   | "curb_top"
@@ -627,6 +634,12 @@ export const civil = {
   utilityGroundProfile(ctx: ScriptContext, spec: CivilUtilityGroundProfileSpec): unknown {
     return ctx.read("civil.utility_ground_profile", { surfaceId: spec.surfaceId, segmentIds: spec.segmentIds,
       spacingMm: lengthMm(spec.spacing, "Profile spacing"), ...(spec.verticalUncertainty === undefined ? {} : { verticalUncertaintyMm: lengthMm(spec.verticalUncertainty, "Vertical uncertainty") }) });
+  },
+
+  /** Queues a read-only plot for one saved terrain and pipe pair. No view or sheet is added. */
+  plotUtilityGroundProfile(ctx: ScriptContext, spec: CivilUtilityGroundProfilePlotSpec): void {
+    ctx.export({ target: "civil.utility_ground_profile_svg", scope: { kind: "elements", ids: [spec.surfaceId, spec.segmentId] },
+      label: "Sampled utility ground profile", ...(spec.units ? { unit: spec.units } : {}), ...(spec.fileName ? { fileName: spec.fileName } : {}) });
   },
 
   /** Places the live HEC-22 Inlet Capacity Curve sheet chart (`civil.inlet_capacity_curve`) onto `sheet`. */
