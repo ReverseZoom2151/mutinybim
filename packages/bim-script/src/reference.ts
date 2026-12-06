@@ -1203,6 +1203,10 @@ export interface DoorRatingSourcesSpec {
   /** Up to six exact native door IDs. Marks are never used as locators. */
   readonly doorIds: readonly string[];
 }
+export interface DoorRatingHandoverSpec extends Omit<DoorRatingSourcesSpec, "doorIds"> {
+  readonly doorId: string; readonly doorVersion: number; readonly sheetId: string; readonly sheetVersion: number;
+  readonly architectureViewId: string; readonly questionId: string; readonly questionVersion: number;
+}
 export interface ClashCheckSpec {
   readonly ruleset?: "default" | "coordination" | "documents" | "issue";
   readonly types?: readonly ClashType[];
