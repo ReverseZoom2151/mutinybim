@@ -28,6 +28,7 @@ import {
   type CeilingGrid,
   type Command,
   type FloorRoomCoverage,
+  type FloorRoomCoverageMode,
   type LevelSyncPlan,
   type MaterialLayer,
   type PartHost,
@@ -729,11 +730,11 @@ export const building = {
     return roomId;
   },
   /** Read only. Finds unclaimed and overlapping plan area on one straight-edged slab, including openings and optional planar slope, for the supplied rooms. */
-  floorRoomCoverage(ctx: ScriptContext, slabId: string, roomIds: readonly string[]): FloorRoomCoverage {
+  floorRoomCoverage(ctx: ScriptContext, slabId: string, roomIds: readonly string[], mode?: FloorRoomCoverageMode): FloorRoomCoverage {
     if (!sliceOf(ctx)?.reads.levels) {
       return { status: "not_checked", slabId, reason: "Set reads.levels to true so room and slab levels can be compared.", excluded: [] };
     }
-    return floorRoomCoverage((id) => ctx.model.find(id), slabId, roomIds, ctx.model.levels().filter((el) => el.kind === "level"));
+    return floorRoomCoverage((id) => ctx.model.find(id), slabId, roomIds, ctx.model.levels().filter((el) => el.kind === "level"), mode);
   },
   /**
    * The floor or roof under an element or point, the ceiling and roof over

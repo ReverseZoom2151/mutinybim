@@ -1,7 +1,7 @@
 /** @jest-environment node */
 import { DEFAULT_SETTINGS, asElementId, floorRoomCoverage, type ModelState, type Revision } from "@permitzip/bim-kernel";
 import { SERVER_FEATURES } from "@permitzip/bim-sync";
-import { building, checkScriptOutput, defineScript, runScript, sliceModel, units, type FloorRoomCoverage, type ScriptDefinition } from "../src";
+import { building, checkScriptOutput, defineScript, runScript, sliceModel, units, type FloorRoomCoverage, type FloorRoomCoverageMode, type ScriptDefinition } from "../src";
 
 const execute = (model: ModelState, script: ScriptDefinition) =>
   runScript(script, { slice: sliceModel(model, script.manifest.reads, [], SERVER_FEATURES), values: {}, scriptHash: "sample" });
@@ -22,6 +22,18 @@ async function seed(): Promise<ModelState> {
       building.floor(ctx, { id: "with-hole", level, points: rect(0, 10000), holes: [rect(8000, 9000, 450, 1600)], thickness: units.mm(200) });
       building.room(ctx, { id: "room-a", level, name: "Office", number: "101", outline: rect(-2000, 6000) });
       building.room(ctx, { id: "room-b", level, name: "Library", number: "102", outline: rect(4000, 8000) });
+      building.room(ctx, { id: "raised-room", level, name: "Raised platform", number: "119", outline: rect(4000, 10000) });
+      ctx.edit({ type: "set_element_placement", elementId: "raised-room", placement: {
+        kind: "area", levelId: level, outline: [{ x: 4000, y: 0 }, { x: 10000, y: 0 }, { x: 10000, y: 2000 }, { x: 4000, y: 2000 }],
+        offsetMm: 150, vertical: "bottom",
+      } });
+      building.floor(ctx, { id: "raised-floor", level, points: rect(0, 10000), thickness: units.mm(200) });
+      ctx.edit({ type: "set_element_placement", elementId: "raised-floor", placement: {
+        kind: "area", levelId: level, outline: [{ x: 0, y: 0 }, { x: 10000, y: 0 }, { x: 10000, y: 2000 }, { x: 0, y: 2000 }],
+        offsetMm: 150, vertical: "top",
+      } });
+      building.room(ctx, { id: "hole-only", level, name: "Void footprint", number: "120", outline: rect(8100, 8900, 500, 1400) });
+
       building.room(ctx, { id: "on-other-level", level: above, name: "Upstairs", number: "201", outline: rect(0, 10000) });
       building.room(ctx, { id: "only-touches", level, name: "Outside", number: "103", outline: rect(10000, 12000) });
       building.room(ctx, { id: "triangle", level, name: "Triangle", number: "104", outline: rect(0, 4000).slice(0, 3) });
@@ -76,13 +88,13 @@ async function seed(): Promise<ModelState> {
   return built;
 }
 
-async function run(model: ModelState, slabId: string, roomIds: string[], ids = [slabId, ...roomIds], levels = true): Promise<FloorRoomCoverage> {
+async function run(model: ModelState, slabId: string, roomIds: string[], ids = [slabId, ...roomIds], levels = true, mode?: FloorRoomCoverageMode): Promise<FloorRoomCoverage> {
   const script = defineScript({
     kind: "layout",
     reads: { ids, levels },
     parameters: {},
     run(ctx) {
-      ctx.report("Floor coverage for the supplied rooms", building.floorRoomCoverage(ctx, slabId, roomIds));
+      ctx.report("Floor coverage for the supplied rooms", building.floorRoomCoverage(ctx, slabId, roomIds, mode));
     },
   });
   const output = await execute(model, script);
@@ -383,4 +395,39 @@ it("refuses a crossing-heavy diagonal selection under the vertex and room caps",
   const result = floorRoomCoverage(find, slab.id, ids, levels);
   expect(result).toMatchObject({ status: "not_checked", reason: expect.stringContaining("too many times") });
   expect(result).not.toHaveProperty("coveredArea");
+});
+
+
+it("does not mistake a same-level projection or stacked room for modeled horizontal contact", async () => {
+  const rooms = ["room-a", "raised-room", "on-other-level", "hole-only"];
+  const plan = await run(model, "with-hole", rooms);
+  expect(plan).toMatchObject({ status: "checked", scope: "supplied_rooms_only", coveredArea: { value: expect.closeTo(18.85, 10) },
+    overlap: { area: { value: 4 } } });
+  const result = await run(model, "with-hole", rooms, undefined, true, "horizontal_contact");
+  expect(result).toMatchObject({
+    status: "checked", scope: "horizontal_contact", contactElevation: { value: 0 },
+    floorArea: { value: expect.closeTo(18.85, 10) }, coveredArea: { value: 12 }, checkedRoomIds: ["room-a"],
+    unclaimed: { area: { value: expect.closeTo(6.85, 10) } }, overlap: { area: { value: 0 } },
+    excluded: [
+      { roomId: "hole-only", code: "outside" },
+      { roomId: "on-other-level", code: "vertical_separation", verticalGap: { value: 4 } },
+      { roomId: "raised-room", code: "vertical_separation", verticalGap: { value: 0.15 } },
+    ],
+  });
+  expect(await run(model, "raised-floor", ["raised-room", "room-a"], undefined, true, "horizontal_contact")).toMatchObject({
+    status: "checked", contactElevation: { value: 0.15 }, checkedRoomIds: ["raised-room"], coveredArea: { value: 12 },
+    excluded: [{ roomId: "room-a", code: "vertical_separation", verticalGap: { value: -0.15 } }],
+  });
+});
+
+it("withholds contact for a missing room, missing levels, or nonhorizontal slab, while preserving slope projection", async () => {
+  const mode = "horizontal_contact";
+  expect(await run(model, "with-hole", ["room-a", "missing-room"], undefined, true, mode)).toMatchObject({
+    status: "not_checked", excluded: [{ roomId: "missing-room", code: "missing" }],
+  });
+  expect(await run(model, "with-hole", ["room-a"], undefined, false, mode)).toMatchObject({ status: "not_checked" });
+  expect(await run(model, "sloped-floor", ["room-a"], undefined, true, mode)).toMatchObject({
+    status: "not_checked", reason: expect.stringMatching(/horizontal slab/),
+  });
+  expect(await run(model, "sloped-floor", ["room-a"])).toHaveProperty("slabSurface");
 });
