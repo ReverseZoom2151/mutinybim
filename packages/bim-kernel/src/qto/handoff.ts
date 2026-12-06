@@ -100,6 +100,13 @@ export function quantityHandoff(model: ModelState, options: {
   const referenceCounts: Record<ReferenceMeasurementStatus, number> = { pending: 0, accepted: 0, omitted: 0, stale: 0, unverified: 0 };
   for (const row of pdfMeasurements) referenceCounts[row.status]++;
   const suppliedMarkups = options.suppliedCsv && reviewSuppliedQuantityMarks(options.suppliedCsv, underlays, options.observedMarkupPages);
+  const supplied = options.suppliedCsv;
+  const uncheckedMarks = supplied?.selection ? suppliedMarkups?.filter((row) => row.state !== "on_page") : undefined;
+  const unchecked = new Set(uncheckedMarks?.map((row) => row.line));
+  const suppliedCsv = uncheckedMarks?.length && supplied ? {
+    ...supplied, rows: supplied.rows.filter((row) => !unchecked.has(row.line)),
+    excluded: [...supplied.excluded, ...uncheckedMarks.map((row) => ({ line: row.line, reason: row.reason }))].sort((a, b) => a.line - b.line),
+  } : supplied;
   return {
     schema: "mutiny.quantity-handoff/1" as const,
     capture: { modelId: model.modelId, revision: model.revision, kind: "working-snapshot" as const },
@@ -108,7 +115,7 @@ export function quantityHandoff(model: ModelState, options: {
     referenceCounts,
     modelQuantities,
     pdfMeasurements,
-    ...(options.suppliedCsv ? { suppliedCsv: options.suppliedCsv } : {}),
+    ...(suppliedCsv ? { suppliedCsv } : {}),
     ...(suppliedMarkups?.length ? { suppliedMarkups } : {}),
   };
 }
