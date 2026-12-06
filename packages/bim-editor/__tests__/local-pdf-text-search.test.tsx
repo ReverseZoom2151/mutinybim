@@ -1,7 +1,7 @@
 /** @jest-environment jsdom */
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import { MutinyThemeProvider } from '@permitzip/bim-ui'
-import { asElementId, type DrawingUnderlay } from '@permitzip/bim-kernel'
+import { asElementId, type DrawingUnderlay, type ReferenceMeasurement } from '@permitzip/bim-kernel'
 import { EditorHostProvider } from '../src/host'
 import { createLocalEditorHost } from '../src/host/local'
 import { ReferenceMeasurements } from '../src/editor/spaces/ReferenceMeasurements'
@@ -125,4 +125,38 @@ it('rejects invalid page selectors before touching the local file', () => {
   fireEvent.change(search.getByLabelText('Original pinned PDF from this device'), { target: { files: [sample] } })
   expect(search.getByText(/Provide up to 12 positive page numbers/)).toBeTruthy()
   expect(readLocalPdfTextPages).not.toHaveBeenCalled()
+})
+
+it.each(['light', 'dark'] as const)('searches explicitly opened current and historical byte pins together in %s', async (scheme) => {
+  const prior = { ...pinned, ref: 'historical', name: 'Coordination original.pdf', page: 1, digest: `sha256:${'a'.repeat(64)}` }
+  const history: ReferenceMeasurement = {
+    id: 'm', label: 'Retained evidence', kind: 'count', review: 'accepted', pageSize, points: [{ x: 25, y: 25 }], quantity: { kind: 'count', value: 1 },
+    calibration: { sourceOrigin: { x: 0, y: 0 }, modelOrigin: { x: 0, y: 0 }, rotationDeg: 0, mmPerUnit: 50, method: 'two_points' },
+    source: { ref: prior.ref, name: prior.name, format: 'pdf', provider: 'local', page: prior.page, sourceDigest: prior.digest },
+  }
+  jest.mocked(readLocalPdfTextPages).mockImplementation(async (_file, wanted) => [{
+    coverage: 'read', pin: wanted, pageSize, runs: [{ text: wanted.ref === prior.ref ? 'Panel old note' : 'Panel new note', anchor: { x: 35, y: 70 } }],
+  }])
+  const { search, submit } = show(scheme, { ...underlay, referenceMeasurements: [history] })
+  fireEvent.change(search.getByLabelText('Original pinned PDF from this device'), { target: { files: [sample] } })
+  expect(await search.findByLabelText('Find text on the selected PDF pages')).toBeTruthy()
+  const select = search.getByLabelText('Pinned PDF revision to search')
+  const original = within(select).getByRole('option', { name: /Coordination original.pdf/ }) as HTMLOptionElement
+  fireEvent.change(select, { target: { value: original.value } })
+  expect((search.getByLabelText('PDF pages to search') as HTMLInputElement).value).toBe('1')
+  const originalFile = new File(['historical synthetic PDF'], 'historical.pdf', { type: 'application/pdf' })
+  fireEvent.change(search.getByLabelText('Original pinned PDF from this device'), { target: { files: [originalFile] } })
+  expect(await search.findByText(/Coordination original.pdf.*Page 1/)).toBeTruthy()
+  expect(readLocalPdfTextPages).toHaveBeenNthCalledWith(1, sample, pinned, [2], expect.any(AbortSignal))
+  expect(readLocalPdfTextPages).toHaveBeenNthCalledWith(2, originalFile, prior, [1], expect.any(AbortSignal))
+  fireEvent.change(search.getByLabelText('Find text on the selected PDF pages'), { target: { value: 'panel' } })
+  expect(search.getByText('2 matching text runs')).toBeTruthy()
+  expect(search.getByText('Panel old note')).toBeTruthy()
+  expect(search.getByText('Panel new note')).toBeTruthy()
+  expect(search.getByText(`Pinned revision ${prior.digest}`)).toBeTruthy()
+  expect(search.getAllByRole('button', { name: /Locate text match/ })).toHaveLength(1)
+  fireEvent.click(search.getByRole('button', { name: 'Clear local text' }))
+  expect(search.queryByText('Panel old note')).toBeNull()
+  expect(search.queryByText('Panel new note')).toBeNull()
+  expect(submit).not.toHaveBeenCalled()
 })
