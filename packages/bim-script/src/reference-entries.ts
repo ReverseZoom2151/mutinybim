@@ -2192,7 +2192,7 @@ export default defineScript({
   },
   {
     name: "documents.recordOpeningReview",
-    summary: "Stages a proposed or accepted Storybook review of an existing opening. Pins its wall, level and any supplied drawing and related elements. Applying uses normal approval. No host cut or permit approval.",
+    summary: "Stages a proposed or accepted Storybook review of an existing opening. Pins its wall, level and any supplied drawing and related elements. With a retained drawing, sourcePairDigest can pin a manifest of two explicitly reviewed originals and their approved marker. Applying uses normal approval. No host cut or permit approval.",
     signature: "recordOpeningReview(ctx: ScriptContext, spec: OpeningReviewSpec): string",
     example: layout(`    const level = building.level(ctx, { id: "L1", name: "Level 1", elevation: units.mm(0) });\n    const walls = building.walls(ctx, { level, points: [{ x: units.mm(0), y: units.mm(0) }, { x: units.mm(4000), y: units.mm(0) }], thickness: units.mm(150), height: units.mm(2600) });\n    const door = building.door(ctx, { wall: walls.element(1), along: units.mm(1700), width: units.mm(900), mark: "D-101" });\n    ctx.report("Opening review", documents.recordOpeningReview(ctx, { openingId: door, owner: "Architecture", decidedBy: "Sample reviewer", reason: "Opening position reviewed on the native wall.", disposition: "proposed" }));`, '{ levels: true, kinds: ["opening", "wall", "determination"] }'),
     topics: ["opening", "review", "coordination", "approval", "evidence"],

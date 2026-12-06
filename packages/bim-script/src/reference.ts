@@ -1420,7 +1420,7 @@ export interface OpeningReviewSpec {
   readonly decidedBy: string;
   readonly reason: string;
   readonly disposition: "proposed" | "accepted";
-  readonly drawingId?: string;
+  readonly drawingId?: string; readonly sourcePairDigest?: string;
   readonly relatedElementIds?: readonly string[];
   readonly replaces?: string;
 }
@@ -1429,7 +1429,7 @@ export interface OpeningReviewSchedule {
   readonly accepted: readonly {
     readonly reviewId: string; readonly openingId: string; readonly hostId: string; readonly levelId: string; readonly mark: string;
     readonly widthMm: number; readonly heightMm: number; readonly centerMm: { readonly x: number; readonly y: number };
-    readonly owner: string; readonly decidedBy: string; readonly inputIds: readonly string[]; readonly reviewedRevision: number;
+    readonly owner: string; readonly decidedBy: string; readonly inputIds: readonly string[]; readonly reviewedRevision: number; readonly drawingId?: string; readonly sourcePairDigest?: string;
   }[];
   readonly withheld: readonly {
     readonly reviewId: string; readonly openingId: string | null;

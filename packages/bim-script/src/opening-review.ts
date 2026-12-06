@@ -1,4 +1,4 @@
-import { elementLevel, elementsOfKind, validityOf, type BimElement, type Command, type InputRef, type ModelState } from "@permitzip/bim-kernel";
+import { elementLevel, elementsOfKind, parseDigest, validityOf, type BimElement, type Command, type InputRef, type ModelState } from "@permitzip/bim-kernel";
 
 const REVIEW_KEY = "coordination.opening_review";
 const OWNER = "coordination.opening_owner";
@@ -6,6 +6,7 @@ const WALL = "coordination.opening_host";
 const LEVEL = "coordination.opening_level";
 const DRAWING = "coordination.opening_drawing";
 const RELATED = "coordination.opening_input";
+const SOURCE_PAIR = "coordination.opening_source_pair";
 const removed = (el: BimElement) => "deleted" in el && el.deleted === true;
 
 export interface OpeningReviewSpec {
@@ -16,6 +17,8 @@ export interface OpeningReviewSpec {
   readonly reason: string;
   readonly disposition: "proposed" | "accepted";
   readonly drawingId?: string;
+  /** Manifest digest of the explicitly reviewed retained/current DXFs and drawing marker identity. */
+  readonly sourcePairDigest?: string;
   readonly relatedElementIds?: readonly string[];
   /** Records a new decision in place of this exact earlier review, without discarding history. */
   readonly replaces?: string;
@@ -33,6 +36,8 @@ export interface ReviewedOpeningRow {
   readonly owner: string;
   readonly decidedBy: string;
   readonly inputIds: readonly string[];
+  readonly drawingId?: string;
+  readonly sourcePairDigest?: string;
   readonly reviewedRevision: number;
 }
 
@@ -66,6 +71,14 @@ export function planOpeningReview(model: ModelState, id: string, spec: OpeningRe
       throw new Error("Choose a vector drawing linked on the opening’s level.");
     }
     inputs.push({ key: DRAWING, elementId: drawing.id });
+  }
+  if (spec.sourcePairDigest !== undefined) {
+    const pin = parseDigest(spec.sourcePairDigest);
+    const length = pin?.alg === "sha256" ? 64 : pin?.alg === "sha384" ? 96 : pin?.alg === "sha512" ? 128 : 0;
+    if (!spec.drawingId || !length || pin?.hex.length !== length || spec.sourcePairDigest !== pin.alg + ":" + pin.hex) {
+      throw new Error("Choose the retained drawing and its explicitly reviewed DXF pair manifest digest.");
+    }
+    inputs.push({ key: SOURCE_PAIR, value: spec.sourcePairDigest });
   }
   const pinned = new Set([opening.id, ...inputs.flatMap(({ elementId }) => elementId ? [elementId] : [])]);
   function pinRelated(dep: string) {
@@ -126,6 +139,8 @@ export function openingReviewSchedule(model: ModelState, activeDrawingIds?: read
     const hostId = d.inputs.find((i) => i.key === WALL)?.elementId;
     const levelId = d.inputs.find((i) => i.key === LEVEL)?.elementId;
     const drawingId = d.inputs.find((i) => i.key === DRAWING)?.elementId;
+    const sourcePins = d.inputs.filter((i) => i.key === SOURCE_PAIR);
+    const sourcePairDigest = sourcePins.length === 1 && typeof sourcePins[0]?.value === "string" ? sourcePins[0].value : undefined;
     const ids = [...new Set([openingId, ...d.inputs.flatMap((i) => i.elementId ? [i.elementId] : [])])].sort();
     const pinned = new Set(d.reliance.facts.map(({ id }) => String(id)));
     if (typeof owner !== "string" || !owner.trim() || !hostId || !levelId
@@ -140,6 +155,7 @@ export function openingReviewSchedule(model: ModelState, activeDrawingIds?: read
     accepted.push({
       reviewId: id, openingId, hostId, levelId, mark: opening.mark, widthMm: opening.width, heightMm: opening.height,
       centerMm: opening.position, owner, decidedBy: d.decidedBy, inputIds: ids, reviewedRevision: d.reliance.revision,
+      ...(drawingId ? { drawingId } : {}), ...(sourcePairDigest ? { sourcePairDigest } : {}),
     });
   }
   const byReview = (a: { reviewId: string }, b: { reviewId: string }) => a.reviewId < b.reviewId ? -1 : a.reviewId > b.reviewId ? 1 : 0;
