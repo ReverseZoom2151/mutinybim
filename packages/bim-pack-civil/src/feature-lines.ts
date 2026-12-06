@@ -949,6 +949,18 @@ export const FEATURE_LINE_KIND_ROW: ElementKindItem = {
     return { form: "segment", a: pts[0]!, b: pts[pts.length - 1]!, halfWidthMm: 250 };
   },
   planGraphics: (el, ctx) => featureLinePlanGraphics(el, ctx.elements, ctx.discipline, ctx.lookingUp),
+  ifcCurve: (el, elements) => {
+    const decoded = decodeFeatureLineRecord(el);
+    if (!decoded.ok) return null;
+    const line = decoded.featureLine;
+    const resolved = resolveFeatureLinePoints(line, elements);
+    // The view can fill an unspecified end or display a missing surface using fallback elevations.
+    // In exchange, do not claim those elevations are resolved site geometry.
+    if (resolved.some((point) => point.source === "fallback"
+      || (line.vertices[point.index]?.relativeToSurfaceId !== undefined && point.source !== "surface"))) return null;
+    const points = resolved.map((point) => ({ x: point.xMm, y: point.yMm, z: point.elevationMm }));
+    return line.closed && points.length >= 3 ? [...points, points[0]!] : points;
+  },
 };
 
 const featureLineVertexSchema = z

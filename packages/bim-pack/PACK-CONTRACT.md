@@ -358,6 +358,15 @@ the report. Imports land on a new branch through the server-only
 `import_elements` command; a client never sends it. Conformance:
 `importRuleRowProblems(items)` is empty.
 
+For the scoped native round-part exchange, a class can opt in to
+`kernel.part` with `nativeRoundPartCategory` and `nativeRoundPartSystem`.
+The round trip requires the class's exact IFC home, an explicit native
+occurrence category, a single measured upright cylindrical body, and
+the full set of measured round openings with the stated connector IDs
+and service. A missing or mismatched fact keeps that class linked rather
+than guessing a category or drawing an editable box. The resulting part
+has editable measured geometry, not the original type's geometry formulas.
+
 ## Element kind faces (1.8.0)
 
 `kernel.element_kind` stays v1; a row may now carry optional faces, so one
@@ -1059,6 +1068,12 @@ own words. Every name is trade-neutral.
   If it is not one of the model's choices, or has a user-defined label the model can't store,
   the value is left out and the import report says why. Door operations and window partitioning
   use this path. No stored model shape or protocol change.
+
+- 1.14.0 (Dec 6 2026), additive: element-kind rows can describe a resolved model-space
+  3D polyline with `ifcCurve` for physical linear features without a solid. The
+  exporter writes a standard `Axis` / `Curve3D` representation; a null answer
+  leaves the named occurrence without a curve or invented placement. A declared
+  solid face takes precedence. No model storage or protocol changes.
 
 ## Version plan
 

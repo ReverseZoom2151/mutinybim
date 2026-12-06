@@ -22,6 +22,10 @@ import { CIVIL_STORM_NETWORK_READ } from "../src/pack-reads";
 import { CIVIL_SET, commit, syntheticSiteModel } from "./fixtures/synthetic-site";
 
 const set = PackSet.create(FIRST_PARTY_PACKS);
+const manholeIfc = {
+  entity: "IfcDistributionChamberElement", predefinedType: "MANHOLE",
+  import: { rule: "kernel.part", options: { nativeRoundPartCategory: "pipe_accessory", nativeRoundPartSystem: "civil.storm" } },
+};
 
 describe("civil pack contract", () => {
   let model: ModelState;
@@ -48,7 +52,7 @@ describe("civil pack contract", () => {
       reads: activePackSet().items(PACK_READ_POINT).map((r) => r.id).filter((id) => id.startsWith("civil.")),
       charts: activePackSet().items(CHART_KIND_POINT).map((c) => c.id).filter((id) => id.startsWith("civil.")),
     }));
-    expect(inside.manhole).toEqual({ entity: "IfcDistributionChamberElement", predefinedType: "MANHOLE" });
+    expect(inside.manhole).toEqual(manholeIfc);
     expect(inside.storm && isWalkedService(inside.storm)).toBe(true);
     expect(inside.network).toEqual(["civil.runoff"]);
     expect(inside.rcp).toBe("pe");
@@ -124,12 +128,20 @@ describe("civil pack contract", () => {
 
     // First-party: Civil is always active beside Electrical, Architecture and Structural.
     expect(activePackSet().has("civil")).toBe(true);
-    expect(activeClassRegistry().getClass("civil.manhole")?.ifc).toEqual({ entity: "IfcDistributionChamberElement", predefinedType: "MANHOLE" });
+    expect(activeClassRegistry().getClass("civil.manhole")?.ifc).toEqual(manholeIfc);
     expect(serviceById("civil.storm")?.id).toBe("civil.storm");
     expect(pipeMaterialRow("civil.rcp")?.fallback).toBe("pe");
     expect(withPackSet(set, () => serviceById("storm"))).toBe(serviceById("storm"));
+    // The device rows and three explicit profile import homes are all present.
+    expect(set.items(CLASS_POINT).filter((row) => row.id.startsWith("electrical.")).map((row) => row.id)).toEqual([
+      "electrical.data_tray_segment",
+      "electrical.busway_path_segment",
+      "electrical.busway_path_elbow",
+      "electrical.receptacle",
+      "electrical.lighting_control",
+    ]);
     expect(set.contributors(CLASS_POINT)).toEqual([
-      { packId: "electrical", packName: "Electrical", version: "1.0.0", count: 2 },
+      { packId: "electrical", packName: "Electrical", version: "1.0.0", count: 5 },
       { packId: "architecture", packName: "Architecture", version: "1.0.0", count: 10 },
       { packId: "struct", packName: "Structural", version: "0.1.0", count: 9 },
       { packId: "civil", packName: "Civil", version: "0.1.0", count: 45 },

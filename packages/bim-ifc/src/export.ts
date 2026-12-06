@@ -83,6 +83,7 @@ import {
 import { activePackSet } from "@permitzip/bim-kernel/packs";
 import { elementTypeOf, elementTypeValue } from "@permitzip/bim-kernel/elements";
 import { LEGACY_QUANTITY_KEYS, QUANTITY_BINDINGS, fromSI, toSI, type LegacyQuantityKey, type UnitCode } from "@permitzip/bim-units";
+import { fittingInsulationMesh } from "./fitting-insulation";
 import { GeometryWriter, type Section, type Vec3 } from "./geometry";
 import { sortGridAxes } from "./grid-axes";
 import { derivedIfcGuid, isIfcGuid, isUuid, projectNamespace, relationshipIfcGuid, uuidToIfcGuid } from "./guid";
@@ -728,6 +729,8 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
   const context = g.add("IFCGEOMETRICREPRESENTATIONCONTEXT", [$, str("Model"), { int: 3 }, real(1e-5), world, g.add("IFCDIRECTION", [list([real(north.x), real(north.y)])])]);
   const bodyContext = g.add("IFCGEOMETRICREPRESENTATIONSUBCONTEXT", [str("Body"), str("Model"), { derived: true }, { derived: true }, { derived: true }, { derived: true }, context, $, en("MODEL_VIEW"), $]);
   const geo = new GeometryWriter(g, bodyContext);
+  let axisContext: StepRef | undefined;
+  const sharedAxisContext = (): StepRef => axisContext ??= g.add("IFCGEOMETRICREPRESENTATIONSUBCONTEXT", [str("Axis"), str("Model"), { derived: true }, { derived: true }, { derived: true }, { derived: true }, context, $, en("MODEL_VIEW"), $]);
   const siteRecord = els["site"];
   if (siteRecord?.kind === "site") {
     if (!northKnown) warn(`${siteRecord.id}: the site's true north is not a number, so the file is written with plan north as true north. Set true north again, then export again.`);
@@ -927,6 +930,7 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
 
   // ---------------------------------------------------------------- building elements
   const products = new Map<string, Product>();
+  const nativeRoundParts = new Set<string>();
   const materialMembers = new Map<string, StepRef[]>();
   const contained = new Map<string, { readonly structure: StepRef; readonly structureGuid: string; readonly items: StepRef[] }>();
   const contain = (structureKey: string, structure: StepRef, structureGuid: string, item: StepRef) => {
@@ -1034,7 +1038,7 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
     return mesh ? geo.mesh(mesh.positions, mesh.indices, true) : null;
   };
   /** Fittings whose insulation is written with no shape, for one line in the report once every record is written. */
-  const shapelessInsulation = new Set<string>();
+  const shapelessInsulation = new Map<string, string>();
   /**
    * A run's insulation as IFC 4.3 documents a duct or pipe wrap: an `IfcCovering` `INSULATION` placed at the run and tied
    * to it by `IfcRelCoversBldgElements`, its thickness in `Qto_CoveringBaseQuantities.Width`. `body`: the hollow section
@@ -1071,7 +1075,8 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
     // A separation line bounds rooms and is never built.
     const cls: ResolvedIfcClass = el.kind === "space_separator" ? { ...resolved, entity: "IfcVirtualElement", predefinedType: "BOUNDARY", note: null } : resolved;
     const levelId = levelOf(el);
-    const frame = frameOf(placementLevelOf(el));
+    const placementLevel = placementLevelOf(el);
+    const frame = frameOf(placementLevel);
     const bag = new PropertyBag();
     let product: Product;
     let spaceHint: string | null = null;
@@ -1097,11 +1102,42 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
         let body: StepRef | null = null;
         if (type) {
           try {
-            if (type.definition.model && partGeometryReady()) {
+            const rules = cls.classId === el.classId && cls.classId ? registry.getClass(cls.classId)?.ifc?.import?.options : undefined;
+            const nativeSystem = rules?.nativeRoundPartSystem;
+            const native = typeof nativeSystem === "string" && rules?.nativeRoundPartCategory === type.definition.category &&
+              !type.definition.model && !el.mount;
+            const shape = native ? resolveGeometry(type.definition, el.values) : [];
+            const primitive = shape.length === 1 ? shape[0] : undefined;
+            const connectors = native ? resolveConnectors(type.definition, el.values) : [];
+            const service = typeof nativeSystem === "string" ? services.byId.get(nativeSystem) : undefined;
+            if (primitive?.kind === "cylinder" && primitive.axis === "z" && service?.ifc.system === "IfcDistributionSystem" &&
+                predefinedTypes("IfcDistributionSystem").has(service.ifc.predefinedType) && connectors.length > 0 &&
+                connectors.length === type.definition.connectors.length && connectors.every((c) => c.domain === service.connector &&
+                  c.systemKind === nativeSystem && c.shape === "round" && (c.diameter ?? 0) > 0)) {
+              const [x, y, z] = primitive.center;
+              body = geo.sweep({ x, y, z: z - primitive.height / 2 }, { x, y, z: z + primitive.height / 2 },
+                { diameter: primitive.radius * 2 });
+              if (body && cls.classId) {
+                nativeRoundParts.add(el.id);
+                bag.set("MutinyBIM_Element", { kind: "text", name: "Class", value: cls.classId });
+                bag.set("MutinyBIM_Part", { kind: "text", name: "Class", value: cls.classId });
+                bag.set("MutinyBIM_Part", { kind: "text", name: "Category", value: type.definition.category });
+                bag.set("MutinyBIM_Part", { kind: "number", name: "ConnectorCount", value: connectors.length });
+                // The class has its own instance fields beside the part type's parameters.
+                const classValues: Record<string, ParamValue> = {};
+                for (const field of parameterRegistry.fieldsFor(cls.classId)) {
+                  if (!field.key || field.binding !== "instance" || !field.ifc || !("pset" in field.ifc)) continue;
+                  const value = el.values[field.key];
+                  if (value !== undefined) classValues[field.key] = value;
+                }
+                parameterValues(bag, classValues, undefined, cls.entity);
+              }
+            }
+            if (!body && type.definition.model && partGeometryReady()) {
               // The same solid the screen, sheets and clash read; its feature boxes are for picking only.
               const local = partMesh(type.definition, el.values, "fine");
               body = geo.mesh(mountedPositions(local.positions, el.mount), local.indices, true);
-            } else {
+            } else if (!body) {
               if (type.definition.model) warn(`${el.id}: the geometry engine isn't loaded, so its modeled body is written as its box`);
               const box = localBounds(resolveGeometry(type.definition, el.values));
               body = geo.box({ x: box.min[0], y: box.min[1], z: box.min[2] }, { x: box.max[0], y: box.max[1], z: box.max[2] });
@@ -1182,15 +1218,20 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
       const name = `${dimensions}${shapeName} ${systemName || cls.classLabel || el.domain}`;
       const bounds = el.domain === "profile" ? straightPiece(els, el) : el;
       // Flex is the tube the 3D view draws along its curve. A duct with flat sides lies the way the kernel draws it, as its ports and the fittings at its ends do: plumb, nothing else says which way it is turned.
+      const flexible = !!el.flex && el.size.shape === "round" && cls.entity === "IfcDuctSegment";
       const body = el.flex
         ? (() => {
             const mesh = fittingMesh({ family: null, tubes: [{ rings: flexRings(el), faceted: false }], plates: [], faces: {}, takeoffs: {} });
-            return geo.mesh(mesh.positions, mesh.indices, false);
+            const axis = flexible ? {
+              context: sharedAxisContext(),
+              points: flexPoints(el),
+            } : undefined;
+            return geo.mesh(mesh.positions, mesh.indices, false, axis);
           })()
         : s.shape === "rect" && s.openWallMm !== undefined
           ? geo.sweepOpenSection(bounds.start, bounds.end, s.width, s.height, s.openWallMm)
           : geo.sweep(bounds.start, bounds.end, bodySectionOf(s), hasFlatSides(s) ? widthAxisOf(el.id, () => segmentWidthAxis(els, el)) : undefined);
-      product = writeElement(el, cls, name, null, placement, body);
+      product = writeElement(el, flexible ? { ...cls, predefinedType: "FLEXIBLESEGMENT" } : cls, name, null, placement, body);
       for (const [dimension, value] of Object.entries(section)) {
         if (!(value > 0)) continue;
         const path = `run.${dimension}`;
@@ -1234,9 +1275,12 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
       const placement = geo.placement(frame, geo.axis(at));
       let body: StepRef | null = null;
       let unresolved = false;
+      let nativeBody: ReturnType<typeof fittingBody> | null = null;
+      const relative = (positions: readonly number[]) => positions.map((v, i) => v - (i % 3 === 0 ? at.x : i % 3 === 1 ? at.y : at.z));
       try {
-        const mesh = fittingMesh(fittingBody(els, el));
-        body = geo.mesh(mesh.positions.map((v, i) => v - (i % 3 === 0 ? at.x : i % 3 === 1 ? at.y : at.z)), mesh.indices, false);
+        nativeBody = fittingBody(els, el);
+        const mesh = fittingMesh(nativeBody);
+        body = geo.mesh(relative(mesh.positions), mesh.indices, false);
       } catch (err) {
         console.error("[bim-ifc] fitting geometry did not resolve; exported as a leg to each port", { fittingId: el.id, err });
         unresolved = true;
@@ -1254,9 +1298,13 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
       // Its make and settings, so they come back on import.
       putFittingMake(bag, el);
       if (el.insulation) {
-        // Its thickness and material travel; a shape around a fitting's body isn't written yet.
-        coverings.push(writeInsulation(el, el.insulation, product, null));
-        shapelessInsulation.add(el.id);
+        const shell = nativeBody && !unresolved ? fittingInsulationMesh(el, nativeBody, trunk?.kind === "run_segment" ? trunk : undefined) : null;
+        const coveringBody = shell ? geo.mesh(shell.positions, shell.indices, true) : null;
+        coverings.push(writeInsulation(el, el.insulation, product, coveringBody));
+        if (!coveringBody) shapelessInsulation.set(el.id,
+          nativeBody?.family?.geometry === "conical_tap" && trunk?.kind === "run_segment" && trunk.insulation?.kind === "wrap"
+            ? "the trunk wrap is exported without a cutout for this tap"
+            : "the fitting's geometry or thickness does not support a shell");
       }
     } else if (el.kind === "ceiling") {
       // The board the 3D view draws: its outline, less its holes, from its height up. In its room when it has one.
@@ -1341,10 +1389,31 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
       const rotation = numberField(el, "rotationDeg") ?? 0;
       const offsetZ = el.kind === "component" && el.placement?.kind === "point" ? el.placement.offsetMm : 0;
       // A kind whose row states a body (a roof, a stair): placed in its storey's frame, where that body is measured.
-      const solidFace = kindRowOf(el.kind)?.solid;
-      const placement = solidFace ? geo.placement(frame, geo.axis({ x: 0, y: 0, z: 0 })) : p ? geo.placement(frame, geo.turned({ x: p.x, y: p.y, z: p.z + offsetZ }, rotation)) : null;
+      const row = kindRowOf(el.kind);
+      const solidFace = row?.solid;
+      const curveFace = row?.ifcCurve;
+      let placement = solidFace ? geo.placement(frame, geo.axis({ x: 0, y: 0, z: 0 })) : p && !curveFace ? geo.placement(frame, geo.turned({ x: p.x, y: p.y, z: p.z + offsetZ }, rotation)) : null;
       let body: StepRef | null = null;
-      if (solidFace) {
+      if (curveFace && !solidFace) {
+        let points: readonly Vec3[] | null = null;
+        try {
+          const supplied = curveFace(el, els);
+          if (supplied && supplied.every((q) => [q.x, q.y, q.z].every(Number.isFinite))) {
+            points = supplied.filter((q, i) => {
+              const last = supplied[i - 1];
+              return last === undefined || q.x !== last.x || q.y !== last.y || q.z !== last.z;
+            });
+          }
+        } catch (err) {
+          console.error("[bim-ifc] a kind's curve did not resolve; exported without a curve", { elementId: el.id, kind: el.kind, err });
+        }
+        const at = points?.[0];
+        if (at && points && points.length >= 2) {
+          const floorMm = placementLevel ? (levelElevations.get(placementLevel) ?? 0) : 0;
+          body = geo.curveOnly(sharedAxisContext(), points.map((p) => ({ x: p.x - at.x, y: p.y - at.y, z: p.z - at.z })));
+          placement = geo.placement(frame, geo.axis({ ...at, z: at.z - floorMm }));
+        } else warn(el.id + ": this " + (row?.label ?? el.kind).toLowerCase() + " has no resolved 3D curve. Its name is in the file, but its placement and curve are not. Check its points and elevations before exporting again.");
+      } else if (solidFace) {
         // The same blocks the 3D view and sections draw, from above project zero to above its storey.
         const storey = levelId ? els[levelId] : undefined;
         const floorMm = storey?.kind === "level" ? storey.elevationMm : 0;
@@ -1801,7 +1870,15 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
         const across = def?.widthAxis ? mountPoint(el.mount, def.widthAxis) : null;
         const placement = host.placement ? geo.placement(host.placement, geo.facing({ x, y, z }, { x: dx, y: dy, z: dz }, across ? { x: across[0], y: across[1], z: across[2] } : undefined)) : null;
         const facts: PortFacts = c.shape === "rect" ? { width: c.width, height: c.height, flow: c.flow, voltage: c.voltage } : { diameter: c.diameter, flow: c.flow, voltage: c.voltage };
-        writePort(el.id, c.id, c.label, def?.flowDirection, c.domain, c.systemKind, placement, facts);
+        const portRef = writePort(el.id, c.id, c.label, def?.flowDirection, c.domain, c.systemKind, placement, facts);
+        if (portRef && nativeRoundParts.has(el.id)) {
+          const portBag = new PropertyBag();
+          portBag.set("MutinyBIM_Port", { kind: "text", name: "ConnectorId", value: c.id });
+          portBag.set("MutinyBIM_Port", { kind: "text", name: "SystemKind", value: c.systemKind });
+          const key = `${el.id}|${c.id}`;
+          const port = ports.get(key);
+          if (port) attachSets(portRef, port.guid, `port:${key}`, portBag);
+        }
       }
       for (const [connector, link] of Object.entries(el.links ?? {}).sort(([a], [b]) => (a < b ? -1 : 1))) connections.push([`${el.id}|${connector}`, `${link.elementId}|${link.port}`]);
     } else if (el.kind === "run_segment") {
@@ -2136,8 +2213,9 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
     warn(`IFC export used ${PROXY} for ${count} building element${count === 1 ? "" : "s"} because class "${classId}" is unavailable. Check that the export host has the add-on or library that provides this class.`);
   }
   // Only fittings that are in the file: one whose writer failed was taken back with its covering.
-  const shapeless = [...shapelessInsulation].filter((id) => guids.byRecord[id] !== undefined).length;
-  if (shapeless > 0) warn(`Insulation on ${shapeless} fitting${shapeless === 1 ? " is" : "s is"} in the file with its thickness and material but no shape: a shape around a fitting isn't written yet.`);
+  for (const [id, reason] of shapelessInsulation) if (guids.byRecord[id] !== undefined) {
+    warn(`${id}: its fitting insulation is in the file with its thickness but no shape: ${reason}.`);
+  }
   return {
     text,
     bytes: new TextEncoder().encode(text),

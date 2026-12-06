@@ -166,9 +166,22 @@ export class GeometryWriter {
    * The schema's order is Coordinates, Normals, Closed, CoordIndex, PnIndex:
    * no normals are written, so `closed` is the third attribute.
    */
-  mesh(positions: ArrayLike<number>, indices: ArrayLike<number>, closed: boolean): StepRef | null {
+  mesh(positions: ArrayLike<number>, indices: ArrayLike<number>, closed: boolean, axis?: { readonly context: StepRef; readonly points: readonly Vec3[] }): StepRef | null {
     if (indices.length < 3 || positions.length < 9) return null;
-    return this.tessellated(this.faceSet(positions, indices, closed));
+    const faceSet = this.faceSet(positions, indices, closed);
+    if (!axis) return this.tessellated(faceSet);
+    const body = this.g.add("IFCSHAPEREPRESENTATION", [this.body, str("Body"), str("Tessellation"), list([faceSet])]);
+    return this.g.add("IFCPRODUCTDEFINITIONSHAPE", [$, $, list([body, this.axisCurve(axis.context, axis.points)])]);
+  }
+
+  /** A linear product without a solid, using the same Axis representation as a curved solid's centreline. */
+  curveOnly(context: StepRef, points: readonly Vec3[]): StepRef {
+    return this.g.add("IFCPRODUCTDEFINITIONSHAPE", [$, $, list([this.axisCurve(context, points)])]);
+  }
+
+  private axisCurve(context: StepRef, points: readonly Vec3[]): StepRef {
+    const polyline = this.g.add("IFCPOLYLINE", [list(points.map((p) => this.point(p)))]);
+    return this.g.add("IFCSHAPEREPRESENTATION", [context, str("Axis"), str("Curve3D"), list([polyline])]);
   }
 
   /** One `IfcTriangulatedFaceSet`: corners (local mm, rounded to 0.01 mm) and zero-based triangle indices. */
