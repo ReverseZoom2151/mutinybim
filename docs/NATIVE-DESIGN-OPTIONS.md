@@ -145,3 +145,24 @@ existing comparison sheet's draft commands can consume the returned frames.
 
 This comparison covers selected plan outlines only. It adds no interactive
 viewer, room access or egress analysis, geometry approvals or merge action.
+
+## Record a selected option without approving an edit
+
+An adopting host can use `SavedDesignOptionSelections` with the catalog and
+a trusted selection store. Supply the exact catalog pair pins, the chosen
+pin from that pair, why it was chosen, and any unresolved questions. The
+adapter uses the same host-authenticated editor and branch readers as the
+catalog, never a caller-provided author. A candidate marked blocked or
+unreviewed under the frozen brief cannot be recorded as the winner.
+
+Each comparison has one immutable selection. The same choice, rationale
+and questions are idempotent even when the presentation order is reversed.
+A conflicting submission does not replace the first. The record pins the
+brief, base version, both candidate versions, and the native comparison
+evidence. Reopening verifies current access and the exact geometry again.
+A deleted version or changed evidence cannot silently fall back to head.
+
+The status is `recorded_selection_only`. It changes no model, accepts no
+model edit and never grants merge or issuance approval. This is a host
+adapter and snapshot-capable test/dev store, not a hosted endpoint, a
+policy for public rationale, or a method for replacing an earlier decision.

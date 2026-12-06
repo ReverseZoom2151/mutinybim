@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DEFAULT_SETTINGS, asRevision, canonicalJson, compareNativeDesignOptionPair, layoutDesignOptionPair, sha256HexOf, type Command, type ModelState, type SavedVersion } from "@permitzip/bim-kernel";
 import { measure } from "@permitzip/bim-units";
-import { compareSavedDesignOptionBatches, InMemoryBranchHost, InMemorySavedOptionBatchCatalogStore, SavedDesignOptionCatalog, prepareSavedDesignOptionBatch, readSavedDesignOptions, reopenSavedDesignOptionBatch, type SavedDesignOptionsSpec, type SyncClient } from "../src";
+import { compareSavedDesignOptionBatches, InMemoryBranchHost, InMemorySavedOptionBatchCatalogStore, InMemorySavedOptionSelectionStore, SavedDesignOptionCatalog, SavedDesignOptionSelections, prepareSavedDesignOptionBatch, readSavedDesignOptions, reopenSavedDesignOptionBatch, type SavedDesignOptionsSpec, type SyncClient } from "../src";
 import { attach, avery, expectAnswer, jordan, settle, type Attached } from "./support/b8-branch-host";
 
 const rect = (w: number, d: number, x = 0, y = 0) => [
@@ -137,7 +137,7 @@ test("durably retains two native option rounds and reopens exact history without
     const readers = new Map<string, SyncClient>();
     const options: SavedDesignOptionsSpec["options"][number][] = [];
     const models: string[] = [];
-    for (const [i, width] of [3000, 4000, 5000, 6000].entries()) {
+    for (const [i, width] of [3000, 4000, 5000, 6000, 6500].entries()) {
       const title = "Placement " + (i + 1);
       const { branch } = expectAnswer(await author.client.request({ type: "branch_create", name: title, fromRevision: frozenBase.revision }), "branch_saved");
       const served = await host.open(branch.modelId);
@@ -146,6 +146,7 @@ test("durably retains two native option rounds and reopens exact history without
       clients.push(editor.client);
       await settle();
       await post(editor, { type: "edit_space", spaceId: "staging", outline: rect(width, 3000, 4500) });
+      if (i === 4) await post(editor, { type: "edit_space", spaceId: "service", outline: rect(3000, 2000, 100) });
       const version = await save(editor.client, title);
       // A subsequent edit is deliberately not included in the named option.
       await post(editor, { type: "edit_space", spaceId: "staging", outline: rect(6200, 3000, 4200) });
@@ -197,8 +198,41 @@ test("durably retains two native option rounds and reopens exact history without
     expect(store.snapshot()).toHaveLength(2);
     expect(await catalog.list("guest", modelId)).toEqual([]);
     expect(await catalog.open("guest", modelId, first.receipt.digest)).toEqual({ state: "not_available" });
+    const choose = ({ branchId, saved }: typeof first.receipt.options[number]) => ({ branchId, versionId: saved.versionId, revision: saved.revision });
+    const firstPair = { batchId: first.receipt.digest, left: choose(first.receipt.options[0]!), right: choose(first.receipt.options[1]!) };
+    const accepted = { selection: firstPair, winner: firstPair.right, rationale: "It keeps service and provides the larger staging area.",
+      unresolvedQuestions: ["Confirm staging equipment footprint."] };
+    const decisions = new InMemorySavedOptionSelectionStore();
+    const selections = new SavedDesignOptionSelections(catalog, decisions, () => "2026-01-02T00:00:00.000Z");
+    expect(await selections.record("guest", modelId, accepted)).toEqual({ state: "not_available" });
+    const forgedActor = { ...accepted, recordedBy: jordan.id };
+    expect(await selections.record("owner", modelId, forgedActor)).toEqual({ state: "not_available" });
+    expect(await selections.record("owner", modelId, { ...accepted, winner: choose(second.receipt.options[0]!) }))
+      .toEqual({ state: "not_available" });
+    const recorded = await selections.record("owner", modelId, accepted);
+    expect(recorded).toMatchObject({ state: "recorded", record: { standing: "recorded_selection_only", winner: firstPair.right,
+      rationale: accepted.rationale, unresolvedQuestions: accepted.unresolvedQuestions, recordedBy: avery.id, recordedAt: "2026-01-02T00:00:00.000Z",
+      briefDigest: first.receipt.briefDigest, frozenBase: pin(frozenBase), comparisonDigest: expect.stringMatching(/^sha256:[a-f0-9]{64}$/) } });
+    if (recorded.state !== "recorded") throw new Error("Missing host-owned selection");
+    expect(await selections.record("owner", modelId, { ...accepted, selection: { ...firstPair, left: firstPair.right, right: firstPair.left } })).toEqual(recorded);
+    expect(await selections.record("owner", modelId, { ...accepted, winner: firstPair.left })).toEqual({ state: "selection_conflict" });
+    expect(await selections.record("owner", modelId, { ...accepted, rationale: "Another rationale is not the same selection request." }))
+      .toEqual({ state: "selection_conflict" });
+    expect(decisions.snapshot()).toHaveLength(1);
+    const winningBranch = readers.get(models[1]!)!;
+    const changedHead = winningBranch.submit({ type: "edit_space", spaceId: "staging", outline: rect(7000, 3000, 4000) });
+    expect(changedHead.ok).toBe(true);
+    await settle();
+    expect(winningBranch.confirmedModel()?.revision).toBeGreaterThan(recorded.record.winner.revision);
     const hostPath = join(dir, "authority.json");
-    await writeFile(hostPath, JSON.stringify({ catalog: store.snapshot(), native: await host.snapshot() }), { flag: "wx" });
+    await writeFile(hostPath, JSON.stringify({ catalog: store.snapshot(), decisions: decisions.snapshot(), native: await host.snapshot() }), { flag: "wx" });
+
+    const blocked = await prepare("A blocked retained room", [0, 4]);
+    expect(await catalog.publish("owner", modelId, blocked.serialized)).toMatchObject({ state: "published" });
+    const blockedPair = { batchId: blocked.receipt.digest, left: choose(blocked.receipt.options[0]!), right: choose(blocked.receipt.options[1]!) };
+    expect(await selections.record("owner", modelId, { ...accepted, selection: blockedPair, winner: blockedPair.right }))
+      .toEqual({ state: "not_available" });
+    expect(decisions.snapshot()).toHaveLength(1);
 
     const firstPath = join(dir, "first.json"), secondPath = join(dir, "second.json");
     await writeFile(firstPath, first.serialized, { flag: "wx" });
@@ -231,7 +265,7 @@ test("durably retains two native option rounds and reopens exact history without
     expect(await reopenSavedDesignOptionBatch(author.client, fresh, forged))
       .toMatchObject({ state: "not_reviewed", reason: expect.stringMatching(/revalidated/) });
     const stored = JSON.parse(await readFile(hostPath, "utf8")) as {
-      catalog: ReturnType<typeof store.snapshot>; native: Awaited<ReturnType<typeof host.snapshot>>;
+      catalog: ReturnType<typeof store.snapshot>; decisions: ReturnType<typeof decisions.snapshot>; native: Awaited<ReturnType<typeof host.snapshot>>;
     };
     const restarted = await InMemoryBranchHost.start(initial, {}, null, {}, stored.native);
     const reopenedStore = new InMemorySavedOptionBatchCatalogStore(stored.catalog);
@@ -255,7 +289,6 @@ test("durably retains two native option rounds and reopens exact history without
     expect(await reopenedCatalog.open("reader", modelId, first.receipt.digest)).toMatchObject({ state: "opened", entry: { publishedBy: avery.id },
       evidence: { review: { options: expected([9, 12]) } } });
     expect(await reopenedCatalog.open("reader", "other-base", first.receipt.digest)).toEqual({ state: "not_available" });
-    const choose = ({ branchId, saved }: typeof first.receipt.options[number]) => ({ branchId, versionId: saved.versionId, revision: saved.revision });
     const selection = { batchId: first.receipt.digest, left: choose(first.receipt.options[0]!), right: choose(first.receipt.options[1]!) };
     const exact = await reopenedCatalog.comparePair("reader", modelId, selection);
     expect(exact).toMatchObject({ state: "compared", selection, frozenBase: pin(frozenBase), briefDigest: first.receipt.briefDigest,
@@ -272,7 +305,15 @@ test("durably retains two native option rounds and reopens exact history without
     expect(await reopenedCatalog.comparePair("reader", modelId, { ...selection, right: selection.left })).toEqual({ state: "not_available" });
     expect(await reopenedCatalog.comparePair("reader", "other-base", selection)).toEqual({ state: "not_available" });
 
+    const restoredSelections = new SavedDesignOptionSelections(reopenedCatalog, new InMemorySavedOptionSelectionStore(stored.decisions));
+    const reopenedDecision = await restoredSelections.reopen("reader", modelId, recorded.record.id);
+    expect(reopenedDecision).toMatchObject({ state: "reopened", record: recorded.record,
+      comparison: { evidence: { changedNativeIds: ["staging"], rows: [{ id: "shell" }, { id: "service" },
+        { id: "staging", leftArea: { value: 9 }, rightArea: { value: 12 } }] } } });
+    expect(await restoredSelections.record("reader", modelId, accepted)).toEqual({ state: "not_available" });
+    expect(await restoredSelections.reopen("reader", "other-base", recorded.record.id)).toEqual({ state: "not_available" });
     allowed.delete(models[0]!);
+    expect(await restoredSelections.reopen("reader", modelId, recorded.record.id)).toEqual({ state: "not_available" });
     expect(await reopenedCatalog.comparePair("reader", modelId, selection)).toEqual({ state: "not_available" });
     expect(await reopenedCatalog.list("reader", modelId)).toMatchObject([{ id: second.receipt.digest }]);
     expect(await reopenedCatalog.open("reader", modelId, first.receipt.digest)).toEqual({ state: "not_available" });

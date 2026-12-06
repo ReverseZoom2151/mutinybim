@@ -89,6 +89,16 @@ export interface CatalogOptionPairSpec {
   readonly right: CatalogOptionPairPin;
 }
 type Compared = Extract<DesignOptionPairDelta, { status: "compared" }>;
+type Opened = { readonly state: "opened"; readonly entry: SavedOptionBatchCatalogEntry; readonly evidence: Reopened };
+export interface CatalogOptionPairComparison {
+  readonly state: "compared";
+  readonly entry: SavedOptionBatchCatalogEntry;
+  readonly selection: CatalogOptionPairSpec;
+  readonly briefDigest: string;
+  readonly frozenBase: SavedDesignOptionBatchReceipt["frozenBase"];
+  readonly evidence: Compared;
+}
+type CompareResult = CatalogOptionPairComparison | { readonly state: "not_comparable"; readonly reason: string } | Unavailable;
 
 const no = (): Unavailable => ({ state: "not_available" });
 const summary = (row: StoredOptionBatch, receipt: SavedDesignOptionBatchReceipt): SavedOptionBatchCatalogEntry =>
@@ -138,26 +148,33 @@ export class SavedDesignOptionCatalog<Principal> {
     } catch { return no(); }
   }
 
+  private async openGranted(principal: Principal, baseModelId: string, id: string, base: OptionBatchCatalogGrant): Promise<Opened | Unavailable> {
+    if (!/^sha256:[0-9a-f]{64}$/.test(id)) return no();
+    const row = await this.store.find(baseModelId, id);
+    if (!row || row.baseModelId !== baseModelId || row.id !== id) return no();
+    const verified = await this.verify(principal, base, baseModelId, row.serialized, id);
+    return verified ? { state: "opened", entry: summary(row, verified.receipt), evidence: verified } : no();
+  }
+
   /** Re-open through exact native history. Absent and inaccessible batch IDs are indistinguishable. */
-  async open(principal: Principal, baseModelId: string, id: string): Promise<
-    { readonly state: "opened"; readonly entry: SavedOptionBatchCatalogEntry; readonly evidence: Reopened } | Unavailable> {
+  async open(principal: Principal, baseModelId: string, id: string): Promise<Opened | Unavailable> {
     try {
       const base = await this.grant(principal, baseModelId);
-      if (!base || !/^sha256:[a-f0-9]{64}$/.test(id)) return no();
-      const row = await this.store.find(baseModelId, id);
-      if (!row || row.baseModelId !== baseModelId || row.id !== id) return no();
-      const verified = await this.verify(principal, base, baseModelId, row.serialized, id);
-      return verified ? { state: "opened", entry: summary(row, verified.receipt), evidence: verified } : no();
+      return base ? await this.openGranted(principal, baseModelId, id, base) : no();
     } catch { return no(); }
   }
 
   /** Compare exact receipt pins, never current heads, latest versions, or client-supplied geometry. */
-  async comparePair(principal: Principal, baseModelId: string, selected: CatalogOptionPairSpec): Promise<
-    { readonly state: "compared"; readonly entry: SavedOptionBatchCatalogEntry; readonly selection: CatalogOptionPairSpec; readonly briefDigest: string;
-      readonly frozenBase: SavedDesignOptionBatchReceipt["frozenBase"]; readonly evidence: Compared } |
-    { readonly state: "not_comparable"; readonly reason: string } | Unavailable> {
+  async comparePair(principal: Principal, baseModelId: string, selected: CatalogOptionPairSpec): Promise<CompareResult> {
+    try {
+      const base = await this.grant(principal, baseModelId);
+      return base ? await this.compareGranted(principal, baseModelId, selected, base) : no();
+    } catch { return no(); }
+  }
+
+  private async compareGranted(principal: Principal, baseModelId: string, selected: CatalogOptionPairSpec, base: OptionBatchCatalogGrant): Promise<CompareResult> {
     if (selected.left.branchId === selected.right.branchId) return no();
-    const opened = await this.open(principal, baseModelId, selected.batchId);
+    const opened = await this.openGranted(principal, baseModelId, selected.batchId, base);
     if (opened.state !== "opened") return no();
     const { entry, evidence: { receipt, review } } = opened;
     const find = (pin: CatalogOptionPairPin) => receipt.options.some((option) => option.branchId === pin.branchId &&
@@ -172,6 +189,19 @@ export class SavedDesignOptionCatalog<Principal> {
       left: { branchId: left.branchId, versionId: left.saved.versionId, revision: left.saved.revision },
       right: { branchId: right.branchId, versionId: right.saved.versionId, revision: right.saved.revision } },
     briefDigest: receipt.briefDigest, frozenBase: receipt.frozenBase, evidence };
+  }
+
+  /** Host-authenticated selection evidence for an editor, not model approval. */
+  async comparePairForEditor(principal: Principal, baseModelId: string, selected: CatalogOptionPairSpec): Promise<
+    { readonly actorId: string; readonly comparison: CatalogOptionPairComparison } | null> {
+    try {
+      const before = await this.grant(principal, baseModelId);
+      if (!before?.canPublish) return null;
+      const comparison = await this.compareGranted(principal, baseModelId, selected, before);
+      const current = await this.grant(principal, baseModelId);
+      return comparison.state === "compared" && current?.canPublish && current.actorId === before.actorId
+        ? { actorId: current.actorId, comparison } : null;
+    } catch { return null; }
   }
 
   /** No hidden counts, titles, actors, branch IDs or listing gaps are reported. */
