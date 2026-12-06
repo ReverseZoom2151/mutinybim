@@ -14,6 +14,9 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`cost.price`](#costprice): Price the working model's QTO quantities in-memory with one party's private CostSourceDef (supports Material, Crew Labor Hours, Equipment, Subcontract, Indirects & OH&P breakdowns).
 - [`cost.priceDelta`](#costpricedelta): Price revision-to-revision quantity deltas privately per party for AIA-style change orders without storing money in the model.
 - [`cost.takeoff`](#costtakeoff): Compute native QTO totals from the working model grouped by classification code, stage, and type (quantities only — never prices).
+- [`cost.fundingBasis`](#costfundingbasis): Read the saved model ID and revision to retain alongside exact quantity evidence.
+- [`cost.fundingMapDigest`](#costfundingmapdigest): Pin a retained funding classification map.
+- [`cost.reviewFunding`](#costreviewfunding): Report declared classifications, exact estimate lines, bounded saved quantity contributors and spatial split candidates.
 - [`cost.reconcile`](#costreconcile): Compare exact approved budget and detailed estimate snapshots with the same scope and currency.
 - [`cost.reportDigest`](#costreportdigest): Pin a retained structured cost report's canonical JSON on the source side.
 
@@ -331,6 +334,156 @@ export default defineScript({
   run(ctx) {
     const lines = cost.takeoff(ctx, { system: "firm:csi_2018" });
     ctx.report("Takeoff lines", lines.length);
+  },
+});
+```
+
+</details>
+
+## cost.fundingBasis
+
+Read the saved model ID and revision to retain alongside exact quantity evidence. Do not mix with unsaved edits.
+
+```ts
+fundingBasis(ctx: ScriptContext): { readonly id: string; readonly revision: number }
+```
+
+Topics: funding, cost, saved revision, evidence
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+// Synthetic report only. Review does not determine legal eligibility or create model records.
+import { cost, defineScript, type CostReport, type FundingMap } from "@permitzip/bim-script";
+
+const estimate: CostReport = { id: "fixture-estimate", revision: "01", kind: "detail_estimate",
+  scope: { projectId: "example-project", scopeId: "phase-1", basis: "direct costs", currency: "USD" }, lines: [
+    { sourceLine: "Costs!17", category: "Procurement", line: "Factory testing", amount: { minor: 13000, currency: "USD" } },
+    { sourceLine: "Costs!18", category: "Site works", line: "Finishing", amount: { minor: 21000, currency: "USD" } },
+  ] };
+
+const budget: CostReport = { id: "fixture-budget", revision: "approved-01", kind: "approved_budget",
+  scope: estimate.scope, lines: [
+    { sourceLine: "Budget!6", category: "Procurement", line: "Factory testing", amount: { minor: 15000, currency: "USD" } },
+    { sourceLine: "Budget!7", category: "Site works", line: "Finishing", amount: { minor: 20000, currency: "USD" } },
+  ] };
+
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    // A real comparison opens separately retained pins, not freshly hashed replacements.
+    const estimateDigest = cost.reportDigest(estimate);
+    const map: FundingMap = { format: "mutiny-funding-map/v1", estimateDigest, model: cost.fundingBasis(ctx), assignments: [
+      { sourceLine: "Costs!17", workBreakdown: ["Delivery", "Factory testing"], fundingScope: null, eligibility: "unreviewed",
+        evidence: null, basis: { kind: "procurement", itemKey: "factory-test" } },
+    ] };
+    const result = cost.reviewFunding(ctx, { report: estimate, digest: estimateDigest }, { map, digest: cost.fundingMapDigest(map) },
+      { report: budget, digest: cost.reportDigest(budget) });
+    ctx.report("Funding scope review", { counts: result.counts, declaredEstimateTotals: result.declaredEstimateTotals,
+      exactBudget: result.budgetComparison?.overall, receiptId: result.receiptId });
+  },
+});
+```
+
+</details>
+
+## cost.fundingMapDigest
+
+Pin a retained funding classification map. A digest neither verifies a quoted source document nor grants eligibility.
+
+```ts
+fundingMapDigest(map: FundingMap): string
+```
+
+Topics: funding, classification, source pin, eligibility
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+// Synthetic report only. Review does not determine legal eligibility or create model records.
+import { cost, defineScript, type CostReport, type FundingMap } from "@permitzip/bim-script";
+
+const estimate: CostReport = { id: "fixture-estimate", revision: "01", kind: "detail_estimate",
+  scope: { projectId: "example-project", scopeId: "phase-1", basis: "direct costs", currency: "USD" }, lines: [
+    { sourceLine: "Costs!17", category: "Procurement", line: "Factory testing", amount: { minor: 13000, currency: "USD" } },
+    { sourceLine: "Costs!18", category: "Site works", line: "Finishing", amount: { minor: 21000, currency: "USD" } },
+  ] };
+
+const budget: CostReport = { id: "fixture-budget", revision: "approved-01", kind: "approved_budget",
+  scope: estimate.scope, lines: [
+    { sourceLine: "Budget!6", category: "Procurement", line: "Factory testing", amount: { minor: 15000, currency: "USD" } },
+    { sourceLine: "Budget!7", category: "Site works", line: "Finishing", amount: { minor: 20000, currency: "USD" } },
+  ] };
+
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    // A real comparison opens separately retained pins, not freshly hashed replacements.
+    const estimateDigest = cost.reportDigest(estimate);
+    const map: FundingMap = { format: "mutiny-funding-map/v1", estimateDigest, model: cost.fundingBasis(ctx), assignments: [
+      { sourceLine: "Costs!17", workBreakdown: ["Delivery", "Factory testing"], fundingScope: null, eligibility: "unreviewed",
+        evidence: null, basis: { kind: "procurement", itemKey: "factory-test" } },
+    ] };
+    const result = cost.reviewFunding(ctx, { report: estimate, digest: estimateDigest }, { map, digest: cost.fundingMapDigest(map) },
+      { report: budget, digest: cost.reportDigest(budget) });
+    ctx.report("Funding scope review", { counts: result.counts, declaredEstimateTotals: result.declaredEstimateTotals,
+      exactBudget: result.budgetComparison?.overall, receiptId: result.receiptId });
+  },
+});
+```
+
+</details>
+
+## cost.reviewFunding
+
+Report declared classifications, exact estimate lines, bounded saved quantity contributors and spatial split candidates. Procurement rows remain non-geometric. Use a complete model read for native evidence. Optionally compare exact approved budget lines without allocating them. Does not approve spending.
+
+```ts
+reviewFunding(ctx: ScriptContext, estimate: PinnedCostReport, map: PinnedFundingMap, approvedBudget?: PinnedCostReport): FundingReview
+```
+
+Topics: funding, eligibility, estimate, work breakdown, procurement, boundary, quantity
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+// Synthetic report only. Review does not determine legal eligibility or create model records.
+import { cost, defineScript, type CostReport, type FundingMap } from "@permitzip/bim-script";
+
+const estimate: CostReport = { id: "fixture-estimate", revision: "01", kind: "detail_estimate",
+  scope: { projectId: "example-project", scopeId: "phase-1", basis: "direct costs", currency: "USD" }, lines: [
+    { sourceLine: "Costs!17", category: "Procurement", line: "Factory testing", amount: { minor: 13000, currency: "USD" } },
+    { sourceLine: "Costs!18", category: "Site works", line: "Finishing", amount: { minor: 21000, currency: "USD" } },
+  ] };
+
+const budget: CostReport = { id: "fixture-budget", revision: "approved-01", kind: "approved_budget",
+  scope: estimate.scope, lines: [
+    { sourceLine: "Budget!6", category: "Procurement", line: "Factory testing", amount: { minor: 15000, currency: "USD" } },
+    { sourceLine: "Budget!7", category: "Site works", line: "Finishing", amount: { minor: 20000, currency: "USD" } },
+  ] };
+
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    // A real comparison opens separately retained pins, not freshly hashed replacements.
+    const estimateDigest = cost.reportDigest(estimate);
+    const map: FundingMap = { format: "mutiny-funding-map/v1", estimateDigest, model: cost.fundingBasis(ctx), assignments: [
+      { sourceLine: "Costs!17", workBreakdown: ["Delivery", "Factory testing"], fundingScope: null, eligibility: "unreviewed",
+        evidence: null, basis: { kind: "procurement", itemKey: "factory-test" } },
+    ] };
+    const result = cost.reviewFunding(ctx, { report: estimate, digest: estimateDigest }, { map, digest: cost.fundingMapDigest(map) },
+      { report: budget, digest: cost.reportDigest(budget) });
+    ctx.report("Funding scope review", { counts: result.counts, declaredEstimateTotals: result.declaredEstimateTotals,
+      exactBudget: result.budgetComparison?.overall, receiptId: result.receiptId });
   },
 });
 ```

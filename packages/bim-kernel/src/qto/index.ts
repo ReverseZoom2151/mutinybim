@@ -20,3 +20,4 @@ export * from "../cost/price";
 export * from "../cost/reconciliation";
 export * from "../cost/integrity";
 export * from "../schedules/templates/takeoff";
+export { fundingMapDigest, reviewFundingScope, type FundingMap, type FundingReview, type PinnedFundingMap } from "../cost/funding";
