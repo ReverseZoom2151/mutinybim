@@ -27,6 +27,7 @@ import { elementSolid } from "../drawing/solids";
 import { elementClass } from "../categories/element";
 import { KERNEL_LINK_IMPORT_RULES } from "./links";
 import { importedPipeSize } from "./pipe-size";
+import { importProfileBendRow, importProfileRow, profileAxis, profileBend, profileComponentFits, profileGroup, PROFILE_MATE_MM } from "./route-profile";
 import { instanceParameters, instanceValues, libraryParameters, readParameters, valuesLeftNote } from "./values";
 import { holedPrism, outlineArea, outlineCentre, rectangleAxis, roundPlan, straightSweep, verticalPrism } from "./shape";
 import { OUTLINE_WITH_HOLES, type ImportGroup, type ImportJoin, type ImportPoint, type ImportPort, type ImportProduct, type ImportRuleResult } from "./types";
@@ -391,8 +392,8 @@ function systemRowOf(group: ImportGroup, connector: string | null): ServiceRow |
 }
 
 /** The system a run's file group becomes: the registered system kind whose IFC home and words match it. */
-function systemFor(ctx: ImportRuleContext, p: ImportProduct, domain: RunDomain): MepSystem | string {
-  const groupId = p.groupIds.find((id) => ctx.group(id) !== null);
+function systemFor(ctx: ImportRuleContext, p: ImportProduct, domain: RunDomain, exactGroup?: ImportGroup): MepSystem | string {
+  const groupId = exactGroup?.sourceId ?? p.groupIds.find((id) => ctx.group(id) !== null);
   const group = groupId ? ctx.group(groupId) : null;
   if (!group || !groupId) return "the file doesn't put it in a system";
   return ctx.shared<MepSystem>(`system:${groupId}`, () => {
@@ -458,6 +459,19 @@ const runSegment: ImportRuleDef = {
     const pipeEntity = p.entity === "IfcPipeSegment" || p.generalEntities?.includes("IfcPipeSegment");
     const domain = ctx.fields.domain ?? (pipeEntity ? "pipe" : undefined);
     if (!isRunDomain(domain)) return fail(`${ctx.cls.label} doesn't say what kind of run it is`);
+    if (domain === "profile") {
+      const row = importProfileRow(ctx);
+      const group = row && profileGroup(p, ctx, row);
+      const straight = row && profileAxis(p, ctx, row);
+      if (!row || !group || !straight) return fail("its profile, exact service, and two faces do not match a supported route");
+      if (!profileComponentFits(p, ctx, row, group)) return fail("something in its connected profile path does not match a supported straight continuation or bend");
+      const system = systemFor(ctx, p, domain, group);
+      if (typeof system === "string") return fail(system);
+      if (system.domain !== domain || system.systemKind !== row.id) return fail("its group is also used for another kind of run");
+      const onLevel = (point: ImportPoint) => ({ x: unitPart(point.x), y: unitPart(point.y), z: unitPart(point.z - level.elevationMm) });
+      return { ok: true, records: [{ ...base(ctx, p, level), kind: "run_segment", domain, systemId: system.id, levelId: level.id,
+        start: onLevel(straight.start), end: onLevel(straight.end), size: straight.size, links: {}, branches: [], flow: 0 }] };
+    }
     const sweep = straightSweep(p.geometry);
     if (!sweep) return fail(p.geometry.unread ? `its shape is ${p.geometry.unread}` : "it isn't one straight piece with a constant section");
     const size: RunSize | string = sweep.section.shape === "round"
@@ -919,6 +933,37 @@ const runFitting: ImportRuleDef = {
   convert(p, ctx) {
     const level = needLevel(ctx, p);
     if (typeof level === "string") return fail(level);
+    const row = importProfileRow(ctx) ?? importProfileBendRow(p, ctx);
+    if (row || ctx.fields.domain === "profile") {
+      const bend = row && profileBend(p, ctx, row);
+      if (!row || !bend) return fail("its profile, exact service, and two faces do not describe a supported mitred plan bend");
+      const point = { x: unitPart(bend.corner.x), y: unitPart(bend.corner.y), z: unitPart(bend.corner.z - level.elevationMm) };
+      const ids = openingIds(p.ports);
+      const ports: RunPort[] = [];
+      let segment: RunSegment | null = null;
+      for (const [i, side] of bend.sides.entries()) {
+        const run = ctx.converted(side.run.sourceId);
+        if (run?.kind !== "run_segment" || run.domain !== "profile" || (segment && run.systemId !== segment.systemId)) {
+          return fail("one of its profile paths did not convert in the same service");
+        }
+        const stored = run[side.end];
+        const fromLevel = ctx.level(side.run)?.elevationMm;
+        if (fromLevel === undefined || dist3({ ...stored, z: stored.z + fromLevel - level.elevationMm }, point) > PROFILE_MATE_MM) {
+          return fail("its restored axes do not end at its declared bend");
+        }
+        ports.push({ id: ids[i] ?? String(i), position: point, direction: side.port.direction, size: run.size,
+          link: { elementId: run.id, port: side.end } });
+        segment = run;
+      }
+      if (!segment) return fail("it joins no modeled profile path");
+      const system = systemFor(ctx, p, "profile", bend.group);
+      if (typeof system === "string") return fail(system);
+      if (system.id !== segment.systemId || system.systemKind !== row.id || system.domain !== "profile") return fail("its group does not match both profile paths");
+      ctx.note("Imported supported profile bends use the declared native fitting family, not the source triangle mesh.");
+      return { ok: true, records: [{ ...fittingBase(ctx, p, level, segment, system), fittingType: BEND_SHAPE,
+        label: (p.name?.trim() || fittingLabel(BEND_SHAPE, systemRules(system.systemKind), null, 90)).slice(0, 120),
+        angleDeg: 90, position: point, ports, family: bend.family }] };
+    }
     const type = p.predefinedType ?? "";
     const shape = POINT_FITTINGS[type];
     if (!shape && type !== BRANCH_FITTING) return inlineItem(p, ctx, level) ?? fail(NOT_READ_KIND);
