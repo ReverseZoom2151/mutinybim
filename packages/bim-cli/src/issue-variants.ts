@@ -2,13 +2,13 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { issueVariantSnapshotPin, type IssueVariantSelection } from "@permitzip/bim-kernel";
-import { prepareIssueVariants } from "@permitzip/bim-sheets";
+import { prepareIssueVariantPair } from "@permitzip/bim-sheets";
 import type { MutinyIo } from "./cli";
 import { parseModelFile } from "./model-file";
 
 export const ISSUE_VARIANTS_USAGE = `mutiny variants pin <model.json>
 mutiny variants prepare <model.json> --spec <variants.json> --snapshot <digest> --out <new-directory>
-  Prepare two review PDFs and exact receipts locally. No issue or signature is made.
+  Prepare two review PDFs and exact receipts locally, plus an internal pairing receipt. No issue or signature is made.
 `;
 
 const decode = new TextDecoder("utf-8", { fatal: true });
@@ -37,15 +37,18 @@ export async function runIssueVariantsCommand(args: readonly string[], io: Pick<
   if (pin !== expected) throw new Error("The saved model no longer matches the retained snapshot. Review both variants again.");
   const selections: unknown = JSON.parse(decode.decode(await io.readFile(spec)));
   if (!Array.isArray(selections) || selections.length !== 2) throw new Error("Give two variant selection objects in one JSON array.");
-  const prepared = await prepareIssueVariants(model, expected, selections as readonly IssueVariantSelection[]);
+  const prepared = await prepareIssueVariantPair(model, expected, selections as readonly IssueVariantSelection[]);
   await mkdir(output, { mode: 0o700 });
-  for (const artifact of prepared) {
+  for (const artifact of prepared.variants) {
     const destination = join(output, artifact.receipt.id);
     await mkdir(destination, { mode: 0o700 });
     await writeFile(join(destination, artifact.receipt.pdf.file), artifact.pdf, { flag: "wx", mode: 0o600 });
     await writeFile(join(destination, "receipt.json"), artifact.receiptBytes, { flag: "wx", mode: 0o600 });
   }
+  const internalReceipt = "pair.internal.json";
+  await writeFile(join(output, internalReceipt), prepared.internalReceiptBytes, { flag: "wx", mode: 0o600 });
   io.stdout(JSON.stringify({ status: "prepared_not_issued", snapshot: pin,
-    variants: prepared.map((artifact) => ({ id: artifact.receipt.id, receipt: artifact.receiptDigest, pages: artifact.receipt.pages.length })) }, null, 2) + "\n");
+    internalReceipt: { file: internalReceipt, digest: prepared.internalReceiptDigest },
+    variants: prepared.variants.map((artifact) => ({ id: artifact.receipt.id, receipt: artifact.receiptDigest, pages: artifact.receipt.pages.length })) }, null, 2) + "\n");
   return 0;
 }

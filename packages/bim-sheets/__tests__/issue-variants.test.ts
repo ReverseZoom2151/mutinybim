@@ -1,9 +1,9 @@
 /** @jest-environment node */
 // SPDX-License-Identifier: Apache-2.0
-import { asElementId, asRevision, DEFAULT_SETTINGS, issueVariantSnapshotPin, projectIssueVariant, type BimElement, type DrawingItem, type IssueVariantSelection,
+import { asElementId, asRevision, DEFAULT_SETTINGS, issueVariantSnapshotPin, payloadDigest, projectIssueVariant, type BimElement, type DrawingItem, type IssueVariantSelection,
   type ModelState, type Sheet, type ViewElement, type Viewport, type Wall } from "@permitzip/bim-kernel";
 import { decodePDFRawStream, PDFArray, PDFDocument, PDFName, PDFRawStream } from "pdf-lib";
-import { prepareIssueVariants } from "../src/issue-variants";
+import { prepareIssueVariantPair, prepareIssueVariants } from "../src/issue-variants";
 
 const id = asElementId;
 const meta = (key: string) => ({ id: id(key), version: 1, authoredRev: {} });
@@ -56,9 +56,14 @@ function pageOperators(pdf: PDFDocument, page: number): string {
 it("makes correct exact independent PDF receipts and strips unselected content before rendering", async () => {
   const model = fixture();
   const pin = issueVariantSnapshotPin(model);
-  const [owner, submission] = await prepareIssueVariants(model, pin, selections);
-  expect(owner!.receipt.snapshot).toEqual({ digest: pin, revision: 14 });
-  expect(submission!.receipt.snapshot).toEqual(owner!.receipt.snapshot);
+  const pair = await prepareIssueVariantPair(model, pin, selections);
+  const [owner, submission] = pair.variants;
+  expect(pair.internalReceipt.snapshot).toEqual({ digest: pin, revision: 14 });
+  expect(pair.internalReceiptDigest).toBe(payloadDigest(pair.internalReceiptBytes));
+  expect(pair.internalReceipt.variants).toEqual(pair.variants.map(({ receipt, receiptBytes, pdf }) => ({
+    id: receipt.id, projectionDigest: receipt.projectionDigest, receiptDigest: payloadDigest(receiptBytes), pdfDigest: payloadDigest(pdf),
+  })));
+  expect(submission!.receipt.projectionDigest).not.toBe(owner!.receipt.projectionDigest);
   expect(owner!.receipt.pages.map((p) => p.number)).toEqual(["A-101", "A-901"]);
   expect(submission!.receipt.pages.map((p) => p.number)).toEqual(["A-101"]);
   expect(owner!.receipt.options.monochrome).toBe(false);
@@ -69,26 +74,35 @@ it("makes correct exact independent PDF receipts and strips unselected content b
   expect(op.getPageCount()).toBe(2);
   expect(sp.getPageCount()).toBe(1);
   expect(sp.getTitle()).toBe("Submission preview");
+  expect(sp.getSubject()).toBe("Audience-scoped review");
+  expect(sp.getKeywords()).toContain(`projection-sha256:${submission!.receipt.projectionDigest.slice(7)}`);
   expect(sp.getKeywords()).toContain("sheets:A-101");
-  expect(sp.getKeywords()).not.toContain("A-901");
+  expect(sp.getKeywords()).not.toMatch(/A-901|model-revision|snapshot-sha256/);
   expect(sp.catalog.get(PDFName.of("Names"))).toBeUndefined();
   expect(sp.catalog.get(PDFName.of("AcroForm"))).toBeUndefined();
-  expect(new TextDecoder().decode(submission!.receiptBytes)).not.toMatch(/PRIVATE|appendix|source-private-model-id|ownerOnly|private-wall/);
+  const receiptText = new TextDecoder().decode(submission!.receiptBytes);
+  expect(receiptText).not.toMatch(/PRIVATE|appendix|source-private-model-id|ownerOnly|private-wall|snapshot|Owner preview/);
+  expect(receiptText).not.toContain(pin);
 
   // The actual painted page operators, not a visibility flag or text search in compressed bytes.
-  const changed: ModelState = { ...model, elements: { ...model.elements,
+  const changed: ModelState = { ...model, revision: asRevision(15), elements: { ...model.elements,
     "private-wall": wall("private-wall", 3900), "private-note": note("private-note", "source-sheet", 45, "ALTERED OWNER-ONLY TEXT"),
     "appendix-note": note("appendix-note", "appendix", 32, "ALTERED SYNTHETIC OWNER APPENDIX") } };
-  const [changedOwner, changedSubmission] = await prepareIssueVariants(changed, issueVariantSnapshotPin(changed), selections);
+  const changedPin = issueVariantSnapshotPin(changed);
+  const changedPair = await prepareIssueVariantPair(changed, changedPin, selections);
+  const [changedOwner, changedSubmission] = changedPair.variants;
+  expect(changedPair.internalReceipt.snapshot).toEqual({ digest: changedPin, revision: 15 });
+  expect(changedPair.internalReceiptDigest).not.toBe(pair.internalReceiptDigest);
   const oc = await PDFDocument.load(changedOwner!.pdf, { updateMetadata: false });
   const sc = await PDFDocument.load(changedSubmission!.pdf, { updateMetadata: false });
   expect(pageOperators(oc, 0)).not.toEqual(pageOperators(op, 0));
   expect(pageOperators(oc, 1)).not.toEqual(pageOperators(op, 1));
   expect(pageOperators(sc, 0)).toEqual(pageOperators(sp, 0));
-  expect(changedSubmission!.receipt.pages).toEqual(submission!.receipt.pages);
-  // Remove only the intentionally public source fingerprint and compare the entire serialized file, across all streams/resources.
-  for (const pdf of [sp, sc]) pdf.setKeywords(["sheets:A-101"]);
-  expect(await sc.save({ useObjectStreams: false })).toEqual(await sp.save({ useObjectStreams: false }));
+  expect(changedOwner!.receipt.pdf.digest).not.toBe(owner!.receipt.pdf.digest);
+  expect(changedSubmission!.receipt.projectionDigest).toBe(submission!.receipt.projectionDigest);
+  // Compare the entire original files, including all streams, resources and metadata.
+  expect(changedSubmission!.pdf).toEqual(submission!.pdf);
+  expect(changedSubmission!.receiptBytes).toEqual(submission!.receiptBytes);
 });
 
 it("refuses a stale snapshot and an unreviewable variant before generating any bytes", async () => {
