@@ -59,8 +59,10 @@ export interface IfcModelFrame {
 
 export interface StoreyLevel {
   readonly name: string;
-  /** Storey elevation in IFC project space, metres (from its placement). */
+  /** Storey elevation in IFC project space, metres (from its composed placement). */
   readonly elevationMetres: number;
+  /** Storey elevation relative to its parent placement (IfcBuilding / IfcSite), metres. */
+  readonly localElevationMetres: number;
   /** IfcBuildingStorey.Elevation x length unit, metres (cross-check). */
   readonly attributeElevationMetres: number | null;
 }
@@ -305,10 +307,14 @@ export function storeyLevel(api: IfcApi, modelId: number, frame: IfcModelFrame, 
     const placement = refOf(field(s, "ObjectPlacement"));
     if (placement === undefined) throw new Error(`Storey ${name} has no placement`);
     const world = mat4(api.GetWorldTransformMatrix(modelId, placement));
+    const worldZ = world[14] ?? 0;
+    const parentPlacement = refOf(field(line(api, modelId, placement), "PlacementRelTo"));
+    const parentWorldZ = parentPlacement === undefined ? 0 : (mat4(api.GetWorldTransformMatrix(modelId, parentPlacement))[14] ?? 0);
     const attr = numberOf(field(s, "Elevation"));
     return {
       name,
-      elevationMetres: (world[14] ?? 0) * frame.lengthUnitMetres,
+      elevationMetres: worldZ * frame.lengthUnitMetres,
+      localElevationMetres: (worldZ - parentWorldZ) * frame.lengthUnitMetres,
       attributeElevationMetres: attr === undefined ? null : attr * frame.lengthUnitMetres,
     };
   }
@@ -503,8 +509,20 @@ export function cutIfcPlan(api: IfcApi, modelId: number, opts: PlanCutOptions): 
   const t0 = performance.now();
   const frame = deriveModelFrame(api, modelId);
   const level = storeyLevel(api, modelId, frame, opts.storeyName);
-  if (level.attributeElevationMetres !== null && Math.abs(level.attributeElevationMetres - level.elevationMetres) > 0.001) {
-    throw new Error(`Storey ${level.name}: placement elevation ${level.elevationMetres} m disagrees with its Elevation attribute ${level.attributeElevationMetres} m`);
+  // IFC defines IfcBuildingStorey.Elevation relative to the building's 0.00 datum
+  // (localElevationMetres), while some exporters write world/datum elevation
+  // (elevationMetres). Accept agreement with either; keep cutting at world elevationMetres
+  // where mesh geometry sits.
+  if (
+    level.attributeElevationMetres !== null &&
+    Math.abs(level.attributeElevationMetres - level.elevationMetres) > 0.001 &&
+    Math.abs(level.attributeElevationMetres - level.localElevationMetres) > 0.001
+  ) {
+    const placementDetail =
+      Math.abs(level.elevationMetres - level.localElevationMetres) > 0.001
+        ? `placement elevation ${level.elevationMetres} m (local ${level.localElevationMetres} m)`
+        : `placement elevation ${level.elevationMetres} m`;
+    throw new Error(`Storey ${level.name}: ${placementDetail} disagrees with its Elevation attribute ${level.attributeElevationMetres} m`);
   }
   assertLevelPlacement(opts.ifcToHostMetres);
   const tFrame = performance.now();

@@ -170,22 +170,45 @@ function linesOf(source: string, needle: string, max: number): number[] {
   return out;
 }
 
+/** Result of applying exact replacements to a kept script's source. */
+export type ReplacementResult =
+  | { readonly ok: true; readonly source: string }
+  | {
+      readonly ok: false;
+      readonly message: string;
+      readonly failedOld?: string;
+      readonly matchedLines?: readonly number[];
+      readonly sourceAfterPrior?: string;
+    };
+
 /**
  * A script's text with exact replacements made in order. Refused, naming the
  * replacement and what to do, when an `old` text isn't in the script or is
  * there more than once (without `all`); nothing is changed then.
  */
-export function applyReplacements(source: string, replace: readonly ScriptReplacement[]): { readonly ok: true; readonly source: string } | { readonly ok: false; readonly message: string } {
+export function applyReplacements(source: string, replace: readonly ScriptReplacement[]): ReplacementResult {
   let text = source;
   for (const [index, r] of replace.entries()) {
     const which = `Replacement ${index + 1} ("${shown(r.old)}")`;
-    if (r.old === r.new) return { ok: false, message: `${which} changes nothing: old and new are the same text.` };
+    if (r.old === r.new) return { ok: false, message: `${which} changes nothing: old and new are the same text.`, failedOld: r.old, sourceAfterPrior: text };
     const count = text.split(r.old).length - 1;
     if (count === 0) {
-      return { ok: false, message: `${which} wasn't made: that text isn't in the script${index > 0 ? " after the replacements before it" : ""}. old must match the script exactly, spaces and line breaks included; copy it from the script you sent. Nothing was changed.` };
+      return {
+        ok: false,
+        message: `${which} wasn't made: that text isn't in the script${index > 0 ? " after the replacements before it" : ""}. old must match the script exactly, spaces and line breaks included; copy it from the script you sent. Nothing was changed.`,
+        failedOld: r.old,
+        sourceAfterPrior: text,
+      };
     }
     if (count > 1 && !r.all) {
-      return { ok: false, message: `${which} wasn't made: that text is in the script ${count} times (lines ${linesOf(text, r.old, 6).join(", ")}). Give more of the text around the one place you mean, or add all: true to change every one. Nothing was changed.` };
+      const matched = linesOf(text, r.old, 6);
+      return {
+        ok: false,
+        message: `${which} wasn't made: that text is in the script ${count} times (lines ${matched.join(", ")}). Give more of the text around the one place you mean, or add all: true to change every one. Nothing was changed.`,
+        failedOld: r.old,
+        matchedLines: matched,
+        sourceAfterPrior: text,
+      };
     }
     text = text.split(r.old).join(r.new);
   }
