@@ -9,7 +9,7 @@ const digest = (data: Uint8Array) => `sha512:${createHash("sha512").update(data)
  * Inspect bounded uncompressed LAS 1.2–1.4 point coordinates with exact source provenance.
  * The marks, classifications, waveform and extra attributes never become BIM records.
  */
-export async function inspectSurveyLas(chunks: AsyncIterable<Uint8Array>) {
+export async function inspectSurveyLas(chunks: AsyncIterable<Uint8Array>, controlPoints: readonly number[] = []) {
   const input = chunks[Symbol.asyncIterator]();
   const c = pointCloudCursor(input);
   try {
@@ -70,7 +70,10 @@ export async function inspectSurveyLas(chunks: AsyncIterable<Uint8Array>) {
     await metadata(vlrs, "vlr", dataAt);
     await c.skip(dataAt - c.position());
     const min: Vec = [Infinity, Infinity, Infinity], max: Vec = [-Infinity, -Infinity, -Infinity];
-    const sampleAt = new Set([0, Math.floor(pointCount / 2), pointCount - 1]);
+    if (controlPoints.length > 64 || controlPoints.some((n) => !Number.isInteger(n) || n < 1 || n > pointCount)) {
+      throw new Error("Every LAS verification control must name a point within the converted file.");
+    }
+    const sampleAt = new Set([0, Math.floor(pointCount / 2), pointCount - 1, ...controlPoints.map((n) => n - 1)]);
     const samples: { point: number; xyz: Vec }[] = [];
     const batch = Math.floor(MiB / length);
     for (let point = 0; point < pointCount;) {

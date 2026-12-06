@@ -62,6 +62,8 @@ export const USAGE = `usage: mutiny <command> [options]   (add --json to any com
                                                 read styled planned bands and cite their workbook cells, without editing a model
   survey inspect <file.las | .ply | .csv | .xyz> [--columns x,y,z] [--header] [--json]
                                                 inspect bounded survey points without importing them
+  survey verify-conversion <file.laz | .e57> --converted <file.las> --basis <file.json>
+                                                verify named point controls in a prepared conversion without importing it
   mcp <file> [mutinybim-mcp options: --http --port --approve --read-only --no-scripts --packs]
                                                 the tool server on this file; each saved change is written to it
   examples                                      the example scripts \`new --example\` and \`run\` take`;
@@ -428,7 +430,8 @@ export async function runMutiny(argv: readonly string[], io: MutinyIo): Promise<
   }
   try {
     if (command === "survey") {
-      if (rest[0] !== "inspect") throw new UsageError("Use mutiny survey inspect.");
+      if (rest[0] === "verify-conversion") return await (await import("./survey-conversion")).runSurveyVerifyConversion(rest.slice(1), io);
+      if (rest[0] !== "inspect") throw new UsageError("Use mutiny survey inspect or mutiny survey verify-conversion.");
       return await (await import("./survey-inspect")).runSurveyInspect(rest.slice(1), io);
     }
     if (command === "schedule") {
