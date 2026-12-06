@@ -6,7 +6,7 @@
  * Insulation is written the way IFC 4.3 documents a duct or pipe wrap: an `IfcCovering` `INSULATION` tied to the run by
  * `IfcRelCoversBldgElements`, with a body (a hollow section along the run: outside the metal for a wrap, inside it for
  * a liner), its thickness in `Qto_CoveringBaseQuantities.Width` and its material. A fitting's insulation is written
- * too, with no body yet, and the report says so.
+ * too, with a closed body for supported smooth elbows or an explicit warning when a shell cannot be drawn.
  *
  * What a pipe carries is written in the unit its system counts it in: a flow in gallons per minute as the volumetric
  * flow rate of the pipe's ports (`Pset_DistributionPortTypePipe`, as a duct's airflow already was), fixture units in
@@ -160,12 +160,12 @@ describe("a run's insulation is in the file (#258 item 7)", () => {
     expect(wp.numbers[1]).toBeCloseTo(25.4, 6);
   });
 
-  it("writes a fitting's insulation with no body, and says so", () => {
+  it("writes a smooth elbow's insulation as a closed body on the same host", () => {
     const [covering] = coveringsOf(byGuid("elbow-wrapped"));
     if (!covering) throw new Error("the wrapped elbow has no covering");
-    expect(covering.args[6]).toEqual({ kind: "null" });
+    expect(covering.args[6]?.kind).toBe("ref");
     expect(setsOf(covering).Qto_CoveringBaseQuantities?.Width).toBeCloseTo(25.4, 6);
-    expect(out.report.warnings).toContain("Insulation on 1 fitting is in the file with its thickness and material but no shape: a shape around a fitting isn't written yet.");
+    expect(out.report.warnings.some((w) => w.startsWith("elbow-wrapped:") && w.includes("no shape"))).toBe(false);
   });
 
   it("a bare run has no covering", () => {
