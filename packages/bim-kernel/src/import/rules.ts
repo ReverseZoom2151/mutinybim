@@ -1227,7 +1227,7 @@ interface PortsRead {
  * with what it connects to and carries, its opening's size and which way its system flows, where the file says.
  * A port with no position, or that nothing says the kind of, isn't brought in; the reason is counted.
  */
-function partConnectors(ctx: ImportRuleContext, p: ImportProduct, seat: PartSeat): PortsRead {
+function partConnectors(ctx: ImportRuleContext, p: ImportProduct, seat: PartSeat, exactSystem?: string): PortsRead {
   const left = new Map<string, number>();
   const leave = (reason: string) => left.set(reason, (left.get(reason) ?? 0) + 1);
   const read: Array<{ port: ImportPort; kind: PortKind; at: ImportPoint }> = [];
@@ -1237,7 +1237,7 @@ function partConnectors(ctx: ImportRuleContext, p: ImportProduct, seat: PartSeat
       leave(NO_POSITION);
       continue;
     }
-    const kind = portKind(ctx, p, port);
+    const kind = exactSystem && port.domain ? { domain: port.domain, systemKind: exactSystem } : portKind(ctx, p, port);
     if (typeof kind === "string") {
       leave(kind);
       continue;
@@ -1246,7 +1246,8 @@ function partConnectors(ctx: ImportRuleContext, p: ImportProduct, seat: PartSeat
     read.push({ port, kind, at: { x: steady(local.x), y: steady(local.y), z: steady(local.z) } });
   }
   // A port's name is its connector's id where it is a name of its own; one with none, or with another's, is numbered in order of place, so the file's order doesn't matter.
-  const slug = (port: ImportPort): string => (port.name ?? "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 40);
+  const slug = (port: ImportPort): string => (exactSystem ? port.statedConnector?.id : undefined) ??
+    (port.name ?? "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 40);
   const names = new Map<string, number>();
   for (const { port } of read) names.set(slug(port), (names.get(slug(port)) ?? 0) + 1);
   const byPlace = [...read].sort((a, b) => a.at.x - b.at.x || a.at.y - b.at.y || a.at.z - b.at.z || (a.port.id < b.port.id ? -1 : 1));
@@ -1410,6 +1411,38 @@ function typeParameters(ctx: ImportRuleContext, p: ImportProduct, category: Part
   return read;
 }
 
+type RoundPartGeometry = Extract<PartTypeDefinition["geometry"][number], { kind: "cylinder" }>;
+
+/** Reconstruct an opted-in class only from a named native category, one measured vertical solid, and every named connection. */
+function nativeRoundPart(p: ImportProduct, ctx: ImportRuleContext, seat: PartSeat, category: PartCategory, systemKind: string): RoundPartGeometry | string {
+  const hint = ctx.cls.ifc;
+  const stated = p.statedPart;
+  if (!stated || stated.classId !== ctx.cls.id || p.statedClassId !== ctx.cls.id || stated.category !== category ||
+      p.entity !== hint?.entity || p.predefinedType !== (hint.predefinedType ?? null) || (hint.objectType && p.objectType !== hint.objectType)) {
+    return "its named native class, category and IFC type do not agree";
+  }
+  const [solid] = p.geometry.extrusions;
+  if (!seat.own || p.geometry.unread || p.geometry.extrusions.length !== 1 || !solid?.circle || solid.outerBound || solid.holes?.length ||
+      Math.hypot(solid.along.x, solid.along.y) > 1e-4 || solid.along.z < 1 ||
+      ![solid.along.z, solid.circle.radius, solid.circle.centre.x, solid.circle.centre.y, solid.circle.centre.z].every(Number.isFinite) ||
+      solid.circle.radius < 1) return "its single upright round body couldn't be read";
+  const service = activeServiceRegistry().byId.get(systemKind);
+  const ids = new Set(p.ports.map((port) => port.statedConnector?.id));
+  if (!service || !service.asSystem || service.ifc.system !== "IfcDistributionSystem" ||
+      stated.connectorCount < 1 || stated.connectorCount > CONNECTORS_MAX || p.ports.length !== stated.connectorCount ||
+      ids.size !== p.ports.length || p.ports.some((port) => {
+        const c = port.statedConnector;
+        return !c || !/^[a-zA-Z0-9_.-]{1,40}$/u.test(c.id) || c.systemKind !== systemKind ||
+          port.domain !== service.connector || port.systemType !== service.ifc.predefinedType ||
+          !port.name?.trim() || !port.position || !seatDirection(seat, port.direction) || !FLOW_DIRECTIONS[port.flow ?? ""] ||
+          port.size?.shape !== "round" || !Number.isFinite(port.size.diameter) || port.size.diameter <= 0;
+      })) return "its named connection points do not agree with the file's pipe openings";
+  const mid = inSeat(seat, { x: solid.circle.centre.x - seat.origin.x, y: solid.circle.centre.y - seat.origin.y,
+    z: solid.circle.centre.z + solid.along.z / 2 - seat.origin.z });
+  return { kind: "cylinder", axis: "z", radius: unitPart(solid.circle.radius), height: unitPart(solid.along.z),
+    center: [unitPart(mid.x), unitPart(mid.y), unitPart(mid.z)] };
+}
+
 /**
  * A placed part at the product's own insertion point and turn, as the box of
  * its shape, of a part type made once per type in the file. The file's ports
@@ -1426,20 +1459,25 @@ const part: ImportRuleDef = {
   convert(p, ctx) {
     const level = needLevel(ctx, p);
     if (typeof level === "string") return fail(level);
-    const category = ctx.cls.recognize?.partCategories?.[0] ?? ctx.options.category;
+    const exactSystem = typeof ctx.options.nativeRoundPartSystem === "string" ? ctx.options.nativeRoundPartSystem : undefined;
+    const category = exactSystem ? ctx.options.nativeRoundPartCategory : ctx.cls.recognize?.partCategories?.[0] ?? ctx.options.category;
     if (!isPartCategory(category)) return fail(`${ctx.cls.label} doesn't say which part category it is`);
     const b = p.geometry.bounds;
     if (!b) return fail(p.geometry.unread ? `its shape is ${p.geometry.unread}` : "its size couldn't be read");
     const seat = partSeat(p, b);
+    const cylinder = exactSystem ? nativeRoundPart(p, ctx, seat, category, exactSystem) : undefined;
+    if (typeof cylinder === "string") return fail(cylinder);
     // The box is what products of one file type are matched on, so it is rounded steadily: the same box must give the same numbers at any turn.
     const size = { x: steady(seat.box.max.x - seat.box.min.x), y: steady(seat.box.max.y - seat.box.min.y), z: steady(seat.box.max.z - seat.box.min.z) };
     if (size.x < 1 || size.y < 1 || size.z < 1) return fail("it has no size");
     const centre = { x: steady((seat.box.min.x + seat.box.max.x) / 2), y: steady((seat.box.min.y + seat.box.max.y) / 2), z: steady((seat.box.min.z + seat.box.max.z) / 2) };
     const typeName = typeNameOf(p, nameOf(p));
-    const ports = partConnectors(ctx, p, seat);
+    const ports = partConnectors(ctx, p, seat, exactSystem);
+    if (cylinder && (ports.connectors.length !== p.ports.length || ports.facedBySide)) return fail("not all its measured connection points could be kept");
     const { connectors } = ports;
     // A part type's box and connectors hang off its own point, so products share one only while theirs sit the same way from theirs.
-    const boxKey = `${size.x}x${size.y}x${size.z}@${centre.x},${centre.y},${centre.z}${connectors.length > 0 ? `#${connectorsKey(connectors)}` : ""}`;
+    const geometryKey = cylinder ? JSON.stringify(cylinder) : `${size.x}x${size.y}x${size.z}@${centre.x},${centre.y},${centre.z}`;
+    const boxKey = `${geometryKey}${connectors.length > 0 ? `#${connectorsKey(connectors)}` : ""}`;
     const parameters = typeParameters(ctx, p, category, typeName);
     const typeOf = (source: string, suffix: string) => (): PartTypeElement => {
       const definition: PartTypeDefinition = {
@@ -1450,10 +1488,11 @@ const part: ImportRuleDef = {
         typeValues: { ...parameters.typeValues },
         instanceParams: [...parameters.instanceParams],
         connectors,
-        geometry: [{ kind: "box", center: [centre.x, centre.y, centre.z], size: [size.x, size.y, size.z] }],
-        symbol: [{ kind: "rect", center: [centre.x, centre.y], size: [size.x, size.y] }],
+        geometry: cylinder ? [cylinder] : [{ kind: "box", center: [centre.x, centre.y, centre.z], size: [size.x, size.y, size.z] }],
+        symbol: cylinder ? [{ kind: "circle", center: [cylinder.center[0], cylinder.center[1]], radius: cylinder.radius }] :
+          [{ kind: "rect", center: [centre.x, centre.y], size: [size.x, size.y] }],
         tagFields: ["mark"],
-        source: { kind: "ifc", entity: p.entity, typeName, boundingBoxGeometry: true },
+        source: { kind: "ifc", entity: p.entity, typeName, boundingBoxGeometry: !cylinder },
       };
       return { id: ctx.idFor(source, suffix), kind: "part_type", version: 0, authoredRev: {}, definition };
     };
@@ -1461,7 +1500,10 @@ const part: ImportRuleDef = {
     if (p.typeId) {
       // The first met of a file type keeps the type's plain id; a product of that type whose box or connectors sit differently gets a variant of its own.
       type = ctx.shared<PartTypeElement>(`part_type:${p.typeId}`, typeOf(p.typeId, "type"));
-      if (typeof type !== "string" && !hasShape(type, centre, size, connectors)) type = ctx.shared<PartTypeElement>(`part_type:${p.typeId}:${boxKey}`, typeOf(p.typeId, `type-${shortHash(boxKey)}`));
+      const shapeFits = (t: PartTypeElement) => cylinder ?
+        JSON.stringify(t.definition.geometry[0]) === JSON.stringify(cylinder) && connectorsKey(t.definition.connectors) === connectorsKey(connectors) :
+        hasShape(t, centre, size, connectors);
+      if (typeof type !== "string" && !shapeFits(type)) type = ctx.shared<PartTypeElement>(`part_type:${p.typeId}:${boxKey}`, typeOf(p.typeId, `type-${shortHash(boxKey)}`));
     } else type = ctx.shared<PartTypeElement>(`part_type:${category}:${typeName}:${boxKey}${parameters.key ? `:${parameters.key}` : ""}`, typeOf(p.sourceId, "type"));
     if (typeof type === "string") return fail(type);
     if (seat.why) ctx.note(`${typeName}: ${seat.why}`);

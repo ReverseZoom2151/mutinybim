@@ -141,24 +141,36 @@ export class GeometryReader {
 
   /** Evidence only: check that neither body frame nor profile frame needed a reading fallback. */
   readsRectangularBody(t: StepToken | undefined): boolean {
+    const profile = this.measuredBodyProfile(t);
+    return profile?.type === "IFCRECTANGLEPROFILEDEF" && profile.args.length === 5
+      && (profile.args[2]?.kind === "null" || this.readsAxisPlacement(profile.args[2], 2))
+      && this.positive(profile.args[3]) && this.positive(profile.args[4]);
+  }
+
+  /** Evidence only: a single, direct circle extruded through an independently read frame. */
+  readsCircularBody(t: StepToken | undefined): boolean {
+    const profile = this.measuredBodyProfile(t);
+    return profile?.type === "IFCCIRCLEPROFILEDEF" && profile.args.length === 4
+      && (profile.args[2]?.kind === "null" || this.readsAxisPlacement(profile.args[2], 2))
+      && this.positive(profile.args[3]);
+  }
+
+  private measuredBodyProfile(t: StepToken | undefined): ReadEntity | null {
     const shape = this.entity(t);
-    if (shape?.type !== "IFCPRODUCTDEFINITIONSHAPE" || shape.args[2]?.kind !== "list") return false;
+    if (shape?.type !== "IFCPRODUCTDEFINITIONSHAPE" || shape.args[2]?.kind !== "list") return null;
     const bodies = shape.args[2].items.map((rep) => this.entity(rep)).filter((rep) => {
       const label = rep?.args[1];
       return label?.kind === "string" && label.value.toLowerCase() === "body";
     });
     const [rep] = bodies;
-    if (bodies.length !== 1 || rep?.type !== "IFCSHAPEREPRESENTATION") return false;
+    if (bodies.length !== 1 || rep?.type !== "IFCSHAPEREPRESENTATION") return null;
     const items = rep.args[3];
-    if (items?.kind !== "list" || items.items.length !== 1) return false;
+    if (items?.kind !== "list" || items.items.length !== 1) return null;
     const solid = this.entity(items.items[0]);
-    if (solid?.type !== "IFCEXTRUDEDAREASOLID" || solid.args.length !== 4) return false;
-    if (solid.args[1]?.kind !== "null" && !this.readsAxisPlacement(solid.args[1], 3)) return false;
-    if (!this.readsDirection(solid.args[2], 3) || !this.positive(solid.args[3])) return false;
-    const profile = this.entity(solid.args[0]);
-    return profile?.type === "IFCRECTANGLEPROFILEDEF" && profile.args.length === 5
-      && (profile.args[2]?.kind === "null" || this.readsAxisPlacement(profile.args[2], 2))
-      && this.positive(profile.args[3]) && this.positive(profile.args[4]);
+    if (solid?.type !== "IFCEXTRUDEDAREASOLID" || solid.args.length !== 4) return null;
+    if (solid.args[1]?.kind !== "null" && !this.readsAxisPlacement(solid.args[1], 3)) return null;
+    if (!this.readsDirection(solid.args[2], 3) || !this.positive(solid.args[3])) return null;
+    return this.entity(solid.args[0]) ?? null;
   }
 
   private positive(t: StepToken | undefined): boolean {
