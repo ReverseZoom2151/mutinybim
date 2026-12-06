@@ -245,7 +245,7 @@ function registerPackControlTool(server: McpServer, rawServer: McpServer, tools:
             {
               type: "text" as const,
               text:
-                `Try @permitzip/bim-script first (see bim_script_reference): ${coveredCount} of ${totalLegacy} legacy pack tools are already script-covered and slated for retirement. Only ${hostStepCount} are host steps (rendering, printing, issuing, firm/schedule libraries, Autodesk Docs, lint settings).\n` +
+                `Try @permitzip/bim-script first (see bim_script_reference): ${coveredCount} of ${totalLegacy} legacy pack tools are already script-covered and slated for retirement (including PNG view/sheet renders via documents.renderView / documents.renderSheet / markups.renderSheet and clash checks via clashes: true in bim_run_script). Only ${hostStepCount} are host steps (printing PDFs, issuing sets, firm/schedule libraries, Autodesk Docs, lint settings). Enabling a legacy family mid-thread appends dozens of tool schemas and resets prompt caching.\n` +
                 `Tool families here:\n${familyLines(tools, here).join("\n")}\n` +
                 `Clients that do not dynamically refresh tool lists (for example Claude remote connectors) can connect directly to /packs/<family>/mcp when they genuinely need one of the ${hostStepCount} host-step tools.`,
             },
