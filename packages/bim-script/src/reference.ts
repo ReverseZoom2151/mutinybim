@@ -1197,6 +1197,15 @@ export interface HomeRunSpec {
 }
 export type DiagramHints = NonNullable<NonNullable<NonNullable<Extract<EditCommand, { type: "create_view" }>["props"]>["diagram"]>["hints"]>;
 export type ClashType = "hard" | "self" | "soft" | "clearance" | "dedicated_space" | "ceiling" | "placement" | "connectors" | "junctions";
+export interface PipeSlabCrossingSpec {
+  /** Exact source copy and saved revision. */
+  readonly modelId: string;
+  readonly revision: number;
+  /** Exact native records. A fitting, a linked object or a name cannot substitute for either. */
+  readonly pipeId: string;
+  readonly slabId: string;
+}
+
 export interface ClashCheckSpec {
   readonly ruleset?: "default" | "coordination" | "documents" | "issue";
   readonly types?: readonly ClashType[];

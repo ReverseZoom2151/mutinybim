@@ -4,6 +4,9 @@ import { measureIn, type Measure } from "@permitzip/bim-units";
 import type { ScriptContext } from "./context";
 import { onWorkingWithTouched } from "./working";
 
+import { reviewPipeSlabCrossing, type PipeSlabCrossingSpec } from "./pipe-slab-crossing";
+export type { PipeSlabCrossingSpec } from "./pipe-slab-crossing";
+
 /**
  * `checks`: the coordination check (clashes, clearances, documents) on the
  * model as the script has it so far, the same engine and rules the
@@ -207,6 +210,10 @@ function toRawOptions(spec: ClashCheckSpec & { readonly detail?: ClashDetailLeve
 }
 
 export const checks = {
+  reviewPipeSlabCrossing(ctx: ScriptContext, spec: PipeSlabCrossingSpec) {
+    return reviewPipeSlabCrossing(ctx, spec);
+  },
+
   /** Every matching finding (worst first): rule, elements, location and fix hint. Supports filtering by `types`, `minSeverity`, `scope`, tolerances, and `maxFindings`. */
   clashes(ctx: ScriptContext, spec: ClashCheckSpec = {}): readonly Finding[] {
     const raw = toRawOptions(spec);

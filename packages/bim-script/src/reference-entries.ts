@@ -2056,6 +2056,13 @@ export default defineScript({
     topics: ["refresh symbols", "upgrade part types", "built-in symbols", "annotative symbols", "stale symbols", "refreshBuiltins"],
   },
   {
+    name: "checks.reviewPipeSlabCrossing",
+    summary: "Review the straight native pipe centreline at both flat slab faces, distinguishing material, one modeled rectangular opening, edges, and incomplete evidence. No pipe-body, installation or cut approval claim.",
+    signature: "reviewPipeSlabCrossing(ctx: ScriptContext, spec: PipeSlabCrossingSpec): unknown",
+    example: layout(`    const evidence = checks.reviewPipeSlabCrossing(ctx, { modelId: "saved-model-id", revision: ctx.model.revision, pipeId: "saved-pipe-id", slabId: "saved-deck-id" });\n    ctx.report("Pipe slab crossing", evidence);`, '{ levels: true, ids: ["saved-pipe-id", "saved-deck-id"] }'),
+    topics: ["pipe", "slab", "crossing", "penetration", "opening", "slope", "review"],
+  },
+  {
     name: "checks.clashes",
     summary: "Configurable coordination & clash check on the model as the script has it so far: filter by clash types (hard, self, soft, clearance, dedicated_space, ceiling, placement, connectors, junctions), minSeverity, level, ids, tolerances and maxFindings. The junctions filter reports missing named roofs and uncovered wall spans.",
     signature:

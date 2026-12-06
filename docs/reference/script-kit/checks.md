@@ -6,8 +6,36 @@ Checks a script runs on its own output before a person sees it.
 
 Every example below is a complete script that passes the kit's checks; the kit's tests run each one.
 
+- [`checks.reviewPipeSlabCrossing`](#checksreviewpipeslabcrossing): Review the straight native pipe centreline at both flat slab faces, distinguishing material, one modeled rectangular opening, edges, and incomplete evidence.
 - [`checks.clashes`](#checksclashes): Configurable coordination & clash check on the model as the script has it so far: filter by clash types (hard, self, soft, clearance, dedicated_space, ceiling, placement, connectors, junctions), minSeverity, level, ids, tolerances and maxFindings.
 - [`checks.clashReport`](#checksclashreport): Structured clash & clearance report with severity/rule totals and configurable verbosity (detail: 'summary' | 'compact' | 'full').
+
+## checks.reviewPipeSlabCrossing
+
+Review the straight native pipe centreline at both flat slab faces, distinguishing material, one modeled rectangular opening, edges, and incomplete evidence. No pipe-body, installation or cut approval claim.
+
+```ts
+reviewPipeSlabCrossing(ctx: ScriptContext, spec: PipeSlabCrossingSpec): unknown
+```
+
+Topics: pipe, slab, crossing, penetration, opening, slope, review
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, ids: ["saved-pipe-id", "saved-deck-id"] },
+  parameters: {},
+  run(ctx) {
+    const evidence = checks.reviewPipeSlabCrossing(ctx, { modelId: "saved-model-id", revision: ctx.model.revision, pipeId: "saved-pipe-id", slabId: "saved-deck-id" });
+    ctx.report("Pipe slab crossing", evidence);
+  },
+});
+```
+
+</details>
 
 ## checks.clashes
 
