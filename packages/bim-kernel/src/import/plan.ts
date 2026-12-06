@@ -158,19 +158,53 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
   const levels = elementsOfKind(opts.model.elements, "level");
   const storeyLevel = new Map<string, Level>();
   const levelsAdded: string[] = [];
-  const taken = new Set(levels.map((l) => l.name.toLowerCase()));
+  const levelName = (name: string) => name.trim().toLowerCase();
+  const taken = new Set(levels.map((l) => levelName(l.name)));
+  const bySourceId = new Map(source.storeys.map((s) => [s.sourceId, s]));
+  const sourceDatums = new Map<string, { bottom: number; top: number; assigned: Map<ElementId, number> }>();
+  for (const storey of source.storeys) {
+    const key = levelName(storey.name);
+    const datum = sourceDatums.get(key);
+    if (!datum) sourceDatums.set(key, { bottom: storey.elevationMm, top: storey.elevationMm, assigned: new Map() });
+    else {
+      datum.bottom = Math.min(datum.bottom, storey.elevationMm);
+      datum.top = Math.max(datum.top, storey.elevationMm);
+    }
+  }
   for (const storey of [...source.storeys].sort((a, b) => a.elevationMm - b.elevationMm)) {
+    const key = levelName(storey.name);
+    const datum = sourceDatums.get(key);
+    // Name alone cannot identify the floor when a source has repeated names
+    // at distinct elevations, such as Ground in two buildings on a hillside.
+    const distinctDatums = datum !== undefined && datum.top - datum.bottom > LEVEL_MATCH_MM;
     const match =
       levels.find((l) => l.source?.storeyId === storey.sourceId) ??
-      levels.find((l) => l.name.trim().toLowerCase() === storey.name.trim().toLowerCase()) ??
-      levels.find((l) => Math.abs(l.elevationMm - storey.elevationMm) <= LEVEL_MATCH_MM);
+      (distinctDatums ? undefined : levels.find((l) => levelName(l.name) === key)) ??
+      levels.find((l) => {
+        if (Math.abs(l.elevationMm - storey.elevationMm) > LEVEL_MATCH_MM) return false;
+        if (!distinctDatums) return true;
+        const assigned = datum.assigned.get(l.id);
+        const exact = l.source ? bySourceId.get(l.source.storeyId) : undefined;
+        // Tolerance windows around two distinct datums can overlap. Don't
+        // use one level twice in that overlap, nor take a later exact match.
+        return (assigned === undefined || storey.elevationMm - assigned <= LEVEL_MATCH_MM) &&
+          (!exact || levelName(exact.name) !== key || Math.abs(storey.elevationMm - exact.elevationMm) <= LEVEL_MATCH_MM);
+      });
     if (match) {
       storeyLevel.set(storey.sourceId, match);
+      if (datum && !datum.assigned.has(match.id)) datum.assigned.set(match.id, storey.elevationMm);
       continue;
     }
-    let name = storey.name.trim() || `Level at ${Math.round(storey.elevationMm)} mm`;
-    if (taken.has(name.toLowerCase())) name = `${name} (${source.label})`.slice(0, 120);
-    taken.add(name.toLowerCase());
+    const baseName = storey.name.trim() || `Level at ${Math.round(storey.elevationMm)} mm`;
+    let name = baseName;
+    if (taken.has(levelName(name))) {
+      const label = source.label.trim().slice(0, 96);
+      for (let occurrence = 1; taken.has(levelName(name)); occurrence++) {
+        const suffix = ` (${label})${occurrence === 1 ? "" : ` ${occurrence}`}`;
+        name = `${baseName.slice(0, 120 - suffix.length)}${suffix}`;
+      }
+    }
+    taken.add(levelName(name));
     const level: Level = {
       id: importElementId(opts.sourceKey, storey.sourceId),
       kind: "level",
@@ -182,6 +216,7 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
     };
     push(level);
     storeyLevel.set(storey.sourceId, level);
+    datum?.assigned.set(level.id, storey.elevationMm);
     levels.push(level);
     levelsAdded.push(name);
   }
