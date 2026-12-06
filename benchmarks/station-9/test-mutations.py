@@ -111,6 +111,23 @@ with TemporaryDirectory() as tmp:
          {"bay.door-sizes": "PASS", "bay.doors-in-envelope": "PASS", "bay.net-wall-area": "PASS", "bay.door-host-placement": "FAIL"},
          output=out(move_piece), has="different opening position or dimensions")
 
+    # Reordering a door's corners from [0,1,2,3] to [0,2,1,3] keeps the same four points but crosses the
+    # outline into a bow tie with no area. Starting at another corner or walking the loop backwards is fine.
+    def cross_corners(e, b):
+        _, door = bay_pieces(b)[0]
+        v = door["verticesMm"]
+        door["verticesMm"] = [v[0], v[2], v[1], v[3]]
+    case("one bay door's corners reordered into a crossed loop", 1,
+         {"bay.door-sizes": "PASS", "bay.doors-in-envelope": "PASS", "bay.net-wall-area": "PASS", "bay.door-host-placement": "FAIL"},
+         output=out(cross_corners), has="crossed order")
+
+    def rotate_and_reverse_corners(e, b):
+        (_, first), (_, second) = bay_pieces(b)[:2]
+        first["verticesMm"] = first["verticesMm"][1:] + first["verticesMm"][:1]
+        second["verticesMm"] = second["verticesMm"][::-1]
+    case("bay door corners starting at another corner or walked backwards", 0,
+         {"bay.door-host-placement": "PASS"}, output=out(rotate_and_reverse_corners))
+
     def wrong_parent_reference(e, b):
         (_, door), (other, _) = bay_pieces(b)[:2]
         door["hostSurfaceId"] = other["id"]

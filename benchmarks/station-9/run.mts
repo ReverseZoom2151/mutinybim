@@ -308,16 +308,29 @@ function bayHostPlacementProblems(env: any): string[] {
       continue;
     }
     const half = d.widthMm / 2, top = base + d.heightMm, ux = dx / length, uy = dy / length;
-    const expected = [-half, half].flatMap((span) => [base, top].map((z) => [x + span * ux, y + span * uy, z]));
+    // Each expected corner keeps its side (s: -1 or 1 along the host) and edge (z: bottom or top).
+    const expected = [-1, 1].flatMap((s) => [0, 1].map((t) =>
+      ({ s, t, at: [x + s * half * ux, y + s * half * uy, t ? top : base] })));
     const points = piece.verticesMm;
     if (!Array.isArray(points) || points.length !== 4 || points.some((point: unknown) =>
         !Array.isArray(point) || point.length !== 3 || point.some((v) => typeof v !== "number" || !Number.isFinite(v)))) {
       problems.push(`${d.mark} has unreadable opening vertices`);
       continue;
     }
+    const corners: { s: number; t: number }[] = [];
     for (const point of points as number[][]) {
-      const match = expected.findIndex((other) => other.every((v, i) => near(point[i]!, v, tolMm)));
-      if (match >= 0) expected.splice(match, 1);
+      const match = expected.findIndex((other) => other.at.every((v, i) => near(point[i]!, v, tolMm)));
+      if (match >= 0) corners.push(expected.splice(match, 1)[0]!);
+    }
+    // The right four corners in a crossed order (a bow tie) enclose no area. Each corner must share a
+    // side or an edge with the next one, which holds for any start corner and either direction.
+    const crossed = corners.length === 4 && corners.some((c, i) => {
+      const next = corners[(i + 1) % 4]!;
+      return (c.s !== next.s) === (c.t !== next.t);
+    });
+    if (crossed) {
+      problems.push(`${d.mark} lists its corners in a crossed order, so the outline encloses no area`);
+      continue;
     }
     if (expected.length !== 0 || ![piece.widthMm, piece.heightMm, piece.grossAreaM2].every(Number.isFinite) ||
       !near(piece.widthMm, d.widthMm, tolMm) ||
