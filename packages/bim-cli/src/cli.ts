@@ -60,6 +60,8 @@ export const USAGE = `usage: mutiny <command> [options]   (add --json to any com
                                                 read styled planned bands and cite their workbook cells, without editing a model
   mcp <file> [mutinybim-mcp options: --http --port --approve --read-only --no-scripts --packs]
                                                 the tool server on this file; each saved change is written to it
+  roof-load-interface <model.json> --selection <selection.json> --source <loads.json> [--receipt <digest>]
+                                                reopen specified roof equipment, beam stations and supplied load cases
   examples                                      the example scripts \`new --example\` and \`run\` take`;
 
 /** The command was not understood: the usage follows. */
@@ -450,6 +452,25 @@ export async function runMutiny(argv: readonly string[], io: MutinyIo): Promise<
         return await cmdRender(io, parsed, out);
       case "examples":
         return cmdExamples(out);
+      case "roof-load-interface": {
+        const [file] = parsed.positional, selection = parsed.named.get("selection"), source = parsed.named.get("source"), receipt = parsed.named.get("receipt");
+        if (!file || parsed.positional.length !== 1 || !selection || !source ||
+            [...parsed.named.keys()].some((flag) => flag !== "selection" && flag !== "source" && flag !== "receipt") || [...parsed.on].some((flag) => flag !== "json")) {
+          throw new UsageError("Use mutiny roof-load-interface <model.json> --selection <selection.json> --source <loads.json> [--receipt <digest>].");
+        }
+        const { inspectRoofLoadInterface, RoofLoadError } = await import("./roof-load-interface");
+        const [model, scope, loads] = await Promise.all([readModel(io, file), io.readFileIfExists(selection), io.readFileIfExists(source)]);
+        if (!scope || !loads) throw new Refusal("The selected scope or load source file is missing.");
+        try {
+          const result = inspectRoofLoadInterface(model, scope, loads, receipt);
+          out(result, [`Roof load interface for ${result.roofId}`, result.unresolved ? "A selected load or native basis needs review." : "Selected evidence is available for structural review.",
+            "No bearing, capacity or load distribution has been checked.", `Local basis receipt ${result.basisDigest}`].join("\n"));
+          return result.unresolved ? 1 : 0;
+        } catch (error) {
+          if (error instanceof RoofLoadError) throw new Refusal(error.message);
+          throw error;
+        }
+      }
       default:
         throw new UsageError(`There is no command "${command}".`);
     }

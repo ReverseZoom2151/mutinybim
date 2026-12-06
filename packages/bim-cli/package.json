@@ -37,10 +37,13 @@
     "@permitzip/bim-lint": "*",
     "@permitzip/bim-mcp": "*",
     "@permitzip/bim-mcp-packs": "*",
+    "@permitzip/bim-pack-structural": "*",
     "@permitzip/bim-script": "*",
     "@permitzip/bim-sheets": "*",
     "@permitzip/bim-sync": "*",
+    "@permitzip/bim-units": "*",
     "@resvg/resvg-js": "^2.6.2",
-    "tsx": "*"
+    "tsx": "*",
+    "zod": "^4.0.0"
   }
 }

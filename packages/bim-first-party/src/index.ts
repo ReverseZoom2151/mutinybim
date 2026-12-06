@@ -19,6 +19,8 @@ import { FIRE_PROTECTION_PACK as FIRE_PROTECTION_ADDON } from "./fire-protection
 
 export { ELECTRICAL_ADDON, MECHANICAL_ADDON, PLUMBING_GAS_ADDON, FIRE_PROTECTION_ADDON, ARCHITECTURE_ADDON, STRUCTURAL_ADDON, CIVIL_ADDON };
 export { FIRE_PROTECTION_DISCIPLINES } from "./fire-protection";
+/** Host reader for the installed Architecture add-on's native roof record. */
+export { asRoof as readArchitectureRoof } from "@permitzip/bim-pack-architecture";
 
 /** In first-party order: Settings › MutinyBIM library › Add-ons lists them so, and their rows join every point in this order. */
 export const FIRST_PARTY_ADDONS: readonly Pack[] = [ELECTRICAL_ADDON, PLUMBING_GAS_ADDON, MECHANICAL_ADDON, FIRE_PROTECTION_ADDON, ARCHITECTURE_ADDON, STRUCTURAL_ADDON, CIVIL_ADDON];
