@@ -37,6 +37,8 @@ export interface PlanImportOptions {
   readonly referenceId: string;
   /** Short key for element ids (`imp.<key>.<GlobalId>`); the source version's id prefix. */
   readonly sourceKey: string;
+  /** Exact source-group GlobalIds whose stated system slope criteria were independently reviewed for this import. */
+  readonly reviewedPipeSlopeGroups?: readonly string[];
   /** Override the classes (tests); default: the model's set's registry. */
   readonly registry?: Registry;
   /** Override the rules (tests); default: the model's set's `kernel.ifc_import_rule` rows. */
@@ -196,7 +198,14 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
     return best ?? byElevation[0] ?? null;
   };
 
-  const groups = new Map<string, ImportGroup>(source.groups.map((g) => [g.sourceId, g]));
+  const reviewedPipeSlopeGroups = new Set(opts.reviewedPipeSlopeGroups);
+  let withheldSlopeGroupCount = 0;
+  const groups = new Map<string, ImportGroup>(source.groups.map((g) => {
+    if (!g.stated?.pipeSlopeBands || reviewedPipeSlopeGroups.has(g.sourceId)) return [g.sourceId, g];
+    withheldSlopeGroupCount++;
+    return [g.sourceId, { ...g, stated: { systemKind: g.stated.systemKind, classId: g.stated.classId } }];
+  }));
+  if (withheldSlopeGroupCount > 0) notes.add(`Reviewed slope criteria not supplied for ${withheldSlopeGroupCount} file system(s). Destination slope rules still apply.`);
   // Products by their type, read once on the first rule that asks (a file whose rules never ask doesn't build it).
   let byType: Map<string, ImportProduct[]> | null = null;
   const alone = new WeakMap<ImportProduct, readonly ImportProduct[]>();

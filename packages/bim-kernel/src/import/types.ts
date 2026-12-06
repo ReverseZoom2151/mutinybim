@@ -1,6 +1,7 @@
 import type { Quantity, UnitFor } from "@permitzip/bim-units";
 import type { BimElement, ElementId, ParamValue, Vec2 } from "../types";
 import type { VerticalJustification } from "../placement/geometric";
+import type { PipeDesign } from "../routing/pipe/design";
 
 /**
  * A linked model's products as the importer reads them, before anything
@@ -282,6 +283,8 @@ export interface ImportGroupStated {
   readonly systemKind: string | null;
   /** The class it is, with the values the class's fields take from its property sets. */
   readonly classId: string | null;
+  /** Source-declared size bands. The planner withholds them unless this exact group was reviewed. */
+  readonly pipeSlopeBands?: NonNullable<PipeDesign["slopes"]>;
 }
 
 export interface ImportSource {
