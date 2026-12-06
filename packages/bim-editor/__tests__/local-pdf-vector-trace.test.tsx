@@ -179,3 +179,30 @@ it('allows no count draft from an ambiguous mark group', async () => {
   expect(repeats.queryByRole('button', { name: /marks in count draft/ })).toBeNull()
   expect(submit).not.toHaveBeenCalled()
 })
+
+it.each(['light', 'dark'] as const)('shows exact angle evidence only after opt-in and does not auto-record in %s', async (scheme) => {
+  const sample: LocalVectorStrokes = { ...repeated, strokes: [
+    { width: 1, points: [{ x: 5, y: 5 }, { x: 21, y: 5 }, { x: 21, y: 12 }] },
+    { width: 1, points: [{ x: 47, y: 30 }, { x: 47, y: 46 }, { x: 40, y: 46 }] },
+  ] }
+  jest.mocked(readLocalPdfStrokes).mockResolvedValue(sample)
+  const { submit } = show(scheme)
+  const repeats = within(screen.getByRole('region', { name: 'Repeated PDF vector marks' }))
+  fireEvent.change(repeats.getByLabelText('Original pinned PDF for repeated vector marks'), { target: { files: [file] } })
+  const choice = await repeats.findByRole('combobox', { name: 'Vector exemplar' }) as HTMLSelectElement
+  await waitFor(() => expect(choice.disabled).toBe(false))
+  fireEvent.change(choice, { target: { value: '1' } })
+  expect(await repeats.findByText('No repeats suggested')).toBeTruthy()
+  expect(repeats.queryByRole('list', { name: 'Exact matching orientations' })).toBeNull()
+  fireEvent.click(repeats.getByRole('button', { name: 'Include right-angle rotations' }))
+  const orientation = within(repeats.getByRole('list', { name: 'Exact matching orientations' }))
+  expect(orientation.getByText('Stroke 1: translation')).toBeTruthy()
+  expect(orientation.getByText('Stroke 2: 90 degrees')).toBeTruthy()
+  fireEvent.click(repeats.getByRole('button', { name: 'Use 2 marks in count draft' }))
+  expect(submit).not.toHaveBeenCalled()
+  fireEvent.change(screen.getByLabelText('Measurement name'), { target: { value: 'Reviewed rotations' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Record for review' }))
+  await waitFor(() => expect(submit).toHaveBeenCalledTimes(1))
+  expect(submit).toHaveBeenCalledWith(expect.objectContaining({ type: 'record_reference_measurement', kind: 'count',
+    points: [{ x: 5, y: 5 }, { x: 40, y: 46 }], expectedDigest: digest }), 'Record PDF measurement')
+})

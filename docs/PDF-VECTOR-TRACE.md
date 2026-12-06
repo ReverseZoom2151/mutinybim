@@ -15,3 +15,5 @@ In **Repeated PDF vector marks**, open the exact original for the current page a
 Another stroke with the same bounds size and vertex count but different offsets or weight is ambiguous. Touching or overlapping match bounds are also ambiguous. Otherwise, view the proposed marks on the page before staging one point on each. **Use marks in count draft** does not write the model. Record and accept separately after confirming what the marks actually represent. This is not symbol classification or a count of physical objects.
 
 The Showcase sample at `/demo/quantity-marks/source.pdf` has two translated copies plus an unrelated line on page 1. Page 2 adds an equally sized bent stroke whose shape differs, so it is ambiguous.
+
+An optional right-angle check also recognizes exact proper 90-, 180-, and 270-degree rotations of the selected open stroke. The default still checks translations only. Each matching orientation is reported. Scaled, noncongruent mirrored, arbitrary-angle, or raster marks are not counted. A shape indistinguishable by exact geometry is not evidence that a physical symbol has the same meaning.
