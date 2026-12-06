@@ -1,6 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { ELEMENT_KINDS, buildClassIndex, builtinRegistry, storybookIndex, type Discipline, type ModelState, type Registry } from "@permitzip/bim-kernel";
+import { ELEMENT_KINDS, buildClassIndex, builtinRegistry, storybookIndex, type BimElement, type Discipline, type ModelState, type Registry } from "@permitzip/bim-kernel";
 import { draftQuestionsEmail } from "@permitzip/bim-editor/contracts/bim/questions/draft-email";
 import { inspectNetwork, queryElements, summarizeModel, validationIssues } from "@permitzip/bim-sync";
 import { explain, failure, text } from "../answers";
@@ -47,11 +47,11 @@ export function registerBimSummaryReadTools(server: McpServer, host: ReadToolHos
       title: "Summarize a MutinyBIM model",
       annotations: READ_ONLY_TOOL,
       description:
-        "Counts by element kind, the areas (level / zone / discipline) the model has, systems with their total airflow, serviceLinks (what feeds what, such as circuits: source panel, slots, member count, connected load; bim_query_elements on a link's id lists its members), open validation issues, the Not placed yet list (parts that exist before they are drawn, each with its circuit), a compact Provenance Storybook index (strictProvenance flag + up to 8 active decisions with drill-down hint), open questions and assumptions, the revision this was read at, and (on hosted models) the current branch and list of existing model branches. Start here, then read one area at a time.",
+        "Counts by kind, areas (level/zone/discipline), systems, serviceLinks (circuits/feeders), open validation issues, Not placed yet list, Provenance Storybook index (strictProvenance + active decisions), open questions/assumptions, revision, and hosted branches. Start here, then read one area at a time.",
       inputSchema: {
         ...target,
         ...area,
-        questions: z.string().trim().min(1).max(60).optional().describe('"all": every question and assumption. An audience ("architect"): what is still worth asking them, and the email text to send (text only; nothing is sent or drafted in Front).'),
+        questions: z.string().trim().min(1).max(60).optional().describe('"all" or an audience (e.g. "architect") for open questions and draft email text (never sent).'),
       },
     },
     async (args, extra) => {
@@ -86,7 +86,7 @@ export function registerBimSummaryReadTools(server: McpServer, host: ReadToolHos
               ...(branches ? { branches } : {}),
             };
           }
-          const includePrivateNotes = (await host.reads?.includePrivateNotes?.(extra, args.project_id)) === true;
+          const includePrivateNotes = (await host.reads?.includePrivateNotes?.(extra, args.project_id, model.modelId)) === true;
           const sb = storybookIndex(model, { limit: 8, includePublicNotes: false, includePrivateNotes });
           const provenance =
             sb.strictProvenance || sb.activeCount > 0 || sb.supersededCount > 0
@@ -131,11 +131,11 @@ export function registerBimSummaryReadTools(server: McpServer, host: ReadToolHos
       title: "Find MutinyBIM elements",
       annotations: READ_ONLY_TOOL,
       description:
-        "List elements by kind, class, area and discipline with the facts needed to plan an edit (sizes in inches, lengths and positions in feet, airflow in CFM). A part's connectors say what serves them (its circuit) or free; a service_link row gives its source, positions and member ids. An id is only a name: a part is not placed yet only when its row says so. Returns the revision read and the total matched. Filter by level/zone on large models.",
+        "List elements by kind, class, area and discipline (sizes in inches, lengths/positions in feet, airflow in CFM) with connector service links and revision read. Filter by level/zone on large models.",
       inputSchema: {
         ...target,
         ...area,
-        kinds: z.array(z.enum(ELEMENT_KINDS)).max(ELEMENT_KINDS.length).optional(),
+        kinds: z.array(z.enum([...ELEMENT_KINDS, "submittal", "divergence"] as const)).max(ELEMENT_KINDS.length + 2).optional(),
         class: z.string().min(1).max(120).optional().describe("A class id (built-in, add-on or firm, e.g. mep.receptacle): its elements and its subclasses'."),
         discipline: z.enum(DISCIPLINES).optional(),
         ids: z.array(z.string().min(1).max(200)).max(200).optional(),
@@ -157,7 +157,7 @@ export function registerBimSummaryReadTools(server: McpServer, host: ReadToolHos
             const of = new Set(members);
             ids = args.ids ? args.ids.filter((id) => of.has(id)) : [...members];
           }
-          const found = withDesignFacts(queryElements(model, { kinds: args.kinds, level, zone: args.zone, discipline: args.discipline, ids, limit: args.limit }), model);
+          const found = withDesignFacts(queryElements(model, { kinds: args.kinds as readonly BimElement["kind"][] | undefined, level, zone: args.zone, discipline: args.discipline, ids, limit: args.limit }), model);
           const graph = study
             ? study.withBound(model, () => ({
                 ...(args.why ? { why: agentWhy(model, found.rows.slice(0, 25).map((r) => r.id)) } : {}),

@@ -23,7 +23,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`drafting.batt`](#draftingbatt): Draws a standard CAD batt insulation zig-zag strip of `thickness` between `from` and `to`.
 - [`drafting.breakLine`](#draftingbreakline): Places an architectural/mechanical zig-zag break line along `from -> to`, with an optional masking strip on the cut-off side.
 - [`drafting.note`](#draftingnote): Places a CAD rich-text note (`create_text_note`) on a view or sheet with word wrap, opaque paper-white background mask (on by default when supported), and auto-elbowed horizontal-shoulder leaders with filled NCS arrowheads.
-- [`drafting.editNote`](#draftingeditnote): Changes a text note's words (`edit_text_note`) on a view or sheet: new `text` or `paragraphs`, and optionally its text height or background mask.
+- [`drafting.editNote`](#draftingeditnote): Changes or patches a text note (`edit_text_note`) on a view or sheet: either full `text`/`paragraphs`, OR targeted `replace: [{ old, new, all? }]`, `append`, `insertAt`, `removeParagraphs` (preserving bold/italic/size/list formatting without resending the whole note).
 - [`drafting.calloutStack`](#draftingcalloutstack): Places a vertically aligned left or right margin column of callout notes auto-spaced by exact wrapped line height (zero text overlaps) with horizontal-shoulder leaders to each target.
 - [`drafting.detailTitle`](#draftingdetailtitle): Draws an NCS-standard detail subtitle heading (bold title + heavy underline rule + optional scale/subtitle) inside a drafting view.
 - [`drafting.dimension`](#draftingdimension): Draws a CAD detail dimension (two-point `from`/`to` or continuous chain `points`) with typed paper offset, prefix, suffix, text override, and style.
@@ -495,13 +495,13 @@ export default defineScript({
 
 ## drafting.editNote
 
-Changes a text note's words (`edit_text_note`) on a view or sheet: new `text` or `paragraphs`, and optionally its text height or background mask. It reads the note's content fingerprint from the script's model for you, so a note drafted earlier in the run can be edited too; to edit a note already in the model, put `"drawing_item"` and its sheet or view in the script's reads. If someone changes the note before the run is applied, the apply is refused as a conflict.
+Changes or patches a text note (`edit_text_note`) on a view or sheet: either full `text`/`paragraphs`, OR targeted `replace: [{ old, new, all? }]`, `append`, `insertAt`, `removeParagraphs` (preserving bold/italic/size/list formatting without resending the whole note). Reads the content fingerprint automatically; refuses on concurrent conflict.
 
 ```ts
 editNote(ctx: ScriptContext, spec: DraftEditNoteSpec): void
 ```
 
-Topics: edit note, edit note text, change note, reword note, text note, fingerprint, expectedContent, edit_text_note, annotation
+Topics: edit note, patch note, replace text, edit note text, change note, reword note, text note, fingerprint, expectedContent, edit_text_note, annotation
 
 <details><summary>Example script</summary>
 
@@ -513,8 +513,8 @@ export default defineScript({
   parameters: {},
   run(ctx) {
     const detail = drafting.view(ctx, { name: "Edit Note Example", scale: 16 });
-    const n = drafting.note(ctx, { view: detail, at: { x: units.in(0), y: units.in(0) }, text: "SEAL JOINTS" });
-    drafting.editNote(ctx, { note: n, text: "SEAL ALL SUPPLY JOINTS\nTEST TO 2 IN. WG" });
+    const n = drafting.note(ctx, { view: detail, at: { x: units.in(0), y: units.in(0) }, text: "SEAL JOINTS\nTEST TO 1 IN. WG" });
+    drafting.editNote(ctx, { note: n, replace: [{ old: "1 IN. WG", new: "2 IN. WG" }], append: "VERIFY WITH TAB REPORT" });
   },
 });
 ```

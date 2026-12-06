@@ -4,15 +4,17 @@ export { KIT_EXAMPLE_SOURCES };
 
 /**
  * The showcase scripts in packages/bim-script/examples: whole jobs, written
- * against the public kit, each one bim_run_script → check → apply. People
- * copy them; agents start from them (bim_script_reference({ example })).
+ * against the public kit. People copy them and agents start from them
+ * (bim_script_reference({ example })).
  */
 export interface KitExample {
   /** The file name without .ts, and what `npm run example -- <name>` takes. */
   readonly name: string;
   readonly title: string;
-  /** What it builds, in plain words. */
+  /** What it does, in plain words. */
   readonly builds: string;
+  /** Model to load before running the example, when it needs existing elements. */
+  readonly fixture?: "showcase";
   readonly topics: readonly string[];
   readonly source: string;
 }
@@ -21,6 +23,111 @@ export interface KitExample {
 export const KIT_EXAMPLES_PATH = "packages/bim-script/examples";
 
 const ABOUT: readonly Omit<KitExample, "source">[] = [
+  { name: "technical-room-fit", title: "Technical room plan fit",
+    builds: "One fixed equipment instance and two native room outlines. Compares its footprint, named inlet and service envelope while leaving an unmeasurable clearance explicit.",
+    topics: ["technical room", "equipment fit", "service clearance", "space", "variants", "coordination"] },
+  {
+    name: "audience-calendar-review",
+    title: "Consultant calendar review",
+    builds: "Projects only synthetic consultant dates, showing fixed dates, explicit calendar- and business-day offsets, pending events and estimated windows. Run report-only or preview an unissued review sheet.",
+    topics: ["calendar", "dates", "business days", "holidays", "pending event", "estimate", "audience", "consultant", "schedules"],
+  },
+  {
+    name: "discipline-brief",
+    title: "Source-pinned discipline brief",
+    builds: "A synthetic incoming-evidence board and portable brief, with an optional notes sheet showing confirmed and missing inputs.",
+    topics: ["discipline", "intake board", "portable brief", "evidence", "missing items"],
+  },
+  {
+    name: "issue-variants",
+    title: "Drawing review variants",
+    builds: "Drafts a synthetic floor plan and two explicit review selections. Owner includes two walls and an appendix; submission includes one wall and one page. No issue is made.",
+    topics: ["issue variants", "preflight", "owner", "submission", "drawing set", "review", "scope"],
+  },
+  {
+    name: "reviewed-title-block",
+    title: "Bind reviewed project and contract identifiers",
+    builds: "A synthetic native cover and index title block, with separate identifiers and an explicit administrative signature-field exception that never names a signer.",
+    topics: ["sheets", "cover", "index", "title block", "contract number", "review", "exception"],
+  },
+  {
+    name: "project-template-preview",
+    title: "Value-free project template",
+    builds: "One synthetic review sheet comparing two new project structures that keep their numbering, even when an optional discipline is turned off.",
+    topics: ["project template", "folder schema", "deliverable numbers", "review policy", "scope"],
+  },
+  {
+    name: "audience-issue-review",
+    title: "Preview audience-specific issue blockers",
+    builds: "An unissued synthetic sheet with exact blocker locations, without exposing matched text or reading a file.",
+    topics: ["sheets", "audience", "issue", "preflight", "workbook", "privacy"],
+  },
+  {
+    name: "external-plot-review",
+    title: "Check an external author plot",
+    builds: "A synthetic receipt review sheet compares an expected A1 plot with supplied measurements of correct and shrunk content, without pretending to render or read a file.",
+    topics: ["sheets", "external plot", "PDF", "scale", "title block", "receipt"],
+  },
+  {
+    name: "schedule-baseline-rebase",
+    title: "Preview nested schedule baselines",
+    builds: "A synthetic monthly and nested weekly schedule. The approved January plan stays pinned, the working implementation moves, and preparation stays on its original dates. Previews a synthetic notes sheet by default. Set preview_sample_sheet to false for just the report.",
+    topics: ["schedule", "baseline", "weekly", "monthly", "nested", "rebase", "implementation", "anchor"],
+  },
+  {
+    name: "styled-gantt-review",
+    title: "Review styled Excel schedule evidence",
+    builds: "Two planned bands from a synthetic XLSX, separated by an unknown month, with exact cell citations. Previews a synthetic notes sheet by default. Set preview_sample_sheet to false for a read-only report. Neither mode edits a model schedule.",
+    topics: ["xlsx", "excel", "gantt", "schedule", "construction", "cell evidence", "planned bands"],
+  },
+  {
+    name: "data-hall-route-review",
+    title: "Check data hall route continuity",
+    builds: "Independent native cooling supply and return systems and a review sheet. The report distinguishes selected route continuity from approved clearance, capacity or fabrication.",
+    topics: ["data hall", "routing", "system", "fittings", "continuity", "pipe"],
+  },
+  {
+    name: "deliverable-matrix",
+    title: "Declared deliverables by phase and discipline",
+    builds: "Expands a permit template into expected sheets, calculations, reports and editable files, then lays out a synthetic review sheet. Exact receipts, a scoped waiver and matching review evidence stay distinct. Nothing is issued.",
+    topics: ["deliverable matrix", "phase", "discipline", "waiver", "receipt", "approval", "sheet review"],
+  },
+  {
+    name: "stage-activity-map",
+    title: "Map planned activities to construction stages",
+    builds: "A synthetic plan links two activities to one native stage and an activity to a second stage, keeping payment and procurement independent of geometry. Previews a synthetic notes sheet by default. Set preview_sample_sheet to false for just the report.",
+    topics: ["construction stage", "schedule", "activity", "quantity", "takeoff", "procurement", "payment", "source receipt"],
+  },
+  {
+    name: "budget-reconciliation",
+    title: "Budget and estimate reconciliation",
+    builds: "Compares exact approved budget and detailed estimate snapshots, separating missing lines, explicit rounding tolerance, and material differences without editing the model.",
+    topics: ["budget", "estimate", "cost", "rollup", "reconciliation", "rounding", "pin"],
+  },
+  {
+    name: "quantity-handoff",
+    title: "Quantity handoff with PDF reference evidence",
+    builds: "A model wall, a takeoff schedule and count, length and area from a synthetic calibrated PDF page. The length is reviewed and the other measurements stay pending.",
+    topics: ["quantities", "takeoff", "handoff", "PDF", "reference measurement", "review"],
+  },
+  {
+    name: "bulk-group-review",
+    title: "Bulk group review",
+    builds: "Draws three walls in different groups and previews the one eligible group assignment without applying it. One wall is locked, one is already in the target group, and the level is incompatible.",
+    topics: ["group", "selection", "bulk edit", "lock", "partial"],
+  },
+  {
+    name: "wall-gap-review",
+    title: "Review a short wall gap",
+    builds: "Draws an open room with a short wall-end gap and reports one verified extension, leaving the walls as drawn for review.",
+    topics: ["walls", "room from walls", "wall gap", "repair preview", "architecture"],
+  },
+  {
+    name: "action-receipt-review",
+    title: "Exact model action review",
+    builds: "Stages a synthetic notes sheet using an exact action receipt. The file request is listed as excluded, and no model revision changes until ordinary approval. A report-only option avoids edits entirely.",
+    topics: ["action receipt", "approval", "preview", "review inputs", "excluded file"],
+  },
   {
     name: "publication-metadata-review",
     title: "Source-reviewed publication metadata",
@@ -32,6 +139,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Small office",
     builds: "Two floors of a 40 x 30 ft office: exterior and interior walls, doors and windows, rooms found from the walls (open office, conference, office), and a plan of each floor on its own sheet.",
     topics: ["office", "walls", "rooms", "doors", "windows", "levels", "sheets", "floor plan", "architecture"],
+  },
+  {
+    name: "door-schedule-handing",
+    title: "Door schedule handing",
+    builds: "A synthetic door and editable Architecture handing field on A-103. Reads the field before and after a door hinge edit, or verifies D102 on the Showcase Door Schedule.",
+    topics: ["architecture", "door schedule", "handing", "add-on field", "sheets"],
   },
   {
     name: "rooftop-unit",
@@ -92,6 +205,18 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Sheet table graphics (keynotes, schedules & legends)",
     builds: "A mechanical sheet M-101 demonstrating unified SheetTableGraphics across Plan Reference Notes (hex key badges, column headers, groups, zebra striping), an equipment schedule, and a live model legend.",
     topics: ["table graphics", "keynotes", "plan reference notes", "keynote badge", "schedule", "legend", "borders", "zebra stripe", "sheets"],
+  },
+  {
+    name: "wall-junctions",
+    title: "Wall-to-roof junctions",
+    builds: "Demonstrates detecting an uncovered roof span on an explicitly roof-bound wall with checks.clashReport({ types: [\"junctions\"] }), then repairing and verifying 0 findings.",
+    topics: ["wall", "roof", "junctions", "surface binding", "coordination", "lint", "coverage"],
+  },
+  {
+    name: "drawing-evidence",
+    title: "Exact drawing and worksheet evidence",
+    builds: "Two distinct readings pinned to a synthetic PDF page region and worksheet cell. A separate OCR draft remains in the Storybook review queue.",
+    topics: ["page evidence", "worksheet cell", "pdf region", "ocr review", "decision provenance", "storybook"],
   },
 ];
 

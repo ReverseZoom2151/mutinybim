@@ -1,24 +1,33 @@
 ---
 name: mutinybim-model
-description: "MutinyBIM family for model reads and everyday edits: schedule rows, part types, levels, views and sheets, linked models, surfaces at a point; previews of part, route and views/sheets edits; placing, moving, rotating, copying and deleting parts, parameters, moving walls; pictures of views and sheets; printing and issuing a set; coordination lint and status snapshots. Use with the mutinybim core. Trigger on: list levels, list views, list sheets, schedule rows, preview an edit, place a part, move equipment, delete elements, render a view, print the set, issue the set, lint."
+description: "DEPRECATED legacy MCP pack — use the core mutinybim MCP server (/mcp) + @permitzip/bim-script instead. Legacy MutinyBIM fallback family (27 tools; resets prompt cache mid-thread — stay in the mutinybim core + bim_run_script for reads, edits, clashes, and PNG renders via documents.renderView / renderSheet). Enable mutinybim-model ONLY for host-only PDF printing (bim_print_sheet_pdf, bim_print_view_pdf, bim_print_set_pdf), issuing sets (bim_issue_set), or host lint settings (bim_lint_configure, bim_status_snapshot). Trigger on: print sheet PDF, print view PDF, print set PDF, issue set, bim_lint_configure, bim_status_snapshot."
 license: Apache-2.0
-compatibility: "Needs the mutinybim MCP server with the model family turned on (bim_enable_pack, --packs model, or /packs/model/mcp under the MutinyBIM base)."
+compatibility: "DEPRECATED legacy MCP family — prefer the core mutinybim MCP server (/mcp) + @permitzip/bim-script. Needs the mutinybim MCP server with the model family turned on (bim_enable_pack, --packs model, or /packs/model/mcp under the MutinyBIM base)."
 metadata:
   pack: "model"
   mcp-server: "mutinybim"
   family: "model"
+  deprecated: "true"
   token-cap: "9600"
   tools: "bim_schedule_read bim_list_part_types bim_list_levels bim_list_views_and_sheets bim_list_linked_models bim_surfaces_at bim_describe_commands bim_preview_part_edit bim_preview_route_edit bim_preview_views_sheets_edit bim_apply_views_sheets_edit bim_render_view_image bim_render_sheet_image bim_print_sheet_pdf bim_print_view_pdf bim_print_set_pdf bim_issue_set bim_place_part bim_move_elements bim_rotate_elements bim_copy_elements bim_delete_elements bim_set_parameters bim_move_wall bim_lint_configure bim_lint_check bim_status_snapshot"
 ---
 
 # MutinyBIM: model reads and everyday edits
 
-A family of the `mutinybim` core. Activate `mutinybim` first: it has the
-script tools, the four starting reads and the rules for every change. Turn
-this family on for the reads a script plans from (levels, views and sheets,
-schedule rows, linked models, what is under a point), the previews of the
-family edits, single part edits, pictures, printing and issuing, and the
-coordination lint. For more than one or two changes, prefer one script.
+A legacy family of the `mutinybim` core (27 tools). Activate `mutinybim` first:
+it has the script tools, the four starting reads and the rules for every change.
+
+> **Cache-reset warning:** Loading this 27-tool family mid-thread appends ~27K
+> tokens of tool schemas and resets LLM prompt caching. **Stay in `mutinybim`
+> core + `bim_run_script`** for model reads (`bim_model_summary`,
+> `bim_query_elements`), placing/moving/deleting parts, clash checks
+> (`clashes: true` / `checks.clashReport`), and PNG view/sheet inspection
+> (`documents.renderView` / `documents.renderSheet` / `markups.renderSheet`).
+> Enable `mutinybim-model` **only** when you genuinely need host-only PDF
+> printing (`bim_print_sheet_pdf`, `bim_print_view_pdf`, `bim_print_set_pdf`),
+> issuing sets (`bim_issue_set`), host lint config/snapshots
+> (`bim_lint_configure`, `bim_status_snapshot`), or fallback PNG rendering when
+> a host lacks script image rendering.
 
 ## Coordination lint: you are not working blind
 
@@ -239,7 +248,9 @@ in one approval, layout, schedules, notes, verify, print, issue). Add
 
 <!-- tools: rendered from the catalogue by `npm run build:files`; edit the catalogue, not this list -->
 
-## Tools in this family
+## Tools in this legacy family (deprecated)
+
+> **Deprecated:** Non-core MCP servers (`/packs/<family>/mcp`) and legacy tool packs are deprecated in favor of the core `mutinybim` MCP server (`/mcp`) + `@permitzip/bim-script`.
 
 | Tool |
 | --- |

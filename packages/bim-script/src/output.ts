@@ -42,24 +42,30 @@ export interface ScriptRenderRequest {
   readonly maxPx?: number;
 }
 
-/** One 3D or file export a script asks the host to run through `EXPORT_TARGET_POINT` (`ctx.export` / `documents.exportModel`). */
+/** One 3D, CAD, or file export a script asks the host to run through `EXPORT_TARGET_POINT` (`ctx.export` / `documents.exportModel`). */
 export interface ScriptExportRequest {
-  /** Registered export target id (for example `"glb"`, `"obj"`, `"stl"`, `"ifc"`, or `"<pack>.<name>"`). */
+  /** Registered export target id (for example `"glb"`, `"obj"`, `"stl"`, `"ifc"`, `"dwg"`, `"dxf"`, or `"<pack>.<name>"`). */
   readonly target: string;
   readonly scope:
     | { readonly kind: "model" }
     | { readonly kind: "level"; readonly levelId: string }
-    | { readonly kind: "elements"; readonly ids: readonly string[] };
+    | { readonly kind: "elements"; readonly ids: readonly string[] }
+    | { readonly kind: "view"; readonly viewId: string }
+    | { readonly kind: "sheet"; readonly sheetId: string };
   readonly label: string;
   readonly fileName?: string;
-  /** Geometry detail level for 3D mesh exports (default `"fine"`). */
+  /** Geometry detail level for 3D mesh/CAD exports (default `"fine"` for mesh, `"medium"` for CAD). */
   readonly detail?: "fine" | "medium" | "coarse";
   /** Center horizontal bounds at `(0, 0)` with base at `z = 0` (defaults to true for single-element/part-type exports). */
   readonly centerAtOrigin?: boolean;
-  /** Linear unit for OBJ/STL exports (`"m"` | `"mm"` | `"in"` | `"ft"`). GLB is always metres per glTF 2.0. */
+  /** Linear unit for OBJ/STL/DWG/DXF exports (`"m"` | `"mm"` | `"in"` | `"ft"`). GLB is always metres per glTF 2.0. */
   readonly unit?: "m" | "mm" | "in" | "ft";
   /** Up-axis for OBJ exports (`"y"` default, or `"z"`). */
   readonly upAxis?: "y" | "z";
+  /** AutoCAD release version for DWG/DXF exports (`"AC1015"` R2000 | `"AC1018"` R2004 default | `"AC1024"` R2010 | `"AC1032"` R2018). */
+  readonly version?: "AC1015" | "AC1018" | "AC1024" | "AC1032";
+  /** CAD export mode for model/level/elements scopes: `"3d"` (default) or `"2d"` (flat XY plan projection). */
+  readonly mode?: "3d" | "2d";
 }
 
 /** At most this many reports per run. */
@@ -108,6 +114,8 @@ export type ScriptOutput =
       readonly decisionImpacts?: readonly ScriptDecisionImpact[];
       readonly detailImpacts?: readonly ScriptDetailImpact[];
       readonly publicNote?: string;
+      /** Stage model edits with an exact reviewed-input receipt, without persisting any requested files. */
+      readonly reviewActions?: true;
     }
   | {
       readonly kind: "part_types";
@@ -140,6 +148,8 @@ const exportScopeSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("model") }).strict(),
   z.object({ kind: z.literal("level"), levelId: z.string().min(1).max(200) }).strict(),
   z.object({ kind: z.literal("elements"), ids: z.array(z.string().min(1).max(200)).min(1).max(500) }).strict(),
+  z.object({ kind: z.literal("view"), viewId: z.string().min(1).max(200) }).strict(),
+  z.object({ kind: z.literal("sheet"), sheetId: z.string().min(1).max(200) }).strict(),
 ]);
 const exportRequestSchema = z
   .object({
@@ -151,6 +161,8 @@ const exportRequestSchema = z
     centerAtOrigin: z.boolean().optional(),
     unit: z.enum(["m", "mm", "in", "ft"]).optional(),
     upAxis: z.enum(["y", "z"]).optional(),
+    version: z.enum(["AC1015", "AC1018", "AC1024", "AC1032"]).optional(),
+    mode: z.enum(["3d", "2d"]).optional(),
   })
   .strict();
 const exportsSchema = z.array(exportRequestSchema).max(MAX_SCRIPT_EXPORTS).optional();
@@ -197,6 +209,7 @@ export const scriptOutputSchema = z.discriminatedUnion("kind", [
     decisionImpacts: decisionImpactsSchema,
     detailImpacts: detailImpactsSchema,
     publicNote: publicNoteSchema,
+    reviewActions: z.literal(true).optional(),
   }),
   z.object({
     kind: z.literal("part_types"),
@@ -268,6 +281,7 @@ export function parseScriptOutput(raw: unknown): ScriptOutput {
   }
   const decisionImpacts = out.decisionImpacts && out.decisionImpacts.length > 0 ? { decisionImpacts: out.decisionImpacts } : {};
   const detailImpacts = out.detailImpacts && out.detailImpacts.length > 0 ? { detailImpacts: out.detailImpacts } : {};
+  const actionPart = out.reviewActions ? { reviewActions: true as const } : {};
   let steps = 0;
   const batches = out.batches.map((b, bi): EditBatch => {
     b.commands.forEach((step, si) => {
@@ -281,7 +295,7 @@ export function parseScriptOutput(raw: unknown): ScriptOutput {
     return { type: "batch_edits", label: b.label, commands: parsed.data.commands };
   });
   if (steps !== out.steps) throw new ScriptOutputError(`The output says ${out.steps} steps but its batches hold ${steps}.`);
-  return { kind: "edits", label: out.label, steps, batches, ...report, ...renders, ...exportsPart, ...decisionImpacts, ...detailImpacts, ...publicNote };
+  return { kind: "edits", label: out.label, steps, batches, ...report, ...renders, ...exportsPart, ...decisionImpacts, ...detailImpacts, ...publicNote, ...actionPart };
 }
 
 /** A runner's reports, held to the same size the kit keeps them to. */

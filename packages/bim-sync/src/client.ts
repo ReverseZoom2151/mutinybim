@@ -27,7 +27,7 @@ import { clientProtocol, peerHas, PROTOCOL_FEATURES, type Protocol } from "./pro
 import { commandDigest } from "./command-digest";
 import { decideWithUpgrades } from "./upgrade-policy";
 import { SCHEDULE_SERVER_TYPES, type ScheduleClientMessage, type ScheduleServerMessage } from "./schedules/protocol";
-import { BRANCH_SERVER_TYPES, BRANCHES_SESSIONS_FEATURE, type BranchClientMessage, type BranchServerMessage } from "./branches/protocol";
+import { BRANCH_SERVER_TYPES, BRANCHES_SESSIONS_FEATURE, HISTORY_REVISION_READS_FEATURE, type BranchClientMessage, type BranchServerMessage } from "./branches/protocol";
 import { HISTORY_COVERAGE_READ_FEATURE } from "./branches/coverage";
 import { MERGE_FEATURE, type MergeClientMessage, type MergeServerMessage } from "./merge/messages";
 import { QUANTITY_DELTA_FEATURE, type QuantityDeltaRequest, type QuantityDeltaServerMessage } from "./delta/messages";
@@ -430,6 +430,11 @@ export class SyncClient implements SyncAdapter {
     return peerHas(this.serverProtocol, BRANCHES_SESSIONS_FEATURE);
   }
 
+  /** The server answers `state_at` and `changed_between` reads. */
+  revisionReadsAvailable(): boolean {
+    return peerHas(this.serverProtocol, HISTORY_REVISION_READS_FEATURE);
+  }
+
   /** The server answers `coverage_check` from its own history (its welcome advertised `history:coverage_read`). */
   coverageAvailable(): boolean {
     return peerHas(this.serverProtocol, HISTORY_COVERAGE_READ_FEATURE);
@@ -661,6 +666,8 @@ export class SyncClient implements SyncAdapter {
         }
         const outcome = msg.outcome;
         if (!outcome) return;
+        // On this host an in-memory commit and a saved snapshot are separate.
+        if (outcome.status === "committed" && peerHas(this.serverProtocol, PROTOCOL_FEATURES.savedSnapshotReceipts) && (msg.type !== "outcome" || !msg.savedSnapshot)) return;
         const recovering = this.receiptOnly.delete(msg.idempotencyKey);
         this.submitted.delete(msg.idempotencyKey);
         this.stopRetry(msg.idempotencyKey);
@@ -847,9 +854,9 @@ export class SyncClient implements SyncAdapter {
 
   saveState(): SaveState {
     const waiting = this.retrying.size > 0 || this.status === "degraded";
-    const nativeReceipts = peerHas(this.serverProtocol, PROTOCOL_FEATURES.saveReceipts);
-    const pending = nativeReceipts ? Math.max(this.pendingCount(), this.submitted.size) : this.pendingCount();
-    const offline = this.status === "offline" && pending > 0 && nativeReceipts;
+    const explicitReceipts = peerHas(this.serverProtocol, PROTOCOL_FEATURES.saveReceipts) || peerHas(this.serverProtocol, PROTOCOL_FEATURES.savedSnapshotReceipts);
+    const pending = explicitReceipts ? Math.max(this.pendingCount(), this.submitted.size) : this.pendingCount();
+    const offline = this.status === "offline" && pending > 0 && explicitReceipts;
     const message = offline ? "Connection lost. Your save is unconfirmed. Keep this tab open."
       : this.receiptOnly.size > 0 ? "Checking your earlier save. Keep this tab open." : waiting ? this.storageMessage : null;
     return { pending, retrying: this.retrying.size, message, ...(offline || this.receiptOnly.size ? { unconfirmed: true } : {}) };
@@ -947,7 +954,7 @@ export class SyncClient implements SyncAdapter {
 
   private settleCommitted(key: string, revision: number, rebased: boolean): void {
     const req = this.submitted.get(key);
-    if (!req || this.receiptOnly.has(key)) return;
+    if (!req || this.receiptOnly.has(key) || peerHas(this.serverProtocol, PROTOCOL_FEATURES.savedSnapshotReceipts)) return;
     this.submitted.delete(key);
     this.stopRetry(key);
     if (this.retrying.size === 0) this.storageMessage = null;

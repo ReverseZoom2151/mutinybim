@@ -12,17 +12,26 @@
  * - Renders all 12 Arch D construction sheets cleanly via `buildSheetSceneFor`
  * - Leaves the legacy `createDemoModel("f-a-demo")` mechanical fixture untouched
  */
-import { buildSheetSceneFor, buildViewScene, calloutHead, ceilingGridCellCenter, checkDetailView, columnVerticalSpan, documentIndex, elementValues, evaluateDiagram, planAutoPartMarks, resolveElementMaterial, resolveViewProps, sceneToSvg, scheduleV2Paper, tagLines, TILE_2FT_MM, TILE_4FT_MM, validateModel, visiblePlanParts } from "@permitzip/bim-kernel";
+import { buildSheetSceneFor, projectIssueVariant, buildViewScene, calloutHead, ceilingGridCellCenter, checkDetailView, columnVerticalSpan, documentIndex, elementValues, evaluateDiagram, orphanedFittingReason, planAutoPartMarks, resolveElementMaterial, resolveViewProps, sceneToSvg, scheduleV2Paper, tagLines, TILE_2FT_MM, TILE_4FT_MM, validateModel, visiblePlanParts, visibleViewLevelElements } from "@permitzip/bim-kernel";
 import { asRailing, asStair, railingCompliance, railingSpec, stairGeometry, stairLayout } from "@permitzip/bim-pack-architecture";
 import { circuitHomeRunsOnPaper, circuitJoinsOnPaper, evaluateEgressPhotometrics, evaluateNormalPhotometrics } from "@permitzip/bim-pack-electrical";
 import { createDemoModel } from "@permitzip/bim-pack-mechanical/seed";
 import { plumbingDiagramGraph } from "@permitzip/bim-pack-plumbing";
 import { BEAM_SCHEDULE, COLUMN_SCHEDULE, beamStrips, footingUnsupportedAll, frameOf, structuralLoadPath } from "@permitzip/bim-pack-structural";
 import { createShowcaseDemoModel } from "../src/seed";
+import { showcaseIssueVariantSelections } from "../src/seed/showcase-issue-variants";
+import { technicalRoomFitSchedule } from "@permitzip/bim-kernel";
+import { SHOWCASE_TECHNICAL_ROOM_FIT } from "../src/seed/showcase-technical-room";
 
 describe("createShowcaseDemoModel", () => {
   const model = createShowcaseDemoModel("showcase-test");
   const active = elementValues(model.elements).filter((el) => !("deleted" in el && el.deleted));
+
+  it("preflights the two synthetic Showcase drawing variants from the same model", () => {
+    const [owner, submission] = showcaseIssueVariantSelections().map((selection) => projectIssueVariant(model, selection).plan);
+    expect(owner?.sheets.map((sheet) => [sheet.number, sheet.wallCount, sheet.noteCount])).toEqual([["G-903", 2, 2], ["G-904", 0, 1]]);
+    expect(submission?.sheets.map((sheet) => [sheet.number, sheet.wallCount, sheet.noteCount])).toEqual([["G-903", 1, 1]]);
+  });
 
   it("hides tags on the overall water plan and keeps the enlarged-plan callout", () => {
     const overall = model.elements["view-plumb-water-l1"];
@@ -36,6 +45,22 @@ describe("createShowcaseDemoModel", () => {
     expect(texts("view-plumb-water-l1")).toContain("P-101");
   });
 
+  it("draws the floor slabs in a partial section whose cut line starts and ends inside the floor plate", () => {
+    const view = model.elements["view-sec-partial-west"];
+    const cut = view?.kind === "view" ? view.props?.section : undefined;
+    const scale = view?.kind === "view" ? view.props?.scale : undefined;
+    if (!cut || !scale) throw new Error("the Showcase has no partial section");
+    const cutOnPaper = Math.hypot(cut.end.x - cut.start.x, cut.end.y - cut.start.y) / scale;
+    // The Level 1 slab, the Level 2 slab and the west roof deck all lie under the whole cut line.
+    const fullWidthCuts = buildViewScene(model, "view-sec-partial-west").scene.primitives.filter((p) => {
+      if (p.kind !== "fill" || p.grey <= 0 || p.grey >= 1) return false;
+      const xs = p.points.map((q) => q.x);
+      return Math.abs(Math.max(...xs) - Math.min(...xs) - cutOnPaper) < 0.5;
+    });
+    expect(fullWidthCuts.length).toBeGreaterThanOrEqual(3);
+    expect(documentIndex(model).viewportByView.get("view-sec-partial-west")?.sheetId).toBe("sheet-a201");
+  });
+
   it("passes model validation cleanly with coordinated architecture and MEP elements", () => {
     expect(model.modelId).toBe("showcase-test");
     expect(validateModel(model)).toEqual([]);
@@ -44,9 +69,9 @@ describe("createShowcaseDemoModel", () => {
     expect(count("level")).toBe(4);
     expect(count("wall")).toBeGreaterThanOrEqual(25);
     expect(count("opening")).toBeGreaterThanOrEqual(17);
-    expect(count("space")).toBe(9);
-    expect(count("grid")).toBe(7);
-    expect(count("architecture.roof")).toBe(2);
+    expect(count("space")).toBe(19);
+    expect(count("grid")).toBe(17);
+    expect(count("architecture.roof")).toBe(3);
     expect(count("architecture.stair")).toBe(1);
     expect(count("part")).toBeGreaterThanOrEqual(70);
     expect(count("run_segment")).toBeGreaterThanOrEqual(45);
@@ -240,13 +265,14 @@ describe("createShowcaseDemoModel", () => {
     }
   });
 
-  it("renders all 37 Arch D sheets cleanly with no unresolved callout references and verified normal and egress photometrics", () => {
+  it("renders all expected Arch D sheets cleanly with resolved callouts and passing normal + egress photometrics", () => {
     const sheets = active.filter((el): el is Extract<typeof el, { kind: "sheet" }> => el.kind === "sheet");
     expect(sheets.map((s) => s.number).sort()).toEqual([
       "A-101",
       "A-102",
       "A-103",
       "A-104",
+      "A-151",
       "A-201",
       "A-301",
       "A-302",
@@ -261,11 +287,23 @@ describe("createShowcaseDemoModel", () => {
       "E-001",
       "E-101",
       "E-102",
+      "E-152",
       "E-201",
       "E-202",
       "E-203",
+      "G-023",
+      "G-024",
+      "G-025",
+      "G-700",
       "G-704",
+      "G-706",
+      "G-721",
+      "G-901",
+      "G-902",
+      "G-903",
+      "G-904",
       "M-101",
+      "M-152",
       "M-201",
       "M-301",
       "M-302",
@@ -276,14 +314,18 @@ describe("createShowcaseDemoModel", () => {
       "P-102",
       "P-103",
       "P-501",
+      "Q-001",
+      "Q-005",
+      "Q-211",
       "S-101",
       "S-102",
+      "S-151",
       "S-201",
       "S-301",
     ]);
 
     const normal = evaluateNormalPhotometrics(model, { gridSpacingFt: 2, interReflectance: true });
-    expect(normal.spaces.length).toBe(9);
+    expect(normal.spaces.length).toBe(19);
     expect(normal.failingSpaces).toBe(0);
     expect(normal.pass).toBe(true);
 
@@ -297,9 +339,19 @@ describe("createShowcaseDemoModel", () => {
       const scene = buildSheetSceneFor(model, sh.id, { projectName: "MutinyBIM Showcase" });
       if (sh.number === "E-001") {
         expect(scene.textBlocks?.length ?? 0).toBeGreaterThanOrEqual(2);
+      } else if (sh.number === "M-152" || sh.number === "A-151" || sh.number === "S-151" || sh.number === "E-152") {
+        expect(scene.textBlocks?.length ?? 0).toBeGreaterThanOrEqual(1);
+      } else if (sh.number === "G-023" || sh.number === "G-024" || sh.number === "G-025" || sh.number === "G-700" || sh.number === "G-903" || sh.number === "G-904" || sh.number === "Q-001" || sh.number === "Q-005") {
+        // Drawing-control and review notes sheets: text, title block and selected viewports only.
+        expect((scene.textBlocks?.length ?? 0) + scene.primitives.length).toBeGreaterThanOrEqual(1);
+      } else if (sh.number === "G-721" || sh.number === "G-901" || sh.number === "G-902") {
+        // Expanded into bordered CAD table primitives (plus live graphical plan viewports on G-721 and G-901)
+        expect(scene.primitives.length).toBeGreaterThan(60);
       } else if (sh.number === "G-704") {
         expect(scene.textBlocks).toHaveLength(1);
-      } else {
+      } else if (sh.number === "G-706") {
+        expect(scene.textBlocks).toHaveLength(1);
+      } else if (sh.number !== "Q-211") {
         expect(scene.primitives.length).toBeGreaterThan(200);
       }
       const svg = sceneToSvg(scene);
@@ -312,6 +364,88 @@ describe("createShowcaseDemoModel", () => {
         expect(plainSvg).toContain("SAMPLE-A17");
         expect(plainSvg).toContain("Physical site for this draft: Fictional Parcel West");
         expect(plainSvg).not.toContain("Internal contact example");
+      }
+      if (sh.number === "G-024") {
+        expect(scene.textBlocks?.length ?? 0).toBeGreaterThanOrEqual(1);
+        expect(svg.replace(/\u00a0/g, " ")).toContain("AUTHOR PDF REVIEW");
+        expect(svg.replace(/\u00a0/g, " ")).toContain("90 mm interval needs review");
+      }
+      if (sh.number === "G-023") {
+        expect(scene.textBlocks?.length ?? 0).toBeGreaterThanOrEqual(1);
+        expect(svg.replace(/\u00a0/g, " ")).toContain("SYNTHETIC SUBMISSION PREFLIGHT");
+        expect(svg.replace(/\u00a0/g, " ")).toContain("Worksheet 3 cell C9");
+      }
+      if (sh.number === "Q-001") {
+        const plainSvg = svg.replace(/\u00a0/g, " ");
+        expect(plainSvg).toContain("D-01 reserved-disabled, D-02 expected");
+        expect(plainSvg).toContain("Project values copied: 0");
+      }
+      if (sh.number === "G-025") {
+        expect(scene.textBlocks?.length ?? 0).toBeGreaterThanOrEqual(1);
+        expect(svg).toContain("PROJECT NO.");
+        expect(svg).toContain("P-SYN-025");
+        expect(svg).toContain("CONTRACT NO.");
+        expect(svg).toContain("AG-SYN-462");
+      }
+      if (sh.number === "Q-005") {
+        const plainSvg = svg.replace(/\u00a0/g, " ");
+        expect(plainSvg).toContain("Section drawing: candidate");
+        expect(plainSvg).toContain("Supplier reactions: missing");
+        expect(plainSvg).toContain("Unseen instructions were not reviewed.");
+      }
+      if (sh.number === "G-700") {
+        const plainSvg = svg.replace(/\u00a0/g, " ");
+        expect(plainSvg).toContain("Consultant markups: 2027-01-13");
+        expect(plainSvg).toContain("Recap note: 2027-01-10");
+        expect(plainSvg).toContain("Approval: pending event");
+        expect(plainSvg).toContain("2027-01-19 to 2027-01-22 (estimate)");
+        expect(plainSvg).not.toMatch(/2027-02-26|showcase-private-main-terms|Internal owner deadline|MAIN-ONLY/);
+      }
+      if (sh.number === "A-151") {
+        expect(svg.replace(/\u00a0/g, " ")).toContain("BUILDING B — TIER III ENTERPRISE DATA CENTER");
+      }
+      if (sh.number === "E-152") {
+        expect(svg.replace(/\u00a0/g, " ")).toContain("BUILDING B — DATA HALL OVERHEAD CABLE TRAY GRID");
+        const view = model.elements["view-data-hall-electrical"];
+        if (view?.kind !== "view") throw new Error("Missing view-data-hall-electrical");
+        const visible = visibleViewLevelElements(model, view).filter((el) => el.id.startsWith("show-hall-"));
+        expect(visible.filter((el) => el.kind === "run_segment").length).toBeGreaterThanOrEqual(24);
+      }
+      if (sh.number === "M-152") {
+        expect(svg.replace(/\u00a0/g, " ")).toContain("BUILDING B — DATA HALL ROUTING");
+        const view = model.elements["view-data-hall-mechanical"];
+        if (view?.kind !== "view") throw new Error("Missing view-data-hall-mechanical");
+        const visible = visibleViewLevelElements(model, view).filter((el) => el.id.startsWith("show-hall-"));
+        expect(visible.filter((el) => el.kind === "run_segment").length).toBeGreaterThanOrEqual(14);
+        expect(buildViewScene(model, view.id).scene.primitives.length).toBeGreaterThan(40);
+      }
+      if (sh.number === "G-721") {
+        const plainSvg = svg.replace(/\u00a0/g, " ");
+        expect(plainSvg).toContain("stage-campus-b-shell");
+        expect(plainSvg).toContain("stage-campus-b-mep");
+      }
+      if (sh.number === "G-901") {
+        const plainSvg = svg.replace(/\u00a0/g, " ");
+        expect(plainSvg).toContain("Open data cable tray");
+        expect(plainSvg).toContain("Liquid cooling supply");
+      }
+      if (sh.number === "G-902") {
+        const plainSvg = svg.replace(/\u00a0/g, " ");
+        expect(plainSvg).toContain("A-151");
+        expect(plainSvg).toContain("M-152");
+      }
+      if (sh.number === "Q-211") {
+        expect(svg.replace(/\u00a0/g, " ")).toContain("TWO PLAN REGIONS");
+        const fit = technicalRoomFitSchedule(model, SHOWCASE_TECHNICAL_ROOM_FIT);
+        expect(fit.variants).toMatchObject([
+          { regionId: "region-fit-a", footprint: {status:"inside_plan"}, clearances: [{ id:"service",status:"inside_plan" }, {id:"headroom",status:"unmeasurable"}] },
+          { regionId: "region-fit-b", footprint: {status:"inside_plan"}, clearances: [{ id:"service",status:"crosses_plan" }, {id:"headroom",status:"unmeasurable"}] },
+        ]);
+      }
+      if (sh.number === "G-706") {
+        const plainSvg = svg.replace(/\u00a0/g, " ");
+        expect(plainSvg).toContain("The IFC export is excluded");
+        expect(plainSvg).toContain("ordinary approval gate");
       }
       if (sh.number === "C-100") {
         const plainSvg = svg.replace(/\u00a0/g, " ");
@@ -466,9 +600,9 @@ describe("createShowcaseDemoModel", () => {
     const lp = structuralLoadPath(model);
     expect(lp.unsupportedBeamEnds).toEqual([]);
     expect(lp.problems).toEqual([]);
-    expect(lp.beams.length).toBeGreaterThanOrEqual(30);
-    expect(lp.columns.length).toBe(24);
-    expect(lp.footings.length).toBe(15);
+    expect(lp.beams.length).toBeGreaterThanOrEqual(68);
+    expect(lp.columns.length).toBe(48);
+    expect(lp.footings.length).toBe(39);
     for (const f of lp.footings) {
       expect(f.load.total).toBeGreaterThan(0);
     }
@@ -880,5 +1014,21 @@ describe("createShowcaseDemoModel", () => {
     expect(m101Svg).toContain("Center return grille in 2");
     expect(m101Svg).toContain("Route restroom exhaust duct up through plenum to EF-1");
     expect(m101Svg).not.toContain(">?<");
+  });
+
+  it("has zero orphaned run fittings and binds controlled studio receptacles & L2 dimmer into the Lighting Controls Diagram", () => {
+    const orphans = active.filter((el) => el.kind === "run_fitting" && orphanedFittingReason(model.elements, el) !== null);
+    expect(orphans).toEqual([]);
+
+    const rec4 = model.elements["rec-110"];
+    const rec5 = model.elements["rec-111"];
+    expect(rec4?.kind === "part" ? rec4.values["electrical.switch_leg"] : undefined).toBe("b");
+    expect(rec5?.kind === "part" ? rec5.values["electrical.switch_leg"] : undefined).toBe("b");
+    expect(model.elements["sw-e1"]?.kind).toBe("part");
+
+    const ctrlSvg = sceneToSvg(buildViewScene(model, "view-controls").scene).replace(/\u00a0/g, " ");
+    expect(ctrlSvg).toContain("SW-E1");
+    expect(ctrlSvg).toContain("HP-1-7, LP-1-3");
+    expect(ctrlSvg).toContain("11 FIXTURES");
   });
 });
