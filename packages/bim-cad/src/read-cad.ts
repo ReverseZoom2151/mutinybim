@@ -14,6 +14,7 @@ import {
   MText,
   Polyline2D,
   Polyline3D,
+  RasterImage,
   Solid,
   Spline,
   TextEntity,
@@ -206,8 +207,13 @@ function readCadDocument(bytes: Uint8Array, format: "dwg" | "dxf", fileName?: st
   }
 }
 
-/** Inspect references in the native block table, even when the drawing has no vector entities. */
-export function inspectCadExternalDrawings(bytes: Uint8Array, expectedFormat: "dwg" | "dxf"): readonly (string | null)[] {
+export interface CadArchiveAssetDeclaration {
+  readonly kind: "raster_image" | "font" | "plot_style";
+  readonly name: string | null;
+}
+
+/** Inspect declarations in the supplied CAD bytes without reading or rendering their targets. */
+export function inspectCadArchiveDeclarations(bytes: Uint8Array, expectedFormat: "dwg" | "dxf", inspectAssets: boolean) {
   const format = detectFormat(bytes, {});
   if (format !== expectedFormat) throw new Error("The selected bytes do not have the expected CAD format.");
   if (format === "dxf") {
@@ -226,14 +232,45 @@ export function inspectCadExternalDrawings(bytes: Uint8Array, expectedFormat: "d
   const doc = readCadDocument(bytes, format);
   if (!doc.blockRecords) throw new Error("The CAD block table is unavailable.");
   const declarations: (string | null)[] = [];
+  const assets: CadArchiveAssetDeclaration[] = [];
+  const distinct = new Set<string>();
+  let assetLimitReached = false;
+  function add(kind: CadArchiveAssetDeclaration["kind"], name: string | null) {
+    const key = JSON.stringify([kind, name]);
+    if (distinct.has(key)) return;
+    if (assets.length >= 128) {
+      assetLimitReached = true;
+      return;
+    }
+    distinct.add(key);
+    assets.push({ kind, name });
+  }
   for (const block of doc.blockRecords) {
     const sourcePath = block.blockEntity?.xRefPath?.trim();
     if (sourcePath || (block.combinedFlags & (BlockTypeFlags.XRef | BlockTypeFlags.XRefOverlay))) {
       declarations.push(sourcePath || null);
       if (declarations.length > 128) throw new Error("The drawing has more than 128 external drawing declarations.");
     }
+    if (inspectAssets && !assetLimitReached) for (const entity of block.entities) {
+      if (entity instanceof RasterImage) add("raster_image", entity.definition?.fileName || null);
+      if (assetLimitReached) break;
+    }
   }
-  return declarations;
+  if (inspectAssets && !assetLimitReached) for (const style of doc.textStyles ?? []) {
+    if (style.filename) add("font", style.filename);
+    if (style.bigFontFilename) add("font", style.bigFontFilename);
+    if (assetLimitReached) break;
+  }
+  if (inspectAssets && !assetLimitReached) for (const layout of doc.layouts ?? []) {
+    if (layout.styleSheet) add("plot_style", layout.styleSheet);
+    if (assetLimitReached) break;
+  }
+  return { drawings: declarations, assets, assetLimitReached };
+}
+
+/** Inspect references in the native block table, even when the drawing has no vector entities. */
+export function inspectCadExternalDrawings(bytes: Uint8Array, expectedFormat: "dwg" | "dxf"): readonly (string | null)[] {
+  return inspectCadArchiveDeclarations(bytes, expectedFormat, false).drawings;
 }
 
 /**

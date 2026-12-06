@@ -1,7 +1,10 @@
 /** @jest-environment node */
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { ACadVersion, BlockRecord, CadDocument, DwgWriter, DxfWriter, Insert } from "@node-projects/acad-ts";
+import path from "node:path";
+import { ACadVersion, BlockRecord, CadDictionary, CadDocument, DwgWriter, DxfWriter, ImageDefinition, ImageDefinitionCollection, Insert, Layout, RasterImage, TextStyle, XY } from "@node-projects/acad-ts";
 import { asRevision, DEFAULT_SETTINGS, executeCommand, payloadDigest, withUpgradePolicy, type Command, type ModelState } from "@permitzip/bim-kernel";
+import { PDFDocument } from "pdf-lib";
 import { runMutiny } from "../src/cli";
 import { modelFileText } from "../src/model-file";
 
@@ -9,13 +12,40 @@ const encode = (text: string) => new TextEncoder().encode(text);
 const json = (value: unknown) => encode(JSON.stringify(value));
 function digest(data: Uint8Array, alg = "sha384") { return alg + ":" + createHash(alg).update(data).digest("hex"); }
 
-function drawing(format: "dxf" | "dwg", declarations: readonly string[] = []) {
+function drawing(format: "dxf" | "dwg", declarations: readonly string[] = [], rasterPaths: readonly string[] = []) {
   const doc = new CadDocument(ACadVersion.AC1018);
   declarations.forEach((value, i) => {
     const external = new BlockRecord("External" + String(i), value, i % 2 !== 0);
     doc.blockRecords?.add(external);
     doc.entities?.add(new Insert(external));
   });
+  if (rasterPaths.length) {
+    const images = new CadDictionary(CadDictionary.acadImageDict);
+    doc.rootDictionary?.add(images);
+    doc.imageDefinitions = new ImageDefinitionCollection(images);
+    doc.updateCollections(true, true);
+  }
+  rasterPaths.forEach((value, i) => {
+    const definition = new ImageDefinition("ExternalRaster" + String(i));
+    definition.fileName = value;
+    // The metadata flag must not stand in for proof from real image bytes.
+    definition.isLoaded = true;
+    definition.size = new XY(1, 1);
+    doc.imageDefinitions?.add(definition);
+    const raster = new RasterImage(definition);
+    raster.size = new XY(1, 1);
+    raster.clipBoundaryVertices = [new XY(0, 0), new XY(1, 1)];
+    doc.entities?.add(raster);
+  });
+  if (rasterPaths.length) {
+    const style = new TextStyle("ReviewOnly");
+    style.filename = "fonts/field.shx";
+    doc.textStyles?.add(style);
+    const layout = new Layout("Archive");
+    layout.associatedBlock = doc.paperSpace!;
+    layout.styleSheet = "plot/sheet.ctb";
+    doc.layouts?.add(layout);
+  }
   if (format === "dwg") return Buffer.from(DwgWriter.writeToBuffer(doc));
   const chunks: string[] = [];
   DxfWriter.writeToStream({ write: (chunk: string) => { chunks.push(chunk); } }, doc, false);
@@ -86,6 +116,144 @@ it("reopens mixed nested drawings at exact retained and later revisions, includi
   expect(await old.run(pinned, "", { snapshot: encode(modelFileText(now)) }))
     .toMatchObject({ exit: 1, stdout: "", stderr: expect.stringContaining("saved model bytes do not match") });
 });
+
+const rasterBytes = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a+V0AAAAASUVORK5CYII=", "base64");
+
+// Node is the real CLI runtime for the PDF.js ESM files. Supply a closed I/O table
+// in the child so the real readers can run without access to declared asset paths.
+const assetReviewProcess = `
+import { register } from "tsx/esm/api";
+import { readFileSync } from "node:fs";
+register();
+const { runMutiny } = await import("./packages/bim-cli/src/cli.ts");
+const results = [];
+for (const { args, input } of JSON.parse(readFileSync(0, "utf8"))) {
+  const paths = new Map(input);
+  const reads = [];
+  let stdout = "", stderr = "";
+  const exit = await runMutiny(args, {
+    readFile: async () => { throw new Error("Unexpected read"); },
+    readFileIfExists: async (name) => {
+      reads.push(name);
+      if (!paths.has(name)) throw new Error("Attempt to read a declared target");
+      return Buffer.from(paths.get(name), "base64");
+    },
+    writeFile: async () => { throw new Error("Unexpected write"); },
+    stdout: (out) => { stdout += out; }, stderr: (out) => { stderr += out; }, repoRoot: ".",
+  });
+  results.push({ exit, stdout, stderr, reads });
+}
+await new Promise((resolve, reject) => process.stdout.write(JSON.stringify(results) + "\\n", (error) => error ? reject(error) : resolve()));
+process.exit();`;
+
+type AssetFixture = { readonly args: readonly string[]; readonly input: readonly (readonly [string, string])[] };
+function reviewAssets(...fixtures: AssetFixture[]) {
+  const child = spawnSync(process.execPath, ["--input-type=module", "-e", assetReviewProcess], {
+    cwd: path.resolve(__dirname, "../../.."), encoding: "utf8", timeout: 50000, input: JSON.stringify(fixtures),
+  });
+  if (child.status !== 0 || child.error) throw new Error(child.stderr || String(child.error));
+  const results: { exit: number; stdout: string; stderr: string; reads: string[] }[] = JSON.parse(child.stdout.trim().split("\n").at(-1)!);
+  expect(results).toHaveLength(fixtures.length);
+  return results.map(({ exit, stdout, stderr, reads }, i) => {
+    expect(reads).toEqual(fixtures[i]!.input.map(([file]) => file));
+    return { exit, stdout, stderr, output: stdout ? JSON.parse(stdout) : undefined };
+  });
+}
+
+async function setupAssets(options: { readonly imagePath?: string; readonly page?: number; readonly textOnly?: boolean; readonly pinRaster?: Uint8Array; readonly format?: "dxf" | "dwg" } = {}) {
+  const childName = "refs/child." + (options.format ?? "dxf");
+  const root = drawing("dxf", [childName]);
+  const child = drawing(options.format ?? "dxf", [], [options.imagePath ?? "../images/approved.png"]);
+  const pdf = await PDFDocument.create();
+  pdf.addPage([600, 800]);
+  const second = pdf.addPage([600, 800]);
+  if (options.textOnly) second.drawText("Sheet text without vector drawing geometry", { x: 10, y: 30 });
+  else second.drawLine({ start: { x: 10, y: 30 }, end: { x: 200, y: 90 } });
+  const pdfBytes = await pdf.save();
+  const model = commit(place(floor, "plan", root), { type: "place_underlay", underlayId: "print", levelId: "L1",
+    source: { format: "pdf", provider: "local.cad", ref: "not-an-input.pdf", name: "fallback.pdf", page: options.page ?? 2, sourceFileDigest: payloadDigest(pdfBytes) } });
+  const modelBytes = encode(modelFileText(model));
+  const pins = (entries: Readonly<Record<string, Uint8Array>>) => Object.entries(entries).map(([slot, data], i) => ({ slot, bytes: data.length, digest: digest(data, i % 2 ? "sha512" : "sha256") }));
+  const copies = (entries: Readonly<Record<string, Uint8Array>>) => json({ copies: Object.entries(entries).map(([slot, data]) => ({
+    slot, provenance: "retained", base64: Buffer.from(data).toString("base64"),
+  })) });
+  const drawings = { "plan.dxf": root, [childName]: child };
+  const assetPins = { "images/approved.png": options.pinRaster ?? rasterBytes, "prints/print.pdf": pdfBytes };
+  const manifest = json({ format: "mutiny-native-drawing-xref-manifest/v1", snapshotDigest: digest(modelBytes), underlayId: "plan", rootSlot: "plan.dxf", slots: pins(drawings) });
+  const manifestDigest = digest(manifest);
+  return (settings: { readonly missingRaster?: boolean; readonly raster?: Uint8Array; readonly badPdf?: boolean;
+      readonly missingChild?: boolean; readonly alteredAssetManifest?: boolean; readonly wrongDrawingManifest?: boolean } = {}): AssetFixture => {
+    const assets = json({ format: "mutiny-native-drawing-asset-manifest/v1", drawingManifestDigest: settings.wrongDrawingManifest ? digest(encode("another")) : manifestDigest,
+      slots: pins(assetPins), fallbackPdf: { slot: "prints/print.pdf", underlayId: "print" } });
+    const supplied = { ...(settings.missingRaster ? {} : { "images/approved.png": settings.raster ?? assetPins["images/approved.png"] }),
+      "prints/print.pdf": settings.badPdf ? new Uint8Array(pdfBytes.length) : pdfBytes };
+    const inputs = new Map<string, Uint8Array>([["read.model.json", modelBytes], ["xrefs.json", manifest],
+      ["drawings.json", copies(settings.missingChild ? { "plan.dxf": root } : drawings)], ["assets.json", assets], ["bytes.json", copies(supplied)]]);
+    const args = ["review", "drawing-dependencies", "read.model.json", "--manifest", "xrefs.json", "--manifest-digest", manifestDigest,
+      "--copies", "drawings.json", "--assets", "assets.json", "--assets-digest", digest(settings.alteredAssetManifest ? encode("other bytes") : assets), "--asset-copies", "bytes.json", "--json"];
+    return { args, input: [...inputs].map(([key, data]) => [key, Buffer.from(data).toString("base64")]) };
+  };
+}
+
+it.each(["dxf", "dwg"] as const)("reopens a named raster's exact PNG bytes from retained native %s, without rendering it or loading styles", async (format) => {
+  const fixture = (await setupAssets({ format }))();
+  const [first, repeat] = reviewAssets(fixture, fixture);
+  expect(first).toMatchObject({ exit: 0, output: {
+    format: "mutiny-native-drawing-dependency-review/v1", rasterStatus: "verified_declared_png_bytes", xrefs: { status: "complete" },
+    declarations: expect.arrayContaining([
+      { kind: "raster_image", drawing: "refs/child." + format, slot: "images/approved.png", state: "original_bytes_verified_not_loaded",
+        bytes: rasterBytes.length, copy: "retained", digest: digest(rasterBytes, "sha256") },
+      { kind: "font", drawing: "refs/child." + format, slot: "refs/fonts/field.shx", state: "declared_not_loaded" },
+      { kind: "plot_style", drawing: "refs/child." + format, slot: "refs/plot/sheet.ctb", state: "declared_not_loaded" },
+    ]),
+    fallback: { state: "separately_reopened_vector_page", slot: "prints/print.pdf", page: 2, pageCount: 2, vectorSegments: 1, underlayId: "print" },
+    fallbackSatisfiesCad: false, assetsLoaded: false, modelChanged: false, followedExternalPaths: false, unusedAssetPins: [],
+  } });
+  expect(repeat!.stdout).toBe(first!.stdout);
+}, 60000);
+
+it("keeps missing and substituted raster copies incomplete even when the independent vector page reopens", async () => {
+  const fixture = await setupAssets();
+  const bad = Buffer.from(rasterBytes);
+  bad[bad.length - 1] = 3;
+  const [missing, wrong, missingChild, wrongPdf, wrongManifestDigest, wrongBinding] = reviewAssets(fixture({ missingRaster: true }), fixture({ raster: bad }),
+    fixture({ missingChild: true }), fixture({ badPdf: true }), fixture({ alteredAssetManifest: true }), fixture({ wrongDrawingManifest: true }));
+  for (const [result, state] of [[missing, "copy_missing"], [wrong, "bytes_differ"]] as const) {
+    expect(result).toMatchObject({ exit: 1, output: { rasterStatus: "incomplete",
+      declarations: expect.arrayContaining([expect.objectContaining({ kind: "raster_image", state })]),
+      fallback: { state: "separately_reopened_vector_page" }, fallbackSatisfiesCad: false,
+    } });
+  }
+  expect(missingChild).toMatchObject({ exit: 1, output: { rasterStatus: "incomplete", xrefs: { status: "incomplete" },
+    unusedAssetPins: ["images/approved.png"], fallback: { state: "separately_reopened_vector_page" },
+  } });
+  expect(wrongPdf).toMatchObject({ exit: 1, output: { rasterStatus: "verified_declared_png_bytes", fallback: { state: "bytes_differ" } } });
+  expect(wrongManifestDigest).toMatchObject({ exit: 1, stdout: "", stderr: expect.stringContaining("independently supplied digest") });
+  expect(wrongBinding).toMatchObject({ exit: 1, stdout: "", stderr: expect.stringContaining("bound to this exact Xref manifest") });
+}, 60000);
+
+it("rejects unsafe names, unrelated lookalikes, non-PNG bytes and empty or missing PDF pages explicitly", async () => {
+  const options = [{ imagePath: "\\\\untrusted\\secret.png" }, { imagePath: "other/approved.png" }, { imagePath: "image.jpg" },
+    { pinRaster: encode("not an image") }, { page: 3 }, { textOnly: true }];
+  const [unsafe, lookalike, jpeg, invalid, missing, empty] = reviewAssets(...await Promise.all(options.map(async (option) => (await setupAssets(option))())));
+  expect(unsafe).toMatchObject({ exit: 1, output: { declarations: expect.arrayContaining([
+    { drawing: "refs/child.dxf", kind: "raster_image", state: "unusable_declaration" },
+  ]) } });
+  expect(unsafe!.stdout).not.toMatch(/untrusted|secret/);
+  for (const [result, state] of [[lookalike, "not_pinned"], [jpeg, "unsupported_file_type"]]) {
+    expect(result).toMatchObject({ exit: 1, output: { rasterStatus: "incomplete",
+      declarations: expect.arrayContaining([expect.objectContaining({ kind: "raster_image", state })]), unusedAssetPins: ["images/approved.png"],
+    } });
+  }
+  expect(invalid).toMatchObject({ exit: 1, output: { rasterStatus: "incomplete",
+    declarations: expect.arrayContaining([expect.objectContaining({ kind: "raster_image", state: "not_png_header" })]),
+  } });
+  for (const result of [missing, empty]) {
+    expect(result).toMatchObject({ exit: 1, output: { rasterStatus: "verified_declared_png_bytes",
+      fallback: { state: "pinned_vector_page_unavailable" },
+    } });
+  }
+}, 60000);
 
 it("keeps omitted, tampered, and independently unpinned references incomplete without basename fallback", async () => {
   const root = drawing("dxf", ["refs/grid.dxf", "different/grid.dxf"]), grid = drawing("dxf");

@@ -41,3 +41,43 @@ The review accepts at most 64 drawings, 8 MiB each and 32 MiB in total, and
 at most 128 external drawing declarations per drawing. Use the existing
 `mutiny review drawings` to separately reopen paired original DXFs and pinned
 PDF pages for retained and current revisions.
+
+## Review a named raster and a separate print
+
+`drawing-dependencies` starts with the same Xref review. For drawings it
+successfully reopens, it also inspects the raster image entities and their
+definitions, the text and big-font filenames in text styles, and plot-style
+filenames in layouts that the native reader exposes. It does not evaluate
+styles or render raster images.
+
+```text
+mutiny review drawing-dependencies retained.model.json --manifest pins.json --manifest-digest sha384:<digest-of-pins-json> --copies copies.json --assets assets.json --assets-digest sha384:<digest-of-assets-json> --asset-copies asset-copies.json --json
+```
+
+Supply a separately pinned `assets.json` with these fields.
+
+| Field | Value |
+| --- | --- |
+| `format` | `mutiny-native-drawing-asset-manifest/v1` |
+| `drawingManifestDigest` | The exact digest supplied in `--manifest-digest` |
+| `slots` | `{ "slot": "images/site.png", "bytes": 12345, "digest": "sha384:<hex>" }` entries for the original PNG bytes and any selected PDF |
+| `fallbackPdf` | `null`, or `{ "slot": "prints/sheet.pdf", "underlayId": "saved-pdf-id" }` identifying a separate PDF underlay saved in this snapshot |
+
+The asset copies use the same explicit `{slot, provenance, base64}` format as
+the drawings. The review matches PNG names against safe, exact bundle-relative
+slots, checks the byte length and digest and recognizes the PNG header. It
+does not decode the image or trust a CAD flag that says the image is loaded.
+Missing, changed, unsupported or unpinned raster references give an incomplete
+raster result. Fonts and plot styles are declarations only, even when named.
+These are not checks of hidden dependencies, standalone plot settings, content
+completeness, format integrity beyond the PNG header or how the CAD will plot.
+
+If selected, the PDF must match the saved underlay's original bytes and page
+number as well as the asset pin. The exact page must have vector segments
+the existing PDF reader can extract. Text alone is not enough. The PDF result is independent
+of CAD, so a valid print never turns a missing raster into a successful CAD
+check. The command exits with status 1 for an incomplete Xref/raster review
+or an unavailable requested PDF. Asset files have the same limits as drawing
+files. More than 128 distinct native asset declarations in one drawing make
+the raster result incomplete. Nothing opens a declared path or changes the
+saved snapshot.
