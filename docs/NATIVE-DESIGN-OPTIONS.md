@@ -68,3 +68,38 @@ outside the selection. It does not generate geometry, persist the review
 brief as a model record, merge the chosen option, or offer a dedicated
 side-by-side viewport. The native saved versions and project permissions
 remain authoritative.
+
+## Retain and reopen a review round
+
+A host can retain two or more rounds in its own local storage without
+modifying main or encouraging loose links to current branch heads. Prepare a
+receipt only after creating and saving the native options through the normal
+branch workflow:
+
+```ts
+const batch = await prepareSavedDesignOptionBatch(baseReader, readersByModelId, spec, {
+  round: "First alternatives",
+  recipe: { id: "room-layout", version: "1", constraintPolicy: "retained-plan-outline-v1" },
+});
+if (batch.state === "prepared") await saveToMyLocalStore(batch.serialized);
+const opened = await reopenSavedDesignOptionBatch(baseReader, readersByModelId, await readFromMyLocalStore());
+```
+
+Preparation checks every branch and saved version. The JSON includes the
+typed brief, recipe and policy declarations, exact named version pins, and
+the actors returned by the saved-version registry. It does not contain
+geometry or read private notes, but the explicit brief and branch IDs may
+themselves be sensitive. Store receipts where all of those references are
+authorized rather than attaching them to a more broadly shared model.
+
+Reopening checks the receipt's format and digest, then re-reads the
+authorized versions. Keep the saved versions available. A receipt does not
+grant access, sign an approval, preserve deleted history, or replace a
+server-side batch registry. Reopening does not use a newer branch head.
+
+Use `compareSavedDesignOptionBatches(leftJson, rightJson)` to distinguish
+same inputs with entirely new option pins, partially reused pins, the same
+option pins, and changed base, brief, recipe or declared constraint policy.
+That comparison reads the receipts but not their geometry or permissions.
+It establishes input and saved-version identity, not how the edits were made
+or who prepared the local file.

@@ -101,7 +101,7 @@ export function designOptionSelectedIds(brief: DesignOptionBrief): readonly stri
   return [SITE_ID, brief.envelopeId, ...(brief.levelIds ?? []), ...brief.program.map((row) => row.id)];
 }
 
-function briefDigest(brief: DesignOptionBrief): string {
+export function designOptionBriefDigest(brief: DesignOptionBrief): string {
   const { title, sources, envelopeId, program } = brief;
   return `sha256:${sha256HexOf(canonicalJson({ title, sources, envelopeId, levelIds: brief.levelIds ?? [],
     program: program.map(({ id, label, minimumArea, priority, retainOutline }) =>
@@ -133,7 +133,7 @@ export function measureDesignOption(brief: DesignOptionBrief, elements: Snapshot
       unit: crs.linearUnit, gridScaleFactor: crs.gridScaleFactor },
     trueNorth: site.trueNorthDeg, workingAngle: site.workingAngleDeg, surveyPoint: site.surveyPoint,
   }) : site === null ? "local_model_frame" : null;
-  return { status: "measured", title: brief.title, briefDigest: briefDigest(brief), sources: [...brief.sources], scope: "selected_native_plan_outlines",
+  return { status: "measured", title: brief.title, briefDigest: designOptionBriefDigest(brief), sources: [...brief.sources], scope: "selected_native_plan_outlines",
     basis: { envelope: slab ? withLevel(shapeOf(slab, brief.envelopeId, true)) : null, frame },
     program: brief.program.map((entry): DesignRow => {
       const row = { id: entry.id, label: entry.label, minimumArea: entry.minimumArea, priority: entry.priority };
@@ -153,7 +153,7 @@ export function compareDesignOption(brief: DesignOptionBrief, baseline: DesignOp
   if (baseline.status !== "measured" || option.status !== "measured" || designOptionBriefProblem(brief)) {
     return { status: "unreviewed" as const, reason: "Measure both options against the same valid design brief." };
   }
-  const digest = briefDigest(brief);
+  const digest = designOptionBriefDigest(brief);
   if (baseline.briefDigest !== digest || option.briefDigest !== digest) {
     return { status: "unreviewed" as const, reason: "The brief changed. Review both options against the current brief." };
   }

@@ -1,7 +1,10 @@
 /** @jest-environment node */
-import { DEFAULT_SETTINGS, asRevision, layoutDesignOptionPair, type Command, type ModelState, type SavedVersion } from "@permitzip/bim-kernel";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DEFAULT_SETTINGS, asRevision, canonicalJson, layoutDesignOptionPair, sha256HexOf, type Command, type ModelState, type SavedVersion } from "@permitzip/bim-kernel";
 import { measure } from "@permitzip/bim-units";
-import { InMemoryBranchHost, readSavedDesignOptions, type SavedDesignOptionsSpec, type SyncClient } from "../src";
+import { compareSavedDesignOptionBatches, InMemoryBranchHost, prepareSavedDesignOptionBatch, readSavedDesignOptions, reopenSavedDesignOptionBatch, type SavedDesignOptionsSpec, type SyncClient } from "../src";
 import { attach, avery, expectAnswer, jordan, settle, type Attached } from "./support/b8-branch-host";
 
 const rect = (w: number, d: number, x = 0, y = 0) => [
@@ -96,5 +99,107 @@ test.each([
     expect(stale).toMatchObject({ state: "not_reviewed" });
   } finally {
     clients.forEach((client) => client.dispose());
+  }
+});
+
+
+test("durably retains two native option rounds and reopens exact history without granting access", async () => {
+  const modelId = "option-receipt-service-building";
+  const initial: ModelState = { modelId, revision: asRevision(0), elements: {}, connections: [], settings: DEFAULT_SETTINGS };
+  const host = await InMemoryBranchHost.start(initial);
+  const author = attach(host.main.hub, avery, "main-author", { modelId });
+  const dir = await mkdtemp(join(tmpdir(), "mutiny-native-option-batches-"));
+  const clients = [author.client];
+  try {
+    await settle();
+    await post(author, { type: "create_level", levelId: "L1", name: "Level 1", elevationMm: 0 });
+    await post(author, { type: "create_element", elementId: "shell", kind: "slab", levelId: "L1",
+      placement: { kind: "area", outline: rect(12000, 8000) }, size: { thicknessMm: 200 } });
+    await post(author, { type: "create_space", spaces: [
+      { spaceId: "service", levelId: "L1", number: "01", name: "Retained service room", outline: rect(3000, 2000) },
+      { spaceId: "staging", levelId: "L1", number: "02", name: "Staging bay", outline: rect(3000, 3000, 4000) },
+    ] });
+    const frozenBase = await save(author.client, "Frozen base");
+    const baseline = await host.main.store.head();
+    const readers = new Map<string, SyncClient>();
+    const options: SavedDesignOptionsSpec["options"][number][] = [];
+    const models: string[] = [];
+    for (const [i, width] of [3000, 4000, 5000, 6000].entries()) {
+      const title = "Placement " + (i + 1);
+      const { branch } = expectAnswer(await author.client.request({ type: "branch_create", name: title, fromRevision: frozenBase.revision }), "branch_saved");
+      const served = await host.open(branch.modelId);
+      if (!served) throw new Error("Missing option branch");
+      const editor = attach(served.hub, avery, title + "-author", { modelId: branch.modelId });
+      clients.push(editor.client);
+      await settle();
+      await post(editor, { type: "edit_space", spaceId: "staging", outline: rect(width, 3000, 4500) });
+      const version = await save(editor.client, title);
+      // A subsequent edit is deliberately not included in the named option.
+      await post(editor, { type: "edit_space", spaceId: "staging", outline: rect(6200, 3000, 4200) });
+      models.push(branch.modelId);
+      readers.set(branch.modelId, editor.client);
+      options.push({ title, branchId: branch.branchId, saved: pin(version) });
+    }
+    const spec = (pick: readonly number[]): SavedDesignOptionsSpec => ({ baseModelId: modelId, frozenBase: pin(frozenBase),
+      brief: { title: "Native service building", sources: ["Reviewed space table"], levelIds: ["L1"], envelopeId: "shell", program: [
+        { id: "service", label: "Service", minimumArea: measure("area", 6, "m2"), priority: "required", retainOutline: true },
+        { id: "staging", label: "Staging", minimumArea: measure("area", 9, "m2"), priority: "preferred" },
+      ] }, options: pick.map((i) => options[i]!) });
+    const recipe = { id: "translate-room", version: "1", constraintPolicy: "held-room-bounds-v1" };
+    const prepare = async (round: string, pick: readonly number[], basis = spec(pick), run = recipe) => {
+      const result = await prepareSavedDesignOptionBatch(author.client, readers, basis, { round, recipe: run });
+      if (result.state !== "prepared") throw new Error(result.reason);
+      return result;
+    };
+    const first = await prepare("First round", [0, 1]), second = await prepare("Second round", [2, 3]);
+    const partial = await prepare("Reuse one", [0, 2]);
+    const same = await prepare("Relabel only", [1, 0]);
+    const drift = await prepare("Changed brief and recipe", [2, 3],
+      { ...spec([2, 3]), brief: { ...spec([2, 3]).brief, sources: ["Updated space table"] } },
+      { ...recipe, version: "2", constraintPolicy: "held-room-bounds-v2" });
+    expect(compareSavedDesignOptionBatches(first.serialized, second.serialized)).toEqual({ state: "same_input_new_options", sharedOptions: 0 });
+    expect(compareSavedDesignOptionBatches(first.serialized, partial.serialized)).toEqual({ state: "same_input_overlapping_options", sharedOptions: 1 });
+    expect(compareSavedDesignOptionBatches(first.serialized, same.serialized)).toEqual({ state: "same_options", sharedOptions: 2 });
+    expect(compareSavedDesignOptionBatches(first.serialized, drift.serialized)).toEqual({ state: "different_input", changed: ["brief", "recipe", "constraint_policy"] });
+    expect(await prepareSavedDesignOptionBatch(author.client, new Map(), spec([0, 1]), { round: "Missing branches", recipe })).toMatchObject({ state: "not_reviewed" });
+    const missingOutline = spec([0, 1]);
+    expect(await prepareSavedDesignOptionBatch(author.client, readers, { ...missingOutline,
+      brief: { ...missingOutline.brief, envelopeId: "nonexistent-floor" } }, { round: "Missing outline", recipe }))
+      .toMatchObject({ state: "not_reviewed", reason: expect.stringMatching(/base version or typed brief/) });
+
+    const firstPath = join(dir, "first.json"), secondPath = join(dir, "second.json");
+    await writeFile(firstPath, first.serialized, { flag: "wx" });
+    await writeFile(secondPath, second.serialized, { flag: "wx" });
+    const fresh = new Map<string, SyncClient>();
+    for (const branchModel of models) {
+      readers.get(branchModel)!.dispose();
+      const served = await host.open(branchModel);
+      if (!served) throw new Error("Missing option branch to reopen");
+      const reader = attach(served.hub, jordan, "read-only-rounds", { modelId: branchModel, canWrite: false });
+      clients.push(reader.client);
+      fresh.set(branchModel, reader.client);
+    }
+    await settle();
+    expect(await readFile(firstPath, "utf8")).toEqual(first.serialized);
+    expect(first.serialized).not.toContain("Retained service room");
+    expect(first.serialized).not.toContain("outlineEvidence");
+    const earlier = await reopenSavedDesignOptionBatch(author.client, fresh, await readFile(firstPath, "utf8"));
+    const later = await reopenSavedDesignOptionBatch(author.client, fresh, await readFile(secondPath, "utf8"));
+    const expected = (areas: number[]) => areas.map((area) => ({ state: "reviewed", saved: { savedBy: avery.id },
+      outlineEvidence: { program: [{ id: "service" }, { id: "staging", shape: { area: { kind: "area", value: area } } }] } }));
+    expect(earlier).toMatchObject({ state: "reopened", receipt: first.receipt, review: { options: expected([9, 12]) } });
+    expect(later).toMatchObject({ state: "reopened", receipt: second.receipt, review: { options: expected([15, 18]) } });
+    expect(await reopenSavedDesignOptionBatch(author.client, new Map(), second.serialized)).toMatchObject({ state: "not_reviewed" });
+    expect(await reopenSavedDesignOptionBatch(author.client, fresh, second.serialized.replace("Second round", "Changed round")))
+      .toMatchObject({ state: "not_reviewed", reason: expect.stringMatching(/intact/) });
+    const { digest: _digest, ...body } = second.receipt;
+    body.options[0]!.saved.savedBy = "unverified-actor";
+    const forged = canonicalJson({ ...body, digest: "sha256:" + sha256HexOf(canonicalJson(body)) });
+    expect(await reopenSavedDesignOptionBatch(author.client, fresh, forged))
+      .toMatchObject({ state: "not_reviewed", reason: expect.stringMatching(/revalidated/) });
+    expect(await host.main.store.head()).toEqual(baseline);
+  } finally {
+    clients.forEach((client) => client.dispose());
+    await rm(dir, { recursive: true, force: true });
   }
 });
