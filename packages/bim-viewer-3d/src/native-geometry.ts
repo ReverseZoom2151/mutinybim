@@ -9,6 +9,7 @@
 import {
   colourNumber,
   columnVerticalSpan,
+  flatSlabTopOffsetMm,
   fittingBody,
   fittingMesh,
   flexRings,
@@ -618,6 +619,7 @@ function rawElementSolids(el: BimElement, rules: ElevationRules = DEFAULT_ELEVAT
       const xs = el.outline.map((p) => p.x);
       const ys = el.outline.map((p) => p.y);
       if (xs.length === 0) return [];
+      const slabTop = floor + flatSlabTopOffsetMm(el);
       const holes = el.placement?.kind === "area" && el.placement.holes ? el.placement.holes.filter((h) => h.length >= 3) : [];
       if (holes.length > 0) {
         const pieces = splitOutlineAroundHoles(el.outline, holes);
@@ -625,13 +627,13 @@ function rawElementSolids(el: BimElement, rules: ElevationRules = DEFAULT_ELEVAT
           el.id,
           el.version,
           "slab",
-          pieces.map((outline) => ({ outline, z0: floor - el.thickness, z1: floor })),
+          pieces.map((outline) => ({ outline, z0: slabTop - el.thickness, z1: slabTop })),
         );
         return solid ? [solid] : [];
       }
       // Any outline but a plain rectangle is drawn as drawn (an L, a skewed corner), not as its bounding box.
       if (!isAxisRectangle(el.outline)) {
-        const solid = prismsSolid(el.id, el.version, "slab", [{ outline: el.outline, z0: floor - el.thickness, z1: floor }]);
+        const solid = prismsSolid(el.id, el.version, "slab", [{ outline: el.outline, z0: slabTop - el.thickness, z1: slabTop }]);
         return solid ? [solid] : [];
       }
       const minX = Math.min(...xs);
@@ -643,7 +645,7 @@ function rawElementSolids(el: BimElement, rules: ElevationRules = DEFAULT_ELEVAT
           ...base,
           group: "slab",
           shape: "box",
-          center: kernelToScene((minX + maxX) / 2, (minY + maxY) / 2, floor - el.thickness / 2),
+          center: kernelToScene((minX + maxX) / 2, (minY + maxY) / 2, slabTop - el.thickness / 2),
           size: [(maxX - minX) * MM, el.thickness * MM, (maxY - minY) * MM],
           yaw: 0,
         },
