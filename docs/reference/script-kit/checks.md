@@ -8,7 +8,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 
 - [`checks.clashes`](#checksclashes): Configurable coordination & clash check on the model as the script has it so far: filter by clash types (hard, self, soft, clearance, dedicated_space, ceiling, placement, connectors), minSeverity, level, ids, tolerances and maxFindings.
 - [`checks.clashReport`](#checksclashreport): Structured clash & clearance report with severity/rule totals and configurable verbosity (detail: 'summary' | 'compact' | 'full').
-- [`checks.groupedClashReport`](#checksgroupedclashreport): Read-only lint findings on the script's native working model, grouped by rule and level.
+- [`checks.groupedClashReport`](#checksgroupedclashreport): Group deduplicated native lint findings by rule and level, with explicit partial coverage.
 
 ## checks.clashes
 
@@ -72,7 +72,7 @@ export default defineScript({
 
 ## checks.groupedClashReport
 
-Read-only lint findings on the script's native working model, grouped by rule and level. Exact counts cover all matching instances, even when detail is omitted. Each shown group carries up to one sample. Coverage counts rules actually called, skipped (disabled, outside the ruleset, or no targets), and unavailable with a reason. This does not certify every shape was checked. Read the kinds you want linted. A partial script slice is labeled as such, and linked models are not checked.
+Group deduplicated native lint findings by rule and level, with explicit partial coverage. Request a bounded exact page by rule and level, or use its continuation only with the same model evidence.
 
 ```ts
 groupedClashReport(ctx: ScriptContext, spec?: GroupedLintOptions): GroupedLintReport
@@ -94,7 +94,7 @@ export default defineScript({
     const size = routes.rect(units.in(20), units.in(12));
     routes.along(ctx, { level, domain: "duct", size, system: { id: "supply", kind: "supply_air" }, height: units.ft(9), points: [at(2, 10), at(28, 10)] });
     routes.along(ctx, { level, domain: "duct", size, system: { id: "return", kind: "return_air" }, height: units.ft(9), points: [at(15, 2), at(15, 18)] });
-    ctx.report("Grouped coordination findings", checks.groupedClashReport(ctx));
+    ctx.report("Grouped coordination findings", checks.groupedClashReport(ctx, { page: { group: { rule: "clash-hard", level: "Level 1" }, limit: 5 } }));
   },
 });
 ```

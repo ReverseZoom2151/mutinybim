@@ -1,11 +1,34 @@
-import { LintEngine, activeLintRules, inspectLintRules, readLintConfig, type Finding, type RuleDef, type Ruleset, type Severity } from "@permitzip/bim-lint";
-import type { ModelState } from "@permitzip/bim-kernel";
+import { LintDeadline, LintEngine, activeLintRules, inspectLintRules, readLintConfig, type Finding, type RuleDef, type Ruleset, type Severity } from "@permitzip/bim-lint";
+import { canonicalJson, elementValues, recordsOfKinds, sha256HexOf, type ModelState } from "@permitzip/bim-kernel";
 import { jsonBytes } from "./output";
 
 export interface GroupedLintOptions {
   readonly ruleset?: Ruleset;
   readonly skipRules?: readonly string[];
+  /** A time bound for the lint pass. A timeout is not an empty or complete result. */
+  readonly budgetMs?: number;
+  /** Read an exact bounded page of findings, for all groups or one rule/level. */
+  readonly page?: LintFindingPageRequest;
 }
+
+export interface LintFindingPageCursor {
+  /** Fingerprint of the sorted evidence, scope, model identity and revision. */
+  readonly receipt: string;
+  readonly offset: number;
+}
+
+export interface LintFindingPageRequest {
+  readonly group?: { readonly rule: string; readonly level: string };
+  readonly limit?: number;
+  readonly after?: LintFindingPageCursor;
+}
+
+export type LintFindingPage =
+  | { readonly status: "available"; readonly receipt: string; readonly total: number;
+      readonly findings: readonly (LintFindingSample & Pick<Finding, "rule" | "at" | "ruleVersion">)[];
+      readonly next?: LintFindingPageCursor }
+  | { readonly status: "stale_cursor" | "time_budget_exceeded" }
+  | { readonly status: "oversized_finding"; readonly findingId: string };
 
 export interface LintFindingSample {
   readonly id: string;
@@ -24,14 +47,19 @@ export interface LintFindingGroup {
 
 export type LintRuleCheck =
   | { readonly rule: string; readonly status: "checked"; readonly subjects: number }
-  | { readonly rule: string; readonly status: "skipped"; readonly reason: "disabled" | "outside_ruleset" | "no_targets" }
+  | { readonly rule: string; readonly status: "partial"; readonly subjects: number }
+  | { readonly rule: string; readonly status: "skipped"; readonly reason: "disabled" | "outside_ruleset" | "no_targets" | "time_budget_exceeded" }
   | { readonly rule: string; readonly status: "unsupported"; readonly reason: string };
 
 export interface GroupedLintReport {
   readonly ruleset: Ruleset;
   readonly modelCoverage: "complete_native_model" | "script_slice_only";
   readonly linkedModels: "excluded";
-  readonly total: number;
+  /** A cut-off has no authoritative total. */
+  readonly total: number | null;
+  readonly evaluation: "finished" | "time_budget_exceeded";
+  readonly coverageStatus: "complete_configured_native_scope" | "partial";
+  readonly page?: LintFindingPage;
   readonly groups: readonly LintFindingGroup[];
   readonly omittedGroups: number;
   /** Findings in the omitted groups. Counts on shown groups include their entire group, not only the sample. */
@@ -40,8 +68,11 @@ export interface GroupedLintReport {
     readonly checked: number;
     readonly skipped: number;
     readonly unsupported: number;
+    readonly partial: number;
     readonly rules: readonly LintRuleCheck[];
     readonly omittedRules: number;
+    /** Openings in the read scope whose host is absent or unreadable. */
+    readonly unreadOpeningHosts: number;
   };
 }
 
@@ -49,6 +80,8 @@ export interface GroupedLintReport {
 const GROUP_BYTES = 7_000;
 const COVERAGE_BYTES = 4_000;
 const SAMPLE_BYTES = 1_000;
+const PAGE_BYTES = 3_000;
+const MAX_PAGE_ROWS = 16;
 const MAX_GROUPS = 16;
 const MAX_RULE_DETAILS = 30;
 
@@ -95,12 +128,53 @@ function groupFindings(findings: readonly Finding[]) {
   };
 }
 
+/** Preserve every offender ID. If the next finding does not fit, report it instead of silently stepping over it. */
+function findingPage(
+  model: ModelState, config: ReturnType<typeof readLintConfig>, complete: boolean,
+  findings: readonly Finding[], request: LintFindingPageRequest,
+): LintFindingPage {
+  const group = request.group;
+  const rows = group ? findings.filter((f) => f.rule === group.rule && f.at.level === group.level) : findings;
+  const receipt = `sha256:${sha256HexOf(canonicalJson([
+    "grouped-lint-page-v1", model.modelId, model.revision, complete, config, group ?? null,
+    elementValues(model.elements).map((el) => el.id).sort(), rows,
+  ]))}`;
+  if (request.after && (request.after.receipt !== receipt || !Number.isSafeInteger(request.after.offset) ||
+      request.after.offset <= 0 || request.after.offset >= rows.length)) return { status: "stale_cursor" };
+  const offset = request.after?.offset ?? 0;
+  const limit = request.limit ?? MAX_PAGE_ROWS;
+  const page: (LintFindingSample & Pick<Finding, "rule" | "at" | "ruleVersion">)[] = [];
+  let bytes = 2;
+  for (let i = offset; i < rows.length && page.length < limit; i++) {
+    const f = rows[i]!;
+    const row = { id: f.id, rule: f.rule, at: f.at, severity: f.severity, elements: f.elementIds,
+      message: f.message, ...(f.ruleVersion === undefined ? {} : { ruleVersion: f.ruleVersion }) };
+    const size = jsonBytes(row) + (page.length ? 1 : 0);
+    if (bytes + size > PAGE_BYTES) {
+      if (!page.length) return { status: "oversized_finding", findingId: f.id };
+      break;
+    }
+    page.push(row);
+    bytes += size;
+  }
+  const next = offset + page.length;
+  return { status: "available", total: rows.length, receipt, findings: page,
+    ...(next < rows.length ? { next: { receipt, offset: next } } : {}) };
+}
+
 /**
  * Same lint engine and rules as the existing report, with an instrumented
  * rule list in this opt-in read only. Availability and invocation counters
  * come from that very execution, not from assumptions about what a rule ran on.
  */
 export function evaluateGroupedLint(model: ModelState, options: GroupedLintOptions, complete: boolean, sourceRules = activeLintRules()): GroupedLintReport {
+  if (options.budgetMs !== undefined && (!Number.isFinite(options.budgetMs) || options.budgetMs <= 0 || options.budgetMs > 10_000)) {
+    throw new Error("Choose a grouped lint budget above zero and at most 10,000 ms.");
+  }
+  const limit = options.page?.limit;
+  if (limit !== undefined && (!Number.isInteger(limit) || limit < 1 || limit > MAX_PAGE_ROWS)) {
+    throw new Error(`Choose a grouped lint page size from 1 to ${MAX_PAGE_ROWS}.`);
+  }
   const config = readLintConfig({
     ruleset: options.ruleset ?? "coordination",
     include_linked: false,
@@ -121,25 +195,44 @@ export function evaluateGroupedLint(model: ModelState, options: GroupedLintOptio
     },
   }));
   const engine = new LintEngine(tracked);
-  engine.build(model);
-  const summary = groupFindings(engine.check({ config }));
+  const deadline = options.budgetMs === undefined ? undefined : performance.now() + options.budgetMs;
+  let findings: readonly Finding[] = [];
+  let timedOut = false;
+  try {
+    engine.build(model);
+    if (deadline !== undefined && performance.now() > deadline) throw new LintDeadline();
+    findings = engine.check({ config, ...(deadline === undefined ? {} : { deadline }) });
+    if (deadline !== undefined && performance.now() > deadline) throw new LintDeadline();
+  } catch (error) {
+    if (!(error instanceof LintDeadline)) throw error;
+    timedOut = true;
+  }
+  const summary = timedOut ? { total: null, groups: [], omittedGroups: 0, omittedFindings: 0 } : groupFindings(findings);
+  const unreadOpeningHosts = recordsOfKinds(model.elements, ["opening"]).reduce((count, el) =>
+    count + (el.kind === "opening" && !model.elements[el.hostId] ? 1 : 0), 0);
+  const page = options.page && (timedOut ? { status: "time_budget_exceeded" } as const : findingPage(model, config, complete, findings, options.page));
 
+  const partial: LintRuleCheck[] = [];
   const checked: LintRuleCheck[] = [], skipped: LintRuleCheck[] = [], disabledChecks: LintRuleCheck[] = [], unsupported: LintRuleCheck[] = [];
   const disabled = new Set(config.disabled_rules);
   for (const { id, enabled } of inspectLintRules(sourceRules, config)) {
     const reason = unavailable.get(id);
     const subjects = ran.get(id);
     if (reason !== undefined) unsupported.push({ rule: id, status: "unsupported", reason });
-    else if (subjects) checked.push({ rule: id, status: "checked", subjects });
+    else if (subjects) {
+      if (timedOut) partial.push({ rule: id, status: "partial", subjects });
+      else checked.push({ rule: id, status: "checked", subjects });
+    }
     else if (!enabled && disabled.has(id)) disabledChecks.push({ rule: id, status: "skipped", reason: "disabled" });
-    else skipped.push({ rule: id, status: "skipped", reason: enabled ? "no_targets" : "outside_ruleset" });
+    else skipped.push({ rule: id, status: "skipped", reason: enabled ? (timedOut ? "time_budget_exceeded" : "no_targets") : "outside_ruleset" });
   }
-  const rules = bounded([...unsupported, ...disabledChecks, ...checked, ...skipped], MAX_RULE_DETAILS, COVERAGE_BYTES);
+  const rules = bounded([...unsupported, ...partial, ...disabledChecks, ...checked, ...skipped], MAX_RULE_DETAILS, COVERAGE_BYTES);
   const skippedCount = skipped.length + disabledChecks.length;
 
   return {
     ruleset: config.ruleset, modelCoverage: complete ? "complete_native_model" : "script_slice_only", linkedModels: "excluded",
-    ...summary,
-    coverage: { checked: checked.length, skipped: skippedCount, unsupported: unsupported.length, rules, omittedRules: checked.length + skippedCount + unsupported.length - rules.length },
+    ...summary, ...(page ? { page } : {}), evaluation: timedOut ? "time_budget_exceeded" : "finished",
+    coverageStatus: timedOut || !complete || unreadOpeningHosts > 0 || unsupported.length > 0 ? "partial" : "complete_configured_native_scope",
+    coverage: { checked: checked.length, skipped: skippedCount, unsupported: unsupported.length, partial: partial.length, unreadOpeningHosts, rules, omittedRules: checked.length + skippedCount + partial.length + unsupported.length - rules.length },
   };
 }

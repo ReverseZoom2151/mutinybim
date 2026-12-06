@@ -987,13 +987,38 @@ export interface ClashReport {
 export interface GroupedLintOptions {
   readonly ruleset?: "default" | "coordination" | "documents" | "issue";
   readonly skipRules?: readonly string[];
+  /** A time bound for the lint pass. A timeout is not an empty or complete result. */
+  readonly budgetMs?: number;
+  /** Read an exact bounded page of findings, for all groups or one rule/level. */
+  readonly page?: LintFindingPageRequest;
 }
+
+export interface LintFindingPageCursor {
+  /** Fingerprint of the sorted evidence, scope, model identity and revision. */
+  readonly receipt: string;
+  readonly offset: number;
+}
+
+export interface LintFindingPageRequest {
+  readonly group?: { readonly rule: string; readonly level: string };
+  readonly limit?: number;
+  readonly after?: LintFindingPageCursor;
+}
+
+export type LintFindingPage =
+  | { readonly status: "available"; readonly receipt: string; readonly total: number;
+      readonly findings: readonly (LintFindingSample & Pick<Finding, "rule" | "at"> & { readonly ruleVersion?: string })[];
+      readonly next?: LintFindingPageCursor }
+  | { readonly status: "stale_cursor" | "time_budget_exceeded" }
+  | { readonly status: "oversized_finding"; readonly findingId: string };
+
 export interface LintFindingSample {
   readonly id: string;
   readonly severity: "error" | "warning" | "info";
   readonly elements: readonly string[];
   readonly message: string;
 }
+
 export interface LintFindingGroup {
   readonly rule: string;
   readonly level: string;
@@ -1001,26 +1026,38 @@ export interface LintFindingGroup {
   readonly bySeverity: Readonly<Record<"error" | "warning" | "info", number>>;
   readonly sample?: LintFindingSample;
 }
+
 export type LintRuleCheck =
   | { readonly rule: string; readonly status: "checked"; readonly subjects: number }
-  | { readonly rule: string; readonly status: "skipped"; readonly reason: "disabled" | "outside_ruleset" | "no_targets" }
+  | { readonly rule: string; readonly status: "partial"; readonly subjects: number }
+  | { readonly rule: string; readonly status: "skipped"; readonly reason: "disabled" | "outside_ruleset" | "no_targets" | "time_budget_exceeded" }
   | { readonly rule: string; readonly status: "unsupported"; readonly reason: string };
+
 export interface GroupedLintReport {
   readonly ruleset: "default" | "coordination" | "documents" | "issue";
   readonly modelCoverage: "complete_native_model" | "script_slice_only";
   readonly linkedModels: "excluded";
-  readonly total: number;
+  /** A cut-off has no authoritative total. */
+  readonly total: number | null;
+  readonly evaluation: "finished" | "time_budget_exceeded";
+  readonly coverageStatus: "complete_configured_native_scope" | "partial";
+  readonly page?: LintFindingPage;
   readonly groups: readonly LintFindingGroup[];
   readonly omittedGroups: number;
+  /** Findings in the omitted groups. Counts on shown groups include their entire group, not only the sample. */
   readonly omittedFindings: number;
   readonly coverage: {
     readonly checked: number;
     readonly skipped: number;
     readonly unsupported: number;
+    readonly partial: number;
     readonly rules: readonly LintRuleCheck[];
     readonly omittedRules: number;
+    /** Openings in the read scope whose host is absent or unreadable. */
+    readonly unreadOpeningHosts: number;
   };
 }
+
 export type DetailLineStyleId = "thin" | "medium" | "wide" | "heavy" | "hidden" | "overhead" | "dashed" | "match" | "center" | "phantom" | "dotted";
 export type LineWeight2D = "thin" | "medium" | "wide" | "heavy";
 export type LinePattern2D = "solid" | "dashed" | "hidden" | "center" | "phantom" | "dotted";
