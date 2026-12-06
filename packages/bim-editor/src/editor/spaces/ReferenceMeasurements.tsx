@@ -159,7 +159,8 @@ export function ReferenceMeasurements({ projectId, underlay, submit, editBlocked
           </div>
         </> : null}
       </> : null}
-      <LocalPdfTextSearch key={pinKey} pin={pin} verifiedPreviewSize={verifiedPreviewSize}
+      <LocalPdfTextSearch key={JSON.stringify([projectId, pinKey])} pin={pin} verifiedPreviewSize={verifiedPreviewSize}
+        historical={rows.filter((row) => row.review === 'accepted').map(({ source }) => ({ ref: source.ref, page: source.page, name: source.name, digest: source.sourceDigest }))}
         onLocate={(point) => {
           setTextAnchor(point && verifiedPreviewSize ? { point, pinKey, pageSize: verifiedPreviewSize } : null)
           if (point) pagePreview.current?.scrollIntoView?.({ block: 'nearest' })
