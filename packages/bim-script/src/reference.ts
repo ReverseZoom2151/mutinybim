@@ -897,6 +897,15 @@ export interface ScheduleRebasePreview {
   readonly approved: { readonly pin: ScheduleBaselinePin; readonly anchor: { readonly id: string; readonly date: string }; readonly lanes: readonly ScheduleRebaseLane<ScheduleRebaseBand>[] };
   readonly proposed: { readonly pin: ScheduleBaselinePin; readonly basedOn: ScheduleBaselinePin; readonly anchor: { readonly id: string; readonly date: string }; readonly requestedAnchor: string; readonly lanes: readonly (ScheduleRebaseLane<ScheduleRebaseChange> & { readonly rebasedOrigin: string | null })[] };
 }
+export interface NativeStageDateRebaseReview {
+  readonly format: "mutiny-native-stage-date-rebase/v1"; readonly status: "ready" | "blocked" | "no_changes";
+  readonly modelId: string; readonly mappingSource: SourceDocumentPin; readonly approved: ScheduleBaselinePin; readonly proposed: ScheduleBaselinePin;
+  readonly targetAnchor: string; readonly logic?: ScheduleRebasePreview["logic"]; readonly digest: string;
+  readonly stages: readonly { readonly stageId: string; readonly laneId: string; readonly bandId: string; readonly recordVersion: number; readonly recordDigest: string;
+    readonly before: { readonly plannedStart: string; readonly plannedFinish: string }; readonly after: { readonly plannedStart: string; readonly plannedFinish: string } }[];
+  readonly nativeGraphPins: readonly { readonly id: string; readonly digest: string }[];
+  readonly blockers: readonly { readonly kind: string; readonly stageId?: string; readonly relatedStageId?: string }[];
+}
 export type GanttCellFill = { readonly kind: "solid"; readonly rgb: string; readonly argb: string; readonly style: number } | { readonly kind: "unfilled" } | { readonly kind: "unsupported" | "inherited" | "conditional" | "merged"; readonly style?: number };
 export type GanttPeriod = { readonly status: "known"; readonly header: string; readonly start: string; readonly endExclusive: string } | { readonly status: "unknown"; readonly header: string; readonly reason: "missing_date" | "unsupported_date" | "conflicting_date" };
 export type GanttCellReview = { readonly cell: string; readonly period: GanttPeriod; readonly fill: GanttCellFill } & ({ readonly confidence: "explicit_fill_and_period"; readonly label: string } | { readonly confidence: "unknown"; readonly reason: "unfilled" | "unknown_color" | "unsupported_fill" | "inherited_fill" | "conditional_fill" | "merged_cell" | "unknown_period" });

@@ -2100,6 +2100,20 @@ export default defineScript({
     topics: ["schedule", "rebase", "weekly", "monthly", "nested schedule", "planned periods", "baseline", "implementation anchor"],
   },
   {
+    name: "documents.reviewNativeStageDateRebase",
+    summary: "Review planned-date candidates for explicitly mapped implementation activities. Read all construction stages for connected native dependency checks. The review pins the source snapshots, mapping and saved stage records without making edits.",
+    signature: "reviewNativeStageDateRebase(ctx: ScriptContext, input: unknown): NativeStageDateRebaseReview",
+    example: layout(`    ctx.report("Native dates", "Supply the approved and proposed snapshots, target anchor, mapping source and exact lane/band/stage IDs to documents.reviewNativeStageDateRebase. No date changes are made by review.");`, '{ kinds: ["construction_stage"] }'),
+    topics: ["stage dates", "baseline", "schedule", "approval", "dependencies"],
+  },
+  {
+    name: "documents.applyNativeStageDateRebase",
+    summary: "Queue an exact previously reviewed native date mapping for normal human approval. All stage and schedule pins and graph blockers are rechecked on apply, with no change to baseline, progress, membership or other stages.",
+    signature: "applyNativeStageDateRebase(ctx: ScriptContext, input: unknown, reviewedDigest: string): NativeStageDateRebaseReview",
+    example: layout(`    ctx.report("Apply dates", "Pass the same mapping and the separately retained review digest to documents.applyNativeStageDateRebase, then approve the resulting native planned-date preview.");`, '{ kinds: ["construction_stage"] }'),
+    topics: ["stage dates", "baseline", "schedule", "approval", "dependencies"],
+  },
+  {
     name: "documents.reviewStyledGantt",
     summary: "Read weekly or monthly planned bands from retained workbook cells, using the explicit layout and RGB legend. Pass the JSON from `mutiny schedule gantt --evidence` and its layout. Reports exact cells, dates and unknowns. It opens no workbook, edits no model, and does not infer progress.",
     signature: "reviewStyledGantt(cells: unknown, layout: unknown): StyledGanttReview",
