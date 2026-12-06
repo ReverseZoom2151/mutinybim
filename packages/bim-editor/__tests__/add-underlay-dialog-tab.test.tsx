@@ -1,12 +1,23 @@
 /** @jest-environment jsdom */
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { createHash } from 'node:crypto'
+import { parseCadFile } from '@permitzip/bim-cad'
 import { DEFAULT_SETTINGS, asRevision, executeCommand, type ModelState } from '@permitzip/bim-kernel'
 import { EditorHostProvider } from '../src/host'
 import { createLocalEditorHost } from '../src/host/local'
 import { jsonAnswer } from '../src/host/local-data'
 import { TooltipProvider } from '../src/ui/tooltip'
 import { AddUnderlayDialog } from '../src/editor/spaces/AddUnderlayDialog'
+
+// This suite checks the editor-to-reader-to-command handoff. Real DXF
+// decoding and persistence are covered in the CAD package's native tests.
+jest.mock('@permitzip/bim-cad', () => ({
+  parseCadFile: jest.fn(() => ({
+    format: 'dxf',
+    vectors: { layers: [{ name: '0' }], segments: [[0, 0, 10, 0, 0]], bounds: { minX: 0, minY: 0, maxX: 10, maxY: 0 } },
+    warnings: [],
+  })),
+}))
 
 const underlays = {
   candidates: jest.fn(async () => jsonAnswer({ files: [] })),
@@ -90,6 +101,7 @@ describe('Add underlay picker tab', () => {
     const link = screen.getByTestId('add-underlay-link-cad') as HTMLButtonElement
     await waitFor(() => expect(link.disabled).toBe(false))
     fireEvent.click(link)
+    expect(parseCadFile).toHaveBeenCalledWith(bytes, { fileName: 'A-101.dxf' })
     expect(submit).toHaveBeenCalledWith(
       expect.objectContaining({
         type: 'place_underlay',
