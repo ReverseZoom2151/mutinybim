@@ -1197,6 +1197,12 @@ export interface HomeRunSpec {
 }
 export type DiagramHints = NonNullable<NonNullable<NonNullable<Extract<EditCommand, { type: "create_view" }>["props"]>["diagram"]>["hints"]>;
 export type ClashType = "hard" | "self" | "soft" | "clearance" | "dedicated_space" | "ceiling" | "placement" | "connectors" | "junctions";
+export interface DoorRatingSourcesSpec {
+  readonly modelId: string; readonly revision: number; readonly scheduleViewId: string;
+  readonly codeReferenceId: string; readonly adoptedDeterminationId: string;
+  /** Up to six exact native door IDs. Marks are never used as locators. */
+  readonly doorIds: readonly string[];
+}
 export interface ClashCheckSpec {
   readonly ruleset?: "default" | "coordination" | "documents" | "issue";
   readonly types?: readonly ClashType[];

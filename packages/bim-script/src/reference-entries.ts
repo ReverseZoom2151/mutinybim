@@ -2056,6 +2056,13 @@ export default defineScript({
     topics: ["refresh symbols", "upgrade part types", "built-in symbols", "annotative symbols", "stale symbols", "refreshBuiltins"],
   },
   {
+    name: "checks.reviewDoorRatingSources",
+    summary: "Review exact saved door schedule rows, wall type ratings, and pinned source references against a recorded adopted edition. Use all model kinds from the saved model summary. Missing, mismatched and unreviewed sources stay not checked. Does not read document bytes, derive a required rating, or approve compliance.",
+    signature: "reviewDoorRatingSources(ctx: ScriptContext, spec: DoorRatingSourcesSpec): unknown",
+    example: layout(`    const source = checks.reviewDoorRatingSources(ctx, { modelId: "saved-model-id", revision: ctx.model.revision, scheduleViewId: "door-schedule-id", codeReferenceId: "rule:specification-id", adoptedDeterminationId: "adopted-edition-id", doorIds: ["native-door-id"] });\n    ctx.report("Door rating sources", source);`, '{ levels: true, kinds: ["opening", "wall", "element_type", "view", "rule", "determination"] }'),
+    topics: ["doors", "fire rating", "source pins", "adopted edition", "schedule", "rated wall"],
+  },
+  {
     name: "checks.clashes",
     summary: "Configurable coordination & clash check on the model as the script has it so far: filter by clash types (hard, self, soft, clearance, dedicated_space, ceiling, placement, connectors, junctions), minSeverity, level, ids, tolerances and maxFindings. The junctions filter reports missing named roofs and uncovered wall spans.",
     signature:
