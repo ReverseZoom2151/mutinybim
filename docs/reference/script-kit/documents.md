@@ -2202,7 +2202,7 @@ export default defineScript({
 
 ## documents.reviewUnderlayControls
 
-Check stored endpoints on a level-hosted CAD or vector PDF underlay against saved site benchmarks. Reports residuals and an exact saved-basis digest for stale rechecks. Does not verify original files, reproject, or apply alignment.
+Check stored endpoints on a level-hosted CAD or vector PDF underlay against saved site benchmarks. Reports separate horizontal and signed elevation residuals. Use an earlier accepted setup digest and disjoint controls to check the saved transform without fitting it again. Does not verify original files, reproject, or apply alignment.
 
 ```ts
 reviewUnderlayControls(ctx: ScriptContext, spec: UnderlayControlReviewSpec): UnderlayControlReview
@@ -2220,8 +2220,13 @@ export default defineScript({
   parameters: {},
   run(ctx) {
     if (!ctx.model.find("A-101-survey") || !ctx.model.find("site")) { ctx.report("Controls", "Open the saved drawing and surveyed site first."); return; }
-    const report = documents.reviewUnderlayControls(ctx, { underlayId: "A-101-survey", crsCode: "LOCAL:1", horizontalDatum: "Sample grid", verticalDatum: "Sample datum", tolerance: units.mm(2), controls: [{ benchmarkId: "CP-1", source: { x: 0, y: 0 } }, { benchmarkId: "CP-2", source: { x: 1000, y: 0 } }] });
-    ctx.report("Controls", report);
+    const source = { underlayId: "A-101-survey", crsCode: "LOCAL:1", horizontalDatum: "Sample grid", verticalDatum: "Sample datum", tolerance: units.mm(2) };
+    const setupControls = [{ benchmarkId: "CP-1", source: { x: 0, y: 0 } }, { benchmarkId: "CP-2", source: { x: 1000, y: 0 } }];
+    const setup = documents.reviewUnderlayControls(ctx, { ...source, controls: setupControls });
+    // In a later review use the saved digest of the setup the reviewer actually accepted.
+    if (setup.status !== "aligned") { ctx.report("Setup controls", setup); return; }
+    const heldOut = documents.reviewUnderlayControls(ctx, { ...source, controls: [{ benchmarkId: "CP-3", source: { x: 0, y: 500, z: 15 } }, { benchmarkId: "CP-4", source: { x: 1000, y: 500, z: 30 } }], independentCheck: { acceptedSetupDigest: setup.basisDigest, setupControls } });
+    ctx.report("Independent controls", heldOut);
   },
 });
 ```
