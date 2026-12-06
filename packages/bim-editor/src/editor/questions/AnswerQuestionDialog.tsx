@@ -1,6 +1,7 @@
 'use client'
 
 import { useState } from 'react'
+import type { NamedQuestionReviewRequest } from '@permitzip/bim-kernel'
 import { Checkbox } from '../../ui/checkbox'
 import { Input } from '../../ui/input'
 import { Alert, AlertDescription } from '../../ui/alert'
@@ -22,6 +23,8 @@ interface Props {
   readonly onSaved?: (choice: AnswerChoice | 'assumed' | 'kept_closed', text: string) => void
   /** "Revise the design": open a branch to change it (Main is not changed). Absent: the answer records the outcome without a branch. */
   readonly revise?: { readonly create: (name: string) => Promise<string>; readonly open: (branchId: string) => void } | null
+  /** The saved input shown when this dialog opened, never silently replaced while writing. */
+  readonly namedReview?: NamedQuestionReviewRequest | null
 }
 
 const LABEL: Readonly<Record<AnswerChoice, string>> = { clarification: 'Answer question', judgment_recorded: 'Record a decision', design_revision: 'Revise the design', not_in_scope: 'Not in scope', decline: 'Decline question' }
@@ -41,7 +44,7 @@ function commandFor(row: QuestionRow, choice: AnswerChoice, text: string, keep: 
  * assumption. Nobody has to answer: there is no date and nothing is late.
  * Esc or Cancel closes with nothing changed.
  */
-export function AnswerQuestionDialog({ row, submit, onClose, onSaved, revise }: Props) {
+export function AnswerQuestionDialog({ row, submit, onClose, onSaved, revise, namedReview }: Props) {
   const [answer, setAnswer] = useState('')
   const [keepClosed, setKeepClosed] = useState(false)
   const [keepReason, setKeepReason] = useState('')
@@ -49,6 +52,7 @@ export function AnswerQuestionDialog({ row, submit, onClose, onSaved, revise }: 
   const [saving, setSaving] = useState(false)
   const [choice, setChoice] = useState<AnswerChoice>('clarification')
   const [refusal, setRefusal] = useState<string | null>(null)
+  const [recordNamedReview, setRecordNamedReview] = useState(false)
   const close = () => {
     setAnswer('')
     setChoice('clarification')
@@ -56,6 +60,7 @@ export function AnswerQuestionDialog({ row, submit, onClose, onSaved, revise }: 
     setKeepReason('')
     setBranchName('')
     setRefusal(null)
+    setRecordNamedReview(false)
     onClose()
   }
   const noteOnly = choice === 'decline' || choice === 'not_in_scope'
@@ -85,7 +90,10 @@ export function AnswerQuestionDialog({ row, submit, onClose, onSaved, revise }: 
       setSaving(false)
     }
     const keep = noteOnly && keepClosed ? keepReason.trim() : null
-    const command: QuestionCommand = as === 'assumed' ? { type: 'answer_question', questionId: row.id, answer: text, status: 'assumed' } : commandFor(row, as, text, keep, branchId)
+    const ordinary: QuestionCommand = as === 'assumed' ? { type: 'answer_question', questionId: row.id, answer: text, status: 'assumed' } : commandFor(row, as, text, keep, branchId)
+    const command: QuestionCommand = namedReview && recordNamedReview && ordinary.type === 'answer_question' && (as === 'clarification' || as === 'judgment_recorded')
+      ? { ...ordinary, reviewedRequestDigest: namedReview.requestDigest }
+      : ordinary
     const refused = submit(command, as === 'assumed' ? 'Go ahead on assumption' : LABEL[as])
     if (refused) {
       setRefusal(branchId ? `${refused} The branch was opened; it stays open.` : refused)
@@ -123,6 +131,15 @@ export function AnswerQuestionDialog({ row, submit, onClose, onSaved, revise }: 
           <Textarea id="question-answer" value={answer} onChange={(e) => setAnswer(e.target.value)} placeholder={noteOnly ? 'Not ours; ask the architect.' : 'No beam; joists at 16 in. on centre.'} maxLength={2000} data-testid="questions-answer-text" />
           <FieldDescription>{noteOnly ? 'The question stays in the list. Only the person who carries it can ask it again.' : 'Answered questions drop off the next issue and out of the client email. The answer remembers what it relied on and says so if that changes.'}</FieldDescription>
         </Field>
+        {namedReview && (choice === 'clarification' || choice === 'judgment_recorded') ? (
+          <Field orientation="horizontal">
+            <Checkbox id="question-record-named-review" checked={recordNamedReview} onCheckedChange={(v) => setRecordNamedReview(v === true)} />
+            <FieldContent>
+              <FieldLabel htmlFor="question-record-named-review">Record my named review of this exact input</FieldLabel>
+              <FieldDescription>PDF page {namedReview.pdf.page}, file {namedReview.pdf.digest.slice(7, 19)}. If the assignment or input changes, reopen the question and review the new input before saving.</FieldDescription>
+            </FieldContent>
+          </Field>
+        ) : null}
         {noteOnly ? (
           <Field orientation="horizontal">
             <Checkbox id="question-keep-closed" checked={keepClosed} onCheckedChange={(v) => setKeepClosed(v === true)} data-testid="questions-keep-closed" />

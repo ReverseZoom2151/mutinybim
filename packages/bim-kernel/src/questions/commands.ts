@@ -10,6 +10,7 @@ import { draftElements } from "../store";
 import { asElementId, type BimElement, type ElementId, type ModelState } from "../types";
 import { isQuestion, putQuestion, QUESTION_FIELD, questionFingerprint } from "./element";
 import { listQuestionOutcomes, questionOutcomeDef } from "./outcomes";
+import { namedQuestionReviewRefs, namedQuestionReviewRequest } from "./named-review";
 import { nextQuestionNumber, questionByNumber } from "./question-index";
 import { peerReads } from "../elements/feature";
 import { relianceFor, VALIDITY_RELIANCE_FEATURE } from "../validity";
@@ -104,6 +105,8 @@ export const questionCommandSchemas = [
       outcome: text(80).min(1).optional(),
       /** Model things the answer links (a determination, a revision range, a branch); never anything commercial. */
       links: z.array(outcomeLinkInput).max(20).optional(),
+      /** Optional receipt for the exact saved input and current named reviewer. Ordinary answers never create this receipt. */
+      reviewedRequestDigest: z.string().regex(/^sha256:[a-f0-9]{64}$/).optional(),
       reliesOn: reliesOnInput.optional(),
       at: atInput,
     })
@@ -460,6 +463,23 @@ function answerQuestion(model: ModelState, command: Extract<QuestionCommand, { t
   const q = current(e, command.questionId);
   if (q.status === "withdrawn") refuse("invalid_value", `${questionLabel(q)} was withdrawn. Ask it again first if it still needs an answer`, [q.id]);
   refuseKeptClosed(q);
+  let reviewRefs: ReturnType<typeof namedQuestionReviewRefs> | undefined;
+  if (command.reviewedRequestDigest !== undefined) {
+    if (command.status === "assumed" || !questionAnswersWritable() || !questionThreadsWritable()) {
+      refuse("invalid_value", "A named review receipt needs a saved answer and a model server that stores signed-in question authors", [q.id]);
+    }
+    // Include the native subject records in the commit's derived read set as well as the request's digest.
+    for (const id of [...q.anchor.elementIds, ...(q.anchor.point ? [q.anchor.point.levelId] : [])]) e.reader.find(id);
+    const request = namedQuestionReviewRequest(e.reader.model, q);
+    if (!request || command.reviewedRequestDigest !== request.requestDigest) {
+      refuse("invalid_value", "The named assignment or reviewed input has changed. Read the current request before answering", [q.id]);
+    }
+    const reviewer = requireAuthor(e, "record a named review response");
+    if (reviewer.kind !== "person" || !q.askOfAuthor || !samePerson(reviewer, q.askOfAuthor)) {
+      refuse("invalid_value", "Only the named reviewer can record this review response in their own session", [q.id]);
+    }
+    reviewRefs = namedQuestionReviewRefs(request);
+  }
   if (command.status === "assumed") {
     if (command.outcome || command.links) refuse("invalid_value", "An assumption is the design going ahead without an answer; it carries no outcome. Send the answer without status assumed, or the assumption without an outcome", [q.id]);
     if (q.status === "assumed" && q.answer === command.answer) refuse("invalid_value", `Nothing to change: ${questionLabel(q)} already goes ahead on that assumption`, [q.id]);
@@ -490,6 +510,7 @@ function answerQuestion(model: ModelState, command: Extract<QuestionCommand, { t
     outcome: def.id,
     ...(links.length > 0 ? { links } : {}),
     ...(author ? { author } : {}),
+    ...(reviewRefs ? { externalRefs: reviewRefs } : {}),
     ...(peerReads(VALIDITY_RELIANCE_FEATURE)
       ? {
           reliance: relianceFor(e.reader.model, {

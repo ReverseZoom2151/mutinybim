@@ -1268,6 +1268,24 @@ export default defineScript({
     topics: ["deliverable matrix", "phase", "discipline", "expected sheets", "waiver", "review"],
   },
   {
+    name: "documents.reviewNamedQuestionAssignment",
+    summary: "Read which named reviewer and exact saved PDF input a question is waiting on. Prior responses are reported separately if the assignment or input has changed. No source bytes are opened and no permission is granted.",
+    signature: "reviewNamedQuestionAssignment(ctx: ScriptContext, questionId: string): NamedQuestionReviewReport | null",
+    example: `import { defineScript, documents } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    // Replace this id with the saved coordination question to review.
+    const report = documents.reviewNamedQuestionAssignment(ctx, "coordination-question");
+    ctx.report("Named review", report ?? { status: "question_not_loaded" });
+  },
+});`,
+    topics: ["named reviewer", "response", "assignment", "source revision", "PDF", "review receipt"],
+  },
+  {
     name: "documents.issuedDeliverableReceipt",
     summary: "Use a retained drawing-set manifest and the digest from its exact issued page to cite receipt of the sheet. Being issued does not mean signed.",
     signature: "issuedDeliverableReceipt(scope: DeliverableScope, manifest: IssuedDeliverableSheetManifest, file: { readonly modelId: string; readonly sheetId: string; readonly digest: string }): DeliverableReceipt",

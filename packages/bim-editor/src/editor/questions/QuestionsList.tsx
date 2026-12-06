@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronDown, ChevronUp, CircleHelp, Mail, MessageSquarePlus, RefreshCw, Trash2 } from 'lucide-react'
-import { ownerOf, questionAt, type AuthorRef, type ElementId, type ModelState } from '@permitzip/bim-kernel'
+import { ownerOf, questionAt, reviewNamedQuestionAssignment, samePerson, type AuthorRef, type ElementId, type ModelState, type NamedQuestionReviewRequest } from '@permitzip/bim-kernel'
 import { Alert, AlertDescription, AlertTitle } from '../../ui/alert'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '../../ui/alert-dialog'
 import { Badge } from '../../ui/badge'
@@ -71,7 +71,7 @@ export function QuestionsList({ model, error, onRetry, projectName, canEdit, blo
   const [asking, setAsking] = useState(false)
   /** Asking a kept-closed question anew: its elements and the words it links back with. */
   const [askingAnew, setAskingAnew] = useState<{ readonly id: ElementId; readonly words: string; readonly elementIds: readonly ElementId[] } | null>(null)
-  const [answering, setAnswering] = useState<QuestionRow | null>(null)
+  const [answering, setAnswering] = useState<{ readonly row: QuestionRow; readonly review: NamedQuestionReviewRequest | null } | null>(null)
   const [deleting, setDeleting] = useState<QuestionRow | null>(null)
   const [emailing, setEmailing] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
@@ -79,6 +79,7 @@ export function QuestionsList({ model, error, onRetry, projectName, canEdit, blo
 
   const rows = useMemo(() => (model ? questionRows(model, filter) : []), [model, filter])
   const openCount = useMemo(() => (model ? questionRows(model, 'open').filter((r) => r.status === 'open').length : 0), [model])
+  const namedReview = useMemo(() => model && openRow ? reviewNamedQuestionAssignment(model, openRow) : null, [model, openRow])
 
   // A new pin click: open its row (showing all when it isn't open), adjusted during render rather than in an effect.
   const [seenFocus, setSeenFocus] = useState<QuestionsListProps['focusRequest']>(null)
@@ -268,13 +269,26 @@ export function QuestionsList({ model, error, onRetry, projectName, canEdit, blo
                       <Button size="sm" variant="ghost" className="ml-auto" aria-label={`Delete ${r.number}`} onClick={() => setDeleting(r)} disabled={editReason !== null} title={editReason ?? undefined} data-testid="questions-delete">
                         <Trash2 />
                       </Button>
+                      {namedReview?.assignment ? (
+                        <div className="w-full" data-testid="questions-named-review">
+                          <ItemDescription>
+                            {namedReview.status === 'response_recorded' ? 'Named review response recorded for the current input.'
+                              : namedReview.status === 'awaiting_response' ? 'Waiting for the named reviewer to respond to the current input.'
+                                : 'No current reviewable PDF is recorded.'}
+                            {namedReview.responses.some((response) => response.status !== 'current') ? ' Older responses do not count for the current assignment or input.' : ''}
+                          </ItemDescription>
+                        </div>
+                      ) : null}
                       <QuestionThread
                         model={model}
                         row={r}
                         editReason={editReason}
                         me={me}
                         send={send}
-                        onAnswer={() => setAnswering(r)}
+                        onAnswer={() => {
+                          const person = model ? questionAt(model.elements, r.id)?.askOfAuthor : undefined
+                          setAnswering({ row: r, review: canEdit && me?.kind === 'person' && person?.kind === 'person' && samePerson(me, person) ? namedReview?.request ?? null : null })
+                        }}
                         onActed={(event, text) => tell(r.id, event, text)}
                         onForwarded={(target, people) => forwarded(r.id, target, people)}
                         readersVersion={readersVersion}
@@ -292,7 +306,7 @@ export function QuestionsList({ model, error, onRetry, projectName, canEdit, blo
 
       <AskQuestionDialog open={asking} elementIds={selection} aboutLabel={selectionLabel} submit={submit} onClose={() => setAsking(false)} />
       <AskQuestionDialog open={askingAnew !== null} elementIds={askingAnew?.elementIds ?? []} aboutLabel={askingAnew?.words ?? ''} submit={submit} onClose={() => setAskingAnew(null)} askedBefore={askingAnew ? { id: askingAnew.id, words: askingAnew.words } : null} />
-      <AnswerQuestionDialog row={answering} submit={submit} onClose={() => setAnswering(null)} onSaved={(choice, text) => answering && answered(answering, choice, text)} revise={revise} />
+      <AnswerQuestionDialog row={answering?.row ?? null} namedReview={answering?.review} submit={submit} onClose={() => setAnswering(null)} onSaved={(choice, text) => answering && answered(answering.row, choice, text)} revise={revise} />
       <QuestionEmailDialog open={emailing} model={model} projectName={projectName} onClose={() => setEmailing(false)} />
       <AlertDialog open={deleting !== null} onOpenChange={(next) => !next && setDeleting(null)}>
         <AlertDialogContent data-testid="questions-delete-confirm">
