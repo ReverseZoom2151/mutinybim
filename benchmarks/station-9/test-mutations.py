@@ -92,6 +92,32 @@ with TemporaryDirectory() as tmp:
     # Baselines.
     case("engine output checked as --output", 0, {"bay.door-sizes": "PASS", "bay.doors-in-envelope": "PASS", "bay.net-wall-area": "PASS"}, output=ENV)
 
+    def bay_pieces(b):
+        return [(s, x) for s in b["surfaces"] if s["category"] == "exterior_wall"
+                for x in s.get("subSurfaces", []) if x["elementId"] in door_ids()]
+
+    def swap_ids(e, b):
+        (_, left), (_, right) = bay_pieces(b)[:2]
+        left["elementId"], right["elementId"] = right["elementId"], left["elementId"]
+    case("two bay door identities swapped without changing count or totals", 1,
+         {"bay.doors-in-envelope": "PASS", "bay.net-wall-area": "PASS", "bay.door-host-placement": "FAIL"},
+         output=out(swap_ids), has="not on its saved exterior wall")
+
+    def move_piece(e, b):
+        _, door = bay_pieces(b)[0]
+        for vertex in door["verticesMm"]:
+            vertex[0] += 300
+    case("one bay opening shifted along its saved host without changing size", 1,
+         {"bay.door-sizes": "PASS", "bay.doors-in-envelope": "PASS", "bay.net-wall-area": "PASS", "bay.door-host-placement": "FAIL"},
+         output=out(move_piece), has="different opening position or dimensions")
+
+    def wrong_parent_reference(e, b):
+        (_, door), (other, _) = bay_pieces(b)[:2]
+        door["hostSurfaceId"] = other["id"]
+    case("correct polygon and element on a different claimed analytical wall", 1,
+         {"bay.doors-in-envelope": "PASS", "bay.door-host-placement": "FAIL"},
+         output=out(wrong_parent_reference), has="not on its saved exterior wall")
+
     # Section 2: checks that passed on incomplete evidence.
     case("four door rows removed", 1, {"bay.door-sizes": "FAIL", "bay.doors-in-envelope": "FAIL", "bay.net-wall-area": "FAIL"},
          answers=ans(lambda A: A["bay.doors"].update(value=A["bay.doors"]["value"][:1])), output=ENV)
@@ -144,12 +170,22 @@ with TemporaryDirectory() as tmp:
         su = next(s for s in b["surfaces"] if s.get("subSurfaces"))
         su["subSurfaces"].append(dict(su["subSurfaces"][0]))
     case("[M17] the same opening twice on one surface", 1, has="OUTPUT INVALID", output=out(dup_sub))
-    # Since #435 an opening across a collinear join is clipped into one piece per face; that is not a duplicate.
+    # The generic inventory permits an opening clipped into one piece per face since #435. Exercise that
+    # allowance with a non-scheduled opening. The five scheduled bay doors are independently known to be
+    # unsplit in this fixture and do not get that allowance in the new placement check.
     def split_sub(e, b):
-        su = next(s for s in b["surfaces"] if s.get("subSurfaces"))
+        ids = door_ids()
+        su, opening = next((s, x) for s in b["surfaces"] for x in s.get("subSurfaces", []) if x["elementId"] not in ids)
         other = next(s for s in b["surfaces"] if s is not su)
-        other.setdefault("subSurfaces", []).append(dict(su["subSurfaces"][0]))
-    case("one opening split across two faces of a space", 0, output=out(split_sub))
+        other.setdefault("subSurfaces", []).append({**opening, "hostSurfaceId": other["id"]})
+    case("non-scheduled opening may appear on two faces in generic inventory", 0, output=out(split_sub))
+
+    def copy_bay_door(e, b):
+        (_, door), (other, _) = bay_pieces(b)[:2]
+        other.setdefault("subSurfaces", []).append({**door, "hostSurfaceId": other["id"]})
+    case("a scheduled unsplit bay door copied onto a second face", 1,
+         {"bay.doors-in-envelope": "PASS", "bay.door-host-placement": "FAIL"},
+         output=out(copy_bay_door), has="has 2 pieces")
     # A copied surface record (same id, same sub-surfaces) must not slip through as a second face.
     def dup_surface(e, b):
         su = next(s for s in b["surfaces"] if s.get("subSurfaces"))
