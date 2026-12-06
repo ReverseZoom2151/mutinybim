@@ -1,0 +1,11 @@
+{
+  "kind": "synthetic_mock_aperture_reference",
+  "openingId": "synthetic-motion-door",
+  "modelPin": "sha512:9e13dd4fb3941d127b7197d598d186c7e5696017df2e8553a83fbed6fb5afa397a6d7e5b50247d5853b23879a8bd8932ba8c029ede4723683e75cf8ea621576d",
+  "motionPin": "sha512:43592e3920a86bd391af3deb6142d0238bad656429058a1e4b34341d54369a07c5d51a48dd603f146e9df521145599638e1de6c7f0b5bd7a7c951e57c465d8b7",
+  "clock": {"kind":"local_standard_time","utcOffsetMinutes":-300},
+  "rows": [
+    {"id":"departure","fromSecond":28800,"toSecond":28860,"value":162,"unit":"m2*s"},
+    {"id":"return","fromSecond":28980,"toSecond":29010,"value":121.5,"unit":"m2*s"}
+  ]
+}
