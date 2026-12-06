@@ -4,6 +4,7 @@
 // and `npm run example` run them: run only scripts you trust. Nothing here is a
 // sealed runner for other people's scripts.
 import { randomUUID } from "node:crypto";
+import { createReadStream } from "node:fs";
 import { link, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -21,6 +22,7 @@ const io = {
   repoRoot,
   packsFor,
   readFile: async (file) => new Uint8Array(await readFile(file)),
+  streamFile: (file) => createReadStream(file, { highWaterMark: 1024 * 1024 }),
   readFileIfExists: async (file) => {
     try {
       return new Uint8Array(await readFile(file));
