@@ -106,6 +106,8 @@ export default defineScript({
     const branches: number = report.totalBranches + report.outfalls.reduce((n, o) => n + o.branches.length, 0);
     const gap = building.wallGapRepairPreview(ctx, { level: "L1", inside: { x: units.ft(9), y: units.ft(6) } });
     if (gap.ok) ctx.edit(gap.command);
+    const groups = building.groupAssignmentReview(ctx, { ids: ["a", "b"], group: "grp-general" });
+    if (groups.ok && groups.command) ctx.edit(groups.command);
     ctx.edit({ type: "edit_schedule", viewId: "v", steps: [{ op: "totals", show: true }, { op: "resize_column", columnId: "c", widthMm: 20 }] });
     ctx.report("all", { headings, templates, cut, sets, details, linked, overlaps, up, branches });
   },

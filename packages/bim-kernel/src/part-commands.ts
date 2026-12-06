@@ -37,7 +37,7 @@ import {
 import type { Changeset } from "./changeset";
 import type { MergeWrite } from "./branches/merge-types";
 import { RunPropagator, carryConnectedRuns } from "./routing/propagate";
-import { applyRunDelete, planRunDelete, runDependents, runsReferencing } from "./routing/delete";
+import { applyRunDelete, expandOrphanedFittings, planRunDelete, runDependents, runsReferencing } from "./routing/delete";
 import { runLabel } from "./routing/validate";
 import { organizationUsers } from "./organization/commands";
 import { applyServiceDelete, planServiceDelete } from "./connections/delete";
@@ -49,6 +49,9 @@ import { isKernelElementKind } from "./registry/element-kinds";
 import { MAX_CURB_MM, PARTS_WALL_FACE_HOST_FEATURE, partHostSchema, partsHostedOn, resolveMovedWallFacePart, wallFaceFrame } from "./spatial";
 import { peerReads } from "./elements/feature";
 import { documentIndex } from "./commands/views";
+import { fieldText } from "./fields/resolver";
+import { DOCUMENT_FIELDS } from "./document-fields";
+import { boundScheduleViewRenames } from "./schedules/bound-view-name";
 import { PART_MOUNTS, type PartMount } from "./part-mount";
 import { INTAKE_KINDS, INTAKE_LABELS, takesIntake, type IntakeChoice } from "./part-model/intake-hood";
 import { onMountingPlane } from "./mounting-plane";
@@ -634,6 +637,19 @@ function planDelete(reader: TrackedReader, requested: readonly ElementId[], poli
     const h = holders(removed);
     if (h.size > 0) for (const member of membersOf(model, h)) if (!removed.has(member)) blocking.add(member);
   }
+  // Annotations pointing at a deleted target cannot outlive it (otherwise they render as orphaned "?").
+  // They follow the target out on any non-blocking delete rather than blocking removal on refuse/disconnect.
+  if (blocking.size === 0) {
+    const docs = documentIndex(model);
+    for (const id of [...removed]) {
+      for (const tag of docs.tagsByElement.get(id) ?? []) {
+        if (!removed.has(tag.id)) {
+          removed.add(tag.id);
+          reader.get(tag.id);
+        }
+      }
+    }
+  }
   const connections = new Map<string, Connection>();
   for (const id of removed) for (const c of net.connectionsOf(id)) connections.set(c.id, c);
   return { removed, connections: [...connections.values()], blocking: [...blocking] };
@@ -651,7 +667,7 @@ function deleteElements(model: ModelState, command: Extract<PartCommand, { type:
       refuse("invalid_value", `${el.name} is the model's only level, and everything is drawn on a level. Add another level first, then delete this one (or rename it)`, [el.id]);
     }
   }
-  const runPlan = planRunDelete(reader, plan.removed);
+  let runPlan = planRunDelete(reader, plan.removed);
   const servicePlan = planServiceDelete(reader, plan.removed);
   const cutsOutside = [
     ...plan.connections.filter((c) => !plan.removed.has(c.a.elementId) || !plan.removed.has(c.b.elementId)),
@@ -667,6 +683,19 @@ function deleteElements(model: ModelState, command: Extract<PartCommand, { type:
     if (command.policy === "refuse" && cutsOutside.length > 0) what.push(plural(cutsOutside.length, "connection"));
     const options = command.policy === "refuse" ? "Delete them too, or cut the connections and keep the rest" : "Delete them too";
     refuse("has_dependents", `Nothing deleted: this would leave ${what.join(" and ")} pointing at nothing. ${options}.`, [...plan.blocking, ...ids]);
+  }
+  const prunedFittings = expandOrphanedFittings(reader, plan.removed, runPlan.cuts);
+  if (prunedFittings.length > 0) {
+    const docs = documentIndex(model);
+    for (const id of prunedFittings) {
+      for (const tag of docs.tagsByElement.get(id) ?? []) {
+        if (!plan.removed.has(tag.id)) {
+          plan.removed.add(tag.id);
+          reader.get(tag.id);
+        }
+      }
+    }
+    runPlan = planRunDelete(reader, plan.removed);
   }
   const working = draftElements(model.elements);
   for (const id of plan.removed) delete working[id];
@@ -686,7 +715,11 @@ function deleteElements(model: ModelState, command: Extract<PartCommand, { type:
   const served = applyServiceDelete(reader, working, plan.removed, servicePlan);
   // Parts that stood on a deleted slab stay where they are; their host now names a slab that is gone.
   const stranded = partsHostedOn(model, plan.removed);
-  const summary = [...runs.summary, ...(stranded.length > 0 ? [`${plural(stranded.length, "part")} stood on it and now ${stranded.length === 1 ? "has" : "have"} nothing under ${stranded.length === 1 ? "it" : "them"}`] : [])];
+  const summary = [
+    ...runs.summary,
+    ...(prunedFittings.length > 0 ? [`Pruned ${plural(prunedFittings.length, "orphaned fitting")}`] : []),
+    ...(stranded.length > 0 ? [`${plural(stranded.length, "part")} stood on it and now ${stranded.length === 1 ? "has" : "have"} nothing under ${stranded.length === 1 ? "it" : "them"}`] : []),
+  ];
   return finish(reader, working, [...runs.touched, ...served, ...sheetsTouched], [], NO_INTENTS, { removedIds: [...plan.removed], removedConnections: plan.connections, ...(summary.length > 0 ? { summary } : {}) });
 }
 
@@ -700,6 +733,30 @@ function mergeValues(
     else next[k] = v;
   }
   return next;
+}
+
+/**
+ * A schedule view whose name still follows the name its add-on gives a new
+ * one is renamed in this same edit when that subject's name changes, so the
+ * Views list and the schedule stay one name. A view someone named by hand is
+ * not one of these and is left alone.
+ */
+function renameBoundScheduleViews(reader: TrackedReader, working: Record<string, BimElement>, elementId: ElementId, previousName: string, authored: AuthoredWrite[]): { ids: ElementId[]; summary: string[] } {
+  const nextName = fieldText(working, elementId, "name").trim();
+  if (!previousName || !nextName || previousName.toLowerCase() === nextName.toLowerCase()) return { ids: [], summary: [] };
+  const ids: ElementId[] = [];
+  const summary: string[] = [];
+  for (const step of boundScheduleViewRenames(working, elementId, previousName)) {
+    const seen = reader.find(step.viewId);
+    const view = working[step.viewId];
+    if (seen?.kind !== "view" || view?.kind !== "view" || view.deleted) continue;
+    const from = view.name;
+    working[step.viewId] = { ...view, name: step.name };
+    authored.push({ elementId: step.viewId, field: DOCUMENT_FIELDS.name, value: step.name });
+    ids.push(step.viewId);
+    summary.push(`${from} is now ${step.name}`);
+  }
+  return { ids, summary };
 }
 
 function setParameters(model: ModelState, command: Extract<PartCommand, { type: "set_parameters" }>): ExecuteResult {
@@ -754,13 +811,15 @@ function setParameters(model: ModelState, command: Extract<PartCommand, { type: 
         next = Object.keys(intakes).length > 0 ? { ...rest, intakes } : rest;
         authored.push({ elementId: el.id, field: "intakes", value: canonicalJson(next.intakes ?? null) });
       }
+      const previousName = fieldText(model.elements, el.id, "name").trim();
       working[el.id] = next;
       for (const name of Object.keys(changes)) {
         const v = values[name];
         if (v !== undefined) authored.push({ elementId: el.id, field: `values.${name}`, value: v });
       }
       if (command.mark !== undefined) authored.push({ elementId: el.id, field: "mark", value: command.mark });
-      return finish(reader, working, [el.id], authored, fieldIntents(authored));
+      const followed = renameBoundScheduleViews(reader, working, el.id, previousName, authored);
+      return finish(reader, working, [el.id, ...followed.ids], authored, fieldIntents(authored), followed.summary.length > 0 ? { summary: followed.summary } : {});
     }
     default: {
       // A kind an add-on owns (a leaf or a unit of the original connected network): its own values and a mark, through the same command as any part.
