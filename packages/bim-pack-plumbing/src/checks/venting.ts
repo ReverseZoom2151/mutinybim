@@ -136,16 +136,50 @@ function isPlumbingFixturePart(els: Elements, part: PartInstance): boolean {
   );
 }
 
-function fixtureHasOwnVent(els: Elements, part: PartInstance): boolean {
+/** A valve on the fixture's own vent path. A mark such as "AAV-1" alone is insufficient. */
+function isAirAdmittanceVent(els: Elements, node: string, levelId: string): boolean {
+  const hash = node.indexOf("#");
+  if (hash < 0) return false;
+  const valve = els[node.slice(0, hash)];
+  if (valve?.kind !== "part" || valve.levelId !== levelId || valve.planned !== undefined) return false;
+  const def = partDefOf(els, valve);
+  if (!def) return false;
+  const role = readPartParam(def, valve, "default_connection_type");
+  const isValve = typeof role === "string" && /^AAV$/i.test(role.trim()) ||
+    /\bair[\s-]+admittance[\s-]+valve\b/i.test(`${def.familyName} ${def.typeName}`) ||
+    [def.familyName, def.typeName].some((name) => /^AAV$/i.test(name.trim()));
+  const port = node.slice(hash + 1);
+  return isValve && resolveConnectors(def, valve.values).some((c) => c.id === port && c.domain === "pipe" && serviceOf(c.systemKind) === "vent");
+}
+
+/**
+ * A vent pipe, or for the individual trap check a modeled valve, is reached
+ * through fittings alone. A fitting joined to nothing further is not a vent.
+ */
+function reachesVentThroughFittings(els: Elements, start: string, aavLevelId?: string): boolean {
+  const seen = new Set<string>([start]);
+  const queue: string[] = [start];
+  while (queue.length > 0) {
+    const id = queue.shift() as string;
+    const el = els[id];
+    if (isVentSegment(els, el)) return true;
+    if (aavLevelId !== undefined && isAirAdmittanceVent(els, id, aavLevelId)) return true;
+    if (el?.kind !== "run_fitting") continue;
+    for (const nb of runNeighbours(els, id)) {
+      if (seen.has(nb) || (aavLevelId === undefined && nb.includes("#"))) continue;
+      seen.add(nb);
+      queue.push(nb);
+    }
+  }
+  return false;
+}
+
+function fixtureHasOwnVent(els: Elements, part: PartInstance, acceptAav = false): boolean {
   const def = partDefOf(els, part);
   if (!def) return false;
   for (const c of resolveConnectors(def, part.values)) {
     if (c.domain !== "pipe" || serviceOf(c.systemKind) !== "vent") continue;
-    const liveVentNb = runNeighbours(els, `${part.id}#${c.id}`).some((nb) => {
-      const target = els[nb];
-      return Boolean(target && (isVentSegment(els, target) || target.kind === "run_fitting"));
-    });
-    if (liveVentNb) return true;
+    if (runNeighbours(els, `${part.id}#${c.id}`).some((nb) => reachesVentThroughFittings(els, nb, acceptAav ? part.levelId : undefined))) return true;
   }
   return false;
 }
@@ -168,7 +202,7 @@ function fixtureDfu(els: Elements, part: PartInstance): number {
   }
   const text = `${def.familyName} ${def.typeName}`;
   if (WATER_CLOSET_OR_URINAL_RE.test(text)) return 3;
-  if (/\b(lavator|hand[- ]?sink)\b/i.test(text)) return 1;
+  if (/\b(lavator\w*|hand[- ]?sink)\b/i.test(text)) return 1;
   return 2;
 }
 
@@ -545,6 +579,113 @@ export function checkIslandVenting(model: Pick<ModelState, "elements">, rulesOve
 /** A vertical drain shorter than this is not a story-high stack (the same height the trap check takes for a stack). */
 const STACK_MIN_RISE_MM = 1800;
 
+/** The contiguous vertical drain segments (and the fittings joining them) that `seedId` belongs to. */
+function verticalDrainStack(els: Elements, seedId: string): { readonly ids: Set<string>; readonly segs: RunSegment[] } {
+  const segs: RunSegment[] = [];
+  const queue: string[] = [seedId];
+  const ids = new Set<string>([seedId]);
+  while (queue.length > 0) {
+    const id = queue.shift() as string;
+    const el = els[id];
+    if (isDrainSegment(els, el) && isVertical(el)) {
+      segs.push(el);
+    } else if (el?.kind !== "run_fitting") {
+      continue;
+    }
+    for (const nb of runNeighbours(els, id)) {
+      if (ids.has(nb) || nb.includes("#")) continue;
+      const nbEl = els[nb];
+      if ((isDrainSegment(els, nbEl) && isVertical(nbEl)) || nbEl?.kind === "run_fitting") {
+        ids.add(nb);
+        queue.push(nb);
+      }
+    }
+  }
+  return { ids, segs };
+}
+
+/** The highest point of a stack, in world coordinates. */
+function stackTop(els: Elements, stackSegs: readonly RunSegment[]): { readonly x: number; readonly y: number; readonly z: number } {
+  let top = { x: 0, y: 0, z: -Infinity };
+  for (const s of stackSegs) {
+    for (const p of [s.start, s.end]) {
+      const z = worldZ(els, s.levelId, p.z);
+      if (z > top.z) top = { x: p.x, y: p.y, z };
+    }
+  }
+  return top;
+}
+
+/** The lowest point of a stack, in world coordinates. */
+function stackBottomZ(els: Elements, stackSegs: readonly RunSegment[]): number {
+  return Math.min(...stackSegs.flatMap((s) => [worldZ(els, s.levelId, s.start.z), worldZ(els, s.levelId, s.end.z)]));
+}
+
+/** How far off the stack's axis a vent pipe may start and still read as the stack going on up (drawing tolerance). */
+const STACK_VENT_AXIS_TOL_MM = 50;
+
+/**
+ * The stack goes on up as a vent: a vertical vent pipe rises from its top on the same axis, starting
+ * within STACK_VENT_AXIS_TOL_MM of the stack top (a stack-to-vent change of system the kernel draws
+ * as two runs meeting at the same point). A fixture's own vent rising beside its trap-arm drop is
+ * not this: it stands off the drop's axis.
+ */
+function stackContinuesAsFullSizeVent(els: Elements, stackSegs: readonly RunSegment[]): boolean {
+  const top = stackTop(els, stackSegs);
+  const stackSizeIn = Math.max(...stackSegs.map((s) => nominalInOf(s.size)));
+  return elementsOfKind(els, "run_segment").some((vs) => {
+    if (!isVentSegment(els, vs) || !isVertical(vs)) return false;
+    if (nominalInOf(vs.size) + 1e-6 < stackSizeIn) return false;
+    const zStart = worldZ(els, vs.levelId, vs.start.z);
+    const zEnd = worldZ(els, vs.levelId, vs.end.z);
+    const foot = zStart <= zEnd ? { x: vs.start.x, y: vs.start.y, z: zStart } : { x: vs.end.x, y: vs.end.y, z: zEnd };
+    if (Math.max(zStart, zEnd) <= top.z) return false;
+    return Math.hypot(foot.x - top.x, foot.y - top.y) <= STACK_VENT_AXIS_TOL_MM && Math.abs(foot.z - top.z) <= STACK_VENT_AXIS_TOL_MM;
+  });
+}
+
+/**
+ * The fixtures whose branches drain into a stack above its foot, and their levels. The walk leaves out
+ * what sits at the foot (the drain the stack empties into, and any branch joining there), so a
+ * one-storey stack on a building drain shared with taller stacks still reads as one storey.
+ */
+function fixturesDrainingIntoStack(els: Elements, ids: ReadonlySet<string>, stackSegs: readonly RunSegment[]): Map<string, string> {
+  const footZ = stackBottomZ(els, stackSegs) + 50;
+  const fixtures = new Map<string, string>();
+  const seen = new Set<string>(ids);
+  const queue: string[] = [];
+  const atFoot = (el: BimElement): boolean => {
+    if (el.kind === "run_segment") return Math.max(worldZ(els, el.levelId, el.start.z), worldZ(els, el.levelId, el.end.z)) <= footZ;
+    if (el.kind === "run_fitting") return worldZ(els, el.levelId, el.position.z) <= footZ;
+    return false;
+  };
+  const visit = (nb: string): void => {
+    if (seen.has(nb)) return;
+    seen.add(nb);
+    queue.push(nb);
+  };
+  for (const id of ids) {
+    for (const nb of runNeighbours(els, id)) {
+      const nbEl = els[nb];
+      if (nbEl && atFoot(nbEl)) continue;
+      visit(nb);
+    }
+  }
+  while (queue.length > 0) {
+    const node = queue.shift() as string;
+    const hash = node.indexOf("#");
+    if (hash >= 0) {
+      const part = els[node.slice(0, hash)];
+      if (part?.kind === "part" && isPlumbingFixturePart(els, part)) fixtures.set(part.id, part.levelId);
+      continue;
+    }
+    const el = els[node];
+    if (!el || (el.kind !== "run_fitting" && !isDrainSegment(els, el)) || atFoot(el)) continue;
+    for (const nb of runNeighbours(els, node)) visit(nb);
+  }
+  return fixtures;
+}
+
 /**
  * A short vertical drain that starts at a fixture's own drain connector is that fixture's tail
  * (the drop from its trap down to the branch), not a soil or waste stack: a fixture discharges
@@ -609,27 +750,8 @@ export function checkStackVenting(model: Pick<ModelState, "elements">, rulesOver
     if (visitedStack.has(seed.id)) continue;
 
     // Collect contiguous vertical stack segments
-    const stackSegs: RunSegment[] = [];
-    const queue: string[] = [seed.id];
-    const localStack = new Set<string>([seed.id]);
-    while (queue.length > 0) {
-      const id = queue.shift() as string;
-      const el = els[id];
-      if (isDrainSegment(els, el) && isVertical(el)) {
-        visitedStack.add(el.id);
-        stackSegs.push(el);
-      } else if (el?.kind !== "run_fitting") {
-        continue;
-      }
-      for (const nb of runNeighbours(els, id)) {
-        if (localStack.has(nb) || nb.includes("#")) continue;
-        const nbEl = els[nb];
-        if ((isDrainSegment(els, nbEl) && isVertical(nbEl)) || nbEl?.kind === "run_fitting") {
-          localStack.add(nb);
-          queue.push(nb);
-        }
-      }
-    }
+    const { ids: localStack, segs: stackSegs } = verticalDrainStack(els, seed.id);
+    for (const s of stackSegs) visitedStack.add(s.id);
     if (stackSegs.length === 0) continue;
     if (isFixtureTail(els, localStack, stackSegs)) continue;
 
@@ -790,6 +912,8 @@ export function checkTrapVenting(model: Pick<ModelState, "elements">, rulesOverr
   const rules = codeRulesFor(els, rulesOverride);
   const code = rules.codeBasis;
   const findings: VentingFinding[] = [];
+  // Per vertical drain segment: the above-foot fixtures when the stack continues full-size as a vent.
+  const stackVentFixtures = new Map<string, ReadonlyMap<string, string> | null>();
 
   for (const part of elementsOfKind(els, "part")) {
     if (part.planned !== undefined) continue;
@@ -805,8 +929,10 @@ export function checkTrapVenting(model: Pick<ModelState, "elements">, rulesOverr
     }
     if (drainSeeds.length === 0) continue;
 
-    // 1. Direct individual / common vent on this fixture
-    if (fixtureHasOwnVent(els, part)) continue;
+    // 1. A direct individual/common vent, including a modeled AAV on this fixture.
+    // AAV presence is topology only. It doesn't establish installation compliance
+    // or satisfy the building's outdoor vent or another fixture's wet vent (IPC 918).
+    if (fixtureHasOwnVent(els, part, true)) continue;
 
     // 2. Walk this fixture's SAME-STORY horizontal drainage branch (stop at multi-story vertical soil stacks >= 1800 mm!)
     const seen = new Set<string>([part.id, ...drainSeeds]);
@@ -839,22 +965,26 @@ export function checkTrapVenting(model: Pick<ModelState, "elements">, rulesOverr
         const drainFlag: boolean = isDrainSegment(els, el);
         if (!drainFlag) continue;
         if (isVertical(el)) {
-          const riseMm = Math.abs(el.end.z - el.start.z);
-          if (riseMm >= 1800) {
-            joinedMultiStoryStack = true;
-            // Check if top of this stack continues directly into a vent segment (stack vent)
-            const topZ = Math.max(worldZ(els, el.levelId, el.start.z), worldZ(els, el.levelId, el.end.z));
-            const topX = worldZ(els, el.levelId, el.start.z) >= worldZ(els, el.levelId, el.end.z) ? el.start.x : el.end.x;
-            const topY = worldZ(els, el.levelId, el.start.z) >= worldZ(els, el.levelId, el.end.z) ? el.start.y : el.end.y;
-            for (const vs of elementsOfKind(els, "run_segment")) {
-              if (!isVentSegment(els, vs)) continue;
-              const dA = Math.hypot(vs.start.x - topX, vs.start.y - topY, worldZ(els, vs.levelId, vs.start.z) - topZ);
-              const dB = Math.hypot(vs.end.x - topX, vs.end.y - topY, worldZ(els, vs.levelId, vs.end.z) - topZ);
-              if (Math.min(dA, dB) <= 600) {
-                hasSingleStoryStackVent = true;
-                break;
-              }
+          // A stack (not this or another fixture's own tail) that goes on up as a vent: a stack vent.
+          // Reaching the stack from its outlet doesn't mean this fixture drains into its vented portion.
+          let fixtures = stackVentFixtures.get(el.id);
+          if (fixtures === undefined) {
+            const stack = verticalDrainStack(els, el.id);
+            fixtures = !isFixtureTail(els, stack.ids, stack.segs) && stackContinuesAsFullSizeVent(els, stack.segs)
+              ? fixturesDrainingIntoStack(els, stack.ids, stack.segs)
+              : null;
+            for (const s of stack.segs) stackVentFixtures.set(s.id, fixtures);
+          }
+          if (fixtures) {
+            if (fixtures.has(part.id)) {
+              if ([...fixtures.values()].every((l) => l === part.levelId)) hasSingleStoryStackVent = true;
+              else joinedMultiStoryStack = true;
             }
+            continue; // What lies beyond the stack is not this fixture's branch.
+          }
+          const riseMm = Math.abs(el.end.z - el.start.z);
+          if (riseMm >= STACK_MIN_RISE_MM) {
+            joinedMultiStoryStack = true;
             continue; // Do NOT cross into another story's fixtures!
           }
         }

@@ -53,6 +53,18 @@ A panelboard, receptacles by code spacing, circuits from a room template, and th
 
 Uses: `equipment.place`, `ctx.propose`, `ctx.acceptGhosts`, `ctx.read`, `ctx.editSteps`, `documents.place`
 
+## What is on each circuit of a panel
+
+Task: electrical
+
+A read-only script: the circuits a panel feeds, the devices on each (by id), and each circuit's connected load. Nothing changes.
+
+1. A circuit is a service link: source.elementId is the panel, source.positions its slots, members the devices it serves. Read them with reads: { kinds: ["part", "service_link", "service_catalog"] } and ctx.model.ofKind("service_link") (include service_catalog so catalog-backed loads resolve).
+2. ctx.read("electrical.loads", { panel, nec_edition }) gives each circuit's connected load (links[].inventory.va) and the panel's (connectedVa).
+3. ctx.report each answer; with no edits the run reports and changes nothing. Without a script, bim_model_summary lists the same circuits under serviceLinks and bim_query_elements reads one circuit's members.
+
+Uses: `ctx.model`, `ctx.read`, `ctx.report`
+
 ## Drains with slope
 
 Task: pipe routing
@@ -213,6 +225,19 @@ A plan PDF or image placed under a level to trace over; bringing in an outside m
 2. Linking or importing an outside model (IFC, another company's cloud) goes through the host app, and the agent asks the person; a script then reads and edits around the linked reference.
 
 Uses: `ctx.edit`
+
+## PDF reference measurements and quantity handoff
+
+Task: quantity handoff
+
+Capture count, length and area from one calibrated PDF page as evidence separate from model quantities.
+
+1. A person opens the reference page and confirms its content digest and scale. Do not invent a hash or reuse one from a different page.
+2. Use documents.recordReferenceMeasurement with that exact digest, scale, page size and points. Page points are measured from the lower left. It remains pending.
+3. Use documents.reviewReferenceMeasurement to accept verified current evidence or omit it with a reason. Run and check the preview and wait for approval before applying.
+4. documents.takeoffSchedule creates the standard model takeoff. In its Quantity handoff dialog a person can compare selected rows and download the quantity-only snapshot.
+
+Uses: `documents.recordReferenceMeasurement`, `documents.reviewReferenceMeasurement`, `documents.takeoffSchedule`
 
 ## IFC export and import (app steps)
 
@@ -410,13 +435,14 @@ Uses: `markups.sheetsWithMarkups`, `markups.list`, `markups.renderSheet`, `marku
 
 Task: civil grading
 
-Import existing and proposed LandXML 1.2 TIN surfaces into a civil-enabled model and compute prismoidal cut, fill, net earthwork, and overlap area in cubic yards and cubic metres.
+Author feature lines, build Constrained Delaunay TIN grading surfaces, compute shrink/swell earthwork balance, run TR-55/Kirpich Tc, FHWA HEC-22 HGL/EGL backwater, inlet capacity, detention routing, and place printable inlet charts & storm profiles.
 
 1. Record projected CRS/datum/grid factor with `building.setSiteCrs` (supporting `ftUS` US survey feet and survey benchmarks).
-2. Send `civil.import_landxml_surfaces` through `ctx.edit` with the LandXML 1.2 XML string (and optional `roles` map by surface name); each TIN lands as a `civil.grading_surface` element (`gs-<slug>`) with GPU 3D mesh rendering and live `building.surfaceElevation` queries.
-3. Call `ctx.calc({ calc: "civil.surface_cut_fill", inputs: { existingId, proposedId } })` for prismoidal cut/fill/net earthwork, `ctx.read("civil.site_diagnostics")` for cover depth and 3D utility crossings, and `documents.profileView` for differential H:V storm/utility profiles.
+2. Import existing terrain with `civil.importLandXml`, author proposed pads/curbs/swales/ADA routes with `civil.featureLine`, and triangulate breaklines into a proposed TIN with `civil.buildGradingSurface`.
+3. Compute prismoidal earthwork with topsoil strip and shrink/swell via `civil.earthwork`, inspect grading/ADA compliance via `civil.gradingDiagnostics`, and verify cover depth & utility crossings via `civil.siteDiagnostics`.
+4. Run `civil.timeOfConcentration`, `civil.stormHydraulics`, `civil.hec22Hgl`, `civil.inletCapacity`, and `civil.detentionRouting`, then place differential H:V storm profiles (`documents.profileView`) and live inlet curves (`civil.placeInletChart`).
 
-Uses: `building.setSiteCrs`, `building.surfaceElevation`, `documents.profileView`, `ctx.edit`, `ctx.calc`, `ctx.read`, `ctx.report`
+Uses: `building.setSiteCrs`, `building.surfaceElevation`, `civil.importLandXml`, `civil.featureLine`, `civil.buildGradingSurface`, `civil.earthwork`, `civil.gradingDiagnostics`, `civil.timeOfConcentration`, `civil.stormHydraulics`, `civil.hec22Hgl`, `civil.inletCapacity`, `civil.detentionRouting`, `civil.placeInletChart`, `documents.profileView`
 
 ## Commercial plumbing and fuel gas kit
 
@@ -468,6 +494,18 @@ Write valid `documents.schedule` columns and formula expressions on the first tr
 
 Uses: `documents.scheduleFields`, `documents.schedule`, `documents.scheduleRows`
 
+## Write and verify a local requirement rule
+
+Task: local rule and requirement state
+
+Use a model input such as measured room area in a project-specific rule, then record a person's review against the derived requirement.
+
+1. Use `bim_script_reference({ command: "add_local_rule" })` for the whole rule shape. The script's `reads` loads model records. The rule's `reads` names input keys such as `space.area`, `space.occupants` and `space.use`. Formulas write these as `{space.area}`; a `delivered` field takes the bare key.
+2. Use `appliesAt.anchors` to name the exact room. Put your own project basis in `citation` and type every quantity in `parameters` or `produces` with its unit.
+3. Find the derived requirement's id in `ctx.decisions.why(roomId).requirements.items`. After a named person confirms the check, use `set_requirement_state` with that id, `status: "verified"` and `by`. An override also needs the replacement value and the person's reason.
+
+Uses: `building.space`, `ctx.edit`, `ctx.decisions.why`, `ctx.note`
+
 ## Provenance, locked decisions and detail staleness
 
 Task: provenance and decisions
@@ -482,6 +520,31 @@ Inspect prior design decisions and blast radius before editing, attach client-sa
 6. When a preview reports `detail_impacts`, review the flagged detail views (`linkedElementIds`), update their callouts/linework if needed, and advance `lastReviewedRevision` via `set_view_properties`.
 
 Uses: `ctx.decisions.why`, `ctx.decisions.dependsOn`, `ctx.decisions.storybook`, `ctx.decisions.record`, `ctx.decisions.supersede`, `ctx.note`, `documents.linkedDetails`
+
+## Export 3D/DWG
+
+Task: export
+
+Export model/view/sheet to GLB/OBJ/STL/IFC/DWG/DXF.
+
+1. Read the elements you want to export (`reads: { levels: true, kinds: ["part", "part_type"] }` or `kinds: "all"` for a full-building, view, or sheet export).
+2. Call `documents.exportModel(ctx, { format: "dwg", scope: "model", unit: "in" })` for 3D AutoCAD DWG (or `format: "dxf"`, with optional `version: "AC1018" | "AC1032"`, `mode: "3d" | "2d"`), or `scope: { view: "Level 1 Plan" }` / `scope: { sheet: "A-101" }` for 2D plan/section/sheet CAD drawings.
+3. Use `format: "glb"` (default, metres with PBR materials), `format: "obj"` (optional `unit` and `upAxis`), `format: "stl"`, `format: "ifc"`, `format: "dwg"`, or `format: "dxf"`.
+4. Export-only scripts work with no edits: `bim_run_script` executes the export and returns download links or file paths in `exported_files`.
+
+Uses: `documents.exportModel`, `ctx.export`
+
+## CAD link
+
+Task: cad
+
+Link CAD/PDF in 3D & check alignment.
+
+1. Link a floor plan onto a level (`host: { kind: "level", level: "Level 1" }`) or link a section/elevation onto a vertical reference plane (`host: { kind: "reference_plane", referencePlane: "Section A" }`) or section view (`host: { kind: "view_plane", view: "Section A" }`) via `documents.linkCad(ctx, ...)`.
+2. Control presentation with `displayMode: "background" | "foreground"`, `colorMode: "preserve" | "halftone" | "monochrome"`, `hiddenLayers`, `opacityPct`, and optional `viewOnly` via `documents.editUnderlay(ctx, id, ...)`.
+3. Run `documents.checkUnderlayAlignment(ctx, id, { tolerance: units.in(1) })` to inspect which native walls, columns, beams, equipment, or MEP runs match the architectural CAD linework and which are shifted or unmatched.
+
+Uses: `documents.linkCad`, `documents.editUnderlay`, `documents.underlays`, `documents.checkUnderlayAlignment`
 
 ## Connector end types
 

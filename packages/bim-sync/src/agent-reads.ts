@@ -27,6 +27,10 @@ import {
   type Partition,
   type ScheduleRow,
   elementCount,
+  evidenceOfRecord,
+  linksOfRecord,
+  publicNoteOf,
+  recordValidityOf,
   bagSummary,
   catalogEntryName,
   connectionTypeOf,
@@ -42,6 +46,11 @@ import {
   pinnedUse,
   runEndOf,
   spaceBasis,
+  linkAdapterId,
+  linkServing,
+  linksFedFrom,
+  serviceLinkName,
+  type ServiceLink,
 } from "@permitzip/bim-kernel";
 
 /**
@@ -134,11 +143,22 @@ function partFacts(el: Extract<BimElement, { kind: "part" }>, model: ModelState)
   facts.type = `${def.familyName}: ${def.typeName}`;
   for (const c of def.connectors) {
     const link = el.links?.[c.id];
-    facts[`connector_${c.id}`] = `${c.label} (${c.domain}, ${c.systemKind.replace(/_/g, " ")}): ${link ? `connected to ${link.elementId}` : "free"}`;
+    const served = linkServing(model.elements, el.id, c.id);
+    const on = [...(link ? [`connected to ${link.elementId}`] : []), ...(served ? [`served by ${serviceLinkName(model.elements, served)} (${served.id})`] : [])];
+    facts[`connector_${c.id}`] = `${c.label} (${c.domain}, ${c.systemKind.replace(/_/g, " ")}): ${on.length > 0 ? on.join("; ") : "free"}`;
   }
+  const fed = linksFedFrom(model.elements, el.id);
+  if (fed.length > 0) facts.feeds = fed.map((l) => serviceLinkName(model.elements, l)).join(", ");
   for (const p of def.instanceParams) {
     const v = paramValue(def, el.values, p.name);
     if (v !== undefined) facts[p.name] = typeof v === "number" && p.kind === "length" ? formatParam(p, v) : v;
+  }
+  for (const key of Object.keys(el.values).sort()) {
+    if (!key.includes(".") || key in facts) continue;
+    const v = el.values[key];
+    if (typeof v === "string" || typeof v === "number" || typeof v === "boolean") {
+      facts[key] = v;
+    }
   }
   return facts;
 }
@@ -283,15 +303,206 @@ function factsOf(el: BimElement, model: ModelState): Record<string, string | num
           ...(el.entry.defaultFor.length ? { default_for: el.entry.defaultFor.join(", ") } : {}),
         };
       }
+      if (el.entry.type === "group") {
+        return {
+          entry_type: "group",
+          name: el.entry.name,
+          locked: el.entry.locked,
+          order: el.entry.order,
+          ...(el.entry.description ? { description: el.entry.description } : {}),
+        };
+      }
+      if (el.entry.type === "phase") {
+        return {
+          entry_type: "phase",
+          name: el.entry.name,
+          order: el.entry.order,
+        };
+      }
+      if (el.entry.type === "phase_filter") {
+        return {
+          entry_type: "phase_filter",
+          name: el.entry.name,
+          order: el.entry.order,
+        };
+      }
       return { entry_type: el.entry.type };
     }
+    case "sheet":
+      return {
+        number: el.number,
+        title: el.title,
+        ...(el.groupId ? { group_id: el.groupId } : {}),
+      };
+    case "construction_stage": {
+      const pubNote = publicNoteOf(el);
+      const linksCount = linksOfRecord(el).length;
+      const evCount = evidenceOfRecord(el).length;
+      return {
+        name: el.stage.name,
+        order: el.stage.order,
+        stage_kind: el.stage.kind ?? "task",
+        ...(el.stage.phaseId ? { phase_id: el.stage.phaseId } : {}),
+        ...(el.stage.plannedStart ? { planned_start: el.stage.plannedStart } : {}),
+        ...(el.stage.plannedFinish ? { planned_finish: el.stage.plannedFinish } : {}),
+        ...(el.stage.baselineStart ? { baseline_start: el.stage.baselineStart } : {}),
+        ...(el.stage.baselineFinish ? { baseline_finish: el.stage.baselineFinish } : {}),
+        ...(el.stage.percentComplete !== undefined ? { percent_complete: el.stage.percentComplete } : {}),
+        ...(el.stage.dependencies?.length ? { dependencies: el.stage.dependencies.map((d) => `${d.predecessorId}:${d.type}${d.lagDays ? `${d.lagDays > 0 ? "+" : ""}${d.lagDays}d` : ""}`).join(", ") } : {}),
+        ...(el.stage.segments?.length ? { split_segments: el.stage.segments.length } : {}),
+        ...(pubNote ? { public_note: pubNote.slice(0, 180) } : {}),
+        ...(linksCount > 0 ? { links_count: linksCount } : {}),
+        ...(evCount > 0 ? { evidence_count: evCount } : {}),
+      };
+    }
+    case "question": {
+      const pubNote = publicNoteOf(el);
+      const linksCount = linksOfRecord(el).length;
+      const evCount = evidenceOfRecord(el).length;
+      return {
+        number: el.number,
+        status: el.status,
+        question_type: el.type,
+        ask_of: el.askOf,
+        blocks_issue: Boolean(el.blocksIssue),
+        ...(el.closeBy ? { close_by: el.closeBy } : {}),
+        text: el.text.slice(0, 180),
+        ...(pubNote ? { public_note: pubNote.slice(0, 180) } : {}),
+        ...(linksCount > 0 ? { links_count: linksCount } : {}),
+        ...(evCount > 0 ? { evidence_count: evCount } : {}),
+      };
+    }
+    case "determination": {
+      const det = el.determination;
+      const pubNote = publicNoteOf(el);
+      const linksCount = linksOfRecord(el).length;
+      const evCount = evidenceOfRecord(el).length;
+      const val = recordValidityOf(model, el.id);
+      return {
+        key: det.key,
+        ...(det.title ? { title: det.title } : {}),
+        value: typeof det.value === "string" || typeof det.value === "number" || typeof det.value === "boolean" ? det.value : String(det.value),
+        status: det.status,
+        subject: det.subject.id ? `${det.subject.kind}:${det.subject.id}` : det.subject.kind,
+        decided_by: det.decidedBy,
+        ...(det.edition ? { edition: det.edition } : {}),
+        ...(pubNote ? { public_note: pubNote.slice(0, 180) } : {}),
+        ...(det.libraryTemplateRef ? { library_template: `${det.libraryTemplateRef.id}@v${det.libraryTemplateRef.revision}` } : {}),
+        ...(linksCount > 0 ? { links_count: linksCount } : {}),
+        ...(evCount > 0 ? { evidence_count: evCount } : {}),
+        ...(val ? { validity: val.state } : {}),
+      };
+    }
+    case "rule": {
+      const rule = el.rule;
+      const pubNote = publicNoteOf(el);
+      const linksCount = linksOfRecord(el).length;
+      const evCount = evidenceOfRecord(el).length;
+      const anchorIds = (rule.appliesAt?.anchors ?? []).map((a) => (a.id ? `${a.kind}:${a.id}` : a.kind));
+      return {
+        rule_id: rule.ruleId,
+        title: rule.title,
+        discipline: rule.discipline,
+        citation: `${rule.citation.instrument} ${rule.citation.edition} §${rule.citation.section}`,
+        verification: rule.verification.status,
+        ...(rule.sourceRef ? { source_provider: `${rule.sourceRef.provider}:${rule.sourceRef.ref}` } : {}),
+        ...(anchorIds.length > 0 ? { anchors: anchorIds.slice(0, 6).join(", ") } : {}),
+        summary: rule.summary.slice(0, 180),
+        ...(pubNote ? { public_note: pubNote.slice(0, 180) } : {}),
+        ...(linksCount > 0 ? { links_count: linksCount } : {}),
+        ...(evCount > 0 ? { evidence_count: evCount } : {}),
+      };
+    }
+    case "issued_artifact": {
+      const art = el.artifact;
+      const pubNote = publicNoteOf(el);
+      const linksCount = linksOfRecord(el).length;
+      const evCount = evidenceOfRecord(el).length;
+      const val = recordValidityOf(model, el.id);
+      return {
+        issue_number: art.issueNumber,
+        artifact_type: art.artifactType,
+        title: art.title,
+        lineage_id: art.lineageId,
+        revision: art.revision,
+        sealed_by: art.sealedBy,
+        ...(art.licenceRef ? { licence_ref: art.licenceRef } : {}),
+        sealed_at: art.sealedAt,
+        ...(art.discipline ? { discipline: art.discipline } : {}),
+        content_digest: `${art.contentDigest.slice(0, 20)}…`,
+        ...(pubNote ? { public_note: pubNote.slice(0, 180) } : {}),
+        ...(linksCount > 0 ? { links_count: linksCount } : {}),
+        ...(evCount > 0 ? { evidence_count: evCount } : {}),
+        ...(val ? { validity: val.state } : {}),
+      };
+    }
+    case "service_link":
+      return { ...serviceLinkFacts(model, el), member_ids: el.members.map((m) => m.elementId).join(", ") };
     case "service_catalog":
       return el.entry.type === "connection_type"
         ? { what: `connection type ${el.entry.designator}`, trade: connectionTypeTrade(el.entry), description: el.entry.description, loads: bagSummary(el.entry.quantities ?? {}), ...(typeof el.entry.loadVa === "number" && el.entry.loadVa > 0 ? { electrical: connectionTypeSummary(el.entry) } : {}), ...multiTradeSections(el.entry) }
         : { what: el.entry.type.replace(/_/g, " "), name: catalogEntryName(el.entry) };
-    default:
+    default: {
+      // Submittal and divergence records sit outside the core BimElement union.
+      const rec = el as unknown as Record<string, unknown>;
+      if (rec.kind === "submittal" && typeof rec.submittal === "object" && rec.submittal !== null) {
+        const sub = rec.submittal as {
+          readonly title?: string;
+          readonly revision?: string;
+          readonly items?: readonly { readonly review?: { readonly state?: string } }[];
+          readonly review?: { readonly state?: string };
+        };
+        const itemReviewState = sub.items?.find((i) => i.review?.state && i.review.state !== "pending")?.review?.state;
+        const effectiveState = sub.review?.state && sub.review.state !== "pending" ? sub.review.state : (itemReviewState ?? sub.review?.state);
+        const pubNote = publicNoteOf(el);
+        const linksCount = linksOfRecord(el).length;
+        const evCount = evidenceOfRecord(el).length;
+        return {
+          ...(sub.title ? { title: sub.title } : {}),
+          ...(sub.revision ? { revision: sub.revision } : {}),
+          item_count: sub.items?.length ?? 0,
+          ...(effectiveState ? { review_state: effectiveState } : {}),
+          ...(pubNote ? { public_note: pubNote.slice(0, 180) } : {}),
+          ...(linksCount > 0 ? { links_count: linksCount } : {}),
+          ...(evCount > 0 ? { evidence_count: evCount } : {}),
+        };
+      }
+      if (rec.kind === "divergence" && typeof rec.divergence === "object" && rec.divergence !== null) {
+        const div = rec.divergence as { readonly approvedProduct?: { readonly label?: string; readonly submittalId?: string }; readonly notes?: string; readonly responsibleParty?: { readonly label?: string } };
+        const pubNote = publicNoteOf(el);
+        const linksCount = linksOfRecord(el).length;
+        const evCount = evidenceOfRecord(el).length;
+        return {
+          ...(div.approvedProduct?.label ? { approved_product: div.approvedProduct.label } : {}),
+          ...(div.approvedProduct?.submittalId ? { submittal_id: div.approvedProduct.submittalId } : {}),
+          ...(div.responsibleParty?.label ? { responsible_party: div.responsibleParty.label } : {}),
+          ...(div.notes ? { notes: div.notes.slice(0, 180) } : {}),
+          ...(pubNote ? { public_note: pubNote.slice(0, 180) } : {}),
+          ...(linksCount > 0 ? { links_count: linksCount } : {}),
+          ...(evCount > 0 ? { evidence_count: evCount } : {}),
+        };
+      }
       return {};
+    }
   }
+}
+
+/**
+ * A served-from link (what feeds what: a source, the positions it takes there,
+ * the members it serves) as an agent reads it, members by count. The add-on
+ * that owns the link can say more in its own words (bim-mcp merges that in).
+ */
+export function serviceLinkFacts(model: Pick<ModelState, "elements">, link: ServiceLink): { readonly name: string; readonly trade: string; readonly role: string; readonly source: string; readonly positions?: string; readonly members: number; readonly description?: string } {
+  const source = model.elements[link.source.elementId];
+  return {
+    name: serviceLinkName(model.elements, link),
+    trade: linkAdapterId(link),
+    role: link.role,
+    source: source?.kind === "part" && source.mark ? `${source.mark} (${source.id})` : link.source.elementId,
+    ...(link.source.positions.length > 0 ? { positions: [...link.source.positions].sort((a, b) => a - b).join(", ") } : {}),
+    members: link.members.length,
+    ...(link.description ? { description: link.description } : {}),
+  };
 }
 
 /** A connection type that serves several trades (the fryer), read per trade: "Electrical: 120 V, 1 pole, 1,800 VA; Gas: 80 MBH; Drainage: 1 DFU". */

@@ -1,3 +1,4 @@
+import type { Quantity, UnitFor } from "@permitzip/bim-units";
 import type { BimElement, ElementId, ParamValue, Vec2 } from "../types";
 import type { VerticalJustification } from "../placement/geometric";
 
@@ -160,11 +161,19 @@ export interface ImportProduct {
   readonly tag: string | null;
   /** The storey it sits in (its `sourceId`). */
   readonly storeyId: string | null;
+  /** The storey its top is tied to, when the file states a tie separately from its base storey. */
+  readonly topStoreyId?: string;
   /** Its type object (`sourceId`) and that type's name. */
   readonly typeId: string | null;
   readonly typeName: string | null;
   /** The element whose opening it fills (doors, windows). */
   readonly hostId: string | null;
+  /** Object evidence only. A single explicit IFC fill-to-void-to-host chain, independently of the importer's host choice. */
+  readonly verifiedOpeningHostId?: string;
+  /** Object evidence only. The reader resolved the opening's local placement chain without substituting a frame. */
+  readonly measuredOpeningPlacement?: true;
+  /** Object evidence only. The reader verified a single direct rectangle extrusion, including its body and profile frames. */
+  readonly measuredOpeningBody?: true;
   /** How many openings the file cuts through it as separate elements (not as holes in its own outline). Absent: none. */
   readonly openings?: number;
   /** Groups it is assigned to (distribution systems), by `sourceId`. */
@@ -177,6 +186,8 @@ export interface ImportProduct {
    * exporter wrote says it for a beam). Absent: the file doesn't say.
    */
   readonly lineFace?: VerticalJustification;
+  /** A beam's stated section, distinct from its instance name or tag. */
+  readonly sectionName?: string;
   /**
    * The class the file says it is, in this model's own words (a file this exporter wrote says it for an element
    * that names its class). Absent: the file doesn't say.
@@ -184,6 +195,12 @@ export interface ImportProduct {
   readonly statedClassId?: string;
   /** Property and quantity sets, by set name then property name. */
   readonly properties: Readonly<Record<string, Readonly<Record<string, ParamValue>>>>;
+  /** Effective IFC enum attributes, separate from property sets. The reader resolves precedence between an occurrence and its type. */
+  readonly enumAttributes?: Readonly<Record<string, { readonly value: string; readonly userDefined?: string }>>;
+  /** Length properties whose units the reader settled, by set and property name. */
+  readonly lengths?: Readonly<Record<string, Readonly<Record<string, Quantity<"length">>>>>;
+  /** Unitless ratios the reader could establish, by set and property name. */
+  readonly ratios?: Readonly<Record<string, Readonly<Record<string, Quantity<"dimensionless">>>>>;
   /**
    * The values on its type object that the file names a parameter for, kept apart from its own (`properties` merges
    * the two). Every product of one type carries the same. Absent or null: it has no type, or the type has no sets.
@@ -194,6 +211,8 @@ export interface ImportProduct {
   /** Overall width and height the file states (doors and windows carry them). */
   readonly overall: { readonly width: number | null; readonly height: number | null };
   readonly material: string | null;
+  /** The file's stored material key, distinct from the label of an IFC material. */
+  readonly materialId?: string;
   /** Sizing stated separately from the geometry of a run. The diameter is nominal, in model millimetres. */
   readonly runSizing?: {
     readonly nominalMm?: number;
@@ -253,6 +272,16 @@ export interface ImportGroup {
   readonly memberIds?: readonly string[];
   /** Set when the file says the group is a served-from link. */
   readonly link?: ImportGroupLink;
+  /** What the file says the group is in this model's own words (a MutinyBIM export writes them). Absent: it doesn't say. */
+  readonly stated?: ImportGroupStated;
+}
+
+/** A group's kind as the file names it in this model's own words, each null when the file doesn't say. */
+export interface ImportGroupStated {
+  /** The registered system kind it is (a service row's id). */
+  readonly systemKind: string | null;
+  /** The class it is, with the values the class's fields take from its property sets. */
+  readonly classId: string | null;
 }
 
 export interface ImportSource {
@@ -271,6 +300,60 @@ export interface ImportSource {
     readonly reason: string;
     readonly classHint?: Pick<ImportProduct, "predefinedType" | "objectType" | "generalEntities">;
   }[];
+  /** Bounded product details from readers that opt in to an object receipt, even when none were unreadable. */
+  readonly unreadableObjects?: readonly ImportUnreadableObject[];
+}
+
+interface ImportObjectIdentity {
+  readonly sourceId: string;
+  readonly entity: string;
+  readonly name: string | null;
+}
+
+export interface ImportUnreadableObject extends ImportObjectIdentity {
+  readonly outcome: "unreadable";
+  readonly reason: string;
+}
+
+export type ImportFieldValue =
+  | { readonly kind: "length"; readonly value: number; readonly unit: Extract<UnitFor<"length">, "mm"> }
+  | { readonly kind: "angle"; readonly value: number; readonly unit: Extract<UnitFor<"angle">, "deg"> }
+  | { readonly kind: "boolean"; readonly value: boolean }
+  | { readonly kind: "global-id"; readonly value: string };
+export interface ImportFieldCheck {
+  readonly label: string;
+  readonly sourceField: string;
+  readonly outcome: "preserved" | "changed" | "unread" | "not-carried";
+  readonly sourceValue: ImportFieldValue | null;
+  readonly branchValue: ImportFieldValue | null;
+}
+
+export type ImportFieldProbe = Pick<ImportFieldCheck, "label" | "sourceField" | "sourceValue">
+  & (
+    | { readonly kind: "wall-thickness" }
+    | { readonly kind: "flag"; readonly key: string }
+    | { readonly kind: "opening-host" }
+    | { readonly kind: "opening-centre"; readonly axis: "x" | "y" }
+    | { readonly kind: "opening-bottom" }
+    | { readonly kind: "opening-width-axis" }
+  );
+
+export type ImportObjectEvidenceRow = ImportUnreadableObject | (ImportObjectIdentity & (
+  | {
+    readonly outcome: "converted";
+    readonly elementId: ElementId;
+    readonly classLabel: string;
+    readonly fieldChecks?: readonly ImportFieldCheck[];
+    /** Separate from the original field checks so older report consumers may ignore angle values. */
+    readonly openingGeometryChecks?: readonly ImportFieldCheck[];
+  }
+  | { readonly outcome: "linked"; readonly reason: string }
+));
+
+export interface ImportObjectEvidence {
+  /** Number of product occurrences in scope, including the ones not shown. Not a count of created records. */
+  readonly total: number;
+  readonly rows: readonly ImportObjectEvidenceRow[];
 }
 
 /** One class's line in the report. */
@@ -294,6 +377,8 @@ export interface IfcImportReport {
   readonly notes: readonly string[];
   /** One sentence: "Converted 412 walls, 96 doors, 38 rooms. Left 4 roofs, 6 stairs as the linked model." */
   readonly summary: string;
+  /** A bounded receipt for a finished proposal. Older reports do not have one. */
+  readonly objectEvidence?: ImportObjectEvidence;
 }
 
 /** What an import writes: every record new, each carrying `provenance`. */
@@ -302,6 +387,10 @@ export interface IfcImportPlan {
   /** Source ids that converted, by the element id they became. */
   readonly converted: ReadonlyMap<string, ElementId>;
   readonly report: IfcImportReport;
+  /** Candidate receipt for the lander. A converted candidate is not yet a landed object. */
+  readonly objectEvidence?: ImportObjectEvidence;
+  /** Source measurements to compare against the landed candidate, only for receipt rows that support them. */
+  readonly fieldProbes?: ReadonlyMap<ElementId, readonly ImportFieldProbe[]>;
 }
 
 /** What a rule writes for one product. */

@@ -446,4 +446,83 @@ test("a download's name, a size and a kind read plainly", () => {
   const groups = fileGroups([of("a", "printed_set"), of("b", "printed_sheet"), of("c", "issued_set"), of("d", "printed_set")]);
   expect(groups.map((g) => [g.title, g.files.map((f) => f.id)])).toEqual([["Issued sets", ["c"]], ["Printed sets", ["a", "d"]], ["Printed sheet", ["b"]]]);
   expect(fileGroups([of("a", "printed_set")]).map((g) => g.title)).toEqual(["Printed sets"]);
+  expect(downloadName("Sample Warehouse", { name: "RTU-1.glb", revision: 4, content_type: "model/gltf-binary" })).toBe("Sample-Warehouse-RTU-1-rev4.glb");
+  expect(downloadName("Sample Warehouse", { name: "RTU-1.obj", revision: 4, content_type: "model/obj" })).toBe("Sample-Warehouse-RTU-1-rev4.obj");
+  expect([fileKindLabel("export_3d"), fileKindLabel("export_ifc")]).toEqual(["3D export", "IFC export"]);
+  expect(fileGroups([of("a", "export_3d"), of("b", "issued_set")]).map((g) => g.title)).toEqual(["Issued sets", "3D exports"]);
+});
+
+test("3D exports saved via saveExport appear in model files and download exact bytes", async () => {
+  await start();
+  const cookie = await signUp("exporter@example.com", "Alex");
+  const modelId = await makeModel(cookie, "Export Shop", "sample");
+  const userId = String(rows("SELECT id FROM users WHERE email = ?", "exporter@example.com")[0]?.id ?? "");
+  const db = openDb(path.join(dataDir, "accounts.sqlite"));
+  const store = createModelFileStore({ root: path.join(dataDir, "assistant-files"), files: db.files, origin: base });
+  const glbBytes = new Uint8Array([0x67, 0x6c, 0x54, 0x46, 2, 0, 0, 0, 12, 0, 0, 0]);
+  const sha256 = createHash("sha256").update(glbBytes).digest("hex");
+  const saved = await store.saveExport({
+    personId: userId,
+    modelId,
+    target: "glb",
+    label: "RTU-1 (GLB)",
+    fileName: "RTU-1.glb",
+    mime: "model/gltf-binary",
+    bytes: glbBytes,
+    sha256,
+    revision: 2,
+  });
+  await db.close();
+
+  expect(saved.downloadUrl).toBe(`${base}/files/${saved.fileId}`);
+  const listPage = await get(`/models/${modelId}/files`, cookie);
+  expect(listPage.status).toBe(200);
+  const pageHtml = await listPage.text();
+  expect(pageHtml).toContain("3D exports");
+  expect(pageHtml).toContain("RTU-1 (GLB)");
+
+  const dl = await get(`/files/${saved.fileId}`, cookie);
+  expect(dl.status).toBe(200);
+  expect(dl.headers.get("content-type")).toBe("model/gltf-binary");
+  expect(dl.headers.get("content-disposition")).toContain(".glb");
+  expect(new Uint8Array(await dl.arrayBuffer())).toEqual(glbBytes);
+});
+
+test("withdrawing a live-model share denies an existing issued PDF link without changing the saved bytes", async () => {
+  const running = await start();
+  const ownerEmail = "engineer@firm-a.example";
+  const reviewerEmail = "coordinator@firm-b.example";
+  const owner = await signUp(ownerEmail, "Firm A Engineer");
+  const reviewer = await signUp(reviewerEmail, "Firm B Coordinator");
+  const modelId = await makeModel(owner, "Sample Coordination Building");
+  const bytes = pdf("approved coordination sheet");
+  const person = userId(ownerEmail);
+  const store = createModelFileStore({ root: path.join(dataDir, "assistant-files"), files: running.db.files, origin: base });
+  const sets = store.setFilesFor(person)({} as never, HOSTED_PROJECT_ID);
+  const issueId = "11111111-2222-4333-8444-555555555555";
+  const pdfFile = `${BUILDING}/issues/${issueId}/set.pdf`;
+  // Use the same write path as the issuing tool. The test above covers rendering the PDF.
+  const { downloadUrl } = await sets.put(pdfFile, bytes, "application/pdf");
+  await sets.put(`${BUILDING}/sets/${modelId}/issues/${issueId}.json`, Buffer.from(JSON.stringify({
+    issueId, name: "Approved coordination sheet", modelRevision: 12,
+    issuedAt: "2026-11-23T09:00:00.000Z", issuedBy: person, issuedByName: "Firm A Engineer", pdfFile, sheets: [],
+  })), "application/json");
+  const file = new URL(downloadUrl).pathname;
+  expect((await get(file, reviewer)).status).toBe(404);
+
+  await shareByInvitation(base, dataDir, { owner, recipient: reviewer, modelId, email: reviewerEmail, role: "view" });
+  const visible = await get(file, reviewer);
+  expect(visible.status).toBe(200);
+  expect(visible.headers.get("cache-control")).toBe("private, no-store");
+  expect(sha(new Uint8Array(await visible.arrayBuffer()))).toBe(sha(bytes));
+
+  const removed = await post("/models/" + modelId + "/share/" + userId(reviewerEmail) + "/delete", {}, owner);
+  expect(removed.status).toBe(200);
+  expect((await get("/models/" + modelId + "/files", reviewer)).status).toBe(404);
+  const denied = await get(file, reviewer);
+  expect(denied.status).toBe(404);
+  expect(await denied.text()).not.toContain("%PDF-");
+  const retained = await get(file, owner);
+  expect(retained.status).toBe(200);
+  expect(sha(new Uint8Array(await retained.arrayBuffer()))).toBe(sha(bytes));
 });

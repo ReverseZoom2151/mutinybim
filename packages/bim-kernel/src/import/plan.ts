@@ -13,7 +13,9 @@ import { joinRuns, partConnectorAt } from "./joins";
 import { closeLinks } from "./links";
 import { importElementId, importedPartPortId, importedUnnamedValues } from "./rules";
 import { unnamedValuesNote } from "./values";
-import type { IfcImportPlan, IfcImportReport, ImportClassLine, ImportGroup, ImportJoin, ImportPort, ImportProduct, ImportSource } from "./types";
+import { evidenceText, IMPORT_OBJECT_EVIDENCE_PER_OUTCOME, recordImportObjectEvidence } from "./object-evidence";
+import { openingFieldProbes, wallFieldProbes } from "./field-evidence";
+import type { IfcImportPlan, IfcImportReport, ImportClassLine, ImportFieldProbe, ImportGroup, ImportJoin, ImportObjectEvidenceRow, ImportPort, ImportProduct, ImportSource } from "./types";
 
 /**
  * Plan an import (round 9 I9): every product of a linked model asks the
@@ -95,13 +97,17 @@ function namedClass(records: readonly BimElement[], classId: string, product: Im
   }
   const recognised = elementClass(near, own);
   if (recognised === classId) return { records, landsAs: classId };
-  if (product.statedClassId !== classId && !carriesOwnValue(own, classId, recognised, registry)) return { records, landsAs: recognised ?? classId };
+  if (!saysClass(product, "values" in own ? own.values : undefined, classId, recognised, registry)) return { records, landsAs: recognised ?? classId };
   return { records: [...records.slice(0, -1), { ...own, classId } as BimElement], landsAs: classId };
 }
 
-/** Whether a record carries a value for a field the class has and the class it is recognised as doesn't. */
-function carriesOwnValue(own: BimElement, classId: string, recognised: string | null, registry: Registry): boolean {
-  const values: unknown = "values" in own ? own.values : undefined;
+/** Whether the file says a product is `classId` rather than `recognised`: it names the class, or `values` (its record's) holds a value only that class has. */
+function saysClass(product: ImportProduct, values: unknown, classId: string, recognised: string | null, registry: Registry): boolean {
+  return product.statedClassId === classId || carriesOwnValue(values, classId, recognised, registry);
+}
+
+/** Whether a record's values hold one for a field the class has and the class it is recognised as doesn't. */
+function carriesOwnValue(values: unknown, classId: string, recognised: string | null, registry: Registry): boolean {
   if (typeof values !== "object" || values === null) return false;
   const fields = withPackParameters(registry);
   const theirs = new Set(recognised ? fields.fieldsFor(recognised).map((f) => f.key) : []);
@@ -119,6 +125,12 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
   const records: BimElement[] = [];
   const byId = new Map<string, BimElement>();
   const converted = new Map<string, ElementId>();
+  const convertedRows: Extract<ImportObjectEvidenceRow, { outcome: "converted" }>[] | undefined = source.unreadableObjects ? [] : undefined;
+  const linkedRows: Extract<ImportObjectEvidenceRow, { outcome: "linked" }>[] | undefined = source.unreadableObjects ? [] : undefined;
+  const fieldProbes = source.unreadableObjects ? new Map<ElementId, readonly ImportFieldProbe[]>() : undefined;
+  const linkedEvidence = (product: ImportProduct, reason: string): void => {
+    if (linkedRows && linkedRows.length < IMPORT_OBJECT_EVIDENCE_PER_OUTCOME) recordImportObjectEvidence(linkedRows, product, { outcome: "linked", reason });
+  };
   const notes = new Set<string>();
   const shared = new Map<string, BimElement | string>();
   const exists = (id: ElementId) => byId.has(id) || opts.model.elements[id] !== undefined;
@@ -256,7 +268,10 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
   for (const product of source.products) {
     const answer = map.choose(product);
     if (answer.ok) chosen.push({ product, choice: answer.choice });
-    else stay(answer.cls?.id ?? product.entity, answer.cls?.id ?? null, answer.cls?.label ?? entityWords(product.entity), answer.reason);
+    else {
+      stay(answer.cls?.id ?? product.entity, answer.cls?.id ?? null, answer.cls?.label ?? entityWords(product.entity), answer.reason);
+      linkedEvidence(product, answer.reason);
+    }
   }
   chosen.sort((a, b) => (a.choice.rule.order ?? 10) - (b.choice.rule.order ?? 10));
 
@@ -268,6 +283,7 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
       options: choice.options,
       idFor: (sourceId, suffix) => importElementId(opts.sourceKey, sourceId, suffix),
       level: levelFor,
+      levelForStorey: (id) => storeyLevel.get(id) ?? null,
       partition: (level) => ({ level: level.name, zone: "Z1", discipline: cls.discipline }),
       converted: convertedRecord,
       joinedTo,
@@ -281,7 +297,8 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
         shared.set(key, made);
         return made;
       },
-      values: (p) => mappedValues(withPackParameters(registry), cls.id, p),
+      values: (p) => mappedValues(withPackParameters(registry), cls.id, p, note),
+      saysClass: (p, recognisedAs) => saysClass(p, mappedValues(withPackParameters(registry), cls.id, p), cls.id, recognisedAs, registry),
       provenance: (p) => ({ ifcGlobalId: p.sourceId, source: source.id }),
       note,
     };
@@ -294,6 +311,7 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
     }
     if (!result.ok) {
       stay(cls.id, cls.id, cls.label, result.reason);
+      linkedEvidence(product, result.reason);
       continue;
     }
     const made = namedClass(result.records, cls.id, product, registry, planned);
@@ -302,6 +320,16 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
     if (own) converted.set(product.sourceId, own.id);
     // Counted as the class it lands as: a plain column whose file type a subclass shares is a column, not that subclass.
     const landed = made.landsAs === cls.id ? cls : (registry.getClass(made.landsAs) ?? cls);
+    if (own && convertedRows && convertedRows.length < IMPORT_OBJECT_EVIDENCE_PER_OUTCOME) {
+      recordImportObjectEvidence(convertedRows, product, { outcome: "converted", elementId: own.id, classLabel: evidenceText(landed.label, 120) });
+      if (fieldProbes && convertedRows[convertedRows.length - 1]?.elementId === own.id) {
+        const probes = choice.rule.id === "kernel.wall" && own.kind === "wall" ? wallFieldProbes(product, withPackParameters(registry).fieldsFor(cls.id))
+          : choice.rule.id === "kernel.opening" && own.kind === "opening" ? openingFieldProbes(product)
+          : [];
+        if (probes.length > 0) fieldProbes.set(own.id, probes);
+      }
+    }
+    if (!own && linkedRows) linkedEvidence(product, "its conversion did not create an editable element");
     line(landed.id, landed.id, landed.label).converted += 1;
   }
   joinRuns({ source, record: planned, replace, converted: convertedRecord, joinedTo, level: levelFor, note, toleranceMm: opts.model.settings.connectorToleranceMm });
@@ -393,7 +421,10 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
     notes: [...groupNotes, ...valueNotes, ...notes],
     summary,
   };
-  return { records, converted, report };
+  const objectEvidence = source.unreadableObjects && convertedRows && linkedRows
+    ? { total: source.products.length + source.unreadable.reduce((total, entry) => total + entry.count, 0), rows: [...convertedRows, ...linkedRows, ...source.unreadableObjects] }
+    : undefined;
+  return { records, converted, report, ...(objectEvidence ? { objectEvidence } : {}), ...(fieldProbes?.size ? { fieldProbes } : {}) };
 }
 
 /**
@@ -420,19 +451,52 @@ function writtenValues(cls: ObjectClass, group: ImportGroup, command: string): I
 }
 
 /**
- * Values the registry maps from property sets onto the class's text, yes/no and choice fields (numbers wait for unit
- * checks), the installed add-ons' parameters among them, as the export writes them.
+ * Values the registry maps onto the class's fields. A length is used only when the reader could settle its unit.
+ * A standard enum wins when the field declares it, even when the native model doesn't support that choice.
  */
-function mappedValues(registry: Registry, classId: string, p: ImportProduct): Record<string, ParamValue> {
+function mappedValues(registry: Registry, classId: string, p: ImportProduct, note?: (text: string) => void): Record<string, ParamValue> {
   const out: Record<string, ParamValue> = {};
   for (const f of registry.fieldsFor(classId)) {
     if (!f.key || !f.ifc || !("pset" in f.ifc) || f.binding !== "instance") continue;
+    const attr = f.ifc.readAttribute && p.enumAttributes?.[f.ifc.readAttribute];
+    if (attr && f.valueType === "choice") {
+      const choice = f.choices?.find((c) => c.toUpperCase() === attr.value);
+      if (choice !== undefined && attr.userDefined === undefined) out[f.key] = choice;
+      else note?.(`${p.tag?.trim() || p.name?.trim() || p.sourceId}: this model doesn't have “${attr.userDefined ?? attr.value}” as a choice for ${f.label.toLowerCase()}`);
+      continue;
+    }
     const v = p.properties[f.ifc.pset]?.[f.ifc.property];
     if (v === undefined) continue;
-    if (f.valueType === "text" && typeof v === "string") out[f.key] = v.slice(0, 400);
+    if (f.valueType === "quantity" && f.kind === "length") {
+      const si = p.lengths?.[f.ifc.pset]?.[f.ifc.property];
+      const unit = f.storedUnit ?? f.unit;
+      if (si !== undefined && unit) out[f.key] = Number(fromSI(si, unit).toPrecision(12));
+    } else if (f.valueType === "quantity" && f.kind === "dimensionless") {
+      const ratio = p.ratios?.[f.ifc.pset]?.[f.ifc.property];
+      const unit = f.storedUnit ?? f.unit;
+      if (ratio !== undefined && unit) out[f.key] = Number(fromSI(ratio, unit).toPrecision(12));
+    } else if (f.valueType === "text" && typeof v === "string") out[f.key] = v.slice(0, 400);
     else if (f.valueType === "boolean" && typeof v === "boolean") out[f.key] = v;
     // A choice as the file spells it, when it is one of the field's choices but for letter case.
     else if (f.valueType === "choice" && typeof v === "string" && (!f.choices || f.choices.some((c) => c.toLowerCase() === v.toLowerCase()))) out[f.key] = v;
+  }
+  // Some classes store a catalogue section in the IFC type or object name. Only an exact choice
+  // named by their own field is evidence, never a generic entity or an arbitrary description.
+  const sectionNameField = registry.getClass(classId)?.ifc?.import?.options?.sectionNameField;
+  if (typeof sectionNameField === "string") {
+    const f = registry.field(classId, sectionNameField);
+    if (f?.key && f.binding === "instance" && f.valueType === "choice" && f.choices && f.ifc && "pset" in f.ifc
+      && p.properties[f.ifc.pset]?.[f.ifc.property] === undefined) {
+      const keyOf = (name: string) => name.replace(/\s+/g, "").replaceAll("\u00d7", "x").toLowerCase();
+      for (const name of [p.sectionName, p.typeName, p.objectType]) {
+        if (!name) continue;
+        const match = f.choices.find((choice) => keyOf(choice) === keyOf(name));
+        if (match !== undefined) {
+          out[f.key] = match;
+          break;
+        }
+      }
+    }
   }
   return out;
 }
