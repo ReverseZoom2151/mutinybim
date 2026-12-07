@@ -33,6 +33,8 @@ import {
   coordinationImpactsFor,
   coordinationRecordsForSheet,
   checkUnderlayAlignment,
+  compareDrawingPairRevisions,
+  compareUnderlayRevisions,
   createTagStyleFromPreset,
   defaultCamera,
   detailComponents,
@@ -127,6 +129,8 @@ import {
   type TagStylePreset,
   type UnderlayAlignmentOptions,
   type UnderlayAlignmentReport,
+  type DrawingPairRevisionComparison,
+  type UnderlayRevisionComparison,
   type UnderlayColorMode,
   type UnderlayDisplayMode,
   type UnderlayPlacement,
@@ -1494,6 +1498,30 @@ export interface UnderlaySummary {
   readonly hiddenLayers: readonly string[];
   readonly segmentCount: number;
   readonly textCount: number;
+}
+
+/** Options for `documents.compareUnderlayRevisions` and `documents.compareDrawingPairRevisions`. */
+export interface DrawingRevisionCompareOptions {
+  /** Line ends closer than this are the same line. Default 5 mm. */
+  readonly tolerance?: Measure;
+  /** Compare only these layer names (case-insensitive). Default: every layer. */
+  readonly layers?: readonly string[];
+  /** Most changes listed (counts are always complete). Default 200. */
+  readonly maxListed?: number;
+}
+
+function underlayIdFor(model: ModelState, ref: string): ElementId {
+  const target = allUnderlays(model.elements).find((u) => u.id === ref || u.source.name.toLowerCase() === ref.trim().toLowerCase());
+  if (!target) throw new ScriptRunError(`Underlay "${ref}" was not found. Use an id or file name from documents.underlays(ctx).`);
+  return target.id;
+}
+
+function revisionCompareOptions(opts: DrawingRevisionCompareOptions | undefined) {
+  return {
+    ...(opts?.tolerance !== undefined ? { toleranceMm: mm(opts.tolerance, "Comparison tolerance") } : {}),
+    ...(opts?.layers ? { layers: opts.layers } : {}),
+    ...(opts?.maxListed !== undefined ? { maxListed: opts.maxListed } : {}),
+  };
 }
 
 export const documents = {
@@ -4185,6 +4213,43 @@ export const documents = {
       };
       return checkUnderlayAlignment(model, target.id, kernelOpts);
     });
+  },
+  /**
+   * Compares an earlier and a later revision of one linked CAD (`.dwg` / `.dxf`)
+   * or vector PDF underlay, line by line in model space: lines added, removed,
+   * or moved to another layer. Both revisions must be calibrated and on the same
+   * plane; hidden underlays and hidden layers are compared too. Read-only.
+   */
+  compareUnderlayRevisions(ctx: ScriptContext, before: string, after: string, opts?: DrawingRevisionCompareOptions): UnderlayRevisionComparison {
+    return onWorking(ctx, "documents.compareUnderlayRevisions", (model) =>
+      compareUnderlayRevisions(model, underlayIdFor(model, before), underlayIdFor(model, after), revisionCompareOptions(opts)),
+    );
+  },
+  /**
+   * Compares two revisions of a drawing that comes as a CAD file and its
+   * matching PDF sheet. Each format is compared with its own earlier revision,
+   * then the changes are checked against each other: `cadOnly` lists CAD
+   * changes the sheet does not show, `sheetOnly` sheet changes the CAD file does
+   * not have. Either usually means one file of the pair was not reissued. Read-only.
+   */
+  compareDrawingPairRevisions(
+    ctx: ScriptContext,
+    pair: { readonly before: { readonly cad: string; readonly pdf: string }; readonly after: { readonly cad: string; readonly pdf: string } },
+    opts?: DrawingRevisionCompareOptions & { readonly pairTolerance?: Measure },
+  ): DrawingPairRevisionComparison {
+    return onWorking(ctx, "documents.compareDrawingPairRevisions", (model) =>
+      compareDrawingPairRevisions(
+        model,
+        {
+          before: { cad: underlayIdFor(model, pair.before.cad), sheet: underlayIdFor(model, pair.before.pdf) },
+          after: { cad: underlayIdFor(model, pair.after.cad), sheet: underlayIdFor(model, pair.after.pdf) },
+        },
+        {
+          ...revisionCompareOptions(opts),
+          ...(opts?.pairTolerance !== undefined ? { pairToleranceMm: mm(opts.pairTolerance, "CAD-to-sheet tolerance") } : {}),
+        },
+      ),
+    );
   },
   /**
    * Lists every drawing sheet impacted by the script's staged edits (or by a

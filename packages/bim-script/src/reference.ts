@@ -1565,6 +1565,55 @@ export interface UnderlayAlignmentReport {
   readonly items: readonly UnderlayAlignmentItem[];
   readonly summary: string;
 }
+export interface DrawingRevisionCompareOptions {
+  /** Line ends closer than this are the same line. Default 5 mm. */
+  readonly tolerance?: Measure;
+  /** Compare only these layer names (case-insensitive). Default: every layer. */
+  readonly layers?: readonly string[];
+  /** Most changes listed (counts are always complete). Default 200. */
+  readonly maxListed?: number;
+}
+export interface UnderlayLineChange {
+  readonly kind: "added" | "removed" | "layer_changed";
+  readonly layer: string;
+  readonly previousLayer?: string;
+  /** Line ends in model millimetres. */
+  readonly a: { readonly x: number; readonly y: number; readonly z: number };
+  readonly b: { readonly x: number; readonly y: number; readonly z: number };
+  readonly lengthMm: number;
+}
+export interface UnderlayRevisionComparison {
+  readonly beforeId: string;
+  readonly afterId: string;
+  readonly beforeName: string;
+  readonly afterName: string;
+  readonly toleranceMm: number;
+  readonly beforeLineCount: number;
+  readonly afterLineCount: number;
+  readonly unchangedCount: number;
+  readonly addedCount: number;
+  readonly removedCount: number;
+  readonly layerChangedCount: number;
+  readonly changes: readonly UnderlayLineChange[];
+  readonly truncated: boolean;
+  readonly changedLayers: readonly string[];
+  readonly changedBounds: { readonly min: { readonly x: number; readonly y: number; readonly z: number }; readonly max: { readonly x: number; readonly y: number; readonly z: number } } | null;
+  readonly summary: string;
+}
+export interface DrawingPairRevisionComparison {
+  readonly cad: UnderlayRevisionComparison;
+  readonly sheet: UnderlayRevisionComparison;
+  readonly pairToleranceMm: number;
+  /** Added or removed CAD lines the sheet also shows nearby. */
+  readonly agreedCount: number;
+  readonly cadOnlyCount: number;
+  /** CAD changes the sheet does not show. */
+  readonly cadOnly: readonly UnderlayLineChange[];
+  readonly sheetOnlyCount: number;
+  /** Sheet changes the CAD file does not have. */
+  readonly sheetOnly: readonly UnderlayLineChange[];
+  readonly summary: string;
+}
 export interface SheetMarkupSummary {
   readonly id: string; readonly sheetId: string; readonly sheetNumber: string; readonly sheetTitle: string;
   readonly tool: MarkupTool; readonly color: string; readonly widthMm: number; readonly status: MarkupStatus;

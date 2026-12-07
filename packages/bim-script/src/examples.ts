@@ -123,6 +123,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["walls", "room from walls", "wall gap", "repair preview", "architecture"],
   },
   {
+    name: "drawing-revision-compare",
+    title: "Compare a DXF and PDF drawing revision",
+    builds: "Links revision A and B of a synthetic plan as a DXF and its PDF sheet, lists what changed in the DXF, and names the added partition the reissued PDF does not show.",
+    topics: ["underlay", "revision", "compare", "what changed", "dxf", "pdf", "drawing pair", "reissue", "cad"],
+  },
+  {
     name: "action-receipt-review",
     title: "Exact model action review",
     builds: "Stages a synthetic notes sheet using an exact action receipt. The file request is listed as excluded, and no model revision changes until ordinary approval. A report-only option avoids edits entirely.",

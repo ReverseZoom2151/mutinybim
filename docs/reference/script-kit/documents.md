@@ -79,6 +79,8 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`documents.linkCad`](#documentslinkcad): Links a scaled CAD (`.dwg` / `.dxf`) or vector PDF underlay onto a 3D host plane: a level (`{ kind: "level" }`), a vertical reference plane (`{ kind: "reference_plane" }`), a section or elevation view plane (`{ kind: "view_plane" }`), or an arbitrary 3D plane (`{ kind: "plane" }`).
 - [`documents.editUnderlay`](#documentseditunderlay): Updates a linked CAD or vector PDF underlay's 3D host plane, view-only binding, display order (`background`/`foreground`), color mode (`preserve`/`halftone`/`monochrome`), hidden layers, visibility, opacity, lock, offset, or rotation.
 - [`documents.checkUnderlayAlignment`](#documentscheckunderlayalignment): Verifies whether native 3D modeled elements (walls, columns, beams, slabs, equipment, duct/pipe runs) align with a linked CAD or vector PDF underlay in its 3D plane (floor plan, reference plane, or section/elevation).
+- [`documents.compareUnderlayRevisions`](#documentscompareunderlayrevisions): Compares an earlier and a later revision of one linked CAD or vector PDF underlay line by line in model space.
+- [`documents.compareDrawingPairRevisions`](#documentscomparedrawingpairrevisions): Compares two revisions of a drawing that comes as a CAD file and its matching PDF sheet.
 - [`documents.projectIntakeBoard`](#documentsprojectintakeboard): Classify explicitly supplied project document metadata.
 - [`documents.portableDisciplineBrief`](#documentsportabledisciplinebrief): Prepare a discipline-scoped structured and Markdown review brief using exact confirmed source revisions.
 - [`documents.bindReviewedTitleBlock`](#documentsbindreviewedtitleblock): Preview a reviewed project name, project number and separate contract number on a selected unissued native sheet, cover or index.
@@ -2349,6 +2351,72 @@ export default defineScript({
       vectors: { unit: "ft", layers: [{ name: "A-WALL", visible: true }], segments: [{ x1: 0, y1: 0, x2: 20, y2: 0, layer: "A-WALL" }] },
     });
     ctx.report("Alignment", documents.checkUnderlayAlignment(ctx, id, { tolerance: units.in(1) }));
+  },
+});
+```
+
+</details>
+
+## documents.compareUnderlayRevisions
+
+Compares an earlier and a later revision of one linked CAD or vector PDF underlay line by line in model space. Lists lines added, removed, or moved to another layer, with counts, changed layers and a box around the changes. Read-only; hidden underlays and layers are compared too.
+
+```ts
+compareUnderlayRevisions(ctx: ScriptContext, before: string, after: string, opts?: DrawingRevisionCompareOptions): UnderlayRevisionComparison
+```
+
+Topics: underlay, revision, compare, diff, what changed, cad, dwg, dxf, pdf, reissue
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const lv = building.level(ctx, { id: "L1", name: "Level 1", elevation: units.ft(0) });
+    const room = [{ x1: 0, y1: 0, x2: 6000, y2: 0, layer: "A-WALL" }, { x1: 6000, y1: 0, x2: 6000, y2: 4000, layer: "A-WALL" }];
+    const a = documents.linkCad(ctx, { name: "A-101 rev A.dxf", format: "dxf", host: { kind: "level", level: lv }, cadUnit: "mm", vectors: { unit: "mm", layers: [{ name: "A-WALL" }], segments: room } });
+    const b = documents.linkCad(ctx, { name: "A-101 rev B.dxf", format: "dxf", host: { kind: "level", level: lv }, cadUnit: "mm", vectors: { unit: "mm", layers: [{ name: "A-WALL" }], segments: [...room, { x1: 3000, y1: 0, x2: 3000, y2: 2500, layer: "A-WALL" }] } });
+    ctx.report("Revision B", documents.compareUnderlayRevisions(ctx, a, b));
+  },
+});
+```
+
+</details>
+
+## documents.compareDrawingPairRevisions
+
+Compares two revisions of a drawing that comes as a CAD file and its matching PDF sheet. Compares each format with its own earlier revision, then lists CAD changes the sheet does not show (`cadOnly`) and sheet changes the CAD file does not have (`sheetOnly`): either usually means one file of the pair was not reissued. Read-only.
+
+```ts
+compareDrawingPairRevisions(ctx: ScriptContext, pair: { before: { cad: string; pdf: string }; after: { cad: string; pdf: string } }, opts?: DrawingRevisionCompareOptions & { pairTolerance?: Measure }): DrawingPairRevisionComparison
+```
+
+Topics: underlay, revision, compare, diff, drawing pair, dxf and pdf, sheet, reissue, cad, pdf, coordination
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const lv = building.level(ctx, { id: "L1", name: "Level 1", elevation: units.ft(0) });
+    const host = { kind: "level" as const, level: lv };
+    const wall = { x1: 0, y1: 0, x2: 6000, y2: 0, layer: "A-WALL" };
+    const partition = { x1: 3000, y1: 0, x2: 3000, y2: 2500, layer: "A-WALL" };
+    const onSheet = (s: typeof wall) => ({ x1: s.x1 / 100 / 25.4 * 72, y1: s.y1 / 100 / 25.4 * 72, x2: s.x2 / 100 / 25.4 * 72, y2: s.y2 / 100 / 25.4 * 72, layer: "PDF" });
+    const cadA = documents.linkCad(ctx, { name: "A-101 rev A.dxf", format: "dxf", host, cadUnit: "mm", vectors: { unit: "mm", layers: [{ name: "A-WALL" }], segments: [wall] } });
+    const pdfA = documents.linkCad(ctx, { name: "A-101 rev A.pdf", format: "pdf", page: 1, host, paperScale: "1:100", vectors: { layers: [{ name: "PDF" }], segments: [onSheet(wall)] } });
+    const cadB = documents.linkCad(ctx, { name: "A-101 rev B.dxf", format: "dxf", host, cadUnit: "mm", vectors: { unit: "mm", layers: [{ name: "A-WALL" }], segments: [wall, partition] } });
+    const pdfB = documents.linkCad(ctx, { name: "A-101 rev B.pdf", format: "pdf", page: 1, host, paperScale: "1:100", vectors: { layers: [{ name: "PDF" }], segments: [onSheet(wall)] } });
+    const pair = documents.compareDrawingPairRevisions(ctx, { before: { cad: cadA, pdf: pdfA }, after: { cad: cadB, pdf: pdfB } });
+    ctx.report("Rev B pair", { summary: pair.summary, cadOnly: pair.cadOnly });
   },
 });
 ```
