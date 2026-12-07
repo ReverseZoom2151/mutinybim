@@ -4,6 +4,7 @@ import { measureSlabPair } from "../../geometry/slab-overlap";
 import type { BodyRecord } from "../../index-state";
 import { clip, feet } from "../format";
 import type { RuleContext, RuleDef } from "../registry";
+import { linkedDrawingRules } from "./linked-drawings";
 
 /**
  * Clashes between solids: ours against ours, ours against linked models.
@@ -230,4 +231,6 @@ export const coordinationRules: readonly RuleDef[] = [
       }
     },
   },
+  // Against linked discipline drawings (DWG, DXF, vector PDF) rather than solids.
+  ...linkedDrawingRules,
 ];
