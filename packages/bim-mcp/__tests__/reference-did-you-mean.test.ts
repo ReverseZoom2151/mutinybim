@@ -66,6 +66,12 @@ describe("reference-did-you-mean", () => {
       revision: (answer.recipes as { revision: string }[])[0]?.revision,
       capability: expect.objectContaining({ status: "needs_model_content" }),
     })]);
+    const plumbing = await reference({ stage: "model", search: "water heater", target_add_ons: ["struct"] });
+    expect(plumbing.recipes).toEqual([expect.objectContaining({
+      name: "Water heater",
+      required_add_ons: ["plumbing_gas"],
+      capability: { status: "missing_from_target", reason: expect.any(String), missing: ["plumbing_gas"] },
+    })]);
   });
 
   it("distinguishes manual app steps from a missing script runner without affecting saved state", async () => {

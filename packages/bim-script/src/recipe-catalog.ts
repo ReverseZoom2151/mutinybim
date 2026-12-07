@@ -1,9 +1,10 @@
+import { FIRST_PARTY_PACK_IDS, type FirstPartyPackId } from "@permitzip/bim-kernel/packs";
 import { KIT_RECIPES, type KitRecipe } from "./reference-entries";
 
 export const RECIPE_STAGES = ["setup", "model", "check", "document", "exchange"] as const;
 export type RecipeStage = typeof RECIPE_STAGES[number];
-export const RECIPE_PACKS = ["architecture", "civil", "electrical", "mechanical", "plumbing"] as const;
-type RecipePack = typeof RECIPE_PACKS[number];
+export const RECIPE_PACKS: readonly string[] = FIRST_PARTY_PACK_IDS;
+type RecipePack = FirstPartyPackId;
 
 export interface RecipePlanning {
   readonly stage: RecipeStage;
@@ -15,10 +16,10 @@ export interface RecipePlanning {
 const CLASSIFICATIONS: Readonly<Record<string, RecipePlanning>> = {
   "Part definition": { stage: "model" },
   "Rooftop unit": { stage: "model", packs: ["mechanical"] },
-  "Water heater": { stage: "model", packs: ["plumbing"] },
+  "Water heater": { stage: "model", packs: ["plumbing_gas"] },
   "Electrical panel and panel schedule": { stage: "document", packs: ["electrical"] },
   "What is on each circuit of a panel": { stage: "check", packs: ["electrical"] },
-  "Drains with slope": { stage: "model", packs: ["plumbing"] },
+  "Drains with slope": { stage: "model", packs: ["plumbing_gas"] },
   "Walls, doors and windows": { stage: "model" },
   "Sheets per level": { stage: "document" },
   "One script for many steps": { stage: "model" },
@@ -28,7 +29,7 @@ const CLASSIFICATIONS: Readonly<Record<string, RecipePlanning>> = {
   "Levels": { stage: "setup" },
   "Duct routing": { stage: "model", packs: ["mechanical"] },
   "Cap an open duct or pipe end": { stage: "model" },
-  "Pipe routing": { stage: "model", packs: ["plumbing"] },
+  "Pipe routing": { stage: "model", packs: ["plumbing_gas"] },
   "Tags": { stage: "document" },
   "Dimensions": { stage: "document" },
   "Checks and lint": { stage: "check" },
@@ -53,9 +54,9 @@ const CLASSIFICATIONS: Readonly<Record<string, RecipePlanning>> = {
   "CAD drafting detail views": { stage: "document" },
   "Sheet review markups": { stage: "document" },
   "Civil LandXML grading and cut/fill": { stage: "model", packs: ["civil"] },
-  "Commercial plumbing and fuel gas kit": { stage: "model", packs: ["plumbing"] },
+  "Commercial plumbing and fuel gas kit": { stage: "model", packs: ["plumbing_gas"] },
   "Mechanical HVAC kit": { stage: "model", packs: ["mechanical"] },
-  "Under-slab plumbing plan views (viewBottom vs viewDepth)": { stage: "document", packs: ["plumbing"] },
+  "Under-slab plumbing plan views (viewBottom vs viewDepth)": { stage: "document", packs: ["plumbing_gas"] },
   "Schedule column and formula syntax (documents.schedule)": { stage: "document" },
   "Write and verify a local requirement rule": { stage: "check" },
   "Provenance, locked decisions and detail staleness": { stage: "check" },
