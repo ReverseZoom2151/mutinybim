@@ -73,6 +73,7 @@ const ResponsibilitiesDialog = dynamic(() => import('./responsibilities/Responsi
 const ChangeOrdersDialog = dynamic(() => import('./change-orders/ChangeOrdersDialog').then((m) => m.ChangeOrdersDialog), { ssr: false })
 const ProposeMergeDialog = dynamic(() => import('./merge/ProposeMergeDialog').then((m) => m.ProposeMergeDialog), { ssr: false })
 const CopiesDialog = dynamic(() => import('./copies/CopiesDialog').then((m) => m.CopiesDialog), { ssr: false })
+import { ConstructionPlaybackBar, firstPlannedDate } from './construction/ConstructionPlaybackBar'
 const ConstructionStagesDialog = dynamic(() => import('./construction/ConstructionStagesDialog').then((m) => m.ConstructionStagesDialog), { ssr: false })
 // Round 10 S10 (`ui.first_chunk.kb`): opened on demand, so off the page's first download.
 const EquipmentListDialog = dynamic(() => import('./equipment-list/EquipmentListDialog').then((m) => m.EquipmentListDialog), { ssr: false })
@@ -410,6 +411,8 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   const [references, setReferences] = useState<(LoadedReference & { bytes: number })[]>([])
   /** The free 3D model's phase, filter and group visibility (this tab only; saved views keep their own). Defaults to Show complete so multi-phase models open solid rather than halftoned. */
   const [freeDisplay, setFreeDisplay] = useState<DisplayContext>({ phaseFilterId: 'pf-complete' })
+  /** 4D playback: the planned day the live model shows (Manage, then Play 4D schedule); null when playback is closed. */
+  const [playbackDate, setPlaybackDate] = useState<string | null>(null)
   const [organizationDialog, setOrganizationDialog] = useState<'groups' | 'phases' | 'filters' | 'stages' | 'addons' | 'codes' | 'message-units' | null>(null)
   const [coordinationOpen, setCoordinationOpen] = useState(false)
   /** Tag styles open: on which style, previewed on which element. */
@@ -943,7 +946,11 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   }, [viewer, liveStyle])
 
   // The live model draws by the open view's phase, phase filter and groups (or the free model's own choices).
-  const displayContext = useMemo<DisplayContext>(() => (openView ? displayContextOf(openView) : freeDisplay), [openView, freeDisplay])
+  // 4D playback narrows the live model only, on top of the view's own choices; drawings never read it.
+  const displayContext = useMemo<DisplayContext>(() => {
+    const base = openView ? displayContextOf(openView) : freeDisplay
+    return playbackDate === null ? base : { ...base, plannedDate: playbackDate }
+  }, [openView, freeDisplay, playbackDate])
   useEffect(() => {
     sessionRef.current?.setDisplayContext(displayContext)
   }, [viewer, displayContext])
@@ -3478,6 +3485,10 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
       openPhases: () => openItem({ kind: 'hub', section: 'schedule' }),
       openFilters: () => setOrganizationDialog('filters'),
       openConstructionStages: () => openItem({ kind: 'hub', section: 'schedule' }),
+      openConstructionPlayback: () => {
+        const model = currentModel()
+        setPlaybackDate((open) => open ?? (model ? firstPlannedDate(model) : null) ?? new Date().toISOString().slice(0, 10))
+      },
       openPricing: () => openItem({ kind: 'hub', section: 'pricing' }),
       openAddons: () => setOrganizationDialog('addons'),
       openCodes: () => openItem({ kind: 'hub', section: 'governance' }),
@@ -4096,6 +4107,11 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
             />
                 )
               }
+            </ModelFromStore>
+          )}
+          {playbackDate !== null && !showDrawing && (
+            <ModelFromStore store={modelStore}>
+              {(shown) => shown && <ConstructionPlaybackBar model={shown} date={playbackDate} onDate={setPlaybackDate} onClose={() => setPlaybackDate(null)} />}
             </ModelFromStore>
           )}
           {pickingNorth && !showDrawing && (
