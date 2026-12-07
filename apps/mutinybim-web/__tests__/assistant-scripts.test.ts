@@ -341,7 +341,7 @@ test("a person returns a pinned plan only to its requesting assistant grant with
     expect(await app!.models.head(modelId)).toEqual(head);
     expect((await post(path, form, owner)).status).toBe(200);
     const result = await active;
-    expect(result).toMatchObject({ status: "revision_requested", nothing_changed: true, review_feedback: { approval_id: id, model_id: modelId, base_revision: head!.revision, note, pin: { panel: 0, level: expect.any(String), x: 320, y: 180, model_mm: { x: expect.any(Number), y: expect.any(Number) } } } });
+    expect(result).toMatchObject({ status: "revision_requested", nothing_changed: true, next: expect.stringContaining("review_feedback"), review_feedback: { approval_id: id, model_id: modelId, base_revision: head!.revision, note, pin: { panel: 0, level: expect.any(String), x: 320, y: 180, model_mm: { x: expect.any(Number), y: expect.any(Number) } } } });
     expect(await app!.models.head(modelId)).toEqual(head);
     expect(await app!.db.files.of(modelId)).toEqual([]);
     expect((await (await get(path)).text())).toContain("Returned for changes");

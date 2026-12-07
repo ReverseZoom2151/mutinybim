@@ -909,7 +909,9 @@ async function gate(helpers: ScriptToolHost, server: McpServer, extra: unknown, 
     ? elicitationApproval()
     : helpers.approvals;
   const decision = await approvals.decide(extra, proposal, approvalIo(server));
-  return decision.approved ? null : json({ status: decision.reviewFeedback ? "revision_requested" : "not_approved", message: decision.message, nothing_changed: true, ...(decision.reviewFeedback ? { review_feedback: decision.reviewFeedback } : {}) });
+  if (decision.approved) return null;
+  if (!decision.reviewFeedback) return json({ status: "not_approved", message: decision.message, nothing_changed: true });
+  return json({ status: "revision_requested", message: decision.message, nothing_changed: true, review_feedback: decision.reviewFeedback, next: REVISE_FROM_REVIEW });
 }
 
 /** Where a hosted product runs scripts, as bim_run_script says it. */
@@ -1148,7 +1150,7 @@ export function registerBimScriptTools(server: McpServer, helpers: ScriptToolHel
     {
       title: "Run a script (preview)",
       annotations: READ_ONLY_TOOL,
-      description: `Preview: run a script ${options.runsWhere ?? SEALED_MACHINE_WORDS} and check its output. Edit previews return changes, optional clashes, apply_with, script_id and planned exports without saving. Read-only scripts can export the saved revision.`,
+      description: `Preview: run a script ${options.runsWhere ?? SEALED_MACHINE_WORDS} and check its output. Saves no edits; returns changes, optional clashes, apply_with, script_id, export plan.`,
       inputSchema: { project_id: target.project_id, model_id: target.model_id.optional(), ...area, script: scriptArg, values: valuesArg, selection: selectionArg, clashes: clashesArg },
     },
     async (args, extra) => {
@@ -1413,7 +1415,7 @@ export function registerBimScriptTools(server: McpServer, helpers: ScriptToolHel
     {
       title: "Apply a script result",
       annotations: CHANGING_TOOL,
-      description: "Land bim_run_script's apply_with.args (unchanged) as one undo step after the person approves; re-runs and lands only what was previewed. Requested files export from the saved revision. If hosted review returns revision_requested, use the person's review_feedback to revise and preview again. Outside clients send output + provenance instead of script.",
+      description: "Land bim_run_script's apply_with.args (unchanged) as one undo step after the person approves; re-runs and lands only what was previewed. Outside clients send output + provenance instead of script.",
       inputSchema: {
         ...target,
         ...area,
@@ -1768,6 +1770,8 @@ function defaultLabel(steps: number): string {
 }
 
 const SEND_UNCHANGED = "Send the preview's apply_with.args unchanged; there is no need to run the script again.";
+/** What a returned-for-changes approval asks of the agent: the person's note and pin come back in review_feedback. */
+const REVISE_FROM_REVIEW = "Revise the script using the person's review_feedback (their note, and the pinned spot if there is one), then run bim_run_script again and show them the new preview. Nothing was saved.";
 
 /** Each field of the call that differs from what the result does, named with the preview's value. */
 function differingFields(args: { label: string; steps: number; changes: { creates: number; edits: number; deletes: number } }, label: string, steps: number, s: { creates: number; edits: number; deletes: number }): string[] {
