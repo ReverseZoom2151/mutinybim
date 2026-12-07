@@ -408,6 +408,29 @@ export default defineScript({
 `,
   },
   {
+    name: "schedule.plannedDates",
+    summary: "Every planned construction stage start and finish date, sorted, once each: the steps of a 4D playback. Stages without both dates are left out.",
+    signature: "plannedDates(ctx: ScriptContext): readonly string[]",
+    topics: ["schedule", "4d", "playback", "timeline", "dates", "sequence"],
+    example: `import { defineScript, schedule } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["construction_stage"] },
+  parameters: {},
+  run(ctx) {
+    ctx.report("4D playback dates", schedule.plannedDates(ctx));
+  },
+});
+`,
+  },
+  {
+    name: "schedule.plannedProgressAt",
+    summary: "What the schedule plans on a date (YYYY-MM-DD): each dated construction stage is not-started, in-progress or complete, with its element ids, and the ids per state. Planned dates only; it never reports site progress. The editor's 4D playback hides not-started work and tones work in progress.",
+    signature: "plannedProgressAt(ctx: ScriptContext, date: string): PlannedProgressAt",
+    topics: ["schedule", "4d", "playback", "planned progress", "as of", "sequence", "coordination"],
+    example: KIT_EXAMPLE_SOURCES["construction-playback"] ?? "",
+  },
+  {
     name: "cost.reconcile",
     summary: "Compare exact approved budget and detailed estimate snapshots with the same scope and currency. Report missing lines, explicit rounding tolerance, material differences and exact source rows (plus optional verified document evidence anchors). No edits or rates.",
     signature: "reconcile(budget: PinnedCostReport, estimate: PinnedCostReport, options: { readonly roundingTolerance: MoneyAmount }): CostReconciliation",

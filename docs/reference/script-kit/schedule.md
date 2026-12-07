@@ -14,6 +14,8 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`schedule.shiftStage`](#scheduleshiftstage): Shift a construction stage by deltaDays (optionally cascading across downstream FS/SS/FF/SF dependents and shifting split work segments).
 - [`schedule.analyzeGantt`](#scheduleanalyzegantt): Run the kernel Critical Path Method (CPM) engine on the working model: computes critical path, total/free float, WBS parent Design Phase summary rollups, baseline slippage, unscheduled stages, dependency violations, and cycle checks.
 - [`schedule.previewCascadeShift`](#schedulepreviewcascadeshift): Read-only preview of how shifting one stage by deltaDays cascades across downstream FS/SS/FF/SF dependents.
+- [`schedule.plannedDates`](#scheduleplanneddates): Every planned construction stage start and finish date, sorted, once each: the steps of a 4D playback.
+- [`schedule.plannedProgressAt`](#scheduleplannedprogressat): What the schedule plans on a date (YYYY-MM-DD): each dated construction stage is not-started, in-progress or complete, with its element ids, and the ids per state.
 
 ## schedule.stages
 
@@ -238,6 +240,82 @@ export default defineScript({
     const first = schedule.stages(ctx).find((s) => s.plannedStart);
     const preview = first ? schedule.previewCascadeShift(ctx, first.id, 14) : { rootStageId: "", requestedDeltaDays: 14, updates: [] };
     ctx.report("Cascade preview", preview.updates.length);
+  },
+});
+```
+
+</details>
+
+## schedule.plannedDates
+
+Every planned construction stage start and finish date, sorted, once each: the steps of a 4D playback. Stages without both dates are left out.
+
+```ts
+plannedDates(ctx: ScriptContext): readonly string[]
+```
+
+Topics: schedule, 4d, playback, timeline, dates, sequence
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, schedule } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["construction_stage"] },
+  parameters: {},
+  run(ctx) {
+    ctx.report("4D playback dates", schedule.plannedDates(ctx));
+  },
+});
+```
+
+</details>
+
+## schedule.plannedProgressAt
+
+What the schedule plans on a date (YYYY-MM-DD): each dated construction stage is not-started, in-progress or complete, with its element ids, and the ids per state. Planned dates only; it never reports site progress. The editor's 4D playback hides not-started work and tones work in progress.
+
+```ts
+plannedProgressAt(ctx: ScriptContext, date: string): PlannedProgressAt
+```
+
+Topics: schedule, 4d, playback, planned progress, as of, sequence, coordination
+
+<details><summary>Example script</summary>
+
+```ts
+/**
+ * Step a small model through its construction schedule. Two dated stages build
+ * the south wall and then the north wall; the report lists, for each planned
+ * date, which stages are not started, in progress or due by then.
+ * Planned dates only: no stage reports site progress. The editor plays the same
+ * dates in 3D (Manage, then Play 4D schedule).
+ */
+import { building, defineScript, schedule, units } from "@permitzip/bim-script";
+
+const at = (x: number, y: number) => ({ x: units.mm(x), y: units.mm(y) });
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    ctx.label("Add two dated construction stages and step through their dates");
+    ctx.note({ publicNote: "Add two sample walls in two dated construction stages and report what the schedule plans on each date. No site progress is recorded." });
+    const level = building.level(ctx, { name: "Level 1", elevation: units.ft(0) });
+    const wall = (id: string, from: ReturnType<typeof at>, to: ReturnType<typeof at>) =>
+      building.wall(ctx, { id, level, from, to, thickness: units.mm(200), height: units.mm(3000) });
+    const south = wall("playback-south", at(0, 0), at(8000, 0));
+    const north = wall("playback-north", at(0, 6000), at(8000, 6000));
+    const shell = schedule.addStage(ctx, { id: "playback-shell", name: "Shell walls", plannedStart: "2027-03-01", plannedFinish: "2027-04-15", elementIds: [south] });
+    schedule.addStage(ctx, { id: "playback-enclosure", name: "Enclosure walls", plannedStart: "2027-04-15", plannedFinish: "2027-06-01",
+      dependencies: [{ predecessorId: shell, type: "FS" }], elementIds: [north] });
+    const frames = schedule.plannedDates(ctx).map((date) => {
+      const progress = schedule.plannedProgressAt(ctx, date);
+      return { date, stages: progress.stages.map((s) => `${s.name}: ${s.state}`), hidden: progress.elementIds["not-started"].length };
+    });
+    ctx.report("Planned 4D frames", frames);
   },
 });
 ```

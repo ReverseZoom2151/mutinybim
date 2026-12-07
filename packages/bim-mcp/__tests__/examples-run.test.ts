@@ -69,6 +69,16 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(result.label).toBe("Show the synthetic deliverable matrix");
   }, 120_000);
 
+  it("construction-playback: steps two dated stages through their planned dates", async () => {
+    const result = await run("construction-playback");
+    expect(ofKind(result.model, "construction_stage").map((s) => s.id).sort()).toEqual(["playback-enclosure", "playback-shell"]);
+    expect(result.report).toEqual([{ label: "Planned 4D frames", value: [
+      { date: "2027-03-01", stages: ["Shell walls: in-progress", "Enclosure walls: not-started"], hidden: 1 },
+      { date: "2027-04-15", stages: ["Shell walls: complete", "Enclosure walls: in-progress"], hidden: 0 },
+      { date: "2027-06-01", stages: ["Shell walls: complete", "Enclosure walls: complete"], hidden: 0 },
+    ] }]);
+  }, 120_000);
+
   it("wall-junctions CLI prints both reports and saves the repaired model", async () => {
     const out = await mkdtemp(resolve(tmpdir(), "mutinybim-example-out-"));
     try {

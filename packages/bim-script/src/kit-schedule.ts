@@ -3,11 +3,16 @@ import {
   computeGanttSchedule,
   constructionStages,
   organizationOf,
+  plannedProgressAt,
+  plannedStageDates,
   previewStageCascadeShift,
   stageMembersOf,
   type CascadeShiftPreview,
   type ConstructionStageBody,
   type GanttScheduleAnalysis,
+  type PlannedProgressAt,
+  type PlannedStageProgress,
+  type PlannedStageState,
   type StageDependency,
   type StageSegment,
 } from "@permitzip/bim-kernel";
@@ -199,6 +204,19 @@ export const schedule = {
   previewCascadeShift(ctx: ScriptContext, stageId: string, deltaDays: number): CascadeShiftPreview {
     return onWorking(ctx, "schedule.previewCascadeShift", (model) => previewStageCascadeShift(constructionStages(model.elements), stageId, deltaDays));
   },
+
+  /** Every planned stage start and finish date, sorted, once each: the steps of a 4D playback. */
+  plannedDates(ctx: ScriptContext): readonly string[] {
+    return onWorking(ctx, "schedule.plannedDates", (model) => plannedStageDates(model.elements));
+  },
+
+  /**
+   * What the schedule plans on `date` (YYYY-MM-DD): each dated stage is not started, in progress or
+   * complete, with its element ids. Planned dates only: it never reports what was built on site.
+   */
+  plannedProgressAt(ctx: ScriptContext, date: string): PlannedProgressAt {
+    return onWorking(ctx, "schedule.plannedProgressAt", (model) => plannedProgressAt(model.elements, date));
+  },
 } as const;
 
-export type { CascadeShiftPreview, ConstructionStageBody, GanttScheduleAnalysis, StageDependency, StageSegment };
+export type { CascadeShiftPreview, ConstructionStageBody, GanttScheduleAnalysis, PlannedProgressAt, PlannedStageProgress, PlannedStageState, StageDependency, StageSegment };
