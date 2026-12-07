@@ -2557,6 +2557,15 @@ export interface CascadeShiftItem {
 export interface CascadeShiftPreview {
   readonly rootStageId: string; readonly requestedDeltaDays: number; readonly updates: readonly CascadeShiftItem[];
 }
+export type PlannedStageState = "not-started" | "in-progress" | "complete";
+export interface PlannedStageProgress {
+  readonly id: string; readonly name: string; readonly plannedStart: string; readonly plannedFinish: string;
+  readonly state: PlannedStageState; readonly elementIds: readonly string[];
+}
+export interface PlannedProgressAt {
+  readonly date: string; readonly stages: readonly PlannedStageProgress[]; readonly undatedStageIds: readonly string[];
+  readonly elementIds: Readonly<Record<PlannedStageState, readonly string[]>>;
+}
 export type PackSet = unknown;
 export interface Money { readonly minor: number; readonly currency: string; }
 export type ReaderParty = string;
