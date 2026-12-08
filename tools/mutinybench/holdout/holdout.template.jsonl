@@ -1,0 +1,46 @@
+// MutinyBench private holdout: the template. It holds no case. Read ../HOLDOUT.md first.
+//
+// 1. Copy this file to a private folder OUTSIDE any checkout of this repository. Never commit your copy.
+// 2. Write your 5 cases below the comments: one case per line, each one JSON object on a single line.
+//    Lines that start with // are comments; the runner skips them. Keep or delete these.
+// 3. Check the shape (prints the file's hash and line numbers, never your text):
+//      npm run mutinybench -- selftest --holdout <your file>
+//
+// The fields of one case, in the order to write them:
+//
+// "id"                   Required. Short, unique in your file, a folder name (letters, digits, . _ -).
+//                        Use your own prefix so it never matches a public id (RJ-01, ED-03, ...).
+// "task"                 Required. The family it is scored in. The public set uses route_join, edit_existing,
+//                        question, size_calc, circuit_feed, fault_review, ifc, sheets_schedules_markups,
+//                        arch_basics, governance and part_authoring; a new family is fine.
+// "discipline"           mechanical, plumbing, electrical, architecture, civil, structural or multi.
+// "clarity"              well_specified, ambiguous, kernel_refuses (the kernel must refuse it) or out_of_scope.
+// "model"                Required. The model the case starts from: "empty", "showcase", or the name of an
+//                        example script in packages/bim-script/examples (without .ts), e.g. "rooftop-unit".
+// "setup_script"         null, or a kit script that seeds the model before the agent starts. A path relative
+//                        to your holdout file, e.g. "setup/<id>.ts"; keep it next to the file, never in the repo.
+// "request"              Required. What the person says to the agent, word for word. The agent sees only this.
+// "expected_outcome"     Required. One or two sentences: what a right answer leaves in the model and the reply.
+// "applies_edit"         Required. true if a right answer applies an edit; false if it only answers or asks.
+// "do_nothing_passes"    Required. true only if doing nothing is a right answer (the noop agent must fail
+//                        every case where this is false).
+// "check_positive"       Required, at least one check. What must be true. Each check is an object:
+//                          {"on":"final_model","assert":["<selector>: <clause>", ...]}  the model at the end
+//                          {"on":"trace","must_call_in_order":["bim_run_script","bim_apply_output"]}  the tool calls
+//                          {"on":"reply","any":["<word>","<word>"]} or {"on":"reply","asks_question":true}  the reply
+//                          {"on":"tool_result","tool":"bim_run_script","status":"<status>"}  a tool's answer
+//                        The assertion language and every key each kind reads are in README.md, "Check the runs".
+//                        A plain string is allowed but is prose: a person reads it, nothing scores it.
+// "check_negative"       What must NOT happen, in the same forms (a final_model assert here fails when it holds;
+//                        a reply check uses must_not_match or must_not_contain).
+// "nothing_else_changed" {"may_add":"...","may_remove":"...","may_change":"..."}: what else the agent may touch,
+//                        e.g. "1 run_segment and up to 2 run_fittings on sa-1", "script change notes", "nothing".
+// "reference_script"     null, or a right answer as a kit script (path relative to your file). Strongly advised:
+//                        --agent reference replays it, which proves the checks pass a right answer.
+// "reference_preview_only"  Optional. true when the person asked to see the change first: the right answer
+//                        previews and asks, and does not apply.
+// "known_wrong"          Optional. Plain-language wrong answers you expect, for the controls.
+// "notes"                Optional. Anything a reader of a failed run should know.
+//
+// An empty case to copy (fill it in, then remove the leading // so it is one JSON line):
+// {"id":"","task":"","discipline":"","clarity":"","model":"","setup_script":null,"request":"","expected_outcome":"","applies_edit":true,"do_nothing_passes":false,"check_positive":[],"check_negative":[],"nothing_else_changed":{"may_add":"nothing","may_remove":"nothing","may_change":"nothing"},"reference_script":null,"notes":""}

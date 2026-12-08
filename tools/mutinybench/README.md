@@ -479,6 +479,8 @@ claim.
 
 ## A private holdout (a sealed request set)
 
+How a maintainer writes, checks, runs and reports a holdout: `HOLDOUT.md`, with the template `holdout/holdout.template.jsonl`. A request set may hold comment lines (starting with `//`); the runner skips them.
+
 The public set here is the development set: we read its traces and tune
 against it, so its score rises whether or not an agent got better. A release
 gate needs requests outside the development set. Each volunteer keeps and runs their own cases locally, outside the checkout, and shares only separately reviewed and approved aggregates. The runner does not publish or combine private case files.
@@ -541,6 +543,7 @@ permissions and could read any file you can. This flag does not isolate a proces
 | `check.ts`, `check-run.ts` | The diagnostic checker and the `check` command. |
 | `script-flow.ts` | One script through check, preview, apply. |
 | `sealed.ts` | A request set kept outside the repository: what the manifest records, where its runs may go. |
+| `holdout.ts` | `selftest --holdout`: whether a holdout file can be run and scored, without printing what it says. |
 | `reps.ts` | Passes out of k, pass^k and the manifest's record per repetition. |
 | `controls.ts`, `gate.ts` | The known-wrong controls and `gate controls`. |
 | `agents/` | The built-in agents and the stdio bridge. |

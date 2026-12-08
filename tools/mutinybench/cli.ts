@@ -7,17 +7,19 @@
  *   npm run mutinybench -- report <run-id>                    write index.json and reader.html again
  *   npm run mutinybench -- read <run-id>                      open the reader and save notes to the run folder
  *   npm run mutinybench -- selftest <run-id>                  check a built-in agent's run against what it must do
+ *   npm run mutinybench -- selftest --holdout <file.jsonl>    check a private holdout file's shape; prints its hash, never its text
  *   npm run mutinybench -- check <run-id> [--requests <file>] evaluate the drafted checks (diagnostic only; writes checks.json)
  *   npm run mutinybench -- list [--requests <file.jsonl>]     the requests
  *   npm run mutinybench -- gate controls [--only <id,id>]     every known-wrong control must fail every request it targets
  *
  * See README.md here.
  */
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { ECHO_REPLY } from "./agents/builtin";
 import { GATE_USAGE, gateControls } from "./gate";
 import { checkReport, checkRunFolder, passKOf } from "./check-run";
+import { HOLDOUT_CASES, holdoutShape, holdoutShapeLines } from "./holdout";
 import { RUN_USAGE, parseRequestSet, parseRunArgs, validFolderName, type BenchRequest } from "./plan";
 import { attributionLine, readerData, serveReader, writeReader } from "./reader";
 import type { RunSummary } from "./run-one";
@@ -72,8 +74,41 @@ export function selftestProblems(agent: string, summaries: readonly RunSummary[]
   return problems;
 }
 
+/**
+ * `selftest --holdout <file> [--cases N]`: whether a private holdout file can
+ * be run and scored. It prints the file's hash, how many cases it holds and
+ * where each problem is (a line and a field), and never a case's text, id or
+ * values, so its output can be shared. Exits 1 when there is a problem.
+ */
+export function selftestHoldout(args: readonly string[], out: (line: string) => void): number {
+  const fileAt = args.indexOf("--holdout");
+  const given = args[fileAt + 1];
+  const casesAt = args.indexOf("--cases");
+  const cases = casesAt >= 0 ? Number(args[casesAt + 1]) : HOLDOUT_CASES;
+  if (!given || given.startsWith("--") || !Number.isSafeInteger(cases) || cases < 1) {
+    out("usage: npm run mutinybench -- selftest --holdout <file.jsonl> [--cases N] (N defaults to 5).");
+    return 2;
+  }
+  const file = physicalPath(given);
+  if (!existsSync(file)) {
+    out("There is no file at that path. Give the path of your holdout file.");
+    return 2;
+  }
+  const examples = path.join(REPO_ROOT, "packages", "bim-script", "examples");
+  const models = new Set(["empty", "showcase", ...readdirSync(examples).filter((f) => f.endsWith(".ts")).map((f) => f.slice(0, -3))]);
+  const shape = holdoutShape(readFileSync(file), {
+    cases,
+    models,
+    scriptExists: (relative) => existsSync(path.resolve(path.dirname(file), relative)),
+    insideCheckout: checkoutRoots().some((root) => isInside(file, root)),
+  });
+  for (const line of holdoutShapeLines(shape)) out(line);
+  return shape.problems.length > 0 ? 1 : 0;
+}
+
 async function main(argv: readonly string[]): Promise<number> {
   const [first, ...rest] = argv;
+  if (first === "selftest" && rest.includes("--holdout")) return selftestHoldout(rest, say);
   if (first === "list") {
     const at = rest.indexOf("--requests");
     const requests = parseRequestSet(readFileSync(at >= 0 && rest[at + 1] ? path.resolve(rest[at + 1] as string) : DEFAULT_REQUESTS, "utf8"));
@@ -157,7 +192,7 @@ async function main(argv: readonly string[]): Promise<number> {
   }
   if (first === undefined || first === "--help" || first === "-h") {
     say(RUN_USAGE);
-    say("Other commands: report <run-id>, read <run-id> [--port N], selftest <run-id> [--requests <file>], check <run-id> [--requests <file>], list [--requests <file>], gate controls.");
+    say("Other commands: report <run-id>, read <run-id> [--port N], selftest <run-id> [--requests <file>], selftest --holdout <file> [--cases N], check <run-id> [--requests <file>], list [--requests <file>], gate controls.");
     return first === undefined ? 2 : 0;
   }
   const options = parseRunArgs(first === "run" ? rest : argv);

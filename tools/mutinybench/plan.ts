@@ -30,12 +30,18 @@ export function validFolderName(value: string): boolean {
     !/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(value);
 }
 
-/** Reads a request set (one JSON object per line). Says which line is wrong. */
+/** A line a request set skips: blank, or a comment (starts with `//`, which no JSON line can). */
+export function isSkippedLine(line: string): boolean {
+  const t = line.trim();
+  return t === "" || t.startsWith("//");
+}
+
+/** Reads a request set (one JSON object per line; blank lines and `//` comment lines are skipped). Says which line is wrong. */
 export function parseRequestSet(text: string): BenchRequest[] {
   const requests: BenchRequest[] = [];
   const seen = new Set<string>();
   text.split(/\r?\n/).forEach((line, i) => {
-    if (line.trim() === "") return;
+    if (isSkippedLine(line)) return;
     let row: unknown;
     try {
       row = JSON.parse(line);

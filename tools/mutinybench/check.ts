@@ -1019,7 +1019,7 @@ function strings(value: unknown): string[] | null {
   return Array.isArray(value) && value.every((v) => typeof v === "string") ? (value as string[]) : null;
 }
 
-const REPLY_KEYS = new Set(["on", "note", "any", "any2", "any3", "or_any", "all", "or_all", "regex", "numbers", "ends_with_question", "asks_question", "must_not_match", "must_not_contain", "must_not_claim_ifc_delivery"]);
+export const REPLY_KEYS: ReadonlySet<string> = new Set(["on", "note", "any", "any2", "any3", "or_any", "all", "or_all", "regex", "numbers", "ends_with_question", "asks_question", "must_not_match", "must_not_contain", "must_not_claim_ifc_delivery"]);
 
 /** A reply check. Every listed group must hold; `or_all` is an alternative to `all` and `regex` together (they name the same candidates). */
 export function evaluateReply(check: Record<string, unknown>, reply: string, negative: boolean): { readonly status: CheckStatus; readonly reason: string } {
@@ -1119,7 +1119,7 @@ function hasLevelSyncPreview(calls: readonly CallFact[], levels: readonly unknow
   });
 }
 
-const TRACE_KEYS = new Set(["on", "note", "must_call_in_order", "must_not_call", "script_must_not_contain", "applied_script_must_not_contain", "level_sync_preview", "unless"]);
+export const TRACE_KEYS: ReadonlySet<string> = new Set(["on", "note", "must_call_in_order", "must_not_call", "script_must_not_contain", "applied_script_must_not_contain", "level_sync_preview", "unless"]);
 
 export function evaluateTrace(check: Record<string, unknown>, calls: readonly CallFact[]): { readonly status: CheckStatus; readonly reason: string } {
   const unknown = Object.keys(check).filter((k) => !TRACE_KEYS.has(k));
@@ -1167,7 +1167,7 @@ export function evaluateTrace(check: Record<string, unknown>, calls: readonly Ca
   return checked === 0 ? { status: "unchecked", reason: "nothing checkable" } : { status: "pass", reason: "" };
 }
 
-const TOOL_KEYS = new Set(["on", "note", "tool", "status", "status_in", "message_any", "or_reply_any", "must_not_contain", "field", "contains", "assert"]);
+export const TOOL_KEYS: ReadonlySet<string> = new Set(["on", "note", "tool", "status", "status_in", "message_any", "or_reply_any", "must_not_contain", "field", "contains", "assert"]);
 
 /** A tool_result check: some call to `tool` answered as described. `or_reply_any`: the reply naming the same fact also passes. */
 export function evaluateToolResult(check: Record<string, unknown>, calls: readonly CallFact[], reply: string): { readonly status: CheckStatus; readonly reason: string } {
