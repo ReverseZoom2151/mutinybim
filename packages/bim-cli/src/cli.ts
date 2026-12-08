@@ -15,6 +15,7 @@ import { makeQuantityPackage, QuantityPackageError } from "./quantity-package";
 import { runProjectTemplate } from "./project-template";
 import { runIssueVariantsCommand } from "./issue-variants";
 import { runProjectIntake } from "./project-intake";
+import { CadastralRefusal, reviewCadastralFootprint } from "./cadastral-reference";
 
 /**
  * `mutiny`: work with a model file without the editor, for scripting, CI and
@@ -69,6 +70,8 @@ export const USAGE = `usage: mutiny <command> [options]   (add --json to any com
     --retained-dxf <file.dxf> --retained-dxf-id <id> --retained-pdf <file.pdf> --retained-pdf-id <id>
     --current-dxf <file.dxf> --current-dxf-id <id> --current-pdf <file.pdf> --current-pdf-id <id>
                                                 reopen exact originals and pinned PDF pages without editing or copying any file
+  review cadastral <file> <parcel.geojson | .wkt> --digest <sha512:hash> --crs <EPSG:code> [--compare <zone id>] [--level <id>]
+                                                place one pinned parcel footprint through the saved site frame, without adding it
   plot-receipt <author.pdf> --expect <review.json> [--out <receipt.json>]
   template help                                 preview a value-free reference template or scaffold a new workspace
   variants help                                prepare two restricted review PDFs from one retained snapshot
@@ -349,7 +352,44 @@ async function cmdSiteClashes(io: MutinyIo, p: Parsed, out: Out): Promise<number
   }
 }
 
+const CADASTRAL_USAGE = "mutiny review cadastral <file> <parcel.geojson | parcel.wkt> --digest <sha512:hash> --crs <EPSG:code> [--compare <zone id>] [--tolerance-mm n] [--level <level id>]";
+
+async function cmdReviewCadastral(io: MutinyIo, p: Parsed, out: Out): Promise<number> {
+  const [, file, parcel] = p.positional;
+  const options = new Set(["digest", "crs", "compare", "tolerance-mm", "level"]);
+  const digest = p.named.get("digest");
+  const crsCode = p.named.get("crs");
+  if (!file || !parcel || p.positional.length !== 3 || !digest || !crsCode || [...p.named.keys()].some((key) => !options.has(key))
+    || [...p.on].some((flag) => flag !== "json")) throw new UsageError(CADASTRAL_USAGE);
+  const tolerance = p.named.get("tolerance-mm");
+  const compareZoneId = p.named.get("compare");
+  const levelId = p.named.get("level");
+  const model = await readModel(io, file);
+  const bytes = await io.readFileIfExists(parcel);
+  if (!bytes) throw new Refusal(`There is no file ${parcel}.`);
+  try {
+    const review = await reviewCadastralFootprint(model, bytes, {
+      digest, crsCode, fileName: parcel,
+      ...(compareZoneId !== undefined ? { compareZoneId } : {}),
+      ...(tolerance !== undefined ? { toleranceMm: Number(tolerance) } : {}),
+      ...(levelId !== undefined ? { levelId } : {}),
+    });
+    out(review, [
+      `${parcel} (${review.source.crsCode}, ${review.source.digest}): one parcel of ${review.vertices} vertices, ${review.areaM2} m², ${review.perimeterM} m around, placed through the saved site frame of ${file} at revision ${model.revision}.`,
+      ...(review.comparison
+        ? [`Against zone ${review.comparison.zoneId}: at most ${review.comparison.maxDistanceMm} mm apart, ${review.comparison.class === "within_tolerance" ? "within" : "outside"} ${review.comparison.toleranceMm} mm.`]
+        : []),
+      review.promotion.note,
+    ].join("\n"));
+    return 0;
+  } catch (error) {
+    if (error instanceof CadastralRefusal) throw new Refusal(error.message);
+    throw error;
+  }
+}
+
 async function cmdReview(io: MutinyIo, p: Parsed, out: Out): Promise<number> {
+  if (p.positional[0] === "cadastral") return cmdReviewCadastral(io, p, out);
   const [kind, retained, current] = p.positional;
   if (kind !== "drawings" || !retained || !current || p.positional.length !== 3 || [...p.on].some((flag) => flag !== "json")) {
     throw new UsageError("Use mutiny review drawings <retained.model.json> <current.model.json> with both original file pairs and underlay ids.");
