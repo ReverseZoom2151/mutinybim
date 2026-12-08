@@ -333,7 +333,7 @@ export class SyncClient implements SyncAdapter {
 
   constructor(
     private readonly transport: Transport,
-    private readonly actor: Actor,
+    private actor: Actor,
     private readonly events: SyncClientEvents = {},
     private readonly heartbeatMs = 10_000,
     private readonly auth: SyncClientOptions = {},
@@ -510,7 +510,8 @@ export class SyncClient implements SyncAdapter {
   }
 
   checkHead(): void {
-    if (!this.confirmed) return;
+    // A reconnect keeps the old view until its welcome. Don't compare this socket's head with that old view.
+    if (!this.confirmed || this.helloAt !== null) return;
     this.headCheckBases.push(this.confirmed.revision);
     if (this.headCheckBases.length > 32) this.headCheckBases.shift();
     this.send({ type: "heartbeat", lastRevision: this.confirmed.revision, sentAt: Date.now() });
@@ -541,12 +542,23 @@ export class SyncClient implements SyncAdapter {
           this.events.onDenied?.(NO_SUCH_MODEL);
           return;
         }
+        const priorBranch = this.branchRef;
         this.branchRef = msg.branch ?? null;
+        const rebasedBranch =
+          priorBranch !== null &&
+          msg.branch !== undefined &&
+          priorBranch.modelId === msg.branch.modelId &&
+          priorBranch.baseRevision !== msg.branch.baseRevision;
+        if (msg.actor) {
+          this.actor = msg.actor;
+          this.pending = this.pending.map((req) => ({ ...req, actor: msg.actor! }));
+          for (const [k, req] of this.submitted) this.submitted.set(k, { ...req, actor: msg.actor });
+        }
         this.events.onWriteAccess?.(msg.canWrite);
         const heldRevision = this.confirmed?.revision;
         const welcomeRevision = msg.model.revision;
-        if (heldRevision !== undefined && welcomeRevision < heldRevision && welcomeRevision >= this.durableRevision) {
-          // Edits we were shown never became durable (the server stopped first). The fresh copy
+        if (rebasedBranch || (heldRevision !== undefined && welcomeRevision < heldRevision && welcomeRevision >= this.durableRevision)) {
+          // Edits we were shown never became durable (or the branch rebased onto a newer Main). The fresh copy
           // replaces them; our own unsaved edits are re-run on it, so send them from its revision.
           this.rebasePending(welcomeRevision);
         }
@@ -554,8 +566,8 @@ export class SyncClient implements SyncAdapter {
         this.serverProtocol = msg.protocol;
         this.markReceiptOnly(msg.canWrite);
         this.confirmed = sliceModel(withReadableSettings(msg.model), this.interest);
-        // A fresh copy: earlier changesets stay true unless the model went backwards.
-        this.history = this.history.filter((cs) => cs.revision <= msg.model.revision);
+        // A fresh copy: earlier changesets stay true unless the model went backwards or the branch rebased.
+        this.history = rebasedBranch ? [] : this.history.filter((cs) => cs.revision <= msg.model.revision);
         this.pendingArea = null;
         this.storageMessage = null;
         this.setStatus("live");
@@ -576,6 +588,7 @@ export class SyncClient implements SyncAdapter {
         if (this.helloAt !== null) this.meter?.recordJoin(now() - this.helloAt, this.welcomed);
         this.helloAt = null;
         this.welcomed = true;
+        if (rebasedBranch && msg.branch) this.events.onBranchState?.(msg.branch);
         this.emitView();
         this.emitSaveState();
         // An early clock sample, so remote-visibility numbers start with the session.
@@ -666,6 +679,8 @@ export class SyncClient implements SyncAdapter {
         }
         const outcome = msg.outcome;
         if (!outcome) return;
+        // On this host an in-memory commit and a saved snapshot are separate.
+        if (outcome.status === "committed" && peerHas(this.serverProtocol, PROTOCOL_FEATURES.savedSnapshotReceipts) && (msg.type !== "outcome" || !msg.savedSnapshot)) return;
         const recovering = this.receiptOnly.delete(msg.idempotencyKey);
         this.submitted.delete(msg.idempotencyKey);
         this.stopRetry(msg.idempotencyKey);
@@ -749,11 +764,13 @@ export class SyncClient implements SyncAdapter {
         return;
       case "branches":
       case "branch_saved":
+      case "branch_rebase_result":
       case "versions":
       case "version_saved":
       case "version_deleted":
       case "state_at_result":
       case "changed_between_result":
+      case "history_log_result":
       case "coverage_result":
       case "request_refused":
       case "merge_preview_result":
@@ -774,6 +791,7 @@ export class SyncClient implements SyncAdapter {
         clearTimeout(pending.timer);
         this.requests.delete(msg.requestId);
         if (msg.type === "branch_saved" && this.branchRef?.modelId === msg.branch.modelId) this.branchRef = msg.branch;
+        if (msg.type === "branch_rebase_result" && msg.status === "rebased" && this.branchRef?.modelId === msg.branch.modelId) this.branchRef = msg.branch;
         pending.resolve(msg);
         return;
       }
@@ -852,9 +870,9 @@ export class SyncClient implements SyncAdapter {
 
   saveState(): SaveState {
     const waiting = this.retrying.size > 0 || this.status === "degraded";
-    const nativeReceipts = peerHas(this.serverProtocol, PROTOCOL_FEATURES.saveReceipts);
-    const pending = nativeReceipts ? Math.max(this.pendingCount(), this.submitted.size) : this.pendingCount();
-    const offline = this.status === "offline" && pending > 0 && nativeReceipts;
+    const explicitReceipts = peerHas(this.serverProtocol, PROTOCOL_FEATURES.saveReceipts) || peerHas(this.serverProtocol, PROTOCOL_FEATURES.savedSnapshotReceipts);
+    const pending = explicitReceipts ? Math.max(this.pendingCount(), this.submitted.size) : this.pendingCount();
+    const offline = this.status === "offline" && pending > 0 && explicitReceipts;
     const message = offline ? "Connection lost. Your save is unconfirmed. Keep this tab open."
       : this.receiptOnly.size > 0 ? "Checking your earlier save. Keep this tab open." : waiting ? this.storageMessage : null;
     return { pending, retrying: this.retrying.size, message, ...(offline || this.receiptOnly.size ? { unconfirmed: true } : {}) };
@@ -952,7 +970,7 @@ export class SyncClient implements SyncAdapter {
 
   private settleCommitted(key: string, revision: number, rebased: boolean): void {
     const req = this.submitted.get(key);
-    if (!req || this.receiptOnly.has(key)) return;
+    if (!req || this.receiptOnly.has(key) || peerHas(this.serverProtocol, PROTOCOL_FEATURES.savedSnapshotReceipts)) return;
     this.submitted.delete(key);
     this.stopRetry(key);
     if (this.retrying.size === 0) this.storageMessage = null;
