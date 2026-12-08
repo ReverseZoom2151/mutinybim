@@ -1,5 +1,5 @@
 import { fromSI } from "@permitzip/bim-units";
-import { DEFAULT_SETTINGS, asElementId, asRevision } from "../types";
+import { DEFAULT_SETTINGS, MARK_MAX_LENGTH, asElementId, asRevision } from "../types";
 import { activeClassRegistry } from "../registry";
 import { withPackParameters } from "../fields/pack-parameters";
 import { MATERIAL_ID_KEY } from "../materials/contract";
@@ -52,6 +52,17 @@ const round = (n: number): number => Math.round(n * 10) / 10 + 0;
  * 300.05 read as 300.04999999999995 gives 300, and as 300.05000000000007 gives 300.1.
  */
 const steady = (n: number): number => (Math.sign(n) * Math.round(Math.round(Math.abs(n) * 1e6) / 1e5)) / 10 + 0;
+
+/**
+ * A product's tag (else its name) as the record's mark. One longer than the model keeps is shortened, and the
+ * import says so with the whole value, so nothing is cut without a word.
+ */
+function importedMark(ctx: ImportRuleContext, p: ImportProduct): string {
+  const source = p.tag?.trim() || p.name?.trim() || "";
+  if (source.length <= MARK_MAX_LENGTH) return source;
+  ctx.note(`A mark of ${source.length} characters is longer than the ${MARK_MAX_LENGTH} a mark keeps, so its first ${MARK_MAX_LENGTH} came in; check it against the file. The whole mark: "${source}"`);
+  return source.slice(0, MARK_MAX_LENGTH);
+}
 
 function base(ctx: ImportRuleContext, p: ImportProduct, level: Level, suffix?: string) {
   const values = ctx.values(p);
@@ -357,7 +368,7 @@ const opening: ImportRuleDef = {
       ...base(ctx, p, level),
       kind: "opening",
       openingType,
-      mark: (p.tag?.trim() || p.name?.trim() || "").slice(0, 40),
+      mark: importedMark(ctx, p),
       hostId: host.id,
       offset: round(offset),
       width: round(width),
@@ -1366,7 +1377,7 @@ const part: ImportRuleDef = {
       position: roundPlan(seat.origin),
       offsetMm: round(seat.origin.z - level.elevationMm),
       rotationDeg: seat.rotationDeg,
-      mark: (p.tag?.trim() || p.name?.trim() || "").slice(0, 40),
+      mark: importedMark(ctx, p),
       values: { ...ctx.values(p), ...instanceValues(p, type.definition.instanceParams) },
     };
     return { ok: true, records: [record] };
