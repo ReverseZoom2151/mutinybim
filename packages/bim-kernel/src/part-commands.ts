@@ -49,7 +49,7 @@ import { serviceLinkName, translateThroughNetworks } from "./connections/model";
 import { catalogEntryName } from "./catalog/model";
 import { adoptPartStarterConnectionType } from "./load-points/adopt-starter";
 import { isKernelElementKind } from "./registry/element-kinds";
-import { MAX_CURB_MM, PARTS_WALL_FACE_HOST_FEATURE, partHostSchema, partsHostedOn, resolveMovedWallFacePart, wallFaceFrame } from "./spatial";
+import { MAX_CURB_MM, PARTS_WALL_FACE_HOST_FEATURE, partHostSchema, partOnPartFrame, partsHostedOn, resolveMovedWallFacePart, wallFaceFrame } from "./spatial";
 import { peerReads } from "./elements/feature";
 import { documentIndex } from "./commands/views";
 import { fieldText } from "./fields/resolver";
@@ -371,7 +371,18 @@ function placePart(model: ModelState, command: Extract<PartCommand, { type: "pla
     position = frame.position;
     rotationDeg = frame.rotationDeg;
   }
-  const offsetMm = placedHeight(reader, level, position, command.offsetMm, command.planeId);
+  let mountedOffsetMm: number | undefined;
+  if (command.host?.kind === "part") {
+    // Mounted on another part: where it stands comes from that part and the host's offset in its frame.
+    const carrier = reader.find(asElementId(command.host.elementId));
+    if (carrier?.kind !== "part" || carrier.planned !== undefined) refuse("element_not_found", `There is no placed part ${command.host.elementId} to mount ${command.mark || "the part"} on`, [partId]);
+    if (command.planeId !== undefined) refuse("invalid_value", `${command.mark || "The part"} can be on a mounting plane or on another part, not both`, [partId]);
+    const frame = partOnPartFrame(reader.model, carrier, command.host, level.id);
+    position = frame.position;
+    rotationDeg = frame.rotationDeg;
+    mountedOffsetMm = frame.offsetMm;
+  }
+  const offsetMm = mountedOffsetMm ?? placedHeight(reader, level, position, command.offsetMm, command.planeId);
   const intakes = intakeChoices(type, command.intakes ?? {}, partId);
   const part: PartInstance = {
     id: partId,
@@ -1027,7 +1038,17 @@ function placePlannedPart(model: ModelState, command: Extract<PartCommand, { typ
     position = frame.position;
     rotationDeg = frame.rotationDeg;
   }
-  const offsetMm = placedHeight(reader, level, position, command.offsetMm, command.planeId);
+  let mountedOffsetMm: number | undefined;
+  if (command.host?.kind === "part") {
+    const carrier = reader.find(asElementId(command.host.elementId));
+    if (carrier?.kind !== "part" || carrier.planned !== undefined) refuse("element_not_found", `There is no placed part ${command.host.elementId} to mount ${part.mark || "the part"} on`, [part.id]);
+    if (command.planeId !== undefined) refuse("invalid_value", `${part.mark || "The part"} can be on a mounting plane or on another part, not both`, [part.id]);
+    const frame = partOnPartFrame(reader.model, carrier, command.host, level.id);
+    position = frame.position;
+    rotationDeg = frame.rotationDeg;
+    mountedOffsetMm = frame.offsetMm;
+  }
+  const offsetMm = mountedOffsetMm ?? placedHeight(reader, level, position, command.offsetMm, command.planeId);
   if (command.host?.kind === "slab" && reader.find(asElementId(command.host.elementId))?.kind !== "slab") refuse("element_not_found", `There is no slab ${command.host.elementId} to stand ${part.mark || "the part"} on`, [part.id]);
   // Everything that points at it (circuits, served-from links, schedules) keeps working: same id, same links.
   const { planned: _planned, host: _host, planeId: _plane, curbMm: _curb, ...kept } = part;

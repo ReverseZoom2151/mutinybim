@@ -7,7 +7,11 @@ import { carryConnectedRuns, RunPropagator } from "../routing/propagate";
 import {
   lineHostTopMm,
   PARTS_LINE_HOST_FEATURE,
+  PARTS_PART_HOST_FEATURE,
   PARTS_WALL_FACE_HOST_FEATURE,
+  partOnPartFrame,
+  partOnPartRef,
+  partsHostedOnParts,
   partsHostedOnWalls,
   resolveMovedWallFacePart,
   wallFaceFrame,
@@ -274,10 +278,76 @@ function checkLongText(base: Readonly<Record<string, BimElement>>, working: Read
   }
 }
 
+/**
+ * A part mounted on another part: the host must be a placed part, not the
+ * part itself and not itself mounted on a part (one level of mounting), and
+ * the host is written only when peers advertise `parts:part_host`.
+ */
+function checkPartHosts(base: ModelState, working: Readonly<Record<string, BimElement>>, touchedIds: readonly ElementId[]): void {
+  if (decidingUndo()) return;
+  for (const id of touchedIds) {
+    const next = working[id];
+    if (next?.kind !== "part" || next.host?.kind !== "part") continue;
+    const name = next.mark || "The part";
+    const carrier = working[next.host.elementId];
+    if (carrier?.kind !== "part" || carrier.planned !== undefined) refuse("element_not_found", `${name} can't mount on ${next.host.elementId}: it isn't a placed part in this model`, [id]);
+    if (carrier.id === next.id) refuse("invalid_value", `${name} can't be mounted on itself`, [id]);
+    if (carrier.host?.kind === "part") refuse("invalid_value", `${name} can't mount on ${carrier.mark || carrier.id}: that part is itself mounted on ${carrier.host.elementId}. Mount it on ${carrier.host.elementId} instead`, [id, carrier.id]);
+    const prior = base.elements[id];
+    if (prior?.kind === "part" && prior.host?.kind === "part" && prior.host.elementId === next.host.elementId) continue;
+    if (!peerReads(PARTS_PART_HOST_FEATURE)) refuse("invalid_value", `${name} can't be saved mounted on another part yet: the model server this model is open on is an older version. Try again once the server is updated`, [id]);
+  }
+}
+
+/**
+ * Parts mounted on parts: when a host part moves, turns, rises or changes
+ * level, every part on it follows in the same edit (its runs carried along);
+ * when a mounted part is moved on its own, it stays mounted where it now is.
+ */
+function followPartHosts(base: ModelState, working: Record<string, BimElement>, touchedIds: ElementId[]): void {
+  if (decidingUndo()) return;
+  const moved = new Set<string>();
+  for (const id of touchedIds) {
+    const next = working[id];
+    if (next?.kind !== "part") continue;
+    const prev = base.elements[id];
+    if (prev?.kind !== "part" || prev.position.x !== next.position.x || prev.position.y !== next.position.y || prev.rotationDeg !== next.rotationDeg || prev.offsetMm !== next.offsetMm || prev.levelId !== next.levelId) moved.add(id);
+  }
+  if (moved.size === 0) return;
+  const model: ModelState = { ...base, elements: working };
+  const alreadyTouched = new Set<string>(touchedIds);
+  const hookTouched = new Set<ElementId>(touchedIds);
+  let runs: RunPropagator | null = null;
+  for (const id of moved) {
+    const guest = working[id];
+    if (guest?.kind !== "part" || guest.host?.kind !== "part" || moved.has(guest.host.elementId)) continue;
+    // Moved on its own: it stays on its host, mounted where it now is.
+    const carrier = working[guest.host.elementId];
+    if (carrier?.kind === "part") working[guest.id] = { ...guest, host: partOnPartRef(model, carrier, guest) };
+  }
+  for (const guest of partsHostedOnParts(base.elements, working, moved, touchedIds)) {
+    if (guest.host?.kind !== "part") continue;
+    const carrier = working[guest.host.elementId];
+    if (carrier?.kind !== "part") continue;
+    const frame = partOnPartFrame(model, carrier, guest.host, guest.levelId);
+    if (guest.position.x === frame.position.x && guest.position.y === frame.position.y && guest.rotationDeg === frame.rotationDeg && guest.offsetMm === frame.offsetMm) continue;
+    if (guest.links && Object.keys(guest.links).length > 0) {
+      if (frame.rotationDeg !== guest.rotationDeg) refuse("anchored_would_move", `${guest.mark || guest.id} has runs connected to it; disconnect them before turning ${carrier.mark || carrier.id}, the part it is mounted on`, [guest.id, carrier.id]);
+      if (!runs) runs = new RunPropagator(new TrackedReader(base), working, hookTouched, new Set([...alreadyTouched, guest.id]));
+      carryConnectedRuns(runs, guest, { x: round(frame.position.x - guest.position.x), y: round(frame.position.y - guest.position.y), z: round(frame.offsetMm - guest.offsetMm) });
+    }
+    working[guest.id] = { ...guest, position: frame.position, rotationDeg: frame.rotationDeg, offsetMm: frame.offsetMm };
+    hookTouched.add(guest.id);
+  }
+  for (const id of hookTouched) if (!alreadyTouched.has(id)) touchedIds.push(id);
+}
+
 registerEditHook("part-unit-codes", (base, working, touchedIds) => {
   checkUnits(base.elements, working, touchedIds);
   checkLongText(base.elements, working, touchedIds);
   checkLineHosts(base, working, touchedIds);
   checkWallFaceHosts(base, working, touchedIds);
   followWallFaceHosts(base, working, touchedIds);
+  checkPartHosts(base, working, touchedIds);
+  followPartHosts(base, working, touchedIds);
 });

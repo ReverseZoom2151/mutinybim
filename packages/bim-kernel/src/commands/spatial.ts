@@ -7,7 +7,7 @@ import { draftElements } from "../store";
 import { instanceValueIssues, partTypeIssues, type PartTypeDefinition } from "../parts";
 import { PARTS_POSITION_VALUES_FEATURE, clearanceOverrideIssues, clearanceOverrideSchema, clearanceZoneSchema, type ClearanceOverride } from "../part-model/clearance";
 import { peerReads } from "../elements/feature";
-import { MAX_CURB_MM, hostName, hostTopMm, partHostSchema, wallFaceFrame } from "../spatial";
+import { MAX_CURB_MM, hostName, hostTopMm, partHostSchema, partOnPartFrame, wallFaceFrame } from "../spatial";
 import { finish, guard, refuse, type AuthoredWrite, type ExecuteResult } from "../command-core";
 import { RunPropagator, carryConnectedRuns } from "../routing/propagate";
 import { partLabelOf } from "../routing/validate";
@@ -127,6 +127,16 @@ function setPartHost(model: ModelState, command: Extract<SpatialCommand, { type:
         }
         position = frame.position;
         rotationDeg = frame.rotationDeg;
+      } else if (host.kind === "part") {
+        const carrier = reader.find(asElementId(host.elementId));
+        if (carrier?.kind !== "part" || carrier.planned !== undefined) refuse("element_not_found", `There is no placed part ${host.elementId} to mount ${partName(part)} on`, [part.id]);
+        const frame = partOnPartFrame(model, carrier, host, part.levelId);
+        if (frame.rotationDeg !== part.rotationDeg && part.links && Object.keys(part.links).length > 0) {
+          refuse("anchored_would_move", `${partName(part)} has runs connected to it; disconnect them before turning it onto ${carrier.mark || carrier.id}`, [part.id, carrier.id]);
+        }
+        position = frame.position;
+        rotationDeg = frame.rotationDeg;
+        offsetMm = frame.offsetMm;
       } else {
         const top = hostTopMm(model, host);
         if (top === null) refuse("element_not_found", `${hostName(model, host)} isn't there to stand on`, [part.id]);
