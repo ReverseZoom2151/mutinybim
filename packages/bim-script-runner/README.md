@@ -21,6 +21,13 @@ Three ways to run them:
 `@permitzip/bim-script`. The container runner's tests run the kit's
 conformance suite (`runRunnerConformance`) against it.
 
+`LocalScriptRunner` builds its two files once, into a folder of its own in
+the temporary folder (`mutinybim-script-runner-XXXXXX`). The folder is removed
+when the process exits, or earlier with `runner.dispose()`. A folder more than
+a day old, left by a process that was killed, is removed by the next runner
+built on that computer. A folder you give it as `outDir` is never removed.
+The container runner removes each run's request folder when the run ends.
+
 ## The sealed container
 
 ### Build the image

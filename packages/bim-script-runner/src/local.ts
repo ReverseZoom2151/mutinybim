@@ -1,4 +1,5 @@
-import { mkdtempSync, realpathSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { RUNNER_CONTRACT, type RunnerLimits, type ScriptRunRequest, type ScriptRunResult, type ScriptRunner } from "@permitzip/bim-script";
@@ -37,10 +38,74 @@ export type LocalRunnerAvailability = { readonly ok: true } | { readonly ok: fal
 /** Node 22 or later: the permission model the child is started with. */
 const MIN_NODE_MAJOR = 22;
 
+/** The folder a runner builds its files into when it isn't given one: `<temp>/mutinybim-script-runner-XXXXXX/lib`. */
+const FOLDER_PREFIX = "mutinybim-script-runner-";
+/** A runner folder older than this was left by a process that ended without removing it (killed, or the computer turned off). */
+const STALE_AFTER_MS = 24 * 60 * 60 * 1000;
+/** On Windows a file a script process had open can stay locked a moment after it ends: removal retries briefly. */
+const REMOVE = { recursive: true, force: true, maxRetries: 5, retryDelay: 100 } as const;
+
+/** The folders this process's runners built into, removed when it exits. */
+const BUILT_FOLDERS = new Set<string>();
+let removesOnExit = false;
+let sweptStale = false;
+
+function removeFolder(folder: string): void {
+  try {
+    rmSync(folder, REMOVE);
+  } catch (err) {
+    console.error("[script-runner] a runner folder couldn't be removed", { folder, err });
+  }
+}
+
+function track(folder: string): void {
+  BUILT_FOLDERS.add(folder);
+  if (removesOnExit) return;
+  removesOnExit = true;
+  // One listener for every runner in the process. An uncaught error and process.exit() end through it too; a killed process doesn't, and the sweep covers that.
+  process.once("exit", () => {
+    for (const built of BUILT_FOLDERS) removeFolder(built);
+    BUILT_FOLDERS.clear();
+  });
+}
+
+/**
+ * Once per process, in the background: removes the runner folders in the
+ * temporary folder that are more than a day old, left by processes that were
+ * killed before they could remove their own. A runner still running whose
+ * files are gone builds them again (`LocalScriptRunner.run`).
+ */
+function sweepStale(base: string): void {
+  if (sweptStale) return;
+  sweptStale = true;
+  const cutoff = Date.now() - STALE_AFTER_MS;
+  let names: string[];
+  try {
+    names = readdirSync(base).filter((name) => name.startsWith(FOLDER_PREFIX));
+  } catch (err) {
+    console.error("[script-runner] the temporary folder couldn't be read for old runner folders", { base, err });
+    return;
+  }
+  void (async () => {
+    for (const name of names) {
+      const folder = join(base, name);
+      try {
+        const info = statSync(folder);
+        if (!info.isDirectory() || info.mtimeMs > cutoff || BUILT_FOLDERS.has(realpathSync(folder))) continue;
+        await rm(folder, REMOVE);
+      } catch (err) {
+        console.error("[script-runner] an old runner folder couldn't be removed", { folder, err });
+      }
+    }
+  })();
+}
+
 export class LocalScriptRunner implements ScriptRunner {
   readonly id = "local-process";
   readonly limits: RunnerLimits;
   private built: Promise<{ readonly runner: string; readonly child: string }> | null = null;
+  /** The temporary folder this runner made for its files (never an `outDir` it was given), or null. */
+  private folder: string | null = null;
 
   constructor(private readonly options: LocalScriptRunnerOptions) {
     this.limits = options.limits ?? RUNNER_CONTRACT;
@@ -60,7 +125,15 @@ export class LocalScriptRunner implements ScriptRunner {
 
   private files(): Promise<{ readonly runner: string; readonly child: string }> {
     if (!this.built) {
-      const out = this.options.outDir ?? join(realpathSync(mkdtempSync(join(tmpdir(), "mutinybim-script-runner-"))), "lib");
+      let out = this.options.outDir;
+      if (out === undefined) {
+        const base = tmpdir();
+        sweepStale(base);
+        const folder = realpathSync(mkdtempSync(join(base, FOLDER_PREFIX)));
+        this.folder = folder;
+        track(folder);
+        out = join(folder, "lib");
+      }
       const { tsconfig, optInAddOns } = this.options;
       this.built = buildScriptRunner(out, this.options.repoRoot, { ...(tsconfig === undefined ? {} : { tsconfig }), ...(optInAddOns === undefined ? {} : { optInAddOns }) }).catch((err: unknown) => {
         this.built = null;
@@ -70,12 +143,32 @@ export class LocalScriptRunner implements ScriptRunner {
     return this.built;
   }
 
+  /**
+   * Removes the temporary folder this runner built its files into (never an
+   * `outDir` it was given). The folder goes when the process exits anyway;
+   * a host that makes many runners calls this when it is done with one. A
+   * later run builds the files again.
+   */
+  dispose(): void {
+    const folder = this.folder;
+    this.folder = null;
+    this.built = null;
+    if (!folder) return;
+    BUILT_FOLDERS.delete(folder);
+    removeFolder(folder);
+  }
+
   async run(request: ScriptRunRequest): Promise<ScriptRunResult> {
     const started = performance.now();
     const ms = () => Math.round(performance.now() - started);
     let childFile: string;
     try {
       childFile = (await this.files()).child;
+      if (!existsSync(childFile)) {
+        // Removed from under a long-running process (a temporary-folder cleaner, or another process's sweep): build again.
+        this.dispose();
+        childFile = (await this.files()).child;
+      }
     } catch (err) {
       console.error("[script-runner] the local runner couldn't be built", err);
       return { ok: false, code: "runner_error", message: `the local script runner couldn't be built (${err instanceof Error ? err.message : String(err)})`, ms: ms() };
