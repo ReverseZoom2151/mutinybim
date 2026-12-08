@@ -11,6 +11,7 @@
  *   npm run mutinybench -- list [--requests <file.jsonl>]     the requests
  *   npm run mutinybench -- gate controls [--only <id,id>]     every known-wrong control must fail every request it targets
  *   npm run mutinybench -- scan <path...>                     files that hold the request set's canary GUID
+ *   npm run mutinybench -- paraphrase <run-a> <run-b>         scores of reworded requests side by side
  *
  * See README.md here.
  */
@@ -19,6 +20,7 @@ import path from "node:path";
 import { ECHO_REPLY } from "./agents/builtin";
 import { CANARY_GUID, scanForCanary } from "./canary";
 import { GATE_USAGE, gateControls } from "./gate";
+import { paraphraseCommand } from "./paraphrase";
 import { checkReport, checkRunFolder, passKOf } from "./check-run";
 import { RUN_USAGE, parseRequestSet, parseRunArgs, validFolderName, type BenchRequest } from "./plan";
 import { attributionLine, readerData, serveReader, writeReader } from "./reader";
@@ -82,6 +84,7 @@ async function main(argv: readonly string[]): Promise<number> {
     for (const r of requests) say(`${r.id}\t${r.task}\t${r.model}${r.setup_script ? "+setup" : ""}\t${r.reference_script ? "ref" : "-"}\t${r.request.replace(/\s+/g, " ").slice(0, 100)}`);
     return 0;
   }
+  if (first === "paraphrase") return paraphraseCommand(rest, { out: path.resolve(DEFAULT_OUT), rewordings: path.join(REPO_ROOT, "tools", "mutinybench", "requests", "rewordings.json") }, say);
   if (first === "scan") {
     if (rest.length === 0) {
       say("Name the files or folders to look in: npm run mutinybench -- scan <path...>");
@@ -169,7 +172,7 @@ async function main(argv: readonly string[]): Promise<number> {
   }
   if (first === undefined || first === "--help" || first === "-h") {
     say(RUN_USAGE);
-    say("Other commands: report <run-id>, read <run-id> [--port N], selftest <run-id> [--requests <file>], check <run-id> [--requests <file>], list [--requests <file>], scan <path...>, gate controls.");
+    say("Other commands: report <run-id>, read <run-id> [--port N], selftest <run-id> [--requests <file>], check <run-id> [--requests <file>], list [--requests <file>], scan <path...>, gate controls, paraphrase <run-a> <run-b> [--requests <file>].");
     return first === undefined ? 2 : 0;
   }
   const options = parseRunArgs(first === "run" ? rest : argv);

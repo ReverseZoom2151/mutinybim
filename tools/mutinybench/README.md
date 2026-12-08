@@ -47,6 +47,7 @@ npm run mutinybench -- --agent reference --only RJ-01,ED-03 # two requests, thei
 npm run mutinybench -- --agent echo --task question         # one task
 npm run mutinybench -- list                                 # the requests
 npm run mutinybench -- scan packages docs llms.txt          # files that hold the request set's canary
+npm run mutinybench -- paraphrase <run-a> <run-b>           # reworded requests scored side by side
 ```
 
 | Option | |
@@ -442,6 +443,33 @@ is the 100-request v2 draft with its 58 reference scripts
 across the four small examples and the flagship showcase. `list --requests
 <file>` lists another set.
 
+## Paraphrase comparison
+
+The same ask in other words should score the same. The set's history
+already rewords part of it: from v2 to v3, AR-01 and CK-02 pinned their
+measurements and FR-13 was reframed (CK-10 kept its id for another request).
+`requests/rewordings.json` lists them, with whether each is the same ask.
+
+```
+npm run mutinybench -- paraphrase <run-a> <run-b> [--requests <file.jsonl>] [--all] [--out <dir>] [--rewordings <file.json>]
+```
+
+pairs the two run folders' requests by id (or by a listed `other_id`, for a
+paraphrase kept under its own id), and prints each reworded pair's passes
+out of k on each side, then the totals for the reworded pairs and for the
+pairs whose text didn't change: the noise floor, what moves between two runs
+of the very same words. Runs are counted as pass^k counts them: a faulted run
+or one with nothing checkable is left out, and a pass with a required check
+unchecked is shown as `incomplete`, not a pass. Only pairs with counted runs
+on both sides enter the totals. `--requests` scores both runs with the same
+checks, so only the wording differs; `--all` lists the same-text pairs too. A
+run id is looked for under `--out`, or give a run folder's path. It writes
+nothing.
+
+With this few reworded pairs a difference is a lead to read in the traces,
+not a measurement. A real comparison needs a real agent on both versions,
+with `--reps`.
+
 ## Known-wrong controls
 
 `noop` proves that doing nothing fails. The controls prove the checks also
@@ -571,6 +599,7 @@ should carry its own canary, not this one.
 | `reps.ts` | Passes out of k, pass^k and the manifest's record per repetition. |
 | `controls.ts`, `gate.ts` | The known-wrong controls and `gate controls`. |
 | `canary.ts` | The canary GUID and `scan`. |
+| `paraphrase.ts` | The paraphrase comparison. |
 | `agents/` | The built-in agents and the stdio bridge. |
 
 Type check: `npx tsc -p tools/mutinybench`. Tests: `npx jest tools/mutinybench`.
