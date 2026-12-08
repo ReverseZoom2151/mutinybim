@@ -989,7 +989,24 @@ function kitByNamespace(): string[] {
     groups.set(ns, [...(groups.get(ns) ?? []), dot < 0 ? e.name : e.name.slice(dot + 1)]);
   }
   // Comma-only joins: the index has a size budget, and every kit name is listed here.
-  return [...groups.entries()].map(([ns, names]) => (ns ? `${ns}: ${names.join(",")}` : names.join(",")));
+  return [...groups.entries()].map(([ns, names]) => (ns ? `${ns}: ${braceSubNames(names).join(",")}` : names.join(",")));
+}
+
+/** "decisions.why,decisions.record" -> "decisions.{why,record}", at the first name's place: the same names in fewer characters. */
+function braceSubNames(names: readonly string[]): string[] {
+  const subs = new Map<string, string[]>();
+  for (const name of names) {
+    const dot = name.indexOf(".");
+    if (dot > 0) subs.set(name.slice(0, dot), [...(subs.get(name.slice(0, dot)) ?? []), name.slice(dot + 1)]);
+  }
+  const out: string[] = [];
+  for (const name of names) {
+    const dot = name.indexOf(".");
+    const tails = dot > 0 ? subs.get(name.slice(0, dot)) ?? [] : [];
+    if (tails.length < 2) out.push(name);
+    else if (tails[0] === name.slice(dot + 1)) out.push(`${name.slice(0, dot)}.{${tails.join(",")}}`);
+  }
+  return out;
 }
 
 const KEPT_HOURS = Math.round(KEPT_SCRIPT_KEEP_MS / 3_600_000);
