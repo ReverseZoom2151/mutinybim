@@ -62,19 +62,6 @@ describe("examples: every showcase script runs through the core tools", () => {
     }) }]);
   }, 120_000);
 
-  it("drawing-revision-compare: names the DXF change its reissued PDF sheet does not show", async () => {
-    const result = await run("drawing-revision-compare");
-    expect(ofKind(result.model, "drawing_underlay").filter((u) => !field<boolean>(u, "hidden")).map((u) => field<{ name: string }>(u, "source")?.name)).toEqual(["A-101 rev B.dxf"]);
-    expect(result.report).toEqual([
-      { label: "DXF revision A to B", value: expect.objectContaining({ unchangedCount: 4, addedCount: 1, removedCount: 0 }) },
-      { label: "DXF and PDF agree?", value: expect.objectContaining({
-        agreed: 0,
-        cadOnly: [expect.objectContaining({ kind: "added", a: { x: 5000, y: 0, z: 0 }, b: { x: 5000, y: 3200, z: 0 } })],
-        sheetOnly: [],
-      }) },
-    ]);
-  }, 120_000);
-
   it("inverse trig part formulas resolve both atan2 quadrants and known values on the model", async () => {
     const result = await run("inverse-trig-part-formulas");
     expect(result.report).toEqual([{

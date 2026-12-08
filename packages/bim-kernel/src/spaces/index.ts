@@ -2,7 +2,6 @@ export * from "./types";
 export * from "./space-geometry";
 export * from "./underlay-plane";
 export * from "./underlay-alignment";
-export * from "./underlay-revision-compare";
 export * from "./underlay-revision";
 export * from "./analytical-boundaries";
 export * from "./reference-measurement";

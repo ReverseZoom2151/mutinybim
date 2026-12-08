@@ -80,8 +80,6 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`documents.linkCad`](#documentslinkcad): Links scaled CAD (DWG/DXF) or vector PDF to a level, reference plane, section/elevation or explicit 3D plane.
 - [`documents.editUnderlay`](#documentseditunderlay): Updates a linked CAD or vector PDF underlay's 3D host plane, view-only binding, display order (`background`/`foreground`), color mode (`preserve`/`halftone`/`monochrome`), hidden layers, visibility, opacity, lock, offset, or rotation.
 - [`documents.checkUnderlayAlignment`](#documentscheckunderlayalignment): Verifies whether native 3D modeled elements (walls, columns, beams, slabs, equipment, duct/pipe runs) align with a linked CAD or vector PDF underlay in its 3D plane (floor plan, reference plane, or section/elevation).
-- [`documents.compareUnderlayRevisions`](#documentscompareunderlayrevisions): Compares an earlier and a later revision of one linked CAD or vector PDF underlay line by line in model space.
-- [`documents.compareDrawingPairRevisions`](#documentscomparedrawingpairrevisions): Compares two revisions of a drawing that comes as a CAD file and its matching PDF sheet.
 - [`documents.compareUnderlayLinework`](#documentscompareunderlaylinework): Compares stored segments from two placed vector underlays on the same plane.
 - [`documents.reviewUnderlayOpeningImpacts`](#documentsreviewunderlayopeningimpacts): Check named saved wall openings on the level shared by two saved CAD or vector PDF underlays.
 - [`documents.reviewUnderlayControls`](#documentsreviewunderlaycontrols): Check stored endpoints on a level-hosted CAD or vector PDF underlay against saved site benchmarks.
@@ -2392,81 +2390,15 @@ export default defineScript({
 
 </details>
 
-## documents.compareUnderlayRevisions
-
-Compares an earlier and a later revision of one linked CAD or vector PDF underlay line by line in model space. Lists lines added, removed, or moved to another layer, with counts, changed layers and a box around the changes. Read-only; hidden underlays and layers are compared too.
-
-```ts
-compareUnderlayRevisions(ctx: ScriptContext, before: string, after: string, opts?: DrawingRevisionCompareOptions): UnderlayRevisionComparison
-```
-
-Topics: underlay, revision, compare, diff, what changed, cad, dwg, dxf, pdf, reissue
-
-<details><summary>Example script</summary>
-
-```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, branches } from "@permitzip/bim-script";
-export default defineScript({
-  kind: "layout",
-  reads: { levels: true },
-  parameters: {},
-  run(ctx) {
-    const lv = building.level(ctx, { id: "L1", name: "Level 1", elevation: units.ft(0) });
-    const room = [{ x1: 0, y1: 0, x2: 6000, y2: 0, layer: "A-WALL" }, { x1: 6000, y1: 0, x2: 6000, y2: 4000, layer: "A-WALL" }];
-    const a = documents.linkCad(ctx, { name: "A-101 rev A.dxf", format: "dxf", host: { kind: "level", level: lv }, cadUnit: "mm", vectors: { unit: "mm", layers: [{ name: "A-WALL" }], segments: room } });
-    const b = documents.linkCad(ctx, { name: "A-101 rev B.dxf", format: "dxf", host: { kind: "level", level: lv }, cadUnit: "mm", vectors: { unit: "mm", layers: [{ name: "A-WALL" }], segments: [...room, { x1: 3000, y1: 0, x2: 3000, y2: 2500, layer: "A-WALL" }] } });
-    ctx.report("Revision B", documents.compareUnderlayRevisions(ctx, a, b));
-  },
-});
-```
-
-</details>
-
-## documents.compareDrawingPairRevisions
-
-Compares two revisions of a drawing that comes as a CAD file and its matching PDF sheet. Compares each format with its own earlier revision, then lists CAD changes the sheet does not show (`cadOnly`) and sheet changes the CAD file does not have (`sheetOnly`): either usually means one file of the pair was not reissued. Read-only.
-
-```ts
-compareDrawingPairRevisions(ctx: ScriptContext, pair: { before: { cad: string; pdf: string }; after: { cad: string; pdf: string } }, opts?: DrawingRevisionCompareOptions & { pairTolerance?: Measure }): DrawingPairRevisionComparison
-```
-
-Topics: underlay, revision, compare, diff, drawing pair, dxf and pdf, sheet, reissue, cad, pdf, coordination
-
-<details><summary>Example script</summary>
-
-```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, branches } from "@permitzip/bim-script";
-export default defineScript({
-  kind: "layout",
-  reads: { levels: true },
-  parameters: {},
-  run(ctx) {
-    const lv = building.level(ctx, { id: "L1", name: "Level 1", elevation: units.ft(0) });
-    const host = { kind: "level" as const, level: lv };
-    const wall = { x1: 0, y1: 0, x2: 6000, y2: 0, layer: "A-WALL" };
-    const partition = { x1: 3000, y1: 0, x2: 3000, y2: 2500, layer: "A-WALL" };
-    const onSheet = (s: typeof wall) => ({ x1: s.x1 / 100 / 25.4 * 72, y1: s.y1 / 100 / 25.4 * 72, x2: s.x2 / 100 / 25.4 * 72, y2: s.y2 / 100 / 25.4 * 72, layer: "PDF" });
-    const cadA = documents.linkCad(ctx, { name: "A-101 rev A.dxf", format: "dxf", host, cadUnit: "mm", vectors: { unit: "mm", layers: [{ name: "A-WALL" }], segments: [wall] } });
-    const pdfA = documents.linkCad(ctx, { name: "A-101 rev A.pdf", format: "pdf", page: 1, host, paperScale: "1:100", vectors: { layers: [{ name: "PDF" }], segments: [onSheet(wall)] } });
-    const cadB = documents.linkCad(ctx, { name: "A-101 rev B.dxf", format: "dxf", host, cadUnit: "mm", vectors: { unit: "mm", layers: [{ name: "A-WALL" }], segments: [wall, partition] } });
-    const pdfB = documents.linkCad(ctx, { name: "A-101 rev B.pdf", format: "pdf", page: 1, host, paperScale: "1:100", vectors: { layers: [{ name: "PDF" }], segments: [onSheet(wall)] } });
-    const pair = documents.compareDrawingPairRevisions(ctx, { before: { cad: cadA, pdf: pdfA }, after: { cad: cadB, pdf: pdfB } });
-    ctx.report("Rev B pair", { summary: pair.summary, cadOnly: pair.cadOnly });
-  },
-});
-```
-
-</details>
-
 ## documents.compareUnderlayLinework
 
-Compares stored segments from two placed vector underlays on the same plane. Grouping uses a millimetre grid. A moved segment is one removal and one addition. Not a source-file, entity, annotation, or external reference check.
+Compares stored segments from two placed vector underlays on the same plane. Grouping uses a millimetre grid. A moved segment is one removal and one addition. Not a source-file, entity, annotation, or external reference check. With `sheets` (the PDF sheets of the two CAD revisions) it also cross-checks the CAD file against its sheet: `sheetCheck.cadOnly` lists CAD changes the sheet does not show, `sheetCheck.sheetOnly` the reverse; either usually means one file of the pair was not reissued.
 
 ```ts
-compareUnderlayLinework(ctx: ScriptContext, beforeId: string, afterId: string, opts: { readonly grid: Measure; readonly limit?: number }): UnderlayLineworkComparison
+compareUnderlayLinework(ctx: ScriptContext, beforeId: string, afterId: string, opts: { readonly grid: Measure; readonly limit?: number; readonly sheets?: { readonly before: string; readonly after: string }; readonly pairTolerance?: Measure }): UnderlayLineworkComparison & { readonly sheetCheck?: UnderlayPairCrossCheck }
 ```
 
-Topics: underlay, cad, revision compare, drawing changes, linework
+Topics: underlay, cad, revision compare, drawing changes, linework, drawing pair, dxf and pdf, reissue
 
 <details><summary>Example script</summary>
 
@@ -2479,10 +2411,18 @@ export default defineScript({
   run(ctx) {
     const level = building.level(ctx, { id: "L1", name: "Level 1", elevation: units.mm(0) });
     const host = { kind: "level", level } as const;
-    const layer = { name: "A-OPENING" };
-    const before = documents.linkCad(ctx, { name: "Plan R1.dxf", format: "dxf", host, vectors: { unit: "mm", layers: [layer], segments: [{ x1: 0, y1: 0, x2: 900, y2: 0 }] } });
-    const after = documents.linkCad(ctx, { name: "Plan R2.dxf", format: "dxf", host, vectors: { unit: "mm", layers: [layer], segments: [{ x1: 100, y1: 0, x2: 1000, y2: 0 }] } });
-    ctx.report("Changed drawing segments", documents.compareUnderlayLinework(ctx, before, after, { grid: units.mm(1) }));
+    type Line = { x1: number; y1: number; x2: number; y2: number };
+    const wall: Line = { x1: 0, y1: 0, x2: 6000, y2: 0 };
+    const partition: Line = { x1: 3000, y1: 0, x2: 3000, y2: 2500 };
+    const dxf = (name: string, segments: Line[]) => documents.linkCad(ctx, { name, format: "dxf", host, vectors: { unit: "mm", layers: [{ name: "A-WALL" }], segments } });
+    // Each DXF's PDF sheet prints the plan at 1:100, in points.
+    const pt = (l: Line): Line => ({ x1: l.x1 * 72 / 2540, y1: l.y1 * 72 / 2540, x2: l.x2 * 72 / 2540, y2: l.y2 * 72 / 2540 });
+    const pdf = (name: string, segments: Line[]) => documents.linkCad(ctx, { name, format: "pdf", page: 1, host, paperScale: "1:100", vectors: { layers: [{ name: "PDF" }], segments: segments.map(pt) } });
+    const before = dxf("Plan R1.dxf", [wall]);
+    const after = dxf("Plan R2.dxf", [wall, partition]);
+    // R2's sheet was reissued without the partition: sheetCheck.cadOnly names it.
+    const sheets = { before: pdf("Plan R1.pdf", [wall]), after: pdf("Plan R2.pdf", [wall]) };
+    ctx.report("Changed drawing segments", documents.compareUnderlayLinework(ctx, before, after, { grid: units.mm(1), sheets }));
   },
 });
 ```

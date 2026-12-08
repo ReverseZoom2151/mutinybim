@@ -33,9 +33,8 @@ import {
   coordinationImpactsFor,
   coordinationRecordsForSheet,
   checkUnderlayAlignment,
-  compareDrawingPairRevisions,
-  compareUnderlayRevisions,
   compareUnderlayLinework,
+  crossCheckUnderlayPair,
   reviewUnderlayOpeningImpacts,
   createTagStyleFromPreset,
   defaultCamera,
@@ -131,9 +130,8 @@ import {
   type TagStylePreset,
   type UnderlayAlignmentOptions,
   type UnderlayAlignmentReport,
-  type DrawingPairRevisionComparison,
-  type UnderlayRevisionComparison,
   type UnderlayLineworkComparison,
+  type UnderlayPairCrossCheck,
   type UnderlayOpeningImpactReport,
   type UnderlayColorMode,
   type UnderlayDisplayMode,
@@ -1564,30 +1562,6 @@ export interface UnderlaySummary {
   readonly textCount: number;
   /** External drawings declared by the primary CAD file. Their bytes were not opened. */
   readonly externalDrawingCount?: number;
-}
-
-/** Options for `documents.compareUnderlayRevisions` and `documents.compareDrawingPairRevisions`. */
-export interface DrawingRevisionCompareOptions {
-  /** Line ends closer than this are the same line. Default 5 mm. */
-  readonly tolerance?: Measure;
-  /** Compare only these layer names (case-insensitive). Default: every layer. */
-  readonly layers?: readonly string[];
-  /** Most changes listed (counts are always complete). Default 200. */
-  readonly maxListed?: number;
-}
-
-function underlayIdFor(model: ModelState, ref: string): ElementId {
-  const target = allUnderlays(model.elements).find((u) => u.id === ref || u.source.name.toLowerCase() === ref.trim().toLowerCase());
-  if (!target) throw new ScriptRunError(`Underlay "${ref}" was not found. Use an id or file name from documents.underlays(ctx).`);
-  return target.id;
-}
-
-function revisionCompareOptions(opts: DrawingRevisionCompareOptions | undefined) {
-  return {
-    ...(opts?.tolerance !== undefined ? { toleranceMm: mm(opts.tolerance, "Comparison tolerance") } : {}),
-    ...(opts?.layers ? { layers: opts.layers } : {}),
-    ...(opts?.maxListed !== undefined ? { maxListed: opts.maxListed } : {}),
-  };
 }
 
 export const documents = {
@@ -4345,43 +4319,6 @@ export const documents = {
     });
   },
   /**
-   * Compares an earlier and a later revision of one linked CAD (`.dwg` / `.dxf`)
-   * or vector PDF underlay, line by line in model space: lines added, removed,
-   * or moved to another layer. Both revisions must be calibrated and on the same
-   * plane; hidden underlays and hidden layers are compared too. Read-only.
-   */
-  compareUnderlayRevisions(ctx: ScriptContext, before: string, after: string, opts?: DrawingRevisionCompareOptions): UnderlayRevisionComparison {
-    return onWorking(ctx, "documents.compareUnderlayRevisions", (model) =>
-      compareUnderlayRevisions(model, underlayIdFor(model, before), underlayIdFor(model, after), revisionCompareOptions(opts)),
-    );
-  },
-  /**
-   * Compares two revisions of a drawing that comes as a CAD file and its
-   * matching PDF sheet. Each format is compared with its own earlier revision,
-   * then the changes are checked against each other: `cadOnly` lists CAD
-   * changes the sheet does not show, `sheetOnly` sheet changes the CAD file does
-   * not have. Either usually means one file of the pair was not reissued. Read-only.
-   */
-  compareDrawingPairRevisions(
-    ctx: ScriptContext,
-    pair: { readonly before: { readonly cad: string; readonly pdf: string }; readonly after: { readonly cad: string; readonly pdf: string } },
-    opts?: DrawingRevisionCompareOptions & { readonly pairTolerance?: Measure },
-  ): DrawingPairRevisionComparison {
-    return onWorking(ctx, "documents.compareDrawingPairRevisions", (model) =>
-      compareDrawingPairRevisions(
-        model,
-        {
-          before: { cad: underlayIdFor(model, pair.before.cad), sheet: underlayIdFor(model, pair.before.pdf) },
-          after: { cad: underlayIdFor(model, pair.after.cad), sheet: underlayIdFor(model, pair.after.pdf) },
-        },
-        {
-          ...revisionCompareOptions(opts),
-          ...(opts?.pairTolerance !== undefined ? { pairToleranceMm: mm(opts.pairTolerance, "CAD-to-sheet tolerance") } : {}),
-        },
-      ),
-    );
-  },
-  /**
    * Lists every drawing sheet impacted by the script's staged edits (or by a
    * specific list of element ids), with paper-space highlight boxes (mm) for
    * each affected viewport, schedule, or sheet note.
@@ -4408,10 +4345,28 @@ export const documents = {
       return impactedSheetsForDiff(beforeModel, afterModel);
     });
   },
-  /** Compares the stored linework of two placed drawing underlays, without editing either. */
-  compareUnderlayLinework(ctx: ScriptContext, beforeId: string, afterId: string, opts: { readonly grid: Measure; readonly limit?: number }): UnderlayLineworkComparison {
-    return onWorking(ctx, "documents.compareUnderlayLinework", (model) =>
-      compareUnderlayLinework(model, beforeId, afterId, mm(opts.grid, "Comparison grid"), opts.limit));
+  /**
+   * Compares the stored linework of two placed drawing underlays, without editing either.
+   * With `sheets` (the PDF sheets of the two CAD revisions), also cross-checks the CAD
+   * file against its sheet: `sheetCheck.cadOnly` lists CAD changes the sheet does not
+   * show, `sheetCheck.sheetOnly` sheet changes the CAD file does not have. Either
+   * usually means one file of the pair was not reissued. `pairTolerance` (default
+   * 50 mm) is how far apart the same change may sit in the two files.
+   */
+  compareUnderlayLinework(
+    ctx: ScriptContext,
+    beforeId: string,
+    afterId: string,
+    opts: { readonly grid: Measure; readonly limit?: number; readonly sheets?: { readonly before: string; readonly after: string }; readonly pairTolerance?: Measure },
+  ): UnderlayLineworkComparison & { readonly sheetCheck?: UnderlayPairCrossCheck } {
+    return onWorking(ctx, "documents.compareUnderlayLinework", (model) => {
+      const grid = mm(opts.grid, "Comparison grid");
+      const comparison = compareUnderlayLinework(model, beforeId, afterId, grid, opts.limit);
+      if (!opts.sheets) return comparison;
+      const pair = { before: { cad: beforeId, sheet: opts.sheets.before }, after: { cad: afterId, sheet: opts.sheets.after } };
+      const tolerance = opts.pairTolerance === undefined ? 50 : mm(opts.pairTolerance, "CAD-to-sheet distance");
+      return { ...comparison, sheetCheck: crossCheckUnderlayPair(model, pair, grid, tolerance, opts.limit) };
+    });
   },
   /** Checks only the persisted input snapshot, never an unapplied opening or drawing. */
   reviewUnderlayOpeningImpacts(ctx: ScriptContext, beforeId: string, afterId: string, opts: { readonly openingIds: readonly string[]; readonly grid: Measure }): UnderlayOpeningImpactReport {

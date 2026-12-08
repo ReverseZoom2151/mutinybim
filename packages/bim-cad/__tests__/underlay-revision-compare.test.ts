@@ -1,9 +1,15 @@
+/**
+ * A DWG or DXF file and its PDF sheet, both linked in two revisions:
+ * crossCheckUnderlayPair compares each file with its own earlier revision
+ * (compareUnderlayLinework) and then the two sets of changes with each other,
+ * naming a CAD change the sheet does not show and the reverse.
+ *
+ * Fails on main: there is no cross-check of a CAD file against its sheet.
+ */
 import { describe, expect, it } from "@jest/globals";
 import {
-  asElementId,
   asRevision,
-  compareDrawingPairRevisions,
-  compareUnderlayRevisions,
+  crossCheckUnderlayPair,
   DEFAULT_SETTINGS,
   executeCommand,
   withUpgradePolicy,
@@ -88,54 +94,9 @@ const MOVED_EAST: readonly Line[] = [
 ];
 const REV_B_CAD: readonly Line[] = [...MOVED_EAST, [4000, 1000, 4000, 5000, "S-GRID"], [2500, 1000, 2500, 3000, "A-WALL"]];
 
-describe("compareUnderlayRevisions", () => {
-  it("lists added, removed and relayered lines of two DXF revisions in model space", () => {
-    const model = modelOf([...place("a", "A-101 rev A.dxf", "dxf", cad(ROOM), true), ...place("b", "A-101 rev B.dxf", "dxf", cad(REV_B_CAD))]);
-    const result = compareUnderlayRevisions(model, asElementId("a"), asElementId("b"));
-    expect(result).toMatchObject({ beforeLineCount: 5, afterLineCount: 6, unchangedCount: 1, addedCount: 4, removedCount: 3, layerChangedCount: 1, truncated: false });
-    expect(result.changes.find((c) => c.kind === "layer_changed")).toMatchObject({ layer: "S-GRID", previousLayer: "A-GRID" });
-    expect(result.changes.filter((c) => c.kind === "added").map((c) => c.lengthMm).sort((x, y) => x - y)).toEqual([2000, 4000, 6600, 6600]);
-    expect(result.changedLayers).toEqual(["A-GRID", "A-WALL", "S-GRID"]);
-    expect(result.changedBounds).toEqual({ min: { x: 1000, y: 1000, z: 0 }, max: { x: 7600, y: 5000, z: 0 } });
-    expect(result.summary).toBe("A-101 rev A.dxf → A-101 rev B.dxf: 4 lines added, 3 removed, 1 moved to another layer, 1 unchanged. Review the listed changes before replacing the earlier revision.");
-  });
+describe("crossCheckUnderlayPair", () => {
+  const ids = { before: { cad: "cad-a", sheet: "pdf-a" }, after: { cad: "cad-b", sheet: "pdf-b" } };
 
-  it("matches redrawn lines within the tolerance, in either direction, across different origins and units", () => {
-    // Revision B was exported in metres from another origin and redraws every line end to start, 2 mm off.
-    const metres = ROOM.map(([x1, y1, x2, y2, layer]): Line => [(x2 - 500 + 2) / 1000, (y2 - 500) / 1000, (x1 - 500 + 2) / 1000, (y1 - 500) / 1000, layer]);
-    const b = parseCadFile(dxfOf(metres, 6), { fileName: "b.dxf" }).vectors;
-    const model = modelOf([
-      ...place("a", "a.dxf", "dxf", cad(ROOM)),
-      { type: "place_underlay", underlayId: "b", levelId: "L1", source: { format: "dxf", provider: "local.cad", ref: "b.dxf", name: "b.dxf" },
-        placement: { kind: "level", levelId: "L1" }, calibration: { method: "cad_units", unit: "m" }, modelAt: { x: 500, y: 500 }, vectors: b } as Command,
-    ]);
-    expect(compareUnderlayRevisions(model, asElementId("a"), asElementId("b")).unchangedCount).toBe(5);
-    const strict = compareUnderlayRevisions(model, asElementId("a"), asElementId("b"), { toleranceMm: 1 });
-    // Every line sits 2 mm east, so with a 1 mm tolerance none of them is the same line.
-    expect(strict).toMatchObject({ unchangedCount: 0, addedCount: 5, removedCount: 5 });
-  });
-
-  it("compares only the named layers and caps the list but not the counts", () => {
-    const model = modelOf([...place("a", "a.dxf", "dxf", cad(ROOM)), ...place("b", "b.dxf", "dxf", cad(REV_B_CAD))]);
-    expect(compareUnderlayRevisions(model, asElementId("a"), asElementId("b"), { layers: ["a-grid"] })).toMatchObject({ beforeLineCount: 1, afterLineCount: 0, removedCount: 1, addedCount: 0 });
-    const capped = compareUnderlayRevisions(model, asElementId("a"), asElementId("b"), { maxListed: 2 });
-    expect(capped.changes).toHaveLength(2);
-    expect(capped).toMatchObject({ truncated: true, addedCount: 4, removedCount: 3 });
-  });
-
-  it("refuses the same underlay twice and revisions on different planes, in plain words", () => {
-    const model = modelOf([
-      { type: "create_level", levelId: "L2", name: "Level 2", elevationMm: 3000 } as Command,
-      ...place("a", "a.dxf", "dxf", cad(ROOM)),
-      { ...place("b", "b.dxf", "dxf", cad(ROOM))[0], levelId: "L2", placement: { kind: "level", levelId: "L2" } } as Command,
-    ]);
-    expect(() => compareUnderlayRevisions(model, asElementId("a"), asElementId("a"))).toThrow("Pick two different underlays");
-    expect(() => compareUnderlayRevisions(model, asElementId("a"), asElementId("b"))).toThrow("a.dxf and b.dxf are not on the same plane. Host both revisions on the same level or plane before comparing them.");
-    expect(() => compareUnderlayRevisions(model, asElementId("a"), asElementId("nope"))).toThrow('Underlay "nope" was not found');
-  });
-});
-
-describe("compareDrawingPairRevisions", () => {
   it("reads both revisions of a DXF and its PDF sheet and calls out a change the sheet does not show", () => {
     // The reissued sheet shows the moved east wall and adds a north arrow line, but leaves out the new partition.
     const revBSheet: readonly Line[] = [...MOVED_EAST, [4000, 1000, 4000, 5000, "x"], [6500, 6000, 6500, 6500, "x"]];
@@ -145,36 +106,64 @@ describe("compareDrawingPairRevisions", () => {
       ...place("cad-b", "A-101 rev B.dxf", "dxf", cad(REV_B_CAD)),
       ...place("pdf-b", "A-101 rev B.pdf", "pdf", sheet(revBSheet)),
     ]);
-    const result = compareDrawingPairRevisions(model, {
-      before: { cad: asElementId("cad-a"), sheet: asElementId("pdf-a") },
-      after: { cad: asElementId("cad-b"), sheet: asElementId("pdf-b") },
-    });
-    expect(result.cad).toMatchObject({ addedCount: 4, removedCount: 3, layerChangedCount: 1 });
+    const result = crossCheckUnderlayPair(model, ids, 1, 50);
+    // compareUnderlayLinework counts the grid line moved to S-GRID as one removal and one addition.
+    expect(result.cad).toMatchObject({ unchanged: 1, addedCount: 5, removedCount: 4 });
+    expect(result.cadLayerOnly).toBe(1);
     // Each sheet line is two pieces: the west wall and grid stay, the other walls and the north arrow change.
-    expect(result.sheet).toMatchObject({ unchangedCount: 4, addedCount: 8, removedCount: 6 });
+    expect(result.sheet).toMatchObject({ unchanged: 4, addedCount: 8, removedCount: 6 });
+    expect(result.sheetLayerOnly).toBe(0);
     expect(result.agreedCount).toBe(6);
     expect(result.cadOnlyCount).toBe(1);
-    expect(result.cadOnly[0]).toMatchObject({ kind: "added", layer: "A-WALL", a: { x: 2500, y: 1000 }, b: { x: 2500, y: 3000 } });
+    expect(result.cadOnly).toEqual([expect.objectContaining({ change: "added", layer: "A-WALL", startMm: { x: 2500, y: 1000, z: 0 }, endMm: { x: 2500, y: 3000, z: 0 }, count: 1 })]);
     // The north arrow line, drawn on the sheet as two pieces.
     expect(result.sheetOnlyCount).toBe(2);
-    expect(result.sheetOnly.map((c) => c.kind)).toEqual(["added", "added"]);
-    for (const c of result.sheetOnly) expect(c.a.x).toBeCloseTo(6500, 0);
+    expect(result.sheetOnly.map((c) => c.change)).toEqual(["added", "added"]);
+    for (const c of result.sheetOnly) expect(c.startMm.x).toBeCloseTo(6500, 0);
     expect(result.summary).toBe(
       "1 CAD change in A-101 rev B.dxf is not on the sheet A-101 rev B.pdf. 2 sheet changes in A-101 rev B.pdf are not in the CAD file A-101 rev B.dxf. Ask the author which file is current and for a matching reissue before replacing the earlier pair.",
     );
+    expect(result.scope).toBe("stored_segments_only");
   });
 
-  it("says the pair agrees when the reissued sheet shows every CAD change", () => {
+  it("says the pair agrees when the reissued sheet shows every CAD change, and caps the lists but not the counts", () => {
     const model = modelOf([
       ...place("cad-a", "a.dxf", "dxf", cad(ROOM)),
       ...place("pdf-a", "a.pdf", "pdf", sheet(ROOM)),
       ...place("cad-b", "b.dxf", "dxf", cad(REV_B_CAD)),
       ...place("pdf-b", "b.pdf", "pdf", sheet(REV_B_CAD)),
     ]);
-    const result = compareDrawingPairRevisions(model, { before: { cad: asElementId("cad-a"), sheet: asElementId("pdf-a") }, after: { cad: asElementId("cad-b"), sheet: asElementId("pdf-b") } });
-    expect(result).toMatchObject({ agreedCount: 7, cadOnlyCount: 0, sheetOnlyCount: 0 });
-    expect(result.summary).toBe("b.dxf and b.pdf agree: every added or removed line in one shows in the other within 50 mm.");
-    expect(() => compareDrawingPairRevisions(model, { before: { cad: asElementId("pdf-a"), sheet: asElementId("cad-a") }, after: { cad: asElementId("cad-b"), sheet: asElementId("pdf-b") } }))
-      .toThrow("a.pdf is a PDF file. Pair each DWG or DXF file with its PDF sheet");
+    const result = crossCheckUnderlayPair(model, ids, 1, 50);
+    expect(result).toMatchObject({ agreedCount: 7, cadOnlyCount: 0, sheetOnlyCount: 0, truncated: false });
+    expect(result.summary).toBe("b.dxf and b.pdf agree: every added or removed line in one shows in the other.");
+    // A sheet reissued without any of the changes: every CAD change is missing from it.
+    const stale = modelOf([
+      ...place("cad-a", "a.dxf", "dxf", cad(ROOM)),
+      ...place("pdf-a", "a.pdf", "pdf", sheet(ROOM)),
+      ...place("cad-b", "b.dxf", "dxf", cad(REV_B_CAD)),
+      ...place("pdf-b", "b.pdf", "pdf", sheet(ROOM)),
+    ]);
+    const capped = crossCheckUnderlayPair(stale, ids, 1, 50, 2);
+    expect(capped).toMatchObject({ agreedCount: 0, cadOnlyCount: 7, sheetOnlyCount: 0, truncated: true });
+    expect(capped.cadOnly).toHaveLength(2);
+  });
+
+  it("refuses a swapped pair, a repeated drawing and a sheet on another plane, in plain words", () => {
+    const onL2 = (commands: Command[]) => commands.map((c) => ({ ...c, levelId: "L2", placement: { kind: "level", levelId: "L2" } }) as Command);
+    const model = modelOf([
+      { type: "create_level", levelId: "L2", name: "Level 2", elevationMm: 3000 } as Command,
+      ...place("cad-a", "a.dxf", "dxf", cad(ROOM)),
+      ...place("pdf-a", "a.pdf", "pdf", sheet(ROOM)),
+      ...place("cad-b", "b.dxf", "dxf", cad(REV_B_CAD)),
+      ...place("pdf-b", "b.pdf", "pdf", sheet(REV_B_CAD)),
+      ...onL2(place("pdf-a2", "a2.pdf", "pdf", sheet(ROOM))),
+      ...onL2(place("pdf-b2", "b2.pdf", "pdf", sheet(REV_B_CAD))),
+    ]);
+    expect(() => crossCheckUnderlayPair(model, { before: { cad: "pdf-a", sheet: "cad-a" }, after: ids.after }, 1, 50))
+      .toThrow("a.pdf is a PDF file. Put each DWG or DXF file on the CAD side and its PDF on the sheet side.");
+    expect(() => crossCheckUnderlayPair(model, { before: ids.before, after: { cad: "cad-a", sheet: "pdf-b" } }, 1, 50)).toThrow("Choose four different drawings");
+    expect(() => crossCheckUnderlayPair(model, { before: { cad: "cad-a", sheet: "pdf-a2" }, after: { cad: "cad-b", sheet: "pdf-b2" } }, 1, 50))
+      .toThrow("b.dxf and b2.pdf sit on different planes.");
+    expect(() => crossCheckUnderlayPair(model, ids, 1, 0)).toThrow("positive distance");
   });
 });

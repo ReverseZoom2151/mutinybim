@@ -12,7 +12,7 @@
  * - Renders all 12 Arch D construction sheets cleanly via `buildSheetSceneFor`
  * - Leaves the legacy `createDemoModel("f-a-demo")` mechanical fixture untouched
  */
-import { asElementId, buildSheetSceneFor, compareDrawingPairRevisions, projectIssueVariant, buildViewScene, calloutHead, ceilingGridCellCenter, checkDetailView, columnVerticalSpan, documentIndex, elementValues, evaluateDiagram, orphanedFittingReason, planAutoPartMarks, resolveElementMaterial, resolveSymbol, resolveViewProps, sceneToSvg, scheduleV2Paper, tagLines, TILE_2FT_MM, TILE_4FT_MM, validateModel, visiblePlanParts, visibleViewLevelElements } from "@permitzip/bim-kernel";
+import { buildSheetSceneFor, crossCheckUnderlayPair, projectIssueVariant, buildViewScene, calloutHead, ceilingGridCellCenter, checkDetailView, columnVerticalSpan, documentIndex, elementValues, evaluateDiagram, orphanedFittingReason, planAutoPartMarks, resolveElementMaterial, resolveSymbol, resolveViewProps, sceneToSvg, scheduleV2Paper, tagLines, TILE_2FT_MM, TILE_4FT_MM, validateModel, visiblePlanParts, visibleViewLevelElements } from "@permitzip/bim-kernel";
 import { asRailing, asStair, railingCompliance, railingSpec, stairGeometry, stairLayout } from "@permitzip/bim-pack-architecture";
 import { activeLintRules, DEFAULT_LINT_CONFIG, LintEngine } from "@permitzip/bim-lint";
 import { circuitHomeRunsOnPaper, circuitJoinsOnPaper, evaluateEgressPhotometrics, evaluateNormalPhotometrics } from "@permitzip/bim-pack-electrical";
@@ -37,15 +37,15 @@ describe("createShowcaseDemoModel", () => {
   it("links A-101 as a hidden DWG + PDF revision pair whose reissued sheet is missing the new partition", () => {
     const ids = ["cad-arch-plan-l1-pdf", "cad-arch-plan-l1-rev-b", "cad-arch-plan-l1-rev-b-pdf"];
     expect(ids.map((id) => { const u = model.elements[id]; return u?.kind === "drawing_underlay" ? u.hidden : undefined; })).toEqual([true, true, true]);
-    const pair = compareDrawingPairRevisions(model, {
-      before: { cad: asElementId("cad-arch-plan-l1"), sheet: asElementId("cad-arch-plan-l1-pdf") },
-      after: { cad: asElementId("cad-arch-plan-l1-rev-b"), sheet: asElementId("cad-arch-plan-l1-rev-b-pdf") },
-    });
+    const pair = crossCheckUnderlayPair(model, {
+      before: { cad: "cad-arch-plan-l1", sheet: "cad-arch-plan-l1-pdf" },
+      after: { cad: "cad-arch-plan-l1-rev-b", sheet: "cad-arch-plan-l1-rev-b-pdf" },
+    }, 1, 50);
     // Grid C moves in both files; the partition is only in the DWG.
     expect([pair.cad.addedCount, pair.cad.removedCount, pair.sheet.addedCount, pair.sheet.removedCount]).toEqual([2, 1, 1, 1]);
     expect(pair).toMatchObject({ agreedCount: 2, cadOnlyCount: 1, sheetOnlyCount: 0 });
-    expect(pair.cadOnly[0]).toMatchObject({ kind: "added", layer: "A-WALL" });
-    expect(pair.cadOnly[0]?.a.x).toBeCloseTo(25 * 304.8, 3);
+    expect(pair.cadOnly[0]).toMatchObject({ change: "added", layer: "A-WALL" });
+    expect(pair.cadOnly[0]?.startMm.x).toBe(Math.round(25 * 304.8));
   });
 
   it("prints the atan2 formula markers from their stored part geometry and parameter tags", () => {
