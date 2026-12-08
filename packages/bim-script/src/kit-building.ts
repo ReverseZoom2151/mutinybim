@@ -77,6 +77,7 @@ import { measure, measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { existingLevel, levelOf } from "./levels";
 import { ScriptReadError } from "./slice";
+import { refuseUnknownOptions } from "./strict-spec";
 import { compareWallAlternatives, type WallAlternativesResult, type WallAlternativesSpec } from "./wall-alternatives";
 import { hasSliceFeature, onWorking, onWorkingIfAny, sliceOf } from "./working";
 
@@ -809,6 +810,7 @@ export const building = {
 
   /** A level at an elevation; returns its id. A level the script read with this name at this elevation is used as it is (a new model starts with "Level 1"). */
   level(ctx: ScriptContext, spec: LevelSpec): string {
+    refuseUnknownOptions("building.level", spec, LEVEL_OPTIONS);
     const elevationMm = mm(spec.elevation, "Elevation");
     const existing = existingLevel(ctx, spec.name, elevationMm, spec.id);
     if (existing) return existing;
@@ -966,6 +968,7 @@ export const building = {
       readonly id?: string;
     },
   ): string {
+    refuseUnknownOptions("building.stair", spec, STAIR_OPTIONS);
     const size = sizeMm({ width: spec.width });
     const landingDepthMm = spec.landingDepth !== undefined ? mm(spec.landingDepth, "Stair landing depth") : undefined;
     const wellGapMm = spec.wellGap !== undefined ? mm(spec.wellGap, "Stair well gap") : undefined;
@@ -2162,6 +2165,14 @@ function resolveWallMount(
     return { host, position: frame.position, rotationDeg: frame.rotationDeg };
   });
 }
+
+/** Every option `building.level` reads; the type checks the list is whole. */
+const LEVEL_OPTIONS = Object.keys({ name: true, elevation: true, buildingStory: true, id: true } satisfies Record<keyof LevelSpec, true>);
+/** Every option `building.stair` reads; the type checks the list is whole. */
+const STAIR_OPTIONS = Object.keys({
+  level: true, from: true, to: true, width: true, topLevel: true, risers: true, flightRisers: true, flight1Risers: true,
+  form: true, turn: true, landingDepth: true, wellGap: true, material: true, id: true,
+} satisfies Record<keyof Parameters<typeof building.stair>[1], true>);
 
 export const equipment = {
   /** Put placed parts in a named position of their respective types. */
