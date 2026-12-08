@@ -306,11 +306,12 @@ export default defineScript({
       inventory: [{ pin: source, name: "Reviewed plan", project: "Synthetic workspace", group: "signed-original", codeHint: "A-10",
         opened: "complete", signatureEvidence: "sha256:" + "b".repeat(64) }],
       confirmations: [{ requirementId: "plan", pin: source, reviewedBy: "Synthetic reviewer" }],
-      requirements: [{ id: "plan", label: "Approved plan", discipline: "structure", expectedKind: "signed-original", candidateCode: "A-10" },
+      requirements: [{ id: "plan", label: "Approved plan", discipline: "structure", expectedKind: "signed-original", candidateCode: "A-10", owner: "Synthetic designer" },
         { id: "reactions", label: "Equipment reactions", discipline: "structure", expectedKind: "editable", candidateCode: "R-01" }],
     };
     const board = documents.projectIntakeBoard(intake);
-    ctx.report("Review intake missing items", board.requirements.map((requirement) => ({ id: requirement.id, status: requirement.status })));
+    ctx.report("Review intake missing items", board.requirements.map((requirement) => ({ id: requirement.id, status: requirement.status, owner: requirement.owner ?? "no owner assigned" })));
+    ctx.report("Intake counts", board.counts);
     const snapshot = documents.portableDisciplineBrief({
       intake, discipline: "structure", scope: ["Coordinate equipment opening"], permission: "preview-and-ask", importedInstructions: "truncated",
       facts: [{ id: "current", field: "Approved position", statement: "Opening aligns to the grid shown on the reviewed plan.", discipline: "structure", basis: source, visibility: "discipline" },

@@ -27,8 +27,8 @@ export function showcaseIntakeBriefs(): readonly Command[] {
     ],
     confirmations: [{ requirementId: "plan", pin: plan, reviewedBy: "Synthetic reviewer" }],
     requirements: [
-      { id: "plan", label: "Approved plan", discipline: "structure", expectedKind: "signed-original", candidateCode: "PLAN" },
-      { id: "section", label: "Section drawing", discipline: "structure", expectedKind: "editable", candidateCode: "SECTION" },
+      { id: "plan", label: "Approved plan", discipline: "structure", expectedKind: "signed-original", candidateCode: "PLAN", owner: "Synthetic designer" },
+      { id: "section", label: "Section drawing", discipline: "structure", expectedKind: "editable", candidateCode: "SECTION", owner: "Synthetic designer" },
       { id: "loads", label: "Supplier reactions", discipline: "structure", expectedKind: "supplement", candidateCode: "LOADS" },
     ],
   };
@@ -66,7 +66,8 @@ export function showcaseIntakeBriefs(): readonly Command[] {
         { runs: [{ text: "PROJECT INTAKE  ·  DISCIPLINE BRIEF REVIEW COPY", bold: true }] },
         { runs: [{ text: "" }] },
         { runs: [{ text: "INTAKE REQUIREMENTS STATUS", bold: true }] },
-        ...board.requirements.map((requirement) => ({ runs: [{ text: `• ${requirement.label}: ${requirement.status}.` }] })),
+        ...board.requirements.map((requirement) => ({ runs: [{ text: `• ${requirement.label}: ${requirement.status} · ${requirement.owner ?? "no owner assigned"}.` }] })),
+        { runs: [{ text: `Signed with evidence ${board.counts.documents["signed-with-evidence"]}, without ${board.counts.documents["signed-without-evidence"]}; supplements ${board.counts.documents.supplement}; unknown ${board.counts.documents.undefined}. Missing ${board.counts.requirements.missing}, candidates ${board.counts.requirements.candidate}, no owner ${board.counts.requirementsWithoutOwner}.` }] },
         { runs: [{ text: "" }] },
         { runs: [{ text: "DISCIPLINE BRIEF SUMMARY", bold: true }] },
         { runs: [{ text: `Brief: ${brief.discipline} · ${brief.readiness}. Scope: ${brief.scope[0]}.` }] },

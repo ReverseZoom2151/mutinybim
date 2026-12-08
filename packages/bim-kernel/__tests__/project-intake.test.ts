@@ -61,3 +61,50 @@ test("brief exports reviewed in-scope facts, exact sources and a truncation warn
   expect(markdown).not.toMatch(/PRIVATE SYNTHETIC|UNREVIEWED SYNTHETIC|OTHER SYNTHETIC/);
   expect(JSON.stringify(result)).not.toMatch(/PRIVATE SYNTHETIC|UNREVIEWED SYNTHETIC|OTHER SYNTHETIC/);
 });
+
+describe("missing-items board: exact owners and separate counts (backlog G05)", () => {
+  const unsignedPin = { ...original, id: "unsigned" };
+  const issue = {
+    ...incoming,
+    inventory: [
+      ...incoming.inventory,
+      { pin: unsignedPin, name: "Unsigned revision", project: "Synthetic project", group: "signed-original", codeHint: "A-02", opened: "complete" },
+    ],
+    requirements: [
+      { ...incoming.requirements[0]!, owner: "Synthetic designer" },
+      { ...incoming.requirements[1]!, owner: "Synthetic supplier" },
+      { id: "elevation", label: "Signed elevation", discipline: "structure", expectedKind: "signed-original", candidateCode: "A-02" },
+    ],
+  } satisfies PortableDisciplineBriefInput["intake"];
+
+  test("each slot names its declared owner, and an unowned slot says so instead of borrowing one", () => {
+    const board = projectIntakeBoard(issue);
+    expect(board.requirements.map((r) => [r.id, r.owner, r.status])).toEqual([
+      ["plan", "Synthetic designer", "candidate"],
+      ["section", "Synthetic supplier", "missing"],
+      ["elevation", null, "candidate"],
+    ]);
+  });
+
+  test("signed with evidence, signed without, supplement, unknown and absent inputs are counted apart", () => {
+    const board = projectIntakeBoard(issue);
+    expect(board.schema).toBe("project-intake-board/v2");
+    expect(board.counts).toEqual({
+      documents: {
+        "signed-with-evidence": 1, "signed-without-evidence": 1, editable: 1, supplement: 1,
+        template: 1, undefined: 1, "out-of-project": 1,
+      },
+      requirements: { confirmed: 0, candidate: 2, missing: 1, "stale-review": 0, "incomplete-read": 0, "signature-evidence-missing": 0 },
+      requirementsWithoutOwner: 1,
+    });
+  });
+
+  test("a confirmed unsigned original stays apart from a signed one, and the receipt covers the counts", () => {
+    const before = projectIntakeBoard(issue);
+    const after = projectIntakeBoard({ ...issue, confirmations: [{ requirementId: "elevation", pin: unsignedPin, reviewedBy: "Synthetic reviewer" }] });
+    expect(after.requirements[2]).toMatchObject({ status: "signature-evidence-missing", owner: null });
+    expect(after.counts.requirements).toMatchObject({ candidate: 1, "signature-evidence-missing": 1, confirmed: 0 });
+    expect(after.counts.documents["signed-with-evidence"]).toBe(1);
+    expect(after.sha256).not.toBe(before.sha256);
+  });
+});

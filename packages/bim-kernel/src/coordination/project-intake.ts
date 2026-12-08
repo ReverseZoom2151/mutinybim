@@ -15,6 +15,8 @@ const file = z.object({
 const requirement = z.object({
   id: name, label: name, discipline: name, expectedKind: documentKind,
   candidateCode: name, expectedRevision: name.optional(),
+  /** Who must supply this slot, exactly as declared. Absent means no owner is assigned, which the board counts on its own. */
+  owner: name.optional(),
 }).strict();
 const confirmation = z.object({ requirementId: name, pin, reviewedBy: name }).strict();
 const intake = z.object({
@@ -33,6 +35,29 @@ function byId<T>(values: readonly T[], keyOf: (value: T) => string, group: strin
     map.set(key, value);
   }
   return map;
+}
+
+const DOCUMENT_COUNTS = ["signed-with-evidence", "signed-without-evidence", "editable", "supplement", "template", "undefined", "out-of-project"] as const;
+const REQUIREMENT_COUNTS = ["confirmed", "candidate", "missing", "stale-review", "incomplete-read", "signature-evidence-missing"] as const;
+type DocumentCount = typeof DOCUMENT_COUNTS[number];
+type RequirementCount = typeof REQUIREMENT_COUNTS[number];
+
+/**
+ * Separate tallies: a signed original without signature evidence is not counted as signed, a candidate is not
+ * counted as received, and a slot with no owner is counted apart from its status.
+ */
+function intakeCounts(
+  documents: readonly { readonly category: z.output<typeof documentKind> | "out-of-project"; readonly signature: "evidence-supplied" | "not-established" }[],
+  requirements: readonly { readonly status: RequirementCount; readonly owner: string | null }[],
+) {
+  const docs = Object.fromEntries(DOCUMENT_COUNTS.map((k) => [k, 0])) as Record<DocumentCount, number>;
+  for (const d of documents) {
+    const key: DocumentCount = d.category === "signed-original" ? d.signature === "evidence-supplied" ? "signed-with-evidence" : "signed-without-evidence" : d.category;
+    docs[key] += 1;
+  }
+  const slots = Object.fromEntries(REQUIREMENT_COUNTS.map((k) => [k, 0])) as Record<RequirementCount, number>;
+  for (const r of requirements) slots[r.status] += 1;
+  return { documents: docs, requirements: slots, requirementsWithoutOwner: requirements.filter((r) => r.owner === null).length };
 }
 
 /** Inventory and candidate matching only. Confirmations are supplied review claims, not signatures. */
@@ -62,9 +87,9 @@ export function projectIntakeBoard(input: unknown) {
       ? selected.opened !== "complete" ? "incomplete-read" as const
         : selected.group === "signed-original" && !selected.signatureEvidence ? "signature-evidence-missing" as const : "confirmed" as const
       : review ? "stale-review" as const : candidates.length ? "candidate" as const : "missing" as const;
-    return { ...slot, status, candidates, confirmed: accepted ? review : null };
+    return { ...slot, owner: slot.owner ?? null, status, candidates, confirmed: accepted ? review : null };
   });
-  const body = { schema: "project-intake-board/v1" as const, project: supplied.project, documents, requirements };
+  const body = { schema: "project-intake-board/v2" as const, project: supplied.project, documents, requirements, counts: intakeCounts(documents, requirements) };
   return { ...body, sha256: payloadDigest(canonicalBytes(body)) };
 }
 
