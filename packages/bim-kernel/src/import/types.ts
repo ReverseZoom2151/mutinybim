@@ -1,4 +1,4 @@
-import type { Quantity, UnitFor } from "@permitzip/bim-units";
+import type { Measure, Quantity, UnitFor } from "@permitzip/bim-units";
 import type { BimElement, ElementId, ParamValue, Vec2 } from "../types";
 import type { VerticalJustification } from "../placement/geometric";
 
@@ -201,6 +201,8 @@ export interface ImportProduct {
   readonly lengths?: Readonly<Record<string, Readonly<Record<string, Quantity<"length">>>>>;
   /** Unitless ratios the reader could establish, by set and property name. */
   readonly ratios?: Readonly<Record<string, Readonly<Record<string, Quantity<"dimensionless">>>>>;
+  /** Other measured properties with settled units, in canonical SI, separate from raw values. */
+  readonly measuredProperties?: Readonly<Record<string, Readonly<Record<string, Measure>>>>;
   /**
    * The values on its type object that the file names a parameter for, kept apart from its own (`properties` merges
    * the two). Every product of one type carries the same. Absent or null: it has no type, or the type has no sets.
@@ -302,6 +304,8 @@ export interface ImportSource {
   }[];
   /** Bounded product details from readers that opt in to an object receipt, even when none were unreadable. */
   readonly unreadableObjects?: readonly ImportUnreadableObject[];
+  /** Duplicate ids across all product occurrences, including ones omitted from the bounded receipt. */
+  readonly duplicateSourceIds?: readonly string[];
 }
 
 interface ImportObjectIdentity {
@@ -343,6 +347,7 @@ export type ImportObjectEvidenceRow = ImportUnreadableObject | (ImportObjectIden
     readonly outcome: "converted";
     readonly elementId: ElementId;
     readonly classLabel: string;
+    readonly ambiguousSource?: true;
     readonly fieldChecks?: readonly ImportFieldCheck[];
     /** Separate from the original field checks so older report consumers may ignore angle values. */
     readonly openingGeometryChecks?: readonly ImportFieldCheck[];
@@ -354,6 +359,8 @@ export interface ImportObjectEvidence {
   /** Number of product occurrences in scope, including the ones not shown. Not a count of created records. */
   readonly total: number;
   readonly rows: readonly ImportObjectEvidenceRow[];
+  /** Exact authority branch head produced by the import, not a browsing permission. */
+  readonly landing?: { readonly modelId: string; readonly revision: number };
 }
 
 /** One class's line in the report. */

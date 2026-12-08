@@ -15,12 +15,14 @@ import {
   NO_MODEL_ACCESS,
   NO_SUCH_MODEL,
   STORAGE_UNAVAILABLE,
+  BranchRefusal,
   BranchService,
   Sequencer,
   SyncHub,
   authorizationModelId,
   authorizeConnection,
   branchHistory,
+  computeBranchRebase,
   storeHistory,
   kernelScheduleEvaluator,
   mergeSessionHandler,
@@ -44,9 +46,10 @@ import {
   type LineageStore,
 } from "@permitzip/bim-sync/lineages";
 import { LineageError, lineageModelId } from "@permitzip/bim-kernel/lineages";
-import { branchAcceptsEdits, branchClosedMessage, hostedIds, parseBranchModelId, warmModel, type Actor, type BranchRef, type Changeset, type ModelState, type WarmTimings } from "@permitzip/bim-kernel";
+import { branchAcceptsEdits, branchClosedMessage, branchModelId, hostedIds, parseBranchModelId, warmModel, type Actor, type BranchRef, type Changeset, type ModelState, type WarmTimings } from "@permitzip/bim-kernel";
 import { unbindModelPacks, withModelPacks } from "@permitzip/bim-kernel/packs";
-import { bindServedModelState, ensureFirstPartyAddOns, touchesModelSetup } from "./packs";
+import { bindServedModelState, ensureFirstPartyAddOns, setInstalledPacks, touchesModelSetup } from "./packs";
+import { loadOptInAddOns } from "./opt-in";
 import { loadConfig, servedModelId, type ServedModels } from "./config";
 import { OPENING_ELSEWHERE, RECONNECTING, REFRESHING_SIGN_IN, REVOKED, WRONG_MODEL } from "./messages";
 import { connect, LeaseHeldError, loadHeadTimed, PostgresCommitStore } from "./pg-store";
@@ -74,6 +77,10 @@ import { ImportService, PgImportRuns, convertInThread, proposalOwnerCanWrite } f
 /** The optional plug-in supplies sign-in and permissions for a hosted installation. */
 const hostModule = process.env.MUTINYBIM_AUTH_MODE === "native" ? null : await loadModelServerHostModule(process.env.MUTINYBIM_AUTHORIZER_MODULE);
 const config = loadConfig(process.env, { forbiddenDbRefDigests: hostModule?.forbiddenDbRefDigests ?? [] });
+// The opt-in add-ons (MUTINYBIM_OPT_IN_ADDONS), checked against the script runner's list when one is named; a wrong list stops the start like any other [config] error.
+const optIn = await loadOptInAddOns(process.env);
+setInstalledPacks(optIn.packs);
+if (optIn.carried.length > 0) console.log(`[bim-authority] opt-in add-ons available (on only where a model pins them): ${optIn.carried.map((a) => `${a.id} ${a.version} (${a.package})`).join(", ")}${optIn.comparedWith ? `; matches the script runner's ${optIn.comparedWith}` : ""}`);
 const sql = connect(config.dbUrl, 8);
 const nativeBrowser = config.authMode === "native" ? nativeBrowserRoutes(sql, process.env, config.local) : null;
 const nativeMembers = config.authMode === "native" ? new PgNativeModelMembers(sql) : null;
@@ -289,7 +296,12 @@ function mergeHandler(input: {
 }) {
   return mergeSessionHandler({
     source: input.source,
-    sides: async () => ({ branch: input.service.current() ?? input.branchRef, mainHistory: input.mainHistory, branchHistory: branchHistory(input.branchRef, input.store, input.mainHistory), branchHead: await input.sequencer.head() }),
+    sides: async () => ({
+      branch: input.service.current() ?? input.branchRef,
+      mainHistory: input.mainHistory,
+      branchHistory: branchHistory(() => input.service.current()?.baseRevision ?? input.branchRef.baseRevision, input.store, input.mainHistory),
+      branchHead: await input.sequencer.head(),
+    }),
     who: (connectionId, principal) => {
       const conn = input.conns.get(connectionId);
       // A merge lands on the parent: edit there decides (round 11), never edit on this copy.
@@ -377,14 +389,85 @@ async function createRuntime(modelId: string): Promise<ModelRuntime> {
   });
   const t0 = performance.now();
   const sequencer = await Sequencer.start(store, config.groupCommit); // throws LeaseHeldError while another process owns the model
+  const baseModelId = branchRef?.baseModelId ?? modelId;
   const mainHistory = baseSource ? storeHistory(baseSource) : null;
+  const ownHistory = branchRef && mainHistory ? branchHistory(() => branchService?.current()?.baseRevision ?? branchRef.baseRevision, store, mainHistory) : storeHistory(store);
+  let onRebased: ((model: ModelState) => void) | null = null;
+  const historyOfBranch = async (branchId: string) => {
+    const targetModelId = branchModelId(baseModelId, branchId);
+    const ref = await branchRegistry.get(targetModelId);
+    if (!ref || ref.baseModelId !== baseModelId) return null;
+    const opened = await copyLine(pgLineages, baseModelId, branchId, lineageSourceFor);
+    return { history: opened.history, branch: ref };
+  };
   branchService = new BranchService({
     modelId,
     registry: branchRegistry,
-    history: branchRef && mainHistory ? branchHistory(branchRef, store, mainHistory) : storeHistory(store),
+    history: ownHistory,
     ...(mainHistory ? { main: mainHistory } : {}),
+    historyOfBranch,
     branch: branchRef,
     head: () => sequencer.head(),
+    ...(branchRef && mainHistory && baseSource && parentModelId
+      ? {
+          rebase: (who) =>
+            sequencer.serialize(async () => {
+              const current = branchService?.current() ?? branchRef;
+              const allRows = await pgLineages.rows(current.baseModelId);
+              const hasOpenChild = allRows.some(
+                (r) => r.lineage.parent?.lineageId === current.branchId && r.lineage.state !== "merged" && r.lineage.state !== "closed",
+              );
+              if (hasOpenChild) {
+                throw new BranchRefusal("This branch has open child copies forked from it. Close or merge them before rebasing.");
+              }
+              const mainHeadModel = await baseSource.head();
+              const computed = await computeBranchRebase({
+                branch: current,
+                mainHeadModel,
+                mainHistory,
+                branchHistory: ownHistory,
+                actor: {
+                  id: who.actorId,
+                  name: who.actorId,
+                  kind: who.actorId.startsWith("agent:") ? "agent" : "human",
+                },
+              });
+              if (computed.status !== "rebased") {
+                return {
+                  status: computed.status,
+                  branch: current,
+                  previousBaseRevision: computed.previousBaseRevision,
+                  baseRevision: computed.baseRevision,
+                  branchHead: computed.branchHead,
+                  mainHead: computed.mainHead,
+                  autoMergedIds: computed.autoMergedIds,
+                  conflicts: computed.conflicts,
+                  message: computed.message,
+                };
+              }
+              await store.rebaseBranch({
+                parentModelId,
+                newBaseRevision: computed.baseRevision,
+                model: computed.model,
+                ownChangeset: computed.ownChangeset,
+              });
+              const updated = (await branchRegistry.get(modelId)) ?? { ...current, baseRevision: computed.baseRevision };
+              branchChanged(updated);
+              onRebased?.(computed.model);
+              return {
+                status: "rebased",
+                branch: updated,
+                previousBaseRevision: computed.previousBaseRevision,
+                baseRevision: computed.baseRevision,
+                branchHead: computed.branchHead,
+                mainHead: computed.mainHead,
+                autoMergedIds: computed.autoMergedIds,
+                conflicts: [],
+                message: computed.message,
+              };
+            }),
+        }
+      : {}),
   });
   const service = branchService;
   // A merged or closed branch refuses edits here first; the write's own guard refuses them in the database too.
@@ -420,6 +503,10 @@ async function createRuntime(modelId: string): Promise<ModelRuntime> {
   const storage = store.storageFeatures();
   // The head as last committed, for what a host holds now (quantity deltas read openings through it).
   let headNow: ModelState = head;
+  onRebased = (next) => {
+    headNow = next;
+    bindServedModelState(next);
+  };
   sequencer.onCommit(() => {
     sequencer
       .head()
@@ -428,10 +515,8 @@ async function createRuntime(modelId: string): Promise<ModelRuntime> {
       })
       .catch((err) => console.error("[bim-authority] reading the head after a commit failed", { modelId, err }));
   });
-  const ownHistory = branchRef && mainHistory ? branchHistory(branchRef, store, mainHistory) : storeHistory(store);
   const parentLineageId = chain?.[1]?.lineage.id ?? null;
   const merge = mergeApprovals && branchRef && mainHistory && parentModelId && parentLineageId ? mergeHandler({ modelId, branchRef, parentModelId, parentLineageId, service, sequencer, store, mainHistory, conns, source: mergeApprovals }) : null;
-  const baseModelId = branchRef?.baseModelId ?? modelId;
   const lineages = new LineageService({
     baseModelId,
     lineageId: chain?.[0]?.lineage.id ?? (await pgLineages.rows(baseModelId))[0]?.lineage.id ?? "",
@@ -588,8 +673,14 @@ async function admit(
 
 // ----------------------------------------------------------------- sockets
 
+const MAX_WS_PAYLOAD = 8 * 1024 * 1024;
+const PRE_AUTH_MAX_BYTES = 64 * 1024;
+const PRE_AUTH_TIMEOUT_MS = 15_000;
+const PRE_AUTH_MAX_QUEUED = 8;
+
 const wss = new WebSocketServer({
   noServer: true,
+  maxPayload: MAX_WS_PAYLOAD,
   // A zone welcome is ~2 MB of JSON at 250k elements; compressed it crosses an ocean in far fewer round trips.
   perMessageDeflate: { threshold: 1024, zlibDeflateOptions: { level: 1 }, serverNoContextTakeover: true, clientNoContextTakeover: true },
 });
@@ -608,6 +699,19 @@ function onConnection(socket: WebSocket, req: IncomingMessage, urlModel: string 
   let helloAt = 0;
   let cold = false;
   let welcomed = false;
+  let preAuthFrames = 0;
+  let authTimer: ReturnType<typeof setTimeout> | null = setTimeout(() => {
+    authTimer = null;
+    if (!live && socket.readyState === socket.OPEN) {
+      deny(socket, "Sign in timed out", 4008);
+    }
+  }, PRE_AUTH_TIMEOUT_MS);
+  authTimer.unref();
+  const clearAuthTimer = () => {
+    if (!authTimer) return;
+    clearTimeout(authTimer);
+    authTimer = null;
+  };
   const hubConn = {
     id,
     send: (data: string) => {
@@ -620,12 +724,31 @@ function onConnection(socket: WebSocket, req: IncomingMessage, urlModel: string 
   };
   let queue: Promise<void> = Promise.resolve();
   function leave(): void {
+    clearAuthTimer();
     if (!live) return;
     live.runtime.conns.delete(id);
     live.runtime.hub.leave(hubConn);
     live = null;
   }
   socket.on("message", (data) => {
+    if (!live) {
+      const byteLength = Buffer.isBuffer(data)
+        ? data.byteLength
+        : Array.isArray(data)
+          ? data.reduce((sum, part) => sum + part.byteLength, 0)
+          : data.byteLength;
+      if (byteLength > PRE_AUTH_MAX_BYTES) {
+        clearAuthTimer();
+        socket.close(1009, "hello too large");
+        return;
+      }
+      preAuthFrames += 1;
+      if (preAuthFrames > PRE_AUTH_MAX_QUEUED) {
+        clearAuthTimer();
+        socket.close(1008, "too many messages before sign-in");
+        return;
+      }
+    }
     const raw = data.toString();
     // One message at a time per connection, so hello is fully handled before anything after it.
     queue = queue
@@ -649,6 +772,7 @@ function onConnection(socket: WebSocket, req: IncomingMessage, urlModel: string 
         const admitted = await admit(msg, urlModel, urlProject);
         if (socket.readyState !== socket.OPEN) return;
         if (!admitted.ok) {
+          clearAuthTimer();
           if (admitted.unavailable) {
             socket.send(JSON.stringify({ type: "unavailable", message: admitted.reason }));
             socket.close(4002, "access check unavailable");
@@ -664,6 +788,7 @@ function onConnection(socket: WebSocket, req: IncomingMessage, urlModel: string 
         try {
           got = await runtimeFor(admission.modelId);
         } catch (err) {
+          clearAuthTimer();
           if (err instanceof LeaseHeldError) {
             counters.leaseHeldAtJoin += 1;
             socket.send(JSON.stringify({ type: "unavailable", message: OPENING_ELSEWHERE }));
@@ -681,6 +806,7 @@ function onConnection(socket: WebSocket, req: IncomingMessage, urlModel: string 
           return;
         }
         if (socket.readyState !== socket.OPEN) return;
+        clearAuthTimer();
         cold = got.cold;
         const conn: LiveConn = {
           id,
@@ -790,7 +916,7 @@ async function recheckAccess(): Promise<void> {
         conn.canWrite = canWrite;
         if (!canWrite) counters.downgraded += 1;
       }
-      runtime.hub.setPrincipal(conn.id, { actorId: conn.actor.id, canWrite, lineage: copy.lineage });
+      runtime.hub.setPrincipal(conn.id, { actorId: conn.actor.id, actorKind: conn.actor.kind, canWrite, lineage: copy.lineage });
     }
   }
 }
@@ -951,10 +1077,20 @@ async function handleHttp(req: IncomingMessage, res: ServerResponse): Promise<vo
     const reply = await nativeMembershipRequest(req, memberRoute[1], served, nativeMembers, url.searchParams.get("personId"));
     return json(res, reply.status, reply.body, { "cache-control": "no-store", ...reply.headers });
   }
+function safeDecodePathParam(value: string): string | null {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return null;
+  }
+}
+
   // Load and warm a model before anyone waits on it (perf gate: cold vs warm). Editors only.
   const prepare = url.pathname.match(/^\/models\/([^/]+)\/prepare$/);
   if (req.method === "POST" && prepare?.[1]) {
-    const modelId = servedModelId(served, decodeURIComponent(prepare[1]));
+    const decoded = safeDecodePathParam(prepare[1]);
+    if (decoded === null) return json(res, 400, { error: "Invalid model id" });
+    const modelId = servedModelId(served, decoded);
     if (!modelId) return json(res, 404, { error: "No such model on this server" });
     if (!(await authorizeBearer(req, modelId))) return json(res, 403, { error: "Only people who can edit this model can prepare it" });
     const route = await routeFor(modelId, req);
@@ -972,7 +1108,9 @@ async function handleHttp(req: IncomingMessage, res: ServerResponse): Promise<vo
   if (await imports.handle(req, res, url)) return;
   const drop = url.pathname.match(/^\/debug\/models\/([^/]+)\/drop-next-broadcast$/);
   if (config.drills && req.method === "POST" && drop?.[1]) {
-    const modelId = servedModelId(served, decodeURIComponent(drop[1]));
+    const decoded = safeDecodePathParam(drop[1]);
+    if (decoded === null) return json(res, 400, { error: "Invalid model id" });
+    const modelId = servedModelId(served, decoded);
     if (!modelId || !(await authorizeBearer(req, modelId))) return json(res, 403, { error: "Only people who can edit this model can run drills" });
     const runtime = models.get(modelId);
     if (!runtime) return json(res, 404, { error: "This server is not serving that model right now" });
@@ -981,7 +1119,9 @@ async function handleHttp(req: IncomingMessage, res: ServerResponse): Promise<vo
   }
   const checks = url.pathname.match(/^\/debug\/models\/([^/]+)\/process-lease-checks$/);
   if (config.drills && req.method === "POST" && checks?.[1]) {
-    const modelId = servedModelId(served, decodeURIComponent(checks[1]));
+    const decoded = safeDecodePathParam(checks[1]);
+    if (decoded === null) return json(res, 400, { error: "Invalid model id" });
+    const modelId = servedModelId(served, decoded);
     if (!modelId || !(await authorizeBearer(req, modelId))) return json(res, 403, { error: "Only people who can edit this model can run drills" });
     const enabled = url.searchParams.get("enabled") !== "0";
     if (enabled) processChecksOff.delete(modelId);
@@ -993,11 +1133,18 @@ async function handleHttp(req: IncomingMessage, res: ServerResponse): Promise<vo
 }
 
 function rejectUpgrade(socket: Duplex, status: number, reason: string, headers: Record<string, string> = {}): void {
+  if (socket.destroyed || !socket.writable) return;
   const extra = Object.entries(headers).map(([k, v]) => `${k}: ${v}\r\n`).join("");
   socket.end(`HTTP/1.1 ${status} ${reason}\r\n${extra}Content-Length: 0\r\nConnection: close\r\n\r\n`);
 }
 
 server.on("upgrade", (req, socket, head) => {
+  // Attach an error handler before any await: http.Server detaches its own listener on upgrade,
+  // so a client TCP RST during an async routing lookup would otherwise crash the process.
+  const onPreUpgradeError = () => {
+    socket.destroy();
+  };
+  socket.on("error", onPreUpgradeError);
   const url = new URL(req.url ?? "/", "http://localhost");
   if (url.pathname !== "/sync") return rejectUpgrade(socket, 404, "Not Found");
   const requested = url.searchParams.get("model");
@@ -1006,7 +1153,9 @@ server.on("upgrade", (req, socket, head) => {
   const routed = modelId ? routeFor(modelId, req) : Promise.resolve(null);
   routed
     .then((route) => {
+      if (socket.destroyed || !socket.writable) return;
       if (route) return rejectUpgrade(socket, route.status, route.status === 409 ? "Conflict" : "Service Unavailable", route.headers);
+      socket.off("error", onPreUpgradeError);
       wss.handleUpgrade(req, socket, head, (ws) => onConnection(ws, req, requested, url.searchParams.get("project")));
     })
     .catch((err) => {

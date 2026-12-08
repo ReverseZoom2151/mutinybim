@@ -552,11 +552,11 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 
 ## create_load
 
-- loads: { id: string; anchor?: { kind: "none" } | { kind: "space"; id: string } | { kind: "zone"; id: string } | { kind: "run_end"; hostId: string; port: string } | { kind: "point"; levelId: string; position: {…} } | { kind: "part"; partId: string; connector?: string }; connectionType?: string; values?: { wsfu_cold?: number; wsfu_hot?: number; wsfu_total?: number; dfu?: number; gpm_fixed?: number; gph_demand?: number; mbh?: number; min_inlet_pressure?: number; cfm?: number; va?: number; sizes?: {…}; custom?: {…}[] }; mark?: string; schematic?: boolean; note?: string; service?: "power"|"cold_water"|"hot_water"|"sanitary"|"grease_waste"|"gas"|"supply_air"|"outside_air"|"exhaust_air"|"heat_gain"; basis?: "lump"|"density"|"count"|"calc"; rates?: { key: "wsfu_cold"|"wsfu_hot"|"wsfu_total"|"dfu"|"gpm_fixed"|"gph_demand"|"mbh"|"min_inlet_pressure"|"cfm"|"va"; per: "area"|"occupant"; value: number }[]; count?: number; servedBy?: string; source?: { kind: "code"|"calc"|"engineer"|"client"|"vendor_doc"; ref: string }; future?: boolean }[]
+- loads: { id: string; anchor?: { kind: "none" } | { kind: "space"; id: string } | { kind: "zone"; id: string } | { kind: "run_end"; hostId: string; port: string } | { kind: "point"; levelId: string; position: {…} } | { kind: "part"; partId: string; connector?: string }; connectionType?: string; values?: { wsfu_cold?: number; wsfu_hot?: number; wsfu_total?: number; dfu?: number; gpm_fixed?: number; gph_demand?: number; mbh?: number; min_inlet_pressure?: number; cfm?: number; va?: number; sizes?: {…}; custom?: {…}[] }; mark?: string; schematic?: boolean; note?: string; service?: "power"|"cold_water"|"hot_water"|"sanitary"|"grease_waste"|"gas"|"supply_air"|"outside_air"|"exhaust_air"|"heat_gain"; basis?: "lump"|"density"|"count"|"calc"; rates?: { key: "wsfu_cold"|"wsfu_hot"|"wsfu_total"|"dfu"|"gpm_fixed"|"gph_demand"|"mbh"|"min_inlet_pressure"|"cfm"|"va"; per: "area"|"occupant"; value: number }[]; count?: number; servedBy?: string; source?: { kind: "code"|"calc"|"engineer"|"client"|"vendor_doc"; ref: string }; templateKey?: string; future?: boolean }[]
 
 ## create_load_point
 
-- points: { hostId: string; port: string; connectionType?: string; values?: { wsfu_cold?: number; wsfu_hot?: number; wsfu_total?: number; dfu?: number; gpm_fixed?: number; gph_demand?: number; mbh?: number; min_inlet_pressure?: number; cfm?: number; va?: number; sizes?: {…}; custom?: {…}[] }; mark?: string; schematic?: boolean; note?: string }[]
+- points: { hostId: string; port: string; connectionType?: string; templateKey?: string; values?: { wsfu_cold?: number; wsfu_hot?: number; wsfu_total?: number; dfu?: number; gpm_fixed?: number; gph_demand?: number; mbh?: number; min_inlet_pressure?: number; cfm?: number; va?: number; sizes?: {…}; custom?: {…}[] }; mark?: string; schematic?: boolean; note?: string }[]
 
 ## create_mounting_plane
 
@@ -838,9 +838,11 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 
 - itemId: string
 - template?: string
+- templateReplace?: { old: string; new: string; all?: boolean }[]
 - title?: string | null
 - subjectId?: string | null
 - table?: { kind: "ventilation"|"pressurization"|"mech.thermal_loads_table"|"mech.psychrometric_coil_table"|"mech.building_envelope_table"|"mech.load_assumptions_table"|"gas"; scope: { kind: "model" } | { kind: "level"; levelId: string } | { kind: "zone"; zoneId: string } } | { kind: "keynotes"; sheetId: string; table: { id: string; revision: number; name: string; keynotes: {…}[] }; keyBadge?: "box"|"hex"|"circle"|"plain"; showGroups?: boolean; showColumnHeaders?: boolean; graphics?: { border?: "box"|"header_only"|"none"; rowDivider?: "solid"|"hairline"|"none"; columnDivider?: "solid"|"hairline"|"none"; headerFill?: "none"|"light"|"solid"; zebraStripe?: boolean; titleAlign?: "left"|"center"; textSizeMm?: number; maxWidthMm?: number; columns?: 1 | 2; cellPaddingMm?: number } } | { kind: "legend"; discipline?: string; includeSystems?: boolean | string[]; includeRiseDrop?: boolean | "elbow_up"|"elbow_down"|"tee_up"|"tee_down"|"up_and_down"[]; riseDropDetail?: "auto"|"single_line"|"double_line"; includeParts?: boolean; includeCategories?: string[]; excludeCategories?: string[]; showQuantities?: boolean; groupBy?: "section"|"category"|"system"|"none"; sortBy?: "name"|"mark"|"category"|"quantity"; showDescriptions?: boolean; lineSeparator?: "solid"|"hairline"|"none"; columns?: 1 | 2; monochromeLines?: boolean; graphics?: { border?: "box"|"header_only"|"none"; rowDivider?: "solid"|"hairline"|"none"; columnDivider?: "solid"|"hairline"|"none"; headerFill?: "none"|"light"|"solid"; zebraStripe?: boolean; titleAlign?: "left"|"center"; textSizeMm?: number; maxWidthMm?: number; columns?: 1 | 2; cellPaddingMm?: number } } | null
+- keynotePatch?: { upsert?: { key: string; text: string; group?: string }[]; remove?: string[]; replace?: { key: string; replace: {…}[] }[] }
 - calc?: { template: string; options?: object } | null
 - graphics?: { border?: "box"|"header_only"|"none"; rowDivider?: "solid"|"hairline"|"none"; columnDivider?: "solid"|"hairline"|"none"; headerFill?: "none"|"light"|"solid"; zebraStripe?: boolean; titleAlign?: "left"|"center"; textSizeMm?: number; maxWidthMm?: number; columns?: 1 | 2; cellPaddingMm?: number } | null
 
@@ -861,8 +863,10 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - count?: number
 - servedBy?: string
 - source?: { kind: "code"|"calc"|"engineer"|"client"|"vendor_doc"; ref: string }
+- templateKey?: string
 - future?: boolean
 - clearServedBy?: boolean
+- clearTemplateKey?: boolean
 
 ## edit_local_rule
 
@@ -885,7 +889,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 ## edit_schedule
 
 - viewId: string
-- steps: { op: "add_column"; column: { id: string; heading?: string; unit?: unknown; precision?: {…} | {…}; total?: boolean; hideWhenEmpty?: boolean; width?: number; widthMm?: number; highlights?: {…}[]; kind: "field"; path: string } | { id: string; heading?: string; unit?: unknown; precision?: {…} | {…}; total?: boolean; hideWhenEmpty?: boolean; width?: number; widthMm?: number; highlights?: {…}[]; kind: "parameter"; path: string } | { id: string; heading?: string; unit?: unknown; precision?: {…} | {…}; total?: boolean; hideWhenEmpty?: boolean; width?: number; widthMm?: number; highlights?: {…}[]; kind: "formula"; expression: string; calculation?: string } | { id: string; heading?: string; unit?: unknown; precision?: {…} | {…}; total?: boolean; hideWhenEmpty?: boolean; width?: number; widthMm?: number; highlights?: {…}[]; kind: "aggregate"; fn: "sum"|"count"|"min"|"max"|"avg"|"list"; relationship: string; path?: string } | { id: string; heading?: string; unit?: unknown; precision?: {…} | {…}; total?: boolean; hideWhenEmpty?: boolean; width?: number; widthMm?: number; highlights?: {…}[]; kind: "expand"; relationship: string; columns: string[]; paper: "nested"|"summary"|"hidden" }; at?: number } | { op: "move_column"; columnId: string; to: number } | { op: "remove_column"; columnId: string } | { op: "rename_column"; columnId: string; heading: string | null } | { op: "filter"; filters: { path: string; op: "equals"|"not_equals"|"contains"|"greater_than"|"less_than"|"present"|"absent"; value?: string }[] } | { op: "sort"; sort: { path: string; direction: "asc"|"desc" }[] } | { op: "group"; groups: { path: string; header: boolean; footer: boolean; totals: boolean }[] } | { op: "totals"; columnId?: string; show: boolean } | { op: "resize_column"; columnId: string; widthMm: number | null }[]
+- steps: { op: "add_column"; column: { id: string; heading?: string; unit?: unknown; precision?: {…} | {…}; total?: boolean; hideWhenEmpty?: boolean; width?: number; widthMm?: number; highlights?: {…}[]; kind: "field"; path: string } | { id: string; heading?: string; unit?: unknown; precision?: {…} | {…}; total?: boolean; hideWhenEmpty?: boolean; width?: number; widthMm?: number; highlights?: {…}[]; kind: "parameter"; path: string } | { id: string; heading?: string; unit?: unknown; precision?: {…} | {…}; total?: boolean; hideWhenEmpty?: boolean; width?: number; widthMm?: number; highlights?: {…}[]; kind: "formula"; expression: string; calculation?: string } | { id: string; heading?: string; unit?: unknown; precision?: {…} | {…}; total?: boolean; hideWhenEmpty?: boolean; width?: number; widthMm?: number; highlights?: {…}[]; kind: "aggregate"; fn: "sum"|"count"|"min"|"max"|"avg"|"list"; relationship: string; path?: string } | { id: string; heading?: string; unit?: unknown; precision?: {…} | {…}; total?: boolean; hideWhenEmpty?: boolean; width?: number; widthMm?: number; highlights?: {…}[]; kind: "expand"; relationship: string; columns: string[]; paper: "nested"|"summary"|"hidden" }; at?: number } | { op: "move_column"; columnId: string; to: number } | { op: "remove_column"; columnId: string } | { op: "rename_column"; columnId: string; heading: string | null } | { op: "patch_column_heading"; columnId: string; replace: { old: string; new: string; all?: boolean }[] } | { op: "rename_title"; title: string } | { op: "patch_title"; replace: { old: string; new: string; all?: boolean }[] } | { op: "filter"; filters: { path: string; op: "equals"|"not_equals"|"contains"|"greater_than"|"less_than"|"present"|"absent"; value?: string }[] } | { op: "sort"; sort: { path: string; direction: "asc"|"desc" }[] } | { op: "group"; groups: { path: string; header: boolean; footer: boolean; totals: boolean }[] } | { op: "totals"; columnId?: string; show: boolean } | { op: "resize_column"; columnId: string; widthMm: number | null } | { op: "upsert_form_note"; note: { mark: string; text: string; when?: string } } | { op: "remove_form_note"; mark: string } | { op: "patch_form_note"; mark: string; replace: { old: string; new: string; all?: boolean }[] } | { op: "patch_form_header"; label: string; replace: { old: string; new: string; all?: boolean }[] } | { op: "patch_form_column_heading"; columnIndex: number; replace: { old: string; new: string; all?: boolean }[] }[]
 
 ## edit_service_link
 
@@ -925,7 +929,11 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 
 - itemId: string
 - expectedContent: string
-- paragraphs: { runs: { text: string; bold?: boolean; italic?: boolean; underline?: boolean; size?: number; font?: "sans"; color?: string }[]; align?: "left"|"center"|"right"|"justify"; list?: { kind: "bullet"|"numbered"; level: number; start?: number } }[]
+- paragraphs?: { runs: { text: string; bold?: boolean; italic?: boolean; underline?: boolean; size?: number; font?: "sans"; color?: string }[]; align?: "left"|"center"|"right"|"justify"; list?: { kind: "bullet"|"numbered"; level: number; start?: number } }[]
+- replace?: { old: string; new: string; all?: boolean }[]
+- insertParagraphs?: { at: number; paragraphs: { runs: {…}[]; align?: "left"|"center"|"right"|"justify"; list?: {…} }[] }[]
+- removeParagraphs?: number[]
+- appendParagraphs?: { runs: { text: string; bold?: boolean; italic?: boolean; underline?: boolean; size?: number; font?: "sans"; color?: string }[]; align?: "left"|"center"|"right"|"justify"; list?: { kind: "bullet"|"numbered"; level: number; start?: number } }[]
 - textSize?: number
 - lineSpacing?: number
 - mask?: boolean
@@ -943,7 +951,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - displayMode?: "background"|"foreground"
 - colorMode?: "preserve"|"halftone"|"monochrome"
 - hiddenLayers?: string[]
-- vectors?: { layers: { name: string; color?: string; visible?: boolean }[]; segments: unknown[][]; segments3d?: unknown[][]; texts?: { x: number; y: number; z?: number; text: string; height: number; rotationDeg?: number; layerIndex: number }[]; bounds: { minX: number; minY: number; maxX: number; maxY: number; minZ?: number; maxZ?: number }; cadUnit?: "mm"|"cm"|"m"|"in"|"ft"; sourceVersion?: string }
+- vectors?: { layers: { name: string; color?: string; visible?: boolean }[]; segments: unknown[][]; segments3d?: unknown[][]; texts?: { x: number; y: number; z?: number; text: string; height: number; rotationDeg?: number; layerIndex: number }[]; bounds: { minX: number; minY: number; maxX: number; maxY: number; minZ?: number; maxZ?: number }; cadUnit?: "mm"|"cm"|"m"|"in"|"ft"; sourceVersion?: string; externalDrawingCount?: number }
 
 ## edit_zone
 
@@ -1171,14 +1179,14 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 
 - underlayId: string
 - levelId: string
-- source: { format: "pdf"|"image"|"dxf"|"dwg"; provider: string; ref: string; page?: number; name: string; sourceDigest?: string }
+- source: { format: "pdf"|"image"|"dxf"|"dwg"; provider: string; ref: string; page?: number; name: string; sourceDigest?: string; sourceFileDigest?: string }
 - opacityPct?: number
 - placement?: { kind: "level"; levelId: string; elevationOffsetMm?: number } | { kind: "reference_plane"; referencePlaneId: string; baseElevationMm?: number; offsetMm?: number; flipNormal?: boolean } | { kind: "view_plane"; viewId: string; offsetMm?: number } | { kind: "plane"; origin: { x: number; y: number; z: number }; uAxis: { x: number; y: number; z: number }; vAxis: { x: number; y: number; z: number } }
 - viewOnlyId?: string
 - displayMode?: "background"|"foreground"
 - colorMode?: "preserve"|"halftone"|"monochrome"
 - hiddenLayers?: string[]
-- vectors?: { layers: { name: string; color?: string; visible?: boolean }[]; segments: unknown[][]; segments3d?: unknown[][]; texts?: { x: number; y: number; z?: number; text: string; height: number; rotationDeg?: number; layerIndex: number }[]; bounds: { minX: number; minY: number; maxX: number; maxY: number; minZ?: number; maxZ?: number }; cadUnit?: "mm"|"cm"|"m"|"in"|"ft"; sourceVersion?: string }
+- vectors?: { layers: { name: string; color?: string; visible?: boolean }[]; segments: unknown[][]; segments3d?: unknown[][]; texts?: { x: number; y: number; z?: number; text: string; height: number; rotationDeg?: number; layerIndex: number }[]; bounds: { minX: number; minY: number; maxX: number; maxY: number; minZ?: number; maxZ?: number }; cadUnit?: "mm"|"cm"|"m"|"in"|"ft"; sourceVersion?: string; externalDrawingCount?: number }
 - calibration?: { method: "two_points"; a: { x: number; y: number }; b: { x: number; y: number }; distanceMm: number } | { method: "stated_scale"; scale: string; pixelsPerInch?: number } | { method: "cad_units"; unit: "mm"|"cm"|"m"|"in"|"ft" }
 - modelAt?: { x: number; y: number }
 - rotationDeg?: number
@@ -1482,7 +1490,8 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 ## set_element_values
 
 - elementIds: string[]
-- values: object
+- values?: object
+- textReplace?: object
 
 ## set_fitting_coefficient
 
@@ -1539,6 +1548,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - id: string
 - scope: "instance"|"type"
 - values?: object
+- textReplace?: object
 - mark?: string
 - mount?: "as_drawn"|"turned_over"|"on_side"
 - intakes?: object
@@ -1623,7 +1633,9 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - titleBlock?: "arch_d_mutinybim"|"ansi_b_mutinybim"
 - titleBlockRow?: { id: string; revision: number; name: string; definition: { schema: 1; paperName: string; paperMm: {…}; marginsMm: {…}; stripWidthMm: number; colors: {…}; fonts: {…}; lines: {…}; slots: {…} | {…} | {…} | {…} | {…} | {…} | {…} | {…} | {…} | {…}[] } } | null
 - fields?: object
+- fieldReplace?: object
 - revisions?: { number: string; date: string; description: string }[]
+- revisionPatch?: { upsert?: { number: string; date: string; description: string }[]; remove?: string[]; replace?: { number: string; replace: {…}[] }[] }
 - discipline?: string | null
 - group?: string | null
 - sortOrder?: number|null
@@ -1766,12 +1778,12 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 
 - loadId?: string
 - loadPointId?: string
-- into: { id: string; anchor?: { kind: "none" } | { kind: "space"; id: string } | { kind: "zone"; id: string } | { kind: "run_end"; hostId: string; port: string } | { kind: "point"; levelId: string; position: {…} } | { kind: "part"; partId: string; connector?: string }; connectionType?: string; values: { wsfu_cold?: number; wsfu_hot?: number; wsfu_total?: number; dfu?: number; gpm_fixed?: number; gph_demand?: number; mbh?: number; min_inlet_pressure?: number; cfm?: number; va?: number; sizes?: {…}; custom?: {…}[] }; mark?: string; schematic?: boolean; note?: string; service?: "power"|"cold_water"|"hot_water"|"sanitary"|"grease_waste"|"gas"|"supply_air"|"outside_air"|"exhaust_air"|"heat_gain"; basis?: "lump"|"density"|"count"|"calc"; rates?: { key: "wsfu_cold"|"wsfu_hot"|"wsfu_total"|"dfu"|"gpm_fixed"|"gph_demand"|"mbh"|"min_inlet_pressure"|"cfm"|"va"; per: "area"|"occupant"; value: number }[]; count?: number; servedBy?: string; source?: { kind: "code"|"calc"|"engineer"|"client"|"vendor_doc"; ref: string }; future?: boolean }[]
+- into: { id: string; anchor?: { kind: "none" } | { kind: "space"; id: string } | { kind: "zone"; id: string } | { kind: "run_end"; hostId: string; port: string } | { kind: "point"; levelId: string; position: {…} } | { kind: "part"; partId: string; connector?: string }; connectionType?: string; values: { wsfu_cold?: number; wsfu_hot?: number; wsfu_total?: number; dfu?: number; gpm_fixed?: number; gph_demand?: number; mbh?: number; min_inlet_pressure?: number; cfm?: number; va?: number; sizes?: {…}; custom?: {…}[] }; mark?: string; schematic?: boolean; note?: string; service?: "power"|"cold_water"|"hot_water"|"sanitary"|"grease_waste"|"gas"|"supply_air"|"outside_air"|"exhaust_air"|"heat_gain"; basis?: "lump"|"density"|"count"|"calc"; rates?: { key: "wsfu_cold"|"wsfu_hot"|"wsfu_total"|"dfu"|"gpm_fixed"|"gph_demand"|"mbh"|"min_inlet_pressure"|"cfm"|"va"; per: "area"|"occupant"; value: number }[]; count?: number; servedBy?: string; source?: { kind: "code"|"calc"|"engineer"|"client"|"vendor_doc"; ref: string }; templateKey?: string; future?: boolean }[]
 
 ## split_load_point
 
 - loadPointId: string
-- into: { hostId: string; port: string; connectionType?: string; values: { wsfu_cold?: number; wsfu_hot?: number; wsfu_total?: number; dfu?: number; gpm_fixed?: number; gph_demand?: number; mbh?: number; min_inlet_pressure?: number; cfm?: number; va?: number; sizes?: {…}; custom?: {…}[] }; mark?: string; schematic?: boolean; note?: string }[]
+- into: { hostId: string; port: string; connectionType?: string; templateKey?: string; values: { wsfu_cold?: number; wsfu_hot?: number; wsfu_total?: number; dfu?: number; gpm_fixed?: number; gph_demand?: number; mbh?: number; min_inlet_pressure?: number; cfm?: number; va?: number; sizes?: {…}; custom?: {…}[] }; mark?: string; schematic?: boolean; note?: string }[]
 
 ## split_run
 
@@ -1857,6 +1869,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - itemId: string
 - points?: { x: number; y: number }[]
 - text?: string
+- textReplace?: { old: string; new: string; all?: boolean }[]
 - dim?: { kind: "linear"|"aligned"|"angular"|"radial"|"diameter"|"arc_length"|"spot_elevation"|"spot_coordinate"; direction?: "horizontal"|"vertical"; chain?: "continuous"|"baseline"; refs?: { elementId: string; anchor: "start"|"end"|"mid"|"center"|"insertion"|"edge_left"|"edge_right"; index?: number } | null[]; offsetMm: number; textOverride?: string; prefix?: string; suffix?: string; style?: { units?: "ft_in"|"ft"|"in"|"mm"|"m"; roundTo?: number; terminator?: "tick"|"arrow"|"dot"; textSizeMm?: number } }
 - tag?: { elementId: string; template: "auto"|"duct_size"|"duct_size_insulation"|"pipe_size"|"pipe_size_insulation"|"mark"|"air_terminal"|"equipment"|"fixture"|"fields"|"gas_pipe"|"name_number"; fields?: string[]; leader: boolean; leaderOverride?: boolean; mask?: boolean; textSizeMm?: number; styleId?: string; elbow?: "auto" | { x: number; y: number }; anchorT?: number; anchorPoint?: { x: number; y: number }; showDetailRef?: boolean; detailViewId?: string }
 - callout?: { viewId: string; label?: string; boundary?: { x: number; y: number }[]; showLabel?: boolean }
