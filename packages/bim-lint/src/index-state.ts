@@ -454,6 +454,15 @@ export class IndexState {
         }
       }
     }
+    if (kindChanged("element_type")) {
+      // A body can read its type's values (a beam's section gives its depth): re-read every instance of a changed type.
+      const types = new Set(ids.filter((id) => prev[id]?.kind === "element_type" || next[id]?.kind === "element_type"));
+      for (const el of elementValues(next)) {
+        if (el.kind === "part" || !("typeId" in el) || el.typeId === undefined || !types.has(el.typeId)) continue;
+        this.forgetPairs(el.id);
+        this.put(el);
+      }
+    }
     for (const id of ids) {
       this.forgetPairs(id);
       const el = next[id];
