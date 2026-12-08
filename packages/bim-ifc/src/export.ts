@@ -20,6 +20,7 @@ import {
   ceilingSlope,
   columnVerticalSpan,
   wallBaseAtMm,
+  flatSlabTopOffsetMm,
   fittingBody,
   fittingMesh,
   flexPoints,
@@ -35,7 +36,7 @@ import {
   organizationOf,
   parameterOfParamDef,
   partGeometryReady,
-  partMesh,
+  partBodyMeshes,
   phaseStatusAt,
   pipeMaterialOf,
   placementOf,
@@ -82,7 +83,7 @@ import {
 } from "@permitzip/bim-kernel";
 import { activePackSet } from "@permitzip/bim-kernel/packs";
 import { elementTypeOf, elementTypeValue } from "@permitzip/bim-kernel/elements";
-import { LEGACY_QUANTITY_KEYS, QUANTITY_BINDINGS, fromSI, toSI, type LegacyQuantityKey, type UnitCode } from "@permitzip/bim-units";
+import { LEGACY_QUANTITY_KEYS, QUANTITY_BINDINGS, fromSI, isUnitCode, toSI, unitAllowed, type LegacyQuantityKey, type UnitCode } from "@permitzip/bim-units";
 import { GeometryWriter, type Section, type Vec3 } from "./geometry";
 import { sortGridAxes } from "./grid-axes";
 import { derivedIfcGuid, isIfcGuid, isUuid, projectNamespace, relationshipIfcGuid, uuidToIfcGuid } from "./guid";
@@ -90,7 +91,7 @@ import { PROXY, primaryClass, resolveIfcClass, type ResolvedIfcClass } from "./m
 import { putFittingMake } from "./fitting-params";
 import { putParameterKey } from "./parameter-keys";
 import { ParameterHomes, PropertyBag, UNMAPPED_PARAMETER_SET, baselinePartParameter, baselineParameterHomes, isHomedPartParameter, registryParameterHomes, writeSets, type ParameterHome, type PropertyInput } from "./properties";
-import { GLAZING_PSET, LEGACY_GLAZING_PSET, SHGC_PROPERTY, glazingEntity, shgcFraction } from "./glazing-pset";
+import { ENVELOPE_THERMAL_PSET, GLAZING_AUXILIARY, GLAZING_PSET, LEGACY_GLAZING_PSET, OPENING_GLAZING_AREA, OPENING_GLAZING_AREA_HOME, OPTICAL_PROPERTIES, SEASONAL_U_PROPERTIES, SHGC_PROPERTY, THERMAL_TRANSMITTANCE, glassLabel, glassLayerCount, glazingEntity, openingThermalPset, opticalFraction, positiveGlassLength, shgcFraction } from "./glazing-pset";
 import { ownAttributes, predefinedTypes, statedEnumMembers, type StatedEnumAttribute } from "./schema-ifc4x3";
 import { $, bool, en, int, list, opt, real, str, serializeStep, StepGraph, StepValueError, type StepRef, type StepValue } from "./step";
 import { UnitSet } from "./units";
@@ -814,7 +815,40 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
     for (const [key, value] of Object.entries(values).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
       const input: PropertyInput = typeof value === "number" ? { kind: "number", name: key, value, unit: parameterUnits.get(key) } : typeof value === "boolean" ? { kind: "bool", name: key, value } : { kind: "text", name: key, value };
       const home = homes.find([key]);
-      if (home && "pset" in home && home.pset === LEGACY_GLAZING_PSET && home.property === SHGC_PROPERTY && glazingEntity(entity)) {
+      const glazingKind = home && "pset" in home && home.pset === GLAZING_PSET ? GLAZING_AUXILIARY.get(home.property) : undefined;
+      if (home && "pset" in home && glazingKind) {
+        const name = home.property;
+        const authored: PropertyInput | null = !glazingEntity(entity) ? null
+          : glazingKind === "count" && glassLayerCount(value) ? { kind: "number", name, value, measure: "IFCCOUNTMEASURE" }
+          : glazingKind === "length" && positiveGlassLength(value) && input.kind === "number" && input.unit && isUnitCode(input.unit) && unitAllowed("length", input.unit)
+            ? { ...input, name, measure: "IFCPOSITIVELENGTHMEASURE" }
+          : glazingKind === "text" && glassLabel(value) ? { kind: "text", name, value }
+          : glazingKind === "boolean" && typeof value === "boolean" ? { kind: "bool", name, value } : null;
+        if (authored) bag.set(GLAZING_PSET, authored);
+        else bag.put(null, input, fallbackSet);
+      } else if (home && "pset" in home && home.pset === OPENING_GLAZING_AREA_HOME && home.property === OPENING_GLAZING_AREA) {
+        const set = openingThermalPset(entity);
+        const ratio = opticalFraction(value);
+        if (set && ratio !== null && ratio > 0) bag.set(set, { kind: "number", name: OPENING_GLAZING_AREA, value: ratio, measure: "IFCPOSITIVERATIOMEASURE" });
+        else bag.put(null, input, fallbackSet);
+      } else if (home && "pset" in home && ((home.pset === ENVELOPE_THERMAL_PSET && home.property === THERMAL_TRANSMITTANCE)
+        || (home.pset === GLAZING_PSET && SEASONAL_U_PROPERTIES.has(home.property)))) {
+        const openingPset = openingThermalPset(entity);
+        const set = openingPset ? home.pset === GLAZING_PSET ? GLAZING_PSET : openingPset : undefined;
+        const si = input.kind === "number" && input.unit && isUnitCode(input.unit) && unitAllowed("thermal_transmittance", input.unit)
+          ? toSI(input.value, input.unit) : NaN;
+        if (set && Number.isFinite(si) && si > 0) {
+          bag.set(set, { kind: "number", name: home.property, value: si, unit: "W/m2.K" });
+        } else {
+          // Preserve the unrelated historic envelope exchange and never publish an invalid opening rating as standard.
+          const fallback = !openingPset && home.pset === ENVELOPE_THERMAL_PSET ? home : null;
+          bag.put(fallback, input.kind === "number" ? { ...input, unit: undefined } : input, fallbackSet);
+        }
+      } else if (home && "pset" in home && home.pset === GLAZING_PSET && OPTICAL_PROPERTIES.has(home.property)) {
+        const ratio = glazingEntity(entity) ? opticalFraction(value) : null;
+        if (ratio === null) bag.put(null, input, fallbackSet);
+        else bag.set(GLAZING_PSET, { kind: "number", name: home.property, value: ratio, measure: "IFCNORMALISEDRATIOMEASURE" });
+      } else if (home && "pset" in home && home.pset === LEGACY_GLAZING_PSET && home.property === SHGC_PROPERTY && glazingEntity(entity)) {
         if (typeof value === "string" && value.trim() === "") continue;
         const ratio = shgcFraction(value);
         if (ratio === null) {
@@ -1018,7 +1052,8 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
       const home = homes.find([q.key, `param.${p.name}`]);
       const input: PropertyInput =
         typeof v === "number" ? (q.valueType === "quantity" ? { kind: "number", name: p.label, value: v, ...(q.storedUnit ? { unit: q.storedUnit } : {}) } : { kind: "number", name: p.label, value: v }) : typeof v === "boolean" ? { kind: "bool", name: p.label, value: v } : { kind: "text", name: p.label, value: v };
-      const at = bag.put(home, input);
+      // Two parameters may share a label: the second value then takes a name of its own instead of replacing the first.
+      const at = bag.put(home, input, UNMAPPED_PARAMETER_SET, p.name);
       // A value under its label alone doesn't say which parameter it is of, so its key goes beside it. One in a standard home the reader maps back to this same parameter needs none.
       if (at.set === UNMAPPED_PARAMETER_SET || !isHomedPartParameter(baselinePartParameter(at.set, at.name), p)) putParameterKey(bag, at, { name: p.name, kind: p.kind, ...(p.unit !== undefined ? { unit: p.unit } : {}), label: p.label });
     }
@@ -1099,8 +1134,9 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
           try {
             if (type.definition.model && partGeometryReady()) {
               // The same solid the screen, sheets and clash read; its feature boxes are for picking only.
-              const local = partMesh(type.definition, el.values, "fine");
-              body = geo.mesh(mountedPositions(local.positions, el.mount), local.indices, true);
+              // One item per rigid piece: a part that doesn't move has one, a part that moves one per body.
+              const bodies = partBodyMeshes(type.definition, el.values, "fine");
+              body = geo.meshes(bodies.map((b) => ({ positions: mountedPositions(b.mesh.positions, el.mount), indices: b.mesh.indices })), true);
             } else {
               if (type.definition.model) warn(`${el.id}: the geometry engine isn't loaded, so its modeled body is written as its box`);
               const box = localBounds(resolveGeometry(type.definition, el.values));
@@ -1130,7 +1166,7 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
       product = writeElement(el, cls, el.wallType || null, null, placement, geo.strip(Math.hypot(dx, dy), el.thickness, el.height));
       if (cls.typeEntity && el.wallType && !elementTypeOf(els, el)) writeType(`wall:${el.wallType}|${cls.entity}`, cls.typeEntity, cls.predefinedType, el.wallType, null, null, {}, cls.objectType).members.push(product.ref);
     } else if (el.kind === "slab") {
-      const placement = geo.placement(frame, geo.axis({ x: 0, y: 0, z: 0 }));
+      const placement = geo.placement(frame, geo.axis({ x: 0, y: 0, z: flatSlabTopOffsetMm(el) }));
       product = writeElement(el, cls, null, null, placement, geo.prism(el.outline, -el.thickness, el.thickness, el.placement?.kind === "area" ? el.placement.holes : undefined));
     } else if (el.kind === "opening") {
       // Turned with its host and boxed through it, from its sill to its head, so a reader sees the door's own shape.

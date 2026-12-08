@@ -1090,17 +1090,58 @@ export function showcaseDataHall(): readonly Command[] {
       ],
     },
 
-    // Sheet M-152: Building B Liquid Cooling, Chilled-Water Supply/Return & CRAH/CDU Plan
+    // Sheet M-152: Building B Liquid Cooling, Chilled-Water Supply/Return & CRAH/CDU Plan + CRAH Equipment Schedule
     {
       type: "create_view",
       viewId: "view-data-hall-mechanical",
       name: "Building B — Data Hall Liquid Cooling & Chilled-Water Plan",
       viewType: "floor_plan",
       crop: { min: pt(DC_X0 - 6 * FT, DC_Y0 - 6 * FT), max: pt(DC_X1 + 6 * FT, 94 * FT) },
-      props: { level: "Level 1", scale: 120, cutHeightMm: 3400, discipline: "mechanical" },
+      props: { level: "Level 1", scale: 135, cutHeightMm: 3400, discipline: "mechanical" },
     },
-    { type: "create_sheet", sheetId: "sheet-m152", number: "M-152", name: "BUILDING B — DATA HALL ROUTING (LIQUID COOLING & CHW)", discipline: "mechanical", group: "Mechanical", sortOrder: 452 },
-    { type: "place_viewport", viewportId: "vp-data-hall-mechanical", sheetId: "sheet-m152", viewId: "view-data-hall-mechanical", center: { x: 430, y: 315 } },
+    {
+      type: "create_view",
+      viewId: "view-sched-dc-crah",
+      name: "Data Hall CRAH Equipment Schedule",
+      viewType: "schedule",
+      props: {
+        discipline: "mechanical",
+        scheduleV2: {
+          name: "DATA HALL CRAH EQUIPMENT SCHEDULE",
+          source: { kind: "classes", classes: ["mep.mechanical_equipment"], includeSubclasses: true },
+          columns: [
+            { id: "mark", kind: "field", path: "mark", heading: "MARK", widthMm: 22 },
+            { id: "own.manufacturer", kind: "parameter", path: "manufacturer", heading: "MANUFACTURER", widthMm: 28 },
+            { id: "own.model", kind: "parameter", path: "model", heading: "MODEL", widthMm: 38 },
+            { id: "own.sensible_kw", kind: "parameter", path: "sensible_kw", heading: "SENSIBLE kW", widthMm: 24 },
+            { id: "own.supply_cfm", kind: "parameter", path: "supply_cfm", heading: "SUPPLY CFM", widthMm: 26 },
+            { id: "own.serves", kind: "parameter", path: "serves", heading: "SERVES", widthMm: 62 },
+            { id: "own.chw_loop", kind: "parameter", path: "chw_loop", heading: "CHW LOOP", widthMm: 30 },
+          ],
+          filters: [{ path: "mark", op: "contains", value: "CRAH" }],
+          sort: [{ path: "mark", direction: "asc" }],
+          groups: [],
+          grandTotals: false,
+          itemize: true,
+          presentation: { kind: "list" },
+          display: {
+            textSizeMm: 2.5,
+            emptyText: "—",
+            graphics: {
+              border: "box",
+              rowDivider: "hairline",
+              columnDivider: "hairline",
+              headerFill: "light",
+              zebraStripe: true,
+              titleAlign: "left",
+            },
+          },
+        },
+      },
+    },
+    { type: "create_sheet", sheetId: "sheet-m152", number: "M-152", name: "BUILDING B — DATA HALL ROUTING & CRAH SCHEDULE", discipline: "mechanical", group: "Mechanical", sortOrder: 452 },
+    { type: "place_viewport", viewportId: "vp-data-hall-mechanical", sheetId: "sheet-m152", viewId: "view-data-hall-mechanical", center: { x: 405, y: 242 } },
+    { type: "place_viewport", viewportId: "vp-sched-dc-crah", sheetId: "sheet-m152", viewId: "view-sched-dc-crah", center: { x: 405, y: 465 } },
     {
       type: "create_text_note",
       itemId: "note-data-hall-routes",
