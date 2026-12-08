@@ -45,7 +45,8 @@ import { runLabel } from "./routing/validate";
 import { organizationUsers } from "./organization/commands";
 import { applyServiceDelete, planServiceDelete } from "./connections/delete";
 import { serviceDependents } from "./connections/validate";
-import { serviceLinkName, translateThroughNetworks } from "./connections/model";
+import { serviceLinkName, tradeAdapter, translateThroughNetworks } from "./connections/model";
+import { linkAdapterId } from "./connections/types";
 import { catalogEntryName } from "./catalog/model";
 import { adoptPartStarterConnectionType } from "./load-points/adopt-starter";
 import { isKernelElementKind } from "./registry/element-kinds";
@@ -143,6 +144,14 @@ export const partCommandSchemas = [
     mount: z.enum(["as_drawn", ...PART_MOUNTS]).optional(),
     /** Instance scope: hood, louver or screen per duct opening ("none" takes the type's off, null goes back to the type's). */
     intakes: z.record(z.string().min(1).max(40), z.union([z.enum([...INTAKE_KINDS, "none"]), z.null()])).optional(),
+  }),
+  z.object({
+    type: z.literal("set_part_type"),
+    /** The parts to change. Each keeps its id, level, position, host, mark, values and every run and service link. */
+    ids: z.array(idSchema).min(1).max(500),
+    typeId: idSchema,
+    /** The type's definition, when the model does not have this type yet (it is pinned into the model). */
+    partType: partTypeDefinitionSchema.optional(),
   }),
   z.object({
     type: z.literal("plan_part"),
@@ -330,7 +339,7 @@ function partTypeFor(reader: TrackedReader, working: Record<string, BimElement>,
     return type;
   }
   if (!command.partType) {
-    refuse("element_not_found", `Part type ${command.typeId} isn't in this model yet; send its definition with the ${verb === "place" ? "placement" : "plan"} to add it`, [typeId]);
+    refuse("element_not_found", `Part type ${command.typeId} isn't in this model yet; send its definition with the ${verb === "place" ? "placement" : verb === "plan" ? "plan" : "change"} to add it`, [typeId]);
   }
   const first = partTypeIssues(command.partType, unitSystemOf(reader.model))[0];
   if (first) refuse("invalid_value", `${command.partType.typeName}: ${first.message}`, [typeId]);
@@ -397,6 +406,61 @@ function placePart(model: ModelState, command: Extract<PartCommand, { type: "pla
   const authored: AuthoredWrite[] = [{ elementId: partId, field: "position", value: part.position }];
   const adopted = adoptPartStarterConnectionType(reader, working, touched, authored, type.definition.typeValues, values);
   return finish(reader, working, touched, authored, NO_INTENTS, adopted ? { summary: [adopted] } : {});
+}
+
+/**
+ * Give placed parts another type (a submittal swaps one product for another)
+ * without deleting them: id, placement, host, mark, values, runs and service
+ * links stay. Refused when the new type lacks a connector one of its links
+ * uses, can't feed a link the part feeds, or doesn't take one of its values.
+ */
+function setPartType(model: ModelState, command: Extract<PartCommand, { type: "set_part_type" }>): ExecuteResult {
+  const reader = new TrackedReader(model);
+  const ids = uniqueIds(command.ids, "type change");
+  const working = draftElements(model.elements);
+  const touched: ElementId[] = [];
+  const type = partTypeFor(reader, working, touched, command, "change");
+  const typeName = type.definition.typeName;
+  let changed = 0;
+  for (const id of ids) {
+    const part = requireKind(reader.get(id), "part");
+    if (part.typeId === type.id) continue;
+    const name = part.mark || part.id;
+    const bad = instanceValueIssues(type.definition, part.values)[0];
+    if (bad) refuse("invalid_value", `${name} can't become ${typeName}: ${bad.message}. Clear that value first`, [part.id]);
+    const next: PartInstance = { ...part, typeId: type.id };
+    working[id] = next;
+    const connectors = resolveConnectors(type.definition, part.values);
+    const has = (connector: string): boolean => connectors.some((c) => c.id === connector);
+    for (const connector of Object.keys(part.links ?? {})) {
+      if (!has(connector)) refuse("invalid_value", `${typeName} has no connector ${connector}, where a run connects to ${name}; disconnect the run first or pick a type with that connector`, [part.id]);
+    }
+    for (const [connector, linkId] of Object.entries(part.served ?? {})) {
+      const link = reader.get(linkId);
+      const adapter = link.kind === "service_link" ? tradeAdapter(linkAdapterId(link)) : null;
+      const options = adapter ? adapter.connectors(working, next) : connectors.map((c) => c.id);
+      if (!options.includes(connector)) {
+        const linkName = link.kind === "service_link" ? serviceLinkName(working, link) : link.id;
+        refuse("invalid_value", `${typeName} has no ${adapter ? `${adapter.trade} ` : ""}connector ${connector}, so ${name} would come off ${linkName}; take it off that link first or pick a type with that connector`, [part.id, link.id]);
+      }
+    }
+    for (const linkId of part.feeds ?? []) {
+      const link = reader.get(linkId);
+      if (link.kind !== "service_link") continue;
+      const adapter = tradeAdapter(linkAdapterId(link));
+      if (adapter && adapter.source(working, next)?.port !== link.source.port) {
+        refuse("invalid_value", `${typeName} can't feed ${serviceLinkName(working, link)} the way ${name} does now; move that link to another source first or pick a type that can feed it`, [part.id, link.id]);
+      }
+    }
+    for (const [connector, choice] of Object.entries(part.intakes ?? {})) {
+      const c = connectors.find((x) => x.id === connector);
+      if (choice !== "none" && (!c || !takesIntake(c))) refuse("invalid_value", `${typeName} has no duct opening ${connector} for ${name}'s ${INTAKE_LABELS[choice].toLowerCase()}; take it off first`, [part.id]);
+    }
+    touched.push(part.id);
+    changed += 1;
+  }
+  if (changed === 0) refuse("invalid_value", `${ids.length === 1 ? "That part is" : "Those parts are"} already ${typeName}`, ids);
+  return finish(reader, working, touched, [], NO_INTENTS, { summary: [`Changed ${plural(changed, "part")} to ${typeName}; ${changed === 1 ? "its" : "their"} links stay`] });
 }
 
 function moveElements(model: ModelState, command: Extract<PartCommand, { type: "move_elements" }>): ExecuteResult {
@@ -1189,7 +1253,8 @@ function undo(model: ModelState, command: Extract<PartCommand, { type: "undo" }>
     return k === "level" || k === "part_type" || k === "mep_system";
   }));
   if (holders.size > 0) {
-    const users = membersOf(model, holders).filter((id) => !removed.includes(id));
+    // Parts this undo puts back (a type change) stop using it too.
+    const users = membersOf(model, holders).filter((id) => !removed.includes(id) && !restored.includes(id));
     if (users.length > 0) {
       const parts = users.filter((id) => model.elements[id]?.kind === "part").length;
       const runs = users.length - parts;
@@ -1240,6 +1305,8 @@ export function executePartCommand(model: ModelState, command: PartCommand, cont
       return deleteElements(model, command);
     case "set_parameters":
       return setParameters(model, command);
+    case "set_part_type":
+      return setPartType(model, command);
     case "plan_part":
       return planPart(model, command);
     case "place_planned_part":
