@@ -2713,6 +2713,7 @@ export interface ScheduleStageSummary {
   readonly phaseId?: string; readonly plannedStart?: string; readonly plannedFinish?: string;
   readonly baselineStart?: string; readonly baselineFinish?: string; readonly percentComplete: number;
   readonly dependencies: readonly StageDependency[]; readonly segments: readonly StageSegment[]; readonly elementCount: number;
+  readonly plannedState?: PlannedStageState;
 }
 export interface AddScheduleStageSpec {
   readonly id?: string; readonly name: string; readonly kind?: "task" | "milestone"; readonly order?: number;
@@ -2762,14 +2763,6 @@ export interface CascadeShiftPreview {
   readonly rootStageId: string; readonly requestedDeltaDays: number; readonly updates: readonly CascadeShiftItem[];
 }
 export type PlannedStageState = "not-started" | "in-progress" | "complete";
-export interface PlannedStageProgress {
-  readonly id: string; readonly name: string; readonly plannedStart: string; readonly plannedFinish: string;
-  readonly state: PlannedStageState; readonly elementIds: readonly string[];
-}
-export interface PlannedProgressAt {
-  readonly date: string; readonly stages: readonly PlannedStageProgress[]; readonly undatedStageIds: readonly string[];
-  readonly elementIds: Readonly<Record<PlannedStageState, readonly string[]>>;
-}
 export type PackSet = unknown;
 export interface Money { readonly minor: number; readonly currency: string; }
 export type ReaderParty = string;

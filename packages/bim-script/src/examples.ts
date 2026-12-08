@@ -108,12 +108,6 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["construction stage", "schedule", "activity", "quantity", "takeoff", "procurement", "payment", "milestone", "source receipt"],
   },
   {
-    name: "construction-playback",
-    title: "Step through a construction schedule in 4D",
-    builds: "Two walls in two dated construction stages, and a report of what the schedule plans on each stage start and finish date: which stages are not started, in progress or due. Planned dates only. The editor plays the same dates in 3D.",
-    topics: ["construction stage", "schedule", "4d", "playback", "timeline", "sequence", "planned progress", "coordination"],
-  },
-  {
     name: "budget-reconciliation",
     title: "Budget and estimate reconciliation",
     builds: "Compares exact approved budget and detailed estimate snapshots, separating missing lines, explicit rounding tolerance, and material differences without editing the model.",
