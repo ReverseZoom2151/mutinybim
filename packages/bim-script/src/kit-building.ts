@@ -429,6 +429,8 @@ export interface DoorSpec extends OpeningSpec {
   readonly handing?: DoorHanding;
   /** Optional fire-protection rating (e.g. `"20 min"`, `"45 min"`, `"90 min"`), stored as `arch.fire_rating`. */
   readonly fireRating?: string;
+  /** A pocket door: the leaf slides into the wall (`architecture.door_pocket`). Slides left unless `operation` or `hinge: "right"` says otherwise; only sliding operations take it. */
+  readonly pocket?: boolean;
 }
 
 export interface WindowSpec extends OpeningSpec {
@@ -466,7 +468,7 @@ function opening(ctx: ScriptContext, openingType: string, spec: OpeningSpec, ext
 
 function resolveDoorSpecValues(spec: DoorSpec): { readonly values: Values; readonly side: 1 | -1 } {
   const extra: Record<string, string | number | boolean> = {};
-  let op = spec.operation ? normalizeDoorOperation(spec.operation) : undefined;
+  let op = spec.operation ? normalizeDoorOperation(spec.operation) : spec.pocket ? "SLIDING_TO_LEFT" : undefined;
   if (spec.hinge) {
     if (!op) op = spec.hinge === "right" ? "SINGLE_SWING_RIGHT" : "SINGLE_SWING_LEFT";
     else if (spec.hinge === "right" && op.endsWith("_LEFT") && HANDED_DOOR_FLIP[op]) op = HANDED_DOOR_FLIP[op];
@@ -476,6 +478,10 @@ function resolveDoorSpecValues(spec: DoorSpec): { readonly values: Values; reado
   if (handing) {
     extra["architecture.door_handing"] = handing;
     if (!op) op = handing === "RH" || handing === "RHR" ? "SINGLE_SWING_RIGHT" : "SINGLE_SWING_LEFT";
+  }
+  if (spec.pocket) {
+    if (!op || !["SLIDING_TO_LEFT", "SLIDING_TO_RIGHT", "DOUBLE_DOOR_SLIDING"].includes(op)) throw new Error(`A pocket door slides into its wall; ${op} doesn't slide. Use operation "sliding_left", "sliding_right" or "sliding_double", or leave it out.`);
+    extra["architecture.door_pocket"] = true;
   }
   if (op) extra["architecture.door_operation"] = op;
   const swingUpper = spec.swing ? spec.swing.toUpperCase() : undefined;

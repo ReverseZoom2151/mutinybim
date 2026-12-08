@@ -15,6 +15,8 @@ export const SMOKE_BARRIER_KEY = "architecture.smoke_barrier";
 export const DOOR_OPERATION_KEY = "architecture.door_operation";
 export const DOOR_SWING_KEY = "architecture.door_swing";
 export const DOOR_HANDING_KEY = "architecture.door_handing";
+/** A sliding door whose leaf runs into a pocket inside its wall. IFC has no pocket operation: the door stays SLIDING_TO_LEFT / RIGHT and this rides beside it. */
+export const DOOR_POCKET_KEY = "architecture.door_pocket";
 export const WINDOW_PARTITIONING_KEY = "architecture.window_partitioning";
 
 const WALL_FUNCTIONS = ["STANDARD", "PARTITIONING", "PLUMBINGWALL", "SHEAR", "PARAPET", "CURTAIN", "MOVABLE", "SOLIDWALL", "ELEMENTEDWALL", "POLYGONAL", "RETAININGWALL", "WAVEWALL", "USERDEFINED", "NOTDEFINED"];
@@ -62,6 +64,7 @@ export const ARCHITECTURE_PARAMETER_SET: PackParameterSet = {
     { key: DOOR_OPERATION_KEY, label: "Operation", classes: ["arch.door"], valueType: "choice", choices: [...DOOR_OPERATIONS], group: "Identity", description: "IFC4 door operation type (single/double swing, double-acting, sliding, folding, overhead rolling, revolving, or swing-with-fixed-panel).", ifc: { pset: OWN_PSET, property: "OperationType", readAttribute: "OperationType" } },
     { key: DOOR_SWING_KEY, label: "Swing direction", classes: ["arch.door"], valueType: "choice", choices: [...DOOR_SWING_DIRECTIONS], group: "Identity", description: "Which side of the host wall the door opens toward (INWARD = wall left face +1, OUTWARD = wall right face -1; overridden by explicit host.side).", ifc: { pset: OWN_PSET, property: "SwingDirection" } },
     { key: DOOR_HANDING_KEY, label: "Handing", classes: ["arch.door"], valueType: "choice", choices: [...DOOR_HANDINGS], group: "Identity", description: "Standard hardware handing (LH, RH, LHR, RHR); defaults hinge and swing side when operation/side are unset.", ifc: { pset: OWN_PSET, property: "Handing" } },
+    { key: DOOR_POCKET_KEY, label: "Pocket", classes: ["arch.door"], valueType: "boolean", group: "Identity", description: "A sliding door (SLIDING_TO_LEFT, SLIDING_TO_RIGHT or DOUBLE_DOOR_SLIDING) whose leaf slides into a pocket inside the wall; the plan draws the pocket.", ifc: { pset: OWN_PSET, property: "Pocket" } },
     { key: "architecture.frame_depth", label: "Frame depth", classes: ["arch.door", "arch.window"], valueType: "quantity", kind: "length", unit: "mm", group: "Dimensions", description: "How deep the frame is across the wall; blank: as deep as the wall." },
     { key: WINDOW_PARTITIONING_KEY, label: "Partitioning", classes: ["arch.window"], valueType: "choice", choices: [...WINDOW_PARTITIONING], group: "Identity", ifc: { pset: OWN_PSET, property: "PartitioningType", readAttribute: "PartitioningType" } },
     { key: "architecture.slab_function", label: "Floor function", classes: ["arch.slab"], valueType: "choice", choices: SLAB_FUNCTIONS, group: "Identity", description: "A floor, a roof, a landing or a base slab; its IFC slab type.", ifc: { pset: OWN_PSET, property: "SlabFunction" } },

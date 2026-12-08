@@ -1,6 +1,6 @@
 import { boundsRooms, OPENING_VOID_ROW, type BimElement, type FieldProvider, type FieldWriter, type Vec2 } from "@permitzip/bim-kernel";
 import { ARCHITECTURE_CLASSES } from "./classes";
-import { resolveDoorHanding, resolveDoorOperation, resolveDoorSide } from "./graphics";
+import { isPocketDoor, resolveDoorHanding, resolveDoorOperation, resolveDoorSide } from "./graphics";
 import { asRailing, railingCompliance, railingSpec } from "./railing";
 import { FIRE_RESISTANCE_RATING } from "./ratings";
 import { valueOf } from "./values";
@@ -93,7 +93,7 @@ export const ARCHITECTURE_FIELD_PROVIDER: FieldProvider = {
     { path: "function", label: "Wall function", classes: ["arch.wall"], valueType: "text", writer: locked("Set the wall function on the type."), group: "Identity", deps: READS_TYPE, read: (el, ctx) => enumWords(valueOf(el, ctx.elements, WALL_FUNCTION_KEY)) },
     { ...mmLength("total_thickness", "Total thickness", ["arch.wall"], () => null, locked("Set the total thickness on the type.")), deps: READS_TYPE, read: (el, ctx) => finite(valueOf(el, ctx.elements, TOTAL_THICKNESS_KEY)) ?? (el.kind === "wall" ? finite(el.thickness) : null) },
     { path: "bounds_rooms", label: "Room bounding", classes: ["arch.wall"], valueType: "boolean", writer: locked("Turn room bounding on or off in Properties."), group: "Identity", deps: READS_TYPE, read: (el, ctx) => (el.kind === "wall" ? boundsRooms(el, ctx.elements) : null) },
-    { path: "swing", label: "Swing", classes: ["arch.door"], valueType: "text", writer: locked("Set the door's operation on its type or in Properties."), group: "Identity", deps: READS_TYPE, read: (el, ctx) => enumWords(resolveDoorOperation(el, ctx.elements)) },
+    { path: "swing", label: "Swing", classes: ["arch.door"], valueType: "text", writer: locked("Set the door's operation on its type or in Properties."), group: "Identity", deps: READS_TYPE, read: (el, ctx) => (isPocketDoor(el, ctx.elements) ? `Pocket, ${(enumWords(resolveDoorOperation(el, ctx.elements)) ?? "").toLowerCase()}` : enumWords(resolveDoorOperation(el, ctx.elements))) },
     { path: "handing", label: "Handing", classes: ["arch.door"], valueType: "text", writer: locked("Set the door's operation, handing, or swing side in Properties."), group: "Identity", deps: READS_TYPE, read: (el, ctx) => resolveDoorHanding(el, ctx.elements) },
     { path: "swing_side", label: "Swing side", classes: ["arch.door"], valueType: "text", writer: locked("Flip swing in Properties or set host.side / architecture.door_swing."), group: "Identity", deps: READS_TYPE, read: (el, ctx) => (resolveDoorSide(el, ctx.elements) === -1 ? "Outward (-1)" : "Inward (+1)") },
     { ...mmLength("sill", "Sill height", ["arch.door", "arch.window"], () => null, locked("Set the sill height on the type or in Properties.")), deps: READS_TYPE, read: (el, ctx) => finite(cutOf(el, ctx.elements)?.sill) },

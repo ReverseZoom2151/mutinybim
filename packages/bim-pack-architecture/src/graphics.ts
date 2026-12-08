@@ -1,5 +1,5 @@
 import { hostLineOf, type BimElement, type ClassPlanGraphicsRow, type PlanGraphic, type Vec2 } from "@permitzip/bim-kernel";
-import { DOOR_HANDING_KEY, DOOR_OPERATION_KEY, DOOR_SWING_KEY, WINDOW_PARTITIONING_KEY } from "./parameters";
+import { DOOR_HANDING_KEY, DOOR_OPERATION_KEY, DOOR_POCKET_KEY, DOOR_SWING_KEY, WINDOW_PARTITIONING_KEY } from "./parameters";
 import { valueOf } from "./values";
 
 /**
@@ -16,7 +16,7 @@ import { valueOf } from "./values";
 
 type Elements = Readonly<Record<string, BimElement>>;
 
-export { DOOR_HANDING_KEY, DOOR_OPERATION_KEY, DOOR_SWING_KEY, WINDOW_PARTITIONING_KEY };
+export { DOOR_HANDING_KEY, DOOR_OPERATION_KEY, DOOR_POCKET_KEY, DOOR_SWING_KEY, WINDOW_PARTITIONING_KEY };
 /** The opening's side, as `create_hosted` stores it. */
 const HOST_SIDE_KEY = "host.side";
 
@@ -55,6 +55,14 @@ export function resolveDoorSide(el: BimElement, elements: Elements): 1 | -1 {
     if (h === "LH" || h === "RH") return 1;
   }
   return 1;
+}
+
+/** The sliding operations a pocket goes with: the leaf runs into the wall on the side it slides to. */
+export const POCKET_OPERATIONS: readonly string[] = ["SLIDING_TO_LEFT", "SLIDING_TO_RIGHT", "DOUBLE_DOOR_SLIDING"];
+
+/** Whether a door is a pocket door: `architecture.door_pocket` is set and its operation slides (a swing door with the flag is drawn as it swings). */
+export function isPocketDoor(el: BimElement, elements: Elements): boolean {
+  return valueOf(el, elements, DOOR_POCKET_KEY) === true && POCKET_OPERATIONS.includes(resolveDoorOperation(el, elements));
 }
 
 /** Standard US door handing (`LH`, `RH`, `LHR`, `RHR`), from explicit `architecture.door_handing` or derived from operation + swing side. */
@@ -223,7 +231,20 @@ export const DOOR_PLAN_GRAPHICS: ClassPlanGraphicsRow = {
       fill: "#ffffff",
     });
 
-    if (op === "DOUBLE_DOOR_SLIDING") {
+    if (isPocketDoor(el, ctx.elements)) {
+      // Pocket door: the leaf, closed, sits in the middle of the wall; a dashed pocket inside the wall, as long as the leaf, on each side it slides to.
+      const leafT = Math.min(36, f.face * 0.35);
+      const cavity = Math.min(f.face * 0.6, 40);
+      const sides: readonly ("left" | "right")[] = op === "DOUBLE_DOOR_SLIDING" ? ["left", "right"] : [op === "SLIDING_TO_RIGHT" ? "right" : "left"];
+      const leafW = clearW / sides.length;
+      for (const side of sides) {
+        const fromA = side === "left";
+        out.push({ form: "polyline", points: fromA ? boxPoly(innerA, f.u, f.n, 0, leafW, -leafT / 2, leafT / 2) : boxPoly(innerB, f.u, f.n, -leafW, 0, -leafT / 2, leafT / 2), closed: true, pen: "medium", fill: "#ffffff" });
+        out.push({ form: "polyline", points: fromA ? boxPoly(innerA, f.u, f.n, -jamb - leafW, -jamb, -cavity, cavity) : boxPoly(innerB, f.u, f.n, jamb, jamb + leafW, -cavity, cavity), closed: true, pen: "thin", dash: "dashed" });
+        const arrowLen = Math.min(300, leafW * 0.5);
+        slideArrow(add(add(fromA ? innerA : innerB, mul(f.u, fromA ? leafW * 0.5 : -leafW * 0.5)), mul(f.n, f.face + 120)), fromA ? negU : f.u, f.n, arrowLen, out);
+      }
+    } else if (op === "DOUBLE_DOOR_SLIDING") {
       // Bi-parting sliding door: two active center leaves sliding outward + staggered outer fixed leaves
       const panelW = clearW * 0.27;
       const trackOff = Math.min(f.face * 0.32, 24);
