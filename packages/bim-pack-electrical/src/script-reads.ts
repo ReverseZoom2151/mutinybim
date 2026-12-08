@@ -6,11 +6,11 @@ import { feederTypeText, feederTypes } from "./catalog/feeder-types";
 import { necElectricalRules } from "./calc/aggregation-rules";
 import { proposeFeederType } from "./calc/feeder-type";
 import { electricalCheck } from "./connections/check";
-import { ElectricalLoadEngine, vaPerAmp } from "./connections/engine";
+import { ElectricalLoadEngine, vaPerAmp, type ElectricalNodeReport } from "./connections/engine";
 import { distributionEquipment } from "./connections/panel";
 import { planRebalance } from "./connections/rebalance";
 import { CONNECTED_LOAD_ONLY } from "./connections/rules";
-import { distributionOf } from "./connections/systems";
+import { distributionOf, type VoltageSystem } from "./connections/systems";
 import { planCircuitTemplate } from "./connections/templates";
 import { exportRadianceScene } from "./photometrics/radiance-export";
 import { ELECTRICAL_TOOL_ARGS, type ElectricalPackRead } from "./agent-tools";
@@ -53,7 +53,18 @@ function rulesFor(nec: (typeof NEC_EDITIONS)[number] | undefined) {
   return { rules: necElectricalRules(resolved.edition), edition: resolved.edition };
 }
 
-const LOADS_INPUT = z.object({ panel: z.string().min(1).max(200), nec_edition: edition });
+const SCENARIO = z.object({
+  name: z.string().trim().min(1).max(120),
+  circuits: z.array(z.string().min(1).max(200)).min(1).max(84).describe("Circuits running at the same time, by id or name (\"H1-13\")."),
+  coincidence: z.number().gt(0).max(1).describe("The declared share of their connected load that runs at once, 0 to 1."),
+  inrush_va: z.number().min(0).max(1e8).optional().describe("Declared extra starting load added on top, VA; absent: none declared."),
+  basis: z.string().trim().min(1).max(500).describe("Where the assumptions come from (a reviewed schedule, an engineer's note)."),
+}).strict();
+const LOADS_INPUT = z.object({
+  panel: z.string().min(1).max(200),
+  nec_edition: edition,
+  scenarios: z.array(SCENARIO).min(1).max(6).optional().describe("Declared simultaneous-load scenarios to total on this panel's circuits."),
+});
 const CHECK_INPUT = z.object({ nec_edition: edition });
 const CATALOG_INPUT = z.object({ kind: z.enum(["all", "connection_types", "feeder_types", "templates"]).optional() });
 const REBALANCE_INPUT = z.object({ panel: z.string().min(1).max(200), keep_circuits: z.array(z.string().min(1)).max(200).optional(), max_moves: z.number().int().min(1).max(84).optional() });
@@ -102,6 +113,44 @@ export function feederProposal(model: ModelState, nec: NecEdition, panelId: stri
     : { for: info.name, refused: sized.refusal };
 }
 
+const round1 = (v: number) => Math.round(v * 10) / 10;
+
+/**
+ * Each declared scenario on its own: the connected load of the circuits named,
+ * times the declared coincidence, plus any declared starting load. The
+ * assumptions are the caller's; nothing is looked up, no rating is chosen and
+ * no on-site source is subtracted. A circuit that is missing, or that serves
+ * something with no load to count, leaves its scenario unresolved.
+ */
+export function loadScenarios(report: ElectricalNodeReport, system: VoltageSystem, scenarios: readonly z.infer<typeof SCENARIO>[]) {
+  const per = vaPerAmp(system);
+  const rows = scenarios.map((s) => {
+    const circuits: { linkId: string; name: string; connectedVa: number }[] = [];
+    const unresolved: string[] = [];
+    for (const key of s.circuits) {
+      const k = key.trim().toLowerCase();
+      const link = report.links.find((l) => l.linkId === key || l.name.toLowerCase() === k);
+      if (!link) unresolved.push(`No circuit "${key}" on ${report.name}.`);
+      else if (circuits.some((c) => c.linkId === link.linkId)) unresolved.push(`${link.name} is listed twice.`);
+      else {
+        if (link.inventory.unloaded > 0) unresolved.push(`${link.name} serves ${link.inventory.unloaded} item(s) with no load to count.`);
+        if (link.refusals.length > 0) unresolved.push(`${link.name} has members this panel can't serve.`);
+        circuits.push({ linkId: link.linkId, name: link.name, connectedVa: round1(link.inventory.va) });
+      }
+    }
+    const connectedVa = round1(circuits.reduce((sum, c) => sum + c.connectedVa, 0));
+    const inrushVa = s.inrush_va ?? null;
+    const simultaneousVa = unresolved.length ? null : round1(connectedVa * s.coincidence + (inrushVa ?? 0));
+    return { name: s.name, basis: s.basis, circuits, connectedVa, coincidence: s.coincidence, inrushVa, simultaneousVa,
+      simultaneousA: simultaneousVa === null ? null : round1(simultaneousVa / per), unresolved };
+  });
+  const resolved = rows.every((r) => r.simultaneousVa !== null);
+  const largest = resolved ? rows.reduce((a, b) => ((b.simultaneousVa ?? 0) > (a.simultaneousVa ?? 0) ? b : a)).name : null;
+  return { purpose: "declared_assumptions" as const, panel: report.name, system: report.system, rows, largest,
+    notes: ["Totals of declared assumptions, not a code demand calculation: review them before relying on them.",
+      "No service, feeder or breaker rating is chosen, and on-site sources are not subtracted from any total."] };
+}
+
 function loadsRead(model: ModelState, input: unknown) {
   const parsed = LOADS_INPUT.safeParse(input);
   if (!parsed.success) return issuesIn(parsed.error);
@@ -110,7 +159,15 @@ function loadsRead(model: ModelState, input: unknown) {
   const r = rulesFor(parsed.data.nec_edition);
   if ("refused" in r) return r;
   const report = new ElectricalLoadEngine(r.rules).report(model, panelId);
-  return report ?? { refused: `${parsed.data.panel} has no load report.` };
+  if (!report) return { refused: `${parsed.data.panel} has no load report.` };
+  const scenarios = parsed.data.scenarios;
+  if (!scenarios) return report;
+  const names = scenarios.map((s) => s.name.toLowerCase());
+  if (new Set(names).size !== names.length) return { refused: "Give each scenario its own name." };
+  const part = model.elements[panelId];
+  const info = part?.kind === "part" ? distributionOf(model.elements, part) : null;
+  if (!info) return { refused: `${report.name} has no voltage system to total scenarios in.` };
+  return { ...report, scenarios: loadScenarios(report, info.system, scenarios) };
 }
 
 function checkRead(model: ModelState, input: unknown) {

@@ -3242,10 +3242,11 @@ export const KIT_RECIPES: readonly KitRecipe[] = [
     steps: [
       "A circuit is a service link: source.elementId is the panel, source.positions its slots, members the devices it serves. Read them with reads: { kinds: [\"part\", \"service_link\", \"service_catalog\"] } and ctx.model.ofKind(\"service_link\") (include service_catalog so catalog-backed loads resolve).",
       "ctx.read(\"electrical.loads\", { panel, nec_edition }) gives each circuit's connected load (links[].inventory.va) and the panel's (connectedVa).",
+      "Declared simultaneous-load scenarios: add scenarios: [{ name, circuits, coincidence, inrush_va?, basis }] to the same read. Each comes back in scenarios.rows with its connected VA, simultaneousVa and simultaneousA, or unresolved with the reason (a missing circuit, a load with nothing to count); scenarios.largest names the biggest. The assumptions are yours: no rating is chosen and on-site sources are not subtracted.",
       "ctx.report each answer; with no edits the run reports and changes nothing. Without a script, bim_model_summary lists the same circuits under serviceLinks and bim_query_elements reads one circuit's members.",
     ],
     uses: ["ctx.model", "ctx.read", "ctx.report"],
-    topics: ["circuits on a panel", "what is on a circuit", "devices on each circuit", "receptacles on each circuit", "circuit members", "list circuits", "connected load per circuit", "service link"],
+    topics: ["circuits on a panel", "what is on a circuit", "devices on each circuit", "receptacles on each circuit", "circuit members", "list circuits", "connected load per circuit", "service link", "simultaneous load", "coincidence"],
   },
   {
     name: "Drains with slope",
