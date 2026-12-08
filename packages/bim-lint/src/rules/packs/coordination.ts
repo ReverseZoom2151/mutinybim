@@ -1,5 +1,6 @@
 import { elementsOfKind, fineLengthText, lengthText, unitSystemOf, type BimElement, type ModelState } from "@permitzip/bim-kernel";
 import { growAabb, measurePair, sharedCentre, type PairMeasure } from "../../geometry/convex";
+import { footprintArea, sharedFootprintArea, type Footprint } from "../../geometry/footprint-overlap";
 import { measureSlabPair } from "../../geometry/slab-overlap";
 import type { BodyRecord } from "../../index-state";
 import { clip, feet } from "../format";
@@ -147,6 +148,54 @@ function hardOrSelf(ctx: RuleContext, el: BimElement, wantSelf: boolean): void {
   }
 }
 
+/** Two same-category footprints sharing more than this share of the smaller one are probably one thing modeled twice. */
+const DUPLICATE_SHARE = 0.9;
+
+/** What a duplicate is compared by: slabs with slabs, parts with parts of the same category. Null: not checked. */
+function duplicateGroup(ctx: RuleContext, el: BimElement | undefined): string | null {
+  if (el?.kind === "slab") return "slab";
+  if (el?.kind !== "part" || el.planned !== undefined) return null;
+  const type = ctx.model.elements[el.typeId];
+  return type?.kind === "part_type" ? `part:${type.definition.category}` : null;
+}
+
+/** A slab's drawn outline and openings; a part's plan box. */
+function footprintOf(el: BimElement, box: BodyRecord["box"]): Footprint {
+  if (el.kind === "slab") return { outline: el.outline, holes: el.placement?.kind === "area" ? (el.placement.holes ?? []).filter((h) => h.length >= 3) : [] };
+  return { outline: [{ x: box.min.x, y: box.min.y }, { x: box.max.x, y: box.min.y }, { x: box.max.x, y: box.max.y }, { x: box.min.x, y: box.max.y }] };
+}
+
+function duplicateFootprints(ctx: RuleContext, el: BimElement): void {
+  const group = duplicateGroup(ctx, el);
+  const body = ctx.body(el.id);
+  if (group === null || !body) return;
+  const mine = footprintOf(el, body.box);
+  const myArea = footprintArea(mine);
+  if (myArea <= 0) return;
+  for (const other of ctx.bodiesNear(body.box)) {
+    if (other.elementId === null || other.elementId === el.id) continue;
+    const them = ctx.model.elements[other.elementId];
+    if (!them || duplicateGroup(ctx, them) !== group) continue;
+    // Stacked, not coincident: a pad on a floor slab, a unit on another's top.
+    if (Math.min(body.box.max.z, other.box.max.z) - Math.max(body.box.min.z, other.box.min.z) <= 0) continue;
+    const theirs = footprintOf(them, other.box);
+    const smaller = Math.min(myArea, footprintArea(theirs));
+    if (smaller <= 0) continue;
+    const share = sharedFootprintArea(mine, theirs) / smaller;
+    if (share <= DUPLICATE_SHARE) continue;
+    const [first, second] = [el.id, other.elementId].sort() as [string, string];
+    const c = sharedCentre(body.box, other.box);
+    ctx.emit({
+      rule: "duplicate-footprint",
+      severity: "warning",
+      elementIds: [first, second],
+      at: { level: ctx.levelNameOf(el), x_ft: feet(c.x), y_ft: feet(c.y), z_ft: feet(c.z) },
+      message: clip(`${ctx.name(first)} ${first} and ${ctx.name(second)} ${second} share ${Math.floor(share * 100)}% of their footprint: probably one thing modeled twice`),
+      fix: { tool: "bim_delete_elements", hint: "delete the copy you don't want, or move it if both are real" },
+    });
+  }
+}
+
 const plannedCounts = new WeakMap<object, number>();
 
 /** Planned parts in the model, counted once per model state from the per-kind index. */
@@ -229,5 +278,16 @@ export const coordinationRules: readonly RuleDef[] = [
         emitPair(ctx, "clash-soft", "warning", el, p, message, `give ${a} ${lengthText(p.clearanceMm - gap, units, { round: "up" })} more room`, moveTool(el));
       }
     },
+  },
+  {
+    // When several agents build one model, one thing gets built twice: a device on its symbol and again on its label, two steps' bollards.
+    id: "duplicate-footprint",
+    version: 1,
+    pack: "coordination",
+    severity: "warning",
+    title: "Two slabs, or two parts of one category, on more than 90% of one footprint",
+    scope: "element",
+    kinds: ["part", "slab"],
+    run: (ctx, el) => duplicateFootprints(ctx, el),
   },
 ];
