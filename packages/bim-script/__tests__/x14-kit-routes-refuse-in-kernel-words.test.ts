@@ -23,7 +23,7 @@ function recorder(m: ModelState): { ctx: ScriptContext; sent: Command[] } {
   const slice = sliceModel(m, { levels: true });
   const ctx: ScriptContext = {
     kind: "route",
-    model: { get: (id) => { const e = slice.elements[id]; if (!e) throw new Error(id); return e; }, find: (id) => slice.elements[id], ofKind: () => [], levels: () => Object.values(slice.elements).filter((e) => e.kind === "level"), selection: () => [], partTypes: () => [], libraryPart: () => undefined, revision: slice.revision },
+    model: { get: (id) => { const e = slice.elements[id]; if (!e) throw new Error(id); return e; }, find: (id) => slice.elements[id], ofKind: () => [], levels: () => Object.values(slice.elements).filter((e) => e.kind === "level"), selection: () => [], partTypes: () => [], libraryPart: () => undefined, linkedWalls: () => [], linkedOpenings: () => [], linkedSpaces: () => [], linkedElements: () => [], snapToLinkedWall: () => null, revision: slice.revision },
     id: (p) => `${p ?? "x"}-1`,
     random: () => 0.5,
     edit: (c) => void sent.push(c as Command),
@@ -41,6 +41,7 @@ function recorder(m: ModelState): { ctx: ScriptContext; sent: Command[] } {
     calcs: () => [],
     calc: () => ({ ok: false, reason: "not in this recorder" }),
     note: () => undefined,
+    reviewActions: () => undefined,
     decisions: {
       record: () => "det-1",
       supersede: () => "det-2",
