@@ -111,6 +111,13 @@ describe("off-linked-drawing: walls off a linked CAD drawing are coordination fi
     expect(after.map((f) => f.id)).toEqual([`${RULE}:cad|w1|subject:drawing:synthetic/A-101.dxf@sha256:${"b".repeat(64)}`]);
   });
 
+  it("names the revision by the original file's digest when the host recorded one", () => {
+    const m = new Model();
+    ok(m, drawing([faceAt(120)], { source: { format: "dxf", provider: "local.cad", ref: "synthetic/A-101.dxf", name: "A-101.dxf", sourceDigest: `sha256:${"a".repeat(64)}`, sourceFileDigest: `sha256:${"c".repeat(64)}` } }));
+    ok(m, wall());
+    expect(check(m)[0]?.subject).toBe(`drawing:synthetic/A-101.dxf@sha256:${"c".repeat(64)}`);
+  });
+
   it("without a content digest, a change to the drawing's linework is a new revision", () => {
     const a = new Model();
     ok(a, drawing([faceAt(120)]));

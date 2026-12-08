@@ -15,7 +15,7 @@ import type { RuleContext, RuleDef } from "../registry";
  * guess, so a beam over a wall reads as off the wall's face.
  *
  * The finding names the element and the drawing, and its subject is the
- * drawing's revision (its content digest, else a fingerprint of its
+ * drawing's revision (its file or content digest, else a fingerprint of its
  * linework), so an acceptance covers that revision only and the finding
  * comes back when a new revision is linked.
  */
@@ -29,10 +29,12 @@ function checkable(elements: RuleContext["model"]["elements"]): DrawingUnderlay[
 
 const fingerprints = new WeakMap<object, string>();
 
-/** The drawing revision a finding is about: the content digest when the host recorded one, else a hash of its linework. */
+/** The drawing revision a finding is about: the original file digest or content digest when the host recorded one, else a hash of its linework. */
 function revisionOf(u: DrawingUnderlay): string {
   const page = u.source.page ? `#p${u.source.page}` : "";
-  if (u.source.sourceDigest) return `${u.source.ref}${page}@${u.source.sourceDigest}`;
+  // The original file's bytes name the revision best; else the host's content digest.
+  const digest = u.source.sourceFileDigest ?? u.source.sourceDigest;
+  if (digest) return `${u.source.ref}${page}@${digest}`;
   const vectors = u.vectors;
   if (!vectors) return `${u.source.ref}${page}`;
   let hash = fingerprints.get(vectors);
