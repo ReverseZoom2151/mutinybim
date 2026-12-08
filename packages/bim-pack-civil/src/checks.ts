@@ -1,4 +1,4 @@
-import { lengthText } from "@permitzip/bim-kernel";
+import { lengthText, type UnitSystem } from "@permitzip/bim-kernel";
 import { to, type Quantity } from "@permitzip/bim-units";
 import { querySurfaceElevation, type BimElement } from "@permitzip/bim-pack/runtime";
 import { CIVIL_CLASS } from "./ids";
@@ -17,7 +17,7 @@ export const RIM_GRADE_MISMATCH_RULE = "civil.rim_grade_mismatch";
 
 export interface CivilFinding {
   readonly rule: typeof INLET_OVERLOADED_RULE | typeof SLOPE_BELOW_MINIMUM_RULE | typeof RIM_GRADE_MISMATCH_RULE;
-  readonly severity: "warning" | "error";
+  readonly severity: "warning" | "error" | "info";
   /** The element the finding is about first (the inlet; the pipe; the structure), then the others it names. */
   readonly elementIds: readonly string[];
   /** Plain words, at most 160 characters. */
@@ -61,22 +61,50 @@ function slopePairPct(slope: number | null, minSlope: number): [string, string] 
   return [`${s.toFixed(digits)} %`, `${m.toFixed(digits)} %`];
 }
 
-/** A storm pipe that falls less than its minimum slope (or rises). */
+/**
+ * The precision inverts are given to: 0.01 ft in feet and inches, 1 mm in
+ * metric. A pipe short of its minimum fall by no more than this can't be told
+ * from one on its minimum once its inverts are written down.
+ */
+const INVERT_PRECISION: Readonly<Record<UnitSystem, { readonly mm: number; readonly text: string }>> = {
+  imperial: { mm: 3.048, text: "0.01 ft" },
+  metric: { mm: 1, text: "1 mm" },
+};
+
+/**
+ * A storm pipe that falls less than its minimum slope (or rises). One short
+ * by no more than the invert precision is "within precision": an info note,
+ * not a warning. Ranked by shortfall, the largest first.
+ */
 export function slopeFindings(net: StormNetworkResult): CivilFinding[] {
-  const out: CivilFinding[] = [];
+  const precision = INVERT_PRECISION[net.units ?? "imperial"];
+  const ranked: { readonly shortfallMm: number; readonly finding: CivilFinding }[] = [];
   for (const p of net.pipes) {
     const g = p.gravity;
     if (!g || g.status !== "too_flat" || g.minSlope === null) continue;
     const [slopePct, minSlopePct] = slopePairPct(g.slope, g.minSlope);
-    out.push({
-      rule: SLOPE_BELOW_MINIMUM_RULE,
-      severity: "warning",
-      elementIds: [p.id, p.from, p.to],
-      message: clip(`Storm pipe ${p.id} runs at ${slopePct} slope; it needs at least ${minSlopePct} (${lengthText(g.shortfallMm ?? 0, net.units, { round: "up" })} more fall)`),
-      fix: `Lower the invert at ${p.to} or raise it at ${p.from}`,
+    const shortfallMm = g.shortfallMm ?? 0;
+    const within = g.slope !== null && shortfallMm <= precision.mm;
+    ranked.push({
+      shortfallMm,
+      finding: within
+        ? {
+            rule: SLOPE_BELOW_MINIMUM_RULE,
+            severity: "info",
+            elementIds: [p.id, p.from, p.to],
+            message: clip(`Storm pipe ${p.id} runs at ${slopePct}, ${shortfallMm.toFixed(1)} mm short of ${minSlopePct}: within the ${precision.text} invert precision`),
+            fix: `Check the inverts at ${p.from} and ${p.to}; lower ${p.to} if the pipe is really this flat`,
+          }
+        : {
+            rule: SLOPE_BELOW_MINIMUM_RULE,
+            severity: "warning",
+            elementIds: [p.id, p.from, p.to],
+            message: clip(`Storm pipe ${p.id} runs at ${slopePct} slope; it needs at least ${minSlopePct} (${lengthText(shortfallMm, net.units, { round: "up" })} more fall)`),
+            fix: `Lower the invert at ${p.to} or raise it at ${p.from}`,
+          },
     });
   }
-  return out;
+  return ranked.sort((a, b) => b.shortfallMm - a.shortfallMm).map((r) => r.finding);
 }
 
 /**
