@@ -509,7 +509,7 @@ export default defineScript({
 Cleanly removes a routed branch — its segments, elbows/transitions/caps, and its hosted trunk takeoff (`tap`, `tee`, or `wye`) — while leaving the trunk intact and freeing connected part connectors.
 
 ```ts
-removeBranch(ctx: ScriptContext, spec: { from: string | RouteHandle | { part: string | { id: string }; connector: string }; includeSubBranches?: boolean; policy?: "disconnect" | "cascade" }): { removedIds: readonly string[]; segmentIds: readonly string[]; fittingIds: readonly string[]; takeoffIds: readonly string[]; trunkIds: readonly string[]; freedParts: readonly { partId: string; connectorId: string }[] }
+removeBranch(ctx: ScriptContext, spec: { from: string | RouteHandle | { part: string | { id: string }; connector: string }; includeSubBranches?: boolean; policy?: "disconnect" | "cascade"; openEnds?: "refuse" | "cap" | "leave" }): { removedIds: readonly string[]; segmentIds: readonly string[]; fittingIds: readonly string[]; takeoffIds: readonly string[]; trunkIds: readonly string[]; freedParts: readonly { partId: string; connectorId: string }[] }
 ```
 
 Topics: remove branch, delete branch, teardown, reroute, orphan fitting, clean delete, takeoff
@@ -537,7 +537,7 @@ export default defineScript({
 Cleanly removes an entire routed run by id `prefix`, `handle`, connected `segment`, or explicit `ids`, deleting every segment, elbow, transition, cap, and hosted takeoff together without leaving orphaned fittings.
 
 ```ts
-deleteRun(ctx: ScriptContext, spec: { prefix?: string; handle?: RouteHandle; segment?: string; ids?: readonly string[]; includeSubBranches?: boolean; policy?: "disconnect" | "cascade" }): { removedIds: readonly string[]; segmentIds: readonly string[]; fittingIds: readonly string[]; trunkIds: readonly string[]; freedParts: readonly { partId: string; connectorId: string }[] }
+deleteRun(ctx: ScriptContext, spec: { prefix?: string; handle?: RouteHandle; segment?: string; ids?: readonly string[]; includeSubBranches?: boolean; policy?: "disconnect" | "cascade"; openEnds?: "refuse" | "cap" | "leave" }): { removedIds: readonly string[]; segmentIds: readonly string[]; fittingIds: readonly string[]; trunkIds: readonly string[]; freedParts: readonly { partId: string; connectorId: string }[] }
 ```
 
 Topics: delete run, remove run, teardown, reroute, orphan fitting, clean delete, prefix

@@ -484,6 +484,39 @@ describe("delete_elements handles run dependencies", () => {
   });
 });
 
+describe("delete_elements says what happens to the run ends it leaves open (openEnds)", () => {
+  it("openEnds refuse deletes nothing and names the open end and the ways to settle it", () => {
+    const m = airFixture();
+    routeTrunk(m);
+    routeBranch(m);
+    const before = m.head;
+    expect(m.refused(PRIYA, { type: "delete_elements", ids: ["sd-b"], policy: "disconnect", openEnds: "refuse" })).toMatch(
+      /^Nothing deleted: this would leave 1 run end open: .* \(br-s3\) at its end\. Cap it \(openEnds "cap"\), connect it to something else first, or leave it open on purpose \(openEnds "leave"\)/,
+    );
+    expect(m.head).toBe(before);
+  });
+
+  it("openEnds cap closes the end with the system's cap and keeps everything else, without cascading", () => {
+    const m = airFixture();
+    routeTrunk(m);
+    routeBranch(m);
+    const r = executeCommand(m.head, { type: "delete_elements", ids: ["sd-b"], policy: "disconnect", openEnds: "cap" });
+    expect(r.ok && r.summary).toEqual(["1 open end was capped"]);
+    m.ok(PRIYA, { type: "delete_elements", ids: ["sd-b"], policy: "disconnect", openEnds: "cap" });
+    expect(m.fitting("br-s3-cap-end").label).toBe("End cap");
+    expectSymmetricLinks(m.head);
+    expect(validateModel(m.head)).toEqual([]);
+  });
+
+  it("openEnds leave keeps a cascade's ends open on purpose", () => {
+    const m = airFixture();
+    routeTrunk(m);
+    routeBranch(m);
+    const r = executeCommand(m.head, { type: "delete_elements", ids: ["br-f3"], policy: "cascade", openEnds: "leave" });
+    expect(r.ok && r.summary).toEqual(["The trunk stays whole where the branch was taken off", "1 run end is left open"]);
+  });
+});
+
 describe("collaborative undo and stale protection on routed runs", () => {
   it("undo refuses over another person's newer work on the same run", () => {
     const m = airFixture();

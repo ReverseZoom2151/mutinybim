@@ -40,7 +40,7 @@ import {
 import type { Changeset } from "./changeset";
 import type { MergeWrite } from "./branches/merge-types";
 import { RunPropagator, carryConnectedRuns } from "./routing/propagate";
-import { applyRunDelete, expandOrphanedFittings, planRunDelete, runDependents, runsReferencing } from "./routing/delete";
+import { applyRunDelete, expandOrphanedFittings, planRunDelete, runDependents, runsReferencing, type RunCut } from "./routing/delete";
 import { runLabel } from "./routing/validate";
 import { organizationUsers } from "./organization/commands";
 import { applyServiceDelete, planServiceDelete } from "./connections/delete";
@@ -127,6 +127,14 @@ export const partCommandSchemas = [
      * cascade: dependents (tags, hosted parts, a type's parts) are deleted too and connections cut.
      */
     policy: z.enum(["refuse", "disconnect", "cascade"]),
+    /**
+     * What happens to a run end the delete leaves open (a part or a branch
+     * removed from a run that stays). Absent: as before (cascade caps
+     * them, disconnect leaves them open). refuse: nothing is deleted and each
+     * open end is listed; cap: each gets the system's cap; leave: they stay
+     * open on purpose.
+     */
+    openEnds: z.enum(["refuse", "cap", "leave"]).optional(),
   }),
   z.object({
     type: z.literal("set_parameters"),
@@ -253,6 +261,24 @@ function rotateAbout(p: Vec2, about: Vec2, deg: number): Vec2 {
   const dx = p.x - about.x;
   const dy = p.y - about.y;
   return roundVec({ x: about.x + dx * c - dy * s, y: about.y + dx * s + dy * c });
+}
+
+/**
+ * `openEnds: "refuse"`: a delete that would leave a run end open names each
+ * end and the three ways to settle it, and deletes nothing.
+ */
+function refuseOpenEnds(reader: TrackedReader, cuts: readonly RunCut[]): void {
+  const ends = cuts.filter((c) => {
+    const kind = reader.model.elements[c.keep.elementId]?.kind;
+    return kind === "run_segment" || kind === "run_fitting";
+  });
+  if (ends.length === 0) return;
+  const names = ends.slice(0, 5).map((c) => `${label(reader.get(c.keep.elementId))} (${c.keep.elementId}) at its ${c.keep.port}`);
+  refuse(
+    "has_dependents",
+    `Nothing deleted: this would leave ${plural(ends.length, "run end")} open: ${names.join(", ")}${ends.length > 5 ? ", …" : ""}. Cap ${ends.length === 1 ? "it" : "them"} (openEnds "cap"), connect ${ends.length === 1 ? "it" : "them"} to something else first, or leave ${ends.length === 1 ? "it" : "them"} open on purpose (openEnds "leave")`,
+    [...new Set(ends.map((c) => c.keep.elementId))],
+  );
 }
 
 function label(el: BimElement): string {
@@ -704,6 +730,7 @@ function deleteElements(model: ModelState, command: Extract<PartCommand, { type:
     }
     runPlan = planRunDelete(reader, plan.removed);
   }
+  if (command.openEnds === "refuse") refuseOpenEnds(reader, runPlan.cuts);
   const working = draftElements(model.elements);
   for (const id of plan.removed) delete working[id];
   // A sheet that stays no longer lists a deleted view.
@@ -718,7 +745,7 @@ function deleteElements(model: ModelState, command: Extract<PartCommand, { type:
     sheetsTouched.push(sheet.id);
   }
   // Runs: cut links to what stays; cascade caps the run ends it leaves open. Trunks stay whole when a branch goes.
-  const runs = applyRunDelete(working, runPlan, command.policy === "cascade");
+  const runs = applyRunDelete(working, runPlan, command.openEnds === undefined ? command.policy === "cascade" : command.openEnds === "cap");
   const served = applyServiceDelete(reader, working, plan.removed, servicePlan);
   // Disconnect keeps a zone whose serving unit goes, so the zone must stop naming that unit.
   const unservedZones: ElementId[] = [];
