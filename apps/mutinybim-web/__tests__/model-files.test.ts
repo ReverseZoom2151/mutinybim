@@ -23,7 +23,7 @@ import type { WebConfig } from "../src/config";
 import { openDb, type WebStore } from "../src/db";
 import { openSupabaseStore } from "../src/db-supabase";
 import { createModelFileStore } from "../src/model-file-store";
-import { downloadName, fileGroups, fileKindHint, fileKindLabel, formatBytes, modelFileId, type ModelFile, type NewModelFile } from "../src/model-files";
+import { downloadName, fileGroups, fileKindHint, fileKindLabel, formatBytes, laterIssues, modelFileId, type ModelFile, type NewModelFile } from "../src/model-files";
 import { migrateSqliteToSupabase } from "../src/migrate-sqlite";
 import type { Fetch } from "../src/oauth";
 
@@ -552,4 +552,72 @@ test("withdrawing a live-model share denies an existing issued PDF link without 
   const retained = await get(file, owner);
   expect(retained.status).toBe(200);
   expect(sha(new Uint8Array(await retained.arrayBuffer()))).toBe(sha(bytes));
+});
+
+test("an issued set lists the sheets a later issued set issued again, and stays as issued", () => {
+  const file = (id: string, at: string, kind = "issued_set"): ModelFile => ({ id, model_id: "m-1", created_by: null, created_by_name: null, kind, name: `Set ${id}`,
+    content_type: "application/pdf", size_bytes: 1, sha256: "0".repeat(64), revision: 1, created_at: at, storage_key: `${id}.pdf` });
+  const sheets = (...numbers: string[]) => ({ sheets: numbers.map((number) => ({ number, title: null, revision: null })), madeWith: null });
+  const first = file("f-first", "2026-11-01T00:00:00.000Z");
+  const second = file("f-second", "2026-11-08T00:00:00.000Z");
+  const third = file("f-third", "2026-11-15T00:00:00.000Z");
+  const print = file("f-print", "2026-11-20T00:00:00.000Z", "printed_set");
+  const details = new Map([[first.id, sheets("A-101", "A-102", "A-103")], [second.id, sheets("A-102")], [third.id, sheets("A-101", "A-102")], [print.id, sheets("A-103")]]);
+
+  const again = laterIssues([third, print, first, second], details);
+  // Each sheet is credited to its next issue: A-102 to the second set, A-101 to the third. A check print issues nothing.
+  expect(again.get(first.id)).toEqual({ every: false, later: [
+    { file: { id: second.id, name: second.name, created_at: second.created_at, revision: 1 }, sheets: ["A-102"] },
+    { file: { id: third.id, name: third.name, created_at: third.created_at, revision: 1 }, sheets: ["A-101"] },
+  ] });
+  expect(again.get(second.id)).toEqual({ every: true, later: [{ file: { id: third.id, name: third.name, created_at: third.created_at, revision: 1 }, sheets: ["A-102"] }] });
+  expect(again.has(third.id)).toBe(false);
+  expect(again.has(print.id)).toBe(false);
+  // A set whose record names no sheets, or one issued at the same instant, is never called issued again.
+  expect(laterIssues([first, second], new Map([[second.id, sheets("A-102")]])).size).toBe(0);
+  expect(laterIssues([first, { ...second, created_at: first.created_at }], details).size).toBe(0);
+});
+
+test("everyone who can open the model sees which sheets of an issued set were issued again later", async () => {
+  const running = await start();
+  const ownerEmail = "engineer@firm-a.example";
+  const reviewerEmail = "coordinator@firm-b.example";
+  const owner = await signUp(ownerEmail, "Firm A Engineer");
+  const reviewer = await signUp(reviewerEmail, "Firm B Coordinator");
+  const modelId = await makeModel(owner, "Sample Coordination Building");
+  const person = userId(ownerEmail);
+  const store = createModelFileStore({ root: path.join(dataDir, "assistant-files"), files: running.db.files, origin: base });
+  const sets = store.setFilesFor(person)({} as never, HOSTED_PROJECT_ID);
+  const issue = async (issueId: string, name: string, issuedAt: string, numbers: readonly string[]) => {
+    const pdfFile = `${BUILDING}/issues/${issueId}/set.pdf`;
+    const bytes = pdf(name);
+    await sets.put(pdfFile, bytes, "application/pdf");
+    await sets.put(`${BUILDING}/sets/${modelId}/issues/${issueId}.json`, Buffer.from(JSON.stringify({
+      issueId, name, modelRevision: 12, issuedAt, issuedBy: person, issuedByName: "Firm A Engineer", pdfFile,
+      sheets: numbers.map((number) => ({ number, title: `Sheet ${number}`, revision: "A" })),
+    })), "application/json");
+    return sha(bytes);
+  };
+  const firstSha = await issue("11111111-2222-4333-8444-555555555551", "Issued for coordination", "2026-11-23T09:00:00.000Z", ["M-101", "M-102"]);
+  await issue("11111111-2222-4333-8444-555555555552", "Reissued for coordination", "2026-11-30T09:00:00.000Z", ["M-102"]);
+  await shareByInvitation(base, dataDir, { owner, recipient: reviewer, modelId, email: reviewerEmail, role: "view" });
+
+  for (const cookie of [owner, reviewer]) {
+    const text = (await (await get(`/models/${modelId}/files`, cookie)).text()).replace(/<!-- -->/g, "").replace(/\s+/g, " ");
+    const notes = [...text.matchAll(/data-testid="model-file-issued-again">([^<]*)</g)].map((m) => m[1]);
+    expect(notes).toEqual([expect.stringContaining("Issued again later: M-102 in “Reissued for coordination”")]);
+    expect(notes[0]).toContain("This set stays as it was issued; copies already downloaded are not changed.");
+    // One of the two sheets was issued again, so the first set is not marked as wholly issued again.
+    expect(text).not.toContain('data-testid="model-file-issued-again-badge"');
+  }
+  // The earlier set's bytes are served unchanged.
+  const firstRow = rows("SELECT id FROM model_files WHERE model_id = ? AND name = 'Issued for coordination'", modelId)[0];
+  const served = await get(`/files/${String(firstRow?.id)}`, reviewer);
+  expect(sha(new Uint8Array(await served.arrayBuffer()))).toBe(firstSha);
+
+  await issue("11111111-2222-4333-8444-555555555553", "Issued for construction", "2026-12-07T09:00:00.000Z", ["M-101", "M-102"]);
+  const text = (await (await get(`/models/${modelId}/files`, reviewer)).text()).replace(/<!-- -->/g, "").replace(/\s+/g, " ");
+  expect(text.match(/data-testid="model-file-issued-again-badge"/g)).toHaveLength(2);
+  expect(text).toContain("Every sheet was issued again later: M-102 in “Reissued for coordination”");
+  expect(text).toContain("; M-101 in “Issued for construction”");
 });

@@ -174,6 +174,50 @@ export interface ModelFileDetail {
   readonly madeWith: string | null;
 }
 
+/** A later issued set that issued some of an earlier set's sheets again. */
+export interface IssuedAgain {
+  readonly file: Pick<ModelFile, "id" | "name" | "created_at" | "revision">;
+  /** The earlier set's sheet numbers this set issued next, in the earlier set's order. */
+  readonly sheets: readonly string[];
+}
+
+/** What later issued sets did to one issued set's sheets. The set itself, its row and its bytes never change. */
+export interface LaterIssues {
+  /** True when every sheet of the set was issued again later. */
+  readonly every: boolean;
+  /** The next issue of each sheet, grouped by the set it was in, oldest first. */
+  readonly later: readonly IssuedAgain[];
+}
+
+/**
+ * For each issued set, the sheets a later issued set of the same model issued
+ * again, by sheet number, read only from the sets' own records. Each sheet is
+ * credited to its next issue. Sets whose records name no sheets, and printed
+ * sets, are left out; nothing is inferred from names or revisions.
+ */
+export function laterIssues(files: readonly ModelFile[], details: ReadonlyMap<string, ModelFileDetail>): Map<string, LaterIssues> {
+  const issued = files
+    .filter((f) => f.kind === "issued_set" && (details.get(f.id)?.sheets.length ?? 0) > 0)
+    .sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
+  const result = new Map<string, LaterIssues>();
+  issued.forEach((set, at) => {
+    const own = [...new Set(details.get(set.id)?.sheets.map((s) => s.number) ?? [])];
+    const left = new Set(own);
+    const later: IssuedAgain[] = [];
+    for (const next of issued.slice(at + 1)) {
+      // Same instant: neither is later than the other.
+      if (next.model_id !== set.model_id || next.created_at === set.created_at || left.size === 0) continue;
+      const numbers = new Set(details.get(next.id)?.sheets.map((s) => s.number) ?? []);
+      const sheets = own.filter((n) => left.has(n) && numbers.has(n));
+      if (sheets.length === 0) continue;
+      for (const n of sheets) left.delete(n);
+      later.push({ file: { id: next.id, name: next.name, created_at: next.created_at, revision: next.revision }, sheets });
+    }
+    if (later.length > 0) result.set(set.id, { every: left.size === 0, later });
+  });
+  return result;
+}
+
 export interface ModelFileGroup {
   readonly kind: string;
   readonly title: string;
