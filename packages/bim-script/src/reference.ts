@@ -820,15 +820,21 @@ export interface MaterialFlowAlternativesSpec {
   readonly expected?: HandoffSnapshot; readonly zones: readonly MaterialFlowZone[];
   readonly direction: { readonly from: string; readonly to: string }; readonly corridorZoneId: string;
   readonly assumption: string; readonly minimumEdgeMargin: Measure;
-  readonly alternatives: readonly [{ readonly id: string; readonly path: MaterialFlowRoute["path"] }, { readonly id: string; readonly path: MaterialFlowRoute["path"] }];
+  readonly alternatives: readonly [MaterialFlowCandidate, MaterialFlowCandidate];
+  readonly cycleAssumptions?: readonly { readonly id: string; readonly statement: string }[];
 }
+export interface MaterialFlowOmission { readonly id: string; readonly label: string; readonly reason: string }
+type MaterialFlowCandidate = { readonly id: string; readonly path: MaterialFlowRoute["path"]; readonly equipment?: readonly MaterialFlowEquipment[]; readonly omitted?: readonly MaterialFlowOmission[] };
 export interface MaterialFlowAlternativesReview {
   readonly schema: "material-flow-alternatives/1"; readonly purpose: "directed_plan_geometry_only"; readonly snapshot: HandoffSnapshot;
   readonly direction: MaterialFlowAlternativesSpec["direction"]; readonly corridorZoneId: string;
   readonly assumption: string; readonly minimumEdgeMargin: HandoffValue<"length">;
   readonly alternatives: readonly { readonly id: string; readonly state: "meets_edge_margin" | "below_edge_margin" | "contacts_or_exits_boundary" | "directed_endpoints_unresolved" | "corridor_unread";
     readonly declaredPlanLength: HandoffValue<"length">; readonly minimumObservedMargin: HandoffValue<"length"> | null;
-    readonly closest: { readonly leg: number; readonly boundary: "outline" | "hole"; readonly edge: number; readonly hole?: number } | null }[];
+    readonly closest: { readonly leg: number; readonly boundary: "outline" | "hole"; readonly edge: number; readonly hole?: number } | null;
+    readonly equipment: MaterialFlowReport["equipment"]; readonly omitted: readonly (MaterialFlowOmission & { readonly state: "declared_not_modeled" })[] }[];
+  readonly cycleAssumptions: readonly { readonly id: string; readonly statement: string; readonly state: "declared_not_evaluated" }[];
+  readonly notEvaluated: readonly ["throughput", "swept_path", "safety"];
 }
 export interface PlanPoint { readonly x: Measure; readonly y: Measure }
 export interface HandoffSnapshot { readonly modelId: string; readonly revision: number }

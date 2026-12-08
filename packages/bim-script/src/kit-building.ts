@@ -62,7 +62,7 @@ import { ScriptRunError, type ScriptContext } from "./context";
 import { existingLevel, levelOf } from "./levels";
 import { materialFlow } from "./kit-material-flow";
 import { compareMaterialFlowAlternatives } from "./kit-material-flow-alternatives";
-export type { MaterialFlowAlternativesSpec, MaterialFlowAlternativesReview } from "./kit-material-flow-alternatives";
+export type { MaterialFlowAlternativesSpec, MaterialFlowAlternativesReview, MaterialFlowOmission } from "./kit-material-flow-alternatives";
 import { ScriptReadError } from "./slice";
 import { hasSliceFeature, onWorking, onWorkingIfAny, sliceOf } from "./working";
 

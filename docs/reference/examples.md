@@ -338,8 +338,10 @@ export default defineScript({
       minimumEdgeMargin: units.mm(500),
       alternatives: [
         { id: "shortcut", path: [at(2, 5), at(10, 5)] },
-        { id: "around-notch", path: [at(2, 5), at(2, 2), at(10, 2), at(10, 5)] },
+        { id: "around-notch", path: [at(2, 5), at(2, 2), at(10, 2), at(10, 5)],
+          omitted: [{ id: "wrapper", label: "Pallet wrapper", reason: "Not selected yet, so no footprint is modeled." }] },
       ],
+      cycleAssumptions: [{ id: "pallets", statement: "Declared by the reviewer: one pallet every four minutes. Not checked." }],
     }));
   },
 });
