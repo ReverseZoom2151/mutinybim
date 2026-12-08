@@ -15,6 +15,7 @@ import { makeQuantityPackage, QuantityPackageError } from "./quantity-package";
 import { runProjectTemplate } from "./project-template";
 import { runIssueVariantsCommand } from "./issue-variants";
 import { runProjectIntake } from "./project-intake";
+import { interchangeParity, ParityRefusal, type InterchangeParityReport } from "./interchange-parity";
 
 /**
  * `mutiny`: work with a model file without the editor, for scripting, CI and
@@ -65,6 +66,8 @@ export const USAGE = `usage: mutiny <command> [options]   (add --json to any com
   render sheet <number | id> --model <file> --out <file.svg | .png | .pdf> [--dpi n]
   schedule gantt <file.xlsx> --layout <file.json> [--out <review.json>] [--evidence <cells.json>] [--json]
                                                 read styled planned bands and cite their workbook cells, without editing a model
+  parity <file> --ids <id,id,...> [--tolerance-mm n]
+                                                what up to 20 elements keep and lose as IFC and as DXF, read back and compared
   review drawings <retained.model.json> <current.model.json>
     --retained-dxf <file.dxf> --retained-dxf-id <id> --retained-pdf <file.pdf> --retained-pdf-id <id>
     --current-dxf <file.dxf> --current-dxf-id <id> --current-pdf <file.pdf> --current-pdf-id <id>
@@ -349,6 +352,37 @@ async function cmdSiteClashes(io: MutinyIo, p: Parsed, out: Out): Promise<number
   }
 }
 
+async function cmdParity(io: MutinyIo, p: Parsed, out: Out): Promise<number> {
+  const [file] = p.positional;
+  const ids = p.named.get("ids")?.split(",").map((id) => id.trim()).filter(Boolean);
+  const tolerance = p.named.get("tolerance-mm");
+  if (!file || p.positional.length !== 1 || !ids?.length || [...p.named.keys()].some((key) => key !== "ids" && key !== "tolerance-mm")
+    || [...p.on].some((flag) => flag !== "json")) throw new UsageError("mutiny parity <file> --ids <id,id,...> [--tolerance-mm n]");
+  const toleranceMm = tolerance === undefined ? 1 : Number(tolerance);
+  const model = await readModel(io, file);
+  let report: InterchangeParityReport;
+  try { report = interchangeParity(model, ids, toleranceMm); }
+  catch (error) {
+    if (error instanceof ParityRefusal) throw new Refusal(error.message);
+    throw error;
+  }
+  const line = (format: "ifc" | "dxf") => (["identity", "geometry", "relationships", "metadata"] as const)
+    .map((aspect) => `${aspect} ${Object.entries(report.summary[format][aspect] ?? {}).map(([cls, n]) => `${n} ${cls.replace(/_/g, " ")}`).join(", ")}`).join("; ");
+  out(report, [
+    `${plural(report.elements.length, "element")} of ${file} at revision ${model.revision}, written and read back in model millimetres (tolerance ${report.toleranceMm} mm).`,
+    `  IFC: ${line("ifc")}. ${report.ifc.units.detail}`,
+    `  DXF: ${line("dxf")}. ${report.dxf.units.detail}`,
+    ...(report.dxf.defaultFrame.class === "lost" ? [`  ${report.dxf.defaultFrame.detail}`] : []),
+    ...report.elements.flatMap((e) => [
+      `  ${e.id} (${e.kind}${e.level ? `, ${e.level}` : ""})`,
+      `    IFC ${e.ifc.geometry.detail} ${e.ifc.relationships.detail} ${e.ifc.metadata.detail}`,
+      `    DXF ${e.dxf.geometry.detail} ${e.dxf.relationships.detail} ${e.dxf.metadata.detail}`,
+    ]),
+    "This covers the selected elements only. It doesn't claim either exchange is lossless.",
+  ].join("\n"));
+  return 0;
+}
+
 async function cmdReview(io: MutinyIo, p: Parsed, out: Out): Promise<number> {
   const [kind, retained, current] = p.positional;
   if (kind !== "drawings" || !retained || !current || p.positional.length !== 3 || [...p.on].some((flag) => flag !== "json")) {
@@ -528,6 +562,8 @@ export async function runMutiny(argv: readonly string[], io: MutinyIo): Promise<
         return await cmdRender(io, parsed, out);
       case "review":
         return await cmdReview(io, parsed, out);
+      case "parity":
+        return await cmdParity(io, parsed, out);
       case "plot-receipt": {
         const [file] = parsed.positional, expectation = parsed.named.get("expect");
         const dest = parsed.named.get("out");
