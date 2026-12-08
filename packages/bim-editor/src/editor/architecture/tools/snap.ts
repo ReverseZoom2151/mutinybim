@@ -1,4 +1,4 @@
-import { datumSnapLines, hostLineOf, joinLinesNear, type BimElement, type ElementId, type ModelState, type ReferenceSnapCandidates, type Vec2 } from '@permitzip/bim-kernel'
+import { datumSnapLines, hostLineOf, joinLinesNear, type BimElement, type ElementId, type LinkedElementRef, type ModelState, type ReferenceSnapCandidates, type Vec2 } from '@permitzip/bim-kernel'
 
 /**
  * Where an Architecture tool's next point lands for the pointer, and what it
@@ -16,6 +16,11 @@ import { datumSnapLines, hostLineOf, joinLinesNear, type BimElement, type Elemen
  * on a wall are on its centreline, so the new wall tees or corners into it.
  * Reads walls through the per-level join index (a few cells round the
  * pointer), never every element.
+ *
+ * Where one of our walls and a linked model's element give the same point
+ * (an existing-building link drawn under new work), ours wins whatever their
+ * order: the result names our wall in `targetId`. A linked winner names its
+ * element in `linkedRef` only; it is never an editable target.
  */
 
 export type SnapKind = 'close' | 'end' | 'crossing' | 'middle' | 'perpendicular' | 'square_on_wall' | 'datum' | 'along' | 'square' | 'grid'
@@ -27,6 +32,8 @@ export interface Snap {
   readonly label: string
   /** The authored line whose point won, where the winner is on one. */
   readonly targetId?: ElementId
+  /** The linked model's element whose point won: read-only, never a target to edit. */
+  readonly linkedRef?: LinkedElementRef
   /** The line it lies on (a wall, a grid line, the square guide), drawn faint while it holds. */
   readonly guide?: { readonly start: Vec2; readonly end: Vec2 }
 }
@@ -49,6 +56,8 @@ export interface SnapInput {
 
 /** 6 inches. */
 export const DRAFTING_GRID_MM = 152.4
+/** A linked point this close to one of ours is the same point drawn twice; ours is kept. */
+const COINCIDENT_MM = 0.5
 /** Square angles: every 45°, within this many degrees. */
 const SQUARE_WITHIN_DEG = 4
 
@@ -56,6 +65,7 @@ interface Line {
   readonly start: Vec2
   readonly end: Vec2
   readonly label: string
+  readonly linkedRef?: LinkedElementRef
 }
 
 const dist = (a: Vec2, b: Vec2): number => Math.hypot(a.x - b.x, a.y - b.y)
@@ -151,6 +161,8 @@ export function snapPoint(input: SnapInput): Snap {
     for (const c of cands) {
       const dd = dist(c.point, raw)
       if (dd <= d) {
+        // Our own point keeps its place against a linked one on the same spot.
+        if (hit && !hit.linkedRef && c.linkedRef && dist(hit.point, c.point) <= COINCIDENT_MM) continue
         d = dd
         hit = c
       }
@@ -167,8 +179,8 @@ export function snapPoint(input: SnapInput): Snap {
   const ignored = input.ignoreIds
   const walls = ignored && ignored.length > 0 ? wallsNear(model.elements, levelId, raw, tol).filter((w) => !ignored.includes(w.id)) : wallsNear(model.elements, levelId, raw, tol)
   // A linked model's walls snap like ours, and the marker says they are the link's.
-  const linkedLines: Line[] = (input.linked?.lines ?? []).map((l) => ({ start: l.start, end: l.end, label: l.label }))
-  const linkedPoints: Snap[] = (input.linked?.points ?? []).map((p) => ({ point: p.at, kind: 'end' as const, label: p.label }))
+  const linkedLines: Line[] = (input.linked?.lines ?? []).map((l) => ({ start: l.start, end: l.end, label: l.label, linkedRef: l.ref }))
+  const linkedPoints: Snap[] = (input.linked?.points ?? []).map((p) => ({ point: p.at, kind: 'end' as const, label: p.label, linkedRef: p.ref }))
   const ends = best([...walls.flatMap((w) => [{ point: w.start, kind: 'end' as const, label: 'Wall endpoint', targetId: w.id }, { point: w.end, kind: 'end' as const, label: 'Wall endpoint', targetId: w.id }]), ...corners.slice(0, -1).map((c) => ({ point: c, kind: 'end' as const, label: 'Corner' })), ...linkedPoints])
   if (ends) return { ...ends, point: round(ends.point) }
 
@@ -197,13 +209,13 @@ export function snapPoint(input: SnapInput): Snap {
 
   if (last) {
     // Square onto a wall: the foot of the perpendicular from the last corner, on the wall's run.
-    const feet = walls.flatMap((w) => {
+    const feet: Snap[] = walls.flatMap((w) => {
       const foot = closestOn(w, last, false)
       return dist(foot, last) > 1 && onRun(w, foot) ? [{ point: foot, kind: 'perpendicular' as const, label: 'Perpendicular to the wall', guide: { start: last, end: foot } }] : []
     })
     for (const l of linkedLines) {
       const foot = closestOn(l, last, false)
-      if (dist(foot, last) > 1 && onRun(l, foot)) feet.push({ point: foot, kind: 'perpendicular', label: `Perpendicular to the linked ${l.label.replace(/^On the linked /, '')}`, guide: { start: last, end: foot } })
+      if (dist(foot, last) > 1 && onRun(l, foot)) feet.push({ point: foot, kind: 'perpendicular', label: `Perpendicular to the linked ${l.label.replace(/^On the linked /, '')}`, linkedRef: l.linkedRef, guide: { start: last, end: foot } })
     }
     const perpendicular = best(feet)
     if (perpendicular) return { ...perpendicular, point: round(perpendicular.point) }
@@ -228,7 +240,7 @@ export function snapPoint(input: SnapInput): Snap {
 
   if (last && square) {
     // The square guide where it crosses a wall: both the angle and a point on the wall.
-    const hits = walls.flatMap((w) => {
+    const hits: Snap[] = walls.flatMap((w) => {
       const x = crossing({ start: last, end: square.far, label: '' }, { ...w, label: '' })
       const ahead = x !== null && (x.x - last.x) * (square.far.x - last.x) + (x.y - last.y) * (square.far.y - last.y) > 0
       return x && ahead && onRun(w, x) && dist(x, last) > 1 ? [{ point: x, kind: 'square_on_wall' as const, label: `${square.deg}° on the wall`, guide: { start: last, end: x } }] : []
@@ -236,7 +248,7 @@ export function snapPoint(input: SnapInput): Snap {
     for (const l of linkedLines) {
       const x = crossing({ start: last, end: square.far, label: '' }, l)
       const ahead = x !== null && (x.x - last.x) * (square.far.x - last.x) + (x.y - last.y) * (square.far.y - last.y) > 0
-      if (x && ahead && onRun(l, x) && dist(x, last) > 1) hits.push({ point: x, kind: 'square_on_wall', label: `${square.deg}° ${l.label.replace(/^On /, 'on ')}`, guide: { start: last, end: x } })
+      if (x && ahead && onRun(l, x) && dist(x, last) > 1) hits.push({ point: x, kind: 'square_on_wall', label: `${square.deg}° ${l.label.replace(/^On /, 'on ')}`, linkedRef: l.linkedRef, guide: { start: last, end: x } })
     }
     const hit = best(hits)
     if (hit) return { ...hit, point: round(hit.point) }
@@ -245,7 +257,7 @@ export function snapPoint(input: SnapInput): Snap {
   const onDatum = best(datums.map((d) => ({ point: closestOn(d, raw, false), kind: 'datum' as const, label: `On ${d.label}`, guide: { start: d.start, end: d.end } })))
   if (onDatum) return { ...onDatum, point: round(onDatum.point) }
 
-  const onWall = best([...walls.map((w) => ({ point: closestOn(w, raw, true), kind: 'along' as const, label: 'Wall centreline', targetId: w.id, guide: { start: w.start, end: w.end } })), ...linkedLines.map((l) => ({ point: closestOn(l, raw, true), kind: 'along' as const, label: l.label, guide: { start: l.start, end: l.end } }))])
+  const onWall = best([...walls.map((w) => ({ point: closestOn(w, raw, true), kind: 'along' as const, label: 'Wall centreline', targetId: w.id, guide: { start: w.start, end: w.end } })), ...linkedLines.map((l) => ({ point: closestOn(l, raw, true), kind: 'along' as const, label: l.label, linkedRef: l.linkedRef, guide: { start: l.start, end: l.end } }))])
   if (onWall) return { ...onWall, point: round(onWall.point) }
 
   if (last && square) return { point: round(square.along), kind: 'square', label: `${square.deg}°`, guide: { start: last, end: square.along } }
