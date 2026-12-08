@@ -44,6 +44,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.siteLocation`](#buildingsitelocation): Reads the model's site geographic location, climate/weather reference, design-day conditions, true north angle, and derived ISA barometric pressure.
 - [`building.setSiteLocation`](#buildingsetsitelocation): Sets or updates geographic location (WGS84 lat/lon/elevation/timeZone), pinned climate/weather ref, and summer/winter design-day conditions on the model's site (`set_site_location`).
 - [`building.spaceBoundaries`](#buildingspaceboundaries): Extracts deterministic 3D analytical space boundaries (walls, floors, roofs/ceilings, hosted window/door sub-surfaces, outward normals, net/gross areas, WWR, watertight closure, reflex corners, and shading overhangs) for one space or the whole model.
+- [`building.spaceAdjacency`](#buildingspaceadjacency): Read only.
 - [`building.envelopeAudit`](#buildingenvelopeaudit): Audits all extracted 3D space boundaries for EnergyPlus/thermal readiness: flags non-convex spaces (reflex corners), unclosed spaces, ambiguous default heights, legacy text thermal values (U-values/SHGC), out-of-bounds or overlapping hosted openings, and overall WWR.
 - [`building.setSiteCrs`](#buildingsetsitecrs): Sets projected CRS (`crsCode`, `crsLabel`), horizontal/vertical datum (`NAD83`/`NAVD88`), linear unit (`m`/`ft`/`ftUS`), combined grid-to-ground scale factor, and survey benchmarks on the project site.
 - [`building.siteCrs`](#buildingsitecrs): Reads the project site's projected CRS, horizontal/vertical datum, grid scale factor, and benchmarks (`null` when unset).
@@ -1100,6 +1101,46 @@ export default defineScript({
   run(ctx) {
     const bounds = building.spaceBoundaries(ctx);
     ctx.report("Envelope totals", bounds.totals);
+  },
+});
+```
+
+</details>
+
+## building.spaceAdjacency
+
+Read only. For 1 to 64 named pairs of spaces, reports whether they share a wall or a room separator and which doors or open openings cross it (windows do not count). A shared wall alone is not a connection. Each pair is checked as required, preferred or prohibited; a pair that fails names its blocker. Read spaces, walls, openings and separators, or set reads.all.
+
+```ts
+spaceAdjacency(ctx: ScriptContext, pairs: readonly SpaceAdjacencyPair[]): SpaceAdjacencyReport
+```
+
+Topics: adjacency, space adjacency, room relationships, access, door between rooms, shared wall, required, preferred, prohibited, program
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const level = building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+    const p = (x: number, y: number) => ({ x: units.mm(x), y: units.mm(y) });
+    building.walls(ctx, { level, height: units.mm(3000), thickness: units.mm(200), closed: true, points: [p(0, 0), p(9000, 0), p(9000, 4000), p(0, 4000)] });
+    const ab = building.walls(ctx, { level, height: units.mm(3000), thickness: units.mm(100), points: [p(3000, 0), p(3000, 4000)] });
+    building.walls(ctx, { level, height: units.mm(3000), thickness: units.mm(100), points: [p(6000, 0), p(6000, 4000)] });
+    const a = building.spaceInWalls(ctx, { level, inside: p(1500, 2000), number: "1", name: "Reception" });
+    const b = building.spaceInWalls(ctx, { level, inside: p(4500, 2000), number: "2", name: "Office" });
+    const c = building.spaceInWalls(ctx, { level, inside: p(7500, 2000), number: "3", name: "Store" });
+    building.door(ctx, { wall: ab.element(1), along: units.mm(2000), width: units.mm(900), height: units.mm(2100) });
+    // Reception-Office is met through the door. Office-Store share a wall but no door, so the required link is not met.
+    ctx.report("Adjacency", building.spaceAdjacency(ctx, [
+      { a, b, relation: "required" },
+      { a: b, b: c, relation: "required" },
+      { a, b: c, relation: "prohibited" },
+    ]));
   },
 });
 ```

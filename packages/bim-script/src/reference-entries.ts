@@ -1296,6 +1296,27 @@ export default defineScript({
     topics: ["space", "boundaries", "3d surfaces", "envelope", "wwr", "window to wall ratio", "watertight", "convexity", "shading", "energyplus", "thermal"],
   },
   {
+    name: "building.spaceAdjacency",
+    summary: "Read only. For 1 to 64 named pairs of spaces, reports whether they share a wall or a room separator and which doors or open openings cross it (windows do not count). A shared wall alone is not a connection. Each pair is checked as required, preferred or prohibited; a pair that fails names its blocker. Read spaces, walls, openings and separators, or set reads.all.",
+    signature: "spaceAdjacency(ctx: ScriptContext, pairs: readonly SpaceAdjacencyPair[]): SpaceAdjacencyReport",
+    example: layout(`    const level = building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+    const p = (x: number, y: number) => ({ x: units.mm(x), y: units.mm(y) });
+    building.walls(ctx, { level, height: units.mm(3000), thickness: units.mm(200), closed: true, points: [p(0, 0), p(9000, 0), p(9000, 4000), p(0, 4000)] });
+    const ab = building.walls(ctx, { level, height: units.mm(3000), thickness: units.mm(100), points: [p(3000, 0), p(3000, 4000)] });
+    building.walls(ctx, { level, height: units.mm(3000), thickness: units.mm(100), points: [p(6000, 0), p(6000, 4000)] });
+    const a = building.spaceInWalls(ctx, { level, inside: p(1500, 2000), number: "1", name: "Reception" });
+    const b = building.spaceInWalls(ctx, { level, inside: p(4500, 2000), number: "2", name: "Office" });
+    const c = building.spaceInWalls(ctx, { level, inside: p(7500, 2000), number: "3", name: "Store" });
+    building.door(ctx, { wall: ab.element(1), along: units.mm(2000), width: units.mm(900), height: units.mm(2100) });
+    // Reception-Office is met through the door. Office-Store share a wall but no door, so the required link is not met.
+    ctx.report("Adjacency", building.spaceAdjacency(ctx, [
+      { a, b, relation: "required" },
+      { a: b, b: c, relation: "required" },
+      { a, b: c, relation: "prohibited" },
+    ]));`),
+    topics: ["adjacency", "space adjacency", "room relationships", "access", "door between rooms", "shared wall", "required", "preferred", "prohibited", "program"],
+  },
+  {
     name: "building.envelopeAudit",
     summary: "Audits all extracted 3D space boundaries for EnergyPlus/thermal readiness: flags non-convex spaces (reflex corners), unclosed spaces, ambiguous default heights, legacy text thermal values (U-values/SHGC), out-of-bounds or overlapping hosted openings, and overall WWR.",
     signature: "envelopeAudit(ctx: ScriptContext): EnvelopeAuditReport",

@@ -113,6 +113,43 @@ function mm(m: Measure, what: string): number {
   return Math.round(measureIn(m, "mm") * 1000) / 1000;
 }
 
+const MAX_ADJACENCY_PAIRS = 64;
+const ADJACENCY_RELATIONS: readonly string[] = ["required", "preferred", "prohibited"];
+const ADJACENCY_KINDS = ["space", "wall", "opening", "space_separator"] as const;
+
+function spaceAdjacencyOf(pair: SpaceAdjacencyPair, a: SpaceAnalyticalBoundaries, b: SpaceAnalyticalBoundaries): SpaceAdjacencyResult {
+  const facing = (from: SpaceAnalyticalBoundaries, to: string) => from.surfaces.filter((s) =>
+    (s.category === "interior_wall" || s.category === "air_wall") && s.adjacency.kind === "surface" && s.adjacency.adjacentSpaceId === to);
+  const fromA = facing(a, pair.b), faces = [...fromA, ...facing(b, pair.a)];
+  const walls = faces.filter((f) => f.category === "interior_wall");
+  const wallIds = [...new Set(walls.flatMap((f) => (f.sourceElementId ? [String(f.sourceElementId)] : [])))].sort();
+  const separator = faces.some((f) => f.category === "air_wall");
+  const openings = new Map<string, SpaceAdjacencyAccess>();
+  for (const sub of walls.flatMap((f) => f.subSurfaces)) {
+    if (sub.openingType !== "door" && sub.role !== "open") continue;
+    openings.set(String(sub.elementId), { elementId: String(sub.elementId), openingType: sub.openingType, width: measure("length", sub.widthMm, "mm") });
+  }
+  const access = [...openings.values()].sort((x, y) => x.elementId.localeCompare(y.elementId));
+  const boundary: SpaceAdjacencyResult["boundary"] = separator ? "separator" : wallIds.length || walls.length ? "wall" : "none";
+  const connected = separator || access.length > 0;
+  const sharedWallArea = measure("area", fromA.filter((f) => f.category === "interior_wall").reduce((sum, f) => sum + f.grossAreaM2, 0), "m2");
+  const names = `${pair.a} and ${pair.b}`;
+  let outcome: SpaceAdjacencyResult["outcome"];
+  let blocker: string | undefined;
+  if (pair.relation === "prohibited") {
+    outcome = connected ? "violated" : "met";
+    if (connected) blocker = `${names} connect through ${access.length ? access.map((o) => `${o.openingType} ${o.elementId}`).join(", ") : "a room separator"}. Remove the connection or change the relation.`;
+  } else {
+    outcome = connected ? "met" : "not_met";
+    if (!connected) {
+      blocker = boundary === "wall"
+        ? `${names} share wall ${wallIds.join(", ") || "(unnamed)"}, but no door or opening crosses it. Add a door or opening in that wall.`
+        : `${names} do not share a wall or room separator on plan. Move them next to each other.`;
+    }
+  }
+  return { a: pair.a, b: pair.b, relation: pair.relation, boundary, wallIds, sharedWallArea, access, connected, outcome, ...(blocker ? { blocker } : {}) };
+}
+
 function ksi(m: Measure, what: string): number {
   if (m.kind !== "stress") throw new Error(`${what} is a stress; the value given is a ${m.kind}.`);
   const v = measureIn(m, "ksi");
@@ -1611,6 +1648,40 @@ export const building = {
   },
 
   /**
+   * Read only. For named pairs of spaces, whether they share a wall or a room
+   * separator, and whether a door or open opening crosses it. A shared wall
+   * alone is not a connection. Checks each pair as required, preferred or
+   * prohibited and names what blocks it.
+   */
+  spaceAdjacency(ctx: ScriptContext, pairs: readonly SpaceAdjacencyPair[]): SpaceAdjacencyReport {
+    const fail = (why: string): never => { throw new ScriptRunError(`building.spaceAdjacency: ${why}`); };
+    if (!Array.isArray(pairs) || pairs.length === 0 || pairs.length > MAX_ADJACENCY_PAIRS) fail(`give 1 to ${MAX_ADJACENCY_PAIRS} pairs of { a, b, relation }.`);
+    for (const p of pairs) {
+      if (typeof p?.a !== "string" || typeof p.b !== "string" || !p.a || !p.b) fail("each pair needs the space IDs `a` and `b`.");
+      if (p.a === p.b) fail(`${p.a} is paired with itself. Name two different spaces.`);
+      if (!ADJACENCY_RELATIONS.includes(p.relation)) fail(`the relation for ${p.a} and ${p.b} must be "required", "preferred" or "prohibited".`);
+    }
+    const slice = sliceOf(ctx);
+    if (slice && slice.complete !== true && !ADJACENCY_KINDS.every((k) => slice.reads.kinds?.includes(k as never))) {
+      return { status: "not_checked", reason: `Add ${ADJACENCY_KINDS.map((k) => `"${k}"`).join(", ")} to reads.kinds (or set reads.all) so no shared wall, door or separator is missed.`, missing: [] };
+    }
+    return onWorking(ctx, "building.spaceAdjacency", (model): SpaceAdjacencyReport => {
+      const bounds = new Map<string, SpaceAnalyticalBoundaries>();
+      const missing: string[] = [];
+      for (const id of [...new Set(pairs.flatMap((p) => [p.a, p.b]))].sort()) {
+        const b = extractSpaceAnalyticalBoundaries(model, asElementId(id));
+        if (b) bounds.set(id, b);
+        else missing.push(id);
+      }
+      if (missing.length) return { status: "not_checked", reason: `No space with a plan outline for ${missing.join(", ")}. Check the IDs and that each space is closed.`, missing };
+      const results = pairs.map((p) => spaceAdjacencyOf(p, bounds.get(p.a)!, bounds.get(p.b)!));
+      const count = (relation: SpaceAdjacencyPair["relation"], outcome: SpaceAdjacencyResult["outcome"]) =>
+        results.filter((r) => r.relation === relation && r.outcome === outcome).length;
+      return { status: "checked", pairs: results, requiredNotMet: count("required", "not_met"), preferredNotMet: count("preferred", "not_met"), prohibitedViolated: count("prohibited", "violated") };
+    });
+  },
+
+  /**
    * Runs a model-wide building-envelope and thermal-readiness audit over all
    * extracted 3D space boundaries: flags non-convex spaces (reflex corners),
    * unclosed spaces, ambiguous default heights, legacy text thermal values
@@ -1959,6 +2030,25 @@ export interface PlaceTemplateLoadsResult {
   }[];
   readonly rolledUp: QuantityBag;
 }
+
+/** One named pair of spaces and how they should relate. */
+export interface SpaceAdjacencyPair { readonly a: string; readonly b: string; readonly relation: "required" | "preferred" | "prohibited" }
+export interface SpaceAdjacencyAccess { readonly elementId: string; readonly openingType: string; readonly width: Measure }
+export interface SpaceAdjacencyResult {
+  readonly a: string; readonly b: string; readonly relation: "required" | "preferred" | "prohibited";
+  /** What lies between them on plan: nothing, a wall, or a room separator line (open, no wall). */
+  readonly boundary: "none" | "wall" | "separator";
+  readonly wallIds: readonly string[]; readonly sharedWallArea: Measure;
+  /** Doors and open openings in a shared wall. Windows do not count. */
+  readonly access: readonly SpaceAdjacencyAccess[];
+  /** A person can pass: a door or opening crosses the boundary, or it is a room separator. */
+  readonly connected: boolean;
+  readonly outcome: "met" | "not_met" | "violated";
+  readonly blocker?: string;
+}
+export type SpaceAdjacencyReport =
+  | { readonly status: "not_checked"; readonly reason: string; readonly missing: readonly string[] }
+  | { readonly status: "checked"; readonly pairs: readonly SpaceAdjacencyResult[]; readonly requiredNotMet: number; readonly preferredNotMet: number; readonly prohibitedViolated: number };
 
 export interface BuildingSpaceBoundariesReport {
   readonly spaces: readonly SpaceAnalyticalBoundaries[];
