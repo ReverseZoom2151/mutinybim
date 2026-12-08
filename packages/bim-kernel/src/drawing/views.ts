@@ -1881,6 +1881,8 @@ function ftInPlan(mm: number): string {
 function drawSpaceLabels(model: ModelState, view: ViewElement, p: Painter, shownAs: DisplayResolver, taggedHere: ReadonlySet<string>): void {
   const level = viewModelLevel(model, view.props?.level, view.props?.levelElevationMm);
   if (!level || !categoryLook(view, "rooms").visible) return;
+  // Labels drawn so far, so the next one is not printed over them.
+  const placed = new LabelIndex();
   for (const space of spacesOnLevel(model.elements, level.id)) {
     if (taggedHere.has(space.id) || leftOutOfDisciplineView(view, space)) continue;
     // Spaces print under the view's Rooms category (its show / hide and halftone).
@@ -1906,13 +1908,103 @@ function drawSpaceLabels(model: ModelState, view: ViewElement, p: Painter, shown
     const styleObj = rs
       ? { bold: rs.bold, italic: rs.italic, fontFamily: rs.fontFamily, mask: rs.mask ?? true, color: rs.color }
       : { mask: true };
-    const center = centroidOf(outline);
     const stepWorld = (sz + 1.2) * p.scale;
+    const half = spaceLabelHalfSize(lines, sz, p.scale);
+    const center = spaceLabelPoint(outline, space.bounds.kind === "bounded" ? space.bounds.seed : null, half, placed);
+    placed.add(labelBoxAt(center, half));
     lines.forEach((line, i) => {
       const dy = ((lines.length - 1) / 2 - i) * stepWorld;
       textIn(p, { x: center.x, y: center.y + dy }, line, sz, "middle", spaceTone, styleObj);
     });
   }
+}
+
+interface LabelBox {
+  readonly min: Vec2;
+  readonly max: Vec2;
+}
+
+/** Half the width and height of a room label's lines, model mm (the drawing check's 0.6 em per character). */
+function spaceLabelHalfSize(lines: readonly string[], sizeMm: number, viewScale: number): Vec2 {
+  const longest = Math.max(...lines.map((l) => l.length));
+  return { x: ((longest * sizeMm * 0.6) / 2 + 0.5) * viewScale, y: ((lines.length * (sizeMm + 1.2)) / 2 + 0.3) * viewScale };
+}
+
+function labelBoxAt(c: Vec2, half: Vec2): LabelBox {
+  return { min: { x: c.x - half.x, y: c.y - half.y }, max: { x: c.x + half.x, y: c.y + half.y } };
+}
+
+const boxesMeet = (a: LabelBox, b: LabelBox): boolean => a.min.x < b.max.x && b.min.x < a.max.x && a.min.y < b.max.y && b.min.y < a.max.y;
+
+/** Room labels drawn so far, in square buckets, so a check looks at its neighbours only (a level can have thousands of rooms). */
+class LabelIndex {
+  private readonly buckets = new Map<string, LabelBox[]>();
+  private cell = 0;
+
+  private keys(b: LabelBox): string[] {
+    const out: string[] = [];
+    for (let i = Math.floor(b.min.x / this.cell); i <= Math.floor(b.max.x / this.cell); i++) {
+      for (let j = Math.floor(b.min.y / this.cell); j <= Math.floor(b.max.y / this.cell); j++) out.push(`${i},${j}`);
+    }
+    return out;
+  }
+
+  add(b: LabelBox): void {
+    // Buckets a few labels wide: the first label sets the size, so a box covers a handful of buckets.
+    if (this.cell === 0) this.cell = Math.max(b.max.x - b.min.x, b.max.y - b.min.y, 1) * 4;
+    for (const k of this.keys(b)) {
+      const list = this.buckets.get(k);
+      if (list) list.push(b);
+      else this.buckets.set(k, [b]);
+    }
+  }
+
+  meets(b: LabelBox): boolean {
+    if (this.cell === 0) return false;
+    return this.keys(b).some((k) => this.buckets.get(k)?.some((o) => boxesMeet(b, o)) ?? false);
+  }
+}
+
+/** Grid steps across a room's box when looking for a clear spot for its label. */
+const LABEL_GRID = 16;
+
+/**
+ * Where a room's label sits. The middle of its corners, as before, when that is inside the room and clear of
+ * the room labels already drawn. An L-shaped room's middle can fall outside it, onto a closet's label: then
+ * the point the room was traced from (`building.spaceInWalls`' `inside`), when that is clear; then the clear
+ * point inside the room, its whole label inside too, nearest the middle. When nothing in the room is clear,
+ * the label stays inside the room and the drawing check reports the overlap.
+ */
+function spaceLabelPoint(outline: readonly Vec2[], seed: Vec2 | null, half: Vec2, placed: LabelIndex): Vec2 {
+  const inRoom = (q: Vec2): boolean => pointInPolygon(q, outline, 0);
+  const clear = (q: Vec2): boolean => !placed.meets(labelBoxAt(q, half));
+  const mid = centroidOf(outline);
+  if (inRoom(mid) && clear(mid)) return mid;
+  if (seed && inRoom(seed) && clear(seed)) return seed;
+  let lo = { x: Infinity, y: Infinity };
+  let hi = { x: -Infinity, y: -Infinity };
+  for (const q of outline) {
+    lo = { x: Math.min(lo.x, q.x), y: Math.min(lo.y, q.y) };
+    hi = { x: Math.max(hi.x, q.x), y: Math.max(hi.y, q.y) };
+  }
+  const fits = (q: Vec2): boolean => {
+    const b = labelBoxAt(q, half);
+    return [b.min, b.max, { x: b.min.x, y: b.max.y }, { x: b.max.x, y: b.min.y }].every(inRoom);
+  };
+  const spots: Vec2[] = [];
+  for (let i = 0; i <= LABEL_GRID; i++) {
+    for (let j = 0; j <= LABEL_GRID; j++) {
+      const q = { x: lo.x + ((hi.x - lo.x) * i) / LABEL_GRID, y: lo.y + ((hi.y - lo.y) * j) / LABEL_GRID };
+      if (fits(q)) spots.push(q);
+    }
+  }
+  const away = (q: Vec2): number => (q.x - mid.x) ** 2 + (q.y - mid.y) ** 2;
+  spots.sort((a, b) => away(a) - away(b) || a.y - b.y || a.x - b.x);
+  const free = spots.find(clear);
+  if (free) return free;
+  if (inRoom(mid)) return mid;
+  if (seed && inRoom(seed)) return seed;
+  return spots[0] ?? mid;
 }
 
 function centroidOf(points: readonly Vec2[]): Vec2 {

@@ -544,7 +544,11 @@ export interface LevelSpec {
 
 export interface SpaceInWallsSpec {
   readonly level: string;
-  /** A point inside the room: the kernel traces the walls around it. */
+  /**
+   * A point inside the room: the kernel traces the walls around it. A plan prints the room's label at the
+   * room's middle; when that is outside the room (an L-shaped hall) or on another room's label, at this point.
+   * To put a label exactly where you want it in one view, tag the space there with `documents.tag`.
+   */
   readonly inside: PlanPoint;
   readonly number?: string;
   readonly name?: string;
