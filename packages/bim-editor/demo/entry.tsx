@@ -82,6 +82,8 @@ function render(config: Exclude<DemoConfig, { authority: 'native' }>, nativeMemb
     ? createDemoFirmParts(config.firmPartsId, userName, () => window.localStorage) : undefined
   const host = createLocalEditorHost({
     nativeMembership,
+    devProposalQueue: config.authority === 'in-process',
+    showcaseSeed: config.authority === 'in-process' && projectId === 'showcase-demo',
     authorityUrl: external?.authorityUrl ?? `${window.location.protocol === 'https:' ? 'wss' : 'ws'}://${window.location.host}/sync`,
     userId,
     displayName,

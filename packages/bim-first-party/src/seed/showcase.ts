@@ -4,6 +4,7 @@ import {
   createTagStyleFromPreset,
   DEFAULT_SETTINGS,
   elementValues,
+  exampleFoldingLeaves,
   END_INVERT_KEY,
   executeCommand,
   HANDOFF_FROM_SYSTEM_KEY,
@@ -19,6 +20,7 @@ import {
   type Command,
   type ModelState,
   type Revision,
+  type RunSize,
   type Vec2,
   type ViewElement,
 } from "@permitzip/bim-kernel";
@@ -106,6 +108,11 @@ import {
 } from "@permitzip/bim-pack-plumbing";
 import { BEAM_SCHEDULE, COLUMN_SCHEDULE, FOOTING_SCHEDULE, ROOF_ORDINARY_USE } from "@permitzip/bim-pack-structural";
 import { installFirstPartyAddOns } from "../index";
+import { SHOWCASE_ISSUE_VARIANT_COMMANDS } from "./showcase-issue-variants";
+import { audienceDatesShowcaseCommands } from "./audience-dates-showcase";
+import { showcaseProjectTemplatePlate } from "./showcase-project-templates";
+import { showcaseIntakeBriefs } from "./showcase-project-intake";
+import { actionReviewShowcaseCommands } from "./action-review-showcase";
 import {
   SHOWCASE_CAFE_ISLAND,
   SHOWCASE_CONF_TABLE,
@@ -128,6 +135,8 @@ import {
 } from "./showcase-parts";
 import { SHOWCASE_SHEET_MARKUPS } from "./showcase-markups";
 import { appendShowcaseDetails } from "./showcase-details";
+import { showcaseTechnicalRoomPlate } from "./showcase-technical-room";
+import { showcaseInverseTrigAngleSheet } from "./showcase-inverse-trig";
 
 /**
  * MutinyBIM flagship default showcase model:
@@ -704,6 +713,12 @@ function buildShowcase(modelId: string): ModelState {
     { type: "assign_elements_to_group", groupId: "bulk-review-held", ids: ["group-review-locked"] },
     { type: "set_element_phases", ids: ["group-review-eligible"], phaseCreated: "phase-existing" },
     { type: "lock_group", groupId: "bulk-review-held", locked: true },
+    // Isolated fixture for the Wall gap review plan. Spaces → Walls → Room
+    // from walls, then pick inside the four walls to review the 250 mm gap.
+    wall("wall-gap-south", "L1", 0, 17000, 6000, 17000, 150, H1, "type-wall-interior"),
+    wall("wall-gap-east", "L1", 6000, 17000, 6000, 20750, 150, H1, "type-wall-interior"),
+    wall("wall-gap-north", "L1", 6000, 21000, 0, 21000, 150, H1, "type-wall-interior"),
+    wall("wall-gap-west", "L1", 0, 21000, 0, 17000, 150, H1, "type-wall-interior"),
     // Commercial toilet privacy partitions in Restroom 102
     wall("w-l1-stall-1", "L1", 5.75 * FT, Y_WET + 4 * IN, 5.75 * FT, 26.0 * FT, STALL_T, Math.round(6 * FT), "type-wall-stall"),
     wall("w-l1-stall-2", "L1", 9.25 * FT, Y_WET + 4 * IN, 9.25 * FT, 26.0 * FT, STALL_T, Math.round(6 * FT), "type-wall-stall"),
@@ -2647,6 +2662,7 @@ function buildShowcase(modelId: string): ModelState {
     { type: "create_view", viewId: "view-plan-l1", name: "Level 1 — Floor Plan", viewType: "floor_plan", crop: { min: pt(-11 * FT, -11 * FT), max: pt(W_ALL + 11 * FT, D_ALL + 11 * FT) }, props: { level: "Level 1", scale: 48, viewTemplateId: "vt-arch-plan" } },
     { type: "create_view", viewId: "view-overlap-picks", name: "Overlapping pick review", viewType: "floor_plan", crop: { min: pt(21000, 10000), max: pt(27000, 16000) }, props: { level: "Level 1", scale: 24, viewTemplateId: "vt-arch-plan" } },
     { type: "create_view", viewId: "view-bulk-group-review", name: "Group assignment review", viewType: "floor_plan", crop: { min: pt(3100, 24800), max: pt(9100, 30000) }, props: { level: "Level 1", scale: 24, viewTemplateId: "vt-arch-plan" } },
+    { type: "create_view", viewId: "view-wall-gap", name: "Wall gap review", viewType: "floor_plan", crop: { min: pt(-1500, 15500), max: pt(7500, 22500) }, props: { level: "Level 1", scale: 24, viewTemplateId: "vt-arch-plan" } },
     { type: "create_view", viewId: "view-plan-l2", name: "Level 2 — Floor Plan", viewType: "floor_plan", crop: { min: pt(-4 * FT, -7 * FT), max: pt(W_ALL + 4 * FT, D_ALL + 4 * FT) }, props: { level: "Level 2", scale: 64, viewTemplateId: "vt-arch-plan" } },
     // Space occupancy tags on Level 1 & Level 2 Architectural Plans using `general.space_occupancy`
     { type: "add_drawing_item", itemId: "tag-sp-101-l1", ownerId: "view-plan-l1", shape: "tag", points: [pt(9.0 * FT, 8.0 * FT)], tag: { elementId: "sp-101", template: "fields", leader: false, mask: true, styleId: "tst-space-occupancy" } },
@@ -2806,6 +2822,18 @@ function buildShowcase(modelId: string): ModelState {
     { type: "place_viewport", viewportId: "vp-sec-ew", sheetId: "sheet-a201", viewId: "view-sec-ew", center: { x: 390, y: 185 } },
     { type: "place_viewport", viewportId: "vp-sec-ns", sheetId: "sheet-a201", viewId: "view-sec-ns", center: { x: 390, y: 430 } },
     { type: "place_viewport", viewportId: "vp-sec-partial-west", sheetId: "sheet-a201", viewId: "view-sec-partial-west", center: { x: 660, y: 430 } },
+    {
+      type: "create_text_note",
+      itemId: "note-a201-west-wall-heads",
+      ownerId: "sheet-a201",
+      at: { x: 610, y: 185 },
+      width: 120,
+      textSize: 2.5,
+      paragraphs: [
+        { runs: [{ text: "WEST WING — LEVEL 2", bold: true }] },
+        { runs: [{ text: "Extend wall heads to the underside of the shed roof." }] },
+      ],
+    },
 
     { type: "create_sheet", sheetId: "sheet-a301", number: "A-301", name: "EXTERIOR ELEVATIONS — SOUTH & EAST", discipline: "architecture", group: "Architectural", sortOrder: 301 },
     { type: "place_viewport", viewportId: "vp-elev-south", sheetId: "sheet-a301", viewId: "view-elev-south", center: { x: 390, y: 185 } },
@@ -3070,6 +3098,64 @@ function buildShowcase(modelId: string): ModelState {
     { type: "place_viewport", viewportId: "vp-mech-roof", sheetId: "sheet-m201", viewId: "view-mech-roof", center: { x: 245, y: 305 } },
     { type: "place_viewport", viewportId: "vp-diag-air", sheetId: "sheet-m201", viewId: "view-diag-air", center: { x: 620, y: 305 } },
 
+    // ---- Typical Unit Load Template + Synced Load Points (#656) ----
+    {
+      type: "save_catalog_entry",
+      entry: {
+        type: "load_template",
+        key: "UNIT-1BR",
+        name: "1-Bedroom Typical Unit",
+        description: "Reusable multifamily unit load profile (1 WC, 1 LAV, 1 SHW, 1 KS + unit electrical demand)",
+        items: [
+          { count: 1, label: "Water closet", service: "cold_water", values: { wsfu_cold: 2.2, wsfu_total: 2.2 } },
+          { count: 1, label: "Water closet waste", service: "sanitary", values: { dfu: 3 } },
+          { count: 1, label: "Lavatory", service: "cold_water", values: { wsfu_cold: 0.7, wsfu_total: 1.0 } },
+          { count: 1, label: "Lavatory hot", service: "hot_water", values: { wsfu_hot: 0.7 } },
+          { count: 1, label: "Lavatory waste", service: "sanitary", values: { dfu: 1 } },
+          { count: 1, label: "Kitchen sink", service: "cold_water", values: { wsfu_cold: 1.5, wsfu_total: 2.0 } },
+          { count: 1, label: "Kitchen sink hot", service: "hot_water", values: { wsfu_hot: 1.5 } },
+          { count: 1, label: "Kitchen sink waste", service: "sanitary", values: { dfu: 2 } },
+          { count: 1, label: "Unit electrical demand", service: "power", values: { va: 11500 } },
+        ],
+      },
+    },
+    {
+      type: "create_load",
+      loads: [
+        {
+          id: "lp-typical-unit-201-cw",
+          anchor: { kind: "none" },
+          templateKey: "UNIT-1BR",
+          service: "cold_water",
+          mark: "UNIT-201-CW",
+          note: "Synced typical 1BR cold-water riser tie-in",
+        },
+        {
+          id: "lp-typical-unit-202-cw",
+          anchor: { kind: "none" },
+          templateKey: "UNIT-1BR",
+          service: "cold_water",
+          mark: "UNIT-202-CW",
+          note: "Synced typical 1BR cold-water riser tie-in",
+        },
+        {
+          id: "lp-typical-unit-201-san",
+          anchor: { kind: "none" },
+          templateKey: "UNIT-1BR",
+          service: "sanitary",
+          mark: "UNIT-201-SAN",
+          note: "Synced typical 1BR sanitary stack tie-in",
+        },
+        {
+          id: "lp-typical-unit-202-san",
+          anchor: { kind: "none" },
+          templateKey: "UNIT-1BR",
+          service: "sanitary",
+          mark: "UNIT-202-SAN",
+          note: "Synced typical 1BR sanitary stack tie-in",
+        },
+      ],
+    },
     // ---- Mechanical Thermal & Ventilation Zones, Calculated HVAC Load Points & Sheet M-301 (#307) ----
     // Partition conditioned L1 (sp-102..105) and L2 (sp-201..203) spaces across two RTU-1 zones (excluding exterior sp-204 Balcony Terrace)
     // so ASHRAE 62.1-2019 Normative Appendix A evaluates real multi-zone system ventilation efficiency Ev without double-counting OA.
@@ -3492,6 +3578,31 @@ function buildShowcase(modelId: string): ModelState {
     { type: "create_sheet", sheetId: "sheet-e102", number: "E-102", name: "LIGHTING & CONTROLS PLANS", discipline: "electrical", group: "Electrical", sortOrder: 502 },
     { type: "place_viewport", viewportId: "vp-elec-ltg", sheetId: "sheet-e102", viewId: "view-elec-ltg", center: { x: 230, y: 305 } },
     { type: "place_viewport", viewportId: "vp-elec-ctrl", sheetId: "sheet-e102", viewId: "view-elec-ctrl", center: { x: 600, y: 305 } },
+
+    // Sheet E-104: Site power duct bank DB-1 (conduit routing), plan of the bank from the transformer pad into MEP / Electrical Room 101.
+    {
+      type: "create_view",
+      viewId: "view-elec-site-power",
+      name: "Site Power — Duct Bank DB-1",
+      viewType: "floor_plan",
+      crop: { min: pt(-52 * FT, -8 * FT), max: pt(24 * FT, 26 * FT) },
+      props: { level: "Level 1", discipline: "electrical", scale: 96, visualStyle: "wireframe", viewBottomMm: Math.round(-12 * FT), viewDepthMm: 0 },
+    },
+    { type: "create_sheet", sheetId: "sheet-e104", number: "E-104", name: "SITE POWER DUCT BANK & CONDUIT", discipline: "electrical", group: "Electrical", sortOrder: 506 },
+    { type: "place_viewport", viewportId: "vp-elec-site-power", sheetId: "sheet-e104", viewId: "view-elec-site-power", center: { x: 330, y: 260 } },
+    {
+      type: "create_text_note",
+      itemId: "note-e104-duct-bank",
+      ownerId: "sheet-e104",
+      at: { x: 55, y: 470 },
+      width: 560,
+      paragraphs: [
+        { runs: [{ text: "DUCT BANK DB-1: 1 x 3 WAYS, 4\" SCH 40 PVC AT 7-1/2\" CENTRES, 2'-0\" MIN COVER", bold: true }] },
+        { runs: [{ text: "Each way is a routed conduit run; bends are made at the NEC Chapter 9 Table 2 minimum radius for the trade size (4\": 24\" other bends, 16\" one-shot) and a run may bend at most 360° between pull points." }] },
+        { runs: [{ text: "Way 1 ends open under the slab of MEP / Electrical Room 101 for the service stub-up; spare ways are capped. Passes under storm Line B and over the sanitary lateral." }] },
+        { runs: [{ text: "NOTE: Built-in conduit sizes and bend radii are preliminary and require review by a licensed electrical engineer prior to permit." }] },
+      ],
+    },
 
     { type: "create_sheet", sheetId: "sheet-e201", number: "E-201", name: "ELECTRICAL ONE-LINE DIAGRAM", discipline: "electrical", group: "Electrical", sortOrder: 503 },
     { type: "place_viewport", viewportId: "vp-oneline", sheetId: "sheet-e201", viewId: "view-oneline", center: { x: 420, y: 295 } },
@@ -4289,6 +4400,44 @@ function buildShowcase(modelId: string): ModelState {
     { type: "set_element_values", elementIds: ["cfh-1"], values: { [CIVIL_PARAM.rimElevation]: fh1GradeMm, [UTILITY_PARAM.designFlowGpm]: 1500 } },
     { type: "set_element_values", elementIds: ["ctsv-1"], values: { [CIVIL_PARAM.rimElevation]: tsv1GradeMm } },
     { type: "set_element_values", elementIds: ["csan-co-1"], values: { [CIVIL_PARAM.rimElevation]: sanCo1GradeMm } },
+  ]);
+
+  // Site power duct bank DB-1 (sheet E-104): a 1 x 3 bank of 4" PVC conduit at 7.5" centres, 6'-3" below the floor datum to
+  // centre (well over 2'-0" cover, the Civil add-on's dry utility minimum), from the utility transformer pad west of the site, a 45° bend, then east under the
+  // west wall into MEP / Electrical Room 101 between pad footings F1A and F1B, passing under storm Line B (st-102) and over
+  // the sanitary lateral, 3'-5" south of the buried gas service. Each way is a conduit run bent at the NEC Chapter 9 Table 2 radius for 4" (24"), and way
+  // R1C1 is left open under the slab of Room 101 for the building service stub-up; the spares are capped. Conduit routing (Electrical add-on): EMT, RMC, IMC, PVC and FMC trade sizes.
+  const dbCentre = [pt(-44.25 * FT, 13 * FT), pt(-36 * FT, 4.75 * FT), pt(3 * FT, 4.75 * FT)];
+  const dbSpacing = 7.5 * IN;
+  const dbOffset = (by: number) => {
+    const dirs = dbCentre.slice(1).map((b, i) => {
+      const a = dbCentre[i]!;
+      const l = Math.hypot(b.x - a.x, b.y - a.y);
+      return { x: (b.x - a.x) / l, y: (b.y - a.y) / l };
+    });
+    return dbCentre.map((p, i) => {
+      const ns = [dirs[i - 1], dirs[i]].filter((d): d is { x: number; y: number } => d !== undefined).map((d) => ({ x: -d.y, y: d.x }));
+      const m = { x: ns.reduce((t, n) => t + n.x, 0), y: ns.reduce((t, n) => t + n.y, 0) };
+      const ml = Math.hypot(m.x, m.y);
+      const cos = (m.x * ns[0]!.x + m.y * ns[0]!.y) / ml;
+      return { x: Math.round((p.x + (m.x / ml) * (by / cos)) * 1000) / 1000, y: Math.round((p.y + (m.y / ml) * (by / cos)) * 1000) / 1000 };
+    });
+  };
+  const sitePowerSys = { id: "sys-site-power", kind: UTILITY_SERVICE.electricSite, name: "Site Power" } as const;
+  const pvc4: RunSize = { shape: "conduit", tradeSizeMm: 4 * IN, conduitType: "pvc" };
+  const dbWays = [1, 2, 3].map((col) => ({ row: 1, col, across: (2 - col) * dbSpacing, up: 0 }));
+  m = runCmds(m, [
+    ...dbWays.map((w): Command => ({
+      type: "route_run",
+      idPrefix: `db-1-r${w.row}c${w.col}`,
+      levelId: "L1",
+      domain: "conduit",
+      size: pvc4,
+      system: sitePowerSys,
+      elevationMm: Math.round(-6.25 * FT + w.up),
+      points: dbOffset(w.across),
+      ...(w.row === 1 && w.col === 1 ? {} : { capEnd: true }),
+    })),
   ]);
 
   const showcaseFireFlow = computeIsoFireFlow({ areaFt2: 18_000, constructionType: "IIB", sprinklerReductionPct: 50 });
@@ -5509,6 +5658,62 @@ function buildShowcase(modelId: string): ModelState {
   // Record realistic engineering determinations (public rationale + private internal QA notes + superseded history)
   // and stamp all 4 P-501 details reviewed before performing one intentional post-review edit on ET-1 so
   // `view-detail-wh-assembly` surfaces an immediate live Stale badge while the other 3 details stay fresh.
+  // Synthetic review only. The original author PDF is checked separately by the local plot receipt command.
+  m = runCmds(m, [
+    { type: "create_sheet", sheetId: "sheet-g024-plot", number: "G-024", name: "EXTERNAL PLOT RECEIPT",
+      discipline: "general", group: "Coordination", sortOrder: 810, titleBlock: "ansi_b_mutinybim" },
+    { type: "add_drawing_item", itemId: "g024-frame", ownerId: "sheet-g024-plot", shape: "rect", points: [{ x: 20, y: 20 }, { x: 336, y: 230 }] },
+    { type: "add_drawing_item", itemId: "g024-hdr-rule", ownerId: "sheet-g024-plot", shape: "line", points: [{ x: 20, y: 40 }, { x: 336, y: 40 }] },
+    { type: "create_text_note", itemId: "note-g024-plot", ownerId: "sheet-g024-plot", at: { x: 28, y: 26 }, width: 300, textSize: 3.9,
+      paragraphs: [
+        { runs: [{ text: "AUTHOR PDF REVIEW  •  THIS SHEET IS NOT AN AUTHOR PLOT", bold: true }] },
+        { runs: [{ text: "" }] },
+        { runs: [{ text: "RECEIVED PLOT SCALE & METADATA CHECKLIST", bold: true }] },
+        { runs: [{ text: "• Compare the received page itself: A1 is 841 × 594 mm in landscape. A paper that opens is not necessarily to scale." }] },
+        { runs: [{ text: "• At 1:100 the 10 m control interval is 100 mm on paper. A 90 mm interval needs review even when the page is A1." }] },
+        { runs: [{ text: "• Check sheet number, title and revision in the selected title block. Pin the original PDF bytes and keep the result separate from native sheet receipts." }] },
+        { runs: [{ text: "• Use the external-plot-review script for the supplied measurements demo. The local plot-receipt command reads the actual author PDF." }] },
+      ],
+    },
+  ]);
+
+  m = runCmds(m, [
+    { type: "create_sheet", sheetId: "sheet-g023-audience", number: "G-023", name: "ISSUE AUDIENCE PREFLIGHT",
+      discipline: "general", group: "Coordination", sortOrder: 811, titleBlock: "ansi_b_mutinybim" },
+    { type: "add_drawing_item", itemId: "g023-frame", ownerId: "sheet-g023-audience", shape: "rect", points: [{ x: 20, y: 20 }, { x: 336, y: 230 }] },
+    { type: "add_drawing_item", itemId: "g023-hdr-rule", ownerId: "sheet-g023-audience", shape: "line", points: [{ x: 20, y: 40 }, { x: 336, y: 40 }] },
+    { type: "create_text_note", itemId: "note-g023-audience", ownerId: "sheet-g023-audience", at: { x: 28, y: 26 }, width: 300, textSize: 3.9,
+      paragraphs: [
+        { runs: [{ text: "SYNTHETIC SUBMISSION PREFLIGHT  •  DO NOT ISSUE", bold: true }] },
+        { runs: [{ text: "" }] },
+        { runs: [{ text: "AUDIENCE PRIVACY & ARTIFACT SCAN FINDINGS (LOCATIONS ONLY)", bold: true }] },
+        { runs: [{ text: "• Review original output files. A finding names its location without copying sensitive text into the report." }] },
+        { runs: [{ text: "• PDF page 2, text line 4: internal note. Worksheet 3 cell C9: old supplier code. Worksheet 3: hidden worksheet." }] },
+        { runs: [{ text: "• Do not stage if anything is unresolved. A local receipt ties the selected audience and check to those exact output bytes." }] },
+        { runs: [{ text: "• Run the audience-issue-review script for the supplied observations or the local audience-preflight command on original files." }] },
+      ],
+    },
+  ]);
+
+  m = runCmds(m, [
+    { type: "create_sheet", sheetId: "sheet-g025-title", number: "G-025", name: "COVER AND DRAWING INDEX",
+      discipline: "general", group: "Coordination", sortOrder: 812, titleBlock: "ansi_b_mutinybim",
+      fields: { project_name: "Synthetic title review", project_number: "P-SYN-025", contract_number: "AG-SYN-462" } },
+    { type: "add_drawing_item", itemId: "g025-frame", ownerId: "sheet-g025-title", shape: "rect", points: [{ x: 20, y: 20 }, { x: 336, y: 230 }] },
+    { type: "add_drawing_item", itemId: "g025-hdr-rule", ownerId: "sheet-g025-title", shape: "line", points: [{ x: 20, y: 40 }, { x: 336, y: 40 }] },
+    { type: "create_text_note", itemId: "note-g025-title", ownerId: "sheet-g025-title", at: { x: 28, y: 26 }, width: 300, textSize: 3.9,
+      paragraphs: [
+        { runs: [{ text: "SYNTHETIC COVER AND DRAWING INDEX  •  NOT ISSUED", bold: true }] },
+        { runs: [{ text: "" }] },
+        { runs: [{ text: "REVIEWED TITLE BLOCK METADATA SEPARATION", bold: true }] },
+        { runs: [{ text: "• The native title block shows the project identifier (P-SYN-025) and contract identifier (AG-SYN-462) under separate labels." }] },
+        { runs: [{ text: "• An administrative cover can have an explicit blank engineer field. That does not assign a person or verify a seal." }] },
+        { runs: [{ text: "• Review the original received or stamped PDF against selected value cells. Leave the original unchanged if a value needs review." }] },
+        { runs: [{ text: "• Try the reviewed-title-block script. It stages only the three typed metadata values on the draft cover." }] },
+      ],
+    },
+  ]);
+
   const reviewedAtRev = m.revision;
   m = runCmds(m, [
     {
@@ -5567,6 +5772,9 @@ function buildShowcase(modelId: string): ModelState {
     { type: "set_view_properties", viewId: "view-detail-fco", props: { lastReviewedRevision: reviewedAtRev } },
     { type: "set_view_properties", viewId: "view-detail-vtr", props: { lastReviewedRevision: reviewedAtRev } },
     { type: "set_parameters", id: "et-1", scope: "instance", values: { room: "MEP / Electrical 101 (Precharge 65 psi Verified)" } },
+    ...showcaseProjectTemplatePlate(),
+    ...showcaseIntakeBriefs(),
+    ...audienceDatesShowcaseCommands(),
     ...showcaseDataHall(),
   ]);
 
@@ -5577,6 +5785,9 @@ function buildShowcase(modelId: string): ModelState {
     ...activityMapShowcaseCommands(m),
     ...showcaseBudgetReview(m),
     ...showcaseDeliverableMatrix(m),
+    ...actionReviewShowcaseCommands(),
+    // Enable strict provenance by default on Showcase so governance & Storybook transparency are live out of the box
+    ...showcaseTechnicalRoomPlate(),
     { type: "set_strict_provenance", enabled: true },
   ]);
 
@@ -5595,6 +5806,7 @@ function buildShowcase(modelId: string): ModelState {
     };
   }
 
+  m = runCmds(m, SHOWCASE_ISSUE_VARIANT_COMMANDS);
   const hero = m.elements["view-3d-hero"] as ViewElement | undefined;
   if (!hero) throw new Error("showcase: missing view-3d-hero");
   const takeoff = takeoffScheduleDefinition();
@@ -5704,5 +5916,11 @@ function buildShowcase(modelId: string): ModelState {
     },
   ]);
 
+  m = runCmds(m, showcaseInverseTrigAngleSheet());
+  const foldingDoor = exampleFoldingLeaves();
+  m = runCmds(m, [{ type: "place_part", partId: "showcase-folding-door", typeId: "showcase-folding-door-type", levelId: "L1",
+    position: pt(W_ALL + 4 * FT, D_ALL / 2), mark: "FD-1", discipline: "architecture",
+    partType: { ...foldingDoor, familyName: "Showcase folding door", typeName: "900 x 2100", typeValues: { ...foldingDoor.typeValues, leaf_width: 900 } },
+  }]);
   return m;
 }
