@@ -1,6 +1,6 @@
 export * from "./define";
 export * from "./determinism";
-export { scriptRefusalOf, scriptRefusalSchema, type ScriptRefusal } from "./refusal";
+export { scriptRefusalOf, scriptRefusalSchema, type ScriptRefusal, type ScriptRepairHint } from "./refusal";
 export {
   SLICE_FORMAT,
   MAX_SLICE_LIBRARY_PARTS,
