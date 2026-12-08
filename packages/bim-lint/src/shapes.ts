@@ -568,9 +568,9 @@ export function elementShape(elements: Elements, el: BimElement, levelElevationB
       return { role: "architecture", ...w.layer, box: aabbOfPoints(pieces.flatMap((c) => c.points)), pieces: () => pieces };
     }
     case "column": {
-      const named = levelElevationByName(el.partition?.level ?? "");
-      const floor = named ?? 0;
-      const span = columnVerticalSpan(elements, el, floor, DEFAULT_WALL_HEIGHT_MM);
+      const { floorMm, layer: assumed } = placedFloor(elements, el, levelElevationByName);
+      const layer = assumed === null ? {} : { layer: assumed };
+      const span = columnVerticalSpan(elements, el, floorMm, DEFAULT_WALL_HEIGHT_MM);
       const rad = el.placement?.kind === "point" && el.placement.rotationDeg ? (el.placement.rotationDeg * Math.PI) / 180 : 0;
       if (Math.abs(rad) > 1e-6) {
         const cos = Math.cos(rad);
@@ -579,10 +579,10 @@ export function elementShape(elements: Elements, el: BimElement, levelElevationB
         const hy = el.size.y / 2;
         const rot = (dx: number, dy: number) => ({ x: el.position.x + dx * cos - dy * sin, y: el.position.y + dx * sin + dy * cos });
         const piece = prismConvex([rot(-hx, -hy), rot(hx, -hy), rot(hx, hy), rot(-hx, hy)], span.baseZMm, span.topZMm);
-        return { role: "structure", ...(named === null ? { layer: el.partition?.level ?? "" } : {}), box: aabbOfPoints(piece.points), pieces: () => [piece] };
+        return { role: "structure", ...layer, box: aabbOfPoints(piece.points), pieces: () => [piece] };
       }
       const box: Aabb = { min: p3(el.position.x - el.size.x / 2, el.position.y - el.size.y / 2, span.baseZMm), max: p3(el.position.x + el.size.x / 2, el.position.y + el.size.y / 2, span.topZMm) };
-      return { role: "structure", ...(named === null ? { layer: el.partition?.level ?? "" } : {}), box, pieces: () => [boxConvex(box)] };
+      return { role: "structure", ...layer, box, pieces: () => [boxConvex(box)] };
     }
     case "beam": {
       const dx = el.end.x - el.start.x;

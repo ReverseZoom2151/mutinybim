@@ -464,7 +464,7 @@ export class IndexState {
 
   /**
    * Elements not among `ids` whose body or surface height a level edit
-   * changes: runs, parts and slabs on a level id whose elevation moved,
+   * changes: anything placed on a level id whose elevation moved,
    * elements whose partition's level name now resolves to another height,
    * and the doors and windows in walls among them.
    * Read from the kind index over the kinds that take a height from a level.
@@ -494,8 +494,9 @@ export class IndexState {
     for (const el of elementsOfKind(next, ...LEVEL_NAME_KINDS)) {
       if (changed.has(el.id)) continue;
       const name = el.partition?.level;
-      const slabLevel = el.kind === "slab" ? el.placement?.levelId : undefined;
-      if ((slabLevel && movedIds.has(slabLevel)) || (name && nameMoved(name))) out.push(el);
+      // Placed by level id when it has one (placedFloor), else by the level its partition names.
+      const placedLevel = "placement" in el ? el.placement?.levelId : undefined;
+      if ((placedLevel && movedIds.has(placedLevel)) || (name && nameMoved(name))) out.push(el);
     }
     // A door or window stands where its host wall does.
     const walls = new Set<string>();
@@ -583,7 +584,7 @@ export class IndexState {
       return;
     }
     if (el.kind === "room" && el.outline.length >= 3) {
-      const bottom = levelName ? (this.elevationOfLevel(levelName) ?? 0) : 0;
+      const bottom = placedFloor(this.elements, el, (name) => this.elevationOfLevel(name)).floorMm;
       this.setSurface({ key: id, elementId: id, linked: null, name: `room ${[el.number, el.name].filter(Boolean).join(" ")}`.trim(), kind: "room", outline: el.outline, bottom, top: bottom + ROOM_HEIGHT_MM, level: levelName });
       return;
     }
