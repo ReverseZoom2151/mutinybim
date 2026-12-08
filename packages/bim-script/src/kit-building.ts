@@ -64,7 +64,7 @@ import { ScriptReadError } from "./slice";
 import { zoneCeilingAssembly, type ZoneCeilingAssemblyReport, type ZoneCeilingAssemblySpec } from "./zone-ceiling-assembly";
 import { hasSliceFeature, onWorking, onWorkingIfAny, sliceOf } from "./working";
 import { readRoomAssembly, type RoomAssemblyReport, type RoomAssemblySpec } from "./room-assembly";
-export type { RoomAssemblyReport, RoomAssemblySpec, RoomAssemblySurface, RoomAssemblyUnavailable, RoomAssemblyValue } from "./room-assembly";
+export type { RoomAssemblyFinish, RoomAssemblyOrigin, RoomAssemblyReport, RoomAssemblySpec, RoomAssemblySurface, RoomAssemblyUnavailable, RoomAssemblyValue } from "./room-assembly";
 
 /**
  * `building` and `equipment`: the kit's helpers for the building and what

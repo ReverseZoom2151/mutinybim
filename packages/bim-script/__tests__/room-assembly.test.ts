@@ -42,6 +42,19 @@ async function seed(): Promise<ModelState> {
       ctx.edit({ type: "edit_ceiling", ceilingId: "detached", spaceId: null });
       building.ceiling(ctx, { id: "void-ceiling", level: lower, space, outline, holes: [hole], height: m(2.8) });
       building.ceiling(ctx, { id: "slope", level: lower, space, outline, height: m(2.2), form: "sloped", slope: { directionDeg: 0, pitch: 0.1 }, reference: at(0, 0) });
+      ctx.edit({
+        type: "create_element_type", typeId: "finish-type", name: "Sheet vinyl type", forKinds: ["component"],
+        values: { "material.id": "architecture.sheet_vinyl", "material.layer_set": "firm:vinyl-on-screed" },
+      });
+      const finish = (elementId: string, levelId: string, category: string, x: number, y: number, widthMm: number, depthMm: number, rotationDeg = 0) => ctx.edit({
+        type: "create_element", elementId, levelId, kind: "component", category, typeId: "finish-type",
+        placement: { kind: "point", position: { x, y }, rotationDeg }, size: { widthMm, depthMm },
+      });
+      finish("finish", "lower", "floor_finish", 2500, 2000, 5000, 4000);
+      finish("narrow-finish", "lower", "floor_finish", 2000, 2400, 1000, 200);
+      finish("turned-finish", "lower", "floor_finish", 2000, 2400, 1000, 200, 90);
+      finish("upper-finish", "upper", "floor_finish", 2500, 2000, 5000, 4000);
+      finish("rug", "lower", "furniture", 2000, 2000, 1000, 1000);
     },
   });
   let built: ModelState | undefined;
@@ -82,7 +95,7 @@ it("keeps statements, heights, body material, and authored host/context source I
     },
     ceiling: { status: "measured", sourceId: "ceiling", levelId: "lower", relation: "authored_space_host", elevation: units.mm(2700), material: { sourceId: "ceiling", value: "architecture.act_ceiling" } },
     structureSlab: { status: "measured", sourceId: "structure", levelId: "upper", relation: "section_context", elevation: units.mm(3000), material: { status: "not_stored" } },
-    roomFinish: { status: "not_stored", sourceId: "room" },
+    roomFinish: { status: "not_requested" },
   });
 });
 
@@ -128,4 +141,54 @@ it("refuses a point outside the current room and never measures a remembered out
   const result = await run(opened, probe);
   expect(result).toMatchObject({ status: "not_checked", sourceId: "room", reason: expect.stringContaining("current closed outline") });
   expect(result).not.toHaveProperty("planArea");
+});
+
+it("reads a named floor finish at the probe as its own record, apart from slab and ceiling material", async () => {
+  expect(await run(model, { ...probe, floorFinishId: "finish" })).toMatchObject({
+    floorSlab: { status: "measured", material: { sourceId: "floor-type", value: "architecture.concrete_slab" }, origin: { kind: "native" } },
+    roomFinish: {
+      status: "placed_at_point", sourceId: "finish", levelId: "lower", category: "floor_finish", typeName: "Sheet vinyl type",
+      material: { status: "read", sourceId: "finish-type", value: "architecture.sheet_vinyl" },
+      layerSet: { status: "read", sourceId: "finish-type", value: "firm:vinyl-on-screed" },
+      origin: { kind: "native" },
+    },
+  });
+  expect(await run(model, probe)).toMatchObject({ roomFinish: { status: "not_requested" } });
+  expect(await run(model, { ...probe, floorFinishId: "turned-finish" })).toMatchObject({ roomFinish: { status: "placed_at_point", sourceId: "turned-finish" } });
+  expect(await run(model, { ...probe, floorFinishId: "narrow-finish" })).toMatchObject({
+    roomFinish: { status: "not_checked", sourceId: "narrow-finish", reason: expect.stringContaining("does not cover") },
+  });
+  expect(await run(model, { ...probe, floorFinishId: "upper-finish" })).toMatchObject({
+    roomFinish: { status: "not_checked", sourceId: "upper-finish", reason: expect.stringContaining("space level") },
+  });
+  expect(await run(model, { ...probe, floorFinishId: "rug" })).toMatchObject({ roomFinish: { status: "not_checked", sourceId: "rug" } });
+  expect(await run(model, { ...probe, floorFinishId: "floor" })).toMatchObject({ roomFinish: { status: "not_checked", sourceId: "floor" } });
+});
+
+it("keeps an unread or missing finish, and an unread finish type, apart from an absent finish", async () => {
+  const ids = ["room", "lower", "floor", "floor-type", "ceiling", "structure", "upper"];
+  expect(await run(model, { ...probe, floorFinishId: "finish" }, ids)).toMatchObject({ roomFinish: { status: "unread", sourceId: "finish" } });
+  expect(await run(model, { ...probe, floorFinishId: "finish" }, [...ids, "finish"])).toMatchObject({
+    roomFinish: { status: "placed_at_point", material: { status: "unread", sourceId: "finish-type" } },
+  });
+  expect(await run(model, { ...probe, floorFinishId: "gone" })).toMatchObject({ roomFinish: { status: "missing", sourceId: "gone" } });
+});
+
+it("names a record copied from a linked model apart from a native one, and never reads a broken stamp as native", async () => {
+  const stamped = (id: string, linkedCopy: Record<string, unknown>): ModelState["elements"] => {
+    const el = model.elements[id];
+    if (!el || (el.kind !== "ceiling" && el.kind !== "component")) throw new Error(`No ${id} fixture.`);
+    return { [id]: { ...el, provenance: { linkedCopy } } as unknown as typeof el };
+  };
+  const linked: ModelState = { ...model, elements: {
+    ...model.elements,
+    ...stamped("ceiling", { linkId: "arch-link", globalId: "2O2Fr$t4X7Zf8NOew3FLOH", version: "v7", fingerprint: "f1" }),
+    ...stamped("finish", { linkId: "arch-link", globalId: "", version: "v7", fingerprint: "f2" }),
+  } };
+  expect(await run(linked, { ...probe, floorFinishId: "finish" })).toMatchObject({
+    floorSlab: { status: "measured", sourceId: "floor", origin: { kind: "native" } },
+    ceiling: { status: "measured", sourceId: "ceiling", origin: { kind: "linked_copy", linkId: "arch-link", globalId: "2O2Fr$t4X7Zf8NOew3FLOH", version: "v7" } },
+    structureSlab: { status: "measured", origin: { kind: "native" } },
+    roomFinish: { status: "placed_at_point", origin: { kind: "unreadable_link_stamp" } },
+  });
 });

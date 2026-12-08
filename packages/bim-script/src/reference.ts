@@ -850,7 +850,12 @@ export interface RoomAssemblySpec {
   readonly floorSlabId?: string;
   readonly ceilingId?: string;
   readonly structureSlabId?: string;
+  readonly floorFinishId?: string;
 }
+export type RoomAssemblyOrigin =
+  | { readonly kind: "native" }
+  | { readonly kind: "linked_copy"; readonly linkId: string; readonly globalId: string; readonly version: string }
+  | { readonly kind: "unreadable_link_stamp"; readonly reason: string };
 export interface RoomAssemblyUnavailable {
   readonly status: "unread" | "missing" | "not_requested" | "detached" | "not_checked" | "not_stored";
   readonly sourceId?: string;
@@ -868,6 +873,19 @@ export type RoomAssemblySurface =
       readonly elevation: Measure;
       readonly material: RoomAssemblyValue<string> | RoomAssemblyUnavailable;
       readonly layerSet: RoomAssemblyValue<string> | RoomAssemblyUnavailable;
+      readonly origin: RoomAssemblyOrigin;
+    };
+export type RoomAssemblyFinish =
+  | RoomAssemblyUnavailable
+  | {
+      readonly status: "placed_at_point";
+      readonly sourceId: string;
+      readonly levelId: string;
+      readonly category: "floor_finish";
+      readonly typeName: string;
+      readonly material: RoomAssemblyValue<string> | RoomAssemblyUnavailable;
+      readonly layerSet: RoomAssemblyValue<string> | RoomAssemblyUnavailable;
+      readonly origin: RoomAssemblyOrigin;
     };
 export type RoomAssemblyReport =
   | RoomAssemblyUnavailable
@@ -882,7 +900,7 @@ export type RoomAssemblyReport =
       readonly floorSlab: RoomAssemblySurface;
       readonly ceiling: RoomAssemblySurface;
       readonly structureSlab: RoomAssemblySurface;
-      readonly roomFinish: RoomAssemblyUnavailable;
+      readonly roomFinish: RoomAssemblyFinish;
     };
 export interface SheetPoint { readonly x: Measure; readonly y: Measure }
 export type Dim = number | { param: string; scale?: number; add?: number } | { formula: string };

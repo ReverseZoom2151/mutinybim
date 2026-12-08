@@ -1,6 +1,6 @@
 import {
   MATERIAL_ID_KEY, MATERIAL_LAYER_SET_KEY, ceilingCovers, ceilingHeightAtPoint, ceilingRoleId, containsPoint,
-  outlineProblem, spaceAreaM2, surfaceFaceRow, type BimElement, type Ceiling, type ModelState, type Slab, type Vec2,
+  outlineProblem, spaceAreaM2, surfaceFaceRow, type BimElement, type Ceiling, type Component, type ModelState, type Slab, type Vec2,
 } from "@permitzip/bim-kernel";
 import { measure, type Measure } from "@permitzip/bim-units";
 
@@ -10,7 +10,15 @@ export interface RoomAssemblySpec {
   readonly floorSlabId?: string;
   readonly ceilingId?: string;
   readonly structureSlabId?: string;
+  /** A placed floor finish component (category `floor_finish`) to read at the probe point. */
+  readonly floorFinishId?: string;
 }
+
+/** Whether a read record was authored here or copied from a linked model. A copy keeps its link and version. */
+export type RoomAssemblyOrigin =
+  | { readonly kind: "native" }
+  | { readonly kind: "linked_copy"; readonly linkId: string; readonly globalId: string; readonly version: string }
+  | { readonly kind: "unreadable_link_stamp"; readonly reason: string };
 
 export interface RoomAssemblyUnavailable {
   readonly status: "unread" | "missing" | "not_requested" | "detached" | "not_checked" | "not_stored";
@@ -35,6 +43,21 @@ export type RoomAssemblySurface =
       readonly elevation: Measure;
       readonly material: RoomAssemblyValue<string> | RoomAssemblyUnavailable;
       readonly layerSet: RoomAssemblyValue<string> | RoomAssemblyUnavailable;
+      readonly origin: RoomAssemblyOrigin;
+    };
+
+/** A recorded floor finish placed over the probe point. Its material is the finish record's own or its type's. */
+export type RoomAssemblyFinish =
+  | RoomAssemblyUnavailable
+  | {
+      readonly status: "placed_at_point";
+      readonly sourceId: string;
+      readonly levelId: string;
+      readonly category: "floor_finish";
+      readonly typeName: string;
+      readonly material: RoomAssemblyValue<string> | RoomAssemblyUnavailable;
+      readonly layerSet: RoomAssemblyValue<string> | RoomAssemblyUnavailable;
+      readonly origin: RoomAssemblyOrigin;
     };
 
 export type RoomAssemblyReport =
@@ -50,8 +73,8 @@ export type RoomAssemblyReport =
       readonly floorSlab: RoomAssemblySurface;
       readonly ceiling: RoomAssemblySurface;
       readonly structureSlab: RoomAssemblySurface;
-      /** There is no authored room finish assignment in this read. Body material is not a finish. */
-      readonly roomFinish: RoomAssemblyUnavailable;
+      /** The named floor finish record only. A slab or ceiling's body material is never reported as a finish. */
+      readonly roomFinish: RoomAssemblyFinish;
     };
 
 type Elements = ModelState["elements"];
@@ -74,7 +97,7 @@ function statedHeight(spaceId: string, value: number | undefined, label: string)
   return known(spaceId, mm(value));
 }
 
-function authoredRef(elements: Elements, el: Slab | Ceiling, key: string, complete: boolean): RoomAssemblyValue<string> | RoomAssemblyUnavailable {
+function authoredRef(elements: Elements, el: Slab | Ceiling | Component, key: string, complete: boolean): RoomAssemblyValue<string> | RoomAssemblyUnavailable {
   // Read only the explicit value and its real type. The material resolver can
   // supply a ceiling hatch material by form, which isn't an authored finish.
   // Ceilings store these in values too, but are not core element kinds for the
@@ -95,6 +118,15 @@ function authoredRef(elements: Elements, el: Slab | Ceiling, key: string, comple
   return unavailable("not_stored", `No authored ${key} on the record or its readable type.`, el.id);
 }
 
+function originOf(el: Slab | Ceiling | Component): RoomAssemblyOrigin {
+  const stamp = el.provenance?.linkedCopy;
+  if (stamp === undefined) return { kind: "native" };
+  const text = (v: unknown): v is string => typeof v === "string" && v.length > 0;
+  return text(stamp.linkId) && text(stamp.globalId) && text(stamp.version)
+    ? { kind: "linked_copy", linkId: stamp.linkId, globalId: stamp.globalId, version: stamp.version }
+    : { kind: "unreadable_link_stamp", reason: "This record says it was copied from a linked model, but its link, element or version is not readable." };
+}
+
 function measured(elements: Elements, el: Slab | Ceiling, levelId: string, z: number, complete: boolean): RoomAssemblySurface {
   return {
     status: "measured", sourceId: el.id, levelId, sourceKind: el.kind,
@@ -102,6 +134,31 @@ function measured(elements: Elements, el: Slab | Ceiling, levelId: string, z: nu
     elevation: mm(z),
     material: authoredRef(elements, el, MATERIAL_ID_KEY, complete),
     layerSet: authoredRef(elements, el, MATERIAL_LAYER_SET_KEY, complete),
+    origin: originOf(el),
+  };
+}
+
+function finishAt(elements: Elements, id: string | undefined, levelId: string, point: Vec2, complete: boolean): RoomAssemblyFinish {
+  if (!id) return unavailable("not_requested", "No floor finish ID was supplied. A slab or ceiling's material is not a room finish.");
+  const el = elements[id];
+  if (!el) return unseen(complete, id);
+  if (el.kind !== "component" || el.category !== "floor_finish") return unavailable("not_checked", "This source is not a placed floor finish.", id);
+  const placement = el.placement;
+  if (placement?.kind !== "point") return unavailable("not_checked", "This floor finish is not placed on a level.", id);
+  if (placement.levelId !== levelId) return unavailable("not_checked", "This floor finish is not on the space level.", id);
+  const { x: w, y: d } = el.size;
+  const turn = (-el.rotationDeg * Math.PI) / 180;
+  if (![w, d, turn, el.position.x, el.position.y].every(Number.isFinite) || w <= 0 || d <= 0) {
+    return unavailable("not_checked", "This floor finish has no usable footprint.", id);
+  }
+  const dx = point.x - el.position.x, dy = point.y - el.position.y;
+  const u = dx * Math.cos(turn) - dy * Math.sin(turn), v = dx * Math.sin(turn) + dy * Math.cos(turn);
+  if (Math.abs(u) > w / 2 || Math.abs(v) > d / 2) return unavailable("not_checked", "This floor finish does not cover the probe point.", id);
+  return {
+    status: "placed_at_point", sourceId: el.id, levelId, category: "floor_finish", typeName: el.typeName,
+    material: authoredRef(elements, el, MATERIAL_ID_KEY, complete),
+    layerSet: authoredRef(elements, el, MATERIAL_LAYER_SET_KEY, complete),
+    origin: originOf(el),
   };
 }
 
@@ -182,6 +239,6 @@ export function readRoomAssembly(elements: Elements, spec: RoomAssemblySpec, poi
     floorSlab: slabAt(elements, spec.floorSlabId, level.id, level.elevationMm, point, "floor", complete),
     ceiling: ceilingAt(elements, spec.ceilingId, space.id, level.id, level.elevationMm, point, complete),
     structureSlab: slabAt(elements, spec.structureSlabId, level.id, level.elevationMm, point, "structure", complete),
-    roomFinish: unavailable("not_stored", "This reader has no dedicated native room finish field. A slab or ceiling's authored material is not a room finish.", space.id),
+    roomFinish: finishAt(elements, spec.floorFinishId, level.id, point, complete),
   };
 }
