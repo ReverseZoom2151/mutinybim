@@ -1,0 +1,73 @@
+/**
+ * @jest-environment node
+ *
+ * set_opening_size: give a door or window its scheduled width or height in
+ * place. Before it, set_element_values refused a `width` (a key that shadows
+ * the opening's own field) and the only way left was to delete the door and
+ * draw it again, which resets its version and drops what points at it.
+ * Fails before the change: the command doesn't exist.
+ */
+import { asElementId, type Opening } from "../src";
+import { voidsOf } from "../src/hosting/void-point";
+import { element, twoLevels } from "./a13a-fixtures";
+
+function opening(m: ReturnType<typeof twoLevels>, id: string): Opening {
+  const el = element(m.head, id);
+  if (el.kind !== "opening") throw new Error(`${id} is not an opening`);
+  return el;
+}
+
+/** A 6 m wall, 3 m tall, with door D1 (900 x 2100) at 1500 and window W1 (1200 x 1200, sill 900) at 3000. */
+function wall() {
+  const m = twoLevels();
+  m.ok({ type: "create_element", elementId: "w", kind: "wall", levelId: "L1", size: { thicknessMm: 200, heightMm: 3000 }, placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: 6000, y: 0 } } });
+  m.ok({ type: "create_hosted", elementId: "d1", kind: "opening", openingType: "door", mark: "D1", hostId: "w", s: 1500, side: 1, size: { widthMm: 900, heightMm: 2100 }, values: { "arch.fire_rating": "20 min" } });
+  m.ok({ type: "create_hosted", elementId: "w1", kind: "opening", openingType: "window", mark: "W1", hostId: "w", s: 3000, side: 1, size: { widthMm: 1200, heightMm: 1200 }, values: { "opening.sill_mm": 900 } });
+  return m;
+}
+
+describe("set_opening_size resizes an opening in place", () => {
+  it("widens a door about its centre and keeps its id, host, mark and values; the wall's void follows", () => {
+    const m = wall();
+    const before = opening(m, "d1");
+    m.ok({ type: "set_opening_size", elementIds: ["d1"], widthMm: 1000, heightMm: 2400 });
+    const after = opening(m, "d1");
+    expect(after).toMatchObject({ id: "d1", hostId: "w", mark: "D1", offset: 1500, position: before.position, width: 1000, height: 2400, values: before.values });
+    expect(voidsOf(m.head, asElementId("w"))).toContainEqual(
+      expect.objectContaining({
+        elementId: "d1",
+        profile: [
+          { x: 1000, y: 0 },
+          { x: 2000, y: 0 },
+          { x: 2000, y: 2400 },
+          { x: 1000, y: 2400 },
+        ],
+      }),
+    );
+  });
+
+  it("changes only the size it is given", () => {
+    const m = wall();
+    m.ok({ type: "set_opening_size", elementIds: ["w1"], heightMm: 1500 });
+    expect(opening(m, "w1")).toMatchObject({ width: 1200, height: 1500 });
+  });
+
+  it("refuses a size that won't fit, and changes nothing", () => {
+    const m = wall();
+    const revision = m.head.revision;
+    expect(m.refused({ type: "set_opening_size", elementIds: ["d1"], widthMm: 3200 })).toBe("The door D1 would be 10'-6\" wide, which runs past the end of Wall w (19'-8 1/4\" long). Move it along the wall first or make it narrower");
+    expect(m.refused({ type: "set_opening_size", elementIds: ["d1"], widthMm: 2000 })).toBe("At 6'-6 3/4\" wide the door D1 would overlap the window W1 beside it; move one along the wall first or make it narrower");
+    expect(m.refused({ type: "set_opening_size", elementIds: ["w1"], heightMm: 2400 })).toMatch(/^The window W1 is .+ tall, so a .+ sill puts its head at .+, above the top of Wall w/);
+    expect(m.refused({ type: "set_opening_size", elementIds: ["w"], widthMm: 900 })).toMatch(/isn't a door, window or opening; set_opening_size only resizes those$/);
+    expect(m.refused({ type: "set_opening_size", elementIds: ["d1"] })).toBe("Give the new width, the new height, or both");
+    expect(m.head.revision).toBe(revision);
+    expect(opening(m, "d1")).toMatchObject({ width: 900, height: 2100 });
+  });
+
+  it("still refuses a width sent as a value, and says which command to use", () => {
+    const m = wall();
+    expect(m.refused({ type: "set_element_values", elementIds: ["d1"], values: { width: 800 } })).toBe("width is a geometry field on an opening, not a stored value — set_element_values will not resize it; use set_opening_size with widthMm");
+    expect(m.refused({ type: "set_element_values", elementIds: ["d1"], values: { "opening.height": 2400 } })).toBe("opening.height is a geometry field on an opening, not a stored value — set_element_values will not resize it; use set_opening_size with heightMm");
+    expect(opening(m, "d1").width).toBe(900);
+  });
+});

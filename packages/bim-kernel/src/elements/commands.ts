@@ -29,8 +29,9 @@ import { currentSchemaVersion } from "../schema-version/registry";
 import { draftElements } from "../store";
 import { strictCommands } from "../strict-commands";
 import { GLOBAL_PARTITION } from "../partition";
-import { OPENING_SILL_KEY, openingSillProblem } from "../hosting/rows";
-import { asElementId, KNOWN_LOCK_STATES, type BimElement, type ElementId, type ElementTypeElement, type ModelState, type ParamValue, type PartInstance, type Vec2 } from "../types";
+import { OPENING_SILL_KEY, hostLineOf, openingSillProblem, sillOf } from "../hosting/rows";
+import { hostedIds } from "../qto/hosted";
+import { asElementId, KNOWN_LOCK_STATES, type BimElement, type ElementId, type ElementTypeElement, type ModelState, type Opening, type ParamValue, type PartInstance, type Vec2 } from "../types";
 import { coreElementName, ELEMENT_CORE_KINDS, ELEMENT_TYPES_FEATURE, elementCoreWritable, elementName, peerReads, isClassifiedElement, isCoreElement, type ClassifiedElement, type CoreElement, type ElementCoreKind } from "./feature";
 import { CREATE_COMMAND_TYPES, checkSurfaceBindings, createCommandSchemas, executeCreateCommand, isCreateCommand, surfaceBindingSchema, toBinding } from "./create";
 import { withLockChange } from "./lock";
@@ -153,6 +154,15 @@ export const elementCommandSchemas = strictCommands([
     thicknessMm: z.number().positive().max(10_000),
   }),
   z.object({
+    type: z.literal("set_opening_size"),
+    /** Doors, windows and plain openings, resized in place: id, host, centre, sill, type and values stay. */
+    elementIds: z.array(idSchema).min(1).max(MAX_IDS),
+    /** New width, mm, about the same centre. Absent: unchanged. */
+    widthMm: z.number().positive().max(100_000).optional(),
+    /** New height, mm, up from the same sill. Absent: unchanged. */
+    heightMm: z.number().positive().max(100_000).optional(),
+  }),
+  z.object({
     type: z.literal("lock_elements"),
     elementIds: z.array(idSchema).min(1).max(MAX_IDS),
     state: z.enum(KNOWN_LOCK_STATES),
@@ -193,7 +203,7 @@ export const elementCommandSchemas = strictCommands([
 
 export type ElementCommand = z.infer<(typeof elementCommandSchemas)[number]>;
 
-const TYPES: ReadonlySet<string> = new Set(["set_element_class", "set_element_type", "set_element_values", "set_element_placement", "set_element_thickness", "lock_elements", "unlock_elements", "create_element_type", ...CREATE_COMMAND_TYPES, "move_line_end", "set_element_linked_copy"]);
+const TYPES: ReadonlySet<string> = new Set(["set_element_class", "set_element_type", "set_element_values", "set_element_placement", "set_element_thickness", "set_opening_size","lock_elements", "unlock_elements", "create_element_type", ...CREATE_COMMAND_TYPES, "move_line_end", "set_element_linked_copy"]);
 
 export function isElementCommand(command: { readonly type: string }): command is ElementCommand {
   return TYPES.has(command.type);
@@ -293,8 +303,8 @@ function geometryValueRefusal(el: BimElement, incoming: Readonly<Record<string, 
   const keys = Object.keys(incoming);
   if (el.kind === "opening") {
     for (const k of keys) {
-      if (OPENING_WIDTH_KEYS.has(k)) return `${k} is a geometry field on an opening, not a stored value — set_element_values will not resize it; recreate the opening with the new width`;
-      if (OPENING_HEIGHT_KEYS.has(k)) return `${k} is a geometry field on an opening, not a stored value — set_element_values will not resize it; recreate the opening with the new height`;
+      if (OPENING_WIDTH_KEYS.has(k)) return `${k} is a geometry field on an opening, not a stored value — set_element_values will not resize it; use set_opening_size with widthMm`;
+      if (OPENING_HEIGHT_KEYS.has(k)) return `${k} is a geometry field on an opening, not a stored value — set_element_values will not resize it; use set_opening_size with heightMm`;
       if (OPENING_OFFSET_KEYS.has(k)) return `${k} is a geometry field on an opening, not a stored value — set_element_values will not move it; recreate the opening at the new position`;
     }
     return null;
@@ -725,6 +735,48 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
           } else refuse("wrong_kind", `${coreElementName(el)} has no thickness to set; floors and walls do`, [el.id]);
         }
         summary = `Set ${plural(targets.length, "element")} to ${fineLengthText(t, unitSystemOf(model))} thick`;
+        break;
+      }
+      case "set_opening_size": {
+        if (command.widthMm === undefined && command.heightMm === undefined) refuse("invalid_value", "Give the new width, the new height, or both");
+        const units = unitSystemOf(model);
+        const len = (mm: number): string => lengthText(mm, units);
+        const targets = core();
+        const before = new Map<string, Opening>();
+        for (const el of targets) {
+          const base = current(el);
+          if (base.kind !== "opening") refuse("wrong_kind", `${coreElementName(el)} isn't a door, window or opening; set_opening_size only resizes those`, [el.id]);
+          const what = `${base.openingType.replace(/_/g, " ")}${base.mark ? ` ${base.mark}` : ""}`;
+          const width = command.widthMm ?? base.width;
+          const height = command.heightMm ?? base.height;
+          const host = reader.find(asElementId(base.hostId));
+          const line = host ? hostLineOf(host, working) : null;
+          const hostName = host && (isCoreElement(host) || isClassifiedElement(host)) ? elementName(host) : "its wall";
+          if (line) {
+            const wallLength = Math.hypot(line.end.x - line.start.x, line.end.y - line.start.y);
+            if (base.offset - width / 2 < -0.5 || base.offset + width / 2 > wallLength + 0.5) refuse("invalid_value", `The ${what} would be ${len(width)} wide, which runs past the end of ${hostName} (${len(wallLength)} long). Move it along the wall first or make it narrower`, [el.id]);
+          }
+          const why = openingSillProblem(what, sillOf(base, working), height, hostName, host?.kind === "wall" ? host.height : null, units);
+          if (why) refuse("invalid_value", why, [el.id]);
+          before.set(base.id, base);
+          write(el, { ...base, width, height });
+        }
+        // Widening may not run into a neighbour in the same wall; overlaps that were already there are left to the checks.
+        for (const [id, was] of before) {
+          const now = working[id];
+          if (now?.kind !== "opening") continue;
+          for (const otherId of hostedIds(working, now.hostId)) {
+            const other = working[otherId];
+            if (otherId === id || other?.kind !== "opening") continue;
+            const otherWas = before.get(otherId) ?? other;
+            const overlapsNow = Math.abs(other.offset - now.offset) < (other.width + now.width) / 2 - 0.5;
+            const overlappedBefore = Math.abs(otherWas.offset - was.offset) < (otherWas.width + was.width) / 2 - 0.5;
+            if (overlapsNow && !overlappedBefore) refuse("invalid_value", `At ${len(now.width)} wide the ${now.openingType.replace(/_/g, " ")}${now.mark ? ` ${now.mark}` : ""} would overlap the ${other.openingType.replace(/_/g, " ")}${other.mark ? ` ${other.mark}` : ""} beside it; move one along the wall first or make it narrower`, [now.id, other.id]);
+          }
+        }
+        const first = targets[0];
+        const size = [command.widthMm !== undefined ? `${len(command.widthMm)} wide` : "", command.heightMm !== undefined ? `${len(command.heightMm)} tall` : ""].filter(Boolean).join(" and ");
+        summary = targets.length === 1 && first ? `${coreElementName(first)} is now ${size}` : `Made ${plural(targets.length, "opening")} ${size}`;
         break;
       }
       case "lock_elements":

@@ -21,7 +21,8 @@ export function hostLineOf(host: BimElement, elements: Elements): { readonly sta
   return lineJoinRow(host.kind)?.line(host, elements) ?? null;
 }
 
-function sillOf(el: BimElement & { readonly openingType: string }, elements: Elements): number {
+/** An opening's sill above its host's base, mm: its own or its type's `opening.sill_mm`, else the default for its kind. */
+export function sillOf(el: BimElement & { readonly openingType: string }, elements: Elements): number {
   const v = elementTypeValue(elements, el, OPENING_SILL_KEY);
   if (typeof v === "number" && Number.isFinite(v) && v >= 0) return v;
   return el.openingType === "door" ? 0 : DEFAULT_SILL_MM;
