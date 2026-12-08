@@ -16,7 +16,7 @@ import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { danglingReferences, entityCounts, readStep } from "@permitzip/bim-ifc";
 import { asRevision, executeCommand, type Command, type ModelState, type RunSegment } from "@permitzip/bim-kernel";
 import { CORE_TOOL_BUDGET } from "@permitzip/bim-mcp";
-import { starterModel } from "@permitzip/bim-mcp/local";
+import { parseArgs as parseMcpArgs, startCli, starterModel } from "@permitzip/bim-mcp/local";
 import { KIT_EXAMPLES } from "@permitzip/bim-script";
 import { runMutiny, type MutinyIo } from "../src/cli";
 import { modelIdForPath, parseModelFile } from "../src/model-file";
@@ -310,5 +310,118 @@ describe("mutiny mcp: the tool server on a model file", () => {
 
   it("refuses mutinybim-mcp's --model and --model-server: the file is the model", async () => {
     expect((await mutiny("mcp", at("served.model.json"), "--model", "other")).code).toBe(2);
+  });
+});
+
+describe("mutiny import ifc: preview, then --apply", () => {
+  beforeAll(async () => {
+    // An IFC file this repository wrote from the synthetic small-office example, brought into a model with one level.
+    expect((await mutiny("export", "ifc", at("office.model.json"), "--out", at("office-in.ifc"))).code).toBe(0);
+    expect((await mutiny("new", at("imported.model.json"))).code).toBe(0);
+  }, 60_000);
+
+  it("previews what the file brings in and writes nothing", async () => {
+    const before = readFileSync(at("imported.model.json"), "utf8");
+    const r = await mutiny("import", "ifc", at("office-in.ifc"), "--model", at("imported.model.json"), "--json");
+    expect(r.code).toBe(0);
+    expect(json(r)).toMatchObject({ status: "previewed", key: "office-in", nothing_changed: true, countsByKind: { wall: 12 }, setAside: [] });
+    expect((json(r).report as { levelsAdded: string[] }).levelsAdded).toEqual(["Level 2"]);
+    const words = await mutiny("import", "ifc", at("office-in.ifc"), "--model", at("imported.model.json"));
+    expect(words.out).toMatch(/brings in: .*12 wall/);
+    expect(words.out).toMatch(/Nothing was saved\. Run it again with --apply/);
+    expect(readFileSync(at("imported.model.json"), "utf8")).toBe(before);
+    expect(existsSync(at("imported.model.json.bak"))).toBe(false);
+  }, 60_000);
+
+  it("--apply writes the model and keeps the file before as .bak", async () => {
+    const before = readFileSync(at("imported.model.json"), "utf8");
+    const r = await mutiny("import", "ifc", at("office-in.ifc"), "--model", at("imported.model.json"), "--apply");
+    expect(r.code).toBe(0);
+    expect(r.out).toMatch(/Saved .*revision 0 → 1\b/);
+    const after = modelAt(at("imported.model.json"));
+    expect(after.revision).toBe(1);
+    const office = modelAt(at("office.model.json"));
+    // Rooms stay on the linked model for now (the report says so); walls, their doors and windows, and ceilings come in.
+    for (const kind of ["wall", "opening", "ceiling"]) expect(kinds(after).filter((k) => k === kind)).toHaveLength(kinds(office).filter((k) => k === kind).length);
+    expect(Object.values(after.elements).flatMap((e) => (e.kind === "level" ? [e.name] : [])).sort()).toEqual(["Level 1", "Level 2"]);
+    expect(Object.values(after.elements).filter((e) => e.kind === "wall").every((e) => e.id.startsWith("imp.office-in."))).toBe(true);
+    expect(readFileSync(at("imported.model.json.bak"), "utf8")).toBe(before);
+    expect((await mutiny("check", at("imported.model.json"))).code).toBe(0);
+  }, 60_000);
+
+  it("refuses the same file again under the same key, and names --key", async () => {
+    const before = readFileSync(at("imported.model.json"), "utf8");
+    const r = await mutiny("import", "ifc", at("office-in.ifc"), "--model", at("imported.model.json"), "--apply");
+    expect(r.code).toBe(1);
+    expect(r.err).toMatch(/already holds elements brought in under the key "office-in".*--key/);
+    expect(readFileSync(at("imported.model.json"), "utf8")).toBe(before);
+    expect((await mutiny("import", "ifc", at("office-in.ifc"), "--model", at("imported.model.json"), "--key", "Not A Key")).code).toBe(2);
+  });
+
+  it("refuses a file that isn't IFC, or isn't there, in words, and leaves the model as it was", async () => {
+    writeFileSync(at("not.ifc"), "hello, this is not a STEP file");
+    const before = readFileSync(at("imported.model.json"), "utf8");
+    const bad = await mutiny("import", "ifc", at("not.ifc"), "--model", at("imported.model.json"), "--apply");
+    expect(bad.code).toBe(1);
+    expect(bad.err).toMatch(/couldn't be read as IFC .* is unchanged\./);
+    const missing = await mutiny("import", "ifc", at("nowhere.ifc"), "--model", at("imported.model.json"));
+    expect(missing.code).toBe(1);
+    expect(missing.err).toMatch(/There is no file .*nowhere\.ifc/);
+    expect(readFileSync(at("imported.model.json"), "utf8")).toBe(before);
+    expect((await mutiny("import", "dwg", at("office-in.ifc"), "--model", at("imported.model.json"))).code).toBe(2);
+  });
+});
+
+describe("mutiny serve: the dev server on a model file", () => {
+  it("serves the file's model and writes each saved change on Main back to it", async () => {
+    await mutiny("new", at("dev.model.json"));
+    const before = readFileSync(at("dev.model.json"), "utf8");
+    let stop: () => void = () => {};
+    const stopped = new Promise<void>((resolve) => (stop = resolve));
+    const sink = { out: [] as string[], err: [] as string[] };
+    const serving = runMutiny(["serve", at("dev.model.json"), "--port", "0", "--no-editor"], io({ untilStopped: () => stopped }, sink));
+    try {
+      const started = Date.now();
+      let address = "";
+      while (!address) {
+        address = /model dev at (ws:\/\/\S+\/sync)/.exec(sink.out.join("\n"))?.[1] ?? "";
+        if (Date.now() - started > 120_000) throw new Error(`mutiny serve didn't start:\n${sink.out.join("\n")}\n${sink.err.join("\n")}`);
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      // An agent edits the served model as it does a demo's: the local tool server pointed at the dev server.
+      const options = parseMcpArgs(["--http", "--port", "0", "--model-server", address, "--model", "dev", "--approve", "auto"]);
+      if ("error" in options) throw new Error(options.error);
+      const tools = await startCli(options, REPO_ROOT);
+      const client = new Client({ name: "mutiny-serve-test", version: "1.0.0" });
+      try {
+        await client.connect(new StreamableHTTPClientTransport(new URL(tools.url ?? "")));
+        const call = async (name: string, args: Record<string, unknown>) => JSON.parse(((await client.callTool({ name, arguments: args })) as { content: { text: string }[] }).content[0]?.text ?? "{}") as Record<string, unknown>;
+        const preview = await call("bim_run_script", { model_id: "dev", script: { source: ONE_WALL, reads: { levels: true } } });
+        expect(preview.status).toBe("previewed");
+        expect(readFileSync(at("dev.model.json"), "utf8")).toBe(before);
+        const applied = await call("bim_apply_output", (preview.apply_with as { args: Record<string, unknown> }).args);
+        expect(applied.status).toBe("saved");
+        // "saved" is answered only after the dev server has written the file.
+        const saved = modelAt(at("dev.model.json"));
+        expect(saved.revision).toBe(1);
+        expect(kinds(saved)).toContain("wall");
+        expect(readFileSync(at("dev.model.json.bak"), "utf8")).toBe(before);
+      } finally {
+        await client.close();
+        await tools.close();
+      }
+    } finally {
+      stop();
+    }
+    expect(await serving).toBe(0);
+    expect(sink.out.join("\n")).toMatch(/each saved change on Main is written to/);
+  }, 180_000);
+
+  it("refuses a file that isn't a model, or a port that isn't one, before starting anything", async () => {
+    writeFileSync(at("not-a-model.json"), JSON.stringify({ hello: 1 }));
+    const bad = await mutiny("serve", at("not-a-model.json"), "--port", "0", "--no-editor");
+    expect(bad.code).toBe(1);
+    expect(bad.err).toMatch(/isn't a model/);
+    expect((await mutiny("serve", at("dev.model.json"), "--port", "http")).code).toBe(2);
   });
 });

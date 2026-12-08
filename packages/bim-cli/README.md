@@ -3,6 +3,35 @@
 Run `node packages/bim-cli/bin/mutiny.mjs help` from the repository to see
 the commands.
 
+## Bring an IFC file into a model
+
+```sh
+node packages/bim-cli/bin/mutiny.mjs import ifc linked.ifc --model office.model.json
+node packages/bim-cli/bin/mutiny.mjs import ifc linked.ifc --model office.model.json --apply
+```
+
+The first command only previews: what converts, what stays behind as the
+linked model and why, and which new levels it would add. `--apply` writes the
+model file and keeps the file before as `office.model.json.bak`. The new
+elements' ids start with `imp.<key>.`, where the key is the IFC file's name;
+bringing the same file in again is refused unless you give another `--key`.
+Rooms and some other classes stay on the linked model for now; the preview
+says which.
+
+## Open a model file in the editor
+
+```sh
+node packages/bim-cli/bin/mutiny.mjs serve office.model.json
+```
+
+This starts the local dev server (what `npm run demo` starts) on the file and
+prints the editor's address (port 3095 unless you give `--port`). Each change
+saved on Main is written back to the file before the editor hears "saved";
+the file as it was at start is kept as `office.model.json.bak`. Branches,
+copies and saved versions stay in memory and are gone when it stops. It
+listens on 127.0.0.1 only. `--no-editor` serves only the model, for
+`mutinybim-mcp --model-server ws://127.0.0.1:3095/sync --model <id>`.
+
 ## Export a quantity handoff from a saved revision
 
 ```sh

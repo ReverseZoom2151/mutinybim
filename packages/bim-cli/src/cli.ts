@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { exportIfc } from "@permitzip/bim-ifc";
-import { buildSheetSceneFor, canonicalJson, elementValues, payloadDigest, sceneToSvg, type ElementKind, type ModelState } from "@permitzip/bim-kernel";
+import { exportIfc, importIfc } from "@permitzip/bim-ifc";
+import { asRevision, buildSheetSceneFor, canonicalJson, elementValues, landImport, payloadDigest, sceneToSvg, type BimElement, type ElementKind, type ModelState } from "@permitzip/bim-kernel";
 import { compareSharedSiteClashes, RULESETS, type Ruleset } from "@permitzip/bim-lint";
 import { renderScriptRequests } from "@permitzip/bim-mcp";
 import { runExample, runScriptThroughCoreTools, type CoreToolRun } from "@permitzip/bim-mcp/examples";
@@ -15,6 +15,7 @@ import { makeQuantityPackage, QuantityPackageError } from "./quantity-package";
 import { runProjectTemplate } from "./project-template";
 import { runIssueVariantsCommand } from "./issue-variants";
 import { runProjectIntake } from "./project-intake";
+import { serveModelFile } from "./serve";
 
 /**
  * `mutiny`: work with a model file without the editor, for scripting, CI and
@@ -42,7 +43,7 @@ export interface MutinyIo {
   now?(): string;
   /** The add-on tool packs for `mutiny mcp` (off unless --packs names them, as in mutinybim-mcp). */
   readonly packsFor?: LocalPacksFactory;
-  /** Resolves when `mutiny mcp` should stop (Ctrl+C in the bin). */
+  /** Resolves when `mutiny mcp` or `mutiny serve` should stop (Ctrl+C in the bin). */
   untilStopped?(): Promise<void>;
 }
 
@@ -60,6 +61,8 @@ export const USAGE = `usage: mutiny <command> [options]   (add --json to any com
     --first-ids <id,id,...> --second-ids <id,id,...> --search-mm <n> [--section-z-mm <n>]
                                                 inspect selected cross-source clashes in the common saved datum, without model edits
   export ifc <file> --out <file.ifc> [--name <project name>] [--time <iso>]
+  import ifc <file.ifc> --model <file> [--key <name>] [--apply]
+                                                preview what an IFC file brings into the model; --apply writes the file
   export quantities <file> --sheet <number | id> --schedule <view id> --revision <n>
                                                 --out <file.zip> [--snapshot-sha256 <hash>]
   render sheet <number | id> --model <file> --out <file.svg | .png | .pdf> [--dpi n]
@@ -75,6 +78,8 @@ export const USAGE = `usage: mutiny <command> [options]   (add --json to any com
   intake help                                   read the project intake board or preview a discipline brief
   mcp <file> [mutinybim-mcp options: --http --port --approve --read-only --no-scripts --runner --packs]
                                                 the tool server on this file; each saved change is written to it
+  serve <file> [--port 3095] [--no-editor]      the editor on this file in your browser (the local dev server);
+                                                each saved change is written to it
   audience-preflight <request.json> [--receipt <digest> --out <new-local-dir>]
   title-block-review <original.pdf> --expect <review.json>
   examples                                      the example scripts \`new --example\` and \`run\` take`;
@@ -84,7 +89,7 @@ class UsageError extends Error {}
 /** The command was understood and can't be done as asked: the message says why and what to do. */
 class Refusal extends Error {}
 
-const BOOLEAN_FLAGS = new Set(["apply", "json", "strict", "force"]);
+const BOOLEAN_FLAGS = new Set(["apply", "json", "strict", "force", "no-editor"]);
 
 interface Parsed {
   readonly positional: readonly string[];
@@ -414,6 +419,76 @@ async function cmdExport(io: MutinyIo, p: Parsed, out: Out): Promise<number> {
   return 0;
 }
 
+/** The key an import's element ids carry (`imp.<key>.<GlobalId>`): the IFC file's name, made safe for an id. */
+export function importKeyForPath(path: string): string {
+  const base = path.split(/[\\/]/).pop() ?? "";
+  const stem = base.replace(/\.ifc$/i, "");
+  return stem.toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^[-_]+|[-_]+$/g, "").slice(0, 64) || "ifc";
+}
+
+/** Lines of set-aside elements and report notes shown in words; --json has them all. */
+const IMPORT_LINES_SHOWN = 20;
+
+async function cmdImport(io: MutinyIo, p: Parsed, out: Out): Promise<number> {
+  const [format, source] = p.positional;
+  const file = p.named.get("model");
+  if (format !== "ifc" || !source || !file || p.positional.length !== 2) throw new UsageError("mutiny import ifc <file.ifc> --model <file> [--key <name>] [--apply]");
+  for (const name of p.named.keys()) if (name !== "model" && name !== "key") throw new UsageError(`--${name} is not an import option.`);
+  const given = p.named.get("key");
+  if (given !== undefined && !/^[a-z0-9][a-z0-9_-]{0,63}$/.test(given)) throw new UsageError(`--key is up to 64 lower-case letters, digits, - and _, starting with a letter or digit; not ${given}.`);
+  const key = given ?? importKeyForPath(source);
+  const bytes = await io.readFileIfExists(source);
+  if (!bytes) throw new Refusal(`There is no file ${source}.`);
+  const model = await readModel(io, file);
+  const prefix = `imp.${key}.`;
+  if (Object.keys(model.elements).some((id) => id.startsWith(prefix))) {
+    throw new Refusal(`${file} already holds elements brought in under the key "${key}" (ids ${prefix}…), so this looks like the same file again. To bring it in beside them, give --key <another name>. ${file} is unchanged.`);
+  }
+  const label = source.split(/[\\/]/).pop() ?? source;
+  let plan: ReturnType<typeof importIfc>;
+  try {
+    plan = importIfc(decode(bytes), { model, referenceId: `ifc.${key}`, sourceKey: key, sourceId: key, label, disciplines: [] });
+  } catch (err) {
+    throw new Refusal(`${source} couldn't be read as IFC (${err instanceof Error ? err.message : String(err)}). ${file} is unchanged.`);
+  }
+  // What the model takes: a record it refuses is set aside, with what can't land without it, each with the reason.
+  const landing = landImport(model, plan.records);
+  // One revision per chunk landed, as the model server counts them (the kernel leaves numbering to whoever saves).
+  const landed = { ...landing, model: { ...landing.model, revision: asRevision(model.revision + landing.revisions) } };
+  const setAside = [...landed.dropped, ...landed.dependents];
+  const leftOut = new Set(setAside.map((s) => s.id));
+  const kept = plan.records.filter((r) => !leftOut.has(r.id));
+  const counts = kindCounts({ ...model, elements: Object.fromEntries(kept.map((r): [string, BimElement] => [r.id, r])) });
+  const report = plan.report;
+  const shown = <T>(items: readonly T[], line: (item: T) => string) => [
+    ...items.slice(0, IMPORT_LINES_SHOWN).map((item) => `    ${line(item)}`),
+    ...(items.length > IMPORT_LINES_SHOWN ? [`    and ${items.length - IMPORT_LINES_SHOWN} more (--json has them all)`] : []),
+  ];
+  const lines = [
+    `${label}: ${report.summary}`,
+    `  brings in: ${countsText(counts)}`,
+    ...(report.levelsAdded.length > 0 ? [`  new levels: ${report.levelsAdded.join(", ")}`] : []),
+    ...(setAside.length > 0 ? [`  ${plural(setAside.length, "element")} the model won't take, left out:`, ...shown(setAside, (s) => (s.reason.includes(s.id) ? s.reason : `${s.id}: ${s.reason}`))] : []),
+    ...(report.notes.length > 0 ? ["  to look at:", ...shown(report.notes, (n) => n)] : []),
+  ];
+  const body = { file, ifc: source, key, report, countsByKind: counts, setAside };
+  const apply = p.on.has("apply");
+  if (kept.length === 0) {
+    out({ ...body, status: "nothing_to_import", nothing_changed: true }, [...lines, `Nothing in ${label} lands in the model; ${file} is unchanged.`].join("\n"));
+    return 0;
+  }
+  if (!apply) {
+    out({ ...body, status: "previewed", nothing_changed: true }, [...lines, `Nothing was saved. Run it again with --apply to write ${file} (one step: the file before is kept as ${file}.bak).`].join("\n"));
+    return 0;
+  }
+  const backup = await saveModel(io, file, landed.model);
+  out(
+    { ...body, status: "saved", backup, revision: landed.model.revision },
+    [...lines, `Saved ${file} (revision ${model.revision} → ${landed.model.revision}). To undo, copy ${backup} back over it.`, `  it holds: ${countsText(kindCounts(landed.model))}`].join("\n"),
+  );
+  return 0;
+}
+
 async function cmdRender(io: MutinyIo, p: Parsed, out: Out): Promise<number> {
   const [what, which] = p.positional;
   const file = p.named.get("model");
@@ -480,6 +555,27 @@ async function cmdMcp(io: MutinyIo, rest: readonly string[]): Promise<number> {
   return 0;
 }
 
+async function cmdServe(io: MutinyIo, p: Parsed): Promise<number> {
+  const file = p.positional[0];
+  if (!file || p.positional.length !== 1) throw new UsageError("mutiny serve <file> [--port 3095] [--no-editor]");
+  for (const name of p.named.keys()) if (name !== "port") throw new UsageError(`--${name} is not a serve option.`);
+  const portText = p.named.get("port");
+  const port = portText === undefined ? 3095 : Number(portText);
+  if (!Number.isInteger(port) || port < 0 || port > 65535) throw new UsageError(`--port is a port number, not ${portText}.`);
+  // Read here first, so a file that isn't a model is refused in words before anything starts.
+  const model = await readModel(io, file);
+  io.stderr(`[mutiny] starting the dev server on ${file} (model ${model.modelId}). Each saved change on Main is written to the file; the file as it was is kept as ${file}.bak. Stop with Ctrl+C.`);
+  return serveModelFile({
+    repoRoot: io.repoRoot,
+    file,
+    port,
+    editor: !p.on.has("no-editor"),
+    stdout: (line) => io.stdout(line),
+    stderr: (line) => io.stderr(line),
+    untilStopped: io.untilStopped ? io.untilStopped() : new Promise<void>(() => {}),
+  });
+}
+
 function cmdExamples(out: Out): number {
   out(
     KIT_EXAMPLES.map(({ name, title, builds, topics }) => ({ name, title, builds, topics })),
@@ -524,6 +620,10 @@ export async function runMutiny(argv: readonly string[], io: MutinyIo): Promise<
         return await cmdCheck(io, parsed, out);
       case "export":
         return await cmdExport(io, parsed, out);
+      case "import":
+        return await cmdImport(io, parsed, out);
+      case "serve":
+        return await cmdServe(io, parsed);
       case "render":
         return await cmdRender(io, parsed, out);
       case "review":

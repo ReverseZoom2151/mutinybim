@@ -22,6 +22,9 @@
  * server instead of the in-process one, signed in through the local sign-in
  * service (`docker compose up`; services/bim-authority/src/local-stack). `/demo-config.json` tells
  * the page which.
+ *
+ * BIM_DEV_MODEL_FILE: open that model file instead of a demo, and write Main
+ * back to it after each edit (`mutiny serve <file>` sets it; see model-file.ts).
  */
 import { createHash, randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
@@ -47,6 +50,7 @@ import { enlargedPlansDemoModel } from "./enlarged-plans-demo";
 import { createMechanicalDetailsDemoModel } from "./mechanical-details-demo";
 import type { LocalFirmParts } from "./firm-parts";
 import type { localDrawingSets } from "./drawing-sets";
+import { modelFileSaver, readModelFile } from "./model-file";
 
 // The kernel carries no trade: gas, plumbing and air systems are first-party add-ons, installed before any model is built.
 installFirstPartyAddOns();
@@ -97,8 +101,15 @@ function firmPartsDemo(id: "firm-parts-a" | "firm-parts-b"): ModelState {
   return model;
 }
 
-const startingModel =
-  process.env.BIM_DEV_MODEL === "showcase"
+const modelFile = process.env.BIM_DEV_MODEL_FILE ? path.resolve(process.env.BIM_DEV_MODEL_FILE) : null;
+if (modelFile && process.env.BIM_DEV_MODEL) {
+  console.error("[bim-devserver] BIM_DEV_MODEL_FILE and BIM_DEV_MODEL both name a starting model: set only one");
+  process.exit(1);
+}
+
+const startingModel = modelFile
+  ? await readModelFile(modelFile)
+  : process.env.BIM_DEV_MODEL === "showcase"
     ? createShowcaseDemoModel("showcase-demo")
     : process.env.BIM_DEV_MODEL === "arch-overhaul"
       ? createArchOverhaulDemoModel("arch-overhaul-demo")
@@ -117,8 +128,8 @@ const startingModel =
                   : process.env.BIM_DEV_MODEL === "firm-parts-a" || process.env.BIM_DEV_MODEL === "firm-parts-b"
                     ? firmPartsDemo(process.env.BIM_DEV_MODEL)
                     : createDemoModel("f-a-demo");
-// Main plus branches, versions and copies, all in memory (bim-sync's in-memory branch host).
-const models = await InMemoryBranchHost.start(startingModel, { schedules: kernelScheduleEvaluator() });
+// Main plus branches, versions and copies, all in memory (bim-sync's in-memory branch host); with a model file, Main is also written to it.
+const models: InMemoryBranchHost = await InMemoryBranchHost.start(startingModel, { schedules: kernelScheduleEvaluator() }, null, {}, undefined, modelFile ? modelFileSaver(modelFile, () => models.main.sequencer.head()) : null);
 // The Showcase Campus opens with working copies (a private MEP option, a contractor coordination copy, an owner review copy).
 if (process.env.BIM_DEV_MODEL === "showcase" && process.env.BIM_DEV_SHOWCASE_COPIES !== "0") {
   const copies = await seedShowcaseCopies(models);
@@ -686,6 +697,7 @@ async function main() {
     }
     console.log(`[bim-devserver] MutinyBIM F-a demo at http://localhost:${listenPort}/feasibility  (open twice: ?name=Priya and ?name=Avery)`);
     console.log(`[bim-devserver] model ${mainModelId} at ws://127.0.0.1:${listenPort}/sync  (pid ${process.pid}; branches and versions kept until it stops)`);
+    if (modelFile) console.log(`[bim-devserver] each saved change on Main is written to ${modelFile} (the file as it was is kept as ${modelFile}.bak)`);
     if (editorMode === "eager") editor?.warm();
   });
 }
