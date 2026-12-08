@@ -2546,10 +2546,10 @@ export default defineScript({
   },
   {
     name: "documents.autoDimension",
-    summary: "Dimensions runs, walls or grid lines in a plan or section as one edit: each (one dimension along every element) or chain (one string across them). Every dimension follows its elements.",
-    signature: "autoDimension(ctx: ScriptContext, spec: { view: string; elements: readonly string[]; mode: \"each\" | \"chain\"; direction?: \"horizontal\" | \"vertical\"; offset?: Measure }): void",
+    summary: "Dimensions runs, walls or grid lines in a plan or section as one edit: each (one dimension along every element) or chain (one string across them). Every dimension follows its elements. skipExisting: true leaves out what the view already dimensions the same way, so running the script again adds nothing. Returns how many it adds and the ids it left out.",
+    signature: "autoDimension(ctx: ScriptContext, spec: { view: string; elements: readonly string[]; mode: \"each\" | \"chain\"; direction?: \"horizontal\" | \"vertical\"; offset?: Measure; skipExisting?: boolean }): { added: number; skipped: readonly string[] }",
     example: layout(`${WALLS}\n${PLAN}\n    documents.autoDimension(ctx, { view: plan, elements: [walls.element(1), walls.element(2)], mode: "each" });`),
-    topics: ["auto dimension", "dimension walls", "dimension string", "chain dimension", "dimensions"],
+    topics: ["auto dimension", "dimension walls", "dimension string", "chain dimension", "dimensions", "rerun", "no duplicates"],
   },
   {
     name: "documents.packSheet",
@@ -3365,6 +3365,15 @@ export const KIT_RECIPES: readonly KitRecipe[] = [
     uses: ["documents.planView", "documents.autoTag", "documents.tag"],
     topics: ["tag", "tags", "label elements", "annotate"],
     example: layout(`${WALLS}\n${PLAN}\n    for (const n of [1, 2]) documents.tag(ctx, { view: plan, element: walls.element(n), at: { x: units.ft(5 * n), y: units.ft(-3) } });`),
+  },
+  {
+    name: "Dimension a grid and its envelope, safe to rerun",
+    task: "dimensions",
+    summary: "One named set of dimensions: a chain across the grid lines and one along each wall, all tied to the elements they measure. Run it again after an edit and it adds nothing: what the plan already dimensions the same way is left out.",
+    steps: ["Find the plan by name (make it only when absent); documents.autoDimension with mode chain for the grid lines and mode each for the walls, both with skipExisting: true; report what it added and what was already there, so a rerun that adds nothing still says so."],
+    uses: ["building.grid", "documents.planView", "documents.autoDimension"],
+    topics: ["dimension", "dimensions", "grid", "envelope", "rerun", "no duplicates"],
+    example: layout(`    const plan = ctx.model.ofKind("view").find((v) => v.name === "Level 1 - Plan")?.id ?? documents.planView(ctx, { level: "L1", name: "Level 1 - Plan", scale: 48 });\n    if (ctx.model.ofKind("grid").length === 0) for (const [label, x] of [["1", 0], ["2", 15], ["3", 30]] as const) building.grid(ctx, { level: "L1", label, from: { x: units.ft(x), y: units.ft(-4) }, to: { x: units.ft(x), y: units.ft(24) } });\n    if (ctx.model.ofKind("wall").length === 0) building.walls(ctx, { level: "L1", points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(30), y: units.ft(0) }, { x: units.ft(30), y: units.ft(20) }, { x: units.ft(0), y: units.ft(20) }], closed: true, thickness: units.in(8), height: units.ft(10) });\n    const chain = documents.autoDimension(ctx, { view: plan, elements: ctx.model.ofKind("grid").map((g) => g.id), mode: "chain", skipExisting: true });\n    const each = documents.autoDimension(ctx, { view: plan, elements: ctx.model.ofKind("wall").map((w) => w.id), mode: "each", skipExisting: true });\n    ctx.report("Dimensions", { added: chain.added + each.added, alreadyDimensioned: [...chain.skipped, ...each.skipped] });\n    ctx.label(\`\${chain.added + each.added} dimensions added, \${chain.skipped.length + each.skipped.length} elements already dimensioned\`);`, '{ levels: true, kinds: ["grid", "wall", "view", "drawing_item"] }'),
   },
   {
     name: "Dimensions",

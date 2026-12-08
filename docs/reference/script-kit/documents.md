@@ -3918,13 +3918,13 @@ export default defineScript({
 
 ## documents.autoDimension
 
-Dimensions runs, walls or grid lines in a plan or section as one edit: each (one dimension along every element) or chain (one string across them). Every dimension follows its elements.
+Dimensions runs, walls or grid lines in a plan or section as one edit: each (one dimension along every element) or chain (one string across them). Every dimension follows its elements. skipExisting: true leaves out what the view already dimensions the same way, so running the script again adds nothing. Returns how many it adds and the ids it left out.
 
 ```ts
-autoDimension(ctx: ScriptContext, spec: { view: string; elements: readonly string[]; mode: "each" | "chain"; direction?: "horizontal" | "vertical"; offset?: Measure }): void
+autoDimension(ctx: ScriptContext, spec: { view: string; elements: readonly string[]; mode: "each" | "chain"; direction?: "horizontal" | "vertical"; offset?: Measure; skipExisting?: boolean }): { added: number; skipped: readonly string[] }
 ```
 
-Topics: auto dimension, dimension walls, dimension string, chain dimension, dimensions
+Topics: auto dimension, dimension walls, dimension string, chain dimension, dimensions, rerun, no duplicates
 
 <details><summary>Example script</summary>
 
