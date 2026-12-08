@@ -3777,13 +3777,13 @@ export default defineScript({
 
 ## documents.audienceWithheld
 
-Before sharing, issuing or exporting, counts the private notes a reader would not see: every legacy `privateNote` and every other firm's `privateNotes`, across all record kinds. Counts only, never the text. Omit the party for an outside audience (owner, permit reviewer). Hosts apply the same rule to shared copies, live traffic, issued snapshots, exports and forks.
+Before sharing, issuing or exporting, counts the private notes a reader would not see: every legacy `privateNote` and every other firm's `privateNotes`, across all record kinds. Counts only, never the text. Omit the party for an outside audience (owner, permit reviewer). Hosts apply the same rule to shared copies, live traffic, issued snapshots, exports and forks. To draft from that outside view, declare `reads: { sharedOnly: true }`: the host then leaves every private note out of what the script reads, even for someone allowed to see them.
 
 ```ts
 audienceWithheld(ctx: ScriptContext, readerPartyId?: string | null): { readonly records: number; readonly notes: number }
 ```
 
-Topics: privacy, private notes, audience, share, issue, export, fork, multi-firm, preflight
+Topics: privacy, private notes, audience, share, issue, export, fork, multi-firm, preflight, shared-only, drafting
 
 <details><summary>Example script</summary>
 
@@ -3791,7 +3791,7 @@ Topics: privacy, private notes, audience, share, issue, export, fork, multi-firm
 import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "layout",
-  reads: { kinds: ["determination", "question", "submittal", "rule"] },
+  reads: { kinds: ["determination", "question", "submittal", "rule"], sharedOnly: true },
   parameters: {},
   run(ctx) {
     const outside = documents.audienceWithheld(ctx);
