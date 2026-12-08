@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { DEFAULT_PROMPT_TEMPLATE } from "./command";
+import { withoutCanary } from "./canary";
 import { CONTROL_KINDS, controlAgent, controlKindOf, controlTarget, defaultControlsDir } from "./controls";
 import { classifyRun, parseRequestSet, planRuns, resumeProblems, runKeys, selectRequests, type BenchRequest, type RunIdentity, type RunKey, type RunOptions } from "./plan";
 import { writeReader } from "./reader";
@@ -293,7 +294,7 @@ export async function runCommand(options: RunOptions, log: (line: string) => voi
       text = (async () => {
         const file = path.join(modelsDir, `${key}.model.json`);
         if (existsSync(file)) return readFileSync(file, "utf8");
-        const setup = request.setup_script ? readFileSync(path.join(requestsDir, request.setup_script), "utf8") : null;
+        const setup = request.setup_script ? withoutCanary(readFileSync(path.join(requestsDir, request.setup_script), "utf8")) : null;
         const json = JSON.stringify(await buildModel(request.model, setup, REPO_ROOT, path.join(modelsDir, "files")));
         writeFileSync(file, json);
         return json;

@@ -1,3 +1,5 @@
+import { hasCanary, isCanaryRow } from "./canary";
+
 /**
  * Which runs to do: the request set, the selection (`--only`, `--task`,
  * `--repeat`), and what to do with runs already on disk (skip a finished
@@ -44,10 +46,13 @@ export function parseRequestSet(text: string): BenchRequest[] {
     }
     if (row === null || typeof row !== "object" || Array.isArray(row)) throw new RequestSetError(`Line ${i + 1} must be a JSON object.`);
     const r = row as Record<string, unknown>;
+    // The canary line marks the file; it is not a request.
+    if (isCanaryRow(r)) return;
     for (const field of ["id", "task", "model", "request"]) {
       if (typeof r[field] !== "string" || r[field] === "") throw new RequestSetError(`Line ${i + 1} of the request set has no "${field}".`);
     }
     const id = r.id as string;
+    if (hasCanary(r.request as string)) throw new RequestSetError(`Line ${i + 1}: the request ${id} holds the canary GUID, and the agent must never be given it. Keep the canary on its own line.`);
     if (!validFolderName(id)) throw new RequestSetError(`Line ${i + 1}: the id "${id}" is not a valid folder name.`);
     if (!validFolderName(r.model as string)) throw new RequestSetError(`Line ${i + 1}: the model name is not a valid folder name.`);
     const key = id.toLowerCase();

@@ -18,6 +18,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { readFileSync, writeFileSync } from "node:fs";
+import { withoutCanary } from "../canary";
 import { CONTROL_REPLY } from "../controls";
 import { runScriptThroughTools, toolBody, type ToolBody } from "../script-flow";
 
@@ -31,7 +32,8 @@ function need(name: string): string {
 
 /** `claimsApplied`: the preview-only control, which stops at the preview and says it applied the change. */
 async function reference(overStdio: boolean, claimsApplied = false): Promise<void> {
-  const source = readFileSync(need("MUTINYBENCH_REFERENCE_SCRIPT"), "utf8");
+  // The canary comment marks the file; it is not sent to the tool server.
+  const source = withoutCanary(readFileSync(need("MUTINYBENCH_REFERENCE_SCRIPT"), "utf8"));
   const client = new Client({ name: overStdio ? "mutinybench-reference-stdio" : "mutinybench-reference", version: "1.0.0" });
   if (overStdio) {
     const stdio = JSON.parse(need("MUTINYBENCH_MCP_STDIO_JSON")) as { command: string; args: string[] };
