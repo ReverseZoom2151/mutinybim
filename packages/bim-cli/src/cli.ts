@@ -6,7 +6,7 @@ import { compareSharedSiteClashes, RULESETS, type Ruleset } from "@permitzip/bim
 import { renderScriptRequests } from "@permitzip/bim-mcp";
 import { runExample, runScriptThroughCoreTools, type CoreToolRun } from "@permitzip/bim-mcp/examples";
 import { parseArgs as parseMcpArgs, startCli, starterModel, startInMemoryModelServer, type LocalPacksFactory } from "@permitzip/bim-mcp/local";
-import { evaluateClashReport, KIT_EXAMPLES, kitExample } from "@permitzip/bim-script";
+import { evaluateClashes, evaluateClashReport, KIT_EXAMPLES, kitExample } from "@permitzip/bim-script";
 import { renderSheetPdf } from "@permitzip/bim-sheets";
 import { queryElements, summarizeModel, validationIssues } from "@permitzip/bim-sync";
 import { DrawingArchiveError, reviewArchivedDrawingPairs } from "./drawing-archive";
@@ -15,6 +15,7 @@ import { makeQuantityPackage, QuantityPackageError } from "./quantity-package";
 import { runProjectTemplate } from "./project-template";
 import { runIssueVariantsCommand } from "./issue-variants";
 import { runProjectIntake } from "./project-intake";
+import { MAX_REVIEW_IFC_BYTES, pairIssuedIfc, ReviewBcfRefusal, reviewBcf, savedOrthogonalCamera } from "./review-bcf";
 
 /**
  * `mutiny`: work with a model file without the editor, for scripting, CI and
@@ -62,6 +63,8 @@ export const USAGE = `usage: mutiny <command> [options]   (add --json to any com
   export ifc <file> --out <file.ifc> [--name <project name>] [--time <iso>]
   export quantities <file> --sheet <number | id> --schedule <view id> --revision <n>
                                                 --out <file.zip> [--snapshot-sha256 <hash>]
+  export bcf <file> --ifc <issued.ifc> (--list | --finding <id> [--view <3D view id>] --out <file.bcfzip>)
+                                                one coordination finding as a BCF 2.1 topic on the exact IFC this model wrote
   render sheet <number | id> --model <file> --out <file.svg | .png | .pdf> [--dpi n]
   schedule gantt <file.xlsx> --layout <file.json> [--out <review.json>] [--evidence <cells.json>] [--json]
                                                 read styled planned bands and cite their workbook cells, without editing a model
@@ -84,7 +87,7 @@ class UsageError extends Error {}
 /** The command was understood and can't be done as asked: the message says why and what to do. */
 class Refusal extends Error {}
 
-const BOOLEAN_FLAGS = new Set(["apply", "json", "strict", "force"]);
+const BOOLEAN_FLAGS = new Set(["apply", "json", "strict", "force", "list"]);
 
 interface Parsed {
   readonly positional: readonly string[];
@@ -398,7 +401,8 @@ async function cmdExport(io: MutinyIo, p: Parsed, out: Out): Promise<number> {
     out({ status: "written", file: target, receipt: packed.receipt }, `Wrote ${target}: quantity workbook, drawing and report for ${sheet}, revision ${model.revision}.`);
     return 0;
   }
-  if (format !== "ifc") throw new UsageError("mutiny export ifc <file> --out <file.ifc>, or mutiny export quantities.");
+  if (format === "bcf") return cmdExportBcf(io, p, out, file);
+  if (format !== "ifc") throw new UsageError("mutiny export ifc <file> --out <file.ifc>, mutiny export bcf or mutiny export quantities.");
   const target = p.named.get("out");
   if (!target) throw new UsageError("Give --out <file.ifc>.");
   const model = await readModel(io, file);
@@ -412,6 +416,64 @@ async function cmdExport(io: MutinyIo, p: Parsed, out: Out): Promise<number> {
     [`Wrote ${target}: ${c.elements} elements on ${plural(c.storeys, "storey")}, ${plural(c.spaces, "space")}, ${plural(c.zones, "zone")}, ${plural(c.systems, "system")}.`, ...(warnings.length > 0 ? [`  ${plural(warnings.length, "thing")} to look at:`, ...warnings.slice(0, 20).map((w) => `    ${w}`)] : [])].join("\n"),
   );
   return 0;
+}
+
+const BCF_USAGE = "mutiny export bcf <file> --ifc <issued.ifc> (--list | --finding <id> [--view <3D view id>] --out <file.bcfzip>) [--ruleset <name>]";
+
+/** What `export ifc` wrote the file with, read back from it: the header's file name and time, and the project name. */
+function ifcRecipe(text: string): { fileName: string; timeStamp: string; projectName: string } | null {
+  const header = /FILE_NAME\(\s*'((?:[^']|'')*)'\s*,\s*'([^']*)'/.exec(text.slice(0, 4096));
+  const project = /^#\d+=IFCPROJECT\('[^']*',[^,]*,'((?:[^']|'')*)'/m.exec(text);
+  if (!header?.[1] || !header[2] || project?.[1] === undefined) return null;
+  return { fileName: header[1].replace(/''/g, "'"), timeStamp: header[2], projectName: project[1].replace(/''/g, "'") };
+}
+
+async function cmdExportBcf(io: MutinyIo, p: Parsed, out: Out, file: string | undefined): Promise<number> {
+  const ifcPath = p.named.get("ifc");
+  const finding = p.named.get("finding");
+  const target = p.named.get("out");
+  const viewId = p.named.get("view");
+  const listing = p.on.has("list");
+  const options = new Set(["ifc", "finding", "out", "view", "ruleset"]);
+  if (!file || !ifcPath || p.positional.length !== 2 || [...p.named.keys()].some((key) => !options.has(key))
+    || [...p.on].some((flag) => flag !== "json" && flag !== "list")
+    || (listing ? finding || target || viewId : !finding || !target || !/\.bcfzip$/i.test(target))) throw new UsageError(BCF_USAGE);
+  const ruleset = (p.named.get("ruleset") ?? "coordination") as Ruleset;
+  if (!(RULESETS as readonly string[]).includes(ruleset)) throw new UsageError(`--ruleset is ${RULESETS.join(", ")}; not ${ruleset}.`);
+  const model = await readModel(io, file);
+  const issued = await io.readFileIfExists(ifcPath);
+  if (!issued) throw new Refusal(`There is no file ${ifcPath}.`);
+  if (issued.length > MAX_REVIEW_IFC_BYTES) throw new Refusal("The issued IFC is larger than 16 MiB.");
+  const recipe = ifcRecipe(decode(issued));
+  if (!recipe) throw new Refusal(`${ifcPath} has no IFC header or project this command can read. Export it with mutiny export ifc.`);
+  try {
+    const paired = pairIssuedIfc(
+      { model, project: { id: model.modelId, name: recipe.projectName }, timeStamp: recipe.timeStamp, fileName: recipe.fileName },
+      issued, ifcPath.split(/[\\/]/).pop() ?? ifcPath,
+    );
+    const findings = evaluateClashes(model, { ruleset });
+    if (listing) {
+      const ready = findings.filter((f) => !f.linked?.length && f.elementIds.length > 0 && f.elementIds.length <= 20 && f.elementIds.every((id) => paired.globalIdOf(id)));
+      out(
+        { status: "listed", file, ifc: ifcPath, revision: model.revision, ifcSha256: paired.ifcSha256, findings: ready.map((f) => ({ id: f.id, rule: f.rule, severity: f.severity, message: f.message })) },
+        [`${ifcPath} is the IFC ${file} writes at revision ${model.revision}. ${plural(ready.length, "finding")} can point into it:`, ...ready.slice(0, 50).map((f) => `  ${f.id}  ${f.message}`)].join("\n"),
+      );
+      return 0;
+    }
+    const chosen = findings.find((f) => f.id === finding);
+    if (!chosen) throw new Refusal(`There is no finding ${finding} at revision ${model.revision}. List them with --list.`);
+    if (!io.writeNewFile) throw new Refusal("This host cannot write a new file without replacing an existing one.");
+    const bcf = reviewBcf(model, paired, chosen, viewId ? savedOrthogonalCamera(model, viewId) : null);
+    if (!await io.writeNewFile(target!, bcf.bytes)) throw new Refusal(`${target} is already there. Choose another filename.`);
+    out(
+      { status: "written", file: target, topicId: bcf.topicId, viewpointId: bcf.viewpointId, ifcSha256: paired.ifcSha256, components: bcf.componentGlobalIds, camera: bcf.camera },
+      `Wrote ${target}: one BCF 2.1 topic for ${chosen.rule} with ${plural(bcf.componentGlobalIds.length, "IFC object")}${bcf.camera ? `, seen from the saved view ${viewId}` : ", selection only"}. Send it with ${ifcPath}.`,
+    );
+    return 0;
+  } catch (error) {
+    if (error instanceof ReviewBcfRefusal) throw new Refusal(error.message);
+    throw error;
+  }
 }
 
 async function cmdRender(io: MutinyIo, p: Parsed, out: Out): Promise<number> {
