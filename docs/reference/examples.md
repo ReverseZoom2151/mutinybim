@@ -1095,11 +1095,11 @@ export default defineScript({
 });
 ```
 
-## Review overlapping plan picks
+## Crossing walls
 
 Draws two crossing walls in a small plan, then reports the two authored elements the drawing can pick at the crossing.
 
-Run it: `npm run example -- plan-overlap-review`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/plan-overlap-review.ts`](../../packages/bim-script/examples/plan-overlap-review.ts).
+Run it: `npm run example -- plan-picks`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/plan-picks.ts`](../../packages/bim-script/examples/plan-picks.ts).
 
 ```ts
 /** Two crossing walls under one plan point, with the pick stack in the report. */

@@ -140,8 +140,8 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["action receipt", "approval", "preview", "review inputs", "excluded file"],
   },
   {
-    name: "plan-overlap-review",
-    title: "Review overlapping plan picks",
+    name: "plan-picks",
+    title: "Crossing walls",
     builds: "Draws two crossing walls in a small plan, then reports the two authored elements the drawing can pick at the crossing.",
     topics: ["walls", "plan", "overlap", "selection", "pick"],
   },
