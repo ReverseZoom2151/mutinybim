@@ -1,5 +1,6 @@
-import { measure, type Measure } from "@permitzip/bim-units";
+import { measure, measureIn, type Measure } from "@permitzip/bim-units";
 import type { BimElement, Level, Vec2 } from "../types";
+import { floorAreaBudget, type FloorAreaBudget, type FloorAreaBudgetInput } from "./area-budget";
 import { boxOf, type Box } from "./space-geometry";
 
 const MAX_ROOMS = 64;
@@ -40,6 +41,8 @@ export type FloorRoomCoverage =
       readonly coveredArea: Measure;
       readonly unclaimed: FloorRoomCoverageAreas;
       readonly overlap: FloorRoomCoverageAreas;
+      /** Present when a programme budget was supplied. */
+      readonly budget?: FloorAreaBudget;
     };
 
 function rectangle(outline: readonly Vec2[]): Box | undefined {
@@ -117,7 +120,7 @@ function regionsOf(floor: Box, rooms: readonly RoomRectangle[]) {
  * A missing or unreadable room makes the answer unknown, not zero. Areas are
  * union areas within the slab, not per-pair sums, and do not imply a clash.
  */
-export function floorRoomCoverage(find: (id: string) => BimElement | undefined, slabId: string, roomIds: readonly string[], levels: readonly Level[]): FloorRoomCoverage {
+export function floorRoomCoverage(find: (id: string) => BimElement | undefined, slabId: string, roomIds: readonly string[], levels: readonly Level[], budget?: FloorAreaBudgetInput): FloorRoomCoverage {
   const excluded: FloorRoomCoverageExclusion[] = [];
   const notChecked = (reason: string): FloorRoomCoverage => ({ status: "not_checked", slabId, reason, excluded });
   const slab = find(slabId);
@@ -189,9 +192,12 @@ export function floorRoomCoverage(find: (id: string) => BimElement | undefined, 
   if (excluded.some(({ code }) => code !== "other_level" && code !== "outside")) {
     return notChecked("Some supplied room outlines could not be checked. Coverage is unknown.");
   }
+  const floorMm2 = (floor.maxX - floor.minX) * (floor.maxY - floor.minY);
+  const regions = regionsOf(floor, rooms);
   return {
     status: "checked", scope: "supplied_rooms_only", slabId, levelId, checkedRoomIds, excluded,
-    floorArea: area((floor.maxX - floor.minX) * (floor.maxY - floor.minY)),
-    ...regionsOf(floor, rooms),
+    floorArea: area(floorMm2),
+    ...regions,
+    ...(budget ? { budget: floorAreaBudget(budget, floorMm2, measureIn(regions.coveredArea, "mm2"), new Map(rooms.map((r) => [r.id, (r.maxX - r.minX) * (r.maxY - r.minY)]))) } : {}),
   };
 }

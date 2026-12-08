@@ -1,7 +1,7 @@
 /** @jest-environment node */
 import { DEFAULT_SETTINGS, asElementId, floorRoomCoverage, type ModelState, type Revision } from "@permitzip/bim-kernel";
 import { SERVER_FEATURES } from "@permitzip/bim-sync";
-import { building, checkScriptOutput, defineScript, runScript, sliceModel, units, type FloorRoomCoverage, type ScriptDefinition } from "../src";
+import { building, checkScriptOutput, defineScript, runScript, sliceModel, units, type FloorAreaBudgetInput, type FloorRoomCoverage, type ScriptDefinition } from "../src";
 
 const execute = (model: ModelState, script: ScriptDefinition) =>
   runScript(script, { slice: sliceModel(model, script.manifest.reads, [], SERVER_FEATURES), values: {}, scriptHash: "sample" });
@@ -141,4 +141,60 @@ it("keeps totals beyond the region sample limit and refuses an oversized room re
   expect(result.unclaimed.regions).toHaveLength(64);
   expect(result.unclaimed.area.value).toBeCloseTo(13.6);
   expect(floorRoomCoverage(find, "floor", [...ids, "one-too-many"], levels)).toMatchObject({ status: "not_checked", reason: expect.stringContaining("64") });
+});
+
+describe("programme budget", () => {
+  const m2 = (value: number) => units.of("area", value, "m2");
+  async function budgetRun(roomIds: string[], budget: unknown) {
+    const script = defineScript({
+      kind: "layout",
+      reads: { ids: ["floor", ...roomIds], levels: true },
+      parameters: {},
+      run(ctx) {
+        ctx.report("Budget", building.floorRoomCoverage(ctx, "floor", roomIds, budget as FloorAreaBudgetInput));
+      },
+    });
+    return execute(model, script);
+  }
+  async function budgetOf(roomIds: string[], budget: FloorAreaBudgetInput) {
+    const output = await budgetRun(roomIds, budget);
+    if (output.kind !== "edits") throw new Error(JSON.stringify(output));
+    const result = output.report?.[0]?.value as FloorRoomCoverage;
+    if (result.status !== "checked") throw new Error(result.reason);
+    return result.budget;
+  }
+
+  it("sets the floor against targets and a reserve, with modelled areas from the saved outlines", async () => {
+    const budget = await budgetOf(["room-a", "room-b"], { targets: [{ roomId: "room-a", area: m2(10) }, { roomId: "room-b", area: m2(6) }], reserve: m2(2) });
+    expect(budget).toMatchObject({
+      status: "within", floorArea: { value: 20 }, targetArea: { value: 16 }, reserve: { value: 2 }, unprogrammedArea: { value: 2 },
+      modelledRoomArea: { value: 16 }, unclaimedArea: { value: 4 }, roomsWithoutTarget: [], targetsWithoutRoom: [], reasons: [],
+      rooms: [
+        { roomId: "room-a", target: { value: 10 }, modelled: { value: 12 }, difference: { value: 2 } },
+        { roomId: "room-b", target: { value: 6 }, modelled: { value: 8 }, difference: { value: 2 } },
+      ],
+    });
+  });
+
+  it("calls a programme that needs more than the floor over-allocated, even with a room still untargeted", async () => {
+    const budget = await budgetOf(["room-a", "room-b", "space-c"], { targets: [{ roomId: "room-a", area: units.of("area", 161.459, "ft2") }, { roomId: "room-b", area: m2(6) }] });
+    expect(budget).toMatchObject({ status: "over_allocated", roomsWithoutTarget: ["space-c"], reasons: [expect.stringContaining("more area than the floor")] });
+    expect(budget?.unprogrammedArea.value).toBeCloseTo(-1, 3);
+  });
+
+  it("calls a programme underdetermined when a checked room has no target or a target has no checked room", async () => {
+    const budget = await budgetOf(["room-a", "room-b", "on-other-level"], { targets: [{ roomId: "room-a", area: m2(10) }, { roomId: "on-other-level", area: m2(5) }] });
+    expect(budget).toMatchObject({
+      status: "underdetermined", roomsWithoutTarget: ["room-b"], targetsWithoutRoom: ["on-other-level"],
+      rooms: [{ roomId: "on-other-level", target: { value: 5 } }, { roomId: "room-a" }, { roomId: "room-b", modelled: { value: 8 } }],
+    });
+    expect(budget?.rooms[0]).not.toHaveProperty("modelled");
+    expect(budget?.reasons).toHaveLength(2);
+  });
+
+  it("refuses a budget that is not areas, and gives no budget when none is asked for", async () => {
+    await expect(budgetRun(["room-a"], { targets: [{ roomId: "room-a", area: units.mm(10) }] })).rejects.toThrow("must be an area");
+    await expect(budgetRun(["room-a"], { targets: [{ roomId: "room-a", area: m2(1) }, { roomId: "room-a", area: m2(2) }] })).rejects.toThrow("has two targets");
+    expect(await run(model, "floor", ["room-a"])).not.toHaveProperty("budget");
+  });
 });

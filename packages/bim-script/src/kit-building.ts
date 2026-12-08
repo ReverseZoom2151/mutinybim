@@ -47,6 +47,7 @@ import {
   type Ceiling,
   type CeilingGrid,
   type Command,
+  type FloorAreaBudgetInput,
   type FloorRoomCoverage,
   type GroupAssignmentReview,
   type LevelSyncPlan,
@@ -111,6 +112,20 @@ export interface PlanPoint {
 function mm(m: Measure, what: string): number {
   if (m.kind !== "length") throw new Error(`${what} is a length; the value given is a ${m.kind}.`);
   return Math.round(measureIn(m, "mm") * 1000) / 1000;
+}
+
+function checkAreaBudget(budget: FloorAreaBudgetInput): void {
+  const fail = (why: string) => { throw new ScriptRunError(`building.floorRoomCoverage budget: ${why}`); };
+  const isArea = (m: Measure | undefined) => m?.kind === "area" && Number.isFinite(m.value) && m.value >= 0;
+  if (!budget || !Array.isArray(budget.targets)) fail("give `targets`, a list of { roomId, area }.");
+  const seen = new Set<string>();
+  for (const t of budget.targets) {
+    if (typeof t?.roomId !== "string" || !t.roomId) fail("each target needs the `roomId` of a room or space.");
+    if (seen.has(t.roomId)) fail(`${t.roomId} has two targets. Give one.`);
+    seen.add(t.roomId);
+    if (!isArea(t.area)) fail(`the target for ${t.roomId} must be an area of zero or more, such as units.of("area", 20, "m2").`);
+  }
+  if (budget.reserve !== undefined && !isArea(budget.reserve)) fail("`reserve` must be an area of zero or more.");
 }
 
 function ksi(m: Measure, what: string): number {
@@ -766,12 +781,16 @@ export const building = {
     ctx.edit({ type: "add_architecture", levelId: levelOf(ctx, spec.level), walls: [], openings: [], casework: [], rooms: [{ roomId, number: spec.number, name: spec.name, outline: spec.outline.map((p, i) => planMm(p, `Room corner ${i + 1}`)) }] });
     return roomId;
   },
-  /** Read only. Finds unclaimed/overlapping plan area on one rectangular slab, considering only the supplied rooms. */
-  floorRoomCoverage(ctx: ScriptContext, slabId: string, roomIds: readonly string[]): FloorRoomCoverage {
+  /**
+   * Read only. Finds unclaimed/overlapping plan area on one rectangular slab, considering only the supplied rooms.
+   * With `budget`, also sets the floor against target room areas and a reserve.
+   */
+  floorRoomCoverage(ctx: ScriptContext, slabId: string, roomIds: readonly string[], budget?: FloorAreaBudgetInput): FloorRoomCoverage {
+    if (budget !== undefined) checkAreaBudget(budget);
     if (!sliceOf(ctx)?.reads.levels && !sliceOf(ctx)?.reads.all) {
       return { status: "not_checked", slabId, reason: "Set reads.levels to true so room and slab levels can be compared.", excluded: [] };
     }
-    return floorRoomCoverage((id) => ctx.model.find(id), slabId, roomIds, ctx.model.levels().filter((el) => el.kind === "level"));
+    return floorRoomCoverage((id) => ctx.model.find(id), slabId, roomIds, ctx.model.levels().filter((el) => el.kind === "level"), budget);
   },
   /**
    * The floor or roof under an element or point, the ceiling and roof over
