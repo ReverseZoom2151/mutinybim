@@ -16,6 +16,7 @@ import { SceneLightingController, type SceneLightEmitter, type SceneLightingPres
 import { PlanFootprintGrid } from "./plan-near-miss";
 import { ifcPlacementToScene, kernelToScene, MM, sceneToKernel, toColumnMajor, type Mat4Rows, type Vec3Tuple } from "./coords";
 import { robustCore } from "./framing";
+import { solidsTopMm } from "./live-view";
 import { DEFAULT_ELEVATIONS, modelSolids, routeJoinSolids, type ElevationRules, type RenderGroup, type Solid } from "./native-geometry";
 import { batchMeshSolids, batchOwnerAt, type MeshBatch } from "./mesh-batches";
 import { applyCeilingGridUVs, buildStudioEnvironment, cleanEdgesGeometry, disposeEnvironmentTexture, ensureBoxUVs, inflateAlongNormals, proceduralMaterialMaps } from "./procedural-textures";
@@ -953,6 +954,7 @@ export class ModelViewer3D {
    * provisional style.
    */
   setAuthored(accepted: ModelState, view: ModelState = accepted, levels: ReadonlySet<string> | null = this.authoredLevels) {
+    const drawnBefore = this.lastAuthored?.view ?? null;
     this.lastAuthored = { accepted, view };
     for (const entry of this.nativeEntries) {
       this.nativeRoot.remove(entry.object);
@@ -1012,7 +1014,13 @@ export class ModelViewer3D {
         this.drawSolid(s, selected ? this.palette.selected : provisional.has(s.elementId) ? this.palette.provisional : materialFor(s), true, tones.get(s.elementId) === "dashed");
       }
     }
-    this.keepInPlanCut(this.authoredBox());
+    // Only the work that changed since the last draw lifts the cut. The whole model's box did, so any
+    // edit (or a redraw for a selection) lifted the Top-down plan's cut above the roof, and the roof
+    // covered the plan. The first draw changes nothing: the plan sets its own cut as it opens.
+    if (drawnBefore) {
+      const topMm = solidsTopMm(solids.filter((s) => drawnBefore.elements[s.elementId] !== view.elements[s.elementId]));
+      if (topMm !== null) this.keepInPlanCut(topMm * MM);
+    }
     this.drawPlanSymbols();
     this.drawCadUnderlays();
     this.invalidateShadows();
@@ -1117,7 +1125,8 @@ export class ModelViewer3D {
       mesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(geometry, 30), this.palette.edge));
       this.ghostRoot.add(mesh);
     }
-    this.keepInPlanCut(new THREE.Box3().setFromObject(this.ghostRoot));
+    const ghost = new THREE.Box3().setFromObject(this.ghostRoot);
+    if (!ghost.isEmpty()) this.keepInPlanCut(ghost.max.y);
   }
 
   /** Draw historical outlines & translucent ghosts outside live batches, picking, extents and placement previews. */
@@ -1321,10 +1330,10 @@ export class ModelViewer3D {
     return boxes.get(elementId) ?? null;
   }
 
-  /** In plan, the cut never hides new work: raise it above what was just drawn. */
-  private keepInPlanCut(box: THREE.Box3) {
-    if (this.mode !== "plan" || !this.cutPlane || box.isEmpty()) return;
-    const top = box.max.y + 0.3;
+  /** In plan, the cut never hides new work: raise it above what was just drawn (its top, scene metres). */
+  private keepInPlanCut(workTopM: number) {
+    if (this.mode !== "plan" || !this.cutPlane) return;
+    const top = workTopM + 0.3;
     if (top <= this.cutPlane.constant) return;
     this.cutPlane.constant = top;
     this.applyClipping();
