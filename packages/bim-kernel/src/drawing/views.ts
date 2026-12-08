@@ -1,5 +1,8 @@
 import { lengthText, unitSystemOf } from "../display-units";
-import { isRepetitiveDevicePartCategory } from "../categories/registry";
+import { activeCategoryRegistry, isRepetitiveDevicePartCategory, type CategoryRegistry } from "../categories/registry";
+import { activePackSet } from "../packs/scope";
+import type { PackSet } from "../packs/set";
+import { registerRevisionCarry } from "../revision-carry";
 import { disciplineCovers, disciplineDef } from "../disciplines/registry";
 import { linkedAnchorModelsOf, withLinkedReferenceModels } from "../reference-geometry/linked-anchors";
 import { siteOf } from "../site";
@@ -90,6 +93,7 @@ import { draftingCategoryId } from "../categories/registry";
 import { DEFAULT_LOOK, categoryLook, hasCategoryOverrides, lookTone, resolveChain, type CategoryLook } from "../categories/resolve";
 import { SYSTEM_LINE_PATTERNS, SYSTEM_PATTERN_DASH } from "../routing/system-graphics";
 import { elementSolid, hull2, kindHasBody, planPointsOf, type ElementSolid, type SolidRole } from "./solids";
+import { flatSlabTopOffsetMm } from "../placement/slab-top";
 import { columnVerticalSpan } from "../placement/top-tie";
 import { cameraProjector, projectSolidInBox } from "./view3d-drawing";
 import { boxAabb, boxKeepPlanes, boxOverRect, elementFloorMm, viewCropBox3d } from "../view3d";
@@ -1981,7 +1985,7 @@ function drawSection(model: ModelState, view: ViewElement, p: Painter, display: 
     const shown = shownAs(el);
     if (!shown.visible) continue;
     if (el.kind === "slab") {
-      const top = ownFloor(model, el, floor);
+      const top = ownFloor(model, el, floor) + flatSlabTopOffsetMm(el);
       for (const [s0, s1] of segmentSpansInOutline(el.outline, cut.start, cut.end)) {
         slabCuts.push({ poly: [{ x: s0, y: top - el.thickness }, { x: s1, y: top - el.thickness }, { x: s1, y: top }, { x: s0, y: top }], tone: shown.halftone ? "halftone" : toneFor(model, view, el) });
       }
@@ -2740,7 +2744,12 @@ export function sheetViewportOverhangs(model: ModelState, sheetId: string): View
  * (every model element when a placed view has no level). Print and issue check
  * only these for unsaved edits.
  */
-export function sheetDependsOn(model: ModelState, sheetId: string): (elementId: string, el: BimElement | undefined) => boolean {
+export function sheetDependsOn(
+  model: ModelState,
+  sheetId: string,
+  opts?: { readonly includeMarkups?: boolean },
+): (elementId: string, el: BimElement | undefined) => boolean {
+  const includeMarkups = opts?.includeMarkups ?? true;
   const sheet = model.elements[sheetId];
   if (!sheet || sheet.kind !== "sheet") return () => false;
   const index = documentIndex(model);
@@ -2793,8 +2802,11 @@ export function sheetDependsOn(model: ModelState, sheetId: string): (elementId: 
       for (const id of renderFieldBlock(model, item.block).dependsOn) owned.add(id);
     }
   }
-  for (const m of index.markupsBySheet.get(sheet.id) ?? []) owned.add(m.id);
+  if (includeMarkups) {
+    for (const m of index.markupsBySheet.get(sheet.id) ?? []) owned.add(m.id);
+  }
   return (elementId, el) => {
+    if (!includeMarkups && el?.kind === "drawing_item" && el.shape === "markup") return false;
     if (owned.has(elementId)) return true;
     if (!el) return false;
     // Something new drawn on this sheet or in one of its views, or an incoming callout pointing at one of its views.
@@ -2808,8 +2820,125 @@ export function sheetDependsOn(model: ModelState, sheetId: string): (elementId: 
   };
 }
 
-/** The sheet as drawn and printed: border, viewports at scale with titles, sheet notes and linework, title block. */
-export function buildSheetSceneFor(model: ModelState, sheetId: string, opts: SheetDrawOptions): SheetScene {
+// ── Printable sheet base-scene cache (carried across non-printing / unrelated revisions) ──
+
+interface SheetBaseCacheEntry {
+  readonly sheetId: string;
+  readonly modelId: string;
+  readonly projectName: string;
+  readonly projectNumber: string | undefined;
+  readonly firmName: string | undefined;
+  readonly backgrounds: ViewBackgrounds | undefined;
+  readonly frozenBlocks: FrozenBlocks | undefined;
+  readonly connections: ModelState["connections"];
+  readonly settings: ModelState["settings"];
+  readonly categories: CategoryRegistry;
+  readonly packs: PackSet;
+  readonly dependsOn: (elementId: string, el: BimElement | undefined) => boolean;
+  readonly scene: SheetScene;
+}
+
+const sheetBaseCache = new WeakMap<Readonly<Record<string, BimElement>>, Map<string, SheetBaseCacheEntry[]>>();
+let sheetBaseBuildCount = 0;
+let sheetBaseHitCount = 0;
+
+/** Diagnostic counters for `buildSheetBaseScene` (used by tests and the performance gate). */
+export function sheetBaseSceneStats(): { readonly builds: number; readonly hits: number } {
+  return { builds: sheetBaseBuildCount, hits: sheetBaseHitCount };
+}
+
+function isNonPrintingMarkupRecord(el: BimElement | undefined): boolean {
+  return el === undefined || (el.kind === "drawing_item" && el.shape === "markup");
+}
+
+const GLOBAL_SHEET_REBUILD_KINDS: ReadonlySet<string> = new Set([
+  "level",
+  "part_type",
+  "element_type",
+  "mep_system",
+  "site",
+  "organization",
+  "service_link",
+  "drawing_underlay",
+  "view_template",
+]);
+
+function backgroundsEqual(a: ViewBackgrounds | undefined, b: ViewBackgrounds | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  const keysA = Object.keys(a);
+  const keysB = Object.keys(b);
+  if (keysA.length !== keysB.length) return false;
+  for (let i = 0; i < keysA.length; i++) {
+    const k = keysA[i]!;
+    if (a[k] !== b[k]) return false;
+  }
+  return true;
+}
+
+registerRevisionCarry("drawing.sheet-base-scene", (from, to, changedIds) => {
+  const prev = sheetBaseCache.get(from);
+  if (!prev || prev.size === 0 || sheetBaseCache.has(to)) return;
+  if (changedIds.length === 0) {
+    sheetBaseCache.set(to, new Map(prev));
+    return;
+  }
+  // Fast path: edits touching only non-printing review markups never invalidate any printable sheet base scene.
+  let markupsOnly = true;
+  for (let i = 0; i < changedIds.length; i++) {
+    const id = changedIds[i]!;
+    if (!isNonPrintingMarkupRecord(from[id]) || !isNonPrintingMarkupRecord(to[id])) {
+      markupsOnly = false;
+      break;
+    }
+  }
+  if (markupsOnly) {
+    sheetBaseCache.set(to, new Map(prev));
+    return;
+  }
+  // If any global/model-wide record changed, drop cached sheet base scenes conservatively.
+  for (let i = 0; i < changedIds.length; i++) {
+    const id = changedIds[i]!;
+    const a = from[id];
+    const b = to[id];
+    if ((a && GLOBAL_SHEET_REBUILD_KINDS.has(a.kind)) || (b && GLOBAL_SHEET_REBUILD_KINDS.has(b.kind))) {
+      return;
+    }
+  }
+  const carried = new Map<string, SheetBaseCacheEntry[]>();
+  for (const [sheetId, entries] of prev) {
+    const kept: SheetBaseCacheEntry[] = [];
+    for (let j = 0; j < entries.length; j++) {
+      const entry = entries[j]!;
+      let dirty = false;
+      for (let i = 0; i < changedIds.length; i++) {
+        const id = changedIds[i]!;
+        if (entry.dependsOn(id, from[id]) || entry.dependsOn(id, to[id])) {
+          dirty = true;
+          break;
+        }
+      }
+      if (!dirty) kept.push(entry);
+    }
+    if (kept.length > 0) carried.set(sheetId, kept);
+  }
+  if (carried.size > 0) sheetBaseCache.set(to, carried);
+});
+
+/** Collect review markup overlay primitives for one sheet, independent of printable CAD/BIM linework. */
+export function sheetMarkupPrimitives(
+  model: ModelState,
+  sheetId: string,
+  opts: { readonly includeResolved?: boolean } = {},
+): Primitive[] {
+  const out: Primitive[] = [];
+  for (const item of documentIndex(model).markupsBySheet.get(sheetId) ?? []) {
+    out.push(...markupToPrimitives(item, { includeResolved: opts.includeResolved }));
+  }
+  return out;
+}
+
+function buildPrintableSheetSceneUncached(model: ModelState, sheetId: string, opts: SheetDrawOptions): SheetScene {
   const stored = model.elements[sheetId];
   if (!stored || stored.kind !== "sheet" || stored.deleted) throw new Error(`Sheet ${sheetId} does not exist`);
   // The title block prints the project's facts where the sheet states none (`project-parameters.ts`).
@@ -2903,16 +3032,9 @@ export function buildSheetSceneFor(model: ModelState, sheetId: string, opts: She
   const finalBlocks: readonly TextBlock[] = expanded.textBlocks ?? [];
   const finalBounds = expanded.itemBounds;
 
-  const drawMarkups = () => {
-    if (!opts.includeMarkups) return;
-    for (const item of docIndex.markupsBySheet.get(sheet.id) ?? []) {
-      finalPrims.push(...markupToPrimitives(item, { includeResolved: opts.includeResolvedMarkups }));
-    }
-  };
   if (row) {
     const drawn = drawTitleBlock(model, sheet, row.definition, opts);
     finalPrims.push(...drawn.primitives);
-    drawMarkups();
     return {
       paper,
       revision: model.revision,
@@ -2930,7 +3052,6 @@ export function buildSheetSceneFor(model: ModelState, sheetId: string, opts: She
     };
   }
   drawTitleBlockFor(finalPrims, sheet, paper, opts);
-  drawMarkups();
   return {
     paper,
     revision: model.revision,
@@ -2943,6 +3064,88 @@ export function buildSheetSceneFor(model: ModelState, sheetId: string, opts: She
     ...(images.length > 0 ? { images } : {}),
     ...(finalBounds && Object.keys(finalBounds).length > 0 ? { itemBounds: finalBounds } : {}),
     crossingsBroken: true,
+  };
+}
+
+/**
+ * The printable sheet scene without non-printing review markups, cached per
+ * element record and carried across revisions that touch only markups or
+ * elements this sheet does not depend on. Keeps stable object identity across
+ * markup edits so screen SVG and `PrintedPdfLayer` never rebuild on pen strokes.
+ */
+export function buildSheetBaseScene(
+  model: ModelState,
+  sheetId: string,
+  opts: Omit<SheetDrawOptions, "includeMarkups" | "includeResolvedMarkups">,
+): SheetScene {
+  const stored = model.elements[sheetId];
+  if (!stored || stored.kind !== "sheet" || stored.deleted) throw new Error(`Sheet ${sheetId} does not exist`);
+  const categories = activeCategoryRegistry();
+  const packs = activePackSet();
+  let perSheet = sheetBaseCache.get(model.elements);
+  const existing = perSheet?.get(sheetId);
+  if (existing) {
+    for (let i = 0; i < existing.length; i++) {
+      const e = existing[i]!;
+      if (
+        e.modelId === model.modelId &&
+        e.projectName === opts.projectName &&
+        e.projectNumber === opts.projectNumber &&
+        e.firmName === opts.firmName &&
+        e.connections === model.connections &&
+        e.settings === model.settings &&
+        e.categories === categories &&
+        e.packs === packs &&
+        e.frozenBlocks === opts.frozenBlocks &&
+        backgroundsEqual(e.backgrounds, opts.backgrounds)
+      ) {
+        sheetBaseHitCount += 1;
+        return e.scene;
+      }
+    }
+  }
+  sheetBaseBuildCount += 1;
+  const scene = buildPrintableSheetSceneUncached(model, sheetId, { ...opts, includeMarkups: false });
+  const entry: SheetBaseCacheEntry = {
+    sheetId,
+    modelId: model.modelId,
+    projectName: opts.projectName,
+    projectNumber: opts.projectNumber,
+    firmName: opts.firmName,
+    backgrounds: opts.backgrounds,
+    frozenBlocks: opts.frozenBlocks,
+    connections: model.connections,
+    settings: model.settings,
+    categories,
+    packs,
+    dependsOn: sheetDependsOn(model, sheetId, { includeMarkups: false }),
+    scene,
+  };
+  if (!perSheet) {
+    perSheet = new Map();
+    sheetBaseCache.set(model.elements, perSheet);
+  }
+  const bucket = perSheet.get(sheetId) ?? [];
+  // Keep at most 4 option variants per sheet so memory stays bounded.
+  const nextBucket = bucket.length >= 4 ? [...bucket.slice(-3), entry] : [...bucket, entry];
+  perSheet.set(sheetId, nextBucket);
+  return scene;
+}
+
+/** The sheet as drawn and printed: border, viewports at scale with titles, sheet notes and linework, title block, plus optional review markups. */
+export function buildSheetSceneFor(model: ModelState, sheetId: string, opts: SheetDrawOptions): SheetScene {
+  const base = buildSheetBaseScene(model, sheetId, opts);
+  if (!opts.includeMarkups) {
+    return base.revision === model.revision ? base : { ...base, revision: model.revision };
+  }
+  const markupPrims = sheetMarkupPrimitives(model, sheetId, { includeResolved: opts.includeResolvedMarkups });
+  if (markupPrims.length === 0) {
+    return base.revision === model.revision ? base : { ...base, revision: model.revision };
+  }
+  return {
+    ...base,
+    revision: model.revision,
+    primitives: [...base.primitives, ...markupPrims],
   };
 }
 
