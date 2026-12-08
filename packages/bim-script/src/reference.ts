@@ -822,7 +822,8 @@ export interface SliceBranchInfo { readonly id: string; readonly name: string; r
 export interface BranchCreateSpec { readonly name: string; readonly fromRevision?: number }
 export interface BranchCheckoutSpec { readonly target: string }
 export interface BranchProposeMergeSpec { readonly summary?: string }
-export interface BranchRebaseFromMainSpec { readonly summary?: string }
+export interface BranchRebaseResolution { readonly elementId: string; readonly field?: string; readonly choose: "ours" | "theirs" | "custom"; readonly value?: unknown }
+export interface BranchRebaseFromMainSpec { readonly summary?: string; readonly resolutions?: readonly BranchRebaseResolution[] }
 export interface CostReportLine { readonly category: string; readonly line: string; readonly sourceLine: string; readonly amount: MoneyAmount; readonly objectIds?: readonly string[]; readonly evidence?: DocumentEvidenceAnchor }
 export interface CostReport {
   readonly id: string; readonly revision: string; readonly kind: "approved_budget" | "detail_estimate";
@@ -2845,11 +2846,22 @@ export interface BidLevelingComparison {
   readonly scopeGaps: readonly { readonly system: string; readonly code: string; readonly stageId: string | null; readonly missingInSources: readonly string[] }[];
 }
 export interface PinnedCurrencyRate {
-  readonly fromCurrency: string; readonly toCurrency: string; readonly rate: number; readonly source?: string; readonly sourceRef?: string; readonly sourceDigest?: string; readonly asOfDate?: string;
+  readonly fromCurrency: string; readonly toCurrency: string; readonly rate: number;
+  readonly asOfDate: string; readonly sourceRef: string; readonly sourceDigest: string;
 }
 export interface PinnedCurrencyView {
-  readonly original: Money; readonly converted: Money; readonly rate: PinnedCurrencyRate;
+  readonly approvedNative: Money; readonly converted: Money; readonly fx: PinnedCurrencyRate; readonly viewDigest: string;
 }
+export interface CurrencyEvidenceReceipt {
+  readonly schema: "mutiny-currency-evidence/v1"; readonly scenario: string; readonly asOf: string;
+  readonly rounding: "half-away-from-zero" | "half-even";
+  readonly basis: { readonly id: string; readonly revision: string; readonly sha256: string };
+  readonly rate: { readonly from: string; readonly to: string; readonly targetPerSource: string; readonly effectiveDate: string; readonly publishedOn: string;
+    readonly source: { readonly id: string; readonly revision: string; readonly sha256: string } };
+  readonly lines: readonly { readonly id: string; readonly original: Money; readonly converted: Money }[];
+  readonly sha256: string;
+}
+
 export type SheetMatchReason = "linked_detail" | "viewport_plan" | "viewport_3d" | "viewport_section" | "direct_anchor";
 export interface SheetElementMatch {
   readonly sheetId: string; readonly sheetNumber: string; readonly sheetTitle: string;
