@@ -18,7 +18,7 @@ import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { KIT_EXAMPLES, type ScriptRunRequest, type ScriptRunResult } from "@permitzip/bim-script";
+import { KIT_ENTRIES, KIT_EXAMPLES, type ScriptRunRequest, type ScriptRunResult } from "@permitzip/bim-script";
 import { KEPT_SCRIPT_ID, KEPT_SCRIPT_KEEP_MS, LOCAL_SCHEMAS, SCRIPT_EXPIRED_WORDS, createBimToolServer, type BimToolHost } from "@permitzip/bim-mcp";
 import { createLocalHost, startInMemoryModelServer, starterModel, type LocalHostOptions, type LocalModelServer } from "@permitzip/bim-mcp/local";
 
@@ -259,6 +259,17 @@ describe("script-sent-once", () => {
     const fullExample = await c.call("bim_script_reference", { example: featured.name });
     expect(fullExample).toMatchObject({ example: featured.name, title: featured.title, builds: featured.builds, source: featured.source });
     expect(index.kit).toEqual(expect.arrayContaining([expect.stringMatching(/^routes: .*\balong\b/)]));
+    // Sub-names are braced once ("decisions.{why,record}"), and every kit function is still named.
+    const listed = (index.kit as string[]).flatMap((line) => {
+      const colon = line.indexOf(": ");
+      const ns = colon < 0 ? "" : `${line.slice(0, colon)}.`;
+      return (colon < 0 ? line : line.slice(colon + 2)).split(/,(?![^{]*\})/).flatMap((name) => {
+        const brace = /^(.+)\.\{(.+)\}$/.exec(name);
+        return (brace ? brace[2]!.split(",").map((tail) => `${brace[1]}.${tail}`) : [name]).map((full) => ns + full);
+      });
+    });
+    expect(listed.sort()).toEqual(KIT_ENTRIES.map((e) => e.name).sort());
+    expect(index.kit).toEqual(expect.arrayContaining([expect.stringMatching(/\bdecisions\.\{[^}]*\bsupersede\b/)]));
     expect(String(index.send_once)).toContain("script_id");
 
     const search = await c.call("bim_script_reference", { search: "walls" });
