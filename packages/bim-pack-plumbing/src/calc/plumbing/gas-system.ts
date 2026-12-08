@@ -1,6 +1,7 @@
 import { type ModelState, type PipeMaterial } from "@permitzip/bim-kernel";
 import { gasConnectionRowsOf, type GasConnectionRow } from "../../routing/pipe/gas-connections";
 import { gasNetwork, pressureLabel, IN_WC_PER_PSI, type GasIssueCode, type GasNetwork, type GasZone } from "../../routing/pipe/gas-zones";
+import { convert } from "@permitzip/bim-units";
 import { z } from "zod";
 import type { GasMaterial, ProjectCodeAdoption, CalcIssue, CalcStep, CalcValue, Citation, DesignCriteria } from "@permitzip/bim-calc";
 import { ifgcCite, isIfgcEdition, type IfgcEdition, PERMITZIP_DESIGN_CRITERIA, defineCalc, round } from "@permitzip/bim-calc";
@@ -144,9 +145,32 @@ export function inchText(v: number | null): string | null {
   return whole === 0 ? `${names[eighths]}` : `${whole}-${names[eighths]}`;
 }
 
+/**
+ * In. w.c. per psi as the kit and `units.of("pressure", n, "psi")` convert
+ * (bim-units, 27.68), beside the 27.7 this pack and the regulator's labels
+ * use ("2 psi = 55.4").
+ */
+const UNITS_IN_WC_PER_PSI = convert(1, "psi", "in_wc");
+
+/**
+ * A pressure typed in psi reaches the model in in. w.c. through either
+ * factor. Read back through the other, 2 psi became 1.999 psi (and a 1 psi
+ * drop 0.999 psi), which matches no Table 402.4(n). A value that is a whole
+ * hundredth of a psi through either factor is read as that psi; any other
+ * value is converted at 27.7, as before.
+ */
+function psiOf(inWc: number): number {
+  for (const perPsi of [IN_WC_PER_PSI, UNITS_IN_WC_PER_PSI]) {
+    const psi = inWc / perPsi;
+    const hundredths = Math.round(psi * 100) / 100;
+    if (Math.abs(psi - hundredths) < 0.0005) return hundredths;
+  }
+  return Math.round((inWc / IN_WC_PER_PSI) * 1000) / 1000;
+}
+
 /** A zone's pressure the way the code tables state it: psi at 1 psi and above, else in. w.c. */
 function tablePressure(inWc: number): { value: number; unit: "in_wc" | "psi" } {
-  return inWc >= IN_WC_PER_PSI - 0.05 ? { value: Math.round((inWc / IN_WC_PER_PSI) * 1000) / 1000, unit: "psi" } : { value: Math.round(inWc * 1000) / 1000, unit: "in_wc" };
+  return inWc >= IN_WC_PER_PSI - 0.05 ? { value: psiOf(inWc), unit: "psi" } : { value: Math.round(inWc * 1000) / 1000, unit: "in_wc" };
 }
 
 interface SizeGasDetail {

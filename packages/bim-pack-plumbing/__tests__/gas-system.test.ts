@@ -87,6 +87,21 @@ describe("plumbing.gas_system on the 7492 propane system", () => {
     expect(again.findings.filter((f) => f.severity === "error")).toEqual([]);
   });
 
+  // The kit's plumbing.setSystemDesign({ inletPressurePsi: 2, allowableDropPsi: 1 }) and units.of("pressure", 2, "psi") store
+  // 2 psi as 55.36 in. w.c. (1 psi = 27.68 in. w.c.); read back at 27.7 it was 1.999 psi with a 0.999 psi drop, and no table matched.
+  it.each([
+    ["the kit's psi (27.68 in. w.c. per psi)", 55.36, 27.68],
+    ["a psi Measure (bim-units, 4 decimals)", 55.3598, 27.6799],
+  ])("a 2 psi / 1 psi zone set as %s still reads Table 402.4(27) at 2 psi / 1 psi", (_how, inletPressureInWc, allowableDropInWc) => {
+    const m = buildSampleMarketGas();
+    const d = planCommit(m, [], { idempotencyKey: "kit-psi", baseRevision: m.revision, actor: { id: "avery", name: "Avery", kind: "human" }, command: { type: "set_system_design", systemId: SAMPLE_MARKET_GAS_SYSTEM, design: { pipe: { gasType: "propane", inletPressureInWc, allowableDropInWc } } } }, () => "2026-12-08T00:00:00.000Z");
+    if (!d.ok) throw new Error(d.error.message);
+    const { run: kitRun, sizing: kitSizing } = size(d.model);
+    expect(kitSizing.zones.find((z) => z.id === "zone-source")).toMatchObject({ inlet: "2 psi", allowableDrop: "1 psi", highPressure: true, table: "VFGC 2021 Table 402.4(27)" });
+    expect(JSON.stringify(kitRun)).not.toMatch(/1\.999 psi|0\.999 psi/);
+    expect(kitSizing.proposals.map((p) => [p.segmentId, p.proposed])).toEqual(sizing.proposals.map((p) => [p.segmentId, p.proposed]));
+  });
+
   it("finds the project's fuel gas code in Code Study whatever discipline it was filed under, and asks when there is none", () => {
     expect(fuelGasAdoptionFrom([{ code_name: "Virginia Plumbing Code (VPC)", edition: "2021", status: "confirmed" }, { code_name: "Virginia Fuel Gas Code (VFGC)", edition: "2021", status: "confirmed" }])).toEqual({ codeName: "Virginia Fuel Gas Code (VFGC)", edition: "2021", status: "confirmed" });
     expect(fuelGasAdoptionFrom([{ code_name: "Virginia Plumbing Code", edition: "2021", status: "confirmed" }])).toBeNull();
