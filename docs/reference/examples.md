@@ -64,6 +64,11 @@ export default defineScript({
       const slope = proof.members[0]?.slope;
       return `${proof.name}: ${proof.grids.length} datum lines, ${placed.placed.length} member bodies, first axis slope ${slope}, ${proof.provisional.length} provisional`;
     });
+    // Regrade one member in place. The service bay is locked, so a revision that moved it would be refused.
+    const regraded: Basis = { ...greenhouse, revision: "basis-regraded", members: greenhouse.members.map((m) => m.id === "grade" ? { ...m, b: { ...m.b, height: 2.9 } } : m) };
+    const regenerated = building.placeAssetBasis(ctx, regraded, { level, reviewedSha256: building.previewAssetBasis(regraded).sha256,
+      previous: greenhouse, locked: ["sample-growing-hall-zone-service"] });
+    status.push(`regraded ${regenerated.regenerated.length} member, kept ${regenerated.retained.length} unchanged`);
     const revised = { ...greenhouse, revision: "basis-two", zones: greenhouse.zones.map((zone) => zone.id === "service" ? { ...zone, top: 3.40 } : zone) };
     const diff = building.compareAssetBases(greenhouse, revised);
     ctx.report("Proposed revision, not applied", diff);

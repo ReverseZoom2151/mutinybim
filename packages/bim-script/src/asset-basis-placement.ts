@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { round, roundVec, type GeneratedAssetBasis } from "@permitzip/bim-kernel";
+import { round, roundVec, type Command, type GeneratedAssetBasis } from "@permitzip/bim-kernel";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { units } from "./define";
 import { parts } from "./kit-parts";
@@ -44,6 +44,47 @@ function placement(member: Member, levelId: string, levelElevationMm: number) {
 
   return { type: "place_part" as const, partId: partIdFor(member.id), typeId: typeIdFor(member.id), partType: definition,
     levelId, position, offsetMm, rotationDeg };
+}
+
+const placeable = (member: Member) => member.reference.state === "specified" && member.geometry !== null && member.section !== null;
+
+/**
+ * Regenerate only the changed members of an already placed basis, in place and under their
+ * stable IDs. Each changed member's part type is redefined and its part moved or turned to
+ * the new insertion; every unchanged member and datum line gets no command at all.
+ */
+export function regenerateAssetMembers(
+  ctx: ScriptContext, before: GeneratedAssetBasis, after: GeneratedAssetBasis, levelId: string, changed: ReadonlySet<string>,
+): { regenerated: string[]; retained: string[]; referenceOnly: string[] } {
+  ctx.model.get(levelId);
+  const old = new Map(before.members.map((member) => [member.id, member]));
+  const redo = after.members.filter((member) => changed.has(member.id));
+  const flipped = redo.find((member) => placeable(member) !== placeable(old.get(member.id)!));
+  if (flipped) throw new ScriptRunError(`Member ${flipped.id} would change between a placed body and a reference line. Place the whole revision as a fresh candidate instead.`);
+  const bodies = redo.filter(placeable);
+  const commands = onWorking(ctx, "placeAssetBasis", (model) => {
+    const level = model.elements[levelId];
+    if (level?.kind !== "level") throw new ScriptRunError("Choose the level the earlier candidate was placed on.");
+    return bodies.flatMap((member): Command[] => {
+      const part = model.elements[partIdFor(member.id)];
+      if (part?.kind !== "part" || part.typeId !== typeIdFor(member.id) || part.levelId !== levelId) {
+        throw new ScriptRunError(`Candidate ${member.id} is not placed on this level. Regenerate only a basis that was placed here before.`);
+      }
+      const next = placement(member, levelId, level.elevationMm);
+      const out: Command[] = [{ type: "save_part_types", label: `Regenerate ${member.label}`, types: [{ typeId: next.typeId, definition: next.partType }] }];
+      const turn = round(((next.rotationDeg - part.rotationDeg) % 360 + 540) % 360 - 180, 6);
+      if (turn !== 0) out.push({ type: "rotate_elements", ids: [next.partId], angleDeg: turn });
+      const dx = round(next.position.x - part.position.x), dy = round(next.position.y - part.position.y), dz = round(next.offsetMm - part.offsetMm);
+      if (dx !== 0 || dy !== 0 || dz !== 0) out.push({ type: "move_elements", ids: [next.partId], delta: { x: dx, y: dy }, ...(dz !== 0 ? { dzMm: dz } : {}) });
+      return out;
+    });
+  });
+  for (const command of commands) ctx.edit(command);
+  return {
+    regenerated: bodies.map(({ id }) => partIdFor(id)),
+    retained: after.members.filter((member) => !changed.has(member.id) && placeable(member)).map(({ id }) => partIdFor(id)),
+    referenceOnly: after.members.filter((member) => !placeable(member)).map(({ id }) => id),
+  };
 }
 
 /** Place only reviewed nonprovisional rectangular candidates onto one existing level. */
