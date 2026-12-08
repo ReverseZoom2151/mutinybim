@@ -8,7 +8,7 @@
  * - Already-joined SyncHub connections cannot swap actor identity/kind/provider
  *   via a second `hello` frame or bypass the agent merge gate.
  */
-import { type Actor } from "@permitzip/bim-kernel";
+import { actorSchema, type Actor } from "@permitzip/bim-kernel";
 import { createDemoModel } from "@permitzip/bim-pack-mechanical/seed";
 import {
   InMemoryCommitStore,
@@ -17,8 +17,10 @@ import {
   SyncClient,
   SyncHub,
   agentActor,
+  clientMessageSchema,
   mergeSessionHandler,
   principalForAgentKey,
+  SavedInMemoryCommitStore,
   type HubConnection,
 } from "../src";
 
@@ -154,6 +156,43 @@ describe("principalForAgentKey (Finding 2)", () => {
 });
 
 describe("SyncHub immutable connection identity (Finding 4)", () => {
+  it("holds unsaved revisions for every peer bound to the same canonical actor", async () => {
+    const actor = agentActor(ALICE_ID, "run-shared", "Alice Agent");
+    const start = createDemoModel("site-canonical-visibility");
+    let releaseSave!: () => void;
+    let saveStarted!: () => void;
+    const started = new Promise<void>((resolve) => { saveStarted = resolve; });
+    const saved = new Promise<void>((resolve) => { releaseSave = resolve; });
+    const sequencer = await Sequencer.start(new SavedInMemoryCommitStore(start, [], async () => {
+      saveStarted();
+      await saved;
+    }));
+    const hub = new SyncHub(sequencer);
+    const first: HubConnection = { id: "conn-alias-a", send() {} };
+    const second: HubConnection = { id: "conn-alias-b", send() {} };
+    hub.join(first, { actorId: "principal-alias-a", canonicalActor: actor, canWrite: true });
+    hub.join(second, { actorId: "principal-alias-b", canonicalActor: actor, canWrite: true });
+
+    const revision = start.revision + 1;
+    const commit = sequencer.submit({
+      idempotencyKey: "canonical-visibility-1",
+      baseRevision: start.revision,
+      actor,
+      command: { type: "create_level", levelId: "lvl-canonical-visibility", name: "Canonical visibility", elevationMm: 0 },
+    });
+    await started;
+
+    const visibleRevision = (connectionId: string, head: number) =>
+      (hub as unknown as { visibleRevision(id: string, revision: number): number }).visibleRevision(connectionId, head);
+    expect(visibleRevision(first.id, revision)).toBe(revision - 1);
+    expect(visibleRevision(second.id, revision)).toBe(revision - 1);
+
+    releaseSave();
+    await expect(commit).resolves.toMatchObject({ status: "committed", revision });
+    expect(visibleRevision(first.id, revision)).toBe(revision);
+    expect(visibleRevision(second.id, revision)).toBe(revision);
+  });
+
   it("refuses a second hello that tries to change actor id, kind, or provider", async () => {
     const alice: Actor = { id: ALICE_ID, name: "Alice", kind: "human" };
     const agent = agentActor(ALICE_ID, "run-9", "Alice Agent");
@@ -287,5 +326,43 @@ describe("SyncHub immutable connection identity (Finding 4)", () => {
         message: MERGE_NEEDS_PERSON,
       }),
     );
+  });
+
+  it("caps actor.id length at 200 characters across actorSchema, hello, command, and presence (Item 4)", () => {
+    const okId = "a".repeat(200);
+    const tooLongId = "a".repeat(201);
+
+    expect(actorSchema.safeParse({ id: okId, name: "Alice", kind: "human" }).success).toBe(true);
+    expect(actorSchema.safeParse({ id: tooLongId, name: "Alice", kind: "human" }).success).toBe(false);
+
+    expect(
+      clientMessageSchema.safeParse({
+        type: "hello",
+        lastRevision: 0,
+        actor: { id: tooLongId, name: "Alice", kind: "human" },
+      }).success,
+    ).toBe(false);
+
+    expect(
+      clientMessageSchema.safeParse({
+        type: "presence",
+        presence: {
+          actor: { id: tooLongId, name: "Alice", kind: "human" },
+          activity: { kind: "idle" },
+        },
+      }).success,
+    ).toBe(false);
+
+    expect(
+      clientMessageSchema.safeParse({
+        type: "command",
+        request: {
+          idempotencyKey: "test-key-000001",
+          baseRevision: 0,
+          actor: { id: tooLongId, name: "Alice", kind: "human" },
+          command: { type: "create_level", levelId: "lvl-1", name: "L1", elevationMm: 0 },
+        },
+      }).success,
+    ).toBe(false);
   });
 });
