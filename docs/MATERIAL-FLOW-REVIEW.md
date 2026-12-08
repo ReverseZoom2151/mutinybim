@@ -29,6 +29,17 @@ Without those native records it reports the unresolved path, not an
 invented clearance. Anchoring the check to an exact model ID and saved revision allows
 another reviewer to use the same selection.
 
+Each alternative can also name its own placed machines in `equipment`.
+They are read from the same saved revision as the paths and get the same
+stage check as `building.materialFlow`: inside the named stage, outside it,
+on another level, or unresolved when the part is missing. List a machine
+the alternative needs but does not model yet in `omitted`, with a reason.
+It comes back as `declared_not_modeled` and is never counted as placed. A
+machine cannot be both placed and omitted. Put cycle or batch figures in
+`cycleAssumptions`. They come back word for word as
+`declared_not_evaluated`. The review lists throughput, swept path and
+safety under `notEvaluated` and computes none of them.
+
 This is geometric evidence about a named plan outline. It is not clear
 width, equipment movement, vertical clearance, actual traffic, capacity,
 throughput or a safety/code judgment. It does not check other records as

@@ -2,11 +2,20 @@ import { outlineGeometry, pointInPolygon, segmentsCross, type Vec2 } from "@perm
 import { type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { handoffValue, type HandoffSnapshot, type HandoffValue } from "./handoff-evidence";
-import { materialFlow, type MaterialFlowRoute, type MaterialFlowZone } from "./kit-material-flow";
+import { materialFlow, type MaterialFlowEquipment, type MaterialFlowReport, type MaterialFlowRoute, type MaterialFlowZone } from "./kit-material-flow";
 
+/** A machine the alternative needs but deliberately leaves out of the saved model. */
+export interface MaterialFlowOmission {
+  readonly id: string;
+  readonly label: string;
+  readonly reason: string;
+}
 interface Candidate {
   readonly id: string;
   readonly path: MaterialFlowRoute["path"];
+  /** Placed native parts this alternative uses, each checked against its named stage. */
+  readonly equipment?: readonly MaterialFlowEquipment[];
+  readonly omitted?: readonly MaterialFlowOmission[];
 }
 export interface MaterialFlowAlternativesSpec {
   readonly expected?: HandoffSnapshot;
@@ -18,6 +27,8 @@ export interface MaterialFlowAlternativesSpec {
   /** Caller-supplied positive plan distance to the outline or its holes, not an aisle-width requirement. */
   readonly minimumEdgeMargin: Measure;
   readonly alternatives: readonly [Candidate, Candidate];
+  /** Cycle or batch figures the reviewer declares. They are repeated, never evaluated. */
+  readonly cycleAssumptions?: readonly { readonly id: string; readonly statement: string }[];
 }
 type AlternativeState = "meets_edge_margin" | "below_edge_margin" | "contacts_or_exits_boundary" | "directed_endpoints_unresolved" | "corridor_unread";
 interface AlternativeReview {
@@ -26,6 +37,8 @@ interface AlternativeReview {
   readonly declaredPlanLength: HandoffValue<"length">;
   readonly minimumObservedMargin: HandoffValue<"length"> | null;
   readonly closest: { readonly leg: number; readonly boundary: "outline" | "hole"; readonly edge: number; readonly hole?: number } | null;
+  readonly equipment: MaterialFlowReport["equipment"];
+  readonly omitted: readonly (MaterialFlowOmission & { readonly state: "declared_not_modeled" })[];
 }
 export interface MaterialFlowAlternativesReview {
   readonly schema: "material-flow-alternatives/1";
@@ -36,11 +49,30 @@ export interface MaterialFlowAlternativesReview {
   readonly assumption: string;
   readonly minimumEdgeMargin: HandoffValue<"length">;
   readonly alternatives: readonly AlternativeReview[];
+  readonly cycleAssumptions: readonly { readonly id: string; readonly statement: string; readonly state: "declared_not_evaluated" }[];
+  readonly notEvaluated: readonly ["throughput", "swept_path", "safety"];
 }
 
 type Boundary = NonNullable<AlternativeReview["closest"]>;
 const next = <T>(cycle: readonly T[], i: number): T => cycle[(i + 1) % cycle.length]!;
 const mm = (value: number): HandoffValue<"length"> => ({ kind: "length", unit: "mm", value });
+const phrase = (value: unknown, max: number) => typeof value === "string" && !!value.trim() && value.length <= max;
+const distinctIds = (ids: readonly string[]) => ids.every((id) => phrase(id, 160)) && new Set(ids).size === ids.length;
+
+function checkDeclarations(input: MaterialFlowAlternativesSpec) {
+  const cycles = input.cycleAssumptions ?? [];
+  if (cycles.length > 8 || !distinctIds(cycles.map((row) => row.id)) || !cycles.every((row) => phrase(row.statement, 240))) {
+    throw new ScriptRunError("Give up to eight cycle assumptions, each with a distinct ID and a short statement.");
+  }
+  for (const alternative of input.alternatives) {
+    const omitted = alternative.omitted ?? [];
+    const used = new Set((alternative.equipment ?? []).map((row) => row.partId));
+    if (omitted.length > 8 || !distinctIds(omitted.map((row) => row.id)) ||
+      !omitted.every((row) => phrase(row.label, 160) && phrase(row.reason, 240) && !used.has(row.id))) {
+      throw new ScriptRunError(`List up to eight omitted machines for "${alternative.id}", each with a distinct ID, a label and a reason. An omitted machine cannot also be placed equipment.`);
+    }
+  }
+}
 
 /** Review directed route alternatives against one saved native outline, without proposing edits. */
 export function compareMaterialFlowAlternatives(ctx: ScriptContext, input: MaterialFlowAlternativesSpec): MaterialFlowAlternativesReview {
@@ -50,6 +82,7 @@ export function compareMaterialFlowAlternatives(ctx: ScriptContext, input: Mater
     !input.zones.some((zone) => zone.id === input.corridorZoneId)) {
     throw new ScriptRunError("Name two alternatives, one corridor zone, a positive plan edge margin and a short assumption stating what the outline represents.");
   }
+  checkDeclarations(input);
   const native = materialFlow(ctx, { expected: input.expected, zones: input.zones, equipment: [],
     routes: input.alternatives.map((candidate) => ({ ...candidate, ...input.direction })) });
   const corridor = native.zones.find((zone) => zone.id === input.corridorZoneId)!;
@@ -58,8 +91,13 @@ export function compareMaterialFlowAlternatives(ctx: ScriptContext, input: Mater
   const point = ({ x, y }: (typeof native.routes)[number]["path"][number]): Vec2 => ({ x: x.value, y: y.value });
   const region = corridor.regions.length === 1 && corridor.levelId && corridor.levelId === from?.levelId && corridor.levelId === to?.levelId
     ? corridor.regions[0] : undefined;
-  const alternatives = native.routes.map((route): AlternativeReview => {
-    const base = { id: route.id, declaredPlanLength: route.declaredPlanLength, minimumObservedMargin: null, closest: null } as const;
+  // Each alternative's equipment is read from the same saved revision as its path.
+  const placed = input.alternatives.map((candidate) => candidate.equipment?.length
+    ? materialFlow(ctx, { expected: native.snapshot, zones: input.zones, routes: [], equipment: candidate.equipment }).equipment : []);
+  const declared = (i: number) => ({ equipment: placed[i]!,
+    omitted: (input.alternatives[i]!.omitted ?? []).map(({ id, label, reason }) => ({ id, label, reason, state: "declared_not_modeled" as const })) });
+  const alternatives = native.routes.map((route, i): AlternativeReview => {
+    const base = { id: route.id, declaredPlanLength: route.declaredPlanLength, minimumObservedMargin: null, closest: null, ...declared(i) } as const;
     if (route.state !== "endpoints_in_named_zones") return { ...base, state: "directed_endpoints_unresolved" };
     if (!region) return { ...base, state: "corridor_unread" };
     const loops = [region.outline, ...region.holes].map((loop) => loop.map(point));
@@ -89,5 +127,7 @@ export function compareMaterialFlowAlternatives(ctx: ScriptContext, input: Mater
   });
   return { schema: "material-flow-alternatives/1", purpose: "directed_plan_geometry_only", snapshot: native.snapshot,
     direction: input.direction, corridorZoneId: input.corridorZoneId, assumption: input.assumption,
-    minimumEdgeMargin: minimum, alternatives };
+    minimumEdgeMargin: minimum, alternatives,
+    cycleAssumptions: (input.cycleAssumptions ?? []).map(({ id, statement }) => ({ id, statement, state: "declared_not_evaluated" as const })),
+    notEvaluated: ["throughput", "swept_path", "safety"] };
 }
