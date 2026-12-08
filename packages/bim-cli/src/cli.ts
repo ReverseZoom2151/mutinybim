@@ -73,6 +73,8 @@ export const USAGE = `usage: mutiny <command> [options]   (add --json to any com
   template help                                 preview a value-free reference template or scaffold a new workspace
   variants help                                prepare two restricted review PDFs from one retained snapshot
   intake help                                   read the project intake board or preview a discipline brief
+  evidence <file> <record-id> [--asset <ref>=<file>]...
+                                                list the pages and cells a record cites; open each only from its exact pinned bytes
   mcp <file> [mutinybim-mcp options: --http --port --approve --read-only --no-scripts --runner --packs]
                                                 the tool server on this file; each saved change is written to it
   audience-preflight <request.json> [--receipt <digest> --out <new-local-dir>]
@@ -506,6 +508,7 @@ export async function runMutiny(argv: readonly string[], io: MutinyIo): Promise<
     if (command === "template") return await runProjectTemplate(rest, io);
     if (command === "variants") return await runIssueVariantsCommand(rest, io);
     if (command === "intake") return await runProjectIntake(rest, io);
+    if (command === "evidence") return await (await import("./evidence-open")).runEvidenceOpen(rest, io);
     const parsed = parseFlags(rest);
     const json = parsed.on.has("json");
     const out: Out = (body, text) => io.stdout(json ? JSON.stringify(body, null, 2) : text);

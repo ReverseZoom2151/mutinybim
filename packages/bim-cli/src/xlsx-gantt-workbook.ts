@@ -332,8 +332,8 @@ function conditionalRanges(root: XmlNode): readonly Bound[] | null {
 }
 
 /** Read the selected worksheet directly from pinned XLSX bytes. No formula evaluation, writes or link fetches. */
-export function readXlsxGanttEvidence(bytes: Uint8Array, layout: StyledGanttLayout): StyledGanttEvidence {
-  const selected = styledGanttSelection(layout);
+/** Open one uniquely named worksheet of a standard .xlsx package, with its shared strings. */
+function openWorksheet(bytes: Uint8Array, sheetName: string) {
   const get = zipReader(bytes);
   const workbookRels = relationships(get("_rels/.rels")!);
   const workbookRel = uniqueOfficeRelationship(workbookRels, "officeDocument");
@@ -345,16 +345,49 @@ export function readXlsxGanttEvidence(bytes: Uint8Array, layout: StyledGanttLayo
     || attr(workbookTypes[0], "ContentType") !== "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml") throw new Error("Choose a standard .xlsx workbook. Macro-enabled or binary spreadsheets are not supported.");
   const workbook = spreadsheet(xml(get(workbookPath)!), "workbook");
   const rels = relationships(get(posix.join(posix.dirname(workbookPath), "_rels", `${posix.basename(workbookPath)}.rels`))!);
-  const matches = kids(child(workbook, "sheets"), "sheet").filter((sheet) => attr(sheet, "name") === layout.sheet);
+  const matches = kids(child(workbook, "sheets"), "sheet").filter((sheet) => attr(sheet, "name") === sheetName);
   const relId = OFFICE_REL.map((ns) => attr(matches[0], "id", ns)).find(Boolean);
   const sheetRel = rels.find((rel) => rel.id === relId && isOffice(rel, "worksheet"));
-  if (matches.length !== 1 || !sheetRel) throw new Error(`There is no unique worksheet named ${layout.sheet}.`);
+  if (matches.length !== 1 || !sheetRel) throw new Error(`There is no unique worksheet named ${sheetName}.`);
   const sheetPart = part(sheetRel, workbookPath);
   const sheet = spreadsheet(xml(get(sheetPart)!), "worksheet");
-  const stylesRel = uniqueOfficeRelationship(rels, "styles");
-  const fillOf = stylesOf(stylesRel ? get(part(stylesRel, workbookPath)) : null);
   const stringsRel = uniqueOfficeRelationship(rels, "sharedStrings");
   const shared = stringsRel ? kids(spreadsheet(xml(get(part(stringsRel, workbookPath))!), "sst"), "si").map(stringOf) : [];
+  return { get, workbook, workbookPath, rels, sheetPart, sheet, shared };
+}
+
+/**
+ * The values in one cell rectangle of a named worksheet, read from the exact bytes given.
+ * A formula is reported as a formula, never evaluated; an absent cell is blank.
+ */
+export function readXlsxCells(bytes: Uint8Array, sheetName: string, range: string): Readonly<Record<string, GanttCellValue>> {
+  const bounds = ganttRangeBounds(range);
+  if (!bounds) throw new Error(`${range} is not a cell or cell rectangle.`);
+  if ((bounds.lastRow - bounds.firstRow + 1) * (bounds.lastColumn - bounds.firstColumn + 1) > 400) throw new Error(`${range} holds more than 400 cells; cite a smaller rectangle.`);
+  const { sheet, shared } = openWorksheet(bytes, sheetName);
+  const found = new Map<string, XmlNode>();
+  for (const row of kids(child(sheet, "sheetData"), "row")) {
+    for (const cell of kids(row, "c")) {
+      const p = ganttCellPosition(attr(cell, "r") ?? "");
+      if (!p) throw new Error("An XLSX cell has an invalid or implicit reference.");
+      if (includes(bounds, p.column, p.row)) found.set(ganttCellAddress(p.column, p.row), cell);
+    }
+  }
+  const out: Record<string, GanttCellValue> = {};
+  for (let r = bounds.firstRow; r <= bounds.lastRow; r++) {
+    for (let c = bounds.firstColumn; c <= bounds.lastColumn; c++) {
+      const name = ganttCellAddress(c, r), cell = found.get(name);
+      out[name] = cell ? valueOf(cell, shared) : { kind: "blank" };
+    }
+  }
+  return out;
+}
+
+export function readXlsxGanttEvidence(bytes: Uint8Array, layout: StyledGanttLayout): StyledGanttEvidence {
+  const selected = styledGanttSelection(layout);
+  const { get, workbook, workbookPath, rels, sheetPart, sheet, shared } = openWorksheet(bytes, layout.sheet);
+  const stylesRel = uniqueOfficeRelationship(rels, "styles");
+  const fillOf = stylesOf(stylesRel ? get(part(stylesRel, workbookPath)) : null);
   const cf = conditionalRanges(sheet);
   const merges = kids(child(sheet, "mergeCells"), "mergeCell").map((row) => ganttRangeBounds(attr(row, "ref") ?? ""));
   if (merges.some((m) => !m) || merges.length > 1024) throw new Error("The XLSX merged-cell list is invalid or too large.");
