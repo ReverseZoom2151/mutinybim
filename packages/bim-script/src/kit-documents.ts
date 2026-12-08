@@ -182,7 +182,7 @@ import {
 } from "@permitzip/bim-kernel/schedules";
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import { technicalRoomFitSchedule, type TechnicalRoomFitSpec } from "@permitzip/bim-kernel";
-export type { TechnicalRoomFitSpec } from "@permitzip/bim-kernel";
+export type { TechnicalRoomFitSpec, TechnicalRoomRemovalPath } from "@permitzip/bim-kernel";
 import { ScriptRunError, type ScriptContext } from "./context";
 import type { ScriptExportRequest, ScriptRenderRequest } from "./output";
 import {
