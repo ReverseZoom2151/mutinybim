@@ -181,6 +181,8 @@ import {
   type StyledGanttReview,
 } from "@permitzip/bim-kernel/schedules";
 import { measureIn, type Measure } from "@permitzip/bim-units";
+import { stageScheduleCsv, type ScheduleCsvCellsSpec, type ScheduleCsvReceipt } from "./schedule-csv";
+export type { ScheduleCsvCell, ScheduleCsvCellsSpec, ScheduleCsvColumnMap, ScheduleCsvLine, ScheduleCsvLineStatus, ScheduleCsvReceipt } from "./schedule-csv";
 import { technicalRoomFitSchedule, type TechnicalRoomFitSpec } from "@permitzip/bim-kernel";
 export type { TechnicalRoomFitSpec } from "@permitzip/bim-kernel";
 import { ScriptRunError, type ScriptContext } from "./context";
@@ -291,6 +293,8 @@ export interface ScheduleCellEditResult {
   readonly edited: number;
   readonly affectedElementIds: readonly string[];
   readonly scopes: readonly ("instance" | "type")[];
+  /** With a CSV: every data line's status (applied, not_selected, blank_key, duplicate_key, no_row, several_rows, invalid, nothing_to_apply), its cells as supplied, and the CSV's hash. */
+  readonly csv?: ScheduleCsvReceipt;
 }
 
 export interface ScheduleRows {
@@ -1207,6 +1211,30 @@ function cellAt(values: ColumnValues | undefined, i: number): number | string | 
     return v === -1 ? null : v === 1;
   }
   return values.values[i] ?? null;
+}
+
+/**
+ * Supplied CSV values into a schedule's own editable columns (documents.editScheduleCells with a CSV):
+ * each line staged with a status; only the chosen lines that match one row exactly and read cleanly apply,
+ * through the same column writers as a typed cell edit. A column whose edit would change a whole type or
+ * other rows' elements is refused for CSV lines.
+ */
+function scheduleCellsFromCsv(ctx: ScriptContext, schedule: string, spec: ScheduleCsvCellsSpec): ScheduleCellEditResult {
+  const fail = (message: string): never => { throw new ScriptRunError(message); };
+  const planned = onWorking(ctx, "documents.editScheduleCells", (model) => {
+    const view = viewIn(model, schedule, "schedule view");
+    if (view.viewType !== "schedule") throw new ScriptRunError(`${view.name} is a ${view.viewType.replace("_", " ")}, not a schedule.`);
+    const session = openRows(model, storedDefinition(view), view.id);
+    const table = rowsOut(view.name, session.rows());
+    return stageScheduleCsv(spec, table, (edit) => {
+      const plan = session.planEdit({ rowKey: edit.row, columnId: edit.column, value: edit.value });
+      if (!plan.ok) return { ok: false, reason: plan.reason };
+      if (plan.scope !== "instance" || plan.confirm) return { ok: false, reason: "This column changes more than this row (a whole type or a grouped row); edit it with typed cell edits instead." };
+      return { ok: true, commands: plan.commands, affectedElementIds: plan.affectedElementIds };
+    }, fail);
+  });
+  for (const cmd of planned.commands) ctx.edit(cmd);
+  return { edited: planned.receipt.counts.applied, affectedElementIds: planned.affectedElementIds, scopes: planned.commands.length ? ["instance"] : [], csv: planned.receipt };
 }
 
 function rowsOut(name: string, set: RowSet): ScheduleRows {
@@ -2245,7 +2273,8 @@ export const documents = {
    * (`itemize: false`) rows (updating all instances of the type or all items on
    * the grouped row in one script edit).
    */
-  editScheduleCells(ctx: ScriptContext, schedule: string, edits: readonly ScheduleCellEditSpec[]): ScheduleCellEditResult {
+  editScheduleCells(ctx: ScriptContext, schedule: string, edits: readonly ScheduleCellEditSpec[] | ScheduleCsvCellsSpec): ScheduleCellEditResult {
+    if (!Array.isArray(edits)) return scheduleCellsFromCsv(ctx, schedule, edits as ScheduleCsvCellsSpec);
     if (edits.length === 0) throw new ScriptRunError("editScheduleCells requires at least one cell edit.");
     const planned = onWorking(ctx, "documents.editScheduleCells", (model) => {
       const view = viewIn(model, schedule, "schedule view");

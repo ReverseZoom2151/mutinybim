@@ -2381,10 +2381,10 @@ export default defineScript({
   },
   {
     name: "documents.editScheduleCells",
-    summary: "Edits cells on a list schedule through each column's field writer — including type-scoped `part_type` `typeParams` columns and grouped (`itemize: false`) rows.",
-    signature: "editScheduleCells(ctx: ScriptContext, schedule: string, edits: readonly ScheduleCellEditSpec[]): ScheduleCellEditResult",
+    summary: "Edits cells on a list schedule through each column's field writer — including type-scoped `part_type` `typeParams` columns and grouped (`itemize: false`) rows. Or give a supplied CSV instead of edits: `{ csv, match: { csv: heading, column }, columns: [{ csv, column, unit | unitFrom }], apply: [line numbers] }`. Every data line is staged with a status (applied, not_selected, blank_key, duplicate_key, no_row, several_rows, invalid, nothing_to_apply) and the CSV's hash; only the chosen lines that match exactly one row and read cleanly apply, a blank cell is left alone (never zero), a key on two lines applies on neither, a quantity needs a stated unit, and a column that would change a whole type is refused for CSV lines. Values are supplied, not measured.",
+    signature: "editScheduleCells(ctx: ScriptContext, schedule: string, edits: readonly ScheduleCellEditSpec[] | ScheduleCsvCellsSpec): ScheduleCellEditResult",
     example: layout(`    equipment.place(ctx, { level: "L1", type: "builtin:supply-diffuser-24@1", at: { x: units.ft(8), y: units.ft(8) }, height: units.ft(9), mark: "SD-1" });\n    equipment.place(ctx, { level: "L1", type: "builtin:supply-diffuser-24@1", at: { x: units.ft(18), y: units.ft(8) }, height: units.ft(9), mark: "SD-2" });\n    const sched = documents.schedule(ctx, { name: "Diffuser schedule", category: "air_terminal", columns: ["type_name", "count", "neck_diameter"], itemize: false });\n    const row = documents.scheduleRows(ctx, sched).rows[0];\n    if (row) documents.editScheduleCells(ctx, sched, [{ row: row.key, column: "neck_diameter", value: units.in(10) }]);\n    ctx.label("Updated diffuser neck diameter from grouped schedule");`),
-    topics: ["schedule edit", "edit schedule cell", "type parameters", "grouped schedule", "itemize false", "bulk edit"],
+    topics: ["schedule edit", "edit schedule cell", "type parameters", "grouped schedule", "itemize false", "bulk edit", "csv", "supplied quantities", "import values"],
   },
   {
     name: "documents.mapConstructionActivities",
@@ -3438,6 +3438,29 @@ export const KIT_RECIPES: readonly KitRecipe[] = [
     uses: ["ctx.edit"],
     topics: ["import", "underlay", "pdf", "trace", "linked model", "ifc"],
     example: layout(`    ctx.edit({ type: "place_underlay", underlayId: ctx.id("underlay"), levelId: "L1", source: { format: "pdf", provider: "host.workspace", ref: "file-a101", page: 1, name: "A-101 Floor Plan.pdf" } });`),
+  },
+  {
+    name: "Supplied CSV values into a schedule",
+    task: "quantity handoff",
+    summary: "Stage a CSV someone else measured (a takeoff, a site survey) against a schedule's editable columns, see every line's status, and apply only the lines you chose. Values are supplied, not measured.",
+    steps: [
+      "A list schedule whose rows have a key column (a mark) and the editable instance columns the CSV fills.",
+      "documents.editScheduleCells(ctx, schedule, { csv, match, columns, apply }): match names the CSV heading and schedule column that must be equal; columns maps each CSV heading to a column, with unit or unitFrom for quantities; apply lists the chosen line numbers (the heading is line 1).",
+      "Report the receipt: applied, not_selected, blank_key, duplicate_key, no_row, several_rows, invalid, nothing_to_apply, with each cell as supplied and the CSV's hash. Run the preview and wait for approval before applying.",
+    ],
+    uses: ["documents.schedule", "documents.editScheduleCells"],
+    topics: ["csv", "supplied quantities", "takeoff import", "import values", "schedule edit", "mixed units"],
+    example: layout(`    const level = building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+    const box = parts.part("Supplied box", { type: "Standard", category: "generic" });
+    box.instanceParam("run_length", { label: "Run length", kind: "number", unit: "m" });
+    box.box({ length: units.mm(400), width: units.mm(400), height: units.mm(400) });
+    ctx.edit({ type: "save_part_types", types: [{ typeId: "demo.supplied_box", definition: box.build() }] });
+    for (const [n, mark] of ["B-1", "B-2", "B-3"].entries()) equipment.place(ctx, { level, type: "demo.supplied_box", at: { x: units.m(n), y: units.m(0) }, mark });
+    const sched = documents.schedule(ctx, { name: "Box schedule", category: "generic", columns: ["mark", "run_length"] });
+    const csv = "Mark,Length,Unit\\nB-1,2.5,m\\nB-2,,m\\nB-3,96,in\\nB-9,1,m\\n";
+    const done = documents.editScheduleCells(ctx, sched, { csv, match: { csv: "Mark", column: "mark" }, columns: [{ csv: "Length", column: "run_length", unitFrom: "Unit" }], apply: [2, 3, 4, 5] });
+    ctx.report("Supplied CSV lines", done.csv);
+    ctx.label(\`\${done.edited} CSV lines applied\`);`, '{ levels: true, kinds: ["part", "part_type", "view"] }'),
   },
   {
     name: "PDF reference measurements and quantity handoff",

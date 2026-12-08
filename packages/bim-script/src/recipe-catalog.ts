@@ -35,6 +35,7 @@ const CLASSIFICATIONS: Readonly<Record<string, RecipePlanning>> = {
   "Checks and lint": { stage: "check" },
   "Imports": { stage: "exchange" },
   "PDF reference measurements and quantity handoff": { stage: "exchange", access: "app_and_script" },
+  "Supplied CSV values into a schedule": { stage: "exchange" },
   "IFC export and import (app steps)": { stage: "exchange", access: "app" },
   "Calculations": { stage: "check" },
   "Receptacles by code spacing": { stage: "model", packs: ["electrical"] },
