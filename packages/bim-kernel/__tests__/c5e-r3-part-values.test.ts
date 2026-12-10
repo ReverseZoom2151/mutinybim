@@ -89,6 +89,17 @@ describe("pack parameters on parts", () => {
     }
   });
 
+  it("a value the part's type doesn't declare names the way to add it, and that way works (idea 273)", () => {
+    const m = site(MODEL);
+    const r = tryCommit(m, { type: "set_element_values", elementIds: ["mh1"], values: { mounted_on: "Door D107A" } });
+    expect(r.ok ? "" : r.message).toBe(`48 in. has no parameter mounted_on. Add it to the type's instance parameters (save_part_types; in a script, parts.part(...).instanceParam("mounted_on", ...)), then set it on the part with set_parameters`);
+    // As the message says: declare it on the type, save the type again, set it on the part.
+    const declared = { ...STRUCTURE, instanceParams: [...STRUCTURE.instanceParams, { name: "mounted_on", label: "Mounted on", kind: "text" as const }] };
+    const saved = commit(m, { type: "save_part_types", types: [{ typeId: "pt-mh", definition: declared }] });
+    const set = commit(saved, { type: "set_parameters", id: "mh1", scope: "instance", values: { mounted_on: "Door D107A" } });
+    expect(set.elements["mh1"]).toMatchObject({ values: { mounted_on: "Door D107A" } });
+  });
+
   it("refuses a pack parameter the part's class doesn't have, and an older peer", () => {
     const m = commit(site(MODEL), { type: "set_element_class", elementIds: ["mh2"], classId: null });
     const r = tryCommit(m, { type: "set_element_values", elementIds: ["mh2"], values: { "civtest.cover": "grate" } });

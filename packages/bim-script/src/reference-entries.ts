@@ -1023,10 +1023,10 @@ export default defineScript({
   },
   {
     name: "PartBuilder.instanceParam",
-    summary: "A value each placed copy carries for itself, with an optional default. Numeric values and angles can set minimum and maximum values. Angles are in degrees and can drive a joint.",
+    summary: "A value each placed copy carries for itself, with an optional default. Numeric values and angles can set minimum and maximum values. Angles are in degrees and can drive a joint. A placed part takes only values its type declares: to add one its type lacks (a `mounted_on` note), declare it here and save the type again, then set it on the part with `set_parameters`.",
     signature: "instanceParam(name: string, spec: { label: string; kind: \"text\" | \"number\" | \"boolean\" | \"choice\" | \"angle\"; default?: string | number | boolean; unit?: string; choices?: readonly string[]; min?: number; max?: number }): PartBuilder",
     example: part(`${BOX}\n    b.instanceParam("panel_name", { label: "Panel name", kind: "text", default: "LP-1" });\n    ctx.parts.define("acme.box.24", b.build());`),
-    topics: ["instance parameter", "per copy", "panel name", "property"],
+    topics: ["instance parameter", "per copy", "panel name", "property", "add a value", "undeclared value", "has no parameter"],
   },
   {
     name: "PartBuilder.draft",

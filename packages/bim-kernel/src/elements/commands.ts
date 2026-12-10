@@ -267,7 +267,7 @@ function packPartValueRefusal(model: ModelState, part: PartInstance, key: string
     if (typeof value !== "string") return "Keynote must be text";
     return value.length <= 24 ? null : "Keynote must be at most 24 characters";
   }
-  if (!PACK_PARAMETER_KEY.test(key)) return `${key} is a parameter of ${elementName(part)}'s type; set it with set_parameters`;
+  if (!PACK_PARAMETER_KEY.test(key)) return partTypeKeyRefusal(model, part, key);
   const registry = withPackParameters(builtinRegistry());
   const classes = part.classId !== undefined ? [part.classId] : registry.listClasses().filter((c) => recognizes(c, part, model.elements)).map((c) => c.id);
   const field = classes.map((c) => registry.field(c, key)).find((f) => f !== undefined);
@@ -286,6 +286,19 @@ function packPartValueRefusal(model: ModelState, part: PartInstance, key: string
       return value.length <= limit ? null : `${field.label} must be at most ${limit} characters`;
     }
   }
+}
+
+/**
+ * A plain key on a part belongs to its part type: set it with set_parameters, on the part when the type declares it as
+ * an instance parameter, on the type when it is a type parameter. A key the type doesn't declare at all has to be added
+ * to the type first (idea 273): say so, rather than send the person to a command that refuses it too.
+ */
+function partTypeKeyRefusal(model: ModelState, part: PartInstance, key: string): string {
+  const type = model.elements[part.typeId];
+  const def = type?.kind === "part_type" ? type.definition : undefined;
+  if (!def || def.instanceParams.some((p) => p.name === key)) return `${key} is a parameter of ${elementName(part)}'s type; set it with set_parameters`;
+  if (def.typeParams.some((p) => p.name === key)) return `${key} is a type parameter of ${def.typeName}; set it on the type with set_parameters (scope type)`;
+  return `${def.typeName} has no parameter ${key}. Add it to the type's instance parameters (save_part_types; in a script, parts.part(...).instanceParam("${key}", ...)), then set it on the part with set_parameters`;
 }
 
 const OPENING_WIDTH_KEYS = new Set(["width", "widthMm", "width_mm", "opening.width", "opening.width_mm"]);
