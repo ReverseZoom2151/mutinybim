@@ -80,6 +80,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`documents.linkCad`](#documentslinkcad): Links scaled CAD (DWG/DXF) or vector PDF to a level, reference plane, section/elevation or explicit 3D plane.
 - [`documents.editUnderlay`](#documentseditunderlay): Updates a linked CAD or vector PDF underlay's 3D host plane, view-only binding, display order (`background`/`foreground`), color mode (`preserve`/`halftone`/`monochrome`), hidden layers, visibility, opacity, lock, offset, or rotation.
 - [`documents.checkUnderlayAlignment`](#documentscheckunderlayalignment): Verifies whether native 3D modeled elements (walls, columns, beams, slabs, equipment, duct/pipe runs) align with a linked CAD or vector PDF underlay in its 3D plane (floor plan, reference plane, or section/elevation).
+- [`documents.reviewUnderlayVectorMarks`](#documentsreviewunderlayvectormarks): Check two selected PDF vector chains.
 - [`documents.compareUnderlayLinework`](#documentscompareunderlaylinework): Compares stored segments from two placed vector underlays on the same plane.
 - [`documents.reviewUnderlayOpeningImpacts`](#documentsreviewunderlayopeningimpacts): Check named saved wall openings on the level shared by two saved CAD or vector PDF underlays.
 - [`documents.reviewUnderlayControls`](#documentsreviewunderlaycontrols): Check stored endpoints on a level-hosted CAD or vector PDF underlay against saved site benchmarks.
@@ -2385,6 +2386,32 @@ export default defineScript({
       vectors: { unit: "ft", layers: [{ name: "A-WALL", visible: true }], segments: [{ x1: 0, y1: 0, x2: 20, y2: 0, layer: "A-WALL" }] },
     });
     ctx.report("Alignment", documents.checkUnderlayAlignment(ctx, id, { tolerance: units.in(1) }));
+  },
+});
+```
+
+</details>
+
+## documents.reviewUnderlayVectorMarks
+
+Check two selected PDF vector chains. Classifies exact, quarter-turn, scale, mirror and unknown. Nonrigid review requires current source and selection pins and opt-in. No counting, raster matching or edits. Run review-vector-mark-transforms for a complete example.
+
+```ts
+reviewUnderlayVectorMarks(ctx: ScriptContext, input: UnderlayVectorMarkReviewSpec): UnderlayVectorMarkReview
+```
+
+Topics: pdf, vector, marks, raster, scale, mirror, underlay, review
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { ids: ["pdf"] },
+  parameters: {},
+  run(ctx) {
+    ctx.report("Review", documents.reviewUnderlayVectorMarks(ctx, { underlayId: "pdf", verifiedOriginalDigest: "sha256:<verified-original>", exemplar: [1, 2, 3], candidate: [7, 8, 9] }));
   },
 });
 ```

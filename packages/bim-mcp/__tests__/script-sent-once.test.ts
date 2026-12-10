@@ -282,9 +282,12 @@ describe("script-sent-once", () => {
     expect(JSON.stringify(docsNs).length).toBeLessThan(45_000);
 
     const docsUnderlay = await c.call("bim_script_reference", { namespace: "documents", search: "underlay" });
-    expect(docsUnderlay).toMatchObject({ namespace: "documents", search: "underlay", compact: false });
-    expect((docsUnderlay.functions as { name: string; example?: string }[]).length).toBeGreaterThan(0);
-    expect((docsUnderlay.functions as { name: string; example?: string }[]).every((f) => typeof f.example === "string")).toBe(true);
+    expect(docsUnderlay).toMatchObject({ namespace: "documents", search: "underlay", compact: true });
+    expect(docsUnderlay.functions).toEqual(expect.arrayContaining([
+      expect.objectContaining({ name: "documents.reviewUnderlayVectorMarks" }),
+    ]));
+    const vectorMarks = await c.call("bim_script_reference", { topic: "documents.reviewUnderlayVectorMarks" });
+    expect(vectorMarks).toMatchObject({ name: "documents.reviewUnderlayVectorMarks", example: expect.any(String) });
 
     const missingNs = await c.call("bim_script_reference", { namespace: "documnts" });
     expect(missingNs).toMatchObject({

@@ -23,6 +23,13 @@ export interface KitExample {
 export const KIT_EXAMPLES_PATH = "packages/bim-script/examples";
 
 const ABOUT: readonly Omit<KitExample, "source">[] = [
+  {
+    name: "review-vector-mark-transforms",
+    title: "Review pinned PDF vector marks without counting them",
+    builds: "Reads Showcase G-908's synthetic PDF marks, reporting exact, right-angle, mirror and scale outcomes separately. Optional transform reviews require the digest of that exact source and selection.",
+    fixture: "showcase",
+    topics: ["pdf", "vector", "marks", "scale", "mirror", "raster"],
+  },
   { name: "inverse-trig-part-formulas", title: "Inverse trig part formulas",
     builds: "Two formula-driven angle markers share y = 1 and the same asin/acos inputs; x = 1 and x = -1 show the two atan2 quadrants. Their schedule reads evaluated atan2, asin, acos and atan parameters.",
     topics: ["parts", "formula", "inverse trig", "asin", "acos", "atan", "atan2", "angle"] },

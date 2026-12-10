@@ -1971,6 +1971,13 @@ export default defineScript({
     topics: ["underlay", "alignment", "cad", "dwg", "pdf", "qa", "verify", "remodel", "architectural background"],
   },
   {
+    name: "documents.reviewUnderlayVectorMarks",
+    summary: "Check two selected PDF vector chains. Classifies exact, quarter-turn, scale, mirror and unknown. Nonrigid review requires current source and selection pins and opt-in. No counting, raster matching or edits. Run review-vector-mark-transforms for a complete example.",
+    signature: "reviewUnderlayVectorMarks(ctx: ScriptContext, input: UnderlayVectorMarkReviewSpec): UnderlayVectorMarkReview",
+    example: layout(`    ctx.report("Review", documents.reviewUnderlayVectorMarks(ctx, { underlayId: "pdf", verifiedOriginalDigest: "sha256:<verified-original>", exemplar: [1, 2, 3], candidate: [7, 8, 9] }));`, '{ ids: ["pdf"] }'),
+    topics: ["pdf", "vector", "marks", "raster", "scale", "mirror", "underlay", "review"],
+  },
+  {
     name: "documents.compareUnderlayLinework",
     summary: "Compares stored segments from two placed vector underlays on the same plane. Grouping uses a millimetre grid. A moved segment is one removal and one addition. Not a source-file, entity, annotation, or external reference check.",
     signature: "compareUnderlayLinework(ctx: ScriptContext, beforeId: string, afterId: string, opts: { readonly grid: Measure; readonly limit?: number }): UnderlayLineworkComparison",

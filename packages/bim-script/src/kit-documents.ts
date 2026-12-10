@@ -33,6 +33,7 @@ import {
   coordinationImpactsFor,
   coordinationRecordsForSheet,
   checkUnderlayAlignment,
+  reviewUnderlayVectorMarks, type UnderlayVectorMarkReview, type UnderlayVectorMarkReviewSpec,
   compareUnderlayLinework,
   reviewUnderlayOpeningImpacts,
   createTagStyleFromPreset,
@@ -183,6 +184,7 @@ import {
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import { technicalRoomFitSchedule, type TechnicalRoomFitSpec } from "@permitzip/bim-kernel";
 export type { TechnicalRoomFitSpec } from "@permitzip/bim-kernel";
+export type { UnderlayVectorMarkReview, UnderlayVectorMarkReviewSpec, VectorTransform } from "@permitzip/bim-kernel";
 import { ScriptRunError, type ScriptContext } from "./context";
 import type { ScriptExportRequest, ScriptRenderRequest } from "./output";
 import {
@@ -4368,6 +4370,12 @@ export const documents = {
       }
       return impactedSheetsForDiff(beforeModel, afterModel);
     });
+  },
+  /** Compare two explicitly selected chains on one pinned PDF page without counting or applying any geometry. */
+  reviewUnderlayVectorMarks(ctx: ScriptContext, input: UnderlayVectorMarkReviewSpec): UnderlayVectorMarkReview {
+    const slice = sliceOf(ctx);
+    if (!slice) throw new ScriptRunError("Open the saved PDF underlay before reviewing its vector marks.");
+    return reviewUnderlayVectorMarks(sliceAsModel(slice), input);
   },
   /** Compares the stored linework of two placed drawing underlays, without editing either. */
   compareUnderlayLinework(ctx: ScriptContext, beforeId: string, afterId: string, opts: { readonly grid: Measure; readonly limit?: number }): UnderlayLineworkComparison {
