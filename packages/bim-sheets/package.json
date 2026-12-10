@@ -18,7 +18,8 @@
     "./pdf-core": "./src/pdf-core.ts",
     "./qr": "./src/qr.ts",
     "./reissue-check": "./src/reissue-check.ts",
-    "./ifc-cut-version": "./src/ifc-cut-version.ts"
+    "./ifc-cut-version": "./src/ifc-cut-version.ts",
+    "./xlsx-read": "./src/xlsx-read.ts"
   },
   "scripts": {
     "type-check": "tsc -p ../tsconfig.bim.json"
