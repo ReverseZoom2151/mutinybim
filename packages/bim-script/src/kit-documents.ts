@@ -119,7 +119,6 @@ import {
   type ScheduleDefinition,
   type ScheduleDefinitionV2,
   type ScheduleFilter,
-  type ScheduleGroup,
   type ScheduleSort,
   type SheetTableBorder,
   type SheetTableDivider,
@@ -166,7 +165,8 @@ export type { DeliverableArtifact, DeliverableEvidence, DeliverableKind, Deliver
   DeliverableReview, DeliverableRow, DeliverableScope, DeliverableStatus, DeliverableTarget, DeliverableTemplate, IssuedDeliverableSheetManifest } from "@permitzip/bim-kernel";
 import {
   mapConstructionActivities as reviewStageLinks,
-  openSchedule,
+  normalizeScheduleDefinitionV2,
+  openScheduleWithFallback,
   pinApprovedSchedule as pinPlannedBaseline,
   previewScheduleRebase as reviewPlannedRebase,
   readStyledGanttCells,
@@ -238,6 +238,8 @@ export interface ScheduleSpec {
   readonly itemize?: boolean;
   /** Optional shared sheet table graphics overrides (border, dividers, headerFill, zebraStripe, titleAlign, textSizeMm, maxWidthMm, cellPaddingMm). */
   readonly graphics?: SheetTableGraphics;
+  /** Optional footer notes printed below the schedule table / grand totals. */
+  readonly footerNotes?: readonly string[];
   readonly id?: string;
 }
 
@@ -267,6 +269,8 @@ export interface ClassScheduleSpec {
   readonly includeSubclasses?: boolean;
   /** Optional shared sheet table graphics overrides (border, dividers, headerFill, zebraStripe, titleAlign, textSizeMm, maxWidthMm, cellPaddingMm). */
   readonly graphics?: SheetTableGraphics;
+  /** Optional footer notes printed below the schedule table / grand totals. */
+  readonly footerNotes?: readonly string[];
   readonly id?: string;
 }
 
@@ -516,6 +520,7 @@ export interface TagStyleSummary {
   readonly id: string;
   readonly name: string;
   readonly lines: readonly string[];
+  readonly columns?: readonly string[];
   readonly textSizeMm: number;
   readonly leader: boolean;
   readonly box: CreateTagStyle["box"];
@@ -807,6 +812,12 @@ export interface PlanViewSpec {
   readonly id?: string;
 }
 
+/** Ceiling plan creation options (adds `showFloorUnderlay` for below-cut floor-plan coordination). */
+export interface CeilingViewSpec extends PlanViewSpec {
+  /** Ceiling plans: draw floor-level doors, swings, devices, and casework below the cut plane screened for coordination. */
+  readonly showFloorUnderlay?: boolean;
+}
+
 export interface ViewChanges {
   /** Bind a `view_template` (id or name) or pass `null` to detach. */
   readonly viewTemplate?: string | null;
@@ -825,6 +836,8 @@ export interface ViewChanges {
   readonly viewBottom?: Measure | null;
   /** Plans: view depth below `viewBottom`. */
   readonly viewDepth?: Measure;
+  /** Ceiling plans: draw floor-level doors, swings, fixtures, and casework below the cut plane screened for coordination. */
+  readonly showFloorUnderlay?: boolean;
   readonly detailLevel?: DetailLevel;
   readonly visualStyle?: VisualStyle;
   readonly showLineCodes?: boolean;
@@ -1018,6 +1031,7 @@ export interface ViewTemplateSpec {
   readonly viewTopRef?: "associated_level" | "level_above" | "unlimited";
   readonly viewBottom?: Measure;
   readonly viewDepth?: Measure;
+  readonly showFloorUnderlay?: boolean;
   readonly detailLevel?: DetailLevel;
   readonly visualStyle?: VisualStyle;
   readonly showLineCodes?: boolean;
@@ -1058,6 +1072,7 @@ function toTemplateProps(spec: Omit<ViewTemplateSpec, "id" | "name" | "descripti
     ...(spec.viewTopRef !== undefined ? { viewTopRef: spec.viewTopRef } : {}),
     ...(spec.viewBottom !== undefined ? { viewBottomMm: mm(spec.viewBottom, "View bottom") } : {}),
     ...(spec.viewDepth !== undefined ? { viewDepthMm: mm(spec.viewDepth, "View depth") } : {}),
+    ...(spec.showFloorUnderlay !== undefined ? { showFloorUnderlay: spec.showFloorUnderlay } : {}),
     ...(spec.detailLevel !== undefined ? { detailLevel: spec.detailLevel } : {}),
     ...(spec.visualStyle !== undefined ? { visualStyle: spec.visualStyle } : {}),
     ...(spec.showLineCodes !== undefined ? { showLineCodes: spec.showLineCodes } : {}),
@@ -1072,7 +1087,7 @@ function toTemplateProps(spec: Omit<ViewTemplateSpec, "id" | "name" | "descripti
   };
 }
 
-function view(ctx: ScriptContext, viewType: CreateView["viewType"], spec: PlanViewSpec): string {
+function view(ctx: ScriptContext, viewType: CreateView["viewType"], spec: CeilingViewSpec): string {
   const cropPolygon = spec.cropPolygon ? planPolyMm(spec.cropPolygon, "Crop polygon") : undefined;
   const viewTemplateId = spec.viewTemplate
     ? onWorking(ctx, "documents.planView", (m) => viewTemplateIn(m, spec.viewTemplate!).id)
@@ -1089,6 +1104,7 @@ function view(ctx: ScriptContext, viewType: CreateView["viewType"], spec: PlanVi
     ...(spec.sortOrder !== undefined ? { sortOrder: spec.sortOrder } : {}),
     ...(spec.viewBottom !== undefined ? { viewBottomMm: mm(spec.viewBottom, "View bottom") } : {}),
     ...(spec.viewDepth !== undefined ? { viewDepthMm: mm(spec.viewDepth, "View depth") } : {}),
+    ...(spec.showFloorUnderlay !== undefined ? { showFloorUnderlay: spec.showFloorUnderlay } : {}),
     ...(spec.detailLevel ? { detailLevel: spec.detailLevel } : {}),
     ...(spec.visualStyle ? { visualStyle: spec.visualStyle } : {}),
     ...(spec.showLineCodes !== undefined ? { showLineCodes: spec.showLineCodes } : {}),
@@ -1184,18 +1200,20 @@ function classDefinition(spec: ClassScheduleSpec, title: string): ScheduleDefini
     return { id, kind: known(c) ? "field" : "parameter", path: c, ...(spec.totals && adds(c) ? { total: true } : {}) };
   });
   const levels = spec.levels?.filter((l) => l.trim().length > 0) ?? [];
-  return {
+  const raw = {
     name: title,
-    source: { kind: "classes", classes: [...spec.classes], includeSubclasses: spec.includeSubclasses ?? true, ...(levels.length > 0 ? { scope: { levels } } : {}) },
+    source: { kind: "classes" as const, classes: [...spec.classes], includeSubclasses: spec.includeSubclasses ?? true, ...(levels.length > 0 ? { scope: { levels } } : {}) },
     columns,
     filters: [...(spec.filters ?? [])],
     sort: (spec.sort ?? []).map((s) => (typeof s === "string" ? { path: s, direction: "asc" as const } : s)),
-    groups: (spec.groups ?? []).map((g): ScheduleGroup => (typeof g === "string" ? { path: g, header: true, footer: false, totals: false } : { path: g.path, header: g.header ?? true, footer: g.footer ?? false, totals: g.totals ?? false })),
+    groups: [...(spec.groups ?? [])],
     grandTotals: spec.totals ?? false,
     itemize: spec.itemize ?? true,
-    presentation: { kind: "list" },
+    presentation: { kind: "list" as const },
     display: { textSizeMm: 2.38, emptyText: "NONE", ...(spec.graphics ? { graphics: spec.graphics } : {}) },
+    ...(spec.footerNotes && spec.footerNotes.length > 0 ? { footerNotes: [...spec.footerNotes] } : {}),
   };
+  return normalizeScheduleDefinitionV2(raw) as ScheduleDefinitionV2;
 }
 
 function cellAt(values: ColumnValues | undefined, i: number): number | string | boolean | null {
@@ -1248,7 +1266,7 @@ function storedDefinition(view: ViewElement): ScheduleDefinitionV2 {
 
 function openRows(model: ModelState, def: ScheduleDefinitionV2, viewId: string) {
   try {
-    return openSchedule(model, def, { viewId, revision: model.revision, registry: fieldProviderRegistry() });
+    return openScheduleWithFallback(model, def, { viewId, revision: model.revision });
   } catch (err) {
     if (err instanceof ScheduleDefinitionError) throw new ScriptRunError(`This schedule can't be built: ${err.problems.map((p) => p.message).join(" ")}`);
     throw err;
@@ -1415,6 +1433,7 @@ export interface ViewSettingsReport {
     readonly cutHeightMm: number | null;
     readonly viewBottomMm: number | null;
     readonly viewDepthMm: number | null;
+    readonly showFloorUnderlay: boolean;
     readonly effectiveLowMm: number | null;
     readonly effectiveHighMm: number | null;
     readonly autoTopDescription: string | null;
@@ -1674,7 +1693,7 @@ export const documents = {
     return view(ctx, "floor_plan", spec);
   },
   /** A reflected ceiling plan of one level; returns the view's id. */
-  ceilingView(ctx: ScriptContext, spec: PlanViewSpec): string {
+  ceilingView(ctx: ScriptContext, spec: CeilingViewSpec): string {
     return view(ctx, "ceiling_plan", spec);
   },
   /** A vertical building section cut across the model; its live section mark prints on overlapping plans. Returns the view's id. */
@@ -2013,6 +2032,7 @@ export const documents = {
         ...(changes.sortOrder !== undefined ? { sortOrder: changes.sortOrder } : {}),
         ...(changes.viewBottom !== undefined ? { viewBottomMm: changes.viewBottom === null ? null : mm(changes.viewBottom, "View bottom") } : {}),
         ...(changes.viewDepth !== undefined ? { viewDepthMm: mm(changes.viewDepth, "View depth") } : {}),
+        ...(changes.showFloorUnderlay !== undefined ? { showFloorUnderlay: changes.showFloorUnderlay } : {}),
         ...(changes.detailLevel !== undefined ? { detailLevel: changes.detailLevel } : {}),
         ...(changes.visualStyle !== undefined ? { visualStyle: changes.visualStyle } : {}),
         ...(changes.showLineCodes !== undefined ? { showLineCodes: changes.showLineCodes } : {}),
@@ -2133,6 +2153,7 @@ export const documents = {
           cutHeightMm: props.cutHeightMm ?? null,
           viewBottomMm: props.viewBottomMm ?? null,
           viewDepthMm: props.viewDepthMm ?? null,
+          showFloorUnderlay: props.showFloorUnderlay === true,
           effectiveLowMm: reach?.lowMm ?? null,
           effectiveHighMm: reach?.highMm ?? null,
           autoTopDescription: planAutoTopDescription(m, resolvedView),
@@ -2226,7 +2247,11 @@ export const documents = {
               ...(spec.itemize !== undefined ? { itemize: spec.itemize } : {}),
               ...(spec.graphics ? { graphics: spec.graphics } : {}),
             });
-            return spec.graphics ? { ...v1, display: { ...v1.display, graphics: spec.graphics } } : v1;
+            return {
+              ...v1,
+              ...(spec.graphics ? { display: { ...v1.display, graphics: spec.graphics } } : {}),
+              ...(spec.footerNotes && spec.footerNotes.length > 0 ? { footerNotes: [...spec.footerNotes] } : {}),
+            };
           })();
     if ("classes" in spec) onWorking(ctx, "documents.schedule", (model) => openRows(model, definition, viewId));
     ctx.edit({ type: "create_view", viewId, name: spec.name, viewType: "schedule", props: { scheduleV2: definition } });
@@ -2955,6 +2980,7 @@ export const documents = {
         id,
         name: entry.name,
         lines: [...entry.lines],
+        ...(entry.columns ? { columns: [...entry.columns] } : {}),
         textSizeMm: entry.textSizeMm,
         leader: entry.leader,
         box: entry.box,

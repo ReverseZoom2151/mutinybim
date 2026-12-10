@@ -359,7 +359,7 @@ export class InMemoryBranchHost {
       },
       branch: ref,
       head: () => sequencer.head(),
-      rebase: (who) =>
+      rebase: (who, resolutions) =>
         sequencer.serialize(async () => {
           const current = (await this.registry.get(modelId)) ?? ref;
           const allRows = await this.registry.rows(base);
@@ -369,12 +369,14 @@ export class InMemoryBranchHost {
           if (hasOpenChild) {
             throw new BranchRefusal("This branch has open child copies forked from it. Close or merge them before rebasing.");
           }
-          const mainHeadModel = await parent.store.head();
+          const [mainHeadModel, branchHeadModel] = await Promise.all([parent.store.head(), store.head()]);
           const computed = await computeBranchRebase({
             branch: current,
             mainHeadModel,
+            branchHeadModel,
             mainHistory: parentHistory,
             branchHistory: ownHistory,
+            ...(resolutions && resolutions.length > 0 ? { resolutions } : {}),
             actor: {
               id: who.actorId,
               name: who.actorId,
@@ -397,6 +399,7 @@ export class InMemoryBranchHost {
           const ownNext = computed.ownChangeset ? [computed.ownChangeset] : [];
           await store.replaceBranchState(computed.model, ownNext);
           this.ownLog.set(modelId, ownNext);
+          await this.lineageOptions.checkpoints?.clear?.(modelId);
           const updated = await this.registry.rebase(modelId, computed.baseRevision);
           this.changed("edit");
           return {
