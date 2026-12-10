@@ -3007,6 +3007,13 @@ export default defineScript({
     topics: ["mechanical", "hvac", "ventilation", "ashrae 62.1", "multi-zone", "ev", "vot", "outdoor air", "critical zone"],
   },
   {
+    name: "mechanical.heatPumpHeatingPoint",
+    summary: "Reads the exact saved heat pump type's authored water-to-water full-load heating table. Reports rated or interpolated capacity, COP and derived equipment electric input with the saved basis and bounding points. Does not guess a constant COP, extrapolate, or claim a seasonal or design load. See the heat-pump-rating-points example and chart mechanical.heat_pump_heating_points.",
+    signature: "heatPumpHeatingPoint(ctx: ScriptContext, spec: { partId: string; sourceEnteringTemperature: Measure; sourceLiquidFlow: Measure; loadLiquidFlow: Measure; loadLeavingTemperature: Measure })",
+    example: route(`    const rating = mechanical.heatPumpHeatingPoint(ctx, { partId: "hp-1", sourceEnteringTemperature: units.of("temperature", 5, "degC"), sourceLiquidFlow: units.of("flow_liquid", 0.7, "L/s"), loadLiquidFlow: units.of("flow_liquid", 0.9, "L/s"), loadLeavingTemperature: units.of("temperature", 35, "degC") });\n    ctx.report("Heat pump rated point", rating.ok ? rating.run : rating);`, '{ calc: ["mech.heat_pump_heating_point"], kinds: ["part", "part_type"] }'),
+    topics: ["mechanical", "heat pump", "capacity", "COP", "rating", "interpolation", "entering water temperature"],
+  },
+  {
     name: "mechanical.designDayLoads",
     summary: "Computes ASHRAE design-day cooling (sensible, latent, total Btu/h & tons), heating (Btu/h), and supply airflow (CFM) per space from #304 3D space boundaries and site design days; pass `{ apply: true }` to persist calculated `load_point` records (`basis: \"calc\"`) onto each space.",
     signature: "designDayLoads(ctx: ScriptContext, spec?: DesignDayLoadsSpec): DesignDayLoadsResult",

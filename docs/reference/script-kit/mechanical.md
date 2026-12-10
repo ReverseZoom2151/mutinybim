@@ -14,6 +14,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`mechanical.connectDiffusers`](#mechanicalconnectdiffusers): Connects supply diffusers and return/exhaust grilles into a duct trunk (`connect_into`), optionally setting per-terminal design `cfm` before connecting so airflow propagates upstream.
 - [`mechanical.psychrometrics`](#mechanicalpsychrometrics): Evaluates ASHRAE Fundamentals Ch. 1 moist-air properties and HVAC processes (`state`, `siteCondition`, `mix`, `coil`, `erv`) using the model's site barometric pressure by default, including cold-climate ice branch (`-100 °C` to `200 °C`) and multi-design-day DOAS/RTU lookups.
 - [`mechanical.ventilationMultiZone`](#mechanicalventilationmultizone): Computes ASHRAE 62.1-2019 §6.2.5 / Normative Appendix A (and IMC) multi-zone system ventilation efficiency `Ev`, critical zone, and required outdoor air intake `Vot = Vou / Ev` for a model unit or explicit zones, surfacing serving-unit capacity checks and schedule conflicts.
+- [`mechanical.heatPumpHeatingPoint`](#mechanicalheatpumpheatingpoint): Reads the exact saved heat pump type's authored water-to-water full-load heating table.
 - [`mechanical.designDayLoads`](#mechanicaldesigndayloads): Computes ASHRAE design-day cooling (sensible, latent, total Btu/h & tons), heating (Btu/h), and supply airflow (CFM) per space from #304 3D space boundaries and site design days; pass `{ apply: true }` to persist calculated `load_point` records (`basis: "calc"`) onto each space.
 - [`mechanical.envelopeSchedule`](#mechanicalenvelopeschedule): Extracts the EnergyPlus 26.1-synced ASHRAE 90.1 / 183 building envelope schedule (walls, roofs, slabs, windows, doors, U-factors, effective R-values, SHGC, EnergyPlus construction names, cardinal WWR, Climate Zone prescriptive checks) and per-space HVAC load assumptions (LPD, plug load density, occupancy, infiltration ACH, OA, setpoints, compiled epJSON digest).
 - [`mechanical.setSpaceThermalLoads`](#mechanicalsetspacethermalloads): Sets or clears per-space thermal internal-load parameters (`mechanical.lighting_w_per_m2`, `mechanical.plug_load_w_per_m2`, `mechanical.infiltration_ach`, cooling/heating setpoints) via typed `bim-units` measures so EnergyPlus 26.1, design-day loads, Sheet M-303, and the editable Space Thermal Loads Schedule stay synchronized.
@@ -232,6 +233,33 @@ export default defineScript({
   run(ctx) {
     const mz = mechanical.ventilationMultiZone(ctx, { systemLabel: "AHU-1", zones: [{ zoneId: "z1", name: "Office", voz: 200, primaryAirflow: 1000 }, { zoneId: "z2", name: "Conference", voz: 150, primaryAirflow: 300 }] });
     ctx.report("Multi-zone Ev/Vot", { ev: mz.ev, votCfm: mz.votCfm, critical: mz.criticalZoneName });
+  },
+});
+```
+
+</details>
+
+## mechanical.heatPumpHeatingPoint
+
+Reads the exact saved heat pump type's authored water-to-water full-load heating table. Reports rated or interpolated capacity, COP and derived equipment electric input with the saved basis and bounding points. Does not guess a constant COP, extrapolate, or claim a seasonal or design load. See the heat-pump-rating-points example and chart mechanical.heat_pump_heating_points.
+
+```ts
+heatPumpHeatingPoint(ctx: ScriptContext, spec: { partId: string; sourceEnteringTemperature: Measure; sourceLiquidFlow: Measure; loadLiquidFlow: Measure; loadLeavingTemperature: Measure })
+```
+
+Topics: mechanical, heat pump, capacity, COP, rating, interpolation, entering water temperature
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "route",
+  reads: { calc: ["mech.heat_pump_heating_point"], kinds: ["part", "part_type"] },
+  parameters: {},
+  run(ctx) {
+    const rating = mechanical.heatPumpHeatingPoint(ctx, { partId: "hp-1", sourceEnteringTemperature: units.of("temperature", 5, "degC"), sourceLiquidFlow: units.of("flow_liquid", 0.7, "L/s"), loadLiquidFlow: units.of("flow_liquid", 0.9, "L/s"), loadLeavingTemperature: units.of("temperature", 35, "degC") });
+    ctx.report("Heat pump rated point", rating.ok ? rating.run : rating);
   },
 });
 ```
