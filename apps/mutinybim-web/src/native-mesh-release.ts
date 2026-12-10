@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { buildFederationFrame, canonicalJson, exportFederationFrame, federationRegistrationSchema, isFederationDate,
-  payloadDigest, prepareFederationMilestone, utf8Bytes, type ModelState } from "@permitzip/bim-kernel";
+  payloadDigest, prepareFederationMilestone, projectModelForAudience, utf8Bytes, type ModelState } from "@permitzip/bim-kernel";
 import { z } from "zod";
 import { fixedNativeWallReference, nativeReferenceModelId } from "./native-reference";
 
@@ -25,7 +25,11 @@ export function prepareNativeMeshRelease(request: NativeMeshReleaseRequest, dest
   const entries = [{ id: "destination", pin: scope.destination, model: destination }, { id: "linked", pin: scope.linked, model: linked }];
   if (entries.some(({ pin, model }) => model.modelId !== pin.sourceModelId || model.revision !== pin.revision
     || pin.elementIds.some((id) => !Object.hasOwn(model.elements, id) || !fixedNativeWallReference(model.elements[id])))) return null;
-  const inputs = new Map(entries.map(({ id, model }) => [id, { model, bytes: utf8Bytes(canonicalJson(model)) }]));
+  const inputs = new Map(entries.map(({ id, model }) => {
+    // A downloaded artifact can leave the host even when its immediate recipient owns both copies.
+    const projected = projectModelForAudience(model);
+    return [id, { model: projected, bytes: utf8Bytes(canonicalJson(projected)) }];
+  }));
   const sources = entries.map(({ id, pin }) => ({ id, modelId: pin.sourceModelId, revision: pin.revision,
     discipline: id, contentSha256: payloadDigest(inputs.get(id)!.bytes).slice("sha256:".length),
     registration: id === "linked" ? scope.registration : { coordinateSetupId: scope.registration.coordinateSetupId,
