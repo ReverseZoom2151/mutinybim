@@ -42,6 +42,7 @@ import { openSupabaseStore } from "./db-supabase";
 import { createThermalWorkerFetch } from "./thermal-fetch";
 import { esc, formatWhen, setWaitingApprovals, type Flash } from "./ui";
 import { DEFAULT_STARTER, ModelStore, isStarterKind, previewOfStarter, summarize } from "./models";
+import { nativeReferenceDigest, nativeReferenceRequest } from "./native-reference";
 import { ModelCreator } from "./model-creation";
 import { createModelFileStore } from "./model-file-store";
 import { downloadName } from "./model-files";
@@ -1752,6 +1753,33 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
         return json(res, 404, { error: "No such branch on this model." });
       }
       return json(res, 200, { projectNumber: "", references: [], authority: branch ? { url: syncUrl, modelId: `${model.id}~${branch}`, mainModelId: model.id, branchId: branch } : { url: syncUrl, modelId: model.id } });
+    }
+
+    if (pathname === "/api/hosted/native-reference" && method === "POST") {
+      if (!user) return json(res, 401, { error: "You are signed out. Log in again." });
+      const invalid = () => json(res, 400, { error: "Supply exact source and destination models, a saved version and selected wall IDs." });
+      const unavailable = () => json(res, 404, { state: "unavailable" });
+      const raw = await readBody(req);
+      let body: unknown;
+      try { body = JSON.parse(raw); } catch { return invalid(); }
+      const parsed = nativeReferenceRequest.safeParse(body);
+      if (!parsed.success) return invalid();
+      const request = parsed.data;
+      const admit = async (target: string) => {
+        const baseId = parseBranchModelId(target)?.baseModelId ?? target;
+        const found = await db.accessTo(user.id, baseId);
+        return found && await models.copyAdmission(baseId, target, user.id, found.access !== "view").catch(() => null);
+      };
+      if (!await admit(request.destinationModelId) || !await admit(request.sourceModelId)) return unavailable();
+      const reference = await models.savedNativeReference(request).catch(() => null);
+      if (!reference || !await admit(request.destinationModelId) || !await admit(request.sourceModelId)) return unavailable();
+      const digest = nativeReferenceDigest(request, reference.walls);
+      if (request.expectedDigest !== undefined && request.expectedDigest !== digest) return json(res, 409, { state: "reference_changed" });
+      return json(res, 200, {
+        state: reference.headRevision === request.revision ? "pinned_current" : "newer_saved_head",
+        destinationModelId: request.destinationModelId, sourceModelId: request.sourceModelId, versionId: request.versionId,
+        revision: request.revision, sourceHeadRevision: reference.headRevision, digest, walls: reference.walls,
+      });
     }
 
     // Authenticated thermal simulation, ASHRAE 90.1/183 envelope summary, and EnergyPlus 26.1 epJSON export.
