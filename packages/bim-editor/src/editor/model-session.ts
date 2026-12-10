@@ -1426,7 +1426,13 @@ export class ModelSession {
       }
     }
     this.setGroup(null)
-    const rawPick = await this.viewer.pick(clientX, clientY)
+    const locksAtPick = getSelectionLocks()
+    const viewAtPick = this.view ?? undefined
+    const rawPick = await this.viewer.pick(clientX, clientY, {
+      acceptNative: (id) => isSelectableUnderLocks(viewAtPick?.elements[id], locksAtPick, viewAtPick),
+      includeReferences: locksAtPick.links,
+    })
+    // A reference ray may resolve later. Recheck current controls before committing its selection.
     const selLocks = getSelectionLocks()
     const pick =
       rawPick === null

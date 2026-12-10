@@ -166,6 +166,49 @@ describe("the viewer applies the tone to the linked model", () => {
     expect(model.object.visible).toBe(true);
   });
 
+  it("applies exclusions before comparing native, linked and marker hits", async () => {
+    const { model } = fakeModel();
+    const raycast = jest.spyOn(model, "raycast");
+    const viewer = viewerWith({ arch: model });
+    const native = { source: "native", elementId: "duct-1", point: new THREE.Vector3(), distance: 5 } as const;
+    const marker = { source: "marker", markerId: "symbol", referenceId: "arch", point: new THREE.Vector3() } as const;
+    Object.assign(viewer, {
+      pickNative: (_x: number, _y: number, accept?: (id: string) => boolean) => !accept || accept(native.elementId) ? native : null,
+      pickMarker: () => ({ pick: marker, distance: 1 }),
+    });
+    expect(await viewer.pick(10, 10, { includeReferences: false })).toMatchObject({ source: "native", elementId: "duct-1" });
+    expect(raycast).not.toHaveBeenCalled();
+    Object.assign(viewer, { pickMarker: () => null });
+    await viewer.setReferenceTone("arch", tone3d("halftone"));
+    const reference = await viewer.pick(10, 10, { acceptNative: () => false });
+    expect(reference).toMatchObject({ source: "reference", referenceId: "arch", localId: 7 });
+    expect(reference).not.toHaveProperty("elementId");
+    expect(await viewer.pick(10, 10, { acceptNative: () => false, includeReferences: false })).toBeNull();
+  });
+
+  it("a click keeps native on an exact tie and picks the same linked source in either load order", async () => {
+    const a = fakeModel().model;
+    const b = fakeModel().model;
+    const point = new THREE.Vector3();
+    a.raycast = b.raycast = async () => ({ localId: 7, distance: 5, point });
+    for (const links of [{ second: b, first: a }, { first: a, second: b }]) {
+      const viewer = viewerWith(links);
+      expect(await viewer.pick(10, 10)).toMatchObject({ source: "native", elementId: "duct-1" });
+      Object.assign(viewer, { pickNative: () => null });
+      expect(await viewer.pick(10, 10)).toEqual({ source: "reference", referenceId: "first", localId: 7, point });
+    }
+  });
+
+  it("a native exact plan click uses the same tied order as Tab", () => {
+    const viewer = Object.create(ModelViewer3D.prototype) as { pickNativeExact(x: number, y: number): unknown };
+    Object.assign(viewer, { mode: "plan", nativeHits: () => [
+      { pick: { elementId: "wall-z", distance: 1 }, seeThrough: false },
+      { pick: { elementId: "wall-a", distance: 1 }, seeThrough: false },
+      { pick: { elementId: "wall-0", distance: 2 }, seeThrough: false },
+    ] });
+    expect(viewer.pickNativeExact(10, 10)).toMatchObject({ solid: { elementId: "wall-a" } });
+  });
+
   it("our duct behind a halftone wall is the pick; in normal display the nearer wall wins", async () => {
     const { model } = fakeModel();
     const viewer = viewerWith({ arch: model });
