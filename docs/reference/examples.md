@@ -1679,15 +1679,17 @@ export default defineScript({
     });
 
     // Equipment center label inside clean cabinet interior
-    drafting.note(ctx, {
+    const equipmentLabel = drafting.note(ctx, {
       view: rtuDetail,
       at: pt(8, 37.5),
       width: inch(2.9),
       textHeight: inch(0.1),
       align: "center",
       bold: true,
-      text: "CARRIER 50FEQ HEAT PUMP RTU\nRTU-1 (3T) / RTU-2 (7.5T) / RTU-3 (4T)",
+      text: "CARRIER 50FEQ HEAT PUMP RTU\nRTU-1 (3T) / RTU-2 ([CAPACITY]) / RTU-3 (4T)",
     });
+    // Patch the long formatted note without passing its text as the fingerprint.
+    drafting.editNote(ctx, { note: equipmentLabel, replace: [{ old: "[CAPACITY]", new: "7.5T" }] });
 
     // Supply & Return vertical drop ducts connecting RTU curb openings straight down into concentric transition box (y = -40)
     // (Left: Supply duct x = 10..24; Right: Return duct x = 40..54 — lined internally with 1" NFPA 90A acoustic liner)

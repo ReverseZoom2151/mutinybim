@@ -73,7 +73,9 @@ export const textNoteCommandSchemas = [
     type: z.literal("edit_text_note"),
     itemId: id,
     /** `noteContentFingerprint` of the note when editing started; refused if its words changed since. */
-    expectedContent: z.string().min(1).max(64),
+    expectedContent: z.string().min(1).max(64, {
+      error: "Send the note's fingerprint, not its text. Use noteContentFingerprint (16 hex characters), or drafting.editNote in a script.",
+    }),
     /** Full replacement paragraphs (mutually exclusive with patch fields). */
     paragraphs: noteParagraphsSchema.optional(),
     /** Targeted find-and-replace ops preserving run styles (bold, italic, size, list levels). */
