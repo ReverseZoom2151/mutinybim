@@ -20,6 +20,7 @@ import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { DEFAULT_SETTINGS } from "@permitzip/bim-kernel";
 import { checkScriptOutput, resolveValues, runScript, sliceModel } from "@permitzip/bim-script";
 import { serverProtocol } from "../../../../packages/bim-sync/src/protocol-version.ts";
+import { rewriteLine, TypeOwners } from "./type-owners.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const [outDir, ...given] = process.argv.slice(2);
@@ -44,6 +45,8 @@ async function load(source: string): Promise<any> {
 const FEATURES = serverProtocol().features;
 let model: any = { modelId: "station9", revision: 0, elements: {}, connections: [], settings: DEFAULT_SETTINGS };
 const log: any[] = [];
+// Which step made each part type; a different step that saves or deletes it is named in the report (idea 238).
+const owners = new TypeOwners();
 const t0 = performance.now();
 
 for (const [pass, file] of [...steps.map((f) => [1, f] as const), ...steps.map((f) => [2, f] as const)]) {
@@ -68,9 +71,10 @@ for (const [pass, file] of [...steps.map((f) => [1, f] as const), ...steps.map((
     console.log(`[pass 2] ${basename(file)}: REFUSED on its own output`);
     continue;
   }
+  const rewrites = owners.observe(basename(file), pass, model.elements, after.elements);
   model = after;
   const edits = output.steps ?? 0;
-  log.push({ pass, step: basename(file), edits });
+  log.push({ pass, step: basename(file), edits, ...(rewrites.length ? { rewroteTypes: rewrites.map((r) => ({ typeId: r.typeId, owner: r.owner, change: r.change })) } : {}) });
   console.log(`${pass === 2 ? "[pass 2] " : ""}${basename(file)}: ${edits} edits, ${Object.keys(model.elements).length} elements`);
 }
 
@@ -173,6 +177,11 @@ const rows: [string, boolean, string][] = want
   : [["matches export", tally.unexplained === 0 && tally.notBuilt === 0, exportDetail]];
 console.log(`\nStation 9 heavy tier, chain rebuild (${steps.length} steps, ${Math.round(performance.now() - t0)} ms)\n`);
 for (const [name, ok, detail] of rows) console.log(`  ${ok ? "PASS" : "FAIL"}  ${name.padEnd(18)} ${detail}`);
+console.log("");
+// Not a pass/fail check: a step may mean to change another step's type. The report makes the change visible.
+console.log(`  part types saved or deleted by a step other than the one that made them: ${owners.rewrites.length}`);
+for (const r of owners.rewrites.slice(0, 20)) console.log(`    ${rewriteLine(r)}`);
+if (owners.rewrites.length > 20) console.log(`    ... and ${owners.rewrites.length - 20} more (chain-steps.json lists them all)`);
 console.log("");
 for (const u of unexplained.slice(0, 20)) console.log(`  unexplained: ${u}`);
 if (unexplained.length > 20) console.log(`  ... and ${unexplained.length - 20} more`);
