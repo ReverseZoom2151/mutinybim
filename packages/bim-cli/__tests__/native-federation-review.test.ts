@@ -68,7 +68,7 @@ function fixture() {
   }
   const compare = (...args: string[]) => invoke("compare", "old.json", "new.json",
     "--retained-first", "a1.json", "--retained-second", "s1.json", "--current-first", "a2.json", "--current-second", "s2.json", ...args);
-  return { disk, a1, a2, s1, s2, base, later, compare, prepare };
+  return { disk, a1, a2, s1, s2, base, later, compare, prepare, invoke };
 }
 
 it("reopens both exact historical disciplines, keeps dated plan and observation separate, and exports native 3D without overwriting", async () => {
@@ -119,4 +119,48 @@ it("rejects detached history, stale carried review, unavailable sources and mism
   f.disk.set("s1.json", f.s2);
   expect((await f.compare("--mode", "observed", "--frame", "current", "--out", "wrong.glb")).err).toContain("do not match its saved source digest");
   expect(f.disk.has("wrong.glb")).toBe(false);
+});
+
+it("takes the exact pose and coverage confirmation separately and never overwrites field receipts or inputs", async () => {
+  const f = fixture();
+  const xyz = encode("0 0 0\n1 0 0\n0 2 0\n0 0 3\n0.5 0.25 0.75\n");
+  const artifact = { id: "survey", revision: "v1", sha256: sha256HexOf(xyz) };
+  const date = "2027-01-13";
+  const saved = await f.prepare({ ...f.base, observations: [
+    { memberId: "struct-wall", date, state: "in-progress", evidenceRef: "sha256:" + artifact.sha256 },
+  ] }, "field.json");
+  expect(saved.code).toBe(0);
+  const plan = { id: "coverage", frameId: f.base.frameId, coordinateSetupId: "control-1", memberId: "struct-wall", observedOn: date, artifact,
+    registration: { kind: "scan", format: "xyz", sourceUnit: "m", maximumResidual: { value: 5, unit: "mm" },
+      controls: [
+        { id: "a", vertexIndex: 0, source: [0, 0, 0], modelMm: [100, 200, 300] },
+        { id: "b", vertexIndex: 1, source: [1, 0, 0], modelMm: [100, 1200, 300] },
+        { id: "c", vertexIndex: 2, source: [0, 2, 0], modelMm: [-1900, 200, 300] },
+        { id: "d", vertexIndex: 3, source: [0, 0, 3], modelMm: [100, 200, 3300] },
+      ] } };
+  f.disk.set("pose.json", encode(JSON.stringify(plan)));
+  f.disk.set("scan.xyz", xyz);
+  const args = ["coverage", "field.json", "--registration", "pose.json"];
+  const pose = await f.invoke(...args);
+  expect(JSON.parse(pose.out)).toMatchObject({ status: "pose_previewed", originalBytesVerified: false });
+  expect((await f.invoke(...args, "--out", "premature.json")).err).toContain("Review coverage before");
+  expect(f.disk.has("premature.json")).toBe(false);
+  const scope = { expectedPoseSha256: JSON.parse(pose.out).candidate.sha256, targets: [
+    { id: "matched", state: "scan_point", vertexIndex: 4, expectedMm: [-150, 700, 1050] },
+    { id: "covered", state: "obscured" },
+  ] };
+  f.disk.set("targets.json", encode(JSON.stringify(scope)));
+  const checked = [...args, "--coverage", "targets.json", "--model", "s1.json", "--artifact", "scan.xyz"];
+  const preview = (await f.invoke(...checked)).out;
+  expect(JSON.parse(preview)).toMatchObject({ status: "coverage_previewed", preview: { counts: { matched: 1, obscured: 1 } } });
+  const sha256 = JSON.parse(preview).preview.sha256;
+  const approve = ["--confirm", sha256, "--review", "scope-checked", "--out", "retained.json"];
+  const savedReceipt = await f.invoke(...checked, ...approve);
+  expect(JSON.parse(savedReceipt.out)).toMatchObject({ status: "coverage_retained", receipt: { reviewRef: "scope-checked" } });
+  const bytes = f.disk.get("retained.json");
+  expect((await f.invoke(...checked, ...approve)).err).toContain("already exists");
+  expect(f.disk.get("retained.json")).toEqual(bytes);
+  expect(f.disk.get("s1.json")).toEqual(f.s1);
+  expect(f.disk.get("scan.xyz")).toEqual(xyz);
+  expect(f.disk.get("field.json")).toEqual(encode(saved.out));
 });

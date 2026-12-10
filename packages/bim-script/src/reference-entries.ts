@@ -2370,6 +2370,13 @@ export default defineScript({
     topics: ["refresh symbols", "upgrade part types", "built-in symbols", "annotative symbols", "stale symbols", "refreshBuiltins"],
   },
   {
+    name: "checks.fieldCoveragePose",
+    summary: "Review capture pose and controls on a named native member at its saved milestone revision. Does not verify original files or claim locations. Use the local federation coverage command for exact-byte coverage and a separate reviewed receipt.",
+    signature: "fieldCoveragePose(ctx: ScriptContext, input: { readonly milestone: unknown; readonly plan: unknown; readonly targets?: unknown }): { readonly stage: 'pose_only'; readonly candidate: object; readonly captureBytesVerified: false; readonly nativeFileBytesVerified: false; readonly note: string }",
+    example: KIT_EXAMPLE_SOURCES["field-capture-coverage"]!,
+    topics: ["field coverage", "scan", "photo", "pose", "obscured", "federation"],
+  },
+  {
     name: "checks.clashes",
     summary: "Configurable coordination & clash check on the model as the script has it so far: filter by clash types (hard, self, soft, clearance, dedicated_space, ceiling, placement, connectors, junctions), minSeverity, level, ids, tolerances and maxFindings. The junctions filter reports missing named roofs, missing wall-base targets, uncovered wall-top spans in roof plan, and differences between the modelled wall edge and its intended height at a named roof or slab. The height checks use the saved offset and the named element's authored footprint. Slab checks cover native horizontal slabs at their standard level placement, account for authored holes, and treat slabs hosting a registered slab-cutting kind as unmeasurable.",
     signature:

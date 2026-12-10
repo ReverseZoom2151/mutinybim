@@ -6,12 +6,51 @@ Checks a script runs on its own output before a person sees it.
 
 Every example below is a complete script that passes the kit's checks; the kit's tests run each one.
 
+- [`checks.fieldCoveragePose`](#checksfieldcoveragepose): Review capture pose and controls on a named native member at its saved milestone revision.
 - [`checks.clashes`](#checksclashes): Configurable coordination & clash check on the model as the script has it so far: filter by clash types (hard, self, soft, clearance, dedicated_space, ceiling, placement, connectors, junctions), minSeverity, level, ids, tolerances and maxFindings.
 - [`checks.clashReport`](#checksclashreport): Structured clash and clearance report with severity/rule totals and configurable verbosity (detail: 'summary' | 'compact' | 'full').
 - [`checks.mergeBranches`](#checksmergebranches): Field-level 3-way merge of two branch snapshots against a common base: auto-merges disjoint field edits on the same element, reports structured per-field conflicts (base / ours / theirs), and accepts explicit `resolutions` (`ours` | `theirs` | `custom`) so agents can inspect and resolve merge conflicts deterministically.
 - [`checks.rebaseCommands`](#checksrebasecommands): Replay a command batch authored against an earlier `base` snapshot onto the live model head (or an explicit `head` snapshot): auto-refreshes targeted text-note fingerprints, preserves `originalDiff` even on conflict, and returns structured `conflicts` + `blockingDeterminationIds` (resolvable via `overrideDeterminationIds`).
 - [`checks.historyGraph`](#checkshistorygraph): Build a deterministic Git-style branch, commit and saved-version DAG (`lanes`, `nodes`, `edges` including fork and full/partial merge curves, ahead/behind counts) from Main and branch commits.
 - [`checks.collapseHistoryRows`](#checkscollapsehistoryrows): Collapse consecutive repetitive micro-commits on the same lane and actor into expandable groups while preserving branch tips, tags, fork points, and merge endpoints.
+
+## checks.fieldCoveragePose
+
+Review capture pose and controls on a named native member at its saved milestone revision. Does not verify original files or claim locations. Use the local federation coverage command for exact-byte coverage and a separate reviewed receipt.
+
+```ts
+fieldCoveragePose(ctx: ScriptContext, input: { readonly milestone: unknown; readonly plan: unknown; readonly targets?: unknown }): { readonly stage: 'pose_only'; readonly candidate: object; readonly captureBytesVerified: false; readonly nativeFileBytesVerified: false; readonly note: string }
+```
+
+Topics: field coverage, scan, photo, pose, obscured, federation
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+import { checks, defineScript } from "@permitzip/bim-script";
+
+// Paste synthetic milestone and pose JSON as quoted script literals, not tool text parameters.
+const milestoneJson = "";
+const registrationJson = "";
+
+export default defineScript({
+  kind: "layout",
+  reads: { ids: ["w-l1-s-west"] },
+  parameters: {},
+  run(ctx) {
+    ctx.label("Review the pose without implying a field observation");
+    if (!milestoneJson || !registrationJson) {
+      ctx.report("Field coverage", "Open the saved native member and supply its milestone and registration. Capture bytes are only checked in the local coverage command.");
+      return;
+    }
+    const result = checks.fieldCoveragePose(ctx, { milestone: JSON.parse(milestoneJson), plan: JSON.parse(registrationJson) });
+    ctx.report("Saved pose only", result);
+  },
+});
+```
+
+</details>
 
 ## checks.clashes
 

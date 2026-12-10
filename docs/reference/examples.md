@@ -4,6 +4,36 @@
 
 Copy and adapt a script to build, export or check a model.
 
+## Check a saved field capture pose without claiming a location
+
+On synthetic Showcase sheet G-909, review the named native member and exact dated capture pose before opening original files in the local coverage command.
+
+Run it: `npm run example -- field-capture-coverage --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/field-capture-coverage.ts`](../../packages/bim-script/examples/field-capture-coverage.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+import { checks, defineScript } from "@permitzip/bim-script";
+
+// Paste synthetic milestone and pose JSON as quoted script literals, not tool text parameters.
+const milestoneJson = "";
+const registrationJson = "";
+
+export default defineScript({
+  kind: "layout",
+  reads: { ids: ["w-l1-s-west"] },
+  parameters: {},
+  run(ctx) {
+    ctx.label("Review the pose without implying a field observation");
+    if (!milestoneJson || !registrationJson) {
+      ctx.report("Field coverage", "Open the saved native member and supply its milestone and registration. Capture bytes are only checked in the local coverage command.");
+      return;
+    }
+    const result = checks.fieldCoveragePose(ctx, { milestone: JSON.parse(milestoneJson), plan: JSON.parse(registrationJson) });
+    ctx.report("Saved pose only", result);
+  },
+});
+```
+
 ## Inverse trig part formulas
 
 Two formula-driven angle markers share y = 1 and the same asin/acos inputs; x = 1 and x = -1 show the two atan2 quadrants. Their schedule reads evaluated atan2, asin, acos and atan parameters.
