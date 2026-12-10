@@ -4,6 +4,37 @@
 
 Copy and adapt a script to build, export or check a model.
 
+## Check the Showcase parcel against its pinned boundary
+
+Reads one pinned WKT boundary, applies the saved site grid and compares it with the native Parcel B-1 zone on C-100 without writing a model edit.
+
+Run it: `npm run example -- showcase-cadastral-parcel --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/showcase-cadastral-parcel.ts`](../../packages/bim-script/examples/showcase-cadastral-parcel.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/** Read-only review of the synthetic site boundary shown on Showcase sheet C-100. */
+import { civil, defineScript, units } from "@permitzip/bim-script";
+
+// Synthetic projected coordinates from the C-100 parcel, pinned independently
+// of the model. The site uses EPSG:2283 and a 0.99995 combined grid factor.
+// npm run example -- showcase-cadastral-parcel --showcase
+const TEXT = "POLYGON ((-43.997055871 -35.998784137, 255.987344159 -35.998784137, 255.987344159 103.993935877, -43.997055871 103.993935877, -43.997055871 -35.998784137))";
+const DIGEST = "sha512:3f7419aad74cf564d1fdcbe06b9a4f04f7f1a52ec532319129b971cfb41ee9366d2a256e9c8516bf48616ae1c54a34f7c3269b3d00eb31085ae2cd878c465c8e";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  async run(ctx) {
+    const review = await civil.reviewCadastralParcel(ctx, {
+      text: TEXT, fileName: "showcase-parcel-b1.wkt", digest: DIGEST,
+      crsCode: "EPSG:2283", compareZoneId: "civil-parcel-1", tolerance: units.mm(10),
+    });
+    ctx.report("C-100 parcel review", review);
+  },
+});
+```
+
 ## Inverse trig part formulas
 
 Two formula-driven angle markers share y = 1 and the same asin/acos inputs; x = 1 and x = -1 show the two atan2 quadrants. Their schedule reads evaluated atan2, asin, acos and atan parameters.
@@ -3616,6 +3647,56 @@ export default defineScript({
       ctx.note({ publicNote: "Demonstrated the wall-base clearance check on a raised slab and corrected the wall head while preserving the designed offset." });
     }
     ctx.label("Check and correct a wall-to-slab junction");
+  },
+});
+```
+
+## Cadastral parcel through the site frame
+
+A synthetic project base point and NAD83 State Plane (US survey feet) CRS, then one pinned WKT parcel checked against its SHA-512, placed through the site frame, measured, and proposed as one civil.parcel zone.
+
+Run it: `npm run example -- cadastral-parcel`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/cadastral-parcel.ts`](../../packages/bim-script/examples/cadastral-parcel.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Review one pinned cadastral parcel through the saved site frame. The script
+ * sets a synthetic project base point and projected CRS (NAD83 State Plane,
+ * US survey feet) when the model has none, then reads a 100 ft by 60 ft parcel given as WKT in that
+ * CRS. The text is checked against its recorded SHA-512 first; nothing is
+ * reprojected or fetched. The review reports area, perimeter and the parcel's
+ * plan vertices, and proposes keeping it as one civil.parcel zone: an ordinary
+ * edit that lands only when the person applies the run.
+ * npm run example -- cadastral-parcel
+ */
+import { building, civil, defineScript, units } from "@permitzip/bim-script";
+
+/** US survey feet in millimetres. */
+const FTUS = 1_200_000 / 3937;
+const PARCEL = "POLYGON ((1500010 2000020, 1500110 2000020, 1500110 2000080, 1500010 2000080, 1500010 2000020))";
+/** Recorded when the parcel file was received; a changed file is refused. */
+const PARCEL_DIGEST = "sha512:ff7c01540dbc4c68afd0d5dde967fe29f00e9b91d5ab32246cc073fe26306eebf8f252958ba8672b62d0c9f48c03f1f1f2054aea66c86419fc80e6a5e42cf2ab";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  async run(ctx) {
+    const level = building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+    // A model that already has its base point or CRS keeps them; the parcel must be in the site's CRS.
+    const site = ctx.model.ofKind("site")[0] as { basePointShared?: { eastWest: number; northSouth: number }; crs?: { crsCode?: string } } | undefined;
+    if (!site?.basePointShared || (site.basePointShared.eastWest === 0 && site.basePointShared.northSouth === 0)) {
+      ctx.edit({ type: "set_project_origin", mode: "relocate_project", shared: { eastWest: 1_500_000 * FTUS, northSouth: 2_000_000 * FTUS, elevation: 0 } });
+    }
+    if (!site?.crs?.crsCode) building.setSiteCrs(ctx, { crsCode: "EPSG:2283", horizontalDatum: "NAD83", verticalDatum: "NAVD88", linearUnit: "ftUS" });
+    const review = await civil.reviewCadastralParcel(ctx, {
+      text: PARCEL, fileName: "SYN-0001.wkt", digest: PARCEL_DIGEST, crsCode: "EPSG:2283", keepOnLevel: level,
+    });
+    ctx.report("Cadastral parcel", {
+      vertices: review.vertices, areaM2: review.areaM2, perimeterM: review.perimeterM,
+      planVerticesMm: review.model, proposedZone: review.promotion.command?.zoneId ?? null, note: review.promotion.note,
+    });
+    ctx.label(`Parcel SYN-0001: ${review.areaM2} m², proposed as a parcel zone`);
   },
 });
 ```

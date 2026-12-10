@@ -3029,6 +3029,15 @@ export default defineScript({
   },
   // ---- Civil site engineering, grading authoring, and FHWA HEC-22 storm hydraulics ----
   {
+    name: "civil.reviewCadastralParcel",
+    summary: "Review one pinned cadastral parcel (one GeoJSON or WKT polygon in the saved site's projected CRS) through the site's shared-coordinate frame: checks the text against its recorded sha512/sha384/sha256 digest, refuses a different or undeclared CRS and uses the saved grid origin, north, unit and scale (no reprojection). Reports area, perimeter, plan vertices and the distance to an outlined native zone. With keepOnLevel it proposes one civil.parcel create_zone that lands only when the run is applied. Async: await it.",
+    signature: "reviewCadastralParcel(ctx: ScriptContext, spec: CivilCadastralParcelSpec): Promise<CadastralReview>",
+    example: layout(`    const level = building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+    building.setSiteCrs(ctx, { crsCode: "EPSG:2283", horizontalDatum: "NAD83", verticalDatum: "NAVD88", linearUnit: "ftUS" });
+    const text = "POLYGON ((1500010 2000020, 1500110 2000020, 1500110 2000080, 1500010 2000080, 1500010 2000020))";\n    const review = await civil.reviewCadastralParcel(ctx, { text, fileName: "SYN-0001.wkt", digest: "sha256:2df890044ddd52796c14b0334b58734f72fef906a7046efd15f6bb8c453881dd", crsCode: "EPSG:2283", keepOnLevel: level });\n    ctx.report("Parcel", { areaM2: review.areaM2, perimeterM: review.perimeterM, zone: review.promotion.command?.zoneId });`, "{ all: true }").replace("  run(ctx) {", "  async run(ctx) {"),
+    topics: ["cadastral", "parcel", "site", "crs", "survey", "shared coordinates", "geojson", "wkt", "pinned digest", "property line"],
+  },
+  {
     name: "civil.importLandXml",
     summary: "Imports LandXML 1.2 TIN surfaces into the model as `civil.grading_surface` elements (`civil.import_landxml_surfaces`).",
     signature: "importLandXml(ctx: ScriptContext, spec: CivilImportLandXmlSpec): void",

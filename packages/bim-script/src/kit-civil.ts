@@ -4,6 +4,8 @@ import { measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { documents } from "./kit-documents";
 import { levelOf } from "./levels";
+import { CadastralRefusal, reviewCadastralFootprint, type CadastralReview } from "./cadastral-reference";
+import { onCompleteWorking } from "./working";
 
 /**
  * `civil`: site engineering, grading authoring, earthwork, hydrology,
@@ -404,7 +406,57 @@ export interface CivilExportLandXmlSpec {
   readonly projectName?: string;
 }
 
+/** One pinned cadastral parcel file to review through the saved site frame (`civil.reviewCadastralParcel`). */
+export interface CivilCadastralParcelSpec {
+  /** The parcel file's exact text: one GeoJSON Polygon (with a crs member) or one WKT POLYGON, one ring, no holes. */
+  readonly text: string;
+  /** Its file name; the ending says the format (`.geojson`, `.json` or `.wkt`). */
+  readonly fileName: string;
+  /** The content digest recorded for the file: `sha512:`, `sha384:` or `sha256:` and lowercase hex. */
+  readonly digest: string;
+  /** The file's projected CRS as an EPSG code; it must be the saved site's CRS (no reprojection). */
+  readonly crsCode: string;
+  /** An outlined zone to measure the parcel against. */
+  readonly compareZoneId?: string;
+  /** How far apart the outlines may be and still agree (default 10 mm). */
+  readonly tolerance?: Measure | number;
+  /** Propose keeping the parcel as a `civil.parcel` zone on this level: an ordinary edit the person approves. Absent: nothing is proposed. */
+  readonly keepOnLevel?: string;
+}
+
 export const civil = {
+  /**
+   * Places one pinned parcel footprint (GeoJSON or WKT in the saved site's
+   * projected CRS) through the site's shared-coordinate frame, after checking
+   * the file's text against its recorded digest. Reports area, perimeter and
+   * model-plan vertices, and how far it lies from a native zone. Writes
+   * nothing unless `keepOnLevel` is given: then it proposes one `create_zone`
+   * that lands only when the person applies the run.
+   */
+  async reviewCadastralParcel(ctx: ScriptContext, spec: CivilCadastralParcelSpec): Promise<CadastralReview> {
+    if (!spec || typeof spec.text !== "string" || typeof spec.fileName !== "string" || typeof spec.digest !== "string" || typeof spec.crsCode !== "string") {
+      throw new ScriptRunError("civil.reviewCadastralParcel needs { text, fileName, digest, crsCode }: the parcel file's text, its name, its recorded digest and its EPSG code.");
+    }
+    const levelId = spec.keepOnLevel !== undefined ? levelOf(ctx, spec.keepOnLevel) : undefined;
+    const model = onCompleteWorking(ctx, "civil.reviewCadastralParcel", (m) => m);
+    let review: CadastralReview;
+    try {
+      review = await reviewCadastralFootprint(model, spec.text, {
+        digest: spec.digest, crsCode: spec.crsCode, fileName: spec.fileName,
+        ...(spec.compareZoneId !== undefined ? { compareZoneId: spec.compareZoneId } : {}),
+        ...(spec.tolerance !== undefined ? { toleranceMm: lengthMm(spec.tolerance, "The cadastral tolerance") } : {}),
+        ...(levelId !== undefined ? { levelId } : {}),
+      });
+    } catch (error) {
+      if (error instanceof CadastralRefusal) throw new ScriptRunError(error.message);
+      throw error;
+    }
+    const command = review.promotion.command;
+    if (!command) return review;
+    ctx.edit(command);
+    return { ...review, promotion: { ...review.promotion, note: "Proposed as one create_zone in this run. Nothing is saved until the person applies it." } };
+  },
+
   /** Imports LandXML 1.2 TIN surfaces into the model as `civil.grading_surface` elements. */
   importLandXml(ctx: ScriptContext, spec: CivilImportLandXmlSpec): void {
     const levelId = spec.level !== undefined ? levelOf(ctx, spec.level) : undefined;
