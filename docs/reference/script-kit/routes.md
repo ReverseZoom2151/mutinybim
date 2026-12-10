@@ -654,7 +654,7 @@ export default defineScript({
 
 ## routes.legalAngles
 
-Returns the legal plan headings and discrete elbow turn angles (`allowsAnyAngle`, `turnAnglesDeg`, `planStepsDeg`, `headingsDeg`, `maxTurnDeg`) for any pipe, duct, or conduit run.
+Returns the legal plan headings and discrete elbow turn angles (`allowsAnyAngle`, `turnAnglesDeg`, `planStepsDeg`, `headingsDeg`, `maxTurnDeg`) for any pipe, duct, or conduit run. A level pipe leg drawn off those headings can get a suggested plan offset, with an available elbow and approximate segment lengths. Check the revised whole route before applying.
 
 ```ts
 legalAngles(spec: RunAngleConstraintsInput): LegalRunAngles
