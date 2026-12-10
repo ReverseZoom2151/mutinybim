@@ -412,6 +412,7 @@ test("the copier carries file rows to Postgres with the maker's remapped account
   const sqlitePath = path.join(dataDir, "accounts.sqlite");
   const sqlite = openDb(sqlitePath);
   await sqlite.createUser({ id: "local-ada", email: "ada@example.com", displayName: "Ada", passwordHash: null });
+  await sqlite.confirmEmail("local-ada", "ada@example.com");
   await sqlite.createModel({ id: "mdl-1", ownerId: "local-ada", name: "Studio" });
   await sqlite.files.record({ modelId: "mdl-1", createdBy: "local-ada", kind: "printed_set", name: "Printed set", contentType: "application/pdf", sizeBytes: 9, sha256: "abc",
     revision: 1, createdAt: "2026-11-30T10:00:00.000Z", storageKey: "local-ada/sets/x.pdf" });
@@ -419,7 +420,7 @@ test("the copier carries file rows to Postgres with the maker's remapped account
   const posted: { path: string; body: unknown }[] = [];
   const fetchImpl: Fetch = async (input, init) => {
     const url = new URL(String(input));
-    if (url.pathname === "/rest/v1/users" && (init?.method ?? "GET") === "GET") return Response.json([{ id: "pg-ada", email: "ada@example.com", password_hash: null }]);
+    if (url.pathname === "/rest/v1/users" && (init?.method ?? "GET") === "GET") return Response.json([{ id: "pg-ada", email: "ada@example.com", password_hash: null, email_confirmed_at: "2026-11-01T00:00:00.000Z" }]);
     posted.push({ path: url.pathname, body: init?.body ? JSON.parse(String(init.body)) : null });
     return new Response(null, { status: 204 });
   };
@@ -450,6 +451,32 @@ test("a download's name, a size and a kind read plainly", () => {
   expect(downloadName("Sample Warehouse", { name: "RTU-1.obj", revision: 4, content_type: "model/obj" })).toBe("Sample-Warehouse-RTU-1-rev4.obj");
   expect([fileKindLabel("export_3d"), fileKindLabel("export_ifc")]).toEqual(["3D export", "IFC export"]);
   expect(fileGroups([of("a", "export_3d"), of("b", "issued_set")]).map((g) => g.title)).toEqual(["Issued sets", "3D exports"]);
+});
+
+test("the base model file store refuses private-copy exports and drawing PDFs before writing bytes", async () => {
+  const running = await start();
+  const cookie = await signUp("copy-file-author@example.com", "Copy file author");
+  const modelId = await makeModel(cookie, "Approved documents");
+  const person = userId("copy-file-author@example.com");
+  const root = path.join(dataDir, "copy-file-store");
+  const sources: string[] = [];
+  const store = createModelFileStore({ root, files: running.db.files, origin: base, canPublishFrom: async (source) => {
+    sources.push(source);
+    return source === modelId;
+  } });
+  const copy = `${modelId}~private_wip`;
+  const pdfPath = `${BUILDING}/sets/${modelId}_private_wip/prints/drawing.pdf`;
+  const files = store.setFilesFor(person)({} as never, HOSTED_PROJECT_ID);
+  const bytes = pdf("not for the shared Files page");
+  await expect(files.put(pdfPath, bytes, "application/pdf")).rejects.toThrow("not published to Main");
+  await expect(store.saveExport({
+    personId: person, modelId: copy, target: "obj", label: "Private model", fileName: "draft.obj",
+    mime: "model/obj", bytes, sha256: sha(bytes), revision: 1,
+  })).rejects.toThrow("not published to Main");
+  // Only the drawing PDF reaches the Main-publication policy. A script export never tries that path for a copy.
+  expect(sources).toEqual([copy]);
+  expect(rows("SELECT count(*) AS n FROM model_files")).toEqual([{ n: 0 }]);
+  await expect(stat(root)).rejects.toMatchObject({ code: "ENOENT" });
 });
 
 test("3D exports saved via saveExport appear in model files and download exact bytes", async () => {
