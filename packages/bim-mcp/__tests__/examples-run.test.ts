@@ -15,8 +15,9 @@ import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { promisify } from "node:util";
 import { danglingReferences, entityCounts, exportIfc, readStep, type StepToken } from "@permitzip/bim-ifc";
-import { runNeighbours, type BimElement, type ModelState } from "@permitzip/bim-kernel";
+import { lengthText, runNeighbours, type BimElement, type ModelState } from "@permitzip/bim-kernel";
 import { KIT_EXAMPLES, KIT_EXAMPLE_SOURCES, type ClashReport } from "@permitzip/bim-script";
+import { OPT_IN_EXAMPLE_SOURCES } from "../../bim-script/src/examples.generated";
 import { runExample, type ExampleRun } from "../src/examples";
 
 const REPO_ROOT = resolve(__dirname, "../../..");
@@ -38,6 +39,16 @@ describe("examples: every showcase script runs through the core tools", () => {
     for (const f of files) expect(KIT_EXAMPLE_SOURCES[f]).toBe(readFileSync(resolve(DIR, `${f}.ts`), "utf8").replace(/\r\n/g, "\n"));
   });
 
+  // Examples for a model that pins an add-on (examples/opt-in/): a model-scoped reference topic serves them
+  // (cli-opt-in-run.test.ts runs the Showcase one through bim_run_script), so they aren't in the catalogue above.
+  it("every file in examples/opt-in is generated with its source", () => {
+    const optIn = resolve(DIR, "opt-in");
+    const files = readdirSync(optIn).filter((f) => f.endsWith(".ts")).map((f) => f.replace(/\.ts$/, "")).sort();
+    expect(files.length).toBeGreaterThan(0);
+    expect(Object.keys(OPT_IN_EXAMPLE_SOURCES).sort()).toEqual(files);
+    for (const f of files) expect(OPT_IN_EXAMPLE_SOURCES[f]).toBe(readFileSync(resolve(optIn, `${f}.ts`), "utf8").replace(/\r\n/g, "\n"));
+  });
+
   // A new model starts with "Level 1" (starterModel, as the tool server and the hosted app make it).
   // Each example makes a "Level 1" at the same height: it uses the one there rather than making a second,
   // which the kernel refuses ("There is already a level named Level 1").
@@ -47,7 +58,53 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(named.map((l) => l.id)).toEqual(["level-1"]);
   }, 120_000);
 
-  it("wall-junctions CLI prints both reports and saves the repaired model", async () => {
+  it("budget reconciliation reports pinned line outcomes without applying anything", async () => {
+    const result = await run("budget-reconciliation");
+    expect(result.steps).toBe(0);
+    expect(result.model.revision).toBe(0);
+    expect(result.model.elements).toEqual({});
+    expect(result.report).toEqual([{ label: "Budget reconciliation", value: expect.objectContaining({
+      lines: expect.arrayContaining([
+        expect.objectContaining({ line: "Framing", status: "within_rounding" }),
+        expect.objectContaining({ line: "Lining", status: "missing_estimate" }),
+        expect.objectContaining({ line: "Equipment", status: "material_difference" }),
+      ]),
+      overall: expect.objectContaining({ netStatus: "incomplete", difference: null }),
+    }) }]);
+  }, 120_000);
+
+  it("inverse trig part formulas resolve both atan2 quadrants and known values on the model", async () => {
+    const result = await run("inverse-trig-part-formulas");
+    expect(result.report).toEqual([{
+      label: "Resolved inverse trig formulas (degrees)",
+      value: {
+        "inverse-trig.atan2-q1": { atan2_angle: 45, asin_angle: 30, acos_angle: 60, atan_angle: 45 },
+        "inverse-trig.atan2-q2": { atan2_angle: 135, asin_angle: 30, acos_angle: 60, atan_angle: 45 },
+      },
+    }]);
+    const parts = ofKind(result.model, "part");
+    expect(parts.map((part) => field<string>(part, "id")).sort()).toEqual(["inverse-trig.atan2-q1", "inverse-trig.atan2-q2"]);
+    const type = ofKind(result.model, "part_type").find((element) => field<string>(element, "id") === "example.inverse_trig_angle_marker");
+    expect(type).toBeDefined();
+    expect(field<{ instanceParams: readonly { name: string; formula?: string }[] }>(type, "definition")?.instanceParams)
+      .toEqual(expect.arrayContaining([
+        expect.objectContaining({ name: "atan2_angle", formula: "atan2(atan2_y, atan2_x)" }),
+        expect.objectContaining({ name: "asin_angle", formula: "asin(asin_input)" }),
+        expect.objectContaining({ name: "acos_angle", formula: "acos(acos_input)" }),
+        expect.objectContaining({ name: "atan_angle", formula: "atan(atan2_y)" }),
+      ]));
+    expect(field<{ symbol: readonly { kind: string; to?: readonly unknown[] }[] }>(type, "definition")?.symbol)
+      .toContainEqual(expect.objectContaining({ kind: "line", to: [{ formula: "100*cos(atan2_angle)" }, { formula: "100*sin(atan2_angle)" }] }));
+  }, 120_000);
+
+  it("deliverable-matrix: reports and places only a synthetic review sheet through the core tools", async () => {
+    const result = await run("deliverable-matrix");
+    expect(result.steps).toBe(3);
+    expect(ofKind(result.model, "sheet").map((row) => field<string>(row, "number"))).toEqual(["G-992"]);
+    expect(result.label).toBe("Show the synthetic deliverable matrix");
+  }, 120_000);
+
+  it("wall-junctions CLI reports plan coverage and gable clearance, then saves both repairs", async () => {
     const out = await mkdtemp(resolve(tmpdir(), "mutinybim-example-out-"));
     try {
       const { stdout } = await runExampleCli(process.execPath, [EXAMPLE_CLI, "wall-junctions", "--out", out], { cwd: REPO_ROOT, timeout: 60_000 });
@@ -60,22 +117,80 @@ describe("examples: every showcase script runs through the core tools", () => {
       expect(report).toEqual([
         { label: "Before roof extension", value: expect.objectContaining({ total: 1, by_rule: { "wall-junction-coverage": 1 } }) },
         { label: "After roof extension", value: expect.objectContaining({ total: 0 }) },
+        { label: "Before binding each side of the ridge", value: expect.objectContaining({ total: 1, by_rule: { "wall-junction-clearance": 1 } }) },
+        { label: "After binding each side of the ridge", value: expect.objectContaining({ total: 0 }) },
       ]);
 
-      const walls = ofKind(model, "wall");
-      const roofs = ofKind(model, "architecture.roof");
-      expect(walls).toHaveLength(1);
-      expect(roofs).toHaveLength(1);
-      const [wall] = walls;
-      const [roof] = roofs;
-      expect(wall).toMatchObject({ placement: { topSurface: { to: "roof", elementId: roof!.id } } });
-      const finding = report[0]?.value.findings?.[0];
-      if (!finding || !("elementIds" in finding)) throw new Error("Expected the full before finding");
-      expect(finding.elementIds).toContain(wall!.id);
-      expect(finding.elementIds).not.toContain(roof!.id);
+      expect(ofKind(model, "wall").map(({ id }) => id).sort()).toEqual(["wall-1", "wall-gable", "wall-gable-east"]);
+      expect(ofKind(model, "architecture.roof").map(({ id }) => id).sort()).toEqual(["roof-full", "roof-gable"]);
+      expect(ofKind(model, "determination")).toHaveLength(0);
+      expect(model.elements["wall-1"]).toMatchObject({ placement: { topSurface: { to: "roof", elementId: "roof-full" } } });
+      expect(report[0]?.value.findings?.[0]).toMatchObject({
+        elementIds: ["roof-1", "wall-1"], message: expect.stringContaining(lengthText(8 * 304.8, "imperial")),
+      });
+      expect(model.elements["roof-gable"]).toMatchObject({ form: "gable" });
+      expect(model.elements["wall-gable"]).toMatchObject({
+        end: { x: 1500, y: 10000 }, placement: { topSurface: { to: "roof", elementId: "roof-gable" } },
+        bodyProfile: expect.arrayContaining([expect.objectContaining({ atMm: 1500, topMm: 4550 })]),
+      });
+      expect(model.elements["wall-gable-east"]).toMatchObject({
+        start: { x: 1500, y: 10000 }, placement: { topSurface: { to: "roof", elementId: "roof-gable" } },
+        bodyProfile: expect.arrayContaining([expect.objectContaining({ atMm: 0, topMm: 4550 })]),
+      });
+      const clearance = report[2]?.value.findings?.[0];
+      if (!clearance || !("at" in clearance)) throw new Error("Expected the full gable clearance finding");
+      expect(clearance.elementIds).toEqual(["roof-gable", "wall-gable"]);
+      expect(clearance.message).toContain(`${lengthText(150, "imperial")} below at station ${lengthText(1500, "imperial")}`);
+      expect(clearance.at.x_ft * 304.8).toBeCloseTo(1500, 2);
+      expect(clearance.at.z_ft * 304.8).toBeCloseTo(4400, 2);
     } finally {
       await rm(out, { recursive: true, force: true });
     }
+  }, 120_000);
+
+  it("wall-junctions adds a work note when Showcase requires strict provenance", async () => {
+    const { model, report } = await runExample(KIT_EXAMPLE_SOURCES["wall-junctions"] ?? "", {
+      repoRoot: REPO_ROOT, modelId: "wall-junctions-showcase", start: "showcase",
+    });
+    expect(model.settings.strictProvenance).toBe(true);
+    expect(ofKind(model, "determination")).toContainEqual(expect.objectContaining({
+      determination: expect.objectContaining({
+        key: "script.change_note",
+        publicNote: "Demonstrated and verified repairs for roof coverage in plan and clearance at an off-center gable ridge.",
+      }),
+    }));
+    expect(report?.map(({ value }) => (value as ClashReport).total)).toEqual([1, 0, 1, 0]);
+  }, 120_000);
+
+  it("wall-floor-junctions reports a stale wall base and saves the restored 40 mm slab offset", async () => {
+    const { model, report } = await run("wall-floor-junctions");
+    expect(report).toEqual([
+      { label: "Before raising the slab", value: expect.objectContaining({ total: 0 }) },
+      { label: "After raising the slab", value: expect.objectContaining({ total: 1, by_rule: { "wall-floor-junction-clearance": 1 } }) },
+      { label: "After correcting the wall head", value: expect.objectContaining({ total: 0 }) },
+    ]);
+    const mismatch = (report?.[1]?.value as ClashReport).findings?.[0];
+    if (!mismatch || !("at" in mismatch)) throw new Error("Expected the full wall-base finding");
+    expect(mismatch.elementIds).toEqual(["junction-slab", "junction-slab-wall"]);
+    expect(mismatch.message).toContain(`${lengthText(110, "imperial")} below the slab top`);
+    expect(mismatch.message).toContain(`planned ${lengthText(40, "imperial")} above`);
+    expect(mismatch.at.z_ft * 304.8).toBeCloseTo(1040, 2);
+    expect(model.elements["junction-slab-wall"]).toMatchObject({ height: 2810, placement: {
+      startOffsetMm: 1190, endOffsetMm: 1190, baseSurface: { to: "floor", elementId: "junction-slab", offsetMm: 40 },
+    } });
+    expect(model.elements["junction-slab-level"]).toMatchObject({ elevationMm: 1150 });
+  }, 120_000);
+
+  it("wall-type-swap retypes a partition to the 8 in CMU and the saved wall is 194 mm thick", async () => {
+    const { model, report } = await run("wall-type-swap");
+    expect(report).toEqual([{ label: "Wall type swap", value: {
+      before: { type: 'Interior partition 4 7/8"', thicknessMm: 124 },
+      after: { type: 'Exterior 8" CMU', thicknessMm: 194 },
+      unchanged: { type: 'Interior partition 4 7/8"', thicknessMm: 124 },
+    } }]);
+    const walls = ofKind(model, "wall").map((w) => [field<string>(w, "typeId"), field<number>(w, "thickness"), field<string>(w, "wallType")]);
+    expect(walls).toHaveLength(2);
+    expect(walls).toEqual(expect.arrayContaining([["architecture.type.exterior_cmu_8", 194, 'Exterior 8" CMU'], ["architecture.type.interior_partition", 124, 'Interior partition 4 7/8"']]));
   }, 120_000);
 
   it("report-only CLI prints the report without saving a model", async () => {
@@ -117,6 +232,13 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
     expect(ofKind(m, "sheet").map((s) => field<string>(s, "number")).sort()).toEqual(["A-101", "A-102"]);
     expect(ofKind(m, "viewport")).toHaveLength(2);
     expect(label).toMatch(/^Small office/);
+  }, 120_000);
+
+  it("issue-variants: builds a synthetic review source without issuing either variant", async () => {
+    const result = await run("issue-variants");
+    expect(ofKind(result.model, "sheet").map((row) => field<string>(row, "number")).sort()).toEqual(["G-993", "G-994"]);
+    expect(ofKind(result.model, "wall")).toHaveLength(2);
+    expect(result.label).toBe("Build a synthetic source for two issue variants");
   }, 120_000);
 
   it("small-office: IFC 4.3 preserves the storeys, typed walls and room identities", async () => {

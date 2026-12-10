@@ -30,15 +30,16 @@ import { LINK_TYPE_CATALOG_POINT, type LinkTypeCatalogRow } from "./fields/feede
 import { ELECTRICAL_FIELD_RESOLVER } from "./fields/electrical-resolver";
 import { ELECTRICAL_FIELD_PROVIDER } from "./fields/providers/electrical";
 import { AGENT_TOOL_POINT, PACK_READ_POINT, contribute, definePack, type ErasedContribution, type Pack, ELECTRICAL_MANIFEST } from "@permitzip/bim-kernel/packs";
-import { DISCIPLINE_POINT, MEASURE_RULE_POINT, PROPOSER_POINT, SERVICE_LINE_CODE_POINT, SERVICE_POINT } from "@permitzip/bim-kernel";
+import { DISCIPLINE_POINT, FITTING_FAMILY_POINT, MEASURE_RULE_POINT, PROPOSER_POINT, SERVICE_LINE_CODE_POINT, SERVICE_POINT } from "@permitzip/bim-kernel";
 import { ELECTRICAL_ELEMENT_ROW_FACTS, ELECTRICAL_PLANNED_ROW_FACTS } from "./planned-row-facts";
-import { ELECTRICAL_SERVICE_LINE_CODES, ELECTRICAL_SERVICE_ROWS } from "./services/rows";
+import { ELECTRICAL_PROFILE_FITTINGS, ELECTRICAL_PROFILE_SERVICE_ROWS, ELECTRICAL_SERVICE_LINE_CODES, ELECTRICAL_SERVICE_ROWS } from "./services/rows";
 import { ELECTRICAL_DISCIPLINES } from "./disciplines";
 import { RECEPTACLE_PROPOSER } from "./propose/proposer";
 import { ELECTRICAL_MEASURE_RULE } from "./measure";
 import { CALC_POINT, PREVIEW_CALC_POINT, SOURCE_SUPPLY_POINT, type SourceSupplyRow } from "@permitzip/bim-calc";
 import { ELECTRICAL_AGENT_TOOLS, ELECTRICAL_PACK_READS } from "./agent-tools";
 import { ELECTRICAL_SCRIPT_READS } from "./script-reads";
+import { CONDUIT_FITTINGS } from "./conduit/fittings";
 import { declaredPoint, type KnownPoint } from "@permitzip/bim-pack/runtime";
 import { necRuleSets } from "./calc/aggregation-rules";
 import { ELECTRICAL_CALCS, PREVIEW_ELECTRICAL_CALCS } from "./calc/plugins";
@@ -248,7 +249,8 @@ export const ELECTRICAL_CONTRIBUTIONS: readonly ErasedContribution[] = [
   contribute(DIAGRAM_LAYOUT_POINT, [ONE_LINE_LAYOUT_ROW, CONTROLS_DIAGRAM_LAYOUT_ROW]),
   contribute(VIEW_GRAPHICS_POINT, [CIRCUIT_GRAPHICS_ROW, PHOTOMETRIC_GRID_ROW]),
   contribute(LOAD_SECTION_POINT, [ELECTRICAL_LOAD_SECTION]),
-  contribute(SERVICE_POINT, ELECTRICAL_SERVICE_ROWS),
+  contribute(SERVICE_POINT, [...ELECTRICAL_SERVICE_ROWS, ...ELECTRICAL_PROFILE_SERVICE_ROWS]),
+  contribute(FITTING_FAMILY_POINT, [...ELECTRICAL_PROFILE_FITTINGS, ...CONDUIT_FITTINGS]),
   contribute(SERVICE_LINE_CODE_POINT, ELECTRICAL_SERVICE_LINE_CODES),
   contribute(DESIGN_LIMIT_DEFAULT_POINT, ELECTRICAL_DESIGN_LIMIT_DEFAULTS),
   contribute(FIELD_PROVIDER_POINT, [FIELDS]),

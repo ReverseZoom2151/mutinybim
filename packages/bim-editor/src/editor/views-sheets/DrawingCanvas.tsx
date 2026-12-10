@@ -6,7 +6,7 @@ import type { SheetTitle } from '../../contracts/building-model/sheet-title'
 import { toast } from 'sonner'
 import { escapeLeavesField, leftFieldHint } from '../escape-step'
 import { ChevronDown, Eye, EyeOff, KeyRound, Circle, Cloud, Minus, MousePointer2, MoveHorizontal, PaintBucket, PenTool, Printer, Puzzle, Rainbow, Repeat, Spline, Square, SquareDashed, TableProperties, Tag, Trash2, Type, Hexagon, Waves, Waypoints, ZoomIn, ZoomOut } from 'lucide-react'
-import { DEFAULT_ANNOTATION_CROP_OFFSET_MM, DEFAULT_HIGHLIGHTER_OPACITY, DEFAULT_MARKER_OPACITY, DEFAULT_NOTE_SIZE_MM, ELEV_RADIUS_MM, HEAD_RADIUS_MM, NORTH_ARROW_RADIUS_MM, boxToPaper, paperToBox, LEADER_ARROWS, NOTE_LIMITS, STANDARD_SCALES, calloutBoundaryPolygon, calloutHead, calloutLeaderAnchor, calloutSyncCommands, canonicalJson, dimensionPoints, drawDimension, elementsOfKind, elevationMarkCenter, enlargedPlanCommands, gridBubbleEndpoints, layoutDraft, leaderPrimitives, leaderStart, noteAutoShoulderPaper, noteContentFingerprint, noteLabel, noteLeadersAfterMove, noteText, normalizeParagraphs, paragraphsForCommand, polygonBounds, referencingSheet, resolveBlockTableScheduleView, resolveNote, sectionMarkEndpoints,  tagLines,
+import { DEFAULT_ANNOTATION_CROP_OFFSET_MM, DEFAULT_NOTE_SIZE_MM, ELEV_RADIUS_MM, HEAD_RADIUS_MM, NORTH_ARROW_RADIUS_MM, boxToPaper, paperToBox, LEADER_ARROWS, NOTE_LIMITS, STANDARD_SCALES, calloutBoundaryPolygon, calloutHead, calloutLeaderAnchor, calloutSyncCommands, canonicalJson, dimensionPoints, drawDimension, elementsOfKind, elevationMarkCenter, enlargedPlanCommands, gridBubbleEndpoints, layoutDraft, leaderPrimitives, leaderStart, noteAutoShoulderPaper, noteContentFingerprint, noteLabel, noteLeadersAfterMove, noteText, normalizeParagraphs, paragraphsForCommand, polygonBounds, referencingSheet, resolveBlockTableScheduleView, resolveNote, sectionMarkEndpoints,  tagLines,
   tagLinkedDetail,
   formatSeeDetailRef, textBlockToSvg, viewportHasTitle, viewportNorthArrow, viewportTitleLayout, viewportTitleShows, cropForWindow, detailItemBounds, documentIndex, frameForViewport, modelToPaper, organizationOf, paperDeltaToModel, paperWorkingAngleDeg, paperToModel, planReferenceViews, rectangleLines, sceneToSvg, scaleLabel, sheetViewports, viewCrop, viewOnPaper, viewportOnPaper, LOAD_SUMMARY_TEMPLATE, asElementId, blockFieldChoices, cleanSheetTableGraphics, fieldBlockTemplateProblem, renderFieldBlock, type AutoPartMarkHit, type FieldBlockSpec, type DrawingItem, type DrawingShape, type ModelState, type NoteLeader, type NoteParagraph, type Primitive, type RunPoint, type TextBlock, type Rect, type Vec2, type ViewElement, type ViewOnPaper, type ViewProps, type ViewFrame, type Viewport, type ViewportTitle, type ViewBackgrounds, type ElementId, type TagSpec, scheduleViewColumns } from '@permitzip/bim-kernel'
 import { distributionEquipment } from '@permitzip/bim-pack-electrical'
@@ -36,6 +36,7 @@ import { PROPERTIES_DEFAULT_WIDTH_PX, PROPERTIES_SURFACE, ResizableSideRail } fr
 import { KeynotePicker } from './KeynotePicker'
 import { cleanKey, keynoteCommand } from './keynotes'
 import { useDrawnScene, type DrawingTarget } from './use-drawn-scene'
+import { withPrivatePartPositionPreview, type PrivatePartPositionPreview } from './private-part-position-preview'
 import type { ScalarHeatmapOverlay } from '@permitzip/bim-viewer-3d'
 import { PlanScalarHeatmapLayer } from './PlanScalarHeatmapLayer'
 import type { ModelEditBridge } from '../view-input/bridge'
@@ -92,8 +93,10 @@ import { annotationGrips, calloutBoundaryAfterGrip, gripCommand, type Grip } fro
 import { dragGhost, dragMoveCommand, dragStarted, dragTo } from './draft/drag-move'
 import { MarkupBar } from './MarkupBar'
 import { MarkupProperties } from './MarkupProperties'
+import { SheetMarkupHitLayer, SheetMarkupLayer, type LiveMarkupHandle } from './SheetMarkupLayer'
 import { RedlineGeometry } from './RedlineGeometry'
 import { useRedlineReview } from './use-redline-review'
+import { redlineReviewRequest, type RedlineReviewRequest } from './redline-review'
 import type { BranchChannel } from '../branches/useBranches'
 import { DEFAULT_MARKUP_BRUSH, SHEET_MARKUP_SHORTCUT, applyMarkupShortcut, hitTestMarkupStroke, recognizeSmartShape, simplifyMarkupStroke, type MarkupBrushState } from './markup-tools'
 import { printSheetPdf } from './print-sheet'
@@ -137,10 +140,6 @@ type Drag =
   | { readonly kind: 'boundary-edge'; readonly index: number; readonly from: Vec2; readonly to: Vec2 }
   /** A note's edge: width re-wraps live; the bottom edge fixes the height. */
   | { readonly kind: 'note-size'; readonly id: string; readonly edge: NoteEdge; readonly from: Vec2; readonly start: NoteFrame; readonly frame: NoteFrame }
-  /** Freehand felt-tip marker or highlighter stroke drawn directly on sheet paper (mm). */
-  | { readonly kind: 'markup'; readonly points: readonly Vec2[] }
-  /** Dragging the markup eraser across strokes on the sheet. */
-  | { readonly kind: 'markup-erase'; readonly erased: ReadonlySet<string> }
 
 /** A note box on paper while it is dragged: top-left, width, fixed height (null grows with the text). */
 interface NoteFrame {
@@ -179,8 +178,11 @@ const NEW_NOTE_WIDTH_MM = 76
 interface Props {
   readonly target: Target
   readonly model: ModelState
+  /** A local inspector pose used only to draw this sheet and its on-screen PDF preview. */
+  readonly privatePartPositionPreview?: Pick<PrivatePartPositionPreview, 'partId' | 'preview'>
   /** Existing history channel, for named targets of this sheet's accepted redline. */
   readonly historyChannel?: BranchChannel | null
+  readonly onCompareRedline3D?: (request: RedlineReviewRequest) => void
   /** Title-block fallbacks: the project's name and number and the firm. */
   readonly sheetTitle: SheetTitle
   readonly canEdit: boolean
@@ -343,7 +345,7 @@ interface PlacedFrame {
 }
 
 /** Sheet editor and detail-view drafting canvas: the printed drawing underneath, interaction on top. */
-export function DrawingCanvas({ target, model, historyChannel = null, sheetTitle, canEdit, blockedReason, submit, onOpenView, onOpenSheet, onEditSheet, viewProperties, propertiesShortcut, tool: controlledTool, onToolChange, onToolsAvailable, backgrounds, printedPreview = false, people, selfActorId, onActivity, draft: sharedDraft, modelEdit, onActiveViewChange, onOpenTagStyles, viewportProperties, sheetImages = null, focusItem = null, placing = null, onPlaced, onPlacingCancel, spaces = null, ceilings = null, questions = null, blockFreshness, onCreateSimilar, onAutoMarkTagSimilarChange, onAddView, onPlanPointer, suppressHint = false, scalarHeatmap = null }: Props) {
+export function DrawingCanvas({ target, model, privatePartPositionPreview, historyChannel = null, onCompareRedline3D, sheetTitle, canEdit, blockedReason, submit, onOpenView, onOpenSheet, onEditSheet, viewProperties, propertiesShortcut, tool: controlledTool, onToolChange, onToolsAvailable, backgrounds, printedPreview = false, people, selfActorId, onActivity, draft: sharedDraft, modelEdit, onActiveViewChange, onOpenTagStyles, viewportProperties, sheetImages = null, focusItem = null, placing = null, onPlaced, onPlacingCancel, spaces = null, ceilings = null, questions = null, blockFreshness, onCreateSimilar, onAutoMarkTagSimilarChange, onAddView, onPlanPointer, suppressHint = false, scalarHeatmap = null }: Props) {
   const overlayRef = useRef<SVGSVGElement | null>(null)
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const paperRef = useRef<HTMLDivElement | null>(null)
@@ -388,10 +390,27 @@ export function DrawingCanvas({ target, model, historyChannel = null, sheetTitle
   const [activeId, setActiveId] = useState<string | null>(null)
   /** Felt-tip Marker / Highlighter settings for sheet review markups. */
   const [markupBrush, setMarkupBrush] = useState<MarkupBrushState>(DEFAULT_MARKUP_BRUSH)
+  /** Imperative overlay controller for zero-React-render freehand drawing and drag-erasing. */
+  const liveMarkupRef = useRef<LiveMarkupHandle | null>(null)
+  const markupSessionRef = useRef<{
+    readonly mode: 'draw' | 'erase'
+    readonly rect: { readonly left: number; readonly top: number; readonly width: number; readonly height: number }
+    readonly erased: Set<string>
+  } | null>(null)
+  const markupPointerReleaseRef = useRef<(() => void) | null>(null)
+  useEffect(() => () => markupPointerReleaseRef.current?.(), [])
 
-  const drawn = useDrawnScene(model, target, sheetTitle, backgrounds, undefined, {
-    includeMarkups: markupBrush.showMarkups,
-    includeResolvedMarkups: markupBrush.showResolved,
+  // On sheets, render non-printing review markups in the dedicated `<SheetMarkupLayer>` above `PrintedPdfLayer`
+  // so adding, editing, or erasing ink never rebuilds `SheetScene`, base SVG, or the printed PDF bitmap.
+  const drawingModel = useMemo(
+    () => privatePartPositionPreview
+      ? withPrivatePartPositionPreview(model, privatePartPositionPreview.partId, privatePartPositionPreview.preview)
+      : model,
+    [model, privatePartPositionPreview],
+  )
+  const drawn = useDrawnScene(drawingModel, target, sheetTitle, backgrounds, undefined, {
+    includeMarkups: false,
+    includeResolvedMarkups: false,
   })
   const blocks = useMemo(() => new Map<string, TextBlock>((drawn.scene?.textBlocks ?? []).map((b) => [b.itemId, b])), [drawn.scene])
   /** The note or dimension drawn live in the overlay (editing, resizing, moving, or dragging a grip) instead of the static base SVG. */
@@ -477,6 +496,22 @@ export function DrawingCanvas({ target, model, historyChannel = null, sheetTitle
         : [],
     [sheetMarkups, markupBrush.showMarkups, markupBrush.showResolved],
   )
+  const cancelMarkupSession = useCallback(() => {
+    const session = markupSessionRef.current
+    if (!session) return false
+    markupSessionRef.current = null
+    markupPointerReleaseRef.current?.()
+    markupPointerReleaseRef.current = null
+    if (session.mode === 'draw') liveMarkupRef.current?.cancelStroke()
+    else liveMarkupRef.current?.clearErased()
+    return true
+  }, [])
+
+  const pickMarkup = useCallback((itemId: string) => {
+    setSelection({ kind: 'item', id: itemId })
+    setAlsoPicked([])
+  }, [])
+
   const openMarkupCount = useMemo(
     () => sheetMarkups.filter((m) => (m.markup?.status ?? 'open') === 'open').length,
     [sheetMarkups],
@@ -521,6 +556,28 @@ export function DrawingCanvas({ target, model, historyChannel = null, sheetTitle
   /** Paper ↔ stored coordinates: a view opened on the sheet or a detail view stores model mm. */
   const drawFrame = active ? active.frame : frame
   const items = useMemo(() => index.itemsByOwner.get(ownerId) ?? [], [index, ownerId])
+  const sortedItems = useMemo(
+    () =>
+      [...items].sort((a, b) => {
+        const rank = (x: DrawingItem) => (x.shape === 'region' ? 0 : x.shape === 'component' || x.shape === 'repeat' || x.shape === 'batt' || x.shape === 'field_block' ? 2 : x.shape === 'dimension' || x.shape === 'tag' || x.shape === 'text' ? 3 : 1)
+        return rank(a) - rank(b)
+      }),
+    [items],
+  )
+  const linkHotspots = useMemo(() => {
+    if (!drawn.scene) return []
+    const out: Array<{ readonly key: string; readonly href: string; readonly x: number; readonly y: number; readonly w: number; readonly h: number }> = []
+    for (let idx = 0; idx < drawn.scene.primitives.length; idx++) {
+      const pr = drawn.scene.primitives[idx]!
+      if (pr.kind !== 'text' || !pr.href) continue
+      const estW = Math.max(8, pr.text.length * pr.size * 0.65)
+      const estH = pr.size * 1.6
+      const x = pr.anchor === 'middle' ? pr.at.x - estW / 2 : pr.anchor === 'end' ? pr.at.x - estW : pr.at.x
+      const y = pr.at.y - estH * 0.75
+      out.push({ key: `href-${idx}`, href: pr.href, x, y, w: estW, h: estH })
+    }
+    return out
+  }, [drawn.scene])
   const toPaperPoint = useCallback((p: Vec2) => (drawFrame ? modelToPaper(drawFrame, p) : p), [drawFrame])
   const toStored = useCallback((p: Vec2) => (drawFrame ? paperToModel(drawFrame, p) : p), [drawFrame])
   /** The view the drawing tools annotate (the one opened on the sheet, or the open drawing); null on the sheet itself. */
@@ -1035,6 +1092,8 @@ export function DrawingCanvas({ target, model, historyChannel = null, sheetTitle
     [plineSketch, toStored, items, model, send],
   )
 
+  const targetViewId = target.kind === 'detail' ? target.viewId : null
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const tag = e.target instanceof HTMLElement ? e.target.tagName : ''
@@ -1142,12 +1201,26 @@ export function DrawingCanvas({ target, model, historyChannel = null, sheetTitle
         }
       }
       const plainKey = !e.metaKey && !e.ctrlKey && !e.altKey
-      if (plainKey && !e.repeat && target.kind === 'sheet' && !active && canEdit && !drag) {
+      if (plainKey && !e.repeat && canEdit && !drag && !markupSessionRef.current) {
         const markupNext = applyMarkupShortcut(e.key, tool === 'markup', markupBrush)
         if (markupNext) {
           e.preventDefault()
-          setMarkupBrush(markupNext.brush)
-          setTool(markupNext.nextTool)
+          if (target.kind === 'sheet' && !active) {
+            setMarkupBrush(markupNext.brush)
+            setTool(markupNext.nextTool)
+          } else if (active) {
+            toast.info('Markups live on the sheet. Press Esc or double-click outside the viewport to exit in-place editing first.')
+          } else {
+            const hostViewport = targetViewId ? documentIndex(model).viewportByView.get(targetViewId) : undefined
+            const hostSheet = hostViewport ? model.elements[hostViewport.sheetId] : undefined
+            if (hostSheet?.kind === 'sheet' && !hostSheet.deleted && onOpenSheet) {
+              toast.info(`Markups live on sheets — open ${hostSheet.number} to redline this view.`, {
+                action: { label: `Open ${hostSheet.number}`, onClick: () => onOpenSheet(hostSheet.id) },
+              })
+            } else {
+              toast.info('Markups live on sheets — open a sheet from the Project Browser to redline this view.')
+            }
+          }
           return
         }
       }
@@ -1239,6 +1312,7 @@ export function DrawingCanvas({ target, model, historyChannel = null, sheetTitle
         return
       }
       if (e.key === 'Escape') {
+        if (cancelMarkupSession()) return
         if (tabPreview) {
           setTabPreview(null)
           return
@@ -1283,7 +1357,7 @@ export function DrawingCanvas({ target, model, historyChannel = null, sheetTitle
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [drag, setDrag, noteEdit, tool, setTool, selection, canEdit, send, active, finishEditing, items, editNote, draftInput, draft, selectedIds, selectedViewportIds, modelEdit, boundary, finishBoundary, cancelBoundary, plineSketch, finishPlineSketch, cancelPlineSketch, tracing, placing, modelView, startTagLike, activeAutoMark, tagSpecFromAutoMark, blockedReason, toStored, itemHitBox, target.kind, markupBrush, hoveredItemId, tabPreview, chainLocked, onCreateSimilar])
+  }, [drag, setDrag, cancelMarkupSession, noteEdit, tool, setTool, selection, canEdit, send, active, finishEditing, items, editNote, draftInput, draft, selectedIds, selectedViewportIds, modelEdit, boundary, finishBoundary, cancelBoundary, plineSketch, finishPlineSketch, cancelPlineSketch, tracing, placing, modelView, startTagLike, activeAutoMark, tagSpecFromAutoMark, blockedReason, toStored, itemHitBox, target.kind, targetViewId, model, onOpenSheet, markupBrush, hoveredItemId, tabPreview, chainLocked, onCreateSimilar])
 
   /** Paper point under a pointer event on the overlay or anything in it. */
   const paperOf = (e: React.PointerEvent<SVGElement>): Vec2 | null => {
@@ -1462,21 +1536,29 @@ export function DrawingCanvas({ target, model, historyChannel = null, sheetTitle
     if (tool === 'markup') {
       if (target.kind !== 'sheet' || active) return
       e.preventDefault()
-      e.currentTarget.setPointerCapture(e.pointerId)
+      const root = e.currentTarget
+      const r = root.getBoundingClientRect()
+      if (r.width === 0) return
+      root.setPointerCapture(e.pointerId)
+      markupPointerReleaseRef.current?.()
+      markupPointerReleaseRef.current = viewNav ? viewNav.claimPointer('markup') : null
       if (!markupBrush.showMarkups) setMarkupBrush((b) => ({ ...b, showMarkups: true }))
+      const rect = { left: r.left, top: r.top, width: r.width, height: r.height }
       if (markupBrush.eraser) {
-        const hit = visibleSheetMarkups.find((m) => hitTestMarkupStroke(m, at, 3 / Math.max(zoom, 0.25)))
         const erased = new Set<string>()
-        if (hit && send({ type: 'delete_drawing_item', itemId: hit.id }, 'erase markup')) {
+        const reach = 3 / Math.max(zoom, 0.25)
+        const hit = visibleSheetMarkups.find((m) => hitTestMarkupStroke(m, at, reach))
+        if (hit) {
           erased.add(hit.id)
-          if (selection?.kind === 'item' && selection.id === hit.id) setSelection(null)
+          liveMarkupRef.current?.hideErased(hit.id)
         }
-        setDrag({ kind: 'markup-erase', erased })
+        markupSessionRef.current = { mode: 'erase', rect, erased }
         return
       }
-      setSelection(null)
-      setAlsoPicked([])
-      setDrag({ kind: 'markup', points: [at] })
+      if (selection !== null) setSelection(null)
+      if (alsoPicked.length > 0) setAlsoPicked([])
+      markupSessionRef.current = { mode: 'draw', rect, erased: new Set() }
+      liveMarkupRef.current?.startStroke(at, markupBrush)
       return
     }
     // A press with a drawing tool starts a drag on the drawing, never a text selection: text already selected on
@@ -1501,6 +1583,40 @@ export function DrawingCanvas({ target, model, historyChannel = null, sheetTitle
   }
 
   const onPointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
+    // Imperative O(1) fast path for active markup drawing and drag-erasing:
+    // uses the cached bounding rect (zero layout reads), coalesced high-Hz pointer samples,
+    // and direct DOM/rAF updates (zero React re-renders of DrawingCanvas per pointermove).
+    const mk = markupSessionRef.current
+    if (mk) {
+      const { rect } = mk
+      const invW = paper.x / rect.width
+      const invH = paper.y / rect.height
+      if (mk.mode === 'draw') {
+        const native = e.nativeEvent
+        const coalesced = typeof native.getCoalescedEvents === 'function' ? native.getCoalescedEvents() : null
+        const samples = coalesced && coalesced.length > 0 ? coalesced : [native]
+        const handle = liveMarkupRef.current
+        if (handle) {
+          for (let i = 0; i < samples.length; i++) {
+            const s = samples[i]!
+            handle.appendPoint({ x: (s.clientX - rect.left) * invW, y: (s.clientY - rect.top) * invH })
+          }
+        }
+        return
+      }
+      const atMk: Vec2 = { x: (e.clientX - rect.left) * invW, y: (e.clientY - rect.top) * invH }
+      const reach = 3 / Math.max(zoom, 0.25)
+      for (let i = 0; i < visibleSheetMarkups.length; i++) {
+        const m = visibleSheetMarkups[i]!
+        if (mk.erased.has(m.id)) continue
+        if (hitTestMarkupStroke(m, atMk, reach)) {
+          mk.erased.add(m.id)
+          liveMarkupRef.current?.hideErased(m.id)
+          break
+        }
+      }
+      return
+    }
     const at = paperOf(e)
     if (!at) return
     const drag = dragRef.current
@@ -1649,43 +1765,38 @@ export function DrawingCanvas({ target, model, historyChannel = null, sheetTitle
       case 'marquee':
         setDrag({ ...drag, b: at })
         break
-      case 'markup': {
-        const prev = drag.points[drag.points.length - 1]
-        if (!prev || Math.hypot(at.x - prev.x, at.y - prev.y) >= 0.45) {
-          setDrag({ kind: 'markup', points: [...drag.points, at] })
-        }
-        break
-      }
-      case 'markup-erase': {
-        const hit = visibleSheetMarkups.find((m) => !drag.erased.has(m.id) && hitTestMarkupStroke(m, at, 3 / Math.max(zoom, 0.25)))
-        if (hit && send({ type: 'delete_drawing_item', itemId: hit.id }, 'erase markup')) {
-          const erased = new Set(drag.erased)
-          erased.add(hit.id)
-          if (selection?.kind === 'item' && selection.id === hit.id) setSelection(null)
-          setDrag({ kind: 'markup-erase', erased })
-        }
-        break
-      }
       default:
         setDrag({ ...drag, to: at })
     }
   }
 
   const onPointerUp = (e: React.PointerEvent<SVGSVGElement>) => {
-    const d = dragRef.current
-    setDrag(null)
-    setActiveSnap(null)
-    if (!d) {
-      if (draftInput.active) {
-        const at = paperOf(e)
-        if (at) draftInput.up(at)
+    const mk = markupSessionRef.current
+    if (mk) {
+      markupSessionRef.current = null
+      markupPointerReleaseRef.current?.()
+      markupPointerReleaseRef.current = null
+      if (mk.mode === 'erase') {
+        const ids = [...mk.erased]
+        liveMarkupRef.current?.clearErased()
+        if (ids.length === 1) {
+          send({ type: 'delete_drawing_item', itemId: ids[0]! }, 'erase markup')
+        } else if (ids.length > 1) {
+          send(
+            {
+              type: 'batch_documents',
+              label: `Erase ${ids.length} markups`,
+              commands: ids.map((itemId) => ({ type: 'delete_drawing_item' as const, itemId })),
+            },
+            `erase ${ids.length} markups`,
+          )
+        }
+        if (selection?.kind === 'item' && mk.erased.has(selection.id)) setSelection(null)
+        return
       }
-      return
-    }
-    if (d.kind === 'markup-erase') return
-    if (d.kind === 'markup') {
-      if (target.kind !== 'sheet') return
-      const simplified = simplifyMarkupStroke(d.points, 0.5, 400)
+      const rawPoints = liveMarkupRef.current?.finishStroke() ?? []
+      if (target.kind !== 'sheet' || rawPoints.length === 0) return
+      const simplified = simplifyMarkupStroke(rawPoints, 0.5, 400)
       const shaped = markupBrush.smartShapes ? recognizeSmartShape(simplified) : { points: simplified }
       const itemId = newId('markup')
       send(
@@ -1706,6 +1817,16 @@ export function DrawingCanvas({ target, model, historyChannel = null, sheetTitle
         },
         markupBrush.tool === 'highlighter' ? 'highlight sheet' : 'mark up sheet',
       )
+      return
+    }
+    const d = dragRef.current
+    setDrag(null)
+    setActiveSnap(null)
+    if (!d) {
+      if (draftInput.active) {
+        const at = paperOf(e)
+        if (at) draftInput.up(at)
+      }
       return
     }
     if (d.kind === 'marquee') {
@@ -1953,7 +2074,10 @@ export function DrawingCanvas({ target, model, historyChannel = null, sheetTitle
   const selectedViewport = selection?.kind === 'viewport' ? placed.find((v) => v.viewport.id === selection.id) ?? null : null
   const selectedItem = selection?.kind === 'item' ? items.find((i) => i.id === selection.id) ?? null : null
   const selectedMarkup = selection?.kind === 'item' ? sheetMarkups.find((m) => m.id === selection.id) ?? null : null
-  const reviewedLines = useRedlineReview(model, target.kind === 'sheet' ? target.sheetId : null, !active && selectedMarkup && visibleSheetMarkups.includes(selectedMarkup) && alsoPicked.length === 0 ? selectedMarkup : null, historyChannel)
+  const reviewMarkup = !active && selectedMarkup && visibleSheetMarkups.includes(selectedMarkup) && alsoPicked.length === 0 ? selectedMarkup : null
+  const reviewSheetId = target.kind === 'sheet' ? target.sheetId : null
+  const reviewedLines = useRedlineReview(model, reviewSheetId, reviewMarkup, historyChannel)
+  const review3D = reviewSheetId && reviewMarkup ? redlineReviewRequest(model, reviewSheetId, reviewMarkup) : null
   const selectedLock = selectedItem ? (locks.get(selectedItem.id) ?? null) : null
 
   /** The open, resizing, or dragging note, laid out from the live position/box by the same engine that prints it. */
@@ -2506,6 +2630,16 @@ export function DrawingCanvas({ target, model, historyChannel = null, sheetTitle
                 />
               </div>
             )}
+            {target.kind === 'sheet' && (
+              <SheetMarkupLayer
+                paper={paper}
+                markups={sheetMarkups}
+                showMarkups={markupBrush.showMarkups}
+                showResolved={markupBrush.showResolved}
+                revision={model.revision}
+                liveRef={liveMarkupRef}
+              />
+            )}
             <svg
               ref={overlayRef}
               className={`absolute inset-0 h-full w-full select-none overflow-visible ${tool === 'select' ? 'cursor-default' : 'cursor-crosshair'}`}
@@ -2513,7 +2647,10 @@ export function DrawingCanvas({ target, model, historyChannel = null, sheetTitle
               onPointerDown={onPointerDown}
               onPointerMove={onPointerMove}
               onPointerUp={onPointerUp}
-              onPointerCancel={() => setDrag(null)}
+              onPointerCancel={() => {
+                cancelMarkupSession()
+                setDrag(null)
+              }}
               onDoubleClick={(e) => {
                 if (plineSketch && plineSketch.points.length >= 3) {
                   e.preventDefault()
@@ -2571,29 +2708,22 @@ export function DrawingCanvas({ target, model, historyChannel = null, sheetTitle
                   onResize={({ columnId, widthMm }) => send({ type: 'edit_schedule', viewId: selectedSchedule.view.id, steps: [{ op: 'resize_column', columnId, widthMm }] }, 'change the column width')}
                 />
               )}
-              {!active && tool === 'select' && drawn.scene && (
+              {!active && tool === 'select' && linkHotspots.length > 0 && (
                 <g data-testid="sheet-link-hotspots">
-                  {drawn.scene.primitives.flatMap((pr, idx) => {
-                    if (pr.kind !== 'text' || !pr.href) return []
-                    const estW = Math.max(8, pr.text.length * pr.size * 0.65)
-                    const estH = pr.size * 1.6
-                    const x = pr.anchor === 'middle' ? pr.at.x - estW / 2 : pr.anchor === 'end' ? pr.at.x - estW : pr.at.x
-                    const y = pr.at.y - estH * 0.75
-                    return [
-                      <a
-                        key={`href-${idx}`}
-                        href={pr.href}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="cursor-pointer"
-                        onPointerDown={(e) => e.stopPropagation()}
-                      >
-                        <rect x={x} y={y} width={estW} height={estH} fill="transparent">
-                          <title>{`Open ${pr.href}`}</title>
-                        </rect>
-                      </a>,
-                    ]
-                  })}
+                  {linkHotspots.map((spot) => (
+                    <a
+                      key={spot.key}
+                      href={spot.href}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="cursor-pointer"
+                      onPointerDown={(e) => e.stopPropagation()}
+                    >
+                      <rect x={spot.x} y={spot.y} width={spot.w} height={spot.h} fill="transparent">
+                        <title>{`Open ${spot.href}`}</title>
+                      </rect>
+                    </a>
+                  ))}
                 </g>
               )}
               {spaces && modelEdit && floorPlanView && (
@@ -2696,12 +2826,7 @@ export function DrawingCanvas({ target, model, historyChannel = null, sheetTitle
                   }}
                 />
               )}
-              {[...items]
-                .sort((a, b) => {
-                  const rank = (x: DrawingItem) => (x.shape === 'region' ? 0 : x.shape === 'component' || x.shape === 'repeat' || x.shape === 'batt' || x.shape === 'field_block' ? 2 : x.shape === 'dimension' || x.shape === 'tag' || x.shape === 'text' ? 3 : 1)
-                  return rank(a) - rank(b)
-                })
-                .map((item) => {
+              {sortedItems.map((item) => {
                   const noteBlock = item.shape === 'text' ? (liveBlock && liveBlock.itemId === item.id ? liveBlock : blocks.get(item.id)) : undefined
                   if (noteBlock) {
                     const lock = locks.get(item.id)
@@ -3327,59 +3452,14 @@ export function DrawingCanvas({ target, model, historyChannel = null, sheetTitle
                 </g>
               )}
               {tool === 'select' && tagElbows.grip}
-              {target.kind === 'sheet' && !active && tool === 'select' && visibleSheetMarkups.map((m) => {
-                if (m.points.length === 0) return null
-                const selected = selection?.kind === 'item' && selection.id === m.id
-                const hitWidth = Math.max(6 / Math.max(zoom, 0.25), (m.markup?.widthMm ?? 2.4) + 3)
-                const pts = m.points.map((p) => `${p.x} ${p.y}`).join(' ')
-                return (
-                  <g
-                    key={`mk-hit-${m.id}`}
-                    className="cursor-pointer"
-                    data-testid={`sheet-markup-hit-${m.id}`}
-                    onPointerDown={(e) => {
-                      if (e.button !== 0) return
-                      e.stopPropagation()
-                      setSelection({ kind: 'item', id: m.id })
-                      setAlsoPicked([])
-                    }}
-                  >
-                    {selected && m.points.length === 1 && (
-                      <circle cx={m.points[0]!.x} cy={m.points[0]!.y} r={(m.markup?.widthMm ?? 2.4) * 0.75 + 2} fill="none" stroke={PRIMARY} strokeWidth={0.6 / Math.max(zoom, 0.25)} pointerEvents="none" />
-                    )}
-                    {selected && m.points.length >= 2 && (
-                      <polyline points={pts} fill="none" stroke={PRIMARY} strokeWidth={(m.markup?.widthMm ?? 2.4) + 2.2 / Math.max(zoom, 0.25)} strokeOpacity={0.35} strokeLinecap="round" strokeLinejoin="round" pointerEvents="none" />
-                    )}
-                    {m.points.length === 1 ? (
-                      <circle cx={m.points[0]!.x} cy={m.points[0]!.y} r={hitWidth / 2} fill="transparent" />
-                    ) : (
-                      <polyline points={pts} fill="none" stroke="transparent" strokeWidth={hitWidth} strokeLinecap="round" strokeLinejoin="round" />
-                    )}
-                  </g>
-                )
-              })}
-              {drag?.kind === 'markup' && drag.points.length > 0 && (
-                <g pointerEvents="none" data-testid="sheet-markup-preview">
-                  {drag.points.length === 1 ? (
-                    <circle
-                      cx={drag.points[0]!.x}
-                      cy={drag.points[0]!.y}
-                      r={markupBrush.widthMm / 2}
-                      fill={markupBrush.color}
-                      fillOpacity={markupBrush.tool === 'highlighter' ? DEFAULT_HIGHLIGHTER_OPACITY : DEFAULT_MARKER_OPACITY}
-                    />
-                  ) : (
-                    <polyline
-                      points={drag.points.map((p) => `${p.x} ${p.y}`).join(' ')}
-                      fill="none"
-                      stroke={markupBrush.color}
-                      strokeWidth={markupBrush.widthMm}
-                      strokeOpacity={markupBrush.tool === 'highlighter' ? DEFAULT_HIGHLIGHTER_OPACITY : DEFAULT_MARKER_OPACITY}
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    />
-                  )}
-                </g>
+              {target.kind === 'sheet' && !active && tool === 'select' && visibleSheetMarkups.length > 0 && (
+                <SheetMarkupHitLayer
+                  markups={visibleSheetMarkups}
+                  selectedId={selection?.kind === 'item' ? selection.id : null}
+                  zoom={zoom}
+                  primaryColor={PRIMARY}
+                  onPick={pickMarkup}
+                />
               )}
               {drag?.kind === 'draw' && <DrawPreview drag={drag} />}
               {moveGhost && (
@@ -3620,6 +3700,7 @@ export function DrawingCanvas({ target, model, historyChannel = null, sheetTitle
           <MarkupProperties
             item={selectedMarkup}
             geometry={{ before: reviewedLines.before.length > 0, after: reviewedLines.after.length > 0 }}
+            onCompare3D={review3D && onCompareRedline3D ? () => onCompareRedline3D(review3D) : undefined}
             canEdit={canEdit}
             blockedReason={blockedReason}
             onUpdate={(patch) =>

@@ -18,6 +18,8 @@ import { MM_PER_FT } from '../placement'
 import type { LinkedSupply } from '../electrical/linked-supply'
 import { builtinEquipmentParameters, declareOnType, type EquipmentParameter } from '../equipment-list/parameters'
 import { displayText, inspectorSections, planParameterEdit, storedValue, type InspectorParameter, type InspectorSection } from './parameter-model'
+import { partTypeEditBlockedReason } from '../parts-list/part-edit'
+import { PartPositionControls, type PartPositionPreview } from './PartPositionControls'
 
 export type SaveLabel = 'saved' | 'saving' | 'not_saved'
 
@@ -37,6 +39,10 @@ export interface PartInspectorProps {
   onType: (values: Record<string, ParamValue | null>) => string | null
   onRotate: (deg: number) => string | null
   onDelete: () => void
+  /** Types this part can become (the same category). The current type is included. */
+  typeChoices?: readonly { readonly typeId: string; readonly label: string }[]
+  /** Point this part at another type. Returns a refusal, or null when the change was accepted. */
+  onChangeType?: (typeId: string) => string | null
   /** Model elements map so pack parameter sets (`PARAMETER_SET_POINT`) matching this part's class appear in the Inspector. */
   elements?: ModelState['elements']
   /** Bumped by the ribbon's Edit type: opens the type editor as the button here does. */
@@ -53,6 +59,8 @@ export interface PartInspectorProps {
   library?: readonly EquipmentParameter[]
   /** Any model command: declares a library field on the part's type before its first value. Absent: such fields are read-only, with the reason. */
   onCommand?: (command: Command) => string | null
+  onPositionPreview?: (preview: PartPositionPreview | null) => string | null
+  onShowTravel?: (enabled: boolean) => string | null
   /** The unit profile values are shown in. Absent: each value in the unit the part stores it (lengths in feet). */
   profile?: DisplayProfile
   /** Facets the sections come from (built-in plus the firm's library rows). Absent: the built-in registry. */
@@ -278,17 +286,20 @@ export function PartInspector(props: PartInspectorProps) {
   const statusText = status === 'not_saved' ? 'Not saved yet: press Save changes.' : status === 'saving' ? 'Saving…' : (saveMessage ?? 'Saved')
   const editWhy = canEdit ? undefined : "Live editing isn't connected, so changes can't be saved"
   return (
-    <div className="flex flex-col gap-3" data-testid="part-properties" data-inspector="parameters">
-      <div className="flex flex-col gap-0.5">
-        <span className="text-sm font-medium">{part.mark ? `${part.mark} — ${type?.typeName ?? 'Part'}` : (type?.typeName ?? 'Part')}</span>
-        <span className="text-xs text-muted-foreground">
+    <div className="flex min-w-0 flex-col gap-3" data-testid="part-properties" data-inspector="parameters">
+      <div className="flex min-w-0 flex-col gap-0.5">
+        <span className="min-w-0 break-words whitespace-normal text-sm font-medium">{part.mark ? `${part.mark} — ${type?.typeName ?? 'Part'}` : (type?.typeName ?? 'Part')}</span>
+        <span className="min-w-0 break-words whitespace-normal text-xs text-muted-foreground">
           {type ? `${partGroupName(type)} · ` : ''}
           {levelName}
         </span>
-        <span className={`text-xs ${status === 'not_saved' ? 'text-warning-700' : 'text-muted-foreground'}`} role="status" data-testid="part-save-state" data-state={status}>
+        <span className={`min-w-0 break-words whitespace-normal text-xs ${status === 'not_saved' ? 'text-warning-700' : 'text-muted-foreground'}`} role="status" data-testid="part-save-state" data-state={status}>
           {statusText}
         </span>
       </div>
+      {type?.positions?.some((position) => position.role !== 'travel' || position.sweep) && props.onPositionPreview && props.onCommand && (
+        <PartPositionControls part={part} type={type} canEdit={canEdit} onPreview={props.onPositionPreview} onShowTravel={props.onShowTravel} onCommand={props.onCommand} />
+      )}
       <form onSubmit={apply} className="flex flex-col gap-3">
         <FieldSet data-testid="inspector-section-this-part">
           <FieldLegend variant="label">This part</FieldLegend>
@@ -302,6 +313,33 @@ export function PartInspector(props: PartInspectorProps) {
               <Input id="bm-part-height" inputMode="decimal" value={texts[HEIGHT] ?? ''} onChange={(e) => setTexts({ ...texts, [HEIGHT]: e.target.value })} disabled={!canEdit} />
             </Field>
           </FieldGroup>
+          {props.typeChoices && props.typeChoices.length > 0 && props.onChangeType && (
+            <Field>
+              <FieldLabel htmlFor="bm-part-type">Type</FieldLabel>
+              <Select
+                value={props.typeId}
+                onValueChange={(id) => {
+                  if (id === props.typeId || !props.onChangeType) return
+                  setError(props.onChangeType(id))
+                }}
+                disabled={!canEdit}
+              >
+                <SelectTrigger id="bm-part-type" size="sm" data-testid="part-type-select">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectGroup>
+                    {props.typeChoices.map((choice) => (
+                      <SelectItem key={choice.typeId} value={choice.typeId}>
+                        {choice.label}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
+              <FieldDescription>The single-line symbol and the type parameters follow this type. The part stays where it is.</FieldDescription>
+            </Field>
+          )}
         </FieldSet>
         {instanceSections.map((s) => (
           <FieldSet key={s.id} data-testid={`inspector-section-${s.id}`}>
@@ -363,23 +401,36 @@ export function PartInspector(props: PartInspectorProps) {
         </Button>
       </div>
       {type?.model && props.onEditDefinition && (
-        <Button size="sm" variant="outline" onClick={props.onEditDefinition} data-testid="edit-part-definition">
-          <PencilRuler data-icon="inline-start" />
-          Edit definition
-        </Button>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <span className="inline-flex w-fit">
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={props.onEditDefinition}
+                disabled={partTypeEditBlockedReason(type) !== null}
+                data-testid="edit-part-definition"
+              >
+                <PencilRuler data-icon="inline-start" />
+                Edit definition
+              </Button>
+            </span>
+          </TooltipTrigger>
+          {partTypeEditBlockedReason(type) && <TooltipContent>{partTypeEditBlockedReason(type)}</TooltipContent>}
+        </Tooltip>
       )}
       {type && typeSections.length > 0 ? (
-        <ItemGroup className="gap-1" aria-label="Type values">
+        <ItemGroup className="min-w-0 gap-1" aria-label="Type values">
           {typeSections.flatMap((s) =>
             s.parameters.map((p) => {
               const v = storedValue(type, part, p)
               return (
-                <Item key={p.name} size="xs" data-testid={`inspector-type-${p.name}`} data-section={s.id}>
-                  <ItemContent>
-                    <ItemDescription className="text-xs">
+                <Item key={p.name} size="xs" className="min-w-0" data-testid={`inspector-type-${p.name}`} data-section={s.id}>
+                  <ItemContent className="min-w-0">
+                    <ItemDescription className="line-clamp-none min-w-0 break-words whitespace-normal text-xs">
                       {s.label} · {p.label}
                     </ItemDescription>
-                    <ItemTitle className="text-xs font-normal">{v === undefined ? '—' : formatValue(p.def, v)}</ItemTitle>
+                    <ItemTitle className="line-clamp-none block min-w-0 break-words whitespace-normal text-xs font-normal">{v === undefined ? '—' : formatValue(p.def, v)}</ItemTitle>
                   </ItemContent>
                 </Item>
               )
@@ -387,7 +438,7 @@ export function PartInspector(props: PartInspectorProps) {
           )}
         </ItemGroup>
       ) : (
-        <p className="text-xs text-muted-foreground">This type has no type values.</p>
+        <p className="min-w-0 break-words whitespace-normal text-xs text-muted-foreground">This type has no type values.</p>
       )}
       {props.children}
       {props.spatial && (

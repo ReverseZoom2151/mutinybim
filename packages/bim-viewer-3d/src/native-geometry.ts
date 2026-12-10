@@ -9,11 +9,13 @@
 import {
   colourNumber,
   columnVerticalSpan,
+  flatSlabTopOffsetMm,
   fittingBody,
   fittingMesh,
+  openSectionTubes,
   flexRings,
   insulationEnvelope,
-  isBuildingStoryLevel,
+  nextStoryLevel,
   partGeometryReady,
   partMesh,
   mountedPositions,
@@ -357,7 +359,7 @@ function scaleBy(v: RunPoint, k: number): RunPoint {
  */
 export function runSolids(el: RunSegment | RunFitting, levelElevationMm: number, model?: ModelState): Solid[] {
   const base = { elementId: el.id, version: el.version };
-  const group: RenderGroup = el.domain === "duct" ? (el.kind === "run_segment" ? "duct" : "duct_fitting") : el.domain === "conduit" ? "electrical" : "pipe";
+  const group: RenderGroup = el.domain === "duct" ? (el.kind === "run_segment" ? "duct" : "duct_fitting") : el.domain === "conduit" || el.domain === "profile" ? "electrical" : "pipe";
   // Library fittings (duct sheet metal, pipe fittings with their hubs) draw their own body.
   if (el.kind === "run_fitting" && model && el.domain !== "conduit" && el.family !== undefined) {
     const solid = fittingMeshSolid(el, model.elements, levelElevationMm, group);
@@ -382,6 +384,12 @@ export function runSolids(el: RunSegment | RunFitting, levelElevationMm: number,
     const planLen = Math.hypot(dx, dy);
     const len = Math.hypot(planLen, dz);
     if (len === 0) return [];
+    if (el.domain === "profile" && el.size.shape === "rect" && el.size.openWallMm !== undefined) {
+      const rings = segmentRings(model?.elements ?? {}, el);
+      const tubes = openSectionTubes([{ rings: [rings.start, rings.end], faceted: true }], el.size);
+      const solid = meshSolid(el, fittingMesh({ family: null, tubes, plates: [], faces: {}, takeoffs: {} }), el.start, levelElevationMm, group);
+      return solid ? [solid] : [];
+    }
     const width = drawnWidth(el.size);
     const round = el.size.shape !== "rect";
     const height = round ? width : sizeHeight(el.size);
@@ -623,7 +631,9 @@ function rawElementSolids(el: BimElement, rules: ElevationRules = DEFAULT_ELEVAT
       const xs = el.outline.map((p) => p.x);
       const ys = el.outline.map((p) => p.y);
       if (xs.length === 0) return [];
-      const slabTop = floor + (el.placement?.kind === "area" && Number.isFinite(el.placement.offsetMm) ? el.placement.offsetMm : 0);
+      // Preserve the existing fallback for unsupported sloped area bodies.
+      const slabTop = floor + (el.placement?.kind === "area" && el.placement.slope && Number.isFinite(el.placement.offsetMm)
+        ? el.placement.offsetMm : flatSlabTopOffsetMm(el));
       const holes = el.placement?.kind === "area" && el.placement.holes ? el.placement.holes.filter((h) => h.length >= 3) : [];
       if (holes.length > 0) {
         const pieces = splitOutlineAroundHoles(el.outline, holes);
@@ -814,14 +824,7 @@ function rawElementSolids(el: BimElement, rules: ElevationRules = DEFAULT_ELEVAT
 /** Find the elevation of the lowest building story strictly above `zMm` (skipping non-story datums like ceiling levels unless no story exists above), or null. */
 function nextLevelAboveMm(model: ModelState | undefined, zMm: number): number | null {
   if (!model) return null;
-  let bestStory: number | null = null;
-  let bestAny: number | null = null;
-  for (const lvl of elementsOfKind(model.elements, "level")) {
-    if (lvl.elevationMm <= zMm) continue;
-    if (bestAny === null || lvl.elevationMm < bestAny) bestAny = lvl.elevationMm;
-    if (isBuildingStoryLevel(lvl) && (bestStory === null || lvl.elevationMm < bestStory)) bestStory = lvl.elevationMm;
-  }
-  return bestStory ?? bestAny;
+  return nextStoryLevel(elementsOfKind(model.elements, "level"), zMm)?.elevationMm ?? null;
 }
 
 /** Underside elevation of any overhead slab on `topLevelZ` covering `(x, y)` (so columns & soffits stop flush below finished floors). */
