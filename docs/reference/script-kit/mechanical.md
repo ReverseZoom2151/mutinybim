@@ -75,7 +75,7 @@ export default defineScript({
 
 ## mechanical.airBalance
 
-Runs `mech.pressurization` (exhaust vs makeup/outdoor air balance for building, level, or zone) and optionally `mech.duct_system_pressure` (fan ESP & critical path) on a duct system.
+Runs `mech.pressurization` (exhaust vs makeup/outdoor air balance for building, level, or zone) and optionally `mech.duct_system_pressure` (fan ESP & critical path) on a duct system. Equipment that supplies outdoor air and exhausts air, such as an ERV, contributes both streams.
 
 ```ts
 airBalance(ctx: ScriptContext, spec?: AirBalanceSpec): AirBalanceResult

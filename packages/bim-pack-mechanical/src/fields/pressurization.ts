@@ -73,8 +73,12 @@ export const PRESSURIZATION_FIELDS: readonly ProviderField[] = [
   text("pressurization.basis", "Pressurization", ZONE, (el, ctx) => textOrNull(zoneOf(el, ctx.elements)?.text ?? null)),
   text("pressurization.role", "Air in the balance", EQUIPMENT, (el, ctx) => {
     if (el.kind !== "part") return null;
-    const c = pressurizationOf(ctx.elements).contributors.find((x) => x.partId === el.id);
-    return c ? (c.role === "exhaust" ? "Exhaust" : c.role === "makeup_air" ? "Makeup air" : "Outdoor air") : null;
+    // An ERV is in the balance twice: "Outdoor air and exhaust".
+    const words = pressurizationOf(ctx.elements)
+      .contributors.filter((x) => x.partId === el.id)
+      .map((c) => (c.role === "exhaust" ? "exhaust" : c.role === "makeup_air" ? "makeup air" : "outdoor air"));
+    const all = [...new Set(words)].join(" and ");
+    return all === "" ? null : all.charAt(0).toUpperCase() + all.slice(1);
   }),
   {
     path: "pressurization.makeup_load_btuh",

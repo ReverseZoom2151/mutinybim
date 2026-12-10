@@ -415,6 +415,38 @@ export const SHOWCASE_INLINE_FAN: { readonly id: string; readonly definition: Pa
 };
 
 // =============================================================================
+// 2B-2. Energy recovery ventilator (ERV-1), planned: a generic synthetic type.
+//     It counts in both air streams of the pressurization table on M-301:
+//     450 cfm of outdoor air in and 400 cfm of exhaust out.
+// =============================================================================
+export const SHOWCASE_ERV: { readonly id: string; readonly definition: PartTypeDefinition } = {
+  id: "showcase:erv-generic-450@1",
+  definition: {
+    familyName: "Energy recovery ventilator, ceiling-hung",
+    typeName: "450 cfm outdoor air / 400 cfm exhaust",
+    category: "mechanical_equipment",
+    description: "Generic energy recovery ventilator: outdoor air in through a wall hood, room air drawn back and sent out. Synthetic Showcase type.",
+    typeParams: [num("outdoor_cfm", "Outdoor airflow", "cfm"), num("exhaust_cfm", "Exhaust airflow", "cfm"), num("voltage", "Voltage", "v")],
+    typeValues: { outdoor_cfm: 450, exhaust_cfm: 400, voltage: 120 },
+    instanceParams: [txt("serves", "Serves"), txt("room", "Location")],
+    connectors: [
+      { id: "outdoor_air", label: "Outdoor air", domain: "duct", systemKind: "outside_air", position: [-500, 0, 0], direction: [-1, 0, 0], shape: "round", diameter: 8 * IN, endType: "mechanical.slip", flowDirection: "in", flow: { param: "outdoor_cfm" }, intake: "hood" },
+      { id: "supply", label: "Supply", domain: "duct", systemKind: "supply_air", position: [-200, 0, -200], direction: [0, 0, -1], shape: "round", diameter: 8 * IN, endType: "mechanical.slip", flowDirection: "out", flow: { param: "outdoor_cfm" } },
+      { id: "exhaust_in", label: "Exhaust from rooms", domain: "duct", systemKind: "exhaust_air", position: [200, 0, -200], direction: [0, 0, -1], shape: "round", diameter: 8 * IN, endType: "mechanical.slip", flowDirection: "in", flow: { param: "exhaust_cfm" } },
+      { id: "exhaust_out", label: "Exhaust out", domain: "duct", systemKind: "exhaust_air", position: [500, 0, 0], direction: [1, 0, 0], shape: "round", diameter: 8 * IN, endType: "mechanical.slip", flowDirection: "out", flow: { param: "exhaust_cfm" } },
+    ],
+    geometry: [{ kind: "box", center: [0, 0, 0], size: [1000, 700, 400] }],
+    symbol: [
+      { kind: "rect", center: [0, 0], size: [1000, 700], fill: "mask", pen: "medium" },
+      { kind: "line", from: [-500, -350], to: [500, 350], pen: "thin" },
+      { kind: "line", from: [-500, 350], to: [500, -350], pen: "thin" },
+    ],
+    tagFields: ["mark"],
+    source: src(),
+  },
+};
+
+// =============================================================================
 // 2C. Greenheck GRS-8 — Passive Spun-Aluminum Roof Gravity Ventilator Hood (GV-1)
 //     Non-mechanical roof discharge hood (no motor/fall-protection trigger on 1:12 roof).
 // =============================================================================
