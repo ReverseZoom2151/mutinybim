@@ -67,3 +67,25 @@ it("reopens a typed saved measurement and refuses changed models, revisions and 
     .toEqual({ kind: "unavailable", reason: "anchor_unavailable" });
   expect(saveRunEndMeasurement(exact, startA, startA)).toBeNull();
 });
+
+it("withholds a saved result when the run or its level has a deletion marker", () => {
+  const snapshot: ModelState = { modelId: "measure-test", revision: asRevision(8), elements: model, connections: [], settings: DEFAULT_SETTINGS };
+  const saved = readSavedRunEndMeasurement(saveRunEndMeasurement(snapshot, startA, startB) ?? "");
+  if (!saved) throw new Error("Missing eligible evidence");
+  const deletedRun = { ...a, deleted: true };
+  const deletedLevel = { ...two, deleted: true };
+  expect(reopenSavedRunEndMeasurement({ ...snapshot, elements: { ...model, [a.id]: deletedRun } }, saved))
+    .toEqual({ kind: "unavailable", reason: "anchor_unavailable" });
+  expect(reopenSavedRunEndMeasurement({ ...snapshot, elements: { ...model, [two.id]: deletedLevel } }, saved))
+    .toEqual({ kind: "unavailable", reason: "anchor_unavailable" });
+});
+
+it("bounds imported receipt bytes, including multibyte model identifiers", () => {
+  const snapshot: ModelState = { modelId: "界".repeat(100), revision: asRevision(8), elements: model, connections: [], settings: DEFAULT_SETTINGS };
+  const receipt = saveRunEndMeasurement(snapshot, startA, startB);
+  if (!receipt) throw new Error("Missing eligible evidence");
+  expect(readSavedRunEndMeasurement(receipt)).not.toBeNull();
+  const padded = receipt.padStart(4096);
+  expect(new TextEncoder().encode(padded).byteLength).toBeGreaterThan(4096);
+  expect(readSavedRunEndMeasurement(padded)).toBeNull();
+});

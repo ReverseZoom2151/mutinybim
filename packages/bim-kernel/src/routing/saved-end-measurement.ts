@@ -32,7 +32,7 @@ export function saveRunEndMeasurement(model: ModelState, first: RunEndAnchor, se
 }
 
 export function readSavedRunEndMeasurement(text: string): SavedRunEndMeasurement | null {
-  if (text.length > RUN_END_MEASUREMENT_MAX_BYTES) return null;
+  if (typeof text !== "string" || text.length > RUN_END_MEASUREMENT_MAX_BYTES || new TextEncoder().encode(text).byteLength > RUN_END_MEASUREMENT_MAX_BYTES) return null;
   try {
     const parsed = receipt.safeParse(JSON.parse(text));
     if (!parsed.success) return null;

@@ -715,6 +715,20 @@ export default defineScript({
     topics: ["routing", "cable tray", "open section", "dimensions"],
   },
   {
+    name: "routes.saveEndMeasurement",
+    summary: "Make the same exact local JSON receipt as the 3D inspector, from the authorized saved input only. Read both native runs and their levels. Returns null when a run or level cannot be read, after script edits, or for repeated selection of one endpoint.",
+    signature: "saveEndMeasurement(ctx: ScriptContext, first: { elementId: string; end: \"start\" | \"end\" }, second: { elementId: string; end: \"start\" | \"end\" }): string | null",
+    example: KIT_EXAMPLE_SOURCES["saved-run-end-measurement"]!,
+    topics: ["routing", "measure", "centerline", "saved revision", "evidence", "run ends"],
+  },
+  {
+    name: "routes.reopenEndMeasurement",
+    summary: "Validate a local saved measurement receipt and recompute native distance and angle in canonical SI (metres and radians). Be on the exact authorized model revision and read both runs and levels. Does not grant access, check clearance, or edit the model.",
+    signature: "reopenEndMeasurement(ctx: ScriptContext, receipt: string): ReopenedRunEndMeasurement",
+    example: KIT_EXAMPLE_SOURCES["saved-run-end-measurement"]!,
+    topics: ["routing", "measure", "saved receipt", "reopen", "geometry", "run ends"],
+  },
+  {
     name: "routes.reviewSelection",
     summary: "Review explicit native route pieces on a system using the kernel's existing connection checks. Report tracked sizes, fitting families, disjoint components, intentionally open ports and missing inputs. This does not claim clearance, ratings, fabrication or valid export.",
     signature: "reviewSelection(ctx: ScriptContext, input: { system: string; members: readonly string[]; expectedOpen?: readonly { elementId: string; port: string }[] }): RouteSelectionReview",

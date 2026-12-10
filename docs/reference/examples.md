@@ -3620,6 +3620,36 @@ export default defineScript({
 });
 ```
 
+## Save and reopen two native run ends
+
+Produces a local receipt for the exact saved revision, then reopens it and recomputes 3D centreline distance and angle.
+
+Run it: `npm run example -- saved-run-end-measurement --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/saved-run-end-measurement.ts`](../../packages/bim-script/examples/saved-run-end-measurement.ts).
+
+```ts
+/** Save and reopen the same exact native run ends on the synthetic Showcase. No model edit is made. */
+import { defineScript, routes } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, ids: ["sa-main-s1", "ra-main-s1"] },
+  parameters: {},
+  run(ctx) {
+    const first = { elementId: "sa-main-s1", end: "start" } as const;
+    const second = { elementId: "ra-main-s1", end: "start" } as const;
+    const receipt = routes.saveEndMeasurement(ctx, first, second);
+    if (!receipt) {
+      ctx.report("Saved run-end measurement", { note: "Open the saved synthetic Showcase with both native duct runs." });
+      return;
+    }
+    const reopened = routes.reopenEndMeasurement(ctx, receipt);
+    ctx.report("Saved run-end measurement", {
+      receipt, reopened, quantities: { distance: "m", inPlan: "m", elevationDifference: "m", angleIntoRuns: "rad" },
+    });
+  },
+});
+```
+
 ## Exact drawing and worksheet evidence
 
 Two distinct readings pinned to a synthetic PDF page region and worksheet cell. A separate OCR draft remains in the Storybook review queue.

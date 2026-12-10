@@ -15,10 +15,10 @@ type Unavailable = { readonly kind: "unavailable"; readonly reason: "missing_run
 /** Resolve the stored level-relative end in model coordinates, without a zero-elevation fallback. */
 export function resolveRunEndAnchor(elements: Elements, anchor: RunEndAnchor): Unavailable | { readonly kind: "point"; readonly worldMm: RunPoint } {
   const el = elements[anchor.elementId];
-  if (!el) return { kind: "unavailable", reason: "missing_run" };
+  if (!el || ("deleted" in el && el.deleted)) return { kind: "unavailable", reason: "missing_run" };
   if (el.kind !== "run_segment") return { kind: "unavailable", reason: "not_run" };
   const level = elements[el.levelId];
-  if (level?.kind !== "level" || !Number.isFinite(level.elevationMm)) return { kind: "unavailable", reason: "missing_level" };
+  if (level?.kind !== "level" || ("deleted" in level && level.deleted) || !Number.isFinite(level.elevationMm)) return { kind: "unavailable", reason: "missing_level" };
   const point = anchor.end === "start" ? el.start : anchor.end === "end" ? el.end : undefined;
   if (!point) return { kind: "unavailable", reason: "missing_position" };
   const { x, y } = point;

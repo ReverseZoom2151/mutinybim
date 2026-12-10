@@ -134,3 +134,15 @@ it.each(['light', 'dark'] as const)('opens saved typed evidence in %s without re
   view.unmount()
   expect(store.getSnapshot().model?.revision).toBe(8)
 })
+
+it('displays a real zero-degree angle for distinct parallel run ends', () => {
+  const parallel = { ...upper, end: { ...upper.start, y: -900 } }
+  const store = new ModelStore()
+  store.publish({ ...model, elements: { ...model.elements, [upper.id]: parallel } }, null)
+  const pins: RunEndPins = {
+    modelId: model.modelId, revision: model.revision,
+    first: { elementId: lower.id, end: 'start' }, second: { elementId: upper.id, end: 'start' },
+  }
+  render(<RunEndMeasurement savedStore={store} selectedRunId={null} pins={pins} onPins={() => undefined} unready={null} />)
+  expect(screen.getByText('0°')).toBeVisible()
+})

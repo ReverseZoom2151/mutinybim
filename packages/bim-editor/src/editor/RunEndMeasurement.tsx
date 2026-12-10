@@ -131,7 +131,7 @@ export function RunEndMeasurement({ savedStore, selectedRunId, unready, pins, on
           <dt>3D distance</dt><dd className="font-medium">{lengthText(to(answer.distance, 'mm'), unitSystemOf(saved))}</dd>
           <dt>In plan</dt><dd>{lengthText(to(answer.inPlan, 'mm'), unitSystemOf(saved))}</dd>
           <dt>Elevation difference</dt><dd>{lengthText(to(answer.elevationDifference, 'mm'), unitSystemOf(saved))}</dd>
-          <dt>Angle into runs</dt><dd>{answer.angleIntoRuns ? `${new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 }).format(to(answer.angleIntoRuns, 'deg'))}°` : 'Unavailable'}</dd>
+          <dt>Angle into runs</dt><dd>{answer.angleIntoRuns !== null ? `${new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 }).format(to(answer.angleIntoRuns, 'deg'))}°` : 'Unavailable'}</dd>
           <dt>Saved revision</dt><dd>{pins?.revision}</dd>
         </dl>
       )}
