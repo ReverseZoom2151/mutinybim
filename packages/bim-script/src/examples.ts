@@ -218,6 +218,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["export", "export 3d", "3d export", "exportmodel", "3d", "glb", "gltf", "obj", "stl", "sketchup", "blender", "rhino", "cad", "mesh", "part"],
   },
   {
+    name: "cross-sheet-keynotes",
+    title: "Compare keynotes across sheets",
+    builds: "Two synthetic plan sheets print conflicting descriptions for an exact shared keynote table and key; the report identifies both sheets and native drawing blocks.",
+    topics: ["sheets", "keynotes", "coordination", "contradictions", "drawing review"],
+  },
+  {
     name: "sheet-table-graphics",
     title: "Sheet table graphics (keynotes, schedules & legends)",
     builds: "A mechanical sheet M-101 demonstrating unified SheetTableGraphics across Plan Reference Notes (hex key badges, column headers, groups, zebra striping), an equipment schedule, and a live model legend.",

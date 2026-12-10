@@ -191,7 +191,10 @@ import {
   type FormatStandardNoteOptions,
 } from "./standard-notes";
 import { drafting, type DetailViewSpec } from "./kit-drafting";
+import { checkKeynoteConsistency } from "./keynote-consistency";
 import { onUneditedInput, onWorking, onWorkingWithTouched, sliceOf } from "./working";
+
+export type { KeynoteConsistencyOptions, KeynoteConsistencyReport, SheetKeynoteLocation } from "./keynote-consistency";
 import { clarificationEvidenceReview, type ClarificationEvidenceReview, type ClarificationEvidenceReviewSpec } from "./clarification-evidence";
 import { openingReviewSchedule, planOpeningReview, type OpeningReviewSchedule, type OpeningReviewSpec } from "./opening-review";
 import { sliceAsModel } from "./slice";
@@ -3458,6 +3461,8 @@ export const documents = {
     });
     return itemId;
   },
+  /** Compare exact descriptions printed for the same key and table ID across selected live sheets. */
+  checkKeynoteConsistency,
   /** Updates an existing live sheet Keynote List's title, dictionary rows, badge shape, group/header toggles, or table graphics in place. */
   updateKeynoteList(
     ctx: ScriptContext,
