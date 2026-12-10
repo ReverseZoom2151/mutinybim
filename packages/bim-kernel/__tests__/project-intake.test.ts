@@ -113,7 +113,7 @@ describe("missing-items board: exact owners and separate counts (backlog G05)", 
   test("a declared owner affects the receipt, not the source review decision", () => {
     const review = { requirementId: "plan", pin: original, reviewedBy: "Synthetic reviewer" };
     const before = projectIntakeBoard({ ...issue, confirmations: [review] }, "v2");
-    const { owner: _owner, ...unassigned } = issue.requirements[0]!;
+    const unassigned = incoming.requirements[0]!;
     const after = projectIntakeBoard({ ...issue, confirmations: [review],
       requirements: [unassigned, ...issue.requirements.slice(1)],
     }, "v2");
