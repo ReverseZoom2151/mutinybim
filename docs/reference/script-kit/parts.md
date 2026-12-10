@@ -21,7 +21,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 
 ## parts.applyParameterDefinitions
 
-Adds named parameter definitions from one portable parts/<id>.json library item to the existing project part type with the same key, as one save_part_types edit. Only definitions the type does not have yet: a name already on the type, missing from the item, declared twice, or printing the same label as an existing field refuses the whole edit. Geometry, connectors, existing definitions, type values and tag fields stay as they are, and placed parts keep their stored values; a new type parameter brings its type value from the item. Checks the item's key and stated hash. Returns what it added (name, field key, binding, unit) and the item's id, revision and hash.
+Adds named parameter definitions from one portable parts/<id>.json library item to the existing project part type with the same key, as one save_part_types edit. Only definitions the type does not have yet: a name already on the type, missing from the item, declared twice, or printing the same label as another field refuses the whole edit. Geometry, connectors, existing definitions, type values and tag fields stay as they are, and placed parts keep their stored values; a new type parameter brings its type value from the item. Checks the item's key and stated hash. Returns what it added (name, field key, binding, unit) and the item's id, revision and hash.
 
 ```ts
 applyParameterDefinitions(ctx: ScriptContext, spec: { typeId: string; sourceJson: string; names: readonly string[] }): ParameterDefinitionsApplied
@@ -32,29 +32,37 @@ Topics: portable part item, library, add parameters, parameter definitions, sche
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, branches } from "@permitzip/bim-script";
+// SPDX-License-Identifier: Apache-2.0
+import { building, defineScript, equipment, parts, units } from "@permitzip/bim-script";
+
+const typeId = "demo.portable_box";
+const makeDefinition = () => {
+  const box = parts.part("Portable box", { type: "Standard", category: "generic" });
+  box.instanceParam("setting", { label: "Setting", kind: "number", default: 10 });
+  box.box({ length: units.mm(800), width: units.mm(400), height: units.mm(400) });
+  return box;
+};
+
 export default defineScript({
   kind: "layout",
   reads: { levels: true, kinds: ["part", "part_type"] },
   parameters: {},
   run(ctx) {
-    const level = building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
-    const make = () => {
-      const b = parts.part("Portable box", { type: "Standard", category: "generic" });
-      b.instanceParam("setting", { label: "Setting", kind: "number", default: 10 });
-      b.box({ length: units.mm(800), width: units.mm(400), height: units.mm(400) });
-      return b;
-    };
-    const typeId = "demo.portable_box";
-    ctx.edit({ type: "save_part_types", types: [{ typeId, definition: make().build() }] });
-    const part = equipment.place(ctx, { level, type: typeId, at: { x: units.mm(0), y: units.mm(0) }, values: { setting: 15 } });
-    // Revision 2 of the library item declares two more fields.
-    const next = make();
+    // The Showcase G-443 sample is saved already. A fresh model gets the same synthetic type once.
+    const exists = ctx.model.ofKind("part_type").some((type) => type.id === typeId);
+    if (!exists) {
+      const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+      ctx.edit({ type: "save_part_types", types: [{ typeId, definition: makeDefinition().build() }] });
+      equipment.place(ctx, { level, type: typeId, at: { x: units.mm(0), y: units.mm(0) }, values: { setting: 15 } });
+    }
+    const next = makeDefinition();
     next.instanceParam("review_tag", { label: "Review tag", kind: "text" });
     next.param("rated_power", { label: "Rated power", value: 2, unit: "kw" });
-    const sourceJson = JSON.stringify({ id: "demo.portable_box", key: typeId, name: "Portable box", revision: 2, definition: next.build() });
+    const sourceJson = JSON.stringify({ id: typeId, key: typeId, name: "Portable box", revision: 2, definition: next.build() });
+    ctx.label("Add selected portable parameter definitions");
+    ctx.note({ publicNote: "Add the two reviewed definitions while keeping the placed box and its stored setting." });
     const done = parts.applyParameterDefinitions(ctx, { typeId, sourceJson, names: ["review_tag", "rated_power"] });
-    ctx.report("Added parameter definitions", { ...done, partValues: ctx.model.get(part.id) });
+    ctx.report("Added parameter definitions", done);
   },
 });
 ```

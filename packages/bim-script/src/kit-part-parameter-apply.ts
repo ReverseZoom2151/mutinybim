@@ -26,7 +26,7 @@ export interface ParameterDefinitionsApplySpec {
 
 export interface ParameterDefinitionAdded {
   readonly name: string;
-  /** The field key the kernel reads it by (`params.<name>` or `typeParams.<name>`). */
+  /** The field key the kernel reads it by (`param.<name>`). */
   readonly fieldKey: string;
   readonly binding: "type" | "instance";
   readonly label: string;
@@ -87,7 +87,7 @@ export function applyParameterDefinitions(ctx: ScriptContext, spec: ParameterDef
 
     const incoming = declared(body.definition);
     const existing = declared(target.definition);
-    const existingLabels = new Map([...target.definition.typeParams, ...target.definition.instanceParams].map((p) => [p.label.trim().toLowerCase(), p.name]));
+    const usedLabels = new Map([...target.definition.typeParams, ...target.definition.instanceParams].map((p) => [p.label.trim().toLowerCase(), p.name]));
     const added: ParameterDefinitionAdded[] = [];
     const typeParams = [...target.definition.typeParams];
     const instanceParams = [...target.definition.instanceParams];
@@ -98,8 +98,10 @@ export function applyParameterDefinitions(ctx: ScriptContext, spec: ParameterDef
       if (rows.length > 1) refuse(`${name} is declared more than once in the library item; fix the item first.`);
       if (existing.has(name)) refuse(`${name} is already on ${target.id}. This adds new definitions only; it never changes one the type has.`);
       const row = rows[0]!;
-      const sameLabel = existingLabels.get(row.def.label.trim().toLowerCase());
+      const labelKey = row.def.label.trim().toLowerCase();
+      const sameLabel = usedLabels.get(labelKey);
       if (sameLabel) refuse(`${name} would print the same label "${row.def.label}" as ${sameLabel} on the type. Rename one of them in the library item.`);
+      usedLabels.set(labelKey, name);
       const carried = row.binding === "type" && Object.hasOwn(body.definition.typeValues, name);
       if (row.binding === "type") {
         typeParams.push(row.def);

@@ -27,6 +27,7 @@ function definition(next: boolean): PartTypeDefinition {
     box.instanceParam("review_tag", { label: "Review tag", kind: "text" });
     box.param("rated_power", { label: "Rated power", value: 2, unit: "kw" });
     box.instanceParam("second_crew_note", { label: "Crew note", kind: "text" });
+    box.instanceParam("another_review_tag", { label: "review tag", kind: "text" });
   }
   box.box({ length: units.mm(800), width: units.mm(400), height: units.mm(400) });
   const built = box.build();
@@ -90,8 +91,8 @@ it("adds only the named new definitions in one edit and leaves the rest of the t
     typeId: TYPE,
     source: { itemId: "portable.box", key: TYPE, revision: 2, contentHash, itemHash: "matches" },
     added: [
-      { name: "review_tag", fieldKey: expect.stringContaining("review_tag"), binding: "instance", label: "Review tag", kind: "text", unit: null, typeValueCarried: false },
-      { name: "rated_power", fieldKey: expect.stringContaining("rated_power"), binding: "type", label: "Rated power", kind: "number", unit: "kw", typeValueCarried: true },
+      { name: "review_tag", fieldKey: "param.review_tag", binding: "instance", label: "Review tag", kind: "text", unit: null, typeValueCarried: false },
+      { name: "rated_power", fieldKey: "param.rated_power", binding: "type", label: "Rated power", kind: "number", unit: "kw", typeValueCarried: true },
     ],
     kept: { typeParams: 1, instanceParams: 1, placedPartValues: "unchanged" },
   });
@@ -116,6 +117,7 @@ it("refuses the whole edit, in words, for anything outside new definitions", asy
     [item(), ["crew_note"], /already on demo\.portable_box/],
     [item(), ["not_declared"], /not_declared is not declared in the library item/],
     [item(), ["second_crew_note"], /same label "Crew note" as crew_note/],
+    [item(), ["review_tag", "another_review_tag"], /same label "review tag" as review_tag/],
     [item(), ["needs_power"], /needs_power is computed from rated_power, which demo\.portable_box does not have\. Add it in the same edit/],
     [item({ key: "demo.other_box" }), ["review_tag"], /for type demo\.other_box, not demo\.portable_box/],
     [{ ...item(), contentHash: `sha256:${"0".repeat(64)}` } as PartTypeItem, ["review_tag"], /does not match its stated hash/],

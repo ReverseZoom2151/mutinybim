@@ -800,25 +800,9 @@ export default defineScript({
   },
   {
     name: "parts.applyParameterDefinitions",
-    summary: "Adds named parameter definitions from one portable parts/<id>.json library item to the existing project part type with the same key, as one save_part_types edit. Only definitions the type does not have yet: a name already on the type, missing from the item, declared twice, or printing the same label as an existing field refuses the whole edit. Geometry, connectors, existing definitions, type values and tag fields stay as they are, and placed parts keep their stored values; a new type parameter brings its type value from the item. Checks the item's key and stated hash. Returns what it added (name, field key, binding, unit) and the item's id, revision and hash.",
+    summary: "Adds named parameter definitions from one portable parts/<id>.json library item to the existing project part type with the same key, as one save_part_types edit. Only definitions the type does not have yet: a name already on the type, missing from the item, declared twice, or printing the same label as another field refuses the whole edit. Geometry, connectors, existing definitions, type values and tag fields stay as they are, and placed parts keep their stored values; a new type parameter brings its type value from the item. Checks the item's key and stated hash. Returns what it added (name, field key, binding, unit) and the item's id, revision and hash.",
     signature: "applyParameterDefinitions(ctx: ScriptContext, spec: { typeId: string; sourceJson: string; names: readonly string[] }): ParameterDefinitionsApplied",
-    example: layout(`    const level = building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
-    const make = () => {
-      const b = parts.part("Portable box", { type: "Standard", category: "generic" });
-      b.instanceParam("setting", { label: "Setting", kind: "number", default: 10 });
-      b.box({ length: units.mm(800), width: units.mm(400), height: units.mm(400) });
-      return b;
-    };
-    const typeId = "demo.portable_box";
-    ctx.edit({ type: "save_part_types", types: [{ typeId, definition: make().build() }] });
-    const part = equipment.place(ctx, { level, type: typeId, at: { x: units.mm(0), y: units.mm(0) }, values: { setting: 15 } });
-    // Revision 2 of the library item declares two more fields.
-    const next = make();
-    next.instanceParam("review_tag", { label: "Review tag", kind: "text" });
-    next.param("rated_power", { label: "Rated power", value: 2, unit: "kw" });
-    const sourceJson = JSON.stringify({ id: "demo.portable_box", key: typeId, name: "Portable box", revision: 2, definition: next.build() });
-    const done = parts.applyParameterDefinitions(ctx, { typeId, sourceJson, names: ["review_tag", "rated_power"] });
-    ctx.report("Added parameter definitions", { ...done, partValues: ctx.model.get(part.id) });`, '{ levels: true, kinds: ["part", "part_type"] }'),
+    example: KIT_EXAMPLE_SOURCES["part-parameter-definition-apply"]!,
     topics: ["portable part item", "library", "add parameters", "parameter definitions", "schema", "instance override", "migrate"],
   },
   {
