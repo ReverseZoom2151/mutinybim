@@ -2,6 +2,10 @@
  * One rating classifier for doors and walls, on the "fire_resistance" rating kind (the Architecture
  * add-on registers it). Five states: the kind is missing, rated, unrated, text that doesn't read as a
  * time, and a value that reads but is beyond the kind's top level ("90" read as 90 hours).
+ *
+ * Unrated keeps two cases apart (idea 229): a value written that says "no rating" (NR, 0, "not rated") is
+ * `marked`, an explicit zero; no value at all is an unannotated door. They lead to different actions: the
+ * first is a decision someone wrote down, the second is a question nobody has answered yet.
  */
 import { elementTypeValue, type BimElement } from "@permitzip/bim-kernel";
 import { ratingKindRow, ratingOf, type RatingKindRow } from "@permitzip/bim-kernel/rated-routes";
@@ -10,13 +14,13 @@ import { FIRE_RESISTANCE_KIND } from "./ids";
 export type RatingState =
   | { readonly s: "missing" }
   | { readonly s: "rated"; readonly hours: number }
-  | { readonly s: "unrated" }
+  | { readonly s: "unrated"; readonly marked?: { readonly key: string; readonly raw: string } }
   | { readonly s: "unreadable"; readonly key: string; readonly raw: string }
   | { readonly s: "implausible"; readonly key: string; readonly raw: string; readonly hours: number };
 
 type Elements = Readonly<Record<string, BimElement>>;
 
-const UNRATED_WORDS = new Set(["", "nr", "n/a", "na", "none", "non-rated", "unrated", "-"]);
+const UNRATED_WORDS = new Set(["", "nr", "n/a", "na", "none", "non-rated", "unrated", "not rated", "not-rated", "-"]);
 const ZERO_TIME = /^0+(?:\.0+)?\s*(?:min|minutes?|h|hr|hrs|hours?)?$/;
 
 /** Values that mean "no rating" rather than a rating that doesn't read. */
@@ -29,6 +33,12 @@ export function isUnratedLike(v: unknown): boolean {
     return UNRATED_WORDS.has(t) || ZERO_TIME.test(t);
   }
   return false;
+}
+
+/** A value someone wrote: not absent, and not blank text. */
+function isWritten(v: unknown): boolean {
+  if (v === undefined || v === null) return false;
+  return typeof v !== "string" || v.trim() !== "";
 }
 
 /** The rating kind row in force, or null. Call inside a rule run, never at module load. */
@@ -64,9 +74,11 @@ export function ratingState(elements: Elements, el: BimElement): RatingState {
     }
     return { s: "rated", hours };
   }
+  let marked: { readonly key: string; readonly raw: string } | undefined;
   for (const key of row.parameterKeys) {
     const v = elementTypeValue(elements, el, key);
     if (!isUnratedLike(v)) return { s: "unreadable", key, raw: String(v) };
+    if (marked === undefined && isWritten(v)) marked = { key, raw: String(v).trim() };
   }
-  return { s: "unrated" };
+  return marked ? { s: "unrated", marked } : { s: "unrated" };
 }

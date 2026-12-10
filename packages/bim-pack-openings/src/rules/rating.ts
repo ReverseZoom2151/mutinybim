@@ -28,7 +28,8 @@ const NOT_CHECKED = "fire rating not checked";
 const ratingNotChecked: RuleDef = {
   id: RULE_IDS.ratingNotChecked,
   // Batch 13: a stage that can't be read (P5 F2) and rows read in any order (F3) change when it fires.
-  version: 3, // Batch 14: a damaged stage plan (F2), or rows that disagree anywhere in the table (F8), stop it.
+  // Batch 14: a damaged stage plan (F2), or rows that disagree anywhere in the table (F8), stop it.
+  version: 4, // Idea 229: a wall written "not rated" is unrated, not a rating that doesn't read.
   pack: PACK_ID,
   severity: "info",
   title: "Door fire rating can't be checked against a rating table",
@@ -66,7 +67,8 @@ const ratingNotChecked: RuleDef = {
 const doorRatingMismatch: RuleDef = {
   id: RULE_IDS.doorRatingMismatch,
   // Batch 13: the requirement is the largest of agreeing rows (P5 F3), and the finding names the table's record (F1).
-  version: 3, // Batch 14: a damaged stage plan (F2), or rows that disagree anywhere in the table (F8), stop it.
+  // Batch 14: a damaged stage plan (F2), or rows that disagree anywhere in the table (F8), stop it.
+  version: 4, // Idea 229: an unrated door says whether it was marked not rated or has no rating written.
   pack: PACK_ID,
   severity: "error",
   title: "Door fire rating below what its wall needs (rating table saved in the model)",
@@ -93,7 +95,9 @@ const doorRatingMismatch: RuleDef = {
     // Batch 13 (P5 F1): the door, its wall and the table it was checked against, so another table gives a new id.
     const ids = [door.id, host.id, t.recordId];
     if (ds.s === "unrated" && t.minHours > 0) {
-      emit(ctx, RULE_IDS.doorRatingMismatch, "error", door, ids, `${name}: unrated, but wall ${wall} (${wallH}) needs a door rated at least ${minH} (${tableName(t.name)}).`);
+      // Idea 229: an explicit "not rated" and a door nobody annotated lead to different actions; say which.
+      const said = ds.marked ? `marked not rated ("${quoted(ds.marked.raw, 12)}")` : "no fire rating written";
+      emit(ctx, RULE_IDS.doorRatingMismatch, "error", door, ids, `${name}: ${said}, but wall ${wall} (${wallH}) needs a door rated at least ${minH} (${tableName(t.name)}).`);
     } else if (ds.s === "rated" && ds.hours + 1e-6 < t.minHours) {
       emit(ctx, RULE_IDS.doorRatingMismatch, "error", door, ids, `${name}: rated ${hoursText(row, ds.hours)}, below the ${minH} that wall ${wall} (${wallH}) needs (${tableName(t.name)}).`);
     }
@@ -102,7 +106,7 @@ const doorRatingMismatch: RuleDef = {
 
 const doorRatingUnreadable: RuleDef = {
   id: RULE_IDS.doorRatingUnreadable,
-  version: 1,
+  version: 2, // Idea 229: "not rated" reads as unrated, so it no longer warns.
   pack: PACK_ID,
   severity: "warning",
   title: "Door fire rating doesn't read as a time",

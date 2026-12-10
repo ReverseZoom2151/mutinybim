@@ -5,6 +5,8 @@
  *
  * The sheet shows three made-up doors in one 1-hour wall: a stair exit, an electrified office door and an exterior
  * door, each wired to the opening library and to a door hardware set, with the door hardware schedule on the sheet.
+ * The office door is marked NR and the exterior door has no fire rating written, so their rating findings show the
+ * two kinds of unrated door apart (idea 229).
  * Every table value is made up and is not compliance guidance. Batch 18: the example tables go into a model once, and
  * never beside a table the model already has (see `ShowcaseOptions.tables`).
  */
@@ -40,8 +42,8 @@ export const OPENINGS_SHOWCASE_SHEET = { number: "OP-101", name: "OPENINGS (OPT-
 /** The doors on the sheet, by mark: what each shows. */
 export const OPENINGS_SHOWCASE_DOORS = {
   "OP-1": "a 60 min stair exit door from the opening library, with a panic set: its holds and reviews",
-  "OP-2": "an electrified acoustic office door with a reader: the electrified and product reviews",
-  "OP-3": "an exterior hollow-metal door whose weathering set's states are lost in the workbook: the not-checked finding",
+  "OP-2": "an electrified acoustic office door with a reader, marked NR: the electrified and product reviews, and a rating finding that says it was marked not rated",
+  "OP-3": "an exterior hollow-metal door whose weathering set's states are lost in the workbook: the not-checked finding, and a rating finding that says no rating is written",
 } as const;
 
 const EXAMPLE = { source: "Example values only; not compliance guidance" } as const;
@@ -135,6 +137,7 @@ export function openingsShowcaseCommands(options: ShowcaseOptions): readonly Rec
       ...lib({ ...NO, doorType: "DT-HM-FR-60-SYS", frameType: "FT-HM-FR-60-SYS", hardwareSet: "HW-AC-STC46-98-9975-PANIC", securityType: "SEC-NONE", fire: "YES", fireRating: "60 min", egress: "YES" }),
     }),
     door(2, 4500, {
+      "arch.fire_rating": "NR",
       "openings.hardware_set": set("office"),
       ...lib({ ...NO, doorType: "DT-HM-AC-STC46-1.6MM", frameType: "FT-HM-AC-STC46-1.6MM", hardwareSet: "HW-AC-STC46-L9492-EPT", securityType: "SEC-EM-READER", electrified: "YES", securityDevices: "YES" }),
     }),

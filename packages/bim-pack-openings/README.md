@@ -207,7 +207,9 @@ Each check, and what it rests on:
 
 - `openings.door_rating_mismatch` (error): the door's fire rating is below the minimum that the one rating table saved
   in this model gives for its host wall's rating. The basis is that table, whoever saved it. The finding names the
-  door, the wall and the table's record.
+  door, the wall and the table's record. An unrated door says which kind it is: marked not rated (a value such as
+  NR, 0 or "not rated" is written, and the message quotes it) or no fire rating written at all. The first is a
+  decision someone wrote down; the second is a question nobody has answered yet.
 - `openings.rating_not_checked` (info): the rating check couldn't run, and the finding says why: no rating kind
   loaded, a missing host, a wall rating that doesn't read, no table, tables saved only for other stages, a current stage
   that can't be read while a table names stages, more than one table, no row, rows for the wall that disagree, or a
