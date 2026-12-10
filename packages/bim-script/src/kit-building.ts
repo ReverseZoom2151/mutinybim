@@ -743,7 +743,7 @@ const WINDOW_OPTIONS = knownOptionKeys<WindowSpec>({
 });
 const PLACE_OPTIONS = knownOptionKeys<PlaceSpec>({
   level: true, type: true, at: true, height: true, rotationDeg: true, mark: true,
-  values: true, onSlab: true, onWall: true, zone: true, id: true,
+  values: true, onSlab: true, onWall: true, onPart: true, zone: true, id: true,
 });
 
 export const building = {
