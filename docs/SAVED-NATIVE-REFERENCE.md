@@ -30,6 +30,27 @@ This endpoint does not attach a reference to a model, re-register coordinates,
 refresh it, or authorize export. The client can retain the exact reference
 descriptor and digest for a later explicit read.
 
+## Selected finish evidence
+
+`POST /api/hosted/native-finish-reference` takes the same exact source,
+destination, saved version and digest fields. Its selected IDs name placed
+native floor finishes, not walls. The account must independently be allowed
+to read both copies. The receipt reports that its source is an authorized
+saved native copy, not a local copied stamp. It includes the saved level ID
+and explicitly recorded material and layer-set IDs, with instance or type
+origin. It does not return the names or descriptions of the type or source.
+
+Optionally supply a `catalogue` with `source` and an `entry` containing the
+exact layer-set `id` and ordered `layers` (`materialId`, `thicknessMm`, and an
+optional `function`). The output distinguishes matched supplied catalogue
+rows from saved references. A missing or mismatched catalogue does not
+produce layers. The supplied catalogue is not independently authenticated.
+
+The saved source does not advance when the current source head changes.
+Access loss withholds the whole receipt. A missing, unsupported or locally
+copied finish is unavailable. This is read-only and does not create a link,
+assert that the finish covers a room, or import it into the destination.
+
 ## Private prepared GLB
 
 `POST /api/hosted/native-mesh-release` prepares one local GLB from two owned

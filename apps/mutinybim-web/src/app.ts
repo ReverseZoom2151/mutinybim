@@ -43,6 +43,7 @@ import { createThermalWorkerFetch } from "./thermal-fetch";
 import { esc, formatWhen, setWaitingApprovals, type Flash } from "./ui";
 import { DEFAULT_STARTER, ModelStore, isStarterKind, previewOfStarter, summarize } from "./models";
 import { nativeReferenceDigest, nativeReferenceRequest } from "./native-reference";
+import { nativeFinishReferenceDigest, nativeFinishReferenceRequest } from "./native-finish-reference";
 import { nativeMeshReleaseRequest, prepareNativeMeshRelease } from "./native-mesh-release";
 import { ModelCreator } from "./model-creation";
 import { createModelFileStore } from "./model-file-store";
@@ -1756,14 +1757,16 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
       return json(res, 200, { projectNumber: "", references: [], authority: branch ? { url: syncUrl, modelId: `${model.id}~${branch}`, mainModelId: model.id, branchId: branch } : { url: syncUrl, modelId: model.id } });
     }
 
-    if (pathname === "/api/hosted/native-reference" && method === "POST") {
+    if ((pathname === "/api/hosted/native-reference" || pathname === "/api/hosted/native-finish-reference") && method === "POST") {
       if (!user) return json(res, 401, { error: "You are signed out. Log in again." });
-      const invalid = () => json(res, 400, { error: "Supply exact source and destination models, a saved version and selected wall IDs." });
+      const readFinishes = pathname === "/api/hosted/native-finish-reference";
+      const invalid = () => json(res, 400, { error: `Supply exact source and destination models, a saved version and selected ${readFinishes ? "floor finish" : "wall"} IDs.` });
       const unavailable = () => json(res, 404, { state: "unavailable" });
       const raw = await readBody(req);
       let body: unknown;
       try { body = JSON.parse(raw); } catch { return invalid(); }
-      const parsed = nativeReferenceRequest.safeParse(body);
+      const parsedFinish = readFinishes ? nativeFinishReferenceRequest.safeParse(body) : undefined;
+      const parsed = parsedFinish ?? nativeReferenceRequest.safeParse(body);
       if (!parsed.success) return invalid();
       const request = parsed.data;
       const admit = async (target: string) => {
@@ -1772,6 +1775,18 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
         return found && await models.copyAdmission(baseId, target, user.id, found.access !== "view").catch(() => null);
       };
       if (!await admit(request.destinationModelId) || !await admit(request.sourceModelId)) return unavailable();
+      if (parsedFinish?.success) {
+        const { catalogue } = parsedFinish.data;
+        const match = await models.savedNativeFinishReference(request, catalogue).catch(() => null);
+        if (!match || !await admit(request.destinationModelId) || !await admit(request.sourceModelId)) return unavailable();
+        const digest = nativeFinishReferenceDigest({ ...request, catalogue }, match.finishes);
+        if (request.expectedDigest !== undefined && request.expectedDigest !== digest) return json(res, 409, { state: "reference_changed" });
+        return json(res, 200, {
+          state: match.headRevision === request.revision ? "pinned_current" : "newer_saved_head",
+          destinationModelId: request.destinationModelId, sourceModelId: request.sourceModelId, versionId: request.versionId,
+          revision: request.revision, sourceHeadRevision: match.headRevision, digest, origin: "authorized_pinned_native_source", finishes: match.finishes,
+        });
+      }
       const reference = await models.savedNativeReference(request).catch(() => null);
       if (!reference || !await admit(request.destinationModelId) || !await admit(request.sourceModelId)) return unavailable();
       const digest = nativeReferenceDigest(request, reference.walls);

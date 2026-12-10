@@ -11,6 +11,7 @@ import { createApp } from "../src/app";
 import { digest, randomToken } from "../src/secrets";
 import { type NativeReferenceRequest } from "../src/native-reference";
 import { type NativeMeshReleaseRequest } from "../src/native-mesh-release";
+import { type NativeFinishReferenceRequest } from "../src/native-finish-reference";
 
 test("same-host pinned wall references independently admit both copies, keep the old geometry and fail closed on revocation", async () => {
   const dataDir = await mkdtemp(path.join(os.tmpdir(), "mutiny-native-reference-test-"));
@@ -76,6 +77,11 @@ test("same-host pinned wall references independently admit both copies, keep the
         confidence: "medium", decidedBy: "Source reviewer" },
       { type: "create_element", kind: "wall", elementId: "unselected-wall", levelId: "level-1",
         placement: { kind: "line", start: { x: -7000, y: 2000 }, end: { x: -3000, y: 2000 } }, size: { thicknessMm: 200, heightMm: 2700 } },
+      { type: "create_element_type", typeId: "native-floor-finish-type", name: "Private type name", forKinds: ["component"],
+        values: { "material.layer_set": "reviewed-finish-assembly" } },
+      { type: "create_element", kind: "component", category: "floor_finish", elementId: "native-finish", typeId: "native-floor-finish-type", levelId: "level-1",
+        placement: { kind: "point", position: { x: 7000, y: 1000 } }, size: { widthMm: 1800, depthMm: 1200 },
+        values: { "material.id": "architecture.sheet_vinyl" } },
     ] }, { idempotencyKey: "create-walls-and-note" })).toMatchObject({ status: "saved" });
     const pin = await save("Exact selected reference", copy.revision());
     const req: NativeReferenceRequest = { destinationModelId: destination.modelId, sourceModelId: source.modelId, ...pin,
@@ -89,6 +95,18 @@ test("same-host pinned wall references independently admit both copies, keep the
       expect(response.status).toBe(404);
       expect(await response.json()).toEqual({ state: "unavailable" });
     };
+    const catalogue = { source: "Shared finish catalogue R1", entry: { id: "reviewed-finish-assembly", layers: [
+      { materialId: "architecture.sheet_vinyl", thicknessMm: 3, function: "finish" },
+      { materialId: "architecture.mortar", thicknessMm: 25, function: "declared-bedding" },
+    ] } };
+    const finishReq: NativeFinishReferenceRequest = { ...req, elementIds: ["native-finish", "internal-note"], catalogue };
+    const postFinish = (who: { readonly cookie: string }, body: NativeFinishReferenceRequest) => fetch(`${http}/api/hosted/native-finish-reference`, {
+      method: "POST", headers: { origin: http, cookie: who.cookie, "content-type": "application/json" }, body: JSON.stringify(body),
+    });
+    const deniedFinish = await postFinish(destinationOwner, finishReq);
+    expect(deniedFinish.status).toBe(404);
+    expect(await deniedFinish.json()).toEqual({ state: "unavailable" });
+    expect((await postFinish(sourceOwner, finishReq)).status).toBe(404);
     await deny(destinationOwner, req); // Can only read the destination.
     await deny(sourceOwner, req); // Can only read the source.
     expect(await app.db.share({ modelId: sourceMain, userId: destinationOwner.id, role: "view", invitedBy: sourceOwner.id })).toBe(true);
@@ -96,6 +114,18 @@ test("same-host pinned wall references independently admit both copies, keep the
     const grant = (capability: "read" | null) => app.models.changeCopyShare(sourceMain,
       { copyId: source.id, creatorId: sourceOwner.id, userId: destinationOwner.id, capability });
     expect(await grant("read")).toBe(true);
+    const finishResponse = await postFinish(destinationOwner, finishReq);
+    expect(finishResponse.status).toBe(200);
+    expect(finishResponse.headers.get("cache-control")).toBe("no-store");
+    const finishBasis = await finishResponse.json();
+    expect(finishBasis).toMatchObject({ state: "pinned_current", origin: "authorized_pinned_native_source", revision: pin.revision,
+      finishes: [{ id: "native-finish", state: "included", kind: "floor_finish", levelId: "level-1",
+        material: { id: "architecture.sheet_vinyl", from: "instance" }, layerSet: { id: catalogue.entry.id, from: "type" },
+        layers: { state: "matched_supplied_catalogue", rows: catalogue.entry.layers, unknownFunctions: ["declared-bedding"] } },
+      { id: "internal-note", state: "unavailable" }] });
+    expect(JSON.stringify(finishBasis)).not.toMatch(/Private type name|private-source-marker|unselected-wall/);
+    const mismatched = await postFinish(destinationOwner, { ...finishReq, catalogue: { ...catalogue, entry: { ...catalogue.entry, id: "another-catalogue" } } });
+    expect(await mismatched.json()).toMatchObject({ finishes: [{ layers: { state: "unavailable" } }, { state: "unavailable" }] });
 
     const now = await post(destinationOwner, req);
     expect(now.status).toBe(200);
@@ -114,7 +144,10 @@ test("same-host pinned wall references independently admit both copies, keep the
     expect(stale.status).toBe(409);
     expect(await stale.json()).toEqual({ state: "reference_changed" });
 
-    expect(await copy.edit({ type: "move_elements", ids: ["reviewed-wall"], delta: { x: 1100, y: 0 } },
+    expect(await copy.edit({ type: "batch_edits", commands: [
+      { type: "move_elements", ids: ["reviewed-wall"], delta: { x: 1100, y: 0 } },
+      { type: "set_element_values", elementIds: ["native-finish"], values: { "material.layer_set": "new-finish-assembly" } },
+    ] },
       { idempotencyKey: "later-live-wall-move" })).toMatchObject({ status: "saved" });
     const sourceFile = path.join(dataDir, "models", `${sourceMain}.json`);
     const destinationFile = path.join(dataDir, "models", `${destinationMain}.json`);
@@ -123,9 +156,16 @@ test("same-host pinned wall references independently admit both copies, keep the
     expect(await after.json()).toMatchObject({ state: "newer_saved_head", revision: pin.revision, sourceHeadRevision: pin.revision + 1,
       digest: exact.digest, walls: exact.walls });
     expect(await Promise.all([readFile(sourceFile), readFile(destinationFile)])).toEqual(before);
+    const retainedFinish = await postFinish(destinationOwner, { ...finishReq, expectedDigest: finishBasis.digest });
+    expect(await retainedFinish.json()).toMatchObject({ state: "newer_saved_head", revision: pin.revision, finishes: finishBasis.finishes, digest: finishBasis.digest });
+    expect((await postFinish(destinationOwner, { ...finishReq, expectedDigest: "sha256:" + "0".repeat(64) })).status).toBe(409);
 
     // A user may deliberately choose another named source version, but cannot reuse the old frame digest.
     const newPin = await save("Explicit new saved version");
+    const newFinish = await postFinish(destinationOwner, { ...finishReq, ...newPin });
+    expect(await newFinish.json()).toMatchObject({ state: "pinned_current", finishes: [{
+      layerSet: { id: "new-finish-assembly", from: "instance" }, layers: { state: "unavailable" },
+    }, { state: "unavailable" }] });
     expect((await post(destinationOwner, { ...req, ...newPin, expectedDigest: exact.digest })).status).toBe(409);
     expect(await (await post(destinationOwner, { ...req, ...newPin })).json()).toMatchObject({
       state: "pinned_current", revision: newPin.revision, walls: [
@@ -214,6 +254,9 @@ test("same-host pinned wall references independently admit both copies, keep the
     await deny(destinationOwner, { ...req, expectedDigest: exact.digest });
     duringRead.mockRestore();
     await deny(destinationOwner, req);
+    const revokedFinish = await postFinish(destinationOwner, finishReq);
+    expect(revokedFinish.status).toBe(404);
+    expect(await revokedFinish.json()).toEqual({ state: "unavailable" });
   } finally {
     sessions.forEach((session) => session.close());
     await app.close();

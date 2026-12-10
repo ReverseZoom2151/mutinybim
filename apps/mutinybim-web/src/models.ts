@@ -25,6 +25,7 @@ import { InMemoryBranchHost, type InMemoryHostSnapshot, type PrincipalLineage, t
 import { lineageRights, rightsOn, type LineageGrantRecord } from "@permitzip/bim-sync/lineages";
 
 import { fixedNativeWallReference, projectNativeWallReference, type NativeReferenceSelection, type NativeWallReference } from "./native-reference";
+import { fixedNativeFinishReference, projectNativeFinishReference, type FinishCatalogue } from "./native-finish-reference";
 
 /** A model with one level, the same start the tool server gives a new model. */
 export function blankModel(modelId: string): ModelState {
@@ -526,6 +527,22 @@ export class ModelStore {
     }))];
     const levels = await history.elementsAt(revision, levelIds);
     return { headRevision, walls: elementIds.map((id) => projectNativeWallReference(id, elements[id], levels)) };
+  }
+
+  /** Read just the selected finish rows and their exact native type/level dependencies at the saved revision. */
+  async savedNativeFinishReference(selection: NativeReferenceSelection, catalogue?: FinishCatalogue) {
+    const line = await this.openSavedNativeLine(selection);
+    if (!line) return null;
+    const { revision, elementIds } = selection;
+    const headRevision = await line.history.headRevision();
+    if (revision > headRevision) return null;
+    const selected = await line.history.elementsAt(revision, elementIds);
+    const dependencies = [...new Set(Object.values(selected).flatMap((element) => {
+      const finish = fixedNativeFinishReference(element);
+      return finish ? [finish.levelId, ...(finish.typeId === undefined ? [] : [finish.typeId])] : [];
+    }))];
+    const supporting = await line.history.elementsAt(revision, dependencies);
+    return { headRevision, finishes: elementIds.map((id) => projectNativeFinishReference(id, selected[id], supporting, catalogue)) };
   }
 
   /** Stops serving a deleted model and sets its file aside (renamed, not erased, so a mistake can be undone by hand). */
