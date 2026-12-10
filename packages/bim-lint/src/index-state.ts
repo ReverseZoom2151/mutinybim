@@ -18,6 +18,8 @@ import type { LinkedElement, LinkedKind, LinkedModelIndex, LinkedRef } from "./t
 
 type Elements = ModelState["elements"];
 
+const EMPTY_ID_SET: ReadonlySet<string> = new Set();
+
 export type BodyKind = BodyRole | "linked_obstacle" | "linked_other";
 
 export interface BodyRecord {
@@ -183,9 +185,12 @@ export class IndexState {
   private surfaceLinkedIdxOf = new Int32Array(1024);
   private readonly surfaceSlotOf = new Map<string, number>();
   private readonly surfaceFree: number[] = [];
-  // Systems and ceilings.
+  // Systems, types, and ceilings.
   private readonly systems = new Map<string, Set<string>>();
   private readonly systemOf = new Map<string, string>();
+  /** Type ID (`part_type` or `element_type`) -> active element IDs referencing it via `typeId`. */
+  private readonly byTypeId = new Map<string, Set<string>>();
+  private readonly typeOf = new Map<string, string>();
   private readonly ceilings = new Set<string>();
   private levelElevations = new Map<string, number>();
   // Clash measurements, by pair and the far distance they were measured to.
@@ -445,22 +450,22 @@ export class IndexState {
         this.put(el);
       }
     }
-    if (kindChanged("part_type")) {
-      const types = new Set(ids.filter((id) => prev[id]?.kind === "part_type" || next[id]?.kind === "part_type"));
-      for (const el of elementsOfKind(next, "part")) {
-        if (types.has(el.typeId)) {
-          this.forgetPairs(el.id);
-          this.put(el);
+    if (kindChanged("part_type") || kindChanged("element_type")) {
+      // A body or clearance can read its type's values (a part type's geometry/sweep or an element type's size/section):
+      // re-read only the indexed instances of each changed type (O(instances of type), never a full-model scan).
+      const changed = new Set(ids);
+      for (const id of ids) {
+        const kind = prev[id]?.kind ?? next[id]?.kind;
+        if (kind !== "part_type" && kind !== "element_type") continue;
+        const dependents = this.byTypeId.get(id);
+        if (!dependents) continue;
+        for (const instId of [...dependents]) {
+          if (changed.has(instId)) continue;
+          this.forgetPairs(instId);
+          const el = next[instId];
+          if (el) this.put(el);
+          else this.drop(instId);
         }
-      }
-    }
-    if (kindChanged("element_type")) {
-      // A body can read its type's values (a beam's section gives its depth): re-read every instance of a changed type.
-      const types = new Set(ids.filter((id) => prev[id]?.kind === "element_type" || next[id]?.kind === "element_type"));
-      for (const el of elementValues(next)) {
-        if (el.kind === "part" || !("typeId" in el) || el.typeId === undefined || !types.has(el.typeId)) continue;
-        this.forgetPairs(el.id);
-        this.put(el);
       }
     }
     for (const id of ids) {
@@ -513,9 +518,15 @@ export class IndexState {
     return out;
   }
 
+  /** Active element IDs referencing `typeId` (`part_type` or `element_type`), in O(1) lookup. */
+  instancesOfType(typeId: string): ReadonlySet<string> {
+    return this.byTypeId.get(typeId) ?? EMPTY_ID_SET;
+  }
+
   private put(el: BimElement): void {
     const id = el.id as string;
     this.trackSystem(el);
+    this.trackType(el);
     this.putSurface(el);
     if (el.kind === "component" && el.category === "ceiling") this.ceilings.add(id);
     else this.ceilings.delete(id);
@@ -547,6 +558,37 @@ export class IndexState {
     const sys = this.systemOf.get(id);
     if (sys) this.systems.get(sys)?.delete(id);
     this.systemOf.delete(id);
+    const prevType = this.typeOf.get(id);
+    if (prevType) {
+      const set = this.byTypeId.get(prevType);
+      set?.delete(id);
+      if (set?.size === 0) this.byTypeId.delete(prevType);
+    }
+    this.typeOf.delete(id);
+  }
+
+  private trackType(el: BimElement): void {
+    const id = el.id as string;
+    const before = this.typeOf.get(id);
+    const raw = "typeId" in el ? (el as { readonly typeId?: unknown }).typeId : undefined;
+    const now = typeof raw === "string" && raw.length > 0 ? raw : undefined;
+    if (before === now) return;
+    if (before) {
+      const set = this.byTypeId.get(before);
+      set?.delete(id);
+      if (set?.size === 0) this.byTypeId.delete(before);
+    }
+    if (now) {
+      let set = this.byTypeId.get(now);
+      if (!set) {
+        set = new Set();
+        this.byTypeId.set(now, set);
+      }
+      set.add(id);
+      this.typeOf.set(id, now);
+    } else {
+      this.typeOf.delete(id);
+    }
   }
 
   private trackSystem(el: BimElement): void {
