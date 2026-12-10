@@ -71,6 +71,17 @@ lost states held text that no gate read as a hold, so no rule's `version` moves.
   (batch 18; wording only).
 - The entry points are add-on reads, and the package exports `addOnPack` (batch 20).
 
+0.9.0 (#355, from Mike's idea bank, "A keying schedule as model records", first step):
+- A hardware set can record `keyset`, the keyset its cylinders are keyed to (a label of up to 40 characters, such as
+  "KS-A"). It is optional: a set saved without it reads as before. The hardware-set form shows it as KEYSET, after
+  HANDED.
+- The keying schedule (form `openings.keying_schedule`) lists every door by mark with the hardware set it names and
+  that set's keyset. A door whose set records no keyset, names no set, or names a set that isn't saved gets a note in
+  brackets instead. The Showcase sheet OP-101 shows it under the door hardware schedule.
+- The new read `openings.keying_schedule` (and entry point `openings.keyingSchedule`) returns the same rows.
+- No rule decides differently, so no rule's `version` moves. Keying is a label only: no key system, keyway, master
+  level or per-door keyset is kept, and nothing checks that a keyed function has a cylinder.
+
 ## Loading it in a host (opt-in)
 
 The add-on stays a private, opt-in workspace package: no host installs it by default, and no host file names it. It
@@ -98,6 +109,7 @@ reaches a host through the opt-in add-on list from #447 (see `docs/YOUR-FIRST-AD
 | `openings.readPart(text)` | a part number or model string, read segment by segment |
 | `openings.records(code)` | every library record with a code, in any table |
 | `openings.showcaseCommands(options)` | the Showcase sheet's commands (step 2) |
+| `openings.keyingSchedule(model)` | every door, by mark, with its hardware set and that set's keyset (0.9.0) |
 
 Each entry has a summary, a signature and a worked example; a test runs every example. All are read only.
 
@@ -116,6 +128,7 @@ detached values.
 | `openings.read_part` | `{ text }` | the part reading |
 | `openings.records` | `{ code }` | `[{ table, record }]` |
 | `openings.showcase_commands` | `{ levelId, idPrefix?, origin?, tables? }` | `{ commands }`, for `ctx.editSteps` or `ctx.edit` |
+| `openings.keying_schedule` | `{}` | `{ rows: [{ elementId, mark, hardwareSet, keyset, note }] }`; needs "opening" and "service_catalog" in `reads.kinds` |
 
 ```ts
 // reads: { kinds: ["opening"] }

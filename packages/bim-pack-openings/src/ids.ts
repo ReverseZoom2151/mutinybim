@@ -6,7 +6,7 @@
 import { GATE_KEYS, type GateKey } from "./library/opening";
 
 export const PACK_ID = "openings";
-export const PACK_VERSION = "0.8.0";
+export const PACK_VERSION = "0.9.0";
 
 /** The door field holding the id of a hardware-set record (instance value only). */
 export const HARDWARE_SET_KEY = "openings.hardware_set";
@@ -64,6 +64,8 @@ export const LIBRARY_KEYS = {
 export const DOOR_SCHEDULE_TEMPLATE_ID = "openings:schedule_template:door_hardware_schedule";
 export const DOOR_SCHEDULE_KEY = "door_hardware_schedule";
 export const HARDWARE_SET_FORM_KIND = "openings.hardware_sets";
+/** 0.9.0 (#355): the keying schedule: one row per door, with the keyset its hardware set records. */
+export const KEYING_FORM_KIND = "openings.keying_schedule";
 
 /** The rating kind this add-on reads (the Architecture add-on registers it). */
 export const FIRE_RESISTANCE_KIND = "fire_resistance";

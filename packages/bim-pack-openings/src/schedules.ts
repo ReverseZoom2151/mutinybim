@@ -42,7 +42,7 @@ export const DOOR_SCHEDULE: LibraryRow & { readonly item: { readonly id: string;
   },
 };
 
-const FIELDS = ["id", "name", "closingDevice", "latching", "holdOpen", "pairHardware", "handed", "electrifiedLock", "egressSide", "mechanicalLock", "closingLeaves", "egressRestraints"] as const;
+const FIELDS = ["id", "name", "closingDevice", "latching", "holdOpen", "pairHardware", "handed", "electrifiedLock", "egressSide", "mechanicalLock", "closingLeaves", "egressRestraints", "keyset"] as const;
 
 /** OP-6 and batch 7: a set saved without these fields has no such lock, and the form says so. */
 const ABSENT: Readonly<Partial<Record<(typeof FIELDS)[number], string>>> = { electrifiedLock: "none", mechanicalLock: "none" };
@@ -62,6 +62,8 @@ export const HARDWARE_SET_TEMPLATE: FormTemplate = {
       { heading: "HOLD-OPEN", value: "{holdOpen}" },
       { heading: "PAIR", value: "{pairHardware}" },
       { heading: "HANDED", value: "{handed}" },
+      // 0.9.0 (#355): before the egress and lock columns, so the lock columns keep their places at the end.
+      { heading: "KEYSET", value: "{keyset}" },
       // Batch 12: before the lock columns, so the electrified pair and the mechanical lock keep their places at the end.
       { heading: "EGRESS RESTRAINTS", value: "{egressRestraints}" },
       { heading: "ELECTRIFIED", value: "{electrifiedLock}" },

@@ -10,7 +10,8 @@
  */
 import { catalogRecords, type BimElement, type CatalogEntryType } from "@permitzip/bim-kernel";
 import { DOOR_SCHEDULE } from "./schedules";
-import { EXIT_TABLE_TYPE, LIBRARY_KEYS, OCCUPANT_LOAD_KEY, RATING_TABLE_TYPE } from "./ids";
+import { KEYING_TEMPLATE } from "./keying";
+import { EXIT_TABLE_TYPE, KEYING_FORM_KIND, LIBRARY_KEYS, OCCUPANT_LOAD_KEY, RATING_TABLE_TYPE } from "./ids";
 
 /** Where the sheet's walls and doors go, and the prefix of every id it creates. */
 export interface ShowcaseOptions {
@@ -124,8 +125,9 @@ export function openingsShowcaseCommands(options: ShowcaseOptions): readonly Rec
     ...(wantRating ? [ratingTable] : []),
     ...(wantExit ? [exitTable] : []),
     { type: "create_element", elementId: wall, kind: "wall", levelId, size: { thicknessMm: 200, heightMm: 3000 }, placement: { kind: "line", start: { x, y }, end: { x: x + 9000, y } }, values: { "arch.fire_resistance": 1 } },
-    hardwareSet("stair", "Stair exit: closer, latch, panic", {}),
-    hardwareSet("office", "Office: electrified lock, fail-secure, free egress", { electrifiedLock: "fail_secure", egressSide: "free" }),
+    // 0.9.0 (#355): made-up keysets, so the keying schedule has something to list; the exterior set records none.
+    hardwareSet("stair", "Stair exit: closer, latch, panic", { keyset: "KS-A" }),
+    hardwareSet("office", "Office: electrified lock, fail-secure, free egress", { electrifiedLock: "fail_secure", egressSide: "free", keyset: "KS-B" }),
     hardwareSet("exterior", "Exterior: closer, latch", {}),
     door(1, 1500, {
       "arch.fire_rating": "60 min",
@@ -145,5 +147,8 @@ export function openingsShowcaseCommands(options: ShowcaseOptions): readonly Rec
     { type: "create_view", viewId: `${p}-view-door-hardware`, name: `Door Hardware Schedule (Openings)${own}`, viewType: "schedule", props: { discipline: "architecture", scheduleV2: structuredClone(DOOR_SCHEDULE.item.definition) } },
     { type: "create_sheet", sheetId: `${p}-sheet`, number: `${OPENINGS_SHOWCASE_SHEET.number}${own}`, name: `${OPENINGS_SHOWCASE_SHEET.name}${own}`, discipline: "architecture", group: "Openings (add-on)", sortOrder: 901 },
     { type: "place_viewport", viewportId: `${p}-vp-door-hardware`, sheetId: `${p}-sheet`, viewId: `${p}-view-door-hardware`, center: { x: 420, y: 300 } },
+    // 0.9.0 (#355): the keying schedule, below the door hardware schedule.
+    { type: "create_view", viewId: `${p}-view-keying`, name: `Keying Schedule (Openings)${own}`, viewType: "schedule", props: { discipline: "architecture", formSchedule: { kind: KEYING_FORM_KIND, template: structuredClone(KEYING_TEMPLATE) } } },
+    { type: "place_viewport", viewportId: `${p}-vp-keying`, sheetId: `${p}-sheet`, viewId: `${p}-view-keying`, center: { x: 420, y: 160 } },
   ];
 }

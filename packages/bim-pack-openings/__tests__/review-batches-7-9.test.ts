@@ -10,11 +10,12 @@ const empty = emptyModel("synthetic-review-7-9");
 const form = { kind: HARDWARE_SET_FORM.kind, template: HARDWARE_SET_FORM.template! };
 
 // Batch 12 merge note: EGRESS RESTRAINTS joined the form before the lock columns, so MECHANICAL LOCK is now column 11.
+// 0.9.0 (#355): KEYSET joined after HANDED, so MECHANICAL LOCK is column 12.
 // Batch 13 merge note: the closing-leaf claim is its own rule (rated_door_leaf_closing), and its finding names the
 // set's record beside the door (P5 F1), so the expected ids gained the record.
 it.each([
   ["closingLeaves", "each_leaf", 3],
-  ["mechanicalLock", "one_operation", 11],
+  ["mechanicalLock", "one_operation", 12],
 ] as const)("RED on 2db59ed4: stored unreadable %s must look different from its valid choice", (key, valid, column) => {
   const model = apply(set, empty, [
     level, wall("W", 0), door("D", "W", { "openings.hardware_set": "S" }), saveSet("S", { [key]: valid }),
