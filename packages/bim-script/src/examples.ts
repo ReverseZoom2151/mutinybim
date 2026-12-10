@@ -128,6 +128,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["group", "selection", "bulk edit", "lock", "partial"],
   },
   {
+    name: "hosted-finish",
+    title: "Review a room-hosted finish under a saved slab",
+    builds: "Creates a synthetic saved space and upper slab. A second run reviews one independent rectangular finish, with exact headroom, slab gap and no support assumption, and a reviewed digest proposes the native ceiling.",
+    topics: ["ceiling", "finish", "room", "upper slab", "clearance", "approval"],
+  },
+  {
     name: "wall-gap-review",
     title: "Review a short wall gap",
     builds: "Draws an open room with a short wall-end gap and reports one verified extension, leaving the walls as drawn for review.",
