@@ -289,6 +289,17 @@ operation opens it from the egress side even when it's locked), `several_operati
 that aren't interconnected) or `key_tool_or_knowledge` (the egress side needs a key, a tool or special knowledge).
 Such a lock has no fail state, since a fail state belongs only to an electrified lock, and power doesn't change it.
 
+A set that contradicts itself is refused when it is saved: `panic_hardware` or `fire_exit_hardware` latching opens
+the egress side with one push, so it can't be saved with `mechanicalLock: key_tool_or_knowledge`. The refusal says to
+set the lock to `none` or `one_operation`, or to pick another latching. A set stored before this check still reads,
+and `openings.egress_lock_key` still flags the exit doors that name it. Other contradictions (a hold-open with no
+closer, an electrified lock with no power) are not checked when a set is saved yet.
+
+The [OP-101 script example](../bim-script/examples/opt-in/openings-hardware-contradiction.ts)
+uses the existing catalog edit on the pinned Showcase. Set **Try the contradictory form** to see a refusal without a
+saved set or changed door. With the default compatible form, check, preview and apply the example to see the new
+set on OP-1. This checks internal consistency of the declared fields, not whether the opening complies with a code.
+
 - `openings.egress_lock_operation` (error): flags an exit door whose lock, once locked, takes more than one operation
   to exit.
 - `openings.egress_lock_key` (error): flags an exit door whose lock, once locked, needs a key, a tool or special

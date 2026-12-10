@@ -694,8 +694,9 @@ function refusedBatch(check: OutputCheck) {
 
 /** The run's output, checked and summarised. */
 async function checked(helpers: ScriptToolHost, run: RunOnModel, clashOptions?: RawClashReportOptions | null): Promise<Checked | { readonly stopped: Extract<ScriptRunResult, { ok: false }> } | ScriptChangeRefusal> {
-  if (!run.result.ok) return { stopped: run.result };
-  const output = parseScriptOutput(run.result.output);
+  const { result } = run;
+  if (!result.ok) return { stopped: result };
+  const output = withModelStatePacks(run.head, () => parseScriptOutput(result.output));
   if (output.kind === "part_types") await drawingEngine(helpers);
   let reportClashes: (() => Promise<ClashReport>) | undefined;
   const check = checkScriptOutput(run.head, output, {
@@ -1443,7 +1444,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
               body.reads = sliceSummary(slice);
             }
             if (args.output) {
-              const output = parseScriptOutput(args.output);
+              const output = withModelStatePacks(head, () => parseScriptOutput(args.output));
               if (output.kind === "part_types") await drawingEngine(helpers);
               const check = checkScriptOutput(head, output, { features });
               body.output = { status: check.ok ? "ok" : "has_issues", revision: head.revision, checks: checkLines(check) };
