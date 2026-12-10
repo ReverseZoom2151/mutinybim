@@ -6,6 +6,7 @@
 
 Every example below is a complete script that passes the kit's checks; the kit's tests run each one.
 
+- [`schedule.playbackEvidence`](#scheduleplaybackevidence): Read the exact saved schedule basis as of a planned day.
 - [`schedule.stages`](#schedulestages): List all 4D construction stages and milestones in sequence order with element counts, planned/baseline dates, dependencies, split segments, and recorded % complete.
 - [`schedule.addStage`](#scheduleaddstage): Add a 4D construction stage or zero-duration milestone with optional parent Design Phase, planned/baseline dates, FS/SS/FF/SF dependencies with lag/lead, split work segments, recorded % complete, and element assignment.
 - [`schedule.editStage`](#scheduleeditstage): Edit a 4D construction stage's dates, task/milestone kind, parent phase, baseline dates, recorded % complete, FS/SS/FF/SF dependencies, or split work segments.
@@ -15,15 +16,54 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`schedule.analyzeGantt`](#scheduleanalyzegantt): Run the kernel Critical Path Method (CPM) engine on the working model: computes critical path, total/free float, WBS parent Design Phase summary rollups, baseline slippage, unscheduled stages, dependency violations, and cycle checks.
 - [`schedule.previewCascadeShift`](#schedulepreviewcascadeshift): Read-only preview of how shifting one stage by deltaDays cascades across downstream FS/SS/FF/SF dependents.
 
-## schedule.stages
+## schedule.playbackEvidence
 
-List all 4D construction stages and milestones in sequence order with element counts, planned/baseline dates, dependencies, split segments, and recorded % complete.
+Read the exact saved schedule basis as of a planned day. Gives dated plan states and members, and separately the progress percentages entered on the saved stage records. It distinguishes explicit zero, omitted and invalid values and does not infer a site observation date from the planned day. Requires a complete read and no staged edits.
 
 ```ts
-stages(ctx: ScriptContext): readonly ScheduleStageSummary[]
+playbackEvidence(ctx: ScriptContext, on: string): SavedConstructionPlaybackEvidence
 ```
 
-Topics: schedule, 4d, gantt, stages, milestones, cpm, timeline
+Topics: schedule, planned, playback, site progress, saved evidence
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+import { defineScript, schedule } from "@permitzip/bim-script";
+
+/** No authored dates or values are changed. This reports synthetic Showcase, not field observations. */
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: { day: { type: "text", label: "Planned day (YYYY-MM-DD)", default: "2027-01-15", maxLength: 10 } },
+  run(ctx, { day }) {
+    const result = schedule.playbackEvidence(ctx, day);
+    if (result.status !== "reviewed") { ctx.report("Saved construction playback", result); return; }
+    const selected = ["stage-campus-b-shell", "stage-campus-b-mep", "stage-campus-b-cx", "stage-campus-phase3-future"];
+    ctx.report("Saved construction playback", {
+      snapshot: result.snapshot,
+      plannedDay: result.planned.date,
+      planned: result.planned.stages.filter(({ id }) => selected.includes(id)).map(({ id, state, workWindow, elementIds }) => ({ id, state, workWindow, members: elementIds.length })),
+      undated: result.planned.undatedStageIds.filter((id) => selected.includes(id)),
+      percentagesInSavedModel: result.recorded.filter(({ stageId }) => selected.includes(stageId)),
+      note: "Saved percentages are not verified site observations for the selected planned day.",
+    });
+  },
+});
+```
+
+</details>
+
+## schedule.stages
+
+List all 4D construction stages and milestones in sequence order with element counts, planned/baseline dates, dependencies, split segments, and recorded % complete. With `{ on: "YYYY-MM-DD" }` each dated stage also gets `plannedState` (not-started, in-progress or complete): what the schedule plans that day, as the editor's Play 4D schedule shows it. Planned dates only, never site progress.
+
+```ts
+stages(ctx: ScriptContext, options?: { readonly on?: string }): readonly ScheduleStageSummary[]
+```
+
+Topics: schedule, 4d, gantt, stages, milestones, cpm, timeline, playback, planned progress, as of
 
 <details><summary>Example script</summary>
 
@@ -36,6 +76,9 @@ export default defineScript({
   run(ctx) {
     const list = schedule.stages(ctx);
     ctx.report("Construction stages", list.length);
+    // Step through every planned start and finish date, as a 4D playback does.
+    const dates = [...new Set(list.flatMap((s) => [s.plannedStart, s.plannedFinish]).filter((d): d is string => !!d))].sort();
+    ctx.report("Planned 4D frames", dates.map((on) => ({ on, stages: schedule.stages(ctx, { on }).map((s) => `${s.name}: ${s.plannedState ?? "undated"}`) })));
   },
 });
 ```

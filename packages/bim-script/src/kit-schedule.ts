@@ -3,16 +3,19 @@ import {
   computeGanttSchedule,
   constructionStages,
   organizationOf,
+  plannedProgressAt,
+  constructionPlaybackBasis,
   previewStageCascadeShift,
   stageMembersOf,
   type CascadeShiftPreview,
   type ConstructionStageBody,
   type GanttScheduleAnalysis,
+  type PlannedStageState,
   type StageDependency,
   type StageSegment,
 } from "@permitzip/bim-kernel";
 import type { ScriptContext } from "./context";
-import { onWorking } from "./working";
+import { onUneditedInput, onWorking } from "./working";
 
 export interface ScheduleStageSummary {
   readonly id: string;
@@ -28,6 +31,8 @@ export interface ScheduleStageSummary {
   readonly dependencies: readonly StageDependency[];
   readonly segments: readonly StageSegment[];
   readonly elementCount: number;
+  /** With `stages(ctx, { on })`: what the schedule plans for this stage on that date. Absent for a stage without both planned dates. */
+  readonly plannedState?: PlannedStageState;
 }
 
 export interface AddScheduleStageSpec {
@@ -73,11 +78,17 @@ export interface AnalyzeGanttOptions {
  * cascading date-shift previews. Every edit writes clean kernel `construction_stage` commands.
  */
 export const schedule = {
-  /** List all construction stages and milestones in sequence order with element counts and CPM metadata. */
-  stages(ctx: ScriptContext): readonly ScheduleStageSummary[] {
+  /**
+   * List all construction stages and milestones in sequence order with element counts and CPM metadata.
+   * With `on` (YYYY-MM-DD), each dated stage also says what the schedule plans for it that day
+   * (`plannedState`: not-started, in-progress or complete), as the editor's 4D playback shows it.
+   * Planned dates only: it never reports what was built on site.
+   */
+  stages(ctx: ScriptContext, options: { readonly on?: string } = {}): readonly ScheduleStageSummary[] {
     return onWorking(ctx, "schedule.stages", (model) => {
       const list = constructionStages(model.elements);
       const members = stageMembersOf(model.elements);
+      const planned = options.on === undefined ? null : new Map(plannedProgressAt(model.elements, options.on).stages.map((p) => [p.id, p.state]));
       return list.map((s) => ({
         id: String(s.id),
         name: s.stage.name,
@@ -92,7 +103,17 @@ export const schedule = {
         dependencies: s.stage.dependencies ?? [],
         segments: s.stage.segments ?? [],
         elementCount: members.byStage.get(s.id)?.size ?? 0,
+        ...(planned?.has(String(s.id)) ? { plannedState: planned.get(String(s.id)) } : {}),
       }));
+    });
+  },
+
+  /** Exact saved schedule for the selected day, plus separate entered percentages with no inferred observation date. */
+  playbackEvidence(ctx: ScriptContext, on: string) {
+    return onUneditedInput(ctx, "schedule.playbackEvidence", (model, slice) => {
+      if (!model) return { status: "unavailable", reason: "staged_edits" } as const;
+      if (!slice?.complete || !slice.reads.all) return { status: "unavailable", reason: "incomplete_read" } as const;
+      return { status: "reviewed", snapshot: { modelId: model.modelId, revision: model.revision }, ...constructionPlaybackBasis(model, on) } as const;
     });
   },
 
@@ -201,4 +222,4 @@ export const schedule = {
   },
 } as const;
 
-export type { CascadeShiftPreview, ConstructionStageBody, GanttScheduleAnalysis, StageDependency, StageSegment };
+export type { CascadeShiftPreview, ConstructionStageBody, GanttScheduleAnalysis, PlannedStageState, StageDependency, StageSegment };

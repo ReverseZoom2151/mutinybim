@@ -5,7 +5,7 @@
  * drawing reads. A category switched off is not drawn or picked; one set to
  * halftone draws see-through.
  */
-import { displayResolver, elementLook, leftOutOfDisciplineView, planViewRangeExcludes, type BimElement, type DisplayContext, type ElementDisplay, type ModelState, type ViewElement } from "@permitzip/bim-kernel";
+import { displayResolver, elementLook, isPlannedDate, leftOutOfDisciplineView, planViewRangeExcludes, plannedStateResolver, type BimElement, type DisplayContext, type ElementDisplay, type ModelState, type ViewElement } from "@permitzip/bim-kernel";
 
 /** The open view, as far as its Visibility/Graphics switches go. */
 export type CategoryView = Pick<ViewElement, "props"> & { readonly id?: string };
@@ -13,13 +13,23 @@ export type CategoryView = Pick<ViewElement, "props"> & { readonly id?: string }
 const SHOWN: ElementDisplay = { visible: true, halftone: false, dashed: false };
 const HIDDEN: ElementDisplay = { visible: false, halftone: false, dashed: false };
 
-/** Null when nothing narrows the live model (no open view and no display choices). */
+/**
+ * Null when nothing narrows the live model (no open view and no display
+ * choices). With a 4D playback date (`ctx.plannedDate`), work planned to
+ * start later hides and work under way draws halftone.
+ */
 export function liveDisplayOf(model: ModelState, ctx: DisplayContext | null, view: CategoryView | null): ((el: BimElement) => ElementDisplay) | null {
   const resolve = ctx ? displayResolver(model, ctx) : null;
   const lookView = view?.props ? view : null;
-  if (!resolve && !lookView) return null;
+  const planned = ctx?.plannedDate && isPlannedDate(ctx.plannedDate) ? plannedStateResolver(model.elements, ctx.plannedDate) : null;
+  if (!resolve && !lookView && !planned) return null;
   return (el) => {
-    const d = resolve ? resolve(el) : SHOWN;
+    let d = resolve ? resolve(el) : SHOWN;
+    if (d.visible && planned) {
+      const state = planned(el);
+      if (state === "not-started") return HIDDEN;
+      if (state === "in-progress" && !d.halftone) d = { ...d, halftone: true };
+    }
     if (!d.visible || !lookView) return d;
     const look = elementLook(model, lookView, el);
     if (!look.visible) return HIDDEN;

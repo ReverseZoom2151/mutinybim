@@ -299,10 +299,17 @@ export default defineScript({
 `,
   },
   {
+    name: "schedule.playbackEvidence",
+    summary: "Read the exact saved schedule basis as of a planned day. Gives dated plan states and members, and separately the progress percentages entered on the saved stage records. It distinguishes explicit zero, omitted and invalid values and does not infer a site observation date from the planned day. Requires a complete read and no staged edits.",
+    signature: "playbackEvidence(ctx: ScriptContext, on: string): SavedConstructionPlaybackEvidence",
+    example: KIT_EXAMPLE_SOURCES["saved-construction-playback"]!,
+    topics: ["schedule", "planned", "playback", "site progress", "saved evidence"],
+  },
+  {
     name: "schedule.stages",
-    summary: "List all 4D construction stages and milestones in sequence order with element counts, planned/baseline dates, dependencies, split segments, and recorded % complete.",
-    signature: "stages(ctx: ScriptContext): readonly ScheduleStageSummary[]",
-    topics: ["schedule", "4d", "gantt", "stages", "milestones", "cpm", "timeline"],
+    summary: "List all 4D construction stages and milestones in sequence order with element counts, planned/baseline dates, dependencies, split segments, and recorded % complete. With `{ on: \"YYYY-MM-DD\" }` each dated stage also gets `plannedState` (not-started, in-progress or complete): what the schedule plans that day, as the editor's Play 4D schedule shows it. Planned dates only, never site progress.",
+    signature: "stages(ctx: ScriptContext, options?: { readonly on?: string }): readonly ScheduleStageSummary[]",
+    topics: ["schedule", "4d", "gantt", "stages", "milestones", "cpm", "timeline", "playback", "planned progress", "as of"],
     example: `import { defineScript, schedule } from "@permitzip/bim-script";
 export default defineScript({
   kind: "layout",
@@ -311,6 +318,9 @@ export default defineScript({
   run(ctx) {
     const list = schedule.stages(ctx);
     ctx.report("Construction stages", list.length);
+    // Step through every planned start and finish date, as a 4D playback does.
+    const dates = [...new Set(list.flatMap((s) => [s.plannedStart, s.plannedFinish]).filter((d): d is string => !!d))].sort();
+    ctx.report("Planned 4D frames", dates.map((on) => ({ on, stages: schedule.stages(ctx, { on }).map((s) => \`\${s.name}: \${s.plannedState ?? "undated"}\`) })));
   },
 });
 `,

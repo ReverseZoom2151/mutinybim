@@ -74,6 +74,13 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["sheets", "external plot", "PDF", "scale", "title block", "receipt"],
   },
   {
+    name: "saved-construction-playback",
+    title: "Compare saved planned and entered construction progress",
+    fixture: "showcase",
+    builds: "Reads the exact Showcase stage basis on a selected planned day. Separates saved percentages, including explicit zero, from the planned view and treats absent site evidence as unrecorded. Writes nothing.",
+    topics: ["construction", "playback", "stage", "schedule", "saved evidence"],
+  },
+  {
     name: "schedule-baseline-rebase",
     title: "Preview nested schedule baselines",
     builds: "A synthetic monthly and nested weekly schedule. The approved January plan stays pinned, the working implementation moves, and preparation stays on its original dates. Previews a synthetic notes sheet by default. Set preview_sample_sheet to false for just the report.",
