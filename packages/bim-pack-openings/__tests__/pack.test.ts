@@ -3,7 +3,7 @@ import { PackSet, runPackConformance, withPackSet } from "@permitzip/bim-pack";
 import { LINT_RULE_POINT, CATALOG_ENTRY_POINT } from "@permitzip/bim-pack/runtime";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { ALL_LIBRARY_RULE_IDS, ALL_RULE_IDS, OPENINGS_PACK, PACK_ID, PACK_VERSION, RETIRED_RULE_IDS, RULE_IDS } from "../src";
+import { ALL_GAP_RULE_IDS, ALL_LIBRARY_RULE_IDS, ALL_RULE_IDS, OPENINGS_PACK, PACK_ID, PACK_VERSION, RETIRED_RULE_IDS, RULE_IDS } from "../src";
 
 describe("openings pack manifest", () => {
   it("names itself openings, needs architecture and a literal kernel range", () => {
@@ -46,8 +46,8 @@ describe("openings pack manifest", () => {
   it("every rule it contributes uses an id from ids.ts and the openings pack", () => {
     const set = PackSet.create([OPENINGS_PACK]);
     const rules = withPackSet(set, () => set.items(LINT_RULE_POINT)).filter((r) => r.pack === "openings");
-    // Batch 15: the opening-library rules are listed apart, in ALL_LIBRARY_RULE_IDS.
-    for (const r of rules) expect([...ALL_RULE_IDS, ...ALL_LIBRARY_RULE_IDS]).toContain(r.id);
+    // Batch 15: the opening-library rules are listed apart, in ALL_LIBRARY_RULE_IDS; idea #325's gap rules in ALL_GAP_RULE_IDS.
+    for (const r of rules) expect([...ALL_RULE_IDS, ...ALL_LIBRARY_RULE_IDS, ...ALL_GAP_RULE_IDS]).toContain(r.id);
   });
 
   it("every catalog record type it contributes is namespaced openings.", () => {

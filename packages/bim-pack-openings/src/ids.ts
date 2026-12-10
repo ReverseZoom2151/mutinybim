@@ -60,6 +60,13 @@ export const LIBRARY_KEYS = {
   weathering: "openings.needs_weathering",
 } as const;
 
+/**
+ * Mike's idea #325: a rated door's bottom undercut, stored on the door (instance value only), in its own parameter set.
+ * The first step stores it and says when a rated door has none; no limit is checked yet.
+ */
+export const UNDERCUT_KEY = "openings.undercut";
+export const RATED_DOOR_PARAMETER_SET_ID = "openings.rated_door_gaps";
+
 /** Schedules. */
 export const DOOR_SCHEDULE_TEMPLATE_ID = "openings:schedule_template:door_hardware_schedule";
 export const DOOR_SCHEDULE_KEY = "door_hardware_schedule";
@@ -119,3 +126,13 @@ export const LIBRARY_RULE_IDS = Object.fromEntries(GATE_KEYS.map((k) => [k, `ope
 export const ALL_LIBRARY_RULE_IDS: readonly LibraryRuleId[] = Object.values(LIBRARY_RULE_IDS);
 
 export const ALL_RULE_IDS: readonly OpeningsRuleId[] = Object.values(RULE_IDS);
+
+/**
+ * Mike's idea #325: the rated-door gap rules, listed apart from ALL_RULE_IDS (the door rules every made-up opening
+ * exercises): they run only once a door in the model stores a gap, as hardware_set_missing waits for a saved set.
+ */
+export const GAP_RULE_IDS = {
+  /** A rated door stores no bottom undercut (or one that doesn't read), so its gaps aren't checked. */
+  undercutNotChecked: "openings.undercut_not_checked",
+} as const;
+export const ALL_GAP_RULE_IDS: readonly string[] = Object.values(GAP_RULE_IDS);
