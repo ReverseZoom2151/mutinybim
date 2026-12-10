@@ -14,3 +14,4 @@ export { serializeStep, stepReal, stepString, StepGraph, type StepEntity, type S
 export { measureOf, type IfcMeasure } from "./units";
 export { GeometryReader, IfcReadCancelled, boundsOf, hostFrame, importIfc, lengthScale, readIfcSource, schemaEntity, type Frame, type IfcImportInput, type IfcReadOptions } from "./import";
 export { IFC_EXPORT_TARGET, IFC_IMPORT_SOURCE, type IfcTargetOutput } from "./formats";
+export { BCF_EXPORT_TARGET, bcfReady, MAX_BCF_COMPONENTS, MAX_REVIEW_IFC_BYTES, pairIssuedIfc, ReviewBcfRefusal, reviewBcf, type BcfExportRequest, type BcfFinding, type BcfOrthogonalCamera, type BcfTargetOutput, type PairedIfc, type ReviewBcf } from "./bcf";

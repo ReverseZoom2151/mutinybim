@@ -76,6 +76,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`documents.renderSheet`](#documentsrendersheet): Queues a PNG image of one sheet (by id or sheet number) to be rasterized by the host and returned directly in bim_run_script's answer.
 - [`documents.renderView`](#documentsrenderview): Queues a PNG image of one view (by id or exact name) to be rasterized by the host and returned directly in bim_run_script's answer.
 - [`documents.exportModel`](#documentsexportmodel): Queues a 3D mesh, BIM, or AutoCAD CAD file export (`glb`, `obj`, `stl`, `ifc`, `dwg` binary AutoCAD R2000–R2018, `dxf`, or any add-on export target) for the whole model, a single level, specific elements/parts, a 2D view (`{ view }`), or a paper-space sheet (`{ sheet }`).
+- [`documents.exportBcf`](#documentsexportbcf): Queues a BCF 2.1 topic for one native coordination finding alongside the exact IFC it references.
 - [`documents.underlays`](#documentsunderlays): Lists linked CAD, PDF, and image underlays with their 3D host plane, orientation, calibration, layers, and display settings.
 - [`documents.linkCad`](#documentslinkcad): Links scaled CAD (DWG/DXF) or vector PDF to a level, reference plane, section/elevation or explicit 3D plane.
 - [`documents.editUnderlay`](#documentseditunderlay): Updates a linked CAD or vector PDF underlay's 3D host plane, view-only binding, display order (`background`/`foreground`), color mode (`preserve`/`halftone`/`monochrome`), hidden layers, visibility, opacity, lock, offset, or rotation.
@@ -2256,6 +2257,40 @@ export default defineScript({
     const w = building.walls(ctx, { level: lv, height: units.ft(10), thickness: units.in(6), points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(20), y: units.ft(0) }] });
     documents.exportModel(ctx, { format: "dwg", scope: "model", unit: "in", fileName: "building-3d.dwg" });
     documents.exportModel(ctx, { format: "glb", scope: { elements: [w.element(1)] }, detail: "fine", fileName: "wall-export.glb" });
+  },
+});
+```
+
+</details>
+
+## documents.exportBcf
+
+Queues a BCF 2.1 topic for one native coordination finding alongside the exact IFC it references. From a complete model read, use a finding id from checks.clashes and optionally name a saved orthographic 3D view by id. Leave the view out for selection only. Linked models, perspective views and guessed cameras are not supported. Send both saved files together.
+
+```ts
+exportBcf(ctx: ScriptContext, spec: ExportBcfSpec): ExportBcfResult
+```
+
+Topics: bcf, ifc, coordination, clash, viewpoint, orthographic camera, export
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/** The read-only BCF handoff demonstrated on Showcase sheet G-026. */
+import { checks, defineScript, documents } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    const finding = checks.clashes(ctx).find((row) =>
+      row.rule === "clash-hard" && row.elementIds.includes("dc-crah-1") && row.elementIds.includes("show-hall-supply-s3"));
+    if (!finding) throw new Error("Open the Showcase model to export the CRAH-1 clash demonstrated on sheet G-026.");
+    const queued = documents.exportBcf(ctx, { finding, view: "view-3d-bcf-coordination", ifcFileName: "showcase-coordination.ifc" });
+    ctx.report("Coordination handoff", { finding: queued.findingId, elements: queued.elementIds,
+      camera: queued.camera?.viewId, ifc: queued.ifc.fileName, bcf: queued.bcf.fileName });
   },
 });
 ```

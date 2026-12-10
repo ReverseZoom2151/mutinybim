@@ -4,6 +4,32 @@
 
 Copy and adapt a script to build, export or check a model.
 
+## Export a coordination finding as BCF
+
+Exports the Showcase CRAH-1 clash from a saved orthographic view as a BCF 2.1 topic, together with the exact IFC it references.
+
+Run it: `npm run example -- coordination-bcf --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/coordination-bcf.ts`](../../packages/bim-script/examples/coordination-bcf.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/** The read-only BCF handoff demonstrated on Showcase sheet G-026. */
+import { checks, defineScript, documents } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    const finding = checks.clashes(ctx).find((row) =>
+      row.rule === "clash-hard" && row.elementIds.includes("dc-crah-1") && row.elementIds.includes("show-hall-supply-s3"));
+    if (!finding) throw new Error("Open the Showcase model to export the CRAH-1 clash demonstrated on sheet G-026.");
+    const queued = documents.exportBcf(ctx, { finding, view: "view-3d-bcf-coordination", ifcFileName: "showcase-coordination.ifc" });
+    ctx.report("Coordination handoff", { finding: queued.findingId, elements: queued.elementIds,
+      camera: queued.camera?.viewId, ifc: queued.ifc.fileName, bcf: queued.bcf.fileName });
+  },
+});
+```
+
 ## Inverse trig part formulas
 
 Two formula-driven angle markers share y = 1 and the same asin/acos inputs; x = 1 and x = -1 show the two atan2 quadrants. Their schedule reads evaluated atan2, asin, acos and atan parameters.
