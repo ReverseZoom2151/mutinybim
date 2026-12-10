@@ -4047,6 +4047,17 @@ function buildShowcase(modelId: string): ModelState {
     { type: "place_viewport", viewportId: "vp-riser-dwv", sheetId: "sheet-p102", viewId: "view-plumb-riser-dwv", center: { x: 560, y: 145 } },
     { type: "place_viewport", viewportId: "vp-plumb-iso", sheetId: "sheet-p102", viewId: "view-plumb-iso", center: { x: 530, y: 440 } },
     {
+      type: "create_text_note",
+      itemId: "note-p102-routing-datum",
+      ownerId: "sheet-p102",
+      at: { x: 276, y: 310 },
+      width: 185,
+      paragraphs: [
+        { runs: [{ text: "ROUTING COORDINATION", bold: true }] },
+        { runs: [{ text: "When inspecting a pipe, its height datum tells you where its elevations start. The model area can be a different level." }] },
+      ],
+    },
+    {
       type: "add_field_block",
       itemId: "calc-outfall-audit",
       sheetId: "sheet-p102",

@@ -353,7 +353,7 @@ function addOnSwitchWords(slice: ModelSlice, carried: readonly ScriptAddOn[] | u
  * add to `reads` when the run didn't load or ask for that record. An
  * incomplete slice cannot tell "not on the model" from "not sent".
  */
-function outsideSliceWords(slice: ModelSlice, working: ModelState, error: CommandError): string | null {
+function outsideSliceWords(slice: ModelSlice, working: ModelState, step: EditStep, error: CommandError): string | null {
   if (slice.complete) return null;
   const requested = slice.reads.ids === "selection" ? slice.selection : slice.reads.ids;
   const outsideScope = (id: string) => id !== "" && !Object.hasOwn(working.elements, id) && !Object.hasOwn(slice.elements, id) && !requested?.includes(id);
@@ -369,7 +369,12 @@ function outsideSliceWords(slice: ModelSlice, working: ModelState, error: Comman
   if (outside.length === 0) return null;
   const one = outside.length === 1;
   const level = outside.some((id) => message.includes(`level ${id}`)) && !slice.reads.levels;
-  return `${outside.join(", ")} ${one ? "isn't" : "aren't"} in what this script reads, so this run can't see ${one ? "it" : "them"}, though the model may have ${one ? "it" : "them"}. Add ${outside.map((id) => `"${id}"`).join(", ")} to reads.ids${level ? ", or set reads.levels to true" : ""}, and run the script again.`;
+  const targetRun = step.type === "connect_into" && "into" in step && typeof step.into === "string" && outside.includes(step.into);
+  const scope = `${outside.join(", ")} ${one ? "isn't" : "aren't"} in what this script reads, so this run can't see ${one ? "it" : "them"}, though the model may have ${one ? "it" : "them"}.`;
+  if (targetRun && !slice.reads.kinds?.includes("run_segment")) {
+    return `${scope} Add "run_segment" and "run_fitting" to reads.kinds, or name the run and its connected records in reads.ids, then run the script again.`;
+  }
+  return `${scope} Add ${outside.map((id) => `"${id}"`).join(", ")} to reads.ids${level ? ", or set reads.levels to true" : ""}, and run the script again.`;
 }
 
 /** What a `ctx.decisions` reader asks about: the subjects it names, a key, superseded versions. */
@@ -837,7 +842,7 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
       };
       const result = withPackSet(input.packs, () => withUpgradePolicy(serverReads, () => executeCommand(working, step, execCtx)));
       if (!result.ok) {
-        const outside = result.error.code === "element_not_found" ? outsideSliceWords(input.slice, working, result.error) : null;
+        const outside = result.error.code === "element_not_found" ? outsideSliceWords(input.slice, working, step, result.error) : null;
         if (outside) throw markScriptRefusal(new ScriptRunError(`Step ${n} (${command.type}) was refused: ${outside}`), result.error);
         const switchWords = addOnSwitchWords(input.slice, input.carriedAddOns, step, result.error);
         if (switchWords) throw markScriptRefusal(new ScriptRunError(`Step ${n} (${command.type}) was refused: ${switchWords}`), result.error);

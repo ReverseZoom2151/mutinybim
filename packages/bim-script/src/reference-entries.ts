@@ -772,9 +772,9 @@ export default defineScript({
   },
   {
     name: "routes.connectInto",
-    summary: "Connects open ends (fixture connectors, run ends) into a run or the nearest one, with the system's fittings and slope.",
+    summary: "Connects open ends (fixture connectors, run ends) into a run or the nearest one, with the system's fittings and slope. When connecting to existing routes, include run_segment and run_fitting in reads.kinds.",
     signature: "connectInto(ctx: ScriptContext, spec: { from: { elementId: string; port: string }[]; into: string; id?: string }): string",
-    example: route(`    routes.connectInto(ctx, { from: [{ elementId: "wc-1", port: "waste" }, { elementId: "lav-1", port: "waste" }], into: "nearest" });`),
+    example: route(`    routes.connectInto(ctx, { from: [{ elementId: "lav-1", port: "w" }], into: "san-main-s1" });`, '{ ids: ["lav-1"], kinds: ["run_segment", "run_fitting"] }'),
     topics: ["connect fixtures", "drain", "into", "auto connect", "many fixtures"],
   },
   {

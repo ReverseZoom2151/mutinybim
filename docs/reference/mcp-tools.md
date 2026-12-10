@@ -54,7 +54,7 @@ Input: `project_id`?, `model_id`, `branch`?, `level`?, `zone`?, `kinds`?, `class
 
 ### bim_inspect_network
 
-Connections and upstream path to equipment with airflow for one element. Use before editing a branch, run, or terminal.
+Connections and upstream path to equipment with airflow for one element. Use before editing a branch, run, or terminal. A routed piece's height_datum is the level its heights are measured from; its area is where it is filed.
 
 Input: `project_id`?, `model_id`, `branch`?, `level`?, `zone`?, `element_id`
 

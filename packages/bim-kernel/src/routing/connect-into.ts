@@ -451,6 +451,11 @@ export function executeConnectIntoCommand(model: ModelState, command: ConnectInt
   if (!peerReads(ROUTING_CONNECT_INTO_FEATURE)) {
     refuse("unsupported_geometry", "Connect into can't run on this model yet: the model server it is open on is an older version. Route each connection by hand, or try again once the server is updated");
   }
+  // A named target that's absent is a lookup refusal, not a geometry failure.
+  // Script runners can use its ID to explain when the run was outside their slice.
+  if (command.into !== "nearest" && !model.elements[command.into]) {
+    refuse("element_not_found", `There is no straight run ${command.into} to connect into`, [command.into as ElementId]);
+  }
   const { plan, chain } = planWith(model, command, exec);
   const refusals = plan.sources.filter(isConnectIntoRefusal);
   const joined = plan.sources.length - refusals.length;

@@ -190,7 +190,7 @@ export function registerBimNetworkReadTools(server: McpServer, rawHost: ReadTool
       title: "Inspect a connected system",
       annotations: READ_ONLY_TOOL,
       description:
-        "Connections and upstream path to equipment with airflow for one element. Use before editing a branch, run, or terminal.",
+        "Connections and upstream path to equipment with airflow for one element. Use before editing a branch, run, or terminal. A routed piece's height_datum is the level its heights are measured from; its area is where it is filed.",
       inputSchema: { ...target, ...BRANCH_ARG, ...area, element_id: z.string().min(1).max(200) },
     },
     async (args, extra) => {

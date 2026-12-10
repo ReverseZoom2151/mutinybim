@@ -163,6 +163,12 @@ function partFacts(el: Extract<BimElement, { kind: "part" }>, model: ModelState)
   return facts;
 }
 
+/** A routed piece can be filed under one floor while its coordinates use another floor's zero. */
+function runHeightDatum(el: { readonly levelId: string }, model: ModelState): Record<string, string> {
+  const level = model.elements[el.levelId];
+  return { height_datum_id: el.levelId, ...(level?.kind === "level" ? { height_datum: level.name } : {}) };
+}
+
 function factsOf(el: BimElement, model: ModelState): Record<string, string | number | boolean> {
   switch (el.kind) {
     case "part":
@@ -210,6 +216,7 @@ function factsOf(el: BimElement, model: ModelState): Record<string, string | num
           ? { insulation: insulationLabel(el.insulation), inside_size: sizeLabel(ductAirway(el.size, el.insulation)), outside_size: sizeLabel(ductOuterSize(el.size, el.insulation)) }
           : {}),
         system: el.systemId,
+        ...runHeightDatum(el, model),
         from_ft: `${ft(el.start.x)}, ${ft(el.start.y)} at ${ft(el.start.z)} ft`,
         to_ft: `${ft(el.end.x)}, ${ft(el.end.y)} at ${ft(el.end.z)} ft`,
         length_ft: ft(Math.hypot(el.end.x - el.start.x, el.end.y - el.start.y, el.end.z - el.start.z)),
@@ -230,6 +237,7 @@ function factsOf(el: BimElement, model: ModelState): Record<string, string | num
         ...(el.coefficientOverride ? { engineer_c: `${el.coefficientOverride.c} (${el.coefficientOverride.role}, ${el.coefficientOverride.by})` } : {}),
         ...(el.insulation ? { insulation: insulationLabel(el.insulation) } : {}),
         system: el.systemId,
+        ...runHeightDatum(el, model),
         x_ft: ft(el.position.x),
         y_ft: ft(el.position.y),
         height_ft: ft(el.position.z),

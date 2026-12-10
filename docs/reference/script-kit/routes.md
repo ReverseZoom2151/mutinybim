@@ -588,7 +588,7 @@ export default defineScript({
 
 ## routes.connectInto
 
-Connects open ends (fixture connectors, run ends) into a run or the nearest one, with the system's fittings and slope.
+Connects open ends (fixture connectors, run ends) into a run or the nearest one, with the system's fittings and slope. When connecting to existing routes, include run_segment and run_fitting in reads.kinds.
 
 ```ts
 connectInto(ctx: ScriptContext, spec: { from: { elementId: string; port: string }[]; into: string; id?: string }): string
@@ -602,10 +602,10 @@ Topics: connect fixtures, drain, into, auto connect, many fixtures
 import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "route",
-  reads: { levels: true },
+  reads: { ids: ["lav-1"], kinds: ["run_segment", "run_fitting"] },
   parameters: {},
   run(ctx) {
-    routes.connectInto(ctx, { from: [{ elementId: "wc-1", port: "waste" }, { elementId: "lav-1", port: "waste" }], into: "nearest" });
+    routes.connectInto(ctx, { from: [{ elementId: "lav-1", port: "w" }], into: "san-main-s1" });
   },
 });
 ```
