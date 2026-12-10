@@ -71,6 +71,10 @@ lost states held text that no gate read as a hold, so no rule's `version` moves.
   (batch 18; wording only).
 - The entry points are add-on reads, and the package exports `addOnPack` (batch 20).
 
+0.9.0 adds the read `openings.access_gaps` (entry point `openings.accessGaps`): the doors with a card reader that none
+of the access levels a script names lets anyone through. It saves nothing and adds no rule, so no rule's `version`
+moves and every door is flagged or cleared exactly as before.
+
 ## Loading it in a host (opt-in)
 
 The add-on stays a private, opt-in workspace package: no host installs it by default, and no host file names it. It
@@ -97,6 +101,7 @@ reaches a host through the opt-in add-on list from #447 (see `docs/YOUR-FIRST-AD
 | `openings.checkDoor(model, doorId)` | the same check on a door of the model, from its library fields; null otherwise |
 | `openings.readPart(text)` | a part number or model string, read segment by segment |
 | `openings.records(code)` | every library record with a code, in any table |
+| `openings.accessGaps(model, levels)` | the doors whose security type has a card reader, and each one no access level given names |
 | `openings.showcaseCommands(options)` | the Showcase sheet's commands (step 2) |
 
 Each entry has a summary, a signature and a worked example; a test runs every example. All are read only.
@@ -115,6 +120,7 @@ detached values.
 | `openings.check_door` | `{ elementId }` | `{ elementId, check }`; `check` is null, with `why`, for an element that isn't a door or a door that fills no library field |
 | `openings.read_part` | `{ text }` | the part reading |
 | `openings.records` | `{ code }` | `[{ table, record }]` |
+| `openings.access_gaps` | `{ levels: [{ name, doors }] }` (door ids) | `{ readerDoors, unnamed, unclear, notes }`; `unnamed` lists the card-reader doors no level names |
 | `openings.showcase_commands` | `{ levelId, idPrefix?, origin?, tables? }` | `{ commands }`, for `ctx.editSteps` or `ctx.edit` |
 
 ```ts
@@ -129,6 +135,11 @@ ctx.report("op-door-3", door);
   a read can't tell that from an element that doesn't exist, so `check_door` refuses an absent id naming both: add
   "opening" to `reads.kinds` (or the id to `reads.ids`), or there's no such element. `showcase_commands` does the same
   for a level (`reads.levels`).
+- `access_gaps` needs every door, since a card-reader door it can't see is exactly what it looks for: a script whose
+  reads leave out "opening" is refused. The access levels are the script's own input; nothing is saved. A door has a
+  card reader when the opening library's "Reader" column for its security type starts with "Yes"; one that starts
+  with "No" has none, and anything else (project-specific, TBD, a code the library doesn't hold) is listed as
+  `unclear`, never guessed. A door that names no security type isn't counted as a reader door.
 - `showcase_commands` keeps the once-per-model rule for the example tables, which reads the model's catalog records.
   When it can see none (the script's reads leave out "service_catalog", or the model has none), it refuses rather
   than guess. `tables: "add"` says the model has no rating or exit table, and adds both; `tables: "never"` adds none.
