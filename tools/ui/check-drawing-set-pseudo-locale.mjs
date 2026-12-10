@@ -7,6 +7,7 @@ import { mkdtemp, readFile, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
+import { PDFDocument } from "pdf-lib";
 
 const browser = process.argv[2];
 const base = new URL(process.argv[3] ?? "http://127.0.0.1:3095");
@@ -54,7 +55,7 @@ async function run(theme) {
     socket = new WebSocket(tab.find((target) => target.type === "page").webSocketDebuggerUrl);
     await once(socket, "open", { signal: AbortSignal.timeout(10_000) });
     let id = 0;
-    const call = (method, params = {}) => new Promise((ok, fail) => {
+    const call = (method, params = {}, timeoutMs = 12_000) => new Promise((ok, fail) => {
       const requestId = ++id;
       const listener = (message) => {
         const reply = JSON.parse(message.data);
@@ -67,7 +68,7 @@ async function run(theme) {
       const timeout = setTimeout(() => {
         socket.removeEventListener("message", listener);
         fail(new Error(`Chrome did not answer ${method}.`));
-      }, 12_000);
+      }, timeoutMs);
       socket.addEventListener("message", listener);
       socket.send(JSON.stringify({ id: requestId, method, params }));
     });
@@ -89,13 +90,14 @@ async function run(theme) {
     await viewport(1440, 850);
     await call("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: theme }] });
     await call("Emulation.setLocaleOverride", { locale: "en_XA" });
-    await call("Page.navigate", { url: new URL("/m/showcase-demo?view=sheet", base).href });
+    // A fresh local Showcase may compile the editor before sending the page.
+    await call("Page.navigate", { url: new URL("/m/showcase-demo?view=sheet", base).href }, 60_000);
     await call("Page.bringToFront");
     const sheetsTab = "[data-testid=ribbon-tab-sheets]";
     const print = "[data-testid=ribbon-print-set]:not(:disabled):not([aria-disabled=true]), [data-testid=panel-print-set]:not(:disabled)";
     const dialog = "[data-testid=print-set-dialog]";
     const primary = "[data-testid=print-set-confirm]:not(:disabled)";
-    await eventually(() => evaluate((s) => Boolean(document.querySelector(s)), sheetsTab), "Open the served Showcase editor.");
+    await eventually(() => evaluate((s) => Boolean(document.querySelector(s)), sheetsTab), "Open the served Showcase editor.", 90_000);
     await evaluate((s) => document.querySelector(s).click(), sheetsTab);
     await eventually(() => evaluate((s) => Boolean(document.querySelector(s)), print), "The live synthetic Showcase has no reachable Print set command.");
     await evaluate((s) => document.querySelector(s).click(), print);
@@ -170,6 +172,7 @@ async function run(theme) {
     assert.match(pdf.headers.get("content-type"), /^application\/pdf/u);
     const bytes = Buffer.from(await pdf.arrayBuffer());
     assert.equal(bytes.subarray(0, 5).toString(), "%PDF-");
+    assert.equal((await PDFDocument.load(bytes)).getPageCount(), receipt.confirmed, "The reopened PDF must match the confirmed page count.");
     assert.deepEqual(await snapshot(), before);
     console.log(JSON.stringify({ theme, ...measured, confirmedPages: receipt.confirmed, pdfBytes: bytes.length, modelRevision: before.revision, modelUnchanged: true }));
   } finally {

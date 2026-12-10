@@ -12,8 +12,9 @@ dark. This exercises layout. It does not install a translation pack.
 The test uses Tab to reach the enabled Print set button. It verifies
 that the button, label, and their pointer hit fit the visible dialog, without
 horizontal overflow in the dialog, findings, or sheet picker. Enter must
-return a real one-page print receipt and a readable PDF from the local
-service. The model revision and snapshot digest must not change.
+return a real one-page print receipt and a PDF from the local service. The
+checker reopens the PDF to verify that its page count matches the receipt.
+The model revision and snapshot digest must not change.
 
 Use the local demo only. A successful test prints two synthetic PDFs into
 the demo's drawing-set store and does not issue a drawing set. Where an
