@@ -95,7 +95,7 @@ export interface ModelFileStore {
   /** Where a file's bytes are; null when they are no longer stored. */
   open(file: Pick<ModelFile, "storage_key">): Promise<{ readonly path: string; readonly sizeBytes: number } | null>;
   /** What each set's own record says of it (its sheets, the assistant that made it), by file id. A file whose record can't be read is left out. Never throws. */
-  describe(files: readonly Pick<ModelFile, "id" | "kind" | "model_id" | "storage_key">[]): Promise<Map<string, ModelFileDetail>>;
+  describe(files: readonly ModelFile[]): Promise<Map<string, ModelFileDetail>>;
   /** Removes a deleted model's stored sets. Never throws: what couldn't be removed is logged. */
   removeStored(modelId: string, files: readonly Pick<ModelFile, "storage_key">[]): Promise<void>;
   downloadUrl(fileId: string): string;
@@ -175,6 +175,22 @@ function detailOf(parsed: unknown): ModelFileDetail | null {
     sheets.push({ number, title: words(sheet.title, 200), revision });
   }
   return { sheets, madeWith: words(parsed.printedByName, 120) ?? words(parsed.issuedByName, 120) };
+}
+
+/** An issue summary can label the card, but only the exact manifest can support a reissue claim. */
+function issueNumbersOf(manifest: unknown, file: ModelFile, issueId: string): string[] | undefined {
+  if (!isRecord(manifest) || manifest.kind !== "drawing_set" || manifest.issueId !== issueId
+      || manifest.modelId !== file.model_id || manifest.modelRevision !== file.revision
+      || manifest.pdfFile !== path.basename(file.storage_key) || manifest.pdfSha256 !== file.sha256
+      || typeof manifest.capturedAt !== "string" || Date.parse(manifest.capturedAt) !== Date.parse(file.created_at)
+      || !Array.isArray(manifest.sheets) || manifest.sheets.length === 0 || manifest.sheets.length > SHEETS_SHOWN) return undefined;
+  const numbers = new Set<string>();
+  for (const sheet of manifest.sheets) {
+    const number = isRecord(sheet) && typeof sheet.number === "string" ? sheet.number.trim() : "";
+    if (!number || number.length > 60 || numbers.has(number)) return undefined;
+    numbers.add(number);
+  }
+  return [...numbers];
 }
 
 export function createModelFileStore(options: ModelFileStoreOptions): ModelFileStore {
@@ -383,7 +399,15 @@ export function createModelFileStore(options: ModelFileStoreOptions): ModelFileS
               if (detail) break;
             }
           }
-          if (detail) details.set(file.id, detail);
+          if (!detail) return;
+          details.set(file.id, detail);
+          if (file.kind === "issued_set" && stored[3]) {
+            const manifestPath = inside(path.posix.join(path.posix.dirname(file.storage_key), "manifest.json"));
+            if (!manifestPath) return;
+            const manifest: unknown = JSON.parse(await readFile(manifestPath, "utf8"));
+            const issueSheetNumbers = issueNumbersOf(manifest, file, stored[3]);
+            if (issueSheetNumbers) details.set(file.id, { ...detail, issueSheetNumbers });
+          }
         } catch (err) {
           if (!isMissing(err)) console.warn("[mutinybim-web] a stored set's record couldn't be read; it is listed without its sheets", { file: file.id, err });
         }
