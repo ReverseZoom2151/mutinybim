@@ -8,7 +8,7 @@
  * is, though only the type's id is in the change set.
  */
 import { withUpgradePolicy } from "@permitzip/bim-kernel";
-import { LintEngine } from "../src";
+import { lintEdit, LintEngine } from "../src";
 import { config, FT, Model, SUPPLY } from "./fixtures";
 
 const ids = (findings: ReadonlyArray<{ id: string }>) => findings.map((f) => f.id).sort();
@@ -42,5 +42,33 @@ describe("advance equals a full rebuild after an element type edit", () => {
 
     const again = step(m.ok({ type: "set_element_values", elementIds: ["bt-1"], values: { "struct.section": "W24x55" } }));
     expect(beamHit(again)).toBe(true);
+  }));
+
+  it("lintEdit reports resolved and newly introduced clashes when only the element_type id changes", () => withUpgradePolicy(() => true, () => {
+    const m = new Model();
+    m.ok({ type: "create_element_type", typeId: "bt-1", name: "Floor beam", forKinds: ["beam"], values: { "struct.section": "W24x55" } });
+    m.ok({ type: "create_element", elementId: "bm-1", levelId: "lvl-1", kind: "beam", classId: "struct.beam_steel", typeId: "bt-1", placement: { kind: "line", start: { x: 0, y: 20 * FT }, end: { x: 40 * FT, y: 20 * FT } } });
+    m.ok({ type: "set_element_placement", elementId: "bm-1", placement: { kind: "line", levelId: "lvl-1", start: { x: 0, y: 20 * FT }, end: { x: 40 * FT, y: 20 * FT }, startOffsetMm: 12 * FT, endOffsetMm: 12 * FT, lateral: "center", vertical: "top" } });
+    m.duct("sa", SUPPLY, [[20, 0], [20, 40]], 10);
+
+    const engine = new LintEngine();
+    engine.build(m.head);
+    const cfg = config({ ruleset: "issue" });
+
+    const beforeUnknown = m.head;
+    const changedToUnknown = m.ok({ type: "set_element_values", elementIds: ["bt-1"], values: { "struct.section": "NOT-A-SECTION" } });
+    expect(changedToUnknown).toEqual(["bt-1"]);
+    const resolvedBlock = lintEdit(engine, { before: beforeUnknown, after: m.head, changedIds: changedToUnknown, options: { config: cfg }, budgetMs: 5000 });
+    expect(resolvedBlock.status).toBe("ok");
+    expect(resolvedBlock.resolved.some((id) => id.startsWith("clash-hard:") && id.includes("bm-1"))).toBe(true);
+    expect(resolvedBlock.new.some((f) => f.rule === "clash-hard" && f.ids.includes("bm-1"))).toBe(false);
+
+    const beforeKnown = m.head;
+    const changedToKnown = m.ok({ type: "set_element_values", elementIds: ["bt-1"], values: { "struct.section": "W24x55" } });
+    expect(changedToKnown).toEqual(["bt-1"]);
+    const introducedBlock = lintEdit(engine, { before: beforeKnown, after: m.head, changedIds: changedToKnown, options: { config: cfg }, budgetMs: 5000 });
+    expect(introducedBlock.status).toBe("ok");
+    expect(introducedBlock.new.some((f) => f.rule === "clash-hard" && f.ids.includes("bm-1"))).toBe(true);
+    expect(introducedBlock.resolved.some((id) => id.startsWith("clash-hard:") && id.includes("bm-1"))).toBe(false);
   }));
 });

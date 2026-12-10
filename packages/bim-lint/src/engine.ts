@@ -174,6 +174,42 @@ export class LintEngine {
     return [...out];
   }
 
+  /**
+   * Pair-speaking elements (kinds targeted by any `pairsOnly` rule) whose
+   * indexed bodies lie within `padMm` of any box in `boxes`. Used when an
+   * obstacle (beam, column, wall, slab, or its `element_type`) moves or
+   * resizes so `lintEdit` reports clashes against nearby runs/parts as new
+   * or resolved without scanning the whole model.
+   */
+  nearbyPairSpeakers(boxes: readonly Aabb[], padMm: number): readonly string[] {
+    const state = this.state;
+    if (!state || boxes.length === 0) return [];
+    const speakerKinds = new Set<string>();
+    for (const r of this.rules) {
+      if (!r.pairsOnly || !r.kinds) continue;
+      for (const k of r.kinds) speakerKinds.add(k);
+    }
+    if (speakerKinds.size === 0) return [];
+    const out = new Set<string>();
+    for (const box of boxes) {
+      const queryBox = padMm > 0 ? growAabb(box, padMm) : box;
+      for (const slot of state.grid.query(queryBox)) {
+        const id = state.elementIdAt(slot);
+        const kind = state.elementKindAt(slot);
+        if (id && kind && speakerKinds.has(kind)) out.add(id);
+      }
+    }
+    return [...out];
+  }
+
+  /** True when any registered `pairsOnly` rule targets `kind` directly. */
+  isPairSpeakerKind(kind: string): boolean {
+    for (const r of this.rules) {
+      if (r.pairsOnly && r.kinds?.some((k) => k === kind)) return true;
+    }
+    return false;
+  }
+
   /** Boxes `ids` have in `model` (before the engine reads it): the scope of an edit on both sides. */
   boxesIn(model: ModelState, ids: readonly string[], obstacles?: Aabb[]): Aabb[] {
     const out: Aabb[] = [];
