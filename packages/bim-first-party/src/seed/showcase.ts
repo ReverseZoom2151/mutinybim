@@ -5905,6 +5905,34 @@ function buildShowcase(modelId: string): ModelState {
     },
   ]);
 
+  // Show the exact competing originals without turning a source pin into a file grant.
+  m = runCmds(m, [
+    { type: "create_sheet", sheetId: "sheet-g019-evidence", number: "G-019", name: "EXACT SOURCE EVIDENCE",
+      discipline: "general", group: "Coordination", sortOrder: 809, titleBlock: "ansi_b_mutinybim" },
+    { type: "create_text_note", itemId: "note-g019-evidence", ownerId: "sheet-g019-evidence", at: { x: 28, y: 26 }, width: 300, textSize: 3.9,
+      paragraphs: [
+        { runs: [{ text: "SYNTHETIC CLEARANCE EVIDENCE  •  NOT FOR CONSTRUCTION", bold: true }] },
+        { runs: [{ text: "950 mm — drawing Page 2 and workbook Clearances!B2." }] },
+        { runs: [{ text: "900 mm — competing workbook Clearances!B3; held separately, not reconciled." }] },
+        { runs: [{ text: "Find the Synthetic door clearance review in the Storybook. The record pins each source's original bytes, not its filename or latest revision." }] },
+        { runs: [{ text: "Run the record-evidence script to list exact locators. The local evidence command can open an original you supply, without reading a different revision or neighboring cells." }] },
+      ] },
+    { type: "record_determination", determinationId: "det-g019-clearance", subject: { kind: "element", id: "sheet-g019-evidence" },
+      key: "demo.cited_clearance", title: "Synthetic door clearance review", value: 950, unit: "mm",
+      reasoning: "Synthetic drawing reading shown with a competing workbook reading; no conflict is resolved.",
+      publicNote: "Open the pinned original, not a later file with the same name.",
+      decidedBy: "Showcase evidence reviewer", decidedAt: "2026-12-10T09:00:00Z", confidence: "medium",
+      inputs: [
+        { key: "drawing.clearance", value: 950, unit: "mm", evidence: { assetRef: "g19-synthetic-drawing.pdf",
+          digest: "sha256:3aa0540e0bc814c2abc5cba1f3f72d05ce1331b209602f7cffd44862d17d3b35", reading: "direct", locator: { kind: "pdf_page", page: 2 } } },
+        { key: "schedule.clearance", value: 950, unit: "mm", evidence: { assetRef: "g19-synthetic-clearances.xlsx",
+          digest: "sha256:6116aa8d98692217daa99673354d31aba08381ff3c8341ccab055ab7e3cc8c51", reading: "direct", locator: { kind: "worksheet_cells", sheet: "Clearances", range: "B2" } } },
+        { key: "schedule.clearance", value: 900, unit: "mm", evidence: { assetRef: "g19-synthetic-clearances.xlsx",
+          digest: "sha256:6116aa8d98692217daa99673354d31aba08381ff3c8341ccab055ab7e3cc8c51", reading: "direct", locator: { kind: "worksheet_cells", sheet: "Clearances", range: "B3" } } },
+      ],
+    },
+  ]);
+
   const reviewedAtRev = m.revision;
   m = runCmds(m, [
     {

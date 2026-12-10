@@ -1974,6 +1974,11 @@ export interface ClarificationEvidenceReview {
   readonly differences: readonly { readonly leftId: string; readonly rightId: string; readonly kind: "disagreement" | "units_uncomparable" }[];
   readonly sourceBytes: "not_opened"; readonly signatures: "not_checked";
 }
+/** One source a saved record cites (documents.recordEvidence). where is the cited place in plain words. */
+export interface RecordEvidenceRow {
+  readonly assetRef: string; readonly digest: string; readonly where: string;
+  readonly locator: DocumentEvidenceAnchor["locator"]; readonly reading: DocumentEvidenceAnchor["reading"]; readonly supports: string;
+}
 export interface UnderlayControlReviewSpec {
   readonly underlayId: string; readonly crsCode: string; readonly horizontalDatum: string; readonly verticalDatum: string;
   readonly tolerance: Measure;

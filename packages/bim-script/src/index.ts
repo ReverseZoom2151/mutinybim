@@ -35,6 +35,7 @@ export * from "./kit-routes";
 export * from "./kit-building";
 export type { FloorRoomCoverage, FloorRoomCoverageAreas, FloorRoomCoverageExclusion, FloorRoomCoverageRegion } from "@permitzip/bim-kernel";
 export * from "./kit-documents";
+export { openRecordEvidence, recordEvidenceRows, type OpenedRecordEvidence, type RecordEvidenceReaders } from "./record-evidence";
 export * from "./kit-markups";
 export * from "./kit-drafting";
 export * from "./kit-checks";

@@ -193,6 +193,7 @@ import {
 import { drafting, type DetailViewSpec } from "./kit-drafting";
 import { onUneditedInput, onWorking, onWorkingWithTouched, sliceOf } from "./working";
 import { clarificationEvidenceReview, type ClarificationEvidenceReview, type ClarificationEvidenceReviewSpec } from "./clarification-evidence";
+import { recordEvidenceRows, type RecordEvidenceRow } from "./record-evidence";
 import { openingReviewSchedule, planOpeningReview, type OpeningReviewSchedule, type OpeningReviewSpec } from "./opening-review";
 import { sliceAsModel } from "./slice";
 import { underlayControlReview, type UnderlayControlReview, type UnderlayControlReviewSpec } from "./underlay-controls";
@@ -2534,6 +2535,23 @@ export const documents = {
     const slice = sliceOf(ctx);
     if (!slice) throw new ScriptRunError("Open the saved question and its selected decisions before reviewing evidence.");
     return clarificationEvidenceReview(sliceAsModel(slice), spec);
+  },
+  /**
+   * The exact pages, image regions and worksheet cells one record cites, each
+   * beside the value it supports, with the digest the record pinned for the
+   * source. Opens no file: a host opens a source only from bytes that match
+   * that digest (`openRecordEvidence`, or `mutiny evidence --asset`).
+   */
+  recordEvidence(ctx: ScriptContext, recordId: string): readonly RecordEvidenceRow[] {
+    const id = typeof recordId === "string" ? recordId.trim() : "";
+    if (!id) throw new ScriptRunError("documents.recordEvidence needs the id of a saved record, such as a decision.");
+    return onWorking(ctx, "documents.recordEvidence", (model) => {
+      try {
+        return recordEvidenceRows(model, id);
+      } catch (error) {
+        throw new ScriptRunError(`${error instanceof Error ? error.message : String(error)} Read its kind (for a decision, reads: { kinds: ["determination"] }) and check the id.`);
+      }
+    });
   },
   /** Stamp a reusable Firm Decision Library template (`DecisionTemplateItem`) into this project's Storybook, pinning `libraryTemplateRef` and keeping firm-private QA checklists scoped to `firmPartyId`. */
   applyDecisionTemplate(

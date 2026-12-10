@@ -234,6 +234,16 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
     expect(label).toMatch(/^Small office/);
   }, 120_000);
 
+  it("record-evidence: lists the cited page and both disagreeing cells beside their values, opening nothing", async () => {
+    const result = await run("record-evidence");
+    expect(ofKind(result.model, "determination")).toHaveLength(1);
+    expect(result.report).toEqual([{ label: "Cited sources", value: [
+      "drawing.clearance = 950 mm: g19-synthetic-drawing.pdf Page 2 (sha256:3aa0540e0bc814c2abc5cba1f3f72d05ce1331b209602f7cffd44862d17d3b35)",
+      "schedule.clearance = 950 mm: g19-synthetic-clearances.xlsx Clearances!B2 (sha256:6116aa8d98692217daa99673354d31aba08381ff3c8341ccab055ab7e3cc8c51)",
+      "schedule.clearance = 900 mm: g19-synthetic-clearances.xlsx Clearances!B3 (sha256:6116aa8d98692217daa99673354d31aba08381ff3c8341ccab055ab7e3cc8c51)",
+    ] }]);
+  }, 120_000);
+
   it("issue-variants: builds a synthetic review source without issuing either variant", async () => {
     const result = await run("issue-variants");
     expect(ofKind(result.model, "sheet").map((row) => field<string>(row, "number")).sort()).toEqual(["G-993", "G-994"]);
