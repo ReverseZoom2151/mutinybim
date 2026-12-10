@@ -1225,12 +1225,14 @@ function refuseScheduleCategory(category: unknown): void {
   const want = typeof category === "string" ? category.trim().toLowerCase().replace(/[\s-]+/g, "_") : "";
   const singular = want.replace(/s$/, "");
   const named = (id: string, label: string) => [want, singular].some((w) => w.length > 0 && (id.split(".").pop() === w || id === w || label.toLowerCase().replace(/\s+/g, "_") === w));
-  const classes = want ? fieldProviderRegistry().listClasses().filter((c) => named(c.id, c.label)).map((c) => c.id) : [];
-  const what = typeof category === "string" ? `has no category "${category}".` : "needs `classes` (any class: rooms, doors, spaces…) or `category`.";
+  const classes = want ? [...new Set(fieldProviderRegistry().listClasses().filter((c) => named(c.id, c.label)).map((c) => c.id))].sort() : [];
+  const what = typeof category === "string" ? `has no category ${JSON.stringify(category.slice(0, 80))}.` : "needs `classes` (any class: rooms, doors, spaces…) or `category`.";
   const instead =
-    classes.length > 0
-      ? ` For that list give classes instead: documents.schedule(ctx, { name, classes: [${classes.map((c) => `"${c}"`).join(", ")}], columns: [...] }).`
-      : " To list any other class, give classes instead; documents.scheduleFields(ctx) lists every class.";
+    classes.length === 1
+      ? ` Use classes: [${JSON.stringify(classes[0])}] instead of category. documents.scheduleFields(ctx) lists the available columns.`
+      : classes.length > 1
+        ? ` Choose the intended class in documents.scheduleFields(ctx), then pass its id in classes: ${classes.map((c) => JSON.stringify(c)).join(", ")}.`
+        : " To list any other class, give classes instead; documents.scheduleFields(ctx) lists every class.";
   throw new ScriptRunError(`documents.schedule ${what}${instead} category takes: ${SCHEDULE_CATEGORIES.join(", ")}.`);
 }
 
@@ -2253,8 +2255,8 @@ export const documents = {
    * `category` for a one-category list.
    */
   schedule(ctx: ScriptContext, spec: ScheduleSpec | ClassScheduleSpec): string {
-    const viewId = spec.id ?? ctx.id("schedule");
     if (!("classes" in spec)) refuseScheduleCategory(spec.category);
+    const viewId = spec.id ?? ctx.id("schedule");
     const definition =
       "classes" in spec
         ? onWorking(ctx, "documents.schedule", () => classDefinition(spec, spec.name))
