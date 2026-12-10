@@ -34,14 +34,14 @@ Panels, circuits, feeders and their loads; dedicated equipment space; electrical
 | Element classes | 2 |
 | Field providers | 1 |
 | Field resolvers | 1 |
-| Fitting families | 2 |
+| Fitting families | 4 |
 | Form schedules | 10 |
 | Link-type catalogs | 1 |
 | Lint rules | 11 |
 | Load sections | 1 |
 | Measure rules | 1 |
 | Network adapters | 1 |
-| Pack reads | 11 |
+| Pack reads | 12 |
 | Parameter sets | 3 |
 | Position policies | 1 |
 | Preview calculations | 1 |
@@ -80,7 +80,7 @@ Water, drainage, vent and fuel gas networks; fixture units; plumbing and gas siz
 | Field providers | 2 |
 | Field resolvers | 4 |
 | Fitting families | 54 |
-| Form schedules | 2 |
+| Form schedules | 3 |
 | Gravity outfalls | 1 |
 | Linked model categories in plans | 2 |
 | Lint rules | 29 |
@@ -113,6 +113,7 @@ Air and hydronic networks served by equipment; ventilation and pressurization.
 | Block tables | 6 |
 | Built-in part types | 9 |
 | Calculations | 12 |
+| Clearance purposes | 1 |
 | Commands | 6 |
 | Connector end types | 4 |
 | Connector faces | 1 |
@@ -140,7 +141,7 @@ Air and hydronic networks served by equipment; ventilation and pressurization.
 | Space-use rates | 2 |
 | Symbols | 12 |
 | Tag field aliases | 1 |
-| Tag style presets | 4 |
+| Tag style presets | 5 |
 | View graphics | 1 |
 
 ### Fire protection
@@ -172,7 +173,7 @@ Grids, walls, doors, windows, openings, floors, ceilings, roofs, columns and sta
 | Field providers | 1 |
 | IFC import rules | 2 |
 | IFC relationships | 3 |
-| Linked model categories in plans | 4 |
+| Linked model categories in plans | 5 |
 | Materials | 35 |
 | Parameter sets | 1 |
 | Plan graphics by class | 2 |

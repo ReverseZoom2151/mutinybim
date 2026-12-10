@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
-import { money, multiplyMoney } from "@permitzip/bim-units";
+import { convert, money, unitCandidates, type UnitCode } from "@permitzip/bim-units";
 import { canonicalBytes, payloadDigest } from "../authorship/canonical";
 import { constructionStageIdOf, qtoGroupOf } from "../qto/group";
 import { measureElement } from "../qto/measure";
+import type { TakeoffTotal } from "../qto/takeoff";
 import type { CostBasisLevel, Money } from "../qto/types";
 import { elementValues } from "../store";
 import type { ModelState } from "../types";
-import { priceTakeoff, type PricedBreakdownTotals, type PricedTakeoff, type PriceTakeoffOptions } from "./price";
+import { evaluatePriceTakeoff, priceTakeoff, type PricedBreakdownTotals, type PricedTakeoff, type PriceTakeoffOptions } from "./price";
 import type { ReaderParty } from "./sources";
+import { convertPinnedMajorQuote } from "./currency-evidence";
 
 // ── 1. Multi-Contractor Bid Hot-Swap & Leveling ────────────────────────────
 
@@ -26,6 +28,17 @@ export interface BidLevelingSourceColumn {
   readonly varianceVsReference: Money | null;
 }
 
+export interface BidLevelingSourceCell {
+  /** Exact rate when all lines for this source shared one rate, or blended average (`amount / quantity`) when rates differed. */
+  readonly unitRate: Money;
+  readonly amount: Money;
+  /** Total quantity priced by this source for this row (in the row's `per` unit). */
+  readonly quantity: number;
+  /** True when `unitRate` is a blended average across multiple lines with different rates or converted units. */
+  readonly isBlendedRate?: boolean;
+  readonly laborHours?: number;
+}
+
 export interface BidLevelingLine {
   readonly system: string;
   readonly code: string;
@@ -34,7 +47,7 @@ export interface BidLevelingLine {
   readonly per: string;
   readonly quantity: number;
   /** Keyed by `sourceId`. Missing entry means that contractor excluded / did not price this scope line! */
-  readonly bySource: Readonly<Record<string, { readonly unitRate: Money; readonly amount: Money; readonly laborHours?: number } | null>>;
+  readonly bySource: Readonly<Record<string, BidLevelingSourceCell | null>>;
   /** `sourceId` of the lowest bidder for this line (when 2+ sources priced it in the same currency). */
   readonly lowestSourceId: string | null;
   /** Spread between highest and lowest bid for this line. */
@@ -58,10 +71,16 @@ export interface CompareCostSourcesOptions extends PriceTakeoffOptions {
   readonly referenceSourceId?: string;
 }
 
+type ScopeLine = Pick<BidLevelingLine, "system" | "code" | "stageId">;
+
+function scopeKey({ system, code, stageId }: ScopeLine): string {
+  return `${system}\u0000${code}\u0000${stageId ?? ""}`;
+}
+
 /**
  * Hot-swap and level 2+ contractor bids, engineer estimates, or schematic pro formas
- * directly against the live 3D model without mutating the model. Flags every scope
- * exclusion (`noRate` items present on the contract drawings that a bidder omitted).
+ * directly against the live 3D model without mutating the model. Flags code and
+ * stage pairs in a bidder's classification scope that the bidder did not price.
  */
 export function compareCostSources(
   model: ModelState,
@@ -71,15 +90,40 @@ export function compareCostSources(
 ): BidLevelingComparison {
   if (sourceIds.length === 0) throw new Error("Name at least one price book to compare.");
   const uniqueIds = [...new Set(sourceIds)];
-  const pricedById = new Map<string, PricedTakeoff>();
-  for (const id of uniqueIds) pricedById.set(id, priceTakeoff(model, id, reader, options));
+  const takeoffBySystem = new Map<string, readonly TakeoffTotal[]>();
+  const pricedById = new Map(uniqueIds.map((id) => [id, evaluatePriceTakeoff(model, id, reader, options, takeoffBySystem)] as const));
 
   const referenceSourceId = options.referenceSourceId ?? uniqueIds[0]!;
-  const refPriced = pricedById.get(referenceSourceId);
+  const refPriced = pricedById.get(referenceSourceId)?.priced;
   if (!refPriced) throw new Error(`Reference source "${referenceSourceId}" is not in the comparison list.`);
 
+  const scopeBySystem = new Map<string, Map<string, ScopeLine>>();
+  for (const [system, totals] of takeoffBySystem) {
+    const scope = new Map<string, ScopeLine>();
+    for (const { group, stageId } of totals) {
+      if (!group.classification) continue;
+      const line = { system, code: group.classification.code, stageId };
+      scope.set(scopeKey(line), line);
+    }
+    scopeBySystem.set(system, scope);
+  }
+  const gapMap = new Map<string, ScopeLine & { missingInSources: string[] }>();
   const sources: BidLevelingSourceColumn[] = uniqueIds.map((id) => {
-    const p = pricedById.get(id)!;
+    const { priced: p, systems } = pricedById.get(id)!;
+    // A book without rates can borrow the comparison's scope only when all
+    // classified rates in the comparison point to the same system.
+    const scopeSystems = systems.size === 0 && scopeBySystem.size === 1 ? scopeBySystem.keys() : systems;
+    const pricedKeys = new Set(p.lines.map(scopeKey));
+    const missingCodes = new Set<string>();
+    for (const system of scopeSystems) {
+      for (const [key, line] of scopeBySystem.get(system)!) {
+        if (pricedKeys.has(key)) continue;
+        missingCodes.add(`${line.system}:${line.code}`);
+        const gap = gapMap.get(key);
+        if (gap) gap.missingInSources.push(id);
+        else gapMap.set(key, { ...line, missingInSources: [id] });
+      }
+    }
     const sameCurrency = p.total.currency === refPriced.total.currency;
     const variance = sameCurrency ? { minor: p.total.minor - refPriced.total.minor, currency: p.total.currency } : null;
     return {
@@ -92,26 +136,38 @@ export function compareCostSources(
       total: p.total,
       ...(p.breakdownTotals ? { breakdownTotals: p.breakdownTotals } : {}),
       pricedLineCount: p.lines.length,
-      missingScopeCodes: [...new Set(p.noRate.map((n) => `${n.system}:${n.code}`))].sort(),
+      missingScopeCodes: [...missingCodes].sort(),
       varianceVsReference: variance ? { minor: variance.minor, currency: variance.currency } : null,
     };
   });
 
-  // Align priced lines by (system, code, stageId, measure) across all sources
+  // Align priced lines by (system, code, stageId, measure) across all sources,
+  // summing per-source quantities and computing blended unit rates when lines differ.
+  type SourceAccumulator = {
+    quantity: number;
+    amountMinor: number;
+    currency: string;
+    laborHours: number;
+    firstUnitRate: Money;
+    distinctRateMinors: Set<number>;
+    unitConverted: boolean;
+  };
   type Bucket = {
     system: string;
     code: string;
     stageId: string | null;
     measure: string;
     per: string;
-    quantity: number;
-    bySource: Record<string, { readonly unitRate: Money; readonly amount: Money; readonly laborHours?: number } | null>;
+    bySource: Record<string, SourceAccumulator | null>;
   };
+  const asUnit = (code: string): UnitCode | null => unitCandidates(code).find((c) => c === code) ?? null;
+  // Visit the reference source first so each bucket's canonical `per` unit follows the baseline when available.
+  const orderedIds = [referenceSourceId, ...uniqueIds.filter((id) => id !== referenceSourceId)];
   const buckets = new Map<string, Bucket>();
-  for (const id of uniqueIds) {
-    const p = pricedById.get(id)!;
+  for (const id of orderedIds) {
+    const { priced: p } = pricedById.get(id)!;
     for (const line of p.lines) {
-      const key = `${line.system}\u0000${line.code}\u0000${line.stageId ?? ""}\u0000${line.measure}`;
+      const key = `${scopeKey(line)}\u0000${line.measure}`;
       let b = buckets.get(key);
       if (!b) {
         b = {
@@ -120,27 +176,72 @@ export function compareCostSources(
           stageId: line.stageId,
           measure: line.measure,
           per: line.per,
-          quantity: line.quantity,
           bySource: Object.fromEntries(uniqueIds.map((sid) => [sid, null])),
         };
         buckets.set(key, b);
       }
+      let qtyInBucketUnit = line.quantity;
+      let convertedUnit = false;
+      if (line.per !== b.per) {
+        const fromUnit = asUnit(line.per);
+        const toUnit = asUnit(b.per);
+        if (fromUnit && toUnit) {
+          try {
+            qtyInBucketUnit = convert(line.quantity, fromUnit, toUnit);
+            convertedUnit = true;
+          } catch {
+            // Incompatible unit families; fall back to raw quantity.
+          }
+        }
+      }
       const prev = b.bySource[id];
-      const addedMinor = (prev?.amount.minor ?? 0) + line.amount.minor;
-      const addedHours = (prev?.laborHours ?? 0) + (line.breakdown?.laborHours ?? 0);
-      b.bySource[id] = {
-        unitRate: line.unitRate,
-        amount: { minor: addedMinor, currency: line.amount.currency },
-        ...(addedHours > 0 ? { laborHours: Math.round(addedHours * 100) / 100 } : {}),
-      };
+      if (!prev) {
+        b.bySource[id] = {
+          quantity: qtyInBucketUnit,
+          amountMinor: line.amount.minor,
+          currency: line.amount.currency,
+          laborHours: line.breakdown?.laborHours ?? 0,
+          firstUnitRate: line.unitRate,
+          distinctRateMinors: new Set([line.unitRate.minor]),
+          unitConverted: convertedUnit,
+        };
+      } else {
+        prev.quantity += qtyInBucketUnit;
+        prev.amountMinor += line.amount.minor;
+        prev.laborHours += line.breakdown?.laborHours ?? 0;
+        prev.distinctRateMinors.add(line.unitRate.minor);
+        if (convertedUnit) prev.unitConverted = true;
+      }
     }
   }
 
   const lines: BidLevelingLine[] = [...buckets.values()]
     .sort((a, b) => a.code.localeCompare(b.code) || (a.stageId ?? "").localeCompare(b.stageId ?? "") || a.measure.localeCompare(b.measure))
     .map((b) => {
-      const present = uniqueIds.map((id) => ({ id, val: b.bySource[id] })).filter((x): x is { id: string; val: NonNullable<typeof x.val> } => x.val !== null);
-      const missingInSources = uniqueIds.filter((id) => b.bySource[id] === null);
+      const finalized: Record<string, BidLevelingSourceCell | null> = {};
+      for (const id of uniqueIds) {
+        const acc = b.bySource[id];
+        if (!acc) {
+          finalized[id] = null;
+          continue;
+        }
+        const isBlended = acc.distinctRateMinors.size > 1 || acc.unitConverted;
+        const unitRate: Money =
+          isBlended && Math.abs(acc.quantity) > 1e-12
+            ? { minor: Math.round(acc.amountMinor / acc.quantity), currency: acc.currency }
+            : acc.firstUnitRate;
+        finalized[id] = {
+          unitRate,
+          amount: { minor: acc.amountMinor, currency: acc.currency },
+          quantity: acc.quantity,
+          ...(isBlended ? { isBlendedRate: true } : {}),
+          ...(acc.laborHours > 0 ? { laborHours: Math.round(acc.laborHours * 100) / 100 } : {}),
+        };
+      }
+      const present = uniqueIds.map((id) => ({ id, val: finalized[id] })).filter((x): x is { id: string; val: BidLevelingSourceCell } => x.val !== null);
+      const missingInSources = uniqueIds.filter((id) => finalized[id] === null);
+      const refCell = finalized[referenceSourceId];
+      const rowQuantity = refCell ? refCell.quantity : present.reduce((max, x) => (x.val.quantity > max ? x.val.quantity : max), 0);
       const sameCurrency = present.length >= 2 && present.every((x) => x.val.amount.currency === present[0]!.val.amount.currency);
       let lowestSourceId: string | null = null;
       let spread: Money | null = null;
@@ -156,29 +257,16 @@ export function compareCostSources(
         stageId: b.stageId,
         measure: b.measure,
         per: b.per,
-        quantity: b.quantity,
-        bySource: b.bySource,
+        quantity: rowQuantity,
+        bySource: finalized,
         lowestSourceId,
         spread,
         missingInSources,
       };
     });
 
-  // Collect explicit scope gaps where a code exists in the model's takeoff for one source's system but is unrated
-  const gapMap = new Map<string, { system: string; code: string; stageId: string | null; missingInSources: Set<string> }>();
-  for (const id of uniqueIds) {
-    for (const nr of pricedById.get(id)!.noRate) {
-      const k = `${nr.system}\u0000${nr.code}\u0000${nr.stageId ?? ""}`;
-      let g = gapMap.get(k);
-      if (!g) {
-        g = { system: nr.system, code: nr.code, stageId: nr.stageId, missingInSources: new Set() };
-        gapMap.set(k, g);
-      }
-      g.missingInSources.add(id);
-    }
-  }
   const scopeGaps = [...gapMap.values()]
-    .map((g) => ({ system: g.system, code: g.code, stageId: g.stageId, missingInSources: [...g.missingInSources].sort() }))
+    .map((g) => ({ ...g, missingInSources: g.missingInSources.sort() }))
     .sort((a, b) => a.code.localeCompare(b.code) || (a.stageId ?? "").localeCompare(b.stageId ?? ""));
 
   return {
@@ -465,8 +553,17 @@ export function convertPinnedAmount(approvedNative: Money, fx: PinnedCurrencyRat
   if (!Number.isFinite(fx.rate) || fx.rate <= 0) {
     throw new Error("FX exchange rate must be a positive finite number.");
   }
-  const scaled = multiplyMoney(money(approvedNative.minor, approvedNative.currency), fx.rate);
-  const converted: Money = { minor: scaled.minor, currency: fx.toCurrency };
-  const payload = { approvedNative, converted, fx };
+  const date = new Date(`${fx.asOfDate}T00:00:00.000Z`);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(fx.asOfDate) || !Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== fx.asOfDate) {
+    throw new Error("Pin the FX rate to a real as-of date.");
+  }
+  if (typeof fx.sourceRef !== "string" || !fx.sourceRef.trim() || !/^sha256:[a-f0-9]{64}$/.test(fx.sourceDigest)) {
+    throw new Error("Pin the FX rate to a named source and exact SHA-256 digest.");
+  }
+  const original = money(approvedNative.minor, approvedNative.currency);
+  const converted = convertPinnedMajorQuote(original, fx.toCurrency, fx.rate);
+  const pinned = { fromCurrency: fx.fromCurrency, toCurrency: fx.toCurrency, rate: fx.rate,
+    asOfDate: fx.asOfDate, sourceRef: fx.sourceRef, sourceDigest: fx.sourceDigest };
+  const payload = { approvedNative: original, converted, fx: pinned };
   return { ...payload, viewDigest: payloadDigest(canonicalBytes(payload)) };
 }

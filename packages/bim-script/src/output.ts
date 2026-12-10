@@ -102,6 +102,21 @@ export interface ScriptDetailImpact {
   readonly notice: string;
 }
 
+/** Explicit per-element or per-field conflict resolution for `branches.rebaseFromMain` (`ours` = Main, `theirs` = branch). */
+export interface ScriptBranchRebaseResolution {
+  readonly elementId: string;
+  readonly field?: string;
+  readonly choose: "ours" | "theirs" | "custom";
+  readonly value?: unknown;
+}
+
+/** A hosted branch lifecycle action requested by a script (`branches.create`, `branches.checkout`, `branches.proposeMerge`, `branches.rebaseFromMain`). */
+export type ScriptBranchAction =
+  | { readonly action: "create"; readonly name: string; readonly fromRevision?: number }
+  | { readonly action: "checkout"; readonly target: string }
+  | { readonly action: "propose_merge"; readonly summary?: string }
+  | { readonly action: "rebase_from_main"; readonly summary?: string; readonly resolutions?: readonly ScriptBranchRebaseResolution[] };
+
 export type ScriptOutput =
   | {
       readonly kind: "edits";
@@ -114,6 +129,8 @@ export type ScriptOutput =
       readonly decisionImpacts?: readonly ScriptDecisionImpact[];
       readonly detailImpacts?: readonly ScriptDetailImpact[];
       readonly publicNote?: string;
+      /** Stage model edits with an exact reviewed-input receipt, without persisting any requested files. */
+      readonly reviewActions?: true;
     }
   | {
       readonly kind: "part_types";
@@ -121,6 +138,13 @@ export type ScriptOutput =
       readonly report?: readonly ScriptReport[];
       readonly renders?: readonly ScriptRenderRequest[];
       readonly exports?: readonly ScriptExportRequest[];
+      readonly publicNote?: string;
+    }
+  | {
+      readonly kind: "branch_action";
+      readonly label: string;
+      readonly branchAction: ScriptBranchAction;
+      readonly report?: readonly ScriptReport[];
       readonly publicNote?: string;
     };
 
@@ -194,6 +218,51 @@ const decisionImpactsSchema = z.array(decisionImpactSchema).max(200).optional();
 const detailImpactsSchema = z.array(detailImpactSchema).max(200).optional();
 const publicNoteSchema = z.string().trim().min(1).max(1000).optional();
 
+function hasControlChars(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f) return true;
+  }
+  return false;
+}
+
+const branchLabelText = z
+  .string()
+  .trim()
+  .min(1)
+  .max(80)
+  .refine((v) => !hasControlChars(v), "must not contain control characters");
+
+const branchSummaryText = z
+  .string()
+  .trim()
+  .min(1)
+  .max(400)
+  .refine((v) => !hasControlChars(v), "must not contain control characters")
+  .optional();
+
+export const scriptBranchRebaseResolutionSchema = z
+  .object({
+    elementId: z.string().min(1).max(200),
+    field: z.string().min(1).max(200).optional(),
+    choose: z.enum(["ours", "theirs", "custom"]),
+    value: z.unknown().optional(),
+  })
+  .strict();
+
+export const scriptBranchActionSchema = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("create"), name: branchLabelText, fromRevision: z.number().int().min(0).optional() }).strict(),
+  z.object({ action: z.literal("checkout"), target: branchLabelText }).strict(),
+  z.object({ action: z.literal("propose_merge"), summary: branchSummaryText }).strict(),
+  z
+    .object({
+      action: z.literal("rebase_from_main"),
+      summary: branchSummaryText,
+      resolutions: z.array(scriptBranchRebaseResolutionSchema).max(500).optional(),
+    })
+    .strict(),
+]);
+
 /** The envelope as JSON (what a runner returns); batches and definitions are re-parsed by `parseScriptOutput`. */
 export const scriptOutputSchema = z.discriminatedUnion("kind", [
   z.object({
@@ -207,6 +276,7 @@ export const scriptOutputSchema = z.discriminatedUnion("kind", [
     decisionImpacts: decisionImpactsSchema,
     detailImpacts: detailImpactsSchema,
     publicNote: publicNoteSchema,
+    reviewActions: z.literal(true).optional(),
   }),
   z.object({
     kind: z.literal("part_types"),
@@ -214,6 +284,13 @@ export const scriptOutputSchema = z.discriminatedUnion("kind", [
     report: reportSchema,
     renders: rendersSchema,
     exports: exportsSchema,
+    publicNote: publicNoteSchema,
+  }),
+  z.object({
+    kind: z.literal("branch_action"),
+    label: z.string().trim().min(1).max(160),
+    branchAction: scriptBranchActionSchema,
+    report: reportSchema,
     publicNote: publicNoteSchema,
   }),
 ]);
@@ -259,9 +336,18 @@ export function parseScriptOutput(raw: unknown): ScriptOutput {
   if (!env.success) throw new ScriptOutputError(`The script's output isn't in the kit's shape: ${env.error.issues.map((i) => `${i.path.join(".") || "(top)"} ${i.message}`).join("; ")}.`);
   const out = env.data;
   const report = out.report ? { report: checkedReport(out.report) } : {};
+  const publicNote = out.publicNote ? { publicNote: out.publicNote } : {};
+  if (out.kind === "branch_action") {
+    return {
+      kind: "branch_action",
+      label: out.label,
+      branchAction: out.branchAction,
+      ...report,
+      ...publicNote,
+    };
+  }
   const renders = out.renders && out.renders.length > 0 ? { renders: out.renders } : {};
   const exportsPart = out.exports && out.exports.length > 0 ? { exports: out.exports } : {};
-  const publicNote = out.publicNote ? { publicNote: out.publicNote } : {};
   if (out.kind === "part_types") {
     return {
       kind: "part_types",
@@ -278,6 +364,7 @@ export function parseScriptOutput(raw: unknown): ScriptOutput {
   }
   const decisionImpacts = out.decisionImpacts && out.decisionImpacts.length > 0 ? { decisionImpacts: out.decisionImpacts } : {};
   const detailImpacts = out.detailImpacts && out.detailImpacts.length > 0 ? { detailImpacts: out.detailImpacts } : {};
+  const actionPart = out.reviewActions ? { reviewActions: true as const } : {};
   let steps = 0;
   const batches = out.batches.map((b, bi): EditBatch => {
     b.commands.forEach((step, si) => {
@@ -291,7 +378,7 @@ export function parseScriptOutput(raw: unknown): ScriptOutput {
     return { type: "batch_edits", label: b.label, commands: parsed.data.commands };
   });
   if (steps !== out.steps) throw new ScriptOutputError(`The output says ${out.steps} steps but its batches hold ${steps}.`);
-  return { kind: "edits", label: out.label, steps, batches, ...report, ...renders, ...exportsPart, ...decisionImpacts, ...detailImpacts, ...publicNote };
+  return { kind: "edits", label: out.label, steps, batches, ...report, ...renders, ...exportsPart, ...decisionImpacts, ...detailImpacts, ...publicNote, ...actionPart };
 }
 
 /** A runner's reports, held to the same size the kit keeps them to. */
