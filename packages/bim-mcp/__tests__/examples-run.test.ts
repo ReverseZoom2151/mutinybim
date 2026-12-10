@@ -58,6 +58,21 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(named.map((l) => l.id)).toEqual(["level-1"]);
   }, 120_000);
 
+  it("fixture-unit-basis-audit compares five Showcase fixture marks and leaves the model unchanged", async () => {
+    const { steps, report } = await runExample(KIT_EXAMPLE_SOURCES["fixture-unit-basis-audit"] ?? "", {
+      repoRoot: REPO_ROOT, modelId: "fixture-unit-basis-showcase", start: "showcase",
+    });
+    expect(steps).toBe(0);
+    expect(report).toEqual([{ label: "Fixture-unit basis comparison (synthetic)", value: expect.objectContaining({
+      unit: "DFU",
+      fixtures: [{ fixture: "KS-1", count: 1, ids: ["ks-101"] },
+        { fixture: "L-1", count: 1, ids: ["lav-101"] }, { fixture: "L-2", count: 1, ids: ["lav-102"] },
+        { fixture: "WC-1", count: 1, ids: ["wc-101"] }, { fixture: "WC-2", count: 1, ids: ["wc-102"] }],
+      totals: [expect.objectContaining({ total: 16, gap: 0, complete: true }),
+        expect.objectContaining({ total: 18, gap: 1, complete: true, moves: [{ fixture: "WC-1", count: 1, from: 6, to: 8, change: 2 }] })],
+    }) }]);
+  }, 120_000);
+
   it("budget reconciliation reports pinned line outcomes without applying anything", async () => {
     const result = await run("budget-reconciliation");
     expect(result.steps).toBe(0);

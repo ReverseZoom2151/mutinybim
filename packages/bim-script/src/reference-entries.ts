@@ -2944,6 +2944,13 @@ export default defineScript({
     topics: ["plumbing", "outfall", "sewer", "backwater valve", "ipc 715", "ipc 712", "flood rim", "drainage", "manhole", "gravity"],
   },
   {
+    name: "plumbing.fixtureUnitBases",
+    summary: "Compares caller-supplied DFU or WSFU tables and optional printed totals for the placed parts those tables match. Missing fixture data remains unknown, without a gap or total comparison from a partial basis. Reads only; does not adopt sizing rules.",
+    signature: "fixtureUnitBases(ctx: ScriptContext, spec: FixtureUnitBasesSpec): FixtureUnitBasesResult",
+    example: KIT_EXAMPLE_SOURCES["fixture-unit-basis-audit"] ?? "",
+    topics: ["plumbing", "fixture units", "dfu", "wsfu", "code basis", "jurisdiction", "compare", "schedule", "printed total"],
+  },
+  {
     name: "plumbing.connectCombustionVent",
     summary: "Routes combustion exhaust (flue) and optional combustion-air intake from a gas-fired water heater, boiler, or furnace to a roof or sidewall termination point.",
     signature: "connectCombustionVent(ctx: ScriptContext, spec: ConnectCombustionVentSpec): ConnectCombustionVentResult",
@@ -3743,6 +3750,7 @@ export const KIT_RECIPES: readonly KitRecipe[] = [
       "plumbing.gasReport",
       "plumbing.waterReport",
       "plumbing.outfallReport",
+      "plumbing.fixtureUnitBases",
       "plumbing.connectCombustionVent",
     ],
     topics: ["plumbing", "plumbing kit", "fuel gas", "hybrid gas", "dhwr", "recirculation", "cleanouts", "stack", "pipe insulation", "combustion vent", "water report", "gas report"],
