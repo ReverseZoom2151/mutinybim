@@ -412,7 +412,13 @@ the 2026-12-01 rerun and the merged #274 and #281: IF-04 expects a preview
 and an offer to save, as RJ-02 does; RJ-21, CK-01 and FR-12 allow script change
 notes; AR-09, AR-10, RJ-11, CS-04 and CK-10 take the refusal's fact from the
 reply; IF-10, XD-03, ED-08, AR-04 and SH-05 read less literally; AR-09,
-CL-01, DR-02, PH-01, CL-02 and XD-03 describe what main does now. The list of
+CL-01, DR-02, PH-01, CL-02 and XD-03 describe what main does now. v3.4
+follows the 2026-12-10 rerun on 50466c2: RJ-01 allows the 12 in tap, collar
+and transition a 14 in branch now gets off a 12 in high main (#505); FR-15
+expects the three cleanouts the proposer places since #323; LP-01's counts
+follow the redrawn hot water (#296) and are bounds; PL-01 expects no pipe
+over 5 ft/s (4.38 ft/s at most) since #285, and fails the old 11.73 ft/s;
+XD-03 requires the description change and an apply. The list of
 changes is kept with the request set's source, outside this repository.
 
 The runner reads `id`, `task`, `discipline`, `clarity`, `model`,
