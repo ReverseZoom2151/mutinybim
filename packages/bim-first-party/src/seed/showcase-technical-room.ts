@@ -169,7 +169,7 @@ export function showcaseTechnicalRoomPlate(): readonly Command[] {
       paragraphs: [
         { runs: [{ text: "• OPTION A — TF-A WIDE (5.3m × 4.9m):  ", bold: true }, { text: "RTU-1 footprint INSIDE  ·  Native service clearance (SVC CLR) INSIDE  ·  Headroom: UNMEASURABLE (missing section/elevation evidence)." }] },
         { runs: [{ text: "• OPTION B — TF-B TIGHT (3.6m × 4.9m):  ", bold: true }, { text: "RTU-1 footprint INSIDE  ·  Service clearance EXCEEDS east boundary at x = 16.1m (see revision cloud)  ·  Headroom: UNMEASURABLE." }] },
-        { runs: [{ text: "• Run the technical-room-fit script to inspect exact measured clearance margins and region checks." }] },
+        { runs: [{ text: "• Removal path not assessed here. The technical-room-fit example checks plan strips and declared swing, not turning, actual opening or height." }] },
       ],
     },
   ];
