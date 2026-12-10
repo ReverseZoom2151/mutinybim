@@ -170,6 +170,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["plumbing", "riser", "stack", "building drain", "dfu", "wsfu", "fixture units", "slope", "sanitary"],
   },
   {
+    name: "pipe-grade-chain",
+    title: "Fixed-end pipe grade chain",
+    builds: "Checks an ordered synthetic pipe chain with the upstream invert held, reports the before and after elevations, and stages the verified native grade steps for one approval.",
+    topics: ["plumbing", "pipe", "slope", "invert", "grade chain", "preview"],
+  },
+  {
     name: "electrical-room",
     title: "Electrical room",
     builds: "A one-bedroom unit: walls and rooms, a panel, receptacles placed by NEC 210.52 wall spacing, one circuit per room from a room template, and the panel schedule on a sheet with the code's demand factors.",
