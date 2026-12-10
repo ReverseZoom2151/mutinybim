@@ -13,8 +13,8 @@ import { z } from "zod";
 import { doorOf } from "./door-facts";
 import { openings } from "./script-api";
 
-/** The five read ids, in the order the README lists them. */
-export const OPENINGS_READ_IDS = ["openings.check", "openings.check_door", "openings.read_part", "openings.records", "openings.showcase_commands"] as const;
+/** The read ids, in the order the README lists them. */
+export const OPENINGS_READ_IDS = ["openings.check", "openings.check_door", "openings.read_part", "openings.records", "openings.showcase_commands", "openings.keying_schedule"] as const;
 export type OpeningsReadId = (typeof OPENINGS_READ_IDS)[number];
 
 const refuse = (refused: string): PackRefusal => ({ refused });
@@ -50,6 +50,7 @@ const CHECK_INPUT = z.strictObject({
 const CHECK_DOOR_INPUT = z.strictObject({ elementId: id });
 const READ_PART_INPUT = z.strictObject({ text });
 const RECORDS_INPUT = z.strictObject({ code: text });
+const KEYING_INPUT = z.strictObject({});
 const SHOWCASE_INPUT = z.strictObject({
   levelId: id,
   idPrefix: z.string().trim().min(1).optional(),
@@ -133,6 +134,20 @@ export const OPENINGS_READS: readonly PackReadDef[] = [
           'The read can\'t see the model\'s catalog records, so it can\'t tell whether the model already has rating or exit tables. Add "service_catalog" to reads.kinds; if the model really has none, pass tables: "add" (or "never" to add no table).',
         );
       return { commands: openings.showcaseCommands({ ...opts, elements: model.elements }) };
+    },
+  },
+  {
+    // 0.9.0 (#355): the keying schedule's rows.
+    id: "openings.keying_schedule",
+    label: "Openings: every door with its hardware set and the keyset that set records",
+    run(model, input, scope?: ReadScope) {
+      const p = parsed(KEYING_INPUT, input ?? {}, "openings.keying_schedule");
+      if (isRefusal(p)) return p;
+      // A door the reads leave out would be missing from the schedule, and a set they leave out would read as not
+      // saved, so a host that says the slice is partial is refused rather than handed a short list.
+      if (scope?.holdsAll && !(scope.holdsAll("opening") && scope.holdsAll("service_catalog")))
+        return refuse('This script\'s reads don\'t hold every door and catalog record, so the keying schedule would be incomplete. Add "opening" and "service_catalog" to reads.kinds.');
+      return { rows: openings.keyingSchedule(model) };
     },
   },
 ];

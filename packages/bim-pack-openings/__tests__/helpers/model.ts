@@ -69,6 +69,8 @@ export interface SetFields {
   readonly closingLeaves?: string;
   /** Batch 12: the passive restraints on the egress side besides the latch; left out when undefined. */
   readonly egressRestraints?: unknown;
+  /** 0.9.0 (#355): the set's keyset; left out when undefined. */
+  readonly keyset?: unknown;
 }
 
 export function saveSet(id: string, f: SetFields = {}, replaces?: string): Record<string, unknown> {
@@ -80,6 +82,7 @@ export function saveSet(id: string, f: SetFields = {}, replaces?: string): Recor
       ...(f.mechanicalLock === undefined ? {} : { mechanicalLock: f.mechanicalLock }),
       ...(f.closingLeaves === undefined ? {} : { closingLeaves: f.closingLeaves }),
       ...(f.egressRestraints === undefined ? {} : { egressRestraints: f.egressRestraints }),
+      ...(f.keyset === undefined ? {} : { keyset: f.keyset }),
     },
     ...(replaces ? { replaces } : {}),
   };

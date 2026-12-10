@@ -29,6 +29,8 @@ export const CLOSING_LEAVES = ["each_leaf", "active_leaf_only"] as const;
  */
 export const RESTRAINT_RELEASES = ["with_latch", "separate"] as const;
 export const RESTRAINTS_MAX = 4;
+/** 0.9.0 (#355): the longest keyset label a set takes. */
+export const KEYSET_MAX = 40;
 const RESTRAINT_SCHEMA = z.object({ label: z.string().trim().min(1).max(24), release: z.enum(RESTRAINT_RELEASES) }).strict();
 
 export const HARDWARE_SET_SCHEMA = z
@@ -53,6 +55,9 @@ export const HARDWARE_SET_SCHEMA = z
     // Batch 12: optional; the passive restraints on the egress side besides the latch (a bolt, a second lock), each
     // with how it opens. Absent means the set lists none.
     egressRestraints: z.array(RESTRAINT_SCHEMA).max(RESTRAINTS_MAX).optional(),
+    // 0.9.0 (#355): optional; the keyset the set's cylinders are keyed to (a label such as "KS-A", as the keying
+    // meeting names it). Absent means the set records none. A label only: no key system, keyway or master level.
+    keyset: z.string().trim().min(1).max(KEYSET_MAX).optional(),
   })
   .strict()
   .superRefine((s, ctx) => {

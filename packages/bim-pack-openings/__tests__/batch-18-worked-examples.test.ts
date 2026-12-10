@@ -3,13 +3,15 @@
 // something. The batch 16 test checked only a length, which `null`, `undefined` or a wrong string also pass. Run on the
 // Showcase model, as a host would after adding the sheet. All values are made up.
 import type { ModelState } from "@permitzip/bim-kernel";
+import { withPackSet } from "@permitzip/bim-pack";
 import { OPENINGS_SCRIPT_ENTRIES, openings, openingsShowcaseCommands } from "../src";
 import { apply, emptyModel, level, openingsSet } from "./helpers/model";
 
 const set = openingsSet();
 const base = apply(set, emptyModel("b18-examples"), [level]);
 const model: ModelState = apply(set, base, openingsShowcaseCommands({ levelId: "L1", elements: base.elements }));
-const run = (example: string): unknown => (new Function("openings", "model", example) as (o: typeof openings, m: ModelState) => unknown)(openings, model);
+// Inside the add-on's pack set, as a host runs them (0.9.0: keyingSchedule reads saved hardware-set records).
+const run = (example: string): unknown => withPackSet(set, () => (new Function("openings", "model", example) as (o: typeof openings, m: ModelState) => unknown)(openings, model));
 
 const EXPECTED: Record<string, unknown> = {
   "openings.check":
@@ -18,8 +20,11 @@ const EXPECTED: Record<string, unknown> = {
   "openings.readPart":
     "L9 = the Schlage L Series, the office standard's Grade 1 mortise lock; 080 = the storeroom function, ANSI/BHMA F07 (storage, electrical, telecom, mechanical, custodial, records, service); P = a cylinder suffix; 06A = ?",
   "openings.records": ["WEATHERING_SETS: Normal exterior hollow-metal complete weathering parent"],
-  // The model already holds the example tables, so the commands add none: the sets, doors, view, sheet and viewport.
-  "openings.showcaseCommands": ["create_element", "save_catalog_entry", "save_catalog_entry", "save_catalog_entry", "create_hosted", "create_hosted", "create_hosted", "create_view", "create_sheet", "place_viewport"],
+  // The model already holds the example tables, so the commands add none: the sets, doors, view, sheet and viewport,
+  // then (0.9.0, #355) the keying schedule's view and viewport.
+  "openings.showcaseCommands": ["create_element", "save_catalog_entry", "save_catalog_entry", "save_catalog_entry", "create_hosted", "create_hosted", "create_hosted", "create_view", "create_sheet", "place_viewport", "create_view", "place_viewport"],
+  // 0.9.0 (#355): the Showcase's three doors; the exterior set records no keyset.
+  "openings.keyingSchedule": ["OP-1: KS-A", "OP-2: KS-B", "OP-3: (no keyset recorded on the set)"],
 };
 
 /** The batch 16 check, kept here to show what it let through. */

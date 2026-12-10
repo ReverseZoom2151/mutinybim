@@ -6,6 +6,7 @@
 import { CATALOG_ENTRY_POINT, FORM_SCHEDULE_POINT, LIBRARY_ROWS_POINT, LINT_RULE_POINT, PACK_READ_POINT, PARAMETER_SET_POINT, contribute, definePack, type ErasedContribution, type Pack } from "@permitzip/bim-pack/runtime";
 import { EXIT_PARAMETER_SET, EXIT_TABLE_ROW } from "./exit";
 import { HARDWARE_SET_ROW } from "./hardware-sets";
+import { KEYING_FORM } from "./keying";
 import { PACK_ID, PACK_VERSION } from "./ids";
 import { LIBRARY_PARAMETER_SET, OPENINGS_PARAMETER_SET } from "./parameters";
 import { RATING_TABLE_ROWS } from "./rating-table";
@@ -22,7 +23,7 @@ export const OPENINGS_CONTRIBUTIONS: readonly ErasedContribution[] = [
   contribute(PARAMETER_SET_POINT, [OPENINGS_PARAMETER_SET, EXIT_PARAMETER_SET, LIBRARY_PARAMETER_SET]),
   contribute(CATALOG_ENTRY_POINT, [HARDWARE_SET_ROW, ...RATING_TABLE_ROWS, EXIT_TABLE_ROW]),
   contribute(LIBRARY_ROWS_POINT, [DOOR_SCHEDULE]),
-  contribute(FORM_SCHEDULE_POINT, [HARDWARE_SET_FORM]),
+  contribute(FORM_SCHEDULE_POINT, [HARDWARE_SET_FORM, KEYING_FORM]),
   contribute(LINT_RULE_POINT, [...RATING_RULES, ...CLOSING_RULES, ...HARDWARE_RULES, ...EXIT_RULES, ...EGRESS_RULES, ...LIBRARY_RULES]),
   // Batch 20 (#447): the script entry points as add-on reads, for ctx.read in a sealed script.
   contribute(PACK_READ_POINT, OPENINGS_READS),

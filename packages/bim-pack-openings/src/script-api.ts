@@ -15,6 +15,7 @@ import { readPart, type PartReading } from "./library/part-number";
 import * as data from "./library/data";
 import { openingInputOf, usesLibrary } from "./rules/library";
 import { openingsShowcaseCommands, type ShowcaseOptions } from "./showcase";
+import { keyingRows, type KeyingRow } from "./keying";
 
 /** A library record found by its code, with the table it came from. */
 export interface LibraryHit {
@@ -53,6 +54,8 @@ export const openings = {
   },
   /** The commands that add the add-on's Showcase sheet on a level. */
   showcaseCommands: (options: ShowcaseOptions): readonly Record<string, unknown>[] => detached(openingsShowcaseCommands(options)),
+  /** 0.9.0 (#355): every door, by mark, with the hardware set it names and the keyset that set records. */
+  keyingSchedule: (model: Pick<ModelState, "elements">): readonly KeyingRow[] => detached(keyingRows(model)),
 } as const;
 
 export type OpeningsScriptName = keyof typeof openings;
@@ -102,5 +105,12 @@ export const OPENINGS_SCRIPT_ENTRIES: readonly OpeningsScriptEntry[] = [
     signature: 'showcaseCommands(options: { levelId: string; origin?: { x: number; y: number }; idPrefix?: string; tables?: "if_missing" | "never"; elements?: Record<string, BimElement> }): readonly Record<string, unknown>[]',
     example: 'const cmds = openings.showcaseCommands({ levelId: "L1", elements: model.elements });\nreturn cmds.map((c) => String(c.type));',
     topics: ["showcase", "sheet", "door hardware schedule"],
+  },
+  {
+    name: "openings.keyingSchedule",
+    summary: "The keying schedule: every door, by mark, with the hardware set it names and the keyset that set records. A door whose set records no keyset, names no set or names one that isn't saved gets a note instead. It reads only.",
+    signature: "keyingSchedule(model: ModelState): readonly { elementId: string; mark: string; hardwareSet: string; keyset: string | null; note: string | null }[]",
+    example: 'return openings.keyingSchedule(model).map((r) => r.mark + ": " + (r.keyset ?? "(" + r.note + ")"));',
+    topics: ["keying", "keyset", "door hardware schedule"],
   },
 ];
