@@ -1,4 +1,5 @@
 import { elementsOfKind, elementValues, modelLevels, normalizeLevelName, type BimElement, type ModelState } from "@permitzip/bim-kernel";
+import { clearanceReach } from "./clearance-reach";
 import { aabbOfPoints, boxConvex, p3, prismConvex, type Aabb, type Convex, type PairMeasure } from "./geometry/convex";
 import { convexHull2, elementName, elementShape, levelElevation, placedFloor, type BodyRole } from "./shapes";
 import { UniformGrid } from "./spatial/grid";
@@ -161,6 +162,13 @@ export function pointInPolygon(x: number, y: number, poly: ReadonlyArray<{ reado
 export class IndexState {
   readonly grid = new UniformGrid();
   readonly surfaceGrid = new UniformGrid(3048);
+  /** Where each part's clearance zones reach in plan (clearance-reach.ts), apart from its body: owners an edit far away can touch. */
+  private readonly reachGrid = new UniformGrid();
+  private readonly reachSlotOf = new Map<string, number>();
+  private readonly reachKeyOf: Array<string | null> = [];
+  private readonly reachFree: number[] = [];
+  /** Owners with a travel of no proven reach: every obstacle edit reruns them. */
+  private readonly unboundedOwners = new Set<string>();
   // Per slot.
   private keyOf: Array<string | null> = [];
   private kindOf = new Uint8Array(1024);
@@ -525,6 +533,7 @@ export class IndexState {
 
   private put(el: BimElement): void {
     const id = el.id as string;
+    this.putReach(el);
     this.trackSystem(el);
     this.trackType(el);
     this.putSurface(el);
@@ -552,6 +561,7 @@ export class IndexState {
   }
 
   private drop(id: string): void {
+    this.dropReach(id);
     this.dropBody(id);
     this.dropSurface(id);
     this.ceilings.delete(id);
@@ -605,6 +615,49 @@ export class IndexState {
     } else {
       this.systemOf.delete(id);
     }
+  }
+
+  /**
+   * Clearance owners an edit can reach: those whose zones' plan box meets one
+   * of these boxes, and those with a travel of no proven reach. Sorted.
+   */
+  clearanceOwnersReaching(boxes: readonly Aabb[]): string[] {
+    const out = new Set<string>(this.unboundedOwners);
+    const slots: number[] = [];
+    for (const box of boxes) this.reachGrid.query(box, slots);
+    for (const slot of slots) {
+      const id = this.reachKeyOf[slot];
+      if (id) out.add(id);
+    }
+    return [...out].sort();
+  }
+
+  private putReach(el: BimElement): void {
+    const reach = el.kind === "part" ? clearanceReach(this.elements, el) : null;
+    const id = el.id as string;
+    if (reach?.unbounded) this.unboundedOwners.add(id);
+    else this.unboundedOwners.delete(id);
+    if (!reach?.box) {
+      this.dropReach(id, false);
+      return;
+    }
+    let slot = this.reachSlotOf.get(id);
+    if (slot === undefined) {
+      slot = this.reachFree.pop() ?? this.reachKeyOf.length;
+      this.reachSlotOf.set(id, slot);
+    }
+    this.reachKeyOf[slot] = id;
+    this.reachGrid.insert(slot, reach.box);
+  }
+
+  private dropReach(id: string, unbounded = true): void {
+    if (unbounded) this.unboundedOwners.delete(id);
+    const slot = this.reachSlotOf.get(id);
+    if (slot === undefined) return;
+    this.reachGrid.remove(slot);
+    this.reachKeyOf[slot] = null;
+    this.reachSlotOf.delete(id);
+    this.reachFree.push(slot);
   }
 
   private dropBody(key: string): void {
@@ -742,6 +795,7 @@ export class IndexState {
     if (this.bulkDepth === 1) {
       this.grid.beginBulk();
       this.surfaceGrid.beginBulk();
+      this.reachGrid.beginBulk();
     }
     try {
       load();
@@ -750,6 +804,7 @@ export class IndexState {
       if (this.bulkDepth === 0) {
         this.grid.endBulk();
         this.surfaceGrid.endBulk();
+        this.reachGrid.endBulk();
       }
     }
   }
