@@ -35,6 +35,12 @@ It writes `chain-model.json` and `chain-steps.json` to the output folder. Exit c
 
 **Runner note.** Each step is loaded as ESM with its kit import pointed at the runner's own copy of `@permitzip/bim-script`. Importing a step's `.ts` file directly gives it a second (CommonJS) copy of the kit, which can't see the running script: level names then stop resolving (`Element Second floor does not exist` in step 5).
 
+## Part types another step rewrites
+
+Saving a part type changes every part placed from it at once. The engine accepts a save from any script without comment, so a step that rewrites a type another step made changes that step's parts too, and nothing says so. The runner keeps, for each part type, the step that made it (`type-owners.ts`; the owner is the runner's, not a field on the part type), and the report ends with one line per type that a different step saved or deleted. `chain-steps.json` lists them under each step as `rewroteTypes`.
+
+It is a report, not a check: a step may mean to change another step's type. Today 51 types are named (ran, Windows, main at `50466c28` plus this change): `15-plumbing-connections-b.ts` saves 50 fixture and drain types that `08-plumbing-b.ts` made and 1 that `09-mep-systems-b.ts` made, adding the connectors its pipes join.
+
 ## Why it matters
 
 The fast tier checks the finished model. This job checks that the model can be **rebuilt** from scripts by the engine at this commit: an engine change that alters what a step writes shows up as a changed sha, and a step that starts editing its own output shows up on the second pass.
