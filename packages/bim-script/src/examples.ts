@@ -339,6 +339,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     builds: "A synthetic shuttle saves its named Rail and Shoe alignment, Home and Transfer poses, and checks a post that blocks only mid-travel.",
     topics: ["workcells", "parts", "slider", "datum", "travel", "clearance"] },
   { name: "sectional-door", title: "High-lift sectional door clearance", builds: "A synthetic 15 in high-lift door with six panels, fixed clearance zones and a duct that clears the modeled track by 70 mm while entering headroom by 200 mm.", topics: ["sectional door", "overhead door", "clearance", "headroom", "duct", "coordination"] },
+  {
+    name: "cross-sheet-keynotes",
+    title: "Compare keynotes across sheets",
+    builds: "Two synthetic plan sheets print conflicting descriptions for an exact shared keynote table and key; the report identifies both sheets and native drawing blocks.",
+    topics: ["sheets", "keynotes", "coordination", "contradictions", "drawing review", "keynote conflict", "cross-sheet"],
+  },
   { name: "technical-room-fit", title: "Technical room fit",
     builds: "One fixed equipment instance and two native room outlines. Compares its footprint, named inlet and service envelope while leaving an unmeasurable clearance explicit.",
     topics: ["technical room", "equipment fit", "service clearance", "space", "variants", "coordination"] },
