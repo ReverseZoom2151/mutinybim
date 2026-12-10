@@ -42,6 +42,15 @@ const layout = (body: string, reads = "{ levels: true }") => `${KIT}\nexport def
 const route = (body: string, reads = "{ levels: true }") => `${KIT}\nexport default defineScript({\n  kind: "route",\n  reads: ${reads},\n  parameters: {},\n  run(ctx) {\n${body}\n  },\n});\n`;
 const part = (body: string) => `${KIT}\nexport default defineScript({\n  kind: "part",\n  reads: {},\n  parameters: { width: { type: "quantity", kind: "length", unit: "in", label: "Width", default: units.in(24) } },\n  run(ctx, v) {\n${body}\n  },\n});\n`;
 
+const exactCurrencyExample = layout(`    const source = { id: "approved", revision: "a1", sha256: "sha256:" + "a".repeat(64) };
+    const quote = { id: "sample-quote", revision: "q1", sha256: "sha256:" + "b".repeat(64) };
+    const receipt = cost.prepareCurrencyEvidence({
+      scenario: "Synthetic converted view", asOf: "2026-01-03", rounding: "half-even",
+      basis: { source, currency: "USD", lines: [{ id: "allowance", amount: { minor: 100, currency: "USD" } }] },
+      rate: { from: "USD", to: "JPY", targetPerSource: "150.5", effectiveDate: "2026-01-02", publishedOn: "2026-01-02", source: quote },
+    });
+    ctx.report("Reopened original quote", cost.reopenCurrencyEvidence(receipt));`, "{}").replace("defineScript, units", "defineScript, cost, units");
+
 const WALLS = `    const walls = building.walls(ctx, { level: "L1", points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(30), y: units.ft(0) }, { x: units.ft(30), y: units.ft(20) }, { x: units.ft(0), y: units.ft(20) }], closed: true, thickness: units.in(8), height: units.ft(10) });`;
 const PLAN = `    const plan = documents.planView(ctx, { level: "L1", name: "Level 1 - Plan", scale: 48 });`;
 const REFERENCE_PDF = `    // Synthetic demonstration. Use the actual verified source and calibration on a project.
@@ -57,6 +66,23 @@ const REFERENCE_PDF = `    // Synthetic demonstration. Use the actual verified s
     };`;
 const DRAIN = `    const drain = ctx.calc({ calc: "plumbing.size_drain", inputs: { role: "building_drain", dfu: 88, slope_in_per_ft: 0.125, serves_water_closet: true }, plumbingEdition: "2021" });\n    if (!drain.ok) throw new Error(drain.reason);\n    const size = Number(drain.run.values.find((v) => v.key === "size_in")?.value);\n    ctx.label(\`Building drain, \${size} in at 1/8 in per ft\`);\n    routes.along(ctx, { level: "L1", domain: "pipe", size: routes.pipe(units.in(size), "pvc"), system: { id: "san-1", kind: "sanitary" }, height: units.ft(1), slope: { rise: units.in(0.125), per: units.ft(1) }, flow: "with_points", points: [{ x: units.ft(0), y: units.ft(5) }, { x: units.ft(40), y: units.ft(5) }] });`;
 const BOX = `    const b = parts.part("Box", { type: "24", category: "generic" });\n    b.box({ length: v.width, width: units.in(12), height: units.in(12) });`;
+const FOLDING_DOOR = `    const b = parts.part("Folding door", { type: "900 x 2100", category: "generic" });
+    b.instanceParam("fold", { label: "Fold angle", kind: "angle", min: 0, max: 90, default: 0 });
+    for (const [id, x] of [["near", 450], ["far", 1350]] as const) {
+      b.extrude(parts.rect(units.mm(900), units.mm(40), { center: [units.mm(x), units.mm(20)] }), { to: units.mm(2100), id });
+    }
+    b.mechanism({
+      bodies: [{ id: "first", name: "First leaf", features: ["near"] }, { id: "second", name: "Second leaf", features: ["far"] }],
+      joints: [
+        { kind: "revolute", id: "pivot", name: "Jamb pivot", parent: "ground", child: "first", axis: { at: { x: 0, y: 0, z: 0 }, along: "z" }, value: { param: "fold" } },
+        { kind: "revolute", id: "hinge", name: "Fold hinge", parent: "first", child: "second", axis: { at: { x: 900, y: 0, z: 0 }, along: "z" } },
+      ],
+      closures: [{ kind: "on_line", id: "track", name: "Head track", point: { body: "second", at: { x: 1800, y: 0, z: 2100 } }, line: { body: "ground", at: { x: 0, y: 0, z: 2100 }, along: "x" }, solve: { joints: ["hinge"], branch: 1 } }],
+    });`;
+const FOLDING_POSITIONS = `${FOLDING_DOOR}
+    b.position({ id: "flat", name: "Flat", role: "closed", values: { fold: 0 } });
+    b.position({ id: "folded", name: "Folded", role: "open", values: { fold: 90 } });
+    b.position({ id: "travel", name: "Folding travel", role: "travel", sweep: { param: "fold", from: 0, to: 90 } });`;
 
 
 const EDGE = (x0: number, x1: number) => `[{ x: units.ft(${x0}), y: units.ft(0) }, { x: units.ft(${x1}), y: units.ft(0) }, { x: units.ft(${x1}), y: units.ft(14) }, { x: units.ft(${x0}), y: units.ft(14) }]`;
@@ -172,8 +198,22 @@ export default defineScript({
 `,
   },
   {
+    name: "cost.prepareCurrencyEvidence",
+    summary: "Build a replayable currency scenario with a named approved source, directional decimal quote, availability date, and explicit rounding. No rate is fetched. Keep approved amounts separate.",
+    signature: "prepareCurrencyEvidence(input: unknown): CurrencyEvidenceReceipt",
+    topics: ["currency", "exchange rate", "cost receipt", "approved budget"],
+    example: exactCurrencyExample,
+  },
+  {
+    name: "cost.reopenCurrencyEvidence",
+    summary: "Replay retained currency evidence with its own quote and check its contents. This does not authenticate approval or reopen a source file.",
+    signature: "reopenCurrencyEvidence(input: unknown): CurrencyEvidenceReceipt",
+    topics: ["currency", "exchange rate", "cost receipt", "reopen"],
+    example: exactCurrencyExample,
+  },
+  {
     name: "cost.convertCurrency",
-    summary: "Preserve an approved native currency amount beside an explicitly pinned FX display view without overwriting the approved amount.",
+    summary: "Preserve an approved native amount beside a pinned currency view. The quote is in major units, with one rounding into the target minor unit.",
     signature: "convertCurrency(approvedNative: Money, fx: PinnedCurrencyRate): PinnedCurrencyView",
     topics: ["cost", "currency", "fx", "exchange rate", "pinned"],
     example: `import { cost, defineScript } from "@permitzip/bim-script";
@@ -662,10 +702,10 @@ export default defineScript({
   },
   {
     name: "routes.atRunEnd",
-    summary: "A route end at an open end of a run (continue a duct or pipe).",
+    summary: "A route end at an open end of a run (continue a duct or pipe). From a straight piece's open end the first leg has to leave straight out, or the kernel refuses the route; `turnAtStart: true` on the route lets that first leg turn with its elbow right on the end (the kernel refuses a turn it can't make there and says why, for example a piece too short for the elbow, a size change, or a rectangular duct turning up or down; it has no effect on any other start, such as a fitting's open port).",
     signature: "atRunEnd(elementId: string, port: \"start\" | \"end\" | string): RouteEnd",
-    example: route(`    routes.along(ctx, { level: "L1", domain: "duct", size: routes.round(units.in(10)), system: { id: "sa-1", kind: "supply_air" }, from: routes.atRunEnd("run-1-s1", "end"), points: [{ x: units.ft(30), y: units.ft(0) }] });`),
-    topics: ["continue", "extend", "run end"],
+    example: route(`    const main = routes.along(ctx, { level: "L1", domain: "duct", size: routes.round(units.in(10)), system: { id: "sa-1", kind: "supply_air" }, height: units.ft(10), points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(20), y: units.ft(0) }] });\n    routes.along(ctx, { level: "L1", domain: "duct", size: routes.round(units.in(10)), system: { id: "sa-1", kind: "supply_air" }, from: routes.atRunEnd(main.segment(1), "end"), turnAtStart: true, points: [{ x: units.ft(20), y: units.ft(15) }] });`),
+    topics: ["continue", "extend", "run end", "turn at start", "elbow at the end", "turnAtStart"],
   },
   {
     name: "routes.openRect",
@@ -683,7 +723,7 @@ export default defineScript({
   },
   {
     name: "routes.along",
-    summary: "A duct, pipe or conduit run through the points in order; the kernel places elbows (conduit: bends at the trade size's minimum radius), and `slope` makes a drain fall along it. `capEnd: true` closes the run's free end with a cap (an end cap). A height change between two points rises straight up (`riseStyle: \"vertical\"`, the default) or on a slope of 60°, 45° or 22½° (`riseStyle: \"60\" | \"45\" | \"22.5\"`) where the run's fittings make that bend (PVC and cast iron drains have 1/6 and 1/16 bends; the kernel refuses an angle the fittings don't make, in words).",
+    summary: "A duct, pipe or conduit run through the points in order; the kernel places elbows (conduit: bends at the trade size's minimum radius), and `slope` makes a drain fall along it. `capEnd: true` closes the run's free end with a cap (an end cap). Starting on a straight piece's open end (`from: routes.atRunEnd(…)`), the first leg has to leave it straight out, or the kernel refuses the route; `turnAtStart: true` lets that first leg turn with its elbow right on the end instead (the kernel refuses a turn it can't make there and says why, for example a piece too short for the elbow, a size change, or a rectangular duct turning up or down; it has no effect on any other start, such as a fitting's open port). A height change between two points rises straight up (`riseStyle: \"vertical\"`, the default) or on a slope of 60°, 45° or 22½° (`riseStyle: \"60\" | \"45\" | \"22.5\"`) where the run's fittings make that bend (PVC and cast iron drains have 1/6 and 1/16 bends; the kernel refuses an angle the fittings don't make, in words). When `from` or `to` is a side `run_branch` on a level trunk, the point at that end must be on the trunk in plan (see routes.branch).",
     signature: "along(ctx: ScriptContext, spec: RouteSpec): RouteHandle",
     example: route(`    routes.along(ctx, { level: "L1", domain: "pipe", size: routes.pipe(units.in(3), "pvc"), system: { id: "san-1", kind: "sanitary" }, height: units.ft(-1), slope: { rise: units.in(0.25), per: units.ft(1) }, points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(40), y: units.ft(0) }] });`),
     topics: ["route", "duct", "pipe", "run", "slope", "drain", "sanitary", "gravity", "conduit", "rise", "60 degree", "22.5 degree", "offset", "cap", "end cap", "close the end"],
@@ -704,8 +744,8 @@ export default defineScript({
   },
   {
     name: "routes.branch",
-    summary: "A branch off a trunk: the kernel places the tap, tee or wye where it leaves. With `face: \"top\" | \"bottom\"` and `to`, `points` may be omitted for a straight vertical drop or rise directly off the trunk centreline.",
-    signature: "branch(ctx: ScriptContext, spec: Omit<RouteSpec, \"points\"> & { trunk: string; face?: \"top\" | \"bottom\"; points?: RouteSpec[\"points\"] }): RouteHandle",
+    summary: "The kernel places a tap, tee or wye where the branch leaves the trunk. For a side branch on a level trunk, put the first point within its drawn width in plan. On single-line pipe, put the point on the centreline. The connector tolerance applies in both cases. With `face: \"top\" | \"bottom\"` and `to`, `points` may be omitted for a straight vertical drop or rise directly off the trunk centreline.",
+    signature: "branch(ctx: ScriptContext, spec: Omit<RouteSpec, \"points\" | \"turnAtStart\"> & { trunk: string; face?: \"top\" | \"bottom\"; points?: RouteSpec[\"points\"] }): RouteHandle",
     example: route(`    const main = routes.along(ctx, { level: "L1", domain: "duct", size: routes.rect(units.in(16), units.in(10)), system: { id: "sa-1", kind: "supply_air" }, height: units.ft(9), points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(40), y: units.ft(0) }] });\n    routes.branch(ctx, { trunk: main.segment(1), level: "L1", domain: "duct", size: routes.round(units.in(8)), system: { id: "sa-1", kind: "supply_air" }, points: [{ x: units.ft(10), y: units.ft(0) }, { x: units.ft(10), y: units.ft(10) }] });`),
     topics: ["branch", "tee", "tap", "wye", "takeoff", "vertical drop", "top face", "bottom face"],
   },
@@ -805,6 +845,20 @@ export default defineScript({
     signature: "part(name: string, start: { type: string; category: PartCategory; description?: string; hosting?: \"free\" | \"wall_face\" | \"ceiling\" | \"floor\"; tagFields?: string[] }): PartBuilder",
     example: part(`${BOX}\n    ctx.parts.define("acme.box.24", b.build());`),
     topics: ["custom part", "equipment", "rooftop unit", "rtu", "water heater", "panel", "family", "wall_face", "hosting", "formula", "inverse trig", "asin", "acos", "atan", "atan2", "degrees", "atan2 quadrants", "inverse-trig-part-formulas"],
+  },
+  {
+    name: "PartBuilder.mechanism",
+    summary: "Groups named solid features into rigid bodies and gives them fixed, revolute or prismatic joints. Unassigned features belong to ground. Closures can check or solve the stated constraints. Axis and closure coordinates are drawn coordinates in millimetres, and turns are in degrees.",
+    signature: "mechanism(spec: Mechanism): PartBuilder",
+    example: part(`${FOLDING_DOOR}\n    ctx.parts.define("example.folding-door", b.build());`),
+    topics: ["folding door", "rigid body", "joint", "closure", "slider", "mechanism"],
+  },
+  {
+    name: "PartBuilder.position",
+    summary: "Names a parked pose with instance parameter values, or a travel with an instance parameter and its sweep range. Optional envelopes follow the named position. The kernel checks whether the part can reach the named pose and follow the travel.",
+    signature: 'position(spec: Omit<PartPosition, "envelopes"> & { envelopes?: PartPosition["envelopes"] }): PartBuilder',
+    example: part(`${FOLDING_POSITIONS}\n    ctx.parts.define("example.folding-door", b.build());`),
+    topics: ["named position", "folding door", "travel", "sweep", "parked pose"],
   },
   {
     name: "PartBuilder.planSymbol",
@@ -992,8 +1046,8 @@ export default defineScript({
   },
   {
     name: "PartBuilder.instanceParam",
-    summary: "A value each placed copy carries for itself (a panel's name, its mains), with an optional default; shown in properties and schedules, not in the shape.",
-    signature: "instanceParam(name: string, spec: { label: string; kind: \"text\" | \"number\" | \"boolean\" | \"choice\"; default?: string | number | boolean; unit?: string; choices?: string[] }): PartBuilder",
+    summary: "A value each placed copy carries for itself, with an optional default. Numeric values and angles can set minimum and maximum values. Angles are in degrees and can drive a joint.",
+    signature: "instanceParam(name: string, spec: { label: string; kind: \"text\" | \"number\" | \"boolean\" | \"choice\" | \"angle\"; default?: string | number | boolean; unit?: string; choices?: readonly string[]; min?: number; max?: number }): PartBuilder",
     example: part(`${BOX}\n    b.instanceParam("panel_name", { label: "Panel name", kind: "text", default: "LP-1" });\n    ctx.parts.define("acme.box.24", b.build());`),
     topics: ["instance parameter", "per copy", "panel name", "property"],
   },
@@ -1139,6 +1193,13 @@ export default defineScript({
     signature: "setMaterial(ctx: ScriptContext, elementIds: string | readonly string[], materialId: string): void",
     example: layout(`${WALLS}\n    building.setMaterial(ctx, walls.element(1), "architecture.brick_red");`),
     topics: ["material", "color", "texture", "poche", "wall", "architecture"],
+  },
+  {
+    name: "building.setType",
+    summary: "Give elements a type (a custom type in the model or a starter type an add-on ships), or clear it with null. Any typed element (wall, slab, beam, column, component, opening) takes its new type's name and stated drawn size: e.g. a 4 7/8 in partition retyped to the 8 in CMU becomes 7 5/8 in (194 mm).",
+    signature: "setType(ctx: ScriptContext, elementIds: string | readonly string[], typeId: string | null): void",
+    example: layout(`    const wall = building.wall(ctx, { level: "L1", from: { x: units.ft(0), y: units.ft(0) }, to: { x: units.ft(20), y: units.ft(0) }, typeId: "architecture.type.interior_partition" });\n    building.setType(ctx, wall, "architecture.type.exterior_cmu_8");\n    const after = ctx.model.get(wall);\n    ctx.report("Retyped wall", { thicknessMm: after.kind === "wall" ? after.thickness : null });`),
+    topics: ["type", "wall type", "retype", "swap", "thickness", "cmu", "partition", "architecture"],
   },
   {
     name: "building.lock",
@@ -1295,6 +1356,13 @@ export default defineScript({
     topics: ["envelope", "audit", "non-convex", "reflex", "unclosed", "u-value", "legacy text", "wwr", "energyplus", "thermal readiness"],
   },
   {
+    name: "equipment.setPosition",
+    summary: "Moves placed parts into the parked position with this id in each part's type. The position's parameter values are applied together. Travel positions describe a range and cannot be parked in.",
+    signature: "setPosition(ctx: ScriptContext, partIds: string | readonly string[], position: string): void",
+    example: layout(`${FOLDING_POSITIONS}\n    ctx.edit({ type: "save_part_types", types: [{ typeId: "example.folding-door", definition: b.build() }] });\n    const door = equipment.place(ctx, { level: "L1", type: "example.folding-door", at: { x: units.mm(0), y: units.mm(0) } });\n    equipment.setPosition(ctx, door.id, "folded");`),
+    topics: ["named position", "parked pose", "folding door", "set_part_position"],
+  },
+  {
     name: "equipment.place",
     summary: "Places one part (equipment, a fixture, a device) on a level; its connectors are route ends (`placed.connector(\"supply\")`). Pass `onWall` (`{ wall, along?, side?, toward?, offset? }` or `\"nearest\"`) to mount wall-hosted devices flush on the wall finish face with local `+Y` into the room so annotative symbols stay outside the wall thickness and follow wall edits.",
     signature: "place(ctx: ScriptContext, spec: { level: string; type: string; at?: PlanPoint; height?: Measure; rotationDeg?: number; mark?: string; values?: Record<string, string | number | boolean>; onSlab?: string; onWall?: WallMountSpec | \"nearest\"; zone?: string; id?: string }): PlacedPart",
@@ -1307,6 +1375,13 @@ export default defineScript({
     signature: "hostOnWall(ctx: ScriptContext, partIds: string | readonly string[], onWall?: WallMountSpec | \"nearest\", opts?: { maxDistance?: Measure }): readonly { partId: string; wallId: string; side: 1 | -1; stationMm: number }[]",
     example: layout(`    const w = building.wall(ctx, { level: "L1", from: { x: units.ft(0), y: units.ft(0) }, to: { x: units.ft(20), y: units.ft(0) } });\n    const r = equipment.place(ctx, { level: "L1", type: "builtin:duplex-receptacle@1", at: { x: units.ft(6), y: units.ft(0.5) }, height: units.in(18), mark: "R-1" });\n    equipment.hostOnWall(ctx, r.id, { wall: w, toward: { x: units.ft(6), y: units.ft(4) } });`),
     topics: ["wall host", "wall face", "rehost", "hostOnWall", "receptacle", "switch", "flush on wall", "mount on wall"],
+  },
+  {
+    name: "equipment.changeType",
+    summary: "Points placed equipment at another type. Each part stays where it is, with its mark and its connections. The new type supplies the geometry, the parameters and, for electrical equipment, the single-line symbol.",
+    signature: "changeType(ctx: ScriptContext, spec: { parts: string | readonly string[]; type: string }): void",
+    example: layout(`    const level = building.level(ctx, { name: "Level 1", elevation: units.ft(0) });\n    const placed = equipment.place(ctx, { level, type: "builtin:disconnect-fused-60-480@1", at: { x: units.ft(8), y: units.ft(4) }, mark: "P2", values: { panel_name: "P2" } });\n    equipment.changeType(ctx, { parts: placed.id, type: "builtin:panelboard-225-mcb@1" });`),
+    topics: ["change type", "panelboard", "disconnect", "single line", "symbol", "equipment type"],
   },
   {
     name: "documents.reviewAudienceDates",
@@ -1355,10 +1430,10 @@ export default defineScript({
   },
   {
     name: "documents.sheet",
-    summary: "A new sheet (number, name, title block, optional `discipline`, `group`, and `sortOrder` for Views & Sheets discipline grouping/ordering); returns its id.",
+    summary: "A new sheet (number, name, title block, optional `discipline`, `group`, and `sortOrder` for Views & Sheets discipline grouping/ordering); returns its id. Built-in title blocks include ARCH D (default), ANSI B, and landscape ISO A0 through A4 (iso_a0_mutinybim through iso_a4_mutinybim).",
     signature: "sheet(ctx: ScriptContext, spec: { number: string; name: string; titleBlock?: TitleBlock; fields?: Record<string, string>; discipline?: string; group?: string; sortOrder?: number; id?: string }): string",
-    example: layout(`    documents.sheet(ctx, { number: "M-101", name: "Mechanical plan, Level 1", discipline: "mechanical", group: "Mechanical", sortOrder: 401 });`),
-    topics: ["sheet", "drawing", "title block", "sheets", "sheet group", "sheet discipline", "sort order"],
+    example: layout(`    documents.sheet(ctx, { number: "M-101", name: "Mechanical plan, Level 1", titleBlock: "iso_a1_mutinybim", discipline: "mechanical", group: "Mechanical", sortOrder: 401 });`),
+    topics: ["sheet", "drawing", "title block", "sheets", "sheet group", "sheet discipline", "sort order", "ISO 216", "DIN A"],
   },
   {
     name: "documents.setSheet",
@@ -1418,10 +1493,10 @@ export default defineScript({
   },
   {
     name: "documents.ceilingView",
-    summary: "A reflected ceiling plan of one level; returns the view's id. Takes the same fields as a floor plan, including hideDrafting.",
-    signature: "ceilingView(ctx: ScriptContext, spec: PlanViewSpec): string",
-    example: layout(`    documents.ceilingView(ctx, { level: "L1", name: "Level 1 - RCP", scale: 48 });`),
-    topics: ["view", "ceiling", "rcp"],
+    summary: "A reflected ceiling plan of one level; returns the view's id. Takes the same fields as a floor plan, including `cutHeight`, `viewTopRef`, below-cut floor-plan screening, and `hideDrafting`.",
+    signature: "ceilingView(ctx: ScriptContext, spec: CeilingViewSpec): string",
+    example: layout(`    documents.ceilingView(ctx, { level: "L1", name: "Level 1 - RCP", scale: 48, showFloorUnderlay: true });`),
+    topics: ["view", "ceiling", "rcp", "lighting plan", "doors", "below cut"],
   },
   {
     name: "documents.sectionView",
@@ -1516,8 +1591,8 @@ export default defineScript({
   },
   {
     name: "documents.schedule",
-    summary: "A schedule view; returns its id. Give `classes` (any class `documents.scheduleFields(ctx)` lists) with `columns` as plain field-path strings (`[\"number\", \"name\", \"area\"]`) OR full `ScheduleColumn` objects (`{ id, kind: \"field\" | \"parameter\" | \"formula\" | \"aggregate\", path?, expression?, fn?, relationship?, heading?, total? }` — formula expressions MUST wrap field paths in curly braces like `\"{area} * 1\"` with optional `unit`, never bare identifiers or `{ field: \"...\" }`), OR pass `category` + string `columns` (`[\"mark\", \"type_name\", \"level\"]`) for a one-category list. Supports optional `graphics` (`SheetTableGraphics`: `border`, `rowDivider`, `columnDivider`, `headerFill`, `zebraStripe`, `titleAlign`, `textSizeMm`, `maxWidthMm`, `cellPaddingMm`). Put it on a sheet with `documents.place`; edit later with `documents.editSchedule`.",
-    signature: `schedule(ctx: ScriptContext, spec: { name: string; category: ScheduleCategory; columns: readonly string[]; title?: string; itemize?: boolean; graphics?: ${TABLE_GRAPHICS_TYPE}; id?: string } | { name: string; classes: readonly string[]; columns: readonly (string | ScheduleColumn)[]; levels?: readonly string[]; filters?: readonly ScheduleFilter[]; sort?: readonly (string | { path: string; direction: "asc" | "desc" })[]; groups?: readonly (string | { path: string; header?: boolean; footer?: boolean; totals?: boolean })[]; totals?: boolean; itemize?: boolean; includeSubclasses?: boolean; graphics?: ${TABLE_GRAPHICS_TYPE}; id?: string }): string`,
+    summary: "A schedule view; returns its id. Give `classes` (any class `documents.scheduleFields(ctx)` lists, including `mep.load_point` and `mep.pipe` with provider fields) with `columns` as plain field-path strings (`[\"number\", \"name\", \"area\"]`) OR full `ScheduleColumn` objects (`{ id, kind: \"field\" | \"parameter\" | \"formula\" | \"aggregate\", path?, expression?, fn?, relationship?, heading?, total? }` — formula expressions MUST wrap field paths in curly braces like `\"{area} * 1\"` with optional `unit`, never bare identifiers or `{ field: \"...\" }`), OR pass `category` + string `columns` (`[\"mark\", \"type_name\", \"level\"]`) for a one-category list. Supports optional `graphics` (`SheetTableGraphics`: `border`, `rowDivider`, `columnDivider`, `headerFill`, `zebraStripe`, `titleAlign`, `textSizeMm`, `maxWidthMm`, `cellPaddingMm`) and optional `footerNotes` printed below the table / grand totals. Put it on a sheet with `documents.place`; edit later with `documents.editSchedule`.",
+    signature: `schedule(ctx: ScriptContext, spec: { name: string; category: ScheduleCategory; columns: readonly string[]; title?: string; itemize?: boolean; graphics?: ${TABLE_GRAPHICS_TYPE}; footerNotes?: readonly string[]; id?: string } | { name: string; classes: readonly string[]; columns: readonly (string | ScheduleColumn)[]; levels?: readonly string[]; filters?: readonly ScheduleFilter[]; sort?: readonly (string | { path: string; direction: "asc" | "desc" })[]; groups?: readonly (string | { path: string; header?: boolean; footer?: boolean; totals?: boolean })[]; totals?: boolean; itemize?: boolean; includeSubclasses?: boolean; graphics?: ${TABLE_GRAPHICS_TYPE}; footerNotes?: readonly string[]; id?: string }): string`,
     example: layout(`${UNIT}\n    const rooms = documents.schedule(ctx, { name: "Room schedule", classes: ["arch.room"], columns: ["number", "name", "area", { id: "double_area", kind: "formula", expression: "{area} * 2", heading: "2x Area" }], sort: ["number"], totals: true, graphics: { headerFill: "light", zebraStripe: true, titleAlign: "left" } });\n    const equipmentSchedule = documents.schedule(ctx, { name: "Equipment schedule", category: "mechanical_equipment", columns: ["mark", "type_name", "level"], graphics: { border: "box", headerFill: "light" } });\n    const sheet = documents.sheet(ctx, { number: "A-601", name: "Schedules" });\n    documents.place(ctx, sheet, rooms, { x: units.mm(150), y: units.mm(400) });\n    documents.place(ctx, sheet, equipmentSchedule, { x: units.mm(450), y: units.mm(400) });`),
     topics: ["schedule", "make a schedule", "schedule columns", "schedule formula", "formula column", "curly braces", "room schedule", "space schedule", "equipment schedule", "table", "classes", "table graphics", "zebra stripe", "header fill", "border"],
   },
@@ -1591,10 +1666,10 @@ export default defineScript({
   },
   {
     name: "documents.tagStylePresets",
-    summary: "Lists starter tag style presets registered by active add-ons (`general.space_occupancy`, `general.space`, `general.room_area`, `mechanical.duct_size_cfm`, `plumbing.pipe_size`, `electrical.circuit`, …). Pass any preset's `id` to `documents.tagStyle(ctx, { preset })`.",
+    summary: "Lists starter tag style presets registered by active add-ons (`general.space_occupancy`, `general.space`, `general.room_area`, `mechanical.duct_size_cfm`, `mechanical.terminal_pill_mark_cfm`, `plumbing.pipe_size`, `electrical.circuit`, …). Pass any preset's `id` to `documents.tagStyle(ctx, { preset })`.",
     signature: "tagStylePresets(ctx: ScriptContext): readonly TagStylePresetSummary[]",
     example: layout(`    const presets = documents.tagStylePresets(ctx);\n    ctx.report("Tag presets", presets.map((p) => p.id));`, "{}"),
-    topics: ["tag style", "tag presets", "starter tag", "space occupancy tag", "room tag", "preset"],
+    topics: ["tag style", "tag presets", "starter tag", "space occupancy tag", "room tag", "preset", "pill tag"],
   },
   {
     name: "documents.tagFields",
@@ -1605,17 +1680,17 @@ export default defineScript({
   },
   {
     name: "documents.tagStyles",
-    summary: "Lists the project's existing tag styles (`id`, `name`, `lines`, `box`, `appliesTo`, `defaultFor`, `units`, `arrow`) so scripts can reuse or update them.",
+    summary: "Lists the project's existing tag styles (`id`, `name`, `lines`, `columns`, `box`, `appliesTo`, `defaultFor`, `units`, `arrow`) so scripts can reuse or update them.",
     signature: "tagStyles(ctx: ScriptContext): readonly TagStyleSummary[]",
     example: layout(`    const styles = documents.tagStyles(ctx);\n    ctx.report("Tag styles", styles.map((s) => s.name));`, "{}"),
     topics: ["tag styles", "list tag styles", "tag style", "reuse tag style"],
   },
   {
     name: "documents.tagStyle",
-    summary: "Creates a project tag style either from a starter `preset` (e.g. `{ preset: \"general.space_occupancy\", defaultFor: [\"space\"] }` from `documents.tagStylePresets(ctx)`, with optional overrides) or custom `name` + `lines` (supports `{name}`, `{number}`, `{area}`, `{occupants}`, `{pipe.slope}`, etc., box shape, orientation, `appliesTo`, `defaultFor`, and `arrow`); returns its id.",
+    summary: "Creates a project tag style either from a starter `preset` (e.g. `{ preset: \"mechanical.terminal_pill_mark_cfm\" }` or `{ preset: \"general.space_occupancy\", defaultFor: [\"space\"] }` from `documents.tagStylePresets(ctx)`, with optional overrides) or custom `name` + `lines` (or side-by-side `columns: [\"{mark}\", \"{cfm}\"]` with a full-height vertical divider), `box` (`\"box\" | \"none\" | \"rounded\" | \"pill\" | \"circle\" | \"hexagon\" | \"diamond\"`), orientation, `appliesTo`, `defaultFor`, and `arrow`; returns its id.",
     signature: "tagStyle(ctx: ScriptContext, spec: TagStyleSpec): string",
-    example: layout(`    const occPreset = documents.tagStylePresets(ctx).find((p) => p.id === "general.space_occupancy");\n    const style = occPreset ? documents.tagStyle(ctx, { preset: occPreset.id, defaultFor: ["space"] }) : documents.tagStyle(ctx, { name: "Space occupancy", lines: ["{name}", "{number}", "{occupants}"], box: "rounded", appliesTo: ["space"], defaultFor: ["space"] });\n    ctx.report("Space tag style", style);`, "{}"),
-    topics: ["tag style", "tag preset", "space occupancy", "occupants", "slope arrow", "downhill arrow", "drain slope tag", "tag", "arrow"],
+    example: layout(`    const occPreset = documents.tagStylePresets(ctx).find((p) => p.id === "general.space_occupancy");\n    const style = occPreset ? documents.tagStyle(ctx, { preset: occPreset.id, defaultFor: ["space"] }) : documents.tagStyle(ctx, { name: "Space occupancy", lines: ["{name}", "{number}", "{occupants}"], box: "rounded", appliesTo: ["space"], defaultFor: ["space"] });\n    const pill = documents.tagStyle(ctx, { name: "Terminal pill", lines: ["{mark}"], columns: ["{mark}", "{cfm}"], box: "pill", appliesTo: ["air_terminal"] });\n    ctx.report("Tag styles", { style, pill });`, "{}"),
+    topics: ["tag style", "tag preset", "pill", "columns", "divider", "space occupancy", "occupants", "slope arrow", "downhill arrow", "drain slope tag", "tag", "arrow"],
   },
   {
     name: "documents.setTagStyle",
@@ -2319,19 +2394,19 @@ export default defineScript({
   },
   {
     name: "checks.clashes",
-    summary: "Configurable coordination & clash check on the model as the script has it so far: filter by clash types (hard, self, soft, clearance, dedicated_space, ceiling, placement, connectors, junctions), minSeverity, level, ids, tolerances and maxFindings. The junctions filter reports missing named roofs, missing wall-base targets, uncovered wall-top spans in plan, and wall tops above or below the intended roof height with the saved offset applied. The roof's authored outer footprint bounds the geometric checks.",
+    summary: "Configurable coordination & clash check on the model as the script has it so far: filter by clash types (hard, self, soft, clearance, dedicated_space, ceiling, placement, connectors, junctions), minSeverity, level, ids, tolerances and maxFindings. The junctions filter reports missing named roofs, missing wall-base targets, uncovered wall-top spans in roof plan, and differences between the modelled wall edge and its intended height at a named roof or slab. The height checks use the saved offset and the named element's authored footprint. Slab checks cover native horizontal slabs at their standard level placement, account for authored holes, and treat slabs hosting a registered slab-cutting kind as unmeasurable.",
     signature:
       'clashes(ctx: ScriptContext, spec?: { ruleset?: "default" | "coordination" | "documents" | "issue"; types?: readonly ClashType[]; minSeverity?: "error" | "warning" | "info"; scope?: "touched" | "level" | "all"; level?: string; ids?: readonly string[]; tolerance?: Measure; softClearance?: Measure; structureClearance?: Measure; maxFindings?: number; skipRules?: readonly string[] }): readonly Finding[]',
     example: route(`${DUCTS}\n    const found = checks.clashes(ctx, { types: ["hard", "clearance", "dedicated_space"], minSeverity: "error" });\n    ctx.label(found.length > 0 ? \`Ducts routed; \${found.length} hard clash to resolve: \${found[0]?.message ?? ""}\` : "Ducts routed, no clashes");`),
-    topics: ["clash", "clash check", "coordination", "lint", "interference", "clearance", "dedicated space", "wall junction", "roof attachment", "vertical roof clearance"],
+    topics: ["clash", "clash check", "coordination", "lint", "interference", "clearance", "dedicated space", "wall junction", "roof attachment", "vertical roof clearance", "wall base", "slab attachment"],
   },
   {
     name: "checks.clashReport",
-    summary: "Structured clash & clearance report with severity/rule totals and configurable verbosity (detail: 'summary' | 'compact' | 'full'). Use types: ['junctions'] and detail: 'full' for wall-to-roof findings with marker coordinates. Same options are also available directly on bim_run_script(..., { clashes: ... }).",
+    summary: "Structured clash and clearance report with severity/rule totals and configurable verbosity (detail: 'summary' | 'compact' | 'full'). Use types: ['junctions'] and detail: 'full' for wall-to-roof and wall-to-slab findings with marker coordinates. Same options are also available directly on bim_run_script(..., { clashes: ... }).",
     signature:
       'clashReport(ctx: ScriptContext, spec?: ClashCheckSpec & { detail?: "summary" | "compact" | "full" }): ClashReport',
     example: route(`${DUCTS}\n    const report = checks.clashReport(ctx, { types: ["hard", "self", "clearance"], detail: "compact", maxFindings: 15 });\n    ctx.report("clashes", report);`),
-    topics: ["clash", "clash report", "coordination", "bim_run_script", "clearance", "summary", "wall junction", "vertical roof clearance"],
+    topics: ["clash", "clash report", "coordination", "bim_run_script", "clearance", "summary", "wall junction", "vertical roof clearance", "wall base", "slab attachment"],
   },
   {
     name: "checks.mergeBranches",
@@ -2351,11 +2426,19 @@ export default defineScript({
   },
   {
     name: "checks.historyGraph",
-    summary: "Build a deterministic Git-style branch, commit and saved-version DAG (`lanes`, `nodes`, `edges`, ahead/behind counts) from Main and branch commits.",
+    summary: "Build a deterministic Git-style branch, commit and saved-version DAG (`lanes`, `nodes`, `edges` including fork and full/partial merge curves, ahead/behind counts) from Main and branch commits.",
     signature:
       'historyGraph(ctx: ScriptContext, spec: { mainModelId: string; mainHead: number; mainCommits: readonly Record<string, unknown>[]; branches: readonly Record<string, unknown>[]; branchCommits: Record<string, readonly Record<string, unknown>[]>; versions: readonly Record<string, unknown>[]; activeLineageId?: string }): { lanes: readonly Record<string, unknown>[]; nodes: readonly Record<string, unknown>[]; edges: readonly Record<string, unknown>[]; mainHead: number; totalCommits: number }',
     example: layout(`    const graph = checks.historyGraph(ctx, { mainModelId: "showcase-demo", mainHead: 1920, mainCommits: [], branches: [], branchCommits: {}, versions: [] });\n    ctx.report("graph", { lanes: graph.lanes.length, nodes: graph.nodes.length });`),
-    topics: ["history graph", "branch graph", "commit graph", "git graph", "versions"],
+    topics: ["history graph", "branch graph", "commit graph", "git graph", "versions", "merge curve"],
+  },
+  {
+    name: "checks.collapseHistoryRows",
+    summary: "Collapse consecutive repetitive micro-commits on the same lane and actor into expandable groups while preserving branch tips, tags, fork points, and merge endpoints.",
+    signature:
+      'collapseHistoryRows(ctx: ScriptContext, spec: { nodes: readonly Record<string, unknown>[]; edges: readonly Record<string, unknown>[]; minRunLength?: number; expandedGroupIds?: readonly string[] }): { rows: readonly Record<string, unknown>[]; rowIndexByNodeId: Record<string, number> }',
+    example: layout(`    const graph = checks.historyGraph(ctx, { mainModelId: "showcase-demo", mainHead: 1920, mainCommits: [], branches: [], branchCommits: {}, versions: [] });\n    const collapsed = checks.collapseHistoryRows(ctx, { nodes: graph.nodes, edges: graph.edges });\n    ctx.report("rows", { count: collapsed.rows.length });`),
+    topics: ["history graph", "collapse commits", "commit groups", "branch history"],
   },
   {
     name: "documents.scheduleRows",
@@ -2590,7 +2673,7 @@ export default defineScript({
   },
   {
     name: "documents.diagram",
-    summary: "Creates a live diagram view derived from the model by any active pack (`\"one_line\"`, `\"electrical_riser\"`, `\"controls_diagram\"`, `\"air_schematic\"`, `\"plumbing_riser\"`, `\"plumbing_isometric\"`, …; `documents.diagramKinds(ctx)` lists all available kinds). For `one_line`, pass `hints: { faultCurrent: true, lengthMode: \"shortest\" | \"manhattan\" | \"explicit\", showLoads: true, minLoadRatingA: 60, phaseScope: \"all\" | \"new\" | \"existing\" | \"demolition\" }`. For `plumbing_riser` / `plumbing_isometric`, pass `hints: { systemKinds, pipeLabels: [\"load\", \"length\", \"slope\", \"invert\"], showCapacity: true, highlightCriticalPath: true }`. Returns the view id.",
+    summary: "Creates a live diagram view derived from the model by any active pack (`\"one_line\"`, `\"electrical_riser\"`, `\"controls_diagram\"`, `\"air_schematic\"`, `\"plumbing_riser\"`, `\"plumbing_isometric\"`, …; `documents.diagramKinds(ctx)` lists all available kinds). For `one_line`, pass `hints: { faultCurrent: true, lengthMode: \"shortest\" | \"manhattan\" | \"explicit\", showLoads: true, minLoadRatingA: 60, phaseScope: \"all\" | \"new\" | \"existing\" | \"demolition\" }`. For `plumbing_riser` / `plumbing_isometric`, pass `hints: { systemKinds, pipeLabels: [\"load\", \"length\", \"slope\", \"invert\"], showCapacity: true, highlightCriticalPath: true, compact: true, maxWidthMm: 760 }`. Returns the view id.",
     signature: "diagram(ctx: ScriptContext, spec: { name: string; kind: string; hints?: DiagramHints; id?: string }): string",
     example: layout(`    const sld = documents.diagram(ctx, { name: "E-201 One-Line Diagram", kind: "one_line", hints: { faultCurrent: true, lengthMode: "shortest", showLoads: true } });\n    const sheet = documents.sheet(ctx, { number: "E-201", name: "Electrical Diagrams", discipline: "electrical", sortOrder: 502 });\n    documents.place(ctx, sheet, sld, { x: units.mm(300), y: units.mm(300) }, 1);`),
     topics: ["diagram", "live diagram", "controls diagram", "lighting controls diagram", "one-line", "fault current", "afc", "feeder length", "riser", "isometric", "air schematic"],
@@ -2625,10 +2708,10 @@ export default defineScript({
   },
   {
     name: "documents.formSchedule",
-    summary: "A form schedule view (panel, switchboard, feeder, lighting_controls…) with the add-on's built-in form, filled live from the model; pass `element` or `elementId` (an element id string or `{ id }` handle) for bound schedules, optional `rules` (a load read's rules.id) for code demand factors, and optional `graphics` (`SheetTableGraphics`) for border, dividers, headerFill, zebraStripe, and titleAlign. Returns its id; put it on a sheet with documents.place. Leave name off and a schedule of one element is named for that element.",
+    summary: "A form schedule view (panel, switchboard, feeder, lighting_controls, pipe_insulation, gas_equipment, gas_connections…) with the add-on's built-in form, filled live from the model; pass `element` or `elementId` (an element id string or `{ id }` handle) for bound schedules, optional `rules` (a load read's rules.id) for code demand factors, and optional `graphics` (`SheetTableGraphics`) for border, dividers, headerFill, zebraStripe, and titleAlign. Returns its id; put it on a sheet with documents.place. Leave name off and a schedule of one element is named for that element.",
     signature: "formSchedule(ctx: ScriptContext, spec: FormScheduleSpec): string",
     example: layout(`${PANEL}\n    const panel = ctx.model.ofKind("part").find((p) => p.mark === "LP-1");\n    if (!panel) throw new Error("No LP-1");\n    const loads = ctx.read<{ rules: { id: string } }>("electrical.loads", { panel: "LP-1", nec_edition: "2023" });\n    const schedule = documents.formSchedule(ctx, { kind: "panel", name: "Panel LP-1 schedule", element: panel.id, rules: loads.rules.id, graphics: { headerFill: "light", zebraStripe: true } });\n    const controls = documents.formSchedule(ctx, { kind: "lighting_controls", name: "Lighting controls schedule", graphics: { headerFill: "light" } });\n    const sheet = documents.sheet(ctx, { number: "E-601", name: "Panel & control schedules" });\n    documents.place(ctx, sheet, schedule, { x: units.mm(250), y: units.mm(350) });\n    documents.place(ctx, sheet, controls, { x: units.mm(620), y: units.mm(350) });`, '{ levels: true, kinds: ["part"] }'),
-    topics: ["panel schedule", "form schedule", "switchboard schedule", "lighting controls schedule", "controls schedule", "schedule a panel", "table graphics"],
+    topics: ["panel schedule", "form schedule", "switchboard schedule", "lighting controls schedule", "controls schedule", "pipe insulation schedule", "insulation schedule", "schedule a panel", "table graphics"],
   },
   {
     name: "documents.detailView",
@@ -3194,10 +3277,10 @@ export default defineScript({
   },
   {
     name: "branches.rebaseFromMain",
-    summary: "Requests pulling/rebasing Main's latest changes into the current open hosted branch using field-level three-way merge without overwriting conflicts. Run in its own script without model edits.",
+    summary: "Requests pulling/rebasing Main's latest changes into the current open hosted branch using field-level three-way merge. Pass optional `resolutions` (`{ elementId, field?, choose: 'ours' | 'theirs' | 'custom', value? }`, where `ours` = Main and `theirs` = branch) to resolve real conflicts deterministically. Run in its own script without model edits.",
     signature: "rebaseFromMain(ctx: ScriptContext, spec?: BranchRebaseFromMainSpec): void",
-    example: layout(`    branches.rebaseFromMain(ctx, { summary: "Pull latest Main updates into this branch" });\n    ctx.label("Rebase current branch from Main");`, "{}"),
-    topics: ["branch", "branches", "rebase", "pull from main", "update from main", "sync main", "hosted branch"],
+    example: layout(`    branches.rebaseFromMain(ctx, {\n      summary: "Pull latest Main updates into this branch",\n      // Optional explicit conflict resolutions (ours = Main, theirs = branch):\n      // resolutions: [{ elementId: "part-1", choose: "ours" }],\n    });\n    ctx.label("Rebase current branch from Main");`, "{}"),
+    topics: ["branch", "branches", "rebase", "pull from main", "update from main", "sync main", "hosted branch", "resolutions", "conflicts"],
   },
 ];
 
@@ -3741,6 +3824,7 @@ export const KIT_RECIPES: readonly KitRecipe[] = [
     summary: "Use a model input such as measured room area in a project-specific rule, then record a person's review against the derived requirement.",
     steps: [
       "Use `bim_script_reference({ command: \"add_local_rule\" })` for the whole rule shape. The script's `reads` loads model records. The rule's `reads` names input keys such as `space.area`, `space.occupants` and `space.use`. Formulas write these as `{space.area}`; a `delivered` field takes the bare key.",
+      "Input keys a rule can name: `space.area`, `space.occupants`, `space.use`, `space.ceiling_height`, `space.name`, `space.number`, a boundary quantity such as `space.qto.boundary.window_area` or `space.qto.boundary.door_count`, or `space.<parameter>`; `ceiling.height_at`, `ceiling.form`, `ceiling.slope`; `zone.name`, `zone.purpose`, `zone.<parameter>`; `class.<classId>` (how many of that class are in the room, in ea); `determination.<key>` and `model.<key>` (a recorded decision's value); `stage.current`. Any other key reads that parameter on the anchored element. In `delivered` only, `class.<classId>:<parameter>` totals the parameter over the room's instances. A key the model can't answer gives no value, and the requirement stays open.",
       "Use `appliesAt.anchors` to name the exact room. Put your own project basis in `citation` and type every quantity in `parameters` or `produces` with its unit.",
       "Find the derived requirement's id in `ctx.decisions.why(roomId).requirements.items`. After a named person confirms the check, use `set_requirement_state` with that id, `status: \"verified\"` and `by`. An override also needs the replacement value and the person's reason.",
     ],
