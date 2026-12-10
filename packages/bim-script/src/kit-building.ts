@@ -737,7 +737,7 @@ const DOOR_OPTIONS = knownOptionKeys<DoorSpec>({
   wall: true, along: true, width: true, height: true, sill: true, side: true,
   typeId: true, mark: true, material: true, frameDepth: true, external: true,
   values: true, id: true, operation: true, hinge: true, swing: true,
-  handing: true, fireRating: true,
+  handing: true, fireRating: true, pocket: true,
 });
 const WINDOW_OPTIONS = knownOptionKeys<WindowSpec>({
   wall: true, along: true, width: true, height: true, sill: true, side: true,
