@@ -2924,6 +2924,10 @@ Run it: `npm run example -- commercial-kitchen-dwv-grease`, or paste it to an as
  *  - Under-slab plumbing plan (`viewBottom: ft(-4), viewDepth: ft(0)` — never
  *    negative `viewDepth`), live DWV riser diagram, and fixture schedule on P-101
  *
+ * The same route can be drawn with metric source measures. When message units
+ * are metric, drainage routing refusals describe grade as a percentage and
+ * height differences in millimetres. Neither setting changes the route itself.
+ *
  * Run with `bim_run_script` or `npm run example -- commercial-kitchen-dwv-grease`.
  */
 import { defineScript, units, building, equipment, routes, plumbing, documents } from "@permitzip/bim-script";
