@@ -2771,6 +2771,16 @@ function buildShowcase(modelId: string): ModelState {
     { type: "add_drawing_item", itemId: "tag-sp-103-l1", ownerId: "view-plan-l1", shape: "tag", points: [pt(26.8 * FT, 5.2 * FT)], tag: { elementId: "sp-103", template: "fields", leader: false, mask: true, styleId: "tst-space-occupancy" } },
     { type: "add_drawing_item", itemId: "tag-sp-104-l1", ownerId: "view-plan-l1", shape: "tag", points: [pt(41.0 * FT, 13.0 * FT)], tag: { elementId: "sp-104", template: "fields", leader: false, mask: true, styleId: "tst-space-occupancy" } },
     { type: "add_drawing_item", itemId: "tag-sp-105-l1", ownerId: "view-plan-l1", shape: "tag", points: [pt(51.5 * FT, 24.5 * FT)], tag: { elementId: "sp-105", template: "fields", leader: false, mask: true, styleId: "tst-space-occupancy" } },
+    // One grid dimension string across grids 1-4, tied to the grid lines, the same edit documents.autoDimension makes in mode chain.
+    // The recipe "Dimension a grid and its envelope, safe to rerun" (skipExisting) leaves it alone instead of drawing it twice.
+    {
+      type: "add_drawing_item",
+      itemId: "dim-grid-chain-l1",
+      ownerId: "view-plan-l1",
+      shape: "dimension",
+      points: [pt(0, D_ALL / 2), pt(W_WEST, D_ALL / 2), pt(W_MAIN, D_ALL / 2), pt(W_ALL, D_ALL / 2)],
+      dim: { kind: "linear", direction: "horizontal", chain: "continuous", refs: ["grid-1", "grid-2", "grid-3", "grid-4"].map((elementId) => ({ elementId, anchor: "mid" as const })), offsetMm: Math.round(((D_ALL / 2 + 6 * FT) / 48) * 10) / 10 },
+    },
     { type: "add_drawing_item", itemId: "tag-sp-201-l2", ownerId: "view-plan-l2", shape: "tag", points: [pt(9.0 * FT, 15.5 * FT)], tag: { elementId: "sp-201", template: "fields", leader: false, mask: true, styleId: "tst-space-occupancy" } },
     { type: "add_drawing_item", itemId: "tag-sp-202-l2", ownerId: "view-plan-l2", shape: "tag", points: [pt(12.2 * FT, 25.4 * FT)], tag: { elementId: "sp-202", template: "fields", leader: false, mask: true, styleId: "tst-space-occupancy" } },
     { type: "add_drawing_item", itemId: "tag-sp-203-l2", ownerId: "view-plan-l2", shape: "tag", points: [pt(27.5 * FT, 6.5 * FT)], tag: { elementId: "sp-203", template: "fields", leader: false, mask: true, styleId: "tst-space-occupancy" } },

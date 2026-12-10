@@ -32,6 +32,7 @@ const CLASSIFICATIONS: Readonly<Record<string, RecipePlanning>> = {
   "Pipe routing": { stage: "model", packs: ["plumbing_gas"] },
   "Tags": { stage: "document" },
   "Dimensions": { stage: "document" },
+  "Dimension a grid and its envelope, safe to rerun": { stage: "document" },
   "Checks and lint": { stage: "check" },
   "Imports": { stage: "exchange" },
   "PDF reference measurements and quantity handoff": { stage: "exchange", access: "app_and_script" },
