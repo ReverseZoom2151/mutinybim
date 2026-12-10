@@ -245,6 +245,17 @@ export class LintEngine {
     }
     if (inScope.size > 0) tick();
 
+    // An unsupported slope deliberately has no 3D body. A local check can still see the coverage gap in plan.
+    if (!scope.all && scope.box) {
+      for (const id of state.unmeasuredSlabsNear(scope.box)) {
+        if (inScope.has(id)) continue;
+        const slab = model.elements[id];
+        if (!slab) continue;
+        rulesHere(id, slab.kind).find((rule) => rule.id === "clash-slab-not-checked")?.run(ctx, slab);
+        tick();
+      }
+    }
+
     // Rules that read other kinds (`reads`): when the edit changed one of those kinds, re-run them on every element they lint, wherever it is.
     const readers = scope.all ? [] : elementRules.filter((r) => (r.reads?.length ?? 0) > 0);
     if (readers.length > 0 && scope.changed.length > 0) {

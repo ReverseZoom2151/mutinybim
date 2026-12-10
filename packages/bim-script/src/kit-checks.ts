@@ -42,9 +42,9 @@ export const CLASH_SCOPES = ["touched", "level", "all"] as const;
 export type ClashScope = (typeof CLASH_SCOPES)[number];
 
 const RULES_FOR_TYPE: Readonly<Record<ClashType, readonly string[]>> = {
-  hard: ["clash-hard"],
+  hard: ["clash-hard", "clash-slab-not-checked"],
   self: ["clash-self"],
-  soft: ["clash-soft"],
+  soft: ["clash-soft", "clash-slab-not-checked"],
   clearance: ["clearance-intrusion"],
   dedicated_space: ["dedicated-space-intrusion"],
   ceiling: ["duct-ceiling-clearance"],
@@ -62,7 +62,7 @@ export interface ClashCheckSpec {
   readonly types?: readonly ClashType[];
   /** Minimum severity to include ("error", "warning", or "info"). */
   readonly minSeverity?: Severity;
-  /** "touched" (only elements this script created or edited), "level", or "all" (default for checks.clashes). */
+  /** "touched" (edited elements and nearby unmeasured slope notices), "level", or "all" (default for checks.clashes). */
   readonly scope?: ClashScope;
   /** One level's findings only (its name). */
   readonly level?: string;
@@ -179,7 +179,7 @@ export function evaluateClashes(model: ModelState, options: RawClashReportOption
     if (rules && !rules.has(f.rule)) return false;
     if (SEVERITY_RANK[f.severity] > minRank) return false;
     if (wantedLevel !== null && (f.at.level ?? "").toLowerCase() !== wantedLevel) return false;
-    if (scope === "touched" && idSet && !f.elementIds.some((id) => idSet.has(id))) return false;
+    if (scope === "touched" && idSet && f.rule !== "clash-slab-not-checked" && !f.elementIds.some((id) => idSet.has(id))) return false;
     return true;
   });
 }

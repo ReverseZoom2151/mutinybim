@@ -2,7 +2,7 @@ import { elementsOfKind, fineLengthText, lengthText, unitSystemOf, type BimEleme
 import { growAabb, measurePair, sharedCentre, type PairMeasure } from "../../geometry/convex";
 import { measureSlabPair } from "../../geometry/slab-overlap";
 import type { BodyRecord } from "../../index-state";
-import { facetAllowanceMm } from "../../shapes";
+import { facetAllowanceMm, hasUnresolvedSlabSlope } from "../../shapes";
 import { clip, feet } from "../format";
 import type { RuleContext, RuleDef } from "../registry";
 
@@ -189,6 +189,28 @@ export const coordinationRules: readonly RuleDef[] = [
         at: { level: hint?.kind === "level" ? hint.name : (el.partition?.level ?? ""), x_ft: 0, y_ft: 0, z_ft: 0 },
         message: clip(`${ctx.name(el.id)} isn't placed yet: ${n} planned element${n === 1 ? "" : "s"} not checked for clashes`),
         fix: { tool: "bim_place_part", hint: clip(`place ${ctx.name(el.id)} (Not placed yet › Place, or bim_place_part with part_id) to check it`, 120) },
+      });
+    },
+  },
+  {
+    id: "clash-slab-not-checked",
+    version: 1,
+    pack: "coordination",
+    severity: "warning",
+    title: "A sloped slab that was not checked for clashes or clearance",
+    scope: "element",
+    kinds: ["slab"],
+    run: (ctx, el) => {
+      if (el.kind !== "slab" || !hasUnresolvedSlabSlope(el)) return;
+      const placement = el.placement;
+      const level = placement?.kind === "area" ? ctx.model.elements[placement.levelId] : undefined;
+      const name = level?.kind === "level" ? level.name : ctx.levelNameOf(el);
+      const marker = el.outline[0];
+      ctx.emit({
+        rule: "clash-slab-not-checked", severity: "warning", elementIds: [el.id],
+        // Navigate to the storey datum. This is a notice marker, not a measured point on the slab.
+        at: { level: name, x_ft: feet(marker?.x ?? 0), y_ft: feet(marker?.y ?? 0), z_ft: feet(level?.kind === "level" ? level.elevationMm : 0) },
+        message: "Sloped slab: clash and clearance not checked. The model does not say where on the slope the saved height applies.",
       });
     },
   },

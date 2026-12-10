@@ -1,6 +1,6 @@
 import { elementsOfKind, elementValues, modelLevels, normalizeLevelName, type BimElement, type ModelState } from "@permitzip/bim-kernel";
 import { aabbOfPoints, boxConvex, p3, prismConvex, type Aabb, type Convex, type PairMeasure } from "./geometry/convex";
-import { convexHull2, elementName, elementShape, levelElevation, placedFloor, type BodyRole } from "./shapes";
+import { convexHull2, elementName, elementShape, hasUnresolvedSlabSlope, levelElevation, placedFloor, type BodyRole } from "./shapes";
 import { UniformGrid } from "./spatial/grid";
 import type { LinkedElement, LinkedKind, LinkedModelIndex, LinkedRef } from "./types";
 
@@ -179,6 +179,7 @@ export class IndexState {
   private readonly pieceCache = new Map<number, readonly Convex[]>();
   // Surfaces: ours as records; linked ones as (model, element) per slot, read on demand.
   private readonly surfaces: Array<Surface | undefined> = [];
+  private readonly unmeasuredSlabs = new Set<string>();
   private surfaceLinkedModelOf = new Int32Array(1024).fill(-1);
   private surfaceLinkedIdxOf = new Int32Array(1024);
   private readonly surfaceSlotOf = new Map<string, number>();
@@ -372,6 +373,18 @@ export class IndexState {
     return this.ceilings.size > 0;
   }
 
+  /** Coverage candidates in plan only. The surface height is not used to cull an unresolved slope. */
+  unmeasuredSlabsNear(box: Aabb): string[] {
+    if (this.unmeasuredSlabs.size === 0) return [];
+    const slots = this.surfaceGrid.query({ min: { ...box.min, z: -Infinity }, max: { ...box.max, z: Infinity } });
+    const out: string[] = [];
+    for (const slot of slots) {
+      const id = this.surfaces[slot]?.elementId;
+      if (id && this.unmeasuredSlabs.has(id)) out.push(id);
+    }
+    return out.sort();
+  }
+
   nativeCeilings(): string[] {
     return [...this.ceilings];
   }
@@ -507,6 +520,8 @@ export class IndexState {
   private put(el: BimElement): void {
     const id = el.id as string;
     this.trackSystem(el);
+    if (hasUnresolvedSlabSlope(el)) this.unmeasuredSlabs.add(id);
+    else if (el.kind === "slab") this.unmeasuredSlabs.delete(id);
     this.putSurface(el);
     if (el.kind === "component" && el.category === "ceiling") this.ceilings.add(id);
     else this.ceilings.delete(id);
@@ -534,6 +549,7 @@ export class IndexState {
   private drop(id: string): void {
     this.dropBody(id);
     this.dropSurface(id);
+    this.unmeasuredSlabs.delete(id);
     this.ceilings.delete(id);
     const sys = this.systemOf.get(id);
     if (sys) this.systems.get(sys)?.delete(id);
