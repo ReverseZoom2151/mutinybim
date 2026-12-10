@@ -74,7 +74,7 @@ export interface LockRefusal {
  * Plain reason the command touches a locked group, or null. `ids` are the
  * elements the command set or removed (not ones only re-derived).
  */
-export function lockRefusal(base: ModelState, working: Readonly<Record<string, BimElement>>, ids: readonly ElementId[]): LockRefusal | null {
+export function lockRefusal(base: Pick<ModelState, "elements" | "connections">, working: Readonly<Record<string, BimElement>>, ids: readonly ElementId[]): LockRefusal | null {
   const org = organizationOf(base);
   const hasGroupLock = org.groups.some((g) => g.entry.locked);
   const hasElementLock = org.lockedElementIds.size > 0;
