@@ -2989,6 +2989,13 @@ export interface CivilZoningRequirementsSpec {
 export type StageDependencyType = "FS" | "SS" | "FF" | "SF";
 export interface StageDependency { readonly predecessorId: string; readonly type: StageDependencyType; readonly lagDays?: number; }
 export interface StageSegment { readonly start: string; readonly finish: string; readonly label?: string; }
+export type RecordedStageProgress = { readonly kind: "not_recorded" | "invalid" }
+  | { readonly kind: "recorded"; readonly percent: number; readonly stageId: string; readonly modelId: string; readonly revision: number };
+export type SavedConstructionPlaybackEvidence = { readonly status: "unavailable"; readonly reason: "staged_edits" | "incomplete_read" }
+  | { readonly status: "reviewed"; readonly snapshot: { readonly modelId: string; readonly revision: number };
+      readonly planned: { readonly date: string; readonly stages: readonly { readonly id: string; readonly name: string; readonly plannedStart: string; readonly plannedFinish: string; readonly state: PlannedStageState; readonly workWindow: "scheduled_work" | "planned_pause" | "unreadable_segments" | null; readonly elementIds: readonly string[] }[];
+        readonly undatedStageIds: readonly string[]; readonly elementIds: Readonly<Record<PlannedStageState, readonly string[]>> };
+      readonly recorded: readonly { readonly stageId: string; readonly name: string; readonly value: RecordedStageProgress }[] };
 export interface ScheduleStageSummary {
   readonly id: string; readonly name: string; readonly order: number; readonly kind: "task" | "milestone";
   readonly phaseId?: string; readonly plannedStart?: string; readonly plannedFinish?: string;

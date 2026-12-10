@@ -4,6 +4,7 @@ import {
   constructionStages,
   organizationOf,
   plannedProgressAt,
+  constructionPlaybackBasis,
   previewStageCascadeShift,
   stageMembersOf,
   type CascadeShiftPreview,
@@ -14,7 +15,7 @@ import {
   type StageSegment,
 } from "@permitzip/bim-kernel";
 import type { ScriptContext } from "./context";
-import { onWorking } from "./working";
+import { onUneditedInput, onWorking } from "./working";
 
 export interface ScheduleStageSummary {
   readonly id: string;
@@ -104,6 +105,15 @@ export const schedule = {
         elementCount: members.byStage.get(s.id)?.size ?? 0,
         ...(planned?.has(String(s.id)) ? { plannedState: planned.get(String(s.id)) } : {}),
       }));
+    });
+  },
+
+  /** Exact saved schedule for the selected day, plus separate entered percentages with no inferred observation date. */
+  playbackEvidence(ctx: ScriptContext, on: string) {
+    return onUneditedInput(ctx, "schedule.playbackEvidence", (model, slice) => {
+      if (!model) return { status: "unavailable", reason: "staged_edits" } as const;
+      if (!slice?.complete || !slice.reads.all) return { status: "unavailable", reason: "incomplete_read" } as const;
+      return { status: "reviewed", snapshot: { modelId: model.modelId, revision: model.revision }, ...constructionPlaybackBasis(model, on) } as const;
     });
   },
 

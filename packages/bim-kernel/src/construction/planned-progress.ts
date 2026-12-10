@@ -1,4 +1,4 @@
-import type { BimElement } from "../types";
+import type { BimElement, ModelState } from "../types";
 import type { ConstructionStageElement } from "../qto/types";
 import { constructionStageIdOf } from "../qto/group";
 import { constructionStages, stageMembersOf } from "./members";
@@ -20,6 +20,7 @@ export interface PlannedStageProgress {
   readonly plannedStart: string;
   readonly plannedFinish: string;
   readonly state: PlannedStageState;
+  readonly workWindow: "scheduled_work" | "planned_pause" | "unreadable_segments" | null;
   readonly elementIds: readonly string[];
 }
 
@@ -48,6 +49,16 @@ function datesOf(stage: ConstructionStageElement): { readonly start: string; rea
   return { start, finish };
 }
 
+/** Null means malformed/out-of-range supplied segments. Empty means the stage was not split. */
+function windowsOf(stage: ConstructionStageElement, outer: { readonly start: string; readonly finish: string }) {
+  const windows = (stage.stage.segments ?? []).map(({ start, finish }) => ({ start: start.slice(0, 10), finish: finish.slice(0, 10) }))
+    .sort((a, b) => a.start.localeCompare(b.start) || a.finish.localeCompare(b.finish));
+  if (windows.some(({ start, finish }, index) => !isPlannedDate(start) || !isPlannedDate(finish) || start < outer.start || finish > outer.finish ||
+    start > finish || (index > 0 && start < windows[index - 1]!.finish))) return null;
+  return windows;
+}
+
+
 function stateAt(start: string, finish: string, date: string): PlannedStageState {
   if (date < start) return "not-started";
   return date < finish ? "in-progress" : "complete";
@@ -65,6 +76,7 @@ export function plannedStageDates(elements: Elements): readonly string[] {
     if (!dates) continue;
     out.add(dates.start);
     out.add(dates.finish);
+    for (const window of windowsOf(stage, dates) ?? []) { out.add(window.start); out.add(window.finish); }
   }
   return [...out].sort();
 }
@@ -85,9 +97,29 @@ export function plannedProgressAt(elements: Elements, date: string): PlannedProg
     const state = stateAt(dates.start, dates.finish, date);
     const elementIds = [...(members.byStage.get(stage.id) ?? [])].filter((id) => elements[id] !== undefined).sort();
     byState[state].push(...elementIds);
-    stages.push({ id: stage.id, name: stage.stage.name, plannedStart: dates.start, plannedFinish: dates.finish, state, elementIds });
+    const windows = windowsOf(stage, dates);
+    const workWindow = state !== "in-progress" ? null : windows === null ? "unreadable_segments" :
+      windows.length === 0 || windows.some(({ start, finish }) => start <= date && (date < finish || date === start)) ? "scheduled_work" : "planned_pause";
+    stages.push({ id: stage.id, name: stage.stage.name, plannedStart: dates.start, plannedFinish: dates.finish, state, workWindow, elementIds });
   }
   return { date, stages, undatedStageIds, elementIds: byState };
+}
+
+export type RecordedStageProgress = { readonly kind: "not_recorded" | "invalid" } |
+  { readonly kind: "recorded"; readonly percent: number; readonly stageId: string; readonly modelId: string; readonly revision: number };
+
+/** A value saved on the stage, not a date-stamped observation or derived site progress. Explicit zero is evidence. */
+export function recordedStageProgress(model: Pick<ModelState, "modelId" | "revision">, stage: ConstructionStageElement): RecordedStageProgress {
+  const percent = stage.stage.percentComplete;
+  if (percent === undefined) return { kind: "not_recorded" };
+  if (!Number.isFinite(percent) || percent < 0 || percent > 100) return { kind: "invalid" };
+  return { kind: "recorded", percent, stageId: stage.id, modelId: model.modelId, revision: model.revision };
+}
+
+/** Playback plan on the selected day furthers no claim about the date of the model's recorded percentage. */
+export function constructionPlaybackBasis(model: ModelState, date: string) {
+  return { planned: plannedProgressAt(model.elements, date),
+    recorded: constructionStages(model.elements).map((stage) => ({ stageId: stage.id, name: stage.stage.name, value: recordedStageProgress(model, stage) })) };
 }
 
 /**

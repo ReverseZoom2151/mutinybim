@@ -7,7 +7,7 @@
  *
  * Fails on the old editor: there was no 4D playback bar.
  */
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { useState } from 'react'
 import { DEFAULT_SETTINGS, asRevision, planCommit, withUpgradePolicy, type Command, type ModelState } from '@permitzip/bim-kernel'
 import { MutinyThemeProvider, mutinyDarkTheme, mutinyDefaultTheme } from '@permitzip/bim-ui'
@@ -26,7 +26,7 @@ function staged(withStages = true): ModelState {
     commit({ type: 'create_element', elementId: id, kind: 'wall', levelId: 'L1', placement: { kind: 'line', start: { x: 0, y }, end: { x: 6000, y } } })
   }
   if (!withStages) return head
-  commit({ type: 'add_construction_stage', stageId: 'st-shell', name: 'Shell', plannedStart: '2027-03-01', plannedFinish: '2027-04-15' })
+  commit({ type: 'add_construction_stage', stageId: 'st-shell', name: 'Shell', percentComplete: 0, plannedStart: '2027-03-01', plannedFinish: '2027-04-15' })
   commit({ type: 'add_construction_stage', stageId: 'st-enclosure', name: 'Enclosure', plannedStart: '2027-04-15', plannedFinish: '2027-06-01' })
   commit({ type: 'set_construction_stage', elementIds: ['w-shell'], stageId: 'st-shell' })
   commit({ type: 'set_construction_stage', elementIds: ['w-enclosure'], stageId: 'st-enclosure' })
@@ -54,6 +54,12 @@ test.each(['light', 'dark'] as const)('steps through planned stage dates in %s a
   expect(status()).toContain('1 in progress')
   expect(status()).toContain('1 not started')
   expect(status()).toContain('1 element hidden until planned to start')
+  const evidence = screen.getByLabelText('Saved stage progress')
+  expect(evidence.textContent).toContain('1 with an entered percentage')
+  expect(evidence.textContent).toContain('not site evidence for the selected date')
+  fireEvent.click(within(evidence).getByRole('button', { name: 'Show percentages' }))
+  expect(within(evidence).getByText('0%')).toBeTruthy()
+  expect(within(evidence).getByText('Not entered')).toBeTruthy()
   expect((screen.getByTestId('construction-playback-previous') as HTMLButtonElement).disabled).toBe(true)
 
   fireEvent.click(screen.getByTestId('construction-playback-next'))
@@ -63,6 +69,7 @@ test.each(['light', 'dark'] as const)('steps through planned stage dates in %s a
 
   fireEvent.click(screen.getByTestId('construction-playback-next'))
   expect(status()).toContain('2 due')
+  expect(evidence.textContent).toContain('1 with an entered percentage')
   expect((screen.getByTestId('construction-playback-next') as HTMLButtonElement).disabled).toBe(true)
   expect(region.textContent).toContain('Planned dates only, not site progress')
   expect(JSON.stringify(model)).toBe(before)

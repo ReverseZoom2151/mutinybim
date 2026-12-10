@@ -55,6 +55,17 @@ describe("planned progress at a date (4D playback)", () => {
     expect(at(m.elements["W-15"]!)).toBeNull();
   });
 
+  it("steps across saved split windows without marking unfinished work complete during a pause", () => {
+    const m = commit(staged(), { type: "edit_construction_stage", stageId: "st-a", segments: [
+      { start: "2027-01-04", finish: "2027-01-15" }, { start: "2027-02-01", finish: "2027-03-26" },
+    ] });
+    expect(plannedStageDates(m.elements)).toContain("2027-01-15");
+    expect(plannedProgressAt(m.elements, "2027-01-15").stages.find((s) => s.id === "st-a"))
+      .toMatchObject({ state: "in-progress", workWindow: "planned_pause" });
+    expect(plannedProgressAt(m.elements, "2027-02-01").stages.find((s) => s.id === "st-a"))
+      .toMatchObject({ state: "in-progress", workWindow: "scheduled_work" });
+  });
+
   it("refuses a day that is not a real calendar date, in plain words", () => {
     expect(() => plannedProgressAt(staged().elements, "2027-02-30")).toThrow(/not a date\. Write it as YYYY-MM-DD/);
   });

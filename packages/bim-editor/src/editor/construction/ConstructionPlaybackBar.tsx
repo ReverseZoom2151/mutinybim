@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useMemo, useState } from 'react'
-import { isPlannedDate, plannedProgressAt, plannedStageDates, type ModelState } from '@permitzip/bim-kernel'
+import { constructionPlaybackBasis, isPlannedDate, plannedStageDates, type ModelState } from '@permitzip/bim-kernel'
 import { Alert, AlertDescription, Badge, Button, Card, Field, Input, Label } from '@permitzip/bim-ui'
 
 const STEP_MS = 1200
@@ -27,9 +27,11 @@ export function firstPlannedDate(model: ModelState): string | null {
  */
 export function ConstructionPlaybackBar({ model, date, onDate, onClose }: ConstructionPlaybackBarProps) {
   const [playing, setPlaying] = useState(false)
+  const [showRecorded, setShowRecorded] = useState(false)
   const dates = useMemo(() => plannedStageDates(model.elements), [model.elements])
   const valid = isPlannedDate(date)
-  const progress = useMemo(() => (valid ? plannedProgressAt(model.elements, date) : null), [model.elements, date, valid])
+  const basis = useMemo(() => (valid ? constructionPlaybackBasis(model, date) : null), [model, date, valid])
+  const progress = basis?.planned
   const next = valid ? dates.find((d) => d > date) : dates[0]
   const previous = valid ? dates.findLast((d) => d < date) : undefined
 
@@ -78,10 +80,27 @@ export function ConstructionPlaybackBar({ model, date, onDate, onClose }: Constr
               <Badge variant="outline">{count('complete')} due</Badge>
               <Badge variant="outline">{count('in-progress')} in progress (halftone)</Badge>
               <Badge variant="outline">{count('not-started')} not started</Badge>
+              {progress?.stages.some((stage) => stage.workWindow === 'planned_pause') && <Badge variant="outline">Includes a planned pause</Badge>}
+              {progress?.stages.some((stage) => stage.workWindow === 'unreadable_segments') && <Badge variant="outline">Some planned work windows are unreadable</Badge>}
               <span className="text-(--mutiny-muted)">{hidden === 1 ? '1 element' : `${hidden} elements`} hidden until planned to start.</span>
             </p>
           ) : (
             <p className="text-xs text-(--mutiny-danger)" role="alert">Pick a date to see what the schedule plans for it.</p>
+          )}
+          {basis && (
+            <section className="grid gap-1.5 text-xs" aria-label="Saved stage progress">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-(--mutiny-muted)">Percentages in the displayed model, not site evidence for the selected date.</span>
+                <Badge variant="outline">{basis.recorded.filter((s) => s.value.kind === 'recorded').length} with an entered percentage</Badge>
+                <Button size="sm" variant="ghost" aria-expanded={showRecorded} aria-controls="construction-playback-entered"
+                  onClick={() => setShowRecorded((was) => !was)}>{showRecorded ? 'Hide percentages' : 'Show percentages'}</Button>
+              </div>
+              <ul id="construction-playback-entered" hidden={!showRecorded} className="max-h-28 overflow-auto rounded-md border border-(--mutiny-border) p-2">
+                {basis.recorded.map(({ stageId, name, value }) => <li key={stageId} className="flex justify-between gap-2 py-0.5">
+                  <span>{name}</span><span>{value.kind === 'recorded' ? `${value.percent}%` : value.kind === 'invalid' ? 'Unreadable' : 'Not entered'}</span>
+                </li>)}
+              </ul>
+            </section>
           )}
           <p className="text-xs text-(--mutiny-muted)">
             Planned dates only, not site progress. Elements in no dated stage always show{progress && progress.undatedStageIds.length > 0 ? `; ${progress.undatedStageIds.length === 1 ? '1 stage has' : `${progress.undatedStageIds.length} stages have`} no planned dates` : ''}. Drawings and the model do not change.
