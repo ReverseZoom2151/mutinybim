@@ -75,6 +75,9 @@ lost states held text that no gate read as a hold, so no rule's `version` moves.
 of the access levels a script names lets anyone through. It saves nothing and adds no rule, so no rule's `version`
 moves and every door is flagged or cleared exactly as before.
 
+The read checks supplied level-to-door labels, not live access control. Give it non-personal, non-secret labels, not
+accounts, credential IDs, or schedules. The OP-101 example is linked from the `openings.access_gaps` reference topic.
+
 ## Loading it in a host (opt-in)
 
 The add-on stays a private, opt-in workspace package: no host installs it by default, and no host file names it. It

@@ -145,5 +145,13 @@ export function openingsShowcaseCommands(options: ShowcaseOptions): readonly Rec
     { type: "create_view", viewId: `${p}-view-door-hardware`, name: `Door Hardware Schedule (Openings)${own}`, viewType: "schedule", props: { discipline: "architecture", scheduleV2: structuredClone(DOOR_SCHEDULE.item.definition) } },
     { type: "create_sheet", sheetId: `${p}-sheet`, number: `${OPENINGS_SHOWCASE_SHEET.number}${own}`, name: `${OPENINGS_SHOWCASE_SHEET.name}${own}`, discipline: "architecture", group: "Openings (add-on)", sortOrder: 901 },
     { type: "place_viewport", viewportId: `${p}-vp-door-hardware`, sheetId: `${p}-sheet`, viewId: `${p}-view-door-hardware`, center: { x: 420, y: 300 } },
+    {
+      type: "create_text_note", itemId: `${p}-access-gaps-note`, ownerId: `${p}-sheet`, at: { x: 42, y: 52 }, width: 265,
+      paragraphs: [
+        { runs: [{ text: "SHOWCASE EXERCISE: CARD READER REVIEW", bold: true }] },
+        { runs: [{ text: "Without a supplied access level, OP-2 is flagged. Try the openings.access_gaps example to compare the result when a made-up level names it." }] },
+        { runs: [{ text: "A review only. No account, credential or access rule is changed." }] },
+      ],
+    },
   ];
 }
