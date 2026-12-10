@@ -700,6 +700,7 @@ async function checked(helpers: ScriptToolHost, run: RunOnModel, clashOptions?: 
   let reportClashes: (() => Promise<ClashReport>) | undefined;
   const check = checkScriptOutput(run.head, output, {
     features: run.slice.features,
+    slice: run.slice,
     ...(clashOptions && output.kind === "edits" && output.steps > 0
       ? {
           onAfterEdits: (after, touchedIds) => {
@@ -1436,16 +1437,17 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
             const policy = session.upgradePolicy();
             const features = sliceFeatures(policy);
             const head = session.model();
+            let slice: ModelSlice | undefined;
             if (checkedReads) {
               const reads = checkedReads;
-              const slice = await scriptReadSlice(head, (model) => sliceModel(model, reads, args.selection ?? [], features),
+              slice = await scriptReadSlice(head, (model) => sliceModel(model, reads, args.selection ?? [], features),
                 scopedSurfaceReader(helpers, extra, modelArgs, head));
               body.reads = sliceSummary(slice);
             }
             if (args.output) {
               const output = parseScriptOutput(args.output);
               if (output.kind === "part_types") await drawingEngine(helpers);
-              const check = checkScriptOutput(head, output, { features });
+              const check = checkScriptOutput(head, output, { features, ...(slice ? { slice } : {}) });
               body.output = { status: check.ok ? "ok" : "has_issues", revision: head.revision, checks: checkLines(check) };
               const refused = refusedBatch(check);
               if (refused) Object.assign(body, { kernel_code: refused.kernel_code, element_ids: refused.element_ids });
