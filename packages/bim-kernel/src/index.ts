@@ -15,6 +15,7 @@ export * from "./parts";
 export * from "./services";
 export * from "./ids";
 export * from "./part-commands";
+export { planWallFacePartCopy, type WallFacePartCopyBasis, type WallFacePartCopyInput } from "./part-model/storey-wall-face-copy";
 export * from "./part-model";
 export * from "./part-mount";
 export * from "./part-placed";

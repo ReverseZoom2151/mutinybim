@@ -1,3 +1,4 @@
+import { storeyWallFacePartCopy } from "./storey-wall-face-part-copy";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import {
   BOUNDING_ELEMENT_POINT,
@@ -744,6 +745,8 @@ const PLACE_OPTIONS = knownOptionKeys<PlaceSpec>({
 });
 
 export const building = {
+  /** Review or stage one type-default mounted part on a different native storey wall. */
+  storeyWallFacePartCopy,
   /** Sets projected CRS, horizontal/vertical datum, linear unit (`m`, `ft`, `ftUS`), grid scale factor, and survey benchmarks on the project site. Pass `null` to clear. */
   setSiteCrs(ctx: ScriptContext, spec: SiteCrsSpec | null): void {
     if (spec === null) {
