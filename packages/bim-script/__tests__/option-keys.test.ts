@@ -1,5 +1,7 @@
 /** @jest-environment node */
 import { building, equipment, routes, units, type ScriptContext } from "../src";
+import { ScriptRunError } from "../src/context";
+import { assertKnownOptions, knownOptionKeys } from "../src/option-keys";
 
 const dummyCtx = {} as ScriptContext;
 
@@ -29,5 +31,26 @@ describe("shared assertKnownOptions across script-kit authoring helpers", () => 
         slop: { rise: units.in(0.25), per: units.ft(1) },
       } as unknown as Parameters<typeof routes.along>[1]),
     ).toThrow(/Unknown routes\.along option "slop"/);
+  });
+});
+
+describe("unknown options name the closest real one", () => {
+  const door = (spec: Record<string, unknown>) => () => building.door(dummyCtx, spec as unknown as Parameters<typeof building.door>[1]);
+
+  it("says which option a typo most likely meant", () => {
+    expect(door({ wall: "w1", along: units.ft(4), widht: units.ft(3) })).toThrow(/Unknown door option "widht" \(did you mean "width"\?\)/);
+    expect(door({ wall: "w1", along: units.ft(4), FireRating: "20 min" })).toThrow(/"FireRating" \(did you mean "fireRating"\?\)/);
+  });
+
+  it("names no option when nothing is close, and still lists every option", () => {
+    expect(door({ wall: "w1", along: units.ft(4), colour: "red" })).toThrow(/Unknown door option "colour"\. Use wall, along, width/);
+  });
+
+  it("throws the kit's script error, so the run reports the script line", () => {
+    expect(door({ wall: "w1", along: units.ft(4), widht: units.ft(3) })).toThrow(ScriptRunError);
+  });
+
+  it("leaves an option set to undefined alone", () => {
+    expect(() => assertKnownOptions({ wall: "w1", widht: undefined }, knownOptionKeys<{ wall: string }>({ wall: true }), "door")).not.toThrow();
   });
 });
