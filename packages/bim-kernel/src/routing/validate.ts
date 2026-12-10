@@ -12,7 +12,7 @@ import { isSlopeAt, planStepsFor, pipeTurnAngles, runSlopeAngles, turnAnglesWord
 import { isPitchedOrLevel } from "./pipe/gravity";
 import { MAX_PITCH_IN_PER_FT } from "./pipe/design";
 import { pipeRoutingIssues } from "./pipe/run-checks";
-import type { MepSystem, PortRef, RunFitting, RunSegment } from "./types";
+import type { HostedOn, MepSystem, PortRef, RunFitting, RunSegment } from "./types";
 import { heightFrameOf, portInfoIn } from "./levels-across";
 import { runLabel } from "./run-label";
 
@@ -196,7 +196,7 @@ function segmentIssues(elements: Elements, el: RunSegment, settings: ModelSettin
     return;
   }
   const clear = branchClearance(el.domain, settings);
-  const placed: Array<{ id: ElementId; s: number }> = [];
+  const placed: Array<{ id: ElementId; s: number; host: HostedOn }> = [];
   for (const id of el.branches) {
     const b = elements[id];
     if (!b || b.kind !== "run_fitting" || b.host?.segmentId !== el.id) {
@@ -206,16 +206,31 @@ function segmentIssues(elements: Elements, el: RunSegment, settings: ModelSettin
     if (b.host.s < clear.end || b.host.s > len - clear.end) {
       issues.push({ code: "outside_host", message: `${runLabel(elements, b)} would be within ${lengthText(clear.end, unitSystemOf(settings), { round: "up" })} of the end of ${runLabel(elements, el)}`, elementIds: [b.id, el.id] });
     }
-    placed.push({ id: b.id, s: b.host.s });
+    placed.push({ id: b.id, s: b.host.s, host: b.host });
   }
   placed.sort((a, b) => a.s - b.s);
   for (let i = 1; i < placed.length; i++) {
-    const prev = placed[i - 1];
     const cur = placed[i];
+    // Taps leaving opposite faces at one station make a cross: their collars don't meet, so they are spaced only from taps on the same face.
+    let prev: (typeof placed)[number] | undefined;
+    for (let j = i - 1; j >= 0 && !prev; j--) if (!oppositeFaces(placed[j]!.host, cur!.host)) prev = placed[j];
     if (prev && cur && cur.s - prev.s < clear.spacing) {
       issues.push({ code: "tap_spacing", message: `Two branches would be closer than ${lengthText(clear.spacing, unitSystemOf(settings), { round: "up" })} on ${runLabel(elements, el)}`, elementIds: [prev.id, cur.id] });
     }
   }
+}
+
+/** The face of a level host, or the plan direction off a vertical one, a branch leaves through. */
+function oppositeFaces(a: HostedOn, b: HostedOn): boolean {
+  if (a.dir && b.dir) {
+    const la = Math.hypot(a.dir.x, a.dir.y);
+    const lb = Math.hypot(b.dir.x, b.dir.y);
+    return la > 0 && lb > 0 && (a.dir.x * b.dir.x + a.dir.y * b.dir.y) / (la * lb) < -0.999;
+  }
+  if (a.dir || b.dir) return false;
+  const face = (h: HostedOn) => h.face ?? (h.side === 1 ? "left" : "right");
+  const pair = [face(a), face(b)].sort().join("/");
+  return pair === "left/right" || pair === "bottom/top";
 }
 
 function fittingIssues(elements: Elements, el: RunFitting, settings: ModelSettings, issues: RunIssue[]): void {
