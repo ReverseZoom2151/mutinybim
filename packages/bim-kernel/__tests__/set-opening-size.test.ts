@@ -52,6 +52,13 @@ describe("set_opening_size resizes an opening in place", () => {
     expect(opening(m, "w1")).toMatchObject({ width: 1200, height: 1500 });
   });
 
+  it("widens a door under a high window beside it, when their heights don't meet", () => {
+    const m = wall();
+    m.ok({ type: "create_hosted", elementId: "t1", kind: "opening", openingType: "window", mark: "T1", hostId: "w", s: 2300, side: 1, size: { widthMm: 600, heightMm: 500 }, values: { "opening.sill_mm": 2300 } });
+    m.ok({ type: "set_opening_size", elementIds: ["d1"], widthMm: 1100 });
+    expect(opening(m, "d1").width).toBe(1100);
+  });
+
   it("refuses a size that won't fit, and changes nothing", () => {
     const m = wall();
     const revision = m.head.revision;
