@@ -1,3 +1,5 @@
+import { prepareMappedScheduleEvidence, type MappedScheduleEvidenceResult, type MappedScheduleEvidenceSpec } from "./mapped-schedule-evidence";
+export type { MappedScheduleEvidenceSpec, ScheduleEvidenceMapping, MappedScheduleEvidenceRow, MappedScheduleEvidenceReceipt, MappedScheduleEvidenceResult } from "./mapped-schedule-evidence";
 import { projectIntake } from "./kit-project-intake";
 import { projectTemplates } from "./kit-project-template";
 import {
@@ -2294,6 +2296,24 @@ export const documents = {
     });
     for (const cmd of planned.commands) ctx.edit(cmd);
     return { edited: edits.length, affectedElementIds: planned.affectedElementIds, scopes: planned.scopes };
+  },
+  /** Stage named, saved PDF-backed Storybook inputs against exact writable schedule cells. A reviewed digest only proposes edits. */
+  stageMappedScheduleEvidence(ctx: ScriptContext, schedule: string, spec: MappedScheduleEvidenceSpec): MappedScheduleEvidenceResult {
+    const planned = onWorkingWithTouched(ctx, "documents.stageMappedScheduleEvidence", (model, touched) => {
+      if (touched.length) return { result: { status: "withheld" as const, reason: "Read a saved schedule and evidence in a separate run before staging mappings." }, commands: [] };
+      const view = Object.hasOwn(model.elements, schedule) ? model.elements[asElementId(schedule)] : undefined;
+      if (view?.kind !== "view" || view.viewType !== "schedule" || !view.props?.scheduleV2 || view.props.schedule || view.props.formSchedule)
+        return { result: { status: "withheld" as const, reason: "Choose an exact saved native schedule view and include it in reads." }, commands: [] };
+      // Refuse the wrong revision before opening or evaluating a native row set.
+      if (spec?.expectedRevision !== model.revision)
+        return { result: { status: "withheld" as const, reason: "The saved model revision changed. Read the schedule and originals again." }, commands: [] };
+      const def = view.props.scheduleV2;
+      if (def.presentation.kind !== "list" || !def.itemize || def.source.kind !== "classes" || def.source.scope?.links)
+        return { result: { status: "withheld" as const, reason: "Choose an itemized local native list schedule." }, commands: [] };
+      return prepareMappedScheduleEvidence(model, view.id, view.name, openRows(model, def, view.id), spec);
+    });
+    for (const command of planned.commands) ctx.edit(command);
+    return planned.result;
   },
   /** Link cited activities to native stages in a planned-only report. Incomplete model slices never return stage totals. */
   mapConstructionActivities(ctx: ScriptContext, input: unknown): ActivityStageMap {
