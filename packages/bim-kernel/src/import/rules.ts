@@ -83,7 +83,7 @@ function base(ctx: ImportRuleContext, p: ImportProduct, level: Level, suffix?: s
 /** A member's IFC tag and material key belong to its own editable values. */
 function memberBase(ctx: ImportRuleContext, p: ImportProduct, level: Level) {
   const record = base(ctx, p, level);
-  const mark = p.tag?.trim().slice(0, 255);
+  const mark = p.tag?.trim().slice(0, MARK_MAX_LENGTH);
   const materialId = p.materialId ?? materialOf(p.material)?.id;
   return mark || materialId
     ? { ...record, values: { ...record.values, ...(mark ? { mark } : {}), ...(materialId ? { [MATERIAL_ID_KEY]: materialId } : {}) } }
