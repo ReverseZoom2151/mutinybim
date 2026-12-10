@@ -254,9 +254,10 @@ describe("resize_stretch", () => {
     expect(validateModel(m.head)).toEqual([]);
   });
 
-  it("refuses a branch that would be as wide as its trunk, with the reason", () => {
+  it("refuses a branch that would be too tall for the side of its trunk, with the reason", () => {
     const m = airSystem();
-    expect(m.refused({ type: "resize_stretch", idPrefix: "rs", segmentIds: ["br-s1"], size: { shape: "round", diameter: 14 * IN } })).toMatch(/as wide as its 14"x10" trunk|as wide as its/);
+    // A side tap is cut into the trunk's 10" side, so a 14"Ø branch is refused for that side's height (idea #247).
+    expect(m.refused({ type: "resize_stretch", idPrefix: "rs", segmentIds: ["br-s1"], size: { shape: "round", diameter: 14 * IN } })).toMatch(/a 14"Ø branch is taller than the side of its 14"x10" trunk/);
   });
 
   it("refuses a size of the wrong kind", () => {
