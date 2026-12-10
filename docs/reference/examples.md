@@ -3687,7 +3687,7 @@ export default defineScript({
   run(ctx) {
     // Both originals are in packages/bim-script/examples/fixtures.
     const drawing = { assetRef: "g19-synthetic-drawing.pdf", digest: "sha256:3aa0540e0bc814c2abc5cba1f3f72d05ce1331b209602f7cffd44862d17d3b35" } as const;
-    const sheet = { assetRef: "g19-synthetic-clearances.csv", digest: "sha256:939dc5645ced5464625ae4c908b63f5ad0a09ba10953936da8b324b1127f6c92" } as const;
+    const sheet = { assetRef: "g19-synthetic-clearances.xlsx", digest: "sha256:6116aa8d98692217daa99673354d31aba08381ff3c8341ccab055ab7e3cc8c51" } as const;
     const id = ctx.decisions.record({
       subject: { kind: "model" }, key: "demo.cited_clearance", title: "Synthetic door clearance", value: 950, unit: "mm",
       decidedBy: "Synthetic reviewer", reasoning: "Read on the drawing; the schedule disagrees and stays cited beside it.",

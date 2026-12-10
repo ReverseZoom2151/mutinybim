@@ -430,6 +430,7 @@ describe("createShowcaseDemoModel", () => {
       "E-201",
       "E-202",
       "E-203",
+      "G-019",
       "G-023",
       "G-024",
       "G-025",
@@ -480,7 +481,7 @@ describe("createShowcaseDemoModel", () => {
         expect(scene.textBlocks?.length ?? 0).toBeGreaterThanOrEqual(2);
       } else if (sh.number === "M-152" || sh.number === "A-151" || sh.number === "S-151" || sh.number === "E-152") {
         expect(scene.textBlocks?.length ?? 0).toBeGreaterThanOrEqual(1);
-      } else if (sh.number === "G-023" || sh.number === "G-024" || sh.number === "G-025" || sh.number === "G-700" || sh.number === "G-903" || sh.number === "G-904" || sh.number === "Q-001" || sh.number === "Q-005") {
+      } else if (sh.number === "G-019" || sh.number === "G-023" || sh.number === "G-024" || sh.number === "G-025" || sh.number === "G-700" || sh.number === "G-903" || sh.number === "G-904" || sh.number === "Q-001" || sh.number === "Q-005") {
         // Drawing-control and review notes sheets: text, title block and selected viewports only.
         expect((scene.textBlocks?.length ?? 0) + scene.primitives.length).toBeGreaterThanOrEqual(1);
       } else if (sh.number === "G-721" || sh.number === "G-901" || sh.number === "G-902") {
@@ -505,6 +506,20 @@ describe("createShowcaseDemoModel", () => {
       if (sh.number === "A-105") {
         expect(sh.props?.titleBlock).toBe("iso_a3_mutinybim");
         expect(svg).toContain('viewBox="0 0 420 297"');
+      }
+      if (sh.number === "G-019") {
+        const plainSvg = svg.replace(/\u00a0/g, " ");
+        expect(plainSvg).toContain("950 mm");
+        expect(plainSvg).toContain("900 mm");
+        expect(plainSvg).toContain("Clearances!B2");
+        expect(plainSvg).toContain("Clearances!B3");
+        expect(model.elements["det-g019-clearance"]).toMatchObject({
+          kind: "determination", determination: { subject: { id: sh.id }, inputs: [
+            { value: 950, evidence: { locator: { kind: "pdf_page", page: 2 } } },
+            { value: 950, evidence: { locator: { kind: "worksheet_cells", range: "B2" } } },
+            { value: 900, evidence: { locator: { kind: "worksheet_cells", range: "B3" } } },
+          ] },
+        });
       }
       if (sh.number === "G-024") {
         expect(scene.textBlocks?.length ?? 0).toBeGreaterThanOrEqual(1);

@@ -239,8 +239,8 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
     expect(ofKind(result.model, "determination")).toHaveLength(1);
     expect(result.report).toEqual([{ label: "Cited sources", value: [
       "drawing.clearance = 950 mm: g19-synthetic-drawing.pdf Page 2 (sha256:3aa0540e0bc814c2abc5cba1f3f72d05ce1331b209602f7cffd44862d17d3b35)",
-      "schedule.clearance = 950 mm: g19-synthetic-clearances.csv Clearances!B2 (sha256:939dc5645ced5464625ae4c908b63f5ad0a09ba10953936da8b324b1127f6c92)",
-      "schedule.clearance = 900 mm: g19-synthetic-clearances.csv Clearances!B3 (sha256:939dc5645ced5464625ae4c908b63f5ad0a09ba10953936da8b324b1127f6c92)",
+      "schedule.clearance = 950 mm: g19-synthetic-clearances.xlsx Clearances!B2 (sha256:6116aa8d98692217daa99673354d31aba08381ff3c8341ccab055ab7e3cc8c51)",
+      "schedule.clearance = 900 mm: g19-synthetic-clearances.xlsx Clearances!B3 (sha256:6116aa8d98692217daa99673354d31aba08381ff3c8341ccab055ab7e3cc8c51)",
     ] }]);
   }, 120_000);
 
