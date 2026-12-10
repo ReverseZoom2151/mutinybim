@@ -254,3 +254,213 @@ export function reviewUnderlayOpeningImpacts(
     affected: openings.map(({ impact }) => impact).filter((row) => row.addedOccurrences + row.removedOccurrences > 0),
   };
 }
+
+/** One added or removed line of a revision pair cross-check, in model millimetres. */
+export interface UnderlayPairChange extends LineworkRow {
+  readonly change: "added" | "removed";
+}
+
+export interface UnderlayPairCrossCheck {
+  readonly modelId: string;
+  readonly modelRevision: number;
+  /** The CAD file's own revision comparison (`compareUnderlayLinework`, capped lists). */
+  readonly cad: UnderlayLineworkComparison;
+  /** The PDF sheet's own revision comparison. */
+  readonly sheet: UnderlayLineworkComparison;
+  readonly pairToleranceMm: number;
+  /** Lines that only changed layer (same place in both revisions). A layer rarely shows on paper, so they are not cross-checked. */
+  readonly cadLayerOnly: number;
+  readonly sheetLayerOnly: number;
+  /** Added or removed CAD lines the sheet also shows as added or removed nearby. */
+  readonly agreedCount: number;
+  /** Added or removed CAD lines not fully shown by the sheet. */
+  readonly cadOnlyCount: number;
+  readonly cadOnly: readonly UnderlayPairChange[];
+  /** Added or removed sheet lines not fully shown by the CAD file. */
+  readonly sheetOnlyCount: number;
+  readonly sheetOnly: readonly UnderlayPairChange[];
+  readonly truncated: boolean;
+  readonly summary: string;
+  /** Saved linework only: it cannot say which file of the pair is right. */
+  readonly scope: "stored_segments_only";
+}
+
+export interface UnderlayPairIds {
+  readonly before: { readonly cad: string; readonly sheet: string };
+  readonly after: { readonly cad: string; readonly sheet: string };
+}
+
+/** Every added and removed line of one revision comparison, with layer-only changes taken out. */
+function changesOf(
+  model: Pick<ModelState, "modelId" | "revision" | "elements">,
+  beforeId: string, afterId: string, gridMm: number, limit: number,
+) {
+  if (beforeId === afterId) throw new Error("Choose two different drawings to compare.");
+  const before = readUnderlay(model, beforeId), after = readUnderlay(model, afterId);
+  const all: UnderlayPairChange[] = [];
+  const comparison = compareLinework(model, before, after, gridMm, limit, (row, change) => { all.push({ ...row, change }); });
+  // The same line on another layer is a removal plus an addition: count it once, as a layer change.
+  const place = (row: LineworkRow) => JSON.stringify([row.startMm, row.endMm]);
+  const tally = (change: UnderlayPairChange["change"]) => {
+    const at = new Map<string, number>();
+    for (const row of all) if (row.change === change) at.set(place(row), (at.get(place(row)) ?? 0) + row.count);
+    return at;
+  };
+  const addedAt = tally("added"), removedAt = tally("removed");
+  const budget = { added: new Map<string, number>(), removed: new Map<string, number>() };
+  let layerOnly = 0;
+  for (const [key, n] of addedAt) {
+    const both = Math.min(n, removedAt.get(key) ?? 0);
+    if (both === 0) continue;
+    budget.added.set(key, both);
+    budget.removed.set(key, both);
+    layerOnly += both;
+  }
+  const moves: UnderlayPairChange[] = [];
+  for (const row of all) {
+    const left = budget[row.change], key = place(row);
+    const drop = Math.min(row.count, left.get(key) ?? 0);
+    left.set(key, (left.get(key) ?? 0) - drop);
+    if (row.count > drop) moves.push({ ...row, count: row.count - drop });
+  }
+  return { comparison, frame: after.geometry.frame, format: after.basis.sourceFormat, name: after.basis.sourceName, moves, layerOnly };
+}
+
+const SIN_PARALLEL = Math.sin((5 * Math.PI) / 180);
+
+type Interval = readonly [from: number, to: number];
+
+function axisOf(r: UnderlayPairChange) {
+  const x = r.endMm.x - r.startMm.x, y = r.endMm.y - r.startMm.y, z = r.endMm.z - r.startMm.z;
+  const length = Math.hypot(x, y, z);
+  return length > 0 && Number.isFinite(length) ? { x: x / length, y: y / length, z: z / length, length } : null;
+}
+
+/** The part of one change covered by a nearby, similarly directed change in the other drawing. */
+function coveredBy(p: UnderlayPairChange, u: NonNullable<ReturnType<typeof axisOf>>, q: UnderlayPairChange, tol: number): Interval | null {
+  if (p.change !== q.change) return null;
+  const v = axisOf(q);
+  if (!v || Math.hypot(u.y * v.z - u.z * v.y, u.z * v.x - u.x * v.z, u.x * v.y - u.y * v.x) > SIN_PARALLEL) return null;
+  const project = (point: RunPoint) => {
+    const x = point.x - p.startMm.x, y = point.y - p.startMm.y, z = point.z - p.startMm.z;
+    const at = x * u.x + y * u.y + z * u.z;
+    return { at, distance: Math.hypot(x - u.x * at, y - u.y * at, z - u.z * at) };
+  };
+  const a = project(q.startMm), b = project(q.endMm);
+  if (a.distance > tol || b.distance > tol) return null;
+  const from = Math.max(0, Math.min(a.at, b.at)), to = Math.min(u.length, Math.max(a.at, b.at));
+  return to > from ? [from, to] : null;
+}
+
+/** Check coverage of each changed line in the other drawing. PDF can split a line into several pieces. */
+function seenIn(from: readonly UnderlayPairChange[], to: readonly UnderlayPairChange[], tol: number): boolean[] {
+  if (from.length === 0 || to.length === 0) return from.map(() => false);
+  let extent = 0;
+  for (const r of [...from, ...to]) for (const p of [r.startMm, r.endMm]) extent = Math.max(extent, Math.abs(p.x), Math.abs(p.y), Math.abs(p.z));
+  const size = Math.max(tol, extent / 512, 1e-3);
+  const cells = (r: UnderlayPairChange): string[] => {
+    const length = Math.hypot(r.endMm.x - r.startMm.x, r.endMm.y - r.startMm.y, r.endMm.z - r.startMm.z);
+    const steps = Math.min(4096, Math.ceil(length / (size / 2)));
+    const keys = new Set<string>();
+    for (let i = 0; i <= steps; i++) {
+      const t = steps === 0 ? 0 : i / steps;
+      const x = Math.floor((r.startMm.x + (r.endMm.x - r.startMm.x) * t) / size);
+      const y = Math.floor((r.startMm.y + (r.endMm.y - r.startMm.y) * t) / size);
+      const z = Math.floor((r.startMm.z + (r.endMm.z - r.startMm.z) * t) / size);
+      for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (let dz = -1; dz <= 1; dz++) keys.add(`${x + dx},${y + dy},${z + dz}`);
+    }
+    return [...keys];
+  };
+  const grid = new Map<string, number[]>();
+  to.forEach((r, i) => {
+    for (const key of cells(r)) {
+      const list = grid.get(key);
+      if (list) list.push(i);
+      else grid.set(key, [i]);
+    }
+  });
+  return from.map((r) => {
+    const axis = axisOf(r);
+    if (!axis) return false;
+    const tried = new Set<number>();
+    const intervals: Interval[] = [];
+    for (const key of cells(r)) {
+      for (const i of grid.get(key) ?? []) {
+        if (tried.has(i)) continue;
+        tried.add(i);
+        const covered = coveredBy(r, axis, to[i]!, tol);
+        if (!covered) continue;
+        if (covered[0] <= tol && covered[1] >= axis.length - tol) return true;
+        intervals.push(covered);
+      }
+    }
+    // A continuous chain of adjacent pieces may cover the line. A short
+    // mid-line stub or a long gap cannot stand in for the missing part.
+    let upTo = 0;
+    for (const [start, end] of intervals.sort((a, b) => a[0] - b[0])) {
+      if (start > upTo + tol) return false;
+      upTo = Math.max(upTo, end);
+      if (upTo >= axis.length - tol) return true;
+    }
+    return false;
+  });
+}
+
+const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
+
+/**
+ * Cross-check two revisions of a drawing issued as a CAD file and its PDF
+ * sheet. Each file is compared with its own earlier revision
+ * (`compareUnderlayLinework`), then the two sets of changes are checked
+ * against each other: a CAD change missing from the sheet, or a sheet change
+ * missing from the CAD file, usually means one file of the pair was not
+ * reissued. Read-only.
+ */
+export function crossCheckUnderlayPair(
+  model: Pick<ModelState, "modelId" | "revision" | "elements">,
+  pair: UnderlayPairIds,
+  gridMm: number,
+  pairToleranceMm: number,
+  limit = 30,
+): UnderlayPairCrossCheck {
+  if (!Number.isFinite(pairToleranceMm) || pairToleranceMm <= 0) throw new Error("Choose a positive distance for matching CAD and sheet changes.");
+  const ids = [pair.before.cad, pair.before.sheet, pair.after.cad, pair.after.sheet];
+  if (new Set(ids).size !== ids.length) throw new Error("Choose four different drawings: the earlier CAD file and sheet, then the later CAD file and sheet.");
+  for (const [id, side] of [[pair.before.cad, "cad"], [pair.after.cad, "cad"], [pair.before.sheet, "sheet"], [pair.after.sheet, "sheet"]] as const) {
+    const u = model.elements[id];
+    if (u?.kind !== "drawing_underlay") continue;
+    const isCad = u.source.format === "dwg" || u.source.format === "dxf";
+    if (side === "cad" ? !isCad : u.source.format !== "pdf") {
+      throw new Error(`${u.source.name} is a ${u.source.format.toUpperCase()} file. Put each DWG or DXF file on the CAD side and its PDF on the sheet side.`);
+    }
+  }
+  const cad = changesOf(model, pair.before.cad, pair.after.cad, gridMm, limit);
+  const sheet = changesOf(model, pair.before.sheet, pair.after.sheet, gridMm, limit);
+  if (!samePlane(cad.frame, sheet.frame)) {
+    throw new Error(`${cad.name} and ${sheet.name} sit on different planes. Place the CAD file and its sheet on the same level or plane before cross-checking them.`);
+  }
+  const cadSeen = seenIn(cad.moves, sheet.moves, pairToleranceMm);
+  const sheetSeen = seenIn(sheet.moves, cad.moves, pairToleranceMm);
+  const occurrences = (rows: readonly UnderlayPairChange[]) => rows.reduce((n, r) => n + r.count, 0);
+  const cadOnly = cad.moves.filter((_, i) => !cadSeen[i]);
+  const sheetOnly = sheet.moves.filter((_, i) => !sheetSeen[i]);
+  const cadOnlyCount = occurrences(cadOnly), sheetOnlyCount = occurrences(sheetOnly);
+  const agreedCount = occurrences(cad.moves) - cadOnlyCount;
+  const summary = cadOnlyCount === 0 && sheetOnlyCount === 0
+    ? cad.moves.length === 0 && sheet.moves.length === 0
+      ? `Neither ${cad.name} nor ${sheet.name} adds or removes a line.`
+      : `${cad.name} and ${sheet.name} agree: every added or removed line in one shows in the other.`
+    : [
+        cadOnlyCount ? `${plural(cadOnlyCount, "CAD change")} in ${cad.name} ${cadOnlyCount === 1 ? "is" : "are"} not fully shown on the sheet ${sheet.name}.` : "",
+        sheetOnlyCount ? `${plural(sheetOnlyCount, "sheet change")} in ${sheet.name} ${sheetOnlyCount === 1 ? "is" : "are"} not fully shown in the CAD file ${cad.name}.` : "",
+        "Ask the author which file is current and for a matching reissue before replacing the earlier pair.",
+      ].filter(Boolean).join(" ");
+  return {
+    modelId: model.modelId, modelRevision: model.revision,
+    cad: cad.comparison, sheet: sheet.comparison, pairToleranceMm,
+    cadLayerOnly: cad.layerOnly, sheetLayerOnly: sheet.layerOnly,
+    agreedCount, cadOnlyCount, cadOnly: cadOnly.slice(0, limit), sheetOnlyCount, sheetOnly: sheetOnly.slice(0, limit),
+    truncated: cadOnly.length > limit || sheetOnly.length > limit,
+    summary, scope: "stored_segments_only",
+  };
+}

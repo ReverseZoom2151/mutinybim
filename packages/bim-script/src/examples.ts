@@ -236,6 +236,13 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["wall", "floor", "slab", "wall base", "junctions", "surface binding", "coordination", "clearance", "offset"],
   },
   {
+    name: "cad-revision-pair-check",
+    title: "Check two CAD and vector PDF revision pairs",
+    fixture: "showcase",
+    builds: "Cross-checks the four saved synthetic A-101 underlays and reports a new CAD partition missing from the reissued PDF.",
+    topics: ["CAD", "DXF", "DWG", "PDF", "revision compare", "underlay", "Showcase"],
+  },
+  {
     name: "drawing-evidence",
     title: "Exact drawing and worksheet evidence",
     builds: "Two distinct readings pinned to a synthetic PDF page region and worksheet cell. A separate OCR draft remains in the Storybook review queue.",

@@ -2021,6 +2021,28 @@ export interface UnderlayLineworkComparison {
   readonly truncated: boolean;
   readonly scope: "stored_segments_only";
 }
+export interface UnderlayPairCrossCheck {
+  readonly modelId: string;
+  readonly modelRevision: number;
+  /** Each file compared with its own earlier revision, as compareUnderlayLinework reports it. */
+  readonly cad: UnderlayLineworkComparison;
+  readonly sheet: UnderlayLineworkComparison;
+  readonly pairToleranceMm: number;
+  /** Lines that only moved to another layer: not cross-checked. */
+  readonly cadLayerOnly: number;
+  readonly sheetLayerOnly: number;
+  /** Added or removed CAD lines the sheet also shows nearby. */
+  readonly agreedCount: number;
+  readonly cadOnlyCount: number;
+  /** CAD changes the sheet does not show. */
+  readonly cadOnly: readonly (UnderlayLineworkComparison["added"][number] & { readonly change: "added" | "removed" })[];
+  readonly sheetOnlyCount: number;
+  /** Sheet changes the CAD file does not have. */
+  readonly sheetOnly: UnderlayPairCrossCheck["cadOnly"];
+  readonly truncated: boolean;
+  readonly summary: string;
+  readonly scope: "stored_segments_only";
+}
 export interface UnderlayOpeningImpactReport {
   readonly modelId: string;
   readonly modelRevision: number;
