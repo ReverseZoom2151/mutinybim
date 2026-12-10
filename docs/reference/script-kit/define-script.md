@@ -38,7 +38,7 @@ export default defineScript({
 
 ## scriptRefusalOf
 
-Returns { kernel_code, element_ids } from an error thrown when the kernel refuses ctx.edit, or undefined for other errors. A script can catch a refused edit and branch on its kernel_code. If the refusal stops the script, bim_run_script returns step_refused with the same fields beside the message. Pass { repairHint: true } to also get repair_hint for already_exists and element_not_found: one fixed next step (use_fresh_id, add_to_reads or check_id) at the saved revision the script read. Nothing retries or edits for you.
+Returns { kernel_code, element_ids } from an error thrown when the kernel refuses ctx.edit, or undefined for other errors. A script can catch a refused edit and branch on its kernel_code. If the refusal stops the script, bim_run_script returns step_refused with the same fields beside the message. Pass { repairHint: true } to also get a scoped repair_hint for a confirmed create ID collision or a missing record. Its revision identifies the run's saved starting point, not what exists outside the script's reads. Nothing retries or edits for you.
 
 ```ts
 function scriptRefusalOf(err: unknown, options?: { readonly repairHint?: boolean }): ScriptRefusal | undefined
@@ -61,7 +61,7 @@ export default defineScript({
     } catch (err) {
       const hint = scriptRefusalOf(err, { repairHint: true })?.repair_hint;
       if (hint?.action !== "use_fresh_id") throw err;
-      ctx.report("Repair hint", hint.text);
+      ctx.report("Repair hint", hint);
       id = ctx.id("level");
       ctx.edit({ type: "create_level", levelId: id, name: "Roof", elevationMm: 9000 });
     }

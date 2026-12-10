@@ -79,7 +79,9 @@ describe("refusal-through-runner", () => {
     expect(made).toMatch(/^level-/);
     // The opt-in hint (backlog H31) names the taken ID and the saved revision the script read.
     const reports = result.ok ? (result.output as { report?: { label: string; value: unknown }[] }).report ?? [] : [];
-    expect(reports[0]).toEqual({ label: "Repair hint", value: `"roof" already exists at revision ${taken.model.revision}. Make a new ID with ctx.id() and edit once more, or edit the existing element instead.` });
+    expect(reports[0]).toEqual({ label: "Repair hint", value: expect.objectContaining({
+      action: "use_fresh_id", element_ids: ["roof"], revision: taken.model.revision,
+    }) });
   }, 120_000);
 
   it("ignores kernel fields supplied by a script's own error", () => {

@@ -353,23 +353,26 @@ function addOnSwitchWords(slice: ModelSlice, carried: readonly ScriptAddOn[] | u
  * add to `reads` when the run didn't load or ask for that record. An
  * incomplete slice cannot tell "not on the model" from "not sent".
  */
-function outsideSliceWords(slice: ModelSlice, working: ModelState, error: CommandError): string | null {
-  if (slice.complete) return null;
+function outsideSliceWords(slice: ModelSlice, working: ModelState, error: CommandError): { readonly message: string | null; readonly typedIds: readonly string[] } | null {
   const requested = slice.reads.ids === "selection" ? slice.selection : slice.reads.ids;
   const outsideScope = (id: string) => id !== "" && !Object.hasOwn(working.elements, id) && !Object.hasOwn(slice.elements, id) && !requested?.includes(id);
   // A refusal can include the id of a proposed or edited record for context,
   // not just the missing record. Don't tell the script to read that id.
   const { message } = error;
-  const typed = error.elementIds.filter((id) => outsideScope(id) && message.includes(id));
+  const typedIds = [...new Set(error.elementIds.filter((id) => outsideScope(id) && message.includes(id)))];
+  // The same declared reads must give the same hint for an omitted or absent
+  // ID. Completeness can depend on records outside the slice, so it only
+  // controls the existing prose, not the structured advice.
+  if (slice.complete) return typedIds.length > 0 ? { message: null, typedIds } : null;
   // Older lookup messages can name a missing dependency only in the words
   // (for example a sheet names the missing view, but the ID is the sheet).
-  const named = typed.length > 0 ? typed : [...message.matchAll(/([^\s",]+), which does not exist|Element ([^\s",]+) does not exist/g)]
+  const named = typedIds.length > 0 ? typedIds : [...message.matchAll(/([^\s",]+), which does not exist|Element ([^\s",]+) does not exist/g)]
     .map((m) => m[1] ?? m[2] ?? "").filter(outsideScope);
   const outside = [...new Set(named)];
   if (outside.length === 0) return null;
   const one = outside.length === 1;
   const level = outside.some((id) => message.includes(`level ${id}`)) && !slice.reads.levels;
-  return `${outside.join(", ")} ${one ? "isn't" : "aren't"} in what this script reads, so this run can't see ${one ? "it" : "them"}, though the model may have ${one ? "it" : "them"}. Add ${outside.map((id) => `"${id}"`).join(", ")} to reads.ids${level ? ", or set reads.levels to true" : ""}, and run the script again.`;
+  return { typedIds, message: `${outside.join(", ")} ${one ? "isn't" : "aren't"} in what this script reads, so this run can't see ${one ? "it" : "them"}, though the model may have ${one ? "it" : "them"}. Add ${outside.map((id) => `"${id}"`).join(", ")} to reads.ids${level ? ", or set reads.levels to true" : ""}, and run the script again.` };
 }
 
 /** What a `ctx.decisions` reader asks about: the subjects it names, a key, superseded versions. */
@@ -838,8 +841,15 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
       const result = withPackSet(input.packs, () => withUpgradePolicy(serverReads, () => executeCommand(working, step, execCtx)));
       if (!result.ok) {
         const outside = result.error.code === "element_not_found" ? outsideSliceWords(input.slice, working, result.error) : null;
-        const site = { revision: input.slice.revision, outsideReads: outside !== null };
-        if (outside) throw markScriptRefusal(new ScriptRunError(`Step ${n} (${command.type}) was refused: ${outside}`), result.error, site);
+        // The broad already_exists code also covers names and marks. Only a
+        // typed ID matching the requested create ID proves this remedy.
+        const requestedId = step.type === "create_level" ? step.levelId : step.type === "create_element" ? step.elementId : undefined;
+        const duplicateId = result.error.code === "already_exists" && requestedId !== undefined &&
+          result.error.elementIds.length === 1 && result.error.elementIds[0] === requestedId && Object.hasOwn(working.elements, requestedId)
+          ? requestedId : undefined;
+        const outsideReadIds = !input.slice.reads.all && outside?.typedIds.length ? outside.typedIds : undefined;
+        const site = { revision: input.slice.revision, duplicateId, outsideReadIds };
+        if (outside?.message) throw markScriptRefusal(new ScriptRunError(`Step ${n} (${command.type}) was refused: ${outside.message}`), result.error, site);
         const switchWords = addOnSwitchWords(input.slice, input.carriedAddOns, step, result.error);
         if (switchWords) throw markScriptRefusal(new ScriptRunError(`Step ${n} (${command.type}) was refused: ${switchWords}`), result.error, site);
         throw markScriptRefusal(new ScriptRunError(`Step ${n} (${command.type}) was refused: ${result.error.message}${missingTradesWords(input.slice)}`), result.error, site);

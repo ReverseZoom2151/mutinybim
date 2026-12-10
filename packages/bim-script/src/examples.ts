@@ -236,6 +236,13 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["wall", "floor", "slab", "wall base", "junctions", "surface binding", "coordination", "clearance", "offset"],
   },
   {
+    name: "refusal-repair-hints",
+    title: "Read a repair hint without retrying an edit",
+    fixture: "showcase",
+    builds: "Probes a known occupied level ID on the synthetic Showcase and reports one scoped repair hint without saving edits.",
+    topics: ["refusal", "repair hint", "saved revision", "reads", "Showcase"],
+  },
+  {
     name: "drawing-evidence",
     title: "Exact drawing and worksheet evidence",
     builds: "Two distinct readings pinned to a synthetic PDF page region and worksheet cell. A separate OCR draft remains in the Storybook review queue.",

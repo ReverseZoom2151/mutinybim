@@ -53,17 +53,22 @@ describe("script-repair-hints: one fixed next step for a known refusal, only whe
         action: "use_fresh_id",
         element_ids: ["L1"],
         revision: model.revision,
-        text: `"L1" already exists at revision ${model.revision}. Make a new ID with ctx.id() and edit once more, or edit the existing element instead.`,
+        text: `This edit reused an ID in what the script can see. This run started from saved revision ${model.revision}. If you mean to create a separate item, use ctx.id().`,
       },
     });
   });
 
-  it("an ID the model has but the script does not read: add_to_reads", async () => {
-    const err = await caught((ctx) => ctx.edit({ type: "move_elements", ids: ["w-1"], delta: { x: 100, y: 0 } }), { levels: true });
-    const hint = scriptRefusalOf(err, { repairHint: true })?.repair_hint;
-    expect(hint?.action).toBe("add_to_reads");
-    expect(hint?.element_ids).toEqual(["w-1"]);
-    expect(hint?.text).toBe(`"w-1" is outside what this script reads at revision 7. Add the ID to reads.ids and run the script again.`);
+  it("omitted and absent IDs give identical advice without disclosing whether the model has them", async () => {
+    const move = (ctx: ScriptContext) => ctx.edit({ type: "move_elements", ids: ["w-1"], delta: { x: 100, y: 0 } });
+    const saved = savedModel();
+    const absent = { ...saved, elements: Object.fromEntries(Object.entries(saved.elements).filter(([id]) => id !== "w-1")) };
+    const hint = scriptRefusalOf(await caught(move, { levels: true }, saved), { repairHint: true })?.repair_hint;
+    expect(hint).toEqual({
+      action: "add_to_reads", element_ids: ["w-1"], revision: 7,
+      text: "This run did not request that ID explicitly. This run started from saved revision 7. If you have access, add the ID to reads.ids to check it. It may still be unavailable.",
+    });
+    expect(scriptRefusalOf(await caught(move, { levels: true }, absent), { repairHint: true })?.repair_hint).toEqual(hint);
+    expect(scriptRefusalOf(await caught(move, { levels: true, ids: ["w-1"] }, absent), { repairHint: true })?.repair_hint?.action).toBe("check_id");
   });
 
   it("an ID the script reads but the model does not have: check_id, with no guessed replacement", async () => {
@@ -72,8 +77,24 @@ describe("script-repair-hints: one fixed next step for a known refusal, only whe
       action: "check_id",
       element_ids: ["w-9"],
       revision: 7,
-      text: `"w-9" is not in the model at revision 7. Check the ID against ctx.model; do not guess a replacement.`,
+      text: "The edit could not find a record in what this script can see. This run started from saved revision 7. Check the requested ID without guessing a replacement.",
     });
+  });
+
+  it("does not mistake the existing ID named by a duplicate-name refusal for the requested ID", async () => {
+    const err = await caught((ctx) => ctx.edit({ type: "create_level", levelId: "free-id", name: "Level 1", elevationMm: 3000 }), { levels: true, kinds: ["wall"] });
+    expect(scriptRefusalOf(err, { repairHint: true })).toEqual({ kernel_code: "already_exists", element_ids: ["L1"] });
+  });
+
+  it("describes a collision with an unsaved edit without saying that ID existed at the saved revision", async () => {
+    const err = await caught((ctx) => {
+      ctx.edit({ type: "create_level", levelId: "new-id", name: "Test floor", elevationMm: 3000 });
+      ctx.edit({ type: "create_level", levelId: "new-id", name: "Another test floor", elevationMm: 5000 });
+    }, { levels: true });
+    const hint = scriptRefusalOf(err, { repairHint: true })?.repair_hint;
+    expect(hint).toMatchObject({ action: "use_fresh_id", element_ids: ["new-id"], revision: 7 });
+    expect(hint?.text).toContain("This run started from saved revision 7");
+    expect(hint?.text).not.toContain("exists at revision");
   });
 
   it("without the option, and for any other refusal, the result is unchanged", async () => {

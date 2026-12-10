@@ -11,7 +11,7 @@ export const scriptRefusalSchema = z.object({
  * A hint is advice for the script's author. Nothing retries or edits on its behalf.
  */
 export interface ScriptRepairHint {
-  /** `use_fresh_id`: the ID is taken. `add_to_reads`: the ID is outside what the script reads. `check_id`: the model has no such ID. */
+  /** `use_fresh_id`: a requested ID collides in this script. `add_to_reads`: the request omitted the target. `check_id`: the script could not find a record. */
   readonly action: "use_fresh_id" | "add_to_reads" | "check_id";
   readonly element_ids: readonly string[];
   /** The saved model revision the script read when the edit was refused. */
@@ -26,10 +26,12 @@ export interface ScriptRefusal {
   readonly repair_hint?: ScriptRepairHint;
 }
 
-/** Where the refused edit ran: the saved revision read, and whether a missing ID lies outside the script's reads. */
+/** Evidence from the working slice only. The revision is the run's basis, not evidence about the saved model's contents. */
 export interface ScriptRefusalSite {
   readonly revision: number;
-  readonly outsideReads?: boolean;
+  readonly duplicateId?: string;
+  /** Only typed refusal IDs outside the read request, never IDs inferred from older prose. */
+  readonly outsideReadIds?: readonly string[];
 }
 
 interface StoredRefusal {
@@ -53,23 +55,25 @@ export function markScriptRefusal<E extends Error>(error: E, refusal: KernelRefu
   return error;
 }
 
-const quoted = (ids: readonly string[]) => ids.length ? ids.map((id) => `"${id}"`).join(", ") : "The named element";
-
 function repairHintOf(refusal: StoredRefusal): ScriptRepairHint | undefined {
   const site = refusal.site;
   if (!site) return undefined;
-  const ids = [...refusal.element_ids];
-  const at = `revision ${site.revision}`;
+  const revision = site.revision;
+  const basis = `This run started from saved revision ${revision}.`;
   if (refusal.kernel_code === "already_exists") {
-    return { action: "use_fresh_id", element_ids: ids, revision: site.revision,
-      text: `${quoted(ids)} already exists at ${at}. Make a new ID with ctx.id() and edit once more, or edit the existing element instead.` };
+    if (!site.duplicateId || !refusal.element_ids.includes(site.duplicateId)) return undefined;
+    return { action: "use_fresh_id", element_ids: [site.duplicateId], revision,
+      text: `This edit reused an ID in what the script can see. ${basis} If you mean to create a separate item, use ctx.id().` };
   }
   if (refusal.kernel_code !== "element_not_found") return undefined;
-  return site.outsideReads
-    ? { action: "add_to_reads", element_ids: ids, revision: site.revision,
-      text: `${quoted(ids)} is outside what this script reads at ${at}. Add the ID to reads.ids and run the script again.` }
-    : { action: "check_id", element_ids: ids, revision: site.revision,
-      text: `${quoted(ids)} is not in the model at ${at}. Check the ID against ctx.model; do not guess a replacement.` };
+  if (site.outsideReadIds) {
+    const ids = site.outsideReadIds.filter((id) => refusal.element_ids.includes(id));
+    if (ids.length === 0) return undefined;
+    return { action: "add_to_reads", element_ids: ids, revision,
+      text: `This run did not request that ID explicitly. ${basis} If you have access, add the ID to reads.ids to check it. It may still be unavailable.` };
+  }
+  return { action: "check_id", element_ids: [...refusal.element_ids], revision,
+    text: `The edit could not find a record in what this script can see. ${basis} Check the requested ID without guessing a replacement.` };
 }
 
 /**
