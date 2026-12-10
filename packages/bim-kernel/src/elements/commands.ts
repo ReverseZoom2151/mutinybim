@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { finish, guard, refuse, type ExecuteResult } from "../command-core";
+import { finish, guard, refuse, type AuthoredWrite, type ExecuteResult } from "../command-core";
 import { fineLengthText, lengthText, unitSystemOf } from "../display-units";
 import { roundVec } from "../geometry";
 import { activeClassRegistry } from "../registry";
@@ -664,6 +664,11 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
       working[el.id] = next;
       touched.push(el.id);
     };
+    // Values set explicitly, one per key (`values.<key>`): a competing write to the same key conflicts, other keys merge.
+    const authored: AuthoredWrite[] = [];
+    const authorValues = (id: string, changes: Readonly<Record<string, ParamValue | null>>): void => {
+      for (const [k, v] of Object.entries(changes)) authored.push({ elementId: asElementId(id), field: `values.${k}`, value: v });
+    };
     if (command.type === "create_element_type") return createElementType(reader, working, command);
     if (isCreateCommand(command)) return executeCreateCommand(reader, working, command);
     if (isLineEndCommand(command)) return executeLineEndCommand(reader, working, command);
@@ -801,6 +806,7 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
               else values[k] = v;
             }
             write(el, { ...el, values });
+            authorValues(el.id, effValues);
             continue;
           }
           if (!isCoreElement(el) && !isClassifiedElement(el)) {
@@ -816,6 +822,7 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
             }
             const next = Object.keys(values).length === 0 ? without(raw as never, "values") : { ...raw, values };
             write(el as never, next as never);
+            authorValues(el.id, effValues);
             continue;
           }
           const base = current(el);
@@ -837,6 +844,7 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
             if (why) refuse("invalid_value", why, [base.id]);
           }
           write(el, Object.keys(values).length === 0 ? without(base, "values") : { ...base, values });
+          authorValues(el.id, effValues);
         }
         summary = `Set ${plural(totalKeys, "value")} on ${plural(targets.length, "element")}`;
         break;
@@ -885,7 +893,7 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
         return withLockChange(touched, () => finish(reader, working, touched, [], () => [], { summary: [summary] }));
       }
     }
-    return finish(reader, working, touched, [], () => [], { summary: [summary] });
+    return finish(reader, working, touched, authored, () => [], { summary: [summary] });
   });
 }
 
