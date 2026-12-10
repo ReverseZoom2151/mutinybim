@@ -362,8 +362,8 @@ function replacedAddOnRecord(el: BimElement, p: PlacementInput, heightMm: number
   const offAxis =
     heightMm !== undefined ||
     (p.kind === "line" && (p.startOffsetMm !== 0 || p.endOffsetMm !== 0 || p.topLevelId !== undefined || p.topSurface !== undefined || p.baseSurface !== undefined)) ||
-    ((p.kind === "point" || p.kind === "area") && (p.offsetMm !== 0 || p.topLevelId !== undefined)) ||
-    (p.kind === "area" && p.slope !== undefined);
+    (p.kind === "point" && (p.offsetMm !== 0 || p.topLevelId !== undefined)) ||
+    (p.kind === "area" && (p.offsetMm !== 0 || p.slope !== undefined));
   if (offAxis) refuse("invalid_value", `A ${what}'s height, offsets and slope are set by the add-on that defines it; give only its level and plan points here`, [el.id]);
   const rec = el as BimElement & { readonly values?: Readonly<Record<string, number | string | boolean>>; readonly typeId?: string; readonly label?: string; readonly widthMm?: unknown; readonly thicknessMm?: unknown; readonly heightMm?: unknown; readonly depthMm?: unknown };
   const sizeOf = (v: unknown): number | undefined => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : undefined);
