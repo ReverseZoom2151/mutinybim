@@ -799,6 +799,13 @@ export default defineScript({
     topics: ["system graphics", "line pattern", "line weight", "line code", "schematic", "colour", "piping style"],
   },
   {
+    name: "parts.applyParameterDefinitions",
+    summary: "Adds named parameter definitions from one portable parts/<id>.json library item to the existing project part type with the same key, as one save_part_types edit. Only definitions the type does not have yet: a name already on the type, missing from the item, declared twice, or printing the same label as another field refuses the whole edit. Geometry, connectors, existing definitions, type values and tag fields stay as they are, and placed parts keep their stored values; a new type parameter brings its type value from the item. Checks the item's key and stated hash. Returns what it added (name, field key, binding, unit) and the item's id, revision and hash.",
+    signature: "applyParameterDefinitions(ctx: ScriptContext, spec: { typeId: string; sourceJson: string; names: readonly string[] }): ParameterDefinitionsApplied",
+    example: KIT_EXAMPLE_SOURCES["part-parameter-definition-apply"]!,
+    topics: ["portable part item", "library", "add parameters", "parameter definitions", "schema", "instance override", "migrate"],
+  },
+  {
     name: "parts.previewTypeReload",
     summary: "Review one explicitly selected instance before replacing its current project part type with a supplied native library definition. Reports changed defaults, which stored instance overrides still apply, resolved connector changes and known route/service references. Unread or unconfirmed links are marked and the native connected-run refusal is shown when known. This is selected-instance evidence, not a whole-model save verdict, and stages nothing.",
     signature: "previewTypeReload(ctx: ScriptContext, spec: PartTypeReloadSpec): PartReloadImpact",

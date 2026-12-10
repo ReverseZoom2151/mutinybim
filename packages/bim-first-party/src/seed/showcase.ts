@@ -140,6 +140,7 @@ import {
 import { SHOWCASE_SHEET_MARKUPS } from "./showcase-markups";
 import { appendShowcaseDetails } from "./showcase-details";
 import { showcaseTechnicalRoomPlate } from "./showcase-technical-room";
+import { showcaseParameterApplyCommands } from "./showcase-parameter-apply";
 import { showcaseInverseTrigAngleSheet } from "./showcase-inverse-trig";
 
 /**
@@ -5979,6 +5980,7 @@ function buildShowcase(modelId: string): ModelState {
     ...actionReviewShowcaseCommands(),
     // Enable strict provenance by default on Showcase so governance & Storybook transparency are live out of the box
     ...showcaseTechnicalRoomPlate(),
+    ...showcaseParameterApplyCommands(),
     { type: "set_strict_provenance", enabled: true },
   ]);
 

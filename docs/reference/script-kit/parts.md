@@ -6,6 +6,7 @@ Making part types: a part's bodies, connectors and parameters.
 
 Every example below is a complete script that passes the kit's checks; the kit's tests run each one.
 
+- [`parts.applyParameterDefinitions`](#partsapplyparameterdefinitions): Adds named parameter definitions from one portable parts/<id>.json library item to the existing project part type with the same key, as one save_part_types edit.
 - [`parts.previewTypeReload`](#partspreviewtypereload): Review one explicitly selected instance before replacing its current project part type with a supplied native library definition.
 - [`parts.part`](#partspart): Start one size of a custom part (equipment, a fixture, a device): declare optional `hosting` (`"wall_face"` snaps flush onto walls and auto-rotates, `"ceiling"`, `"floor"`, `"free"`), add bodies, connectors and annotative plan symbols, then build().
 - [`parts.setPlanSymbol`](#partssetplansymbol): Updates the 2D plan symbol (`definition.symbol`, plus optional `planDisplay: "symbol" | "model" | "both"`) on an existing `part_type` in the model (by type id, family/type name, or placed part id/mark) without losing 3D geometry, connectors, or placed instances.
@@ -17,6 +18,56 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`parts.systemKinds`](#partssystemkinds): Lists the exact registered `systemKind` IDs accepted by connectors, routes, and part validation (`"supply_air"`, `"domestic_cold_water"`, `"compressed_air"`, `"vacuum"`, `"process_water"`, `"other"`, …), optionally filtered by connector domain (`"duct"`, `"pipe"`, `"electrical"`).
 - [`parts.starterTypes`](#partsstartertypes): The starter library's part types in every discipline, filtered by words in the family, type, category or id.
 - [`parts.refreshBuiltins`](#partsrefreshbuiltins): Upgrades stale built-in part types already pinned in an existing model to the latest library symbols (`mode: "symbols"`, default) or full definitions (`mode: "full"`) as one atomic edit, leaving placed parts and custom types untouched.
+
+## parts.applyParameterDefinitions
+
+Adds named parameter definitions from one portable parts/<id>.json library item to the existing project part type with the same key, as one save_part_types edit. Only definitions the type does not have yet: a name already on the type, missing from the item, declared twice, or printing the same label as another field refuses the whole edit. Geometry, connectors, existing definitions, type values and tag fields stay as they are, and placed parts keep their stored values; a new type parameter brings its type value from the item. Checks the item's key and stated hash. Returns what it added (name, field key, binding, unit) and the item's id, revision and hash.
+
+```ts
+applyParameterDefinitions(ctx: ScriptContext, spec: { typeId: string; sourceJson: string; names: readonly string[] }): ParameterDefinitionsApplied
+```
+
+Topics: portable part item, library, add parameters, parameter definitions, schema, instance override, migrate
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+import { building, defineScript, equipment, parts, units } from "@permitzip/bim-script";
+
+const typeId = "demo.portable_box";
+const makeDefinition = () => {
+  const box = parts.part("Portable box", { type: "Standard", category: "generic" });
+  box.instanceParam("setting", { label: "Setting", kind: "number", default: 10 });
+  box.box({ length: units.mm(800), width: units.mm(400), height: units.mm(400) });
+  return box;
+};
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["part", "part_type"] },
+  parameters: {},
+  run(ctx) {
+    // The Showcase G-443 sample is saved already. A fresh model gets the same synthetic type once.
+    const exists = ctx.model.ofKind("part_type").some((type) => type.id === typeId);
+    if (!exists) {
+      const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+      ctx.edit({ type: "save_part_types", types: [{ typeId, definition: makeDefinition().build() }] });
+      equipment.place(ctx, { level, type: typeId, at: { x: units.mm(0), y: units.mm(0) }, values: { setting: 15 } });
+    }
+    const next = makeDefinition();
+    next.instanceParam("review_tag", { label: "Review tag", kind: "text" });
+    next.param("rated_power", { label: "Rated power", value: 2, unit: "kw" });
+    const sourceJson = JSON.stringify({ id: typeId, key: typeId, name: "Portable box", revision: 2, definition: next.build() });
+    ctx.label("Add selected portable parameter definitions");
+    ctx.note({ publicNote: "Add the two reviewed definitions while keeping the placed box and its stored setting." });
+    const done = parts.applyParameterDefinitions(ctx, { typeId, sourceJson, names: ["review_tag", "rated_power"] });
+    ctx.report("Added parameter definitions", done);
+  },
+});
+```
+
+</details>
 
 ## parts.previewTypeReload
 

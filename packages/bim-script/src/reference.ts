@@ -1210,6 +1210,14 @@ export type PartReloadImpact = { readonly scope: "selected_instance"; readonly m
     readonly references: PartReloadRows<{ readonly id: string; readonly kind: "route" | "served_by" | "feeds"; readonly port?: string; readonly status: "read" | "not_read" | "not_confirmed" }>;
     readonly connectedRun?: { readonly connectorId: string; readonly reason: string };
   });
+export interface ParameterDefinitionsApplySpec { readonly typeId: string; readonly sourceJson: string; readonly names: readonly string[] }
+export interface ParameterDefinitionAdded { readonly name: string; readonly fieldKey: string; readonly binding: "type" | "instance"; readonly label: string; readonly kind: "number" | "length" | "angle" | "text" | "boolean" | "choice" | "material"; readonly unit: string | null; readonly typeValueCarried: boolean }
+export interface ParameterDefinitionsApplied {
+  readonly typeId: string;
+  readonly source: { readonly itemId: string; readonly key: string; readonly revision: number; readonly contentHash: string; readonly itemHash: "matches" | "not_declared" };
+  readonly added: readonly ParameterDefinitionAdded[];
+  readonly kept: { readonly typeParams: number; readonly instanceParams: number; readonly placedPartValues: "unchanged" };
+}
 export type PartCategory = PartTypeDefinition["category"];
 export type Mechanism = Pick<Extract<NonNullable<PartTypeDefinition["model"]>, { schema: 3 }>, "bodies" | "joints" | "closures">;
 export type PartPosition = NonNullable<PartTypeDefinition["positions"]>[number];
