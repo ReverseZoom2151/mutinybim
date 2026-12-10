@@ -4060,6 +4060,18 @@ function buildShowcase(modelId: string): ModelState {
       },
     },
 
+    {
+      type: "create_text_note",
+      itemId: "note-p102-slope-units",
+      ownerId: "sheet-p102",
+      at: { x: 276, y: 344 },
+      width: 185,
+      paragraphs: [
+        { runs: [{ text: "DRAINAGE COORDINATION", bold: true }] },
+        { runs: [{ text: "Metric routing messages show the drain grade as a percentage. Changing message units does not change the pipe slope." }] },
+      ],
+    },
+
     // ---- Sheet P-103: Level 1 & Roof Fuel Gas Plans (cleanly split so zero L2 furniture bleeds!), ASPE Fuel Gas Riser, Gas Schedules, and Live IFGC Gas Sizing Calc Sheet ----
     {
       type: "create_view",
