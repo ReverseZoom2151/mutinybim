@@ -57,7 +57,7 @@ type Boundary = NonNullable<AlternativeReview["closest"]>;
 const next = <T>(cycle: readonly T[], i: number): T => cycle[(i + 1) % cycle.length]!;
 const mm = (value: number): HandoffValue<"length"> => ({ kind: "length", unit: "mm", value });
 const phrase = (value: unknown, max: number) => typeof value === "string" && !!value.trim() && value.length <= max;
-const distinctIds = (ids: readonly string[]) => ids.every((id) => phrase(id, 160)) && new Set(ids).size === ids.length;
+const distinctIds = (ids: readonly string[]) => ids.every((id) => typeof id === "string" && id.trim() === id && phrase(id, 160)) && new Set(ids).size === ids.length;
 
 function checkDeclarations(input: MaterialFlowAlternativesSpec) {
   const cycles = input.cycleAssumptions ?? [];

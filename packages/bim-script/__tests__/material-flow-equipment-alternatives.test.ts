@@ -85,6 +85,8 @@ it("refuses a machine listed as both placed and omitted, and a missing machine s
   const [first, second] = spec.alternatives;
   await expect(review(saved, { ...spec, alternatives: [first, { ...second, omitted: [{ id: "machine-b", label: "Machine B", reason: "Left out" }] }] }))
     .rejects.toThrow(/cannot also be placed equipment/);
+  await expect(review(saved, { ...spec, alternatives: [first, { ...second, omitted: [{ id: " machine-b ", label: "Machine B", reason: "Left out" }] }] }))
+    .rejects.toThrow(/each with a distinct ID/);
   await expect(review(saved, { ...spec, cycleAssumptions: [{ id: "batch", statement: "" }] })).rejects.toThrow(/cycle assumptions/);
   const missing = await review(saved, { ...spec, alternatives: [first, { ...second, equipment: [{ partId: "machine-c", zoneId: "process" }] }] });
   expect(missing.alternatives[1]!.equipment).toMatchObject([{ partId: "machine-c", location: "unresolved", footprint: [] }]);
