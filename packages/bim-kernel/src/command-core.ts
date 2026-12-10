@@ -20,7 +20,8 @@ import type { BimElement, Connection, ElementId, ModelSettings, ModelState, Prof
 import type { SharedCoordinates, SitePoint } from "./site";
 import type { Command } from "./commands";
 
-export type AuthoredValue = number | string | boolean | Vec2 | Profile | RunSize | SitePoint | SharedCoordinates;
+// null is a serializable intent to clear an authored value.
+export type AuthoredValue = null | number | string | boolean | Vec2 | Profile | RunSize | SitePoint | SharedCoordinates;
 
 /** An explicitly chosen value. Competing authored values conflict. */
 export interface AuthoredWrite {
@@ -81,7 +82,9 @@ export interface ExecuteErr {
 export type ExecuteResult = ExecuteOk | ExecuteErr;
 
 function valuesField(record: Readonly<Record<string, number | string | boolean>>, field: string, prefix: string): AuthoredValue | undefined {
-  return field.startsWith(prefix) ? record[field.slice(prefix.length)] : undefined;
+  if (!field.startsWith(prefix)) return undefined;
+  const key = field.slice(prefix.length);
+  return Object.hasOwn(record, key) ? record[key] : undefined;
 }
 
 /** An element's own `values` bag (any kind that keeps one), else empty. */
@@ -109,7 +112,6 @@ function placedAlong(el: BimElement, field: string): number | undefined {
 }
 
 export function authoredFieldValue(el: BimElement, field: string): AuthoredValue | undefined {
-  if (el.kind === "part" && field.startsWith("values.")) return valuesField(el.values, field, "values.");
   if (field.startsWith("values.")) return valuesField(storedValues(el), field, "values.");
   if (el.kind === "part_type" && field.startsWith("typeValues.")) return valuesField(el.definition.typeValues, field, "typeValues.");
   switch (field) {

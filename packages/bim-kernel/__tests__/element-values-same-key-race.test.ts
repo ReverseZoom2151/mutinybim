@@ -57,6 +57,28 @@ describe("element values: per-key conflicts (I-09)", () => {
     expect(valuesOf(s.head, "w1")["fire.rating"]).toBe("2 HR");
   });
 
+  it.each([[null, "3 HR"], ["3 HR", null]] as const)(
+    "preserves the first author's intent when a set and clear race (%s, %s)",
+    (first, second) => {
+      const s = start();
+      const base = s.head.revision;
+      const change = (value: string | null) => ({ type: "set_element_values", elementIds: ["w1"], values: { "fire.rating": value } });
+      expect(submit(s, base, change(first), "Priya").ok).toBe(true);
+      const rejected = submit(s, base, change(second), "Avery");
+      expect(rejected).toMatchObject({ ok: false, error: { code: "conflict" } });
+      expect(valuesOf(s.head, "w1")["fire.rating"]).toBe(first ?? undefined);
+    },
+  );
+
+  it("two writers who both clear a key agree even from the same base", () => {
+    const s = start();
+    const base = s.head.revision;
+    const clear = { type: "set_element_values", elementIds: ["w1"], values: { "fire.rating": null } };
+    expect(submit(s, base, clear, "Priya").ok).toBe(true);
+    expect(submit(s, base, clear, "Avery").ok).toBe(true);
+    expect(valuesOf(s.head, "w1")).not.toHaveProperty(["fire.rating"]);
+  });
+
   it("control: different keys on the same element from the same base both commit", () => {
     const s = start();
     const base = s.head.revision;
@@ -73,6 +95,9 @@ describe("element values: per-key conflicts (I-09)", () => {
     expect(submit(s, base, { type: "set_element_values", elementIds: ["w1"], values: { "fire.rating": "2 HR" } }, "Avery").ok).toBe(true);
     // Avery, now on the current head, changes it again: Priya's write was seen.
     expect(submit(s, s.head.revision, { type: "set_element_values", elementIds: ["w1"], values: { "fire.rating": "3 HR" } }, "Avery").ok).toBe(true);
+    const sameSessionBase = s.head.revision;
+    expect(submit(s, sameSessionBase, { type: "set_element_values", elementIds: ["w1"], values: { "fire.rating": "4 HR" } }, "Avery").ok).toBe(true);
+    expect(submit(s, sameSessionBase, { type: "set_element_values", elementIds: ["w1"], values: { "fire.rating": "3 HR" } }, "Avery").ok).toBe(true);
     expect(valuesOf(s.head, "w1")["fire.rating"]).toBe("3 HR");
   });
 
