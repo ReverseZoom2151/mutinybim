@@ -6,6 +6,7 @@ Pack-decoupled civil site engineering: LandXML TIN import, feature lines, Constr
 
 Every example below is a complete script that passes the kit's checks; the kit's tests run each one.
 
+- [`civil.reviewCadastralParcel`](#civilreviewcadastralparcel): Review one pinned cadastral parcel (one GeoJSON or WKT polygon in the saved site's projected CRS) through the site's shared-coordinate frame: checks the text against its recorded sha512/sha384/sha256 digest, refuses another CRS, WGS84 GeoJSON or a scaled grid, then reports area, perimeter, plan vertices and the distance to a native zone.
 - [`civil.importLandXml`](#civilimportlandxml): Imports LandXML 1.2 TIN surfaces into the model as `civil.grading_surface` elements (`civil.import_landxml_surfaces`).
 - [`civil.featureLine`](#civilfeatureline): Authors a 3D grading feature line (`civil.feature_line`) with absolute elevations, grade-from-previous vertices, or surface-relative offsets; returns its element id.
 - [`civil.buildGradingSurface`](#civilbuildgradingsurface): Triangulates feature lines and spot elevations into a Constrained Delaunay TIN (`civil.grading_surface`) with breaklines, pad exclusions, and surface compositing; returns its element id.
@@ -33,6 +34,36 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`civil.sweptPath`](#civilsweptpath): Kinematic AASHTO/NFPA vehicle swept-path envelope (fire truck, SU-30, refuse, WB-50/67) (`civil.swept_path`).
 - [`civil.setZoningRequirements`](#civilsetzoningrequirements): Configures municipal zoning controls (district, max FAR, max impervious %, min open space %, setbacks, parking ratio, ITE code) on a parcel zone.
 - [`civil.siteCompliance`](#civilsitecompliance): Combined live commercial site compliance read (zoning, E&SC, landscaping) via `civil.site_compliance`.
+
+## civil.reviewCadastralParcel
+
+Review one pinned cadastral parcel (one GeoJSON or WKT polygon in the saved site's projected CRS) through the site's shared-coordinate frame: checks the text against its recorded sha512/sha384/sha256 digest, refuses another CRS, WGS84 GeoJSON or a scaled grid, then reports area, perimeter, plan vertices and the distance to a native zone. With keepOnLevel it proposes one civil.parcel create_zone that lands only when the run is applied. Async: await it.
+
+```ts
+reviewCadastralParcel(ctx: ScriptContext, spec: CivilCadastralParcelSpec): Promise<CadastralReview>
+```
+
+Topics: cadastral, parcel, site, crs, survey, shared coordinates, geojson, wkt, pinned digest, property line
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  async run(ctx) {
+    const level = building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+    building.setSiteCrs(ctx, { crsCode: "EPSG:2283", horizontalDatum: "NAD83", verticalDatum: "NAVD88", linearUnit: "ftUS" });
+    const text = "POLYGON ((1500010 2000020, 1500110 2000020, 1500110 2000080, 1500010 2000080, 1500010 2000020))";
+    const review = await civil.reviewCadastralParcel(ctx, { text, fileName: "SYN-0001.wkt", digest: "sha256:2df890044ddd52796c14b0334b58734f72fef906a7046efd15f6bb8c453881dd", crsCode: "EPSG:2283", keepOnLevel: level });
+    ctx.report("Parcel", { areaM2: review.areaM2, perimeterM: review.perimeterM, zone: review.promotion.command?.zoneId });
+  },
+});
+```
+
+</details>
 
 ## civil.importLandXml
 

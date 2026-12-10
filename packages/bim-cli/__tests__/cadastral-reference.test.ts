@@ -1,7 +1,7 @@
 /** @jest-environment node */
+// The review itself is the kit's (packages/bim-script/__tests__/cadastral-reference.test.ts); this covers the thin command.
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { asRevision, contentDigestOf, DEFAULT_SETTINGS, executeCommand, payloadDigest, withUpgradePolicy, type Command, type ModelState } from "@permitzip/bim-kernel";
-import { reviewCadastralFootprint } from "../src/cadastral-reference";
 import { runMutiny, type MutinyIo } from "../src/cli";
 import { modelFileText } from "../src/model-file";
 
@@ -15,14 +15,6 @@ const NORTH_DEG = 30;
 const PARCEL: readonly (readonly [number, number])[] = [
   [BASE_E + 10, BASE_N + 20], [BASE_E + 110, BASE_N + 20], [BASE_E + 110, BASE_N + 80], [BASE_E + 10, BASE_N + 80], [BASE_E + 10, BASE_N + 20],
 ];
-
-/** Site to model by hand: subtract the base point, turn back by true north. */
-function toModel([e, n]: readonly [number, number]) {
-  const dx = (e - BASE_E) * FTUS;
-  const dy = (n - BASE_N) * FTUS;
-  const a = (-NORTH_DEG * Math.PI) / 180;
-  return { x: dx * Math.cos(a) - dy * Math.sin(a), y: dx * Math.sin(a) + dy * Math.cos(a) };
-}
 
 function build(extra: readonly Command[] = [], crs: Partial<Extract<Command, { type: "set_site_crs" }>> = {}): ModelState {
   installFirstPartyAddOns();
@@ -46,66 +38,6 @@ const geojson = (ring = PARCEL, crs: string | null = "urn:ogc:def:crs:EPSG::2283
   ...(crs ? { crs: { type: "name", properties: { name: crs } } } : {}),
   features: [{ type: "Feature", properties: { parcel: "SYN-0001" }, geometry: { type: "Polygon", coordinates: [ring] } }],
 }));
-const wkt = (ring = PARCEL) => encode(`POLYGON ((${ring.map(([e, n]) => `${e} ${n}`).join(", ")}))`);
-const zoneAt = (id: string, shiftMm: number): Command => ({
-  type: "create_zone", zoneId: id, name: id, purpose: "civil.parcel",
-  outline: { levelId: "site-level", outline: PARCEL.slice(0, -1).map((p) => { const m = toModel(p); return { x: m.x + shiftMm, y: m.y }; }) },
-});
-
-it("places one pinned parcel through the saved site frame and measures it against a native zone without adding anything", async () => {
-  const model = build([zoneAt("close", 4), zoneAt("off", 60)]);
-  const bytes = geojson();
-  const before = JSON.stringify(model);
-  const digest = await contentDigestOf(bytes);
-  expect(digest).toMatch(/^sha512:/);
-  const review = await reviewCadastralFootprint(model, bytes, { digest, crsCode: "EPSG:2283", fileName: "parcel.geojson", compareZoneId: "close", levelId: "site-level" });
-  expect(review).toMatchObject({
-    status: "reviewed", source: { digest, format: "geojson", crsCode: "EPSG:2283", linearUnit: "ftUS" },
-    modelId: "cadastral-sample", revision: model.revision, vertices: 4,
-    comparison: { zoneId: "close", toleranceMm: 10, class: "within_tolerance" },
-    promotion: { applied: false, command: { type: "create_zone", purpose: "civil.parcel", outline: { levelId: "site-level" } } },
-  });
-  PARCEL.slice(0, -1).forEach((p, i) => {
-    const expected = toModel(p);
-    expect(review.model[i]!.x).toBeCloseTo(expected.x, 2);
-    expect(review.model[i]!.y).toBeCloseTo(expected.y, 2);
-  });
-  expect(review.areaM2).toBeCloseTo(100 * 60 * (FTUS / 1000) ** 2, 2);
-  expect(review.perimeterM).toBeCloseTo(320 * FTUS / 1000, 2);
-  expect(review.comparison!.maxDistanceMm).toBeCloseTo(4, 1);
-  expect(review.promotion.command!.outline.outline).toEqual(review.model);
-  expect((await reviewCadastralFootprint(model, bytes, { digest, crsCode: "EPSG:2283", fileName: "parcel.geojson", compareZoneId: "off" })).comparison)
-    .toMatchObject({ class: "outside_tolerance" });
-  expect(JSON.stringify(model)).toBe(before);
-
-  // The same ring as WKT, which carries no CRS: the caller names it.
-  const text = wkt();
-  // An older sha256 pin still reads.
-  const fromWkt = await reviewCadastralFootprint(model, text, { digest: payloadDigest(text), crsCode: "EPSG:2283", fileName: "parcel.wkt" });
-  expect(fromWkt).toMatchObject({ source: { format: "wkt" }, promotion: { command: null } });
-  expect(fromWkt.model).toEqual(review.model);
-});
-
-it("refuses a changed file, a missing or different CRS, scaled grids and rings it can't read", async () => {
-  const model = build();
-  const bytes = geojson();
-  const review = (data: Uint8Array, options: Partial<Parameters<typeof reviewCadastralFootprint>[2]> = {}) =>
-    reviewCadastralFootprint(model, data, { digest: payloadDigest(data), crsCode: "EPSG:2283", fileName: "parcel.geojson", ...options });
-  await expect(reviewCadastralFootprint(model, bytes, { digest: await contentDigestOf(geojson(PARCEL, "EPSG:2284")), crsCode: "EPSG:2283", fileName: "parcel.geojson" })).rejects.toThrow(/don't match the sha512 digest/);
-  await expect(review(bytes, { digest: "md5:0123456789abcdef0123456789abcdef" })).rejects.toThrow(/sha512:, sha384: or sha256:/);
-  await expect(review(geojson(PARCEL, null))).rejects.toThrow(/WGS84 longitude and latitude/);
-  await expect(review(geojson(PARCEL, "EPSG:2284"))).rejects.toThrow(/names EPSG:2284, not EPSG:2283/);
-  await expect(review(bytes, { crsCode: "EPSG:2284" })).rejects.toThrow(/doesn't reproject/);
-  await expect(review(bytes, { crsCode: "the site one" })).rejects.toThrow(/EPSG code/);
-  await expect(reviewCadastralFootprint(build([], { gridScaleFactor: 0.99996 }), bytes, { digest: payloadDigest(bytes), crsCode: "EPSG:2283", fileName: "p.geojson" })).rejects.toThrow(/Grid-scale/);
-  await expect(review(geojson(PARCEL.slice(0, -1)))).rejects.toThrow(/isn't closed/);
-  const holed = encode(JSON.stringify({ type: "Polygon", crs: { type: "name", properties: { name: "EPSG:2283" } }, coordinates: [PARCEL, PARCEL] }));
-  await expect(review(holed)).rejects.toThrow(/no holes/);
-  await expect(review(encode("MULTIPOLYGON (((0 0, 1 0, 1 1, 0 0)))"), { fileName: "p.wkt" })).rejects.toThrow(/one WKT POLYGON/);
-  await expect(review(bytes, { fileName: "parcel.kml" })).rejects.toThrow(/\.geojson, \.json or \.wkt/);
-  await expect(review(bytes, { compareZoneId: "nope" })).rejects.toThrow(/isn't an outlined zone/);
-});
-
 it("runs as mutiny review cadastral on a model file and leaves it unchanged", async () => {
   const model = build();
   const parcel = geojson();

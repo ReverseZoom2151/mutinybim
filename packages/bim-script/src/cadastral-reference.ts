@@ -5,8 +5,10 @@ import { matchesContentDigest, parseContentDigest, SITE_ID, sharedToModel, siteO
  * evidence beside the model. The file must name the same projected CRS the
  * saved site uses (WKT has no CRS of its own, so the caller names it); no
  * reprojection, lookup or feed access. The footprint is placed through the
- * site's own shared-coordinate frame and never written to the model: keeping
- * it is a normal `create_zone` the person runs and approves separately.
+ * site's own shared-coordinate frame and never written to the model here:
+ * keeping it is a normal `create_zone` the person approves separately
+ * (`civil.reviewCadastralParcel` proposes it in a script run; `mutiny review
+ * cadastral` prints it).
  */
 
 export const CADASTRAL_MAX_BYTES = 1024 * 1024;
@@ -116,7 +118,13 @@ export interface CadastralReviewOptions {
   readonly levelId?: string;
 }
 
-export async function reviewCadastralFootprint(model: ModelState, bytes: Uint8Array, options: CadastralReviewOptions): Promise<CadastralReview> {
+/**
+ * Review one pinned parcel file through the saved site frame. `source` is the
+ * file's exact bytes, or its text (checked as UTF-8 bytes). Nothing is
+ * written: the result carries the `create_zone` a person may run to keep it.
+ */
+export async function reviewCadastralFootprint(model: ModelState, source: Uint8Array | string, options: CadastralReviewOptions): Promise<CadastralReview> {
+  const bytes = typeof source === "string" ? new TextEncoder().encode(source) : source;
   if (bytes.length > CADASTRAL_MAX_BYTES) throw new CadastralRefusal("The parcel file is larger than 1 MiB.");
   const pin = parseContentDigest(options.digest);
   if (!pin) throw new CadastralRefusal("Give the file's recorded digest as sha512:, sha384: or sha256: and lowercase hex.");

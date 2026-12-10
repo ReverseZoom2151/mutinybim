@@ -234,6 +234,13 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
     expect(label).toMatch(/^Small office/);
   }, 120_000);
 
+  it("cadastral-parcel: the pinned parcel lands as one civil.parcel zone only through the applied run", async () => {
+    const result = await run("cadastral-parcel");
+    const zones = ofKind(result.model, "zone");
+    expect(zones.map((z) => [z.id, field<string>(z, "purpose")])).toEqual([["parcel-ff7c01540dbc", "civil.parcel"]]);
+    expect(result.report).toEqual([{ label: "Cadastral parcel", value: expect.objectContaining({ vertices: 4, areaM2: 557.42, perimeterM: 97.536, proposedZone: "parcel-ff7c01540dbc" }) }]);
+  }, 120_000);
+
   it("issue-variants: builds a synthetic review source without issuing either variant", async () => {
     const result = await run("issue-variants");
     expect(ofKind(result.model, "sheet").map((row) => field<string>(row, "number")).sort()).toEqual(["G-993", "G-994"]);

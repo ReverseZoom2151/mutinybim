@@ -236,6 +236,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["wall", "floor", "slab", "wall base", "junctions", "surface binding", "coordination", "clearance", "offset"],
   },
   {
+    name: "cadastral-parcel",
+    title: "Cadastral parcel through the site frame",
+    builds: "A synthetic project base point and NAD83 State Plane (US survey feet) CRS, then one pinned WKT parcel checked against its SHA-512, placed through the site frame, measured, and proposed as one civil.parcel zone.",
+    topics: ["cadastral", "parcel", "site", "crs", "survey", "shared coordinates", "pinned digest", "civil", "zone"],
+  },
+  {
     name: "drawing-evidence",
     title: "Exact drawing and worksheet evidence",
     builds: "Two distinct readings pinned to a synthetic PDF page region and worksheet cell. A separate OCR draft remains in the Storybook review queue.",

@@ -6,7 +6,7 @@ import { compareSharedSiteClashes, RULESETS, type Ruleset } from "@permitzip/bim
 import { renderScriptRequests } from "@permitzip/bim-mcp";
 import { runExample, runScriptThroughCoreTools, type CoreToolRun } from "@permitzip/bim-mcp/examples";
 import { parseArgs as parseMcpArgs, startCli, starterModel, startInMemoryModelServer, type LocalPacksFactory } from "@permitzip/bim-mcp/local";
-import { evaluateClashReport, KIT_EXAMPLES, kitExample } from "@permitzip/bim-script";
+import { CadastralRefusal, evaluateClashReport, KIT_EXAMPLES, kitExample, reviewCadastralFootprint } from "@permitzip/bim-script";
 import { renderSheetPdf } from "@permitzip/bim-sheets";
 import { queryElements, summarizeModel, validationIssues } from "@permitzip/bim-sync";
 import { DrawingArchiveError, reviewArchivedDrawingPairs } from "./drawing-archive";
@@ -16,7 +16,6 @@ import { makeQuantityPackage, QuantityPackageError } from "./quantity-package";
 import { runProjectTemplate } from "./project-template";
 import { runIssueVariantsCommand } from "./issue-variants";
 import { runProjectIntake } from "./project-intake";
-import { CadastralRefusal, reviewCadastralFootprint } from "./cadastral-reference";
 
 /**
  * `mutiny`: work with a model file without the editor, for scripting, CI and
@@ -391,6 +390,7 @@ async function cmdSiteClashes(io: MutinyIo, p: Parsed, out: Out): Promise<number
 
 const CADASTRAL_USAGE = "mutiny review cadastral <file> <parcel.geojson | parcel.wkt> --digest <sha512:hash> --crs <EPSG:code> [--compare <zone id>] [--tolerance-mm n] [--level <level id>]";
 
+/** A thin wrapper: the review is the kit's (`reviewCadastralFootprint`; scripts call `civil.reviewCadastralParcel`). */
 async function cmdReviewCadastral(io: MutinyIo, p: Parsed, out: Out): Promise<number> {
   const [, file, parcel] = p.positional;
   const options = new Set(["digest", "crs", "compare", "tolerance-mm", "level"]);

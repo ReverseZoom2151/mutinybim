@@ -44,6 +44,7 @@ export * from "./kit-electrical";
 export * from "./kit-plumbing";
 export * from "./kit-mechanical";
 export * from "./kit-civil";
+export { CADASTRAL_MAX_BYTES, CADASTRAL_MAX_VERTICES, CadastralRefusal, reviewCadastralFootprint, type CadastralReview, type CadastralReviewOptions } from "./cadastral-reference";
 export { branches, type BranchCheckoutSpec, type BranchCreateSpec, type BranchProposeMergeSpec, type BranchRebaseFromMainSpec, type BranchRebaseResolution } from "./kit-branches";
 export * from "./self-clash";
 export * from "./lint";

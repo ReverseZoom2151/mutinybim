@@ -2959,6 +2959,19 @@ export interface CivilExportLandXmlSpec {
   readonly linearUnit?: "foot" | "meter"; readonly includeSurfaces?: boolean;
   readonly includeAlignments?: boolean; readonly projectName?: string;
 }
+export interface CivilCadastralParcelSpec {
+  readonly text: string; readonly fileName: string; readonly digest: string; readonly crsCode: string;
+  readonly compareZoneId?: string; readonly tolerance?: Measure | number; readonly keepOnLevel?: string;
+}
+export interface CadastralReview {
+  readonly status: "reviewed";
+  readonly source: { readonly digest: string; readonly format: "geojson" | "wkt"; readonly crsCode: string; readonly linearUnit: string };
+  readonly modelId: string; readonly revision: number; readonly vertices: number; readonly areaM2: number; readonly perimeterM: number;
+  readonly shared: readonly { readonly eastWest: number; readonly northSouth: number }[];
+  readonly model: readonly { readonly x: number; readonly y: number }[];
+  readonly comparison?: { readonly zoneId: string; readonly toleranceMm: number; readonly maxDistanceMm: number; readonly class: "within_tolerance" | "outside_tolerance" };
+  readonly promotion: { readonly applied: false; readonly command: { readonly type: "create_zone"; readonly zoneId: string; readonly name: string; readonly purpose: "civil.parcel"; readonly outline: { readonly levelId: string; readonly outline: readonly { readonly x: number; readonly y: number }[] } } | null; readonly note: string };
+}
 export type CivilSiteZonePurpose =
   | "civil.parcel" | "civil.setback" | "civil.easement" | "civil.parking_bay"
   | "civil.pavement_area" | "civil.sidewalk" | "civil.open_space"
