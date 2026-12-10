@@ -114,6 +114,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["civil", "grading", "landxml", "tin", "cut and fill", "earthwork", "site plan", "contours", "crs", "ftus", "profile view", "storm profile", "hgl"],
   },
   {
+    name: "site-utility-campus",
+    title: "Synthetic campus grading and mixed utilities",
+    builds: "Creates separate existing and proposed grading TINs on a synthetic campus, routes potable water, sanitary and storm systems, and reports site utility crossings and native cut/fill before approval.",
+    topics: ["civil", "campus", "utility", "landxml", "grading", "crossing", "cut and fill"],
+  },
+  {
     name: "fuel-gas-hybrid-pressure",
     title: "Commercial fuel gas (hybrid 2 psi / 7 in. w.c.)",
     builds: "A commercial kitchen and mechanical room supplied at 2 psi natural gas through a line pressure regulator to 7 in. w.c. appliances, with shutoff valve, drip leg, combustion exhaust/intake venting, IFGC 2021 zone-by-zone gas sizing, and a plan, live riser diagram, and gas schedules on sheet P-401.",
