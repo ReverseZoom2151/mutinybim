@@ -218,7 +218,8 @@ export function ScheduleGrid(props: ScheduleGridProps) {
         const preview = await sub.preview(batch);
         const groupedImpacts = preview.groupedRows ?? [];
         if (preview.typeScope.length > 0 || groupedImpacts.length > 0) {
-          setConfirm({ batch, texts, impacts: preview.typeScope, groupedImpacts });
+          const reviewedBatch = preview.reviewToken ? { ...batch, reviewToken: preview.reviewToken } : batch;
+          setConfirm({ batch: reviewedBatch, texts, impacts: preview.typeScope, groupedImpacts });
           return;
         }
       } catch (err) {
@@ -390,8 +391,10 @@ export function ScheduleGrid(props: ScheduleGridProps) {
     ? confirm.impacts.reduce((n, i) => n + i.instanceCount, 0) + confirm.groupedImpacts.reduce((n, g) => n + g.itemCount, 0)
     : 0;
   const confirmTitle = confirm && confirm.impacts.length === 0 && confirm.groupedImpacts.length > 0
-    ? "Change every item on this row?"
-    : "Change every part of this type?";
+    ? "Apply the reviewed row edit?"
+    : confirm && confirm.groupedImpacts.length > 0
+      ? "Apply the reviewed schedule edits?"
+      : "Change every part of this type?";
 
   return (
     <section className="mutiny-sched" aria-label={title}>
