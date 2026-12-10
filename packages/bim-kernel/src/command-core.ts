@@ -84,6 +84,12 @@ function valuesField(record: Readonly<Record<string, number | string | boolean>>
   return field.startsWith(prefix) ? record[field.slice(prefix.length)] : undefined;
 }
 
+/** An element's own `values` bag (any kind that keeps one), else empty. */
+function storedValues(el: BimElement): Readonly<Record<string, number | string | boolean>> {
+  const v = (el as { readonly values?: unknown }).values;
+  return typeof v === "object" && v !== null ? (v as Readonly<Record<string, number | string | boolean>>) : {};
+}
+
 function isPoint(v: AuthoredValue | undefined): v is Vec2 {
   return typeof v === "object" && v !== null && "x" in v && "y" in v && typeof v.x === "number" && typeof v.y === "number";
 }
@@ -104,6 +110,7 @@ function placedAlong(el: BimElement, field: string): number | undefined {
 
 export function authoredFieldValue(el: BimElement, field: string): AuthoredValue | undefined {
   if (el.kind === "part" && field.startsWith("values.")) return valuesField(el.values, field, "values.");
+  if (field.startsWith("values.")) return valuesField(storedValues(el), field, "values.");
   if (el.kind === "part_type" && field.startsWith("typeValues.")) return valuesField(el.definition.typeValues, field, "typeValues.");
   switch (field) {
     case "s":
