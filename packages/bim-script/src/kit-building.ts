@@ -16,11 +16,13 @@ import {
   builtinPartType,
   ceilingGrid,
   ceilingGridCellCenter,
+  compareAssetBases,
   connectionTypeOf,
   elementsOfKind,
   extractModelAnalyticalBoundaries,
   extractSpaceAnalyticalBoundaries,
   floorRoomCoverage,
+  generateAssetBasis,
   isCoreElement,
   lengthText,
   loadPointQuantities,
@@ -32,6 +34,7 @@ import {
   previewGroupAssignment,
   previewWallGapRepair,
   querySurfaceElevation,
+  round,
   resolveLoadTemplate,
   siteBarometricPressurePa,
   siteElevationMm,
@@ -45,6 +48,7 @@ import {
   ZERO_TOTALS,
   type AnalyticalSurface,
   type AssemblyThermalSummary,
+  type AssetDesignBasis,
   type Ceiling,
   type CeilingGrid,
   type Command,
@@ -75,6 +79,7 @@ import { activePackSet } from "@permitzip/bim-kernel/packs";
 import { pinSpaceUse, pinnedUseForCommand } from "@permitzip/bim-calc";
 import { spaceUseCatalog, spaceUseRateTargets } from "@permitzip/bim-library";
 import { measure, measureIn, type Measure } from "@permitzip/bim-units";
+import { placeAssetMembers, regenerateAssetMembers } from "./asset-basis-placement";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { existingLevel, levelOf } from "./levels";
 import { ScriptReadError } from "./slice";
@@ -744,6 +749,54 @@ const PLACE_OPTIONS = knownOptionKeys<PlaceSpec>({
 });
 
 export const building = {
+  /** Checked dimensions, axis slopes, rectangular 3D members and section intersections. No model edit. */
+  previewAssetBasis(basis: AssetDesignBasis) {
+    return generateAssetBasis(basis);
+  },
+  /** Compare revisions of one design basis by stable ID. A registered frame change is reported separately. */
+  compareAssetBases(previous: AssetDesignBasis, revised: AssetDesignBasis) {
+    return compareAssetBases(previous, revised);
+  },
+  /**
+   * Author fresh native datum lines and specified 3D member candidates; no approval of engineering.
+   * With `previous` (the basis placed earlier), regenerate only the changed members in place under their
+   * stable IDs. `locked` IDs, such as a frame or annex, must come through unchanged or nothing is staged.
+   */
+  placeAssetBasis(ctx: ScriptContext, basis: AssetDesignBasis, spec: {
+    readonly level: string; readonly reviewedSha256: string; readonly previous?: AssetDesignBasis; readonly locked?: readonly string[];
+  }) {
+    const proof = generateAssetBasis(basis);
+    if (proof.sha256 !== spec.reviewedSha256) throw new ScriptRunError("The design basis changed since review. Preview the new revision before placing datum lines.");
+    if (spec.previous) {
+      const diff = compareAssetBases(spec.previous, basis);
+      const known = new Set([...diff.changed, ...diff.unchanged]);
+      const locked = [...new Set(spec.locked ?? [])];
+      const unknown = locked.filter((id) => !known.has(id));
+      if (unknown.length) throw new ScriptRunError(`Lock only stable IDs from the preview. Not found: ${unknown.join(", ")}.`);
+      const moved = locked.filter((id) => diff.changed.includes(id));
+      if (moved.length) throw new ScriptRunError(`The revision changes locked ${moved.join(", ")}. Unlock them or keep them as they were.`);
+      const grids = new Set(proof.grids.map(({ id }) => id));
+      if (diff.frameChanged || diff.added.length || diff.removed.length || diff.changed.some((id) => grids.has(id))) {
+        throw new ScriptRunError("Regenerating in place covers changed members, zones and sections only. A changed frame, datum line or set of IDs needs a fresh placement.");
+      }
+      const members = regenerateAssetMembers(ctx, generateAssetBasis(spec.previous), proof, levelOf(ctx, spec.level), new Set(diff.changed));
+      return { gridIds: [] as string[], placed: [] as string[], ...members, locked, changed: diff.changed, proof };
+    }
+    // The local geometry is deliberately independent of a verified shared-survey transform.
+    // Native datum coordinates are quantized by create_element; never round an authored grid silently.
+    for (const row of proof.grids) {
+      for (const point of [row.a, row.b]) if ([point.x, point.y].some((n) => Math.abs(n - round(n)) > 1e-8)) {
+        throw new ScriptRunError("This native grid requires positions on the model's 0.001 mm placement grid. The exact design basis remains available for review.");
+      }
+    }
+    const levelId = levelOf(ctx, spec.level);
+    const gridIds = proof.grids.map((row) => {
+      ctx.edit({ type: "create_element", elementId: row.id, levelId, kind: "grid",
+        placement: { kind: "line", start: { x: row.a.x, y: row.a.y }, end: { x: row.b.x, y: row.b.y } }, label: row.label } as CreateElement);
+      return row.id;
+    });
+    return { gridIds, ...placeAssetMembers(ctx, proof, levelId), regenerated: [] as string[], retained: [] as string[], locked: [] as string[], changed: [] as string[], proof };
+  },
   /** Sets projected CRS, horizontal/vertical datum, linear unit (`m`, `ft`, `ftUS`), grid scale factor, and survey benchmarks on the project site. Pass `null` to clear. */
   setSiteCrs(ctx: ScriptContext, spec: SiteCrsSpec | null): void {
     if (spec === null) {
