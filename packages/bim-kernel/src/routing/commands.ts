@@ -462,7 +462,7 @@ function legIssue(i: number, v: RunPoint, minStraight: number, pipe = false, pip
     return geometry(`Leg ${i + 1} climbs at an angle; legs run level, straight up and down, or ${at}`);
   }
   if (!plumb) {
-    const planWhy = ductLegPlanIssue(i, v, pipe, pipeAngles);
+    const planWhy = ductLegPlanIssue(i, v, pipe, pipeAngles, units);
     if (planWhy) return geometry(planWhy);
   }
   const length = len3(v);
