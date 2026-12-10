@@ -33,6 +33,7 @@ const EMPTY: ModelState = { modelId: "example", revision: 0 as ModelState["revis
 interface Case {
   readonly outline: Pt[];
   readonly holes?: Pt[][];
+  readonly slope?: { readonly directionDeg: number; readonly rise: number };
   /** The duct's y in plan. By default it runs x 1600..1900, 100 mm square and 100 mm under the level. */
   readonly y: number;
   readonly roundDuct?: { readonly startX: number; readonly endX: number; readonly z?: number };
@@ -48,6 +49,10 @@ interface Case {
 function build(c: Case): ModelState {
   let model = apply(EMPTY, { type: "create_level", levelId: "level", name: "Datum", elevationMm: c.elevation ?? 0 });
   model = apply(model, { type: "create_element", kind: "slab", elementId: "slab", levelId: "level", placement: { kind: "area", outline: c.outline, ...(c.holes ? { holes: c.holes } : {}) }, size: { thicknessMm: 200 } });
+  if (c.slope) model = apply(model, { type: "set_element_placement", elementId: "slab", placement: {
+    kind: "area", levelId: "level", outline: c.outline, ...(c.holes ? { holes: c.holes } : {}),
+    offsetMm: 0, vertical: "top", slope: c.slope,
+  } });
   const base = { version: 0, authoredRev: {} };
   // As drawn, the slab knows its level by id. A partition (which names the level) is only on records a class recognises, and on older ones.
   const { partition: _unnamed, ...drawn } = model.elements.slab as BimElement & { placement?: unknown; partition?: unknown };
@@ -132,6 +137,54 @@ function slabZ(model: ModelState, elevation: number): [number, number] {
   if (!shape) throw new Error("the slab has no body");
   return [shape.box.min.z, shape.box.max.z];
 }
+
+describe("native sloped slab coordination coverage", () => {
+  const slope = { directionDeg: 31, rise: 0.125 };
+
+  it.each([{ y: 500, ductZ: -100 }, { y: 1600, ductZ: -100 }, { y: 500, ductZ: 450 }])(
+    "reports a missing clash check, not a clash or a clear pass at $y, $ductZ", (duct) => {
+      const model = build({ outline: OUTER, holes: [HOLE], elevation: 3000, slope, ...duct });
+      const engine = new LintEngine();
+      engine.build(model);
+      const opts = { config: { ...DEFAULT_LINT_CONFIG, ruleset: "coordination" as const }, includeAccepted: true };
+      expect(elementShape(model.elements, model.elements.slab!, () => 3000)).toBeNull();
+      expect(slabDuctClashes(model)).toEqual([]);
+      for (const findings of [engine.check(opts), engine.check({ ...opts, level: "Datum" }), engine.check({ ...opts, ids: ["slab"] }), engine.check({ ...opts, ids: ["duct"] })]) {
+        expect(findings.filter((f) => f.rule === "clash-slab-not-checked")).toEqual([
+          expect.objectContaining({ elementIds: ["slab"], severity: "warning", at: expect.objectContaining({ level: "Datum" }),
+            message: expect.stringMatching(/clash and clearance not checked.*slope.*height/i) }),
+        ]);
+      }
+    });
+
+  it("does not report a distant slab in a local run check", () => {
+    const model = build({ outline: OUTER, y: 200_000, ductZ: 450, slope });
+    const engine = new LintEngine();
+    engine.build(model);
+    expect(engine.check({ ids: ["duct"], config: { ...DEFAULT_LINT_CONFIG, ruleset: "coordination" } })
+      .some((f) => f.rule === "clash-slab-not-checked")).toBe(false);
+  });
+
+  it("updates plan-only coverage when a flat slab becomes sloped and is then removed", () => {
+    const flat = build({ outline: OUTER, y: 500 });
+    const sloped = build({ outline: OUTER, y: 500, slope });
+    const state = new IndexState(flat.elements);
+    state.buildAll();
+    const box = { min: { x: 300, y: 300, z: 9000 }, max: { x: 1900, y: 1600, z: 10_000 } };
+    expect(state.unmeasuredSlabsNear(box)).toEqual([]);
+    state.apply(sloped.elements, ["slab"]);
+    expect(state.unmeasuredSlabsNear(box)).toEqual(["slab"]);
+    expect(state.body("slab")).toBeUndefined();
+    const { slab: _slab, ...withoutSlab } = sloped.elements;
+    state.apply(withoutSlab, ["slab"]);
+    expect(state.unmeasuredSlabsNear(box)).toEqual([]);
+  });
+
+  it("keeps exact flat material and opening checks", () => {
+    expect(slabDuctClashes(build({ outline: OUTER, holes: [HOLE], y: 500 }))).toEqual(["clash-hard"]);
+    expect(slabDuctClashes(build({ outline: OUTER, holes: [HOLE], y: 1600 }))).toEqual([]);
+  });
+});
 
 describe("slab clash body: footprint, openings and level", () => {
   it("a duct in the cut-out corner of an L-shaped slab, 550 mm clear of concrete, is no clash", () => {

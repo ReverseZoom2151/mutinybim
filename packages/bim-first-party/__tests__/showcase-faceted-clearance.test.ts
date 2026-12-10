@@ -52,4 +52,17 @@ describe("Showcase G-441 round sections near the clearance", () => {
     expect(svg).toContain("1.928");
     expect(svg).toContain("1.894");
   });
+
+  it("shows a separate unmeasured slope on G-442 without changing the G-441 control", () => {
+    const engine = new LintEngine(activeLintRules().filter((rule) => rule.id === "clash-slab-not-checked"));
+    engine.build(model);
+    expect(engine.check({ config: DEFAULT_LINT_CONFIG, level: "Level 1" })).toContainEqual(expect.objectContaining({
+      rule: "clash-slab-not-checked", severity: "warning", elementIds: ["slab-g442-slope"],
+    }));
+    expect(model.elements["vp-g442-sloped-slab-coverage"]).toMatchObject({ kind: "viewport", sheetId: "sheet-g442-sloped-slab-coverage" });
+    const svg = sceneToSvg(buildSheetSceneFor(model, "sheet-g442-sloped-slab-coverage", { projectName: "MutinyBIM Showcase" }));
+    expect(svg).toContain("SLOPED SLAB CHECK COVERAGE");
+    expect(svg).toMatch(/clash\s+and\s+clearance\s+not\s+checked/);
+  });
+
 });

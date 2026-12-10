@@ -490,6 +490,11 @@ function classSolidConvexesOutsideWall(parts: readonly ClassSolidPart[], w: Wall
   return out;
 }
 
+/** A slope direction and rise do not say at what XY point the saved offset applies. */
+export function hasUnresolvedSlabSlope(el: BimElement): boolean {
+  return el.kind === "slab" && el.placement?.kind === "area" && el.placement.slope !== undefined;
+}
+
 /** The element as a body, or null when it has no body the lint tests (annotations, documents, systems). */
 export function elementShape(elements: Elements, el: BimElement, levelElevationByName: (name: string) => number | null): ElementShape | null {
   switch (el.kind) {
@@ -658,7 +663,7 @@ export function elementShape(elements: Elements, el: BimElement, levelElevationB
     }
     case "slab": {
       const outline = el.outline;
-      if (outline.length < 3) return null;
+      if (outline.length < 3 || hasUnresolvedSlabSlope(el)) return null;
       const { floorMm, layer } = placedFloor(elements, el, levelElevationByName);
       const top = floorMm + flatSlabTopOffsetMm(el);
       const bottom = top - el.thickness;

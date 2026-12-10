@@ -50,3 +50,28 @@ export function showcaseFacetedClearanceSheet(): readonly Command[] {
     { type: "place_viewport", viewportId: "vp-g441-faceted-clearance", sheetId, viewId, center: { x: 216, y: 175 }, scale: 48, title: "none" },
   ];
 }
+
+/** G-442 shows where the clash engine reports no check, not an assumed flat measurement. */
+export function showcaseSlopedSlabCoverageSheet(): readonly Command[] {
+  const sheetId = "sheet-g442-sloped-slab-coverage";
+  const viewId = "view-g442-sloped-slab-coverage";
+  const outline = [pt(-12 * FT, -9 * FT), pt(-2 * FT, -9 * FT), pt(-2 * FT, -2 * FT), pt(-12 * FT, -2 * FT)];
+  return [
+    { type: "create_element", kind: "slab", elementId: "slab-g442-slope", levelId: "L1",
+      placement: { kind: "area", outline }, size: { thicknessMm: 150 } },
+    { type: "set_element_placement", elementId: "slab-g442-slope", placement: {
+      kind: "area", levelId: "L1", outline, offsetMm: 0, vertical: "top", slope: { directionDeg: 31, rise: 0.125 },
+    } },
+    { type: "create_view", viewId, name: "Sloped Slab Check Coverage", viewType: "floor_plan",
+      crop: { min: pt(-14 * FT, -11 * FT), max: pt(0, 0) }, props: { level: "Level 1", scale: 24, discipline: "structure" } },
+    { type: "create_sheet", sheetId, number: "G-442", name: "SLOPED SLAB CHECK COVERAGE", discipline: "general", group: "Coordination", sortOrder: 8442, titleBlock: "ansi_b_mutinybim" },
+    { type: "create_text_note", itemId: "note-g442-sloped-slab-coverage", ownerId: sheetId, at: pt(22, 18), width: 325, textSize: 3.2,
+      paragraphs: [
+        { runs: [{ text: "SLOPED SLAB CHECK COVERAGE", bold: true }] },
+        { runs: [{ text: "This sample slab stores slope direction and rise, but no point at which the saved height applies." }] },
+        { runs: [{ text: "The Coordination panel reports clash and clearance not checked. The plan symbol shows the footprint, not a measured height or a pass." }] },
+        { runs: [{ text: "For a measured clearance range on supported geometry, see G-441." }] },
+      ] },
+    { type: "place_viewport", viewportId: "vp-g442-sloped-slab-coverage", sheetId, viewId, center: pt(216, 175), scale: 24, title: "none" },
+  ];
+}

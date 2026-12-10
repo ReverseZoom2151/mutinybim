@@ -236,6 +236,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["wall", "floor", "slab", "wall base", "junctions", "surface binding", "coordination", "clearance", "offset"],
   },
   {
+    name: "sloped-slab-clearance",
+    title: "Native sloped slab check coverage",
+    builds: "Reports an explicit clash coverage warning on a sloped native slab with a hole, without inventing a vertical datum or returning a clearance distance.",
+    topics: ["clash", "slab", "slope", "hole", "coverage", "coordination"],
+  },
+  {
     name: "drawing-evidence",
     title: "Exact drawing and worksheet evidence",
     builds: "Two distinct readings pinned to a synthetic PDF page region and worksheet cell. A separate OCR draft remains in the Storybook review queue.",
