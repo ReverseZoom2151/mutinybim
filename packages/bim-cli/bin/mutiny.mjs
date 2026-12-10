@@ -5,7 +5,7 @@
 // sealed runner for other people's scripts.
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { access, link, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { access, link, lstat, mkdir, open, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 const repoRoot = fileURLToPath(new URL("../../..", import.meta.url));
@@ -42,22 +42,62 @@ if (!cli) await finish();
 const packs = await import("@permitzip/bim-mcp-packs/local").catch(() => null);
 const packsFor = packs?.localToolPacks ? (host, dir) => [packs.localToolPacks(host, dir)] : undefined;
 
+async function writeAccess(file) {
+  try {
+    await access(file, constants.W_OK);
+    // Windows success is not a reliable filesystem or ACL observation.
+    return process.platform === "win32" ? "unknown" : "permitted";
+  } catch (error) {
+    if (error?.code === "EROFS") return "read_only";
+    if (error?.code === "EACCES" || error?.code === "EPERM") return "denied";
+    return "unknown";
+  }
+}
+
+function sameFileState(a, b) {
+  return a.dev === b.dev && a.ino === b.ino && a.size === b.size && a.mtimeMs === b.mtimeMs && a.ctimeMs === b.ctimeMs;
+}
+
+/** Read the first 24 on-disk header bytes only. No SQLite library, sidecars, or open-existing-store constructor. */
+async function inspectSqliteFileHeader(file, limit) {
+  if (limit !== 24) return { kind: "unavailable" };
+  let handle;
+  try {
+    const named = path.resolve(file);
+    const before = await lstat(named);
+    if (!before.isFile()) return { kind: "not_regular" };
+    const flags = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
+    handle = await open(named, flags);
+    const opened = await handle.stat();
+    if (!opened.isFile() || !sameFileState(before, opened)) return { kind: "changed" };
+    const header = new Uint8Array(limit);
+    let at = 0;
+    while (at < limit) {
+      const { bytesRead } = await handle.read(header, at, limit - at, at);
+      if (bytesRead === 0) break;
+      at += bytesRead;
+    }
+    const permission = await writeAccess(named);
+    const after = await lstat(named);
+    if (!after.isFile() || !sameFileState(opened, after)) return { kind: "changed" };
+    return { kind: "available", header: header.subarray(0, at), size: opened.size, writeAccess: permission };
+  } catch (error) {
+    if (error?.code === "ENOENT") return { kind: handle ? "changed" : "missing" };
+    if (error?.code === "EISDIR" || error?.code === "ELOOP") return { kind: "not_regular" };
+    if (error?.code === "EACCES" || error?.code === "EPERM") return { kind: "denied" };
+    return { kind: "unavailable" };
+  } finally {
+    await handle?.close();
+  }
+}
+
 const io = {
   repoRoot,
   packsFor,
   readFile: async (file) => new Uint8Array(await readFile(file)),
   // A non-writing permission hint, never a promise that a save will succeed.
-  folderAccess: async (file) => {
-    try {
-      await access(path.dirname(path.resolve(file)), constants.W_OK);
-      // A successful access check on Windows cannot verify the directory ACL.
-      return process.platform === "win32" ? "unknown" : "permitted";
-    } catch (error) {
-      if (error?.code === "EROFS") return "read_only";
-      if (error?.code === "EACCES" || error?.code === "EPERM") return "denied";
-      return "unknown";
-    }
-  },
+  folderAccess: (file) => writeAccess(path.dirname(path.resolve(file))),
+  probeSqliteFile: inspectSqliteFileHeader,
   readFileIfExists: async (file) => {
     try {
       return new Uint8Array(await readFile(file));
