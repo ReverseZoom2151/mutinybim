@@ -532,6 +532,10 @@ describe("createShowcaseDemoModel", () => {
         const plainSvg = svg.replace(/\u00a0/g, " ");
         expect(plainSvg).toContain("Section drawing: candidate");
         expect(plainSvg).toContain("Supplier reactions: missing");
+        expect(plainSvg).toContain("no owner assigned");
+        expect(plainSvg).toContain("evidence supplied 1, absent 1");
+        expect(plainSvg).toContain("Supplement revisions: 02 (1), 03 (1).");
+        expect(plainSvg).toContain("Supplied metadata only.");
         expect(plainSvg).toContain("Unseen instructions were not reviewed.");
       }
       if (sh.number === "G-700") {
