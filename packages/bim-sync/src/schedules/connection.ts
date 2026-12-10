@@ -38,6 +38,8 @@ export interface CellEdit extends CellRef {
 export interface CellEditBatch {
   readonly source: "type" | "paste" | "fill_down" | "clear";
   readonly edits: readonly CellEdit[];
+  /** Echoed only after a person confirms the native preview. */
+  readonly reviewToken?: string;
 }
 
 export interface TypeScopeImpact {
@@ -56,6 +58,8 @@ export interface GroupedRowImpact {
 export type CellRefusal = CellRef & { readonly reason: string };
 
 export interface EditPreview {
+  /** Pins the exact native grouped/type scope. This is not permission or an approval signature. */
+  readonly reviewToken?: string;
   readonly typeScope: readonly TypeScopeImpact[];
   readonly groupedRows?: readonly GroupedRowImpact[];
   readonly refusals: readonly CellRefusal[];
@@ -99,6 +103,7 @@ export interface ScheduleConnection {
 export interface CellCommandPlanner {
   plan(rows: RowSet, batch: CellEditBatch): {
     readonly command: Command | null;
+    readonly reviewToken?: string;
     readonly typeScope: readonly TypeScopeImpact[];
     readonly groupedRows?: readonly GroupedRowImpact[];
     readonly refusals: readonly CellRefusal[];
@@ -286,6 +291,7 @@ export class SyncScheduleConnection implements ScheduleConnection {
     const plan = planner.plan(sub.rows, batch);
     return {
       typeScope: plan.typeScope,
+      ...(plan.reviewToken ? { reviewToken: plan.reviewToken } : {}),
       ...(plan.groupedRows && plan.groupedRows.length > 0 ? { groupedRows: plan.groupedRows } : {}),
       refusals: plan.refusals,
     };
@@ -298,6 +304,10 @@ export class SyncScheduleConnection implements ScheduleConnection {
     if (viewId) await this.waitForHolds(batch.edits.map((e) => ({ viewId, rowKey: e.rowKey, columnId: e.columnId })));
     if (!sub.rows) return { ok: false, message: "The schedule hasn't loaded yet. Try again in a moment." };
     const plan = planner.plan(sub.rows, batch);
+    // Holds, remote edits, or unsaved local edits can change which instances the same cell targets.
+    if (batch.reviewToken !== plan.reviewToken) {
+      return { ok: false, message: "The schedule or the reviewed scope changed. Review the current edit again; nothing was saved." };
+    }
     if (!plan.command) {
       const reasons = [...new Set(plan.refusals.map((r) => r.reason))];
       return { ok: false, message: reasons.length > 0 ? `Nothing was changed: ${reasons.join(" ")}` : "Nothing was changed." };

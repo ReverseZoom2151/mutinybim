@@ -1,4 +1,4 @@
-import { commandSchema, type Command, type ModelState, type ScheduleDefinitionV2 } from '@permitzip/bim-kernel'
+import { canonicalBytes, commandSchema, payloadDigest, type Command, type ModelState, type ScheduleDefinitionV2 } from '@permitzip/bim-kernel'
 import { ScheduleDefinitionError, type RowSet, type ScheduleSession } from '@permitzip/bim-kernel/schedules'
 import { activePackSet, withModelPacks, type PackSet } from '@permitzip/bim-kernel/packs'
 import { viewScheduleDefinition } from '../../contracts/bim/schedules/view-definition'
@@ -39,10 +39,12 @@ function mergeParameterWrites(commands: readonly Command[]): Command[] {
  * One command for the whole batch: itself when there is one, otherwise the
  * kernel's model-edit batch when this kernel has one. Null with no batch.
  */
-export function combineCommands(commands: readonly Command[], label: string): Command | null {
+export function combineCommands(commands: readonly Command[], label: string, reviewedRevision?: number): Command | null {
   const merged = mergeParameterWrites(commands)
-  if (merged.length === 1) return merged[0] ?? null
-  const batch = commandSchema.safeParse({ type: 'batch_edits', label, commands: merged })
+  if (merged.length === 1 && reviewedRevision === undefined) return merged[0] ?? null
+  const batch = commandSchema.safeParse({ type: 'batch_edits', label, commands: merged,
+    ...(reviewedRevision === undefined ? {} : { expectedHeadRevision: reviewedRevision, expectedRevision: reviewedRevision }),
+  })
   return batch.success ? batch.data : null
 }
 
@@ -93,7 +95,7 @@ export class KernelCellPlanner implements CellCommandPlanner {
     }
   }
 
-  plan(rows: RowSet, batch: CellEditBatch): { readonly command: Command | null; readonly typeScope: readonly TypeScopeImpact[]; readonly groupedRows?: readonly GroupedRowImpact[]; readonly refusals: readonly CellRefusal[] } {
+  plan(rows: RowSet, batch: CellEditBatch): ReturnType<CellCommandPlanner['plan']> {
     const model = this.options.model()
     if (!model) return { command: null, typeScope: [], refusals: batch.edits.map((e) => refusal(e, "The model hasn't loaded yet. Try again in a moment.")) }
     return withModelPacks(model.modelId, () => this.planInModel(model, rows, batch))
@@ -103,6 +105,7 @@ export class KernelCellPlanner implements CellCommandPlanner {
     const session = this.session(model, rows)
     if (typeof session === 'string') return { command: null, typeScope: [], refusals: batch.edits.map((e) => refusal(e, session)) }
     const commands: Command[] = []
+    const affected = new Set<string>()
     const refusals: CellRefusal[] = []
     const typeScope: TypeScopeImpact[] = []
     const groupedRows: GroupedRowImpact[] = []
@@ -117,6 +120,7 @@ export class KernelCellPlanner implements CellCommandPlanner {
         continue
       }
       commands.push(...plan.commands)
+      for (const id of plan.affectedElementIds) affected.add(id)
       const heading = rows.columns.find((c) => c.id === edit.columnId)?.heading ?? edit.columnId
       if (plan.scope === 'type' && plan.confirm) {
         typeScope.push({ typeLabel: typeLabels(model, plan.affectedElementIds), instanceCount: plan.affectedElementIds.length, columnHeading: heading })
@@ -126,9 +130,16 @@ export class KernelCellPlanner implements CellCommandPlanner {
     }
     if (commands.length === 0) return { command: null, typeScope, ...(groupedRows.length > 0 ? { groupedRows } : {}), refusals }
     const label = batch.edits.length === 1 ? 'Schedule cell edit' : `Schedule edit (${batch.edits.length} cells)`
-    const command = combineCommands(commands, label)
+    const needsReview = typeScope.length > 0 || groupedRows.length > 0
+    const command = combineCommands(commands, label, needsReview ? model.revision : undefined)
     if (!command) return { command: null, typeScope, ...(groupedRows.length > 0 ? { groupedRows } : {}), refusals: [...refusals, ...batch.edits.filter((e) => !refusals.some((r) => r.rowKey === e.rowKey && r.columnId === e.columnId)).map((e) => refusal(e, SEVERAL_COMMANDS_NOT_YET))] }
-    return { command, typeScope, ...(groupedRows.length > 0 ? { groupedRows } : {}), refusals }
+    // A type-scope command may name the same representative while its instance list changes.
+    // Pin exact IDs, not just the impact count or the command's representative.
+    const reviewToken = needsReview ? payloadDigest(canonicalBytes({
+      modelId: model.modelId, revision: model.revision, viewId: rows.viewId, command,
+      affected: [...affected].sort(), typeScope, groupedRows, refusals,
+    })) : undefined
+    return { command, typeScope, ...(groupedRows.length > 0 ? { groupedRows } : {}), refusals, ...(reviewToken ? { reviewToken } : {}) }
   }
 
   explain(rows: RowSet, cell: CellRef): string | null {
