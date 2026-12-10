@@ -135,7 +135,10 @@ export function sizeHeight(size: RunSize): number {
  * On a flat-sided horizontal trunk (`rect` / `oval`):
  * - a side takeoff sits on the vertical side wall, so the branch's vertical
  *   height (or diameter) must fit within the trunk's height (its width runs
- *   along the trunk's length rather than across its face);
+ *   along the trunk's length rather than across its face). The trunk's plan
+ *   width is how deep the duct runs behind that wall, not the size of the hole,
+ *   so it doesn't limit the branch: a 200 mm round tap fits the 450 mm tall
+ *   side of a 150 mm wide flat duct;
  * - a `"top"` or `"bottom"` takeoff sits on the horizontal face, so the
  *   branch's width (or diameter) must fit within the trunk's width.
  * On symmetric trunks, every face is bounded by the trunk's cross-section.
@@ -150,10 +153,7 @@ export function branchFitsTrunk(
   if (flatSidedTrunk && face !== "top" && face !== "bottom") {
     const trunkSpanMm = trunk.height;
     const branchSpanMm = sizeHeight(branch);
-    const ok =
-      branch.shape === "rect" || branch.shape === "oval" || mayEqual
-        ? branchSpanMm <= trunkSpanMm + 0.5
-        : branchSpanMm <= trunkSpanMm + 0.5 && branchSpanMm < sizeWidth(trunk) - 0.5;
+    const ok = branchSpanMm <= trunkSpanMm + 0.5;
     return { ok, axis: "height", trunkSpanMm };
   }
   const trunkSpanMm = sizeWidth(trunk);
@@ -175,12 +175,7 @@ export function branchFitMessage(
 ): string | null {
   const fit = branchFitsTrunk(branch, trunk, face, mayEqual);
   if (fit.ok) return null;
-  if (fit.axis === "height") {
-    if (sizeWidth(branch) >= sizeWidth(trunk) - 0.5 && !mayEqual) {
-      return `a ${sizeLabel(branch)} branch is taller than and as wide as ${possessive} ${sizeLabel(trunk)} trunk`;
-    }
-    return `a ${sizeLabel(branch)} branch is taller than the side of ${possessive} ${sizeLabel(trunk)} trunk`;
-  }
+  if (fit.axis === "height") return `a ${sizeLabel(branch)} branch is taller than the side of ${possessive} ${sizeLabel(trunk)} trunk`;
   return `a ${sizeLabel(branch)} branch is ${mayEqual ? "larger than" : "as wide as"} ${possessive} ${sizeLabel(trunk)} trunk`;
 }
 

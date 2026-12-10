@@ -926,9 +926,10 @@ function narrowedBranch(size: RunSize, trunk: RunSize, face: string | undefined,
   const fit = branchFitsTrunk(size, trunk, face, mayEqual);
   const flatSidedTrunk = trunk.shape === "rect" || trunk.shape === "oval";
   const allowEqual = mayEqual || (flatSidedTrunk && (size.shape === "rect" || size.shape === "oval"));
+  // A side tap is limited by the height of the wall it is cut into, not by how wide the duct is in plan.
   const cap =
-    fit.axis === "height" && size.shape === "round" && flatSidedTrunk && !mayEqual
-      ? Math.min(fit.trunkSpanMm + 0.5, sizeWidthOf(trunk) - 0.6)
+    fit.axis === "height" && flatSidedTrunk
+      ? fit.trunkSpanMm + 0.5
       : allowEqual
         ? fit.trunkSpanMm + 0.5
         : fit.trunkSpanMm - 0.6;
