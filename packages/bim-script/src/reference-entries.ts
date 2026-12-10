@@ -2861,10 +2861,24 @@ export default defineScript({
   },
   {
     name: "drafting.dimension",
-    summary: "Draws a CAD detail dimension (two-point `from`/`to` or continuous chain `points`) with typed paper offset, prefix, suffix, text override, and style.",
-    signature: "dimension(ctx: ScriptContext, spec: { view: string; from?: PlanPoint; to?: PlanPoint; points?: readonly PlanPoint[]; offset?: Measure; kind?: \"linear\" | \"aligned\"; prefix?: string; suffix?: string; textOverride?: string; refs?: unknown; style?: unknown; id?: string }): string",
+    summary: "Draws a CAD dimension (two-point `from`/`to`, continuous chain `points`, or angular with a vertex and two ray points) with typed paper offset, prefix, suffix, text override, and style.",
+    signature: "dimension(ctx: ScriptContext, spec: { view: string; from?: PlanPoint; to?: PlanPoint; points?: readonly PlanPoint[]; offset?: Measure; kind?: \"linear\" | \"aligned\" | \"angular\"; prefix?: string; suffix?: string; textOverride?: string; refs?: unknown; style?: unknown; id?: string }): string",
     example: layout(`    const detail = drafting.view(ctx, { name: "Clearance Detail", scale: 16 });\n    drafting.rect(ctx, { view: detail, at: { x: units.in(0), y: units.in(0) }, width: units.in(48), height: units.in(14), lineStyle: "wide" });\n    drafting.dimension(ctx, { view: detail, from: { x: units.in(0), y: units.in(0) }, to: { x: units.in(0), y: units.in(14) }, offset: units.in(0.4), suffix: " MIN." });`),
     topics: ["dimension", "detail dimension", "chain dimension", "clearance dimension", "linear dimension"],
+  },
+  {
+    name: "drafting.savePlanDimension",
+    summary: "Seal a saved floor-plan drawing item's exact native grid or straight-run anchors, owner view, plan datum and saved revision. Read all levels, the existing dimension and owner view, and each referenced host. Supports two-point aligned/linear and three-point angular annotations. Does not use unresolved paper points or a staged model.",
+    signature: "savePlanDimension(ctx: ScriptContext, dimensionId: string): { kind: 'saved'; receipt: string } | { kind: 'unavailable'; reason: string }",
+    example: KIT_EXAMPLE_SOURCES["saved-run-end-measurement"]!,
+    topics: ["dimension", "plan", "anchor", "evidence"],
+  },
+  {
+    name: "drafting.reopenPlanDimension",
+    summary: "Reopen exact plan-dimension evidence against the same saved read, distinguish the length or angle from formatted or overridden text, and report a separate 3D measurement for two straight run-end anchors. Changed, missing, stale and invalid evidence is withheld.",
+    signature: "reopenPlanDimension(ctx: ScriptContext, evidence: string): SavedPlanDimensionRead",
+    example: KIT_EXAMPLE_SOURCES["saved-run-end-measurement"]!,
+    topics: ["dimension", "plan", "parse", "evidence"],
   },
   {
     name: "drafting.modify",

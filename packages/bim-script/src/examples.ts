@@ -239,7 +239,7 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     name: "saved-run-end-measurement",
     title: "Save and reopen two native run ends",
     fixture: "showcase",
-    builds: "Produces a local receipt for the exact saved revision, then reopens it and recomputes 3D centreline distance and angle.",
+    builds: "Seals and reopens the two exact saved Showcase duct ends. Optionally add two native M-101 dimensions and, after approval, reopen the saved plan length and angle independently from the authored drawing label.",
     topics: ["routing", "3D measurement", "centerline", "saved revision", "evidence"],
   },
   {
