@@ -183,19 +183,28 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
     // Name alone cannot identify the floor when a source has repeated names
     // at distinct elevations, such as Ground in two buildings on a hillside.
     const distinctDatums = datum !== undefined && datum.top - datum.bottom > LEVEL_MATCH_MM;
+    const distance = (level: Level) => Math.abs(level.elevationMm - storey.elevationMm);
+    const atHeight = (level: Level): boolean => {
+      if (distance(level) > LEVEL_MATCH_MM) return false;
+      if (!distinctDatums) return true;
+      const assigned = datum.assigned.get(level.id);
+      const exact = level.source ? bySourceId.get(level.source.storeyId) : undefined;
+      // Tolerance windows around two distinct datums can overlap. Don't
+      // use one level twice in that overlap, nor take a later exact match.
+      return (assigned === undefined || storey.elevationMm - assigned <= LEVEL_MATCH_MM) &&
+        (!exact || levelName(exact.name) !== key || Math.abs(storey.elevationMm - exact.elevationMm) <= LEVEL_MATCH_MM);
+    };
+    const matchByHeight = () => distinctDatums
+      ? levels.filter(atHeight).sort((a, b) =>
+          distance(a) - distance(b) ||
+          Number(levelName(b.name) === key) - Number(levelName(a.name) === key) ||
+          (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+        )[0]
+      : levels.find(atHeight);
     const match =
       levels.find((l) => l.source?.storeyId === storey.sourceId) ??
       (distinctDatums ? undefined : levels.find((l) => levelName(l.name) === key)) ??
-      levels.find((l) => {
-        if (Math.abs(l.elevationMm - storey.elevationMm) > LEVEL_MATCH_MM) return false;
-        if (!distinctDatums) return true;
-        const assigned = datum.assigned.get(l.id);
-        const exact = l.source ? bySourceId.get(l.source.storeyId) : undefined;
-        // Tolerance windows around two distinct datums can overlap. Don't
-        // use one level twice in that overlap, nor take a later exact match.
-        return (assigned === undefined || storey.elevationMm - assigned <= LEVEL_MATCH_MM) &&
-          (!exact || levelName(exact.name) !== key || Math.abs(storey.elevationMm - exact.elevationMm) <= LEVEL_MATCH_MM);
-      });
+      matchByHeight();
     if (match) {
       storeyLevel.set(storey.sourceId, match);
       if (datum && !datum.assigned.has(match.id)) datum.assigned.set(match.id, storey.elevationMm);

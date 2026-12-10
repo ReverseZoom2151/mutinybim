@@ -29,6 +29,8 @@ function foreignCampus(worksElevationMm = 7000) {
   const b = pipe("Works", "Works editable", 0);
   const c = pipe("Plant", "Plant editable", 0);
   const missing = pipe("Works", "Works no material", 1200);
+  t.product("Works", "IFCSANITARYTERMINAL", "Works basin", [500, 3000, 900],
+    t.body([t.extrude(t.rect(480, 430), 200)]), ".WASHHANDBASIN.", { tag: "WORKS-LAV-1" });
   const accessory = t.product("Works", "IFCPIPEFITTING", "Works unfamiliar item", [0, 2500, 500],
     t.body([t.extrude(t.circle(35), 100)]), ".USERDEFINED.", { objectType: "Synthetic one-off fitting" });
   t.assign(t.system("Domestic Water", "DOMESTICCOLDWATER"), [a]);
@@ -73,6 +75,9 @@ it("lands foreign plumbing on the exact floors when storey and system names repe
   expect(b.start).toEqual({ x: 18100, y: 0, z: 500 });
   expect(plant).toMatchObject({ kind: "level", elevationMm: 13000, source: { storeyId: source.storeys[2]?.sourceId } });
   expect(c.start).toEqual({ x: 42100, y: 0, z: 500 });
+  expect(native("Works basin")).toMatchObject({
+    kind: "part", levelId: b.levelId, position: { x: 18500, y: 3000 }, offsetMm: 900,
+  });
   expect(a.size).toEqual(b.size);
   expect(c.size).toEqual(b.size);
   expect(new Set([a.systemId, b.systemId, c.systemId]).size).toBe(3);
@@ -143,4 +148,27 @@ it("does not collapse repeated names through overlapping elevation tolerances", 
   if (upper?.kind !== "run_segment") throw new Error("Missing upper pipe.");
   expect(byId.get(upper.levelId)).toMatchObject({ elevationMm: 75 });
   expect(upper.start.z).toBe(500);
+  expect(plan.report.notes).toContainEqual(expect.stringContaining('Level "Ground"'));
+});
+
+
+it("chooses the nearest available datum, rather than the first level within tolerance", () => {
+  const { plan, row } = planned(foreignCampus(), hostModel([
+    { id: "host-ground", name: "Ground", elevationMm: 0 },
+    { id: "near-works", name: "Nearby raised datum", elevationMm: 7017 },
+    { id: "exact-works", name: "Works floor", elevationMm: 7000 },
+  ]));
+  const b = row("Works editable");
+  if (b?.outcome !== "converted") throw new Error("Missing Works pipe.");
+  expect(plan.records.find((r) => r.id === b.elementId)).toMatchObject({ levelId: "exact-works", start: { x: 18100, z: 500 } });
+  expect(plan.report.notes).not.toContainEqual(expect.stringContaining("Nearby raised datum"));
+});
+
+it("still shares a host datum when repeated storeys are at the same physical height", () => {
+  const { plan, row } = planned(foreignCampus(0));
+  const a = row("Annex editable");
+  const b = row("Works editable");
+  if (a?.outcome !== "converted" || b?.outcome !== "converted") throw new Error("Missing candidate pipes.");
+  expect(plan.records.find((r) => r.id === a.elementId)).toMatchObject({ levelId: "host-ground", start: { x: 100, z: 500 } });
+  expect(plan.records.find((r) => r.id === b.elementId)).toMatchObject({ levelId: "host-ground", start: { x: 18100, z: 500 } });
 });
