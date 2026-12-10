@@ -108,7 +108,8 @@ export function scriptAddOnReads(): readonly ScriptReadEntry[] {
 export function scriptAddOnReadTopic(name: string) {
   const key = name.trim().toLowerCase();
   const read = scriptAddOnReads().find((r) => r.name.toLowerCase() === key);
-  const example = read && read.name === `${read.addOn}.showcase_commands` ? OPT_IN_EXAMPLE_SOURCES["showcase"] : undefined;
+  const example = read?.name === "openings.keying_schedule" ? OPT_IN_EXAMPLE_SOURCES["openings-keying-schedule"]
+    : read && read.name === `${read.addOn}.showcase_commands` ? OPT_IN_EXAMPLE_SOURCES["showcase"] : undefined;
   return read && example ? { ...read, example } : read;
 }
 

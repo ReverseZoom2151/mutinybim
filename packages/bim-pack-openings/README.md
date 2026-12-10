@@ -79,6 +79,7 @@ lost states held text that no gate read as a hold, so no rule's `version` moves.
   that set's keyset. A door whose set records no keyset, names no set, or names a set that isn't saved gets a note in
   brackets instead. The Showcase sheet OP-101 shows it under the door hardware schedule.
 - The new read `openings.keying_schedule` (and entry point `openings.keyingSchedule`) returns the same rows.
+- These are coordination labels visible to anyone allowed to read the model, not confidential keying records. Do not enter actual combinations, key cuts, or master-key instructions. Use `bim_script_reference` with topic `openings.keying_schedule` for the worked read-only script.
 - No rule decides differently, so no rule's `version` moves. Keying is a label only: no key system, keyway, master
   level or per-door keyset is kept, and nothing checks that a keyed function has a cylinder.
 
