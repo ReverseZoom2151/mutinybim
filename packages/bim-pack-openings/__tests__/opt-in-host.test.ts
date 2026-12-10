@@ -50,7 +50,7 @@ function showcase(modelId: string, packs: readonly { id: string; version: string
   return { ...plain, revision: 0 as ModelState["revision"], settings: { ...plain.settings, packs: [...packs] } };
 }
 
-type RunBody = { status?: string; code?: string; message?: string; report?: { label: string; value: unknown }[] };
+type RunBody = { status?: string; code?: string; message?: string; apply_with?: { args: Record<string, unknown> }; report?: { label: string; value: unknown }[] };
 type Tool = { content: { text: string }[] };
 
 function connect(client: Client): CliTransportOverrides {
@@ -111,6 +111,7 @@ describe("a tool server that lists bim-pack-openings", () => {
     await models.seed(level("pinned", [PIN]));
     await models.seed(level("unpinned", []));
     await models.seed(showcase("showcase-pinned", [PIN]));
+    await models.seed(createShowcaseDemoModel("showcase-hardware", { optIn: [addOnPack] }));
   }, 120_000);
 
   afterAll(async () => {
@@ -145,6 +146,28 @@ describe("a tool server that lists bim-pack-openings", () => {
     const body = await run("unpinned");
     expect(body).toMatchObject({ code: "script_error" });
     expect(body.message).toContain('No add-on read "openings.read_part" on this model. ctx.reads() lists them.');
+  }, 120_000);
+
+  it("refuses a contradictory set and saves a compatible one through the pinned Showcase MCP session", async () => {
+    const model_id = "showcase-hardware";
+    const source = OPT_IN_EXAMPLE_SOURCES["openings-hardware-contradiction"] ?? "";
+    expect(source).toContain("save_catalog_entry");
+    const plain = { model_id, script: { source } };
+    const call = async (name: string, args: Record<string, unknown>): Promise<RunBody> =>
+      JSON.parse(((await client.callTool({ name, arguments: args })) as Tool).content[0]?.text ?? "{}");
+    const before = await models.head(model_id);
+    const denied = await call("bim_run_script", { ...plain, values: { contradictory: true } });
+    expect(denied).toMatchObject({ status: "stopped", message: expect.stringMatching(/one push.*needs a key/) });
+    expect(denied.apply_with).toBeUndefined();
+    expect(await models.head(model_id)).toBe(before);
+    const preview = await call("bim_run_script", plain);
+    expect(preview).toMatchObject({ status: "previewed", apply_with: { args: expect.any(Object) } });
+    expect(await models.head(model_id)).toBe(before);
+    expect(await call("bim_apply_output", preview.apply_with!.args)).toMatchObject({ status: "saved" });
+    const after = await models.head(model_id);
+    expect(after?.revision).toBe((before?.revision ?? -1) + 1);
+    expect(after?.elements["op-door-1"]).toMatchObject({ values: { "openings.hardware_set": "op-hw-push-demo" } });
+    expect(Object.values(after?.elements ?? {}).find((element) => element.kind === "sheet" && element.number === "OP-101")).toBeDefined();
   }, 120_000);
 
   it("the reference's Showcase example proposes the Openings sheet on a pinned Showcase", async () => {

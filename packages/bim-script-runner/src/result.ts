@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { withModelStatePacks, type ModelPackState } from "@permitzip/bim-kernel/packs";
 import { ScriptOutputError, parseScriptOutput, scriptRefusalSchema, type ScriptRunResult } from "@permitzip/bim-script";
 import { scriptManifestSchema } from "@permitzip/bim-library";
 
@@ -18,11 +19,13 @@ export const RUNNER_RESULT_SCHEMA = z.union([
 export type RunnerResultLine = z.infer<typeof RUNNER_RESULT_SCHEMA>;
 
 /** A checked runner line as the kit's run result: the output re-parsed, the manifest kept only when it is one. */
-export function toScriptRunResult(line: RunnerResultLine, ms: () => number): ScriptRunResult {
+export function toScriptRunResult(line: RunnerResultLine, ms: () => number, input: ModelPackState): ScriptRunResult {
   if (!line.ok) return line;
   const manifest = scriptManifestSchema.safeParse(line.manifest);
   try {
-    return { ok: true, output: parseScriptOutput(line.output), bytes: line.bytes, ms: line.ms, ...(manifest.success ? { manifest: manifest.data } : {}) };
+    // Validate against the host-supplied input model. The child cannot opt itself into any other schema.
+    const output = withModelStatePacks(input, () => parseScriptOutput(line.output));
+    return { ok: true, output, bytes: line.bytes, ms: line.ms, ...(manifest.success ? { manifest: manifest.data } : {}) };
   } catch (err) {
     if (err instanceof ScriptOutputError) return { ok: false, code: "script_error", message: err.message, ms: ms() };
     throw err;

@@ -295,6 +295,11 @@ set the lock to `none` or `one_operation`, or to pick another latching. A set st
 and `openings.egress_lock_key` still flags the exit doors that name it. Other contradictions (a hold-open with no
 closer, an electrified lock with no power) are not checked when a set is saved yet.
 
+The [OP-101 script example](../bim-script/examples/opt-in/openings-hardware-contradiction.ts)
+uses the existing catalog edit on the pinned Showcase. Set **Try the contradictory form** to see a refusal without a
+saved set or changed door. With the default compatible form, check, preview and apply the example to see the new
+set on OP-1. This checks internal consistency of the declared fields, not whether the opening complies with a code.
+
 - `openings.egress_lock_operation` (error): flags an exit door whose lock, once locked, takes more than one operation
   to exit.
 - `openings.egress_lock_key` (error): flags an exit door whose lock, once locked, needs a key, a tool or special
