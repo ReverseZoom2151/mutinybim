@@ -1,5 +1,5 @@
 import { act, renderHook, waitFor } from '@testing-library/react'
-import { useAgentProposalQueue, type QueuedAgentProposal } from '../src/editor/proposals/AgentProposalQueue'
+import { useAgentProposalQueue, type QueuedAgentProposal } from '../src/editor/proposals/use-agent-proposal-queue'
 
 // B24: opening another model must not leave the last model's proposals on
 // screen, and a reply that arrives late for the old model must be dropped.
