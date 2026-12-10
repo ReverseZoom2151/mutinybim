@@ -381,6 +381,15 @@ export const DEFAULT_INFILTRATION_ACH = 0.35; // ASHRAE 183 / 90.1 commercial pe
 
 export type LoadAssumptionSource = "authored" | "space_use" | "load_point" | "ashrae_default";
 
+export interface SpaceSetpointInput {
+  /** Exact supported fields in priority order, including absent fields. */
+  readonly supportedFields: readonly string[];
+  /** Present candidate fields rejected because they are not finite numbers. */
+  readonly unusableFields: readonly string[];
+  /** Selected native field, with the same two-decimal normalization as sizing. */
+  readonly selected?: { readonly field: string; readonly valueC: number };
+}
+
 export interface ResolvedSpaceInternalLoads {
   readonly occupants: number;
   readonly lightingW: number;
@@ -398,6 +407,7 @@ export interface ResolvedSpaceInternalLoads {
   readonly coolingSetpointC?: number;
   /** Optional per-space heating setpoint override (°C). */
   readonly heatingSetpointC?: number;
+  readonly setpointInputs: { readonly heating: SpaceSetpointInput; readonly cooling: SpaceSetpointInput };
   readonly sources: {
     readonly occupants: LoadAssumptionSource;
     readonly lighting: LoadAssumptionSource;
@@ -424,6 +434,17 @@ function firstFiniteNumber(vals: Readonly<Record<string, unknown>> | undefined, 
     if (typeof v === "number" && Number.isFinite(v)) return v;
   }
   return undefined;
+}
+
+function resolveSetpointInput(vals: Readonly<Record<string, unknown>> | undefined, ...supportedFields: string[]): SpaceSetpointInput {
+  const unusableFields: string[] = [];
+  let selected: SpaceSetpointInput["selected"];
+  for (const field of supportedFields) {
+    const value = vals?.[field];
+    if (typeof value === "number" && Number.isFinite(value)) selected ??= { field, valueC: roundN(value, 2) };
+    else if (vals && Object.hasOwn(vals, field)) unusableFields.push(field);
+  }
+  return { supportedFields, unusableFields, ...(selected ? { selected } : {}) };
 }
 
 /**
@@ -474,9 +495,6 @@ export function resolveSpaceInternalLoads(
   let infiltrationAch: number | null = null;
   let infiltrationSource: LoadAssumptionSource = "ashrae_default";
 
-  let coolingSetpointC: number | undefined;
-  let heatingSetpointC: number | undefined;
-
   // 2. Authored space values (canonical `mechanical.*` first, legacy `thermal.*` / bare fallback)
   const vals = space.values as Readonly<Record<string, unknown>> | undefined;
   const authoredLpd = firstFiniteNumber(vals, [
@@ -509,17 +527,10 @@ export function resolveSpaceInternalLoads(
     infiltrationSource = "authored";
   }
 
-  const authoredClg = firstFiniteNumber(vals, [
-    SPACE_THERMAL_PARAM.coolingSetpointC,
-    "thermal.cooling_setpoint_c",
-  ]);
-  if (authoredClg !== undefined) coolingSetpointC = roundN(authoredClg, 2);
-
-  const authoredHtg = firstFiniteNumber(vals, [
-    SPACE_THERMAL_PARAM.heatingSetpointC,
-    "thermal.heating_setpoint_c",
-  ]);
-  if (authoredHtg !== undefined) heatingSetpointC = roundN(authoredHtg, 2);
+  const cooling = resolveSetpointInput(vals, SPACE_THERMAL_PARAM.coolingSetpointC, "thermal.cooling_setpoint_c");
+  const heating = resolveSetpointInput(vals, SPACE_THERMAL_PARAM.heatingSetpointC, "thermal.heating_setpoint_c");
+  const coolingSetpointC = cooling.selected?.valueC;
+  const heatingSetpointC = heating.selected?.valueC;
 
   // 3. Space-use OA rates (IMC / ASHRAE 62.1) & thermal LPD / plug-load rates (ASHRAE 90.1 / COMNET)
   if (space.use?.rates) {
@@ -619,6 +630,7 @@ export function resolveSpaceInternalLoads(
     infiltrationAch: roundN(finalInfiltrationAch, 3),
     ...(coolingSetpointC !== undefined ? { coolingSetpointC } : {}),
     ...(heatingSetpointC !== undefined ? { heatingSetpointC } : {}),
+    setpointInputs: { heating, cooling },
     sources: {
       occupants: occupantSource,
       lighting: lightingSource,
