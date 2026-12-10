@@ -1130,6 +1130,13 @@ export default defineScript({
     topics: ["wall", "move", "join", "disjoin", "architecture"],
   },
   {
+    name: "building.storeyWallFacePartCopy",
+    summary: "Review one isolated, type-default native wall-face part on a selected wall on another storey. Use exact source, host and new IDs, a target station and a face. Read the complete saved model. Omit the digest for review. Supply that exact digest in a follow-up to stage for normal approval. No connections, group membership, marks, private data or other edits are copied.",
+    signature: "storeyWallFacePartCopy(ctx: ScriptContext, spec: StoreyWallFacePartCopySpec): StoreyWallFacePartCopyReview",
+    example: layout(`    ctx.report("Mounted part remap", building.storeyWallFacePartCopy(ctx, { sourcePartId: "review-receptacle", sourceWallId: "lower-wall", targetWallId: "upper-wall", copyId: "upper-receptacle", targetStation: units.mm(900), targetSide: -1 }));`, '{ all: true }'),
+    topics: ["storey", "wall", "wall face", "part", "copy", "remap", "approval"],
+  },
+  {
     name: "building.compareWallAlternatives",
     summary: "Read-only comparison of selected wall centreline lengths after two proposed native edits (move_line_end, move_wall, create_elements or delete_elements). Call before staging edits. Each proposal must name the exact model ID and saved input revision used to prepare it. Requires a complete input snapshot (up to 4096 records) and 1 to 16 selected wall IDs. Totals are for the selected IDs only, not the whole design. An absent ID is different from an unsupported record. A native refusal or a stale pin is not a measured outcome. No ID matching by position, no cost estimate, and neither edit is staged or applied. Include all model records in your script's existing reads; the helper makes no other reads.",
     signature: "compareWallAlternatives(ctx: ScriptContext, spec: WallAlternativesSpec): WallAlternativesResult",

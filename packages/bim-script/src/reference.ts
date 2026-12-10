@@ -1159,6 +1159,32 @@ export interface FloorRoomCoverageAreas { readonly area: Measure; readonly regio
 export type FloorRoomCoverage =
   | { readonly status: "not_checked"; readonly slabId: string; readonly reason: string; readonly excluded: readonly FloorRoomCoverageExclusion[] }
   | { readonly status: "checked"; readonly scope: "supplied_rooms_only"; readonly slabId: string; readonly levelId: string; readonly checkedRoomIds: readonly string[]; readonly excluded: readonly FloorRoomCoverageExclusion[]; readonly floorArea: Measure; readonly coveredArea: Measure; readonly unclaimed: FloorRoomCoverageAreas; readonly overlap: FloorRoomCoverageAreas };
+export interface StoreyWallFacePartCopySpec {
+  readonly sourcePartId: string;
+  readonly sourceWallId: string;
+  readonly targetWallId: string;
+  readonly copyId: string;
+  readonly targetStation: Measure;
+  readonly targetSide: 1 | -1;
+  readonly reviewDigest?: string;
+}
+export interface WallFacePartCopyBasis {
+  readonly modelId: string;
+  readonly revision: number;
+  readonly remap: { readonly sourcePartId: string; readonly copyId: string; readonly sharedTypeId: string; readonly sourceWallId: string;
+    readonly targetWallId: string; readonly sourceLevelId: string; readonly targetLevelId: string };
+  readonly stationMm: number;
+  readonly side: 1 | -1;
+  readonly faceOffsetMm: number;
+  readonly heightAboveWallBaseMm: number;
+  readonly offsetMm: number;
+  readonly position: { readonly x: number; readonly y: number };
+  readonly rotationDeg: number;
+  readonly startsUnmarked: true;
+}
+export type StoreyWallFacePartCopyReview =
+  | { readonly state: "not_checked" | "refused"; readonly reason: string }
+  | { readonly state: "reviewed" | "staged"; readonly basis: WallFacePartCopyBasis; readonly reviewDigest: string };
 export interface WallAlternativeBase { readonly modelId: string; readonly revision: number }
 export interface WallAlternativeDraft { readonly label: string; readonly base: WallAlternativeBase; readonly command: unknown }
 export interface WallAlternativesSpec { readonly wallIds: readonly string[]; readonly alternatives: readonly [WallAlternativeDraft, WallAlternativeDraft] }

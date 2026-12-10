@@ -212,6 +212,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["plumbing", "dwv", "sanitary", "grease waste", "grease interceptor", "indirect waste", "cleanouts", "stack", "under-slab", "riser"],
   },
   {
+    name: "storey-wall-face-part-copy",
+    title: "Copy one selected wall-face part between storeys",
+    builds: "Review an exact native part and host remap without edits. Run on a saved model after selecting both walls and a type-default, unconnected device. A matching digest stages one part copy for approval.",
+    topics: ["wall face", "storey", "part", "remap", "approval"],
+  },
+  {
     name: "export-3d-object",
     title: "Export 3D",
     builds: "Air handler in a room with fine GLB/OBJ exports (isolated unit + room).",

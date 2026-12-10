@@ -2,7 +2,7 @@
 
 # Edit commands (ctx.edit)
 
-Every single edit a script may send with `ctx.edit`, read from the kernel's own schemas and those of the add-ons in force: 229 commands. The kit functions build these for you; reach for a command directly only when no kit function fits.
+Every single edit a script may send with `ctx.edit`, read from the kernel's own schemas and those of the add-ons in force: 230 commands. The kit functions build these for you; reach for a command directly only when no kit function fits.
 
 | Command | From |
 | --- | --- |
@@ -34,6 +34,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 | [`connect_runs`](#connect_runs) | kernel |
 | [`copy_drawing_items`](#copy_drawing_items) | kernel |
 | [`copy_elements`](#copy_elements) | kernel |
+| [`copy_wall_face_part_to_storey`](#copy_wall_face_part_to_storey) | kernel |
 | [`create_3d_view`](#create_3d_view) | kernel |
 | [`create_ceiling`](#create_ceiling) | kernel |
 | [`create_element`](#create_element) | kernel |
@@ -458,6 +459,12 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - ids: string[]
 - newIds: string[]
 - delta: { x: number; y: number }
+
+## copy_wall_face_part_to_storey
+
+- selection: { sourcePartId: string; sourceWallId: string; targetWallId: string; copyId: string; targetStationMm: number; targetSide: 1 | -1 }
+- expected: { modelId: string; revision: number }
+- reviewDigest: string
 
 ## create_3d_view
 
