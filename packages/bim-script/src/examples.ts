@@ -76,7 +76,7 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
     name: "saved-option-sheet",
     title: "Document one native option on a sheet",
-    builds: "Copies a reviewed saved option into editable plan, elevation, 3D and area schedule view records on a new sheet. Open the option and supply its exact revision for the selected floor first.",
+    builds: "Documents a reviewed saved native option with editable plan, elevation, 3D and area schedule views. Open the option and supply its exact branch model ID, saved version ID and revision for the selected floor first.",
     topics: ["native options", "review sheet", "views", "schedule"],
   },
   {

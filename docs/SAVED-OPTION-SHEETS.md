@@ -3,19 +3,20 @@
 1. Save a named version on the selected native option branch. Open that
    revision and copy `saved-option-sheet` from the script reference. Use the
    selected level and floor IDs, plan/elevation/3D crop, and sheet label. The
-   provided crops fit the synthetic example. Review or adjust them on another
-   building.
-2. Supply the reviewed revision, preview the script, and inspect its four
-   editable views and their placements. The script creates a floor plan,
+   example uses the Showcase Level 1 main slab and a small sample review
+   region. Adjust the crops for the selected option as needed.
+2. Supply the exact branch model ID, reviewed saved version ID and revision.
+   Preview the script and inspect its four editable views and their placements. The script creates a floor plan,
    elevation, 3D view and areas schedule in native records. Apply only after
    review. Save another named version immediately after applying the drawing
-   changes and keep both version IDs, the sheet ID, and the reported pairs of
-   view and viewport IDs together.
+   changes. Keep both version IDs, the sheet ID, the reported pairs of view and
+   viewport IDs, and the draft documentation note ID together.
 3. An existing authorized sync connection can reopen those records through
    `readSavedOptionSheet`. The connection must be on that exact option branch.
    The two named pins and every sheet member are re-read from history. Between
-   those pins the reported new sheet, its views and its viewports must be the
-   only element IDs touched. An unlisted edit or wrong placement refuses the
+   those pins the only element IDs touched can be the new sheet, its named
+   views and placements, and the draft note tying the sheet to the saved
+   option. An unlisted edit or wrong placement refuses the
    whole read. This matters when another person advances the branch before the
    drawings are saved.
 

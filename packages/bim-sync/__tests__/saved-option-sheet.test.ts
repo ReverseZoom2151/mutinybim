@@ -51,6 +51,17 @@ test("one exact saved branch sheet reopens after later model changes and an auth
     clients.push(reader.client);
     await settle();
     expect(await readSavedOptionSheet(reader.client, spec)).toEqual(report);
+    const mutable = { ...spec, option: { ...spec.option }, documented: { ...spec.documented }, views: spec.views.map((row) => ({ ...row })) };
+    const pending = readSavedOptionSheet(reader.client, mutable);
+    mutable.option.revision += 1;
+    mutable.documented.versionId = "substitute";
+    mutable.views[0]!.viewId = "unreviewed";
+    expect(await pending).toEqual(report);
+    const refused = await readSavedOptionSheet({ confirmedModel: () => reader.client.confirmedModel(), request: (message) => {
+      if (message.type === "state_at") return Promise.reject(new Error("history not authorized"));
+      return reader.client.request(message);
+    } }, spec);
+    expect(refused).toMatchObject({ state: "not_available" });
     expect(await readSavedOptionSheet(reader.client, { ...spec, documented: later })).toMatchObject({ state: "not_available", reason: expect.stringMatching(/may change/) });
     expect(await readSavedOptionSheet(reader.client, { ...spec, option: { ...option, revision: option.revision + 1 } })).toMatchObject({ state: "not_available", reason: expect.stringMatching(/matched exactly/) });
     const crossed = [{ viewId: views[0]!.viewId, viewportId: views[1]!.viewportId }, { viewId: views[1]!.viewId, viewportId: views[0]!.viewportId }];

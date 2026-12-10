@@ -1,4 +1,4 @@
-import { parseBranchModelId, type SavedVersion } from "@permitzip/bim-kernel";
+import { parseBranchModelId, STORYBOOK_CHANGE_NOTE_KEY, type SavedVersion } from "@permitzip/bim-kernel";
 import type { SyncClient } from "../client";
 
 type Reader = Pick<SyncClient, "confirmedModel" | "request">;
@@ -11,6 +11,8 @@ export interface SavedOptionSheetSpec {
   /** Named version that captured the editable documentation. */
   readonly documented: Pin;
   readonly sheetId: string;
+  /** Optional draft provenance record explicitly attached by the documentation script. */
+  readonly documentationNoteId?: string;
   readonly views: readonly { readonly viewId: string; readonly viewportId: string }[];
 }
 
@@ -21,8 +23,11 @@ const owns = (object: object, key: string) => Object.hasOwn(object, key);
 
 /** Read exact named native branch history, never substitute current paper or model geometry. */
 export async function readSavedOptionSheet(reader: Reader, spec: SavedOptionSheetSpec) {
-  const { modelId, option, documented, views, sheetId } = spec;
-  const ids = [sheetId, ...views.flatMap(({ viewId, viewportId }) => [viewId, viewportId])];
+  const { modelId, sheetId, documentationNoteId } = spec;
+  const option = { versionId: spec.option.versionId, revision: spec.option.revision };
+  const documented = { versionId: spec.documented.versionId, revision: spec.documented.revision };
+  const views = spec.views.map(({ viewId, viewportId }) => ({ viewId, viewportId }));
+  const ids = [sheetId, ...views.flatMap(({ viewId, viewportId }) => [viewId, viewportId]), ...(documentationNoteId === undefined ? [] : [documentationNoteId])];
   const same = () => reader.confirmedModel()?.modelId === modelId;
   if (!parseBranchModelId(modelId) || !same() || views.length === 0 || views.length > 4 || new Set(ids).size !== ids.length || !ids.every(text) ||
     !text(option.versionId) || !text(documented.versionId) || !Number.isSafeInteger(option.revision) || option.revision < 0 ||
@@ -46,7 +51,16 @@ export async function readSavedOptionSheet(reader: Reader, spec: SavedOptionShee
     }
     const changed = new Set(between.ids);
     if (changed.size !== ids.length || ids.some((id) => !changed.has(id) || !owns(before.elements, id) || before.elements[id] !== null || !owns(after.elements, id))) {
-      return no("Only the new sheet, its named views and their placements may change between the selected versions.");
+      return no("Only the new sheet, its named views and placements, and its selected draft provenance note may change between those versions.");
+    }
+    if (documentationNoteId !== undefined) {
+      const note = after.elements[documentationNoteId];
+      const saved = note?.kind === "determination" ? note.determination : undefined;
+      if (note?.id !== documentationNoteId || !saved || saved.key !== STORYBOOK_CHANGE_NOTE_KEY || saved.status !== "draft" ||
+        saved.value !== option.versionId || saved.subject.kind !== "element" || saved.subject.id !== sheetId ||
+        !saved.inputs.some(({ key, value }) => key === "drawing.option_revision" && value === option.revision)) {
+        return no("The draft provenance note does not name this saved option and sheet.");
+      }
     }
     const sheet = after.elements[sheetId];
     const viewIds = views.map(({ viewId }) => viewId);
@@ -65,7 +79,8 @@ export async function readSavedOptionSheet(reader: Reader, spec: SavedOptionShee
     }
     if (!placed.some(({ viewType }) => viewType === "floor_plan")) return no("A saved option sheet needs a native floor plan.");
     return { state: "read" as const, scope: "saved_native_document_records" as const, modelId, option, documented,
-      sheet: { id: sheet.id, number: sheet.number, title: sheet.title }, views: placed };
+      sheet: { id: sheet.id, number: sheet.number, title: sheet.title }, views: placed,
+      ...(documentationNoteId === undefined ? {} : { documentationNoteId }) };
   } catch {
     return no("The exact saved option drawing history is unavailable.");
   }

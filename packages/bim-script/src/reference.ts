@@ -1467,6 +1467,8 @@ export interface SliceReader {
   linkedElements(filter?: LinkedElementsFilter): readonly LinkedModelElement[];
   /** Snap a plan point (mm) to the nearest finish face of a linked wall, returning flush point, outward normal, and rotationDeg (+Y into room). */
   snapToLinkedWall(point: { readonly x: number; readonly y: number }, opts?: LinkedWallSnapScriptOptions): LinkedWallSnap | null;
+  /** Exact model or branch supplied for this run. */
+  readonly modelId: string;
   readonly revision: number;
 }
 export interface Slope { readonly rise: Measure; readonly per: Measure }
