@@ -1,3 +1,4 @@
+import { DEFAULT_UNIT_SYSTEM, fineLengthText, lengthText, type UnitSystem } from "../display-units";
 import type { SystemKind } from "../parts";
 import type { Vec2 } from "../types";
 import { DEFAULT_PIPE_TURN_ANGLES, pipeTurnAngles, planStepsFor, turnAnglesWords } from "./pipe/turn-angles";
@@ -35,8 +36,11 @@ export function routeSnapHeadings(): number[] {
   return [...out].sort((a, b) => a - b);
 }
 
-/** Why leg `i` (vector `v`, not plumb) can't head that way in plan, or null. `angles`: the pipe's turns (45° and 90° when absent). */
-export function ductLegPlanIssue(i: number, v: RunPoint, pipe: boolean, angles: readonly number[] = DEFAULT_PIPE_TURN_ANGLES): string | null {
+/**
+ * Why leg `i` (vector `v`, not plumb) can't head that way in plan, or null. `angles`: the pipe's turns (45° and 90° when absent).
+ * `units`: how the sideways miss of a nearly-square leg is written.
+ */
+export function ductLegPlanIssue(i: number, v: RunPoint, pipe: boolean, angles: readonly number[] = DEFAULT_PIPE_TURN_ANGLES, units: UnitSystem = DEFAULT_UNIT_SYSTEM): string | null {
   if (!pipe) return null;
   const deg = (((Math.atan2(v.y, v.x) * 180) / Math.PI) + 360) % 360;
   const steps = planStepsFor(angles);
@@ -44,7 +48,11 @@ export function ductLegPlanIssue(i: number, v: RunPoint, pipe: boolean, angles: 
   // Nearly on a legal heading (a point a hair off line): say how far off, since a rounded "180°" reads as legal.
   const near = nearestStepHeading(deg, steps);
   const off = Math.abs(deg - near);
-  const at = off < 1 ? `${deg.toFixed(2)}°, ${off.toFixed(2)}° off ${(near % 360).toFixed(0)}°` : `${deg.toFixed(0)}°`;
+  // How far the leg's far end sits off the square line, over the leg's plan length: the number a person moves the point by.
+  const planLen = Math.hypot(v.x, v.y);
+  const miss = planLen * Math.sin((off * Math.PI) / 180);
+  const by = `its end is ${fineLengthText(miss, units)} off that line over ${lengthText(planLen, units)}`;
+  const at = off < 1 ? `${deg.toFixed(2)}°, ${off.toFixed(2)}° off ${(near % 360).toFixed(0)}° (${by})` : `${deg.toFixed(0)}°`;
   const fix = off < 1 ? `; line its points up on ${(near % 360).toFixed(0)}°` : "";
   if (steps.length === 1 && steps[0] === 45) return `Leg ${i + 1} runs at ${at}; draw pipe east-west, north-south or at 45°${fix}`;
   return `Leg ${i + 1} runs at ${at}; this run's pipe elbows turn ${turnAnglesWords(angles)}, so draw it at a multiple of ${turnAnglesWords(steps)} from east-west${fix}`;
