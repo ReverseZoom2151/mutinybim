@@ -231,11 +231,11 @@ Uses: `ctx.edit`
 
 Task: quantity handoff
 
-Stage a CSV someone else measured (a takeoff, a site survey) against a schedule's editable columns, see every line's status, and apply only the lines you chose. Values are supplied, not measured.
+Stage a supplied CSV (a takeoff, a site survey) against a schedule's editable columns, see every line's status, and apply only the lines you chose. Values are supplied, not measured.
 
 1. A list schedule whose rows have a key column (a mark) and the editable instance columns the CSV fills.
 2. documents.editScheduleCells(ctx, schedule, { csv, match, columns, apply }): match names the CSV heading and schedule column that must be equal; columns maps each CSV heading to a column, with unit or unitFrom for quantities; apply lists the chosen line numbers (the heading is line 1).
-3. Report the receipt: applied, not_selected, blank_key, duplicate_key, no_row, several_rows, invalid, nothing_to_apply, with each cell as supplied and the CSV's hash. Run the preview and wait for approval before applying.
+3. Report the receipt: applied, not_selected, blank_key, duplicate_key, no_row, several_rows, invalid, nothing_to_apply, with each cell as supplied, the map, the selected lines, and the CSV's hash. Set expectedCsvHash to the hash of the reviewed CSV to refuse a changed copy. Run the preview and wait for approval before applying.
 
 Uses: `documents.schedule`, `documents.editScheduleCells`
 

@@ -3,7 +3,7 @@ import { parseMeasure, UnitError, type Kind } from "@permitzip/bim-units";
 
 /**
  * O08: supplied CSV values staged against a schedule's own editable columns.
- * The CSV is evidence someone else measured: values are read as given (with
+ * The CSV is evidence someone supplied: values are read as given (with
  * the unit the mapping or the row names), never measured or inferred. Each
  * line gets a status. Only lines the script chose, whose key matches exactly
  * one schedule row, apply; a blank cell is left alone (never zero), and a
@@ -27,6 +27,8 @@ export interface ScheduleCsvColumnMap {
 export interface ScheduleCsvCellsSpec {
   /** The CSV text: the first line is headings. */
   readonly csv: string;
+  /** Optional hash from the reviewed copy. A different CSV is refused before any edit. */
+  readonly expectedCsvHash?: string;
   /** Which CSV heading holds each line's key, and the schedule column it must equal (exact text). */
   readonly match: { readonly csv: string; readonly column: string };
   /** CSV heading → schedule column, explicitly; headings not named here are ignored. */
@@ -42,6 +44,8 @@ export interface ScheduleCsvCell {
   /** The text exactly as the CSV had it. */
   readonly supplied: string;
   readonly unit: string | null;
+  /** Saved target value for a readable cell, in the schedule's own value representation. */
+  readonly priorValue?: number | string | boolean | null;
   readonly status: "applies" | "blank" | "invalid";
   readonly reason?: string;
 }
@@ -61,6 +65,11 @@ export interface ScheduleCsvReceipt {
   /** sha256 of the CSV text as given. */
   readonly csvHash: string;
   readonly basis: "supplied";
+  readonly mapping: {
+    readonly match: ScheduleCsvCellsSpec["match"];
+    readonly columns: readonly ScheduleCsvColumnMap[];
+    readonly selectedLines: readonly number[];
+  };
   readonly counts: Readonly<Record<ScheduleCsvLineStatus, number>>;
   /** Every data line, in file order (at most 2000). */
   readonly lines: readonly ScheduleCsvLine[];
@@ -126,6 +135,8 @@ export type CsvCellPlan<C> = { readonly ok: true; readonly commands: readonly C[
 /** Stages the CSV against the schedule's rows and columns: every line's status, and the cell edits of the chosen lines that apply. Throws (in words) only for a CSV or mapping it cannot read at all. */
 export function stageScheduleCsv<C>(spec: ScheduleCsvCellsSpec, target: CsvTarget, plan: (edit: CsvCellEdit) => CsvCellPlan<C>, fail: (message: string) => never): { readonly receipt: ScheduleCsvReceipt; readonly commands: readonly C[]; readonly affectedElementIds: readonly string[] } {
   if (typeof spec.csv !== "string" || spec.csv.length > MAX_CSV_CHARS) fail(`Give the CSV as text, at most ${MAX_CSV_CHARS} characters.`);
+  const csvHash = `sha256:${sha256HexOf(spec.csv)}`;
+  if (spec.expectedCsvHash !== undefined && spec.expectedCsvHash !== csvHash) fail("The supplied CSV does not match the reviewed SHA-256. Review the current CSV again before applying lines.");
   const parsed = parseCsv(spec.csv);
   if (typeof parsed === "string") fail(parsed);
   const [head, ...data] = parsed.rows;
@@ -135,18 +146,27 @@ export function stageScheduleCsv<C>(spec: ScheduleCsvCellsSpec, target: CsvTarge
   const at = (heading: string): number => {
     const n = headings.indexOf(heading.trim());
     if (n < 0) fail(`The CSV has no heading "${heading}". Its headings are: ${headings.join(", ")}.`);
+    if (headings.indexOf(heading.trim(), n + 1) !== -1) fail(`More than one CSV column has heading "${heading}". Give the columns distinct headings before applying.`);
     return n;
   };
   const columnOf = (ref: string) => {
-    const c = target.columns.find((x) => x.id === ref) ?? target.columns.find((x) => x.heading.toLowerCase() === ref.trim().toLowerCase());
-    if (!c) fail(`The schedule has no column "${ref}".`);
-    return c;
+    const id = target.columns.find((x) => x.id === ref);
+    if (id) return id;
+    const matches = target.columns.filter((x) => x.heading.toLowerCase() === ref.trim().toLowerCase());
+    if (matches.length > 1) fail(`Several schedule columns are headed "${ref}". Use the exact column id.`);
+    const match = matches[0];
+    if (!match) fail(`The schedule has no column "${ref}".`);
+    return match;
   };
   const keyAt = at(spec.match.csv);
   const keyColumn = columnOf(spec.match.column);
+  const mappedColumns = new Set<string>();
   const maps = spec.columns.map((m) => {
     const column = columnOf(m.column);
     if (column.id === keyColumn.id) fail(`"${m.column}" is the column lines are matched by; it is not written.`);
+    if (mappedColumns.has(column.id)) fail(`"${m.column}" maps to a schedule column that is already mapped. Choose one CSV source for it.`);
+    mappedColumns.add(column.id);
+    if (m.unit !== undefined && m.unitFrom !== undefined) fail(`Give "${m.column}" a fixed unit or a CSV unit heading, not both.`);
     if (!column.quantityKind && (m.unit || m.unitFrom)) fail(`"${m.column}" is not a quantity column; it takes no unit.`);
     return { map: m, column, valueAt: at(m.csv), unitAt: m.unitFrom ? at(m.unitFrom) : null };
   });
@@ -159,6 +179,7 @@ export function stageScheduleCsv<C>(spec: ScheduleCsvCellsSpec, target: CsvTarge
     if (key) keyCount.set(key, (keyCount.get(key) ?? 0) + 1);
   }
   const rowsByKey = new Map<string, string[]>();
+  const cellsByRow = new Map(target.rows.map((row) => [row.key, row.cells] as const));
   for (const row of target.rows) {
     const v = row.cells[keyColumn.id];
     if (v === null || v === undefined) continue;
@@ -192,13 +213,14 @@ export function stageScheduleCsv<C>(spec: ScheduleCsvCellsSpec, target: CsvTarge
     const read = cells.map((cell, n): ScheduleCsvCell => {
       if (cell.status !== "applies" || !status.row) return cell;
       const { column } = maps[n]!;
+      const reviewed = { ...cell, priorValue: cellsByRow.get(status.row)?.[column.id] ?? null };
       const value = readValue(cell.supplied.trim(), cell.unit, column);
-      if (typeof value === "object") return { ...cell, status: "invalid", reason: value.reason };
+      if (typeof value === "object") return { ...reviewed, status: "invalid", reason: value.reason };
       const planned = plan({ row: status.row, column: column.id, value });
-      if (!planned.ok) return { ...cell, status: "invalid", reason: planned.reason };
+      if (!planned.ok) return { ...reviewed, status: "invalid", reason: planned.reason };
       lineCommands.push(...planned.commands);
       lineAffected.push(...planned.affectedElementIds);
-      return cell;
+      return reviewed;
     });
     let final: ScheduleCsvLine = { line: r.line, key, ...status, cells: read };
     if (status.status === "applied") {
@@ -213,7 +235,11 @@ export function stageScheduleCsv<C>(spec: ScheduleCsvCellsSpec, target: CsvTarge
   }
   for (const n of chosen) if (!data.some((r) => r.line === n)) fail(`Line ${n} is not a data line of the CSV (the heading is line 1).`);
   const counts = Object.fromEntries((["applied", "not_selected", "blank_key", "duplicate_key", "no_row", "several_rows", "invalid", "nothing_to_apply"] as const).map((s) => [s, lines.filter((l) => l.status === s).length])) as Record<ScheduleCsvLineStatus, number>;
-  return { receipt: { csvHash: `sha256:${sha256HexOf(spec.csv)}`, basis: "supplied", counts, lines }, commands, affectedElementIds: [...affected] };
+  return { receipt: { csvHash, basis: "supplied", mapping: {
+    match: { csv: spec.match.csv, column: keyColumn.id },
+    columns: maps.map(({ map, column }) => ({ ...map, column: column.id })),
+    selectedLines: [...chosen].sort((a, b) => a - b),
+  }, counts, lines }, commands, affectedElementIds: [...affected] };
 }
 
 /** One supplied value for one column: a number in SI for a quantity column (unit required), a number, yes/no, or text. */

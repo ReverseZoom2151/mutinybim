@@ -114,7 +114,7 @@ it("stages every line and applies only the chosen lines that match one row and r
   expect(done?.edited).toBe(2);
   expect(done?.csv?.counts).toMatchObject({ applied: 2, duplicate_key: 2, not_selected: 1, no_row: 2, several_rows: 1, invalid: 0 });
   // Original text and units survive in the receipt.
-  expect(line(lines, 4)?.cells[0]).toEqual({ column: expect.any(String), supplied: "96", unit: "in", status: "applies" });
+  expect(line(lines, 4)?.cells[0]).toEqual({ column: expect.any(String), supplied: "96", unit: "in", priorValue: null, status: "applies" });
   // Mixed units, each read as given: 2.5 m and 96 in.
   expect(values(after, "p1")).toMatchObject({ run_length: 2.5, note: "checked on site" });
   expect(values(after, "p3").run_length).toBeCloseTo(2.4384, 9);
@@ -155,4 +155,18 @@ it("stops, in words, on a mapping it cannot read at all", async () => {
   expect((await stage(model, { ...SPEC, columns: [{ csv: "Length", column: "nope", unit: "m" }] })).error).toMatch(/no column "nope"/);
   expect((await stage(model, { ...SPEC, apply: [1] })).error).toMatch(/Line 1 is not a data line/);
   expect((await stage(model, { ...SPEC, columns: [{ csv: "Note", column: "note", unit: "m" }] })).error).toMatch(/not a quantity column/);
+});
+
+it("reuses a reviewed source pin and identifies exactly which mapped columns and lines were selected", async () => {
+  const { done } = await stage(model, SPEC);
+  const csvHash = done?.csv?.csvHash ?? "";
+  const pinned = await stage(model, { ...SPEC, expectedCsvHash: csvHash });
+  expect(pinned.done?.csv?.mapping).toEqual({ match: SPEC.match, columns: SPEC.columns, selectedLines: SPEC.apply });
+  expect((await stage(model, { ...SPEC, csv: CSV.replace("2.5", "2.6"), expectedCsvHash: csvHash })).error).toMatch(/does not match the reviewed SHA-256/);
+});
+
+it("refuses ambiguous CSV headings and duplicate destination mappings before staging any edit", async () => {
+  expect((await stage(model, { ...SPEC, csv: CSV.replace("Mark,Length,Unit,Note", "Mark,Length,Unit,Length") })).error).toMatch(/More than one CSV column/);
+  expect((await stage(model, { ...SPEC, columns: [SPEC.columns[0]!, { csv: "Length", column: "Run length", unitFrom: "Unit" }] })).error).toMatch(/already mapped/);
+  expect((await stage(model, { ...SPEC, columns: [{ csv: "Length", column: "run_length", unit: "m", unitFrom: "Unit" }] })).error).toMatch(/not both/);
 });
