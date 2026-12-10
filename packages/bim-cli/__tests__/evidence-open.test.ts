@@ -16,7 +16,7 @@ import { staticWorkbook } from "../src/workbook";
 const ROOT = path.resolve(__dirname, "../../..");
 const BIN = path.join(ROOT, "packages/bim-cli/bin/mutiny.mjs");
 const pdf = new Uint8Array(readFileSync(path.resolve(__dirname, "../../bim-script/examples/fixtures/g19-synthetic-drawing.pdf")));
-const workbook = staticWorkbook([{ name: "Clearances", cells: [["Item", "Clearance mm"], ["Door", 950], ["Door (revised)", 900]] }]);
+const workbook = new Uint8Array(readFileSync(path.resolve(__dirname, "../../bim-script/examples/fixtures/g19-synthetic-clearances.xlsx")));
 const sha = (bytes: Uint8Array) => `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
 
 const page: DocumentEvidenceAnchor = { assetRef: "drawing.pdf", digest: sha(pdf), reading: "direct", locator: { kind: "pdf_page", page: 2 } };
@@ -54,6 +54,8 @@ describe("mutiny evidence: the exact page and cells behind a figure", () => {
     expect(rows[0]?.opened).toBe("not-requested");
     expect(rows[1]).toMatchObject({ opened: "exact", cells: { B2: { kind: "number", raw: "950" } } });
     expect(rows[2]).toMatchObject({ opened: "exact", cells: { B3: { kind: "number", raw: "900" } } });
+    expect(Object.keys(rows[1]?.cells ?? {})).toEqual(["B2"]);
+    expect(Object.keys(rows[2]?.cells ?? {})).toEqual(["B3"]);
   });
 
   it("refuses a newer or different file instead of reading it", async () => {
@@ -63,6 +65,22 @@ describe("mutiny evidence: the exact page and cells behind a figure", () => {
     expect(rows[1]?.message).toContain("not the exact version the record pinned");
     expect(rows[1]).not.toHaveProperty("cells");
   });
+
+  it("the saved Showcase record reopens only a supplied asset under its pinned reference", async () => {
+    const { createShowcaseDemoModel } = await import("@permitzip/bim-first-party/seed");
+    const model = createShowcaseDemoModel();
+    const id = "det-g019-clearance";
+    const wrongRef = await openRecordEvidence(model, id, new Map([["another-workbook.xlsx", workbook]]), CLI_EVIDENCE_READERS);
+    expect(wrongRef.map((row) => row.opened)).toEqual(["not-requested", "not-requested", "not-requested"]);
+    const selected = await openRecordEvidence(model, id, new Map([["g19-synthetic-drawing.pdf", pdf], ["g19-synthetic-clearances.xlsx", workbook]]), CLI_EVIDENCE_READERS);
+    expect(selected[0]).toMatchObject({ opened: "exact", pageCount: 2 });
+    expect(selected[1]).toMatchObject({ opened: "exact", cells: { B2: { kind: "number", raw: "950" } } });
+    expect(selected[2]).toMatchObject({ opened: "exact", cells: { B3: { kind: "number", raw: "900" } } });
+    const replaced = staticWorkbook([{ name: "Clearances", cells: [["Item", "Clearance mm"], ["Door", 950], ["Door", 900], ["Later unrelated edit", 999]] }]);
+    const denied = await openRecordEvidence(model, id, new Map([["g19-synthetic-clearances.xlsx", replaced]]), CLI_EVIDENCE_READERS);
+    expect(denied.map((row) => row.opened)).toEqual(["not-requested", "refused", "refused"]);
+    expect(denied.every((row) => row.cells === undefined)).toBe(true);
+  }, 60_000);
 
   it("an unknown record is refused, not answered with nothing", async () => {
     await expect(openRecordEvidence(savedModel(), "missing", new Map(), CLI_EVIDENCE_READERS)).rejects.toThrow("There is no record missing in this model.");
