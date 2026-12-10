@@ -58,6 +58,20 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(named.map((l) => l.id)).toEqual(["level-1"]);
   }, 120_000);
 
+  it("floor-room-contact distinguishes measured plan overlap, stacked separation and unavailable geometry", async () => {
+    const result = await run("floor-room-contact");
+    const rows = new Map(result.report?.map(({ label, value }) => [label, value]));
+    expect(rows.get("Plan coverage")).toMatchObject({ status: "checked", coveredArea: { value: expect.closeTo(18.85, 10) } });
+    expect(rows.get("Modeled horizontal contact")).toMatchObject({ status: "checked", coveredArea: { value: 12 }, excluded: expect.arrayContaining([
+      expect.objectContaining({ code: "vertical_separation", verticalGap: expect.objectContaining({ value: 0.15 }) }),
+      expect.objectContaining({ code: "vertical_separation", verticalGap: expect.objectContaining({ value: 4 }) }),
+    ]) });
+    expect(ofKind(result.model, "architecture.roof").map(({ id }) => id)).toEqual(["contact-witness-gable"]);
+    expect(rows.get("Unsupported roof surface")).toMatchObject({ status: "not_checked", reason: "Choose a native straight-edged slab. This check does not cover curved or multi-plane faces." });
+    expect(rows.get("Missing room source")).toMatchObject({ status: "not_checked", excluded: [{ roomId: "missing-coverage-room", code: "missing" }] });
+    expect(rows.get("Missing room source")).not.toHaveProperty("coveredArea");
+  }, 120_000);
+
   it("budget reconciliation reports pinned line outcomes without applying anything", async () => {
     const result = await run("budget-reconciliation");
     expect(result.steps).toBe(0);

@@ -1061,7 +1061,7 @@ export default defineScript({
   },
   {
     name: "building.floorRoomCoverage",
-    summary: "Read-only plan evidence for one straight-edged slab and 1 to 64 named rooms or spaces, up to 512 total corners. Accounts for concave and diagonal edges, authored slab and room openings, and a single planar slope. Slab surface area is separate from plan area. Use horizontal_contact to require matching modeled horizontal slab tops and room floor planes, not installed contact. A hosted cutter with unmeasured geometry leaves both modes not checked. Set reads.levels to true and name the slab and room IDs, or use reads.all. An unread or unsupported room withholds the result. For diagonal cells min and max are bounds, not the shape.",
+    summary: "Read-only plan evidence for one straight-edged slab and 1 to 64 named rooms or spaces, up to 512 total corners. Accounts for concave and diagonal edges, authored slab and room openings, and a single planar slope. Curved or multi-plane sources are not checked. Slab surface area is separate from plan area. Use horizontal_contact to require matching modeled horizontal slab tops and room floor planes, not installed contact. A hosted cutter with unmeasured geometry leaves both modes not checked. Set reads.levels to true and name the slab and room IDs, or use reads.all. An unread or unsupported room withholds the result. For diagonal cells min and max are bounds, not the shape.",
     signature: "floorRoomCoverage(ctx: ScriptContext, slabId: string, roomIds: readonly string[], mode?: FloorRoomCoverageMode): FloorRoomCoverage",
     example: KIT_EXAMPLE_SOURCES["floor-room-contact"]!,
     topics: ["room coverage", "unclaimed slab area", "room overlap", "plan check", "space coverage"],

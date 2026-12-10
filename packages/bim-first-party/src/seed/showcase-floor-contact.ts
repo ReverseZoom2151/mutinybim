@@ -14,8 +14,8 @@ export function showcaseFloorContactCommands(): readonly Command[] {
     { type: "create_text_note", itemId: "note-g444-floor-contact", ownerId: sheetId, at: { x: 22, y: 17 }, width: 330, textSize: 3.2,
       paragraphs: [
         { runs: [{ text: "PLAN COVERAGE AND MODELED FLOOR CONTACT", bold: true }] },
-        { runs: [{ text: "Run the floor-room-contact example with use_showcase on to compare the two modes on the saved Level 2 slab and three room outlines. Both subtract the saved stair opening." }] },
-        { runs: [{ text: "On the synthetic sample, a raised room overlaps in plan but has no modeled horizontal contact. Neither result certifies installed contact or structural support." }] },
+        { runs: [{ text: "Run the floor-room-contact example with use_showcase on to compare the two modes on the saved Level 2 slab and three room outlines. Both subtract the saved stair opening. The contact report also tests the stacked Level 1 space." }] },
+        { runs: [{ text: "In the synthetic sample, a raised room overlaps in plan but does not touch the slab. The gable roof, curved surfaces and missing room geometry cannot be checked by this horizontal slab method. Neither result certifies installed contact or structural support." }] },
       ] },
     { type: "place_viewport", viewportId: "vp-g444-floor-contact", sheetId, viewId, center: { x: 216, y: 175 }, scale: 48, title: "none" },
   ];

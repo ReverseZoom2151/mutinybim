@@ -215,7 +215,7 @@ export function floorRoomCoverage(records: Readonly<Record<string, BimElement>> 
   const find = typeof records === "function" ? records : (id: string) => records[id];
   const slab = find(slabId);
   if (!slab) return notChecked("The slab is not in this read. Add its ID to the script's reads.");
-  if (slab.kind !== "slab") return notChecked("Choose one slab to check.");
+  if (slab.kind !== "slab") return notChecked("Choose a native straight-edged slab. This check does not cover curved or multi-plane faces.");
   if (typeof records !== "function") {
     const kinds = slabCutKinds();
     if (kinds.length > 0 && hostedIds(records, slabId).some((id) => {
