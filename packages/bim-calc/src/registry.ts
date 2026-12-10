@@ -156,13 +156,15 @@ export class CalcRegistry {
   /** Whether the calc's code edition resolves for this request (given, the project's Code Study, or the state); false when it would be refused for that. */
   resolvesCode(calcId: string, request: Omit<RunRequest, "calc" | "inputs">): boolean {
     const calc = this.lookup(calcId);
-    return calc ? resolveCode(calc.info.codeFamily, request).ok : false;
+    return calc ? !unknownEditionFamily(request) && resolveCode(calc.info.codeFamily, request).ok : false;
   }
 
   run(request: RunRequest): RunResult {
     const calc = this.lookup(request.calc);
     if (!calc) return { ok: false, reason: `No calc "${request.calc}". Available: ${this.list().map((c) => c.id).join(", ")}.` };
     const criteria = request.criteria ?? PERMITZIP_DESIGN_CRITERIA;
+    const unknownCode = unknownEditionFamily(request);
+    if (unknownCode) return unknownCode;
     const resolved = resolveCode(calc.info.codeFamily, request);
     if (!resolved.ok) return resolved;
     if (calc.info.needsModel && !request.model) return { ok: false, reason: `${calc.info.title} reads a model; give the model to run it against.` };
@@ -252,6 +254,30 @@ function placeWords(request: Pick<RunRequest, "jurisdiction" | "state">): string
   return request.state ? request.state.toUpperCase() : null;
 }
 
+/**
+ * An edition asked for a code family that isn't installed (`editions: { cec: "2021" }`)
+ * is refused, not dropped: dropping it would run the calc under the NEC (or the
+ * place's adopted code) as if the request had asked for that.
+ */
+function unknownEditionFamily(request: CodeRequest): { readonly ok: false; readonly reason: string } | null {
+  const families = codeFamilies();
+  const unknown = Object.keys(request.editions ?? {}).filter((f) => !families.has(f));
+  if (unknown.length === 0) return null;
+  const installed = [...families.keys()].join(", ");
+  return { ok: false, reason: `No code pack ${unknown.map((f) => `"${f}"`).join(", ")} is installed (installed: ${installed}). MutinyBIM won't run a calc under a code it doesn't hold; give an edition of an installed code, or leave the code out.` };
+}
+
+/**
+ * Whether a project's adopted electrical code is the Canadian Electrical Code
+ * (CSA C22.1). A bare "CEC" counts only for a project in Canada: in California
+ * "CEC" is the California Electrical Code, which is the NEC with amendments.
+ */
+function isCanadianElectricalCode(a: ProjectElectricalAdoption, request: CodeRequest): boolean {
+  const words = `${a.codeName} ${a.edition}`;
+  if (/canad|\bCSA\b|C22\.1/i.test(words)) return true;
+  return /\bCEC\b/i.test(words) && requestJurisdiction(request)?.country === "CA";
+}
+
 /** The edition asked for one family: `editions[family]`, else the older per-family field. */
 function askedEdition(request: CodeRequest, family: string, legacy: string | undefined): string | undefined {
   return request.editions?.[family] ?? legacy;
@@ -265,6 +291,7 @@ function resolveNec(request: CodeRequest): CodeResolution {
   }
   if (request.projectAdoption) {
     const a = request.projectAdoption;
+    if (isCanadianElectricalCode(a, request)) return { ok: false, reason: `This project's electrical code is ${a.codeName} ${a.edition}, the Canadian Electrical Code (CSA C22.1). MutinyBIM has no CEC pack, and the NEC's demand factors, ampacity tables and conductor types aren't the CEC's, so it won't give NEC results for this project. Give nec_edition only if the project is in fact under the NEC.` };
     const found = necYearFromAdoption(a);
     if (found && "unsupported" in found) return { ok: false, reason: `This project's electrical code is ${a.codeName} ${a.edition} (NEC ${found.unsupported}); the NEC pack covers 2020 and 2023. Give nec_edition to run it under one of those, knowing it isn't the adopted edition.` };
     if (found) {

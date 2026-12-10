@@ -1257,7 +1257,7 @@ export default defineScript({
   },
   {
     name: "ctx.calc",
-    summary: "Runs one calculation on the model as the script has it so far, and returns its values (each with key, value, unit and citations) or the reason it can't. Use the answer to decide edits: a pipe size, a slope, a breaker. Name the code edition (necEdition, plumbingEdition, fuelGasEdition). Name model-reading calculations in `reads.calc` so the host includes what they need. The run stops if the slice is incomplete.",
+    summary: "Runs one calculation on the model as the script has it so far, and returns its values (each with key, value, unit and citations) or the reason it can't. Use the answer to decide edits: a pipe size, a slope, a breaker. Name the code edition (necEdition, plumbingEdition, fuelGasEdition). Name model-reading calculations in `reads.calc` so the host includes what they need. The run stops if the slice is incomplete, and on a key it doesn't take (a `code: \"CEC\"`): a code that isn't installed is refused, never dropped.",
     signature: "calc(request: { calc: string; inputs: unknown; necEdition?: \"2020\" | \"2023\"; plumbingEdition?: string; fuelGasEdition?: string; editions?: Record<string, string>; jurisdiction?: string; state?: string }): { ok: true; run: CalcRun } | { ok: false; reason: string }",
     example: route(DRAIN),
     topics: ["calculation", "size a drain", "pipe size", "duct size", "voltage drop", "service size", "pressure", "calc"],

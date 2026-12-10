@@ -63,6 +63,7 @@ import {
   type ScriptReport,
 } from "./output";
 import type { WorkNotes } from "./provenance";
+import { knownOptionKeys } from "./option-keys";
 import { markScriptRefusal } from "./refusal";
 import { ScriptReadError, calcReadIssue, scriptCalcs, sliceAsModel, sliceHoldsAll, sliceReader, type ModelSlice, type ScriptAddOn, type SliceReader } from "./slice";
 import { ScriptBuildError, bindWorking } from "./working";
@@ -81,6 +82,9 @@ export interface ScriptCalcInfo {
 
 /** One calculation run from a script: the calc and its inputs, and an edition when the job names one. The model is the script's working copy. */
 export type ScriptCalcRequest = Omit<RunRequest, "model" | "modelKey" | "projectAdoption" | "projectAdoptions">;
+
+/** What `ctx.calc` takes. Any other key (a `code: "CEC"`) is refused, not dropped: dropped, the calc would run under the NEC as if asked to. */
+const CALC_REQUEST_KEYS = knownOptionKeys<ScriptCalcRequest>({ calc: true, inputs: true, necEdition: true, jurisdiction: true, state: true, editions: true, plumbingEdition: true, fuelGasEdition: true, criteria: true });
 
 /** An add-on's read a script can run (`ctx.reads()`): a panel's loads, a rebalance plan, a duct size, a catalogue. */
 export interface ScriptReadInfo {
@@ -727,6 +731,11 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
       return withPackSet(input.packs, () => scriptCalcs.list()).map((c) => ({ id: c.id, title: c.title, domain: c.domain, summary: c.summary, readsModel: c.needsModel }));
     },
     calc(request) {
+      const extra = Object.keys(request ?? {}).filter((k) => !CALC_REQUEST_KEYS.has(k));
+      if (extra.length > 0) {
+        const code = extra.includes("code") ? " MutinyBIM's calcs run under the codes installed (the NEC, IPC and IFGC, and any an add-on brings); there is no CEC pack. Name an installed code's edition with necEdition or editions: { nec: \"2023\" }." : "";
+        throw new ScriptRunError(`ctx.calc doesn't take ${extra.map((k) => `"${k}"`).join(", ")}; it takes ${[...CALC_REQUEST_KEYS].join(", ")}.${code}`);
+      }
       // A calc that reads the model answers from all of it or not at all: the slice was made for it
       // (reads.calc), or the script reads every kind it declares. Else the run stops, naming what to add.
       const info = withPackSet(input.packs, () => scriptCalcs.get(request.calc))?.info;
