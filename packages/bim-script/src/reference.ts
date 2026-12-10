@@ -2248,6 +2248,14 @@ export interface InsertDisconnectResult {
 }
 /** outfall: the outfall or sewer manhole's id or mark; omit it to check every outfall. */
 export interface OutfallReportOptions { readonly outfall?: string; readonly plumbingEdition?: string; readonly state?: string }
+/** bases: each code basis by name, a table of fixture units per fixture (mark, or family with match: "family"); the first is the one the others are compared with. */
+export interface FixtureUnitBasesSpec { readonly bases: Readonly<Record<string, Readonly<Record<string, number>>>>; readonly match?: "mark" | "family"; readonly printed?: Readonly<Record<string, number>> }
+export interface FixtureUnitBasesResult {
+  readonly fixtures: readonly { readonly fixture: string; readonly count: number; readonly ids: readonly string[] }[];
+  /** complete is false when a fixture has no units in that basis: total leaves it out (unknown, not zero). moves: against the first basis, largest change first. */
+  readonly totals: readonly { readonly basis: string; readonly total: number; readonly complete: boolean; readonly unknown: readonly string[]; readonly printed?: number; readonly gap?: number; readonly moves: readonly { readonly fixture: string; readonly count: number; readonly from: number; readonly to: number; readonly change: number }[] }[];
+  readonly summary: readonly string[];
+}
 export interface OutfallReportFinding {
   readonly code: string; readonly message: string; readonly selectIds: readonly string[];
   readonly fix?: { readonly label: string; readonly places: string; readonly at: string };

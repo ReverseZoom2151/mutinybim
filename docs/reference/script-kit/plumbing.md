@@ -15,6 +15,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`plumbing.gasReport`](#plumbinggasreport): Runs `plumbing.gas_system` (IFGC 402.4 zone-by-zone sizing) on a fuel gas system and returns total MBH, pressure zones, pipe size proposals, and findings.
 - [`plumbing.waterReport`](#plumbingwaterreport): Runs `plumbing.size_system`, `plumbing.pipe_system`, and `plumbing.pressure_report` on a domestic water system, returning WSFU, design GPM, available/allowable friction, critical fixture pressure, proposals, and findings.
 - [`plumbing.outfallReport`](#plumbingoutfallreport): Audits every gravity drainage branch reaching one or all sewer outfalls (`plumbing.outfall_audit`): slope, invert clearance (IPC 712.1), per-branch fixture flood-level rim vs. manhole rim, and IPC 715.1 backwater valve protection (excluding vents and cleanout/VTR terminals).
+- [`plumbing.fixtureUnitBases`](#plumbingfixtureunitbases): Totals the model's fixtures under more than one code basis (a table of fixture units per fixture mark or family for each): each total, the fixtures that moved it against the first basis, fixtures a basis has no units for (left out, never zero), and the gap with a printed total.
 - [`plumbing.connectCombustionVent`](#plumbingconnectcombustionvent): Routes combustion exhaust (flue) and optional combustion-air intake from a gas-fired water heater, boiler, or furnace to a roof or sidewall termination point.
 - [`plumbing.getCodeRules`](#plumbinggetcoderules): Return the active project/jurisdiction plumbing code rule thresholds (cleanouts, wet/circuit/island/stack venting, water velocities & PRV, drainage slopes).
 - [`plumbing.configureCodeRules`](#plumbingconfigurecoderules): Configure project/jurisdiction plumbing code rule overrides on the `plumbing_settings` catalog entry (non-IPC/UPC or firm standards).
@@ -270,6 +271,42 @@ export default defineScript({
   run(ctx) {
     const audit = plumbing.outfallReport(ctx);
     ctx.report("Sewer outfall audit", { outfalls: audit.outfalls.length, branches: audit.totalBranches, findings: audit.findingCount });
+  },
+});
+```
+
+</details>
+
+## plumbing.fixtureUnitBases
+
+Totals the model's fixtures under more than one code basis (a table of fixture units per fixture mark or family for each): each total, the fixtures that moved it against the first basis, fixtures a basis has no units for (left out, never zero), and the gap with a printed total. Reads only.
+
+```ts
+fixtureUnitBases(ctx: ScriptContext, spec: FixtureUnitBasesSpec): FixtureUnitBasesResult
+```
+
+Topics: plumbing, fixture units, dfu, wsfu, code basis, jurisdiction, compare, schedule, printed total
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const place = (type: string, mark: string, x: number) => equipment.place(ctx, { level: "L1", type, at: { x: units.ft(x), y: units.ft(4) }, mark });
+    place("builtin:plumbing-wc-flush-tank@1", "WC-1", 2);
+    place("builtin:plumbing-wc-flush-tank@1", "WC-1", 6);
+    place("builtin:plumbing-lavatory@1", "LAV-1", 10);
+    place("builtin:plumbing-mop-sink@1", "MS-1", 14);
+    place("builtin:plumbing-floor-drain@1", "FD-1", 18);
+    const fu = plumbing.fixtureUnitBases(ctx, {
+      bases: { National: { "WC-1": 6, "LAV-1": 1, "MS-1": 3, "FD-1": 2 }, City: { "WC-1": 8, "LAV-1": 1, "MS-1": 3 } },
+      printed: { City: 21 },
+    });
+    ctx.report("Fixture units", { lines: fu.summary });
   },
 });
 ```

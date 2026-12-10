@@ -45,6 +45,7 @@ import { ScriptRunError, type ScriptContext } from "./context";
 import type { PlacedPart, PlanPoint } from "./kit-building";
 import { routes, type RouteHandle, type RoutePoint } from "./kit-routes";
 import { levelOf } from "./levels";
+import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import { onWorking } from "./working";
 
 /**
@@ -1140,6 +1141,136 @@ function levelElevationMm(model: ModelState, levelId: string): number {
   return el?.kind === "level" ? el.elevationMm : 0;
 }
 
+// ------------------------------------------------------------------ fixture units on more than one basis
+
+/** Fixture units per fixture under one code basis, keyed by what `match` names (a fixture's mark, or its type's family). */
+export type FixtureUnitTable = Readonly<Record<string, number>>;
+
+export interface FixtureUnitBasesSpec {
+  /** Each code basis by name (`{ "National": { "WC-1": 6, … }, "City": { "WC-1": 8, … } }`). The first is the one the others are compared with. */
+  readonly bases: Readonly<Record<string, FixtureUnitTable>>;
+  /** What a table key names: the fixture's mark (default) or its part type's family name. Case and outer spaces are ignored. */
+  readonly match?: "mark" | "family";
+  /** Totals printed on the drawings, by basis name; each is compared with the model's total for that basis. */
+  readonly printed?: Readonly<Record<string, number>>;
+}
+
+export interface FixtureUnitMove {
+  /** The fixture as the first basis's table names it. */
+  readonly fixture: string;
+  /** How many of it the model has. */
+  readonly count: number;
+  /** Its units under the first basis, and under this one. */
+  readonly from: number;
+  readonly to: number;
+  /** `count × (to − from)`: what it adds to this basis's total over the first's. */
+  readonly change: number;
+}
+
+export interface FixtureUnitBasisTotal {
+  readonly basis: string;
+  /** The sum over the fixtures this basis gives units for. */
+  readonly total: number;
+  /** False when a fixture in the model has no units in this basis: `total` leaves it out (it is unknown, not zero). */
+  readonly complete: boolean;
+  /** The fixtures this basis has no units for. */
+  readonly unknown: readonly string[];
+  /** The printed total for this basis, and `total − printed`, when one was given. */
+  readonly printed?: number;
+  readonly gap?: number;
+  /** Against the first basis: every fixture whose units differ, the largest change first. Empty for the first basis. */
+  readonly moves: readonly FixtureUnitMove[];
+}
+
+export interface FixtureUnitBasesResult {
+  /** Each fixture found (a part whose mark or family is in any basis's table), with how many and which parts. */
+  readonly fixtures: readonly { readonly fixture: string; readonly count: number; readonly ids: readonly string[] }[];
+  readonly totals: readonly FixtureUnitBasisTotal[];
+  /** One line per basis, in plain words. */
+  readonly summary: readonly string[];
+}
+
+const FIXTURE_UNIT_BASES_OPTIONS = knownOptionKeys<FixtureUnitBasesSpec>({ bases: true, match: true, printed: true });
+
+const fuKey = (s: string): string => s.trim().toLowerCase();
+const fuText = (n: number): string => String(Math.round(n * 100) / 100);
+
+function fixtureUnitBases(model: ModelState, spec: FixtureUnitBasesSpec): FixtureUnitBasesResult {
+  const names = Object.keys(spec.bases);
+  if (names.length === 0) throw new ScriptRunError("plumbing.fixtureUnitBases needs at least one basis: `bases: { \"National\": { \"WC-1\": 6 } }`.");
+  const first = names[0]!;
+  // One spelling per fixture (the first table's that names it) and each basis's units by the case-free key.
+  const label = new Map<string, string>();
+  const units = new Map<string, Map<string, number>>();
+  for (const name of names) {
+    const table = spec.bases[name];
+    if (!table || typeof table !== "object") throw new ScriptRunError(`Basis "${name}" needs a table of fixture units, like { "WC-1": 6 }.`);
+    const byKey = new Map<string, number>();
+    for (const [fixture, fu] of Object.entries(table)) {
+      if (typeof fu !== "number" || !Number.isFinite(fu) || fu < 0) throw new ScriptRunError(`Basis "${name}" gives ${fixture} ${String(fu)} fixture units; give a number 0 or more.`);
+      const key = fuKey(fixture);
+      if (!key) throw new ScriptRunError(`Basis "${name}" has a fixture with no name.`);
+      byKey.set(key, fu);
+      if (!label.has(key)) label.set(key, fixture.trim());
+    }
+    units.set(name, byKey);
+  }
+  for (const name of Object.keys(spec.printed ?? {})) {
+    if (!units.has(name)) throw new ScriptRunError(`A printed total is given for "${name}", which isn't one of the bases (${names.join(", ")}).`);
+    const p = spec.printed?.[name];
+    if (typeof p !== "number" || !Number.isFinite(p)) throw new ScriptRunError(`The printed total for "${name}" must be a number.`);
+  }
+  // The model's fixtures: parts whose mark (or family) one of the tables names.
+  const found = new Map<string, string[]>();
+  for (const part of elementsOfKind(model.elements, "part")) {
+    const type = model.elements[part.typeId];
+    const name = spec.match === "family" ? (type?.kind === "part_type" ? type.definition.familyName : "") : part.mark;
+    const key = fuKey(name ?? "");
+    if (!key || !label.has(key)) continue;
+    const ids = found.get(key) ?? [];
+    ids.push(part.id);
+    found.set(key, ids);
+  }
+  const keys = [...found.keys()].sort((a, b) => (label.get(a)! < label.get(b)! ? -1 : label.get(a)! > label.get(b)! ? 1 : 0));
+  const fixtures = keys.map((k) => ({ fixture: label.get(k)!, count: found.get(k)!.length, ids: [...found.get(k)!].sort() }));
+  const base = units.get(first)!;
+  const totals: FixtureUnitBasisTotal[] = names.map((basis) => {
+    const table = units.get(basis)!;
+    let total = 0;
+    const unknown: string[] = [];
+    const moves: FixtureUnitMove[] = [];
+    for (const k of keys) {
+      const count = found.get(k)!.length;
+      const fu = table.get(k);
+      if (fu === undefined) {
+        unknown.push(label.get(k)!);
+        continue;
+      }
+      total += count * fu;
+      const was = base.get(k);
+      if (basis !== first && was !== undefined && was !== fu) moves.push({ fixture: label.get(k)!, count, from: was, to: fu, change: count * (fu - was) });
+    }
+    moves.sort((a, b) => Math.abs(b.change) - Math.abs(a.change) || (a.fixture < b.fixture ? -1 : 1));
+    const printed = spec.printed?.[basis];
+    return { basis, total, complete: unknown.length === 0, unknown, ...(printed !== undefined ? { printed, gap: total - printed } : {}), moves };
+  });
+  const firstTotal = totals[0]!;
+  const summary = totals.map((t) => {
+    const parts = [`${t.basis}: ${fuText(t.total)} fixture units`];
+    if (!t.complete) parts.push(`not counting ${t.unknown.join(", ")}, which ${t.unknown.length === 1 ? "has" : "have"} no units in this basis`);
+    if (t.basis !== first) {
+      const d = t.total - firstTotal.total;
+      parts.push(d === 0 ? `the same as ${first}` : `${fuText(Math.abs(d))} ${d > 0 ? "more" : "fewer"} than ${first}`);
+      const top = t.moves[0];
+      if (top) parts.push(`${top.fixture} moved it most (${top.count} × ${fuText(top.from)} → ${fuText(top.to)}, ${top.change > 0 ? "+" : "−"}${fuText(Math.abs(top.change))})`);
+    }
+    if (t.printed !== undefined) parts.push(t.gap === 0 ? `matches the printed ${fuText(t.printed)}` : `the drawings print ${fuText(t.printed)} (${fuText(Math.abs(t.gap!))} ${t.gap! > 0 ? "fewer" : "more"})`);
+    return parts.join("; ");
+  });
+  if (fixtures.length === 0) summary.push("No part in the model has a mark the tables name; check `match` (\"mark\" or \"family\").");
+  return { fixtures, totals, summary };
+}
+
 // ------------------------------------------------------------------ public API
 
 export const plumbing = {
@@ -2159,6 +2290,20 @@ export const plumbing = {
   getCodeRules(ctx: ScriptContext): PlumbingCodeRulesResolved {
     const existing = onWorking(ctx, "plumbing.getCodeRules", (m) => readProjectPlumbingSettingsEntry(m));
     return resolveCodeRulesFromSettings(existing);
+  },
+
+  /**
+   * Totals the model's fixtures under more than one code basis: each basis is a
+   * table of fixture units per fixture (by mark, or by family with
+   * `match: "family"`). Returns each basis's total, the fixtures whose units
+   * moved it against the first basis (largest change first), a fixture a basis
+   * has no units for (left out of that total, never counted as zero), and the
+   * gap with a printed total. Reads the model only; nothing is changed.
+   */
+  fixtureUnitBases(ctx: ScriptContext, spec: FixtureUnitBasesSpec): FixtureUnitBasesResult {
+    if (!spec || typeof spec !== "object") throw new ScriptRunError("plumbing.fixtureUnitBases needs `{ bases: { \"National\": { \"WC-1\": 6 }, \"City\": { \"WC-1\": 8 } } }`.");
+    assertKnownOptions(spec, FIXTURE_UNIT_BASES_OPTIONS, "plumbing.fixtureUnitBases");
+    return onWorking(ctx, "plumbing.fixtureUnitBases", (m) => fixtureUnitBases(m, spec));
   },
 
   /**

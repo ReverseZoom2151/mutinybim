@@ -2944,6 +2944,13 @@ export default defineScript({
     topics: ["plumbing", "outfall", "sewer", "backwater valve", "ipc 715", "ipc 712", "flood rim", "drainage", "manhole", "gravity"],
   },
   {
+    name: "plumbing.fixtureUnitBases",
+    summary: "Totals the model's fixtures under more than one code basis (a table of fixture units per fixture mark or family for each): each total, the fixtures that moved it against the first basis, fixtures a basis has no units for (left out, never zero), and the gap with a printed total. Reads only.",
+    signature: "fixtureUnitBases(ctx: ScriptContext, spec: FixtureUnitBasesSpec): FixtureUnitBasesResult",
+    example: layout(`    const place = (type: string, mark: string, x: number) => equipment.place(ctx, { level: "L1", type, at: { x: units.ft(x), y: units.ft(4) }, mark });\n    place("builtin:plumbing-wc-flush-tank@1", "WC-1", 2);\n    place("builtin:plumbing-wc-flush-tank@1", "WC-1", 6);\n    place("builtin:plumbing-lavatory@1", "LAV-1", 10);\n    place("builtin:plumbing-mop-sink@1", "MS-1", 14);\n    place("builtin:plumbing-floor-drain@1", "FD-1", 18);\n    const fu = plumbing.fixtureUnitBases(ctx, {\n      bases: { National: { "WC-1": 6, "LAV-1": 1, "MS-1": 3, "FD-1": 2 }, City: { "WC-1": 8, "LAV-1": 1, "MS-1": 3 } },\n      printed: { City: 21 },\n    });\n    ctx.report("Fixture units", { lines: fu.summary });`),
+    topics: ["plumbing", "fixture units", "dfu", "wsfu", "code basis", "jurisdiction", "compare", "schedule", "printed total"],
+  },
+  {
     name: "plumbing.connectCombustionVent",
     summary: "Routes combustion exhaust (flue) and optional combustion-air intake from a gas-fired water heater, boiler, or furnace to a roof or sidewall termination point.",
     signature: "connectCombustionVent(ctx: ScriptContext, spec: ConnectCombustionVentSpec): ConnectCombustionVentResult",
@@ -3743,6 +3750,7 @@ export const KIT_RECIPES: readonly KitRecipe[] = [
       "plumbing.gasReport",
       "plumbing.waterReport",
       "plumbing.outfallReport",
+      "plumbing.fixtureUnitBases",
       "plumbing.connectCombustionVent",
     ],
     topics: ["plumbing", "plumbing kit", "fuel gas", "hybrid gas", "dhwr", "recirculation", "cleanouts", "stack", "pipe insulation", "combustion vent", "water report", "gas report"],
