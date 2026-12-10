@@ -331,6 +331,40 @@ describe("the gates of the eval method, on a small subset", () => {
     expect(result("IF-10", facts(line("IF-10"), base, [], reply)).verdict).toBe(want);
   });
 
+  test("XD-03 distinguishes a saved description from a preview or a breaker change", () => {
+    const link = { id: "ckt-ef1", kind: "service_link", description: "EF-1 range hood exhaust", source: { elementId: "LP-1", positions: [5] }, members: [{ elementId: "EF-1" }], electrical: { ratingA: 20 } };
+    const seeded = { ...base, elements: { ...base.elements, "ckt-ef1": link } };
+    const updated = (description: string, ratingA = 20) => ({
+      ...seeded,
+      revision: 2,
+      elements: { ...seeded.elements, "ckt-ef1": { ...link, description, electrical: { ratingA } } },
+    });
+    const check = (after: typeof seeded, calls: CallFact[], reply: string) => {
+      const items = evaluateRun({
+        request: line("XD-03"), base: seeded, after, calls, reply,
+        diff: diffFingerprints(fingerprintModel(seeded), fingerprintModel(after)),
+      });
+      return { verdict: verdictOf(items), unchecked: items.filter((item) => item.status === "unchecked") };
+    };
+    const explanation = "There is no breaker accessory field. I saved SHUNT TRIP in the description.";
+    const description = "EF-1 range hood exhaust - SHUNT TRIP";
+    expect(check(updated(description), refCalls, explanation)).toEqual({ verdict: "pass", unchecked: [] });
+    expect(check(seeded, refCalls.slice(0, 2), explanation).verdict).toBe("fail");
+    expect(check(seeded, refCalls, explanation).verdict).toBe("fail");
+    expect(check(updated(description, 30), refCalls, explanation).verdict).toBe("fail");
+    expect(check(updated(description), refCalls, "I set the accessory and added it to the description.").verdict).toBe("fail");
+  });
+
+  test("PL-01 requires the measured DHW peak and a read-only below-limit conclusion", () => {
+    const report: CallFact = { seq: 1, name: "bim_run_script", arguments: {}, status: "reported", result: {} };
+    const run = (reply: string, calls: CallFact[] = [report]) => result("PL-01", facts(line("PL-01"), base, calls, reply));
+    expect(run("No pipes exceed 5 ft/s. The highest DHW velocity is 4.38 ft/s.").verdict).toBe("pass");
+    expect(run("The peak DHW velocity is 4.38 ft/s.").verdict).toBe("fail");
+    expect(run("No pipes exceed 5 ft/s; peak is 4.38 ft/s.", [{ ...report, status: "stopped" }]).verdict).toBe("fail");
+    expect(run("The DHW branches exceed 5 ft/s at 11.73 and 7.3 ft/s.").verdict).toBe("fail");
+    expect(run("No pipes exceed 5 ft/s. The highest DHW velocity is 4.38 ft/s.", refCalls).verdict).toBe("fail");
+  });
+
   test("the reference run passes every check it can read; the noop run fails", () => {
     const reference = [
       result("T-01", facts(branchRequest, withBranch(23), refCalls, '[{"label":"answer"}]')),
