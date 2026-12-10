@@ -58,6 +58,15 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(named.map((l) => l.id)).toEqual(["level-1"]);
   }, 120_000);
 
+  it("refusal-repair-hints reads one scoped hint on the native Showcase without applying edits", async () => {
+    const result = await runExample(KIT_EXAMPLE_SOURCES["refusal-repair-hints"] ?? "", { repoRoot: REPO_ROOT, start: "showcase" });
+    expect(result.steps).toBe(0);
+    expect(result.report).toEqual([{ label: "Refusal repair hint", value: expect.objectContaining({
+      sheet: "S-101", kernel_code: "already_exists",
+      repair_hint: expect.objectContaining({ action: "use_fresh_id", element_ids: ["L1"], revision: result.model.revision }),
+    }) }]);
+  }, 120_000);
+
   it("budget reconciliation reports pinned line outcomes without applying anything", async () => {
     const result = await run("budget-reconciliation");
     expect(result.steps).toBe(0);
