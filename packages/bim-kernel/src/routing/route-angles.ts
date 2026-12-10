@@ -1,3 +1,4 @@
+import { DEFAULT_UNIT_SYSTEM, lengthText, type UnitSystem } from "../display-units";
 import type { SystemKind } from "../parts";
 import type { Vec2 } from "../types";
 import { DEFAULT_PIPE_TURN_ANGLES, pipeTurnAngles, planStepsFor, turnAnglesWords } from "./pipe/turn-angles";
@@ -36,7 +37,7 @@ export function routeSnapHeadings(): number[] {
 }
 
 /** Why leg `i` (vector `v`, not plumb) can't head that way in plan, or null. `angles`: the pipe's turns (45° and 90° when absent). */
-export function ductLegPlanIssue(i: number, v: RunPoint, pipe: boolean, angles: readonly number[] = DEFAULT_PIPE_TURN_ANGLES): string | null {
+export function ductLegPlanIssue(i: number, v: RunPoint, pipe: boolean, angles: readonly number[] = DEFAULT_PIPE_TURN_ANGLES, units: UnitSystem = DEFAULT_UNIT_SYSTEM): string | null {
   if (!pipe) return null;
   const deg = (((Math.atan2(v.y, v.x) * 180) / Math.PI) + 360) % 360;
   const steps = planStepsFor(angles);
@@ -45,9 +46,40 @@ export function ductLegPlanIssue(i: number, v: RunPoint, pipe: boolean, angles: 
   const near = nearestStepHeading(deg, steps);
   const off = Math.abs(deg - near);
   const at = off < 1 ? `${deg.toFixed(2)}°, ${off.toFixed(2)}° off ${(near % 360).toFixed(0)}°` : `${deg.toFixed(0)}°`;
-  const fix = off < 1 ? `; line its points up on ${(near % 360).toFixed(0)}°` : "";
+  const fix = off < 1 ? `; line its points up on ${(near % 360).toFixed(0)}°` : offsetWords(v, deg, steps, angles, units);
   if (steps.length === 1 && steps[0] === 45) return `Leg ${i + 1} runs at ${at}; draw pipe east-west, north-south or at 45°${fix}`;
   return `Leg ${i + 1} runs at ${at}; this run's pipe elbows turn ${turnAnglesWords(angles)}, so draw it at a multiple of ${turnAnglesWords(steps)} from east-west${fix}`;
+}
+
+/**
+ * The offset that gets an off-angle leg (plan heading `deg`) from its start to its end: a piece on the legal heading
+ * just below `deg` and one on the heading just above, joined by the elbow that turns between them. "" when that
+ * turn isn't one of the pipe's elbows. Headings in degrees counterclockwise from east, as the refusal prints them.
+ */
+export function offAngleOffset(v: RunPoint, deg: number, steps: readonly number[], angles: readonly number[]): { readonly fromDeg: number; readonly toDeg: number; readonly elbowDeg: number; readonly firstMm: number; readonly secondMm: number } | null {
+  let lower = -Infinity;
+  let upper = Infinity;
+  for (const step of steps) {
+    if (!(step > 0)) continue;
+    lower = Math.max(lower, Math.floor(deg / step) * step);
+    upper = Math.min(upper, Math.ceil(deg / step) * step);
+  }
+  const elbowDeg = upper - lower;
+  if (!Number.isFinite(elbowDeg) || elbowDeg <= 0 || !angles.some((a) => Math.abs(a - elbowDeg) < 0.01)) return null;
+  const rad = (d: number) => (d * Math.PI) / 180;
+  const [cl, sl, cu, su] = [Math.cos(rad(lower)), Math.sin(rad(lower)), Math.cos(rad(upper)), Math.sin(rad(upper))];
+  const det = Math.sin(rad(elbowDeg));
+  const firstMm = (v.x * su - v.y * cu) / det;
+  const secondMm = (cl * v.y - sl * v.x) / det;
+  if (!(firstMm > 0 && secondMm > 0)) return null;
+  return { fromDeg: lower % 360, toDeg: upper % 360, elbowDeg, firstMm, secondMm };
+}
+
+function offsetWords(v: RunPoint, deg: number, steps: readonly number[], angles: readonly number[], units: UnitSystem): string {
+  const o = offAngleOffset(v, deg, steps, angles);
+  if (!o) return "";
+  const piece = (mm: number, heading: number) => `${lengthText(mm, units)} at ${heading.toFixed(heading % 1 === 0 ? 0 : 1)}°`;
+  return `. The nearest offset is a ${turnAnglesWords([o.elbowDeg])} elbow between ${piece(o.firstMm, o.fromDeg)} and ${piece(o.secondMm, o.toDeg)} (in either order); add a point where the elbow goes`;
 }
 
 /** The heading on `steps` nearest `deg` (0 to 360°). */

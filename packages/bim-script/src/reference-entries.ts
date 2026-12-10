@@ -779,7 +779,7 @@ export default defineScript({
   },
   {
     name: "routes.legalAngles",
-    summary: "Returns the legal plan headings and discrete elbow turn angles (`allowsAnyAngle`, `turnAnglesDeg`, `planStepsDeg`, `headingsDeg`, `maxTurnDeg`) for any pipe, duct, or conduit run.",
+    summary: "Returns the legal plan headings and discrete elbow turn angles (`allowsAnyAngle`, `turnAnglesDeg`, `planStepsDeg`, `headingsDeg`, `maxTurnDeg`) for any pipe, duct, or conduit run. A pipe leg drawn off those headings is refused with the nearest offset: the elbow and the two leg lengths that reach the same end.",
     signature: "legalAngles(spec: RunAngleConstraintsInput): LegalRunAngles",
     example: route(`    const legal = routes.legalAngles({ domain: "pipe", systemKind: "domestic_cold_water", size: routes.pipe(units.in(2), "copper") });\n    ctx.report("legal", legal);`),
     topics: ["route angles", "elbow angles", "snap", "legal angles", "piping", "duct", "conduit"],
