@@ -104,11 +104,13 @@ export function scriptAddOnReads(): readonly ScriptReadEntry[] {
   }).sort((a, b) => codePointOrder(a.name, b.name));
 }
 
-/** One opt-in read's topic; the optional Showcase read (`<addOn>.showcase_commands`) comes with its worked script, examples/opt-in/showcase.ts. */
+/** One opt-in read's topic, with a worked script where the kit has one. */
 export function scriptAddOnReadTopic(name: string) {
   const key = name.trim().toLowerCase();
   const read = scriptAddOnReads().find((r) => r.name.toLowerCase() === key);
-  const example = read && read.name === `${read.addOn}.showcase_commands` ? OPT_IN_EXAMPLE_SOURCES["showcase"] : undefined;
+  const exampleKey = read?.name === "openings.door_rating_handover" ? "openings-rating-handover"
+    : read && read.name === `${read.addOn}.showcase_commands` ? "showcase" : null;
+  const example = exampleKey ? OPT_IN_EXAMPLE_SOURCES[exampleKey] : undefined;
   return read && example ? { ...read, example } : read;
 }
 
