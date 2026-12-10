@@ -62,6 +62,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`documents.keynote`](#documentskeynote): Gives elements (parts, ducts, pipes, walls, spaces) a keynote by its key ("P1", "M1"); pair with `documents.keynoteTag` on a view and `documents.keynoteList` on the sheet so the sheet lists only keys present on its placed views.
 - [`documents.keynoteTag`](#documentskeynotetag): Places a keynote (Plan Reference Note) tag on an element in a view — optionally assigning `key` first — stored as `kind: "drawing_item"` (`shape: "tag"`, `fields: ["keynote"]`) and automatically removed if its target element is deleted.
 - [`documents.keynoteList`](#documentskeynotelist): Places a live sheet Keynote List (Plan Reference Notes table) onto a sheet; automatically prints only the keys carried by elements visible on that sheet's placed views, worded from `opts.keynotes`.
+- [`documents.checkKeynoteConsistency`](#documentscheckkeynoteconsistency): Compares exact descriptions rendered for the same keynote key and stored table ID on two or more explicitly selected live sheets.
 - [`documents.updateKeynoteList`](#documentsupdatekeynotelist): Updates an existing live sheet Keynote List's `title`, `tableName`, `keynotes`, `keyBadge` (`"box" | "hex" | "circle" | "plain"`), `showGroups`, `showColumnHeaders`, or shared `graphics` (`SheetTableGraphics`, or `null` to reset) in place.
 - [`documents.listStandardNoteSets`](#documentsliststandardnotesets): Lists reusable discipline general-notes and specification sets (electrical-general, electrical-demolition, mechanical-general, plumbing-general, fire-protection-general, architectural-general, structural-steel-concrete) so scripts pull standard notes instead of regenerating boilerplate.
 - [`documents.placeStandardNotes`](#documentsplacestandardnotes): Places a formatted, numbered standard general-notes block from the reusable library onto a sheet or view, with optional custom title, extra project-specific notes, or excluded starter note numbers.
@@ -1873,6 +1874,32 @@ export default defineScript({
   run(ctx) {
     const sh = documents.sheet(ctx, { number: "M-101", name: "Mechanical Plan" });
     documents.keynoteList(ctx, sh, { x: units.mm(45), y: units.mm(375) }, { title: "PLAN REFERENCE NOTES (KEYNOTES)", keyBadge: "hex", showGroups: true, showColumnHeaders: true, graphics: { border: "box", rowDivider: "hairline", headerFill: "light", zebraStripe: true }, keynotes: [{ key: "M1", text: "Provide isolation damper and balancing test port.", group: "Ductwork" }] });
+  },
+});
+```
+
+</details>
+
+## documents.checkKeynoteConsistency
+
+Compares exact descriptions rendered for the same keynote key and stored table ID on two or more explicitly selected live sheets. Reports sheet and drawing-block IDs, table revisions and missing coverage. Uses a complete working model; it does not check issued PDFs or choose corrected text.
+
+```ts
+checkKeynoteConsistency(ctx: ScriptContext, input: KeynoteConsistencyOptions): KeynoteConsistencyReport
+```
+
+Topics: cross-sheet, keynote, drawing review, coordination, contradictions
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    ctx.report("Keynote disagreements", documents.checkKeynoteConsistency(ctx, { sheetIds: ["sheet-plan", "sheet-detail"], tableId: "project:keynotes" }));
   },
 });
 ```
