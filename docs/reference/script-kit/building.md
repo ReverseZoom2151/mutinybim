@@ -9,6 +9,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.walls`](#buildingwalls): Walls along the points, one per leg; `closed` joins the last point to the first.
 - [`building.wall`](#buildingwall): One wall from `from` to `to`; returns its id. `height`, `top` and `base` as for building.walls: a partition run to the ceiling, an exterior wall up to the structure above.
 - [`building.floor`](#buildingfloor): A floor or structural deck slab with this outline (and optional stairwell/atrium `holes`, one-way `spanDirectionDeg`, live-load `occupancy`, `classId`, and `material`); returns its id.
+- [`building.upperFloorProgram`](#buildingupperfloorprogram): Review up to eight new drawn rooms on a saved upper slab.
 - [`building.floorRoomCoverage`](#buildingfloorroomcoverage): Read-only plan evidence for one flat, axis-aligned rectangular slab without holes and 1 to 64 explicitly named rooms or spaces.
 - [`building.roof`](#buildingroof): A flat, single-slope shed, two-slope gable, or four-slope hip roof (`architecture.roof`) with optional `form`, `slopeRise`, `slopeDirectionDeg`, `baseOffset`, and `material`; returns its id.
 - [`building.stair`](#buildingstair): A stair (`architecture.stair`) supporting straight runs, 90° L-shape, and 180° U-shape switchbacks with landings; returns its id.
@@ -137,6 +138,54 @@ export default defineScript({
   parameters: {},
   run(ctx) {
     building.floor(ctx, { level: "L2", points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(30), y: units.ft(0) }, { x: units.ft(30), y: units.ft(20) }, { x: units.ft(0), y: units.ft(20) }], thickness: units.in(6), classId: "struct.floor_deck", spanDirectionDeg: 90, occupancy: "office_space", material: "architecture.concrete_slab" });
+  },
+});
+```
+
+</details>
+
+## building.upperFloorProgram
+
+Review up to eight new drawn rooms on a saved upper slab. Both levels, each retained core/shaft, selected vertical runs, and the lower records stay intact. Read the intended spaces and legacy rooms. A digest from review may stage normal approval. A complete model read is required to account for existing rooms and attached slab cutters.
+
+```ts
+upperFloorProgram(ctx: ScriptContext, input: UpperFloorProgram): UpperFloorProgramReview
+```
+
+Topics: upper floor program, retained core, partial storey, level datum
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+import { building, defineScript, units } from "@permitzip/bim-script";
+
+const point = (x: number, y: number) => ({ x: units.mm(x), y: units.mm(y) });
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {
+    use_showcase: { type: "boolean", label: "Use the G-442 Showcase fixture", default: false },
+    stage_digest: { type: "text", label: "Digest of reviewed upper program", default: "" },
+  },
+  run(ctx, values) {
+    ctx.label("Review a partial program on the saved upper floor");
+    const target = values.use_showcase ? {
+      lowerLevelId: "L2", upperLevelId: "ROOF", upperSlabId: "p606-upper-slab",
+      lowerProtectedIds: ["p606-lower-slab"], coreSpaceIds: ["p606-core"],
+      verticalRuns: [{ segmentId: "p606-riser-s1", shaftSpaceId: "p606-core" }],
+      spaces: [{ spaceId: "p606-upper-workspace", number: "G442-P", name: "Proposed upper workspace", min: point(24000, 11800), max: point(27000, 14300) }],
+    } : {
+      lowerLevelId: "lower", upperLevelId: "upper", upperSlabId: "upper-slab", lowerProtectedIds: ["lower-slab"], coreSpaceIds: ["core"],
+      verticalRuns: [{ segmentId: "riser-s1", shaftSpaceId: "core" }],
+      spaces: [{ spaceId: "upper-workspace", number: "201", name: "Upper workspace", min: point(4000, 1000), max: point(7000, 3500) }],
+    };
+    const result = building.upperFloorProgram(ctx, { ...target,
+      ...(values.stage_digest ? { stageDigest: values.stage_digest } : {}),
+    });
+    if (result.state === "staged") ctx.note({ publicNote: "Add only the reviewed upper workspace while preserving each existing record." });
+    ctx.report("Upper floor program", result);
   },
 });
 ```
