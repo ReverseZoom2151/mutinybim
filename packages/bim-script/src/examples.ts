@@ -23,6 +23,13 @@ export interface KitExample {
 export const KIT_EXAMPLES_PATH = "packages/bim-script/examples";
 
 const ABOUT: readonly Omit<KitExample, "source">[] = [
+  {
+    name: "fixture-unit-basis-audit",
+    title: "Compare two fixture-unit bases",
+    builds: "Reports two synthetic drainage fixture-unit tables for five Showcase marks, the basis change and a gap to a supplied printed total. It changes no model or adopted sizing rules.",
+    fixture: "showcase",
+    topics: ["plumbing", "fixture units", "DFU", "schedules", "audit", "tables", "code basis"],
+  },
   { name: "inverse-trig-part-formulas", title: "Inverse trig part formulas",
     builds: "Two formula-driven angle markers share y = 1 and the same asin/acos inputs; x = 1 and x = -1 show the two atan2 quadrants. Their schedule reads evaluated atan2, asin, acos and atan parameters.",
     topics: ["parts", "formula", "inverse trig", "asin", "acos", "atan", "atan2", "angle"] },

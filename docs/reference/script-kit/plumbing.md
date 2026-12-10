@@ -15,6 +15,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`plumbing.gasReport`](#plumbinggasreport): Runs `plumbing.gas_system` (IFGC 402.4 zone-by-zone sizing) on a fuel gas system and returns total MBH, pressure zones, pipe size proposals, and findings.
 - [`plumbing.waterReport`](#plumbingwaterreport): Runs `plumbing.size_system`, `plumbing.pipe_system`, and `plumbing.pressure_report` on a domestic water system, returning WSFU, design GPM, available/allowable friction, critical fixture pressure, proposals, and findings.
 - [`plumbing.outfallReport`](#plumbingoutfallreport): Audits every gravity drainage branch reaching one or all sewer outfalls (`plumbing.outfall_audit`): slope, invert clearance (IPC 712.1), per-branch fixture flood-level rim vs. manhole rim, and IPC 715.1 backwater valve protection (excluding vents and cleanout/VTR terminals).
+- [`plumbing.fixtureUnitBases`](#plumbingfixtureunitbases): Compares caller-supplied DFU or WSFU tables and optional printed totals for the placed parts those tables match.
 - [`plumbing.connectCombustionVent`](#plumbingconnectcombustionvent): Routes combustion exhaust (flue) and optional combustion-air intake from a gas-fired water heater, boiler, or furnace to a roof or sidewall termination point.
 - [`plumbing.getCodeRules`](#plumbinggetcoderules): Return the active project/jurisdiction plumbing code rule thresholds (cleanouts, wet/circuit/island/stack venting, water velocities & PRV, drainage slopes).
 - [`plumbing.configureCodeRules`](#plumbingconfigurecoderules): Configure project/jurisdiction plumbing code rule overrides on the `plumbing_settings` catalog entry (non-IPC/UPC or firm standards).
@@ -270,6 +271,46 @@ export default defineScript({
   run(ctx) {
     const audit = plumbing.outfallReport(ctx);
     ctx.report("Sewer outfall audit", { outfalls: audit.outfalls.length, branches: audit.totalBranches, findings: audit.findingCount });
+  },
+});
+```
+
+</details>
+
+## plumbing.fixtureUnitBases
+
+Compares caller-supplied DFU or WSFU tables and optional printed totals for the placed parts those tables match. Missing fixture data remains unknown, without a gap or total comparison from a partial basis. Reads only; does not adopt sizing rules.
+
+```ts
+fixtureUnitBases(ctx: ScriptContext, spec: FixtureUnitBasesSpec): FixtureUnitBasesResult
+```
+
+Topics: plumbing, fixture units, dfu, wsfu, code basis, jurisdiction, compare, schedule, printed total
+
+<details><summary>Example script</summary>
+
+```ts
+/**
+ * Compare independent fixture-unit tables for five marks on the Showcase.
+ * The values are invented for this example. They are not code-table rows and
+ * the report neither changes project criteria nor sizes a system.
+ */
+import { defineScript, plumbing } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["part"] },
+  parameters: {},
+  run(ctx) {
+    const result = plumbing.fixtureUnitBases(ctx, {
+      unit: "DFU",
+      bases: {
+        "Synthetic A": { "WC-1": 6, "WC-2": 6, "L-1": 1, "L-2": 1, "KS-1": 2 },
+        "Synthetic B": { "WC-1": 8, "WC-2": 6, "L-1": 1, "L-2": 1, "KS-1": 2 },
+      },
+      printed: { "Synthetic A": 16, "Synthetic B": 17 },
+    });
+    ctx.report("Fixture-unit basis comparison (synthetic)", result);
   },
 });
 ```

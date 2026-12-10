@@ -3878,6 +3878,18 @@ function buildShowcase(modelId: string): ModelState {
     },
 
     {
+      type: "create_text_note",
+      itemId: "note-p001-fixture-unit-bases",
+      ownerId: "sheet-p001",
+      at: { x: 420, y: 345 },
+      width: 270,
+      paragraphs: [
+        { runs: [{ text: "FIXTURE-UNIT BASIS AUDIT (DEMONSTRATION)", bold: true }] },
+        { runs: [{ text: "Run the fixture-unit-basis-audit script example to compare five fixture marks on two synthetic drainage bases. It does not set project criteria." }] },
+      ],
+    },
+
+    {
       type: "create_view",
       viewId: "view-plumb-water-l1",
       name: "Level 1 — Overall Domestic Water Plan",

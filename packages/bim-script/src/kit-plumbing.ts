@@ -45,7 +45,12 @@ import { ScriptRunError, type ScriptContext } from "./context";
 import type { PlacedPart, PlanPoint } from "./kit-building";
 import { routes, type RouteHandle, type RoutePoint } from "./kit-routes";
 import { levelOf } from "./levels";
-import { onWorking } from "./working";
+import { assertKnownOptions, knownOptionKeys } from "./option-keys";
+import { onWorking, workingSlice } from "./working";
+import { auditFixtureUnitBases, type FixtureUnitBasesResult, type FixtureUnitBasesSpec } from "./fixture-unit-bases";
+export type { FixtureUnitBasisTotal, FixtureUnitBasesResult, FixtureUnitBasesSpec, FixtureUnitMove, FixtureUnitTable } from "./fixture-unit-bases";
+
+const FIXTURE_UNIT_BASES_OPTIONS = knownOptionKeys<FixtureUnitBasesSpec>({ unit: true, bases: true, match: true, printed: true });
 
 /**
  * `plumbing`: commercial & residential plumbing and fuel-gas scripting helpers.
@@ -2159,6 +2164,23 @@ export const plumbing = {
   getCodeRules(ctx: ScriptContext): PlumbingCodeRulesResolved {
     const existing = onWorking(ctx, "plumbing.getCodeRules", (m) => readProjectPlumbingSettingsEntry(m));
     return resolveCodeRulesFromSettings(existing);
+  },
+
+  /**
+   * Compare caller-supplied fixture units (DFU or WSFU, not both) for the parts
+   * matched by the supplied tables. A missing value leaves the basis partial;
+   * neither a printed gap nor a cross-basis total comparison is inferred from
+   * partial data. No adopted code or model state is changed.
+   */
+  fixtureUnitBases(ctx: ScriptContext, spec: FixtureUnitBasesSpec): FixtureUnitBasesResult {
+    const helper = "plumbing.fixtureUnitBases";
+    if (!spec || typeof spec !== "object" || Array.isArray(spec)) throw new ScriptRunError(`${helper} needs a fixture-unit comparison spec.`);
+    assertKnownOptions(spec, FIXTURE_UNIT_BASES_OPTIONS, helper);
+    const slice = workingSlice(ctx, helper);
+    if (!slice?.complete && !slice?.reads.kinds?.includes("part")) {
+      throw new ScriptRunError(`${helper} counts parts by mark or family. Add "part" to reads.kinds so unrequested parts aren't mistaken for missing fixtures.`);
+    }
+    return onWorking(ctx, helper, (model) => auditFixtureUnitBases(model, spec));
   },
 
   /**

@@ -2267,6 +2267,23 @@ export interface OutfallReport {
   readonly ok: boolean; readonly outfalls: readonly OutfallAuditSummary[]; readonly totalBranches: number;
   readonly findingCount: number; readonly findings: readonly OutfallReportFinding[]; readonly issues: readonly string[];
 }
+export type FixtureUnitTable = Readonly<Record<string, number>>;
+export interface FixtureUnitBasesSpec {
+  readonly unit: "DFU" | "WSFU"; readonly bases: Readonly<Record<string, FixtureUnitTable>>;
+  readonly match?: "mark" | "family"; readonly printed?: Readonly<Record<string, number>>;
+}
+export interface FixtureUnitMove {
+  readonly fixture: string; readonly count: number; readonly from: number; readonly to: number; readonly change: number;
+}
+export interface FixtureUnitBasisTotal {
+  readonly basis: string; readonly total: number; readonly complete: boolean;
+  readonly unknown: readonly string[]; readonly printed?: number; readonly gap?: number; readonly moves: readonly FixtureUnitMove[];
+}
+export interface FixtureUnitBasesResult {
+  readonly unit: FixtureUnitBasesSpec["unit"];
+  readonly fixtures: readonly { readonly fixture: string; readonly count: number; readonly ids: readonly string[] }[];
+  readonly totals: readonly FixtureUnitBasisTotal[]; readonly summary: readonly string[];
+}
 export interface WaterFlowTestSpec {
   readonly staticPsi: number; readonly residualPsi: number; readonly testGpm: number;
   readonly elevationFt?: number; readonly safetyMarginPsi?: number; readonly testedAt?: string; readonly location?: string;
