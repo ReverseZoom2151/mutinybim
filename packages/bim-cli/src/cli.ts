@@ -10,6 +10,7 @@ import { evaluateClashReport, KIT_EXAMPLES, kitExample } from "@permitzip/bim-sc
 import { renderSheetPdf } from "@permitzip/bim-sheets";
 import { queryElements, summarizeModel, validationIssues } from "@permitzip/bim-sync";
 import { DrawingArchiveError, reviewArchivedDrawingPairs } from "./drawing-archive";
+import { reviewDrawingHostedOpening } from "./drawing-hosted-opening";
 import { ModelFileError, modelFileText, modelIdForPath, parseModelFile } from "./model-file";
 import { prepareNativeFederation, reviewNativeFederation } from "./federation-review";
 import { makeQuantityPackage, QuantityPackageError } from "./quantity-package";
@@ -71,6 +72,9 @@ export const USAGE = `usage: mutiny <command> [options]   (add --json to any com
   render sheet <number | id> --model <file> --out <file.svg | .png | .pdf> [--dpi n]
   schedule gantt <file.xlsx> --layout <file.json> [--out <review.json>] [--evidence <cells.json>] [--json]
                                                 read styled planned bands and cite their workbook cells, without editing a model
+  review hosted-opening <saved.model.json> --drawing <original.dxf> --selection <file.json>
+    [--approve <plan-digest> --out <new.model.json>]
+                                                preview one exactly selected DXF wall opening and save a new model only with approval
   review drawings <retained.model.json> <current.model.json>
     --retained-dxf <file.dxf> --retained-dxf-id <id> --retained-pdf <file.pdf> --retained-pdf-id <id>
     --current-dxf <file.dxf> --current-dxf-id <id> --current-pdf <file.pdf> --current-pdf-id <id>
@@ -388,6 +392,29 @@ async function cmdSiteClashes(io: MutinyIo, p: Parsed, out: Out): Promise<number
 
 async function cmdReview(io: MutinyIo, p: Parsed, out: Out): Promise<number> {
   const [kind, retained, current] = p.positional;
+  if (kind === "hosted-opening") {
+    const sourcePath = p.named.get("drawing"), selectionPath = p.named.get("selection");
+    const approval = p.named.get("approve"), destination = p.named.get("out");
+    const allowed = ["drawing", "selection", "approve", "out"];
+    if (!retained || !sourcePath || !selectionPath || p.positional.length !== 2 || [...p.on].some((name) => name !== "json")
+      || [...p.named.keys()].some((name) => !allowed.includes(name)) || Boolean(approval) !== Boolean(destination)
+      || (approval !== undefined && !/^sha384:[a-f0-9]{96}$/u.test(approval)) || (destination !== undefined && !/\.model\.json$/iu.test(destination))) {
+      throw new UsageError("Use mutiny review hosted-opening <saved.model.json> --drawing <original.dxf> --selection <file.json>, with both --approve and --out to save a new model.");
+    }
+    const [modelBytes, drawingBytes, selectionBytes] = await Promise.all([
+      io.readFileIfExists(retained), io.readFileIfExists(sourcePath), io.readFileIfExists(selectionPath),
+    ]);
+    if (!modelBytes || !drawingBytes || !selectionBytes) throw new Refusal("Choose the saved model, actual retained drawing, and explicit opening selection file.");
+    const result = await reviewDrawingHostedOpening({ modelPath: retained, modelBytes, drawingBytes, selectionBytes }, io,
+      approval && destination ? { digest: approval, destination } : undefined);
+    if (result.status === "left_linked") {
+      out(result, "Drawing stays linked. No file was written. " + (result.detail ?? result.reason.replaceAll("_", " ")));
+      return 1;
+    }
+    out(result, result.status === "previewed" ? "Previewed one unfilled wall opening. Nothing was saved. Approval " + result.planDigest
+      : "Saved one unfilled wall opening to the new model file. The original model and drawing are unchanged.");
+    return 0;
+  }
   if (kind !== "drawings" || !retained || !current || p.positional.length !== 3 || [...p.on].some((flag) => flag !== "json")) {
     throw new UsageError("Use mutiny review drawings <retained.model.json> <current.model.json> with both original file pairs and underlay ids.");
   }
