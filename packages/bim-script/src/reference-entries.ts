@@ -1600,6 +1600,20 @@ export default defineScript({
     topics: ["PDF", "takeoff", "review reference measurement", "pending", "accepted", "omitted"],
   },
   {
+    name: "documents.inspectPdfCandidatePair",
+    summary: "Read a selected pair of accepted, calibrated PDF measurements. Supply fresh observations from the authorized originals and common controls. Registered match or overlap is advisory. Include the underlays, levels and determination kind in reads. See the worked pdf-candidate-disposition example.",
+    signature: "inspectPdfCandidatePair(ctx: ScriptContext, input: PdfCandidatePair): PdfCandidateReview",
+    example: KIT_EXAMPLE_SOURCES["pdf-candidate-disposition"]!,
+    topics: ["PDF", "registered quantity", "duplicate candidate", "scope decision"],
+  },
+  {
+    name: "documents.recordPdfCandidateDisposition",
+    summary: "Propose one explicit Storybook determination for an inspected PDF pair. Use the exact basis digest and reviewer-selected scope IDs, outcome and rationale. Approval is the usual script apply. It neither edits measurements nor deduplicates amounts. See the worked pdf-candidate-disposition example.",
+    signature: "recordPdfCandidateDisposition(ctx: ScriptContext, input: PdfCandidatePair, choice: PdfCandidateChoice): { status: 'proposed'; determinationId: string } | { status: 'withheld'; reason: string }",
+    example: KIT_EXAMPLE_SOURCES["pdf-candidate-disposition"]!,
+    topics: ["PDF", "registered quantity", "disposition", "Storybook", "approval"],
+  },
+  {
     name: "documents.tag",
     summary: "A tag on one element in a plan view (stored as `kind: \"drawing_item\"`, `shape: \"tag\"`, with `tag.elementId`; automatically removed if its target element is deleted), with a leader, optional segment attachment fraction (`anchorT`) / `anchorPoint` avoiding inline codes, and optional `showDetailRef` (`SEE DETAIL X/P-501`); returns the tag's id.",
     signature: "tag(ctx: ScriptContext, spec: { view: string; element: string; at: { x: Measure; y: Measure }; template?: TagTemplate; fields?: readonly string[]; leader?: boolean; leaderOverride?: boolean; elbow?: \"auto\" | { x: Measure; y: Measure }; anchorT?: number; anchorPoint?: { x: Measure; y: Measure }; showDetailRef?: boolean; detailViewId?: string; mask?: boolean; textSizeMm?: number; styleId?: string; id?: string }): string",

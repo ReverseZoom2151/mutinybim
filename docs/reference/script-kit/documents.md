@@ -38,6 +38,8 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`documents.takeoffSchedule`](#documentstakeoffschedule): Creates the standard takeoff schedule and returns its view id.
 - [`documents.recordReferenceMeasurement`](#documentsrecordreferencemeasurement): Records source points from a calibrated PDF as pending evidence.
 - [`documents.reviewReferenceMeasurement`](#documentsreviewreferencemeasurement): Accept, omit, or reopen a reference PDF measurement with a reason.
+- [`documents.inspectPdfCandidatePair`](#documentsinspectpdfcandidatepair): Read a selected pair of accepted, calibrated PDF measurements.
+- [`documents.recordPdfCandidateDisposition`](#documentsrecordpdfcandidatedisposition): Propose one explicit Storybook determination for an inspected PDF pair.
 - [`documents.tag`](#documentstag): A tag on one element in a plan view (stored as `kind: "drawing_item"`, `shape: "tag"`, with `tag.elementId`; automatically removed if its target element is deleted), with a leader, optional segment attachment fraction (`anchorT`) / `anchorPoint` avoiding inline codes, and optional `showDetailRef` (`SEE DETAIL X/P-501`); returns the tag's id.
 - [`documents.updateTag`](#documentsupdatetag): Reconfigures or reassigns an existing tag in place: swap its `styleId` (`null` clears), change `template`/`fields`, retarget `element`, move `at`/`elbow`/`anchorT`/`anchorPoint`, or toggle `leader`, `mask`, and `showDetailRef` (`SEE DETAIL`).
 - [`documents.assignTagStyle`](#documentsassigntagstyle): Batch-assigns (or clears with `null`) a named Tag Style across one or many existing tags in a single script.
@@ -1202,6 +1204,120 @@ export default defineScript({
       underlayId, measurementId, review: "omitted",
       note: "The detail was superseded by a revised drawing.",
     });
+  },
+});
+```
+
+</details>
+
+## documents.inspectPdfCandidatePair
+
+Read a selected pair of accepted, calibrated PDF measurements. Supply fresh observations from the authorized originals and common controls. Registered match or overlap is advisory. Include the underlays, levels and determination kind in reads. See the worked pdf-candidate-disposition example.
+
+```ts
+inspectPdfCandidatePair(ctx: ScriptContext, input: PdfCandidatePair): PdfCandidateReview
+```
+
+Topics: PDF, registered quantity, duplicate candidate, scope decision
+
+<details><summary>Example script</summary>
+
+```ts
+/** Synthetic accepted traces and a reviewed candidate pair. Original checks belong to the host. */
+import { building, defineScript, documents, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["drawing_underlay", "determination"], levels: true },
+  parameters: {},
+  run(ctx) {
+    ctx.label("Review two shifted synthetic quantity traces without merging them");
+    const levelId = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+    const observedPageSize = { x: 200, y: 200 };
+    const prepare = (offset: number, tag: string) => {
+      const underlayId = ctx.id("reference");
+      const sourceDigest = "sha256:" + tag.repeat(64);
+      const a = { x: 20 + offset, y: 20 }, b = { x: 120 + offset, y: 20 };
+      ctx.edit({ type: "place_underlay", underlayId, levelId, opacityPct: 0,
+        source: { format: "pdf", provider: "example.synthetic", ref: "scope-revision-" + tag, name: "Synthetic takeoff", page: 1, sourceDigest } });
+      ctx.edit({ type: "calibrate_underlay", underlayId, expectedDigest: sourceDigest, modelAt: { x: 0, y: 0 },
+        calibration: { method: "two_points", a, b, distanceMm: 5000 } });
+      const measurementId = documents.recordReferenceMeasurement(ctx, {
+        underlayId, expectedDigest: sourceDigest, expectedMmPerUnit: 50, pageSize: observedPageSize,
+        kind: "length", label: "Wall in the estimating scope", points: [a, b],
+      });
+      documents.reviewReferenceMeasurement(ctx, { underlayId, measurementId, review: "accepted", observedDigest: sourceDigest,
+        note: "The example supplies synthetic current source observations." });
+      return { underlayId, measurementId, observedDigest: sourceDigest, observedPageSize, pageAnchors: [a, b] as [typeof a, typeof b] };
+    };
+    const pair = { rows: [prepare(0, "a"), prepare(15, "b")], modelAnchors: [{ x: 0, y: 0 }, { x: 5000, y: 0 }], toleranceMm: 1 } satisfies Parameters<typeof documents.inspectPdfCandidatePair>[1];
+    const review = documents.inspectPdfCandidatePair(ctx, pair);
+    if (review.status === "withheld") throw new Error(review.reason);
+    ctx.report("Registered evidence, not merged quantities", review.evidence);
+    // Example of a deliberately selected disposition, not one inferred by the helper.
+    const result = documents.recordPdfCandidateDisposition(ctx, pair, { basisDigest: review.basisDigest,
+      scopeIds: ["wall-scope", "wall-scope"], disposition: "same_scope", candidateReason: "equivalent_shift",
+      reason: "The synthetic revision moved the same wall on the paper, not in the estimating scope.", decidedBy: "Synthetic reviewer",
+    });
+    if (result.status === "withheld") throw new Error(result.reason);
+    ctx.report("Candidate decision to approve", result);
+  },
+});
+```
+
+</details>
+
+## documents.recordPdfCandidateDisposition
+
+Propose one explicit Storybook determination for an inspected PDF pair. Use the exact basis digest and reviewer-selected scope IDs, outcome and rationale. Approval is the usual script apply. It neither edits measurements nor deduplicates amounts. See the worked pdf-candidate-disposition example.
+
+```ts
+recordPdfCandidateDisposition(ctx: ScriptContext, input: PdfCandidatePair, choice: PdfCandidateChoice): { status: 'proposed'; determinationId: string } | { status: 'withheld'; reason: string }
+```
+
+Topics: PDF, registered quantity, disposition, Storybook, approval
+
+<details><summary>Example script</summary>
+
+```ts
+/** Synthetic accepted traces and a reviewed candidate pair. Original checks belong to the host. */
+import { building, defineScript, documents, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["drawing_underlay", "determination"], levels: true },
+  parameters: {},
+  run(ctx) {
+    ctx.label("Review two shifted synthetic quantity traces without merging them");
+    const levelId = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+    const observedPageSize = { x: 200, y: 200 };
+    const prepare = (offset: number, tag: string) => {
+      const underlayId = ctx.id("reference");
+      const sourceDigest = "sha256:" + tag.repeat(64);
+      const a = { x: 20 + offset, y: 20 }, b = { x: 120 + offset, y: 20 };
+      ctx.edit({ type: "place_underlay", underlayId, levelId, opacityPct: 0,
+        source: { format: "pdf", provider: "example.synthetic", ref: "scope-revision-" + tag, name: "Synthetic takeoff", page: 1, sourceDigest } });
+      ctx.edit({ type: "calibrate_underlay", underlayId, expectedDigest: sourceDigest, modelAt: { x: 0, y: 0 },
+        calibration: { method: "two_points", a, b, distanceMm: 5000 } });
+      const measurementId = documents.recordReferenceMeasurement(ctx, {
+        underlayId, expectedDigest: sourceDigest, expectedMmPerUnit: 50, pageSize: observedPageSize,
+        kind: "length", label: "Wall in the estimating scope", points: [a, b],
+      });
+      documents.reviewReferenceMeasurement(ctx, { underlayId, measurementId, review: "accepted", observedDigest: sourceDigest,
+        note: "The example supplies synthetic current source observations." });
+      return { underlayId, measurementId, observedDigest: sourceDigest, observedPageSize, pageAnchors: [a, b] as [typeof a, typeof b] };
+    };
+    const pair = { rows: [prepare(0, "a"), prepare(15, "b")], modelAnchors: [{ x: 0, y: 0 }, { x: 5000, y: 0 }], toleranceMm: 1 } satisfies Parameters<typeof documents.inspectPdfCandidatePair>[1];
+    const review = documents.inspectPdfCandidatePair(ctx, pair);
+    if (review.status === "withheld") throw new Error(review.reason);
+    ctx.report("Registered evidence, not merged quantities", review.evidence);
+    // Example of a deliberately selected disposition, not one inferred by the helper.
+    const result = documents.recordPdfCandidateDisposition(ctx, pair, { basisDigest: review.basisDigest,
+      scopeIds: ["wall-scope", "wall-scope"], disposition: "same_scope", candidateReason: "equivalent_shift",
+      reason: "The synthetic revision moved the same wall on the paper, not in the estimating scope.", decidedBy: "Synthetic reviewer",
+    });
+    if (result.status === "withheld") throw new Error(result.reason);
+    ctx.report("Candidate decision to approve", result);
   },
 });
 ```

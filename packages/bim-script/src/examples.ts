@@ -122,6 +122,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["quantities", "takeoff", "handoff", "PDF", "reference measurement", "review"],
   },
   {
+    name: "pdf-candidate-disposition",
+    title: "Record an exact PDF candidate disposition",
+    builds: "Registers two explicitly selected shifted PDF traces, then proposes a reviewer-selected Storybook disposition without changing or combining either measurement.",
+    topics: ["quantity", "PDF", "duplicate candidate", "scope", "decision", "review"],
+  },
+  {
     name: "bulk-group-review",
     title: "Bulk group review",
     builds: "Draws three walls in different groups and previews the one eligible group assignment without applying it. One wall is locked, one is already in the target group, and the level is incompatible.",
