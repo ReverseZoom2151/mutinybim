@@ -24,6 +24,7 @@ import {
   type RowValues,
   type ValueColumn,
 } from "@permitzip/bim-formula";
+import { fieldProviderRegistry } from "../../fields/providers";
 import { builtinRegistry } from "../../registry/builtin";
 import { buildClassIndex, recognizes } from "../../registry/recognition";
 import type { ObjectClass, Registry, RelationshipDef } from "../../registry/types";
@@ -354,13 +355,15 @@ class Planner {
       const t = r.type;
       if (!this.checkUnit(col, t.kind)) return null;
       const storage = storageOf(t);
+      const fallbackUnit = t.unit && (t.kind === undefined || unitAllowed(t.kind, t.unit)) ? t.unit : undefined;
+      const columnUnit = col.unit ?? fallbackUnit;
       const out: RowSetColumn = {
         ...base,
         heading: col.heading ?? t.label,
         kind: col.kind,
         valueType: t.valueType,
         ...(t.kind === undefined ? {} : { quantityKind: t.kind }),
-        ...(col.unit ?? t.unit ? { unit: col.unit ?? t.unit } : {}),
+        ...(columnUnit ? { unit: columnUnit } : {}),
         ...(t.choices ? { choices: t.choices } : {}),
         writer: t.writer,
         ...(t.lockedReason === undefined ? {} : { lockedReason: t.lockedReason }),
@@ -969,10 +972,10 @@ class Session implements ScheduleSession {
         if (g) g.ids.push(r.el.id);
         else byShown.set(shown, { first: r, ids: [r.el.id] });
       }
-      this.out = [...byShown.entries()].map(([shown, g]) => {
+      this.out = [...byShown.values()].map((g) => {
         const cells = [...g.first.cells];
         if (this.countColumn >= 0) cells[this.countColumn] = g.ids.length;
-        return { key: `combined:${shown}`, elementId: g.first.el.id, elementIds: g.ids, cells, varying: EMPTY_VARYING, children: g.first.children, highlights: g.first.highlights, groupKeys: g.first.groupKeys };
+        return { key: `combined:${g.ids[0]}`, elementId: g.first.el.id, elementIds: g.ids, cells, varying: EMPTY_VARYING, children: g.first.children, highlights: g.first.highlights, groupKeys: g.first.groupKeys };
       });
       this.outByKey = new Map(this.out.map((r) => [r.key, r]));
     }
@@ -1356,6 +1359,23 @@ export function openSchedule(model: ScheduleModel, definition: ScheduleDefinitio
   return new Session(model, definition, ctx.viewId, ctx.revision, ctx.registry ?? builtinRegistry());
 }
 
+/**
+ * Single canonical schedule opener shared by paper rendering, the live grid
+ * server, script reads, and command validation.
+ *
+ * Native v2 schedules (no explicit caller registry and not a v1 profile) open
+ * directly over `fieldProviderRegistry()` — a memoized strict superset of
+ * `builtinRegistry()` — so provider fields such as `load.*` and `pipe.*` never
+ * silently fall through to legacy record readers that return null. v1 schedules
+ * keep their v1 reading.
+ */
+export function openScheduleWithFallback(model: ScheduleModel, definition: ScheduleDefinitionV2, ctx: ScheduleEngineContext): ScheduleSession {
+  if (!ctx.registry && definition.display.profile !== V1_SCHEDULE_PROFILE_ID) {
+    return openSchedule(model, definition, { ...ctx, registry: fieldProviderRegistry() });
+  }
+  return openSchedule(model, definition, ctx);
+}
+
 /** Rebuild from scratch: what `apply` must always equal. */
 export function buildRowSet(model: ScheduleModel, definition: ScheduleDefinitionV2, ctx: ScheduleEngineContext): RowSet {
   return openSchedule(model, definition, ctx).rows();
@@ -1364,7 +1384,7 @@ export function buildRowSet(model: ScheduleModel, definition: ScheduleDefinition
 /** Every problem with a definition, in plain words (empty: it builds). */
 export function validateScheduleDefinition(model: ScheduleModel, definition: ScheduleDefinitionV2, ctx: ScheduleEngineContext): readonly ScheduleProblem[] {
   try {
-    openSchedule(model, definition, ctx);
+    openScheduleWithFallback(model, definition, ctx);
     return [];
   } catch (err) {
     if (err instanceof ScheduleDefinitionError) return err.problems;
