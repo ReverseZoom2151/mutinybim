@@ -14,12 +14,14 @@ import {
   assemblyThermalSummary,
   bagFromTotals,
   builtinPartType,
+  canonicalJson,
   ceilingGrid,
   ceilingGridCellCenter,
   connectionTypeOf,
   elementsOfKind,
   extractModelAnalyticalBoundaries,
   extractSpaceAnalyticalBoundaries,
+  executeCommand,
   floorRoomCoverage,
   isCoreElement,
   lengthText,
@@ -36,6 +38,7 @@ import {
   siteBarometricPressurePa,
   siteElevationMm,
   siteOf,
+  sha256HexOf,
   starterConnectionType,
   surfacesAt,
   unitSystemOf,
@@ -79,7 +82,7 @@ import { ScriptRunError, type ScriptContext } from "./context";
 import { existingLevel, levelOf } from "./levels";
 import { ScriptReadError } from "./slice";
 import { compareWallAlternatives, type WallAlternativesResult, type WallAlternativesSpec } from "./wall-alternatives";
-import { hasSliceFeature, onWorking, onWorkingIfAny, sliceOf } from "./working";
+import { hasSliceFeature, onCompleteWorking, onWorking, onWorkingIfAny, sliceOf } from "./working";
 
 export type { WallAlternativeBase, WallAlternativeCheck, WallAlternativeDraft, WallAlternativeEvidence, WallAlternativeRow, WallAlternativesResult, WallAlternativesSpec } from "./wall-alternatives";
 
@@ -109,6 +112,22 @@ export interface PlanPoint {
   readonly x: Measure;
   readonly y: Measure;
 }
+
+export interface UpperFloorProgram {
+  readonly lowerLevelId: string;
+  readonly upperLevelId: string;
+  readonly upperSlabId: string;
+  readonly lowerProtectedIds: readonly string[];
+  readonly coreSpaceIds: readonly string[];
+  readonly verticalRuns: readonly { readonly segmentId: string; readonly shaftSpaceId: string }[];
+  readonly spaces: readonly { readonly spaceId: string; readonly number: string; readonly name: string; readonly min: PlanPoint; readonly max: PlanPoint }[];
+  /** A digest from an exact reviewed target. Staging still requires normal approval. */
+  readonly stageDigest?: string;
+}
+export type UpperFloorProgramReview =
+  | { readonly state: "refused"; readonly reason: string; readonly elementIds: readonly string[] }
+  | { readonly state: "reviewed" | "staged"; readonly scope: "upper_level_plan_only"; readonly modelId: string; readonly baseRevision: number;
+    readonly inputDigest: string; readonly addedSpaceIds: readonly string[]; readonly preservedIds: readonly string[] };
 
 function mm(m: Measure, what: string): number {
   if (m.kind !== "length") throw new Error(`${what} is a length; the value given is a ${m.kind}.`);
@@ -744,6 +763,31 @@ const PLACE_OPTIONS = knownOptionKeys<PlaceSpec>({
 });
 
 export const building = {
+  /** Review or stage new spaces on a saved upper floor without editing prior geometry. */
+  upperFloorProgram(ctx: ScriptContext, input: UpperFloorProgram): UpperFloorProgramReview {
+    const planned = onCompleteWorking(ctx, "building.upperFloorProgram", (model) => {
+      const command: Extract<Command, { type: "add_upper_floor_program" }> = {
+        type: "add_upper_floor_program", modelId: model.modelId, baseRevision: model.revision,
+        lowerLevelId: input.lowerLevelId, upperLevelId: input.upperLevelId, upperSlabId: input.upperSlabId,
+        lowerProtectedIds: [...input.lowerProtectedIds], coreSpaceIds: [...input.coreSpaceIds],
+        verticalRuns: input.verticalRuns.map(({ segmentId, shaftSpaceId }) => ({ segmentId, shaftSpaceId })),
+        spaces: input.spaces.map(({ spaceId, number, name, min, max }) => ({ spaceId, number, name, min: planMm(min, "lower corner"), max: planMm(max, "upper corner") })),
+      };
+      const inputDigest = "sha256:" + sha256HexOf(canonicalJson(command));
+      return { command, inputDigest, result: executeCommand(model, command) };
+    });
+    if (input.stageDigest !== undefined && planned.inputDigest !== input.stageDigest) {
+      return { state: "refused", reason: "The upper floor program or its saved model changed. Review it again before staging.", elementIds: [] };
+    }
+    const { command, inputDigest, result } = planned;
+    if (!result.ok) return { state: "refused", reason: result.error.message, elementIds: result.error.elementIds ?? [] };
+    if (input.stageDigest !== undefined) ctx.edit(command);
+    return { state: input.stageDigest === undefined ? "reviewed" : "staged", scope: "upper_level_plan_only", modelId: command.modelId,
+      baseRevision: command.baseRevision, inputDigest, addedSpaceIds: result.changedIds,
+      preservedIds: [...new Set([command.lowerLevelId, command.upperLevelId, command.upperSlabId, ...command.lowerProtectedIds,
+        ...command.coreSpaceIds, ...command.verticalRuns.map((row) => row.segmentId)])] };
+  },
+
   /** Sets projected CRS, horizontal/vertical datum, linear unit (`m`, `ft`, `ftUS`), grid scale factor, and survey benchmarks on the project site. Pass `null` to clear. */
   setSiteCrs(ctx: ScriptContext, spec: SiteCrsSpec | null): void {
     if (spec === null) {

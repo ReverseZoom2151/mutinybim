@@ -74,6 +74,13 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["sheets", "external plot", "PDF", "scale", "title block", "receipt"],
   },
   {
+    name: "upper-floor-program",
+    title: "Plan the upper floor",
+    builds: "Reviews a drawn room on a saved upper slab while keeping lower geometry and a named existing core and vertical run unchanged. On Showcase G-442 set use_showcase to true. No target data means no proposal.",
+    topics: ["upper floor", "level carry-forward", "retained cores", "native spaces"],
+  },
+
+  {
     name: "schedule-baseline-rebase",
     title: "Preview nested schedule baselines",
     builds: "A synthetic monthly and nested weekly schedule. The approved January plan stays pinned, the working implementation moves, and preparation stays on its original dates. Previews a synthetic notes sheet by default. Set preview_sample_sheet to false for just the report.",

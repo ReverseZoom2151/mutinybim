@@ -205,7 +205,7 @@ describe("createShowcaseDemoModel", () => {
     expect(count("level")).toBe(4);
     expect(count("wall")).toBeGreaterThanOrEqual(25);
     expect(count("opening")).toBeGreaterThanOrEqual(17);
-    expect(count("space")).toBe(19);
+    expect(count("space")).toBe(21); // 19 building spaces + 2 G-442 program references
     expect(count("grid")).toBe(17);
     expect(count("architecture.roof")).toBe(3);
     expect(count("architecture.stair")).toBe(1);
@@ -434,6 +434,7 @@ describe("createShowcaseDemoModel", () => {
       "G-024",
       "G-025",
       "G-439",
+      "G-442",
       "G-700",
       "G-706",
       "G-721",
@@ -464,9 +465,11 @@ describe("createShowcaseDemoModel", () => {
     ]);
 
     const normal = evaluateNormalPhotometrics(model, { gridSpacingFt: 2, interReflectance: true });
-    expect(normal.spaces.length).toBe(21); // 19 spaces + architect rooms Stair 1 and Roof Mechanical
-    expect(normal.failingSpaces).toBe(0);
-    expect(normal.pass).toBe(true);
+    expect(normal.spaces).toHaveLength(23); // Existing 21 checks plus two intentionally unlit G-442 references.
+    const unlit = normal.spaces.filter((space) => !space.pass);
+    expect(unlit.map((space) => space.spaceId).sort()).toEqual(["p606-core", "p606-existing"]);
+    expect(unlit.every((space) => space.fixtureCount === 0)).toBe(true);
+    expect(normal.failingSpaces).toBe(2);
 
     const egress = evaluateEgressPhotometrics(model, { gridSpacingFt: 2, workplaneHeightIn: 0 });
     expect(egress.paths.length).toBeGreaterThanOrEqual(4);
@@ -496,6 +499,8 @@ describe("createShowcaseDemoModel", () => {
       } else if (sh.number === "A-106") {
         // Roof plan: roof, deck and framing plus Roof Mechanical R1, a sparser sheet than the floor plans.
         expect(scene.primitives.length).toBeGreaterThan(100);
+      } else if (sh.number === "G-442") {
+        expect(scene.primitives.length).toBeGreaterThan(45); // One synthetic upper platform.
       } else if (sh.number !== "Q-211") {
         expect(scene.primitives.length).toBeGreaterThan(200);
       }
