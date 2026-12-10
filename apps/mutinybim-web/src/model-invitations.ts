@@ -50,6 +50,21 @@ export interface Invitation {
   readonly expires_at: string;
 }
 
+/** An invitation that is no longer open, as its model's owner sees it in the access history. */
+export interface AnsweredInvitation {
+  readonly id: string;
+  readonly email: string;
+  readonly role: InvitationRole;
+  readonly state: Exclude<InvitationState, "open">;
+  readonly created_at: string;
+  readonly answered_at: string;
+  /** The account that answered. Used only to match an accepted invitation to its share; pages never show it. */
+  readonly answered_by: string | null;
+}
+
+/** How many past invitations the access history lists. */
+export const ANSWERED_INVITATIONS_SHOWN = 20;
+
 /** An open invitation as the invited person sees it. */
 export interface InvitationCard extends Invitation {
   readonly model_name: string;
@@ -71,6 +86,8 @@ export interface Invitations {
   create(input: NewInvitation): Promise<boolean>;
   /** The owner's open invitations for a model, expired ones included, oldest first. */
   outgoing(modelId: string, ownerId: string): Promise<readonly Invitation[]>;
+  /** The owner's latest answered, cancelled and replaced invitations for a model, newest first. */
+  answered(modelId: string, ownerId: string): Promise<readonly AnsweredInvitation[]>;
   /** Cancels an open invitation the owner made for this model. */
   cancel(id: string, modelId: string, ownerId: string): Promise<boolean>;
   /** An open, unexpired invitation that its link names, while its inviter still owns the model. */
@@ -105,6 +122,17 @@ export function invitationRow(value: unknown): Invitation {
     invited_by: field(r, "invited_by"), created_at: field(r, "created_at"), expires_at: field(r, "expires_at") };
 }
 
+export function answeredInvitationRow(value: unknown): AnsweredInvitation {
+  if (!value || typeof value !== "object") throw new Error("Missing model invitation");
+  const r = value as Record<string, unknown>;
+  const role = r.role;
+  const state = r.state;
+  if (role !== "view" && role !== "edit") throw new Error("Invalid invitation role");
+  if (state !== "accepted" && state !== "declined" && state !== "cancelled") throw new Error("Invalid answered invitation state");
+  return { id: field(r, "id"), email: field(r, "email"), role, state, created_at: field(r, "created_at"),
+    answered_at: field(r, "answered_at"), answered_by: typeof r.answered_by === "string" ? r.answered_by : null };
+}
+
 export function invitationCard(value: unknown): InvitationCard {
   const r = value as Record<string, unknown>;
   return { ...invitationRow(value), model_name: field(r, "model_name"), inviter_name: field(r, "inviter_name") };
@@ -137,6 +165,11 @@ export function sqliteInvitations(db: DatabaseSync, write: <T>(f: () => T) => T)
     async outgoing(modelId, ownerId) {
       return db.prepare("SELECT * FROM model_invitations WHERE model_id = ? AND invited_by = ? AND state = 'open' ORDER BY created_at, id")
         .all(modelId, ownerId).map(invitationRow);
+    },
+    async answered(modelId, ownerId) {
+      return db.prepare(`SELECT id, email, role, state, created_at, answered_at, answered_by FROM model_invitations
+        WHERE model_id = ? AND invited_by = ? AND state <> 'open' ORDER BY answered_at DESC, id LIMIT ?`)
+        .all(modelId, ownerId, ANSWERED_INVITATIONS_SHOWN).map(answeredInvitationRow);
     },
     async cancel(id, modelId, ownerId) {
       return db.prepare(`UPDATE model_invitations SET state = 'cancelled', answered_at = ?

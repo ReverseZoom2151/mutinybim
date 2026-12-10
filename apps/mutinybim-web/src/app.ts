@@ -30,6 +30,7 @@ import { LocalScriptRunner } from "@permitzip/bim-script-runner/local";
 import { principalForAgentKey, readClientMessage, type HubConnection, type SyncHub } from "@permitzip/bim-sync";
 import { createEditorDemo, type EditorDemo } from "../../../packages/bim-editor/demo/server";
 import { hostedEditorInputs } from "./editor-inputs";
+import { accessAudit } from "./access-audit";
 import { ApprovalBook, approvalTitle } from "./assistant-approvals";
 import { approveAuthorize, checkAuthorize, errorRedirect, type AssistantAuthOptions } from "./assistant-auth";
 import { createAssistantTools, type AttachModel, type ModelEndpoint } from "./assistant-tools";
@@ -601,9 +602,13 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
   }
 
   /** The owner's Share page: personal shares, open invitations and any ownership offer. */
-  async function shareView(user: UserRow, model: ModelRow, options: { email?: string; flash?: Flash; link?: { readonly email: string; readonly url: string } } = {}): Promise<string> {
+  async function shareView(user: UserRow, model: ModelRow, options: { email?: string; flash?: Flash; link?: { readonly email: string; readonly url: string }; audit?: boolean } = {}): Promise<string> {
     const [shares, offer, invitations] = await Promise.all([db.sharesOf(model.id), db.transfers.outgoing(model.id), db.invitations.outgoing(model.id, user.id)]);
-    return sharePage(config, user, model, shares, { ...options, offer, invitations, mail: mailer !== null });
+    // The access card is on the page itself, not on form replies, so an invitation's reply stays the same however often it is sent.
+    const audit = options.audit
+      ? accessAudit(user, shares, ...(await Promise.all([db.teamGrantsOf(model.id), db.invitations.answered(model.id, user.id), db.files.of(model.id).then((f) => f.length)])))
+      : undefined;
+    return sharePage(config, user, model, shares, { ...options, offer, invitations, audit, mail: mailer !== null });
   }
 
   /** The Settings page, which knows whether this server sends email and lists active sessions. */
@@ -1277,7 +1282,7 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
     const shareRoute = pathname.match(/^\/models\/([a-z0-9-]+)\/share$/);
     if (user && shareRoute?.[1]) {
       const model = await ownModel(user, shareRoute[1]);
-      if (method === "GET") return html(res, 200, await shareView(user, model));
+      if (method === "GET") return html(res, 200, await shareView(user, model, { audit: true }));
       if (method === "POST") {
         if (!user.email_confirmed_at) {
           return html(res, 403, await shareView(user, model, { flash: { kind: "error", text: "Confirm your email before sending invitations." } }));

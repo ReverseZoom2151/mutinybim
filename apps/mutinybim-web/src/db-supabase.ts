@@ -30,7 +30,7 @@ import {
   type WebStore,
 } from "./db";
 import type { Fetch } from "./oauth";
-import { invitationAnswer, invitationCard, invitationRow, normalizeInviteEmail } from "./model-invitations";
+import { ANSWERED_INVITATIONS_SHOWN, answeredInvitationRow, invitationAnswer, invitationCard, invitationRow, normalizeInviteEmail } from "./model-invitations";
 import { modelFileId, modelFileRow, recordedFile } from "./model-files";
 import { transferResult, transferRow } from "./model-transfers";
 
@@ -158,6 +158,11 @@ export function openSupabaseStore(options: SupabaseStoreOptions): WebStore {
       async outgoing(modelId, ownerId) {
         return (await selectRows("model_invitations", { select: "id,model_id,email,role,invited_by,created_at,expires_at",
           model_id: eq(modelId), invited_by: eq(ownerId), state: eq("open"), order: "created_at,id" })).map(invitationRow);
+      },
+      async answered(modelId, ownerId) {
+        return (await selectRows("model_invitations", { select: "id,email,role,state,created_at,answered_at,answered_by",
+          model_id: eq(modelId), invited_by: eq(ownerId), state: "neq.open", order: "answered_at.desc,id",
+          limit: String(ANSWERED_INVITATIONS_SHOWN) })).map(answeredInvitationRow);
       },
       async cancel(id, modelId, ownerId) {
         const { data } = await request(`/rest/v1/model_invitations?${new URLSearchParams({ id: eq(id), model_id: eq(modelId), invited_by: eq(ownerId), state: eq("open"), select: "id" })}`,
@@ -438,6 +443,10 @@ export function openSupabaseStore(options: SupabaseStoreOptions): WebStore {
         });
       }
       return out;
+    },
+    async teamGrantsOf(modelId) {
+      const rows = await selectRows("team_shares", { select: "role,created_at", model_id: eq(modelId), order: "created_at.asc,team_id.asc" });
+      return rows.flatMap((r) => (isRecord(r) ? [{ role: shareRole(r.role), created_at: str(r, "created_at") }] : []));
     },
     async changeShareRole(modelId, userId, ownerId, grantId, role) {
       return (await rpc("web_update_model_share_role", {
