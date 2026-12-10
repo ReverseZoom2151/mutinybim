@@ -9,9 +9,13 @@
  * the part type.
  */
 
+import { canonicalJson } from "@permitzip/bim-kernel";
+
 /** The fields this module reads from a model element. */
 export interface ElementLike {
   readonly kind: string;
+  readonly version?: unknown;
+  readonly authoredRev?: unknown;
 }
 
 export type Elements = Readonly<Record<string, ElementLike>>;
@@ -25,6 +29,11 @@ export interface TypeRewrite {
   readonly by: string;
   readonly change: "saved" | "deleted";
   readonly pass: number;
+}
+
+function content(element: ElementLike): string {
+  const { version: _version, authoredRev: _authoredRev, ...values } = element;
+  return canonicalJson(values);
 }
 
 export class TypeOwners {
@@ -45,13 +54,15 @@ export class TypeOwners {
     for (const [id, el] of Object.entries(after)) {
       if (el.kind !== "part_type") continue;
       const was = before[id];
+      const owner = this.owners.get(id);
       if (was === undefined || was.kind !== "part_type") {
-        if (!this.owners.has(id)) this.owners.set(id, step);
+        if (owner === undefined) this.owners.set(id, step);
+        else if (owner !== step) found.push({ typeId: id, owner, by: step, change: "saved", pass });
         continue;
       }
-      if (was === el || JSON.stringify(was) === JSON.stringify(el)) continue;
-      const owner = this.owners.get(id);
-      if (owner !== undefined && owner !== step) found.push({ typeId: id, owner, by: step, change: "saved", pass });
+      if (owner !== undefined && owner !== step && was !== el && content(was) !== content(el)) {
+        found.push({ typeId: id, owner, by: step, change: "saved", pass });
+      }
     }
     for (const [id, was] of Object.entries(before)) {
       if (was.kind !== "part_type" || after[id]?.kind === "part_type") continue;
