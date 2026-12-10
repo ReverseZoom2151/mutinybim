@@ -5905,6 +5905,33 @@ function buildShowcase(modelId: string): ModelState {
     },
   ]);
 
+  m = runCmds(m, [
+    {
+      type: "create_3d_view",
+      viewId: "view-3d-bcf-coordination",
+      name: "3D Orthographic — CRAH-1 Coordination Finding",
+      projection: "orthographic",
+      camera: {
+        eye: { x: Math.round(120 * FT), y: Math.round(23 * FT), z: Math.round(39 * FT) },
+        target: { x: Math.round(146 * FT), y: Math.round(58 * FT), z: Math.round(8 * FT) },
+        up: { x: 0, y: 0, z: 1 },
+        fovDeg: 40,
+        orthoHeightMm: Math.round(22 * FT),
+      },
+    },
+    { type: "create_sheet", sheetId: "sheet-g026-bcf", number: "G-026", name: "BCF COORDINATION HANDOFF",
+      discipline: "general", group: "Coordination", sortOrder: 813, titleBlock: "ansi_b_mutinybim" },
+    { type: "place_viewport", viewportId: "vp-g026-bcf", sheetId: "sheet-g026-bcf",
+      viewId: "view-3d-bcf-coordination", center: { x: 185, y: 155 } },
+    { type: "create_text_note", itemId: "note-g026-bcf", ownerId: "sheet-g026-bcf",
+      at: { x: 28, y: 26 }, width: 300, textSize: 3.9,
+      paragraphs: [
+        { runs: [{ text: "COORDINATION REVIEW  •  CRAH-1 AND THE COOLING SUPPLY", bold: true }] },
+        { runs: [{ text: "Run the coordination-bcf script to export the live finding from this saved orthographic camera." }] },
+        { runs: [{ text: "Keep both files together. The BCF names its IFC companion and records the exact file digest and component GlobalIds." }] },
+      ] },
+  ]);
+
   const reviewedAtRev = m.revision;
   m = runCmds(m, [
     {

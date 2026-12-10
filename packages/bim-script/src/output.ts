@@ -66,6 +66,29 @@ export interface ScriptExportRequest {
   readonly version?: "AC1015" | "AC1018" | "AC1024" | "AC1032";
   /** CAD export mode for model/level/elements scopes: `"3d"` (default) or `"2d"` (flat XY plan projection). */
   readonly mode?: "3d" | "2d";
+  /** For the `bcf` target only: the topic `documents.exportBcf` queues beside its `ifc` file. */
+  readonly bcf?: ScriptBcfTopic;
+}
+
+/** One coordination finding as a BCF topic on the IFC exported in the same run (`documents.exportBcf`). */
+export interface ScriptBcfTopic {
+  readonly finding: {
+    readonly id: string;
+    readonly rule: string;
+    readonly ruleVersion?: string;
+    readonly message: string;
+    readonly elementIds: readonly string[];
+  };
+  /** The camera saved on an orthographic 3D view, in the IFC's axes (metres); null: selection only. */
+  readonly camera: {
+    readonly viewId: string;
+    readonly point: readonly [number, number, number];
+    readonly direction: readonly [number, number, number];
+    readonly up: readonly [number, number, number];
+    readonly viewToWorldScale: number;
+  } | null;
+  /** The paired `ifc` export's file name; the IFC header carries it, so it is part of the recipe. */
+  readonly ifcFileName: string;
 }
 
 /** At most this many reports per run. */
@@ -173,6 +196,30 @@ const exportScopeSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("view"), viewId: z.string().min(1).max(200) }).strict(),
   z.object({ kind: z.literal("sheet"), sheetId: z.string().min(1).max(200) }).strict(),
 ]);
+const bcfTopicSchema = z
+  .object({
+    finding: z
+      .object({
+        id: z.string().min(1).max(400),
+        rule: z.string().min(1).max(200),
+        ruleVersion: z.string().min(1).max(40).optional(),
+        message: z.string().min(1).max(2000),
+        elementIds: z.array(z.string().min(1).max(200)).min(1).max(20),
+      })
+      .strict(),
+    camera: z
+      .object({
+        viewId: z.string().min(1).max(200),
+        point: z.tuple([z.number().finite(), z.number().finite(), z.number().finite()]),
+        direction: z.tuple([z.number().finite(), z.number().finite(), z.number().finite()]),
+        up: z.tuple([z.number().finite(), z.number().finite(), z.number().finite()]),
+        viewToWorldScale: z.number().finite().positive(),
+      })
+      .strict()
+      .nullable(),
+    ifcFileName: z.string().regex(/^[A-Za-z0-9_][A-Za-z0-9._-]{0,92}\.ifc$/),
+  })
+  .strict();
 const exportRequestSchema = z
   .object({
     target: z.string().trim().min(1).max(80),
@@ -185,6 +232,7 @@ const exportRequestSchema = z
     upAxis: z.enum(["y", "z"]).optional(),
     version: z.enum(["AC1015", "AC1018", "AC1024", "AC1032"]).optional(),
     mode: z.enum(["3d", "2d"]).optional(),
+    bcf: bcfTopicSchema.optional(),
   })
   .strict();
 const exportsSchema = z.array(exportRequestSchema).max(MAX_SCRIPT_EXPORTS).optional();

@@ -52,10 +52,23 @@ describe("examples: every showcase script runs through the core tools", () => {
   // A new model starts with "Level 1" (starterModel, as the tool server and the hosted app make it).
   // Each example makes a "Level 1" at the same height: it uses the one there rather than making a second,
   // which the kernel refuses ("There is already a level named Level 1").
-  it.each(KIT_EXAMPLES.map((x) => x.name))("%s also runs on a new model, using the Level 1 it starts with", async (name) => {
+  it.each(KIT_EXAMPLES.filter((x) => !x.fixture).map((x) => x.name))("%s also runs on a new model, using the Level 1 it starts with", async (name) => {
     const { model: m } = await runExample(KIT_EXAMPLE_SOURCES[name] ?? "", { repoRoot: REPO_ROOT, modelId: name, start: "starter" });
     const named = ofKind(m, "level").filter((l) => field<string>(l, "name") === "Level 1");
     expect(named.map((l) => l.id)).toEqual(["level-1"]);
+  }, 120_000);
+
+  it("coordination-bcf runs through the core tools on Showcase without editing", async () => {
+    const result = await runExample(KIT_EXAMPLE_SOURCES["coordination-bcf"]!, { repoRoot: REPO_ROOT, modelId: "showcase-demo", start: "showcase" });
+    expect(result.steps).toBe(0);
+    expect(result.model.elements["sheet-g026-bcf"]).toMatchObject({ kind: "sheet", number: "G-026" });
+    expect(result.report).toContainEqual({ label: "Coordination handoff", value: {
+      finding: "clash-hard:dc-crah-1|show-hall-supply-s3",
+      elements: ["dc-crah-1", "show-hall-supply-s3"],
+      camera: "view-3d-bcf-coordination",
+      ifc: "showcase-coordination.ifc",
+      bcf: "showcase-coordination.bcfzip",
+    } });
   }, 120_000);
 
   it("budget reconciliation reports pinned line outcomes without applying anything", async () => {

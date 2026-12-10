@@ -1943,6 +1943,13 @@ export default defineScript({
     topics: ["export", "export 3d", "glb", "gltf", "obj", "stl", "ifc", "dwg", "dxf", "autocad", "sketchup", "blender", "rhino", "cad", "mesh", "part", "download"],
   },
   {
+    name: "documents.exportBcf",
+    summary: "Queues a BCF 2.1 topic for one native coordination finding alongside the exact IFC it references. From a complete model read, use a finding id from checks.clashes and optionally name a saved orthographic 3D view by id. Leave the view out for selection only. Linked models, perspective views and guessed cameras are not supported. Send both saved files together.",
+    signature: "exportBcf(ctx: ScriptContext, spec: ExportBcfSpec): ExportBcfResult",
+    example: KIT_EXAMPLE_SOURCES["coordination-bcf"] ?? "",
+    topics: ["bcf", "ifc", "coordination", "clash", "viewpoint", "orthographic camera", "export"],
+  },
+  {
     name: "documents.underlays",
     summary: "Lists linked CAD, PDF, and image underlays with their 3D host plane, orientation, calibration, layers, and display settings. Where recorded, externalDrawingCount lists declarations in the primary CAD file. It does not mean the referenced files were opened.",
     signature: "underlays(ctx: ScriptContext): readonly UnderlaySummary[]",

@@ -184,14 +184,17 @@ import { measureIn, type Measure } from "@permitzip/bim-units";
 import { technicalRoomFitSchedule, type TechnicalRoomFitSpec } from "@permitzip/bim-kernel";
 export type { TechnicalRoomFitSpec } from "@permitzip/bim-kernel";
 import { ScriptRunError, type ScriptContext } from "./context";
-import type { ScriptExportRequest, ScriptRenderRequest } from "./output";
+import type { ScriptBcfTopic, ScriptExportRequest, ScriptRenderRequest } from "./output";
+import { SavedCameraRefusal, savedOrthogonalCamera } from "./bcf-camera";
+import { evaluateClashes } from "./kit-checks";
+import type { Ruleset } from "@permitzip/bim-lint";
 import {
   formatStandardNoteSet,
   listStandardNoteSets,
   type FormatStandardNoteOptions,
 } from "./standard-notes";
 import { drafting, type DetailViewSpec } from "./kit-drafting";
-import { onUneditedInput, onWorking, onWorkingWithTouched, sliceOf } from "./working";
+import { onCompleteWorking, onUneditedInput, onWorking, onWorkingWithTouched, sliceOf } from "./working";
 import { clarificationEvidenceReview, type ClarificationEvidenceReview, type ClarificationEvidenceReviewSpec } from "./clarification-evidence";
 import { openingReviewSchedule, planOpeningReview, type OpeningReviewSchedule, type OpeningReviewSpec } from "./opening-review";
 import { sliceAsModel } from "./slice";
@@ -1579,6 +1582,30 @@ export interface UnderlaySummary {
   readonly textCount: number;
   /** External drawings declared by the primary CAD file. Their bytes were not opened. */
   readonly externalDrawingCount?: number;
+}
+
+/** One coordination finding to send as a BCF 2.1 topic on the IFC this run exports (`documents.exportBcf`). */
+export interface ExportBcfSpec {
+  /** The finding: its id (from `checks.clashes`) or the finding itself. */
+  readonly finding: string | { readonly id: string };
+  /** A saved orthographic 3D view whose camera becomes the viewpoint. Absent: selection only. */
+  readonly view?: string;
+  /** The rule set the finding comes from (default `"coordination"`, as `checks.clashes`). */
+  readonly ruleset?: Ruleset;
+  /** The BCF file name (`.bcfzip`). Default: the IFC's name with `.bcfzip`. */
+  readonly fileName?: string;
+  /** The paired IFC's file name (`.ifc`, letters, digits, `.`, `_`, `-`). Default: the model id. */
+  readonly ifcFileName?: string;
+}
+
+/** What `documents.exportBcf` queued: the IFC and the BCF that points into it. */
+export interface ExportBcfResult {
+  readonly findingId: string;
+  readonly rule: string;
+  readonly elementIds: readonly string[];
+  readonly camera: ScriptBcfTopic["camera"];
+  readonly ifc: ScriptExportRequest;
+  readonly bcf: ScriptExportRequest;
 }
 
 export const documents = {
@@ -4058,6 +4085,59 @@ export const documents = {
     });
     ctx.export(req);
     return req;
+  },
+  /**
+   * Queues one coordination finding as a BCF 2.1 topic tied to the exact IFC
+   * exported in the same run: the `ifc` file and a `bcf` file whose topic
+   * names that file, its project GlobalId and SHA-256, the finding's elements
+   * as IFC GlobalIds, and (with `view`) the camera saved on an orthographic 3D
+   * view. Files are written by the host like any `ctx.export`; nothing is
+   * captured or guessed.
+   */
+  exportBcf(ctx: ScriptContext, spec: ExportBcfSpec): ExportBcfResult {
+    const findingId = typeof spec?.finding === "string" ? spec.finding.trim() : spec?.finding?.id;
+    if (!findingId) throw new ScriptRunError("documents.exportBcf needs { finding }: a finding id from checks.clashes.");
+    const ruleset = spec.ruleset ?? "coordination";
+    return onCompleteWorking(ctx, "documents.exportBcf", (model) => {
+      const stem = (model.modelId || "model").replace(/[^A-Za-z0-9._-]/g, "-").replace(/^[.-]+/, "").slice(0, 90) || "model";
+      const ifcFileName = spec.ifcFileName?.trim() || `${stem}.ifc`;
+      if (!/^[A-Za-z0-9._-]{1,93}\.ifc$/.test(ifcFileName) || /^[.-]/.test(ifcFileName)) {
+        throw new ScriptRunError(`ifcFileName ${JSON.stringify(ifcFileName)} must end in .ifc and use only letters, digits, ".", "_" and "-", so the IFC header and the saved file agree.`);
+      }
+      const bcfFileName = spec.fileName?.trim() || ifcFileName.replace(/\.ifc$/i, ".bcfzip");
+      if (!/^[A-Za-z0-9._-]{1,93}\.bcfzip$/.test(bcfFileName) || /^[.-]/.test(bcfFileName)) {
+        throw new ScriptRunError(`fileName ${JSON.stringify(bcfFileName)} must end in .bcfzip and use only letters, digits, ".", "_" and "-".`);
+      }
+      const finding = evaluateClashes(model, { ruleset }).find((f) => f.id === findingId);
+      if (!finding) throw new ScriptRunError(`There is no ${ruleset} finding ${findingId} on this model now. List them with checks.clashes(ctx, { ruleset: "${ruleset}" }).`);
+      if (finding.linked?.length) throw new ScriptRunError("That finding involves a linked model, which a one-file BCF can't point to.");
+      const elementIds = [...new Set(finding.elementIds)].sort();
+      if (elementIds.length === 0 || elementIds.length > 20) throw new ScriptRunError("Choose a finding with 1 to 20 elements of this model.");
+      let camera: ScriptBcfTopic["camera"] = null;
+      if (spec.view !== undefined) {
+        try {
+          camera = savedOrthogonalCamera(model, spec.view);
+        } catch (error) {
+          if (error instanceof SavedCameraRefusal) throw new ScriptRunError(error.message);
+          throw error;
+        }
+      }
+      const ifc: ScriptExportRequest = { target: "ifc", scope: { kind: "model" }, label: `IFC for BCF ${finding.rule}`, fileName: ifcFileName };
+      const bcf: ScriptExportRequest = {
+        target: "bcf",
+        scope: { kind: "model" },
+        label: `BCF ${finding.rule}${camera ? ` from ${camera.viewId}` : ""}`.slice(0, 160),
+        fileName: bcfFileName,
+        bcf: {
+          finding: { id: finding.id, rule: finding.rule, ...(finding.ruleVersion ? { ruleVersion: finding.ruleVersion } : {}), message: finding.message.slice(0, 2000), elementIds },
+          camera,
+          ifcFileName,
+        },
+      };
+      ctx.export(ifc);
+      ctx.export(bcf);
+      return { findingId: finding.id, rule: finding.rule, elementIds, camera, ifc, bcf };
+    });
   },
   /** Lists every linked CAD (`.dwg` / `.dxf`), vector PDF, or image underlay on the model with its 3D host plane and layer table. */
   underlays(ctx: ScriptContext): readonly UnderlaySummary[] {

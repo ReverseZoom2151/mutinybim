@@ -1,12 +1,12 @@
 import { createHash } from "node:crypto";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { exportIfc } from "@permitzip/bim-ifc";
+import { bcfReady, exportIfc, MAX_REVIEW_IFC_BYTES, pairIssuedIfc, ReviewBcfRefusal, reviewBcf } from "@permitzip/bim-ifc";
 import { buildSheetSceneFor, canonicalJson, elementValues, FederationError, payloadDigest, sceneToSvg, type ElementKind, type ModelState } from "@permitzip/bim-kernel";
 import { compareSharedSiteClashes, RULESETS, type Ruleset } from "@permitzip/bim-lint";
 import { renderScriptRequests } from "@permitzip/bim-mcp";
 import { runExample, runScriptThroughCoreTools, type CoreToolRun } from "@permitzip/bim-mcp/examples";
 import { parseArgs as parseMcpArgs, startCli, starterModel, startInMemoryModelServer, type LocalPacksFactory } from "@permitzip/bim-mcp/local";
-import { evaluateClashes, evaluateClashReport, KIT_EXAMPLES, kitExample } from "@permitzip/bim-script";
+import { evaluateClashes, evaluateClashReport, KIT_EXAMPLES, kitExample, SavedCameraRefusal, savedOrthogonalCamera } from "@permitzip/bim-script";
 import { renderSheetPdf } from "@permitzip/bim-sheets";
 import { queryElements, summarizeModel, validationIssues } from "@permitzip/bim-sync";
 import { DrawingArchiveError, reviewArchivedDrawingPairs } from "./drawing-archive";
@@ -16,7 +16,6 @@ import { makeQuantityPackage, QuantityPackageError } from "./quantity-package";
 import { runProjectTemplate } from "./project-template";
 import { runIssueVariantsCommand } from "./issue-variants";
 import { runProjectIntake } from "./project-intake";
-import { MAX_REVIEW_IFC_BYTES, pairIssuedIfc, ReviewBcfRefusal, reviewBcf, savedOrthogonalCamera } from "./review-bcf";
 
 /**
  * `mutiny`: work with a model file without the editor, for scripting, CI and
@@ -465,6 +464,10 @@ function ifcRecipe(text: string): { fileName: string; timeStamp: string; project
   return { fileName: header[1].replace(/''/g, "'"), timeStamp: header[2], projectName: project[1].replace(/''/g, "'") };
 }
 
+/**
+ * A thin wrapper over the same writer a script queues with `documents.exportBcf`
+ * (`@permitzip/bim-ifc` `reviewBcf`), pairing with an IFC already issued from this model.
+ */
 async function cmdExportBcf(io: MutinyIo, p: Parsed, out: Out, file: string | undefined): Promise<number> {
   const ifcPath = p.named.get("ifc");
   const finding = p.named.get("finding");
@@ -490,7 +493,7 @@ async function cmdExportBcf(io: MutinyIo, p: Parsed, out: Out, file: string | un
     );
     const findings = evaluateClashes(model, { ruleset });
     if (listing) {
-      const ready = findings.filter((f) => !f.linked?.length && f.elementIds.length > 0 && f.elementIds.length <= 20 && f.elementIds.every((id) => paired.globalIdOf(id)));
+      const ready = findings.filter((f) => bcfReady(f, paired));
       out(
         { status: "listed", file, ifc: ifcPath, revision: model.revision, ifcSha256: paired.ifcSha256, findings: ready.map((f) => ({ id: f.id, rule: f.rule, severity: f.severity, message: f.message })) },
         [`${ifcPath} is the IFC ${file} writes at revision ${model.revision}. ${plural(ready.length, "finding")} can point into it:`, ...ready.slice(0, 50).map((f) => `  ${f.id}  ${f.message}`)].join("\n"),
@@ -508,7 +511,7 @@ async function cmdExportBcf(io: MutinyIo, p: Parsed, out: Out, file: string | un
     );
     return 0;
   } catch (error) {
-    if (error instanceof ReviewBcfRefusal) throw new Refusal(error.message);
+    if (error instanceof ReviewBcfRefusal || error instanceof SavedCameraRefusal) throw new Refusal(error.message);
     throw error;
   }
 }

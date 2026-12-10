@@ -1826,6 +1826,22 @@ export interface ScriptExportRequest {
   readonly unit?: "m" | "mm" | "in" | "ft";
   readonly upAxis?: "y" | "z";
 }
+export interface ExportBcfSpec {
+  finding: string | { readonly id: string };
+  view?: string;
+  ruleset?: "default" | "coordination" | "documents" | "issue";
+  fileName?: string;
+  ifcFileName?: string;
+}
+export interface ExportBcfResult {
+  findingId: string;
+  rule: string;
+  elementIds: readonly string[];
+  camera: { viewId: string; point: readonly [number, number, number]; direction: readonly [number, number, number]; up: readonly [number, number, number]; viewToWorldScale: number } | null;
+  ifc: ScriptExportRequest;
+  bcf: ScriptExportRequest;
+}
+
 export interface ExportModelSpec {
   readonly format?: string;
   readonly scope?: "model" | { readonly level: string } | { readonly elements: readonly string[] } | { readonly view: string } | { readonly sheet: string };
