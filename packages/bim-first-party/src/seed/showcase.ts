@@ -4758,6 +4758,13 @@ function buildShowcase(modelId: string): ModelState {
       },
     })),
     { type: "create_sheet", sheetId: "sheet-c101", number: "C-101", name: "CIVIL SITE, GRADING & DRAINAGE PLAN", discipline: "civil", group: "Civil", sortOrder: 50 },
+    {
+      type: "create_text_note", itemId: "note-c101-invert-precision", ownerId: "sheet-c101", at: { x: 54, y: 536 }, width: 235, textSize: 2.8,
+      paragraphs: [
+        { runs: [{ text: "SHOWCASE EXERCISE: STORM INVERT PRECISION", bold: true }] },
+        { runs: [{ text: "Run storm-invert-precision to compare the normal warnings with an explicit measurement precision. A near miss calls for field verification, not approval." }] },
+      ],
+    },
     { type: "place_viewport", viewportId: "vp-civil-site", sheetId: "sheet-c101", viewId: "view-civil-site", center: { x: 255, y: 245 } },
     { type: "place_viewport", viewportId: "vp-sched-civil-structures", sheetId: "sheet-c101", viewId: "view-sched-civil-structures", center: { x: 660, y: 120 } },
     { type: "place_viewport", viewportId: "vp-sched-civil-pipes", sheetId: "sheet-c101", viewId: "view-sched-civil-pipes", center: { x: 660, y: 230 } },

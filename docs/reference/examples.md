@@ -4,6 +4,34 @@
 
 Copy and adapt a script to build, export or check a model.
 
+## Review measured storm invert precision
+
+Compare ordinary storm warnings against an explicit review tolerance without editing or passing the model.
+
+Run it: `npm run example -- storm-invert-precision --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/storm-invert-precision.ts`](../../packages/bim-script/examples/storm-invert-precision.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+// A reporting example, not acceptance of an undersloped pipe.
+import { civil, defineScript, units } from "@permitzip/bim-script";
+
+type Finding = { rule: string; severity: string; message: string };
+type StormRead = { invert_precision_mm?: number; findings: readonly Finding[] };
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["part", "part_type", "run_segment", "zone", "mep_system"] },
+  parameters: {},
+  run(ctx) {
+    const normal = civil.stormNetwork(ctx) as StormRead;
+    const review = civil.stormNetwork(ctx, { invertPrecision: units.mm(1) }) as StormRead;
+    const slopes = (result: StormRead) => result.findings.filter((f) => f.rule === "civil.slope_below_minimum").slice(0, 10);
+    ctx.report("Ordinary storm slope warnings", slopes(normal));
+    ctx.report("Explicit measured precision review", { invertPrecisionMm: review.invert_precision_mm, findings: slopes(review) });
+  },
+});
+```
+
 ## Inverse trig part formulas
 
 Two formula-driven angle markers share y = 1 and the same asin/acos inputs; x = 1 and x = -1 show the two atan2 quadrants. Their schedule reads evaluated atan2, asin, acos and atan parameters.

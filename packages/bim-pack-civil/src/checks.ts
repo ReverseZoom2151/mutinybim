@@ -17,7 +17,7 @@ export const RIM_GRADE_MISMATCH_RULE = "civil.rim_grade_mismatch";
 
 export interface CivilFinding {
   readonly rule: typeof INLET_OVERLOADED_RULE | typeof SLOPE_BELOW_MINIMUM_RULE | typeof RIM_GRADE_MISMATCH_RULE;
-  readonly severity: "warning" | "error";
+  readonly severity: "warning" | "error" | "info";
   /** The element the finding is about first (the inlet; the pipe; the structure), then the others it names. */
   readonly elementIds: readonly string[];
   /** Plain words, at most 160 characters. */
@@ -61,22 +61,40 @@ function slopePairPct(slope: number | null, minSlope: number): [string, string] 
   return [`${s.toFixed(digits)} %`, `${m.toFixed(digits)} %`];
 }
 
-/** A storm pipe that falls less than its minimum slope (or rises). */
-export function slopeFindings(net: StormNetworkResult): CivilFinding[] {
-  const out: CivilFinding[] = [];
+/**
+ * A storm pipe that falls less than its minimum slope (or rises). A read with explicit measured invert
+ * precision can identify a shortfall within that precision for a pipe that actually falls.
+ * Lint supplies no precision and retains its warning. Ranked by shortfall, the largest first.
+ */
+export function slopeFindings(net: StormNetworkResult, invertPrecisionMm?: number): CivilFinding[] {
+  const ranked: { readonly shortfallMm: number; readonly finding: CivilFinding }[] = [];
   for (const p of net.pipes) {
     const g = p.gravity;
     if (!g || g.status !== "too_flat" || g.minSlope === null) continue;
     const [slopePct, minSlopePct] = slopePairPct(g.slope, g.minSlope);
-    out.push({
-      rule: SLOPE_BELOW_MINIMUM_RULE,
-      severity: "warning",
-      elementIds: [p.id, p.from, p.to],
-      message: clip(`Storm pipe ${p.id} runs at ${slopePct} slope; it needs at least ${minSlopePct} (${lengthText(g.shortfallMm ?? 0, net.units, { round: "up" })} more fall)`),
-      fix: `Lower the invert at ${p.to} or raise it at ${p.from}`,
+    const shortfallMm = g.shortfallMm ?? 0;
+    const within = g.slope !== null && g.slope > 0 && shortfallMm > 0
+      && invertPrecisionMm !== undefined && Number.isFinite(invertPrecisionMm) && shortfallMm <= invertPrecisionMm;
+    ranked.push({
+      shortfallMm,
+      finding: within
+        ? {
+            rule: SLOPE_BELOW_MINIMUM_RULE,
+            severity: "info",
+            elementIds: [p.id, p.from, p.to],
+            message: clip(`Storm pipe ${p.id} runs at ${slopePct}, ${Number(shortfallMm.toPrecision(3))} mm short of ${minSlopePct}: within the supplied ${invertPrecisionMm} mm invert precision`),
+            fix: `Verify measured fall between ${p.from} and ${p.to}; this note does not show the minimum is met`,
+          }
+        : {
+            rule: SLOPE_BELOW_MINIMUM_RULE,
+            severity: "warning",
+            elementIds: [p.id, p.from, p.to],
+            message: clip(`Storm pipe ${p.id} runs at ${slopePct} slope; it needs at least ${minSlopePct} (${lengthText(shortfallMm, net.units, { round: "up" })} more fall)`),
+            fix: `Lower the invert at ${p.to} or raise it at ${p.from}`,
+          },
     });
   }
-  return out;
+  return ranked.sort((a, b) => b.shortfallMm - a.shortfallMm).map((r) => r.finding);
 }
 
 /**
