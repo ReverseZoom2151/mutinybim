@@ -3849,6 +3849,18 @@ function buildShowcase(modelId: string): ModelState {
     { type: "create_sheet", sheetId: "sheet-p001", number: "P-001", name: "PLUMBING GENERAL NOTES, SYMBOLS & LEGEND", discipline: "plumbing", group: "Plumbing", sortOrder: 600 },
     {
       type: "create_text_note",
+      itemId: "note-p001-short-takeoff",
+      ownerId: "sheet-p001",
+      at: { x: 420, y: 440 },
+      width: 350,
+      paragraphs: [
+        { runs: [{ text: "SHOWCASE EXERCISE: SHORT PIPE TAKEOFF", bold: true }] },
+        { runs: [{ text: "Run the short-pipe-takeoff script in a demo copy. A branch ending 30 mm short reaches the main with one takeoff and no short straight stub." }] },
+        { runs: [{ text: "A skewed pipe is refused. The message names both the angle and the sideways miss." }] },
+      ],
+    },
+    {
+      type: "create_text_note",
       itemId: "note-p001-general",
       ownerId: "sheet-p001",
       at: { x: 45, y: 55 },
