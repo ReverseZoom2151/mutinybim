@@ -8,13 +8,14 @@
  * circuits and loads with nothing to count stay unresolved; no rating is chosen.
  */
 import { ELECTRICAL_SCRIPT_READS } from "@permitzip/bim-pack-electrical";
+import type { PackReadScope } from "@permitzip/bim-kernel/packs";
 import type { ModelState } from "@permitzip/bim-kernel";
 import { referenceBuilding } from "../../bim-kernel/__tests__/fixtures/electrical-building";
 
 type Row = { name: string; connectedVa: number; coincidence: number; inrushVa: number | null; simultaneousVa: number | null; simultaneousA: number | null; unresolved: string[]; circuits: { linkId: string }[] };
 type Answer = { refused?: string; connectedVa?: number; scenarios?: { purpose: string; rows: Row[]; largest: string | null; notes: string[] } };
 
-const loads = (model: ModelState, input: unknown) => ELECTRICAL_SCRIPT_READS.find((r) => r.id === "electrical.loads")!.run(model, input) as Answer;
+const loads = (model: ModelState, input: unknown, scope?: PackReadScope) => ELECTRICAL_SCRIPT_READS.find((r) => r.id === "electrical.loads")!.run(model, input, scope) as Answer;
 
 const SUMMER = { name: "Summer peak", circuits: ["H1-1,3,5", "c-rtu2", "h1-13", "H1-15"], coincidence: 0.9, inrush_va: 6000, basis: "Mechanical schedule rev B, reviewed" };
 const KITCHEN = { name: "Kitchen service", circuits: ["H1-7,9,11", "H1-19,21,23", "H1-13", "H1-15", "H1-17"], coincidence: 1, basis: "Kitchen operator's stated hours" };
@@ -53,5 +54,19 @@ describe("electrical.loads: declared simultaneous-load scenarios", () => {
     expect(loads(b.head, { panel: "H1", scenarios: [{ name: "x", circuits: ["H1-13"], coincidence: 1 }] }).refused).toMatch(/basis/);
     expect(loads(b.head, { panel: "H1", scenarios: [SUMMER, { ...KITCHEN, name: "summer PEAK" }] }).refused).toMatch(/own name/);
     expect(loads(b.head, { panel: "H1" }).scenarios).toBeUndefined();
+  });
+
+  it("does not compute a total from an incomplete snapshot and does not change ordinary reads", () => {
+    const scope = { holdsAll: (kind: string) => kind !== "part_type" };
+    expect(loads(b.head, { panel: "H1", scenarios: [SUMMER] }, scope).refused).toMatch(/partial inventory/);
+    expect(loads(b.head, { panel: "H1" }, scope).scenarios).toBeUndefined();
+  });
+
+  it("keeps explicitly zero coincidence and tied largest reported values distinct from unresolved loads", () => {
+    const zero = { ...SUMMER, coincidence: 0, inrush_va: 0 };
+    const equal = loads(b.head, { panel: "h1", scenarios: [zero, { ...zero, name: "Equal" }] });
+    expect(equal.scenarios).toMatchObject({ largest: null, largestCandidates: [zero.name, "Equal"] });
+    expect(equal.scenarios?.rows.map((row) => row.simultaneousVa)).toEqual([0, 0]);
+    expect(equal.scenarios).toMatchObject({ reviewedModel: { id: b.head.modelId, revision: b.head.revision }, panelId: "h1" });
   });
 });

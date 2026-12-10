@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { NEC_EDITIONS, PERMITZIP_DESIGN_CRITERIA, resolveNecEdition, type NecEdition } from "@permitzip/bim-calc";
 import { CONDUIT_TYPES, QUANTITIES, QUANTITY_KEYS, bagSummary, connectionTypeSummary, connectionTypes, type ModelState } from "@permitzip/bim-kernel";
+import type { PackReadScope } from "@permitzip/bim-kernel/packs";
 import { circuitTemplateOf, circuitTemplates } from "./catalog/circuit-templates";
 import { feederTypeText, feederTypes } from "./catalog/feeder-types";
 import { necElectricalRules } from "./calc/aggregation-rules";
@@ -56,7 +57,7 @@ function rulesFor(nec: (typeof NEC_EDITIONS)[number] | undefined) {
 const SCENARIO = z.object({
   name: z.string().trim().min(1).max(120),
   circuits: z.array(z.string().min(1).max(200)).min(1).max(84).describe("Circuits running at the same time, by id or name (\"H1-13\")."),
-  coincidence: z.number().gt(0).max(1).describe("The declared share of their connected load that runs at once, 0 to 1."),
+  coincidence: z.number().min(0).max(1).describe("The declared share of their connected load that runs at once, 0 to 1."),
   inrush_va: z.number().min(0).max(1e8).optional().describe("Declared extra starting load added on top, VA; absent: none declared."),
   basis: z.string().trim().min(1).max(500).describe("Where the assumptions come from (a reviewed schedule, an engineer's note)."),
 }).strict();
@@ -129,32 +130,59 @@ export function loadScenarios(report: ElectricalNodeReport, system: VoltageSyste
     const unresolved: string[] = [];
     for (const key of s.circuits) {
       const k = key.trim().toLowerCase();
-      const link = report.links.find((l) => l.linkId === key || l.name.toLowerCase() === k);
+      const direct = report.links.find((l) => l.linkId === key.trim());
+      const matches = direct ? [direct] : report.links.filter((l) => l.name.trim().toLowerCase() === k);
+      if (matches.length > 1) {
+        unresolved.push(`More than one circuit is named "${key}". Use the exact circuit IDs.`);
+        continue;
+      }
+      const link = matches[0];
       if (!link) unresolved.push(`No circuit "${key}" on ${report.name}.`);
       else if (circuits.some((c) => c.linkId === link.linkId)) unresolved.push(`${link.name} is listed twice.`);
       else {
         if (link.inventory.unloaded > 0) unresolved.push(`${link.name} serves ${link.inventory.unloaded} item(s) with no load to count.`);
         if (link.refusals.length > 0) unresolved.push(`${link.name} has members this panel can't serve.`);
-        circuits.push({ linkId: link.linkId, name: link.name, connectedVa: round1(link.inventory.va) });
+        if (!Number.isFinite(link.inventory.va) || link.inventory.va < 0) unresolved.push(`${link.name} has an unreadable connected load.`);
+        else circuits.push({ linkId: link.linkId, name: link.name, connectedVa: link.inventory.va });
       }
     }
-    const connectedVa = round1(circuits.reduce((sum, c) => sum + c.connectedVa, 0));
+    const knownConnectedVa = circuits.reduce((sum, c) => sum + c.connectedVa, 0);
     const inrushVa = s.inrush_va ?? null;
-    const simultaneousVa = unresolved.length ? null : round1(connectedVa * s.coincidence + (inrushVa ?? 0));
-    return { name: s.name, basis: s.basis, circuits, connectedVa, coincidence: s.coincidence, inrushVa, simultaneousVa,
-      simultaneousA: simultaneousVa === null ? null : round1(simultaneousVa / per), unresolved };
+    const exactVa = knownConnectedVa * s.coincidence + (inrushVa ?? 0);
+    if (!Number.isFinite(exactVa) || !Number.isFinite(per) || per <= 0) unresolved.push("A valid panel voltage and finite load are required.");
+    const simultaneousVa = unresolved.length ? null : round1(exactVa);
+    return { name: s.name, basis: s.basis, circuits, knownConnectedVa: round1(knownConnectedVa),
+      connectedVa: unresolved.length ? null : round1(knownConnectedVa), coincidence: s.coincidence, inrushVa, simultaneousVa,
+      simultaneousA: simultaneousVa === null ? null : round1(exactVa / per), unresolved };
   });
   const resolved = rows.every((r) => r.simultaneousVa !== null);
-  const largest = resolved ? rows.reduce((a, b) => ((b.simultaneousVa ?? 0) > (a.simultaneousVa ?? 0) ? b : a)).name : null;
-  return { purpose: "declared_assumptions" as const, panel: report.name, system: report.system, rows, largest,
+  const peak = resolved && rows.length ? Math.max(...rows.map((r) => r.simultaneousVa ?? 0)) : null;
+  const largestCandidates = peak === null ? [] : rows.filter((r) => r.simultaneousVa === peak).map((r) => r.name);
+  const largest = largestCandidates.length === 1 ? largestCandidates[0] : null;
+  return { purpose: "declared_assumptions" as const, panel: report.name, panelId: report.nodeId, system: report.system, rows, largest, largestCandidates,
     notes: ["Totals of declared assumptions, not a code demand calculation: review them before relying on them.",
+      "The amp figure is an equivalent line current, not a phase current or a rating.",
+      "The snapshot revision identifies the script input. If the script made edits before reading, the report also sees those pending edits.",
       "No service, feeder or breaker rating is chosen, and on-site sources are not subtracted from any total."] };
 }
 
-function loadsRead(model: ModelState, input: unknown) {
+function loadsRead(model: ModelState, input: unknown, scope?: PackReadScope) {
   const parsed = LOADS_INPUT.safeParse(input);
   if (!parsed.success) return issuesIn(parsed.error);
-  const panelId = findPanelId(model.elements, parsed.data.panel);
+  if (parsed.data.scenarios && scope &&
+      !["part", "part_type", "service_link", "service_catalog"].every((kind) => scope.holdsAll(kind))) {
+    return { refused: 'For a scenario, read all "part", "part_type", "service_link" and "service_catalog" records. These loads cannot be totaled from a partial inventory.' };
+  }
+  const key = parsed.data.panel.trim();
+  if (parsed.data.scenarios) {
+    const equipment = distributionEquipment(model.elements);
+    if (!equipment.some((d) => d.id === key) && equipment.filter((d) => d.name.trim().toLowerCase() === key.toLowerCase()).length > 1) {
+      return { refused: `More than one distribution item is named "${key}". Give its exact ID for the scenario.` };
+    }
+  }
+  const panelId = parsed.data.scenarios
+    ? distributionEquipment(model.elements).find((d) => d.id === key)?.id ?? findPanelId(model.elements, key)
+    : findPanelId(model.elements, parsed.data.panel);
   if (!panelId) return noPanel(model.elements, parsed.data.panel);
   const r = rulesFor(parsed.data.nec_edition);
   if ("refused" in r) return r;
@@ -167,7 +195,7 @@ function loadsRead(model: ModelState, input: unknown) {
   const part = model.elements[panelId];
   const info = part?.kind === "part" ? distributionOf(model.elements, part) : null;
   if (!info) return { refused: `${report.name} has no voltage system to total scenarios in.` };
-  return { ...report, scenarios: loadScenarios(report, info.system, scenarios) };
+  return { ...report, scenarios: { ...loadScenarios(report, info.system, scenarios), reviewedModel: { id: model.modelId, revision: model.revision } } };
 }
 
 function checkRead(model: ModelState, input: unknown) {
