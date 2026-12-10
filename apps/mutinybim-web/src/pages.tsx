@@ -1115,12 +1115,10 @@ function accessReasonLine(reason: AccessReason): { readonly who: ReactNode; read
   switch (reason.kind) {
     case "owner":
       return { who: <><strong>{reason.name}</strong> <span className="text-(--mutiny-muted)">({reason.email})</span></>, why: "Owns this model.", badge: "Owner" };
-    case "invitation":
-      return { who: <><strong>{reason.name}</strong> <span className="text-(--mutiny-muted)">({reason.email})</span></>,
-        why: `Personal share: accepted your invitation ${formatWhen(reason.answered_at)}.`, badge: roleWords(reason.role) };
     case "share":
       return { who: <><strong>{reason.name}</strong> <span className="text-(--mutiny-muted)">({reason.email})</span></>,
-        why: `Personal share since ${formatWhen(reason.since)}.`, badge: roleWords(reason.role) };
+        why: `Personal share since ${formatWhen(reason.since)}.${reason.latestAcceptedAt ? ` Last recorded acceptance of your invitation ${formatWhen(reason.latestAcceptedAt)}.` : ""}`,
+        badge: roleWords(reason.role) };
     case "team":
       return { who: <strong>A team</strong>,
         why: `Team access since ${formatWhen(reason.since)}. Everyone on that team can open the model; its name and members aren't shown here.`, badge: roleWords(reason.role) };

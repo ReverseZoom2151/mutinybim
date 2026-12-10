@@ -87,6 +87,7 @@ test("the owner sees each way into the model and why, without a team's name or m
   const alex = await signUp("alex@example.test", "Alex Owner");
   const bea = await signUp("bea@example.test", "Bea Reviewer");
   const carl = await signUp("carl@example.test", "Carl Decliner");
+  const outsider = await signUp("outside@example.test", "Unaffiliated Person");
   await signUp("eve@example.test", "Eve Kept");
   await signUp("tess@example.test", "Tess Teammate");
   await signUp("tim@example.test", "Tim Teamlead");
@@ -111,10 +112,19 @@ test("the owner sees each way into the model and why, without a team's name or m
   await app!.db.files.record({ modelId: model, createdBy: owner, kind: "issued_set", name: "Plant room issue.pdf", contentType: "application/pdf",
     sizeBytes: 10, sha256: "a".repeat(64), revision: 3, createdAt: "2026-12-01T00:00:00.000Z", storageKey: `${model}/issue.pdf` });
 
+  for (const scheme of ["light", "dark"] as const) {
+    await app!.db.setColorScheme(owner, scheme);
+    const themed = await get(share, alex);
+    expect(themed.status).toBe(200);
+    expect(themed.headers.get("cache-control")).toBe("no-store");
+    const markup = await themed.text();
+    expect(markup).toContain('data-mutiny-scheme="' + scheme + '"');
+    expect(markup).toContain('data-testid="access-audit"');
+  }
   const page = await (await get(share, alex)).text();
   const reasons = section(page, "access-reasons").split("Invitation history")[0] ?? "";
   expect(reasons).toContain("Alex Owner (alex@example.test) Owns this model. Owner");
-  expect(reasons).toMatch(/Bea Reviewer \(bea@example\.test\) Personal share: accepted your invitation [^.]+\. View only/);
+  expect(reasons).toMatch(/Bea Reviewer \(bea@example\.test\) Personal share since [^.]+\. Last recorded acceptance of your invitation [^.]+\. View only/);
   expect(reasons).toMatch(/Eve Kept \(eve@example\.test\) Personal share since [^.]+\. Can edit/);
   expect(reasons).toMatch(/A team Team access since [^.]+\. Everyone on that team can open the model; its name and members aren.t shown here\. Can edit/);
   expect(section(page, "access-audit")).toContain("Everyone listed can also download the stored file on the model's Files page.");
@@ -129,11 +139,23 @@ test("the owner sees each way into the model and why, without a team's name or m
   }
   expect(section(page, "access-audit")).not.toContain(await idOf("bea@example.test"));
 
-  // Only the owner reaches the Share page, so a share holder or a team member never sees the card.
-  for (const other of [bea, await signUpAs("tess@example.test")]) {
-    const denied = await get(share, other);
-    expect(denied.status).not.toBe(200);
-    expect(await denied.text()).not.toContain("access-audit");
+  // The host refuses before it queries any data for the audit.
+  const teamReads = jest.spyOn(app!.db, "teamGrantsOf");
+  const invitationReads = jest.spyOn(app!.db.invitations, "answered");
+  try {
+    for (const [cookie, status] of [[bea, 403], [await signUpAs("tess@example.test"), 403], [outsider, 404], ["", 303]] as const) {
+      const denied = await get(share, cookie);
+      expect(denied.status).toBe(status);
+      const html = await denied.text();
+      for (const hidden of ["access-audit", "Northside Private Team", "tim@example.test", "dan@example.test", "Eve Kept"]) {
+        expect(html).not.toContain(hidden);
+      }
+    }
+    expect(teamReads).not.toHaveBeenCalled();
+    expect(invitationReads).not.toHaveBeenCalled();
+  } finally {
+    teamReads.mockRestore();
+    invitationReads.mockRestore();
   }
 });
 
@@ -145,7 +167,7 @@ async function signUpAs(email: string): Promise<string> {
   return raw.split(";")[0] ?? "";
 }
 
-test("a personal share is explained by its latest accepted invitation, and an answer with no current share adds nobody", () => {
+test("a personal share gives its own date and latest invitation context, and an answer with no current share adds nobody", () => {
   const answered = (id: string, by: string | null, state: AnsweredInvitation["state"], at: string): AnsweredInvitation =>
     ({ id, email: `${id}@example.test`, role: "view", state, created_at: "2026-12-01T00:00:00.000Z", answered_at: at, answered_by: by });
   const audit = accessAudit({ display_name: "Alex", email: "alex@example.test" },
@@ -157,11 +179,12 @@ test("a personal share is explained by its latest accepted invitation, and an an
     0);
   expect(audit.reasons).toEqual([
     { kind: "owner", name: "Alex", email: "alex@example.test" },
-    { kind: "invitation", name: "Bea", email: "bea@example.test", role: "edit", since: "2026-12-02T00:00:00.000Z", answered_at: "2026-12-05T00:00:00.000Z" },
+    { kind: "share", name: "Bea", email: "bea@example.test", role: "edit", since: "2026-12-02T00:00:00.000Z", latestAcceptedAt: "2026-12-05T00:00:00.000Z" },
     { kind: "share", name: "Eve", email: "eve@example.test", role: "view", since: "2026-12-03T00:00:00.000Z" },
     { kind: "team", role: "view", since: "2026-12-04T00:00:00.000Z" },
   ]);
   expect(audit.history).toHaveLength(4);
+  expect(JSON.stringify(audit.history)).not.toContain("answered_by");
 });
 
 test("the Supabase store reads answered invitations and team grants through PostgREST, role and date only", async () => {
