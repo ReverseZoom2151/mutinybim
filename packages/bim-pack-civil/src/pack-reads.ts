@@ -71,8 +71,13 @@ export const CIVIL_STORM_NETWORK_READ: PackReadDef = {
   id: "civil.storm_network",
   label: "Civil storm network (follow the water: structures, catchments, pipes, runoff & findings)",
   run(model: ModelState, input: unknown) {
+    const precision = typeof input === "object" && input !== null
+      ? (input as { invertPrecisionMm?: unknown }).invertPrecisionMm : undefined;
+    if (precision !== undefined && (typeof precision !== "number" || !Number.isFinite(precision) || precision <= 0)) {
+      return { refused: "Give invertPrecisionMm as a positive measured precision in millimetres, or leave it out." };
+    }
     const solved = solveStormNetwork(model.elements, stormOptionsIn(unitSystemOf(model)));
-    const findings = [...inletOverloadFindings(solved), ...slopeFindings(solved)];
+    const findings = [...inletOverloadFindings(solved), ...slopeFindings(solved, precision)];
     const structureNames = new Map(solved.site.structures.map((s) => [s.id, s.name] as const));
     const focusId = readOptionalId(input);
 
@@ -149,6 +154,7 @@ export const CIVIL_STORM_NETWORK_READ: PackReadDef = {
     return {
       design_intensity_in_per_h: solved.intensity === null ? null : round(to(solved.intensity, "in/h"), 2),
       min_slope_pct: round(to(solved.minSlope, "%"), 2),
+      ...(precision === undefined ? {} : { invert_precision_mm: precision }),
       outfallIds: solved.outfalls,
       structures,
       catchments,

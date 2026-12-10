@@ -605,9 +605,16 @@ export const civil = {
     });
   },
 
-  /** Reads storm network runoff, pipe capacities, and upstream/downstream trace (`civil.storm_network`). */
-  stormNetwork(ctx: ScriptContext, options: { readonly elementId?: string } = {}): unknown {
-    return ctx.read("civil.storm_network", options);
+  /** Reads storm network runoff, pipe capacities, and downstream trace. Invert precision is an explicit review input, not a lint tolerance. */
+  stormNetwork(ctx: ScriptContext, options: { readonly elementId?: string; readonly invertPrecision?: Measure } = {}): unknown {
+    const { elementId, invertPrecision } = options;
+    if (invertPrecision !== undefined && invertPrecision.kind !== "length") {
+      throw new ScriptRunError("Invert precision must be a measured length.");
+    }
+    return ctx.read("civil.storm_network", {
+      ...(elementId === undefined ? {} : { elementId }),
+      ...(invertPrecision === undefined ? {} : { invertPrecisionMm: measureIn(invertPrecision, "mm") }),
+    });
   },
 
   /** Reads pipe cover depths and 3D utility crossing clearances (`civil.site_diagnostics`). */

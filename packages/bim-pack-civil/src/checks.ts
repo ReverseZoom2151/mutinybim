@@ -1,4 +1,4 @@
-import { lengthText, type UnitSystem } from "@permitzip/bim-kernel";
+import { lengthText } from "@permitzip/bim-kernel";
 import { to, type Quantity } from "@permitzip/bim-units";
 import { querySurfaceElevation, type BimElement } from "@permitzip/bim-pack/runtime";
 import { CIVIL_CLASS } from "./ids";
@@ -62,29 +62,19 @@ function slopePairPct(slope: number | null, minSlope: number): [string, string] 
 }
 
 /**
- * The precision inverts are given to: 0.01 ft in feet and inches, 1 mm in
- * metric. A pipe short of its minimum fall by no more than this can't be told
- * from one on its minimum once its inverts are written down.
+ * A storm pipe that falls less than its minimum slope (or rises). A read with explicit measured invert
+ * precision can identify a shortfall within that precision for a pipe that actually falls.
+ * Lint supplies no precision and retains its warning. Ranked by shortfall, the largest first.
  */
-const INVERT_PRECISION: Readonly<Record<UnitSystem, { readonly mm: number; readonly text: string }>> = {
-  imperial: { mm: 3.048, text: "0.01 ft" },
-  metric: { mm: 1, text: "1 mm" },
-};
-
-/**
- * A storm pipe that falls less than its minimum slope (or rises). One short
- * by no more than the invert precision is "within precision": an info note,
- * not a warning. Ranked by shortfall, the largest first.
- */
-export function slopeFindings(net: StormNetworkResult): CivilFinding[] {
-  const precision = INVERT_PRECISION[net.units ?? "imperial"];
+export function slopeFindings(net: StormNetworkResult, invertPrecisionMm?: number): CivilFinding[] {
   const ranked: { readonly shortfallMm: number; readonly finding: CivilFinding }[] = [];
   for (const p of net.pipes) {
     const g = p.gravity;
     if (!g || g.status !== "too_flat" || g.minSlope === null) continue;
     const [slopePct, minSlopePct] = slopePairPct(g.slope, g.minSlope);
     const shortfallMm = g.shortfallMm ?? 0;
-    const within = g.slope !== null && shortfallMm <= precision.mm;
+    const within = g.slope !== null && g.slope > 0 && shortfallMm > 0
+      && invertPrecisionMm !== undefined && Number.isFinite(invertPrecisionMm) && shortfallMm <= invertPrecisionMm;
     ranked.push({
       shortfallMm,
       finding: within
@@ -92,8 +82,8 @@ export function slopeFindings(net: StormNetworkResult): CivilFinding[] {
             rule: SLOPE_BELOW_MINIMUM_RULE,
             severity: "info",
             elementIds: [p.id, p.from, p.to],
-            message: clip(`Storm pipe ${p.id} runs at ${slopePct}, ${shortfallMm.toFixed(1)} mm short of ${minSlopePct}: within the ${precision.text} invert precision`),
-            fix: `Check the inverts at ${p.from} and ${p.to}; lower ${p.to} if the pipe is really this flat`,
+            message: clip(`Storm pipe ${p.id} runs at ${slopePct}, ${Number(shortfallMm.toPrecision(3))} mm short of ${minSlopePct}: within the supplied ${invertPrecisionMm} mm invert precision`),
+            fix: `Verify measured fall between ${p.from} and ${p.to}; this note does not show the minimum is met`,
           }
         : {
             rule: SLOPE_BELOW_MINIMUM_RULE,

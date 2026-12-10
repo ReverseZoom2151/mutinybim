@@ -3100,8 +3100,8 @@ export default defineScript({
   },
   {
     name: "civil.stormNetwork",
-    summary: "Reads storm drainage network runoff, Manning full-flow pipe capacity, and upstream/downstream structure trace (`civil.storm_network`).",
-    signature: "stormNetwork(ctx: ScriptContext, options?: { readonly elementId?: string }): unknown",
+    summary: "Reads storm drainage runoff, full-flow pipe capacity, upstream/downstream structures and slope findings (civil.storm_network). An explicit invertPrecision length can flag a near miss for review. It does not change model lint, accept flat or reversed flow, or certify compliance.",
+    signature: "stormNetwork(ctx: ScriptContext, options?: { readonly elementId?: string; readonly invertPrecision?: Measure }): unknown",
     example: layout(`    const net = civil.stormNetwork(ctx);\n    ctx.report("Storm network", net);`, '{ levels: true, kinds: ["part", "run_segment", "zone", "mep_system"] }'),
     topics: ["civil", "storm", "network", "runoff", "manning", "catchment", "inlet"],
   },

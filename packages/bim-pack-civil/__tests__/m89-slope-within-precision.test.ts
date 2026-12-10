@@ -3,8 +3,8 @@
  *
  * Idea #89 (Mike's idea bank), first step: a storm pipe drawn at the 0.50 %
  * minimum whose inverts put it at 0.499 % is short by less than the precision
- * the inverts are given to. It reads "within precision" as an info note, not a
- * warning; a pipe at 0.46 % still fails with its shortfall in mm. Findings are
+ * the reviewer supplied. The read can report "within precision" as an info note
+ * but model lint still warns. A pipe at 0.46 % still shows its shortfall. Findings are
  * ranked by shortfall, the largest first.
  */
 import type { ModelState, UnitSystem } from "@permitzip/bim-kernel";
@@ -13,6 +13,7 @@ import { to } from "@permitzip/bim-units";
 import { CIVIL_PARAM } from "../src/ids";
 import { slopeFindings } from "../src/checks";
 import { solveStormNetwork, stormOptionsIn } from "../src/network";
+import { CIVIL_STORM_NETWORK_READ } from "../src/pack-reads";
 import { CIVIL_SET, commit, segmentOf, syntheticSiteModel } from "./fixtures/synthetic-site";
 
 const MODEL = "m89-site";
@@ -33,22 +34,27 @@ function siteWithP103At(slope: number, units: UnitSystem): { model: ModelState; 
   return { model: inUnits(model, units), pipe };
 }
 
-function p103Finding(slope: number, units: UnitSystem) {
+function p103Finding(slope: number, units: UnitSystem, precisionMm?: number) {
   const { model, pipe } = siteWithP103At(slope, units);
   const net = solveStormNetwork(model.elements, stormOptionsIn(units));
   expect(net.pipes.find((p) => p.id === pipe)?.gravity?.slope).toBeCloseTo(slope, 7);
-  const finding = slopeFindings(net).find((f) => f.elementIds[0] === pipe);
+  const finding = slopeFindings(net, precisionMm).find((f) => f.elementIds[0] === pipe);
   if (!finding) throw new Error(`expected a slope finding on ${pipe}`);
   return { finding, model, pipe };
 }
 
 describe("#89 a slope check that respects invert precision", () => {
-  it("a pipe at 0.499 % is within precision: an info note that says so, in mm", () => {
-    const { finding, model, pipe } = p103Finding(0.00499, "metric");
+  it("a pipe at 0.499 % can be within supplied precision but does not pass lint", () => {
+    const { finding, model, pipe } = p103Finding(0.00499, "metric", 1);
     expect(finding.severity).toBe("info");
-    expect(finding.message).toMatch(/runs at 0\.499 %, 0\.6 mm short of 0\.500 %: within the 1 mm invert precision$/);
+    expect(finding.message).toMatch(/runs at 0\.499 %, 0\.598 mm short of 0\.500 %: within the supplied 1 mm invert precision$/);
     const linted = runPackLint(model, CIVIL_SET).filter((f) => f.rule === "civil.slope_below_minimum" && f.elementIds.includes(pipe));
-    expect(linted.map((f) => [f.severity, f.message])).toEqual([["info", finding.message]]);
+    expect(linted.map((f) => f.severity)).toEqual(["warning"]);
+    expect(CIVIL_STORM_NETWORK_READ.run(model, { invertPrecisionMm: 1 })).toMatchObject({
+      invert_precision_mm: 1,
+      findings: expect.arrayContaining([expect.objectContaining({ elementIds: [pipe, "MH1", "OF1"], severity: "info" })]),
+    });
+    expect(CIVIL_STORM_NETWORK_READ.run(model, { invertPrecisionMm: -1 })).toEqual({ refused: expect.stringContaining("positive measured precision") });
   });
 
   it("a pipe at 0.46 % still fails, with its shortfall in mm", () => {
@@ -57,14 +63,17 @@ describe("#89 a slope check that respects invert precision", () => {
     expect(finding.message).toMatch(/runs at 0\.46 % slope; it needs at least 0\.50 % \(24 mm more fall\)$/);
   });
 
-  it("the precision follows the model's units: 2 mm short is within 0.01 ft but not within 1 mm", () => {
+  it("display units do not decide if a 2 mm shortfall is within the reviewer-supplied precision", () => {
     const site = syntheticSiteModel(MODEL);
     const length = to(solveStormNetwork(site.elements).pipes.find((p) => p.id === segmentOf(site, "P103"))!.length, "mm");
     const slope = 0.005 - 2 / length;
-    const imperial = p103Finding(slope, "imperial").finding;
-    expect(imperial.severity).toBe("info");
-    expect(imperial.message).toMatch(/2\.0 mm short of 0\.50+ %: within the 0\.01 ft invert precision$/);
-    expect(p103Finding(slope, "metric").finding.severity).toBe("warning");
+    for (const units of ["imperial", "metric"] as const) {
+      expect(p103Finding(slope, units).finding.severity).toBe("warning");
+      expect(p103Finding(slope, units, 1).finding.severity).toBe("warning");
+      const observed = p103Finding(slope, units, 3.048).finding;
+      expect(observed.severity).toBe("info");
+      expect(observed.message).toContain("within the supplied 3.048 mm invert precision");
+    }
   });
 
   it("ranks findings by shortfall, the largest first", () => {
@@ -72,12 +81,20 @@ describe("#89 a slope check that respects invert precision", () => {
     const pipe = net.pipes.find((p) => p.gravity?.status === "too_flat");
     if (!pipe?.gravity) throw new Error("expected the synthetic site's below-minimum pipe");
     const at = (id: string, shortfallMm: number) => ({ ...pipe, id, gravity: { ...pipe.gravity!, slope: 0.004, minSlope: 0.005, shortfallMm } });
-    const ranked = slopeFindings({ ...net, pipes: [at("A", 0.5), at("B", 12), at("C", 40), at("D", 3)] });
+    const flat = at("FLAT", 0.1);
+    const backwards = at("REVERSED", 0.2);
+    const ranked = slopeFindings({ ...net, pipes: [
+      at("A", 0.5), at("B", 12), at("C", 40), at("D", 3),
+      { ...flat, gravity: { ...flat.gravity, slope: 0 } },
+      { ...backwards, gravity: { ...backwards.gravity, slope: -0.00001 } },
+    ] }, 1);
     expect(ranked.map((f) => [f.elementIds[0], f.severity])).toEqual([
       ["C", "warning"],
       ["B", "warning"],
       ["D", "warning"],
       ["A", "info"],
+      ["REVERSED", "warning"],
+      ["FLAT", "warning"],
     ]);
   });
 });

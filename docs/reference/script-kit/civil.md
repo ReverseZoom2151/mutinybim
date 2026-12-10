@@ -16,7 +16,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`civil.hec22Hgl`](#civilhec22hgl): Runs a standalone FHWA HEC-22 HGL/EGL backwater calculation across ordered storm pipe segments (`civil.hec22_hgl`).
 - [`civil.inletCapacity`](#civilinletcapacity): Evaluates FHWA HEC-22 on-grade and sag grate, curb-opening, or combination inlet capture, bypass, gutter spread, and ponding depth (`civil.inlet_capacity`).
 - [`civil.detentionRouting`](#civildetentionrouting): Computes USDA NRCS TR-55 Curve Number runoff, unit hydrograph, and Modified Puls detention pond or underground chamber routing (`civil.detention_routing`).
-- [`civil.stormNetwork`](#civilstormnetwork): Reads storm drainage network runoff, Manning full-flow pipe capacity, and upstream/downstream structure trace (`civil.storm_network`).
+- [`civil.stormNetwork`](#civilstormnetwork): Reads storm drainage runoff, full-flow pipe capacity, upstream/downstream structures and slope findings (civil.storm_network).
 - [`civil.siteDiagnostics`](#civilsitediagnostics): Reads storm pipe cover depths against grading surfaces and 3D utility crossing clearances (`civil.site_diagnostics`).
 - [`civil.placeInletChart`](#civilplaceinletchart): Places a live printable FHWA HEC-22 Inlet Capacity Curve chart (`civil.inlet_capacity_curve`) onto a sheet.
 - [`civil.fireFlow`](#civilfireflow): ISO/IFC Appendix B fire flow, duration & storage (`civil.fire_flow`).
@@ -310,10 +310,10 @@ export default defineScript({
 
 ## civil.stormNetwork
 
-Reads storm drainage network runoff, Manning full-flow pipe capacity, and upstream/downstream structure trace (`civil.storm_network`).
+Reads storm drainage runoff, full-flow pipe capacity, upstream/downstream structures and slope findings (civil.storm_network). An explicit invertPrecision length can flag a near miss for review. It does not change model lint, accept flat or reversed flow, or certify compliance.
 
 ```ts
-stormNetwork(ctx: ScriptContext, options?: { readonly elementId?: string }): unknown
+stormNetwork(ctx: ScriptContext, options?: { readonly elementId?: string; readonly invertPrecision?: Measure }): unknown
 ```
 
 Topics: civil, storm, network, runoff, manning, catchment, inlet
