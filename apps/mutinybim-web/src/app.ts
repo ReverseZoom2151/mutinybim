@@ -1411,7 +1411,7 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
         return html(res, 200, filesPage(config, user, model, copy.canWrite ? "edit" : "view", files, new Map(), { id: branchId, name: copy.name }), { "cache-control": "private, no-store" });
       }
       const files = await db.files.of(model.id);
-      return html(res, 200, filesPage(config, user, model, access, files, await fileStore.describe(files)));
+      return html(res, 200, filesPage(config, user, model, access, files, await fileStore.describe(files)), { "cache-control": "private, no-store" });
     }
     const copyFileRoute = pathname.match(/^\/models\/([a-z0-9-]+)\/files\/copy\/([A-Za-z0-9_-]{1,64})\/(f-[0-9a-f]{32})$/);
     if (user && method === "GET" && copyFileRoute?.[1] && copyFileRoute[2] && copyFileRoute[3]) {

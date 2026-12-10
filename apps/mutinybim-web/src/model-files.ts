@@ -172,6 +172,8 @@ export interface ModelFileSheet {
 export interface ModelFileDetail {
   readonly sheets: readonly ModelFileSheet[];
   readonly madeWith: string | null;
+  /** Complete sheet numbers from a manifest that matches the exact stored main-model issue. */
+  readonly issueSheetNumbers?: readonly string[];
 }
 
 /** A later issued set that issued some of an earlier set's sheets again. */
@@ -192,23 +194,26 @@ export interface LaterIssues {
 /**
  * For each issued set, the sheets a later issued set of the same model issued
  * again, by sheet number, read only from the sets' own records. Each sheet is
- * credited to its next issue. Sets whose records name no sheets, and printed
- * sets, are left out; nothing is inferred from names or revisions.
+ * credited to its next issue. Only verified, complete main-model issue lists
+ * count; nothing is inferred from file names, nearby revisions or print records.
  */
 export function laterIssues(files: readonly ModelFile[], details: ReadonlyMap<string, ModelFileDetail>): Map<string, LaterIssues> {
-  const issued = files
-    .filter((f) => f.kind === "issued_set" && (details.get(f.id)?.sheets.length ?? 0) > 0)
-    .sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
+  const issued = files.flatMap((file) => {
+    const time = Date.parse(file.created_at);
+    const numbers = details.get(file.id)?.issueSheetNumbers;
+    return file.kind === "issued_set" && Number.isFinite(time) && numbers?.length
+      ? [{ file, time, numbers: new Set(numbers) }]
+      : [];
+  }).sort((a, b) => a.time - b.time || a.file.id.localeCompare(b.file.id));
   const result = new Map<string, LaterIssues>();
-  issued.forEach((set, at) => {
-    const own = [...new Set(details.get(set.id)?.sheets.map((s) => s.number) ?? [])];
+  issued.forEach(({ file: set, time, numbers: own }, at) => {
     const left = new Set(own);
     const later: IssuedAgain[] = [];
-    for (const next of issued.slice(at + 1)) {
+    for (let i = at + 1; i < issued.length && left.size > 0; i++) {
+      const { file: next, time: nextTime, numbers } = issued[i]!;
       // Same instant: neither is later than the other.
-      if (next.model_id !== set.model_id || next.created_at === set.created_at || left.size === 0) continue;
-      const numbers = new Set(details.get(next.id)?.sheets.map((s) => s.number) ?? []);
-      const sheets = own.filter((n) => left.has(n) && numbers.has(n));
+      if (next.model_id !== set.model_id || nextTime === time) continue;
+      const sheets = [...left].filter((n) => numbers.has(n));
       if (sheets.length === 0) continue;
       for (const n of sheets) left.delete(n);
       later.push({ file: { id: next.id, name: next.name, created_at: next.created_at, revision: next.revision }, sheets });

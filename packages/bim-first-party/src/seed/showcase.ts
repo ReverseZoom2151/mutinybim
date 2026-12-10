@@ -5905,6 +5905,18 @@ function buildShowcase(modelId: string): ModelState {
     },
   ]);
 
+  m = runCmds(m, [
+    { type: "create_sheet", sheetId: "sheet-g026-reissue", number: "G-026", name: "ISSUE HISTORY EXERCISE",
+      discipline: "general", group: "Coordination", sortOrder: 813, titleBlock: "ansi_b_mutinybim" },
+    { type: "create_text_note", itemId: "note-g026-reissue", ownerId: "sheet-g026-reissue", at: { x: 28, y: 30 }, width: 300, textSize: 3.9,
+      paragraphs: [
+        { runs: [{ text: "SHOWCASE EXERCISE: ISSUED AGAIN LATER", bold: true }] },
+        { runs: [{ text: "In a hosted demo, issue G-025 and G-026 together, then issue G-026 again under a new issue name." }] },
+        { runs: [{ text: "In Files, check that only G-026 is listed as issued again. Each Download still opens its own original PDF." }] },
+        { runs: [{ text: "This history does not change model access or withdraw a downloaded copy." }] },
+      ],
+    },
+  ]);
   const reviewedAtRev = m.revision;
   m = runCmds(m, [
     {
