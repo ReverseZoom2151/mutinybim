@@ -122,6 +122,7 @@ import {
   SHOWCASE_CONF_TABLE,
   SHOWCASE_DIFFUSER,
   SHOWCASE_DOWNLIGHT_6,
+  SHOWCASE_ERV,
   SHOWCASE_EXTERIOR_SCONCE,
   SHOWCASE_GAS_SERVICE_REGULATOR,
   SHOWCASE_GRAVITY_HOOD,
@@ -3517,6 +3518,20 @@ function buildShowcase(modelId: string): ModelState {
         template: "ASHRAE 62.1 / IMC ventilation schedule",
         title: "OUTDOOR AIR & EXHAUST VENTILATION SCHEDULE",
         table: { kind: "ventilation", scope: { kind: "model" } },
+      },
+    },
+    // ERV-1 (planned, not drawn yet) counts in both air streams: +450 cfm outdoor air and −400 cfm exhaust,
+    // beside RTU-1's outdoor air and EF-1's exhaust in the building pressurization table below.
+    { type: "plan_part", partId: "erv-1", typeId: SHOWCASE_ERV.id, partType: SHOWCASE_ERV.definition, mark: "ERV-1", levelHint: "L2", values: { serves: "Studio 104", room: "L2 ceiling plenum" }, note: "Energy recovery ventilator for the studio; to be drawn." },
+    {
+      type: "add_field_block",
+      itemId: "blk-m301-pressurization",
+      sheetId: "sheet-m301",
+      at: { x: 422, y: 330 },
+      block: {
+        template: "Pressurization",
+        title: "BUILDING PRESSURIZATION",
+        table: { kind: "pressurization", scope: { kind: "model" } },
       },
     },
 

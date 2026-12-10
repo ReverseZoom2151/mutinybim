@@ -25,6 +25,8 @@ import { to } from '@permitzip/bim-units'
 export type PressurizationVerdict = 'meets' | 'misses' | 'no_target' | 'incomplete' | 'nothing'
 
 export interface PressurizationItemRow {
+  /** The balance line: the part id, or the part id and its stream when a part has several (an ERV). */
+  readonly id: string
   readonly partId: ElementId
   readonly label: string
   readonly role: string
@@ -103,7 +105,7 @@ export function pressurizationView(elements: Readonly<Record<string, BimElement>
   const { zones, showBuilding } = pressurizationScopeZones(elements, report, scope)
   const item = (c: (typeof report.contributors)[number]): PressurizationItemRow => {
     const v = signedContributorCfm(c)
-    return { partId: c.partId, label: c.label, role: AIR_ROLE_WORDS[c.role], cfm: v === null ? '—' : signedCfm(v), missing: c.value === null ? (c.missing ?? null) : null, planned: c.planned }
+    return { id: c.id, partId: c.partId, label: c.label, role: AIR_ROLE_WORDS[c.role], cfm: v === null ? '—' : signedCfm(v), missing: c.value === null ? (c.missing ?? null) : null, planned: c.planned }
   }
   const rows: PressurizationRow[] = zones.map((z) => {
     const note = z.requiredExhaust === null ? null : `Its spaces need ${cfmText(to(z.requiredExhaust, 'cfm'))} of exhaust (ventilation table)${z.exhaustShort ? '; less is drawn.' : '.'}`

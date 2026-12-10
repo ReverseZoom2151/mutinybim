@@ -52,6 +52,13 @@ import { makeupAirHeat, type MakeupAirHeat } from "./makeup-air";
  *     on anything else (a VAV box's zone share): not a building inflow
  *   an exhaust fan (mechanical equipment whose ducts are all exhaust): its airflow (out)
  *
+ * A part counts once per stream it states: an ERV with an outdoor airflow and
+ * an exhaust airflow brings its outdoor air in and sends its exhaust out, so
+ * 1,000 cfm in and 1,200 cfm out nets −200 cfm. (Its outdoor air counts as
+ * outdoor air, not makeup air, whatever its ducts.) Makeup and outdoor
+ * airflow are one stream under two names: a part stating both counts its
+ * makeup air only.
+ *
  * Which zone a part belongs to: the zones it serves (a zone's serving unit), else
  * the zones of the space it sits in, else the zone named in `serves_zone` (or
  * `serves`). A roof fan names its zone. Planned parts count; they exist before
@@ -238,32 +245,41 @@ function tempering(def: PartTypeDefinition, part: PartInstance): Pick<PartAir, "
   return { tempering: state, fromF: readNumber(def, part.values, MAKEUP_TEMPERING_PARAMS.from), toF: readNumber(def, part.values, MAKEUP_TEMPERING_PARAMS.to) };
 }
 
-function classify(part: PartInstance, def: PartTypeDefinition): PartAir | null {
+/**
+ * Every stream a part states: air in (makeup or outdoor air, one stream however
+ * it is named) and exhaust out. An ERV or HRV states both, so it counts on both
+ * sides of the balance.
+ */
+function classify(part: PartInstance, def: PartTypeDefinition): readonly PartAir[] {
   const mark = markOf(part, def);
   const noValue = (what: string, param: string) => `${mark} has no ${what} (${param}). Type it in Properties.`;
+  const out: PartAir[] = [];
   const makeup = firstStated(def, part, MAKEUP_AIR_CFM_PARAMS);
-  if (makeup) return { role: "makeup_air", cfm: makeup.value, via: makeup.name, missing: makeup.value === null ? noValue("makeup airflow", makeup.name) : null, ...tempering(def, part) };
+  if (makeup) out.push({ role: "makeup_air", cfm: makeup.value, via: makeup.name, missing: makeup.value === null ? noValue("makeup airflow", makeup.name) : null, ...tempering(def, part) });
   const exhaust = firstStated(def, part, EXHAUST_CFM_PARAMS);
-  if (exhaust) return { role: "exhaust", cfm: exhaust.value, via: exhaust.name, missing: exhaust.value === null ? noValue("exhaust airflow", exhaust.name) : null, tempering: null, fromF: null, toF: null };
-  const outdoor = firstStated(def, part, OUTDOOR_AIR_CFM_PARAMS);
+  if (exhaust) out.push({ role: "exhaust", cfm: exhaust.value, via: exhaust.name, missing: exhaust.value === null ? noValue("exhaust airflow", exhaust.name) : null, tempering: null, fromF: null, toF: null });
+  // Makeup air is the part's outdoor air under another name: read one of the two, never both.
+  const outdoor = makeup ? null : firstStated(def, part, OUTDOOR_AIR_CFM_PARAMS);
   if (outdoor) {
     const connectors = connectorsOf(def, part.values);
     const ducts = connectors.filter((c) => c.domain === "duct");
     const hasReturn = connectors.some((c) => c.systemKind === "return_air");
     const intake = connectors.some((c) => c.systemKind === "outside_air" && c.intake !== undefined);
-    const role: AirRole | null = hasReturn || ducts.length === 0 ? "outdoor_air" : intake ? "makeup_air" : null;
-    if (role === null) return null;
-    return { role, cfm: outdoor.value, via: outdoor.name, missing: outdoor.value === null ? noValue("outdoor airflow", outdoor.name) : null, ...(role === "makeup_air" ? tempering(def, part) : { tempering: null, fromF: null, toF: null }) };
+    // A unit that also exhausts (an ERV) brings outdoor air in beside the air it sends out: outdoor air, not makeup air.
+    const role: AirRole | null = hasReturn || ducts.length === 0 || exhaust ? "outdoor_air" : intake ? "makeup_air" : null;
+    if (role !== null) out.push({ role, cfm: outdoor.value, via: outdoor.name, missing: outdoor.value === null ? noValue("outdoor airflow", outdoor.name) : null, ...(role === "makeup_air" ? tempering(def, part) : { tempering: null, fromF: null, toF: null }) });
   }
+  if (out.length > 0 || outdoor) return out;
   if (isExhaustFanType(def)) {
     const duct = connectorsOf(def, part.values).find((c) => c.domain === "duct" && c.flow !== undefined && Number.isFinite(c.flow));
     const cfm = duct?.flow ?? readNumber(def, part.values, "airflow");
-    return { role: "exhaust", cfm, via: "exhaust fan airflow", missing: cfm === null ? noValue("airflow", "airflow") : null, tempering: null, fromF: null, toF: null };
+    return [{ role: "exhaust", cfm, via: "exhaust fan airflow", missing: cfm === null ? noValue("airflow", "airflow") : null, tempering: null, fromF: null, toF: null }];
   }
-  return null;
+  return out;
 }
 
-const classified = new WeakMap<PartInstance, { readonly type: BimElement | undefined; readonly air: PartAir | null }>();
+const NO_AIR: readonly PartAir[] = [];
+const classified = new WeakMap<PartInstance, { readonly type: BimElement | undefined; readonly air: readonly PartAir[] }>();
 let classifyCount = 0;
 
 /** How many parts have been classified (tests and the perf case prove an edit re-reads one part). */
@@ -271,12 +287,12 @@ export function pressurizationClassifyCount(): number {
   return classifyCount;
 }
 
-/** What a part moves, or null when it doesn't move air into or out of the building. */
-export function partAirOf(elements: Elements, part: PartInstance): PartAir | null {
+/** The air streams a part moves into or out of the building, one per stream it states; empty when it moves none. */
+export function partAirOf(elements: Elements, part: PartInstance): readonly PartAir[] {
   const type = elements[part.typeId];
   const hit = classified.get(part);
   if (hit && hit.type === type) return hit.air;
-  let air: PartAir | null = null;
+  let air: readonly PartAir[] = NO_AIR;
   if (type?.kind === "part_type" && (canMoveAir(type) || ALL_AIR_PARAMS.some((n) => part.values[n] !== undefined))) {
     classifyCount += 1;
     air = classify(part, type.definition);
@@ -430,26 +446,29 @@ function computeReport(elements: Elements, opts: PressurizationOptions, targets:
   const contributors: PressurizationContributor[] = [];
   const temperingByPart = new Map<ElementId, PartAir>();
   for (const part of elementsOfKind(elements, "part")) {
-    const air = partAirOf(elements, part);
-    if (!air) continue;
+    const streams = partAirOf(elements, part);
+    if (streams.length === 0) continue;
     const type = elements[part.typeId];
     const def = type?.kind === "part_type" ? type.definition : null;
     const { zones, basis } = zonesOfPart(elements, part, def, maps);
     const mark = markOf(part, def);
-    contributors.push({
-      id: part.id,
-      partId: part.id,
-      label: mark,
-      side: air.role === "exhaust" ? "out" : "in",
-      role: air.role,
-      via: air.via,
-      value: air.cfm === null ? null : qty("flow_air", air.cfm, "cfm"),
-      ...(air.missing ? { missing: air.missing } : {}),
-      zoneIds: zones.map((z) => z.id),
-      zoneBasis: basis,
-      planned: part.planned !== undefined,
-    });
-    if (air.role === "makeup_air") temperingByPart.set(part.id, air);
+    for (const air of streams) {
+      contributors.push({
+        // A part with one stream keeps its own id; one with several (an ERV) has a contributor per stream.
+        id: streams.length === 1 ? part.id : `${part.id}:${air.role}`,
+        partId: part.id,
+        label: mark,
+        side: air.role === "exhaust" ? "out" : "in",
+        role: air.role,
+        via: air.via,
+        value: air.cfm === null ? null : qty("flow_air", air.cfm, "cfm"),
+        ...(air.missing ? { missing: air.missing } : {}),
+        zoneIds: zones.map((z) => z.id),
+        zoneBasis: basis,
+        planned: part.planned !== undefined,
+      });
+      if (air.role === "makeup_air") temperingByPart.set(part.id, air);
+    }
   }
   contributors.sort((a, b) => collator.compare(a.label, b.label) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 
