@@ -1032,6 +1032,26 @@ export function searchReference(query: string, limit = 8): readonly ReferenceHit
 
 /** Shared types the kit's signatures use. Generated from the commands where a command defines them. */
 const KIT_PRELUDE = `export type TitleSignatureField = "engineer_name" | "checked_by" | "seal_statement";
+type PdfCandidatePoint = { x: number; y: number };
+type PdfCandidateRow = {
+  underlayId: string; measurementId: string; observedDigest: string; observedPageSize: PdfCandidatePoint;
+  pageAnchors: [PdfCandidatePoint, PdfCandidatePoint];
+};
+export interface PdfCandidatePair {
+  rows: [PdfCandidateRow, PdfCandidateRow]; modelAnchors: [PdfCandidatePoint, PdfCandidatePoint]; toleranceMm: number;
+}
+export interface PdfCandidateChoice {
+  basisDigest: string; scopeIds: [string, string]; disposition: "same_scope" | "different_scopes" | "unresolved";
+  candidateReason: "equivalent_shift" | "distinct_overlap" | "spelling_variant" | "other"; reason: string; decidedBy: string;
+}
+export type PdfCandidateReview = { status: "withheld"; reason: string } | {
+  status: "reviewable"; key: string; basisDigest: string; evidence: "equivalent_geometry" | "overlap" | "no_shared_geometry" | "incomparable";
+  sources: { underlayId: string; measurementId: string; label: string; kind: "count" | "length" | "area"; quantity: Measure;
+    source: { ref: string; page: number; sourceDigest: string } }[];
+  saved?: { id: string; state: "current" | "different_basis"; disposition: string | number | boolean;
+    candidateReason?: string; scopes: { underlayId: string; scopeId: string }[] };
+};
+
 export type TitleReviewField = "project_name" | "project_number" | "contract_number" | TitleSignatureField;
 export type TitleSignaturePolicy = { readonly field: TitleSignatureField; readonly expectation: "required" } | { readonly field: TitleSignatureField; readonly expectation: "not_applicable"; readonly reason: string };
 export interface ReviewedTitleProfile {

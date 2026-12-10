@@ -1,6 +1,10 @@
 import { projectIntake } from "./kit-project-intake";
 import { projectTemplates } from "./kit-project-template";
 import {
+  inspectPdfCandidatePair,
+  preparePdfCandidateDisposition,
+  type PdfCandidatePair,
+  type PdfCandidateChoice,
   reviewTitleBlockFields,
   reviewedDraftTitleFields,
   type ReviewedTitleProfile,
@@ -1639,6 +1643,19 @@ export const documents = {
   /** Reviews a measurement. Accept only with the current source digest verified by the host. */
   reviewReferenceMeasurement(ctx: ScriptContext, input: Omit<Extract<Command, { type: "review_reference_measurement" }>, "type">): void {
     ctx.edit({ ...input, type: "review_reference_measurement" });
+  },
+  /** Check only the explicitly selected accepted pair using current original PDF observations and saved registration. */
+  inspectPdfCandidatePair(ctx: ScriptContext, input: PdfCandidatePair): ReturnType<typeof inspectPdfCandidatePair> {
+    // An omitted decision slice must not look like no earlier decision.
+    ctx.model.ofKind("determination");
+    return onWorking(ctx, "documents.inspectPdfCandidatePair", (model) => inspectPdfCandidatePair(model, input));
+  },
+  /** Propose one Storybook disposition for the selected pair. No quantity changes or automatic merge. */
+  recordPdfCandidateDisposition(ctx: ScriptContext, input: PdfCandidatePair, choice: PdfCandidateChoice):
+    { readonly status: "proposed"; readonly determinationId: string } | { readonly status: "withheld"; readonly reason: string } {
+    ctx.model.ofKind("determination");
+    const prepared = onWorking(ctx, "documents.recordPdfCandidateDisposition", (model) => preparePdfCandidateDisposition(model, input, choice));
+    return prepared.status === "withheld" ? prepared : { status: "proposed", determinationId: ctx.decisions.record(prepared.input) };
   },
   /** Show the declared checklist, not a permission to issue. Scripts cannot supply verified approvals. */
   deliverableMatrix(ctx: ScriptContext, template: DeliverableTemplate, evidence: DeliverableEvidence = {}): DeliverableMatrix {
@@ -4387,3 +4404,5 @@ export const documents = {
     return underlayControlReview(sliceAsModel(slice), spec);
   },
 };
+
+export type { PdfCandidatePair, PdfCandidateChoice, PdfCandidateReview } from "@permitzip/bim-kernel";

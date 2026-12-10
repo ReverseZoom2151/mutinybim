@@ -22,3 +22,4 @@ export * from "../cost/reconciliation";
 export * from "../cost/integrity";
 export { prepareCurrencyEvidence, reopenCurrencyEvidence, type CurrencyEvidenceReceipt } from "../cost/currency-evidence";
 export * from "../schedules/templates/takeoff";
+export * from "./pdf-candidate-pair";
