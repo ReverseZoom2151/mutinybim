@@ -176,6 +176,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["electrical", "receptacles", "panel", "panel schedule", "circuits", "nec 210.52", "power plan"],
   },
   {
+    name: "panel-load-scenarios",
+    title: "Declared panel load scenarios",
+    builds: "Compares caller-supplied coincidence and starting load on exact circuits. Keeps an incomplete inventory unresolved, and can record explicitly requested draft assumptions without choosing ratings.",
+    topics: ["electrical", "panel", "circuit", "coincidence", "starting load", "declared scenario"],
+  },
+  {
     name: "change-equipment-type",
     title: "Change equipment type",
     builds: "A fused disconnect placed as P2, then changed to a 225A main-breaker panelboard. The part stays where it was; the panelboard's parameters and single-line symbol follow the new type.",

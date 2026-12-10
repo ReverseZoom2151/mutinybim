@@ -326,6 +326,6 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
     expect(form).toMatchObject({ kind: "panel", elementId: panel?.id });
     expect(form?.rules).toBeTruthy();
     expect(ofKind(m, "sheet").map((s) => field<string>(s, "number")).sort()).toEqual(["E-101", "E-601"]);
-    expect(label).toMatch(/^\d+ receptacles \(meets NEC 210\.52\), 2 circuits on 1 unit\. LP-1 \d+ VA connected$/);
+    expect(label).toMatch(/^\d+ receptacles \(meets NEC 210\.52\), 2 circuits on 1 unit\. LP-1 \d+ VA connected, larger declared scenario: Evening, both rooms$/);
   }, 120_000);
 });
