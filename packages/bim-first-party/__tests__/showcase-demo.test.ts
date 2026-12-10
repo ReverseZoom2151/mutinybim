@@ -441,6 +441,7 @@ describe("createShowcaseDemoModel", () => {
       "G-902",
       "G-903",
       "G-904",
+      "G-907",
       "M-101",
       "M-152",
       "M-201",
@@ -478,7 +479,7 @@ describe("createShowcaseDemoModel", () => {
       const scene = buildSheetSceneFor(model, sh.id, { projectName: "MutinyBIM Showcase" });
       if (sh.number === "E-001") {
         expect(scene.textBlocks?.length ?? 0).toBeGreaterThanOrEqual(2);
-      } else if (sh.number === "M-152" || sh.number === "A-151" || sh.number === "S-151" || sh.number === "E-152") {
+      } else if (sh.number === "M-152" || sh.number === "A-151" || sh.number === "S-151" || sh.number === "E-152" || sh.number === "G-907") {
         expect(scene.textBlocks?.length ?? 0).toBeGreaterThanOrEqual(1);
       } else if (sh.number === "G-023" || sh.number === "G-024" || sh.number === "G-025" || sh.number === "G-700" || sh.number === "G-903" || sh.number === "G-904" || sh.number === "Q-001" || sh.number === "Q-005") {
         // Drawing-control and review notes sheets: text, title block and selected viewports only.
@@ -541,6 +542,12 @@ describe("createShowcaseDemoModel", () => {
         expect(plainSvg).toContain("Approval: pending event");
         expect(plainSvg).toContain("2027-01-19 to 2027-01-22 (estimate)");
         expect(plainSvg).not.toMatch(/2027-02-26|showcase-private-main-terms|Internal owner deadline|MAIN-ONLY/);
+      }
+      if (sh.number === "G-907") {
+        const plain = svg.replace(/\u00a0/g, " ");
+        expect(plain).toContain("Outside proposal refused");
+        expect(plain).toContain("Inside proposal changes only sp-105");
+        expect(plain).toContain("Portable family: corner anchors");
       }
       if (sh.number === "A-151") {
         expect(svg.replace(/\u00a0/g, " ")).toContain("BUILDING B — TIER III ENTERPRISE DATA CENTER");
