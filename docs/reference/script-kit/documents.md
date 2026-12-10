@@ -3919,7 +3919,7 @@ export default defineScript({
 
 ## documents.autoDimension
 
-Dimensions runs, walls or grid lines in a plan or section as one edit: each (one dimension along every element) or chain (one string across them). Every dimension follows its elements. skipExisting: true leaves out what the view already dimensions the same way, so running the script again adds nothing. Returns how many it adds and the ids it left out.
+Dimensions runs, walls or grid lines in a plan or section as one edit: each (one dimension along every element) or chain (one string across them). Every dimension follows its elements. skipExisting: true leaves out equivalent saved dimensions, and needs drawing_item in reads.kinds or a complete model read. Returns how many it adds and the ids it left out.
 
 ```ts
 autoDimension(ctx: ScriptContext, spec: { view: string; elements: readonly string[]; mode: "each" | "chain"; direction?: "horizontal" | "vertical"; offset?: Measure; skipExisting?: boolean }): { added: number; skipped: readonly string[] }

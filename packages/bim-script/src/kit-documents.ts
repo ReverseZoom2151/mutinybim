@@ -2769,6 +2769,12 @@ export const documents = {
   },
   /** Dimensions runs, walls or grid lines in a plan or section as one edit; every dimension follows its elements. With `skipExisting`, what the view already dimensions the same way is left out, so a rerun adds nothing. */
   autoDimension(ctx: ScriptContext, spec: AutoDimensionSpec): AutoDimensionResult {
+    if (spec.skipExisting) {
+      const slice = sliceOf(ctx);
+      if (!slice?.complete && !slice?.reads.kinds?.includes("drawing_item")) {
+        throw new ScriptRunError('To skip existing dimensions, declare "drawing_item" in reads.kinds so the script can see every saved dimension in this view.');
+      }
+    }
     const plan = onWorking(ctx, "documents.autoDimension", (model) => {
       const v = viewIn(model, spec.view, "view");
       return autoDimensionPlan(model, v.id, v, spec.elements, { mode: spec.mode, ...(spec.direction ? { direction: spec.direction } : {}), offsetMm: spec.offset ? mm(spec.offset, "Dimension offset") : 0.375 * 25.4, idPrefix: ctx.id("adim"), skipExisting: spec.skipExisting ?? false });

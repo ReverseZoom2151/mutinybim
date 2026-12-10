@@ -142,6 +142,29 @@ describe("H18: a named grid and envelope dimension recipe adds nothing when run 
     const two = autoDimensionPlan(saved, v.id, v, grids.slice(0, 2), { mode: "chain", offsetMm: 9, idPrefix: "e", skipExisting: true });
     expect(typeof two === "string" ? two : two.skipped).toEqual([]);
   }, 120_000);
+  it("will not create duplicate annotations from a slice missing the view's drawing items", async () => {
+    const modelId = `dim-${++n}`;
+    await models.seed(oneLevel(modelId));
+    const saved = (await run(modelId, recipe())).m;
+    const source = recipe().replace(', "drawing_item"', "");
+    const partial = await run(modelId, source);
+    expect(partial.preview).toMatchObject({ status: "stopped", nothing_changed: true, message: expect.stringMatching(/declare "drawing_item" in reads.kinds/) });
+    expect(partial.m).toBe(saved);
+  }, 120_000);
+
+  it("does not mistake overridden text or another dimension kind for equivalent geometry", () => {
+    const showcase = createShowcaseDemoModel("dim-not-equivalent");
+    const plan = showcase.elements["view-plan-l1"] as ViewElement;
+    const chain = showcase.elements["dim-grid-chain-l1"];
+    if (chain?.kind !== "drawing_item" || !chain.dim) throw new Error("Missing Showcase grid chain.");
+    const grids = ["grid-1", "grid-2", "grid-3", "grid-4"];
+    const opts = { mode: "chain" as const, offsetMm: 9, idPrefix: "x", skipExisting: true };
+    for (const dim of [{ ...chain.dim, textOverride: "Field verify" }, { ...chain.dim, kind: "aligned" as const }]) {
+      const fixture = { ...showcase, elements: { ...showcase.elements, [chain.id]: { ...chain, dim } } };
+      expect(autoDimensionPlan(fixture, plan.id, plan, grids, opts)).toMatchObject({ skipped: [], command: { type: "add_drawing_item" } });
+    }
+  });
+
   it("the Showcase grid string on Level 1 is the one autoDimension draws, so skipExisting leaves it alone", () => {
     const showcase = createShowcaseDemoModel("dim-showcase");
     const plan = showcase.elements["view-plan-l1"] as ViewElement;

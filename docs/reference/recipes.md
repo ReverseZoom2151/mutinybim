@@ -197,7 +197,7 @@ Uses: `documents.planView`, `documents.autoTag`, `documents.tag`
 
 Task: dimensions
 
-One named set of dimensions: a chain across the grid lines and one along each wall, all tied to the elements they measure. Run it again after an edit and it adds nothing: what the plan already dimensions the same way is left out.
+One named set of dimensions: a chain across the grid lines and one along each wall, all tied to the elements they measure. Run it again and it leaves equivalent saved dimensions alone, adding only what now needs a dimension. Declare drawing_item in reads.kinds to check the saved view.
 
 1. Find the plan by name (make it only when absent); documents.autoDimension with mode chain for the grid lines and mode each for the walls, both with skipExisting: true; report what it added and what was already there, so a rerun that adds nothing still says so.
 

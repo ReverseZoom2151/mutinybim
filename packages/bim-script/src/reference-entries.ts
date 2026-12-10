@@ -2629,7 +2629,7 @@ export default defineScript({
   },
   {
     name: "documents.autoDimension",
-    summary: "Dimensions runs, walls or grid lines in a plan or section as one edit: each (one dimension along every element) or chain (one string across them). Every dimension follows its elements. skipExisting: true leaves out what the view already dimensions the same way, so running the script again adds nothing. Returns how many it adds and the ids it left out.",
+    summary: "Dimensions runs, walls or grid lines in a plan or section as one edit: each (one dimension along every element) or chain (one string across them). Every dimension follows its elements. skipExisting: true leaves out equivalent saved dimensions, and needs drawing_item in reads.kinds or a complete model read. Returns how many it adds and the ids it left out.",
     signature: "autoDimension(ctx: ScriptContext, spec: { view: string; elements: readonly string[]; mode: \"each\" | \"chain\"; direction?: \"horizontal\" | \"vertical\"; offset?: Measure; skipExisting?: boolean }): { added: number; skipped: readonly string[] }",
     example: layout(`${WALLS}\n${PLAN}\n    documents.autoDimension(ctx, { view: plan, elements: [walls.element(1), walls.element(2)], mode: "each" });`),
     topics: ["auto dimension", "dimension walls", "dimension string", "chain dimension", "dimensions", "rerun", "no duplicates"],
@@ -3452,7 +3452,7 @@ export const KIT_RECIPES: readonly KitRecipe[] = [
   {
     name: "Dimension a grid and its envelope, safe to rerun",
     task: "dimensions",
-    summary: "One named set of dimensions: a chain across the grid lines and one along each wall, all tied to the elements they measure. Run it again after an edit and it adds nothing: what the plan already dimensions the same way is left out.",
+    summary: "One named set of dimensions: a chain across the grid lines and one along each wall, all tied to the elements they measure. Run it again and it leaves equivalent saved dimensions alone, adding only what now needs a dimension. Declare drawing_item in reads.kinds to check the saved view.",
     steps: ["Find the plan by name (make it only when absent); documents.autoDimension with mode chain for the grid lines and mode each for the walls, both with skipExisting: true; report what it added and what was already there, so a rerun that adds nothing still says so."],
     uses: ["building.grid", "documents.planView", "documents.autoDimension"],
     topics: ["dimension", "dimensions", "grid", "envelope", "rerun", "no duplicates"],
