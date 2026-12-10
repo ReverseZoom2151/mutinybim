@@ -18,6 +18,8 @@ export { clip, quoted, hoursText, MAX_MESSAGE } from "./text";
 export { EXIT_RULES } from "./rules/exit";
 export { EXIT_PARAMETER_SET, EXIT_TABLE_ROW, EXIT_TABLE_SCHEMA, EGRESS_DIRECTIONS, exitRow, occupantLoad, egressDirection, exitDesignation, isExitDoor, doorSwing, type ExitTableEntry, type ExitLookup, type LoadState, type EgressState, type DesignationState, type SwingState, type EgressDirection } from "./exit";
 export { EGRESS_RULES } from "./rules/egress";
+export { GAP_RULES } from "./rules/gaps";
+export { RATED_DOOR_PARAMETER_SET, reviewUndercut, undercutOf, type DeclaredUndercutMaximum, type UndercutReview, type UndercutState } from "./gaps";
 export { LOCK_STATES, isLocked, blockedStates, whenBlocked, mechanicalBlock, passiveOperations, type LockState, type PassiveOperations, type MechanicalBlock } from "./egress";
 export { LIBRARY_RULES, usesLibrary, openingInputOf } from "./rules/library";
 export * from "./library";

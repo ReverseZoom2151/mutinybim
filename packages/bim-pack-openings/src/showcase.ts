@@ -10,7 +10,7 @@
  */
 import { catalogRecords, type BimElement, type CatalogEntryType } from "@permitzip/bim-kernel";
 import { DOOR_SCHEDULE } from "./schedules";
-import { EXIT_TABLE_TYPE, LIBRARY_KEYS, OCCUPANT_LOAD_KEY, RATING_TABLE_TYPE } from "./ids";
+import { EXIT_TABLE_TYPE, LIBRARY_KEYS, OCCUPANT_LOAD_KEY, RATING_TABLE_TYPE, UNDERCUT_KEY } from "./ids";
 
 /** Where the sheet's walls and doors go, and the prefix of every id it creates. */
 export interface ShowcaseOptions {
@@ -135,6 +135,7 @@ export function openingsShowcaseCommands(options: ShowcaseOptions): readonly Rec
       ...lib({ ...NO, doorType: "DT-HM-FR-60-SYS", frameType: "FT-HM-FR-60-SYS", hardwareSet: "HW-AC-STC46-98-9975-PANIC", securityType: "SEC-NONE", fire: "YES", fireRating: "60 min", egress: "YES" }),
     }),
     door(2, 4500, {
+      [UNDERCUT_KEY]: 8, // Synthetic measurement on the unrated door, not a criterion.
       "openings.hardware_set": set("office"),
       ...lib({ ...NO, doorType: "DT-HM-AC-STC46-1.6MM", frameType: "FT-HM-AC-STC46-1.6MM", hardwareSet: "HW-AC-STC46-L9492-EPT", securityType: "SEC-EM-READER", electrified: "YES", securityDevices: "YES" }),
     }),
@@ -144,6 +145,11 @@ export function openingsShowcaseCommands(options: ShowcaseOptions): readonly Rec
     }),
     { type: "create_view", viewId: `${p}-view-door-hardware`, name: `Door Hardware Schedule (Openings)${own}`, viewType: "schedule", props: { discipline: "architecture", scheduleV2: structuredClone(DOOR_SCHEDULE.item.definition) } },
     { type: "create_sheet", sheetId: `${p}-sheet`, number: `${OPENINGS_SHOWCASE_SHEET.number}${own}`, name: `${OPENINGS_SHOWCASE_SHEET.name}${own}`, discipline: "architecture", group: "Openings (add-on)", sortOrder: 901 },
+    { type: "create_text_note", itemId: p + "-undercut-note", ownerId: p + "-sheet", at: { x: 28, y: 58 }, width: 345, textSize: 4,
+      paragraphs: [
+        { runs: [{ text: "RATED DOOR  •  BOTTOM CLEARANCE", bold: true }] },
+        { runs: [{ text: "OP-1 has no bottom measurement. Its clearance is not checked. Run openings-undercut to see the measurement state. Only compare with a maximum declared for this specific door. This sheet is synthetic and does not establish compliance." }] },
+      ] },
     { type: "place_viewport", viewportId: `${p}-vp-door-hardware`, sheetId: `${p}-sheet`, viewId: `${p}-view-door-hardware`, center: { x: 420, y: 300 } },
   ];
 }

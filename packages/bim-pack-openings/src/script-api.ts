@@ -10,6 +10,7 @@
  */
 import type { BimElement, ModelState } from "@permitzip/bim-kernel";
 import { doorOf } from "./door-facts";
+import { reviewUndercut } from "./gaps";
 import { checkOpening, libraryCode, type OpeningCheck, type OpeningInput } from "./library/opening";
 import { readPart, type PartReading } from "./library/part-number";
 import * as data from "./library/data";
@@ -35,6 +36,8 @@ const detached = <T>(v: T): T => structuredClone(v);
 
 /** The add-on's script entry points. */
 export const openings = {
+  /** Review the selected rated door against an optional caller-declared maximum, with no default. */
+  undercut: reviewUndercut,
   /** The opening check on a selection typed as codes and requirements. */
   check: (input: OpeningInput): OpeningCheck => detached(checkOpening(input)),
   /** The opening check on a door of the model, read from its library fields; null when it isn't a door or fills no library field. */
@@ -81,6 +84,13 @@ export const OPENINGS_SCRIPT_ENTRIES: readonly OpeningsScriptEntry[] = [
     signature: "checkDoor(model: ModelState, doorId: string): OpeningCheck | null",
     example: 'const r = openings.checkDoor(model, "op-door-3");\nreturn r ? r.results.filter((x) => x.level === "unknown").map((x) => x.text) : [];',
     topics: ["door hardware", "door check", "weathering"],
+  },
+  {
+    name: "openings.undercut",
+    summary: "Reads one rated door's bottom-edge measurement. Without a readable measurement and explicit maximum, it reports not_checked. A comparison is not a compliance verdict.",
+    signature: "undercut(model: ModelState, doorId: string, declared?: { value: number; unit: string; source: string }): UndercutReview | null",
+    example: 'return openings.undercut(model, "op-door-1");',
+    topics: ["rated door", "bottom undercut", "clearance", "declared criterion"],
   },
   {
     name: "openings.readPart",

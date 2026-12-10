@@ -28,7 +28,7 @@ function walk(dir: string): string[] {
   });
 }
 
-const FILES = walk(ROOT).map((p) => ({ path: relative(ROOT, p), text: readFileSync(p, "utf8") }));
+const FILES = walk(ROOT).map((p) => ({ path: relative(ROOT, p).replaceAll("\\", "/"), text: readFileSync(p, "utf8") }));
 const SRC_FILES = FILES.filter((f) => f.path.startsWith("src/") && f.path.endsWith(".ts"));
 
 function linesMatching(re: RegExp, files = FILES): string[] {
