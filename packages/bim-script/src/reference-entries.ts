@@ -2425,6 +2425,13 @@ export default defineScript({
     topics: ["schedule rows", "read a schedule", "totals", "room areas", "schedule values"],
   },
   {
+    name: "documents.stageMappedScheduleEvidence",
+    summary: "Stage only explicit mappings from saved, directly cited PDF inputs into native writable instance rows. Use current original observations and the saved revision. The reviewed receipt digest proposes the exact edits through ordinary approval. A changed input, wrong unit or computed field refuses the set. Run the worked example once to save the setup, then rerun with prepare=false.",
+    signature: "stageMappedScheduleEvidence(ctx: ScriptContext, schedule: string, spec: MappedScheduleEvidenceSpec): MappedScheduleEvidenceResult",
+    example: KIT_EXAMPLE_SOURCES["mapped-schedule-evidence"]!,
+    topics: ["PDF", "schedule", "typed evidence mapping", "instance", "approval"],
+  },
+  {
     name: "documents.editScheduleCells",
     summary: "Edits cells on a list schedule through each column's field writer — including type-scoped `part_type` `typeParams` columns and grouped (`itemize: false`) rows.",
     signature: "editScheduleCells(ctx: ScriptContext, schedule: string, edits: readonly ScheduleCellEditSpec[]): ScheduleCellEditResult",

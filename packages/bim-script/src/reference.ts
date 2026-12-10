@@ -1032,6 +1032,28 @@ export function searchReference(query: string, limit = 8): readonly ReferenceHit
 
 /** Shared types the kit's signatures use. Generated from the commands where a command defines them. */
 const KIT_PRELUDE = `export type TitleSignatureField = "engineer_name" | "checked_by" | "seal_statement";
+export interface ScheduleEvidenceMapping {
+  readonly rowKey: string; readonly columnId: string; readonly determinationId: string; readonly inputKey: string;
+  readonly observed: { readonly assetRef: string; readonly digest: string; readonly page: number };
+}
+export interface MappedScheduleEvidenceSpec {
+  readonly expectedRevision: number; readonly mappings: readonly ScheduleEvidenceMapping[]; readonly confirm?: string;
+}
+export interface MappedScheduleEvidenceRow {
+  readonly rowKey: string; readonly elementId: string; readonly columnId: string; readonly heading: string;
+  readonly priorValue: number | string | boolean | null; readonly typedValue: Measure | string | boolean;
+  readonly source: { readonly determinationId: string; readonly inputKey: string; readonly value: number | string | boolean;
+    readonly unit?: string; readonly evidence: DocumentEvidenceAnchor };
+}
+export interface MappedScheduleEvidenceReceipt {
+  readonly format: "mutiny.mapped-schedule-evidence/v1"; readonly modelId: string; readonly revision: number;
+  readonly scheduleId: string; readonly scheduleName: string; readonly selected: readonly MappedScheduleEvidenceRow[];
+  readonly digest: string;
+}
+export type MappedScheduleEvidenceResult =
+  | { readonly status: "withheld"; readonly reason: string }
+  | { readonly status: "staged" | "proposed"; readonly receipt: MappedScheduleEvidenceReceipt };
+
 export type TitleReviewField = "project_name" | "project_number" | "contract_number" | TitleSignatureField;
 export type TitleSignaturePolicy = { readonly field: TitleSignatureField; readonly expectation: "required" } | { readonly field: TitleSignatureField; readonly expectation: "not_applicable"; readonly reason: string };
 export interface ReviewedTitleProfile {

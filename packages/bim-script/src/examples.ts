@@ -122,6 +122,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["quantities", "takeoff", "handoff", "PDF", "reference measurement", "review"],
   },
   {
+    name: "mapped-schedule-evidence",
+    title: "Stage selected typed PDF schedule evidence",
+    builds: "Creates a native two-row schedule and a retained PDF citation. In a separate run, maps one typed observed value to one explicit saved cell and proposes edits only with the reviewed digest.",
+    topics: ["PDF", "schedule", "editable cell", "cited evidence", "mapping", "approval"],
+  },
+  {
     name: "bulk-group-review",
     title: "Bulk group review",
     builds: "Draws three walls in different groups and previews the one eligible group assignment without applying it. One wall is locked, one is already in the target group, and the level is incompatible.",
