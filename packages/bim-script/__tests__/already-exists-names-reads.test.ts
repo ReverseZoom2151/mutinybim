@@ -64,7 +64,7 @@ describe("an 'already exists' refusal says when the script's reads hid the eleme
     const message = refusedMessage(check);
     expect(message).toContain("w-1 already exists; choose a new id.");
     expect(message).toBe(
-      `Step 1 of 1 (create element): w-1 already exists; choose a new id. This script's reads don't bring "wall" elements, so the run couldn't see that w-1 is already on the model. To let the script find it (and skip or change it) instead of making it again, add "wall" to reads.kinds; or choose a new id.`,
+      `Step 1 of 1 (create element): w-1 already exists; choose a new id. This ID wasn't in the script's reads. Check the ID with reads.ids or add "wall" to reads.kinds for the kind you're creating. Then skip or edit the existing element, or choose a new id for a different one.`,
     );
     if (check.kind === "edits") expect(check.batches[0]).toMatchObject({ kernel_code: "already_exists", element_ids: ["w-1"] });
   });
@@ -78,6 +78,27 @@ describe("an 'already exists' refusal says when the script's reads hid the eleme
     if (!done.ok) throw new Error(done.error.message);
     const output = { kind: "edits", label: "A second w-1", steps: 1, batches: [{ type: "batch_edits", label: "A second w-1", commands: [wall] }] };
     const message = refusedMessage(withFeatures(() => checkScriptOutput(done.model, output, { features: SERVER_FEATURES })));
+    expect(message).not.toContain("reads");
+  });
+
+  it("only names the requested kind when the existing element has another kind", () => {
+    const seed = modelWithLevel();
+    const made = withFeatures(() => executeCommand(seed, wall));
+    if (!made.ok) throw new Error(made.error.message);
+    const slice = sliceModel(made.model, {}, [], SERVER_FEATURES);
+    const level = { type: "create_level", levelId: "w-1", name: "Another level", elevationMm: 3000 };
+    const output = { kind: "edits", label: "Create a level", steps: 1, batches: [{ type: "batch_edits", label: "Create a level", commands: [level] }] };
+    const message = refusedMessage(withFeatures(() => checkScriptOutput(made.model, output, { features: SERVER_FEATURES, slice })));
+    expect(message).toContain("set reads.levels to true");
+    expect(message).not.toContain("wall");
+  });
+
+  it("does not blame reads when the script creates the duplicate within its own edit batch", () => {
+    const model = modelWithLevel();
+    const slice = sliceModel(model, { levels: true }, [], SERVER_FEATURES);
+    const output = { kind: "edits", label: "Add twice", steps: 2, batches: [{ type: "batch_edits", label: "Add twice", commands: [wall, wall] }] };
+    const message = refusedMessage(withFeatures(() => checkScriptOutput(model, output, { features: SERVER_FEATURES, slice })));
+    expect(message).toContain("already exists");
     expect(message).not.toContain("reads");
   });
 });

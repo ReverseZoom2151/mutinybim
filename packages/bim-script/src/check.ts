@@ -10,6 +10,7 @@ import {
   partViewSvg,
   previewEdit,
   withUpgradePolicy,
+  type Command,
   type ModelState,
   type PartTypeDefinition,
   type PartView,
@@ -45,34 +46,32 @@ export interface CheckOptions {
   /** Part types: draw a picture of each view (needs the geometry engine; absent pictures are noted). Default true. */
   readonly pictures?: boolean;
   /**
-   * The slice the script ran on. With it, a refusal for an id already on the model says when the script's reads
-   * left that element's kind out, so the run couldn't see it (the usual cause on a second run).
+   * The slice the script ran on. For a creation refusal, it can say that the script did not read the requested ID.
    */
   readonly slice?: Pick<ModelSlice, "complete" | "reads" | "elements">;
 }
 
 /**
- * Words after an "already exists" refusal when the script couldn't have seen the element: it is on the model but
- * not in the slice, and the script's reads don't bring every element of its kind. "" otherwise: the kernel's own
- * words then say all there is (the script saw the id and made it again).
+ * A hint for an explicitly requested creation ID that was not read. The suggested kind is the script's own
+ * requested kind, never the existing element's kind or properties. Check the original model and slice, not
+ * the working model advancing through batches: duplicates introduced by the script aren't missing reads.
  */
-export function unseenExistingWords(model: ModelState, slice: CheckOptions["slice"], refusal: ScriptRefusal): string {
+function unseenExistingWords(model: ModelState, slice: CheckOptions["slice"], refusal: ScriptRefusal, commands: readonly Command[]): string {
   if (!slice || slice.complete || refusal.kernel_code !== "already_exists") return "";
-  const unseen = refusal.element_ids.flatMap((id) => {
-    const el = model.elements[id];
-    return el && !Object.hasOwn(slice.elements, id) && !sliceHoldsAll(slice, el.kind) ? [{ id, kind: el.kind }] : [];
-  });
-  if (unseen.length === 0) return "";
-  const kinds = [...new Set(unseen.map((u) => u.kind))];
-  const others = kinds.filter((k) => k !== "level").map((k) => `"${k}"`);
-  const fixes = [...(kinds.includes("level") ? ["set reads.levels to true"] : []), ...(others.length ? [`add ${others.join(", ")} to reads.kinds`] : [])];
-  const one = unseen.length === 1;
-  const it = one ? "it" : "them";
-  return ` This script's reads don't bring ${kinds.map((k) => `"${k}"`).join(", ")} elements, so the run couldn't see that ${unseen.map((u) => u.id).join(", ")} ${one ? "is" : "are"} already on the model. To let the script find ${it} (and skip or change ${it}) instead of making ${it} again, ${fixes.join(" and ")}; or choose a new id.`;
+  for (const command of commands) {
+    const request = command.type === "create_element" ? { id: command.elementId, kind: command.kind }
+      : command.type === "create_level" ? { id: command.levelId, kind: "level" }
+        : null;
+    if (!request || !refusal.element_ids.includes(request.id) || !Object.hasOwn(model.elements, request.id)
+        || Object.hasOwn(slice.elements, request.id) || sliceHoldsAll(slice, request.kind)) continue;
+    const next = request.kind === "level" ? "set reads.levels to true" : `add "${request.kind}" to reads.kinds`;
+    return ` This ID wasn't in the script's reads. Check the ID with reads.ids or ${next} for the kind you're creating. Then skip or edit the existing element, or choose a new id for a different one.`;
+  }
+  return "";
 }
 
-function refusedWords(model: ModelState, options: CheckOptions, message: string, refusal: ScriptRefusal): string {
-  const more = unseenExistingWords(model, options.slice, refusal);
+function refusedWords(model: ModelState, options: CheckOptions, message: string, refusal: ScriptRefusal, commands: readonly Command[]): string {
+  const more = unseenExistingWords(model, options.slice, refusal, commands);
   return more ? `${message.replace(/[.\s]*$/, ".")}${more}` : message;
 }
 
@@ -129,7 +128,7 @@ function checkIn(model: ModelState, raw: unknown, options: CheckOptions): Output
     const preview = previewEdit(head, batch, { label: batch.label, context: scriptCheckCtx });
     if (preview.status === "refused") {
       const refusal = kernelRefusalFields(preview);
-      batches.push({ label: batch.label, steps: batch.commands.length, status: "refused", message: refusedWords(head, options, preview.message, refusal), ...refusal, reopens: [], quantityChanges: [], lint: [], fingerprint: preview.fingerprint });
+      batches.push({ label: batch.label, steps: batch.commands.length, status: "refused", message: refusedWords(model, options, preview.message, refusal, batch.commands), ...refusal, reopens: [], quantityChanges: [], lint: [], fingerprint: preview.fingerprint });
       return { kind: "edits", ok: false, steps: output.steps, batches };
     }
     // The next batch (or lint / post-edit clash check) needs the head after this one; the last batch without them doesn't.
@@ -140,7 +139,7 @@ function checkIn(model: ModelState, raw: unknown, options: CheckOptions): Output
     const applied = executeCommand(head, batch, scriptCheckCtx);
     if (!applied.ok) {
       const refusal = kernelRefusalFields(applied.error);
-      batches.push({ label: batch.label, steps: batch.commands.length, status: "refused", message: refusedWords(head, options, applied.error.message, refusal), ...refusal, reopens: [], quantityChanges: [], lint: [], fingerprint: preview.fingerprint });
+      batches.push({ label: batch.label, steps: batch.commands.length, status: "refused", message: refusedWords(model, options, applied.error.message, refusal, batch.commands), ...refusal, reopens: [], quantityChanges: [], lint: [], fingerprint: preview.fingerprint });
       return { kind: "edits", ok: false, steps: output.steps, batches };
     }
     for (const id of applied.changedIds) touched.add(id);
