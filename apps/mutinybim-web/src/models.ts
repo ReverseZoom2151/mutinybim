@@ -24,6 +24,8 @@ import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
 import { InMemoryBranchHost, type InMemoryHostSnapshot, type PrincipalLineage, type SyncHub } from "@permitzip/bim-sync";
 import { lineageRights, rightsOn, type LineageGrantRecord } from "@permitzip/bim-sync/lineages";
 
+import { fixedNativeWallReference, projectNativeWallReference, type NativeReferenceSelection, type NativeWallReference } from "./native-reference";
+
 /** A model with one level, the same start the tool server gives a new model. */
 export function blankModel(modelId: string): ModelState {
   const empty: ModelState = { modelId, revision: 0 as ModelState["revision"], elements: {}, connections: [], settings: DEFAULT_SETTINGS };
@@ -455,6 +457,39 @@ export class ModelStore {
     const branch = await opened.host.open(requested);
     if (branch) return branch.sequencer.head();
     return parseBranchModelId(requested) ? null : opened.host.main.sequencer.head();
+  }
+
+  /** The returned geometry comes from one durable source snapshot, never the running source's newer working head.
+   * The endpoint must independently authorize the destination and the exact source copy before and after this read. */
+  async savedNativeReference(selection: NativeReferenceSelection): Promise<{
+    readonly headRevision: number; readonly walls: readonly NativeWallReference[];
+  } | null> {
+    const { sourceModelId, versionId, revision, elementIds } = selection;
+    const baseId = parseBranchModelId(sourceModelId)?.baseModelId ?? sourceModelId;
+    const saved = await this.load(baseId);
+    const persisted = saved.host;
+    if (!persisted || persisted.main.head.modelId !== baseId ||
+        (persisted.registry.saved[sourceModelId] ?? []).filter((row) =>
+          row.modelId === sourceModelId && row.versionId === versionId && row.revision === revision).length !== 1) return null;
+    // This detached reader has no persistence callback and never sends the history or model itself to the caller.
+    const host = await InMemoryBranchHost.start(saved.head, {}, null, {}, persisted);
+    const lineage = (await host.chainOf(sourceModelId))?.[0]?.lineage;
+    if (!lineage) return null;
+    if (lineage.parent) {
+      const currentCopy = await host.registry.get(sourceModelId);
+      // A named pin on a child cannot be used to browse the parent's history.
+      if (!currentCopy || revision <= Math.max(lineage.parent.revision, currentCopy.baseRevision)) return null;
+    }
+    const { history } = await host.line(lineage.id);
+    const headRevision = await history.headRevision();
+    if (revision > headRevision) return null;
+    const elements = await history.elementsAt(revision, elementIds);
+    const levelIds = [...new Set(Object.values(elements).flatMap((element) => {
+      const wall = fixedNativeWallReference(element);
+      return wall ? [wall.placement.levelId] : [];
+    }))];
+    const levels = await history.elementsAt(revision, levelIds);
+    return { headRevision, walls: elementIds.map((id) => projectNativeWallReference(id, elements[id], levels)) };
   }
 
   /** Stops serving a deleted model and sets its file aside (renamed, not erased, so a mistake can be undone by hand). */
