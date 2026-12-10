@@ -13,8 +13,8 @@ import { z } from "zod";
 import { doorOf } from "./door-facts";
 import { openings } from "./script-api";
 
-/** The five read ids, in the order the README lists them. */
-export const OPENINGS_READ_IDS = ["openings.check", "openings.check_door", "openings.read_part", "openings.records", "openings.showcase_commands"] as const;
+/** The read ids, in the order the README lists them. */
+export const OPENINGS_READ_IDS = ["openings.check", "openings.check_door", "openings.read_part", "openings.records", "openings.showcase_commands", "openings.closure_label"] as const;
 export type OpeningsReadId = (typeof OPENINGS_READ_IDS)[number];
 
 const refuse = (refused: string): PackRefusal => ({ refused });
@@ -133,6 +133,19 @@ export const OPENINGS_READS: readonly PackReadDef[] = [
           'The read can\'t see the model\'s catalog records, so it can\'t tell whether the model already has rating or exit tables. Add "service_catalog" to reads.kinds; if the model really has none, pass tables: "add" (or "never" to add no table).',
         );
       return { commands: openings.showcaseCommands({ ...opts, elements: model.elements }) };
+    },
+  },
+  {
+    // 0.9.0 (#358): the closure's rating label and schedule cells, the same for a hinged or a rolling door.
+    id: "openings.closure_label",
+    label: "Openings: a door's rating label and door-schedule cells, whatever way it opens",
+    run(model, input) {
+      const p = parsed(CHECK_DOOR_INPUT, input, "openings.closure_label");
+      if (isRefusal(p)) return p;
+      const el = model.elements[p.elementId];
+      if (!el) return refuse(absent("element", p.elementId, 'add "opening" to reads.kinds, or the id to reads.ids'));
+      const label = openings.closureLabel(model, p.elementId);
+      return label ?? { elementId: p.elementId, label: null, why: `${p.elementId} isn't a door` };
     },
   },
 ];

@@ -15,6 +15,7 @@ import { readPart, type PartReading } from "./library/part-number";
 import * as data from "./library/data";
 import { openingInputOf, usesLibrary } from "./rules/library";
 import { openingsShowcaseCommands, type ShowcaseOptions } from "./showcase";
+import { closureLabelOf, type ClosureRatingLabel } from "./closure-label";
 
 /** A library record found by its code, with the table it came from. */
 export interface LibraryHit {
@@ -53,6 +54,11 @@ export const openings = {
   },
   /** The commands that add the add-on's Showcase sheet on a level. */
   showcaseCommands: (options: ShowcaseOptions): readonly Record<string, unknown>[] => detached(openingsShowcaseCommands(options)),
+  /** 0.9.0 (#358): a door's rating label and door-schedule cells, the same shape for a hinged or a rolling door; null otherwise. */
+  closureLabel: (model: Pick<ModelState, "elements">, doorId: string): ClosureRatingLabel | null => {
+    const el = model.elements[doorId];
+    return el ? detached(closureLabelOf(model.elements, el)) : null;
+  },
 } as const;
 
 export type OpeningsScriptName = keyof typeof openings;
@@ -102,5 +108,12 @@ export const OPENINGS_SCRIPT_ENTRIES: readonly OpeningsScriptEntry[] = [
     signature: 'showcaseCommands(options: { levelId: string; origin?: { x: number; y: number }; idPrefix?: string; tables?: "if_missing" | "never"; elements?: Record<string, BimElement> }): readonly Record<string, unknown>[]',
     example: 'const cmds = openings.showcaseCommands({ levelId: "L1", elements: model.elements });\nreturn cmds.map((c) => String(c.type));',
     topics: ["showcase", "sheet", "door hardware schedule"],
+  },
+  {
+    name: "openings.closureLabel",
+    summary: "A door's rating label and its door-schedule cells in one shape, whatever way it opens: hinged, rolling, sliding or other. The rating is read the way the rating rule reads it, and the cells use the door hardware schedule's column ids. Null for an element that isn't a door.",
+    signature: 'closureLabel(model: ModelState, doorId: string): { elementId; closure: "hinged" | "rolling" | "sliding" | "other"; operation; hostId; rating; schedule } | null',
+    example: 'const l = openings.closureLabel(model, "op-door-4");\nreturn l ? l.closure + " " + l.schedule.mark + ": " + l.schedule.fire_rating : null;',
+    topics: ["fire rating", "rolling door", "door schedule"],
   },
 ];

@@ -42,6 +42,7 @@ export const OPENINGS_SHOWCASE_DOORS = {
   "OP-1": "a 60 min stair exit door from the opening library, with a panic set: its holds and reviews",
   "OP-2": "an electrified acoustic office door with a reader: the electrified and product reviews",
   "OP-3": "an exterior hollow-metal door whose weathering set's states are lost in the workbook: the not-checked finding",
+  "OP-4": "a 45 min rolling door in the same 1-hour wall: read by the same rating rule and schedule as the hinged doors (0.9.0)",
 } as const;
 
 const EXAMPLE = { source: "Example values only; not compliance guidance" } as const;
@@ -142,6 +143,8 @@ export function openingsShowcaseCommands(options: ShowcaseOptions): readonly Rec
       "openings.hardware_set": set("exterior"),
       ...lib({ ...NO, doorType: "DT-HM-AC-STC46-1.6MM", frameType: "FT-HM-AC-STC46-1.6MM", hardwareSet: "HW-OFC-MOR-STOR", securityType: "SEC-NONE", weatheringSet: "WT-HM-EXT-NORMAL", weathering: "YES" }),
     }),
+    // 0.9.0 (#358): a rolling door in the same rated wall, with no library fields: the rating rule reads it like the others.
+    door(4, 3000, { "architecture.door_operation": "ROLLINGUP", "arch.fire_rating": "45 min", "openings.hardware_set": set("exterior") }),
     { type: "create_view", viewId: `${p}-view-door-hardware`, name: `Door Hardware Schedule (Openings)${own}`, viewType: "schedule", props: { discipline: "architecture", scheduleV2: structuredClone(DOOR_SCHEDULE.item.definition) } },
     { type: "create_sheet", sheetId: `${p}-sheet`, number: `${OPENINGS_SHOWCASE_SHEET.number}${own}`, name: `${OPENINGS_SHOWCASE_SHEET.name}${own}`, discipline: "architecture", group: "Openings (add-on)", sortOrder: 901 },
     { type: "place_viewport", viewportId: `${p}-vp-door-hardware`, sheetId: `${p}-sheet`, viewId: `${p}-view-door-hardware`, center: { x: 420, y: 300 } },
