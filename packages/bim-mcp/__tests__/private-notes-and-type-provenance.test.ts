@@ -165,8 +165,8 @@ describe("#275 private notes and strict provenance through the core tools", () =
         model_id: env.modelId,
         script: layoutScript(`    const raw: any = ctx.model.get("det-rpz-selection");
     ctx.report("get", raw.determination.privateNote ?? null);
-    ctx.report("storybook", ctx.decisions.storybook({ elementIds: ["rpz-1"] }).entries[0]?.privateNote ?? null);
-    ctx.report("query", ctx.decisions.query({ elementIds: ["rpz-1"] })[0]?.privateNote ?? null);
+    ctx.report("storybook", ctx.decisions.storybook({ elementIds: ["rpz-1"], includePrivateNotes: true }).entries[0]?.privateNote ?? null);
+    ctx.report("query", ctx.decisions.query({ elementIds: ["rpz-1"], includePrivateNotes: true })[0]?.privateNote ?? null);
     ctx.report("withheld", documents.audienceWithheld(ctx).notes);
     ctx.report("public", raw.determination.publicNote);`, { sharedOnly: true }),
       });

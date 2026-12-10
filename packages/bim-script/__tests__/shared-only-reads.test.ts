@@ -30,4 +30,12 @@ describe("reads: { sharedOnly: true }", () => {
     await expect(runScript(script, { slice: inside, values: {}, scriptHash: "shared-only-inside" }))
       .rejects.toThrow("drafts from the shared view only (reads: { sharedOnly: true }), but its model slice included private notes. Nothing was run.");
   });
+  test("still strips stored notes if a host supplies private fields without declaring a private slice", async () => {
+    const inside = sliceModel(model, { kinds }, [], [], {}, { includePrivateNotes: true });
+    expect(JSON.stringify(inside)).toContain("privateNote");
+    const mislabeled = { ...inside, includePrivateNotes: false };
+    const ran = await runScript(script, { slice: mislabeled, values: {}, scriptHash: "shared-only-mislabeled" });
+    expect(ran.report?.[0]?.value).toBe(false);
+  });
+
 });
