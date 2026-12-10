@@ -441,6 +441,7 @@ describe("createShowcaseDemoModel", () => {
       "G-902",
       "G-903",
       "G-904",
+      "G-909",
       "M-101",
       "M-152",
       "M-201",
@@ -480,7 +481,7 @@ describe("createShowcaseDemoModel", () => {
         expect(scene.textBlocks?.length ?? 0).toBeGreaterThanOrEqual(2);
       } else if (sh.number === "M-152" || sh.number === "A-151" || sh.number === "S-151" || sh.number === "E-152") {
         expect(scene.textBlocks?.length ?? 0).toBeGreaterThanOrEqual(1);
-      } else if (sh.number === "G-023" || sh.number === "G-024" || sh.number === "G-025" || sh.number === "G-700" || sh.number === "G-903" || sh.number === "G-904" || sh.number === "Q-001" || sh.number === "Q-005") {
+      } else if (sh.number === "G-023" || sh.number === "G-024" || sh.number === "G-025" || sh.number === "G-700" || sh.number === "G-903" || sh.number === "G-904" || sh.number === "G-909" || sh.number === "Q-001" || sh.number === "Q-005") {
         // Drawing-control and review notes sheets: text, title block and selected viewports only.
         expect((scene.textBlocks?.length ?? 0) + scene.primitives.length).toBeGreaterThanOrEqual(1);
       } else if (sh.number === "G-721" || sh.number === "G-901" || sh.number === "G-902") {
@@ -574,6 +575,11 @@ describe("createShowcaseDemoModel", () => {
         const plainSvg = svg.replace(/\u00a0/g, " ");
         expect(plainSvg).toContain("A-151");
         expect(plainSvg).toContain("M-152");
+      }
+      if (sh.number === "G-909") {
+        const plainSvg = svg.replace(/\u00a0/g, " ");
+        expect(plainSvg).toContain("FIELD COVERAGE AT A RETAINED POSE");
+        expect(plainSvg).toContain("Matched is not installed");
       }
       if (sh.number === "Q-211") {
         expect(svg.replace(/\u00a0/g, " ")).toContain("TWO PLAN REGIONS");

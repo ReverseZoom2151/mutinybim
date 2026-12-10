@@ -5979,6 +5979,16 @@ function buildShowcase(modelId: string): ModelState {
     ...actionReviewShowcaseCommands(),
     // Enable strict provenance by default on Showcase so governance & Storybook transparency are live out of the box
     ...showcaseTechnicalRoomPlate(),
+    { type: "create_sheet", sheetId: "sheet-g909-coverage", number: "G-909", name: "FIELD CAPTURE COVERAGE",
+      discipline: "general", group: "Coordination" },
+    { type: "create_text_note", itemId: "note-g909-coverage", ownerId: "sheet-g909-coverage", at: { x: 45, y: 58 }, width: 650,
+      paragraphs: [
+        { runs: [{ text: "FIELD COVERAGE AT A RETAINED POSE", bold: true }] },
+        { runs: [{ text: "Showcase witness: west entry wall. Compare only explicitly selected scan points or reviewer-picked photo pixels." }] },
+        { runs: [{ text: "Matched is not installed. Unmatched, obscured and unread observations remain separate. No location for obscured or unread evidence." }] },
+        { runs: [{ text: "The field-capture-coverage script checks the saved pose only. Reopen exact original files locally before retaining a coverage receipt." }] },
+      ] },
+
     { type: "set_strict_provenance", enabled: true },
   ]);
 

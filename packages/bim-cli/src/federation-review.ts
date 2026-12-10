@@ -1,5 +1,5 @@
 import {
-  buildFederationFrame, exportFederationFrame, FederationError, isFederationDate, prepareFederationMilestone,
+  buildFederationFrame, confirmFieldCoverage, exportFederationFrame, prepareFieldCapture, previewFieldCoverage, FederationError, isFederationDate, prepareFederationMilestone,
   readFederationMilestone, reopenFederationSource, sha256HexOf,
   type FederationFrame, type FederationFrameMode, type FederationMilestone, type FederationModelInput, type ModelState,
 } from "@permitzip/bim-kernel";
@@ -97,4 +97,43 @@ export async function reviewNativeFederation(io: MutinyIo, spec: FederationRevie
     retained: frameReceipt(oldFrame), current: frameReceipt(nextFrame),
     ...(exported && { exported }),
   };
+}
+
+export interface NativeFieldCoverageRequest {
+  readonly milestone: string;
+  readonly registration: string;
+  readonly coverage?: { readonly inputs: string; readonly model: string; readonly artifact: string };
+  readonly approval?: { readonly sha256: string; readonly reviewRef: string; readonly output: string };
+}
+
+/** A local evidence sidecar, never a model write. The caller must reopen each selected input even when confirming. */
+export async function reviewNativeFieldCoverage(io: MutinyIo, spec: NativeFieldCoverageRequest) {
+  const saved = await milestone(io, spec.milestone);
+  async function readJson(path: string) {
+    try { return JSON.parse(new TextDecoder().decode(await bytes(io, path))) as unknown; }
+    catch (error) { throw new FederationError(error instanceof Error ? error.message : String(error)); }
+  }
+  try {
+    const plan = await readJson(spec.registration);
+    if (!spec.coverage) {
+      if (spec.approval) throw new FederationError("Preview the exact coverage before confirming.");
+      return { status: "pose_previewed" as const, candidate: prepareFieldCapture(saved, plan), originalBytesVerified: false };
+    }
+    const { inputs, model, artifact } = spec.coverage;
+    const [targets, originalModel, originalCapture] = await Promise.all([readJson(inputs), bytes(io, model), bytes(io, artifact)]);
+    const native: FederationModelInput = {
+      bytesFor: () => originalModel,
+      modelFrom: raw => parseModelFile(new TextDecoder().decode(raw), model),
+    };
+    if (!spec.approval) return { status: "coverage_previewed" as const, preview: previewFieldCoverage(saved, plan, targets, native, originalCapture) };
+    const { output, sha256, reviewRef } = spec.approval;
+    if (!io.writeNewFile || !/\.json$/i.test(output)) throw new FederationError("Choose a new JSON receipt on a host that cannot overwrite an existing file.");
+    const receipt = confirmFieldCoverage(saved, plan, targets, native, originalCapture, { expectedSha256: sha256, reviewRef });
+    const text = JSON.stringify(receipt, null, 2) + "\n";
+    if (!await io.writeNewFile(output, new TextEncoder().encode(text))) throw new FederationError("The chosen receipt already exists. Nothing was overwritten.");
+    return { status: "coverage_retained" as const, receipt };
+  } catch (error) {
+    if (error instanceof FederationError) throw error;
+    throw new FederationError(error instanceof Error ? error.message : String(error));
+  }
 }

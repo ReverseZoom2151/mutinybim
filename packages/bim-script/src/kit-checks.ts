@@ -5,6 +5,7 @@ import {
   elementValues,
   rebaseCommands as kernelRebaseCommands,
   resolveThreeWayMerge,
+  reviewFieldCoveragePose,
   threeWayMerge,
   type BimElement,
   type BuildHistoryGraphInput,
@@ -21,8 +22,8 @@ import {
 } from "@permitzip/bim-kernel";
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import type { ScriptContext } from "./context";
-import { ScriptReadError } from "./slice";
-import { onCompleteWorking, onWorkingWithTouched } from "./working";
+import { ScriptReadError, sliceAsModel } from "./slice";
+import { onCompleteWorking, onWorkingWithTouched, sliceOf } from "./working";
 
 /**
  * `checks`: the coordination check (clashes, clearances, documents) on the
@@ -290,6 +291,13 @@ function inferChangedIds(base: ElementSnapshotMap, side: ElementSnapshotMap): El
 }
 
 export const checks = {
+  /** Check only the saved pose. The local coverage command verifies original files separately. */
+  fieldCoveragePose(ctx: ScriptContext, input: { readonly milestone: unknown; readonly plan: unknown; readonly targets?: unknown }) {
+    const slice = sliceOf(ctx);
+    if (!slice) throw new ScriptReadError("Read the saved native member and source revision before checking the pose.");
+    return reviewFieldCoveragePose(sliceAsModel(slice), input.milestone, input.plan, input.targets);
+  },
+
   /** Every matching finding (worst first): rule, elements, location and fix hint. Supports filtering by `types`, `minSeverity`, `scope`, tolerances, and `maxFindings`. */
   clashes(ctx: ScriptContext, spec: ClashCheckSpec = {}): readonly Finding[] {
     const raw = toRawOptions(spec);

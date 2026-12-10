@@ -11,7 +11,7 @@ import { renderSheetPdf } from "@permitzip/bim-sheets";
 import { queryElements, summarizeModel, validationIssues } from "@permitzip/bim-sync";
 import { DrawingArchiveError, reviewArchivedDrawingPairs } from "./drawing-archive";
 import { ModelFileError, modelFileText, modelIdForPath, parseModelFile } from "./model-file";
-import { prepareNativeFederation, reviewNativeFederation } from "./federation-review";
+import { prepareNativeFederation, reviewNativeFederation, reviewNativeFieldCoverage } from "./federation-review";
 import { makeQuantityPackage, QuantityPackageError } from "./quantity-package";
 import { runProjectTemplate } from "./project-template";
 import { runIssueVariantsCommand } from "./issue-variants";
@@ -58,6 +58,9 @@ export const USAGE = `usage: mutiny <command> [options]   (add --json to any com
   federation compare <retained.json> <current.json> --retained-first <model.json> --retained-second <model.json>
     --current-first <model.json> --current-second <model.json> [--date YYYY-MM-DD] [--mode coordination|planned|observed]
     [--frame retained|current --out <new.glb>]   compare retained 3D milestones from exact sources in milestone order
+  federation coverage <milestone.json> --registration <pose.json>
+      [--coverage <targets.json> --model <original.json> --artifact <capture>]
+      [--confirm <sha256> --review <ref> --out <new.json>]   read exact dated field evidence without editing the model
   run <script.ts | example> --model <file> [--values <json>] [--apply]
                                                 check and preview a script on the model; --apply writes the file
   check <file> [--ruleset ${RULESETS.join("|")}] [--strict] [--max n]
@@ -313,8 +316,27 @@ async function cmdFederation(io: MutinyIo, p: Parsed, out: Out): Promise<number>
     out(result, JSON.stringify(result, null, 2));
     return 0;
   }
+  if (action === "coverage" && oldPath && p.positional.length === 2) {
+    const flags = ["registration", "coverage", "model", "artifact", "confirm", "review", "out"];
+    for (const flag of p.named.keys()) if (!flags.includes(flag)) throw new UsageError("Unsupported field coverage option: --" + flag);
+    const registration = p.named.get("registration");
+    const inputs = p.named.get("coverage"), model = p.named.get("model"), artifact = p.named.get("artifact");
+    const sha256 = p.named.get("confirm"), reviewRef = p.named.get("review"), output = p.named.get("out");
+    if (!registration || ((inputs || model || artifact) && (!inputs || !model || !artifact))) {
+      throw new UsageError("Name the registration and, to check coverage, all three original inputs: --coverage, --model and --artifact.");
+    }
+    if ((sha256 || reviewRef || output) && (!inputs || !sha256 || !reviewRef || !output)) {
+      throw new UsageError("Review coverage before using --confirm with its digest, --review and a new --out receipt.");
+    }
+    const result = await reviewNativeFieldCoverage(io, { milestone: oldPath, registration,
+      ...(inputs && model && artifact && { coverage: { inputs, model, artifact } }),
+      ...(sha256 && reviewRef && output && { approval: { sha256, reviewRef, output } }),
+    });
+    out(result, JSON.stringify(result, null, 2));
+    return 0;
+  }
   if (action !== "compare" || !oldPath || !nextPath || p.positional.length !== 3) {
-    throw new UsageError("Use mutiny federation prepare or mutiny federation compare.");
+    throw new UsageError("Use mutiny federation prepare, compare or coverage.");
   }
   const flags = ["retained-first", "retained-second", "current-first", "current-second", "date", "mode", "frame", "out"];
   for (const flag of p.named.keys()) if (!flags.includes(flag)) throw new UsageError(`--${flag} is not a federation comparison option.`);

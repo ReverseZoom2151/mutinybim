@@ -307,4 +307,5 @@ export * from "./branches/rebase";
 export * from "./branches/history-graph";
 // Dated coordination over explicitly supplied, content-pinned native models.
 export * from "./coordination/federation";
+export * from "./coordination/field-capture";
 export * from "./coordination/federation-scene";
