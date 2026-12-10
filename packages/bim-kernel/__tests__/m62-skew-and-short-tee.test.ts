@@ -8,7 +8,7 @@
  * move and by how much.
  */
 import { executeCommand, validateModel } from "../src";
-import { COPPER, CW, K15Model } from "./k15-fixtures";
+import { COPPER, CW, K15Model, SA } from "./k15-fixtures";
 
 function metric(): K15Model {
   const m = new K15Model();
@@ -36,6 +36,29 @@ describe("a branch 30 mm short of a main", () => {
     expect(takeoffs).toHaveLength(1);
     expect(m.seg("br-s1").links.end).toBeDefined();
     expect(validateModel(m.head)).toEqual([]);
+  });
+
+  it("can continue the start port without moving the branch's far end", () => {
+    const m = metric();
+    m.ok({ type: "route_run", idPrefix: "main", levelId: "lvl-1", domain: "pipe", size: COPPER(2), elevationMm: 2700, system: CW, points: [{ x: 0, y: 1000 }, { x: 3000, y: 1000 }] });
+    m.ok({ type: "route_run", idPrefix: "br", levelId: "lvl-1", domain: "pipe", size: COPPER(1), elevationMm: 2700, system: CW, points: [{ x: 1500, y: 970 }, { x: 1500, y: 0 }] });
+    const far = m.seg("br-s1").end;
+    m.ok({ type: "stretch_to_side", from: { elementId: "br-s1", port: "start" }, onto: "main-s1", idPrefix: "tap" });
+    expect(m.seg("br-s1").end).toEqual(far);
+    expect(m.seg("br-s1").links.start).toBeDefined();
+    expect(m.fits().filter((f) => f.host !== undefined)).toHaveLength(1);
+    expect(validateModel(m.head)).toEqual([]);
+  });
+
+  it("does not leave the branch shortened if the takeoff is refused", () => {
+    const m = metric();
+    m.ok({ type: "route_run", idPrefix: "main", levelId: "lvl-1", domain: "duct", size: { shape: "round", diameter: 150 }, elevationMm: 2700, system: SA, points: [{ x: 0, y: 1000 }, { x: 3000, y: 1000 }] });
+    m.ok({ type: "route_run", idPrefix: "br", levelId: "lvl-1", domain: "pipe", size: COPPER(1), elevationMm: 2700, system: CW, points: [{ x: 1500, y: 0 }, { x: 1500, y: 970 }] });
+    const before = m.head;
+    expect(m.refused({ type: "stretch_to_side", from: { elementId: "br-s1", port: "end" }, onto: "main-s1", idPrefix: "tap" })).toContain("can't tap into");
+    expect(m.head).toBe(before);
+    expect(m.seg("br-s1").end.y).toBe(970);
+    expect(m.fits()).toHaveLength(0);
   });
 });
 
