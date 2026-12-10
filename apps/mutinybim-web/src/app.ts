@@ -43,6 +43,7 @@ import { createThermalWorkerFetch } from "./thermal-fetch";
 import { esc, formatWhen, setWaitingApprovals, type Flash } from "./ui";
 import { DEFAULT_STARTER, ModelStore, isStarterKind, previewOfStarter, summarize } from "./models";
 import { nativeReferenceDigest, nativeReferenceRequest } from "./native-reference";
+import { nativeMeshReleaseRequest, prepareNativeMeshRelease } from "./native-mesh-release";
 import { ModelCreator } from "./model-creation";
 import { createModelFileStore } from "./model-file-store";
 import { downloadName } from "./model-files";
@@ -1779,6 +1780,37 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
         state: reference.headRevision === request.revision ? "pinned_current" : "newer_saved_head",
         destinationModelId: request.destinationModelId, sourceModelId: request.sourceModelId, versionId: request.versionId,
         revision: request.revision, sourceHeadRevision: reference.headRevision, digest, walls: reference.walls,
+      });
+    }
+
+    if (pathname === "/api/hosted/native-mesh-release" && method === "POST") {
+      if (!user) return json(res, 401, { error: "You are signed out. Log in again." });
+      const invalid = () => json(res, 400, { error: "Supply two exact saved model selections and the reviewed registration." });
+      const unavailable = () => json(res, 404, { state: "unavailable" });
+      const raw = await readBody(req);
+      let body: unknown;
+      try { body = JSON.parse(raw); } catch { return invalid(); }
+      const parsed = nativeMeshReleaseRequest.safeParse(body);
+      if (!parsed.success) return invalid();
+      const request = parsed.data;
+      const own = async (target: string) => {
+        const baseId = parseBranchModelId(target)?.baseModelId ?? target;
+        const access = await db.accessTo(user.id, baseId);
+        return access?.access === "owner" && await models.ownsNativeMeshCopy(baseId, target, user.id).catch(() => false);
+      };
+      const admitted = async () => await own(request.destination.sourceModelId) && await own(request.linked.sourceModelId);
+      if (!await admitted()) return unavailable();
+      const [destination, linked] = await Promise.all([models.savedNativeMeshSource(request.destination).catch(() => null),
+        models.savedNativeMeshSource(request.linked).catch(() => null)]);
+      if (!destination || !linked || !await admitted()) return unavailable();
+      let prepared: ReturnType<typeof prepareNativeMeshRelease>;
+      try { prepared = prepareNativeMeshRelease(request, destination, linked); } catch { return unavailable(); }
+      if (!prepared || !await admitted()) return unavailable();
+      if (request.expectedDigest === undefined) return json(res, 200, prepared.receipt);
+      if (request.expectedDigest !== prepared.receipt.digest) return json(res, 409, { state: "release_changed" });
+      return send(res, 200, "model/gltf-binary", prepared.glb, {
+        "content-disposition": 'attachment; filename="selected-native-walls.glb"',
+        "x-content-type-options": "nosniff",
       });
     }
 

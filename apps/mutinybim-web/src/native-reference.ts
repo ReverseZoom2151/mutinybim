@@ -4,15 +4,15 @@ import { canonicalJson, parseBranchModelId, payloadDigest, utf8Bytes, type BimEl
 import { z } from "zod";
 
 const rootId = /^[a-z0-9-]{8,64}$/;
-const modelId = z.string().max(129).refine((id) => {
+export const nativeReferenceModelId = z.string().max(129).refine((id) => {
   const branch = parseBranchModelId(id);
   return rootId.test(branch?.baseModelId ?? id) && !(branch?.baseModelId ?? id).startsWith("lk-");
 });
 const exactId = z.string().min(1).max(160).refine((value) => value === value.trim());
 
 export const nativeReferenceRequest = z.object({
-  destinationModelId: modelId,
-  sourceModelId: modelId,
+  destinationModelId: nativeReferenceModelId,
+  sourceModelId: nativeReferenceModelId,
   versionId: exactId,
   revision: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
   elementIds: z.array(exactId).min(1).max(8).refine((ids) => new Set(ids).size === ids.length),
