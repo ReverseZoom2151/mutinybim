@@ -97,7 +97,9 @@ export async function buildScriptRunner(outDir: string, repoRoot = process.cwd()
   // The checkout's own path map, so the kit, kernel and add-ons bundled are this checkout's (a worktree's node_modules links can lead to another checkout's packages).
   const rootConfig = join(repoRoot, "tsconfig.json");
   const tsconfig = options.tsconfig === undefined ? (existsSync(rootConfig) ? rootConfig : null) : options.tsconfig;
-  const childCommon = { ...common, ...(tsconfig ? { tsconfig } : {}) };
+  // The CAD header/table metadata looks up classes by their original names.
+  // Esbuild may rename colliding classes even without minification.
+  const childCommon = { ...common, keepNames: true, ...(tsconfig ? { tsconfig } : {}) };
   // Checked before anything is written: a bad list leaves no half-built runner.
   const optInAddOns = await probeOptInAddOns(listed, childCommon, repoRoot);
   mkdirSync(outDir, { recursive: true });

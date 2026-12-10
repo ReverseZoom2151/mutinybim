@@ -1826,6 +1826,45 @@ export interface ScriptExportRequest {
   readonly unit?: "m" | "mm" | "in" | "ft";
   readonly upAxis?: "y" | "z";
 }
+export interface InterchangeParitySpec {
+  readonly elements: readonly string[];
+  readonly tolerance?: Measure;
+}
+export interface ParityAspect {
+  readonly class: "preserved" | "within_tolerance" | "outside_tolerance" | "reduced" | "not_carried" | "unreadable" | "lost" | "not_compared";
+  readonly detail: string;
+}
+export interface ParityBounds {
+  readonly min: { readonly x: number; readonly y: number; readonly z: number };
+  readonly max: { readonly x: number; readonly y: number; readonly z: number };
+}
+export interface ParityGeometry extends ParityAspect {
+  readonly deviationMm?: number;
+  readonly boundsMm?: ParityBounds;
+}
+export interface ParityFormatAspects {
+  readonly identity: ParityAspect;
+  readonly geometry: ParityGeometry;
+  readonly relationships: ParityAspect;
+  readonly metadata: ParityAspect;
+}
+export interface InterchangeParityReport {
+  readonly modelId: string;
+  readonly revision: number;
+  readonly toleranceMm: number;
+  readonly frame: "model_mm_internal_origin";
+  readonly elements: readonly {
+    readonly id: string;
+    readonly kind: string;
+    readonly level: string | null;
+    readonly native: { readonly boundsMm: ParityBounds };
+    readonly ifc: ParityFormatAspects & { readonly globalId: string | null };
+    readonly dxf: ParityFormatAspects;
+  }[];
+  readonly ifc: { readonly sha256: string; readonly schema: string; readonly units: ParityAspect };
+  readonly dxf: { readonly unit: string | null; readonly units: ParityAspect; readonly defaultFrame: ParityGeometry };
+  readonly summary: Record<"ifc" | "dxf", Record<string, Partial<Record<ParityAspect["class"], number>>>>;
+}
 export interface ExportModelSpec {
   readonly format?: string;
   readonly scope?: "model" | { readonly level: string } | { readonly elements: readonly string[] } | { readonly view: string } | { readonly sheet: string };

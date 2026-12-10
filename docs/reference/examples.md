@@ -4,6 +4,32 @@
 
 Copy and adapt a script to build, export or check a model.
 
+## IFC and DXF exchange evidence
+
+Reads Showcase door D102 and its host wall back from real in-memory IFC and DXF. Reports the common coordinate frame and the format-specific losses without changing the saved model.
+
+Run it: `npm run example -- interchange-parity --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/interchange-parity.ts`](../../packages/bim-script/examples/interchange-parity.ts).
+
+```ts
+/** Read the door and its host from Showcase sheet A-101 in the saved model. */
+import { defineScript, documents, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  async run(ctx) {
+    if (!ctx.model.ofKind("opening").some((element) => element.id === "d-102") ||
+        !ctx.model.ofKind("wall").some((element) => element.id === "w-l1-core")) {
+      ctx.report("Interchange evidence", "Run on the saved Showcase to review door D102 and its host wall.");
+      return;
+    }
+    const report = await documents.interchangeParity(ctx, { elements: ["w-l1-core", "d-102"], tolerance: units.mm(1) });
+    ctx.report("Interchange evidence", report);
+  },
+});
+```
+
 ## Inverse trig part formulas
 
 Two formula-driven angle markers share y = 1 and the same asin/acos inputs; x = 1 and x = -1 show the two atan2 quadrants. Their schedule reads evaluated atan2, asin, acos and atan parameters.
