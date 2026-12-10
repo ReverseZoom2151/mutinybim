@@ -15,6 +15,9 @@ import { PortalContainerProvider } from '@permitzip/bim-editor/ui/overlay-bounda
 import { TooltipProvider } from '@permitzip/bim-editor/ui/tooltip'
 import { BuildingModelSurface, type BuildingModelView } from '@permitzip/bim-editor/editor/BuildingModelSurface'
 import { mutinyToShadcnVars } from '../../../packages/bim-editor/demo/theme'
+import { registerOptInAddOns } from '../../../packages/bim-editor/demo/opt-in-addons'
+
+registerOptInAddOns()
 import { AiError, ask, providerName, readAiSettings } from './ai'
 import { ApprovalNotices } from './ApprovalNotices'
 
@@ -213,6 +216,9 @@ function HostedBar() {
         </Button>
         <Button asChild variant="ghost" size="sm">
           <a href="/connect">Connect an assistant</a>
+        </Button>
+        <Button asChild variant="ghost" size="sm">
+          <a href={`/models/${encodeURIComponent(data.modelId)}/copy-access`}>Private copies</a>
         </Button>
         {data.quoteLabel ? (
           <Button asChild variant="outline" size="sm">

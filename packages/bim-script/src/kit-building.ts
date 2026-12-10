@@ -1,3 +1,4 @@
+import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import {
   BOUNDING_ELEMENT_POINT,
   ELEMENT_TYPES_FEATURE,
@@ -7,30 +8,41 @@ import {
   SPACES_PARAMETER_RATES_FEATURE,
   TILE_2FT_MM,
   TILE_4FT_MM,
+  addTotals,
   allMaterials,
   asElementId,
   assemblyThermalSummary,
+  bagFromTotals,
   builtinPartType,
   ceilingGrid,
   ceilingGridCellCenter,
+  connectionTypeOf,
   elementsOfKind,
   extractModelAnalyticalBoundaries,
   extractSpaceAnalyticalBoundaries,
   floorRoomCoverage,
   isCoreElement,
   lengthText,
+  loadPointQuantities,
+  loadTemplates as readLoadTemplates,
+  loadValueOf,
+  modelSpaceLocator,
   nearestWallFace,
   planLevelSync,
   previewGroupAssignment,
+  previewWallGapRepair,
   querySurfaceElevation,
+  resolveLoadTemplate,
   siteBarometricPressurePa,
   siteElevationMm,
   siteOf,
+  starterConnectionType,
   surfacesAt,
   unitSystemOf,
   wallFaceFrame,
   wallFaceSideToward,
   wallStationOf,
+  ZERO_TOTALS,
   type AnalyticalSurface,
   type AssemblyThermalSummary,
   type Ceiling,
@@ -39,9 +51,13 @@ import {
   type FloorRoomCoverage,
   type GroupAssignmentReview,
   type LevelSyncPlan,
+  type LoadAnchor,
+  type LoadService,
+  type LoadTemplateItem,
   type MaterialLayer,
   type PartHost,
   type PinnedSpaceUse,
+  type QuantityBag,
   type SiteCrs,
   type SiteLinearUnit,
   type SurfaceSample,
@@ -53,6 +69,7 @@ import {
   type SurfacesAtResult,
   type SyncStorey,
   type Wall,
+  type WallGapRepairPreview,
 } from "@permitzip/bim-kernel";
 import { activePackSet } from "@permitzip/bim-kernel/packs";
 import { pinSpaceUse, pinnedUseForCommand } from "@permitzip/bim-calc";
@@ -61,7 +78,10 @@ import { measure, measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { existingLevel, levelOf } from "./levels";
 import { ScriptReadError } from "./slice";
+import { compareWallAlternatives, type WallAlternativesResult, type WallAlternativesSpec } from "./wall-alternatives";
 import { hasSliceFeature, onWorking, onWorkingIfAny, sliceOf } from "./working";
+
+export type { WallAlternativeBase, WallAlternativeCheck, WallAlternativeDraft, WallAlternativeEvidence, WallAlternativeRow, WallAlternativesResult, WallAlternativesSpec } from "./wall-alternatives";
 
 /**
  * `building` and `equipment`: the kit's helpers for the building and what
@@ -77,6 +97,7 @@ type CreateSpace = Extract<Command, { type: "create_space" }>;
 type EditSpace = Extract<Command, { type: "edit_space" }>;
 type CreateElement = Extract<Command, { type: "create_element" }>;
 type PlacePart = Extract<Command, { type: "place_part" }>;
+type SetPartType = Extract<Command, { type: "set_part_type" }>;
 type CreateLevel = Extract<Command, { type: "create_level" }>;
 type SpaceInWalls = Extract<Command, { type: "place_space_in_walls" }>;
 type CreateCeiling = Extract<Command, { type: "create_ceiling" }>;
@@ -696,6 +717,32 @@ export interface SurfaceElevationSpec {
   readonly pick?: "highest" | "lowest" | "first";
 }
 
+/** Compile-time checked option allow-lists so misspelled keys in variable/spread specs fail loudly. */
+const LEVEL_OPTIONS = knownOptionKeys<LevelSpec>({ name: true, elevation: true, buildingStory: true, id: true });
+const SPACE_IN_WALLS_OPTIONS = knownOptionKeys<SpaceInWallsSpec>({ level: true, inside: true, number: true, name: true, use: true, occupants: true, id: true });
+const CHAIN_OPTIONS = knownOptionKeys<ChainSpec>({ level: true, points: true, closed: true, typeId: true, thickness: true, height: true, top: true, base: true, topLevel: true, topOffset: true, material: true, values: true, label: true, id: true });
+const WALL_OPTIONS = knownOptionKeys<WallSpec>({ level: true, from: true, to: true, typeId: true, thickness: true, height: true, top: true, base: true, topLevel: true, topOffset: true, material: true, values: true, label: true, id: true });
+const STAIR_OPTIONS = knownOptionKeys<Parameters<typeof building.stair>[1]>({
+  level: true, from: true, to: true, width: true, topLevel: true, risers: true,
+  flightRisers: true, flight1Risers: true, form: true, turn: true,
+  landingDepth: true, wellGap: true, material: true, id: true,
+});
+const DOOR_OPTIONS = knownOptionKeys<DoorSpec>({
+  wall: true, along: true, width: true, height: true, sill: true, side: true,
+  typeId: true, mark: true, material: true, frameDepth: true, external: true,
+  values: true, id: true, operation: true, hinge: true, swing: true,
+  handing: true, fireRating: true,
+});
+const WINDOW_OPTIONS = knownOptionKeys<WindowSpec>({
+  wall: true, along: true, width: true, height: true, sill: true, side: true,
+  typeId: true, mark: true, material: true, frameDepth: true, external: true,
+  values: true, id: true, partitioning: true,
+});
+const PLACE_OPTIONS = knownOptionKeys<PlaceSpec>({
+  level: true, type: true, at: true, height: true, rotationDeg: true, mark: true,
+  values: true, onSlab: true, onWall: true, zone: true, id: true,
+});
+
 export const building = {
   /** Sets projected CRS, horizontal/vertical datum, linear unit (`m`, `ft`, `ftUS`), grid scale factor, and survey benchmarks on the project site. Pass `null` to clear. */
   setSiteCrs(ctx: ScriptContext, spec: SiteCrsSpec | null): void {
@@ -749,7 +796,7 @@ export const building = {
   },
   /** Read only. Finds unclaimed/overlapping plan area on one rectangular slab, considering only the supplied rooms. */
   floorRoomCoverage(ctx: ScriptContext, slabId: string, roomIds: readonly string[]): FloorRoomCoverage {
-    if (!sliceOf(ctx)?.reads.levels) {
+    if (!sliceOf(ctx)?.reads.levels && !sliceOf(ctx)?.reads.all) {
       return { status: "not_checked", slabId, reason: "Set reads.levels to true so room and slab levels can be compared.", excluded: [] };
     }
     return floorRoomCoverage((id) => ctx.model.find(id), slabId, roomIds, ctx.model.levels().filter((el) => el.kind === "level"));
@@ -757,11 +804,18 @@ export const building = {
   /**
    * The floor or roof under an element or point, the ceiling and roof over
    * it, and the structure above, each with its height (mm) and where it came
-   * from. The model's own surfaces; a linked model's slabs are the host's.
+   * from. Reads both this model's surfaces and any linked sources attached to the run.
    */
   surfacesAt(ctx: ScriptContext, target: SurfacesTargetSpec): Extract<SurfacesAtResult, { ok: true }> {
+    const linked = sliceOf(ctx)?.linkedSources ?? [];
     const result = onWorking(ctx, "building.surfacesAt", (model) =>
-      surfacesAt(model, "element" in target ? { elementId: asElementId(target.element) } : { point: planMm(target.at, "Point"), ...(target.level ? { levelId: asElementId(levelOf(ctx, target.level)) } : {}), ...(target.elevation ? { elevationMm: mm(target.elevation, "Elevation") } : {}) }),
+      surfacesAt(
+        model,
+        "element" in target
+          ? { elementId: asElementId(target.element) }
+          : { point: planMm(target.at, "Point"), ...(target.level ? { levelId: asElementId(levelOf(ctx, target.level)) } : {}), ...(target.elevation ? { elevationMm: mm(target.elevation, "Elevation") } : {}) },
+        linked,
+      ),
     );
     if (!result.ok) throw new ScriptRunError(result.reason);
     return result;
@@ -773,7 +827,7 @@ export const building = {
   },
   /** One review of assigning the eligible selected ids to one existing group; does not write. */
   groupAssignmentReview(ctx: ScriptContext, spec: { readonly ids: readonly string[]; readonly group: string }): GroupAssignmentReview {
-    if (sliceOf(ctx)?.complete !== true) return { ok: false, message: "Include all model kinds before reviewing group assignment, so the review sees the current group, category and element locks." };
+    if (sliceOf(ctx)?.complete !== true) return { ok: false, message: "Include all model kinds (set reads: { all: true }) before reviewing group assignment, so the review sees the current group, category and element locks." };
     return onWorking(ctx, "building.groupAssignmentReview", (model) => previewGroupAssignment(model, spec.ids, spec.group));
   },
   /** Makes the model's levels match the storeys, as one edit (levels are matched by name and height first). */
@@ -783,6 +837,7 @@ export const building = {
 
   /** A level at an elevation; returns its id. A level the script read with this name at this elevation is used as it is (a new model starts with "Level 1"). */
   level(ctx: ScriptContext, spec: LevelSpec): string {
+    assertKnownOptions(spec, LEVEL_OPTIONS, "level");
     const elevationMm = mm(spec.elevation, "Elevation");
     const existing = existingLevel(ctx, spec.name, elevationMm, spec.id);
     if (existing) return existing;
@@ -798,6 +853,7 @@ export const building = {
   },
   /** A room found from the walls around a point; the kernel refuses an open room in words. Returns the space's id. */
   spaceInWalls(ctx: ScriptContext, spec: SpaceInWallsSpec): string {
+    assertKnownOptions(spec, SPACE_IN_WALLS_OPTIONS, "spaceInWalls");
     const unread = unreadBounding(ctx);
     if (unread) {
       const [first] = unread;
@@ -821,12 +877,23 @@ export const building = {
     }
     return command.spaceId;
   },
+  /** One short straight wall extension that closes the room at the point, or why none can be offered. Never writes. */
+  wallGapRepairPreview(ctx: ScriptContext, spec: Pick<SpaceInWallsSpec, "level" | "inside">): WallGapRepairPreview {
+    // A partial slice could hide a second candidate, a hosted opening or a
+    // room that opens when the wall moves. Don't infer uniqueness from it.
+    if (sliceOf(ctx)?.complete !== true) {
+      return { ok: false, message: "This run reads only part of the model. Set reads: { all: true } so all model elements and connections are included before checking for a wall-gap repair." };
+    }
+    return onWorking(ctx, "building.wallGapRepairPreview", (model) => previewWallGapRepair(model, asElementId(levelOf(ctx, spec.level)), planMm(spec.inside, "Point inside the room")));
+  },
   /** Walls along the points (one wall per leg). `closed` joins the last point to the first; `top` runs their tops to a level, the structure above, a ceiling or a roof, `base` stands them on the slab below. */
   walls(ctx: ScriptContext, spec: ChainSpec): ChainHandle {
+    assertKnownOptions(spec, CHAIN_OPTIONS, "walls");
     return chain(ctx, "wall", spec);
   },
   /** One wall from `from` to `to`; returns its id. `top` and `base` as for `walls`. */
   wall(ctx: ScriptContext, spec: WallSpec): string {
+    assertKnownOptions(spec, WALL_OPTIONS, "wall");
     const { from, to, ...rest } = spec;
     return chain(ctx, "wall", { ...rest, points: [from, to] }).element(1);
   },
@@ -931,6 +998,7 @@ export const building = {
       readonly id?: string;
     },
   ): string {
+    assertKnownOptions(spec, STAIR_OPTIONS, "stair");
     const size = sizeMm({ width: spec.width });
     const landingDepthMm = spec.landingDepth !== undefined ? mm(spec.landingDepth, "Stair landing depth") : undefined;
     const wellGapMm = spec.wellGap !== undefined ? mm(spec.wellGap, "Stair well gap") : undefined;
@@ -1220,6 +1288,10 @@ export const building = {
   moveWall(ctx: ScriptContext, wallId: string, delta: PlanPoint, opts?: { readonly disjoin?: boolean }): void {
     ctx.edit({ type: "move_wall", wallId, delta: planMm(delta, "Delta"), ...(opts?.disjoin ? { disjoin: true } : {}) });
   },
+  /** Compares two proposed edits on the same saved input snapshot without staging either. */
+  compareWallAlternatives(ctx: ScriptContext, spec: WallAlternativesSpec): WallAlternativesResult {
+    return compareWallAlternatives(ctx, spec);
+  },
   /** Slide a hosted door or window along its host wall by a plan delta (without moving the host wall). */
   moveOpening(ctx: ScriptContext, openingId: string, delta: PlanPoint): void {
     ctx.edit({ type: "move_elements", ids: [openingId], delta: planMm(delta, "Opening delta") });
@@ -1260,6 +1332,17 @@ export const building = {
     const ids = typeof elementIds === "string" ? [elementIds] : [...elementIds];
     ctx.edit({ type: "set_element_values", elementIds: ids, values: { [MATERIAL_ID_KEY]: materialId } });
   },
+  /**
+   * Give one or more elements a type (a custom type the model has, or a starter
+   * type an add-on ships, which comes with the change), or clear it with null.
+   * Any typed element (wall, slab, beam, column, component, opening) takes its
+   * new type's name and stated drawn size (a face-placed wall keeps its face,
+   * and openings check host bounds and neighbor overlap); clearing keeps the size.
+   */
+  setType(ctx: ScriptContext, elementIds: string | readonly string[], typeId: string | null): void {
+    const ids = typeof elementIds === "string" ? [elementIds] : [...elementIds];
+    ctx.edit({ type: "set_element_type", elementIds: ids, typeId });
+  },
   /** Pin / lock elements (building, structure, parts, or MEP runs) so edits leave them alone. */
   lock(ctx: ScriptContext, elementIds: string | readonly string[], reason = "Pinned by script"): void {
     const ids = typeof elementIds === "string" ? [elementIds] : [...elementIds];
@@ -1286,6 +1369,7 @@ export const building = {
   },
   /** A door in a wall with full operation, swing direction, hinge side, handing, and fire rating support; returns its id. */
   door(ctx: ScriptContext, spec: DoorSpec): string {
+    assertKnownOptions(spec, DOOR_OPTIONS, "door");
     const { values, side } = resolveDoorSpecValues(spec);
     return opening(ctx, "door", spec, values, side);
   },
@@ -1330,6 +1414,7 @@ export const building = {
   },
   /** A window in a wall with optional sill height, partitioning, frame depth, and external flag; returns its id. */
   window(ctx: ScriptContext, spec: WindowSpec): string {
+    assertKnownOptions(spec, WINDOW_OPTIONS, "window");
     const extra: Record<string, string | number | boolean> = {};
     if (spec.partitioning) extra["architecture.window_partitioning"] = normalizeWindowPartitioning(spec.partitioning);
     return opening(ctx, "window", spec, extra);
@@ -1680,7 +1765,246 @@ export const building = {
       };
     });
   },
+
+  /**
+   * Defines or updates a reusable unit/assembly `load_template` in the service catalog.
+   * Any `load_point` instances referencing `spec.key` via `templateKey` resolve their
+   * quantities live from `items` and/or `sourceGroupId`. Missing starter connection types
+   * named in `items` (e.g. `"WC-FT"`, `"LAV"`, `"SHW"`, `"KS"`) are adopted automatically.
+   */
+  loadTemplate(ctx: ScriptContext, spec: LoadTemplateSpec): LoadTemplateSummary {
+    const items: LoadTemplateItem[] = (spec.items ?? []).map((item) => ({
+      ...(item.connectionType ? { connectionType: item.connectionType } : {}),
+      count: item.count ?? 1,
+      ...(item.service ? { service: item.service } : {}),
+      ...(item.label ? { label: item.label } : {}),
+      ...(item.values ? { values: item.values } : {}),
+    }));
+    // Auto-adopt missing starter connection types referenced by the template's items.
+    const missingStarters = onWorkingIfAny(ctx, (model) => {
+      const needed: string[] = [];
+      for (const item of items) {
+        if (!item.connectionType) continue;
+        if (connectionTypeOf(model.elements, item.connectionType)) continue;
+        if (starterConnectionType(item.connectionType) && !needed.includes(item.connectionType)) {
+          needed.push(item.connectionType);
+        }
+      }
+      return needed;
+    }) ?? [];
+    for (const designator of missingStarters) {
+      const starter = starterConnectionType(designator);
+      if (starter) ctx.edit({ type: "save_connection_type", entry: starter } as Command);
+    }
+    ctx.edit({
+      type: "save_catalog_entry",
+      entry: {
+        type: "load_template",
+        key: spec.key,
+        name: spec.name,
+        description: spec.description ?? "",
+        items,
+        ...(spec.sourceGroupId ? { sourceGroupId: spec.sourceGroupId } : {}),
+      },
+      ...(spec.replaces ? { replaces: spec.replaces } : {}),
+    } as Command);
+    return onWorking(ctx, "building.loadTemplate", (model) => {
+      const resolved = resolveLoadTemplate(model.elements, spec.key);
+      if (!resolved) throw new ScriptRunError(`Load template "${spec.key}" was not found after saving.`);
+      const locator = modelSpaceLocator(model.elements);
+      let rolledUp = ZERO_TOTALS;
+      for (const id of resolved.linkedLoadIds) {
+        const lp = model.elements[id];
+        if (lp?.kind === "load_point") rolledUp = addTotals(rolledUp, loadValueOf(model.elements, lp, locator));
+      }
+      return {
+        key: resolved.entry.key,
+        name: resolved.entry.name,
+        description: resolved.entry.description,
+        ...(resolved.entry.sourceGroupId ? { sourceGroupId: resolved.entry.sourceGroupId } : {}),
+        itemCount: resolved.entry.items.length,
+        perInstance: resolved.bag,
+        byService: resolved.byService,
+        linkedLoadCount: resolved.linkedLoadCount,
+        linkedLoadIds: resolved.linkedLoadIds,
+        rolledUp: bagFromTotals(rolledUp),
+      };
+    });
+  },
+
+  /** Lists all `load_template` definitions with live per-instance quantities and rolled-up building totals across linked load points. */
+  loadTemplates(ctx: ScriptContext): readonly LoadTemplateSummary[] {
+    return onWorking(ctx, "building.loadTemplates", (model) => {
+      const locator = modelSpaceLocator(model.elements);
+      return readLoadTemplates(model).flatMap((rec) => {
+        const resolved = resolveLoadTemplate(model.elements, rec.entry.key);
+        if (!resolved) return [];
+        let rolledUp = ZERO_TOTALS;
+        for (const id of resolved.linkedLoadIds) {
+          const lp = model.elements[id];
+          if (lp?.kind === "load_point") rolledUp = addTotals(rolledUp, loadValueOf(model.elements, lp, locator));
+        }
+        return [{
+          key: resolved.entry.key,
+          name: resolved.entry.name,
+          description: resolved.entry.description,
+          ...(resolved.entry.sourceGroupId ? { sourceGroupId: resolved.entry.sourceGroupId } : {}),
+          itemCount: resolved.entry.items.length,
+          perInstance: resolved.bag,
+          byService: resolved.byService,
+          linkedLoadCount: resolved.linkedLoadCount,
+          linkedLoadIds: resolved.linkedLoadIds,
+          rolledUp: bagFromTotals(rolledUp),
+        }];
+      });
+    });
+  },
+
+  /**
+   * Instantiates or updates synced `load_point` instances referencing a `load_template`
+   * across run ends, spaces, zones, plan points, parts, or unhosted summary rows.
+   * Each instance inherits live template quantities projected to its service/host.
+   */
+  placeTemplateLoads(ctx: ScriptContext, spec: PlaceTemplateLoadsSpec): PlaceTemplateLoadsResult {
+    if (spec.instances.length === 0) throw new ScriptRunError("building.placeTemplateLoads requires at least one instance.");
+    const toKernelAnchor = (anchor: TemplateLoadAnchorSpec | undefined): LoadAnchor => {
+      if (!anchor || anchor.kind === "none") return { kind: "none" };
+      if (anchor.kind === "space") return { kind: "space", id: asElementId(anchor.space) };
+      if (anchor.kind === "zone") return { kind: "zone", id: asElementId(anchor.zone) };
+      if (anchor.kind === "run_end") return { kind: "run_end", hostId: asElementId(anchor.hostId), port: anchor.port };
+      if (anchor.kind === "point") return { kind: "point", levelId: asElementId(levelOf(ctx, anchor.level)), position: planMm(anchor.at, "Template load position") };
+      return { kind: "part", partId: asElementId(anchor.partId), ...(anchor.connector ? { connector: anchor.connector } : {}) };
+    };
+    const toCreate: Array<Record<string, unknown>> = [];
+    const ids: string[] = [];
+    for (const inst of spec.instances) {
+      const id = inst.id ?? ctx.id("lp-tpl");
+      ids.push(id);
+      const existing = onWorkingIfAny(ctx, (model) => model.elements[id]?.kind === "load_point") === true;
+      const count = inst.count !== undefined && inst.count > 1 ? inst.count : undefined;
+      if (existing) {
+        ctx.edit({
+          type: "edit_load_point",
+          loadId: id,
+          templateKey: spec.template,
+          ...(inst.service ? { service: inst.service } : {}),
+          ...(count ? { basis: "count", count } : {}),
+          ...(inst.servedBy ? { servedBy: inst.servedBy } : {}),
+          ...(inst.values ? { values: inst.values } : {}),
+          ...(inst.mark ? { mark: inst.mark } : {}),
+          ...(inst.note ? { note: inst.note } : {}),
+        } as Command);
+      } else {
+        toCreate.push({
+          id,
+          anchor: toKernelAnchor(inst.anchor),
+          templateKey: spec.template,
+          ...(inst.service ? { service: inst.service } : {}),
+          ...(count ? { basis: "count", count } : {}),
+          ...(inst.servedBy ? { servedBy: inst.servedBy } : {}),
+          ...(inst.values ? { values: inst.values } : {}),
+          ...(inst.mark ? { mark: inst.mark } : {}),
+          ...(inst.note ? { note: inst.note } : {}),
+        });
+      }
+    }
+    if (toCreate.length > 0) {
+      ctx.edit({ type: "create_load", loads: toCreate } as Command);
+    }
+    return onWorking(ctx, "building.placeTemplateLoads", (model) => {
+      const locator = modelSpaceLocator(model.elements);
+      let rolledUp = ZERO_TOTALS;
+      const instances = ids.map((id) => {
+        const lp = model.elements[id];
+        if (lp?.kind !== "load_point") return { id, mark: null, service: null, bag: {} as QuantityBag };
+        rolledUp = addTotals(rolledUp, loadValueOf(model.elements, lp, locator));
+        return {
+          id,
+          mark: lp.mark ?? null,
+          service: lp.service ?? null,
+          bag: loadPointQuantities(model.elements, lp),
+        };
+      });
+      return {
+        templateKey: spec.template,
+        ids,
+        instances,
+        rolledUp: bagFromTotals(rolledUp),
+      };
+    });
+  },
+
+  /** Deletes an unused `load_template` from the catalog (refused if any `load_point` still references it). */
+  deleteLoadTemplate(ctx: ScriptContext, key: string): void {
+    ctx.edit({ type: "delete_catalog_entry", entryType: "load_template", name: key } as Command);
+  },
 };
+
+export interface LoadTemplateItemSpec {
+  readonly connectionType?: string;
+  readonly count?: number;
+  readonly service?: LoadService;
+  readonly label?: string;
+  readonly values?: QuantityBag;
+}
+
+export interface LoadTemplateSpec {
+  readonly key: string;
+  readonly name: string;
+  readonly description?: string;
+  readonly items?: readonly LoadTemplateItemSpec[];
+  readonly sourceGroupId?: string;
+  readonly replaces?: string;
+}
+
+export interface LoadTemplateSummary {
+  readonly key: string;
+  readonly name: string;
+  readonly description: string;
+  readonly sourceGroupId?: string;
+  readonly itemCount: number;
+  readonly perInstance: QuantityBag;
+  readonly byService: Readonly<Record<string, QuantityBag>>;
+  readonly linkedLoadCount: number;
+  readonly linkedLoadIds: readonly string[];
+  readonly rolledUp: QuantityBag;
+}
+
+export type TemplateLoadAnchorSpec =
+  | { readonly kind: "none" }
+  | { readonly kind: "space"; readonly space: string }
+  | { readonly kind: "zone"; readonly zone: string }
+  | { readonly kind: "run_end"; readonly hostId: string; readonly port: string }
+  | { readonly kind: "point"; readonly level: string; readonly at: PlanPoint }
+  | { readonly kind: "part"; readonly partId: string; readonly connector?: string };
+
+export interface TemplateLoadInstanceSpec {
+  readonly id?: string;
+  readonly anchor?: TemplateLoadAnchorSpec;
+  readonly service?: LoadService;
+  readonly count?: number;
+  readonly servedBy?: string;
+  readonly values?: QuantityBag;
+  readonly mark?: string;
+  readonly note?: string;
+}
+
+export interface PlaceTemplateLoadsSpec {
+  readonly template: string;
+  readonly instances: readonly TemplateLoadInstanceSpec[];
+}
+
+export interface PlaceTemplateLoadsResult {
+  readonly templateKey: string;
+  readonly ids: readonly string[];
+  readonly instances: readonly {
+    readonly id: string;
+    readonly mark: string | null;
+    readonly service: string | null;
+    readonly bag: QuantityBag;
+  }[];
+  readonly rolledUp: QuantityBag;
+}
 
 export interface BuildingSpaceBoundariesReport {
   readonly spaces: readonly SpaceAnalyticalBoundaries[];
@@ -1886,8 +2210,14 @@ function resolveWallMount(
 }
 
 export const equipment = {
+  /** Put placed parts in a named position of their respective types. */
+  setPosition(ctx: ScriptContext, partIds: string | readonly string[], position: string): void {
+    ctx.edit({ type: "set_part_position", ids: typeof partIds === "string" ? [partIds] : [...partIds], position });
+  },
+
   /** Places one part (equipment, a fixture, a device) on a level; connect it with `routes.along({ from: placed.connector("supply") })`. */
   place(ctx: ScriptContext, spec: PlaceSpec): PlacedPart {
+    assertKnownOptions(spec, PLACE_OPTIONS, "equipment.place");
     const levelId = levelOf(ctx, spec.level);
     if (spec.onSlab && spec.onWall) throw new ScriptRunError("equipment.place takes either `onSlab` or `onWall`, not both.");
     const rawAt = spec.at ? planMm(spec.at, "Position") : undefined;
@@ -1916,6 +2246,26 @@ export const equipment = {
     ctx.edit(command);
     const partId = command.partId;
     return { id: partId, connector: (connectorId) => ({ kind: "part", partId, connectorId }), command };
+  },
+
+  /**
+   * Points placed parts at another part type. Each part stays where it is,
+   * with its mark and its connections. The new type supplies the geometry,
+   * the parameters and, for electrical equipment, the single-line symbol.
+   */
+  changeType(ctx: ScriptContext, spec: { readonly parts: string | readonly string[]; readonly type: string }): void {
+    const ids = typeof spec.parts === "string" ? [spec.parts] : [...spec.parts];
+    if (ids.length === 0) throw new ScriptRunError("equipment.changeType needs at least one part.");
+    const known = onWorkingIfAny(ctx, (model) => model.elements[spec.type] !== undefined) ?? ctx.model.find(spec.type) !== undefined;
+    const libraryDefinition = known ? undefined : (builtinPartType(spec.type)?.definition ?? ctx.model.libraryPart(spec.type));
+    if (!known && !libraryDefinition) throw new ScriptRunError(`Part type "${spec.type}" isn't in this model or the starter library.`);
+    const command: SetPartType = {
+      type: "set_part_type",
+      partIds: ids,
+      typeId: spec.type,
+      ...(libraryDefinition ? { partType: libraryDefinition } : {}),
+    };
+    ctx.edit(command);
   },
 
   /**
