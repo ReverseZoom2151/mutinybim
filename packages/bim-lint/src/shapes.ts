@@ -121,6 +121,29 @@ function halfExtent(size: RunSize): number {
   return Math.max(sizeWidth(size), sizeHeight(size)) / 2;
 }
 
+/** How far a round or oval section can stand outside its ROUND_SIDES-sided ring: the ring's corners sit on the curve, so its flats fall short by this much. */
+function sectionFacetMm(size: RunSize): number {
+  return size.shape === "rect" ? 0 : halfExtent(size) * (1 - Math.cos(Math.PI / ROUND_SIDES));
+}
+
+/**
+ * How much nearer the real solid of a run can be than its convex pieces say:
+ * 0 for rectangular sections (their pieces are exact), and the facet depth of
+ * the widest round or oval section otherwise. A measured gap is an upper bound;
+ * the real gap is at least the gap less both bodies' facets.
+ */
+export function facetAllowanceMm(el: BimElement | undefined): number {
+  if (!el) return 0;
+  if (el.kind === "run_segment") return sectionFacetMm(el.domain === "duct" ? ductOuterSize(el.size, el.insulation) : el.size);
+  if (el.kind === "run_fitting") {
+    let most = 0;
+    for (const port of el.ports) most = Math.max(most, sectionFacetMm(el.domain === "duct" ? ductOuterSize(port.size, el.insulation) : port.size));
+    return most;
+  }
+  if (el.kind === "duct_segment") return el.profile.shape === "rect" ? 0 : sectionFacetMm({ shape: "round", diameter: el.profile.diameter });
+  return 0;
+}
+
 function lineBox(a: RunPoint, b: RunPoint, half: number): Aabb {
   return {
     min: p3(Math.min(a.x, b.x) - half, Math.min(a.y, b.y) - half, Math.min(a.z, b.z) - half),

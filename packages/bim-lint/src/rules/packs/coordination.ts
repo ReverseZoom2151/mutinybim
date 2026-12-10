@@ -2,6 +2,7 @@ import { elementsOfKind, fineLengthText, lengthText, unitSystemOf, type BimEleme
 import { growAabb, measurePair, sharedCentre, type PairMeasure } from "../../geometry/convex";
 import { measureSlabPair } from "../../geometry/slab-overlap";
 import type { BodyRecord } from "../../index-state";
+import { facetAllowanceMm } from "../../shapes";
 import { clip, feet } from "../format";
 import type { RuleContext, RuleDef } from "../registry";
 
@@ -28,6 +29,8 @@ interface PairResult {
   readonly other: BodyRecord;
   readonly measure: PairMeasure;
   readonly clearanceMm: number;
+  /** How much nearer the real solids can be than the measure: round and oval sections are measured as 12-sided rings (`facetAllowanceMm`). */
+  readonly facetMm: number;
 }
 
 const cache = new WeakMap<RuleContext, Map<string, PairResult[]>>();
@@ -73,6 +76,7 @@ export function pairsOf(ctx: RuleContext, el: BimElement): PairResult[] {
   const soft = ctx.config.soft_clearance_in * MM_PER_IN;
   const structure = ctx.config.structure_clearance_in * MM_PER_IN;
   const far = Math.max(soft, structure, 1);
+  const ownFacet = facetAllowanceMm(el);
   const isPart = el.kind === "part";
   for (const other of ctx.obstaclesNear(growAabb(body.box, far))) {
     if (other.key === body.key) continue;
@@ -90,11 +94,15 @@ export function pairsOf(ctx: RuleContext, el: BimElement): PairResult[] {
     // Boxes farther apart than the clearance can't hold solids closer than it (overlapping boxes have gap 0 and must still be tested when clearance is 0).
     const gap = boxGap(body.box, other.box);
     if (gap > 0 && gap >= clearanceMm) continue;
-    const known = ctx.measured(body.key, other.key, far);
-    const measure = known ?? measureNeighbor(ctx, body, other, far);
-    if (!known) ctx.remember(body.key, other.key, far, measure);
-    if (measure.kind === "gap" && measure.gapMm >= clearanceMm) continue;
-    out.push({ other, measure, clearanceMm });
+    // Faceted round sections can sit nearer than measured, so measure out past the clearance by that much, and keep a
+    // pair whose measured gap clears it but whose real gap may not: it is reported as a range, never passed silently.
+    const facetMm = ownFacet + (other.elementId ? facetAllowanceMm(ctx.model.elements[other.elementId]) : 0);
+    const reach = far + facetMm;
+    const known = ctx.measured(body.key, other.key, reach);
+    const measure = known ?? measureNeighbor(ctx, body, other, reach);
+    if (!known) ctx.remember(body.key, other.key, reach, measure);
+    if (measure.kind === "gap" && measure.gapMm - facetMm >= clearanceMm) continue;
+    out.push({ other, measure, clearanceMm, facetMm });
   }
   return out;
 }
@@ -225,6 +233,13 @@ export const coordinationRules: readonly RuleDef[] = [
         const a = ctx.name(el.id);
         const b = otherName(ctx, p.other);
         const clearance = lengthText(p.clearanceMm, units);
+        if (gap >= p.clearanceMm) {
+          // Measured clear, but only on the 12-sided rings: the real gap lies between the two figures and may be inside the clearance.
+          const least = Math.max(0, gap - p.facetMm);
+          const message = `${a} may be too close: ${fineLengthText(least, units)} to ${fineLengthText(gap, units)} from ${b} (clearance ${clearance}; round sections measured as 12-sided)`;
+          emitPair(ctx, "clash-soft", "warning", el, p, message, `measure the real gap, or give ${a} ${lengthText(p.clearanceMm - least, units, { round: "up" })} more room`, moveTool(el));
+          continue;
+        }
         const message = touching ? `${a} touches ${b} (clearance ${clearance})` : `${a} is ${fineLengthText(gap, units)} from ${b} (clearance ${clearance})`;
         emitPair(ctx, "clash-soft", "warning", el, p, message, `give ${a} ${lengthText(p.clearanceMm - gap, units, { round: "up" })} more room`, moveTool(el));
       }
