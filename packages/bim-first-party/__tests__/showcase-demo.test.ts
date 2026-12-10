@@ -577,6 +577,7 @@ describe("createShowcaseDemoModel", () => {
       }
       if (sh.number === "Q-211") {
         expect(svg.replace(/\u00a0/g, " ")).toContain("TWO PLAN REGIONS");
+        expect(svg.replace(/\u00a0/g, " ")).toContain("Removal path not assessed");
         const fit = technicalRoomFitSchedule(model, SHOWCASE_TECHNICAL_ROOM_FIT);
         expect(fit.variants).toMatchObject([
           { regionId: "region-fit-a", footprint: {status:"inside_plan"}, clearances: [{ id:"service",status:"inside_plan" }, {id:"headroom",status:"unmeasurable"}] },

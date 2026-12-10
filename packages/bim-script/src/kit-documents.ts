@@ -194,7 +194,7 @@ import { drafting, type DetailViewSpec } from "./kit-drafting";
 import { onUneditedInput, onWorking, onWorkingWithTouched, sliceOf } from "./working";
 import { clarificationEvidenceReview, type ClarificationEvidenceReview, type ClarificationEvidenceReviewSpec } from "./clarification-evidence";
 import { openingReviewSchedule, planOpeningReview, type OpeningReviewSchedule, type OpeningReviewSpec } from "./opening-review";
-import { sliceAsModel } from "./slice";
+import { sliceAsModel, sliceHoldsAll } from "./slice";
 import { underlayControlReview, type UnderlayControlReview, type UnderlayControlReviewSpec } from "./underlay-controls";
 
 /**
@@ -1650,7 +1650,9 @@ export const documents = {
   technicalRoomFit(ctx: ScriptContext, input: TechnicalRoomFitSpec) {
     ctx.model.get(input.equipmentId);
     for (const id of input.drawingBasisIds) ctx.model.get(id);
-    return onWorking(ctx, "documents.technicalRoomFit", (model) => technicalRoomFitSchedule(model, structuredClone(input)));
+    const slice = sliceOf(ctx);
+    const obstaclesComplete = !!slice && ["part", "part_type", "opening", "wall"].every((kind) => sliceHoldsAll(slice, kind));
+    return onWorking(ctx, "documents.technicalRoomFit", (model) => technicalRoomFitSchedule(model, structuredClone(input), { obstaclesComplete }));
   },
 
   /** A new sheet; returns its id. */

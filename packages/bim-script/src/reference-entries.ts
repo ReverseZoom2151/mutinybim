@@ -1400,7 +1400,7 @@ export default defineScript({
   },
   {
     name: "documents.technicalRoomFit",
-    summary: "Compares two named native plan regions against the same placed equipment, orientation, named inlets, service clearance geometry and pinned drawing basis. Measures plan containment only and explicitly reports what cannot be checked. A variant may declare one way out (`removal: { doorId, pathMm, hinge, swingsTo }`): the path is checked in plan in a strip as wide as the equipment's narrow side, with the parts in that aisle, the door's width, and what the declared door swing sweeps into.",
+    summary: "Compares two named native plan regions against the same placed equipment, orientation, named inlets, service clearance geometry and pinned drawing basis. Measures plan containment only and explicitly reports what cannot be checked. A variant may declare one way out (`removal: { doorId, pathMm, hinge, swingsTo }`): the path uses transverse footprint strips at the held orientation, measures the approach against the door's nominal opening, and checks a declared single-leaf swing. Read all parts, part types, openings, and walls to support a no-modeled-conflict result. This is not a full swept-body, hardware or safety check.",
     signature: "technicalRoomFit(ctx: ScriptContext, input: TechnicalRoomFitSpec): TechnicalRoomFitReport",
     example: KIT_EXAMPLE_SOURCES["technical-room-fit"]!,
     topics: ["technical room", "equipment fit", "space", "service clearance", "inlet", "plan variants", "removal path", "door swing", "blocked aisle"],
