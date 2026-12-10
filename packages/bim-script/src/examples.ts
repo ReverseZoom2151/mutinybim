@@ -236,6 +236,13 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["wall", "floor", "slab", "wall base", "junctions", "surface binding", "coordination", "clearance", "offset"],
   },
   {
+    name: "saved-run-end-measurement",
+    title: "Save and reopen two native run ends",
+    fixture: "showcase",
+    builds: "Produces a local receipt for the exact saved revision, then reopens it and recomputes 3D centreline distance and angle.",
+    topics: ["routing", "3D measurement", "centerline", "saved revision", "evidence"],
+  },
+  {
     name: "drawing-evidence",
     title: "Exact drawing and worksheet evidence",
     builds: "Two distinct readings pinned to a synthetic PDF page region and worksheet cell. A separate OCR draft remains in the Storybook review queue.",

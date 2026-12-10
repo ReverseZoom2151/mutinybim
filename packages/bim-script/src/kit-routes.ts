@@ -9,6 +9,10 @@ import {
   planOrthogonalLRoute,
   unitSystemOf,
   reviewRouteSelection,
+  readSavedRunEndMeasurement,
+  reopenSavedRunEndMeasurement,
+  saveRunEndMeasurement,
+  type RunEndAnchor,
   type BranchCollection,
   type Command,
   type ConduitType,
@@ -27,7 +31,7 @@ import {
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { levelOf } from "./levels";
-import { onWorking } from "./working";
+import { onUneditedInput, onWorking } from "./working";
 
 /**
  * `routes`: the kit's route helpers. Each one builds the kernel's own
@@ -229,6 +233,23 @@ const ROUTE_OPTIONS = knownOptionKeys<RouteSpec>({
 });
 
 export const routes = {
+  /** Return exact receipt JSON from the authorized saved input, never a preview. */
+  saveEndMeasurement(ctx: ScriptContext, first: RunEndAnchor, second: RunEndAnchor): string | null {
+    return onUneditedInput(ctx, "routes.saveEndMeasurement", (model) =>
+      model ? saveRunEndMeasurement(model, first, second) : null);
+  },
+
+  /** Check receipt JSON against the authorized saved input and recompute the typed quantities. */
+  reopenEndMeasurement(ctx: ScriptContext, text: string) {
+    return onUneditedInput(ctx, "routes.reopenEndMeasurement", (model) => {
+      if (!model) return { kind: "unavailable", reason: "script_has_edits" } as const;
+      const receipt = readSavedRunEndMeasurement(text);
+      if (!receipt) return { kind: "unavailable", reason: "invalid_receipt" } as const;
+      return reopenSavedRunEndMeasurement(model, receipt);
+    });
+  },
+
+
   /** Review the selected native graph without modifying it or assuming its open ends are faults. */
   reviewSelection(ctx: ScriptContext, input: RouteReviewInput) {
     return onWorking(ctx, "routes.reviewSelection", (model) => reviewRouteSelection(model, input, (id) => { ctx.model.get(id); }));

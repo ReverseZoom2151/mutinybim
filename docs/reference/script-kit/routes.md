@@ -13,6 +13,8 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`routes.atConnector`](#routesatconnector): A route end at a placed part's connector (equipment, a fixture, a device).
 - [`routes.atRunEnd`](#routesatrunend): A route end at an open end of a run (continue a duct or pipe).
 - [`routes.openRect`](#routesopenrect): An open rectangular section with explicit wall thickness.
+- [`routes.saveEndMeasurement`](#routessaveendmeasurement): Make the same exact local JSON receipt as the 3D inspector, from the authorized saved input only.
+- [`routes.reopenEndMeasurement`](#routesreopenendmeasurement): Validate a local saved measurement receipt and recompute native distance and angle in canonical SI (metres and radians).
 - [`routes.reviewSelection`](#routesreviewselection): Review explicit native route pieces on a system using the kernel's existing connection checks.
 - [`routes.along`](#routesalong): A duct, pipe or conduit run through the points in order; the kernel places elbows (conduit: bends at the trade size's minimum radius), and `slope` makes a drain fall along it. `capEnd: true` closes the run's free end with a cap (an end cap).
 - [`routes.conduit`](#routesconduit): A conduit size: trade size and type (`"emt" | "rmc" | "imc" | "pvc" | "fmc"`).
@@ -232,6 +234,82 @@ export default defineScript({
         { runs: [{ text: "Two open ends per route are intentional review boundaries." }] },
         { runs: [{ text: "Continuity does not establish clearance, performance, manufacturability, or readback." }] },
       ],
+    });
+  },
+});
+```
+
+</details>
+
+## routes.saveEndMeasurement
+
+Make the same exact local JSON receipt as the 3D inspector, from the authorized saved input only. Read both native runs and their levels. Returns null when a run or level cannot be read, after script edits, or for repeated selection of one endpoint.
+
+```ts
+saveEndMeasurement(ctx: ScriptContext, first: { elementId: string; end: "start" | "end" }, second: { elementId: string; end: "start" | "end" }): string | null
+```
+
+Topics: routing, measure, centerline, saved revision, evidence, run ends
+
+<details><summary>Example script</summary>
+
+```ts
+/** Save and reopen the same exact native run ends on the synthetic Showcase. No model edit is made. */
+import { defineScript, routes } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, ids: ["sa-main-s1", "ra-main-s1"] },
+  parameters: {},
+  run(ctx) {
+    const first = { elementId: "sa-main-s1", end: "start" } as const;
+    const second = { elementId: "ra-main-s1", end: "start" } as const;
+    const receipt = routes.saveEndMeasurement(ctx, first, second);
+    if (!receipt) {
+      ctx.report("Saved run-end measurement", { note: "Open the saved synthetic Showcase with both native duct runs." });
+      return;
+    }
+    const reopened = routes.reopenEndMeasurement(ctx, receipt);
+    ctx.report("Saved run-end measurement", {
+      receipt, reopened, quantities: { distance: "m", inPlan: "m", elevationDifference: "m", angleIntoRuns: "rad" },
+    });
+  },
+});
+```
+
+</details>
+
+## routes.reopenEndMeasurement
+
+Validate a local saved measurement receipt and recompute native distance and angle in canonical SI (metres and radians). Be on the exact authorized model revision and read both runs and levels. Does not grant access, check clearance, or edit the model.
+
+```ts
+reopenEndMeasurement(ctx: ScriptContext, receipt: string): ReopenedRunEndMeasurement
+```
+
+Topics: routing, measure, saved receipt, reopen, geometry, run ends
+
+<details><summary>Example script</summary>
+
+```ts
+/** Save and reopen the same exact native run ends on the synthetic Showcase. No model edit is made. */
+import { defineScript, routes } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, ids: ["sa-main-s1", "ra-main-s1"] },
+  parameters: {},
+  run(ctx) {
+    const first = { elementId: "sa-main-s1", end: "start" } as const;
+    const second = { elementId: "ra-main-s1", end: "start" } as const;
+    const receipt = routes.saveEndMeasurement(ctx, first, second);
+    if (!receipt) {
+      ctx.report("Saved run-end measurement", { note: "Open the saved synthetic Showcase with both native duct runs." });
+      return;
+    }
+    const reopened = routes.reopenEndMeasurement(ctx, receipt);
+    ctx.report("Saved run-end measurement", {
+      receipt, reopened, quantities: { distance: "m", inPlan: "m", elevationDifference: "m", angleIntoRuns: "rad" },
     });
   },
 });

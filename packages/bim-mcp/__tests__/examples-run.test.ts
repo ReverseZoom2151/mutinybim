@@ -58,6 +58,15 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(named.map((l) => l.id)).toEqual(["level-1"]);
   }, 120_000);
 
+  it("saved-run-end-measurement reopens an exact native Showcase receipt without edits", async () => {
+    const result = await runExample(KIT_EXAMPLE_SOURCES["saved-run-end-measurement"] ?? "", { repoRoot: REPO_ROOT, start: "showcase" });
+    expect(result.steps).toBe(0);
+    expect(result.report).toEqual([{ label: "Saved run-end measurement", value: expect.objectContaining({
+      receipt: expect.stringContaining(`"revision":${result.model.revision}`),
+      reopened: { kind: "reopened", measurement: { kind: "measured", distance: 0.5, inPlan: 0.5, elevationDifference: 0, angleIntoRuns: 0 } },
+    }) }]);
+  }, 120_000);
+
   it("budget reconciliation reports pinned line outcomes without applying anything", async () => {
     const result = await run("budget-reconciliation");
     expect(result.steps).toBe(0);
