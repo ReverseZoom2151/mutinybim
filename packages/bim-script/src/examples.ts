@@ -170,6 +170,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["plumbing", "riser", "stack", "building drain", "dfu", "wsfu", "fixture units", "slope", "sanitary"],
   },
   {
+    name: "schedule-csv-handoff",
+    title: "Supplied CSV quantity handoff",
+    builds: "Stages mapped editable quantities on one synthetic schedule. Binds an exact CSV hash, preserves reported mixed units, and leaves blank, unselected, and unknown marks unchanged.",
+    topics: ["csv", "schedules", "units", "quantity handoff", "selected rows"],
+  },
+  {
     name: "electrical-room",
     title: "Electrical room",
     builds: "A one-bedroom unit: walls and rooms, a panel, receptacles placed by NEC 210.52 wall spacing, one circuit per room from a room template, and the panel schedule on a sheet with the code's demand factors.",

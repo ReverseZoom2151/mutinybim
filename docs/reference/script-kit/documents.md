@@ -2988,13 +2988,13 @@ export default defineScript({
 
 ## documents.editScheduleCells
 
-Edits cells on a list schedule through each column's field writer — including type-scoped `part_type` `typeParams` columns and grouped (`itemize: false`) rows.
+Edits cells on a list schedule through each column's field writer — including type-scoped `part_type` `typeParams` columns and grouped (`itemize: false`) rows. Or give a supplied CSV instead of edits: `{ csv, match: { csv: heading, column }, columns: [{ csv, column, unit | unitFrom }], apply: [line numbers] }`. Every data line is staged with a status (applied, not_selected, blank_key, duplicate_key, no_row, several_rows, invalid, nothing_to_apply) and the CSV's hash; an optional expectedCsvHash binds the reviewed copy, and ambiguous mapped columns are refused. Only the chosen lines that match exactly one row and read cleanly apply, a blank cell is left alone (never zero), a key on two lines applies on neither, a quantity needs a stated unit, and a column that would change a whole type is refused for CSV lines. Values are supplied, not measured.
 
 ```ts
-editScheduleCells(ctx: ScriptContext, schedule: string, edits: readonly ScheduleCellEditSpec[]): ScheduleCellEditResult
+editScheduleCells(ctx: ScriptContext, schedule: string, edits: readonly ScheduleCellEditSpec[] | ScheduleCsvCellsSpec): ScheduleCellEditResult
 ```
 
-Topics: schedule edit, edit schedule cell, type parameters, grouped schedule, itemize false, bulk edit
+Topics: schedule edit, edit schedule cell, type parameters, grouped schedule, itemize false, bulk edit, csv, supplied quantities, import values
 
 <details><summary>Example script</summary>
 
