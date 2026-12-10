@@ -6,7 +6,7 @@
 import { GATE_KEYS, type GateKey } from "./library/opening";
 
 export const PACK_ID = "openings";
-export const PACK_VERSION = "0.8.0";
+export const PACK_VERSION = "0.9.0";
 
 /** The door field holding the id of a hardware-set record (instance value only). */
 export const HARDWARE_SET_KEY = "openings.hardware_set";
@@ -59,6 +59,13 @@ export const LIBRARY_KEYS = {
   securityDevices: "openings.needs_security_devices",
   weathering: "openings.needs_weathering",
 } as const;
+
+/**
+ * Mike's idea #325: a rated door's bottom undercut, stored on the door (instance value only), in its own parameter set.
+ * Missing and unreadable values are reported. This parameter supplies no criterion.
+ */
+export const UNDERCUT_KEY = "openings.undercut";
+export const RATED_DOOR_PARAMETER_SET_ID = "openings.rated_door_gaps";
 
 /** Schedules. */
 export const DOOR_SCHEDULE_TEMPLATE_ID = "openings:schedule_template:door_hardware_schedule";
@@ -119,3 +126,13 @@ export const LIBRARY_RULE_IDS = Object.fromEntries(GATE_KEYS.map((k) => [k, `ope
 export const ALL_LIBRARY_RULE_IDS: readonly LibraryRuleId[] = Object.values(LIBRARY_RULE_IDS);
 
 export const ALL_RULE_IDS: readonly OpeningsRuleId[] = Object.values(RULE_IDS);
+
+/**
+ * Mike's idea #325: the rated-door gap rules, listed apart from ALL_RULE_IDS (the door rules every made-up opening
+ * exercises), without adding any built-in numerical criterion.
+ */
+export const GAP_RULE_IDS = {
+  /** A rated door stores no bottom undercut (or one that doesn't read), so its gaps aren't checked. */
+  undercutNotChecked: "openings.undercut_not_checked",
+} as const;
+export const ALL_GAP_RULE_IDS: readonly string[] = Object.values(GAP_RULE_IDS);

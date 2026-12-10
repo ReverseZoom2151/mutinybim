@@ -62,6 +62,18 @@ lengths through `@permitzip/bim-units` (a peer dependency now), and adds
 `openings.lib_weathering_state_unrecorded`, version 1. No existing rule reads the moved values differently: the
 lost states held text that no gate read as a hold, so no rule's `version` moves.
 
+0.9.0 adds the bottom undercut field on rated door instances. Missing and
+unreadable measurements are explicitly not checked. The lint surfaces missing
+measurements after the model records its first undercut, and an individual
+script read reports missing evidence even before that. On OP-101, the made-up
+OP-1 door demonstrates missing evidence. Ask the script reference for
+`openings.undercut` on a model pinning the Openings add-on. The read can
+compare a stored measurement with an explicit caller-supplied maximum for that
+door: supply a finite nonnegative `value`, a length `unit`, and the
+applicable `source`. No numerical limit is built in, and even a comparison
+within that maximum is not a compliance determination. Other edge gaps and
+project criteria selected by listing are not modeled here.
+
 0.8.0 (batches 18 to 20) collects the changes since 0.7.0:
 - A weathering set whose lifecycle is SUSPENDED holds the selection by itself (batch 19), so
   `openings.lib_not_assignable` moves to version 2.
@@ -115,6 +127,7 @@ detached values.
 | `openings.check_door` | `{ elementId }` | `{ elementId, check }`; `check` is null, with `why`, for an element that isn't a door or a door that fills no library field |
 | `openings.read_part` | `{ text }` | the part reading |
 | `openings.records` | `{ code }` | `[{ table, record }]` |
+| `openings.undercut` | `{ elementId, declared?: { value, unit, source } }` | Typed measured clearance and an explicit not-checked or declared-limit comparison state |
 | `openings.showcase_commands` | `{ levelId, idPrefix?, origin?, tables? }` | `{ commands }`, for `ctx.editSteps` or `ctx.edit` |
 
 ```ts

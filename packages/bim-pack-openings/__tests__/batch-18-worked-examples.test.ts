@@ -2,6 +2,7 @@
 // Batch 18 (#437 review, Low): each script entry's worked example returns the value its reference documents, not just
 // something. The batch 16 test checked only a length, which `null`, `undefined` or a wrong string also pass. Run on the
 // Showcase model, as a host would after adding the sheet. All values are made up.
+import { withPackSet } from "@permitzip/bim-pack";
 import type { ModelState } from "@permitzip/bim-kernel";
 import { OPENINGS_SCRIPT_ENTRIES, openings, openingsShowcaseCommands } from "../src";
 import { apply, emptyModel, level, openingsSet } from "./helpers/model";
@@ -9,7 +10,7 @@ import { apply, emptyModel, level, openingsSet } from "./helpers/model";
 const set = openingsSet();
 const base = apply(set, emptyModel("b18-examples"), [level]);
 const model: ModelState = apply(set, base, openingsShowcaseCommands({ levelId: "L1", elements: base.elements }));
-const run = (example: string): unknown => (new Function("openings", "model", example) as (o: typeof openings, m: ModelState) => unknown)(openings, model);
+const run = (example: string): unknown => withPackSet(set, () => (new Function("openings", "model", example) as (o: typeof openings, m: ModelState) => unknown)(openings, model));
 
 const EXPECTED: Record<string, unknown> = {
   "openings.check":
@@ -17,9 +18,10 @@ const EXPECTED: Record<string, unknown> = {
   "openings.checkDoor": ["WT-HM-EXT-NORMAL: the workbook row runs past its last column, so its assignment and procurement state is lost and assignability isn't checked"],
   "openings.readPart":
     "L9 = the Schlage L Series, the office standard's Grade 1 mortise lock; 080 = the storeroom function, ANSI/BHMA F07 (storage, electrical, telecom, mechanical, custodial, records, service); P = a cylinder suffix; 06A = ?",
+  "openings.undercut": { status: "not_checked", reason: "measurement_missing" },
   "openings.records": ["WEATHERING_SETS: Normal exterior hollow-metal complete weathering parent"],
   // The model already holds the example tables, so the commands add none: the sets, doors, view, sheet and viewport.
-  "openings.showcaseCommands": ["create_element", "save_catalog_entry", "save_catalog_entry", "save_catalog_entry", "create_hosted", "create_hosted", "create_hosted", "create_view", "create_sheet", "place_viewport"],
+  "openings.showcaseCommands": ["create_element", "save_catalog_entry", "save_catalog_entry", "save_catalog_entry", "create_hosted", "create_hosted", "create_hosted", "create_view", "create_sheet", "create_text_note", "place_viewport"],
 };
 
 /** The batch 16 check, kept here to show what it let through. */

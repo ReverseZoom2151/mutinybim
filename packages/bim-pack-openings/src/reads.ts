@@ -13,8 +13,8 @@ import { z } from "zod";
 import { doorOf } from "./door-facts";
 import { openings } from "./script-api";
 
-/** The five read ids, in the order the README lists them. */
-export const OPENINGS_READ_IDS = ["openings.check", "openings.check_door", "openings.read_part", "openings.records", "openings.showcase_commands"] as const;
+/** The add-on's sealed-script read ids. */
+export const OPENINGS_READ_IDS = ["openings.check", "openings.check_door", "openings.read_part", "openings.records", "openings.showcase_commands", "openings.undercut"] as const;
 export type OpeningsReadId = (typeof OPENINGS_READ_IDS)[number];
 
 const refuse = (refused: string): PackRefusal => ({ refused });
@@ -48,6 +48,10 @@ const CHECK_INPUT = z.strictObject({
   weathering: REQUIREMENT,
 });
 const CHECK_DOOR_INPUT = z.strictObject({ elementId: id });
+const UNDERCUT_INPUT = z.strictObject({
+  elementId: id,
+  declared: z.strictObject({ value: z.number().finite().nonnegative(), unit: z.string().trim().min(1).max(40), source: z.string().trim().min(1).max(160) }).optional(),
+});
 const READ_PART_INPUT = z.strictObject({ text });
 const RECORDS_INPUT = z.strictObject({ code: text });
 const SHOWCASE_INPUT = z.strictObject({
@@ -88,6 +92,18 @@ export const OPENINGS_READS: readonly PackReadDef[] = [
       if (!doorOf(el)) return { elementId: p.elementId, check: null, why: `${p.elementId} isn't a door` };
       const check = openings.checkDoor(model, p.elementId);
       return check ? { elementId: p.elementId, check } : { elementId: p.elementId, check: null, why: `${p.elementId} fills no opening-library field` };
+    },
+  },
+  {
+    id: "openings.undercut",
+    label: "Openings: read one rated door's bottom clearance against a declared maximum",
+    run(model, input) {
+      const p = parsed(UNDERCUT_INPUT, input, "openings.undercut");
+      if (isRefusal(p)) return p;
+      const el = model.elements[p.elementId];
+      if (!el) return refuse(absent("element", p.elementId, 'add "opening" and "element_type" to reads.kinds'));
+      if (!doorOf(el)) return refuse(p.elementId + " isn't a door.");
+      return openings.undercut(model, p.elementId, p.declared);
     },
   },
   {
