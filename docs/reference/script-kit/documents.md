@@ -2393,7 +2393,7 @@ export default defineScript({
 
 ## documents.compareUnderlayLinework
 
-Compares stored segments from two placed vector underlays on the same plane. Grouping uses a millimetre grid. A moved segment is one removal and one addition. Not a source-file, entity, annotation, or external reference check. With `sheets` (the PDF sheets of the two CAD revisions) it also cross-checks the CAD file against its sheet: `sheetCheck.cadOnly` lists CAD changes the sheet does not show, `sheetCheck.sheetOnly` the reverse; either usually means one file of the pair was not reissued.
+Compares stored segments from two placed vector underlays on the same plane. Grouping uses a millimetre grid. A moved segment is one removal and one addition. Not a source-file, entity, annotation, or external reference check. With `sheets` (the PDF sheets of the two CAD revisions) it also cross-checks the CAD file against its sheet: `sheetCheck.cadOnly` lists CAD lines not fully shown by the sheet, `sheetCheck.sheetOnly` the reverse. Several printed fragments can cover one CAD line; mere contact does not count.
 
 ```ts
 compareUnderlayLinework(ctx: ScriptContext, beforeId: string, afterId: string, opts: { readonly grid: Measure; readonly limit?: number; readonly sheets?: { readonly before: string; readonly after: string }; readonly pairTolerance?: Measure }): UnderlayLineworkComparison & { readonly sheetCheck?: UnderlayPairCrossCheck }
@@ -2404,26 +2404,30 @@ Topics: underlay, cad, revision compare, drawing changes, linework, drawing pair
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, branches } from "@permitzip/bim-script";
+/** Compare the saved native Showcase linework for two CAD/PDF revision pairs without editing. */
+import { defineScript, documents, units } from "@permitzip/bim-script";
+
+const before = "cad-arch-plan-l1";
+const after = "cad-arch-plan-l1-rev-b";
+const sheets = { before: "cad-arch-plan-l1-pdf", after: "cad-arch-plan-l1-rev-b-pdf" };
+
 export default defineScript({
   kind: "layout",
-  reads: { levels: true, kinds: ["drawing_underlay"] },
+  reads: { levels: true, ids: ["sheet-a101", "cad-arch-plan-l1", "cad-arch-plan-l1-rev-b", "cad-arch-plan-l1-pdf", "cad-arch-plan-l1-rev-b-pdf"] },
   parameters: {},
   run(ctx) {
-    const level = building.level(ctx, { id: "L1", name: "Level 1", elevation: units.mm(0) });
-    const host = { kind: "level", level } as const;
-    type Line = { x1: number; y1: number; x2: number; y2: number };
-    const wall: Line = { x1: 0, y1: 0, x2: 6000, y2: 0 };
-    const partition: Line = { x1: 3000, y1: 0, x2: 3000, y2: 2500 };
-    const dxf = (name: string, segments: Line[]) => documents.linkCad(ctx, { name, format: "dxf", host, vectors: { unit: "mm", layers: [{ name: "A-WALL" }], segments } });
-    // Each DXF's PDF sheet prints the plan at 1:100, in points.
-    const pt = (l: Line): Line => ({ x1: l.x1 * 72 / 2540, y1: l.y1 * 72 / 2540, x2: l.x2 * 72 / 2540, y2: l.y2 * 72 / 2540 });
-    const pdf = (name: string, segments: Line[]) => documents.linkCad(ctx, { name, format: "pdf", page: 1, host, paperScale: "1:100", vectors: { layers: [{ name: "PDF" }], segments: segments.map(pt) } });
-    const before = dxf("Plan R1.dxf", [wall]);
-    const after = dxf("Plan R2.dxf", [wall, partition]);
-    // R2's sheet was reissued without the partition: sheetCheck.cadOnly names it.
-    const sheets = { before: pdf("Plan R1.pdf", [wall]), after: pdf("Plan R2.pdf", [wall]) };
-    ctx.report("Changed drawing segments", documents.compareUnderlayLinework(ctx, before, after, { grid: units.mm(1), sheets }));
+    const sheet = ctx.model.find("sheet-a101");
+    if (sheet?.kind !== "sheet" || ![before, after, sheets.before, sheets.after].every((id) => ctx.model.find(id)?.kind === "drawing_underlay")) {
+      ctx.report("CAD and PDF revision pair", { note: "Open the saved synthetic Showcase with all four linked vector drawings." });
+      return;
+    }
+    const result = documents.compareUnderlayLinework(ctx, before, after, { grid: units.mm(1), pairTolerance: units.mm(50), limit: 4, sheets });
+    const check = result.sheetCheck;
+    if (!check) throw new Error("Missing cross-check of the two CAD/PDF pairs.");
+    ctx.report("CAD and PDF revision pair", {
+      sheet: sheet.number, revision: check.modelRevision, scope: check.scope, agreed: check.agreedCount,
+      cadOnly: check.cadOnly, cadOnlyCount: check.cadOnlyCount, sheetOnlyCount: check.sheetOnlyCount, summary: check.summary,
+    });
   },
 });
 ```

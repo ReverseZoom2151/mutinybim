@@ -46,7 +46,7 @@ it("names the CAD change the reissued sheet does not show", async () => {
     cadOnlyCount: 1,
     cadOnly: [{ change: "added", startMm: { x: 3000, y: 0, z: 0 }, endMm: { x: 3000, y: 2500, z: 0 } }],
     sheetOnlyCount: 0,
-    summary: "1 CAD change in Plan R2.dxf is not on the sheet Plan R2.pdf. Ask the author which file is current and for a matching reissue before replacing the earlier pair.",
+    summary: "1 CAD change in Plan R2.dxf is not fully shown on the sheet Plan R2.pdf. Ask the author which file is current and for a matching reissue before replacing the earlier pair.",
   });
 });
 

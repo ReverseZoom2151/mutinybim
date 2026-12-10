@@ -4374,9 +4374,9 @@ export const documents = {
   /**
    * Compares the stored linework of two placed drawing underlays, without editing either.
    * With `sheets` (the PDF sheets of the two CAD revisions), also cross-checks the CAD
-   * file against its sheet: `sheetCheck.cadOnly` lists CAD changes the sheet does not
-   * show, `sheetCheck.sheetOnly` sheet changes the CAD file does not have. Either
-   * usually means one file of the pair was not reissued. `pairTolerance` (default
+   * file against its sheet. `sheetCheck.cadOnly` and `sheetCheck.sheetOnly`
+   * list changes not fully shown by the other drawing. Either can mean one
+   * file was not reissued or carries only part of the change. `pairTolerance` (default
    * 50 mm) is how far apart the same change may sit in the two files.
    */
   compareUnderlayLinework(

@@ -6109,7 +6109,7 @@ function buildShowcase(modelId: string): ModelState {
 
   // A-101 as a revision pair: the issued PDF of revision A, then revision B's DWG (grid C moves 1 ft east and a
   // storage partition is added) and its PDF, reissued with the grid move but without the partition. Hidden, so
-  // the drawings are unchanged; documents.crossCheckUnderlayPair reports the partition missing from the sheet.
+  // the drawings are unchanged; documents.compareUnderlayLinework with sheets reports the partition missing from the sheet.
   const PT_PER_FT = 9; // 1/8" = 1'-0": one foot prints as 1/8 inch, 9 points.
   const printed = (segs: ReadonlyArray<readonly [number, number, number, number, number]>) =>
     segs.map(([x1, y1, x2, y2]): readonly [number, number, number, number, number] => [x1 * PT_PER_FT, y1 * PT_PER_FT, x2 * PT_PER_FT, y2 * PT_PER_FT, 0]);

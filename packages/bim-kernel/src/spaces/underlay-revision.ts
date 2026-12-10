@@ -273,10 +273,10 @@ export interface UnderlayPairCrossCheck {
   readonly sheetLayerOnly: number;
   /** Added or removed CAD lines the sheet also shows as added or removed nearby. */
   readonly agreedCount: number;
-  /** Added or removed CAD lines the sheet does not show. */
+  /** Added or removed CAD lines not fully shown by the sheet. */
   readonly cadOnlyCount: number;
   readonly cadOnly: readonly UnderlayPairChange[];
-  /** Added or removed sheet lines the CAD file does not have. */
+  /** Added or removed sheet lines not fully shown by the CAD file. */
   readonly sheetOnlyCount: number;
   readonly sheetOnly: readonly UnderlayPairChange[];
   readonly truncated: boolean;
@@ -328,33 +328,31 @@ function changesOf(
 
 const SIN_PARALLEL = Math.sin((5 * Math.PI) / 180);
 
-function distanceToSegment(p: RunPoint, a: RunPoint, b: RunPoint): number {
-  const dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z;
-  const len2 = dx * dx + dy * dy + dz * dz;
-  const t = len2 > 0 ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy + (p.z - a.z) * dz) / len2)) : 0;
-  return Math.hypot(p.x - (a.x + dx * t), p.y - (a.y + dy * t), p.z - (a.z + dz * t));
+type Interval = readonly [from: number, to: number];
+
+function axisOf(r: UnderlayPairChange) {
+  const x = r.endMm.x - r.startMm.x, y = r.endMm.y - r.startMm.y, z = r.endMm.z - r.startMm.z;
+  const length = Math.hypot(x, y, z);
+  return length > 0 && Number.isFinite(length) ? { x: x / length, y: y / length, z: z / length, length } : null;
 }
 
-/**
- * The same drawn change: same direction of change, parallel within 5 degrees,
- * and the middle of one lies within `tol` of the other. A sheet often draws
- * one CAD line as several pieces; a new line that only touches a changed one
- * is not the same line.
- */
-function sameChange(p: UnderlayPairChange, q: UnderlayPairChange, tol: number): boolean {
-  if (p.change !== q.change) return false;
-  const u = { x: p.endMm.x - p.startMm.x, y: p.endMm.y - p.startMm.y, z: p.endMm.z - p.startMm.z };
-  const v = { x: q.endMm.x - q.startMm.x, y: q.endMm.y - q.startMm.y, z: q.endMm.z - q.startMm.z };
-  const lu = Math.hypot(u.x, u.y, u.z), lv = Math.hypot(v.x, v.y, v.z);
-  if (lu > 0 && lv > 0) {
-    const cross = Math.hypot(u.y * v.z - u.z * v.y, u.z * v.x - u.x * v.z, u.x * v.y - u.y * v.x) / (lu * lv);
-    if (cross > SIN_PARALLEL) return false;
-  }
-  const mid = (r: UnderlayPairChange): RunPoint => ({ x: (r.startMm.x + r.endMm.x) / 2, y: (r.startMm.y + r.endMm.y) / 2, z: (r.startMm.z + r.endMm.z) / 2 });
-  return distanceToSegment(mid(p), q.startMm, q.endMm) <= tol || distanceToSegment(mid(q), p.startMm, p.endMm) <= tol;
+/** The part of one change covered by a nearby, similarly directed change in the other drawing. */
+function coveredBy(p: UnderlayPairChange, u: NonNullable<ReturnType<typeof axisOf>>, q: UnderlayPairChange, tol: number): Interval | null {
+  if (p.change !== q.change) return null;
+  const v = axisOf(q);
+  if (!v || Math.hypot(u.y * v.z - u.z * v.y, u.z * v.x - u.x * v.z, u.x * v.y - u.y * v.x) > SIN_PARALLEL) return null;
+  const project = (point: RunPoint) => {
+    const x = point.x - p.startMm.x, y = point.y - p.startMm.y, z = point.z - p.startMm.z;
+    const at = x * u.x + y * u.y + z * u.z;
+    return { at, distance: Math.hypot(x - u.x * at, y - u.y * at, z - u.z * at) };
+  };
+  const a = project(q.startMm), b = project(q.endMm);
+  if (a.distance > tol || b.distance > tol) return null;
+  const from = Math.max(0, Math.min(a.at, b.at)), to = Math.min(u.length, Math.max(a.at, b.at));
+  return to > from ? [from, to] : null;
 }
 
-/** For each change in `from`, whether some change in `to` is the same change. Bucketed so large drawings stay quick. */
+/** Check coverage of each changed line in the other drawing. PDF can split a line into several pieces. */
 function seenIn(from: readonly UnderlayPairChange[], to: readonly UnderlayPairChange[], tol: number): boolean[] {
   if (from.length === 0 || to.length === 0) return from.map(() => false);
   let extent = 0;
@@ -382,13 +380,27 @@ function seenIn(from: readonly UnderlayPairChange[], to: readonly UnderlayPairCh
     }
   });
   return from.map((r) => {
+    const axis = axisOf(r);
+    if (!axis) return false;
     const tried = new Set<number>();
+    const intervals: Interval[] = [];
     for (const key of cells(r)) {
       for (const i of grid.get(key) ?? []) {
         if (tried.has(i)) continue;
         tried.add(i);
-        if (sameChange(r, to[i]!, tol)) return true;
+        const covered = coveredBy(r, axis, to[i]!, tol);
+        if (!covered) continue;
+        if (covered[0] <= tol && covered[1] >= axis.length - tol) return true;
+        intervals.push(covered);
       }
+    }
+    // A continuous chain of adjacent pieces may cover the line. A short
+    // mid-line stub or a long gap cannot stand in for the missing part.
+    let upTo = 0;
+    for (const [start, end] of intervals.sort((a, b) => a[0] - b[0])) {
+      if (start > upTo + tol) return false;
+      upTo = Math.max(upTo, end);
+      if (upTo >= axis.length - tol) return true;
     }
     return false;
   });
@@ -439,8 +451,8 @@ export function crossCheckUnderlayPair(
       ? `Neither ${cad.name} nor ${sheet.name} adds or removes a line.`
       : `${cad.name} and ${sheet.name} agree: every added or removed line in one shows in the other.`
     : [
-        cadOnlyCount ? `${plural(cadOnlyCount, "CAD change")} in ${cad.name} ${cadOnlyCount === 1 ? "is" : "are"} not on the sheet ${sheet.name}.` : "",
-        sheetOnlyCount ? `${plural(sheetOnlyCount, "sheet change")} in ${sheet.name} ${sheetOnlyCount === 1 ? "is" : "are"} not in the CAD file ${cad.name}.` : "",
+        cadOnlyCount ? `${plural(cadOnlyCount, "CAD change")} in ${cad.name} ${cadOnlyCount === 1 ? "is" : "are"} not fully shown on the sheet ${sheet.name}.` : "",
+        sheetOnlyCount ? `${plural(sheetOnlyCount, "sheet change")} in ${sheet.name} ${sheetOnlyCount === 1 ? "is" : "are"} not fully shown in the CAD file ${cad.name}.` : "",
         "Ask the author which file is current and for a matching reissue before replacing the earlier pair.",
       ].filter(Boolean).join(" ");
   return {

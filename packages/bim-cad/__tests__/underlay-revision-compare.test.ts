@@ -7,6 +7,9 @@
  * Fails on main: there is no cross-check of a CAD file against its sheet.
  */
 import { describe, expect, it } from "@jest/globals";
+import { execFileSync } from "node:child_process";
+import { resolve } from "node:path";
+import { PDFDocument } from "pdf-lib";
 import {
   asRevision,
   crossCheckUnderlayPair,
@@ -121,7 +124,7 @@ describe("crossCheckUnderlayPair", () => {
     expect(result.sheetOnly.map((c) => c.change)).toEqual(["added", "added"]);
     for (const c of result.sheetOnly) expect(c.startMm.x).toBeCloseTo(6500, 0);
     expect(result.summary).toBe(
-      "1 CAD change in A-101 rev B.dxf is not on the sheet A-101 rev B.pdf. 2 sheet changes in A-101 rev B.pdf are not in the CAD file A-101 rev B.dxf. Ask the author which file is current and for a matching reissue before replacing the earlier pair.",
+      "1 CAD change in A-101 rev B.dxf is not fully shown on the sheet A-101 rev B.pdf. 2 sheet changes in A-101 rev B.pdf are not fully shown in the CAD file A-101 rev B.dxf. Ask the author which file is current and for a matching reissue before replacing the earlier pair.",
     );
     expect(result.scope).toBe("stored_segments_only");
   });
@@ -147,6 +150,42 @@ describe("crossCheckUnderlayPair", () => {
     expect(capped).toMatchObject({ agreedCount: 0, cadOnlyCount: 7, sheetOnlyCount: 0, truncated: true });
     expect(capped.cadOnly).toHaveLength(2);
   });
+
+  it("does not mistake a short printed stub for a complete line, using reopened DXF and PDF bytes", async () => {
+    const full: Line = [2000, 2000, 6000, 2000, "A-WALL"];
+    const stub: Line = [3900, 2000, 4100, 2000, "A-WALL"];
+    const exactPdf = async (rows: readonly Line[]) => {
+      const file = await PDFDocument.create();
+      const page = file.addPage([1191, 842]);
+      const pt = (mm: number) => mm * 72 / 2540;
+      for (const [x1, y1, x2, y2] of rows) {
+        page.drawLine({ start: { x: pt(x1), y: pt(y1) }, end: { x: pt(x2), y: pt(y2) }, thickness: 1 });
+      }
+      return Buffer.from(await file.save()).toString("base64");
+    };
+    // Exercise the real PDF ESM loader, not a CommonJS transform of pdfjs.
+    const inputBytes = await Promise.all([exactPdf(ROOM), exactPdf([...ROOM, stub])]);
+    const parser = `
+      import { readFileSync } from "node:fs";
+      import { parseVectorPdf } from "./packages/bim-cad/src/read-pdf.ts";
+      const result = [];
+      for (const pdf of JSON.parse(readFileSync(0, "utf8"))) {
+        result.push((await parseVectorPdf(Buffer.from(pdf, "base64"))).vectors);
+      }
+      console.log(JSON.stringify(result));
+    `;
+    const [beforePdf, afterPdf] = JSON.parse(execFileSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e", parser], {
+      cwd: resolve(__dirname, "../../.."), input: JSON.stringify(inputBytes), encoding: "utf8", timeout: 60_000,
+    })) as [UnderlayVectorData, UnderlayVectorData];
+    const input = modelOf([
+      ...place("cad-a", "before.dxf", "dxf", cad(ROOM)),
+      ...place("pdf-a", "before.pdf", "pdf", beforePdf),
+      ...place("cad-b", "after.dxf", "dxf", cad([...ROOM, full])),
+      ...place("pdf-b", "after.pdf", "pdf", afterPdf),
+    ]);
+    const result = crossCheckUnderlayPair(input, ids, 1, 50);
+    expect(result).toMatchObject({ agreedCount: 0, cadOnlyCount: 1, sheetOnlyCount: 0 });
+  }, 90_000);
 
   it("refuses a swapped pair, a repeated drawing and a sheet on another plane, in plain words", () => {
     const onL2 = (commands: Command[]) => commands.map((c) => ({ ...c, levelId: "L2", placement: { kind: "level", levelId: "L2" } }) as Command);
