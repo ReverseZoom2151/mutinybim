@@ -32,13 +32,14 @@ async function callJson(client: Client, name: string, args: JsonObject): Promise
   return { text, body: JSON.parse(first?.text ?? "{}") as JsonObject };
 }
 
-function layoutScript(body: string): JsonObject {
+function layoutScript(body: string, extraReads: JsonObject = {}): JsonObject {
+  const reads = { levels: true, kinds: KINDS, ...extraReads };
   return {
-    reads: { levels: true, kinds: KINDS },
-    source: `import { defineScript } from "@permitzip/bim-script";
+    reads,
+    source: `import { defineScript, documents } from "@permitzip/bim-script";
 export default defineScript({
   kind: "layout",
-  reads: { levels: true, kinds: ${JSON.stringify(KINDS)} },
+  reads: ${JSON.stringify(reads)},
   parameters: {},
   run(ctx) {
 ${body}
@@ -150,6 +151,36 @@ describe("#275 private notes and strict provenance through the core tools", () =
       expect(String(reports.find((r) => r.label === "storybook")?.value)).toContain(RPZ_PRIVATE);
       expect(String(reports.find((r) => r.label === "query")?.value)).toContain(RPZ_PRIVATE);
 
+      const { text: summaryText } = await callJson(env.client, "bim_model_summary", { model_id: env.modelId });
+      expect(summaryText).toContain("Internal QA:");
+    } finally {
+      await env.close();
+    }
+  });
+
+  it("SH-25: a shared-only script drafts from the outside view even where the host would give it private notes", async () => {
+    const env = await openShowcase({ includePrivateNotes: true });
+    try {
+      const { text: runText, body: run } = await callJson(env.client, "bim_run_script", {
+        model_id: env.modelId,
+        script: layoutScript(`    const raw: any = ctx.model.get("det-rpz-selection");
+    ctx.report("get", raw.determination.privateNote ?? null);
+    ctx.report("storybook", ctx.decisions.storybook({ elementIds: ["rpz-1"], includePrivateNotes: true }).entries[0]?.privateNote ?? null);
+    ctx.report("query", ctx.decisions.query({ elementIds: ["rpz-1"], includePrivateNotes: true })[0]?.privateNote ?? null);
+    ctx.report("withheld", documents.audienceWithheld(ctx).notes);
+    ctx.report("public", raw.determination.publicNote);`, { sharedOnly: true }),
+      });
+      expect(run.status).toBe("reported");
+      expect(runText).not.toContain(RPZ_PRIVATE);
+      const reports = run.report as Array<{ label: string; value: unknown }>;
+      expect(reports.find((r) => r.label === "get")?.value).toBeNull();
+      expect(reports.find((r) => r.label === "storybook")?.value).toBeNull();
+      expect(reports.find((r) => r.label === "query")?.value).toBeNull();
+      // The script still learns, by count only, that the outside view leaves notes out.
+      expect(reports.find((r) => r.label === "withheld")?.value).toEqual(expect.any(Number));
+      expect(Number(reports.find((r) => r.label === "withheld")?.value)).toBeGreaterThan(0);
+      expect(String(reports.find((r) => r.label === "public")?.value)).toContain("IPC 608.15.2");
+      // Shared-only narrows the script alone: the same host still gives the person's own reads the note.
       const { text: summaryText } = await callJson(env.client, "bim_model_summary", { model_id: env.modelId });
       expect(summaryText).toContain("Internal QA:");
     } finally {
