@@ -66,6 +66,8 @@ export interface ScriptExportRequest {
   readonly version?: "AC1015" | "AC1018" | "AC1024" | "AC1032";
   /** CAD export mode for model/level/elements scopes: `"3d"` (default) or `"2d"` (flat XY plan projection). */
   readonly mode?: "3d" | "2d";
+  /** Reviewed JSON evidence for the narrow native electric unit option on thermal.epjson only. */
+  readonly nativeElectricUnitEvidence?: string;
 }
 
 /** At most this many reports per run. */
@@ -185,8 +187,10 @@ const exportRequestSchema = z
     upAxis: z.enum(["y", "z"]).optional(),
     version: z.enum(["AC1015", "AC1018", "AC1024", "AC1032"]).optional(),
     mode: z.enum(["3d", "2d"]).optional(),
+    nativeElectricUnitEvidence: z.string().min(2).max(4000).optional(),
   })
-  .strict();
+  .strict()
+  .refine(r => r.nativeElectricUnitEvidence === undefined || r.target === "thermal.epjson", "Native electric evidence is only supported by thermal.epjson.");
 const exportsSchema = z.array(exportRequestSchema).max(MAX_SCRIPT_EXPORTS).optional();
 
 const decisionImpactSchema = z

@@ -5979,6 +5979,16 @@ function buildShowcase(modelId: string): ModelState {
     ...actionReviewShowcaseCommands(),
     // Enable strict provenance by default on Showcase so governance & Storybook transparency are live out of the box
     ...showcaseTechnicalRoomPlate(),
+    { type: "create_sheet", sheetId: "sheet-g910-electric-unit", number: "G-910", name: "NATIVE ELECTRIC HEATING EXPORT",
+      discipline: "general", group: "Coordination" },
+    { type: "create_text_note", itemId: "note-g910-electric-unit", ownerId: "sheet-g910-electric-unit", at: { x: 45, y: 58 }, width: 650,
+      paragraphs: [
+        { runs: [{ text: "ONE NATIVE ELECTRIC UNIT - DESIGN-DAY PROOF", bold: true }] },
+        { runs: [{ text: "Run native-electric-unit-design-day to stage the separate synthetic native zone and explicitly declared heater." }] },
+        { runs: [{ text: "The reviewed writer links the room, cycling fan, electric resistance coil and single heating thermostat. No ideal-load substitute." }] },
+        { runs: [{ text: "This proof does not run cooling, assess ventilation, or size equipment and circuits." }] },
+      ] },
+
     { type: "set_strict_provenance", enabled: true },
   ]);
 

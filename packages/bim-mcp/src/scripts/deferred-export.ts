@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { DEFAULT_SETTINGS, type ModelState } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, sha256HexOf, type ModelState } from "@permitzip/bim-kernel";
 import type { ScriptExportRequest } from "@permitzip/bim-script";
 import type { ModelAccess, ModelArgs, ScriptExportedFile, ScriptToolHost } from "../host";
 import { exportScriptRequests } from "./export-files";
@@ -28,6 +28,7 @@ export function scriptExportManifest(
         ...(r.centerAtOrigin === undefined ? {} : { center_at_origin: r.centerAtOrigin }),
         ...(r.unit === undefined ? {} : { unit: r.unit }),
         ...(r.upAxis === undefined ? {} : { up_axis: r.upAxis }),
+        ...(r.nativeElectricUnitEvidence === undefined ? {} : { native_electric_evidence_sha256: sha256HexOf(r.nativeElectricUnitEvidence) }),
       },
     })),
   };
@@ -41,7 +42,8 @@ export function describeScriptExports(requests: readonly ScriptExportRequest[]):
       : r.scope.kind === "view" ? `view ${r.scope.viewId}`
       : r.scope.kind === "sheet" ? `sheet ${r.scope.sheetId}`
       : `${r.scope.ids.length} named element(s)`;
-    const settings = [r.detail, r.unit, r.upAxis && `${r.upAxis}-up`, r.centerAtOrigin !== undefined && (r.centerAtOrigin ? "centred" : "not centred")].filter(Boolean);
+    const settings = [r.detail, r.unit, r.upAxis && `${r.upAxis}-up`, r.centerAtOrigin !== undefined && (r.centerAtOrigin ? "centred" : "not centred"),
+      r.nativeElectricUnitEvidence !== undefined && "reviewed native electric unit"].filter(Boolean);
     return `Export ${JSON.stringify(r.label)} as ${r.target} (${[scope, ...settings].join(", ")})${r.fileName ? ` to ${JSON.stringify(r.fileName)}` : ""}.`;
   });
 }

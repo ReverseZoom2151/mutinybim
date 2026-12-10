@@ -709,6 +709,10 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
       if (cleanScope.kind === "elements" && cleanScope.ids.length === 0) {
         throw new ScriptRunError('ctx.export elements scope requires at least one non-empty id.');
       }
+      const evidence = request.nativeElectricUnitEvidence;
+      if (evidence !== undefined && (target !== "thermal.epjson" || typeof evidence !== "string" || evidence.length < 2 || evidence.length > 4000)) {
+        throw new ScriptRunError("Native electric evidence must be bounded JSON text for thermal.epjson.");
+      }
       const cleanLabel = (request.label ?? "").trim().slice(0, 160) || `Export ${target.toUpperCase()}`;
       exportsList.push({
         target,
@@ -721,6 +725,7 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
         ...(request.upAxis !== undefined ? { upAxis: request.upAxis } : {}),
         ...(request.version !== undefined ? { version: request.version } : {}),
         ...(request.mode !== undefined ? { mode: request.mode } : {}),
+        ...(evidence !== undefined ? { nativeElectricUnitEvidence: evidence } : {}),
       });
     },
     calcs() {

@@ -26,6 +26,7 @@ import {
   type Vec3,
 } from "@permitzip/bim-kernel";
 import type { ExportTargetDef, ExportTargetInput, ExportTargetOutput } from "@permitzip/bim-kernel/formats";
+import { addNativeElectricUnit } from "./native-electric-unit";
 import {
   DEFAULT_EQUIPMENT_W_PER_M2,
   DEFAULT_INFILTRATION_ACH,
@@ -73,6 +74,8 @@ export interface EpJsonCompileOptions {
   readonly timestepsPerHour?: number;
   /** Set `run_simulation_for_weather_file_run_periods: "Yes"` when an EPW file will be attached. */
   readonly runWeatherFilePeriod?: boolean;
+  /** Explicit host-reviewed native electric equipment evidence. Invalid opt-in never falls back to ideal loads. */
+  readonly nativeElectricUnit?: unknown;
   /** Optional level filter for level-scoped exports. */
   readonly levelId?: ElementId;
   /** Optional material layer set catalogue forwarded to `extractModelAnalyticalBoundaries`. */
@@ -105,6 +108,7 @@ export interface EpJsonCompileResult {
   readonly watchedElementIds: readonly ElementId[];
   readonly warnings: readonly string[];
   readonly counts: EpJsonCompileCounts;
+  readonly nativeElectricUnit?: ReturnType<typeof addNativeElectricUnit>;
   /** Exact EnergyPlus `Construction` name emitted for each analytical surface id. */
   readonly surfaceConstructionNames: ReadonlyMap<string, string>;
   /** Exact EnergyPlus `Construction` name emitted for each analytical sub-surface id. */
@@ -1240,6 +1244,12 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
     },
   };
 
+  if (opts.nativeElectricUnit !== undefined && (opts.runWeatherFilePeriod || (opts.version !== undefined && opts.version !== EPJSON_VERSION))) {
+    throw new Error("Native electric unit export requires EnergyPlus 26.1 design-day input. No ideal-load substitute was produced.");
+  }
+  const nativeElectricUnit = opts.nativeElectricUnit === undefined ? undefined :
+    addNativeElectricUnit(model, rawDoc, opts.nativeElectricUnit, spaceToZoneName);
+  if (nativeElectricUnit) warnings.push("One reviewed electric unit heater, cycling fan and single heating thermostat were encoded. Cooling, ventilation, external networks and electrical sizing are not assessed.");
   const epJson = canonicalizeEpJson(rawDoc);
   const jsonText = `${JSON.stringify(epJson, null, 2)}\n`;
   const digest = payloadDigest(utf8Bytes(jsonText));
@@ -1265,6 +1275,7 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
     watchedElementIds,
     warnings,
     counts,
+    ...(nativeElectricUnit ? { nativeElectricUnit } : {}),
     surfaceConstructionNames,
     subSurfaceConstructionNames,
     solarDistribution,
@@ -1286,6 +1297,7 @@ export const THERMAL_EPJSON_EXPORT_TARGET: ExportTargetDef = {
   write(input: ExportTargetInput): ExportTargetOutput {
     const compiled = compileModelToEpJson(input.model, {
       ...(input.scope.kind === "level" ? { levelId: input.scope.levelId } : {}),
+      ...(input.options && Object.hasOwn(input.options, "nativeElectricUnit") ? { nativeElectricUnit: input.options.nativeElectricUnit ?? null } : {}),
     });
     const baseName = input.fileName?.trim() || `${sanitizeEpName(input.project.name || input.model.modelId || "model")}.epjson`;
     const fileName = baseName.toLowerCase().endsWith(".epjson") ? baseName : `${baseName}.epjson`;
@@ -1303,6 +1315,7 @@ export const THERMAL_EPJSON_EXPORT_TARGET: ExportTargetDef = {
         shadings: compiled.counts.shadings,
         designDays: compiled.counts.designDays,
         constructions: compiled.counts.constructions,
+        ...(compiled.nativeElectricUnit ? { nativeElectricUnits: 1, nativeElectricCoils: 1, idealLoadUnits: 0 } : {}),
       },
     };
   },
