@@ -72,8 +72,10 @@ describe("mutiny evidence: the exact page and cells behind a figure", () => {
     const id = "det-g019-clearance";
     const wrongRef = await openRecordEvidence(model, id, new Map([["another-workbook.xlsx", workbook]]), CLI_EVIDENCE_READERS);
     expect(wrongRef.map((row) => row.opened)).toEqual(["not-requested", "not-requested", "not-requested"]);
-    const selected = await openRecordEvidence(model, id, new Map([["g19-synthetic-drawing.pdf", pdf], ["g19-synthetic-clearances.xlsx", workbook]]), CLI_EVIDENCE_READERS);
-    expect(selected[0]).toMatchObject({ opened: "exact", pageCount: 2 });
+    // The host chooses only the workbook on this request. The CLI subprocess case below
+    // exercises the real PDF parser through its ESM runtime.
+    const selected = await openRecordEvidence(model, id, new Map([["g19-synthetic-clearances.xlsx", workbook]]), CLI_EVIDENCE_READERS);
+    expect(selected[0]).toMatchObject({ opened: "not-requested", where: "Page 2", digest: sha(pdf) });
     expect(selected[1]).toMatchObject({ opened: "exact", cells: { B2: { kind: "number", raw: "950" } } });
     expect(selected[2]).toMatchObject({ opened: "exact", cells: { B3: { kind: "number", raw: "900" } } });
     const replaced = staticWorkbook([{ name: "Clearances", cells: [["Item", "Clearance mm"], ["Door", 950], ["Door", 900], ["Later unrelated edit", 999]] }]);
