@@ -29,3 +29,28 @@ unavailable response. Existing issued files follow their own access path.
 This endpoint does not attach a reference to a model, re-register coordinates,
 refresh it, or authorize export. The client can retain the exact reference
 descriptor and digest for a later explicit read.
+
+## Private prepared GLB
+
+`POST /api/hosted/native-mesh-release` prepares one local GLB from two owned
+saved selections on this host. A view or edit grant is not export authority.
+The signed-in recipient must own both root models and be the creator of any
+selected named copy. The app checks both admissions before reading the
+snapshots, after reading them, and before returning a result. There is no
+public URL, recipient list, or entry in the shared Files register.
+
+Send `destination` and `linked`, each with `sourceModelId`, `versionId`,
+`revision`, and one to eight distinct selected `elementIds`. Include
+`reviewedOn` as a calendar date and `registration` with the confirmed
+`coordinateSetupId`, `translationMm` and `rotationDeg` for the linked copy.
+The destination has the identity transform. The first call previews the
+selection as a receipt with its bounds and digests. Repeat the exact request
+with the receipt's `digest` as `expectedDigest` to download the freshly
+prepared bytes. A different scope or different prepared bytes requires a new
+preview. The download's SHA-256 is the preview's `meshDigest`.
+
+Only supported native walls are included. An unsupported or unprovable row,
+missing history, or denied source refuses the whole output. No model or file
+is saved, and nothing in a newer source revision is implicitly included.
+Cross-owner release grants, hosted attachments, other element families,
+format parity, and distribution of retained artifacts are separate work.

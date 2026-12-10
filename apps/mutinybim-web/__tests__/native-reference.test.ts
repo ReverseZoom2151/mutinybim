@@ -4,11 +4,13 @@
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { payloadDigest } from "@permitzip/bim-kernel";
 import { AgentSession } from "@permitzip/bim-sync";
 import WebSocket from "ws";
 import { createApp } from "../src/app";
 import { digest, randomToken } from "../src/secrets";
 import { type NativeReferenceRequest } from "../src/native-reference";
+import { type NativeMeshReleaseRequest } from "../src/native-mesh-release";
 
 test("same-host pinned wall references independently admit both copies, keep the old geometry and fail closed on revocation", async () => {
   const dataDir = await mkdtemp(path.join(os.tmpdir(), "mutiny-native-reference-test-"));
@@ -131,6 +133,76 @@ test("same-host pinned wall references independently admit both copies, keep the
         { id: "internal-note", state: "unavailable" },
       ],
     });
+
+    // A grant sufficient to read both sources is not a right to release their mesh.
+    const registration = { coordinateSetupId: "confirmed-grid", translationMm: [10000, 5000, 3500] as [number, number, number], rotationDeg: 90 };
+    const sameOwnerMain = "private-mesh-output-model";
+    await create(sameOwnerMain, sourceOwner.id);
+    const output = await open(sourceOwner, sameOwnerMain);
+    expect(await output.edit({ type: "create_element", kind: "wall", elementId: "output-wall", levelId: "level-1",
+      placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: 2000, y: 0 } }, size: { thicknessMm: 100, heightMm: 2400 } },
+    { idempotencyKey: "create-output-wall" })).toMatchObject({ status: "saved" });
+    const named = await output.request({ type: "version_save", name: "Exact output basis" });
+    if (named.type !== "version_saved") throw new Error(JSON.stringify(named));
+    await app.models.saveNow(sameOwnerMain);
+    const meshRequest: NativeMeshReleaseRequest = {
+      destination: { sourceModelId: sameOwnerMain, versionId: named.version.versionId, revision: named.version.revision, elementIds: ["output-wall"] },
+      linked: { sourceModelId: source.modelId, ...pin, elementIds: ["reviewed-wall"] }, registration, reviewedOn: "2026-12-10",
+    };
+    const postMesh = (who: { readonly cookie: string }, body: NativeMeshReleaseRequest) => fetch(`${http}/api/hosted/native-mesh-release`, {
+      method: "POST", headers: { origin: http, cookie: who.cookie, "content-type": "application/json" }, body: JSON.stringify(body),
+    });
+    const admissionRead = jest.spyOn(app.models, "savedNativeMeshSource");
+    const notReleased = await postMesh(destinationOwner, { ...meshRequest,
+      destination: { ...meshRequest.destination, sourceModelId: destination.modelId } });
+    expect(notReleased.status).toBe(404);
+    expect(await notReleased.json()).toEqual({ state: "unavailable" });
+    expect(admissionRead).not.toHaveBeenCalled();
+    admissionRead.mockRestore();
+    const outputFile = path.join(dataDir, "models", `${sameOwnerMain}.json`);
+    const meshBefore = await Promise.all([readFile(sourceFile), readFile(outputFile)]);
+    const previewMesh = await postMesh(sourceOwner, meshRequest);
+    expect(previewMesh.status).toBe(200);
+    const mesh = await previewMesh.json();
+    expect(mesh).toMatchObject({ linkedRevision: pin.revision, walls: 2, boundsMm: { max: [8100, 9000, 6225] },
+      digest: expect.stringMatching(/^sha256:[a-f0-9]{64}$/) });
+    const download = await postMesh(sourceOwner, { ...meshRequest, expectedDigest: mesh.digest });
+    expect(download.headers.get("cache-control")).toBe("no-store");
+    expect(download.headers.get("content-type")).toBe("model/gltf-binary");
+    const glb = Buffer.from(await download.arrayBuffer());
+    expect(glb.subarray(0, 4).toString()).toBe("glTF");
+    expect(payloadDigest(glb)).toBe(mesh.meshDigest);
+    const contents = JSON.parse(glb.subarray(20, 20 + glb.readUInt32LE(12)).toString());
+    expect(contents.meshes).toHaveLength(2);
+    const glbBounds = (meshIndex: number) => {
+      const positions = contents.accessors[contents.meshes[meshIndex].primitives[0].attributes.POSITION];
+      const jsonLength = glb.readUInt32LE(12);
+      const start = 28 + jsonLength + contents.bufferViews[positions.bufferView].byteOffset;
+      const coords = Array.from({ length: positions.count }, (_, i) => [0, 1, 2].map((axis) => glb.readFloatLE(start + i * 12 + axis * 4)));
+      return [0, 1, 2].map((axis) => [Math.min(...coords.map((point) => point[axis]!)), Math.max(...coords.map((point) => point[axis]!))]);
+    };
+    expect(glbBounds(0)).toEqual([[0, 2], [0, expect.closeTo(2.4)], [expect.closeTo(-0.05), expect.closeTo(0.05)]]);
+    expect(glbBounds(1)).toEqual([[expect.closeTo(7.9), expect.closeTo(8.1)], [expect.closeTo(3.525), expect.closeTo(6.225)], [-9, -6]]);
+    expect(glb.toString()).not.toMatch(/unselected-wall|private-source-marker|Internal working source copy/);
+    expect((await postMesh(sourceOwner, { ...meshRequest, linked: { ...meshRequest.linked, ...newPin }, expectedDigest: mesh.digest })).status).toBe(409);
+    expect((await postMesh(sourceOwner, { ...meshRequest, linked: { ...meshRequest.linked, elementIds: ["internal-note"] } })).status).toBe(404);
+    expect((await postMesh(sourceOwner, { ...meshRequest, linked: { ...meshRequest.linked, sourceModelId: sibling.modelId } })).status).toBe(404);
+    const savedRead = app.models.savedNativeMeshSource.bind(app.models);
+    const failAdmission = app.db.accessTo.bind(app.db);
+    let returningSavedSource = false;
+    const scopeChange = jest.spyOn(app.db, "accessTo").mockImplementation(async (userId, modelId) =>
+      returningSavedSource && modelId === sourceMain ? null : failAdmission(userId, modelId));
+    const revokeAfterRead = jest.spyOn(app.models, "savedNativeMeshSource").mockImplementation(async (selection) => {
+      const saved = await savedRead(selection);
+      if (selection.sourceModelId === source.modelId) returningSavedSource = true;
+      return saved;
+    });
+    const refusedDownload = await postMesh(sourceOwner, { ...meshRequest, expectedDigest: mesh.digest });
+    expect(refusedDownload.status).toBe(404);
+    expect(await refusedDownload.json()).toEqual({ state: "unavailable" });
+    revokeAfterRead.mockRestore();
+    scopeChange.mockRestore();
+    expect(await Promise.all([readFile(sourceFile), readFile(outputFile)])).toEqual(meshBefore);
 
     // Revoke while an exact source read is in flight, then exercise the normal denied read again.
     const originalRead = app.models.savedNativeReference.bind(app.models);
