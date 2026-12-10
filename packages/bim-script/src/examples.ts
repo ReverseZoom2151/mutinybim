@@ -74,6 +74,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["sheets", "external plot", "PDF", "scale", "title block", "receipt"],
   },
   {
+    name: "saved-option-sheet",
+    title: "Document one native option on a sheet",
+    builds: "Documents a reviewed saved native option with editable plan, elevation, 3D and area schedule views. Open the option and supply its exact branch model ID, saved version ID and revision for the selected floor first.",
+    topics: ["native options", "review sheet", "views", "schedule"],
+  },
+  {
     name: "schedule-baseline-rebase",
     title: "Preview nested schedule baselines",
     builds: "A synthetic monthly and nested weekly schedule. The approved January plan stays pinned, the working implementation moves, and preparation stays on its original dates. Previews a synthetic notes sheet by default. Set preview_sample_sheet to false for just the report.",

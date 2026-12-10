@@ -615,6 +615,8 @@ export interface SliceReader {
   linkedElements(filter?: LinkedElementsFilter): readonly LinkedModelElement[];
   /** Snap a plan point (mm) to the nearest finish face of a linked wall, returning flush point, outward normal, and rotationDeg (+Y into room). */
   snapToLinkedWall(point: { readonly x: number; readonly y: number }, opts?: LinkedWallSnapScriptOptions): LinkedWallSnap | null;
+  /** The exact model or branch the host supplied for this run. */
+  readonly modelId: string;
   readonly revision: number;
 }
 
@@ -659,6 +661,7 @@ export function sliceReader(slice: ModelSlice, current: () => ModelState): Slice
   const all = () => Object.values(current().elements);
   const sources = (): readonly LinkedSurfaceSource[] => slice.linkedSources ?? [];
   return {
+    modelId: slice.modelId,
     revision: slice.revision,
     get(id) {
       const el = current().elements[id];
