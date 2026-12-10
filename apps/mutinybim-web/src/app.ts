@@ -1764,6 +1764,41 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
       if (method === "POST") await db.setMainReviewMarker(user.id, model.id, checkpoint);
       return json(res, 200, { marker: { versionId: checkpoint.versionId, revision: checkpoint.revision } });
     }
+    const reviewCheckpointRoute = pathname.match(/^\/api\/hosted\/models\/([a-z0-9-]+)\/review-checkpoint$/);
+    if (reviewCheckpointRoute?.[1] && (method === "GET" || method === "POST")) {
+      if (!user) return json(res, 401, { error: "Sign in to see your personal review checkpoints." });
+      const { model } = await reachableModel(user, reviewCheckpointRoute[1]);
+      const scopeId = url.searchParams.get("scope") ?? model.id;
+      const kind = url.searchParams.get("kind");
+      if (kind !== "reviewed" && kind !== "actioned") return json(res, 400, { error: "Choose a reviewed or actioned checkpoint." });
+      const branch = scopeId === model.id ? null : parseBranchModelId(scopeId);
+      if (scopeId !== model.id && (!branch || branch.baseModelId !== model.id || scopeId.length > 200)) {
+        return json(res, 404, { error: "No such branch on this model." });
+      }
+      const stillAdmitted = async () => {
+        const live = await db.accessTo(user.id, model.id);
+        return live !== null && (!branch || await models.copyAdmission(model.id, scopeId, user.id, live.access !== "view") !== null);
+      };
+      if (!await stillAdmitted()) return json(res, 404, { error: "No such model or copy." });
+      const scope = { personId: user.id, modelId: model.id, scopeId, kind } as const;
+      const legacyMain = branch === null && kind === "reviewed";
+      const marker: unknown = method === "POST" ? await readJsonBody(req) :
+        legacyMain ? await db.mainReviewMarker(user.id, model.id) : await db.reviewCheckpoint(scope);
+      if (!isMainReviewMarker(marker)) return method === "POST" ?
+        json(res, 400, { error: "Choose an exact named saved version of this copy." }) : json(res, 200, { marker: null });
+      const versions = await (await models.host(model.id)).registry.versions(scopeId);
+      if (!await stillAdmitted()) return json(res, 404, { error: "No such model or copy." });
+      if (!versions.some((version) => version.modelId === scopeId && version.versionId === marker.versionId && version.revision === marker.revision)) {
+        return method === "POST" ? json(res, 409, { error: "The exact saved version is no longer available." }) : json(res, 200, { marker: null });
+      }
+      if (method === "POST") {
+        if (legacyMain) await db.setMainReviewMarker(user.id, model.id, marker);
+        else await db.setReviewCheckpoint(scope, marker);
+      }
+      const params = new URLSearchParams({ reviewVersion: marker.versionId, reviewRevision: String(marker.revision) });
+      if (branch) params.set("branch", branch.branchId);
+      return json(res, 200, { marker: { versionId: marker.versionId, revision: marker.revision }, href: `/m/${model.id}?${params}` });
+    }
     const buildingModel = pathname.match(/^\/api\/projects\/([^/]+)\/building-model$/);
     if (user && method === "GET" && buildingModel?.[1]) {
       const decodedModelId = safeDecodeUriComponent(buildingModel[1]);

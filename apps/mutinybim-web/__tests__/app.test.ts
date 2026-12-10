@@ -227,13 +227,16 @@ test("hosted private options are editable by the creator without granting upward
 }, 60_000);
 
 test("private copy creators can grant, change and revoke named access without changing Main or a sibling", async () => {
-  await start();
+  await start({}, undefined, { editor: true });
   const accounts = ["named-owner", "named-creator", "named-teammate", "named-outsider"];
   const emails = accounts.map((name) => name + "@example.test");
   const cookies: string[] = [];
   for (const [i, email] of emails.entries()) cookies.push(await signUp(email, accounts[i]));
   const [owner, creator, teammate, outsider] = cookies as [string, string, string, string];
-  const baseId = await makeModel(owner, "Review drawings");
+  const baseId = "m-named-review-checkpoint";
+  const ownerRow = (await app!.db.userByEmail(emails[0]!))!;
+  await app!.db.createModel({ id: baseId, ownerId: ownerRow.id, name: "Review drawings" });
+  await app!.models.create(baseId, "blank");
   await shareByInvitation(base, dataDir, { owner, recipient: creator, modelId: baseId, email: emails[1]!, role: "view" });
   await shareByInvitation(base, dataDir, { owner, recipient: teammate, modelId: baseId, email: emails[2]!, role: "view" });
   const people = await Promise.all(emails.map((email) => app!.db.userByEmail(email)));
@@ -288,6 +291,27 @@ test("private copy creators can grant, change and revoke named access without ch
     expect((await api(two, teammate)).status).toBe(404);
     expect((await api(one, outsider)).status).toBe(404);
 
+    const checkpoint = (cookie: string, scope: string, kind: "reviewed" | "actioned", body?: unknown) =>
+      fetch(`${base}/api/hosted/models/${baseId}/review-checkpoint?${new URLSearchParams({ scope, kind })}`, {
+        headers: body === undefined ? { cookie } : { cookie, origin: base, "content-type": "application/json" },
+        ...(body === undefined ? {} : { method: "POST", body: JSON.stringify(body) }),
+      });
+    const host = await app!.models.host(baseId);
+    const first = await host.registry.saveVersion({ modelId: copyId, revision: 0, name: "Private planning checkpoint", savedBy: people[1]!.id });
+    const mainVersion = await host.registry.saveVersion({ modelId: baseId, revision: 0, name: "Main planning checkpoint", savedBy: people[0]!.id });
+    expect((await checkpoint(outsider, copyId, "reviewed")).status).toBe(404);
+    expect((await checkpoint(teammate, `${baseId}~${two}`, "reviewed")).status).toBe(404);
+    expect((await checkpoint(teammate, copyId, "reviewed", mainVersion)).status).toBe(409);
+    const savedCheckpoint = await checkpoint(teammate, copyId, "reviewed", first);
+    expect(savedCheckpoint.headers.get("cache-control")).toBe("no-store");
+    const exactHref = `/m/${baseId}?${new URLSearchParams({ reviewVersion: first.versionId, reviewRevision: String(first.revision), branch: one })}`;
+    expect(await savedCheckpoint.json()).toEqual({ marker: { versionId: first.versionId, revision: first.revision }, href: exactHref });
+    expect((await fetch(base + exactHref, { headers: { cookie: teammate } })).status).toBe(200);
+    expect((await fetch(base + exactHref, { headers: { cookie: outsider } })).status).toBe(404);
+    expect(await (await checkpoint(creator, copyId, "reviewed")).json()).toEqual({ marker: null });
+    expect(await (await checkpoint(teammate, copyId, "actioned")).json()).toEqual({ marker: null });
+    expect(await (await checkpoint(teammate, baseId, "reviewed")).json()).toEqual({ marker: null });
+
     const creatorId = people[1]!.id;
     for (const scheme of ["light", "dark"] as const) {
       await app!.db.setColorScheme(creatorId, scheme);
@@ -310,17 +334,26 @@ test("private copy creators can grant, change and revoke named access without ch
     expect(await main.session.edit(command, { idempotencyKey: "no-upward-edit" })).toMatchObject({ status: "refused" });
     expect(await writer.session.edit(command, { idempotencyKey: "named-copy-edit" })).toMatchObject({ status: "saved" });
     expect(main.session.model().elements["team-pin"]).toBeUndefined();
+    const newer = await host.registry.saveVersion({ modelId: copyId, revision: writer.session.model().revision, name: "Private action checkpoint", savedBy: people[2]!.id });
+    expect((await checkpoint(teammate, copyId, "actioned", newer)).status).toBe(200);
+
 
     for (const session of sessions) session.close();
     await app!.close();
     app = null;
-    await start();
+    await start({}, undefined, { editor: true });
+    expect(await (await checkpoint(teammate, copyId, "reviewed")).json()).toMatchObject({ marker: { versionId: first.versionId } });
+    expect(await (await checkpoint(teammate, copyId, "actioned")).json()).toMatchObject({ marker: { versionId: newer.versionId } });
     const restarted = await track(2, copyId);
     expect(restarted.session.model().elements["team-pin"]).toMatchObject({ name: "Team datum" });
     const stillMain = await track(2, baseId);
     expect((await post(action, { copy_access: "remove", recipient: people[2]!.id }, creator)).status).toBe(303);
     await expect(restarted.disconnected).resolves.toBe(4403);
     expect((await api(one, teammate)).status).toBe(404);
+    expect((await checkpoint(teammate, copyId, "reviewed")).status).toBe(404);
+    expect((await checkpoint(teammate, copyId, "actioned", newer)).status).toBe(404);
+    expect((await fetch(base + exactHref, { headers: { cookie: teammate } })).status).toBe(404);
+
     await expect(connect(2, copyId)).rejects.toMatchObject({ code: "denied" });
     const list = await stillMain.session.lineageRequest({ type: "lineage_list" });
     expect(list.type).toBe("lineages");

@@ -8,38 +8,46 @@ const originalFetch = globalThis.fetch
 const defaults: { readonly marker: EditorPreferenceValue } = { marker: null }
 afterEach(() => { globalThis.fetch = originalFetch })
 
-it('uses the account API only for Main in this signed-in account and keeps other scopes in the tab', async () => {
+it('loads reviewed and actioned checkpoints only for this account and the exact hosted Main or copy', async () => {
   const marker = { versionId: 'v1', revision: 1 }
   const newer = { versionId: 'v2', revision: 2 }
-  const reads = jest.fn(async (_url: string, init?: RequestInit) => ({
-    ok: true, json: async () => ({ marker: init?.method === 'POST' ? newer : marker }),
-  } as Response))
+  const branch = { versionId: 'vb', revision: 1 }
+  const reads = jest.fn(async (url: string, init?: RequestInit) => {
+    const parsed = new URL(url, 'https://test.example');
+    const scope = parsed.searchParams.get('scope');
+    const kind = parsed.searchParams.get('kind');
+    return { ok: true, json: async () => ({ marker: init?.method === 'POST' ? newer : kind === 'actioned' ? null : scope === 'main-model' ? marker : branch }) } as Response
+  })
   globalThis.fetch = reads as typeof fetch
   const input = { userId: 'reviewer', modelId: 'main-model', providerId: 'host' }
   const store = hostedReviewPreferences(memoryPreferences(), input)
+  const fields: { readonly marker: EditorPreferenceValue; readonly actioned: EditorPreferenceValue } = { marker: null, actioned: null }
   function Scope({ modelId, userId = input.userId }: { readonly modelId: string; readonly userId?: string }) {
     const key = reviewProgressNamespace(input.providerId, userId, input.modelId, modelId)
-    const state = store.usePreferences(key, defaults)
+    const state = store.usePreferences(key, fields)
     return <>
-      <p>{state.loaded ? JSON.stringify(state.values.marker) : 'Loading'}</p>
-      <button onClick={() => void state.set('marker', newer)}>Set marker</button>
+      <p data-testid="reviewed">{state.loaded ? JSON.stringify(state.values.marker) : 'Loading'}</p>
+      <p data-testid="actioned">{state.loaded ? JSON.stringify(state.values.actioned) : 'Loading'}</p>
+      <button onClick={() => void state.set('actioned', newer)}>Set actioned marker</button>
     </>
   }
   const view = render(<Scope modelId={input.modelId} />)
-  expect(await screen.findByText(JSON.stringify(marker))).toBeInTheDocument()
-  expect(reads).toHaveBeenNthCalledWith(1, '/api/hosted/models/main-model/main-review-marker',
+  await waitFor(() => expect(screen.getByTestId('reviewed').textContent).toBe(JSON.stringify(marker)))
+  expect(reads).toHaveBeenNthCalledWith(1, '/api/hosted/models/main-model/review-checkpoint?scope=main-model&kind=reviewed',
     expect.objectContaining({ credentials: 'same-origin', cache: 'no-store' }))
-  fireEvent.click(screen.getByRole('button', { name: 'Set marker' }))
-  expect(await screen.findByText(JSON.stringify(newer))).toBeInTheDocument()
-  expect(reads).toHaveBeenNthCalledWith(2, '/api/hosted/models/main-model/main-review-marker',
+  fireEvent.click(screen.getByRole('button', { name: 'Set actioned marker' }))
+  await waitFor(() => expect(screen.getByTestId('actioned').textContent).toBe(JSON.stringify(newer)))
+  expect(reads).toHaveBeenNthCalledWith(3, '/api/hosted/models/main-model/review-checkpoint?scope=main-model&kind=actioned',
     expect.objectContaining({ method: 'POST', body: JSON.stringify(newer) }))
-  view.rerender(<Scope modelId="branch" />)
-  expect(screen.getByText('null')).toBeInTheDocument()
-  fireEvent.click(screen.getByRole('button', { name: 'Set marker' }))
-  await waitFor(() => expect(screen.getByText(JSON.stringify(newer))).toBeInTheDocument())
+  expect(screen.getByTestId('reviewed').textContent).toBe(JSON.stringify(marker))
+  view.rerender(<Scope modelId="main-model~branch" />)
+  await waitFor(() => expect(screen.getByTestId('reviewed').textContent).toBe(JSON.stringify(branch)))
+  expect(screen.getByTestId('actioned').textContent).toBe('null')
+  view.rerender(<Scope modelId="other-model~branch" />)
+  expect(screen.getByTestId('reviewed').textContent).toBe('null')
   view.rerender(<Scope modelId={input.modelId} userId="other-reviewer" />)
-  expect(screen.getByText('null')).toBeInTheDocument()
-  expect(reads).toHaveBeenCalledTimes(2)
+  expect(screen.getByTestId('reviewed').textContent).toBe('null')
+  expect(reads).toHaveBeenCalledTimes(5)
 })
 
 it('distinguishes a refused account lookup from an unset marker', async () => {

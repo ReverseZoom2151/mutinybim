@@ -80,7 +80,7 @@ const host = {
   preferences: hostedReviewPreferences(localHost.preferences, {
     providerId: localHost.identity.provider?.id ?? 'host', userId: data.userId, modelId: data.modelId,
   }),
-  capabilities: { ...localHost.capabilities, hostName: 'MutinyBIM', reviewerProgress: 'account' as const, accountReviewModelId: data.modelId },
+  capabilities: { ...localHost.capabilities, hostName: 'MutinyBIM', reviewerProgress: 'account' as const, accountReviewModelId: data.modelId, accountCopyReviewProgress: true },
 }
 
 /** The theme choice is kept in the account, so the model list and the editor agree. */

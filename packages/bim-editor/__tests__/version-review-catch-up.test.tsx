@@ -1,6 +1,6 @@
 /** @jest-environment jsdom */
 import type { ReactNode } from 'react'
-import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { SavedVersion } from '@permitzip/bim-kernel'
 import type { BranchRequest, BranchServerMessage } from '@permitzip/bim-sync'
 import { MutinyThemeProvider, mutinyDarkTheme, mutinyDefaultTheme, useMutinyPortalContainer } from '@permitzip/bim-ui'
@@ -38,14 +38,14 @@ function fixture() {
   }))
   const channel = { request, branchesAvailable: () => true, branch: () => null }
   const scene = ({ user = 'reviewer-a', colorScheme = 'light', histories = liveVersions, currentModel = modelId,
-    project = projectId, stale = false, authenticated = true, accountMain }: {
+    project = projectId, stale = false, authenticated = true, accountMain, allowNamedCopies = false, target }: {
       user?: string; colorScheme?: 'light' | 'dark'; histories?: readonly SavedVersion[]; currentModel?: string; project?: string; stale?: boolean; authenticated?: boolean
-      accountMain?: string
+      accountMain?: string; allowNamedCopies?: boolean; target?: { readonly versionId: string; readonly revision: number }
     } = {}) => (
     <EditorHostProvider host={{
       ...host, preferences, identity: { userId: user, displayName: 'Reviewer' },
       capabilities: { ...host.capabilities, ...(authenticated ? accountMain
-        ? { reviewerProgress: 'account' as const, accountReviewModelId: accountMain } : { reviewerProgress: 'tab' as const } : {}) },
+        ? { reviewerProgress: 'account' as const, accountReviewModelId: accountMain, accountCopyReviewProgress: allowNamedCopies } : { reviewerProgress: 'tab' as const } : {}) },
     }}>
       <MutinyThemeProvider colorScheme={colorScheme}><SharedOverlays>
         <VersionsDialog
@@ -54,6 +54,7 @@ function fixture() {
             head: 20, saved: histories, issued: [{ issueId: 'issue-20', name: 'Issued drawing', modelRevision: 20, issuedAt: '2026-01-01T00:00:00Z' }],
           }), issuedError: null, savedListStale: stale }}
           cantEditReason="This reviewer can view the model only." onRetry={refresh} onSaveVersion={changed} onNewBranchFrom={changed}
+          reviewTarget={target}
           reviewChannelIsCurrent={(askedChannel, askedModel) => stillCurrent && askedChannel === channel && askedModel === currentModel}
         />
       </SharedOverlays></MutinyThemeProvider>
@@ -161,4 +162,21 @@ test('a late version answer cannot mark either reviewer after the person changes
   expect(screen.queryByText(/Reviewed through/)).toBeNull()
   rerender(scene())
   expect(screen.queryByText(/Reviewed through/)).toBeNull()
+})
+
+
+test('an admitted named copy keeps actioned separate and follows only an exact immutable checkpoint row', async () => {
+  const { scene, update } = fixture()
+  const branch = `${modelId}~named`
+  update(saved(5, branch), saved(10, branch))
+  const config = { accountMain: modelId, allowNamedCopies: true, currentModel: branch }
+  const { rerender } = render(scene({ ...config, target: { versionId: 'version-5', revision: 5 } }))
+  await waitFor(() => expect(document.activeElement).toHaveTextContent('Checkpoint 5'))
+  fireEvent.click(screen.getByRole('button', { name: 'Mark revision 10 actioned' }))
+  expect(await screen.findByText('Actioned through revision 10')).toBeVisible()
+  expect(screen.getByText('No saved version marked reviewed yet.')).toBeVisible()
+  rerender(scene({ ...config, target: { versionId: 'version-5', revision: 10 } }))
+  expect(screen.getByText('The exact version in this checkpoint is unavailable in this copy.')).toBeVisible()
+  rerender(scene({ ...config, stale: true, target: { versionId: 'version-5', revision: 10 } }))
+  expect(screen.queryByText('The exact version in this checkpoint is unavailable in this copy.')).toBeNull()
 })

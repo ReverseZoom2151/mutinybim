@@ -233,6 +233,17 @@ export function openSupabaseStore(options: SupabaseStoreOptions): WebStore {
       });
     },
 
+    async reviewCheckpoint({ personId, modelId, scopeId, kind }) {
+      const row = await selectOne("review_checkpoints", { select: "versionId:version_id,revision", user_id: eq(personId), model_id: eq(modelId), scope_id: eq(scopeId), kind: eq(kind) });
+      return isMainReviewMarker(row) ? { versionId: row.versionId, revision: row.revision } : null;
+    },
+    async setReviewCheckpoint({ personId, modelId, scopeId, kind }, marker) {
+      await request("/rest/v1/review_checkpoints?on_conflict=user_id,model_id,scope_id,kind", {
+        method: "POST", prefer: "resolution=merge-duplicates",
+        body: { user_id: personId, model_id: modelId, scope_id: scopeId, kind, version_id: marker.versionId, revision: marker.revision },
+      });
+    },
+
     async userByIdentity(provider, subject) {
       const row = await selectOne("identities", { select: "user_id", provider: eq(provider), subject: eq(subject) });
       if (!isRecord(row) || typeof row.user_id !== "string") return null;

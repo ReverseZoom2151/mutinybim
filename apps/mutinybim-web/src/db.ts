@@ -59,6 +59,14 @@ export function isMainReviewMarker(value: unknown): value is MainReviewMarker {
     typeof revision === "number" && Number.isSafeInteger(revision) && revision >= 0;
 }
 
+export type ReviewCheckpointKind = "reviewed" | "actioned";
+export interface ReviewCheckpointScope {
+  readonly personId: string;
+  readonly modelId: string;
+  readonly scopeId: string;
+  readonly kind: ReviewCheckpointKind;
+}
+
 export type ShareRole = "view" | "edit";
 export interface ModelCreation {
   readonly owner_id: string;
@@ -283,6 +291,16 @@ CREATE TABLE IF NOT EXISTS main_review_markers (
   PRIMARY KEY (user_id, model_id)
 );
 CREATE INDEX IF NOT EXISTS main_review_markers_model ON main_review_markers (model_id);
+CREATE TABLE IF NOT EXISTS review_checkpoints (
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  model_id TEXT NOT NULL REFERENCES models(id) ON DELETE CASCADE,
+  scope_id TEXT NOT NULL CHECK (length(scope_id) BETWEEN 1 AND 200),
+  kind TEXT NOT NULL CHECK (kind IN ('reviewed','actioned')),
+  version_id TEXT NOT NULL CHECK (length(version_id) BETWEEN 1 AND 160),
+  revision INTEGER NOT NULL CHECK (revision BETWEEN 0 AND 9007199254740991),
+  PRIMARY KEY (user_id, model_id, scope_id, kind)
+);
+CREATE INDEX IF NOT EXISTS review_checkpoints_model ON review_checkpoints(model_id);
 CREATE INDEX IF NOT EXISTS models_owner ON models(owner_id, updated_at);
 CREATE TABLE IF NOT EXISTS agent_keys (
   id TEXT PRIMARY KEY,
@@ -447,6 +465,8 @@ export interface WebStore {
   setColorScheme(id: string, scheme: ColorScheme): Promise<void>;
   mainReviewMarker(userId: string, modelId: string): Promise<MainReviewMarker | null>;
   setMainReviewMarker(userId: string, modelId: string, marker: MainReviewMarker): Promise<void>;
+  reviewCheckpoint(scope: ReviewCheckpointScope): Promise<MainReviewMarker | null>;
+  setReviewCheckpoint(scope: ReviewCheckpointScope, marker: MainReviewMarker): Promise<void>;
 
   userByIdentity(provider: string, subject: string): Promise<UserRow | null>;
   linkIdentity(provider: string, subject: string, userId: string): Promise<void>;
@@ -914,6 +934,17 @@ export function openDb(file: string): WebStore {
       db.prepare(`INSERT INTO main_review_markers (user_id, model_id, version_id, revision) VALUES (?, ?, ?, ?)
         ON CONFLICT (user_id, model_id) DO UPDATE SET version_id = excluded.version_id, revision = excluded.revision`)
         .run(userId, modelId, marker.versionId, marker.revision);
+    },
+
+    async reviewCheckpoint({ personId, modelId, scopeId, kind }) {
+      const marker = db.prepare("SELECT version_id AS versionId, revision FROM review_checkpoints WHERE user_id = ? AND model_id = ? AND scope_id = ? AND kind = ?")
+        .get(personId, modelId, scopeId, kind);
+      return isMainReviewMarker(marker) ? { versionId: marker.versionId, revision: marker.revision } : null;
+    },
+    async setReviewCheckpoint({ personId, modelId, scopeId, kind }, marker) {
+      db.prepare(`INSERT INTO review_checkpoints (user_id, model_id, scope_id, kind, version_id, revision) VALUES (?, ?, ?, ?, ?, ?)
+        ON CONFLICT (user_id, model_id, scope_id, kind) DO UPDATE SET version_id = excluded.version_id, revision = excluded.revision`)
+        .run(personId, modelId, scopeId, kind, marker.versionId, marker.revision);
     },
 
     async userByIdentity(provider, subject) {
