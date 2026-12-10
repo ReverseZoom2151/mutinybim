@@ -82,7 +82,7 @@ import { zoneCeilingAssembly, type ZoneCeilingAssemblyReport, type ZoneCeilingAs
 import { compareWallAlternatives, type WallAlternativesResult, type WallAlternativesSpec } from "./wall-alternatives";
 import { hasSliceFeature, onWorking, onWorkingIfAny, sliceOf } from "./working";
 import { readRoomAssembly, type RoomAssemblyReport, type RoomAssemblySpec } from "./room-assembly";
-export type { RoomAssemblyFinish, RoomAssemblyOrigin, RoomAssemblyReport, RoomAssemblySpec, RoomAssemblySurface, RoomAssemblyUnavailable, RoomAssemblyValue } from "./room-assembly";
+export type { RoomAssemblyFinish, RoomAssemblyFinishLayers, RoomAssemblyOrigin, RoomAssemblyReport, RoomAssemblySpec, RoomAssemblySurface, RoomAssemblyUnavailable, RoomAssemblyValue } from "./room-assembly";
 
 export type { WallAlternativeBase, WallAlternativeCheck, WallAlternativeDraft, WallAlternativeEvidence, WallAlternativeRow, WallAlternativesResult, WallAlternativesSpec } from "./wall-alternatives";
 

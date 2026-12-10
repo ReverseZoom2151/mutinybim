@@ -1492,7 +1492,7 @@ export default defineScript({
 
 ## building.roomAssemblyProvenance
 
-Read a native space's plan area, level datum and stated heights, plus elevations and authored material or layer-set references of named floor, ceiling and overhead slab records at one point inside it. Read the source and level IDs, and the type IDs for inherited values. Slabs are section context, not room ownership. Only a ceiling with this space as its stored host and covering the point is measured. Give `floorFinishId` to read a placed floor finish over the point, with its own material source. Each read record says if it is native or a copy from a linked model (link, element, version). Absent, unread and detached sources are distinct. No linked geometry, room-wide assembly, offset or sloped slab, and no finish inferred from a slab or ceiling.
+Read a native space's plan area, level datum and stated heights, plus elevations and authored material or layer-set references of named floor, ceiling and overhead slab records at one point inside it. Read the source and level IDs, and the type IDs for inherited values. Slabs are section context, not room ownership. Only a ceiling with this space as its stored host and covering the point is measured. Give `floorFinishId` to read a placed floor finish over the point, with its own material source. Optionally supply `finishLayerCatalogue` with a source and matching saved layer-set ID to read its ordered layers separately from the model evidence. Each read record says if it is native or a copy from a linked model (link, element, version). Absent, unread and detached sources are distinct. No linked geometry, room-wide assembly, offset or sloped slab, and no finish inferred from a slab or ceiling.
 
 ```ts
 roomAssemblyProvenance(ctx: ScriptContext, spec: RoomAssemblySpec): RoomAssemblyReport
@@ -1518,9 +1518,9 @@ export default defineScript({
     const structureSlabId = building.floor(ctx, { level: upper, points: outline, thickness: units.m(0.30) });
     const ceilingId = building.ceiling(ctx, { level: lower, space: spaceId, outline, height: units.m(2.7), material: "architecture.act_ceiling" });
     const floorFinishId = ctx.id("finish");
-    ctx.edit({ type: "create_element", elementId: floorFinishId, levelId: lower, kind: "component", category: "floor_finish", label: "Sheet vinyl", values: { "material.id": "architecture.sheet_vinyl" }, placement: { kind: "point", position: { x: 2500, y: 2000 } }, size: { widthMm: 5000, depthMm: 4000 } });
+    ctx.edit({ type: "create_element", elementId: floorFinishId, levelId: lower, kind: "component", category: "floor_finish", label: "Sheet vinyl", values: { "material.id": "architecture.sheet_vinyl", "material.layer_set": "sample:finish-a" }, placement: { kind: "point", position: { x: 2500, y: 2000 } }, size: { widthMm: 5000, depthMm: 4000 } });
     // The statement is 2.6 m above the level, the ceiling is drawn at 2.7 m, and the slab underside is at 3.0 m.
-    ctx.report("Room assembly at the probe", building.roomAssemblyProvenance(ctx, { spaceId, at: at(2, 2), floorSlabId, ceilingId, structureSlabId, floorFinishId }));
+    ctx.report("Room assembly at the probe", building.roomAssemblyProvenance(ctx, { spaceId, at: at(2, 2), floorSlabId, ceilingId, structureSlabId, floorFinishId, finishLayerCatalogue: { source: "Example finishes, revision 1", entry: { id: "sample:finish-a", layers: [{ materialId: "architecture.sheet_vinyl", thicknessMm: 3, function: "finish" }] } } }));
   },
 });
 ```

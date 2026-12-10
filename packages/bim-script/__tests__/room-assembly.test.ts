@@ -165,6 +165,30 @@ it("reads a named floor finish at the probe as its own record, apart from slab a
   expect(await run(model, { ...probe, floorFinishId: "floor" })).toMatchObject({ roomFinish: { status: "not_checked", sourceId: "floor" } });
 });
 
+it("expands a saved finish reference only against the matching supplied catalogue entry", async () => {
+  const spec = { ...probe, floorFinishId: "finish" };
+  const entry = { id: "firm:vinyl-on-screed", layers: [
+    { materialId: "architecture.sheet_vinyl", thicknessMm: 3, function: "finish" },
+    { materialId: "firm:screed-mix", thicknessMm: 25, function: "firm:levelling" },
+  ] };
+  const catalogue = { source: "Synthetic finishes catalogue, revision 2", entry };
+  expect(await run(model, { ...spec, finishLayerCatalogue: catalogue })).toMatchObject({ roomFinish: { layers: {
+    status: "matched_supplied_catalogue", layerSetId: entry.id, sourceId: "finish-type", catalogueSource: catalogue.source,
+    layers: [{ materialId: "architecture.sheet_vinyl", thickness: units.mm(3), function: "finish" },
+      { materialId: "firm:screed-mix", thickness: units.mm(25), function: "firm:levelling" }], unknownFunctions: ["firm:levelling"],
+  } } });
+  expect(await run(model, spec)).toMatchObject({ roomFinish: { layers: { status: "not_requested" } } });
+  for (const bad of [{ ...entry, id: "firm:older-unmatched" }, { ...entry, layers: [{ materialId: "finish", thicknessMm: -1 }] }]) {
+    const out = await run(model, { ...spec, finishLayerCatalogue: { ...catalogue, entry: bad } });
+    expect(out).toMatchObject({ roomFinish: { layers: { status: "not_checked" } } });
+    if (out.status !== "read_at_point" || out.roomFinish.status !== "placed_at_point") throw new Error("Expected a separate readable finish.");
+    expect(out.roomFinish.layers).not.toHaveProperty("layers");
+  }
+  expect(await run(model, { ...spec, finishLayerCatalogue: catalogue }, ["room", "lower", "finish"])).toMatchObject({
+    roomFinish: { layers: { status: "unread", sourceId: "finish-type" } },
+  });
+});
+
 it("keeps an unread or missing finish, and an unread finish type, apart from an absent finish", async () => {
   const ids = ["room", "lower", "floor", "floor-type", "ceiling", "structure", "upper"];
   expect(await run(model, { ...probe, floorFinishId: "finish" }, ids)).toMatchObject({ roomFinish: { status: "unread", sourceId: "finish" } });

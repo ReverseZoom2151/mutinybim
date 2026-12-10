@@ -235,6 +235,25 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
     expect(reviewed.model).toEqual(model);
   }, 120_000);
 
+  it("zone-ceiling-evidence: reads the Studio 104 finish without treating the slab or detached ceiling as its finish", async () => {
+    const { createShowcaseDemoModel } = await import("@permitzip/bim-first-party/seed");
+    const model = createShowcaseDemoModel("room-assembly-showcase");
+    expect(model.elements["sheet-a101"]).toMatchObject({ number: "A-101" });
+    const checked = await runScriptThroughCoreTools(model, KIT_EXAMPLE_SOURCES["zone-ceiling-evidence"]!, {
+      repoRoot: REPO_ROOT, apply: false, values: { showcase: true },
+    });
+    expect(checked.preview).toMatchObject({ status: "reported", report: [{ label: "Studio 104 finish at the probe", value: {
+      status: "read_at_point", spaceId: "sp-104",
+      floorSlab: { status: "measured", material: { value: "architecture.terrazzo" } },
+      ceiling: { status: "detached" }, roomFinish: { status: "placed_at_point", sourceId: "studio-finish-sample", origin: { kind: "native" },
+        layers: { status: "matched_supplied_catalogue", layerSetId: "showcase:studio-vinyl", layers: [
+          { thickness: { value: 0.003 } }, { thickness: { value: 0.025 } },
+        ] } },
+    } }] });
+    expect(checked.preview).not.toHaveProperty("apply_with");
+    expect(checked.model).toEqual(model);
+  }, 120_000);
+
   it("small-office: two floors of walls, doors, windows, rooms from the walls, and a plan sheet each", async () => {
     const { model: m, label } = await run("small-office");
     expect(ofKind(m, "level")).toHaveLength(2);

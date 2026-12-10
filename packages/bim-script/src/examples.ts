@@ -130,7 +130,7 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
     name: "zone-ceiling-evidence",
     title: "Zone ceilings",
-    builds: "Sets up a saved three-room zone with authored hosted ceilings in two rooms. A second read contrasts modeled ceiling heights, native type and material references, and the room with no host assignment.",
+    builds: "Sets up a saved three-room zone with authored hosted ceilings in two rooms. A second read contrasts modeled ceiling heights, native type and material references, and the room with no host assignment. An optional Showcase read compares Studio 104’s separately authored floor finish and supplied layer catalogue against the slab.",
     topics: ["zone", "ceiling", "room", "type", "assembly", "provenance"],
   },
   {

@@ -1028,7 +1028,7 @@ export default defineScript({
 
 ## Zone ceilings
 
-Sets up a saved three-room zone with authored hosted ceilings in two rooms. A second read contrasts modeled ceiling heights, native type and material references, and the room with no host assignment.
+Sets up a saved three-room zone with authored hosted ceilings in two rooms. A second read contrasts modeled ceiling heights, native type and material references, and the room with no host assignment. An optional Showcase read compares Studio 104�s separately authored floor finish and supplied layer catalogue against the slab.
 
 Run it: `npm run example -- zone-ceiling-evidence`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/zone-ceiling-evidence.ts`](../../packages/bim-script/examples/zone-ceiling-evidence.ts).
 
@@ -1041,9 +1041,23 @@ const rectangle = (x0: number, y0: number, x1: number, y1: number) => [at(x0, y0
 
 export default defineScript({
   kind: "layout",
-  reads: { levels: true, kinds: ["wall", "space", "ceiling", "zone", "element_type", "part_type", "organization"] },
-  parameters: { review: { type: "boolean", label: "Review the saved zone", default: false } },
-  run(ctx, { review }) {
+  reads: { levels: true, kinds: ["wall", "space", "ceiling", "zone", "element_type", "part_type", "organization", "slab", "component"] },
+  parameters: {
+    review: { type: "boolean", label: "Review the saved zone", default: false },
+    showcase: { type: "boolean", label: "Read the Studio 104 floor finish on Showcase A-101", default: false },
+  },
+  run(ctx, { review, showcase }) {
+    if (showcase) {
+      ctx.report("Studio 104 finish at the probe", building.roomAssemblyProvenance(ctx, {
+        spaceId: "sp-104", at: { x: units.ft(44), y: units.ft(12) }, floorSlabId: "slab-l1-main",
+        ceilingId: "clg-l1-studio", floorFinishId: "studio-finish-sample",
+        finishLayerCatalogue: { source: "Showcase sample finishes, revision 1", entry: { id: "showcase:studio-vinyl", layers: [
+          { materialId: "architecture.sheet_vinyl", thicknessMm: 3, function: "finish" },
+          { materialId: "showcase:levelling-screed", thicknessMm: 25, function: "substrate" },
+        ] } },
+      }));
+      return;
+    }
     if (review) {
       ctx.report("Zone ceiling evidence", building.zoneCeilingAssembly(ctx, { zoneId: "sample-ceiling-zone" }));
       return;

@@ -1,6 +1,6 @@
 import {
   MATERIAL_ID_KEY, MATERIAL_LAYER_SET_KEY, ceilingCovers, ceilingHeightAtPoint, ceilingRoleId, containsPoint,
-  outlineProblem, spaceAreaM2, surfaceFaceRow, type BimElement, type Ceiling, type Component, type ModelState, type Slab, type Vec2,
+  outlineProblem, readMaterialLayerSet, spaceAreaM2, surfaceFaceRow, type BimElement, type Ceiling, type Component, type ModelState, type Slab, type Vec2,
 } from "@permitzip/bim-kernel";
 import { measure, type Measure } from "@permitzip/bim-units";
 
@@ -12,6 +12,8 @@ export interface RoomAssemblySpec {
   readonly structureSlabId?: string;
   /** A placed floor finish component (category `floor_finish`) to read at the probe point. */
   readonly floorFinishId?: string;
+  /** Optional catalogue evidence supplied separately from the model. Its ID must match the saved reference. */
+  readonly finishLayerCatalogue?: { readonly source: string; readonly entry: unknown };
 }
 
 /** Whether a read record was authored here or copied from a linked model. A copy keeps its link and version. */
@@ -46,6 +48,15 @@ export type RoomAssemblySurface =
       readonly origin: RoomAssemblyOrigin;
     };
 
+export type RoomAssemblyFinishLayers = RoomAssemblyUnavailable | {
+  readonly status: "matched_supplied_catalogue";
+  readonly layerSetId: string;
+  readonly sourceId: string;
+  readonly catalogueSource: string;
+  readonly layers: ReadonlyArray<{ readonly materialId: string; readonly thickness: Measure; readonly function?: string }>;
+  readonly unknownFunctions: readonly string[];
+};
+
 /** A recorded floor finish placed over the probe point. Its material is the finish record's own or its type's. */
 export type RoomAssemblyFinish =
   | RoomAssemblyUnavailable
@@ -57,6 +68,7 @@ export type RoomAssemblyFinish =
       readonly typeName: string;
       readonly material: RoomAssemblyValue<string> | RoomAssemblyUnavailable;
       readonly layerSet: RoomAssemblyValue<string> | RoomAssemblyUnavailable;
+      readonly layers: RoomAssemblyFinishLayers;
       readonly origin: RoomAssemblyOrigin;
     };
 
@@ -122,7 +134,7 @@ function originOf(el: Slab | Ceiling | Component): RoomAssemblyOrigin {
   const stamp = el.provenance?.linkedCopy;
   if (stamp === undefined) return { kind: "native" };
   const text = (v: unknown): v is string => typeof v === "string" && v.length > 0;
-  return text(stamp.linkId) && text(stamp.globalId) && text(stamp.version)
+  return stamp != null && text(stamp.linkId) && text(stamp.globalId) && text(stamp.version) && text(stamp.fingerprint)
     ? { kind: "linked_copy", linkId: stamp.linkId, globalId: stamp.globalId, version: stamp.version }
     : { kind: "unreadable_link_stamp", reason: "This record says it was copied from a linked model, but its link, element or version is not readable." };
 }
@@ -138,7 +150,19 @@ function measured(elements: Elements, el: Slab | Ceiling, levelId: string, z: nu
   };
 }
 
-function finishAt(elements: Elements, id: string | undefined, levelId: string, point: Vec2, complete: boolean): RoomAssemblyFinish {
+function finishLayers(reference: RoomAssemblyValue<string> | RoomAssemblyUnavailable, catalogue: RoomAssemblySpec["finishLayerCatalogue"]): RoomAssemblyFinishLayers {
+  if (!catalogue) return unavailable("not_requested", "No layer catalogue evidence was supplied. The saved ID alone does not describe the layers.");
+  if (reference.status !== "read") return reference;
+  if (typeof catalogue.source !== "string" || !catalogue.source.trim()) return unavailable("not_checked", "The supplied layer entry needs a catalogue source.");
+  const parsed = readMaterialLayerSet(catalogue.entry);
+  if (!parsed.ok) return unavailable("not_checked", `The supplied layer entry cannot be read: ${parsed.reason}.`);
+  if (parsed.set.id !== reference.value) return unavailable("not_checked", "The supplied layer entry does not match the saved finish layer-set ID.", reference.sourceId);
+  return { status: "matched_supplied_catalogue", layerSetId: reference.value, sourceId: reference.sourceId, catalogueSource: catalogue.source,
+    layers: parsed.set.layers.map((layer) => ({ materialId: layer.materialId, thickness: mm(layer.thicknessMm),
+      ...(layer.function === undefined ? {} : { function: layer.function }) })), unknownFunctions: parsed.unknownFunctions };
+}
+
+function finishAt(elements: Elements, id: string | undefined, levelId: string, point: Vec2, complete: boolean, catalogue: RoomAssemblySpec["finishLayerCatalogue"]): RoomAssemblyFinish {
   if (!id) return unavailable("not_requested", "No floor finish ID was supplied. A slab or ceiling's material is not a room finish.");
   const el = elements[id];
   if (!el) return unseen(complete, id);
@@ -154,10 +178,11 @@ function finishAt(elements: Elements, id: string | undefined, levelId: string, p
   const dx = point.x - el.position.x, dy = point.y - el.position.y;
   const u = dx * Math.cos(turn) - dy * Math.sin(turn), v = dx * Math.sin(turn) + dy * Math.cos(turn);
   if (Math.abs(u) > w / 2 || Math.abs(v) > d / 2) return unavailable("not_checked", "This floor finish does not cover the probe point.", id);
+  const layerSet = authoredRef(elements, el, MATERIAL_LAYER_SET_KEY, complete);
   return {
     status: "placed_at_point", sourceId: el.id, levelId, category: "floor_finish", typeName: el.typeName,
     material: authoredRef(elements, el, MATERIAL_ID_KEY, complete),
-    layerSet: authoredRef(elements, el, MATERIAL_LAYER_SET_KEY, complete),
+    layerSet, layers: finishLayers(layerSet, catalogue),
     origin: originOf(el),
   };
 }
@@ -239,6 +264,6 @@ export function readRoomAssembly(elements: Elements, spec: RoomAssemblySpec, poi
     floorSlab: slabAt(elements, spec.floorSlabId, level.id, level.elevationMm, point, "floor", complete),
     ceiling: ceilingAt(elements, spec.ceilingId, space.id, level.id, level.elevationMm, point, complete),
     structureSlab: slabAt(elements, spec.structureSlabId, level.id, level.elevationMm, point, "structure", complete),
-    roomFinish: finishAt(elements, spec.floorFinishId, level.id, point, complete),
+    roomFinish: finishAt(elements, spec.floorFinishId, level.id, point, complete, spec.finishLayerCatalogue),
   };
 }

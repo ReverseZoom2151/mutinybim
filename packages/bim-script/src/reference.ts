@@ -1187,6 +1187,7 @@ export interface RoomAssemblySpec {
   readonly ceilingId?: string;
   readonly structureSlabId?: string;
   readonly floorFinishId?: string;
+  readonly finishLayerCatalogue?: { readonly source: string; readonly entry: unknown };
 }
 export type RoomAssemblyOrigin =
   | { readonly kind: "native" }
@@ -1211,6 +1212,14 @@ export type RoomAssemblySurface =
       readonly layerSet: RoomAssemblyValue<string> | RoomAssemblyUnavailable;
       readonly origin: RoomAssemblyOrigin;
     };
+export type RoomAssemblyFinishLayers = RoomAssemblyUnavailable | {
+  readonly status: "matched_supplied_catalogue";
+  readonly layerSetId: string;
+  readonly sourceId: string;
+  readonly catalogueSource: string;
+  readonly layers: ReadonlyArray<{ readonly materialId: string; readonly thickness: Measure; readonly function?: string }>;
+  readonly unknownFunctions: readonly string[];
+};
 export type RoomAssemblyFinish =
   | RoomAssemblyUnavailable
   | {
@@ -1221,6 +1230,7 @@ export type RoomAssemblyFinish =
       readonly typeName: string;
       readonly material: RoomAssemblyValue<string> | RoomAssemblyUnavailable;
       readonly layerSet: RoomAssemblyValue<string> | RoomAssemblyUnavailable;
+      readonly layers: RoomAssemblyFinishLayers;
       readonly origin: RoomAssemblyOrigin;
     };
 export type RoomAssemblyReport =
