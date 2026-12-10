@@ -52,7 +52,7 @@ function level(): ModelState {
 
 async function place(model: ModelState, input: AssetDesignBasis, extra: { previous?: AssetDesignBasis; locked?: string[] } = {}) {
   const script = defineScript({
-    kind: "layout", reads: { levels: true, kinds: ["grid", "part", "part_type"] }, parameters: {},
+    kind: "layout", reads: { levels: true, kinds: ["grid", "part", "part_type", "organization"] }, parameters: {},
     run(ctx) {
       ctx.report("placement", building.placeAssetBasis(ctx, input, { level: LEVEL, reviewedSha256: generateAssetBasis(input).sha256, ...extra }) as never);
     },
@@ -108,5 +108,32 @@ describe("regenerating part of a placed asset basis", () => {
     await expect(place(first.model, gridMoved, { previous: basis() })).rejects.toThrow(/datum line/);
     await expect(place(first.model, revised(), { previous: basis(), locked: ["annex"] })).rejects.toThrow(/Not found: annex/);
     await expect(place(level(), revised(), { previous: basis() })).rejects.toThrow(/not placed on this level/);
+  }, 120_000);
+
+  it("keeps a metadata-only basis revision out of the native edit list", async () => {
+    const prior = basis();
+    const { model } = await place(level(), prior);
+    const next = { ...prior, revision: "metadata-only", members: prior.members.map((member) => member.id === "edge"
+      ? { ...member, reference: { ...specified, basis: `sha256:${"d".repeat(64)}` } } : member) };
+    const result = await place(model, next, { previous: prior });
+    expect(result.batches).toEqual([]);
+    expect(result.report.regenerated).toEqual([]);
+    expect(result.report.retained).toContain("asset-candidate:frame-annex-member-edge");
+    expect(result.model).toBe(model);
+  }, 120_000);
+
+  it("refuses if the previous basis no longer matches the saved geometry", async () => {
+    const { model } = await place(level(), basis());
+    const changed = apply(model, { type: "move_elements", ids: ["asset-candidate:frame-annex-member-edge"], delta: { x: 25, y: 0 } });
+    await expect(place(changed, revised(), { previous: basis() })).rejects.toThrow(/no longer matches the previous basis/);
+  }, 120_000);
+
+  it("refuses a shared library type or a native lock on the changed member", async () => {
+    const { model } = await place(level(), basis());
+    const reused = apply(model, { type: "place_part", partId: "unrelated-repeat", typeId: "asset-candidate-type:frame-annex-member-edge",
+      levelId: LEVEL, position: { x: 20000, y: 22000 } });
+    await expect(place(reused, revised(), { previous: basis() })).rejects.toThrow(/shared by other instances/);
+    const locked = apply(model, { type: "set_element_locks", ids: ["asset-candidate:frame-annex-member-edge"], locked: true });
+    await expect(place(locked, revised(), { previous: basis() })).rejects.toThrow(/locked/i);
   }, 120_000);
 });
