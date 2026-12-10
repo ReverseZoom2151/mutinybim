@@ -69,6 +69,7 @@ describe("missing-items board: exact owners and separate counts (backlog G05)", 
     inventory: [
       ...incoming.inventory,
       { pin: unsignedPin, name: "Unsigned revision", project: "Synthetic project", group: "signed-original", codeHint: "A-02", opened: "complete" },
+      { pin: { ...original, id: "supplement-round-03", revision: "03" }, name: "Round 03", project: "Synthetic project", group: "supplement", opened: "not-read" },
     ],
     requirements: [
       { ...incoming.requirements[0]!, owner: "Synthetic designer" },
@@ -78,7 +79,7 @@ describe("missing-items board: exact owners and separate counts (backlog G05)", 
   } satisfies PortableDisciplineBriefInput["intake"];
 
   test("each slot names its declared owner, and an unowned slot says so instead of borrowing one", () => {
-    const board = projectIntakeBoard(issue);
+    const board = projectIntakeBoard(issue, "v2");
     expect(board.requirements.map((r) => [r.id, r.owner, r.status])).toEqual([
       ["plan", "Synthetic designer", "candidate"],
       ["section", "Synthetic supplier", "missing"],
@@ -87,22 +88,63 @@ describe("missing-items board: exact owners and separate counts (backlog G05)", 
   });
 
   test("signed with evidence, signed without, supplement, unknown and absent inputs are counted apart", () => {
-    const board = projectIntakeBoard(issue);
+    const board = projectIntakeBoard(issue, "v2");
     expect(board.schema).toBe("project-intake-board/v2");
     expect(board.counts).toEqual({
       documents: {
-        "signed-with-evidence": 1, "signed-without-evidence": 1, editable: 1, supplement: 1,
+        "signed-with-evidence": 1, "signed-without-evidence": 1, editable: 1, supplement: 2,
         template: 1, undefined: 1, "out-of-project": 1,
       },
       requirements: { confirmed: 0, candidate: 2, missing: 1, "stale-review": 0, "incomplete-read": 0, "signature-evidence-missing": 0 },
       requirementsWithoutOwner: 1,
+      supplementRevisions: [{ revision: "02", count: 1 }, { revision: "03", count: 1 }],
     });
   });
 
+  test("the default still reproduces the pinned v1 receipt without silently dropping owners", () => {
+    const old = projectIntakeBoard(incoming);
+    expect(old.schema).toBe("project-intake-board/v1");
+    expect(old.sha256).toBe("sha256:cec1a0838531eb0813485deee2ce8f2edbb1fd0e69ff33890e7eaed52b401074");
+    expect(old).toEqual(projectIntakeBoard(incoming, "v1"));
+    expect(() => projectIntakeBoard(issue)).toThrow("Choose v2 to include intake slot owners");
+    expect(projectIntakeBoard(incoming, "v2").sha256).not.toBe(old.sha256);
+  });
+
+  test("a declared owner affects the receipt, not the source review decision", () => {
+    const review = { requirementId: "plan", pin: original, reviewedBy: "Synthetic reviewer" };
+    const before = projectIntakeBoard({ ...issue, confirmations: [review] }, "v2");
+    const { owner: _owner, ...unassigned } = issue.requirements[0]!;
+    const after = projectIntakeBoard({ ...issue, confirmations: [review],
+      requirements: [unassigned, ...issue.requirements.slice(1)],
+    }, "v2");
+    expect(after.sha256).not.toBe(before.sha256);
+    expect(after.requirements[0]).toMatchObject({ status: "confirmed", owner: null, confirmed: review });
+    expect(after.counts.requirements).toEqual(before.counts.requirements);
+    expect(after.counts.requirementsWithoutOwner).toBe(before.counts.requirementsWithoutOwner + 1);
+  });
+
+  test("a changed source pin is stale and an exact incomplete read still is not confirmed", () => {
+    const review = { requirementId: "plan", pin: original, reviewedBy: "Synthetic reviewer" };
+    const exact = projectIntakeBoard({ ...issue, confirmations: [review] }, "v2");
+    expect(exact.basis).toBe("supplied-metadata");
+    expect(exact.requirements[0]).toMatchObject({ status: "confirmed", owner: "Synthetic designer", confirmed: review, reviewClaim: review });
+
+    const truncated = projectIntakeBoard({ ...issue, confirmations: [review], inventory: [
+      { ...issue.inventory[0], opened: "truncated" }, ...issue.inventory.slice(1),
+    ] }, "v2");
+    expect(truncated.requirements[0]).toMatchObject({ status: "incomplete-read", owner: "Synthetic designer", confirmed: null, reviewClaim: review });
+    expect(truncated.counts.requirements).toMatchObject({ "incomplete-read": 1, confirmed: 0 });
+    const stale = projectIntakeBoard({ ...issue, confirmations: [review], inventory: [
+      { ...issue.inventory[0], pin: { ...original, sha256: "sha256:" + "d".repeat(64) } }, ...issue.inventory.slice(1),
+    ] }, "v2");
+    expect(stale.requirements[0]).toMatchObject({ status: "stale-review", confirmed: null, reviewClaim: null });
+    expect(stale.sha256).not.toBe(exact.sha256);
+  });
+
   test("a confirmed unsigned original stays apart from a signed one, and the receipt covers the counts", () => {
-    const before = projectIntakeBoard(issue);
-    const after = projectIntakeBoard({ ...issue, confirmations: [{ requirementId: "elevation", pin: unsignedPin, reviewedBy: "Synthetic reviewer" }] });
-    expect(after.requirements[2]).toMatchObject({ status: "signature-evidence-missing", owner: null });
+    const before = projectIntakeBoard(issue, "v2");
+    const after = projectIntakeBoard({ ...issue, confirmations: [{ requirementId: "elevation", pin: unsignedPin, reviewedBy: "Synthetic reviewer" }] }, "v2");
+    expect(after.requirements[2]).toMatchObject({ status: "signature-evidence-missing", owner: null, confirmed: null, reviewClaim: { pin: unsignedPin } });
     expect(after.counts.requirements).toMatchObject({ candidate: 1, "signature-evidence-missing": 1, confirmed: 0 });
     expect(after.counts.documents["signed-with-evidence"]).toBe(1);
     expect(after.sha256).not.toBe(before.sha256);

@@ -47,7 +47,7 @@ type RequirementCount = typeof REQUIREMENT_COUNTS[number];
  * counted as received, and a slot with no owner is counted apart from its status.
  */
 function intakeCounts(
-  documents: readonly { readonly category: z.output<typeof documentKind> | "out-of-project"; readonly signature: "evidence-supplied" | "not-established" }[],
+  documents: readonly { readonly category: z.output<typeof documentKind> | "out-of-project"; readonly signature: "evidence-supplied" | "not-established"; readonly revision?: string }[],
   requirements: readonly { readonly status: RequirementCount; readonly owner: string | null }[],
 ) {
   const docs = Object.fromEntries(DOCUMENT_COUNTS.map((k) => [k, 0])) as Record<DocumentCount, number>;
@@ -55,13 +55,21 @@ function intakeCounts(
     const key: DocumentCount = d.category === "signed-original" ? d.signature === "evidence-supplied" ? "signed-with-evidence" : "signed-without-evidence" : d.category;
     docs[key] += 1;
   }
+  const revisions = new Map<string, number>();
+  for (const document of documents) {
+    if (document.category !== "supplement" || document.revision === undefined) continue;
+    revisions.set(document.revision, (revisions.get(document.revision) ?? 0) + 1);
+  }
   const slots = Object.fromEntries(REQUIREMENT_COUNTS.map((k) => [k, 0])) as Record<RequirementCount, number>;
   for (const r of requirements) slots[r.status] += 1;
-  return { documents: docs, requirements: slots, requirementsWithoutOwner: requirements.filter((r) => r.owner === null).length };
+  return {
+    documents: docs, requirements: slots, requirementsWithoutOwner: requirements.filter((r) => r.owner === null).length,
+    supplementRevisions: [...revisions.keys()].sort().map((revision) => ({ revision, count: revisions.get(revision)! })),
+  };
 }
 
-/** Inventory and candidate matching only. Confirmations are supplied review claims, not signatures. */
-export function projectIntakeBoard(input: unknown) {
+/** Match the supplied metadata without reading a source or checking its signature or anyone's authority. */
+function intakeRows(input: unknown) {
   const supplied = intake.parse(input);
   const files = byId(supplied.inventory, (item) => item.pin.id, "document");
   const needs = byId(supplied.requirements, (row) => row.id, "requirement");
@@ -87,10 +95,43 @@ export function projectIntakeBoard(input: unknown) {
       ? selected.opened !== "complete" ? "incomplete-read" as const
         : selected.group === "signed-original" && !selected.signatureEvidence ? "signature-evidence-missing" as const : "confirmed" as const
       : review ? "stale-review" as const : candidates.length ? "candidate" as const : "missing" as const;
-    return { ...slot, owner: slot.owner ?? null, status, candidates, confirmed: accepted ? review : null };
+    return { ...slot, status, candidates, confirmed: accepted ? review : null };
   });
-  const body = { schema: "project-intake-board/v2" as const, project: supplied.project, documents, requirements, counts: intakeCounts(documents, requirements) };
+  return { project: supplied.project, documents, requirements };
+}
+
+function boardV1(input: unknown) {
+  const { project, documents, requirements } = intakeRows(input);
+  if (requirements.some((slot) => slot.owner !== undefined)) {
+    throw new Error("Choose v2 to include intake slot owners in the receipt.");
+  }
+  const body = { schema: "project-intake-board/v1" as const, project, documents, requirements };
   return { ...body, sha256: payloadDigest(canonicalBytes(body)) };
+}
+
+function boardV2(input: unknown) {
+  const rows = intakeRows(input);
+  const requirements = rows.requirements.map(({ confirmed: reviewClaim, ...slot }) => ({
+    ...slot, owner: slot.owner ?? null, reviewClaim,
+    confirmed: slot.status === "confirmed" ? reviewClaim : null,
+  }));
+  const body = {
+    schema: "project-intake-board/v2" as const, basis: "supplied-metadata" as const,
+    project: rows.project, documents: rows.documents, requirements, counts: intakeCounts(rows.documents, requirements),
+  };
+  return { ...body, sha256: payloadDigest(canonicalBytes(body)) };
+}
+
+export type ProjectIntakeBoardV1 = ReturnType<typeof boardV1>;
+export type ProjectIntakeBoardV2 = ReturnType<typeof boardV2>;
+
+/** The default can reproduce a v1 receipt. Opt into the owner/count version explicitly. */
+export function projectIntakeBoard(input: unknown, version?: "v1"): ProjectIntakeBoardV1;
+export function projectIntakeBoard(input: unknown, version: "v2"): ProjectIntakeBoardV2;
+export function projectIntakeBoard(input: unknown, version: "v1" | "v2" = "v1"): ProjectIntakeBoardV1 | ProjectIntakeBoardV2 {
+  if (version === "v2") return boardV2(input);
+  if (version === "v1") return boardV1(input);
+  throw new Error("Choose project intake receipt version v1 or v2.");
 }
 
 const fact = z.object({
@@ -108,7 +149,7 @@ export type PortableDisciplineBriefInput = z.input<typeof brief>;
 /** Build the receiving discipline's brief using exact confirmed facts, not private or unread material. */
 export function prepareDisciplineBrief(input: unknown) {
   const payload = brief.parse(input);
-  const board = projectIntakeBoard(payload.intake);
+  const board = intakeRows(payload.intake);
   byId(payload.facts, (f) => f.id, "fact");
   byId(payload.decisions, (d) => d.id, "decision");
   const requirements = board.requirements.filter((r) => r.discipline === payload.discipline);

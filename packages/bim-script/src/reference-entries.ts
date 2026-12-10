@@ -2154,8 +2154,8 @@ export default defineScript({
   },
   {
     name: "documents.projectIntakeBoard",
-    summary: "Classify explicitly supplied project document metadata. Named matches are suggestions only. A requirement needs current reviewed evidence and a complete read to be confirmed. Give a requirement an `owner` to name who must supply it; `owner: null` means none is assigned. `counts` tallies signed originals with and without signature evidence, supplements, unknown and out-of-project files, each requirement status, and slots without an owner, all separately.",
-    signature: "projectIntakeBoard(input: unknown): { readonly sha256: string; readonly project: string; readonly documents: readonly object[]; readonly requirements: readonly { readonly id: string; readonly status: string; readonly owner: string | null }[]; readonly counts: { readonly documents: Readonly<Record<string, number>>; readonly requirements: Readonly<Record<string, number>>; readonly requirementsWithoutOwner: number } }",
+    summary: "Review supplied document metadata by exact project, requirement and revision pin. The default v1 can reproduce older receipts. Pick v2 to include declared owners, separate counts for received metadata and unresolved slots, and supplement revision totals. An exact review claim does not make an incomplete read or missing signature evidence a confirmed input. The digest covers this board only; it does not verify signatures, read files or grant authorization.",
+    signature: "projectIntakeBoard(input: unknown, version?: 'v1'): ProjectIntakeBoardV1;\n  projectIntakeBoard(input: unknown, version: 'v2'): ProjectIntakeBoardV2",
     example: KIT_EXAMPLE_SOURCES["discipline-brief"]!,
     topics: ["intake board", "evidence", "document classification", "missing inputs", "missing items", "owner", "unsigned"],
   },

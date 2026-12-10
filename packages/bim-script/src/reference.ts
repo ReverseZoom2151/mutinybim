@@ -3215,6 +3215,24 @@ export interface DecisionTemplateItem {
   readonly publicNote?: string; readonly firmPrivateNote?: string; readonly confidence: "high" | "medium" | "low";
   readonly edition?: string; readonly codeCitations?: readonly string[]; readonly tags?: readonly string[];
 }
+export interface IntakeRequirementReceipt {
+  readonly id: string; readonly label: string; readonly discipline: string; readonly status: string;
+  readonly candidates: readonly { readonly id: string; readonly revision: string; readonly sha256: string }[];
+  readonly confirmed: { readonly requirementId: string; readonly reviewedBy: string; readonly pin: { readonly id: string; readonly revision: string; readonly sha256: string } } | null;
+}
+export interface ProjectIntakeBoardV1 {
+  readonly schema: "project-intake-board/v1"; readonly sha256: string; readonly project: string;
+  readonly documents: readonly object[]; readonly requirements: readonly IntakeRequirementReceipt[];
+}
+export interface ProjectIntakeBoardV2 {
+  readonly schema: "project-intake-board/v2"; readonly basis: "supplied-metadata"; readonly sha256: string; readonly project: string;
+  readonly documents: readonly object[];
+  readonly requirements: readonly (IntakeRequirementReceipt & { readonly owner: string | null; readonly reviewClaim: IntakeRequirementReceipt["confirmed"] })[];
+  readonly counts: {
+    readonly documents: Readonly<Record<string, number>>; readonly requirements: Readonly<Record<string, number>>;
+    readonly requirementsWithoutOwner: number; readonly supplementRevisions: readonly { readonly revision: string; readonly count: number }[];
+  };
+}
 export interface CodeReferenceSummary {
   readonly id: string; readonly provider: string; readonly ruleId: string; readonly title: string;
   readonly summary: string; readonly discipline: string; readonly citation: string; readonly verification: string;
