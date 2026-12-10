@@ -152,6 +152,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["office", "walls", "rooms", "doors", "windows", "levels", "sheets", "floor plan", "architecture"],
   },
   {
+    name: "space-adjacency",
+    title: "Native room adjacency review",
+    builds: "Shows a required connection through a modeled door, a shared wall without passage, and a separated pair. Also reads existing A-101 rooms without editing the model.",
+    topics: ["space program", "adjacency", "shared wall", "door", "plan review"],
+  },
+  {
     name: "door-schedule-handing",
     title: "Door schedule handing",
     builds: "A synthetic door and editable Architecture handing field on A-103. Reads the field before and after a door hinge edit, or verifies D102 on the Showcase Door Schedule.",

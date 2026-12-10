@@ -1326,6 +1326,13 @@ export default defineScript({
     topics: ["space", "boundaries", "3d surfaces", "envelope", "wwr", "window to wall ratio", "watertight", "convexity", "shading", "energyplus", "thermal"],
   },
   {
+    name: "building.spaceAdjacency",
+    summary: "Read only. For 1 to 64 named pairs of spaces, reports whether they share a wall or a room separator and which doors or open openings cross it (windows do not count). A shared wall alone is not a connection. Each pair is checked as required, preferred or prohibited; a pair that fails names its blocker. Read levels and all native space, wall, opening, separator, ceiling, slab and roof records, or set reads.all. Modeled connection is not an egress or passability finding.",
+    signature: "spaceAdjacency(ctx: ScriptContext, pairs: readonly SpaceAdjacencyPair[]): SpaceAdjacencyReport",
+    example: KIT_EXAMPLE_SOURCES["space-adjacency"] ?? "",
+    topics: ["adjacency", "space adjacency", "room relationships", "access", "door between rooms", "shared wall", "required", "preferred", "prohibited", "program"],
+  },
+  {
     name: "building.envelopeAudit",
     summary: "Audits all extracted 3D space boundaries for EnergyPlus/thermal readiness: flags non-convex spaces (reflex corners), unclosed spaces, ambiguous default heights, legacy text thermal values (U-values/SHGC), out-of-bounds or overlapping hosted openings, and overall WWR.",
     signature: "envelopeAudit(ctx: ScriptContext): EnvelopeAuditReport",

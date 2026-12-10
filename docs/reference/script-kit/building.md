@@ -45,6 +45,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.siteLocation`](#buildingsitelocation): Reads the model's site geographic location, climate/weather reference, design-day conditions, true north angle, and derived ISA barometric pressure.
 - [`building.setSiteLocation`](#buildingsetsitelocation): Sets or updates geographic location (WGS84 lat/lon/elevation/timeZone), pinned climate/weather ref, and summer/winter design-day conditions on the model's site (`set_site_location`).
 - [`building.spaceBoundaries`](#buildingspaceboundaries): Extracts deterministic 3D analytical space boundaries (walls, floors, roofs/ceilings, hosted window/door sub-surfaces, outward normals, net/gross areas, WWR, watertight closure, reflex corners, and shading overhangs) for one space or the whole model.
+- [`building.spaceAdjacency`](#buildingspaceadjacency): Read only.
 - [`building.envelopeAudit`](#buildingenvelopeaudit): Audits all extracted 3D space boundaries for EnergyPlus/thermal readiness: flags non-convex spaces (reflex corners), unclosed spaces, ambiguous default heights, legacy text thermal values (U-values/SHGC), out-of-bounds or overlapping hosted openings, and overall WWR.
 - [`building.setSiteCrs`](#buildingsetsitecrs): Sets projected CRS (`crsCode`, `crsLabel`), horizontal/vertical datum (`NAD83`/`NAVD88`), linear unit (`m`/`ft`/`ftUS`), combined grid-to-ground scale factor, and survey benchmarks on the project site.
 - [`building.siteCrs`](#buildingsitecrs): Reads the project site's projected CRS, horizontal/vertical datum, grid scale factor, and benchmarks (`null` when unset).
@@ -1130,6 +1131,61 @@ export default defineScript({
   run(ctx) {
     const bounds = building.spaceBoundaries(ctx);
     ctx.report("Envelope totals", bounds.totals);
+  },
+});
+```
+
+</details>
+
+## building.spaceAdjacency
+
+Read only. For 1 to 64 named pairs of spaces, reports whether they share a wall or a room separator and which doors or open openings cross it (windows do not count). A shared wall alone is not a connection. Each pair is checked as required, preferred or prohibited; a pair that fails names its blocker. Read levels and all native space, wall, opening, separator, ceiling, slab and roof records, or set reads.all. Modeled connection is not an egress or passability finding.
+
+```ts
+spaceAdjacency(ctx: ScriptContext, pairs: readonly SpaceAdjacencyPair[]): SpaceAdjacencyReport
+```
+
+Topics: adjacency, space adjacency, room relationships, access, door between rooms, shared wall, required, preferred, prohibited, program
+
+<details><summary>Example script</summary>
+
+```ts
+/** Compare shared walls and direct modeled connections for a small room program.
+ * Run with npm run example -- space-adjacency, or choose Showcase to check the
+ * saved Level 1 rooms in A-101 without making any edits.
+ */
+import { building, defineScript, documents, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["space", "wall", "opening", "space_separator", "ceiling", "slab", "roof", "sheet", "view"] },
+  parameters: { showcase: { type: "boolean", label: "Review existing Showcase A-101 rooms", default: false } },
+  run(ctx, { showcase }) {
+    if (showcase) {
+      ctx.report("Sheet", ctx.model.ofKind("sheet").find((sheet) => sheet.number === "A-101")?.number ?? "No A-101 on this model");
+      ctx.report("Space adjacency", building.spaceAdjacency(ctx, [
+        { a: "sp-101", b: "sp-103", relation: "required" },
+        { a: "sp-101", b: "sp-102", relation: "required" },
+        { a: "sp-101", b: "sp-105", relation: "prohibited" },
+      ]));
+      return;
+    }
+    const level = building.level(ctx, { name: "Adjacency work sample", elevation: units.m(0) });
+    const p = (x: number, y: number) => ({ x: units.mm(x), y: units.mm(y) });
+    building.walls(ctx, { level, height: units.mm(3000), thickness: units.mm(200), closed: true, points: [p(0, 0), p(9000, 0), p(9000, 4000), p(0, 4000)] });
+    const ab = building.walls(ctx, { level, height: units.mm(3000), thickness: units.mm(100), points: [p(3000, 0), p(3000, 4000)] });
+    building.walls(ctx, { level, height: units.mm(3000), thickness: units.mm(100), points: [p(6000, 0), p(6000, 4000)] });
+    const a = building.spaceInWalls(ctx, { level, inside: p(1500, 2000), number: "1", name: "Reception" });
+    const b = building.spaceInWalls(ctx, { level, inside: p(4500, 2000), number: "2", name: "Office" });
+    const c = building.spaceInWalls(ctx, { level, inside: p(7500, 2000), number: "3", name: "Store" });
+    building.door(ctx, { wall: ab.element(1), along: units.mm(2000), width: units.mm(900), height: units.mm(2100) });
+    const plan = documents.planView(ctx, { name: "Adjacency plan", level, scale: 50 });
+    const sheet = documents.sheet(ctx, { number: "A-905", name: "Space Adjacency Work Sample" });
+    documents.place(ctx, sheet, plan, { x: units.mm(225), y: units.mm(150) });
+    ctx.label("Build and review three synthetic rooms on A-905");
+    ctx.report("Space adjacency", building.spaceAdjacency(ctx, [
+      { a, b, relation: "required" }, { a: b, b: c, relation: "required" }, { a, b: c, relation: "prohibited" },
+    ]));
   },
 });
 ```

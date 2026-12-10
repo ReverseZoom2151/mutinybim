@@ -1153,6 +1153,24 @@ export interface DeliverableMatrix {
   readonly outstanding: readonly DeliverableScope[]; readonly approvalsChecked: boolean;
 }
 export interface PlanPoint { readonly x: Measure; readonly y: Measure }
+/** One named pair of spaces and how they should relate. */
+export interface SpaceAdjacencyPair { readonly a: string; readonly b: string; readonly relation: "required" | "preferred" | "prohibited" }
+export interface SpaceAdjacencyAccess { readonly elementId: string; readonly openingType: string; readonly width: Measure }
+export interface SpaceAdjacencyResult {
+  readonly a: string; readonly b: string; readonly relation: "required" | "preferred" | "prohibited";
+  /** What lies between them on plan: nothing, a wall, or a room separator line (open, no wall). */
+  readonly boundary: "none" | "wall" | "separator";
+  readonly wallIds: readonly string[]; readonly sharedWallArea: Measure;
+  /** Doors and open openings in a shared wall. Windows do not count. */
+  readonly access: readonly SpaceAdjacencyAccess[];
+  /** A person can pass: a door or opening crosses the boundary, or it is a room separator. */
+  readonly connected: boolean;
+  readonly outcome: "met" | "not_met" | "violated";
+  readonly blocker?: string;
+}
+export type SpaceAdjacencyReport =
+  | { readonly status: "not_checked"; readonly reason: string; readonly missing: readonly string[] }
+  | { readonly status: "checked"; readonly pairs: readonly SpaceAdjacencyResult[]; readonly requiredNotMet: number; readonly preferredNotMet: number; readonly prohibitedViolated: number };
 export interface FloorRoomCoverageExclusion { readonly roomId: string; readonly code: "missing" | "unsupported" | "open" | "other_level" | "outside"; readonly reason: string }
 export interface FloorRoomCoverageRegion { readonly min: PlanPoint; readonly max: PlanPoint; readonly area: Measure; readonly roomIds: readonly string[] }
 export interface FloorRoomCoverageAreas { readonly area: Measure; readonly regionCount: number; readonly regions: readonly FloorRoomCoverageRegion[] }
