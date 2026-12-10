@@ -26,3 +26,6 @@ export const THERMAL_MANIFEST: PackManifest = {
 export const THERMAL_PACK: Pack = definePack(THERMAL_MANIFEST, [
   contribute(EXPORT_TARGET_POINT, [THERMAL_EPJSON_EXPORT_TARGET]),
 ]);
+
+/** Optional host entry point. The writer is available only on a model that pins this add-on. */
+export const addOnPack = THERMAL_PACK;

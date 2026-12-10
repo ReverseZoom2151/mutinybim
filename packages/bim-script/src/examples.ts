@@ -212,6 +212,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["plumbing", "dwv", "sanitary", "grease waste", "grease interceptor", "indirect waste", "cleanouts", "stack", "under-slab", "riser"],
   },
   {
+    name: "energyplus-schedule-export",
+    title: "Export saved EnergyPlus schedules and their receipt",
+    builds: "For a saved model that pins Thermal & Energy, downloads epJSON without model edits. Read the file receipt's warnings for default setpoints, unusable inputs, and built-in time profiles. Does not run EnergyPlus.",
+    topics: ["energyplus", "epjson", "export", "schedule", "heating", "cooling"],
+  },
+  {
     name: "export-3d-object",
     title: "Export 3D",
     builds: "Air handler in a room with fine GLB/OBJ exports (isolated unit + room).",

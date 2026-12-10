@@ -3155,6 +3155,28 @@ export default defineScript({
 });
 ```
 
+## Export saved EnergyPlus schedules and their receipt
+
+For a saved model that pins Thermal & Energy, downloads epJSON without model edits. Read the file receipt's warnings for default setpoints, unusable inputs, and built-in time profiles. Does not run EnergyPlus.
+
+Run it: `npm run example -- energyplus-schedule-export`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/energyplus-schedule-export.ts`](../../packages/bim-script/examples/energyplus-schedule-export.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+import { defineScript, documents } from "@permitzip/bim-script";
+
+/** Run on a saved model that pins Thermal & Energy. Read schedule warnings in the export receipt. */
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    documents.exportModel(ctx, { format: "thermal.epjson", fileName: "energyplus-schedules.epjson",
+      label: "EnergyPlus epJSON with schedule basis warnings" });
+  },
+});
+```
+
 ## Export 3D
 
 Air handler in a room with fine GLB/OBJ exports (isolated unit + room).
