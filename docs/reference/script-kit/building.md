@@ -145,13 +145,13 @@ export default defineScript({
 
 ## building.floorRoomCoverage
 
-Read-only plan evidence for one flat, axis-aligned rectangular slab without holes and 1 to 64 explicitly named rooms or spaces. Set reads.levels to true and add the slab and room IDs to reads.ids, or create the slab and rooms in the script. Only the supplied rooms count. Reports unclaimed and overlapping area inside the slab and up to 64 rectangles per result, without judging whether overlaps are intentional. Any unread, unsupported or open room leaves coverage not checked. For large reads, report the area totals separately from the sample rectangles.
+Read-only plan evidence for one flat, axis-aligned rectangular slab without holes and 1 to 64 explicitly named rooms or spaces. Set reads.levels to true and add the slab and room IDs to reads.ids, or create the slab and rooms in the script. Only the supplied rooms count. Reports unclaimed and overlapping area inside the slab and up to 64 rectangles per result, without judging whether overlaps are intentional. Any unread, unsupported or open room leaves coverage not checked. For large reads, report the area totals separately from the sample rectangles. Optional `budget` sets the slab against target areas per room and a reserve: it reports what is left for circulation and anything unprogrammed, and says whether the programme is within the floor, over-allocated, or underdetermined (a room without a target, or a target without a checked room).
 
 ```ts
-floorRoomCoverage(ctx: ScriptContext, slabId: string, roomIds: readonly string[]): FloorRoomCoverage
+floorRoomCoverage(ctx: ScriptContext, slabId: string, roomIds: readonly string[], budget?: FloorAreaBudgetInput): FloorRoomCoverage
 ```
 
-Topics: room coverage, unclaimed slab area, room overlap, plan check, space coverage
+Topics: room coverage, unclaimed slab area, room overlap, plan check, space coverage, space budget, room program, target area, reserve, circulation
 
 <details><summary>Example script</summary>
 
@@ -170,6 +170,9 @@ export default defineScript({
     const coverage = building.floorRoomCoverage(ctx, floor, [a, b]);
     // The sample has 4 m² unclaimed and 4 m² claimed by both rooms.
     ctx.report("Floor coverage for the supplied rooms", coverage);
+    // Set the 20 m² slab against a programme: 11 + 4 m² of rooms and 2 m² held in reserve leave 3 m² unprogrammed.
+    const budget = building.floorRoomCoverage(ctx, floor, [a, b], { targets: [{ roomId: a, area: units.of("area", 11, "m2") }, { roomId: b, area: units.of("area", 4, "m2") }], reserve: units.of("area", 2, "m2") });
+    if (budget.status === "checked") ctx.report("Programme budget", budget.budget);
   },
 });
 ```

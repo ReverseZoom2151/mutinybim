@@ -1158,7 +1158,15 @@ export interface FloorRoomCoverageRegion { readonly min: PlanPoint; readonly max
 export interface FloorRoomCoverageAreas { readonly area: Measure; readonly regionCount: number; readonly regions: readonly FloorRoomCoverageRegion[] }
 export type FloorRoomCoverage =
   | { readonly status: "not_checked"; readonly slabId: string; readonly reason: string; readonly excluded: readonly FloorRoomCoverageExclusion[] }
-  | { readonly status: "checked"; readonly scope: "supplied_rooms_only"; readonly slabId: string; readonly levelId: string; readonly checkedRoomIds: readonly string[]; readonly excluded: readonly FloorRoomCoverageExclusion[]; readonly floorArea: Measure; readonly coveredArea: Measure; readonly unclaimed: FloorRoomCoverageAreas; readonly overlap: FloorRoomCoverageAreas };
+  | { readonly status: "checked"; readonly scope: "supplied_rooms_only"; readonly slabId: string; readonly levelId: string; readonly checkedRoomIds: readonly string[]; readonly excluded: readonly FloorRoomCoverageExclusion[]; readonly floorArea: Measure; readonly coveredArea: Measure; readonly unclaimed: FloorRoomCoverageAreas; readonly overlap: FloorRoomCoverageAreas; readonly budget?: FloorAreaBudget };
+export interface FloorAreaBudgetInput { readonly targets: readonly { readonly roomId: string; readonly area: Measure }[]; readonly reserve?: Measure }
+export interface FloorAreaBudgetRoom { readonly roomId: string; readonly target?: Measure; readonly modelled?: Measure; readonly difference?: Measure }
+export interface FloorAreaBudget {
+  readonly status: "within" | "over_allocated" | "underdetermined";
+  readonly floorArea: Measure; readonly targetArea: Measure; readonly reserve: Measure; readonly unprogrammedArea: Measure;
+  readonly modelledRoomArea: Measure; readonly unclaimedArea: Measure; readonly rooms: readonly FloorAreaBudgetRoom[];
+  readonly roomsWithoutTarget: readonly string[]; readonly targetsWithoutRoom: readonly string[]; readonly reasons: readonly string[];
+}
 export interface WallAlternativeBase { readonly modelId: string; readonly revision: number }
 export interface WallAlternativeDraft { readonly label: string; readonly base: WallAlternativeBase; readonly command: unknown }
 export interface WallAlternativesSpec { readonly wallIds: readonly string[]; readonly alternatives: readonly [WallAlternativeDraft, WallAlternativeDraft] }
