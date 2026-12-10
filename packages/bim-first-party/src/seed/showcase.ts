@@ -141,6 +141,7 @@ import { SHOWCASE_SHEET_MARKUPS } from "./showcase-markups";
 import { appendShowcaseDetails } from "./showcase-details";
 import { showcaseTechnicalRoomPlate } from "./showcase-technical-room";
 import { showcaseInverseTrigAngleSheet } from "./showcase-inverse-trig";
+import { showcaseFloorAreaBudgetSheet } from "./showcase-floor-area-budget";
 
 /**
  * MutinyBIM flagship default showcase model:
@@ -6108,6 +6109,7 @@ function buildShowcase(modelId: string): ModelState {
   ]);
 
   m = runCmds(m, showcaseInverseTrigAngleSheet());
+  m = runCmds(m, showcaseFloorAreaBudgetSheet());
   const foldingDoor = exampleFoldingLeaves();
   m = runCmds(m, [{ type: "place_part", partId: "showcase-folding-door", typeId: "showcase-folding-door-type", levelId: "L1",
     position: pt(W_ALL + 4 * FT, D_ALL / 2), mark: "FD-1", discipline: "architecture",
