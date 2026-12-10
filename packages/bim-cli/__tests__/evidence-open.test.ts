@@ -1,12 +1,15 @@
 /** @jest-environment node */
 // Backlog G19: from a saved figure, open the exact page or cell behind it, and only from the pinned bytes.
+// The listing and the digest check are the kit's (packages/bim-script/__tests__/record-evidence.test.ts);
+// these tests cover this host's real PDF and XLSX readers and the command itself.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { DEFAULT_SETTINGS, asRevision, executeCommand, withUpgradePolicy, type Command, type DocumentEvidenceAnchor, type ModelState } from "@permitzip/bim-kernel";
-import { openRecordEvidence } from "../src/evidence-open";
+import { openRecordEvidence } from "@permitzip/bim-script";
+import { CLI_EVIDENCE_READERS } from "../src/evidence-open";
 import { modelFileText } from "../src/model-file";
 import { staticWorkbook } from "../src/workbook";
 
@@ -38,7 +41,7 @@ function savedModel(): ModelState {
 
 describe("mutiny evidence: the exact page and cells behind a figure", () => {
   it("lists every cited source beside its own value, competing values on separate rows, opening nothing by default", async () => {
-    const rows = await openRecordEvidence(savedModel(), "clearance", new Map());
+    const rows = await openRecordEvidence(savedModel(), "clearance", new Map(), CLI_EVIDENCE_READERS);
     expect(rows.map((r) => [r.supports, r.assetRef, r.where, r.opened])).toEqual([
       ["drawing = 950 mm", "drawing.pdf", "Page 2", "not-requested"],
       ["schedule = 950 mm", "clearances.xlsx", "Clearances!B2", "not-requested"],
@@ -47,7 +50,7 @@ describe("mutiny evidence: the exact page and cells behind a figure", () => {
   });
 
   it("opens the cited cells from the exact workbook bytes", async () => {
-    const rows = await openRecordEvidence(savedModel(), "clearance", new Map([["clearances.xlsx", workbook]]));
+    const rows = await openRecordEvidence(savedModel(), "clearance", new Map([["clearances.xlsx", workbook]]), CLI_EVIDENCE_READERS);
     expect(rows[0]?.opened).toBe("not-requested");
     expect(rows[1]).toMatchObject({ opened: "exact", cells: { B2: { kind: "number", raw: "950" } } });
     expect(rows[2]).toMatchObject({ opened: "exact", cells: { B3: { kind: "number", raw: "900" } } });
@@ -55,14 +58,14 @@ describe("mutiny evidence: the exact page and cells behind a figure", () => {
 
   it("refuses a newer or different file instead of reading it", async () => {
     const newer = staticWorkbook([{ name: "Clearances", cells: [["Item", "Clearance mm"], ["Door", 1000]] }]);
-    const rows = await openRecordEvidence(savedModel(), "clearance", new Map([["clearances.xlsx", newer]]));
+    const rows = await openRecordEvidence(savedModel(), "clearance", new Map([["clearances.xlsx", newer]]), CLI_EVIDENCE_READERS);
     expect(rows.slice(1).map((r) => r.opened)).toEqual(["refused", "refused"]);
     expect(rows[1]?.message).toContain("not the exact version the record pinned");
     expect(rows[1]).not.toHaveProperty("cells");
   });
 
   it("an unknown record is refused, not answered with nothing", async () => {
-    await expect(openRecordEvidence(savedModel(), "missing", new Map())).rejects.toThrow("There is no record missing in this model.");
+    await expect(openRecordEvidence(savedModel(), "missing", new Map(), CLI_EVIDENCE_READERS)).rejects.toThrow("There is no record missing in this model.");
   });
 
   it("the actual CLI opens the pinned PDF page, and exits 1 when a supplied file is not the pinned one", () => {
