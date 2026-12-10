@@ -43,9 +43,32 @@ describe("documents.schedule says what to write for a category it doesn't have",
     expect(message).not.toMatch(/scheduleV2|Invalid input/);
   });
 
-  it("reads a plural the same way", async () => {
-    const message = await stopped((ctx) => documents.schedule(ctx, asSpec({ name: "Doors", category: "doors", columns: ["mark"] })));
+  it.each(["doors", "arch.door", " Door "])("suggests the known door class for %s", async (category) => {
+    const message = await stopped((ctx) => documents.schedule(ctx, asSpec({ name: "Doors", category, columns: ["mark"] })));
     expect(message).toContain('classes: ["arch.door"]');
+  });
+
+  it("does not guess a class for an unknown category", async () => {
+    const message = await stopped((ctx) => documents.schedule(ctx, asSpec({ name: "Undecided", category: "not_a_schedule_class", columns: ["mark"] })));
+    expect(message).toContain("documents.scheduleFields(ctx) lists every class");
+    expect(message).not.toContain("classes: [");
+  });
+
+  it("does not reserve an ID or stage an edit when a script catches the refusal", async () => {
+    const run = async (rejectedFirst: boolean) => {
+      const script = defineScript({
+        kind: "layout", reads: { all: true }, parameters: {}, run(ctx) {
+          if (rejectedFirst) expect(() => documents.schedule(ctx, asSpec({ name: "Doors", category: "door", columns: ["mark"] }))).toThrow('classes: ["arch.door"]');
+          documents.schedule(ctx, { name: "Door schedule", classes: ["arch.door"], columns: ["mark", "fire_rating"] });
+          ctx.label("Door class schedule");
+        },
+      });
+      return runScript(script, { slice: sliceModel(empty(), script.manifest.reads, [], FEATURES), values: {}, scriptHash: "sha256:same-schedule-seed" });
+    };
+    const direct = await run(false);
+    const afterRefusal = await run(true);
+    expect(direct).toMatchObject({ kind: "edits", steps: 1 });
+    expect(afterRefusal).toStrictEqual(direct);
   });
 
   it("asks for classes or a category when neither is given", async () => {
