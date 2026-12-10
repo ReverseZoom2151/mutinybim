@@ -14,6 +14,7 @@ import { ModelFileError, modelFileText, modelIdForPath, parseModelFile } from ".
 import { prepareNativeFederation, reviewNativeFederation } from "./federation-review";
 import { makeQuantityPackage, QuantityPackageError } from "./quantity-package";
 import { inspectLocalInstall } from "./doctor";
+import { inspectSqliteFile, type SqliteFileProbe } from "./doctor-sqlite";
 import { runProjectTemplate } from "./project-template";
 import { runIssueVariantsCommand } from "./issue-variants";
 import { runProjectIntake } from "./project-intake";
@@ -52,13 +53,16 @@ export interface MutinyIo {
   importModule?(name: string): Promise<unknown>;
   /** Whether the folder holding a file takes new files, asked without writing one; absent: `mutiny doctor` doesn't ask. */
   folderAccess?(file: string): Promise<"permitted" | "denied" | "read_only" | "unknown">;
+  /** Optional bounded header observation of an explicitly named offline SQLite file, never a DB connection. */
+  probeSqliteFile?(file: string, limit: number): Promise<SqliteFileProbe>;
 }
 
 export const USAGE = `usage: mutiny <command> [options]   (add --json to any command for one JSON answer on stdout)
 
   new <file> [--example <name>] [--force]       make a model file: one empty level, or what an example script builds
   info <file>                                   what the model holds: levels, sheets, element counts, open issues
-  doctor [<file>] [--require-tool-packs] [--probe-opt-in-addons]   check the startup, opt-in add-ons and an optional model or saved server, without changes
+  doctor [<file> | --sqlite-file <file>] [--require-tool-packs] [--probe-opt-in-addons]
+                                                check the startup and an optional saved model or SQLite header without changes
   query <file> [--kind a,b] [--level <name>] [--ids a,b] [--limit n]
                                                 elements with the facts an agent plans an edit from
   federation prepare <plan.json> [--previous <milestone.json>]
@@ -543,10 +547,13 @@ export async function runMutiny(argv: readonly string[], io: MutinyIo): Promise<
   try {
     if (command === "doctor") {
       const p = parseFlags(rest);
-      if (p.positional.length > 1 || p.named.size || [...p.on].some((flag) => flag !== "json" && flag !== "require-tool-packs" && flag !== "probe-opt-in-addons")) {
-        throw new UsageError("Use mutiny doctor [<file>] [--require-tool-packs] [--probe-opt-in-addons] [--json].");
+      const sqliteFile = p.named.get("sqlite-file");
+      if (p.positional.length > 1 || [...p.named.keys()].some((flag) => flag !== "sqlite-file") ||
+          (sqliteFile !== undefined && (p.positional.length !== 0 || rest.filter((arg) => arg === "--sqlite-file").length !== 1)) ||
+          [...p.on].some((flag) => flag !== "json" && flag !== "require-tool-packs" && flag !== "probe-opt-in-addons")) {
+        throw new UsageError("Use mutiny doctor [<model file> | --sqlite-file <saved SQLite file>] [--require-tool-packs] [--probe-opt-in-addons] [--json].");
       }
-      const checks = await inspectLocalInstall((file) => io.readFileIfExists(file), p.positional[0], {
+      const startup = await inspectLocalInstall((file) => io.readFileIfExists(file), p.positional[0], {
         toolPacks: !!io.packsFor, requireToolPacks: p.on.has("require-tool-packs"),
         optIn: {
           env: io.env ?? { MUTINYBIM_OPT_IN_ADDONS: process.env.MUTINYBIM_OPT_IN_ADDONS },
@@ -554,6 +561,10 @@ export async function runMutiny(argv: readonly string[], io: MutinyIo): Promise<
         },
         ...(io.folderAccess ? { folderAccess: io.folderAccess.bind(io) } : {}),
       });
+      const checks = sqliteFile === undefined ? startup
+        : [...startup.filter((check) => check.id !== "model"),
+          ...(startup.some((check) => check.id === "cli" && check.status === "failed") ? [] :
+            [await inspectSqliteFile(sqliteFile, io.probeSqliteFile?.bind(io))])];
       io.stdout(p.on.has("json") ? JSON.stringify({ checks }, null, 2) : checks.map((check) => `${check.status}: ${check.message}`).join("\n"));
       return checks.some((check) => check.status === "failed") ? 1 : 0;
     }

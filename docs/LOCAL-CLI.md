@@ -5,6 +5,7 @@
 ```sh
 mutiny doctor
 mutiny doctor model.model.json --json
+mutiny doctor --sqlite-file offline-library.sqlite --json
 mutiny doctor --require-tool-packs
 mutiny doctor --probe-opt-in-addons
 ```
@@ -33,3 +34,26 @@ runs those packages' initialization code in the local process, as host startup
 does. A requested package that is not installed, an installed package that fails
 to load, and a loaded manifest refused by the host are reported separately.
 No model pin or approval rights change.
+
+
+## Offline SQLite header
+
+Use `--sqlite-file` with an authorized offline copy and a plain local
+`.sqlite`, `.sqlite3` or `.db` filename. Do not combine it with a model filename.
+The doctor reads at most 24 header bytes and file metadata. It reports the
+recognized SQLite page size and rollback or WAL file format, not a live
+database setting. It does not open a database connection, read schema or table
+data, touch sidecars, run recovery or validate integrity.
+[SQLite database file format](https://www.sqlite.org/fileformat2.html#the_database_header)
+
+Mount evidence is separate from header format. The selected file's OS
+write-access check can report that the filesystem is read-only. Access denial,
+an inconclusive result, or even a permitted check does not prove a writable
+mount. No test write is made. As with ordinary file reads, the operating system
+may maintain its own last-access metadata.
+
+The local firm-part library has a SQLite option. Web accounts and other app
+metadata may also use SQLite, but the local model heads are saved JSON. A
+recognized header does not prove which application owns the file or what it
+stores. Hosted Postgres is still outside this check. Use the authorized host
+to obtain a model snapshot for model-level diagnostics.
