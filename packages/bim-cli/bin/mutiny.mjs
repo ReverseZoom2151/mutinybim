@@ -4,7 +4,8 @@
 // and `npm run example` run them: run only scripts you trust. Nothing here is a
 // sealed runner for other people's scripts.
 import { randomUUID } from "node:crypto";
-import { link, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { constants } from "node:fs";
+import { access, link, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 const repoRoot = fileURLToPath(new URL("../../..", import.meta.url));
@@ -45,6 +46,18 @@ const io = {
   repoRoot,
   packsFor,
   readFile: async (file) => new Uint8Array(await readFile(file)),
+  // A non-writing permission hint, never a promise that a save will succeed.
+  folderAccess: async (file) => {
+    try {
+      await access(path.dirname(path.resolve(file)), constants.W_OK);
+      // A successful access check on Windows cannot verify the directory ACL.
+      return process.platform === "win32" ? "unknown" : "permitted";
+    } catch (error) {
+      if (error?.code === "EROFS") return "read_only";
+      if (error?.code === "EACCES" || error?.code === "EPERM") return "denied";
+      return "unknown";
+    }
+  },
   readFileIfExists: async (file) => {
     try {
       return new Uint8Array(await readFile(file));

@@ -46,13 +46,19 @@ export interface MutinyIo {
   readonly packsFor?: LocalPacksFactory;
   /** Resolves when `mutiny mcp` should stop (Ctrl+C in the bin). */
   untilStopped?(): Promise<void>;
+  /** The environment `mutiny doctor` reads the opt-in add-on list from; absent: this process's. */
+  readonly env?: Readonly<Partial<Pick<NodeJS.ProcessEnv, "MUTINYBIM_OPT_IN_ADDONS">>>;
+  /** Loads a listed opt-in add-on package for `mutiny doctor`; absent: an ordinary import. */
+  importModule?(name: string): Promise<unknown>;
+  /** Whether the folder holding a file takes new files, asked without writing one; absent: `mutiny doctor` doesn't ask. */
+  folderAccess?(file: string): Promise<"permitted" | "denied" | "read_only" | "unknown">;
 }
 
 export const USAGE = `usage: mutiny <command> [options]   (add --json to any command for one JSON answer on stdout)
 
   new <file> [--example <name>] [--force]       make a model file: one empty level, or what an example script builds
   info <file>                                   what the model holds: levels, sheets, element counts, open issues
-  doctor [<file>] [--require-tool-packs]        check the startup and an optional snapshot without changes
+  doctor [<file>] [--require-tool-packs] [--probe-opt-in-addons]   check the startup, opt-in add-ons and an optional model or saved server, without changes
   query <file> [--kind a,b] [--level <name>] [--ids a,b] [--limit n]
                                                 elements with the facts an agent plans an edit from
   federation prepare <plan.json> [--previous <milestone.json>]
@@ -92,7 +98,7 @@ class UsageError extends Error {}
 /** The command was understood and can't be done as asked: the message says why and what to do. */
 class Refusal extends Error {}
 
-const BOOLEAN_FLAGS = new Set(["apply", "json", "strict", "force", "require-tool-packs"]);
+const BOOLEAN_FLAGS = new Set(["apply", "json", "strict", "force", "require-tool-packs", "probe-opt-in-addons"]);
 
 interface Parsed {
   readonly positional: readonly string[];
@@ -537,11 +543,16 @@ export async function runMutiny(argv: readonly string[], io: MutinyIo): Promise<
   try {
     if (command === "doctor") {
       const p = parseFlags(rest);
-      if (p.positional.length > 1 || p.named.size || [...p.on].some((flag) => flag !== "json" && flag !== "require-tool-packs")) {
-        throw new UsageError("Use mutiny doctor [<file>] [--require-tool-packs] [--json].");
+      if (p.positional.length > 1 || p.named.size || [...p.on].some((flag) => flag !== "json" && flag !== "require-tool-packs" && flag !== "probe-opt-in-addons")) {
+        throw new UsageError("Use mutiny doctor [<file>] [--require-tool-packs] [--probe-opt-in-addons] [--json].");
       }
       const checks = await inspectLocalInstall((file) => io.readFileIfExists(file), p.positional[0], {
         toolPacks: !!io.packsFor, requireToolPacks: p.on.has("require-tool-packs"),
+        optIn: {
+          env: io.env ?? { MUTINYBIM_OPT_IN_ADDONS: process.env.MUTINYBIM_OPT_IN_ADDONS },
+          ...(p.on.has("probe-opt-in-addons") ? { load: (name: string) => (io.importModule ? io.importModule(name) : import(name)) } : {}),
+        },
+        ...(io.folderAccess ? { folderAccess: io.folderAccess.bind(io) } : {}),
       });
       io.stdout(p.on.has("json") ? JSON.stringify({ checks }, null, 2) : checks.map((check) => `${check.status}: ${check.message}`).join("\n"));
       return checks.some((check) => check.status === "failed") ? 1 : 0;
