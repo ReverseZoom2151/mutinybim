@@ -10,3 +10,5 @@ export * from "./solver/http-worker";
 export * from "./solver/analytical-design-day";
 export * from "./writeback";
 export * from "./pack";
+
+export { nativeElectricUnitEvidenceSchema, type NativeElectricUnitEvidence } from "./epjson/native-electric-unit";

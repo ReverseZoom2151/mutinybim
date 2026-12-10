@@ -134,6 +134,12 @@ export async function exportScriptRequests(
   const shared = projectModelForAudience(model);
   for (const req of requests) {
     await ensureTargetLoaded(req.target);
+    let nativeElectricUnit: unknown;
+    if (req.nativeElectricUnitEvidence !== undefined) {
+      if (req.target !== "thermal.epjson") throw new Error("Native electric evidence is only supported by thermal.epjson.");
+      try { nativeElectricUnit = JSON.parse(req.nativeElectricUnitEvidence) as unknown; }
+      catch { throw new Error("The native electric equipment evidence is not JSON. No ideal-load substitute was produced."); }
+    }
     const artifact = exportTo(req.target, {
       model: shared,
       project,
@@ -147,6 +153,7 @@ export async function exportScriptRequests(
         ...(req.upAxis !== undefined ? { upAxis: req.upAxis } : {}),
         ...(req.version !== undefined ? { version: req.version } : {}),
         ...(req.mode !== undefined ? { mode: req.mode } : {}),
+        ...(req.nativeElectricUnitEvidence !== undefined ? { nativeElectricUnit } : {}),
       },
     });
     const bytes = artifact.bytes;
