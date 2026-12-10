@@ -414,7 +414,7 @@ async function cmdReviewCadastral(io: MutinyIo, p: Parsed, out: Out): Promise<nu
     out(review, [
       `${parcel} (${review.source.crsCode}, ${review.source.digest}): one parcel of ${review.vertices} vertices, ${review.areaM2} m², ${review.perimeterM} m around, placed through the saved site frame of ${file} at revision ${model.revision}.`,
       ...(review.comparison
-        ? [`Against zone ${review.comparison.zoneId}: at most ${review.comparison.maxDistanceMm} mm apart, ${review.comparison.class === "within_tolerance" ? "within" : "outside"} ${review.comparison.toleranceMm} mm.`]
+        ? [`Against zone ${review.comparison.zoneId}: farthest corner ${review.comparison.maxDistanceMm} mm from the other outline, ${review.comparison.class === "within_tolerance" ? "within" : "outside"} ${review.comparison.toleranceMm} mm.`]
         : []),
       review.promotion.note,
     ].join("\n"));

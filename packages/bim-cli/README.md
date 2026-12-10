@@ -56,12 +56,11 @@ the model, as evidence. It never adds it to the model.
   named as an EPSG code. A GeoJSON must say so in its `crs` member: one
   without it means WGS84 longitude and latitude, which is refused, not
   guessed. WKT has no CRS of its own, so `--crs` names it. Nothing is
-  reprojected, and a site with a grid scale factor other than 1 is refused.
+  reprojected. The saved grid scale, if present, is applied to site offsets.
 - **One ring.** One polygon, one closed outer ring, no holes, 3 to 1,000
   vertices.
 
-It places the ring through the site's saved base point and true north, the same
-frame shared coordinates use, and reports the vertices in site and model
+It places the ring through the site's saved origin, true north and grid scale, and reports the vertices in site and model
 millimetres, the area and the perimeter. With `--compare`, it measures how far
 the parcel lies from an outlined zone in the model, against `--tolerance-mm`
 (default 10). With `--level`, it also prints the `create_zone` edit that would

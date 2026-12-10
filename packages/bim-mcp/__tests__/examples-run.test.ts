@@ -52,7 +52,7 @@ describe("examples: every showcase script runs through the core tools", () => {
   // A new model starts with "Level 1" (starterModel, as the tool server and the hosted app make it).
   // Each example makes a "Level 1" at the same height: it uses the one there rather than making a second,
   // which the kernel refuses ("There is already a level named Level 1").
-  it.each(KIT_EXAMPLES.map((x) => x.name))("%s also runs on a new model, using the Level 1 it starts with", async (name) => {
+  it.each(KIT_EXAMPLES.filter((x) => !x.fixture).map((x) => x.name))("%s also runs on a new model, using the Level 1 it starts with", async (name) => {
     const { model: m } = await runExample(KIT_EXAMPLE_SOURCES[name] ?? "", { repoRoot: REPO_ROOT, modelId: name, start: "starter" });
     const named = ofKind(m, "level").filter((l) => field<string>(l, "name") === "Level 1");
     expect(named.map((l) => l.id)).toEqual(["level-1"]);
@@ -232,6 +232,17 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
     expect(ofKind(m, "sheet").map((s) => field<string>(s, "number")).sort()).toEqual(["A-101", "A-102"]);
     expect(ofKind(m, "viewport")).toHaveLength(2);
     expect(label).toMatch(/^Small office/);
+  }, 120_000);
+
+  it("showcase-cadastral-parcel: checks C-100 against its non-unit grid without proposing edits", async () => {
+    const result = await runExample(KIT_EXAMPLE_SOURCES["showcase-cadastral-parcel"]!, { repoRoot: REPO_ROOT, modelId: "showcase-demo", start: "showcase" });
+    expect(result.steps).toBe(0);
+    expect(result.model.elements["note-c100-pinned-parcel"]).toMatchObject({ kind: "drawing_item", ownerId: "sheet-c100" });
+    expect(result.report).toEqual([{ label: "C-100 parcel review", value: expect.objectContaining({
+      vertices: 4, source: expect.objectContaining({ crsCode: "EPSG:2283", gridScaleFactor: 0.99995 }),
+      comparison: { zoneId: "civil-parcel-1", toleranceMm: 10, maxDistanceMm: 0, class: "within_tolerance" },
+      promotion: expect.objectContaining({ applied: false, command: null }),
+    }) }]);
   }, 120_000);
 
   it("cadastral-parcel: the pinned parcel lands as one civil.parcel zone only through the applied run", async () => {

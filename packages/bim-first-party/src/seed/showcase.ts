@@ -5673,6 +5673,12 @@ function buildShowcase(modelId: string): ModelState {
     { type: "place_viewport", viewportId: "vp-sched-civil-easements", sheetId: "sheet-c100", viewId: "view-sched-civil-easements", center: { x: 650, y: 245 } },
     { type: "place_viewport", viewportId: "vp-sched-civil-site-stats", sheetId: "sheet-c100", viewId: "view-sched-civil-site-stats", center: { x: 650, y: 420 } },
 
+    { type: "create_text_note", itemId: "note-c100-pinned-parcel", ownerId: "sheet-c100", at: { x: 25, y: 29 },
+      width: 360, textSize: 3.8, paragraphs: [
+        { runs: [{ text: "PARCEL B-1  •  PINNED BOUNDARY CHECK", bold: true }] },
+        { runs: [{ text: "Run showcase-cadastral-parcel to compare the pinned synthetic WKT with the site boundary. The saved EPSG:2283 grid scale is used. No change or boundary certification is made." }] },
+      ] },
+
     // Sheet C-103: Phased Erosion & Sediment Control (E&SC) Plan — driven by real kernel phases (Phase 1 vs Phase 2)
     {
       type: "create_view",

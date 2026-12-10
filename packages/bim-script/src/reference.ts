@@ -2965,7 +2965,7 @@ export interface CivilCadastralParcelSpec {
 }
 export interface CadastralReview {
   readonly status: "reviewed";
-  readonly source: { readonly digest: string; readonly format: "geojson" | "wkt"; readonly crsCode: string; readonly linearUnit: string };
+  readonly source: { readonly digest: string; readonly format: "geojson" | "wkt"; readonly crsCode: string; readonly linearUnit: string; readonly gridScaleFactor: number };
   readonly modelId: string; readonly revision: number; readonly vertices: number; readonly areaM2: number; readonly perimeterM: number;
   readonly shared: readonly { readonly eastWest: number; readonly northSouth: number }[];
   readonly model: readonly { readonly x: number; readonly y: number }[];

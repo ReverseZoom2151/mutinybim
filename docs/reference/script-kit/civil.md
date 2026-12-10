@@ -6,7 +6,7 @@ Pack-decoupled civil site engineering: LandXML TIN import, feature lines, Constr
 
 Every example below is a complete script that passes the kit's checks; the kit's tests run each one.
 
-- [`civil.reviewCadastralParcel`](#civilreviewcadastralparcel): Review one pinned cadastral parcel (one GeoJSON or WKT polygon in the saved site's projected CRS) through the site's shared-coordinate frame: checks the text against its recorded sha512/sha384/sha256 digest, refuses another CRS, WGS84 GeoJSON or a scaled grid, then reports area, perimeter, plan vertices and the distance to a native zone.
+- [`civil.reviewCadastralParcel`](#civilreviewcadastralparcel): Review one pinned cadastral parcel (one GeoJSON or WKT polygon in the saved site's projected CRS) through the site's shared-coordinate frame: checks the text against its recorded sha512/sha384/sha256 digest, refuses a different or undeclared CRS and uses the saved grid origin, north, unit and scale (no reprojection).
 - [`civil.importLandXml`](#civilimportlandxml): Imports LandXML 1.2 TIN surfaces into the model as `civil.grading_surface` elements (`civil.import_landxml_surfaces`).
 - [`civil.featureLine`](#civilfeatureline): Authors a 3D grading feature line (`civil.feature_line`) with absolute elevations, grade-from-previous vertices, or surface-relative offsets; returns its element id.
 - [`civil.buildGradingSurface`](#civilbuildgradingsurface): Triangulates feature lines and spot elevations into a Constrained Delaunay TIN (`civil.grading_surface`) with breaklines, pad exclusions, and surface compositing; returns its element id.
@@ -37,7 +37,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 
 ## civil.reviewCadastralParcel
 
-Review one pinned cadastral parcel (one GeoJSON or WKT polygon in the saved site's projected CRS) through the site's shared-coordinate frame: checks the text against its recorded sha512/sha384/sha256 digest, refuses another CRS, WGS84 GeoJSON or a scaled grid, then reports area, perimeter, plan vertices and the distance to a native zone. With keepOnLevel it proposes one civil.parcel create_zone that lands only when the run is applied. Async: await it.
+Review one pinned cadastral parcel (one GeoJSON or WKT polygon in the saved site's projected CRS) through the site's shared-coordinate frame: checks the text against its recorded sha512/sha384/sha256 digest, refuses a different or undeclared CRS and uses the saved grid origin, north, unit and scale (no reprojection). Reports area, perimeter, plan vertices and the distance to an outlined native zone. With keepOnLevel it proposes one civil.parcel create_zone that lands only when the run is applied. Async: await it.
 
 ```ts
 reviewCadastralParcel(ctx: ScriptContext, spec: CivilCadastralParcelSpec): Promise<CadastralReview>

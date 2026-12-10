@@ -1,4 +1,4 @@
-import { matchesContentDigest, parseContentDigest, SITE_ID, sharedToModel, siteOf, type ModelState, type Vec2 } from "@permitzip/bim-kernel";
+import { matchesContentDigest, parseContentDigest, selfIntersects, SITE_ID, siteMapConversion, siteOf, type Command, type ModelState, type Vec2 } from "@permitzip/bim-kernel";
 
 /**
  * A cadastral parcel footprint read from one pinned GeoJSON or WKT file, as
@@ -16,12 +16,15 @@ export const CADASTRAL_MAX_VERTICES = 1000;
 
 export class CadastralRefusal extends Error {}
 
+type CreateZone = Extract<Command, { type: "create_zone" }>;
+type ParcelPromotion = CreateZone & { readonly purpose: "civil.parcel"; readonly outline: NonNullable<CreateZone["outline"]> };
+
 /** Millimetres per one of the site CRS's linear units. */
 const MM_PER_UNIT: Readonly<Record<string, number>> = { m: 1000, ft: 304.8, ftUS: 1_200_000 / 3937 };
 
 export interface CadastralReview {
   readonly status: "reviewed";
-  readonly source: { readonly digest: string; readonly format: "geojson" | "wkt"; readonly crsCode: string; readonly linearUnit: string };
+  readonly source: { readonly digest: string; readonly format: "geojson" | "wkt"; readonly crsCode: string; readonly linearUnit: string; readonly gridScaleFactor: number };
   readonly modelId: string;
   readonly revision: number;
   /** Ring vertices, closing vertex dropped, in the order the file gives them. */
@@ -39,13 +42,13 @@ export interface CadastralReview {
     readonly class: "within_tolerance" | "outside_tolerance";
   };
   /** What would keep it in the model. Not run: a person runs it as a normal, approved edit. */
-  readonly promotion: { readonly applied: false; readonly command: { readonly type: "create_zone"; readonly zoneId: string; readonly name: string; readonly purpose: "civil.parcel"; readonly outline: { readonly levelId: string; readonly outline: readonly Vec2[] } } | null; readonly note: string };
+  readonly promotion: { readonly applied: false; readonly command: ParcelPromotion | null; readonly note: string };
 }
 
 type Ring = readonly (readonly [number, number])[];
 
 const finitePair = (value: unknown): value is readonly [number, number] =>
-  Array.isArray(value) && (value.length === 2 || value.length === 3) && value.every((n) => typeof n === "number" && Number.isFinite(n));
+  Array.isArray(value) && value.length === 2 && value.every((n) => typeof n === "number" && Number.isFinite(n));
 
 /** EPSG:2283, urn:ogc:def:crs:EPSG::2283 or an OGC http URI, as EPSG:2283. */
 function crsName(name: unknown): string | null {
@@ -62,7 +65,7 @@ function geojsonRing(text: string): { ring: Ring; crs: string | null } {
   if (root?.crs !== undefined && crs === null) throw new CadastralRefusal("The file's crs member doesn't name an EPSG code this review reads.");
   const features = root?.type === "FeatureCollection" ? root.features : root?.type === "Feature" ? [root] : root?.type === "Polygon" ? [{ geometry: root }] : null;
   if (!Array.isArray(features) || features.length !== 1) throw new CadastralRefusal("Give one parcel: one Polygon, one Feature or a FeatureCollection with one feature.");
-  const geometry = (features[0] as { geometry?: { type?: unknown; coordinates?: unknown } }).geometry;
+  const geometry = (features[0] as { geometry?: { type?: unknown; coordinates?: unknown } } | null | undefined)?.geometry;
   if (geometry?.type !== "Polygon" || !Array.isArray(geometry.coordinates)) throw new CadastralRefusal("The parcel must be one Polygon.");
   if (geometry.coordinates.length !== 1) throw new CadastralRefusal("The parcel must be one outer ring with no holes.");
   const ring = geometry.coordinates[0];
@@ -74,18 +77,22 @@ function wktRing(text: string): Ring {
   const body = /^\s*POLYGON\s*\(\s*\(([^()]*)\)\s*\)\s*$/i.exec(text)?.[1];
   if (body === undefined) throw new CadastralRefusal("Give one WKT POLYGON with one ring and no holes.");
   return body.split(",").map((pair) => {
-    const nums = pair.trim().split(/\s+/).map(Number);
-    if ((nums.length !== 2 && nums.length !== 3) || !nums.every(Number.isFinite)) throw new CadastralRefusal("Every vertex must be two finite numbers.");
+    const values = pair.trim().split(/\s+/);
+    const nums = values.map(Number);
+    if (nums.length !== 2 || !nums.every(Number.isFinite) || !values.every((value) => /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(value))) {
+      throw new CadastralRefusal("Every vertex must be two finite decimal numbers.");
+    }
     return [nums[0]!, nums[1]!] as const;
   });
 }
 
 function signedArea(points: readonly Vec2[]): number {
   let twice = 0;
+  const origin = points[0]!;
   for (let i = 0; i < points.length; i++) {
     const a = points[i]!;
     const b = points[(i + 1) % points.length]!;
-    twice += a.x * b.y - b.x * a.y;
+    twice += (a.x - origin.x) * (b.y - origin.y) - (b.x - origin.x) * (a.y - origin.y);
   }
   return twice / 2;
 }
@@ -137,7 +144,12 @@ export async function reviewCadastralFootprint(model: ModelState, source: Uint8A
     throw new CadastralRefusal(`The saved site's CRS is ${crs?.crsCode ?? "not set"}, not ${declared}. This review doesn't reproject. Set the site's CRS, or export the parcel in the site's CRS.`);
   }
   if (!crs.linearUnit || MM_PER_UNIT[crs.linearUnit] === undefined) throw new CadastralRefusal("Set the site CRS's linear unit before reading coordinates in it.");
-  if (crs.gridScaleFactor !== undefined && crs.gridScaleFactor !== 1) throw new CadastralRefusal("This review needs the native 1:1 shared frame. Grid-scale conversion is not applied.");
+  if (!Number.isFinite(site.trueNorthDeg) || ![site.basePoint?.x, site.basePoint?.y, site.basePoint?.z,
+    site.basePointShared?.eastWest, site.basePointShared?.northSouth, site.basePointShared?.elevation].every(Number.isFinite)) {
+    throw new CadastralRefusal("The saved site's base point or true north is unreadable.");
+  }
+  const map = siteMapConversion(site);
+  if (!Object.values(map).every(Number.isFinite) || !(map.scale > 0)) throw new CadastralRefusal("Set a finite, positive grid scale in the saved site frame.");
 
   let text: string;
   try { text = new TextDecoder("utf-8", { fatal: true }).decode(bytes); } catch { throw new CadastralRefusal("The parcel file isn't UTF-8 text."); }
@@ -161,13 +173,21 @@ export async function reviewCadastralFootprint(model: ModelState, source: Uint8A
 
   const perUnit = MM_PER_UNIT[crs.linearUnit]!;
   const shared = open.map(([e, n]) => ({ eastWest: e * perUnit, northSouth: n * perUnit }));
+  // Invert the saved model-to-grid transform that IFC uses. The translation
+  // is the projected internal origin; scale applies to offsets from it.
   const modelPoints = shared.map((s) => {
-    const p = sharedToModel(site, { ...s, elevation: site.basePointShared.elevation });
-    return { x: round(p.x), y: round(p.y) };
+    const x = (s.eastWest - map.eastings * 1000) / map.scale;
+    const y = (s.northSouth - map.northings * 1000) / map.scale;
+    return { x: round(map.xAxisAbscissa * x + map.xAxisOrdinate * y), y: round(-map.xAxisOrdinate * x + map.xAxisAbscissa * y) };
   });
+  if (modelPoints.some(({ x, y }) => !Number.isFinite(x) || !Number.isFinite(y))) throw new CadastralRefusal("A vertex falls outside the usable site coordinate range.");
+  if (new Set(modelPoints.map(({ x, y }) => JSON.stringify([x, y]))).size !== modelPoints.length || selfIntersects(modelPoints)) {
+    throw new CadastralRefusal("The parcel ring repeats a vertex or crosses itself.");
+  }
   const area = signedArea(modelPoints);
-  if (Math.abs(area) < 1) throw new CadastralRefusal("The ring has no area.");
   const perimeter = modelPoints.reduce((sum, p, i) => sum + Math.hypot(modelPoints[(i + 1) % modelPoints.length]!.x - p.x, modelPoints[(i + 1) % modelPoints.length]!.y - p.y), 0);
+  if (!Number.isFinite(area) || !Number.isFinite(perimeter)) throw new CadastralRefusal("The parcel's area or distance exceeds the usable site coordinate range.");
+  if (Math.abs(area) < 1) throw new CadastralRefusal("The ring has no area.");
 
   let comparison: CadastralReview["comparison"];
   if (options.compareZoneId !== undefined) {
@@ -183,7 +203,7 @@ export async function reviewCadastralFootprint(model: ModelState, source: Uint8A
   if (options.levelId !== undefined && level?.kind !== "level") throw new CadastralRefusal(`${options.levelId} isn't a level in this model.`);
   return {
     status: "reviewed",
-    source: { digest: options.digest, format, crsCode: declared, linearUnit: crs.linearUnit },
+    source: { digest: options.digest, format, crsCode: declared, linearUnit: crs.linearUnit, gridScaleFactor: map.scale },
     modelId: model.modelId,
     revision: model.revision,
     vertices: open.length,

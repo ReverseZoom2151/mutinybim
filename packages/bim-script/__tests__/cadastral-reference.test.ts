@@ -86,7 +86,7 @@ it("places one pinned parcel through the saved site frame and measures it agains
   expect(fromWkt.model).toEqual(review.model);
 });
 
-it("refuses a changed file, a missing or different CRS, scaled grids and rings it can't read", async () => {
+it("refuses a changed file, a missing or different CRS, and rings it can't read", async () => {
   const model = build();
   const bytes = geojson();
   const review = (data: Uint8Array, options: Partial<Parameters<typeof reviewCadastralFootprint>[2]> = {}) =>
@@ -97,7 +97,13 @@ it("refuses a changed file, a missing or different CRS, scaled grids and rings i
   await expect(review(geojson(PARCEL, "EPSG:2284"))).rejects.toThrow(/names EPSG:2284, not EPSG:2283/);
   await expect(review(bytes, { crsCode: "EPSG:2284" })).rejects.toThrow(/doesn't reproject/);
   await expect(review(bytes, { crsCode: "the site one" })).rejects.toThrow(/EPSG code/);
-  await expect(reviewCadastralFootprint(build([], { gridScaleFactor: 0.99996 }), bytes, { digest: payloadDigest(bytes), crsCode: "EPSG:2283", fileName: "p.geojson" })).rejects.toThrow(/Grid-scale/);
+  const cross = [PARCEL[0]!, PARCEL[2]!, PARCEL[1]!, PARCEL[3]!, PARCEL[0]!];
+  await expect(review(geojson(cross))).rejects.toThrow(/crosses itself/);
+  const duplicate = [PARCEL[0]!, ...PARCEL];
+  await expect(review(geojson(duplicate))).rejects.toThrow(/repeats a vertex/);
+  await expect(review(encode("POLYGON ((0x1 2, 3 2, 3 4, 0x1 2))"), { fileName: "p.wkt" })).rejects.toThrow(/finite decimal/);
+  await expect(review(encode("POLYGON ((1 2 3, 3 2 3, 3 4 3, 1 2 3))"), { fileName: "p.wkt" })).rejects.toThrow(/two finite decimal/);
+  await expect(review(encode(JSON.stringify({ type: "FeatureCollection", crs: { type: "name", properties: { name: "EPSG:2283" } }, features: [null] })))).rejects.toThrow(/one Polygon/);
   await expect(review(geojson(PARCEL.slice(0, -1)))).rejects.toThrow(/isn't closed/);
   const holed = encode(JSON.stringify({ type: "Polygon", crs: { type: "name", properties: { name: "EPSG:2283" } }, coordinates: [PARCEL, PARCEL] }));
   await expect(review(holed)).rejects.toThrow(/no holes/);
@@ -106,6 +112,22 @@ it("refuses a changed file, a missing or different CRS, scaled grids and rings i
   await expect(review(bytes, { compareZoneId: "nope" })).rejects.toThrow(/isn't an outlined zone/);
 });
 
+
+it("inverts a non-unit saved grid scale about the projected internal origin, keeping the raw grid positions", async () => {
+  const scale = 0.99996;
+  const model = build([], { gridScaleFactor: scale });
+  const bytes = wkt();
+  const review = await reviewCadastralFootprint(model, bytes, { digest: payloadDigest(bytes), crsCode: "EPSG:2283", fileName: "p.wkt" });
+  expect(review.source.gridScaleFactor).toBe(scale);
+  expect(review.shared[0]!.eastWest).toBeCloseTo(PARCEL[0]![0] * FTUS, 2);
+  for (const [i, point] of PARCEL.slice(0, -1).entries()) {
+    const expected = toModel(point);
+    expect(review.model[i]!.x).toBeCloseTo(expected.x / scale, 2);
+    expect(review.model[i]!.y).toBeCloseTo(expected.y / scale, 2);
+  }
+  expect(review.areaM2).toBeCloseTo(100 * 60 * (FTUS / 1000 / scale) ** 2, 2);
+  expect(review.perimeterM).toBeCloseTo(320 * FTUS / 1000 / scale, 2);
+});
 
 it("civil.reviewCadastralParcel reviews the pinned text in a script and proposes the zone only as an ordinary edit", async () => {
   const model = build([zoneAt("close", 4)]);

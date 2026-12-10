@@ -5,7 +5,7 @@ import { ScriptRunError, type ScriptContext } from "./context";
 import { documents } from "./kit-documents";
 import { levelOf } from "./levels";
 import { CadastralRefusal, reviewCadastralFootprint, type CadastralReview } from "./cadastral-reference";
-import { onWorking } from "./working";
+import { onCompleteWorking } from "./working";
 
 /**
  * `civil`: site engineering, grading authoring, earthwork, hydrology,
@@ -438,7 +438,7 @@ export const civil = {
       throw new ScriptRunError("civil.reviewCadastralParcel needs { text, fileName, digest, crsCode }: the parcel file's text, its name, its recorded digest and its EPSG code.");
     }
     const levelId = spec.keepOnLevel !== undefined ? levelOf(ctx, spec.keepOnLevel) : undefined;
-    const model = onWorking(ctx, "civil.reviewCadastralParcel", (m) => m);
+    const model = onCompleteWorking(ctx, "civil.reviewCadastralParcel", (m) => m);
     let review: CadastralReview;
     try {
       review = await reviewCadastralFootprint(model, spec.text, {
@@ -453,7 +453,7 @@ export const civil = {
     }
     const command = review.promotion.command;
     if (!command) return review;
-    ctx.edit(command as unknown as Command);
+    ctx.edit(command);
     return { ...review, promotion: { ...review.promotion, note: "Proposed as one create_zone in this run. Nothing is saved until the person applies it." } };
   },
 
