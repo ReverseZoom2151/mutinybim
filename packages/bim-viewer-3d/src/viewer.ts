@@ -49,7 +49,7 @@ import { CropBoxOutline, cropBoxScenePlanes, faceDragOffsetMm, gripsOnScreen, ke
 import { facingRay, SurfacePicker, toSurfaceHit, type SceneSurfaceHit, type SurfaceHit, type SurfaceQuery } from "./surface-pick";
 import { solidRotation } from "./solid-pose";
 import { nativeHiddenByLinked } from "./hover-occlusion";
-import { uniquePlanPicks } from "./overlap-picks";
+import { compareNativePicks, uniquePlanPicks } from "./overlap-picks";
 
 export type ViewMode = "3d" | "plan";
 
@@ -104,6 +104,12 @@ export type Pick =
   | { readonly source: "reference"; readonly referenceId: string; readonly localId: number; readonly point: THREE.Vector3 }
   | { readonly source: "marker"; readonly referenceId: string; readonly markerId: string; readonly point: THREE.Vector3 };
 type NativeHit = Extract<Pick, { source: "native" }> & { readonly distance: number };
+
+/** Exclude unselectable candidates before choosing what a click returns. Not used for geometry/placement reads. */
+export interface PickEligibility {
+  readonly acceptNative?: (elementId: string) => boolean;
+  readonly includeReferences?: boolean;
+}
 
 /**
  * A symbol for an element a reference's IFC left out (a receptacle has no 3D
@@ -2942,26 +2948,36 @@ export class ModelViewer3D {
 
   /** `accept` skips hits it rejects (a live preview's own pieces, for example) and looks behind them. */
   private pickNativeExact(clientX: number, clientY: number, accept?: (elementId: string) => boolean): { readonly solid: NativeHit | null; readonly seeThrough: NativeHit | null } | null {
+    let solid: NativeHit | null = null;
     let seeThrough: NativeHit | null = null;
     for (const hit of this.nativeHits(clientX, clientY, accept)) {
-      if (!hit.seeThrough) return { solid: hit.pick, seeThrough };
-      seeThrough ??= hit.pick;
+      // Ray hits are distance ordered. Inspect the nearest tier only for an exact plan tie.
+      if (solid && hit.pick.distance > solid.distance) break;
+      if (hit.seeThrough) {
+        if (!seeThrough || (this.mode === "plan" && compareNativePicks(hit.pick, seeThrough) < 0)) seeThrough = hit.pick;
+      } else {
+        if (this.mode !== "plan") return { solid: hit.pick, seeThrough };
+        if (!solid || compareNativePicks(hit.pick, solid) < 0) solid = hit.pick;
+      }
     }
-    return seeThrough !== null ? { solid: null, seeThrough } : null;
+    return solid || seeThrough ? { solid, seeThrough } : null;
   }
 
-  async pick(clientX: number, clientY: number): Promise<Pick | null> {
+  async pick(clientX: number, clientY: number, eligibility: PickEligibility = {}): Promise<Pick | null> {
     // Fragments converts client pixels itself (screenToCast); it does not take NDC.
     const mouse = new THREE.Vector2(clientX, clientY);
-    const native = this.pickNative(clientX, clientY);
+    const native = this.pickNative(clientX, clientY, eligibility.acceptNative);
     let best: Pick | null = native ? { source: "native", elementId: native.elementId, point: native.point } : null;
+    if (eligibility.includeReferences === false) return best;
     let bestDistance = native?.distance ?? Infinity;
     for (const [referenceId, { model }] of this.references) {
       if (!model.object.visible) continue;
       // Our own element under the pointer beats a halftone or see-through linked model, even nearer.
       if (!referenceMayWinPick(this.referenceToneOf(referenceId), native !== null)) continue;
       const result = await model.raycast({ camera: this.camera(), mouse, dom: this.renderer.domElement });
-      if (result && result.distance < bestDistance) {
+      // An exact native tie keeps the authored hit. Among references, use stable link identity, not load order.
+      if (result && (result.distance < bestDistance ||
+          (result.distance === bestDistance && best?.source === "reference" && referenceId < best.referenceId))) {
         best = { source: "reference", referenceId, localId: result.localId, point: result.point };
         bestDistance = result.distance;
       }

@@ -1,6 +1,10 @@
 import { asElementId, asRevision, DEFAULT_SETTINGS, type BimElement, type ModelState, type Wall } from '@permitzip/bim-kernel'
 import { ModelSession } from '../src/editor/model-session'
 import { nextPlanPick, staysAtPick } from '../src/editor/live-plan-pick'
+import { getSelectionLocks, setSelectionLocks } from '../src/editor/selection-locks'
+import type { Pick, PickEligibility } from '@permitzip/bim-viewer-3d'
+import { Vector3 } from 'three'
+
 import { snapPoint } from '../src/editor/architecture/tools/snap'
 
 it('cycles distinct overlaps forward or backward and wraps', () => {
@@ -64,6 +68,45 @@ it('uses the exact previewed overlap on click and cannot select a now-hidden can
   pickPlanOverlaps.mockReturnValueOnce([nearHit])
   expect(await session.selectAt(100, 100)).toBeNull()
   expect(selectElement).toHaveBeenCalledTimes(1)
+})
+
+it('passes the current pinned and linked selection controls before ranking and keeps linked provenance out of authored selection', async () => {
+  const pinned: Wall = { ...wall('near-locked'), locked: { state: 'existing', reason: 'Synthetic lock' } }
+  const own = wall('other-wall')
+  const model = modelWith(pinned, own)
+  const onSelection = jest.fn()
+  const session = new ModelSession(document.createElement('div'), { kind: 'human', id: 'editor', name: 'Editor' }, { onSelection } as unknown as ConstructorParameters<typeof ModelSession>[2], async () => null)
+  const linked: Pick = { source: 'reference', referenceId: 'native-name-must-not-be-used', localId: 7, point: new Vector3() }
+  const asPick = (w: Wall): Pick => ({ source: 'native', elementId: w.id, point: new Vector3() })
+  const viewer = {
+    pick: jest.fn(async (_x: number, _y: number, selection?: PickEligibility) => {
+      if (!selection?.acceptNative || selection.acceptNative(pinned.id)) return asPick(pinned)
+      if (selection.includeReferences !== false) return linked
+      return selection.acceptNative(own.id) ? asPick(own) : null
+    }),
+    select: jest.fn(async () => {}), referenceProperties: jest.fn(async () => null), setGroupSelection: jest.fn(),
+  }
+  const internal = session as unknown as { view: ModelState; viewer: typeof viewer; selectedId: string | null }
+  internal.view = model
+  internal.viewer = viewer
+  const before = getSelectionLocks()
+  try {
+    setSelectionLocks({ locked: false, links: true })
+    expect(await session.selectAt(100, 100)).toEqual(linked)
+    expect(internal.selectedId).toBeNull()
+    expect(onSelection).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'reference' }))
+    setSelectionLocks({ links: false })
+    expect(await session.selectAt(100, 100)).toEqual(asPick(own))
+    expect(onSelection).toHaveBeenLastCalledWith({ kind: 'authored', element: own })
+    setSelectionLocks({ locked: true })
+    expect(await session.selectAt(100, 100)).toEqual(asPick(pinned))
+    expect(onSelection).toHaveBeenLastCalledWith({ kind: 'authored', element: pinned })
+    expect(model.elements[pinned.id]).toMatchObject({ locked: { state: 'existing' } })
+    setSelectionLocks({ links: true })
+    viewer.pick.mockImplementationOnce(async () => { setSelectionLocks({ links: false }); return linked })
+    expect(await session.selectAt(100, 100)).toBeNull()
+    expect(viewer.select).toHaveBeenLastCalledWith(null)
+  } finally { setSelectionLocks(before) }
 })
 
 it('reports the actual snap winner without changing the existing endpoint and grid priority', () => {
