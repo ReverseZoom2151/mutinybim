@@ -110,4 +110,19 @@ describe("set_part_type", () => {
     expect(() => m.ok({ type: "set_part_type", partIds: ["p2"], typeId: PANEL.id })).toThrow(/already/);
     expect(() => m.ok({ type: "set_part_type", partIds: ["p2"], typeId: DIFFUSER.id, partType: DIFFUSER.definition })).toThrow(/same category/);
   });
+
+  it("undoes a change that brought in a new type: the part goes back and the new type goes away", () => {
+    const m = placed();
+    const before = m.el("p2");
+    if (before.kind !== "part") throw new Error("p2 is not a part");
+    expect(m.head.elements[PANEL.id]).toBeUndefined();
+    const change = m.ok({ type: "set_part_type", partIds: ["p2"], typeId: PANEL.id, partType: PANEL.definition });
+    expect(m.el(PANEL.id).kind).toBe("part_type");
+    m.ok({ type: "undo", revision: change.revision });
+    const part = m.el("p2");
+    if (part.kind !== "part") throw new Error("p2 is not a part");
+    expect(part.typeId).toBe(before.typeId);
+    expect(part.values).toEqual(before.values);
+    expect(m.head.elements[PANEL.id]).toBeUndefined();
+  });
 });
