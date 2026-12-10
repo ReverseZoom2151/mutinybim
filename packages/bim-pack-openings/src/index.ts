@@ -22,4 +22,5 @@ export { LOCK_STATES, isLocked, blockedStates, whenBlocked, mechanicalBlock, pas
 export { LIBRARY_RULES, usesLibrary, openingInputOf } from "./rules/library";
 export * from "./library";
 export { openingsShowcaseCommands, OPENINGS_SHOWCASE_SHEET, OPENINGS_SHOWCASE_DOORS, OPENINGS_SHOWCASE_TABLE_IDS, type ShowcaseOptions } from "./showcase";
+export { accessGaps, type AccessGaps, type AccessDoor, type UnclearDoor, type AccessLevelInput } from "./access";
 export { openings, OPENINGS_SCRIPT_ENTRIES, type OpeningsScriptEntry, type OpeningsScriptName, type LibraryHit } from "./script-api";

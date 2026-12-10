@@ -5,10 +5,11 @@
  *
  * A sealed script never imports this module. It reaches the same functions as the add-on's reads (`src/reads.ts`):
  * `ctx.read("openings.check" | "openings.check_door" | "openings.read_part" | "openings.records" |
- * "openings.showcase_commands", input)` on a model that pins the add-on, listed by `bim_script_reference` with
+ * "openings.access_gaps" | "openings.showcase_commands", input)` on a model that pins the add-on, listed by `bim_script_reference` with
  * `target_add_ons: ["openings"]`.
  */
 import type { BimElement, ModelState } from "@permitzip/bim-kernel";
+import { accessGaps, type AccessGaps, type AccessLevelInput } from "./access";
 import { doorOf } from "./door-facts";
 import { checkOpening, libraryCode, type OpeningCheck, type OpeningInput } from "./library/opening";
 import { readPart, type PartReading } from "./library/part-number";
@@ -51,6 +52,8 @@ export const openings = {
     if (key === "") return [];
     return TABLES.flatMap(([table, rows]) => rows.filter((r) => typeof r.code === "string" && libraryCode(r.code) === key).map((record) => ({ table, record: detached(record) })));
   },
+  /** The model's card-reader doors against the access levels given, with each reader door no level names. */
+  accessGaps: (model: ModelState, levels: readonly AccessLevelInput[]): AccessGaps => detached(accessGaps(model, levels)),
   /** The commands that add the add-on's Showcase sheet on a level. */
   showcaseCommands: (options: ShowcaseOptions): readonly Record<string, unknown>[] => detached(openingsShowcaseCommands(options)),
 } as const;
@@ -95,6 +98,13 @@ export const OPENINGS_SCRIPT_ENTRIES: readonly OpeningsScriptEntry[] = [
     signature: "records(code: string): readonly { table: string; record: Record<string, unknown> }[]",
     example: 'return openings.records("WT-HM-EXT-NORMAL").map((h) => h.table + ": " + String(h.record.description));',
     topics: ["opening library", "weathering set", "hardware set", "door type"],
+  },
+  {
+    name: "openings.accessGaps",
+    summary: "Lists the doors whose security type has a card reader and flags each one that none of the access levels given names. The levels are the caller's own (a name and the doors it lets through); nothing is saved. A door whose security type doesn't say whether it has a reader is listed as unclear.",
+    signature: "accessGaps(model: ModelState, levels: readonly { name: string; doors: readonly string[] }[]): { readerDoors, unnamed, unclear, notes }",
+    example: 'const r = openings.accessGaps(model, [{ name: "Staff", doors: ["op-door-1"] }]);\nreturn r.unnamed.map((d) => d.mark + " has a card reader but no access level");',
+    topics: ["access control", "access level", "card reader", "credentials", "handover"],
   },
   {
     name: "openings.showcaseCommands",

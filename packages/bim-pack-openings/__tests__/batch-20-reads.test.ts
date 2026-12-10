@@ -30,11 +30,11 @@ const refusal = (out: unknown): string => {
 const sliced = (keep: (el: BimElement) => boolean): ModelState => ({ ...model, elements: Object.fromEntries(Object.entries(model.elements).filter(([, el]) => keep(el))) });
 
 describe("the add-on reads", () => {
-  it("addOnPack is the pack, and it contributes the five reads", () => {
+  it("addOnPack is the pack, and it contributes the six reads", () => {
     expect(addOnPack).toBe(OPENINGS_PACK);
     const ids = withPackSet(set, () => activePackSet().items(PACK_READ_POINT).map((r) => r.id)).filter((id) => id.startsWith("openings."));
     expect(ids.sort()).toEqual([...OPENINGS_READ_IDS].sort());
-    expect([...OPENINGS_READ_IDS].sort()).toEqual(["openings.check", "openings.check_door", "openings.read_part", "openings.records", "openings.showcase_commands"]);
+    expect([...OPENINGS_READ_IDS].sort()).toEqual(["openings.access_gaps", "openings.check", "openings.check_door", "openings.read_part", "openings.records", "openings.showcase_commands"]);
   });
 
   it("a model whose pack set doesn't hold the add-on has none of them", () => {
