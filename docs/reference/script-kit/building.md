@@ -9,7 +9,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.walls`](#buildingwalls): Walls along the points, one per leg; `closed` joins the last point to the first.
 - [`building.wall`](#buildingwall): One wall from `from` to `to`; returns its id. `height`, `top` and `base` as for building.walls: a partition run to the ceiling, an exterior wall up to the structure above.
 - [`building.floor`](#buildingfloor): A floor or structural deck slab with this outline (and optional stairwell/atrium `holes`, one-way `spanDirectionDeg`, live-load `occupancy`, `classId`, and `material`); returns its id.
-- [`building.floorRoomCoverage`](#buildingfloorroomcoverage): Read-only plan evidence for one flat, axis-aligned rectangular slab without holes and 1 to 64 explicitly named rooms or spaces.
+- [`building.floorRoomCoverage`](#buildingfloorroomcoverage): Read-only plan evidence for one straight-edged slab and 1 to 64 named rooms or spaces, up to 512 total corners.
 - [`building.roof`](#buildingroof): A flat, single-slope shed, two-slope gable, or four-slope hip roof (`architecture.roof`) with optional `form`, `slopeRise`, `slopeDirectionDeg`, `baseOffset`, and `material`; returns its id.
 - [`building.stair`](#buildingstair): A stair (`architecture.stair`) supporting straight runs, 90° L-shape, and 180° U-shape switchbacks with landings; returns its id.
 - [`building.railing`](#buildingrailing): A guardrail or handrail (`architecture.railing` → `IfcRailing`) along a straight run or multi-segment polyline (`glass`, `picket`, `cable`, `horizontal_bar`, or `solid`, default 42" IBC commercial height); returns its id.
@@ -145,10 +145,10 @@ export default defineScript({
 
 ## building.floorRoomCoverage
 
-Read-only plan evidence for one flat, axis-aligned rectangular slab without holes and 1 to 64 explicitly named rooms or spaces. Set reads.levels to true and add the slab and room IDs to reads.ids, or create the slab and rooms in the script. Only the supplied rooms count. Reports unclaimed and overlapping area inside the slab and up to 64 rectangles per result, without judging whether overlaps are intentional. Any unread, unsupported or open room leaves coverage not checked. For large reads, report the area totals separately from the sample rectangles.
+Read-only plan evidence for one straight-edged slab and 1 to 64 named rooms or spaces, up to 512 total corners. Accounts for concave and diagonal edges, authored slab and room openings, and a single planar slope. Slab surface area is separate from plan area. Use horizontal_contact to require matching modeled horizontal slab tops and room floor planes, not installed contact. A hosted cutter with unmeasured geometry leaves both modes not checked. Set reads.levels to true and name the slab and room IDs, or use reads.all. An unread or unsupported room withholds the result. For diagonal cells min and max are bounds, not the shape.
 
 ```ts
-floorRoomCoverage(ctx: ScriptContext, slabId: string, roomIds: readonly string[]): FloorRoomCoverage
+floorRoomCoverage(ctx: ScriptContext, slabId: string, roomIds: readonly string[], mode?: FloorRoomCoverageMode): FloorRoomCoverage
 ```
 
 Topics: room coverage, unclaimed slab area, room overlap, plan check, space coverage
@@ -156,20 +156,35 @@ Topics: room coverage, unclaimed slab area, room overlap, plan check, space cove
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, branches } from "@permitzip/bim-script";
+// SPDX-License-Identifier: Apache-2.0
+import { building, defineScript, units } from "@permitzip/bim-script";
+
+const rect = (minX: number, maxX: number, minY = 0, maxY = 2000) =>
+  [{ x: minX, y: minY }, { x: maxX, y: minY }, { x: maxX, y: maxY }, { x: minX, y: maxY }];
+const asMeasures = (points: ReturnType<typeof rect>) => points.map(({ x, y }) => ({ x: units.mm(x), y: units.mm(y) }));
+
 export default defineScript({
   kind: "layout",
-  reads: { levels: true },
-  parameters: {},
-  run(ctx) {
-    const level = building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
-    const rect = (x0: number, x1: number) => [{ x: units.mm(x0), y: units.mm(0) }, { x: units.mm(x1), y: units.mm(0) }, { x: units.mm(x1), y: units.mm(2000) }, { x: units.mm(x0), y: units.mm(2000) }];
-    const floor = building.floor(ctx, { level, points: rect(0, 10000), thickness: units.mm(200) });
-    const a = building.room(ctx, { level, name: "Office", number: "101", outline: rect(0, 6000) });
-    const b = building.room(ctx, { level, name: "Library", number: "102", outline: rect(4000, 8000) });
-    const coverage = building.floorRoomCoverage(ctx, floor, [a, b]);
-    // The sample has 4 m² unclaimed and 4 m² claimed by both rooms.
-    ctx.report("Floor coverage for the supplied rooms", coverage);
+  reads: { all: true },
+  parameters: { use_showcase: { type: "boolean", label: "Read G-444 without edits", default: false } },
+  run(ctx, values) {
+    let slab = "slab-l2-main";
+    let rooms = ["sp-201", "sp-202", "sp-203"];
+    if (!values.use_showcase) {
+      ctx.note({ publicNote: "Set up a synthetic slab, an authored opening, and two room floor datums for comparison." });
+      const level = building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+      slab = building.floor(ctx, { level, points: asMeasures(rect(0, 10000)), thickness: units.mm(200),
+        holes: [asMeasures(rect(8000, 9000, 450, 1600))] });
+      const flush = building.room(ctx, { level, name: "Flush room", number: "444-A", outline: asMeasures(rect(0, 6000)) });
+      const raised = building.room(ctx, { level, name: "Raised room", number: "444-B", outline: asMeasures(rect(6000, 10000)) });
+      ctx.edit({ type: "set_element_placement", elementId: raised, placement: {
+        kind: "area", levelId: level, outline: rect(6000, 10000), offsetMm: 150, vertical: "bottom",
+      } });
+      rooms = [flush, raised];
+    }
+    ctx.label("Compare projected and modeled contact areas");
+    ctx.report("Plan coverage", building.floorRoomCoverage(ctx, slab, rooms));
+    ctx.report("Modeled horizontal contact", building.floorRoomCoverage(ctx, slab, rooms, "horizontal_contact"));
   },
 });
 ```

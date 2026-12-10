@@ -434,6 +434,7 @@ describe("createShowcaseDemoModel", () => {
       "G-024",
       "G-025",
       "G-439",
+      "G-444",
       "G-700",
       "G-706",
       "G-721",
@@ -496,6 +497,8 @@ describe("createShowcaseDemoModel", () => {
       } else if (sh.number === "A-106") {
         // Roof plan: roof, deck and framing plus Roof Mechanical R1, a sparser sheet than the floor plans.
         expect(scene.primitives.length).toBeGreaterThan(100);
+      } else if (sh.number === "G-444") {
+        expect(scene.textBlocks?.length ?? 0).toBeGreaterThan(0);
       } else if (sh.number !== "Q-211") {
         expect(scene.primitives.length).toBeGreaterThan(200);
       }
