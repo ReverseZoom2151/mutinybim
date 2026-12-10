@@ -1,3 +1,4 @@
+import type { InterchangeParityReport } from "./interchange-parity";
 import { projectIntake } from "./kit-project-intake";
 import { projectTemplates } from "./kit-project-template";
 import {
@@ -1459,6 +1460,12 @@ function resolveSheetElement(model: ModelState, sheetRef: string): Extract<Model
   throw new ScriptRunError(`Sheet "${sheetRef}" was not found.`);
 }
 
+export interface InterchangeParitySpec {
+  readonly elements: readonly string[];
+  /** A length tolerance. Defaults to 1 mm. */
+  readonly tolerance?: Measure;
+}
+
 export interface ExportModelSpec {
   /** Registered export format id: `"glb"` (glTF 2.0 binary, default), `"obj"` (Wavefront OBJ), `"stl"` (Binary STL), `"ifc"`, `"dwg"` (AutoCAD DWG), `"dxf"` (AutoCAD DXF), or `"<pack>.<name>"`. */
   readonly format?: string;
@@ -1582,6 +1589,29 @@ export interface UnderlaySummary {
 }
 
 export const documents = {
+  /** Review the selected elements in a complete saved IFC and per-element DXFs. Writes no files. */
+  async interchangeParity(ctx: ScriptContext, spec: InterchangeParitySpec): Promise<InterchangeParityReport> {
+    const { interchangeParity, ParityRefusal } = await import("./interchange-parity");
+    return onUneditedInput(ctx, "documents.interchangeParity", (model, slice) => {
+      if (!model || slice?.complete !== true) {
+        throw new ScriptRunError("documents.interchangeParity needs a complete, unedited saved model. Use reads: { all: true } and call it before staging edits.");
+      }
+      if (!Array.isArray(spec.elements) || !spec.elements.every((id) => typeof id === "string" && id.length > 0)) {
+        throw new ScriptRunError("documents.interchangeParity: pass the ids of the elements to review.");
+      }
+      if (spec.tolerance && spec.tolerance.kind !== "length") {
+        throw new ScriptRunError("documents.interchangeParity: tolerance must be a length such as units.mm(1).");
+      }
+      try {
+        return interchangeParity(model, spec.elements, spec.tolerance ? measureIn(spec.tolerance, "mm") : 1);
+      } catch (error) {
+        if (error instanceof ParityRefusal) throw new ScriptRunError(error.message);
+        throw error;
+      }
+    });
+  },
+
+
   /**
    * Preview exact-audience dates without changing the model or sending anything.
    * Business-day rules need explicit weekends, holidays and coverage. Missing

@@ -1,8 +1,9 @@
 /** @jest-environment node */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { asRevision, DEFAULT_SETTINGS, executeCommand, withUpgradePolicy, type Command, type ModelState } from "@permitzip/bim-kernel";
+import { defineScript, documents, runScript, sliceModel } from "@permitzip/bim-script";
 import { runMutiny, type MutinyIo } from "../src/cli";
-import { compareBounds, interchangeParity } from "../src/interchange-parity";
+import { compareBounds, interchangeParity } from "@permitzip/bim-script/interchange-parity";
 import { modelFileText } from "../src/model-file";
 
 function build(commands: readonly Command[]): ModelState {
@@ -76,6 +77,30 @@ it("classes a box that moved, one it couldn't read, and refuses what it can't co
   expect(() => interchangeParity(SAMPLE, ["w1", "nope"])).toThrow(/no element nope/);
   expect(() => interchangeParity(SAMPLE, ["L1"])).toThrow(/no 3D shape/);
   expect(() => interchangeParity(SAMPLE, ["w1"], 0)).toThrow(/positive tolerance/);
+});
+
+it("refuses partial slices and provisional edits instead of reporting saved exchange evidence", async () => {
+  const partial = defineScript({
+    kind: "layout",
+    reads: { ids: ["w1"] },
+    async run(ctx) {
+      await documents.interchangeParity(ctx, { elements: ["w1"] });
+    },
+  });
+  const provisional = defineScript({
+    kind: "layout",
+    reads: { all: true },
+    async run(ctx) {
+      ctx.edit({ type: "create_level", levelId: "L3", name: "Level 3", elevationMm: 7000 });
+      await documents.interchangeParity(ctx, { elements: ["w1"] });
+    },
+  });
+  for (const script of [partial, provisional]) {
+    const slice = sliceModel(SAMPLE, script.manifest.reads);
+    await expect(runScript(script, { slice, values: {}, scriptHash: "interchange-basis" }))
+      .rejects.toThrow(/complete, unedited saved model/);
+  }
+  expect(SAMPLE.elements.L3).toBeUndefined();
 });
 
 it("runs as mutiny parity on a model file without writing anything", async () => {

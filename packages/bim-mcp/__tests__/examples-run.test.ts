@@ -58,6 +58,21 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(named.map((l) => l.id)).toEqual(["level-1"]);
   }, 120_000);
 
+  it("interchange-parity compares a Showcase door and its real host without saving", async () => {
+    const result = await runExample(KIT_EXAMPLE_SOURCES["interchange-parity"] ?? "", { repoRoot: REPO_ROOT, start: "showcase" });
+    expect(result.steps).toBe(0);
+    expect(result.report).toEqual([{ label: "Interchange evidence", value: expect.objectContaining({
+      frame: "model_mm_internal_origin",
+      elements: [
+        expect.objectContaining({ id: "w-l1-core", dxf: expect.objectContaining({ geometry: expect.objectContaining({ class: "within_tolerance" }) }) }),
+        expect.objectContaining({ id: "d-102",
+          ifc: expect.objectContaining({ relationships: expect.objectContaining({ class: "preserved", detail: expect.stringContaining("w-l1-core") }) }),
+          dxf: expect.objectContaining({ relationships: expect.objectContaining({ class: "not_carried" }) }),
+        }),
+      ],
+    }) }]);
+  }, 120_000);
+
   it("budget reconciliation reports pinned line outcomes without applying anything", async () => {
     const result = await run("budget-reconciliation");
     expect(result.steps).toBe(0);

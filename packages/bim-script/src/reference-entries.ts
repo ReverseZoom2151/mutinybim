@@ -1943,6 +1943,13 @@ export default defineScript({
     topics: ["export", "export 3d", "glb", "gltf", "obj", "stl", "ifc", "dwg", "dxf", "autocad", "sketchup", "blender", "rhino", "cad", "mesh", "part", "download"],
   },
   {
+    name: "documents.interchangeParity",
+    summary: "Checks selected saved objects against real IFC and DXF round-trip geometry in model millimetres. Reports geometry, identity, containment and metadata separately, including what each format cannot carry. Requires complete reads and does not write files.",
+    signature: "interchangeParity(ctx: ScriptContext, spec: InterchangeParitySpec): Promise<InterchangeParityReport>",
+    example: layout('    const evidence = await documents.interchangeParity(ctx, { elements: ["w-l1-core", "d-102"], tolerance: units.mm(1) });\n    ctx.report("IFC and DXF exchange evidence", evidence);', "{ all: true }").replace("  run(ctx)", "  async run(ctx)"),
+    topics: ["interchange parity", "ifc", "dxf", "geometry", "coordinates", "format loss"],
+  },
+  {
     name: "documents.underlays",
     summary: "Lists linked CAD, PDF, and image underlays with their 3D host plane, orientation, calibration, layers, and display settings. Where recorded, externalDrawingCount lists declarations in the primary CAD file. It does not mean the referenced files were opened.",
     signature: "underlays(ctx: ScriptContext): readonly UnderlaySummary[]",

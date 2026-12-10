@@ -16,7 +16,7 @@ import { makeQuantityPackage, QuantityPackageError } from "./quantity-package";
 import { runProjectTemplate } from "./project-template";
 import { runIssueVariantsCommand } from "./issue-variants";
 import { runProjectIntake } from "./project-intake";
-import { interchangeParity, ParityRefusal, type InterchangeParityReport } from "./interchange-parity";
+import { interchangeParity, ParityRefusal, type InterchangeParityReport } from "@permitzip/bim-script/interchange-parity";
 
 /**
  * `mutiny`: work with a model file without the editor, for scripting, CI and
