@@ -108,6 +108,7 @@ export * from "./annotation/text-layout";
 export * from "./annotation/text-note";
 export * from "./annotation/text-note-commands";
 export * from "./annotation/annotations";
+export * from "./annotation/saved-plan-dimension";
 export * from "./annotation/auto-tag";
 export * from "./annotation/auto-dimension";
 export * from "./annotation/elbow-leader";

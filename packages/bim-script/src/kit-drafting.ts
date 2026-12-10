@@ -20,6 +20,8 @@ import {
   noteContentFingerprint,
   polygonLines,
   rectangleLines,
+  reopenPlanDimension,
+  savePlanDimension,
   tangentEndArc,
   type Command,
   type DetailCheckReport,
@@ -42,7 +44,7 @@ import {
 } from "@permitzip/bim-kernel";
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
-import { hasSliceFeature, onWorking } from "./working";
+import { hasSliceFeature, onUneditedInput, onWorking } from "./working";
 
 /**
  * `drafting`: first-class CAD drafting for detail views, plans, sections, and
@@ -334,7 +336,7 @@ export interface DraftDimensionSpec {
   readonly points?: readonly DraftPoint[];
   /** Paper-space offset from measured points to the dimension line (default `units.in(0.35)`). */
   readonly offset?: Measure;
-  readonly kind?: "linear" | "aligned";
+  readonly kind?: "linear" | "aligned" | "angular";
   readonly prefix?: string;
   readonly suffix?: string;
   readonly textOverride?: string;
@@ -1149,6 +1151,7 @@ export const drafting = {
     } else {
       throw new ScriptRunError("drafting.dimension requires `from` and `to`, or `points` (>= 2 points).");
     }
+    if (spec.kind === "angular" && pts.length !== 3) throw new ScriptRunError("An angular dimension needs a vertex and two ray points.");
     const itemId = spec.id ?? ctx.id("dim");
     const dim: DimOf = {
       kind: spec.kind ?? "aligned",
@@ -1162,6 +1165,24 @@ export const drafting = {
     };
     ctx.edit({ type: "add_drawing_item", itemId, ownerId: owner.id, shape: "dimension", points: pts, dim });
     return itemId;
+  },
+
+  /** Seal the exact saved native plan dimension and its current hosts, without touching the model. */
+  savePlanDimension(ctx: ScriptContext, dimensionId: string) {
+    return onUneditedInput(ctx, "drafting.savePlanDimension", (model, slice) => {
+      if (!model) return { kind: "unavailable", reason: "script_has_edits" } as const;
+      if (!slice?.complete && !slice?.reads.levels) return { kind: "unavailable", reason: "anchor_unavailable" } as const;
+      return savePlanDimension(model, dimensionId);
+    });
+  },
+
+  /** Reopen an exact receipt within the authorized saved read and recalculate values, not the stored witness points. */
+  reopenPlanDimension(ctx: ScriptContext, evidence: string) {
+    return onUneditedInput(ctx, "drafting.reopenPlanDimension", (model, slice) => {
+      if (!model) return { kind: "unavailable", reason: "script_has_edits" } as const;
+      if (!slice?.complete && !slice?.reads.levels) return { kind: "unavailable", reason: "anchor_unavailable" } as const;
+      return reopenPlanDimension(model, evidence);
+    });
   },
 
   /** Runs any CAD Modify operation (move, copy, rotate, scale, mirror, arrays, align, offset, trim/extend, split, fillet, chamfer, pin, match_type, delete) on drafted items. */

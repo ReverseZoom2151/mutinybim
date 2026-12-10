@@ -26,7 +26,9 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`drafting.editNote`](#draftingeditnote): Changes or patches a text note (`edit_text_note`) on a view or sheet: either full `text`/`paragraphs`, OR targeted `replace: [{ old, new, all? }]`, `append`, `insertAt`, `removeParagraphs` (preserving bold/italic/size/list formatting without resending the whole note).
 - [`drafting.calloutStack`](#draftingcalloutstack): Places a vertically aligned left or right margin column of callout notes auto-spaced by exact wrapped line height (zero text overlaps) with horizontal-shoulder leaders to each target.
 - [`drafting.detailTitle`](#draftingdetailtitle): Draws an NCS-standard detail subtitle heading (bold title + heavy underline rule + optional scale/subtitle) inside a drafting view.
-- [`drafting.dimension`](#draftingdimension): Draws a CAD detail dimension (two-point `from`/`to` or continuous chain `points`) with typed paper offset, prefix, suffix, text override, and style.
+- [`drafting.dimension`](#draftingdimension): Draws a CAD dimension (two-point `from`/`to`, continuous chain `points`, or angular with a vertex and two ray points) with typed paper offset, prefix, suffix, text override, and style.
+- [`drafting.savePlanDimension`](#draftingsaveplandimension): Seal a saved floor-plan drawing item's exact native grid or straight-run anchors, owner view, plan datum and saved revision.
+- [`drafting.reopenPlanDimension`](#draftingreopenplandimension): Reopen exact plan-dimension evidence against the same saved read, distinguish the length or angle from formatted or overridden text, and report a separate 3D measurement for two straight run-end anchors.
 - [`drafting.modify`](#draftingmodify): Runs any CAD Modify operation (move, copy, rotate, scale, mirror, arrays, align, offset, trim/extend, split, fillet, chamfer, pin, match_type, delete) on drafted items.
 - [`drafting.group`](#draftinggroup): Assigns drafted items to a named detail group so they select, move, and copy together.
 - [`drafting.catalog`](#draftingcatalog): Lists all available 2D detail components (kernel + active discipline packs), hatch patterns, region tones, line styles, line patterns, line weights, and leader arrows.
@@ -578,10 +580,10 @@ export default defineScript({
 
 ## drafting.dimension
 
-Draws a CAD detail dimension (two-point `from`/`to` or continuous chain `points`) with typed paper offset, prefix, suffix, text override, and style.
+Draws a CAD dimension (two-point `from`/`to`, continuous chain `points`, or angular with a vertex and two ray points) with typed paper offset, prefix, suffix, text override, and style.
 
 ```ts
-dimension(ctx: ScriptContext, spec: { view: string; from?: PlanPoint; to?: PlanPoint; points?: readonly PlanPoint[]; offset?: Measure; kind?: "linear" | "aligned"; prefix?: string; suffix?: string; textOverride?: string; refs?: unknown; style?: unknown; id?: string }): string
+dimension(ctx: ScriptContext, spec: { view: string; from?: PlanPoint; to?: PlanPoint; points?: readonly PlanPoint[]; offset?: Measure; kind?: "linear" | "aligned" | "angular"; prefix?: string; suffix?: string; textOverride?: string; refs?: unknown; style?: unknown; id?: string }): string
 ```
 
 Topics: dimension, detail dimension, chain dimension, clearance dimension, linear dimension
@@ -598,6 +600,142 @@ export default defineScript({
     const detail = drafting.view(ctx, { name: "Clearance Detail", scale: 16 });
     drafting.rect(ctx, { view: detail, at: { x: units.in(0), y: units.in(0) }, width: units.in(48), height: units.in(14), lineStyle: "wide" });
     drafting.dimension(ctx, { view: detail, from: { x: units.in(0), y: units.in(0) }, to: { x: units.in(0), y: units.in(14) }, offset: units.in(0.4), suffix: " MIN." });
+  },
+});
+```
+
+</details>
+
+## drafting.savePlanDimension
+
+Seal a saved floor-plan drawing item's exact native grid or straight-run anchors, owner view, plan datum and saved revision. Read all levels, the existing dimension and owner view, and each referenced host. Supports two-point aligned/linear and three-point angular annotations. Does not use unresolved paper points or a staged model.
+
+```ts
+savePlanDimension(ctx: ScriptContext, dimensionId: string): { kind: 'saved'; receipt: string } | { kind: 'unavailable'; reason: string }
+```
+
+Topics: dimension, plan, anchor, evidence
+
+<details><summary>Example script</summary>
+
+```ts
+/** Save and reopen the same exact native run ends on the synthetic Showcase. No model edit is made. */
+import { building, defineScript, drafting, routes, units } from "@permitzip/bim-script";
+
+const view = "view-mech-l1";
+const alignedId = "sample-anchored-run-gap";
+const angleId = "sample-anchored-grid-angle";
+const gridIds = ["sample-angle-grid-base", "sample-angle-grid-east", "sample-angle-grid-north"];
+const at = (x: number, y: number) => ({ x: units.mm(x), y: units.mm(y) });
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, ids: ["sa-main-s1", "ra-main-s1", "view-mech-l1", "sample-anchored-run-gap", "sample-anchored-grid-angle",
+    "sample-angle-grid-base", "sample-angle-grid-east", "sample-angle-grid-north"] },
+  parameters: {
+    prepareDrawing: { type: "boolean", label: "Preview two native dimensions on Showcase M-101", default: false },
+    reviewDrawing: { type: "boolean", label: "Read the approved saved plan dimensions", default: false },
+  },
+  run(ctx, { prepareDrawing, reviewDrawing }) {
+    if (prepareDrawing && reviewDrawing) throw new Error("First approve the plan dimensions, then review the saved drawing separately.");
+    if (prepareDrawing) {
+      const level = "L1";
+      const starts = [at(6000, 1000), at(7000, 1000), at(6000, 2000)];
+      gridIds.forEach((id, i) => building.grid(ctx, { id, level, label: `M-${i + 1}`, from: starts[i]!, to: at(6200 + (i === 1 ? 1000 : 0), i === 2 ? 3000 : 2000) }));
+      drafting.dimension(ctx, { view, id: alignedId, kind: "aligned", from: at(10000, 4300), to: at(10000, 4800),
+        refs: [{ elementId: "sa-main-s1", anchor: "start" }, { elementId: "ra-main-s1", anchor: "start" }], style: { units: "mm", roundTo: 1 } });
+      drafting.dimension(ctx, { view, id: angleId, kind: "angular", points: starts,
+        refs: gridIds.map((elementId) => ({ elementId, anchor: "start" })) });
+      ctx.note({ publicNote: "Synthetic Showcase evidence: add two referenced dimensions, not model geometry measurements from paper." });
+      ctx.label("Draw two anchored Showcase dimensions for review");
+      return;
+    }
+    if (reviewDrawing) {
+      for (const id of [alignedId, angleId]) {
+        const saved = drafting.savePlanDimension(ctx, id);
+        ctx.report(id, saved.kind === "saved" ? { ...saved, readback: drafting.reopenPlanDimension(ctx, saved.receipt) } : saved);
+      }
+      return;
+    }
+    const first = { elementId: "sa-main-s1", end: "start" } as const;
+    const second = { elementId: "ra-main-s1", end: "start" } as const;
+    const receipt = routes.saveEndMeasurement(ctx, first, second);
+    if (!receipt) {
+      ctx.report("Saved run-end measurement", { note: "Open the saved synthetic Showcase with both native duct runs." });
+      return;
+    }
+    const reopened = routes.reopenEndMeasurement(ctx, receipt);
+    ctx.report("Saved run-end measurement", {
+      receipt, reopened, quantities: { distance: "m", inPlan: "m", elevationDifference: "m", angleIntoRuns: "rad" },
+    });
+  },
+});
+```
+
+</details>
+
+## drafting.reopenPlanDimension
+
+Reopen exact plan-dimension evidence against the same saved read, distinguish the length or angle from formatted or overridden text, and report a separate 3D measurement for two straight run-end anchors. Changed, missing, stale and invalid evidence is withheld.
+
+```ts
+reopenPlanDimension(ctx: ScriptContext, evidence: string): SavedPlanDimensionRead
+```
+
+Topics: dimension, plan, parse, evidence
+
+<details><summary>Example script</summary>
+
+```ts
+/** Save and reopen the same exact native run ends on the synthetic Showcase. No model edit is made. */
+import { building, defineScript, drafting, routes, units } from "@permitzip/bim-script";
+
+const view = "view-mech-l1";
+const alignedId = "sample-anchored-run-gap";
+const angleId = "sample-anchored-grid-angle";
+const gridIds = ["sample-angle-grid-base", "sample-angle-grid-east", "sample-angle-grid-north"];
+const at = (x: number, y: number) => ({ x: units.mm(x), y: units.mm(y) });
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, ids: ["sa-main-s1", "ra-main-s1", "view-mech-l1", "sample-anchored-run-gap", "sample-anchored-grid-angle",
+    "sample-angle-grid-base", "sample-angle-grid-east", "sample-angle-grid-north"] },
+  parameters: {
+    prepareDrawing: { type: "boolean", label: "Preview two native dimensions on Showcase M-101", default: false },
+    reviewDrawing: { type: "boolean", label: "Read the approved saved plan dimensions", default: false },
+  },
+  run(ctx, { prepareDrawing, reviewDrawing }) {
+    if (prepareDrawing && reviewDrawing) throw new Error("First approve the plan dimensions, then review the saved drawing separately.");
+    if (prepareDrawing) {
+      const level = "L1";
+      const starts = [at(6000, 1000), at(7000, 1000), at(6000, 2000)];
+      gridIds.forEach((id, i) => building.grid(ctx, { id, level, label: `M-${i + 1}`, from: starts[i]!, to: at(6200 + (i === 1 ? 1000 : 0), i === 2 ? 3000 : 2000) }));
+      drafting.dimension(ctx, { view, id: alignedId, kind: "aligned", from: at(10000, 4300), to: at(10000, 4800),
+        refs: [{ elementId: "sa-main-s1", anchor: "start" }, { elementId: "ra-main-s1", anchor: "start" }], style: { units: "mm", roundTo: 1 } });
+      drafting.dimension(ctx, { view, id: angleId, kind: "angular", points: starts,
+        refs: gridIds.map((elementId) => ({ elementId, anchor: "start" })) });
+      ctx.note({ publicNote: "Synthetic Showcase evidence: add two referenced dimensions, not model geometry measurements from paper." });
+      ctx.label("Draw two anchored Showcase dimensions for review");
+      return;
+    }
+    if (reviewDrawing) {
+      for (const id of [alignedId, angleId]) {
+        const saved = drafting.savePlanDimension(ctx, id);
+        ctx.report(id, saved.kind === "saved" ? { ...saved, readback: drafting.reopenPlanDimension(ctx, saved.receipt) } : saved);
+      }
+      return;
+    }
+    const first = { elementId: "sa-main-s1", end: "start" } as const;
+    const second = { elementId: "ra-main-s1", end: "start" } as const;
+    const receipt = routes.saveEndMeasurement(ctx, first, second);
+    if (!receipt) {
+      ctx.report("Saved run-end measurement", { note: "Open the saved synthetic Showcase with both native duct runs." });
+      return;
+    }
+    const reopened = routes.reopenEndMeasurement(ctx, receipt);
+    ctx.report("Saved run-end measurement", {
+      receipt, reopened, quantities: { distance: "m", inPlan: "m", elevationDifference: "m", angleIntoRuns: "rad" },
+    });
   },
 });
 ```
