@@ -138,7 +138,7 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
     name: "material-flow-variants",
     title: "Compare directed routes within a saved plan outline",
-    builds: "Compares a shortcut and detour against named receiving, staging and corridor spaces in a saved synthetic production model. If the records are absent, leaves the result unresolved.",
+    builds: "Optionally builds a synthetic production floor for approval, then compares a shortcut and detour, two native equipment positions, an explicitly omitted machine and a declared cycle assumption. If the saved records are absent they remain unresolved.",
     topics: ["material flow", "directed path", "edge margin", "saved variant"],
   },
   {
