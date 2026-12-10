@@ -2007,6 +2007,20 @@ export interface UnderlayAlignmentReport {
   readonly items: readonly UnderlayAlignmentItem[];
   readonly summary: string;
 }
+export interface UnderlayVectorMarkReviewSpec {
+  readonly underlayId: string;
+  readonly verifiedOriginalDigest: string;
+  readonly exemplar: readonly number[];
+  readonly candidate: readonly number[];
+  readonly allowQuarterTurns?: boolean;
+  readonly review?: { readonly basisDigest: string; readonly allow: readonly ("uniform_scale" | "mirror")[] };
+}
+export type UnderlayVectorMarkReview =
+  | { readonly classification: "raster" | "vector_unavailable" | "unverified_source" | "ambiguous" | "no_match";
+      readonly reason: string; readonly eligibleForReview: false }
+  | { readonly classification: "exact" | "quarter_turn" | "scaled" | "mirrored" | "scaled_mirror"; readonly eligibleForReview: boolean;
+      readonly reason: string; readonly basisDigest: string; readonly source: { readonly underlayId: string; readonly page: number; readonly originalDigest: string };
+      readonly orientations: readonly { readonly quarterTurnDeg: 0 | 90 | 180 | 270; readonly mirrored: boolean; readonly scale: number }[] };
 export interface UnderlayLineworkComparison {
   readonly modelId: string;
   readonly modelRevision: number;
