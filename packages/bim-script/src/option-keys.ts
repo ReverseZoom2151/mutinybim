@@ -25,8 +25,9 @@ function closestOption(key: string, options: readonly string[]): string | undefi
   const lower = key.toLowerCase();
   const sameCase = options.find((o) => o.toLowerCase() === lower);
   if (sameCase) return sameCase;
-  const most = Math.max(2, Math.floor(key.length / 4));
+  const most = Math.min(4, Math.max(2, Math.floor(key.length / 4)));
   return options
+    .filter((o) => Math.abs(o.length - key.length) <= most)
     .map((o) => ({ o, d: editDistance(lower, o.toLowerCase()) }))
     .filter((x) => x.d <= most)
     .sort((a, b) => a.d - b.d || a.o.localeCompare(b.o))[0]?.o;
