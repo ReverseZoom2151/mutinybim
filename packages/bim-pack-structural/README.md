@@ -47,6 +47,9 @@ contract only, with **no kernel edits**. It imports `@permitzip/bim-pack`,
   occupancy omits live deflection and reports incomplete live loading rather
   than reporting zero. No deflection limit is checked.
 - One-way rectangular decks; beams square to the span; simple spans only.
+- An end's reaction follows a modeled column bearing, including placement
+  offsets. A shared level name or reference does not bridge a vertical gap.
+  An unsupported end is reported separately from the loads that reach footings.
 - Footing and deck self-weight are not counted.
 - Beam ends are network nodes of their own (`<beamId>@start`), because one
   edge factor can't split a beam's loads case by case. Open gaps are listed in
