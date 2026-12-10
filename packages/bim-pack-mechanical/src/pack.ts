@@ -8,6 +8,7 @@ import {
   AGENT_TOOL_POINT,
   BLOCK_TABLE_POINT,
   CALC_POINT,
+  CHART_KIND_POINT,
   COMMAND_POINT,
   contribute,
   definePack,
@@ -65,6 +66,7 @@ import { MECHANICAL_CALCS } from "./calc/mechanical/plugins";
 import { PRESSURIZATION_CALCS } from "./calc/mechanical/pressurization";
 import { PSYCHROMETRIC_CALCS } from "./calc/psychrometrics/plugin";
 import { THERMAL_DESIGN_DAY_CALCS } from "./calc/thermal-loads-plugin";
+import { HEAT_PUMP_HEATING_CHART, heatPumpHeatingPointCalc } from "./calc/mechanical/heat-pump-heating-points";
 import { VentilationEngine, ventilationReaderContribution } from "./calc/ventilation/engine";
 import { MULTI_ZONE_VENTILATION_CALCS } from "./calc/ventilation/multi-zone-plugin";
 import { VENTILATION_CALCS } from "./calc/ventilation/plugin";
@@ -178,7 +180,8 @@ export const MECHANICAL_CONTRIBUTIONS: readonly ErasedContribution[] = [
   contribute(BLOCK_TABLE_POINT, TABLES),
   ventilationReaderContribution(OUTDOOR_AIR_ENGINE),
   contribute(PRESSURE_TARGET_POINT, [SPACE_USE_TARGETS]),
-  contribute(CALC_POINT, [...MECHANICAL_CALCS, ...VENTILATION_CALCS, ...MULTI_ZONE_VENTILATION_CALCS, ...PRESSURIZATION_CALCS, ...PSYCHROMETRIC_CALCS, ...THERMAL_DESIGN_DAY_CALCS]),
+  contribute(CALC_POINT, [...MECHANICAL_CALCS, ...VENTILATION_CALCS, ...MULTI_ZONE_VENTILATION_CALCS, ...PRESSURIZATION_CALCS, ...PSYCHROMETRIC_CALCS, ...THERMAL_DESIGN_DAY_CALCS, heatPumpHeatingPointCalc]),
+  contribute(CHART_KIND_POINT, [HEAT_PUMP_HEATING_CHART]),
   contribute(LINT_RULE_POINT, withLintRank([...balanceRules, ...routeCrossingRules], BALANCE_LINT_RANK)),
   contribute(AGENT_TOOL_POINT, MECHANICAL_AGENT_TOOLS),
   contribute(PACK_READ_POINT, MECHANICAL_PACK_READS),

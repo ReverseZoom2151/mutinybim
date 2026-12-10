@@ -1418,6 +1418,29 @@ export const mechanical = {
     };
   },
 
+  /** Read an exact or interpolated full-load heating rated point, with no extrapolation or constant-COP default. */
+  heatPumpHeatingPoint(ctx: ScriptContext, spec: {
+    readonly partId: string;
+    readonly sourceEnteringTemperature: Measure;
+    readonly sourceLiquidFlow: Measure;
+    readonly loadLiquidFlow: Measure;
+    readonly loadLeavingTemperature: Measure;
+  }): ReturnType<ScriptContext["calc"]> {
+    const liquid = (m: Measure) => {
+      if (m.kind !== "flow_liquid") throw new ScriptRunError("Water flow must be a liquid flow measure.");
+      return measureIn(m, "m3/s");
+    };
+    const kelvin = (m: Measure) => {
+      if (m.kind !== "temperature") throw new ScriptRunError("Equipment rating temperatures must be temperature measures.");
+      return measureIn(m, "K");
+    };
+    return ctx.calc({ calc: "mech.heat_pump_heating_point", inputs: {
+      part_id: spec.partId, source_entering_k: kelvin(spec.sourceEnteringTemperature),
+      source_flow_m3_s: liquid(spec.sourceLiquidFlow), load_flow_m3_s: liquid(spec.loadLiquidFlow),
+      load_leaving_k: kelvin(spec.loadLeavingTemperature),
+    } });
+  },
+
   /**
    * Computes design-day HVAC heating & cooling loads across all authored site design days
    * (RTU dry-bulb, DOAS peak enthalpy, winter 99.6%) from #304 3D space boundaries.

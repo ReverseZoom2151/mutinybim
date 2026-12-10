@@ -2,7 +2,7 @@
 
 # Calcs (ctx.calc)
 
-The calculations a script runs with `ctx.calc({ calc: "<id>", inputs })`: 55 calcs. Each returns its values with their units. `ctx.calcs()` lists them from inside a script.
+The calculations a script runs with `ctx.calc({ calc: "<id>", inputs })`: 56 calcs. Each returns its values with their units. `ctx.calcs()` lists them from inside a script.
 
 | Calc | Title | Domain | What it does |
 | --- | --- | --- | --- |
@@ -28,6 +28,7 @@ The calculations a script runs with `ctx.calc({ calc: "<id>", inputs })`: 55 cal
 | `mech.building_envelope_summary` | Building envelope & HVAC load basis summary (ASHRAE 90.1 / 183 + EnergyPlus 26.1) | mechanical | Extracts the complete EnergyPlus 26.1-synced building envelope assembly schedule (walls, roofs, slabs, windows, doors, U-factor, R-eff, SHGC, ASHRAE 90.1-2019 Climate Zone prescriptive checks), cardinal orientation WWR breakdown, and per-space internal load/infiltration/ventilation assumptions. |
 | `mech.duct_friction` | Duct friction rate and velocity | mechanical | Velocity, velocity pressure and friction rate (in. w.c. per 100 ft) for an airflow in a round or rectangular duct: Darcy–Weisbach with Colebrook (or Altshul–Tsal), the material's roughness, and air density and viscosity at the altitude and temperature. The same engine as the duct pressure report. |
 | `mech.duct_system_pressure` | Duct system static pressure (fan ESP) | mechanical | The kernel's duct pressure report for one system on the plugin interface: friction for every stretch, each fitting's C x VP with its coefficient source, the critical path, and the external static pressure the fan needs. Identical numbers to bim_pressure_report. |
+| `mech.heat_pump_heating_point` | Heat pump full-load heating rating point | mechanical | Read one saved mechanical part's water-to-water heating rating curve. At matching fixed water flows and load-side leaving temperature, report an exact or interpolated capacity and COP. Never extrapolates or uses a constant COP. |
 | `mech.makeup_air_heat` | Makeup air tempering load (1.08 × cfm × ΔT) | mechanical | Sensible load the unit serving a space carries when makeup air enters untempered or partly tempered: Q (Btu/h) = 1.08 × cfm × (to − from). Heating when the air must be warmed, cooling when cooled. Worked: 2,400 cfm from 80 °F to 92 °F = 31,104 Btu/h. |
 | `mech.pressurization` | Building pressurization (exhaust, makeup air, outdoor air) | mechanical | Net air per zone and for the building from the model: exhaust fans and hoods out, makeup air units and rooftop-unit outdoor air in; positive, negative or neutral against each design target (kitchen negative to dining, building slightly positive); the untempered makeup air load on the unit that serves it. Any item with no airflow typed is named and no partial total is given. |
 | `mech.psychrometric_coil` | Heating or cooling coil psychrometric load | mechanical | Computes total, sensible, and latent thermal capacity (W and Btu/h), sensible heat ratio (SHR), condensate rate, and density-corrected IP factors between entering and leaving air states. |
