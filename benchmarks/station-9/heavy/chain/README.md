@@ -39,7 +39,9 @@ It writes `chain-model.json` and `chain-steps.json` to the output folder. Exit c
 
 Saving a part type changes every part placed from it at once. The engine accepts a save from any script without comment, so a step that rewrites a type another step made changes that step's parts too, and nothing says so. The runner keeps, for each part type, the step that made it (`type-owners.ts`; the owner is the runner's, not a field on the part type), and the report ends with one line per type that a different step saved or deleted. `chain-steps.json` lists them under each step as `rewroteTypes`.
 
-It is a report, not a check: a step may mean to change another step's type. Today 51 types are named (ran, Windows, main at `50466c28` plus this change): `15-plumbing-connections-b.ts` saves 50 fixture and drain types that `08-plumbing-b.ts` made and 1 that `09-mep-systems-b.ts` made, adding the connectors its pipes join.
+It is a report, not a check. A step may mean to change another step's type. Storage version, authorship bookkeeping and property order alone are ignored. If a later step recreates a deleted type under the same ID, the report still names the step that originally made it.
+
+On Windows at `50466c28` with this diagnostic, the runner named 51 types. `15-plumbing-connections-b.ts` adds connectors to 50 fixture and drain types made by `08-plumbing-b.ts` and 1 made by `09-mep-systems-b.ts`. On this revision both the unchanged and instrumented runners produce exactly the same model bytes and the same two existing expectation failures (export comparison and model digest). The diagnostic leaves `expected.json` unchanged.
 
 ## Why it matters
 

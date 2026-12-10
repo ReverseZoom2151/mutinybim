@@ -87,4 +87,24 @@ describe("chain part type owners", () => {
     owners.observe("14-cleanup.ts", 2, before.elements, rest);
     expect(owners.rewrites.map(rewriteLine)).toEqual(["part type do-1: made by 10-fitout.ts, deleted by 14-cleanup.ts (pass 2)"]);
   });
+
+  it("does not mistake storage metadata or property order for a type rewrite", () => {
+    const owners = new TypeOwners();
+    const m = step(owners, "10-fitout.ts", empty(), [{ type: "save_part_types", types: [{ typeId: "do-1", definition: OPERATOR }] }]);
+    const prior = m.elements["do-1"]!;
+    const reversed = Object.fromEntries(Object.entries(prior).reverse());
+    owners.observe("12-access.ts", 1, m.elements, { ...m.elements, "do-1": {
+      ...reversed, kind: "part_type", version: 10, authoredRev: { type: 7 },
+    } });
+    expect(owners.rewrites).toEqual([]);
+  });
+
+  it("reports a different step that recreates the same published type id", () => {
+    const owners = new TypeOwners();
+    const first = step(owners, "10-fitout.ts", empty(), [{ type: "save_part_types", types: [{ typeId: "do-1", definition: OPERATOR }] }]);
+    const { ["do-1"]: _gone, ...rest } = first.elements;
+    owners.observe("10-fitout.ts", 1, first.elements, rest);
+    step(owners, "12-access.ts", { ...first, elements: rest }, [{ type: "save_part_types", types: [{ typeId: "do-1", definition: POWERED }] }]);
+    expect(owners.rewrites).toEqual([{ typeId: "do-1", owner: "10-fitout.ts", by: "12-access.ts", change: "saved", pass: 1 }]);
+  });
 });
