@@ -2418,6 +2418,15 @@ export default defineScript({
     topics: ["history graph", "collapse commits", "commit groups", "branch history"],
   },
   {
+    name: "checks.compareRegisters",
+    summary:
+      "Join two registers of the same documents (the model's schedule rows and a second reading of the sheets) by a key column such as a door mark or equipment tag, and sort every key into agree, differ (each differing cell) and only in one register. Blank and missing cells both mean nothing written; repeated keys are listed, not joined. Equal totals prove nothing; this goes row by row. Reads only the rows given.",
+    signature:
+      "compareRegisters(ctx: ScriptContext, spec: { a: { name?: string; rows: readonly Record<string, string | number | boolean | null>[] }; b: { name?: string; rows: readonly Record<string, string | number | boolean | null>[] }; key: string | readonly string[]; fields?: readonly string[] }): { agree: readonly string[]; differ: readonly string[]; differences: readonly { key: string; field: string; a: string | number | boolean | null; b: string | number | boolean | null }[]; onlyA: readonly string[]; onlyB: readonly string[]; duplicatesA: readonly string[]; duplicatesB: readonly string[]; unkeyedA: number; unkeyedB: number; fields: readonly string[]; summary: string }",
+    example: layout(`    const model = [{ mark: "D1", rating: "45 min" }, { mark: "D2", rating: "20 min" }, { mark: "D3", rating: "" }];\n    const sheet = [{ mark: "D1", rating: "45 min" }, { mark: "D2", rating: "45 min" }, { mark: "D4", rating: "NR" }];\n    const r = checks.compareRegisters(ctx, { a: { name: "model", rows: model }, b: { name: "door schedule", rows: sheet }, key: "mark" });\n    ctx.report("crosswalk", { summary: r.summary, differences: r.differences, onlyInModel: r.onlyA, onlyOnSheet: r.onlyB });`),
+    topics: ["compare registers", "crosswalk", "two readers", "join by mark", "reconcile schedule", "second register", "agree differ"],
+  },
+  {
     name: "documents.scheduleRows",
     summary: "A schedule's rows as numbers and words, on the model as the script has it so far: cells by column id (quantities in SI), grand totals, the row count. Form schedules (panels, feeders) are add-on reads (electrical.loads).",
     signature: "scheduleRows(ctx: ScriptContext, schedule: string, window?: { offset?: number; limit?: number }): ScheduleRows",

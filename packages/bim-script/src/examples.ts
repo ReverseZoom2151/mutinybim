@@ -158,6 +158,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["architecture", "door schedule", "handing", "add-on field", "sheets"],
   },
   {
+    name: "register-crosswalk",
+    title: "Door register crosswalk",
+    builds: "Joins the Door Schedule's rows to a second reading of the same sheet by door mark: one door agrees, one differs on its hand, one only the model has, one only the second reading has. Reads only; on an empty model it first draws three synthetic doors, or set `showcase` for A-103's Door Schedule.",
+    topics: ["compare registers", "crosswalk", "door schedule", "two readers", "reconcile"],
+  },
+  {
     name: "rooftop-unit",
     title: "Rooftop unit",
     builds: "A 10 ton rooftop unit built as a part type, placed on the roof, its supply and return ducts sized from airflow and routed down into two rooms, every duct tagged, and an equipment schedule on a sheet.",

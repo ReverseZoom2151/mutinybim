@@ -21,6 +21,7 @@ import {
 } from "@permitzip/bim-kernel";
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import type { ScriptContext } from "./context";
+import { compareRegisters, type CompareRegistersSpec, type RegisterComparison } from "./register-crosswalk";
 import { ScriptReadError } from "./slice";
 import { onCompleteWorking, onWorkingWithTouched } from "./working";
 
@@ -365,5 +366,9 @@ export const checks = {
       ...(spec.expandedGroupIds ? { expandedGroupIds: new Set(spec.expandedGroupIds) } : {}),
     });
     return { rows: out.rows, rowIndexByNodeId: Object.fromEntries(out.rowIndexByNodeId.entries()) };
+  },
+  /** Join two registers of the same documents by a key column (door mark, equipment tag, panel and poles) and sort every row into agree, differ (cell by cell), and only in one register. Reads only the rows given. */
+  compareRegisters(_ctx: ScriptContext, spec: CompareRegistersSpec): RegisterComparison {
+    return compareRegisters(spec);
   },
 };
