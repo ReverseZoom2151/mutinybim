@@ -251,6 +251,14 @@ head. If the history is unavailable, the panel says why instead of showing the
 live wall. View-only reviewers can use playback where the server supports
 revision history.
 
+**Your version catch-up.** The signed-in web app saves two independent personal
+checkpoints on Main and on each named working copy you already have permission
+to read. **Reviewed** counts newer named revisions. **Actioned** records the
+last one you followed up on. Neither grants access, edits the model, nor records
+an approval. The checkpoint link opens the exact saved version row in that copy.
+If the version is gone or your copy access is removed, it is not shown as a
+newer or equivalent version. Other hosts may keep markers only in the open tab.
+
 ## Keys
 
 These are the keys the tooltips name.

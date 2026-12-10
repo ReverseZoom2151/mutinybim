@@ -126,6 +126,8 @@ export interface EditorPreferenceState<T extends Record<string, EditorPreference
   readonly values: T;
   /** False until the stored values have answered: a first-use hint waits for this, so it never flashes for someone who has seen it. */
   readonly loaded: boolean;
+  /** The store answered but the preferences were unavailable, rather than unset. */
+  readonly readUnavailable?: boolean;
   /** Rejects when it could not be saved; the caller says so. */
   set<K extends keyof T & string>(key: K, value: T[K]): Promise<void>;
 }
@@ -134,6 +136,22 @@ export interface EditorPreferenceState<T extends Record<string, EditorPreference
 export interface EditorPreferences {
   /** A React hook. `defaults` must be stable between renders (memoise it). */
   usePreferences<T extends Record<string, EditorPreferenceValue | undefined>>(namespace: string, defaults: T): EditorPreferenceState<T>;
+}
+
+/** One marker for a person's review of one exact model scope. */
+export function reviewProgressNamespace(providerId: string, userId: string, projectId: string, modelId: string): string {
+  return `building_model.review_progress/v1:${JSON.stringify([providerId, userId, projectId, modelId])}`;
+}
+
+export function readReviewProgressNamespace(key: string): { readonly providerId: string; readonly userId: string; readonly projectId: string; readonly modelId: string } | null {
+  const prefix = 'building_model.review_progress/v1:';
+  if (!key.startsWith(prefix) || key.length > 1024) return null;
+  try {
+    const parsed: unknown = JSON.parse(key.slice(prefix.length));
+    if (!Array.isArray(parsed) || parsed.length !== 4 || !parsed.every((v) => typeof v === 'string' && v.length > 0)) return null;
+    const [providerId, userId, projectId, modelId] = parsed as [string, string, string, string];
+    return { providerId, userId, projectId, modelId };
+  } catch { return null; }
 }
 
 /** Files the editor uploads or opens (underlays, backgrounds, linked models, PDFs). */
@@ -167,6 +185,12 @@ export interface EditorHostCapabilities {
   readonly requireWriteGrant?: boolean;
   /** True only when the host exposes the local dev proposal queue endpoint (/api/dev/proposals). */
   readonly devProposalQueue?: boolean;
+  /** Private review progress is available only when the host authenticated this specific person. */
+  readonly reviewerProgress?: "tab" | "account";
+  /** Omit when all model scopes can use the account store. Other scopes stay tab-only. */
+  readonly accountReviewModelId?: string;
+  /** Persist personal markers for explicitly authorized working copies as well as Main. */
+  readonly accountCopyReviewProgress?: boolean;
   /** Plain name of the host, in messages ("this computer", the embedding app's name). */
   readonly hostName: string;
   /** Where a person connects storage or an AI, in words ("Settings › Integrations"); null when the host has no such place. */

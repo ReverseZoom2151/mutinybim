@@ -35,7 +35,7 @@ import { approveAuthorize, checkAuthorize, errorRedirect, type AssistantAuthOpti
 import { createAssistantTools, type AttachModel, type ModelEndpoint } from "./assistant-tools";
 import type { OAuthProviderConfig, WebConfig } from "./config";
 import { DEFAULT_RUNNER_DIR, localScripts, ScriptSandbox, scriptsOff, sealedScripts, type HostedScripts } from "./script-sandbox";
-import { isColorScheme, openDb, type Db, type ModelAccess, type ModelRow, type ShareRole, type UserRow } from "./db";
+import { isColorScheme, isMainReviewMarker, openDb, type Db, type ModelAccess, type ModelRow, type ShareRole, type UserRow } from "./db";
 import { withoutInternalNotesOnWire } from "./internal-note-wire";
 import { NotePublication } from "./note-publication";
 import { openSupabaseStore } from "./db-supabase";
@@ -216,16 +216,20 @@ async function readForm(req: IncomingMessage): Promise<URLSearchParams> {
   return new URLSearchParams(await readBody(req));
 }
 
-/** The `scheme` of a small JSON body (the editor's theme toggle), or null. */
-async function readJson(req: IncomingMessage): Promise<unknown> {
+async function readJsonBody(req: IncomingMessage): Promise<unknown> {
   const text = await readBody(req);
   try {
-    const parsed: unknown = JSON.parse(text);
-    return typeof parsed === "object" && parsed !== null && "scheme" in parsed ? parsed.scheme : null;
-  } catch (err) {
-    console.error("[mutinybim-web] a JSON body didn't parse", { err });
+    return JSON.parse(text) as unknown;
+  } catch {
+    console.error("[mutinybim-web] a JSON body didn't parse");
     return null;
   }
+}
+
+/** The `scheme` of a small JSON body (the editor's theme toggle), or null. */
+async function readJson(req: IncomingMessage): Promise<unknown> {
+  const parsed = await readJsonBody(req);
+  return typeof parsed === "object" && parsed !== null && "scheme" in parsed ? parsed.scheme : null;
 }
 
 /** The path of the page a form was posted from, when it was this app. */
@@ -1741,6 +1745,59 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
     if (user && method === "GET" && summaryRoute?.[1]) {
       const { model } = await reachableModel(user, summaryRoute[1]);
       return json(res, 200, summarize(await models.head(model.id)));
+    }
+    const reviewMarkerRoute = pathname.match(/^\/api\/hosted\/models\/([a-z0-9-]+)\/main-review-marker$/);
+    if (reviewMarkerRoute?.[1] && (method === "GET" || method === "POST")) {
+      if (!user) return json(res, 401, { error: "Sign in to see your personal review marker." });
+      const { model } = await reachableModel(user, reviewMarkerRoute[1]);
+      const marker: unknown = method === "GET" ? await db.mainReviewMarker(user.id, model.id) : await readJsonBody(req);
+      if (!isMainReviewMarker(marker)) {
+        if (method === "POST") return json(res, 400, { error: "Choose an exact saved version of Main." });
+        return json(res, 200, { marker: null });
+      }
+      const checkpoint = marker;
+      const versions = await (await models.host(model.id)).registry.versions(model.id);
+      if (!versions.some((version) => version.versionId === checkpoint.versionId && version.revision === checkpoint.revision)) {
+        if (method === "POST") return json(res, 409, { error: "The exact saved version is no longer available." });
+        return json(res, 200, { marker: null });
+      }
+      if (method === "POST") await db.setMainReviewMarker(user.id, model.id, checkpoint);
+      return json(res, 200, { marker: { versionId: checkpoint.versionId, revision: checkpoint.revision } });
+    }
+    const reviewCheckpointRoute = pathname.match(/^\/api\/hosted\/models\/([a-z0-9-]+)\/review-checkpoint$/);
+    if (reviewCheckpointRoute?.[1] && (method === "GET" || method === "POST")) {
+      if (!user) return json(res, 401, { error: "Sign in to see your personal review checkpoints." });
+      const { model } = await reachableModel(user, reviewCheckpointRoute[1]);
+      const scopeId = url.searchParams.get("scope") ?? model.id;
+      const kind = url.searchParams.get("kind");
+      if (kind !== "reviewed" && kind !== "actioned") return json(res, 400, { error: "Choose a reviewed or actioned checkpoint." });
+      const branch = scopeId === model.id ? null : parseBranchModelId(scopeId);
+      if (scopeId !== model.id && (!branch || branch.baseModelId !== model.id || scopeId.length > 200)) {
+        return json(res, 404, { error: "No such branch on this model." });
+      }
+      const stillAdmitted = async () => {
+        const live = await db.accessTo(user.id, model.id);
+        return live !== null && (!branch || await models.copyAdmission(model.id, scopeId, user.id, live.access !== "view") !== null);
+      };
+      if (!await stillAdmitted()) return json(res, 404, { error: "No such model or copy." });
+      const scope = { personId: user.id, modelId: model.id, scopeId, kind } as const;
+      const legacyMain = branch === null && kind === "reviewed";
+      const marker: unknown = method === "POST" ? await readJsonBody(req) :
+        legacyMain ? await db.mainReviewMarker(user.id, model.id) : await db.reviewCheckpoint(scope);
+      if (!isMainReviewMarker(marker)) return method === "POST" ?
+        json(res, 400, { error: "Choose an exact named saved version of this copy." }) : json(res, 200, { marker: null });
+      const versions = await (await models.host(model.id)).registry.versions(scopeId);
+      if (!await stillAdmitted()) return json(res, 404, { error: "No such model or copy." });
+      if (!versions.some((version) => version.modelId === scopeId && version.versionId === marker.versionId && version.revision === marker.revision)) {
+        return method === "POST" ? json(res, 409, { error: "The exact saved version is no longer available." }) : json(res, 200, { marker: null });
+      }
+      if (method === "POST") {
+        if (legacyMain) await db.setMainReviewMarker(user.id, model.id, marker);
+        else await db.setReviewCheckpoint(scope, marker);
+      }
+      const params = new URLSearchParams({ reviewVersion: marker.versionId, reviewRevision: String(marker.revision) });
+      if (branch) params.set("branch", branch.branchId);
+      return json(res, 200, { marker: { versionId: marker.versionId, revision: marker.revision }, href: `/m/${model.id}?${params}` });
     }
     const buildingModel = pathname.match(/^\/api\/projects\/([^/]+)\/building-model$/);
     if (user && method === "GET" && buildingModel?.[1]) {

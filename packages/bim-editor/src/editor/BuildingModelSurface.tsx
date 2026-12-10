@@ -1137,9 +1137,23 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
       return 'The open model or branch changed. Close this draft and attach the selection again.'
     return checkAssistantSelection(receipt, assistantProjectId, shown)?.message ?? null
   }
+  const reviewChannelIsCurrent = useCallback((channel: BranchChannel, modelId: string) => {
+    const session = sessionRef.current
+    return socketLive && session?.syncChannel() === channel && session.confirmedModel()?.modelId === modelId
+  }, [socketLive])
   const versions = useVersions({ channel: syncChannel, connected: socketLive, projectId, modelId: authorityModelId })
   const versionEntries = versions.state.status === 'ready' ? versions.state.entries : null
   const [historyDialog, setHistoryDialog] = useState<'versions' | 'responsibilities' | 'change_orders' | 'propose_merge' | 'copies' | null>(null)
+  const reviewVersion = searchParams.get('reviewVersion')
+  const reviewRevision = searchParams.get('reviewRevision')
+  const reviewTarget = useMemo(() => {
+    if (!hostCapabilities.accountCopyReviewProgress || !reviewVersion || reviewVersion.length > 160 || !reviewRevision || !/^\d+$/.test(reviewRevision)) return undefined
+    const revision = Number(reviewRevision)
+    return Number.isSafeInteger(revision) ? { versionId: reviewVersion, revision } : undefined
+  }, [hostCapabilities.accountCopyReviewProgress, reviewVersion, reviewRevision])
+  useEffect(() => {
+    if (reviewTarget && authorityModelId) setHistoryDialog('versions')
+  }, [reviewTarget, authorityModelId])
   const [startFrom, setStartFrom] = useState<{ readonly key: string; readonly nonce: number } | null>(null)
   const [proposalFocus, setProposalFocus] = useState<{ readonly projectId: string; readonly startingBranch: string | null; readonly request: ProposalObjectFocus } | null>(null)
   const openBranch = useCallback((branchId: string | null) => router.replace(withBranch(`${pathname}?${searchParams.toString()}`, branchId)), [pathname, router, searchParams])
@@ -5338,6 +5352,8 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
           {...(selection?.kind === 'authored' && selection.element.kind === 'wall' ? {
             playback: { wallId: selection.element.id, connected: socketLive, historySupported: syncChannel?.revisionReadsAvailable() ?? false, confirmedHead: readConfirmedHead },
           } : {})}
+          reviewChannelIsCurrent={reviewChannelIsCurrent}
+          reviewTarget={reviewTarget}
         />
       ) : null}
       {historyDialog === 'responsibilities' && model ? (
