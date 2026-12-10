@@ -113,6 +113,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`documents.recordOpeningReview`](#documentsrecordopeningreview): Stages a proposed or accepted Storybook review of an existing opening.
 - [`documents.reviewedOpenings`](#documentsreviewedopenings): Reads the accepted opening schedule from the saved input slice.
 - [`documents.reviewClarificationEvidence`](#documentsreviewclarificationevidence): Read a saved question’s explicitly selected clarification stages and linked decisions.
+- [`documents.recordEvidence`](#documentsrecordevidence): List the exact PDF pages, image regions and worksheet cells one saved record cites, each beside the value it supports and the digest pinned for the source's bytes.
 - [`documents.recordValidity`](#documentsrecordvalidity): Check incremental temporal validity (`Reliance`) on any governed record: reports `holds` or `may_not_hold` with exact changed elements or Code-of-Record shifts.
 - [`documents.applyDecisionTemplate`](#documentsapplydecisiontemplate): Stamp a reusable Firm Decision Library template (`DecisionTemplateItem`) into this project's Storybook, pinning `libraryTemplateRef` and keeping firm-private QA checklists scoped to `firmPartyId`.
 - [`documents.exportDecisionTemplate`](#documentsexportdecisiontemplate): Extract a live project Storybook determination into a reusable Firm Decision Library template (`DecisionTemplateItem`).
@@ -3655,6 +3656,34 @@ export default defineScript({
     const filing = { assetRef: "g19-synthetic-drawing.pdf", digest: "sha256:3aa0540e0bc814c2abc5cba1f3f72d05ce1331b209602f7cffd44862d17d3b35", reading: "direct", locator: { kind: "pdf_page", page: 2 } } as const;
     const stages = [{ stage: "filing" as const, recordId: "opening-width-original", anchor: filing }];
     ctx.report("Clarification review", documents.reviewClarificationEvidence(ctx, { round: "First clarification", questionId: q.id, decisionIds: ["opening-width-original", "opening-width-response"], stages }));
+  },
+});
+```
+
+</details>
+
+## documents.recordEvidence
+
+List the exact PDF pages, image regions and worksheet cells one saved record cites, each beside the value it supports and the digest pinned for the source's bytes. Competing values stay on separate rows. Opens no file: a host opens a source only from bytes matching that digest (`openRecordEvidence`, or `mutiny evidence --asset`).
+
+```ts
+recordEvidence(ctx: ScriptContext, recordId: string): readonly RecordEvidenceRow[]
+```
+
+Topics: document evidence, source trace, page evidence, worksheet cell, pinned digest, storybook
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["determination"] },
+  parameters: {},
+  run(ctx) {
+    const decision = ctx.model.ofKind("determination")[0];
+    if (!decision) { ctx.report("Cited sources", "Record a decision with evidence first."); return; }
+    ctx.report("Cited sources", documents.recordEvidence(ctx, decision.id).map((row) => `${row.supports}: ${row.assetRef} ${row.where} (${row.digest})`));
   },
 });
 ```

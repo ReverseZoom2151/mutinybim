@@ -241,6 +241,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     builds: "Two distinct readings pinned to a synthetic PDF page region and worksheet cell. A separate OCR draft remains in the Storybook review queue.",
     topics: ["page evidence", "worksheet cell", "pdf region", "ocr review", "decision provenance", "storybook"],
   },
+  {
+    name: "record-evidence",
+    title: "The exact page and cells behind a figure",
+    builds: "One synthetic decision citing a PDF page and two disagreeing worksheet cells, then every cited source listed beside its value with the digest pinned for its bytes. No file is opened.",
+    topics: ["page evidence", "worksheet cell", "pinned digest", "source trace", "decision provenance", "storybook"],
+  },
 ];
 
 export const KIT_EXAMPLES: readonly KitExample[] = ABOUT.map((a) => ({ ...a, source: KIT_EXAMPLE_SOURCES[a.name] ?? "" }));
