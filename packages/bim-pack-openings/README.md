@@ -71,6 +71,10 @@ lost states held text that no gate read as a hold, so no rule's `version` moves.
   (batch 18; wording only).
 - The entry points are add-on reads, and the package exports `addOnPack` (batch 20).
 
+0.9.0 adds selected-door rating handover (idea 229). It reports the saved rating annotation and
+whether it came from the instance or its type, with the inspection method supplied by the caller or
+left unknown. Existing rating thresholds and rule severities are unchanged.
+
 ## Loading it in a host (opt-in)
 
 The add-on stays a private, opt-in workspace package: no host installs it by default, and no host file names it. It
@@ -97,6 +101,7 @@ reaches a host through the opt-in add-on list from #447 (see `docs/YOUR-FIRST-AD
 | `openings.checkDoor(model, doorId)` | the same check on a door of the model, from its library fields; null otherwise |
 | `openings.readPart(text)` | a part number or model string, read segment by segment |
 | `openings.records(code)` | every library record with a code, in any table |
+| `openings.doorRatingHandover(model, doors)` | read-only rating handover for selected doors, with rating field provenance and supplied reading method |
 | `openings.showcaseCommands(options)` | the Showcase sheet's commands (step 2) |
 
 Each entry has a summary, a signature and a worked example; a test runs every example. All are read only.
@@ -115,6 +120,7 @@ detached values.
 | `openings.check_door` | `{ elementId }` | `{ elementId, check }`; `check` is null, with `why`, for an element that isn't a door or a door that fills no library field |
 | `openings.read_part` | `{ text }` | the part reading |
 | `openings.records` | `{ code }` | `[{ table, record }]` |
+| `openings.door_rating_handover` | `{ doors: [{ elementId, readBy? }] }` (1–200 doors, one row each) | `{ doors }`, with status, annotation, rated duration where known, and reading method |
 | `openings.showcase_commands` | `{ levelId, idPrefix?, origin?, tables? }` | `{ commands }`, for `ctx.editSteps` or `ctx.edit` |
 
 ```ts
@@ -122,6 +128,11 @@ detached values.
 const door = ctx.read("openings.check_door", { elementId: "op-door-3" });
 ctx.report("op-door-3", door);
 ```
+
+The handover read does not infer a site inspection, issue a compliance verdict, or edit the model. Include
+`opening`, `element_type`, and `part_type` in the script's reads, or read the specific door and its type.
+Supply `readBy: "geometric"`, `"visual"`, or `"held"` only when known. Omission returns `not_recorded`.
+Blank annotation, explicit NR/zero, and held/unreadable are distinct. None is reported as a rated duration.
 
 - A bad input (a misspelt field, a value of the wrong type, a blank id) is refused in words, which fails the run with
   them.
@@ -207,7 +218,9 @@ Each check, and what it rests on:
 
 - `openings.door_rating_mismatch` (error): the door's fire rating is below the minimum that the one rating table saved
   in this model gives for its host wall's rating. The basis is that table, whoever saved it. The finding names the
-  door, the wall and the table's record.
+  door, the wall and the table's record. An unrated door says which kind it is: marked not rated (a value such as
+  NR, 0 or "non-rated" is written, and the message quotes it) or no fire rating written at all. The first is a
+  decision someone wrote down; the second is a question nobody has answered yet.
 - `openings.rating_not_checked` (info): the rating check couldn't run, and the finding says why: no rating kind
   loaded, a missing host, a wall rating that doesn't read, no table, tables saved only for other stages, a current stage
   that can't be read while a table names stages, more than one table, no row, rows for the wall that disagree, or a

@@ -5,11 +5,12 @@
  *
  * A sealed script never imports this module. It reaches the same functions as the add-on's reads (`src/reads.ts`):
  * `ctx.read("openings.check" | "openings.check_door" | "openings.read_part" | "openings.records" |
- * "openings.showcase_commands", input)` on a model that pins the add-on, listed by `bim_script_reference` with
+ * "openings.showcase_commands" | "openings.door_rating_handover", input)` on a model that pins the add-on, listed by `bim_script_reference` with
  * `target_add_ons: ["openings"]`.
  */
 import type { BimElement, ModelState } from "@permitzip/bim-kernel";
 import { doorOf } from "./door-facts";
+import { doorRatingHandover } from "./rating-handover";
 import { checkOpening, libraryCode, type OpeningCheck, type OpeningInput } from "./library/opening";
 import { readPart, type PartReading } from "./library/part-number";
 import * as data from "./library/data";
@@ -51,6 +52,8 @@ export const openings = {
     if (key === "") return [];
     return TABLES.flatMap(([table, rows]) => rows.filter((r) => typeof r.code === "string" && libraryCode(r.code) === key).map((record) => ({ table, record: detached(record) })));
   },
+  /** The exact rating annotation and supplied reading method for the selected doors. */
+  doorRatingHandover,
   /** The commands that add the add-on's Showcase sheet on a level. */
   showcaseCommands: (options: ShowcaseOptions): readonly Record<string, unknown>[] => detached(openingsShowcaseCommands(options)),
 } as const;
@@ -95,6 +98,13 @@ export const OPENINGS_SCRIPT_ENTRIES: readonly OpeningsScriptEntry[] = [
     signature: "records(code: string): readonly { table: string; record: Record<string, unknown> }[]",
     example: 'return openings.records("WT-HM-EXT-NORMAL").map((h) => h.table + ": " + String(h.record.description));',
     topics: ["opening library", "weathering set", "hardware set", "door type"],
+  },
+  {
+    name: "openings.doorRatingHandover",
+    summary: "Lists the selected doors' rating annotations for handover. Keeps an explicit not-rated value apart from a blank, gives the source as instance or type, and reports the reading method only if supplied.",
+    signature: "doorRatingHandover(model: ModelState, doors: readonly DoorRatingSelection[]): { doors: readonly DoorRatingHandoverRow[] } | PackRefusal",
+    example: 'const r = openings.doorRatingHandover(model, [{ elementId: "op-door-2", readBy: "visual" }, { elementId: "op-door-3", readBy: "held" }]);\nreturn "doors" in r ? r.doors.map(d => d.status) : r.refused;',
+    topics: ["door rating", "handover", "annotation", "provenance"],
   },
   {
     name: "openings.showcaseCommands",
