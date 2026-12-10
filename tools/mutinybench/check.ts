@@ -1,4 +1,4 @@
-import { fingerprintElement, stableJson, type ElementEntry, type ModelDiff } from "./fingerprint";
+import { fingerprintElement, IGNORED_ELEMENT_FIELDS, stableJson, type ElementEntry, type ModelDiff } from "./fingerprint";
 import { appliedScriptTexts } from "./trace-scripts";
 
 /**
@@ -42,7 +42,7 @@ export const ASSERTION_FORMS: readonly string[] = [
   "SELECTOR: on NAME                          (every selected element is on that level, owner, sheet, host or source)",
   "SELECTOR: CLAUSE or CLAUSE                 (either holds)",
   "SELECTOR: each CLAUSE                      ('each' is the default: a clause holds for every selected element)",
-  "SELECTOR: identical to base                (same ids, same fingerprints as the starting model)",
+  "SELECTOR: identical to base [except FIELD]  (same ids, same fields as the starting model, except one optional top-level field)",
   "SELECTOR: count OP base count [+|- N]      (against the same selection in the starting model)",
   "SELECTOR: FIELD OP base                    (each element against its own FIELD in the starting model, e.g. size = base; elements the run added are skipped)",
   "SELECTOR: FIELD OP revision                (the model's revision at the end)",
@@ -119,7 +119,7 @@ type Clause =
   | { readonly c: "distance"; readonly name: string; readonly op: Op; readonly value: Value; readonly tol: Tol | null }
   | { readonly c: "reaches"; readonly target: Selector; readonly not: boolean }
   | { readonly c: "on"; readonly name: string }
-  | { readonly c: "identical" }
+  | { readonly c: "identical"; readonly except?: string }
   | { readonly c: "some"; readonly clause: Clause }
   | { readonly c: "or"; readonly alts: readonly Clause[] };
 
@@ -333,6 +333,8 @@ function parseClause(text: string, kinds: KindSet): Clause | null {
   if (m?.[1]) return { c: "count_base", op: m[1] as Op, delta: m[2] ? (m[2] === "-" ? -1 : 1) * Number(m[3]) : 0 };
   if (t === "count identical to base") return { c: "count_base", op: "=", delta: 0 };
   if (t === "identical to base") return { c: "identical" };
+  m = /^identical to base except ([A-Za-z_][A-Za-z0-9_]*)$/.exec(t);
+  if (m?.[1]) return { c: "identical", except: m[1] };
   m = new RegExp(`^total (${PATH}|plan length)\\s*${OP}\\s*(.+?)(\\s*±.*)?$`).exec(t);
   if (m?.[1] && m[2] && m[3]) {
     const value = parseValue(m[3]);
@@ -821,7 +823,13 @@ function evalClause(view: ModelView, base: ModelView, sel: Selector, picked: rea
       if (before.unread) return cannot(before.unread);
       const ids = (els: readonly El[]) => els.map((e) => String(e.id)).sort().join(",");
       if (ids(before.els) !== ids(picked)) return fail(`the selection is ${picked.length} elements, the starting model had ${before.els.length}`);
-      const moved = picked.filter((e) => fingerprintElement(e) !== fingerprintElement(base.byId.get(String(e.id))));
+      const omitted = clause.except ? [...IGNORED_ELEMENT_FIELDS, clause.except] : null;
+      const moved = picked.filter((e) => {
+        const previous = base.byId.get(String(e.id));
+        return omitted
+          ? stableJson(e, omitted) !== stableJson(previous, omitted)
+          : fingerprintElement(e) !== fingerprintElement(previous);
+      });
       return moved.length === 0 ? pass() : fail(`changed: ${moved.map((e) => describeEl(view, e)).join(", ")}`);
     }
     case "or": {
