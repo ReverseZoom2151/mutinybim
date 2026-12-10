@@ -117,7 +117,7 @@ function mm(m: Measure, what: string): number {
 
 const MAX_ADJACENCY_PAIRS = 64;
 const ADJACENCY_RELATIONS: readonly string[] = ["required", "preferred", "prohibited"];
-const ADJACENCY_KINDS = ["space", "wall", "opening", "space_separator"] as const;
+const ADJACENCY_KINDS = ["space", "wall", "opening", "space_separator", "ceiling", "slab", "roof"] as const;
 
 function spaceAdjacencyOf(pair: SpaceAdjacencyPair, a: SpaceAnalyticalBoundaries, b: SpaceAnalyticalBoundaries): SpaceAdjacencyResult {
   const facing = (from: SpaceAnalyticalBoundaries, to: string) => from.surfaces.filter((s) =>
@@ -1708,8 +1708,9 @@ export const building = {
       if (!ADJACENCY_RELATIONS.includes(p.relation)) fail(`the relation for ${p.a} and ${p.b} must be "required", "preferred" or "prohibited".`);
     }
     const slice = sliceOf(ctx);
-    if (slice && slice.complete !== true && !ADJACENCY_KINDS.every((k) => slice.reads.kinds?.includes(k as never))) {
-      return { status: "not_checked", reason: `Add ${ADJACENCY_KINDS.map((k) => `"${k}"`).join(", ")} to reads.kinds (or set reads.all) so no shared wall, door or separator is missed.`, missing: [] };
+    if (slice && !slice.complete && (!(slice.reads.levels || slice.reads.kinds?.includes("level")) ||
+        !ADJACENCY_KINDS.every((k) => slice.reads.kinds?.includes(k)))) {
+      return { status: "not_checked", reason: `Read levels and add ${ADJACENCY_KINDS.map((k) => `"${k}"`).join(", ")} to reads.kinds (or set reads.all) so the wall, floor and opening evidence isn't incomplete.`, missing: [] };
     }
     return onWorking(ctx, "building.spaceAdjacency", (model): SpaceAdjacencyReport => {
       const bounds = new Map<string, SpaceAnalyticalBoundaries>();
@@ -2087,7 +2088,7 @@ export interface SpaceAdjacencyResult {
   readonly wallIds: readonly string[]; readonly sharedWallArea: Measure;
   /** Doors and open openings in a shared wall. Windows do not count. */
   readonly access: readonly SpaceAdjacencyAccess[];
-  /** A person can pass: a door or opening crosses the boundary, or it is a room separator. */
+  /** A direct modeled connection through a door, open opening or separator. No passability or egress check. */
   readonly connected: boolean;
   readonly outcome: "met" | "not_met" | "violated";
   readonly blocker?: string;

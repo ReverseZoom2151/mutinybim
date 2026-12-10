@@ -25,7 +25,7 @@ function seed(): ModelState {
 }
 
 const model = seed();
-const ALL_KINDS = ["level", "space", "wall", "opening", "space_separator"];
+const ALL_KINDS = ["level", "space", "wall", "opening", "space_separator", "ceiling", "slab", "roof"];
 
 async function check(pairs: readonly SpaceAdjacencyPair[], kinds: string[] = ALL_KINDS): Promise<SpaceAdjacencyReport> {
   const script = defineScript({
