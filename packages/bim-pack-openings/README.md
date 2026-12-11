@@ -336,7 +336,8 @@ record that `openings.hardware_set` names), a security type, a weathering set an
 lines with a quantity per opening, counted as base, conditional, option, blocked, excluded or unresolved. Six
 requirements are Yes, No or Unknown: fire, egress, accessibility, electrification, security devices and weathering.
 Left blank, a requirement is unknown, never a no. Codes are read as the workbook reads them: spaces at the ends
-dropped, letters in upper case.
+dropped, letters in upper case. A seventh field, smoke and draft control (`openings.needs_smoke`), is asked apart
+from the fire rating: it isn't one of the workbook's six, so left blank it reports nothing; only a Yes is checked.
 
 Each gate of the workbook's rules is one rule here, at one of three levels:
 - hold (error): a contradiction, a code the library doesn't have, or a record whose status holds it;
@@ -389,6 +390,7 @@ electrified lock, lock model, transfer and cables, boxes, conduit, wiring, servi
 - `openings.lib_conditional_review` (warning, workbook B41-039): component lines that are conditional, optional or unclassed: allowances until resolved.
 - `openings.lib_compatibility_review` (warning, workbook B41-040): door, frame and hardware fit together only by review for this opening.
 - `openings.lib_fire_rating_missing` (info, workbook B41-042): the opening needs a fire rating, but the rating it needs isn't recorded.
+- `openings.lib_smoke_gasketing_missing` (info, not in the workbook; idea 323): the opening needs smoke and draft control, but nothing in its selection names gasketing or seals, so smoke isn't checked. A component line naming gasketing or seals, or the smoke-and-draft weathering set `WT-INT-SMOKE`, counts. The library's hardware sets carry no gasketing lines yet, so most smoke doors get this note.
 
 Gates not ported: the jurisdiction and code-edition gates (B41-009, 010, 041) and the opening quantity (012), which
 the model doesn't carry, and the source-coverage gates (017, 018). Every other gate is ported.
@@ -412,6 +414,9 @@ Open trade questions for slice 2:
 2. A later rule for rated pairs that use flush bolts.
 3. Closers per leaf on pairs: a set can now say whether a pair closes each leaf. Should a rated pair whose set
    doesn't say be flagged too?
-4. Smoke-barrier doors, which come later.
+4. Smoke-barrier doors. A door can now say it needs smoke and draft control, apart from its fire rating, and one
+   rule notes when nothing in its selection names gasketing or seals (a "not checked", not an error). What else a
+   smoke door needs (bottom, closer, latching or positive pressure), and whether a missing seal should be an error,
+   is still open.
 5. Clear-width deductions: the exit table can now carry one per row. Who sets the values, and should a hardware
    set's projection supply them instead?

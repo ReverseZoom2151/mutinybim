@@ -7,7 +7,8 @@
  *
  *   node node_modules/tsx/dist/cli.mjs benchmarks/station-9/heavy/chain/run-chain.mts <out-dir> [step.ts ...]
  *
- * With no steps given it runs STEPS.txt. Writes <out-dir>/chain-model.json and chain-steps.json.
+ * With no steps given it runs STEPS.txt. Writes <out-dir>/chain-model.json, chain-steps.json and chain-summary.json
+ * (the counts bisect.mts compares).
  * Exit codes: 0 matches expected.json; 1 differs; 3 setup error or a step was refused on its first pass.
  * Node prints one ExperimentalWarning for stripTypeScriptTypes; --no-warnings hides it.
  */
@@ -158,6 +159,9 @@ try {
   console.error(`SETUP ERROR: cannot read the public export: ${(e as Error).message}`);
   process.exit(3);
 }
+// The counts bisect.mts compares, for a script to read.
+writeFileSync(join(outDir, "chain-summary.json"), JSON.stringify({ elements: got.elements, unexplained: tally.unexplained + tally.notBuilt, tally, sha256: got.sha256 }, null, 2) + "
+");
 const exportDetail = `${tally.identical} identical, ${tally.refFormOnly} reference form only, ${tally.leftOutOnly} left-out steps' fields only, ${tally.engineChange} listed engine changes, ${tally.notBuilt} not built, ${tally.unexplained} unexplained`;
 
 const want = given.length ? null : expected;

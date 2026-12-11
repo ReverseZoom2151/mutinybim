@@ -23,6 +23,7 @@ import {
   HARDWARE_FAMILIES,
   HARDWARE_SETS,
   LIBRARY_KEYS,
+  LIBRARY_PARAMETER_SET,
   LIBRARY_RULE_IDS,
   libraryModelStrings,
   MODEL_REGISTER,
@@ -329,6 +330,7 @@ describe("gates", () => {
     conditional_review: STC46_OFFICE_ELECTRIFIED,
     compatibility_review: STAIR_60_PANIC,
     fire_rating_missing: { ...ALL_NO, fire: "yes" },
+    smoke_gasketing_missing: { ...ALL_NO, smoke: "yes" },
   };
 
   it.each(GATE_KEYS.filter((k) => k !== "component_overlap" && k !== "quantity_unknown"))("%s fires on its made-up opening", (key) => {
@@ -345,7 +347,8 @@ describe("gates", () => {
   });
 
   it("every gate has a workbook rule number, a level and a title", () => {
-    for (const k of GATE_KEYS) expect([k, /^B41-0\d\d$/.test(GATES[k].source), GATES[k].title.length > 0]).toStrictEqual([k, true, true]);
+    // A gate the add-on adds itself carries the idea it came from (OPN-<n>) in place of a workbook number.
+    for (const k of GATE_KEYS) expect([k, /^(?:B41-0\d\d|OPN-\d+)$/.test(GATES[k].source), GATES[k].title.length > 0]).toStrictEqual([k, true, true]);
   });
 
   it("status is HOLD over UNKNOWN over REVIEW, never a pass", () => {
@@ -392,6 +395,7 @@ describe("through lint", () => {
       [LIBRARY_KEYS.electrified]: tri(input.electrified),
       [LIBRARY_KEYS.securityDevices]: tri(input.securityDevices),
       [LIBRARY_KEYS.weathering]: tri(input.weathering),
+      [LIBRARY_KEYS.smoke]: tri(input.smoke),
     };
     return Object.fromEntries(Object.entries(out).filter(([, v]) => v !== undefined && v !== ""));
   };
@@ -423,7 +427,7 @@ describe("through lint", () => {
 
   it("every library rule fires through lint on some made-up door", () => {
     const seen = new Set<string>();
-    const inputs: OpeningInput[] = [STAIR_60_PANIC, STC46_OFFICE_ELECTRIFIED, UNKNOWN_RATING, { ...ALL_NO, hardwareSet: "HW-X", frameType: "FT-X", securityType: "SEC-X", weatheringSet: "WT-X", finishSet: "FN-X" }, { ...ALL_NO, securityType: "SEC-EM-READER" }, { ...ALL_NO, securityType: "SEC-NONE", electrified: "yes", securityDevices: "yes", accessible: "yes", weathering: "yes" }, { ...ALL_NO, doorType: "DT-HM-AC-STC40-1.6MM", fire: "yes" }, { ...ALL_NO, weatheringSet: "WT-INT-LIGHT", egress: "" }, { ...ALL_NO, hardwareSet: "HW-F15-4041" }, { ...ALL_NO, securityType: "SEC-EM-VAR-FACTORY" }, { ...ALL_NO, hardwareSet: "HW-OFC-MOR-STOR", securityType: "SEC-G-SCRAMBLE" }, { ...ALL_NO, hardwareSet: "HW-OFC-MOR-STOR", securityType: "SEC-F" }];
+    const inputs: OpeningInput[] = [STAIR_60_PANIC, STC46_OFFICE_ELECTRIFIED, UNKNOWN_RATING, { ...ALL_NO, hardwareSet: "HW-X", frameType: "FT-X", securityType: "SEC-X", weatheringSet: "WT-X", finishSet: "FN-X" }, { ...ALL_NO, securityType: "SEC-EM-READER" }, { ...ALL_NO, securityType: "SEC-NONE", electrified: "yes", securityDevices: "yes", accessible: "yes", weathering: "yes" }, { ...ALL_NO, doorType: "DT-HM-AC-STC40-1.6MM", fire: "yes" }, { ...ALL_NO, weatheringSet: "WT-INT-LIGHT", egress: "" }, { ...ALL_NO, hardwareSet: "HW-F15-4041" }, { ...ALL_NO, securityType: "SEC-EM-VAR-FACTORY" }, { ...ALL_NO, hardwareSet: "HW-OFC-MOR-STOR", securityType: "SEC-G-SCRAMBLE" }, { ...ALL_NO, hardwareSet: "HW-OFC-MOR-STOR", securityType: "SEC-F" }, { ...ALL_NO, smoke: "yes" }];
     inputs.forEach((input, i) => lib(model(fields(input), `b15-${i}`)).forEach((f) => seen.add(f.rule)));
     const unreachable = new Set<string>([LIBRARY_RULE_IDS.component_overlap, LIBRARY_RULE_IDS.quantity_unknown]);
     expect([...seen].sort()).toStrictEqual(ALL_LIBRARY_RULE_IDS.filter((r) => !unreachable.has(r)).sort());
@@ -454,6 +458,38 @@ describe("through lint", () => {
     const before = lib(m).find((f) => f.rule === LIBRARY_RULE_IDS.egress_review)!;
     const after = lib(moved).find((f) => f.rule === LIBRARY_RULE_IDS.egress_review)!;
     expect(after.id).not.toBe(before.id);
+  });
+});
+
+// Idea 323: smoke and draft control is its own requirement, checked apart from the fire rating.
+describe("smoke apart from fire (idea 323)", () => {
+  const smokeGate = (input: OpeningInput) => checkOpening(input).results.find((r) => r.gate === "smoke_gasketing_missing");
+
+  it("a smoke door with no gasketing line in its selection is not checked (info), whatever its fire rating", () => {
+    for (const input of [{ ...STAIR_60_PANIC, smoke: "yes" }, { ...ALL_NO, smoke: "yes", hardwareSet: "HW-OFC-CYL-PASS" }]) {
+      expect(smokeGate(input)).toStrictEqual({ gate: "smoke_gasketing_missing", level: "unknown", text: "needs smoke and draft control, but nothing in its selection names gasketing or seals, so smoke isn't checked" });
+    }
+  });
+
+  it("the smoke-and-draft weathering set counts as its gasketing line", () => {
+    expect(smokeGate({ ...ALL_NO, smoke: "yes", weatheringSet: "WT-INT-SMOKE" })).toBeUndefined();
+  });
+
+  it("smoke left blank, unknown or no reports nothing new, so openings saved before it read as before", () => {
+    for (const smoke of [undefined, "", "unknown", "no"]) expect(smokeGate({ ...STAIR_60_PANIC, smoke })).toBeUndefined();
+    expect(checkOpening({ ...STAIR_60_PANIC, smoke: "yes" }).results.filter((r) => r.gate !== "smoke_gasketing_missing")).toStrictEqual(checkOpening(STAIR_60_PANIC).results);
+    expect(checkOpening({}).results.find((r) => r.gate === "requirement_unknown")!.text).not.toContain("smoke");
+  });
+
+  it("a fire rating alone doesn't make a smoke door: the fire review stays, the smoke gate stays quiet", () => {
+    const gates = checkOpening(STAIR_60_PANIC).results.map((r) => r.gate);
+    expect(gates).toContain("fire_smoke_review");
+    expect(gates).not.toContain("smoke_gasketing_missing");
+  });
+
+  it("the door field is a Yes, No or Unknown choice in the library's parameter set", () => {
+    const p = LIBRARY_PARAMETER_SET.parameters.find((x) => x.key === LIBRARY_KEYS.smoke);
+    expect(p).toMatchObject({ key: "openings.needs_smoke", valueType: "choice", choices: ["YES", "NO", "UNKNOWN"], classes: ["arch.door"] });
   });
 });
 

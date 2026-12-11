@@ -132,7 +132,7 @@ export function openingsShowcaseCommands(options: ShowcaseOptions): readonly Rec
       [OCCUPANT_LOAD_KEY]: 60,
       "openings.egress_direction": "INWARD",
       "openings.hardware_set": set("stair"),
-      ...lib({ ...NO, doorType: "DT-HM-FR-60-SYS", frameType: "FT-HM-FR-60-SYS", hardwareSet: "HW-AC-STC46-98-9975-PANIC", securityType: "SEC-NONE", fire: "YES", fireRating: "60 min", egress: "YES" }),
+      ...lib({ ...NO, doorType: "DT-HM-FR-60-SYS", frameType: "FT-HM-FR-60-SYS", hardwareSet: "HW-AC-STC46-98-9975-PANIC", securityType: "SEC-NONE", fire: "YES", fireRating: "60 min", egress: "YES", smoke: "YES" }),
     }),
     door(2, 4500, {
       "openings.hardware_set": set("office"),
