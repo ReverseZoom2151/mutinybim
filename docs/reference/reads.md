@@ -2,7 +2,7 @@
 
 # Pack reads (ctx.read)
 
-What the add-ons let a script read with `ctx.read("<id>", input)`: 24 reads. A read never edits.
+What the add-ons let a script read with `ctx.read("<id>", input)`: 25 reads. A read never edits.
 
 | Read | What it returns |
 | --- | --- |
@@ -30,3 +30,4 @@ What the add-ons let a script read with `ctx.read("<id>", input)`: 24 reads. A r
 | `electrical.rebalance_plan` | Phase moves that balance a panel |
 | `mechanical.duct_size` | The duct size a system's criteria call for |
 | `run_performance` | Duct velocity and friction |
+| `struct.load_path` | Structural: the gravity load path (beam reactions, column and footing loads, deflections, unsupported beam ends) |

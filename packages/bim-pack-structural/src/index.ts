@@ -37,4 +37,5 @@ export {
   type LoadCase,
   type LoadPathResult,
 } from "./load-path";
+export { STRUCTURAL_READS, LOAD_PATH_READ_ID, LOAD_PATH_READ_KINDS } from "./reads";
 export { footingUnsupported, footingUnsupportedAll, FOOTING_UNSUPPORTED_RULE_ID, type StructFinding } from "./lint";
