@@ -2,8 +2,7 @@
 
 import { clientOnly as dynamic } from '@permitzip/bim-editor/client-only'
 import { useCallback, useState } from 'react'
-import { elementClass, fieldProviderRegistry, headlineKindValue, type BimElement, type ModelState, type ParamValue, type PartTypeDefinition, type RunFitting, type RunSegment } from '@permitzip/bim-kernel'
-import { formatter, PROFILE_US_FEET_INCHES, qty } from '@permitzip/bim-units'
+import { elementClass, fieldProviderRegistry, headlineKindValue, quantityText, type BimElement, type ModelState, type ParamValue, type PartTypeDefinition, type RunFitting, type RunSegment } from '@permitzip/bim-kernel'
 import { Button } from '../ui/button'
 import { Field, FieldGroup, FieldLabel } from '../ui/field'
 import { Input } from '../ui/input'
@@ -28,6 +27,7 @@ import { PipeLoadRow } from './schedules/PipeLoadRow'
 import { useInspectorModel } from './state/use-inspector-model'
 
 const ClassificationSection = dynamic(() => import('./construction/ClassificationSection').then((m) => m.ClassificationSection), { ssr: false })
+const MaterialFinishPanel = dynamic(() => import('./architecture/MaterialFinishPanel').then((m) => m.MaterialFinishPanel), { ssr: false })
 const WhySection = dynamic(() => import('./graph/WhySection').then((m) => m.WhySection), { ssr: false })
 const SpaceBoundaryProperties = dynamic(() => import('./spaces/SpaceBoundaryProperties').then((m) => m.SpaceBoundaryProperties), { ssr: false })
 // Only when a run is selected: its sizing and hydraulics stay out of the page's first load.
@@ -222,6 +222,14 @@ export function SelectionPanel({
                 />
               )}
               <PartSpaceProperties projectId={projectId} model={view} part={el} type={definition} canEdit={canEdit} onCommand={(c) => session.submitCommand(c)} />
+              <MaterialFinishPanel
+                model={view}
+                el={el}
+                what={el.mark || definition?.typeName || 'part'}
+                submit={(c, label) => session.submitCommand(c, label)}
+                editBlocked={canEdit ? null : INSPECTOR_BLOCKED}
+                notify={() => {}}
+              />
               <ElementLinkedDetails model={view} elementId={el.id} onOpenView={onOpenView} />
               <WhySection model={view} elementId={el.id} canEdit={canEdit} blockedReason={INSPECTOR_BLOCKED} actorName={session.actorName()} submit={(c) => session.submitCommand(c)} />
             </>
@@ -273,7 +281,16 @@ export function SelectionPanel({
         />
       )}
       {view && session && <WhySection model={view} elementId={el.id} canEdit={canEdit} blockedReason={INSPECTOR_BLOCKED} actorName={session.actorName()} submit={(c) => session.submitCommand(c)} />}
-      {view && el.kind === 'space' ? <SpaceBoundaryProperties model={view} spaceId={el.id} onSelectElement={session ? (id) => void session.selectElement(id).catch((err: unknown) => console.error('[SelectionPanel] selecting a wall of the space failed', { id, err })) : undefined} /> : null}
+      {view && el.kind === 'space' ? (
+        <SpaceBoundaryProperties
+          model={view}
+          spaceId={el.id}
+          canEdit={canEdit}
+          blockedReason={INSPECTOR_BLOCKED}
+          onDispatch={session ? (c) => session.submitCommand(c) : undefined}
+          onSelectElement={session ? (id) => void session.selectElement(id).catch((err: unknown) => console.error('[SelectionPanel] selecting a wall of the space failed', { id, err })) : undefined}
+        />
+      ) : null}
       {selection.element.kind === 'tap' && <p className="min-w-0 break-words whitespace-normal text-xs text-muted-foreground">Drag it in the view to slide the branch along the trunk.</p>}
       {selection.element.kind === 'duct_segment' && selection.element.profile.shape === 'rect' && (
         <ResizeForm key={selection.element.id + selection.element.version} element={selection.element} onResize={onResize} canEdit={canEdit} />
@@ -296,10 +313,7 @@ function ComputedFieldsSection({ model, element }: { readonly model: ModelState;
     if (raw === null || raw === '' || Array.isArray(raw)) continue
     let text: string
     if (typeof raw === 'number' && f.valueType === 'quantity' && f.kind) {
-      const si = f.unit ? qty(f.kind, raw, f.unit) : raw
-      const useFieldUnit = f.unit === 'in'
-      const override = useFieldUnit ? { unit: f.unit, precision: { kind: 'decimals' as const, digits: 2 } } : undefined
-      text = formatter(f.kind, PROFILE_US_FEET_INCHES, override)(si)
+      text = quantityText(model, f.kind, raw, f.unit)
     } else if (typeof raw === 'boolean') {
       text = raw ? 'Yes' : 'No'
     } else {
