@@ -480,10 +480,12 @@ function applyElementType(
     }
     case "component": {
       const named = label === null ? typed : { ...typed, typeName: label };
-      if (sameType || (size?.widthMm === undefined && size?.depthMm === undefined)) return { next: named, resized: false };
+      if (sameType || (size?.widthMm === undefined && size?.depthMm === undefined && size?.heightMm === undefined)) return { next: named, resized: false };
       const x = size.widthMm !== undefined ? roundDim(size.widthMm) : named.size.x;
       const y = size.depthMm !== undefined ? roundDim(size.depthMm) : size.widthMm !== undefined ? roundDim(size.widthMm) : named.size.y;
-      return { next: { ...named, size: { x, y } }, resized: x !== named.size.x || y !== named.size.y };
+      const heightMm = size.heightMm !== undefined ? roundDim(size.heightMm) : named.heightMm;
+      const next = { ...named, size: { x, y }, ...(heightMm !== undefined ? { heightMm } : {}) };
+      return { next, resized: x !== named.size.x || y !== named.size.y || heightMm !== named.heightMm };
     }
     case "column": {
       if (sameType || (size?.widthMm === undefined && size?.depthMm === undefined && size?.heightMm === undefined)) return { next: typed, resized: false };

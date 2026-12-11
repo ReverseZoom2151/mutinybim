@@ -474,6 +474,7 @@ function draw(d: Draft, id: string, level: Level, input: Common, placement: Draw
       position,
       size: { x: size.widthMm ?? DEFAULTS.columnSizeMm, y: size.depthMm ?? size.widthMm ?? DEFAULTS.columnSizeMm },
       rotationDeg,
+      ...(size.heightMm !== undefined ? { heightMm: Math.round(size.heightMm * 10) / 10 } : {}),
       placement: p,
     };
     el = finished(component, level);

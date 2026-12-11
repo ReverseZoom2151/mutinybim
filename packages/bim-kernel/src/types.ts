@@ -371,6 +371,8 @@ export interface Component extends ModelElementBase, ElementCore {
   readonly position: Vec2;
   readonly size: Vec2;
   readonly rotationDeg: number;
+  /** Body height, mm, as given (`size.heightMm`). Absent: none was given, and views draw the category's usual height. */
+  readonly heightMm?: number;
 }
 
 /**

@@ -3,7 +3,7 @@ import { faultCurrentAt } from "../calc/fault-current";
 import { fedFromTextMismatch, fedFromTextUnlinked } from "../connections/fed-from";
 import { distributionOf } from "../connections/systems";
 import { electricalDiagramGraph } from "../diagrams/electrical-graph";
-import { containsPoint, evaluateDiagram, lengthText, linkServing, pinnedUse, spaceLabel, spaceOutlines, spacesOnLevel, unitSystemOf, type BimElement, type PartInstance, type Space } from "@permitzip/bim-kernel";
+import { containsPoint, evaluateDiagram, lengthText, linkDesign, linkServing, pinnedUse, serviceLinkName, spaceLabel, spaceOutlines, spacesOnLevel, unitSystemOf, type BimElement, type PartInstance, type Space } from "@permitzip/bim-kernel";
 import { clip, feet, type RuleContext, type RuleDef } from "@permitzip/bim-lint";
 
 /**
@@ -308,8 +308,36 @@ const disconnectRules: readonly RuleDef[] = [
   },
 ];
 
-/** Distribution, then NEC 240.24(D), then fault current, then local equipment disconnects (the order the Coordination panel groups them). */
-export const electricalRules: readonly RuleDef[] = [...distributionRules, ...ignitableMaterialRules, ...faultCurrentRules, ...disconnectRules];
+/** A circuit whose breaker rating nobody stated: the engine filled in its usual branch breaker (idea bank #236). */
+const statedValueRules: readonly RuleDef[] = [
+  {
+    id: "branch-rating-default",
+    version: 1,
+    pack: "electrical",
+    severity: "info",
+    title: "A circuit's breaker rating is the engine's default, not a stated one",
+    scope: "element",
+    kinds: ["service_link"],
+    run: (ctx, el) => {
+      if (el.kind !== "service_link") return;
+      const design = linkDesign(el, "electrical");
+      if (typeof design !== "object" || design === null || Reflect.get(design, "ratingSource") !== "default") return;
+      const rating = Reflect.get(design, "ratingA");
+      const name = serviceLinkName(ctx.model.elements, el);
+      ctx.emit({
+        rule: "branch-rating-default",
+        severity: "info",
+        elementIds: [el.id],
+        at: atOf(ctx, el.source.elementId),
+        message: clip(`${name}'s ${typeof rating === "number" ? `${rating} A ` : ""}breaker is the default; nobody stated it`),
+        fix: { tool: "bim_run_script", hint: clip(`state ${name}'s breaker rating from the panel directory (edit_service_link electrical.ratingA)`, 120) },
+      });
+    },
+  },
+];
+
+/** Distribution, then NEC 240.24(D), then fault current, then local equipment disconnects, then stated values (the order the Coordination panel groups them). */
+export const electricalRules: readonly RuleDef[] = [...distributionRules, ...ignitableMaterialRules, ...faultCurrentRules, ...disconnectRules, ...statedValueRules];
 
 export const processRules: readonly RuleDef[] = [
   {
