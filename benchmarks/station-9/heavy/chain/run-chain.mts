@@ -5,15 +5,18 @@
  * step sees the model the last one left), then run every step a second time on the result. A step that edits
  * its own output on the second pass is not idempotent. Compares the result with expected.json.
  *
- *   node node_modules/tsx/dist/cli.mjs benchmarks/station-9/heavy/chain/run-chain.mts <out-dir> [step.ts ...]
+ *   node node_modules/tsx/dist/cli.mjs benchmarks/station-9/heavy/chain/run-chain.mts <out-dir> [--trace-reads] [step.ts ...]
  *
  * With no steps given it runs STEPS.txt. Writes <out-dir>/chain-model.json and chain-steps.json.
+ * --trace-reads also records what each step read: its source file (path and sha256), the reads it declared, the
+ * model it was given (element count and sha256) and the model it ran on; and writes chain-reads.json with the files
+ * the runner itself read. The model is the same with or without it.
  * Exit codes: 0 matches expected.json; 1 differs; 3 setup error or a step was refused on its first pass.
  * Node prints one ExperimentalWarning for stripTypeScriptTypes; --no-warnings hides it.
  */
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { stripTypeScriptTypes } from "node:module";
 import { fileURLToPath } from "node:url";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
@@ -22,15 +25,35 @@ import { checkScriptOutput, resolveValues, runScript, sliceModel } from "@permit
 import { serverProtocol } from "../../../../packages/bim-sync/src/protocol-version.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const [outDir, ...given] = process.argv.slice(2);
-if (!outDir) {
-  console.error("usage: run-chain.mts <out-dir> [step.ts ...]");
+const [outDir, ...args] = process.argv.slice(2);
+const traceReads = args.includes("--trace-reads");
+const given = args.filter((a) => a !== "--trace-reads");
+if (!outDir || outDir.startsWith("--")) {
+  console.error("usage: run-chain.mts <out-dir> [--trace-reads] [step.ts ...]");
   process.exit(3);
 }
 const steps = given.length
   ? given.map((s) => resolve(s))
   : readFileSync(join(HERE, "STEPS.txt"), "utf8").split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith("#")).map((l) => join(HERE, l));
 const expected = JSON.parse(readFileSync(join(HERE, "expected.json"), "utf8"));
+const REPO = resolve(HERE, "..", "..", "..", "..");
+const sha256 = (data: string | Buffer) => createHash("sha256").update(data).digest("hex");
+// A path as the trace writes it: from the repository root with forward slashes, or absolute if it is outside.
+const tracePath = (file: string) => {
+  const rel = relative(REPO, file);
+  return rel.startsWith("..") || isAbsolute(rel) ? file.replace(/\/g, "/") : rel.split(sep).join("/");
+};
+// The files the runner reads itself, recorded with --trace-reads.
+const runnerReads: { path: string; sha256: string }[] = [];
+const readTraced = (file: string): Buffer => {
+  const bytes = readFileSync(file);
+  if (traceReads) runnerReads.push({ path: tracePath(file), sha256: sha256(bytes) });
+  return bytes;
+};
+if (traceReads) {
+  if (!given.length) readTraced(join(HERE, "STEPS.txt"));
+  readTraced(join(HERE, "expected.json"));
+}
 
 installFirstPartyAddOns();
 // Load each step as ESM with its kit import pointed at the very module this runner imported. Importing the .ts
@@ -54,6 +77,15 @@ for (const [pass, file] of [...steps.map((f) => [1, f] as const), ...steps.map((
     process.exit(3);
   }
   const slice = sliceModel(model, def.manifest.reads, [], FEATURES);
+  // What this step read: the bill of evidence for its output (--trace-reads).
+  const reads = traceReads
+    ? {
+        source: { path: tracePath(file), sha256: sha256(source) },
+        declared: def.manifest.reads,
+        slice: { elements: Object.keys(slice.elements ?? {}).length, sha256: sha256(JSON.stringify(slice)) },
+        modelIn: { revision: model.revision, sha256: sha256(JSON.stringify(model)) },
+      }
+    : undefined;
   const values = resolveValues(def.manifest, {});
   const output: any = await runScript(def, { slice, values, scriptHash: createHash("sha256").update(source).digest("hex") });
   let after = model;
@@ -64,13 +96,13 @@ for (const [pass, file] of [...steps.map((f) => [1, f] as const), ...steps.map((
       console.error(`SETUP ERROR: ${basename(file)} refused on its first pass: ${why}`);
       process.exit(3);
     }
-    log.push({ pass, step: basename(file), refused: why });
+    log.push({ pass, step: basename(file), refused: why, ...(reads ? { reads } : {}) });
     console.log(`[pass 2] ${basename(file)}: REFUSED on its own output`);
     continue;
   }
   model = after;
   const edits = output.steps ?? 0;
-  log.push({ pass, step: basename(file), edits });
+  log.push({ pass, step: basename(file), edits, ...(reads ? { reads } : {}) });
   console.log(`${pass === 2 ? "[pass 2] " : ""}${basename(file)}: ${edits} edits, ${Object.keys(model.elements).length} elements`);
 }
 
@@ -102,7 +134,7 @@ for (const c of expected.engineChanges?.byPullRequest ?? [])
 const seen = new Set<string>();
 try {
   const { gunzipSync } = await import("node:zlib");
-  const pub = JSON.parse(gunzipSync(readFileSync(join(HERE, "..", "..", "model", "station9-c44-public.json.gz"))).toString("utf8"));
+  const pub = JSON.parse(gunzipSync(readTraced(join(HERE, "..", "..", "model", "station9-c44-public.json.gz"))).toString("utf8"));
   const allowed: Record<string, Record<string, string>> = expected.leftOutWrites?.byKind ?? {};
   // refForm: a step that builds a reference at run time keeps the part it appends ("[internal ref]#A101-r02c01"),
   // where the export replaced file and fragment together. Both compare as "[internal ref]".
@@ -157,6 +189,11 @@ try {
 } catch (e) {
   console.error(`SETUP ERROR: cannot read the public export: ${(e as Error).message}`);
   process.exit(3);
+}
+if (traceReads) {
+  const stepFiles = [...new Map(log.map((s) => [s.reads.source.path, s.reads.source])).values()];
+  writeFileSync(join(outDir, "chain-reads.json"), JSON.stringify({ runner: runnerReads, steps: stepFiles }, null, 2) + "
+");
 }
 const exportDetail = `${tally.identical} identical, ${tally.refFormOnly} reference form only, ${tally.leftOutOnly} left-out steps' fields only, ${tally.engineChange} listed engine changes, ${tally.notBuilt} not built, ${tally.unexplained} unexplained`;
 

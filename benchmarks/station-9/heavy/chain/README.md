@@ -9,6 +9,8 @@ node node_modules/tsx/dist/cli.mjs benchmarks/station-9/heavy/chain/run-chain.mt
 
 It writes `chain-model.json` and `chain-steps.json` to the output folder. Exit codes: 0 matches `expected.json`, 1 differs, 3 setup error or a step refused on its first pass.
 
+Add `--trace-reads` (before any step files) to record what each step read, so the model carries its own bill of evidence. Each entry in `chain-steps.json` then has a `reads` field: the step's source file (path from the repository root and sha256), the reads it declared, the model it was given (element count and sha256 of the slice) and the model it ran on (revision and sha256). `chain-reads.json` lists the files the runner read itself (`expected.json`, the public export, and `STEPS.txt` when no steps are given) and each step file once, with their sha256. The model built is the same with or without the flag. The trace covers what the runner hands a step; a step that opens files itself is not traced.
+
 ## What runs today
 
 **28 of the chain's 30 steps**, from the levels and walls to the bay doors: 6,413 elements on today's engine. The export has 6,417; the chain matched it exactly on `43d4e911`, and two engine changes since then (listed below) build 29 elements differently. A full rebuild takes about 25 s on a laptop.
