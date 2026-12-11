@@ -86,7 +86,7 @@ const TRANSFORMER: PartTypeDefinition = {
   typeName: "75 kVA 480D-208Y/120",
   category: "electrical_equipment",
   typeParams: [
-    { name: "kva", label: "Rating", kind: "number", unit: "kw", min: 0 },
+    { name: "kva", label: "Rating", kind: "number", unit: "kVA", min: 0 },
     { name: "primary_voltage", label: "Primary", kind: "number", unit: "v", min: 0 },
     { name: "secondary_voltage", label: "Secondary", kind: "number", unit: "v", min: 0 },
   ],
