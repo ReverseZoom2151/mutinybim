@@ -11,7 +11,7 @@
  */
 import * as THREE from "three";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { DEFAULT_SETTINGS, type ModelState } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, type ModelState, type PartTypeDefinition } from "@permitzip/bim-kernel";
 import { Log } from "../../bim-kernel/__tests__/a13a-fixtures";
 import { MM } from "../src/coords";
 import { DEFAULT_ELEVATIONS, modelSolids } from "../src/native-geometry";
@@ -136,5 +136,105 @@ describe("the Top-down plan keeps its cut after an edit", () => {
     v.setAuthored(m.head);
     const top = solidsTopMm(modelSolids(m.head).filter((s) => s.elementId === "high-1"))!;
     expect(cutMm(v)).toBeGreaterThan(top);
+  });
+});
+
+/** Measure the actual transformed vertices of the objects that setAuthored drew. */
+function renderedExtent(v: ModelViewer3D, elementId: string): THREE.Box3 {
+  const { nativeRoot } = v as unknown as { nativeRoot: THREE.Group };
+  const box = new THREE.Box3();
+  for (const object of nativeRoot.children) {
+    if (object.userData.elementId === elementId) box.expandByObject(object, true);
+  }
+  expect(box.isEmpty()).toBe(false);
+  return box;
+}
+
+describe("Top-down plan keeps changed geometry visible", () => {
+  it("lifts the cut after a shared part_type grows without replacing its placed instance", () => {
+    const m = house();
+    const definition = (heightMm: number): PartTypeDefinition => ({
+      familyName: "Test box",
+      typeName: "Standard",
+      category: "electrical_device",
+      source: { kind: "builtin", libraryVersion: "1" },
+      typeParams: [],
+      typeValues: {},
+      instanceParams: [],
+      tagFields: [],
+      connectors: [],
+      symbol: [{ kind: "circle", center: [0, 0], radius: 250 }],
+      geometry: [{ kind: "box", center: [0, 0, heightMm / 2], size: [500, 500, heightMm] }],
+    });
+    m.ok({
+      type: "place_part", partId: "box", typeId: "box-type", partType: definition(1000), levelId: "L1",
+      position: { x: 2000, y: 2000 }, mark: "BOX-1",
+    });
+    const instance = m.head.elements.box;
+    const type = m.head.elements["box-type"];
+    const v = viewer();
+    v.setAuthored(m.head);
+    openTopDownPlan(v);
+    expect(cutMm(v)).toBe(1500);
+    expect(renderedExtent(v, "box").max.y).toBeCloseTo(1, 6);
+
+    // Selection-style redraw with unchanged model objects and a roof above the cut.
+    v.setAuthored(m.head);
+    expect(cutMm(v)).toBe(1500);
+
+    m.ok({ type: "save_part_types", types: [{ typeId: "box-type", definition: definition(5000) }] });
+    expect(m.head.elements.box).toBe(instance);
+    expect(m.head.elements["box-type"]).not.toBe(type);
+    v.setAuthored(m.head);
+    const renderedTopM = renderedExtent(v, "box").max.y;
+    expect(renderedTopM).toBeCloseTo(5, 6);
+    expect(cutMm(v)).toBeCloseTo((renderedTopM + 0.3) / MM, 3);
+  });
+
+  it("lifts the cut after a shared element_type grows without replacing its instance", () => {
+    const m = house();
+    m.ok({ type: "create_element_type", typeId: "bm-type", name: "Steel Beam", forKinds: ["beam"], values: { "struct.section": "W8x18" } });
+    m.ok({
+      type: "create_element", elementId: "bm-1", levelId: "L1", kind: "beam", classId: "struct.beam_steel", typeId: "bm-type",
+      placement: { kind: "line", start: { x: 1000, y: 2000 }, end: { x: 5000, y: 2000 } },
+    });
+    m.ok({
+      type: "set_element_placement", elementId: "bm-1",
+      placement: { kind: "line", levelId: "L1", start: { x: 1000, y: 2000 }, end: { x: 5000, y: 2000 }, startOffsetMm: 1400, endOffsetMm: 1400, lateral: "center", vertical: "bottom" },
+    });
+    const instance = m.head.elements["bm-1"];
+    const v = viewer();
+    v.setAuthored(m.head);
+    openTopDownPlan(v);
+    const beforeCut = cutMm(v);
+
+    m.ok({ type: "set_element_values", elementIds: ["bm-type"], values: { "struct.section": "W24x55" } });
+    expect(m.head.elements["bm-1"]).toBe(instance);
+    v.setAuthored(m.head);
+    const renderedTopM = renderedExtent(v, "bm-1").max.y;
+    expect(renderedTopM).toBeGreaterThan(1.95);
+    expect(cutMm(v)).toBeGreaterThan(beforeCut);
+    expect(cutMm(v)).toBeCloseTo((renderedTopM + 0.3) / MM, 2);
+  });
+
+  it("includes the rendered top of a 100 mm round run rising 4 m over 4 m", () => {
+    const m = house();
+    const v = viewer();
+    v.setAuthored(m.head);
+    openTopDownPlan(v);
+    expect(cutMm(v)).toBe(1500);
+    m.ok({
+      type: "route_run", idPrefix: "slope", levelId: "L1", domain: "duct",
+      size: { shape: "round", diameter: 100 }, elevationMm: 0, riseStyle: "45",
+      system: { id: "supply", kind: "supply_air" },
+      points: [{ x: 1000, y: 2000, elevationMm: 4000 }, { x: 5000, y: 2000 }],
+    });
+    const segment = m.head.elements["slope-s1"];
+    expect(segment).toMatchObject({ start: { x: 1000, z: 0 }, end: { x: 5000, z: 4000 } });
+    v.setAuthored(m.head);
+    const renderedTopM = renderedExtent(v, "slope-s1").max.y;
+    expect(renderedTopM).toBeGreaterThan(4);
+    expect(renderedTopM).toBeLessThan(4.05);
+    expect(cutMm(v)).toBeCloseTo((renderedTopM + 0.3) / MM, 3);
   });
 });

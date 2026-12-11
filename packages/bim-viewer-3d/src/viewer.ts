@@ -1074,8 +1074,17 @@ export class ModelViewer3D {
     // Only the work that changed since the last draw lifts the cut. The whole model's box did, so any
     // edit (or a redraw for a selection) lifted the Top-down plan's cut above the roof, and the roof
     // covered the plan. The first draw changes nothing: the plan sets its own cut as it opens.
-    if (previousView) {
-      const topMm = solidsTopMm(solids.filter((s) => previousView.elements[s.elementId] !== view.elements[s.elementId]));
+    if (this.mode === "plan" && this.cutPlane && previousView) {
+      const changedSolids = solids.filter(({ elementId }) => {
+        const element = view.elements[elementId];
+        if (previousView.elements[elementId] !== element) return true;
+        // A shared part_type or element_type can change an instance's body while retaining its instance record.
+        if (element && "typeId" in element && typeof element.typeId === "string") {
+          return previousView.elements[element.typeId] !== view.elements[element.typeId];
+        }
+        return false;
+      });
+      const topMm = solidsTopMm(changedSolids);
       if (topMm !== null) this.keepInPlanCut(topMm * MM);
     }
     this.drawPlanSymbols();
