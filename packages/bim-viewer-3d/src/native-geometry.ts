@@ -878,8 +878,9 @@ function rawElementSolids(el: BimElement, rules: ElevationRules = DEFAULT_ELEVAT
       ];
     }
     case "component": {
-      const height = componentHeightMm(el.category);
-      if (height === null) return [];
+      const usual = componentHeightMm(el.category);
+      if (usual === null) return [];
+      const height = el.heightMm ?? usual;
       const z = el.category === "ceiling" ? rules.ceilingAboveFloorMm : el.category === "floor_finish" ? 0 : height / 2;
       return [
         {

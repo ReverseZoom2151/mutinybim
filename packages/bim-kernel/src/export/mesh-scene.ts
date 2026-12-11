@@ -1127,7 +1127,7 @@ function appendElementGeometry(
       return "handled";
     }
     case "component": {
-      const height = 900;
+      const height = el.heightMm ?? 900;
       const hx = el.size.x / 2;
       const hy = el.size.y / 2;
       const rad = (el.rotationDeg * Math.PI) / 180;
