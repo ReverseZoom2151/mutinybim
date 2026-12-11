@@ -362,6 +362,7 @@ describe("the gates of the eval method, on a small subset", () => {
     expect(run("The peak DHW velocity is 4.38 ft/s.").verdict).toBe("fail");
     expect(run("No pipes exceed 5 ft/s; peak is 4.38 ft/s.", [{ ...report, status: "stopped" }]).verdict).toBe("fail");
     expect(run("The DHW branches exceed 5 ft/s at 11.73 and 7.3 ft/s.").verdict).toBe("fail");
+    expect(run("No pipes exceed 5 ft/s at 4.38 ft/s, but the 3/8 in branches run 11.73 ft/s.").verdict).toBe("fail");
     expect(run("No pipes exceed 5 ft/s. The highest DHW velocity is 4.38 ft/s.", refCalls).verdict).toBe("fail");
   });
 
