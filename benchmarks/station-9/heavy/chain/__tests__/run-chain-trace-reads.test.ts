@@ -1,0 +1,78 @@
+/**
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * run-chain.mts --trace-reads: each step's run report names what it read (its source file and hash, the reads it
+ * declared, the model it was given and the model it ran on), and chain-reads.json names the files the runner read.
+ * One tiny synthetic step, so the rebuild doesn't match the export (exit 1); the reports are written before that check.
+ */
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+
+const REPO = resolve(__dirname, "..", "..", "..", "..", "..");
+const RUNNER = join(REPO, "benchmarks", "station-9", "heavy", "chain", "run-chain.mts");
+const TSX = join(REPO, "node_modules", "tsx", "dist", "cli.mjs");
+const sha256 = (data: string | Buffer) => createHash("sha256").update(data).digest("hex");
+
+const STEP = `import { building, defineScript, units } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    if (ctx.model.levels().some((l) => l.id === "trace-L1")) { ctx.report("Trace level: already built", { levels: 1 }); return; }
+    building.level(ctx, { id: "trace-L1", name: "Trace level", elevation: units.mm(0) });
+  },
+});
+`;
+
+let dir = "";
+beforeAll(() => {
+  dir = mkdtempSync(join(tmpdir(), "run-chain-trace-"));
+  writeFileSync(join(dir, "01-trace-step.ts"), STEP);
+});
+afterAll(() => {
+  if (dir) rmSync(dir, { recursive: true, force: true });
+});
+
+function run(out: string, flags: readonly string[]) {
+  const result = spawnSync(process.execPath, ["--no-warnings", TSX, RUNNER, out, ...flags, join(dir, "01-trace-step.ts")], { cwd: REPO, encoding: "utf8", timeout: 170_000 });
+  return { status: result.status, output: `${result.stdout}\n${result.stderr}` };
+}
+
+describe("run-chain --trace-reads", () => {
+  test("each step's report names its source, its declared reads and the model it read", () => {
+    const out = join(dir, "traced");
+    const { status, output } = run(out, ["--trace-reads"]);
+    expect({ status, setupError: /SETUP ERROR/.test(output) }).toEqual({ status: 1, setupError: false });
+    const steps = JSON.parse(readFileSync(join(out, "chain-steps.json"), "utf8"));
+    expect(steps.map((s: any) => s.pass)).toEqual([1, 2]);
+    for (const s of steps) {
+      expect(s.reads.source).toEqual({ path: expect.stringMatching(/01-trace-step\.ts$/), sha256: sha256(STEP) });
+      expect(s.reads.declared).toEqual({ levels: true });
+      expect(s.reads.slice.sha256).toMatch(/^[0-9a-f]{64}$/);
+      expect(s.reads.modelIn.sha256).toMatch(/^[0-9a-f]{64}$/);
+    }
+    // The first pass read an empty model; the second read the level the first pass made.
+    expect(steps[0].reads.slice.elements).toBe(0);
+    expect(steps[1].reads.slice.elements).toBe(1);
+    expect(steps[1].reads.modelIn.sha256).not.toBe(steps[0].reads.modelIn.sha256);
+
+    const reads = JSON.parse(readFileSync(join(out, "chain-reads.json"), "utf8"));
+    const paths = reads.runner.map((r: any) => r.path);
+    expect(paths).toEqual(["benchmarks/station-9/heavy/chain/expected.json", "benchmarks/station-9/model/station9-c44-public.json.gz"]);
+    expect(reads.runner[0].sha256).toBe(sha256(readFileSync(join(REPO, paths[0]))));
+    expect(reads.steps).toEqual([steps[0].reads.source]);
+  }, 180_000);
+
+  test("without the flag the reports stay as they were", () => {
+    const out = join(dir, "plain");
+    const { status } = run(out, []);
+    expect(status).toBe(1);
+    const steps = JSON.parse(readFileSync(join(out, "chain-steps.json"), "utf8"));
+    expect(steps.every((s: any) => s.reads === undefined)).toBe(true);
+    expect(existsSync(join(out, "chain-reads.json"))).toBe(false);
+  }, 180_000);
+});
