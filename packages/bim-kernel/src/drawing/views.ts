@@ -100,7 +100,7 @@ import { columnVerticalSpan } from "../placement/top-tie";
 import { cameraProjector, projectSolidInBox } from "./view3d-drawing";
 import { boxAabb, boxKeepPlanes, boxOverRect, elementFloorMm, viewCropBox3d } from "../view3d";
 import { drawViewGraphics } from "../layout/view-graphics-point";
-import { drawCallout, drawElevationMark, drawSectionMark, drawViewTitleBubble, gridBubbleEndpoints, planReferenceViews, referencingSheet, viewportTitleLayout } from "../annotation/callouts";
+import { drawCallout, drawElevationMark, drawSectionMark, drawViewTitleBubble, gridBubbleEndpoints, planReferenceClip, planReferenceViews, referencingSheet, viewportTitleLayout } from "../annotation/callouts";
 import { clipPolygonToPieces, clipSegmentToPolygon, decomposePolygonConvex, pointInPolygon, type ConvexClipPiece } from "./polygon-clip";
 import { typicalCopiesOf } from "../organization/typicals";
 import { fieldBlockTextBlock, type FrozenBlocks } from "../blocks/sheet-block";
@@ -2878,20 +2878,13 @@ function drawViewBody(
       const firstPartIdx = drawPlan(model, view, p, frame, display, shownParts, takenPartBoxes, planJunctions);
       drawPlanConnections(model, view, p, display, shownParts, takenPartBoxes, firstPartIdx);
       modelBodyEnd = body.length;
-      // Annotation extent: section heads & tails extend into the annotation crop margin when annotationCrop is active.
-      const annotPad = view.props?.annotationCrop
-        ? (view.props.annotationCropOffsetMm ?? DEFAULT_ANNOTATION_CROP_OFFSET_MM) * frame.scale
-        : 0;
-      const clipBounds =
-        view.props?.cropView !== false
-          ? { min: { x: p.min.x - annotPad, y: p.min.y - annotPad }, max: { x: p.max.x + annotPad, y: p.max.y + annotPad } }
-          : undefined;
+      const { bounds: clipBounds, annotationPad } = planReferenceClip(view, p, frame.scale);
       const marksStart = p.prims.length;
       for (const refView of planReferenceViews(model, view)) {
         if (refView.viewType === "elevation") drawElevationMark(model, refView, p.toPaper, p.prims, clipBounds);
         else drawSectionMark(model, refView, p.toPaper, p.prims, clipBounds);
       }
-      if (annotPad > 0 || view.props?.annotationCrop === false) {
+      if (annotationPad > 0 || view.props?.annotationCrop === false) {
         markAnnotationUnclipped(p, marksStart);
       }
       break;

@@ -2737,9 +2737,10 @@ export const documents = {
   /**
    * Tags every element of these categories in a view, each head placed clear
    * of the others and of notes and dimensions, as one edit. Returns how many
-   * it tagged and what it skipped, with why.
+   * it tagged, what it skipped (with why), and any tag that had to sit across
+   * a grid line or section cut (with their ids).
    */
-  autoTag(ctx: ScriptContext, spec: AutoTagSpec): { readonly tagged: number; readonly skipped: readonly { readonly elementId: string; readonly reason: string }[] } {
+  autoTag(ctx: ScriptContext, spec: AutoTagSpec): { readonly tagged: number; readonly skipped: readonly { readonly elementId: string; readonly reason: string }[]; readonly crossing: readonly { readonly elementId: string; readonly crosses: readonly string[] }[] } {
     const { view, plan } = onWorking(ctx, "documents.autoTag", (model) => {
       const v = viewIn(model, spec.view, "view");
       return {
@@ -2757,7 +2758,7 @@ export const documents = {
     });
     const items = plan.items.slice(0, 500);
     for (const it of items) ctx.edit({ type: "add_drawing_item", itemId: it.itemId, ownerId: view.id, shape: "tag", points: [it.at], tag: it.tag });
-    return { tagged: items.length, skipped: plan.skipped };
+    return { tagged: items.length, skipped: plan.skipped, crossing: items.flatMap((it) => (it.crosses ? [{ elementId: it.elementId, crosses: it.crosses }] : [])) };
   },
   /** Dimensions runs, walls or grid lines in a plan or section as one edit; every dimension follows its elements. */
   autoDimension(ctx: ScriptContext, spec: AutoDimensionSpec): void {

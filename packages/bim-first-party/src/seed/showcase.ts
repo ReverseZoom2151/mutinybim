@@ -1,4 +1,5 @@
 import {
+  AUTO_TAG_CATEGORIES,
   builtinFormTemplate,
   builtinPartType,
   commandIssueMessage,
@@ -13,6 +14,7 @@ import {
   HANDOFF_FROM_SYSTEM_KEY,
   HANDOFF_TARGET_ID_KEY,
   HANDOFF_TO_SYSTEM_KEY,
+  planAutoTags,
   querySurfaceElevation,
   START_INVERT_KEY,
   tagStylePreset,
@@ -24,6 +26,7 @@ import {
   type ModelState,
   type Revision,
   type RunSize,
+  type TagSpec,
   type Vec2,
   type ViewElement,
 } from "@permitzip/bim-kernel";
@@ -472,10 +475,36 @@ export function createShowcaseDemoModel(modelId = "showcase-demo", options: { op
   return withUpgradePolicy(
     () => true,
     () => {
-      const model = buildShowcase(modelId);
+      const model = addOverviewTags(buildShowcase(modelId));
       return options.optIn?.length ? addShowcasePacks(model, options.optIn) : model;
     },
   );
+}
+
+function addOverviewTags(model: ModelState): ModelState {
+  // A-105 shows the result of the same automatic placement used by Tag all.
+  // The sheet chooses which hosts and tag styles to present, not their positions.
+  const overview = "view-plan-l1-overview";
+  const overviewTags = new Map<string, TagSpec>();
+  // The wet core is crowded: WC-102's mark has no clear spot until the repair pass moves a
+  // neighbouring mark aside (#718), so the sheet shows that pass live.
+  for (const elementId of ["win-101", "win-102", "wc-101", "wc-102", "lav-101", "lav-102", "wh-2", "ks-101"])
+    overviewTags.set(elementId, { elementId, template: "mark", styleId: "tst-mark-clean", leader: false });
+  for (const [elementId, textSizeMm] of [["sp-101", 2.5], ["sp-103", 1.9], ["sp-104", 2.5]] as const)
+    overviewTags.set(elementId, { elementId, template: "name_number", textSizeMm, leader: false });
+  const overviewPlan = planAutoTags(model, overview, {
+    categories: AUTO_TAG_CATEGORIES,
+    idPrefix: "tag-a105-auto",
+    onlyElementIds: new Set(overviewTags.keys()),
+    specFor: (id) => overviewTags.get(id) ?? null,
+  });
+  return runCmds(model, [{
+    type: "batch_documents",
+    label: "Auto-tag Level 1 overview",
+    commands: overviewPlan.items.map((item) => ({
+      type: "add_drawing_item", itemId: item.itemId, ownerId: overview, shape: "tag", points: [item.at], tag: item.tag,
+    })),
+  }]);
 }
 
 function addShowcasePacks(model: ModelState, packs: readonly Pack[]): ModelState {
@@ -2935,22 +2964,10 @@ function buildShowcase(modelId: string): ModelState {
     { type: "create_view", viewId: "view-plan-l1-overview", name: "Level 1 — 1:100 overview", viewType: "floor_plan",
       crop: { min: pt(-11 * FT, -11 * FT), max: pt(W_ALL + 11 * FT, D_ALL + 11 * FT) },
       props: { level: "Level 1", scale: 100, viewTemplateId: "vt-arch-plan" } },
-    // Keep room names clear of section cuts and line up the fixture marks above their symbols on A-105.
+    // Restroom 102 and Print Room 105 are too small at 1:100 for the planner to find their names a
+    // spot inside the room, so A-105 keeps those two by hand; the planner places the rest around them.
     ...([
-      ["win-101", -2.5, 24.5], ["win-102", 9, 30],
-      ["wc-101", 4, 23.8], ["wc-102", 7.5, 23.8],
-      ["lav-101", 11, 23.8], ["lav-102", 14.6, 23.8],
-      ["wh-2", 7.5, 15.8], ["ks-101", 22, 15.2],
-    ] as const).map(([elementId, xFt, yFt]): Command => ({
-      type: "add_drawing_item", itemId: `tag-a105-${elementId}`, ownerId: "view-plan-l1-overview",
-      shape: "tag", points: [pt(xFt * FT, yFt * FT)],
-      tag: { elementId, template: "mark", styleId: "tst-mark-clean", leader: false, mask: false },
-    })),
-    ...([
-      ["sp-101", 8, 6, 2.5],
       ["sp-102", 10.4, 26.4, 2.2],
-      ["sp-103", 29, 4, 1.9],
-      ["sp-104", 46, 3, 2.5],
       ["sp-105", 51.5, 25.5, 1.9],
     ] as const).map(([elementId, xFt, yFt, textSizeMm]): Command => ({
       type: "add_drawing_item", itemId: `tag-a105-${elementId}`, ownerId: "view-plan-l1-overview",
@@ -6109,9 +6126,14 @@ function buildShowcase(modelId: string): ModelState {
 
   m = runCmds(m, showcaseInverseTrigAngleSheet());
   const foldingDoor = exampleFoldingLeaves();
-  m = runCmds(m, [{ type: "place_part", partId: "showcase-folding-door", typeId: "showcase-folding-door-type", levelId: "L1",
-    position: pt(W_ALL + 4 * FT, D_ALL / 2), mark: "FD-1", discipline: "architecture",
-    partType: { ...foldingDoor, familyName: "Showcase folding door", typeName: "900 x 2100", typeValues: { ...foldingDoor.typeValues, leaf_width: 900 } },
-  }]);
+  const foldingDoorAt = pt(W_ALL + 4 * FT, D_ALL / 2);
+  m = runCmds(m, [
+    { type: "place_part", partId: "showcase-folding-door", typeId: "showcase-folding-door-type", levelId: "L1",
+      position: foldingDoorAt, mark: "FD-1", discipline: "architecture",
+      partType: { ...foldingDoor, familyName: "Showcase folding door", typeName: "900 x 2100", typeValues: { ...foldingDoor.typeValues, leaf_width: 900 } } },
+    // On A-101, the bollard clears FD-1 when parked and is inside its folding travel enclosure.
+    { type: "place_part", partId: "showcase-folding-door-bollard", typeId: "civil-site-bollard", levelId: "L1",
+      position: pt(foldingDoorAt.x + 330, foldingDoorAt.y + 550), mark: "FD-1 Bollard", discipline: "architecture" },
+  ]);
   return m;
 }
