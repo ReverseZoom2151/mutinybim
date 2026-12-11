@@ -1228,6 +1228,15 @@ export default defineScript({
     topics: ["window", "opening", "glazing", "architecture", "sill", "sill height", "partitioning"],
   },
   {
+    name: "building.matchSchedule",
+    summary: "Joins schedule rows (a finish or door schedule read from a specification, one object per row) to spaces by number or openings by mark, and reconciles the counts both ways: rows that name nothing in the model, rows with no mark, spaces or openings no row names, and marks repeated on rows or on elements. Marks match without case or surrounding spaces. Reads only; name the kind in reads.kinds.",
+    signature: "matchSchedule(ctx: ScriptContext, spec: ScheduleMatchSpec): ScheduleMatch",
+    example: layout(`    const finishes = [{ room: "101", floor: "Sealed concrete" }, { room: "102", floor: "Resilient sheet" }, { room: "105", floor: "Ceramic tile" }];
+    const join = building.matchSchedule(ctx, { rows: finishes, key: "room", to: "space" });
+    ctx.report("Finish schedule against the rooms", { summary: join.summary, unmatchedRows: join.unmatchedRows, unscheduled: join.unscheduled });`, '{ kinds: ["space"] }'),
+    topics: ["schedule", "finish schedule", "door schedule", "specification", "join", "reconcile", "room number", "mark", "unmatched"],
+  },
+  {
     name: "building.spaceUses",
     summary: "Lists the built-in and add-on space uses (`office_space`, `conference_meeting`, `restaurant_dining`, `toilet_public`, …) with default occupant density per 1,000 ft² where defined.",
     signature: "spaceUses(ctx: ScriptContext): readonly SpaceUseSummary[]",
