@@ -355,6 +355,45 @@ function without<T extends CoreElement | ClassifiedElement>(el: T, key: CoreFiel
 
 type PlacementInput = z.infer<typeof geometricPlacementSchema>;
 
+/**
+ * An add-on kind's record placed again (Mike's idea bank #254): the kind's own `create.make` builds it from the new
+ * placement and the record's values, size, type and label, so the add-on's rules check the move exactly as they check
+ * a new one. The record keeps its id; nothing that refers to it has to change. Null when `el` is not such a kind.
+ */
+function replacedAddOnRecord(el: BimElement, p: PlacementInput, heightMm: number | undefined, elements: Readonly<Record<string, BimElement>>): BimElement | null {
+  const face = kindRowOf(el.kind)?.create;
+  if (!face || isCoreElement(el) || isClassifiedElement(el)) return null;
+  const what = el.kind.replace(/^[a-z0-9_]+\./, "").replace(/_/g, " ");
+  if (p.kind === "path" || !face.placements.includes(p.kind)) {
+    refuse("invalid_value", `A ${what} is placed as ${face.placements.map((k) => (k === "area" ? "an area" : `a ${k}`)).join(" or ")}, not ${p.kind === "area" ? "an area" : `a ${p.kind}`}`, [el.id]);
+  }
+  const offAxis =
+    heightMm !== undefined ||
+    (p.kind === "line" && (p.startOffsetMm !== 0 || p.endOffsetMm !== 0 || p.topLevelId !== undefined || p.topSurface !== undefined || p.baseSurface !== undefined)) ||
+    (p.kind === "point" && (p.offsetMm !== 0 || p.topLevelId !== undefined)) ||
+    (p.kind === "area" && (p.offsetMm !== 0 || p.slope !== undefined));
+  if (offAxis) refuse("invalid_value", `A ${what}'s height, offsets and slope are set by the add-on that defines it; give only its level and plan points here`, [el.id]);
+  const rec = el as BimElement & { readonly values?: Readonly<Record<string, number | string | boolean>>; readonly typeId?: string; readonly label?: string; readonly widthMm?: unknown; readonly thicknessMm?: unknown; readonly heightMm?: unknown; readonly depthMm?: unknown };
+  const sizeOf = (v: unknown): number | undefined => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : undefined);
+  const size = { widthMm: sizeOf(rec.widthMm), thicknessMm: sizeOf(rec.thicknessMm), heightMm: sizeOf(rec.heightMm), depthMm: sizeOf(rec.depthMm) };
+  const given = Object.fromEntries(Object.entries(size).filter(([, v]) => v !== undefined));
+  const made = face.make(
+    {
+      id: el.id,
+      levelId: p.levelId,
+      placement: p.kind === "line" ? { kind: "line", start: roundVec(p.start), end: roundVec(p.end) } : p.kind === "area" ? { kind: "area", outline: p.outline.map(roundVec), holes: (p.holes ?? []).map((h) => h.map(roundVec)) } : { kind: "point", position: roundVec(p.position), rotationDeg: p.rotationDeg },
+      ...(rec.typeId !== undefined ? { typeId: rec.typeId } : {}),
+      ...(rec.values ? { values: rec.values } : {}),
+      ...(Object.keys(given).length > 0 ? { size: given } : {}),
+      ...(typeof rec.label === "string" ? { label: rec.label } : {}),
+    },
+    elements,
+  );
+  if ("refused" in made) refuse("invalid_value", made.refused, [el.id]);
+  if (made.kind !== el.kind) refuse("invalid_value", `The add-on that defines ${what}s made a ${made.kind.replace(/_/g, " ")} instead; nothing was moved`, [el.id]);
+  return { ...made, id: el.id, version: el.version, authoredRev: el.authoredRev };
+}
+
 /** The command's placement with its level ids as element ids. */
 function toPlacement(p: PlacementInput): GeometricPlacement {
   const levelId = asElementId(p.levelId);
@@ -883,6 +922,15 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
         break;
       }
       case "set_element_placement": {
+        const raw = reader.get(asElementId(command.elementId));
+        if (command.placement !== null && !isCoreElement(raw)) {
+          const moved = replacedAddOnRecord(raw, command.placement, command.heightMm, model.elements);
+          if (moved) {
+            write(raw as never, moved as never);
+            summary = `Placed ${command.elementId} again`;
+            break;
+          }
+        }
         const el = core()[0];
         if (!el) refuse("element_not_found", `${command.elementId} doesn't exist`);
         const base = current(el);
