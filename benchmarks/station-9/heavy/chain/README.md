@@ -7,7 +7,15 @@ npm ci    # once, Node 22
 node node_modules/tsx/dist/cli.mjs benchmarks/station-9/heavy/chain/run-chain.mts /tmp/s9chain
 ```
 
-It writes `chain-model.json` and `chain-steps.json` to the output folder. Exit codes: 0 matches `expected.json`, 1 differs, 3 setup error or a step refused on its first pass.
+It writes `chain-model.json`, `chain-steps.json` and `chain-summary.json` (the element and unexplained counts) to the output folder. Exit codes: 0 matches `expected.json`, 1 differs, 3 setup error or a step refused on its first pass.
+
+When the counts move, find the commit that moved them:
+
+```bash
+node node_modules/tsx/dist/cli.mjs benchmarks/station-9/heavy/chain/bisect.mts <good> <bad> [--work <dir>]
+```
+
+It rebuilds the chain on commits between a good and a later bad commit (a binary search along main's first-parent line) and prints the first commit whose element count or unexplained count differs from the good one's. Every probe runs this checkout's steps, `expected.json`, runner and public export in a scratch worktree, so only the engine changes between probes. Each probe is a full rebuild, plus `npm ci` in the scratch worktree when `package-lock.json` changed.
 
 ## What runs today
 
