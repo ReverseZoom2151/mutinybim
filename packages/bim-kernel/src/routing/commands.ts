@@ -70,6 +70,9 @@ export const routeEndpointSchema = z.discriminatedUnion("kind", [
 ]);
 export type RouteEndpoint = z.infer<typeof routeEndpointSchema>;
 
+/** One fitting choice: a family from the fitting library and, optionally, its parameters. */
+const fittingChoiceSchema = z.object({ family: z.string().min(1).max(80), params: z.record(z.string().min(1).max(40), z.union([z.number().finite(), z.string().max(40)])).optional() });
+
 export const routingCommandSchemas = [
   z.object({
     type: z.literal("route_run"),
@@ -88,7 +91,11 @@ export const routingCommandSchemas = [
      * Plan points in order. The connector at either end supplies its own point when it is a part or a run end.
      * A point with `elevationMm` changes the run's height there (a rise or drop), as `riseStyle` says.
      */
-    points: z.array(vec2Schema.extend({ elevationMm: z.number().finite().min(-30_000).max(30_000).optional() })).max(200),
+    points: z.array(vec2Schema.extend({
+      elevationMm: z.number().finite().min(-30_000).max(30_000).optional(),
+      /** The elbow at this point's turn (or the two at a rise or drop here), over `fittings` and the system's choice: a short elbow into a drop, the drawn ones elsewhere. */
+      fitting: fittingChoiceSchema.optional(),
+    })).max(200),
     /** How a height change along the run is made: straight up or down (two 90° elbows) or a slope at 45°, 60° or 22½° (two elbows of that angle; pipe only at angles its elbows are made for). */
     riseStyle: z.enum(["vertical", "45", "60", "22.5"]).optional(),
     from: routeEndpointSchema.optional(),
@@ -98,7 +105,7 @@ export const routingCommandSchemas = [
     /** Close a free end with a cap. */
     capEnd: z.boolean().optional(),
     /** Fittings this route places, per slot, over the system's defaults (the elbow or takeoff chosen while drawing). */
-    fittings: z.partialRecord(z.enum(FITTING_SLOTS), z.object({ family: z.string().min(1).max(80), params: z.record(z.string().min(1).max(40), z.union([z.number().finite(), z.string().max(40)])).optional() })).optional(),
+    fittings: z.partialRecord(z.enum(FITTING_SLOTS), fittingChoiceSchema).optional(),
     /** Gravity drains: inches of fall per foot on level legs (up to MAX_PITCH_IN_PER_FT). Absent: the system's minimum for the size. */
     slopeInPerFt: z.number().finite().min(0).max(MAX_PITCH_IN_PER_FT).optional(),
     /** Gravity drains: which way the water runs. Absent: into the trunk for a branch, else from the first point to the last. */
@@ -742,21 +749,26 @@ function routeRun(model: ModelState, given: Extract<RoutingCommand, { type: "rou
     if (s) segments[i] = { ...s, links: { ...s.links, [port]: ref } };
   };
   const fittings: RunFitting[] = [];
-  const fitting = (f: Omit<RunFitting, "id" | "version" | "authoredRev" | "partition" | "domain" | "systemId" | "levelId" | "kind">): RunFitting => {
+  // A point's own elbow (`points[i].fitting`), found by where the turn is in plan.
+  const pointFitting = (at: RunPoint): z.infer<typeof fittingChoiceSchema> | undefined =>
+    cmd.points.find((p) => p.fitting && Math.hypot(p.x - at.x, p.y - at.y) <= model.settings.connectorToleranceMm)?.fitting;
+  const fitting = (f: Omit<RunFitting, "id" | "version" | "authoredRev" | "partition" | "domain" | "systemId" | "levelId" | "kind">, own?: z.infer<typeof fittingChoiceSchema>): RunFitting => {
     const id = nextFittingId();
     if (b.reader.find(id)) refuse("already_exists", `${id} already exists; choose a new id prefix`, [id]);
     const host = f.host ? b.working[f.host.segmentId] : undefined;
     // Drainage picks its turns and branches by which way the flow changes direction.
     const [pa, pb] = f.ports;
     const orientation = !gravity || !pa ? undefined : host?.kind === "run_segment" ? branchOrientation(segmentAxis(host), pa.direction) : pb ? turnOrientation(pa.direction, pb.direction) : undefined;
-    const choice = chooseFitting(fitSystem, f.fittingType, cmd.domain, f.ports.map((p) => p.size), f.angleDeg, host?.kind === "run_segment" ? host.size : undefined, orientation);
+    // A point's own choice stands in for every elbow slot (each cross-section shape); the run's shape still picks the slot.
+    const chosenBy: MepSystem = own ? { ...fitSystem, fittingDefaults: { ...(fitSystem.fittingDefaults ?? {}), ...Object.fromEntries(FITTING_SLOTS.filter((slot) => slot.startsWith(ELBOW)).map((slot) => [slot, own])) } } : fitSystem;
+    const choice = chooseFitting(chosenBy, f.fittingType, cmd.domain, f.ports.map((p) => p.size), f.angleDeg, host?.kind === "run_segment" ? host.size : undefined, orientation);
     const label = choice.branchLabel ? branchLabelOnFace(choice.fields.family, choice.branchLabel, f.host?.face) : null;
     const made: RunFitting = { ...base, id, kind: "run_fitting", ...f, ...choice.fields, ...(label ? { label } : {}) };
     fittings.push(made);
     return made;
   };
   const port = (id: string, position: RunPoint, direction: RunPoint, size: RunSize, link?: PortRef): RunPort => ({ id, position: round3(position), direction: dir3(direction), size, ...(link ? { link } : {}) });
-  const elbowAt = (position: RunPoint, angleDeg: number, ports: RunFitting["ports"]): RunFitting => fitting({ fittingType: "elbow", label: fittingLabel("elbow", rules, null, angleDeg), position, angleDeg, ports });
+  const elbowAt = (position: RunPoint, angleDeg: number, ports: RunFitting["ports"]): RunFitting => fitting({ fittingType: "elbow", label: fittingLabel("elbow", rules, null, angleDeg), position, angleDeg, ports }, pointFitting(position));
 
   // Elbows at every turn; transitions where a duct on its side is stood back up.
   joints.forEach((joint, i) => {
