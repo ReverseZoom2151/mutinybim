@@ -128,8 +128,13 @@ describe("set_part_type", () => {
     m.ok({ type: "undo", revision: change.revision });
     expect(m.head.elements[PANEL.id]).toBeUndefined();
     expect(modelValues(m.head.elements)).toEqual(modelValues(before));
-    expect(m.el("p2").version).toBeGreaterThan(before.p2.version);
-    expect(m.el("feed-p2").version).toBeGreaterThan(before["feed-p2"].version);
+    const was = (id: string) => {
+      const element = before[id];
+      if (!element) throw new Error(`${id} was not on the model before the change`);
+      return element;
+    };
+    expect(m.el("p2").version).toBeGreaterThan(was("p2").version);
+    expect(m.el("feed-p2").version).toBeGreaterThan(was("feed-p2").version);
     for (const [id, element] of Object.entries(before)) {
       if (id !== "p2" && id !== "feed-p2") expect(m.el(id)).toEqual(element);
     }
