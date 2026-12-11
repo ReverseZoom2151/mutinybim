@@ -182,6 +182,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["change type", "panelboard", "disconnect", "single line", "equipment"],
   },
   {
+    name: "structural-load-path",
+    title: "Structural load path read",
+    builds: "A two-beam steel frame (two W16x26 beams on four W10x33 columns and pad footings, under an office floor deck), then reads it back with ctx.read(\"struct.load_path\") and reports each beam's end reactions and deflection and each footing's load.",
+    topics: ["structural", "load path", "reactions", "beam", "column", "footing", "deflection", "gravity load", "struct.load_path", "add-on read"],
+  },
+  {
     name: "mechanical-details",
     title: "Mechanical details sheet",
     builds: "Two permit-ready CAD mechanical details (RTU on 14 in insulated roof curb with concentric diffuser dog-leg, and ceiling toilet exhaust fan with 6 in hooded exterior wall cap) using halftone/screened hatches, mechanical 2D components, break lines, CAD dimensions, aligned callout stacks, and automated overlap QA on sheet M-501.",
