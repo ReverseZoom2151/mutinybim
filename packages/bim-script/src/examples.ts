@@ -188,6 +188,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["change type", "panelboard", "disconnect", "single line", "equipment"],
   },
   {
+    name: "finish-schedule-join",
+    title: "Finish schedule joined to rooms",
+    builds: "Three rooms (101, 102, 103), then a four-row synthetic finish schedule joined to them by room number with building.matchSchedule: three rows match, row 105 names no room, and the report reconciles the counts both ways.",
+    topics: ["schedule", "finish schedule", "specification", "join", "reconcile", "room number", "matchSchedule", "unmatched"],
+  },
+  {
     name: "mechanical-details",
     title: "Mechanical details sheet",
     builds: "Two permit-ready CAD mechanical details (RTU on 14 in insulated roof curb with concentric diffuser dog-leg, and ceiling toilet exhaust fan with 6 in hooded exterior wall cap) using halftone/screened hatches, mechanical 2D components, break lines, CAD dimensions, aligned callout stacks, and automated overlap QA on sheet M-501.",
