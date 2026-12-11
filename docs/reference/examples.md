@@ -34,6 +34,81 @@ export default defineScript({
 });
 ```
 
+## Recover an off-angle pipe leg
+
+Draws a level domestic-water offset with an available 45 degree elbow and an explanatory detail on P-904. Set off_angle to test the refused direct leg first.
+
+Run it: `npm run example -- pipe-plan-offset`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/pipe-plan-offset.ts`](../../packages/bim-script/examples/pipe-plan-offset.ts).
+
+```ts
+/** Recover a level pipe leg that was aimed at 41° by drawing a 0°/45° offset. */
+import { building, defineScript, documents, drafting, routes, units } from "@permitzip/bim-script";
+
+const point = (x: number, y: number) => ({ x: units.mm(x), y: units.mm(y) });
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: { off_angle: { type: "boolean", label: "Try the invalid direct route", default: false } },
+  run(ctx, { off_angle }) {
+    const level = building.level(ctx, { name: "Level 1", elevation: units.ft(0) });
+    const origin = 60_000;
+    const run = 6096;
+    const heading = 41 * Math.PI / 180;
+    const dx = run * Math.cos(heading);
+    const dy = run * Math.sin(heading);
+    // At 45°, the second leg's X and Y contributions are identical.
+    const k = dx - dy;
+    const first = point(origin, origin);
+    const turn = point(origin + k, origin);
+    const last = point(origin + dx, origin + dy);
+    ctx.note({ publicNote: "Demonstrate the two-leg plan offset for a 41 degree domestic-water run." });
+    routes.along(ctx, { id: "offset-demo", level, domain: "pipe", size: routes.pipe(units.in(1), "pex"),
+      system: { id: "offset-demo-water", kind: "domestic_cold_water", name: "Offset sample water" },
+      height: units.ft(9), points: off_angle ? [first, last] : [first, turn, last] });
+
+    const detail = drafting.view(ctx, { name: "Pipe plan offset correction", scale: 24, discipline: "plumbing" });
+    const a = point(0, 0), b = point(k, 0), c = point(dx, dy);
+    drafting.line(ctx, { view: detail, from: a, to: c, lineStyle: "hidden" });
+    drafting.line(ctx, { view: detail, from: a, to: b, lineStyle: "wide" });
+    drafting.line(ctx, { view: detail, from: b, to: c, lineStyle: "wide" });
+    drafting.note(ctx, { view: detail, at: point(0, dy + 700),
+      text: "DASHED: REFUSED DIRECT LEG. SOLID: LEVEL PLAN OFFSET WITH A 45 DEGREE ELBOW." });
+    drafting.fitCrop(ctx, detail);
+    const sheet = documents.sheet(ctx, { number: "P-904", name: "Pipe plan offset", discipline: "plumbing" });
+    documents.place(ctx, sheet, detail, point(240, 150));
+  },
+});
+```
+
+## Choose the door schedule class
+
+Create a door schedule with the mark and fire rating fields. An optional control refuses the unsupported door category without staging an edit.
+
+Run it: `npm run example -- door-schedule-category`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/door-schedule-category.ts`](../../packages/bim-script/examples/door-schedule-category.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+// A door is a class, not one of the legacy schedule categories.
+import { defineScript, documents, type ScheduleSpec } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["opening", "element_type"] },
+  parameters: { try_unsupported_category: { type: "boolean", label: "Try the unsupported door category", default: false } },
+  run(ctx, input) {
+    const selection = { id: "demo-door-class-schedule", name: "Door class exercise", columns: ["mark", "fire_rating"] };
+    if (input.try_unsupported_category) {
+      documents.schedule(ctx, { ...selection, category: "door" } as unknown as ScheduleSpec);
+      return;
+    }
+    documents.schedule(ctx, { ...selection, classes: ["arch.door"] });
+    ctx.note({ publicNote: "Demonstrate the door schedule class and native fire-rating column." });
+    ctx.label("Create a door class schedule");
+  },
+});
+```
+
 ## Inverse trig part formulas
 
 Two formula-driven angle markers share y = 1 and the same asin/acos inputs; x = 1 and x = -1 show the two atan2 quadrants. Their schedule reads evaluated atan2, asin, acos and atan parameters.
