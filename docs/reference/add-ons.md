@@ -37,7 +37,7 @@ Panels, circuits, feeders and their loads; dedicated equipment space; electrical
 | Fitting families | 4 |
 | Form schedules | 10 |
 | Link-type catalogs | 1 |
-| Lint rules | 11 |
+| Lint rules | 12 |
 | Load sections | 1 |
 | Measure rules | 1 |
 | Network adapters | 1 |

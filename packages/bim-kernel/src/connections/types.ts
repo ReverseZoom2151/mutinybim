@@ -54,6 +54,13 @@ export interface ConductorSet {
 export interface ElectricalLinkDesign {
   /** Overcurrent device trip rating, amps. Absent: no device (a transformer secondary to its panel's main). */
   readonly ratingA?: number;
+  /**
+   * Where `ratingA` came from when nobody stated it: `default`, the add-on's
+   * usual value filled in when the link was made. Absent: given (by the
+   * person or script, or the equipment's nameplate). Setting the rating
+   * clears it.
+   */
+  readonly ratingSource?: "default";
   readonly frameA?: number;
   /** Load class for every member, overriding what the members say. */
   readonly loadClass?: string;

@@ -60,6 +60,8 @@ const conductorSchema = z.object({
 /** Design fields are strict: a key that isn't one is refused by name, never dropped (an edit that drops it saves as a change that changed nothing). */
 const electricalSchema = z.object({
   ratingA: z.number().positive().max(10_000).optional(),
+  /** Kept when a link is made again from a stored one (`ratingSource: "default"`: nobody stated the rating). */
+  ratingSource: z.literal("default").optional(),
   frameA: z.number().positive().max(10_000).optional(),
   loadClass: z.string().trim().min(1).max(40).optional(),
   conductors: conductorSchema.optional(),
@@ -288,7 +290,7 @@ function withFeeds(part: PartInstance, linkId: ElementId, on: boolean): PartInst
 type ElectricalEdit = z.infer<typeof electricalEditSchema>;
 
 /** `base` with `edit` applied: a value sets a field, null clears it, absent keeps it. Undefined when nothing is left. */
-function mergeElectrical(base: ElectricalLinkDesign | undefined, edit: ElectricalEdit): ElectricalLinkDesign | undefined {
+function mergeElectrical(base: ElectricalLinkDesign | undefined, edit: ElectricalEdit & { readonly ratingSource?: "default" }): ElectricalLinkDesign | undefined {
   const pick = <K extends keyof ElectricalEdit & keyof ElectricalLinkDesign>(k: K): ElectricalLinkDesign[K] | undefined => {
     const v = edit[k];
     if (v === null) return undefined;
@@ -300,8 +302,11 @@ function mergeElectrical(base: ElectricalLinkDesign | undefined, edit: Electrica
   const conductors = pick("conductors");
   const lengthFt = pick("lengthFt");
   const feederType = pick("feederType");
+  // A default rating stays marked as one until somebody states the rating.
+  const ratingSource = ratingA === undefined ? undefined : edit.ratingA !== undefined ? edit.ratingSource : (edit.ratingSource ?? base?.ratingSource);
   const out: ElectricalLinkDesign = {
     ...(ratingA !== undefined ? { ratingA } : {}),
+    ...(ratingSource !== undefined ? { ratingSource } : {}),
     ...(frameA !== undefined ? { frameA } : {}),
     ...(loadClass !== undefined ? { loadClass } : {}),
     ...(conductors !== undefined ? { conductors } : {}),

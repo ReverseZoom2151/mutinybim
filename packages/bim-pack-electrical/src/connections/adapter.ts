@@ -77,7 +77,7 @@ export const electricalAdapter: TradeAdapter = {
     }
     const only = members.length === 1 ? members[0] : undefined;
     const mocp = only ? mocpOf(elements, only.part) : null;
-    return { electrical: { ratingA: mocp ?? DEFAULT_BRANCH_BREAKER_A } };
+    return { electrical: mocp !== null ? { ratingA: mocp } : { ratingA: DEFAULT_BRANCH_BREAKER_A, ratingSource: "default" } };
   },
 
   rankPositions(elements, source, candidates, members, role, except) {
