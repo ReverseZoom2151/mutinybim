@@ -2,7 +2,7 @@
 
 import { Component, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { SyncScheduleConnection, type ActorRef, type ScheduleTarget } from '@permitzip/bim-sync'
-import { ScheduleColumnsSheet, ScheduleBuilder, ScheduleGrid, type BuilderSection, type ScheduleColumnStep, type ScheduleConnection as GridScheduleConnection, type ScheduleTarget as GridScheduleTarget } from '@permitzip/bim-schedules-ui'
+import { createScheduleUnits, ScheduleColumnsSheet, ScheduleBuilder, ScheduleGrid, type BuilderSection, type ScheduleColumnStep, type ScheduleConnection as GridScheduleConnection, type ScheduleTarget as GridScheduleTarget } from '@permitzip/bim-schedules-ui'
 import { formulaEngine } from '@permitzip/bim-formula'
 import { scheduleStepsBetween } from '@permitzip/bim-kernel/schedules'
 import { toast } from 'sonner'
@@ -11,14 +11,14 @@ import { libraryPortFrom } from '../../contracts/bim/library/http-library-port'
 import type { SubmitCommand } from '../views-sheets/types'
 import { registryCatalog } from './registry-catalog'
 import { viewScheduleDefinition } from './schedule-planner'
-import { documentIndex, type Command, type ModelState, type ScheduleDefinitionV2, type ViewElement } from '@permitzip/bim-kernel'
+import { documentIndex, unitSystemOf, type Command, type ModelState, type ScheduleDefinitionV2, type ViewElement } from '@permitzip/bim-kernel'
 import { Alert, AlertDescription, AlertTitle } from '../../ui/alert'
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from '../../ui/empty'
 import { Button } from '../../ui/button'
 import { ArrowLeft, FileText, Printer, RotateCw } from 'lucide-react'
 import { Spinner } from '../../ui/spinner'
 import type { ModelSession } from '../model-session'
-import { KernelCellPlanner } from './schedule-planner'
+import { KernelCellPlanner, scheduleGridProfile } from './schedule-planner'
 import { useSchedulePrefsFrom } from './use-schedule-prefs'
 import { isTakeoffSchedule, PriceWith } from './PriceWith'
 import { ShowMainBeside } from '../branches/ShowMainBeside'
@@ -141,6 +141,8 @@ export function ModelSchedulePane({ projectId, session, connected, view, actor, 
   const firmLibrary = data.firmLibrary
   const library = useMemo(() => libraryPortFrom(firmLibrary), [firmLibrary])
   const definition = useMemo(() => (model ? viewScheduleDefinition(model, view.id) : null), [model, view.id])
+  const unitSystem = unitSystemOf(model)
+  const gridUnits = useMemo(() => createScheduleUnits(scheduleGridProfile(definition, unitSystem)), [definition, unitSystem])
   const [columnsOpen, setColumnsOpen] = useState(false)
   const [retryNonce, setRetryNonce] = useState(0)
   const columnFields = useMemo(() => (definition?.source.kind === 'classes' ? catalog.fieldsFor(definition.source.classes) : []), [catalog, definition])
@@ -218,6 +220,7 @@ export function ModelSchedulePane({ projectId, session, connected, view, actor, 
             target={target}
             title={view.name}
             height={640}
+            units={gridUnits}
             onShowInModel={onShowInModel}
             onOpenBuilder={editBlocked || !definition ? undefined : (section) => setBuilder({ section, definition })}
             onOpenColumns={definition ? () => setColumnsOpen(true) : undefined}

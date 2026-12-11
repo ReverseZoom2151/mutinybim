@@ -1,5 +1,6 @@
-import { commandSchema, type Command, type ModelState, type ScheduleDefinitionV2 } from '@permitzip/bim-kernel'
-import { ScheduleDefinitionError, type RowSet, type ScheduleSession } from '@permitzip/bim-kernel/schedules'
+import { commandSchema, displayProfileOf, type Command, type ModelState, type ScheduleDefinitionV2, type UnitSystem } from '@permitzip/bim-kernel'
+import { ScheduleDefinitionError, scheduleProfile, V1_SCHEDULE_PROFILE_ID, type RowSet, type ScheduleSession } from '@permitzip/bim-kernel/schedules'
+import { PROFILE_US_FEET_INCHES, type DisplayProfile } from '@permitzip/bim-units'
 import { activePackSet, withModelPacks, type PackSet } from '@permitzip/bim-kernel/packs'
 import { viewScheduleDefinition } from '../../contracts/bim/schedules/view-definition'
 import { openModelSchedule, type CellCommandPlanner, type CellEditBatch, type CellRef, type CellRefusal, type GroupedRowImpact, type TypeScopeImpact } from '@permitzip/bim-sync'
@@ -18,6 +19,18 @@ export const SEVERAL_COMMANDS_NOT_YET =
 export const CHILD_ROWS_NOT_EDITABLE = "Served items are changed on their own rows. Open their schedule or select them in the model."
 
 export { viewScheduleDefinition }
+
+/**
+ * The display profile the schedule grid shows cells in. A profile the schedule
+ * names wins; one that names none shows the model's units (millimetres in a
+ * metric model). A v1 schedule keeps the feet and inches the grid always
+ * showed it in.
+ */
+export function scheduleGridProfile(definition: ScheduleDefinitionV2 | null, units: UnitSystem): DisplayProfile {
+  if (!definition) return displayProfileOf(units)
+  if (definition.display.profile === V1_SCHEDULE_PROFILE_ID) return PROFILE_US_FEET_INCHES
+  return scheduleProfile(definition, units)
+}
 
 /** Many set_parameters on the same element and scope merge into one; anything else needs a batch. */
 function mergeParameterWrites(commands: readonly Command[]): Command[] {

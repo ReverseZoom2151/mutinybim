@@ -1,4 +1,5 @@
 import type { SheetImage } from "../annotation/figures";
+import { lengthText, unitSystemOf } from "../display-units";
 import { elementValues, recordsOfKinds } from "../store";
 import { scale } from "../geometry";
 import { clipSegment, type ReferencePlan } from "../reference";
@@ -504,7 +505,9 @@ function drawDimension(prims: Primitive[], model: ModelState, d: DimensionSpec, 
   const valueMm = Math.abs(d.axis === "x" ? b.x - a.x : b.y - a.y);
   const pa = toPaper(a);
   const pb = toPaper(b);
-  const text = feetInches(valueMm);
+  // A metric model's dimension prints millimetres (3 810 mm); otherwise feet and inches to 1/2", as before.
+  const units = unitSystemOf(model);
+  const text = units === "metric" ? lengthText(valueMm, units) : feetInches(valueMm);
   if (d.axis === "x") {
     const y = pa.y - d.offsetMm;
     const ext = Math.sign(-d.offsetMm) || 1;

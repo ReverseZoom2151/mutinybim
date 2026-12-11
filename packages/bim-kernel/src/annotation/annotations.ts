@@ -12,7 +12,8 @@ import { sectionProjector } from "../drawing/projection";
 import { modelToShared, siteOf, formatSharedFt } from "../site";
 import type { DrawingItem } from "../documents";
 import type { Primitive } from "../drawing/sheet";
-import type { BimElement, ElementId, ModelState, Vec2, ViewElement } from "../types";
+import type { BimElement, ElementId, ModelSettings, ModelState, Vec2, ViewElement } from "../types";
+import { lengthText, unitSystemOf } from "../display-units";
 import { querySurfaceElevation } from "../placement/terrain-query";
 import { organizationOf, resolveTextStyle, type TagLeaderEnd, type TagStyleBox, type TagStyleCategory, type TagStyleUnits } from "../organization/model";
 import { fieldPaths, fieldText, isRelationshipField } from "../fields/resolver";
@@ -1180,8 +1181,11 @@ export function tagColumns(model: Pick<ModelState, "elements">, spec: TagSpec): 
   return rendered.length > 0 ? rendered : null;
 }
 
-/** What a tag of this template says about an element, one string per line; null when the element is gone. */
-export function tagLines(model: Pick<ModelState, "elements">, spec: TagSpec): string[] | null {
+/**
+ * What a tag of this template says about an element, one string per line; null when the element is gone.
+ * A ceiling's height prints in the model's units (`settings.unitSystem`): feet and inches when it has none.
+ */
+export function tagLines(model: Pick<ModelState, "elements"> & { readonly settings?: Partial<ModelSettings> }, spec: TagSpec): string[] | null {
   const el = model.elements[spec.elementId];
   if (!el || ("deleted" in el && el.deleted)) return null;
   const style = styleOfTag(model, spec);
@@ -1232,8 +1236,9 @@ export function tagLines(model: Pick<ModelState, "elements">, spec: TagSpec): st
           const role = ceilingRole(el);
           const mid = outlineCentroid(el.outline);
           const mm = mid ? ceilingHeightAtPoint(el, mid) : el.heightMm;
-          const totalIn = Math.round(Math.abs(mm) / 25.4);
-          const ftIn = `${mm < 0 ? "-" : ""}${Math.floor(totalIn / 12)}'-${totalIn % 12}"`;
+          // Metric: whole millimetres (2 743 mm). Otherwise feet and inches to the inch, as before (9'-0").
+          const units = unitSystemOf(model);
+          const ftIn = units === "metric" ? lengthText(mm, units) : tagLengthText(mm, "ft_in");
           return [form === "open_to_structure" ? "OPEN TO STRUCTURE" : `${role.id === "ceiling" ? "" : `${role.label.toUpperCase()} `}${ftIn}`];
         }
         return [mark || "?"];

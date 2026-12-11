@@ -2,6 +2,7 @@ import { pushTo } from "../collections";
 import { formatter, type DisplayOverride, type DisplayProfile, type Measure } from "@permitzip/bim-units";
 import type { Primitive } from "../drawing/sheet";
 import type { Vec2 } from "../types";
+import { DEFAULT_UNIT_SYSTEM, unitSystemOf, type UnitSystem } from "../display-units";
 import type { ScheduleColumnDef, ScheduleDefinitionV2 } from "./definition";
 import { openScheduleWithFallback, ScheduleDefinitionError, scheduleProfile, type ScheduleEngineContext, type ScheduleModel } from "./engine/session";
 import { SCHEDULE_VARIES_TEXT, type CellValue, type ColumnValues, type RowGroup, type RowSet, type RowSetColumn } from "./engine/types";
@@ -146,9 +147,12 @@ export interface EvaluatedScheduleV2 extends EvaluatedSchedule {
   readonly columnIds: readonly (string | null)[];
 }
 
-/** Engine rows as printed rows: element rows, nested sub-rows, group headings and footers, the grand total. */
-export function evaluateScheduleV2(rows: RowSet, def: ScheduleDefinitionV2): EvaluatedScheduleV2 {
-  const profile = scheduleProfile(def);
+/**
+ * Engine rows as printed rows: element rows, nested sub-rows, group headings and footers, the grand total.
+ * `units` is the model's unit system, for a schedule that names no display profile (absent: feet and inches).
+ */
+export function evaluateScheduleV2(rows: RowSet, def: ScheduleDefinitionV2, units: UnitSystem = DEFAULT_UNIT_SYSTEM): EvaluatedScheduleV2 {
+  const profile = scheduleProfile(def, units);
   const all = paperColumns(rows, def, profile);
   // Hide-when-empty looks at element rows only (a total alone doesn't keep a column).
   const columns = all.filter((c) => {
@@ -282,7 +286,7 @@ export function scheduleV2Paper(model: ScheduleModel, def: ScheduleDefinitionV2,
     }
     throw err;
   }
-  const evaluated = evaluateScheduleV2(rows, def);
+  const evaluated = evaluateScheduleV2(rows, def, unitSystemOf(model));
   return {
     kind: "list",
     table: layoutScheduleTable(evaluated, {
