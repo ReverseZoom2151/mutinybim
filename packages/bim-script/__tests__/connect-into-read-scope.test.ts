@@ -116,6 +116,12 @@ describe("connect-into from a script that didn't read the run (MutinyBench RJ-03
     );
     expect(await refusal(out)).toMatch(/There is no run run-nope on the model to connect into/);
   });
+
+  it("a nonexistent run is not blamed on reads when the script already read every run_segment", async () => {
+    const message = await refusal(run(riser, rj03("run-nope", { levels: true, kinds: ["run_segment"] })));
+    expect(message).toMatch(/There is no run run-nope on the model to connect into/);
+    expect(message).not.toMatch(/Add "run-nope" to reads\.ids/);
+  });
 });
 
 describe("a run's facts name its own level (MutinyBench RJ-03)", () => {

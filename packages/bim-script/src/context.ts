@@ -363,13 +363,20 @@ function addOnSwitchWords(slice: ModelSlice, carried: readonly ScriptAddOn[] | u
  * add to `reads` when the run didn't load or ask for that record. An
  * incomplete slice cannot tell "not on the model" from "not sent".
  */
-function outsideSliceWords(slice: ModelSlice, working: ModelState, error: CommandError): string | null {
+function outsideSliceWords(slice: ModelSlice, working: ModelState, error: CommandError, step?: Command): string | null {
   if (slice.complete) return null;
   const requested = slice.reads.ids === "selection" ? slice.selection : slice.reads.ids;
-  const outsideScope = (id: string) => id !== "" && !Object.hasOwn(working.elements, id) && !Object.hasOwn(slice.elements, id) && !requested?.includes(id);
+  const allRunsInSlice = step?.type === "connect_into" && step.into !== "nearest" && sliceHoldsAll(slice, "run_segment");
+  const { message } = error;
+  const outsideScope = (id: string) =>
+    id !== "" &&
+    !(allRunsInSlice && id === step.into) &&
+    !(slice.reads.levels && message.includes(`level ${id}`)) &&
+    !Object.hasOwn(working.elements, id) &&
+    !Object.hasOwn(slice.elements, id) &&
+    !requested?.includes(id);
   // A refusal can include the id of a proposed or edited record for context,
   // not just the missing record. Don't tell the script to read that id.
-  const { message } = error;
   const typed = error.elementIds.filter((id) => outsideScope(id) && message.includes(id));
   // Older lookup messages can name a missing dependency only in the words
   // (for example a sheet names the missing view, but the ID is the sheet).
@@ -876,7 +883,7 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
       };
       const result = withPackSet(input.packs, () => withUpgradePolicy(serverReads, () => executeCommand(working, step, execCtx)));
       if (!result.ok) {
-        const outside = result.error.code === "element_not_found" ? outsideSliceWords(input.slice, working, result.error) : null;
+        const outside = result.error.code === "element_not_found" ? outsideSliceWords(input.slice, working, result.error, step) : null;
         if (outside) throw markScriptRefusal(new ScriptRunError(`Step ${n} (${command.type}) was refused: ${outside}`), result.error);
         const nearest = nearestRunReadWords(input.slice, step, result.error);
         if (nearest) throw markScriptRefusal(new ScriptRunError(`Step ${n} (${command.type}) was refused: ${nearest}`), result.error);
