@@ -180,20 +180,19 @@ describe("the door's handing (read from Architecture)", () => {
   });
 
   it.each([["XYZ"], ["left"]])("text that is no handing, %p, is never a pass", (bad) => {
-    expect(onDoor(doorValue(oneDoor(leftSet), "architecture.door_handing", bad))).toEqual([[R.handingMismatch, `D-1: handing ${bad.toUpperCase()} doesn't match hardware set HW-1 (LH).`]]);
+    expect(onDoor(doorValue(oneDoor(leftSet), "architecture.door_handing", bad))).toEqual([[R.handingMismatch, `D-1: handing not checked; the stored handing "${bad.toUpperCase()}" can't be read. Set it to LH, RH, LHR or RHR; hardware set HW-1 is LH.`]]);
   });
 
-  // Held red. The finding above calls a value that is no handing at all a mismatch, a claim about the door, where
-  // #302 wants "not checked". It is never a pass, so this is the milder of the two handing gaps.
-  it.failing("text that is no handing says it can't be read, not that it doesn't match", () => {
+  // Was held red: the finding called a value that is no handing at all a mismatch, a claim about the door.
+  it("text that is no handing says it can't be read, not that it doesn't match", () => {
     expect(onDoor(doorValue(oneDoor(leftSet), "architecture.door_handing", "XYZ"))[0]![1]).toMatch(/can't be read|not checked/);
   });
 
-  // Held red. Architecture's handing field (resolveDoorHanding) skips a stored handing that isn't text and works the
-  // handing out from the operation instead, so a left swing reads as LH and the left-hand set passes. The bad value
-  // is silently replaced by a default. Left to the add-on's owner (and Architecture's).
-  it.failing.each([[7], [true], [{ hand: "RH" }]])("%p, which isn't text, is not checked (today the operation's handing is used and it passes)", (bad) => {
-    expect(onDoor(doorValue(oneDoor(leftSet), "architecture.door_handing", bad))).not.toEqual([]);
+  // Was held red: Architecture's handing field (resolveDoorHanding) skipped a stored handing that isn't text and worked
+  // the handing out from the operation instead, so a left swing read as LH and the left-hand set passed.
+  it.each([[7], [true], [{ hand: "RH" }]])("%p, which isn't text, is not checked (the operation's handing isn't used instead)", (bad) => {
+    const raw = typeof bad === "object" ? JSON.stringify(bad) : String(bad);
+    expect(onDoor(doorValue(oneDoor(leftSet), "architecture.door_handing", bad))).toEqual([[R.handingMismatch, `D-1: handing not checked; the stored handing "${raw}" can't be read. Set it to LH, RH, LHR or RHR; hardware set HW-1 is LH.`]]);
   });
 });
 
