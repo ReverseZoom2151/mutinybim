@@ -2,6 +2,7 @@ import {
   BUILTIN_PROFILES,
   formatter,
   KINDS,
+  PROFILE_METRIC_MM,
   PROFILE_US_FEET_INCHES,
   toSI,
   unitAllowed,
@@ -30,8 +31,7 @@ import { buildClassIndex, recognizes } from "../../registry/recognition";
 import type { ObjectClass, Registry, RelationshipDef } from "../../registry/types";
 import { elementOrder, elementsOfKind } from "../../store";
 import { connectorEndsTable } from "../../kinds/ends";
-import type { BimElement, ElementKind, ModelSettings, ModelState } from "../../types";
-import { DEFAULT_UNIT_SYSTEM, displayProfileOf, unitSystemOf, type UnitSystem } from "../../display-units";
+import type { BimElement, ElementKind, ModelState } from "../../types";
 import type { ScheduleColumnDef, ScheduleDefinitionV2, ScheduleFilter, SchedulePin } from "../definition";
 import { planFieldEdit, type CellEditPlan, type ScheduleCellEdit } from "./edit";
 import { V1_SCHEDULE_PROFILE_ID } from "./v1";
@@ -54,11 +54,11 @@ import type { CellValue, ColumnId, ColumnValues, RowGroup, RowHighlight, RowKey,
  * and bounded by the schedule's rows, never the model.
  */
 
-/**
- * What the engine reads: elements (connections are optional; network relationships read them through their providers).
- * Settings are optional too: a schedule that names no display profile shows the model's `unitSystem`.
- */
-export type ScheduleModel = Pick<ModelState, "elements"> & { readonly connections?: ModelState["connections"]; readonly settings?: Partial<ModelSettings> };
+/** What the engine reads: elements (connections and settings are optional; network relationships read connections through their providers, and display units follow settings.units when no explicit profile is set). */
+export type ScheduleModel = Pick<ModelState, "elements"> & {
+  readonly connections?: ModelState["connections"];
+  readonly settings?: ModelState["settings"];
+};
 
 export interface ScheduleEngineContext {
   readonly viewId: string;
@@ -503,6 +503,7 @@ function compareKeys(a: readonly (number | string | null)[], b: readonly (number
   return 0;
 }
 
+/** The display profile a schedule prints in (US feet-inches when it names none). */
 /** Kinds whose v1 part parameters print in the parameter's own unit (75 kW stays kW, not 75,000 W). */
 const PARAMETER_UNIT_KINDS: ReadonlySet<string> = new Set(["power_real", "power_apparent", "power_mechanical", "thermal_power"]);
 
@@ -542,16 +543,14 @@ const PROFILE_V1_SCHEDULE: DisplayProfile = Object.freeze({
   }),
 });
 
-/**
- * The display profile a schedule prints in. A profile the schedule names wins
- * (a v1 schedule keeps printing as v1 did); one that names none shows the
- * model's units (`units`, from `settings.unitSystem`): US feet-inches when
- * that is absent.
- */
-export function scheduleProfile(def: ScheduleDefinitionV2, units: UnitSystem = DEFAULT_UNIT_SYSTEM): DisplayProfile {
+export function scheduleProfile(def: ScheduleDefinitionV2, unitSystem?: "imperial" | "metric"): DisplayProfile {
   const id = def.display.profile;
   if (id === V1_SCHEDULE_PROFILE_ID) return PROFILE_V1_SCHEDULE;
-  return (id ? BUILTIN_PROFILES.find((p) => p.id === id) : undefined) ?? displayProfileOf(units);
+  if (id) {
+    const found = BUILTIN_PROFILES.find((p) => p.id === id);
+    if (found) return found;
+  }
+  return unitSystem === "metric" ? PROFILE_METRIC_MM : PROFILE_US_FEET_INCHES;
 }
 
 /** A cell as text, for grouping, filtering and combining rows. */
@@ -607,7 +606,7 @@ class Session implements ScheduleSession {
     this.elements = model.elements;
     this.revision = revision;
     this.readers = new FieldReaders(registry, () => this.elements);
-    this.profile = scheduleProfile(definition, unitSystemOf(model));
+    this.profile = scheduleProfile(definition, model.settings?.unitSystem);
 
     const problems: ScheduleProblem[] = [];
     const src = definition.source;
@@ -647,7 +646,13 @@ class Session implements ScheduleSession {
     }
     let countColumn = plans.findIndex((p) => p.path === "count");
     if (!definition.itemize && countColumn < 0) {
-      const count = planner.column({ id: "count", kind: "field", path: "count", heading: "COUNT" });
+      const usedIds = new Set(plans.map((p) => p.def.id));
+      let countId = "count";
+      if (usedIds.has(countId)) {
+        countId = "__count";
+        for (let n = 2; usedIds.has(countId); n++) countId = `__count_${n}`;
+      }
+      const count = planner.column({ id: countId, kind: "field", path: "count", heading: "COUNT" });
       if (count) {
         plans.push(count);
         countColumn = plans.length - 1;
