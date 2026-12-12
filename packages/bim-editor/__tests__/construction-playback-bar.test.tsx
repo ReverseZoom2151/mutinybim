@@ -13,7 +13,7 @@ import { DEFAULT_SETTINGS, asRevision, planCommit, withUpgradePolicy, type Comma
 import { MutinyThemeProvider, mutinyDarkTheme, mutinyDefaultTheme } from '@permitzip/bim-ui'
 import { ConstructionPlaybackBar, firstPlannedDate } from '../src/editor/construction/ConstructionPlaybackBar'
 
-function staged(withStages = true): ModelState {
+function staged(withStages = true, phased = false): ModelState {
   let head: ModelState = { modelId: 'playback-bar', revision: asRevision(0), elements: {}, connections: [], settings: { ...DEFAULT_SETTINGS, unitSystem: 'metric' } }
   const commit = (command: Command) => {
     const decided = withUpgradePolicy(() => true, () =>
@@ -30,6 +30,11 @@ function staged(withStages = true): ModelState {
   commit({ type: 'add_construction_stage', stageId: 'st-enclosure', name: 'Enclosure', plannedStart: '2027-04-15', plannedFinish: '2027-06-01' })
   commit({ type: 'set_construction_stage', elementIds: ['w-shell'], stageId: 'st-shell' })
   commit({ type: 'set_construction_stage', elementIds: ['w-enclosure'], stageId: 'st-enclosure' })
+  if (phased) {
+    commit({ type: 'create_phase', phaseId: 'ph-later', name: 'Later building', after: 'phase-new' })
+    commit({ type: 'edit_construction_stage', stageId: 'st-shell', phaseId: 'phase-new' })
+    commit({ type: 'edit_construction_stage', stageId: 'st-enclosure', phaseId: 'ph-later' })
+  }
   return head
 }
 
@@ -89,4 +94,18 @@ test('a model with no dated stage says how to add dates', () => {
   render(<Harness model={model} start="2027-01-01" />)
   expect(screen.getByRole('region', { name: '4D playback' }).textContent).toContain('No construction stage has a planned start and finish yet')
   expect(screen.queryByTestId('construction-playback-status')).toBeNull()
+})
+
+test('names the phase the model is drawn at when stages are linked to phases', () => {
+  render(<Harness model={staged(true, true)} start="2027-03-01" />)
+  expect(screen.getByTestId('construction-playback-phase').textContent).toBe('Drawn at phase New construction, which the stage schedule links to this date.')
+  fireEvent.click(screen.getByTestId('construction-playback-next'))
+  expect(screen.getByTestId('construction-playback-phase').textContent).toContain('Drawn at phase Later building')
+  expect(screen.getByRole('region', { name: '4D playback' }).textContent).toContain('Elements in no dated stage show as that phase draws them')
+})
+
+test('without phase links the bar names no phase', () => {
+  render(<Harness model={staged()} start="2027-03-01" />)
+  expect(screen.queryByTestId('construction-playback-phase')).toBeNull()
+  expect(screen.getByRole('region', { name: '4D playback' }).textContent).toContain('Elements in no dated stage always show')
 })

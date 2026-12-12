@@ -5,7 +5,7 @@
  * drawing reads. A category switched off is not drawn or picked; one set to
  * halftone draws see-through.
  */
-import { displayResolver, elementLook, isPlannedDate, leftOutOfDisciplineView, planViewRangeExcludes, plannedStateResolver, type BimElement, type DisplayContext, type ElementDisplay, type ModelState, type ViewElement } from "@permitzip/bim-kernel";
+import { displayResolver, elementLook, isPlannedDate, leftOutOfDisciplineView, planViewRangeExcludes, plannedPhaseAt, plannedStateResolver, type BimElement, type DisplayContext, type ElementDisplay, type ModelState, type ViewElement } from "@permitzip/bim-kernel";
 
 /** The open view, as far as its Visibility/Graphics switches go. */
 export type CategoryView = Pick<ViewElement, "props"> & { readonly id?: string };
@@ -16,12 +16,18 @@ const HIDDEN: ElementDisplay = { visible: false, halftone: false, dashed: false 
 /**
  * Null when nothing narrows the live model (no open view and no display
  * choices). With a 4D playback date (`ctx.plannedDate`), work planned to
- * start later hides and work under way draws halftone.
+ * start later hides and work under way draws halftone. When dated stages are
+ * linked to phases, the model is drawn at the phase of the latest stage
+ * started by then instead of the view's phase.
  */
 export function liveDisplayOf(model: ModelState, ctx: DisplayContext | null, view: CategoryView | null): ((el: BimElement) => ElementDisplay) | null {
-  const resolve = ctx ? displayResolver(model, ctx) : null;
+  const plannedDate = ctx?.plannedDate && isPlannedDate(ctx.plannedDate) ? ctx.plannedDate : null;
+  // Playback draws at the phase of the latest stage under way (`plannedPhaseAt`), not the view's own.
+  const playbackPhase = plannedDate ? plannedPhaseAt(model, plannedDate) : null;
+  const shown = ctx && playbackPhase ? { ...ctx, phaseId: playbackPhase.id } : ctx;
+  const resolve = shown ? displayResolver(model, shown) : null;
   const lookView = view?.props ? view : null;
-  const planned = ctx?.plannedDate && isPlannedDate(ctx.plannedDate) ? plannedStateResolver(model.elements, ctx.plannedDate) : null;
+  const planned = plannedDate ? plannedStateResolver(model.elements, plannedDate) : null;
   if (!resolve && !lookView && !planned) return null;
   return (el) => {
     let d = resolve ? resolve(el) : SHOWN;

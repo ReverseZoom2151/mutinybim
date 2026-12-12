@@ -1,4 +1,5 @@
-import type { BimElement } from "../types";
+import type { BimElement, ModelState } from "../types";
+import { organizationOf } from "../organization/model";
 import type { ConstructionStageElement } from "../qto/types";
 import { constructionStageIdOf } from "../qto/group";
 import { constructionStages, stageMembersOf } from "./members";
@@ -107,4 +108,28 @@ export function plannedStateResolver(elements: Elements, date: string): (el: Bim
     const stageId = constructionStageIdOf(el);
     return stageId === null ? null : (states.get(stageId) ?? null);
   };
+}
+
+/**
+ * The phase the live model is drawn at on `date` during playback: the latest
+ * phase linked to a dated stage that has started by then, or, before any has
+ * started, the earliest linked phase. So work in a later phase than the
+ * view's appears as its stage starts, and work removed in a later phase
+ * still shows while its earlier stage runs. Null when no dated stage names a
+ * live phase: the view keeps its own phase.
+ */
+export function plannedPhaseAt(model: Pick<ModelState, "elements" | "connections">, date: string): { readonly id: string; readonly name: string } | null {
+  checkDate(date);
+  const org = organizationOf(model);
+  let started: number | null = null;
+  let earliest: number | null = null;
+  for (const stage of constructionStages(model.elements)) {
+    const dates = datesOf(stage);
+    const at = stage.stage.phaseId === undefined ? undefined : org.phaseIndex.get(stage.stage.phaseId);
+    if (!dates || at === undefined) continue;
+    if (earliest === null || at < earliest) earliest = at;
+    if (stateAt(dates.start, dates.finish, date) !== "not-started" && (started === null || at > started)) started = at;
+  }
+  const phase = org.phases[started ?? earliest ?? -1];
+  return phase ? { id: phase.id, name: phase.entry.name } : null;
 }

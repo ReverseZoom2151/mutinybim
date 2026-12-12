@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useMemo, useState } from 'react'
-import { isPlannedDate, plannedProgressAt, plannedStageDates, type ModelState } from '@permitzip/bim-kernel'
+import { isPlannedDate, plannedPhaseAt, plannedProgressAt, plannedStageDates, type ModelState } from '@permitzip/bim-kernel'
 import { Alert, AlertDescription, Badge, Button, Card, Field, Input, Label } from '@permitzip/bim-ui'
 
 const STEP_MS = 1200
@@ -30,6 +30,8 @@ export function ConstructionPlaybackBar({ model, date, onDate, onClose }: Constr
   const dates = useMemo(() => plannedStageDates(model.elements), [model.elements])
   const valid = isPlannedDate(date)
   const progress = useMemo(() => (valid ? plannedProgressAt(model.elements, date) : null), [model.elements, date, valid])
+  // Stages linked to phases: the live model is drawn at the latest started stage's phase (`liveDisplayOf`).
+  const phase = useMemo(() => (valid ? plannedPhaseAt(model, date) : null), [model, date, valid])
   const next = valid ? dates.find((d) => d > date) : dates[0]
   const previous = valid ? dates.findLast((d) => d < date) : undefined
 
@@ -83,8 +85,11 @@ export function ConstructionPlaybackBar({ model, date, onDate, onClose }: Constr
           ) : (
             <p className="text-xs text-(--mutiny-danger)" role="alert">Pick a date to see what the schedule plans for it.</p>
           )}
+          {phase && (
+            <p className="text-xs" data-testid="construction-playback-phase">Drawn at phase {phase.name}, which the stage schedule links to this date.</p>
+          )}
           <p className="text-xs text-(--mutiny-muted)">
-            Planned dates only, not site progress. Elements in no dated stage always show{progress && progress.undatedStageIds.length > 0 ? `; ${progress.undatedStageIds.length === 1 ? '1 stage has' : `${progress.undatedStageIds.length} stages have`} no planned dates` : ''}. Drawings and the model do not change.
+            Planned dates only, not site progress. Elements in no dated stage {phase ? 'show as that phase draws them' : 'always show'}{progress && progress.undatedStageIds.length > 0 ? `; ${progress.undatedStageIds.length === 1 ? '1 stage has' : `${progress.undatedStageIds.length} stages have`} no planned dates` : ''}. Drawings and the model do not change.
           </p>
         </>
       )}

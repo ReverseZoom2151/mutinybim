@@ -9,7 +9,7 @@
  *
  * Fails on the old code: there was no planned-progress read.
  */
-import { plannedProgressAt, plannedStageDates, plannedStateResolver, type ModelState } from "../src";
+import { plannedPhaseAt, plannedProgressAt, plannedStageDates, plannedStateResolver, type ModelState } from "../src";
 import { commit, threeOffices } from "./q7-fixtures";
 
 function staged(): ModelState {
@@ -57,5 +57,20 @@ describe("planned progress at a date (4D playback)", () => {
 
   it("refuses a day that is not a real calendar date, in plain words", () => {
     expect(() => plannedProgressAt(staged().elements, "2027-02-30")).toThrow(/not a date\. Write it as YYYY-MM-DD/);
+  });
+
+  it("draws playback at the phase of the latest stage started, else the earliest linked phase", () => {
+    // No stage names a phase: the view keeps its own.
+    expect(plannedPhaseAt(staged(), "2027-02-01")).toBeNull();
+    let m = staged();
+    m = commit(m, { type: "create_phase", phaseId: "ph-site", name: "Site work", after: "phase-existing" });
+    m = commit(m, { type: "create_phase", phaseId: "ph-later", name: "Later building", after: "phase-new" });
+    m = commit(m, { type: "edit_construction_stage", stageId: "st-a", phaseId: "ph-site" });
+    m = commit(m, { type: "edit_construction_stage", stageId: "st-b", phaseId: "ph-later" });
+    // The undated stage's phase never counts.
+    m = commit(m, { type: "edit_construction_stage", stageId: "st-x", phaseId: "phase-existing" });
+    expect(plannedPhaseAt(m, "2026-12-01")).toEqual({ id: "ph-site", name: "Site work" });
+    expect(plannedPhaseAt(m, "2027-02-01")).toEqual({ id: "ph-site", name: "Site work" });
+    expect(plannedPhaseAt(m, "2027-04-01")).toEqual({ id: "ph-later", name: "Later building" });
   });
 });

@@ -9,6 +9,13 @@
  *
  * Fails on the old viewer: the live model ignored the date and drew every
  * stage's work on every day.
+ *
+ * Stages linked to a phase: the live model is drawn at the phase of the
+ * latest stage started by the date, so work in a later phase than the view's
+ * can appear as its stage starts, and work removed in a later phase still
+ * shows while its earlier stage runs. Fails on the first playback build: the
+ * view's own phase hid every stage in a later phase, so playback changed
+ * nothing on screen while the bar counted hidden work (seen in the Showcase).
  */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import type { BimElement, ModelState, ViewElement } from "@permitzip/bim-kernel";
@@ -34,6 +41,25 @@ function el(m: ModelState, id: string): BimElement {
   const found = m.elements[id];
   if (!found) throw new Error(`no ${id}`);
   return found;
+}
+
+/** Phased like the Showcase: site work in an early phase (removed in New construction), a later phase after it. */
+function phased(): ModelState {
+  const m = twoLevels("live-4d-phased");
+  const wall = (id: string, y: number) => m.ok({ type: "create_element", elementId: id, kind: "wall", levelId: "L1", size: { thicknessMm: 200 }, placement: { kind: "line", start: { x: 0, y }, end: { x: 6000, y } } });
+  m.ok({ type: "create_phase", phaseId: "ph-site", name: "Site work", after: "phase-existing" });
+  m.ok({ type: "create_phase", phaseId: "ph-later", name: "Later building", after: "phase-new" });
+  wall("w-fence", 0);
+  wall("w-unstaged", 3000);
+  wall("w-later", 6000);
+  m.ok({ type: "set_element_phases", ids: ["w-fence"], phaseCreated: "ph-site", phaseDemolished: "phase-new" });
+  m.ok({ type: "set_element_phases", ids: ["w-unstaged"], phaseCreated: "phase-new" });
+  m.ok({ type: "set_element_phases", ids: ["w-later"], phaseCreated: "ph-later" });
+  m.ok({ type: "add_construction_stage", stageId: "st-site", name: "Site", phaseId: "ph-site", plannedStart: "2027-01-04", plannedFinish: "2027-02-26" });
+  m.ok({ type: "add_construction_stage", stageId: "st-later", name: "Later", phaseId: "ph-later", plannedStart: "2027-05-03", plannedFinish: "2027-08-27" });
+  m.ok({ type: "set_construction_stage", elementIds: ["w-fence"], stageId: "st-site" });
+  m.ok({ type: "set_construction_stage", elementIds: ["w-later"], stageId: "st-later" });
+  return m.head as ModelState;
 }
 
 const SHOW = { visible: true, halftone: false, dashed: false };
@@ -72,5 +98,27 @@ describe("live 4D playback: the 3D model follows the planned date", () => {
     expect(liveDisplayOf(m, null, null)).toBeNull();
     const notADay = liveDisplayOf(m, { plannedDate: "soon" }, null);
     for (const id of ["w-shell", "w-enclosure", "w-unstaged"]) expect(notADay?.(el(m, id))).toEqual(SHOW);
+  });
+
+  it("work in a later phase than the view's appears as its stage starts", () => {
+    const m = phased();
+    // The view shows New construction (the active phase): without playback the later wall is not built yet.
+    expect(liveDisplayOf(m, {}, null)?.(el(m, "w-later")).visible).toBe(false);
+    const under = liveDisplayOf(m, { plannedDate: "2027-06-01" }, null);
+    expect(under?.(el(m, "w-later"))).toEqual(TONE);
+    // Earlier work still shows, drawn as the phase filter draws existing work.
+    expect(under?.(el(m, "w-unstaged")).visible).toBe(true);
+    expect(liveDisplayOf(m, { plannedDate: "2027-08-27" }, null)?.(el(m, "w-later"))).toEqual(SHOW);
+  });
+
+  it("work removed in a later phase shows while its earlier stage runs", () => {
+    const m = phased();
+    const early = liveDisplayOf(m, { plannedDate: "2027-01-11" }, null);
+    expect(early?.(el(m, "w-fence"))).toEqual(TONE);
+    // New construction work has not started on that day.
+    expect(early?.(el(m, "w-unstaged")).visible).toBe(false);
+    expect(early?.(el(m, "w-later")).visible).toBe(false);
+    // Once the later stage is under way, the site wall is gone, as its phases say.
+    expect(liveDisplayOf(m, { plannedDate: "2027-06-01" }, null)?.(el(m, "w-fence")).visible).toBe(false);
   });
 });
