@@ -3,7 +3,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { NEC_EDITIONS, resolveNecEdition } from "@permitzip/bim-calc";
 import { necElectricalRules, distributionEquipment, electricalRulesById } from "@permitzip/bim-pack-electrical";
-import { fieldPaths, formScheduleKindLabel, formScheduleKinds, formScheduleRow, isBoundFormKind, builtinFormTemplate, canonicalJson, commandIssueMessage, commandSchema, documentIndex, elementsOfKind, evaluateFormSchedule, executeCommand, fieldProviderRegistry, formScheduleSchema, scheduleEditStepSchema, scheduleV2Form, sheetDrawingArea, viewportFrameSize, withBaseFields, withPackParameters, type Command, type FormScheduleDefinition, type ModelState, type Registry, type ScheduleColumnDef, type ScheduleDefinitionV2, type SchedulePin, type Vec2, type ViewCommand } from "@permitzip/bim-kernel";
+import { fieldPaths, formScheduleKindLabel, formScheduleKinds, formScheduleRow, isBoundFormKind, builtinFormTemplate, canonicalJson, commandIssueMessage, commandSchema, documentIndex, elementsOfKind, evaluateFormSchedule, executeCommand, fieldProviderRegistry, formScheduleSchema, scheduleEditStepSchema, scheduleV2Form, sheetDrawingArea, viewportFrameSize, withBaseFields, withPackParameters, type Command, type FormScheduleDefinition, type ModelState, type Registry, type ScheduleColumnDef, type ScheduleDefinitionV2, type SchedulePin, type UnitSystem, type Vec2, type ViewCommand, unitSystemOf } from "@permitzip/bim-kernel";
 import { ScheduleDefinitionError, applyScheduleSteps, openSchedule, scheduleProfile, scheduleV1ToV2, type CellValue, type ColumnValues, type RowSet, type RowSetColumn, type ScheduleSession } from "@permitzip/bim-kernel/schedules";
 import {
   FileLibraryProvider,
@@ -215,12 +215,15 @@ function cellAt(values: ColumnValues | undefined, i: number): CellValue {
   return values.values[i] ?? null;
 }
 
-/** A column's cell as text: the definition's unit and precision, else the profile's (the same rule the sheet prints by). */
-function cellText(column: RowSetColumn, def: ScheduleColumnDef | undefined, schedule: ScheduleDefinitionV2): (v: CellValue) => string | null {
+/**
+ * A column's cell as text: the definition's unit and precision, else the profile's (the same rule the sheet prints by).
+ * `units` is the model's unit system, for a schedule that names no display profile.
+ */
+function cellText(column: RowSetColumn, def: ScheduleColumnDef | undefined, schedule: ScheduleDefinitionV2, units: UnitSystem): (v: CellValue) => string | null {
   const kind = column.quantityKind;
   let format: ((si: number) => string) | null = null;
   if (kind) {
-    const profile = scheduleProfile(schedule);
+    const profile = scheduleProfile(schedule, units);
     const unit = def?.unit ?? (profile.kinds[kind] ? undefined : column.unit);
     const precision = def?.precision ?? column.precision;
     const override: DisplayOverride | undefined = unit || precision ? { ...(unit ? { unit } : {}), ...(precision ? { precision } : {}) } : undefined;
@@ -246,16 +249,16 @@ function columnSummary(c: RowSetColumn) {
 }
 
 /** One window of rows as compact arrays: `[row_key, ...cells]`, expand columns as their sub-row count, plus their sub-rows. */
-function windowReport(rows: RowSet, def: ScheduleDefinitionV2, only: readonly string[] | undefined) {
+function windowReport(rows: RowSet, def: ScheduleDefinitionV2, only: readonly string[] | undefined, units: UnitSystem) {
   const columns = rows.columns.filter((c) => !only || only.includes(c.id) || only.includes(c.heading));
-  const texts = columns.map((c) => cellText(c, def.columns.find((d) => d.id === c.id), def));
+  const texts = columns.map((c) => cellText(c, def.columns.find((d) => d.id === c.id), def, units));
   const subRows: Record<string, Record<string, (string | null)[][]>> = {};
   const out = rows.rowKeys.map((key, i) => {
     const cells = columns.map((c, k) => {
       if (c.kind !== "expand") return texts[k]?.(cellAt(rows.values.get(c.id), i)) ?? null;
       const set = rows.children.get(c.id)?.get(key);
       if (set && set.rowCount > 0) {
-        const childTexts = set.columns.map((cc) => cellText(cc, undefined, def));
+        const childTexts = set.columns.map((cc) => cellText(cc, undefined, def, units));
         (subRows[key] ??= {})[c.id] = set.rowKeys.slice(0, SUB_ROW_CAP).map((ck, j) => [ck, ...set.columns.map((cc, m) => childTexts[m]?.(cellAt(set.values.get(cc.id), j)) ?? null)]);
       }
       return `${set?.rowCount ?? 0} items`;
@@ -265,7 +268,7 @@ function windowReport(rows: RowSet, def: ScheduleDefinitionV2, only: readonly st
   const totals: Record<string, string | null> = {};
   for (const [id, m] of rows.totals ?? new Map<string, Measure | null>()) {
     const c = rows.columns.find((x) => x.id === id);
-    if (c && m) totals[id] = cellText(c, def.columns.find((d) => d.id === id), def)(m.value);
+    if (c && m) totals[id] = cellText(c, def.columns.find((d) => d.id === id), def, units)(m.value);
   }
   return {
     columns: columns.map(columnSummary),
@@ -277,12 +280,12 @@ function windowReport(rows: RowSet, def: ScheduleDefinitionV2, only: readonly st
 }
 
 /** A cell value the agent typed, in the canonical SI the engine plans with: quantities parse with their unit ("199 MBH"), a bare number reads in the unit the schedule shows. */
-function cellInput(column: RowSetColumn, def: ScheduleDefinitionV2, value: string | number | boolean | null): { ok: true; value: CellValue } | { ok: false; reason: string } {
+function cellInput(column: RowSetColumn, def: ScheduleDefinitionV2, value: string | number | boolean | null, units: UnitSystem): { ok: true; value: CellValue } | { ok: false; reason: string } {
   if (value === null || value === "") return { ok: true, value: null };
   const kind = column.quantityKind;
   if (column.valueType === "boolean" && typeof value !== "boolean") {
     // Read back as the schedule prints it: the words bim_schedule_read showed for on and off.
-    const shown = cellText(column, undefined, def);
+    const shown = cellText(column, undefined, def, units);
     const typed = String(value).trim().toUpperCase();
     if (typed === shown(true)) return { ok: true, value: true };
     if (typed === shown(false)) return { ok: true, value: false };
@@ -292,7 +295,7 @@ function cellInput(column: RowSetColumn, def: ScheduleDefinitionV2, value: strin
   try {
     const own = def.columns.find((c) => c.id === column.id)?.unit ?? column.unit;
     const text = typeof value === "number" && own ? `${value} ${own}` : String(value);
-    return { ok: true, value: parseToSI(text, kind, scheduleProfile(def)) };
+    return { ok: true, value: parseToSI(text, kind, scheduleProfile(def, units)) };
   } catch (err) {
     return { ok: false, reason: err instanceof Error ? err.message : String(err) };
   }
@@ -516,7 +519,7 @@ export function registerBimScheduleTools(server: McpServer, caller: ResolveBimCa
           return text({
             schedule: resolved.name,
             ...(resolved.viewId ? { view_id: resolved.viewId } : {}),
-            ...windowReport(win, resolved.def, args.columns),
+            ...windowReport(win, resolved.def, args.columns, unitSystemOf(model)),
             window: { offset, shown: win.rowCount, total },
             ...(args.explain && args.explain.length > 0 ? { explain: args.explain.map((e) => ({ ...e, text: session.explain(e.row, e.column) ?? "Not calculated: this cell is read from the model (or the row or column doesn't exist)." })) } : {}),
             ...(sl.warning ? { library_warning: sl.warning } : {}),
@@ -643,7 +646,7 @@ export function registerBimScheduleTools(server: McpServer, caller: ResolveBimCa
           const opened = openOrProblems(model, stepped.definition, existing, sl.registry);
           if (typeof opened === "string") return { refused: opened };
           const sample = opened.window(0, PREVIEW_ROWS);
-          const preview = { schedule: current.name, view_id: existing, ...windowReport(sample, stepped.definition, undefined), rows_total: sample.window?.totalRows ?? sample.rowCount };
+          const preview = { schedule: current.name, view_id: existing, ...windowReport(sample, stepped.definition, undefined, unitSystemOf(model)), rows_total: sample.window?.totalRows ?? sample.rowCount };
           const raw = { type: "edit_schedule", viewId: existing, steps: parsedSteps.data };
           const parsedEdit = commandSchema.safeParse(raw);
           if (!parsedEdit.success) return { refused: notSent(commandIssueMessage(parsedEdit.error, raw)), preview };
@@ -661,7 +664,7 @@ export function registerBimScheduleTools(server: McpServer, caller: ResolveBimCa
         const session = builtin && typeof opened === "string" ? openOrProblems(model, def, viewId, builtinListRegistry()) : opened;
         if (typeof session === "string") return { refused: session };
         const sample = session.window(0, PREVIEW_ROWS);
-        const preview = { schedule: name, view_id: viewId, ...windowReport(sample, def, undefined), rows_total: sample.window?.totalRows ?? sample.rowCount };
+        const preview = { schedule: name, view_id: viewId, ...windowReport(sample, def, undefined, unitSystemOf(model)), rows_total: sample.window?.totalRows ?? sample.rowCount };
         const raw = existing ? { type: "set_view_properties", viewId, props: { scheduleV2: def } } : { type: "create_view", viewId, name, viewType: "schedule", props: { scheduleV2: def } };
         const parsedSet = commandSchema.safeParse(raw);
         if (!parsedSet.success) return { refused: notSent(commandIssueMessage(parsedSet.error, raw)), preview };
@@ -708,7 +711,7 @@ export function registerBimScheduleTools(server: McpServer, caller: ResolveBimCa
             refusals.push({ row: e.row, column: e.column, reason: `No column "${e.column}" in this schedule.` });
             continue;
           }
-          const value = cellInput(column, resolved.def, e.value);
+          const value = cellInput(column, resolved.def, e.value, unitSystemOf(model));
           if (!value.ok) {
             refusals.push({ row: e.row, column: column.id, reason: value.reason });
             continue;

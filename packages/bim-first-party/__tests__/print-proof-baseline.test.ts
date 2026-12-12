@@ -67,9 +67,11 @@ function headline(model: ModelState): Headline {
  * and isometric). Feet and inches a person typed into a note are not in it.
  * Lowered 2026-12-11 from 1017 to 566: sheet and view dimensions, ceiling
  * height tags and duct/pipe schedule cells now print a metric model in mm.
+ * Lowered 2026-12-12 from 566 to 555: drafted dimensions and tag styles that
+ * name no units, and the sheet scale bar, follow the model too.
  */
 const IMPERIAL: Headline = { collisions: 1337, collisionsOutsideDenseViews: 131, crowdedLabels: 967, crowdedLabelsOutsideDenseViews: 234, labelsOffHost: 0, valueMismatches: 1, generatedUnitLeaks: 0 };
-const METRIC: Headline = { collisions: 1406, collisionsOutsideDenseViews: 133, crowdedLabels: 982, crowdedLabelsOutsideDenseViews: 237, labelsOffHost: 0, valueMismatches: 1, generatedUnitLeaks: 566 };
+const METRIC: Headline = { collisions: 1406, collisionsOutsideDenseViews: 133, crowdedLabels: 982, crowdedLabelsOutsideDenseViews: 237, labelsOffHost: 0, valueMismatches: 1, generatedUnitLeaks: 555 };
 
 /** Every number over its ceiling, as "name: got > ceiling". Empty when the sheets print no new lie. */
 function over(got: Headline, ceiling: Headline): string[] {
