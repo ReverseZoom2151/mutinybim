@@ -34,18 +34,16 @@ import { boxToPaper, type TextBlock } from "../annotation/text-note";
 import { documentIndex } from "../commands/views";
 import { resolveViewElement } from "../documents";
 import { unitSystemOf } from "../display-units";
-import { viewModelLevel } from "../levels";
 import { elementsOfKind } from "../store";
 import { formatScheduleCell } from "../schedules/cell-links";
 import { scheduleV2Paper } from "../schedules/paper";
 import { scheduleTable, type EvaluatedSchedule } from "../schedules/schedule";
-import { outlineAreaMm2, spaceOutlines } from "../spaces/space-geometry";
-import { spacesOnLevel } from "../spaces/space-index";
+import { spaceOutlines } from "../spaces/space-geometry";
 import type { BimElement, ModelState, Vec2, ViewElement } from "../types";
 import { pointInPolygon } from "./polygon-clip";
 import type { Primitive } from "./sheet";
 import { estimateTextWidthMm } from "./table-blocks";
-import { buildSheetSceneFor, drawView, frameForViewport, modelToPaper, paperToModel, planAutoPartMarks, sheetViewports, spaceLabelLines, type SheetDrawOptions, type ViewFrame } from "./views";
+import { buildSheetSceneFor, drawView, frameForViewport, modelToPaper, paperToModel, planAutoPartMarks, planSpaceLabels, sheetViewports, type SheetDrawOptions, type ViewFrame } from "./views";
 
 export type SheetProofKind = "collision" | "tight" | "label_off_host" | "value_mismatch" | "unit_leak";
 
@@ -445,23 +443,10 @@ function attribute(
   // Default space labels: shared layout primitive transformed through the viewport's exact frame (rotation-aware).
   const spaceAt: Array<{ id: string; lines: ReadonlyArray<{ readonly up: string; readonly at: Vec2 }> }> = [];
   if (isPlan(view)) {
-    const level = viewModelLevel(model, view.props?.level, view.props?.levelElevationMm);
-    if (level) {
-      for (const space of spacesOnLevel(model.elements, level.id)) {
-        let best: readonly Vec2[] | null = null;
-        let area = -1;
-        for (const o of spaceOutlines(model.elements, space)) {
-          const a = outlineAreaMm2(o);
-          if (a > area) {
-            best = o;
-            area = a;
-          }
-        }
-        if (!best || best.length < 3) continue;
-        const mid = best.reduce((acc, q) => ({ x: acc.x + q.x / best!.length, y: acc.y + q.y / best!.length }), { x: 0, y: 0 });
-        const lines = spaceLabelLines(model, space, mid, frame.scale).map((l) => ({ up: l.text.trim().toUpperCase(), at: toPaper(l.at) }));
-        if (lines.length > 0) spaceAt.push({ id: space.id, lines });
-      }
+    // Where the plan placed each label (off another room's label, inside its own room), not a recomputed middle.
+    for (const placed of planSpaceLabels(model, view, frame.scale)) {
+      const lines = placed.lines.map((l) => ({ up: l.text.trim().toUpperCase(), at: toPaper(l.at) }));
+      if (lines.length > 0) spaceAt.push({ id: placed.space.id, lines });
     }
   }
   const marks = isPlan(view) ? safeMarks(model, rawView, frame) : [];

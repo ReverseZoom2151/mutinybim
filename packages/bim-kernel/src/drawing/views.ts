@@ -34,6 +34,7 @@ import { add, length, perp, scale, segmentSpansInOutline, sub, unit } from "../g
 import { modelLevels, viewFloorMm, viewLevelNames, viewModelLevel } from "../levels";
 import { allUnderlays, spacesOnLevel } from "../spaces/space-index";
 import { outlineAreaMm2, spaceOutlines } from "../spaces/space-geometry";
+import type { Space } from "../spaces/types";
 import { underlayMatchesPlanView, underlayMatchesSectionView, underlayWorldGeometry } from "../spaces/underlay-plane";
 import { levelOf } from "../fields/providers/level-room";
 import { anchorOf } from "../model";
@@ -2012,15 +2013,33 @@ export function spaceLabelLines(
   }));
 }
 
-function drawSpaceLabels(model: ModelState, view: ViewElement, p: Painter, shownAs: DisplayResolver, taggedHere: ReadonlySet<string>): void {
+/** One space's default plan label: the space, the outline it prints in, and its placed lines. */
+export interface PlacedSpaceLabel {
+  readonly space: Space;
+  readonly outline: readonly Vec2[];
+  readonly lines: ReturnType<typeof spaceLabelLines>;
+}
+
+/**
+ * Every default room label a plan prints, placed, in draw order: the spaces on
+ * the plan's level that the view shows and doesn't tag. Drawing, Print Proof and
+ * plan hit boxes all read labels here, so they agree on where each one sits.
+ */
+export function planSpaceLabels(
+  model: ModelState,
+  view: ViewElement,
+  scale: number,
+  shownAs: DisplayResolver = organizationDisplay(model, view),
+  taggedHere: ReadonlySet<string> = taggedInView(model, view),
+): PlacedSpaceLabel[] {
   const level = viewModelLevel(model, view.props?.level, view.props?.levelElevationMm);
-  if (!level || !categoryLook(view, "rooms").visible || !spaceLabelsShown(view)) return;
+  // Spaces print under the view's Rooms category (its show / hide and halftone).
+  if (!level || !categoryLook(view, "rooms").visible || !spaceLabelsShown(view)) return [];
+  // Labels placed so far, so the next one is not printed over them.
+  const placed = new LabelIndex();
+  const out: PlacedSpaceLabel[] = [];
   for (const space of spacesOnLevel(model.elements, level.id)) {
-    if (taggedHere.has(space.id) || leftOutOfDisciplineView(view, space)) continue;
-    // Spaces print under the view's Rooms category (its show / hide and halftone).
-    const look = categoryLook(view, "rooms");
-    const shown = shownAs(space);
-    if (!look.visible || !shown.visible) continue;
+    if (taggedHere.has(space.id) || leftOutOfDisciplineView(view, space) || !shownAs(space).visible) continue;
     let outline: readonly Vec2[] | null = null;
     let area = -1;
     for (const o of spaceOutlines(model.elements, space)) {
@@ -2031,9 +2050,113 @@ function drawSpaceLabels(model: ModelState, view: ViewElement, p: Painter, shown
       }
     }
     if (!outline || outline.length < 3) continue;
-    const rs = resolveTextStyle(model, "space_label");
-    const positioned = spaceLabelLines(model, space, centroidOf(outline), p.scale);
-    if (positioned.length === 0) continue;
+    const atMiddle = spaceLabelLines(model, space, { x: 0, y: 0 }, scale);
+    if (atMiddle.length === 0) continue;
+    const half = spaceLabelHalfSize(atMiddle.map((l) => l.text), atMiddle[0]!.sizeMm, scale);
+    const center = spaceLabelPoint(outline, space.bounds.kind === "bounded" ? space.bounds.seed : null, half, placed);
+    placed.add(labelBoxAt(center, half));
+    out.push({ space, outline, lines: spaceLabelLines(model, space, center, scale) });
+  }
+  return out;
+}
+
+function taggedInView(model: ModelState, view: ViewElement): ReadonlySet<string> {
+  return new Set((documentIndex(model).itemsByOwner.get(view.id) ?? []).flatMap((i) => (i.tag && !i.deleted ? [i.tag.elementId] : [])));
+}
+
+interface LabelBox {
+  readonly min: Vec2;
+  readonly max: Vec2;
+}
+
+/** Half the width and height of a room label's lines, model mm (Print Proof's 0.6 em per character). */
+function spaceLabelHalfSize(lines: readonly string[], sizeMm: number, viewScale: number): Vec2 {
+  const longest = Math.max(...lines.map((l) => l.length));
+  return { x: ((longest * sizeMm * 0.6) / 2 + 0.5) * viewScale, y: ((lines.length * (sizeMm + 1.2)) / 2 + 0.3) * viewScale };
+}
+
+function labelBoxAt(c: Vec2, half: Vec2): LabelBox {
+  return { min: { x: c.x - half.x, y: c.y - half.y }, max: { x: c.x + half.x, y: c.y + half.y } };
+}
+
+const boxesMeet = (a: LabelBox, b: LabelBox): boolean => a.min.x < b.max.x && b.min.x < a.max.x && a.min.y < b.max.y && b.min.y < a.max.y;
+
+/** Room labels placed so far, in square buckets, so a check looks at its neighbours only (a level can have thousands of rooms). */
+class LabelIndex {
+  private readonly buckets = new Map<string, LabelBox[]>();
+  private cell = 0;
+
+  private keys(b: LabelBox): string[] {
+    const out: string[] = [];
+    for (let i = Math.floor(b.min.x / this.cell); i <= Math.floor(b.max.x / this.cell); i++) {
+      for (let j = Math.floor(b.min.y / this.cell); j <= Math.floor(b.max.y / this.cell); j++) out.push(`${i},${j}`);
+    }
+    return out;
+  }
+
+  add(b: LabelBox): void {
+    // Buckets a few labels wide: the first label sets the size, so a box covers a handful of buckets.
+    if (this.cell === 0) this.cell = Math.max(b.max.x - b.min.x, b.max.y - b.min.y, 1) * 4;
+    for (const k of this.keys(b)) {
+      const list = this.buckets.get(k);
+      if (list) list.push(b);
+      else this.buckets.set(k, [b]);
+    }
+  }
+
+  meets(b: LabelBox): boolean {
+    if (this.cell === 0) return false;
+    return this.keys(b).some((k) => this.buckets.get(k)?.some((o) => boxesMeet(b, o)) ?? false);
+  }
+}
+
+/** Grid steps across a room's box when looking for a clear spot for its label. */
+const LABEL_GRID = 16;
+
+/**
+ * Where a room's label sits. The middle of its corners, as before, when that is inside the room and clear of
+ * the room labels already placed. An L-shaped room's middle can fall outside it, onto a closet's label: then
+ * the point the room was traced from (`building.spaceInWalls`' `inside`), when that is clear; then the clear
+ * point inside the room, its whole label inside too, nearest the middle. When nothing in the room is clear,
+ * the label stays inside the room and Print Proof reports the overlap.
+ */
+function spaceLabelPoint(outline: readonly Vec2[], seed: Vec2 | null, half: Vec2, placed: LabelIndex): Vec2 {
+  const inRoom = (q: Vec2): boolean => pointInPolygon(q, outline, 0);
+  const clear = (q: Vec2): boolean => !placed.meets(labelBoxAt(q, half));
+  const mid = centroidOf(outline);
+  if (inRoom(mid) && clear(mid)) return mid;
+  if (seed && inRoom(seed) && clear(seed)) return seed;
+  let lo = { x: Infinity, y: Infinity };
+  let hi = { x: -Infinity, y: -Infinity };
+  for (const q of outline) {
+    lo = { x: Math.min(lo.x, q.x), y: Math.min(lo.y, q.y) };
+    hi = { x: Math.max(hi.x, q.x), y: Math.max(hi.y, q.y) };
+  }
+  const fits = (q: Vec2): boolean => {
+    const b = labelBoxAt(q, half);
+    return [b.min, b.max, { x: b.min.x, y: b.max.y }, { x: b.max.x, y: b.min.y }].every(inRoom);
+  };
+  const spots: Vec2[] = [];
+  for (let i = 0; i <= LABEL_GRID; i++) {
+    for (let j = 0; j <= LABEL_GRID; j++) {
+      const q = { x: lo.x + ((hi.x - lo.x) * i) / LABEL_GRID, y: lo.y + ((hi.y - lo.y) * j) / LABEL_GRID };
+      if (fits(q)) spots.push(q);
+    }
+  }
+  const away = (q: Vec2): number => (q.x - mid.x) ** 2 + (q.y - mid.y) ** 2;
+  spots.sort((a, b) => away(a) - away(b) || a.y - b.y || a.x - b.x);
+  const free = spots.find(clear);
+  if (free) return free;
+  if (inRoom(mid)) return mid;
+  if (seed && inRoom(seed)) return seed;
+  return spots[0] ?? mid;
+}
+
+function drawSpaceLabels(model: ModelState, view: ViewElement, p: Painter, shownAs: DisplayResolver, taggedHere: ReadonlySet<string>): void {
+  const look = categoryLook(view, "rooms");
+  const rs = resolveTextStyle(model, "space_label");
+  for (const { space, lines: positioned } of planSpaceLabels(model, view, p.scale, shownAs, taggedHere)) {
+    const shown = shownAs(space);
     const spaceTone = shown.halftone ? "halftone" : lookTone(look, disciplineTone(view, space));
     const styleObj = rs
       ? { bold: rs.bold, italic: rs.italic, fontFamily: rs.fontFamily, mask: rs.mask ?? true, color: rs.color }
@@ -4039,8 +4162,9 @@ export function planAutoPartMarks(model: ModelState, rawView: ViewElement, frame
       },
     });
   }
-  // 3. Rooms, spaces, and ceilings.
+  // 3. Rooms, spaces, and ceilings. A label sits where the plan placed it (planSpaceLabels).
   if (level && categoryLook(view, "rooms").visible) {
+    const placedAt = new Map(planSpaceLabels(model, view, frame.scale, shownAs, taggedHere).map((l) => [l.space.id, centroidOf(l.lines.map((line) => line.at))]));
     for (const space of spacesOnLevel(model.elements, level.id)) {
       if (taggedHere.has(space.id) || leftOutOfDisciplineView(view, space)) continue;
       if (!shownAs(space).visible) continue;
@@ -4055,7 +4179,7 @@ export function planAutoPartMarks(model: ModelState, rawView: ViewElement, frame
       }
       if (!outline || outline.length < 3) continue;
       const text = [space.name.toUpperCase(), space.number].filter((x) => x.trim() !== "").join(" ");
-      pushHit(space.id, text, centroidOf(outline), 2.5, "auto", false);
+      pushHit(space.id, text, placedAt.get(space.id) ?? centroidOf(outline), 2.5, "auto", false);
     }
   }
   for (const el of candidates) {

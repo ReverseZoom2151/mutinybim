@@ -3,8 +3,9 @@
  *
  * Print Proof: a printed sheet checked against the model that printed it.
  * Tiny models, one lie each: two tags printed on top of each other (#718),
- * an L-shaped space whose default label lands outside it (#746, left for its
- * good-first fix: this only detects it), a tag that agrees with its host, a
+ * an L-shaped space whose default label used to land outside it (#746, now
+ * placed inside it, #395; a hall too narrow to hold its label still lands
+ * outside and is still caught), a tag that agrees with its host, a
  * metric model whose dimension still prints feet and inches (#659), notes on
  * top of each other on the sheet, feet typed into a note or printed by a live
  * diagram, and a schedule cell that prints a link's label.
@@ -75,17 +76,25 @@ describe("sheetProof", () => {
     expect(sheetProof(m, "s-1").findings.filter((f) => f.ids.includes("tag-2"))).toEqual([]);
   });
 
-  it("flags an L-shaped space whose default label prints outside it (#746), not the rectangle beside it", () => {
+  it("prints an L-shaped space's default label inside it and off the closet in its notch (#746, #395)", () => {
     let m = sheetWithPlan();
-    // Vertex average (8 ft, 8 ft) sits in the cutout, where the closet is.
+    // Vertex average (8 ft, 8 ft) sits in the cutout, where the closet is. Main printed HALL there, on CLOSET.
     const hall = [{ x: 0, y: 0 }, { x: 20 * FT, y: 0 }, { x: 20 * FT, y: 4 * FT }, { x: 4 * FT, y: 4 * FT }, { x: 4 * FT, y: 20 * FT }, { x: 0, y: 20 * FT }];
     const closet = [{ x: 5 * FT, y: 5 * FT }, { x: 11 * FT, y: 5 * FT }, { x: 11 * FT, y: 11 * FT }, { x: 5 * FT, y: 11 * FT }];
     m = run(m, { type: "create_space", spaces: [{ spaceId: "sp-hall", levelId: "L1", number: "100", name: "Hall", outline: hall }, { spaceId: "sp-closet", levelId: "L1", number: "101", name: "Closet", outline: closet }] });
+    expect(kinds(m, "label_off_host")).toEqual([]);
+    expect(kinds(m, "collision").filter((f) => f.ids.includes("sp-hall") || f.ids.includes("sp-closet"))).toEqual([]);
+    expect(sheetProof(m, "s-1").crowdedLabels).toBe(0);
+  });
+
+  it("still flags an L-shaped space too narrow to hold its label, whose label prints outside it", () => {
+    let m = sheetWithPlan();
+    // 1 ft arms: at 1/4" = 1'-0" the two-line label is taller than the arm, so no spot inside holds it.
+    const hall = [{ x: 0, y: 0 }, { x: 20 * FT, y: 0 }, { x: 20 * FT, y: 1 * FT }, { x: 1 * FT, y: 1 * FT }, { x: 1 * FT, y: 20 * FT }, { x: 0, y: 20 * FT }];
+    m = run(m, { type: "create_space", spaces: [{ spaceId: "sp-hall", levelId: "L1", number: "100", name: "Hall", outline: hall }] });
     const off = kinds(m, "label_off_host");
     expect(off.map((f) => f.ids)).toEqual([["sp-hall"]]);
     expect(off[0]!.message).toMatch(/space Hall \("HALL", "100"\) prints outside its outline/);
-    // The two labels share the same spot: the overlap check sees it too.
-    expect(kinds(m, "collision").some((f) => f.ids.includes("sp-hall") && f.ids.includes("sp-closet"))).toBe(true);
   });
 
   it("passes a tag whose text is its host's mark, and flags one that prints '?' for a host with no mark", () => {
@@ -217,7 +226,8 @@ describe("sheetProof", () => {
     });
     m = run(m, { type: "create_sheet", sheetId: "s-1", number: "A-101", name: "Plan" });
     m = run(m, { type: "place_viewport", viewportId: "vp-1", sheetId: "s-1", viewId: "v-plan", center: { x: 300, y: 250 } });
-    const hall = [{ x: 0, y: 0 }, { x: 20 * FT, y: 0 }, { x: 20 * FT, y: 4 * FT }, { x: 4 * FT, y: 4 * FT }, { x: 4 * FT, y: 20 * FT }, { x: 0, y: 20 * FT }];
+    // Arms too narrow to hold the label (see above), so it still prints outside and must still be caught.
+    const hall = [{ x: 0, y: 0 }, { x: 20 * FT, y: 0 }, { x: 20 * FT, y: 1 * FT }, { x: 1 * FT, y: 1 * FT }, { x: 1 * FT, y: 20 * FT }, { x: 0, y: 20 * FT }];
     m = run(m, { type: "create_space", spaces: [{ spaceId: "sp-hall", levelId: "L1", number: "100", name: "Hall", outline: hall }] });
     expect(kinds(m, "label_off_host").map((f) => f.ids)).toEqual([["sp-hall"]]);
   });
