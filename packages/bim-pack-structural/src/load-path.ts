@@ -61,6 +61,8 @@ export interface BeamLoadResult {
   readonly span: Quantity<"length">;
   readonly uniformDead: Quantity<"line_load">;
   readonly uniformLive: Quantity<"line_load">;
+  /** Recognized tributary support is missing an applicable live-load input. */
+  readonly liveLoadIncomplete: boolean;
   readonly pointLoads: readonly { readonly from: string; readonly load: Quantity<"force">; readonly at: Quantity<"length"> }[];
   readonly startColumnId: string | null;
   readonly endColumnId: string | null;
@@ -453,6 +455,7 @@ function build(model: ModelState): Built {
       span,
       uniformDead: fromCanonical("line_load", w.deadNPerM),
       uniformLive: fromCanonical("line_load", w.liveNPerM),
+      liveLoadIncomplete: w.liveIncomplete,
       pointLoads: w.points.map((p) => ({ from: p.from, load: fromCanonical("force", p.newtons), at: fromCanonical("length", p.atM) })),
       startColumnId: startCol?.id ?? null,
       endColumnId: endCol?.id ?? null,
