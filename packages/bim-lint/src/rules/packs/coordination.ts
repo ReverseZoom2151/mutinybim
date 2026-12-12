@@ -76,7 +76,7 @@ function measureNeighbor(ctx: RuleContext, body: BodyRecord, other: BodyRecord, 
 
 /** The indexed wall box starts at its midpoint base. Preserve its world
  * level and use the same station as the kernel for each hosted cut. */
-function voidBase(wall: Extract<BimElement, { kind: "wall" }>, boxBase: number, length: number, profile: readonly { x: number }[]): number {
+export function voidBase(wall: Extract<BimElement, { kind: "wall" }>, boxBase: number, length: number, profile: readonly { x: number }[]): number {
   let lo = Infinity, hi = -Infinity;
   for (const p of profile) {
     lo = Math.min(lo, p.x);

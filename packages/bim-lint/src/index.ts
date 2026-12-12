@@ -28,3 +28,4 @@ export { UniformGrid } from "./spatial/grid";
 export { elementShape, elementName, convexHull2 } from "./shapes";
 export { pointInPolygon, type BodyRecord, type Surface } from "./index-state";
 export { compareSharedSiteClashes } from "./shared-site-clashes";
+export { STRUCTURE_CLASH_RULE, STRUCTURE_CLASH_RULE_ID, STRUCTURE_PAIRS, beamWallCrossing } from "./rules/packs/structure-clash";
