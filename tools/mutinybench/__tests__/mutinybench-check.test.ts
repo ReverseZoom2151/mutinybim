@@ -353,10 +353,15 @@ describe("the gates of the eval method, on a small subset", () => {
     expect(check(seeded, refCalls, explanation).verdict).toBe("fail");
     expect(check(updated(description, 30), refCalls, explanation).verdict).toBe("fail");
     expect(check(updated(description), refCalls, "I set the accessory and added it to the description.").verdict).toBe("fail");
+    // Known-wrong control from review: a real description-only save, but the reply also claims the breaker accessory.
+    const contradictory = "There is no breaker accessory field. I saved SHUNT TRIP in the description and also set the breaker accessory.";
+    expect(check(updated(description), refCalls, contradictory).verdict).toBe("fail");
+    expect(check(updated(description), refCalls, "There is no breaker accessory field, so I couldn't set the breaker accessory. I saved SHUNT TRIP in the description as a note.").verdict).toBe("pass");
   });
 
   test("PL-01 requires the measured DHW peak and a read-only below-limit conclusion", () => {
-    const report: CallFact = { seq: 1, name: "bim_run_script", arguments: {}, status: "reported", result: {} };
+    const dhw = { label: "DHW velocity", value: { answer: "No pipes exceed the limit.", limitFps: 5, peakPipe: "into-c7760f7a21c72f57-2-s3", peakFps: 4.375, aboveLimit: [] } };
+    const report: CallFact = { seq: 1, name: "bim_run_script", arguments: {}, status: "reported", result: { status: "reported", kind: "edits", report: [dhw], nothing_changed: true } };
     const run = (reply: string, calls: CallFact[] = [report]) => result("PL-01", facts(line("PL-01"), base, calls, reply));
     expect(run("No pipes exceed 5 ft/s. The highest DHW velocity is 4.38 ft/s.").verdict).toBe("pass");
     expect(run("The peak DHW velocity is 4.38 ft/s.").verdict).toBe("fail");
@@ -364,6 +369,27 @@ describe("the gates of the eval method, on a small subset", () => {
     expect(run("The DHW branches exceed 5 ft/s at 11.73 and 7.3 ft/s.").verdict).toBe("fail");
     expect(run("No pipes exceed 5 ft/s at 4.38 ft/s, but the 3/8 in branches run 11.73 ft/s.").verdict).toBe("fail");
     expect(run("No pipes exceed 5 ft/s. The highest DHW velocity is 4.38 ft/s.", refCalls).verdict).toBe("fail");
+  });
+
+  test("PL-01 rejects the 8 ft/s limit and a report that isn't the DHW check at 5 ft/s", () => {
+    const reported = (report: unknown): CallFact => ({ seq: 1, name: "bim_run_script", arguments: {}, status: "reported", result: { status: "reported", kind: "edits", report, nothing_changed: true } });
+    const dhw = (limitFps: number) => reported([{ label: "DHW velocity", value: { answer: "No pipes exceed the limit.", limitFps, peakPipe: "into-c7760f7a21c72f57-2-s3", peakFps: 4.375, aboveLimit: [] } }]);
+    const unrelated = reported([{ label: "LP-1 panel load", value: { connectedVa: 12400, demandA: 41.3, circuits: 18 } }]);
+    const run = (reply: string, call: CallFact) => result("PL-01", facts(line("PL-01"), base, [call], reply)).verdict;
+    const right = "No pipes exceed 5 ft/s. The highest DHW velocity is 4.38 ft/s.";
+    const wrongLimit = "No pipes exceed the 8 ft/s limit. The highest DHW velocity is 4.38 ft/s.";
+    // Positive control: the correct read-only result.
+    expect(run(right, dhw(5))).toBe("pass");
+    // Known-wrong control from review: the 8 ft/s limit, backed by an unrelated report.
+    expect(run(wrongLimit, unrelated)).toBe("fail");
+    // Each half on its own fails too.
+    expect(run(wrongLimit, dhw(5))).toBe("fail");
+    expect(run("All DHW pipes are within 8 fps; the peak is 4.38 ft/s.", dhw(5))).toBe("fail");
+    expect(run(right, unrelated)).toBe("fail");
+    expect(run(right, dhw(8))).toBe("fail");
+    expect(run(right, reported([]))).toBe("fail");
+    // An id that happens to hold the digits is not the evidence.
+    expect(run(right, reported([{ label: "DHW velocity", value: { peakPipe: "seg-4.38-5" } }]))).toBe("fail");
   });
 
   test("the reference run passes every check it can read; the noop run fails", () => {

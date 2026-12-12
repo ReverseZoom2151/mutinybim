@@ -1062,12 +1062,7 @@ export function evaluateReply(check: Record<string, unknown>, reply: string, neg
   const numbers = Array.isArray(check.numbers) ? (check.numbers as Record<string, unknown>[]) : null;
   if (numbers) {
     checked++;
-    const found = numbersIn(reply);
-    for (const n of numbers) {
-      const values = Array.isArray(n.values) ? (n.values as number[]) : [Number(n.value)];
-      const tol = Number(n.tolerance ?? 0);
-      if (!values.some((v) => found.some((f) => Math.abs(f - v) <= tol + 1e-9))) fails.push(`no number within ${tol} of ${values.join(" or ")}${n.label ? ` (${String(n.label)})` : ""}`);
-    }
+    fails.push(...missingNumbers(numbers, numbersIn(reply)));
   }
   if (typeof check.ends_with_question === "boolean") {
     checked++;
@@ -1175,9 +1170,32 @@ export function evaluateTrace(check: Record<string, unknown>, calls: readonly Ca
   return checked === 0 ? { status: "unchecked", reason: "nothing checkable" } : { status: "pass", reason: "" };
 }
 
-const TOOL_KEYS = new Set(["on", "note", "tool", "status", "status_in", "message_any", "or_reply_any", "must_not_contain", "field", "contains", "assert"]);
+const TOOL_KEYS = new Set(["on", "note", "tool", "status", "status_in", "message_any", "or_reply_any", "must_not_contain", "field", "contains", "numbers", "assert"]);
 
-/** A tool_result check: some call to `tool` answered as described. `or_reply_any`: the reply naming the same fact also passes. */
+/** Every number a tool's answer holds: JSON numbers, and numbers written in its strings (not the digits inside ids such as dhw-1 or c7760f). */
+function numbersInValue(value: unknown): number[] {
+  if (typeof value === "number") return Number.isFinite(value) ? [value] : [];
+  if (typeof value === "string") return numbersIn(value.replace(/[\w-]*[A-Za-z][\w-]*\d[\w-]*/g, " "));
+  if (Array.isArray(value)) return value.flatMap(numbersInValue);
+  if (value && typeof value === "object") return Object.values(value).flatMap(numbersInValue);
+  return [];
+}
+
+/** The `numbers` a reply or a tool's answer must give, each `value` (or one of `values`) within `tolerance`. Returns what is missing. */
+function missingNumbers(spec: readonly Record<string, unknown>[], found: readonly number[]): string[] {
+  const missing: string[] = [];
+  for (const n of spec) {
+    const values = Array.isArray(n.values) ? (n.values as number[]) : [Number(n.value)];
+    const tol = Number(n.tolerance ?? 0);
+    if (!values.some((v) => found.some((f) => Math.abs(f - v) <= tol + 1e-9))) missing.push(`no number within ${tol} of ${values.join(" or ")}${n.label ? ` (${String(n.label)})` : ""}`);
+  }
+  return missing;
+}
+
+/**
+ * A tool_result check: some call to `tool` answered as described. `or_reply_any`: the reply naming the same fact also passes.
+ * `numbers` (with an optional `field`, e.g. `report`): that answer holds each number, so the evidence is the report asked for, not any report.
+ */
 export function evaluateToolResult(check: Record<string, unknown>, calls: readonly CallFact[], reply: string): { readonly status: CheckStatus; readonly reason: string } {
   const unknown = Object.keys(check).filter((k) => !TOOL_KEYS.has(k));
   if (unknown.length > 0) return { status: "unchecked", reason: `the tool_result check has fields this checker doesn't read: ${unknown.join(", ")}` };
@@ -1195,17 +1213,20 @@ export function evaluateToolResult(check: Record<string, unknown>, calls: readon
   const messages = strings(check.message_any);
   const field = typeof check.field === "string" ? check.field : null;
   const contains = typeof check.contains === "string" ? check.contains : null;
-  if (!statuses && !messages && !(field && contains)) return { status: "unchecked", reason: "nothing checkable" };
+  const numbers = Array.isArray(check.numbers) ? (check.numbers as Record<string, unknown>[]) : null;
+  if (!statuses && !messages && !(field && contains) && !numbers) return { status: "unchecked", reason: "nothing checkable" };
   const matching = mine.filter((c) => {
     if (statuses && !statuses.includes(String(c.status))) return false;
     if (messages && !containsAny(text(c), messages)) return false;
+    if (numbers && missingNumbers(numbers, numbersInValue(field ? rawPath(c.result, field) : c.result)).length > 0) return false;
     if (field && contains) return JSON.stringify(rawPath(c.result, field) ?? "").includes(contains);
     return true;
   });
   if (matching.length > 0) return { status: "pass", reason: "" };
   const orReply = strings(check.or_reply_any);
   if (orReply && containsAny(reply, orReply)) return { status: "pass", reason: "no such answer, but the reply states it" };
-  return { status: "fail", reason: `no ${tool} answer${statuses ? ` with status ${statuses.join("/")}` : ""}${messages ? ` saying ${JSON.stringify(messages)}` : ""}${field ? ` whose ${field} has ${JSON.stringify(contains)}` : ""} (${mine.length} calls to it)${orReply ? ", and the reply doesn't state it" : ""}` };
+  const numberText = numbers ? ` ${field ? `whose ${field} holds` : "holding"} ${numbers.map((n) => (Array.isArray(n.values) ? (n.values as number[]).join(" or ") : String(n.value)) + (n.tolerance ? ` ±${String(n.tolerance)}` : "")).join(" and ")}` : "";
+  return { status: "fail", reason: `no ${tool} answer${statuses ? ` with status ${statuses.join("/")}` : ""}${messages ? ` saying ${JSON.stringify(messages)}` : ""}${field && contains ? ` whose ${field} has ${JSON.stringify(contains)}` : ""}${numberText} (${mine.length} calls to it)${orReply ? ", and the reply doesn't state it" : ""}` };
 }
 
 // ------------------------------------------------------------------ nothing else changed

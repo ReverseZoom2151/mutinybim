@@ -306,7 +306,8 @@ that drops or blurs a check can't make a run complete.
   with `value` or `values` and `tolerance`, `asks_question`,
   `ends_with_question`; for negatives `must_not_match`, `must_not_contain`);
   `tool_result` (`tool`, `status`/`status_in`, `message_any`, `or_reply_any`,
-  `field` + `contains`, `must_not_contain`). A negative `final_model` or
+  `field` + `contains`, `numbers` (in the answer, or in its `field`; digits
+  inside ids don't count), `must_not_contain`). A negative `final_model` or
   `tool_result` check fails when what it describes is true. A check written as
   prose, and a `tool_result` `assert`, are unchecked.
 - `nothing_else_changed`: the diff's added, removed and changed elements
@@ -477,7 +478,13 @@ An earlier control run let **XD-03** pass when the agent only previewed
 the EF-1 circuit note and claimed it was saved. The public case now explicitly
 authorizes the description fallback and checks the saved note, unchanged
 electrical fields, and a preview followed by an apply. Offering the edit
-without saving it is not success for this request.
+without saving it is not success for this request. A reply that saves the
+note but also says it set the breaker accessory fails too.
+
+**PL-01** once passed a reply judged against the cold water's 8 ft/s limit
+and backed by any script that reported. Now the reported answer must hold the
+DHW peak (about 4.38 ft/s) and the requested 5 ft/s limit, and a reply that
+judges against 8 ft/s fails.
 
 ## A private holdout (a sealed request set)
 
