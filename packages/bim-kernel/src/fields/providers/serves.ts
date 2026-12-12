@@ -1,11 +1,12 @@
 import { pushTo } from "../../collections";
 import { linksFedFrom } from "../../connections/model";
+import { linkAdapterId, SERVICE_TRADES } from "../../connections/types";
 import { componentBeyond, isCouplerPart, isCouplingOutlet, networkCouplings, type NetworkCouplingDef } from "../../load-points/walk-loads";
 import { defineExtensionPoint } from "../../packs/contract";
 import { activePackSet } from "../../packs/scope";
 import { resolveConnectors, type SystemKind } from "../../parts";
 import type { FieldProvider, RelationshipResolver } from "../../registry/types";
-import { isSource, runNeighbours } from "../../routing/derive";
+import { isSourceConnector, runNeighbours } from "../../routing/derive";
 import { loadIndexOf } from "../../requirements/load-index";
 import { elementsOfKind } from "../../store";
 import type { BimElement, ElementId, PartInstance } from "../../types";
@@ -127,22 +128,27 @@ function pipedServes(elements: Elements, part: PartInstance): ElementId[] {
   return [...points, ...parts.filter((p) => !attached.has(p))];
 }
 
+const POWER_TRADE = SERVICE_TRADES[0];
+
 /** What a panel's circuits and feeders serve, or a circuit's or feeder's members. */
 function electricalServes(elements: Elements, el: BimElement): ElementId[] {
-  if (el.kind === "service_link") return el.members.map((m) => m.elementId);
+  if (el.kind === "service_link") return linkAdapterId(el) === POWER_TRADE ? el.members.map((m) => m.elementId) : [];
   if (el.kind !== "part") return [];
   const out: ElementId[] = [];
-  for (const link of linksFedFrom(elements, el.id)) for (const m of link.members) if (!out.includes(m.elementId)) out.push(m.elementId);
+  for (const link of linksFedFrom(elements, el.id)) {
+    if (linkAdapterId(link) !== POWER_TRADE) continue;
+    for (const m of link.members) if (!out.includes(m.elementId)) out.push(m.elementId);
+  }
   return out;
 }
 
 /** The board an element is fed from: the source of the circuit or feeder serving it. */
 function electricalFedFrom(elements: Elements, el: BimElement): ElementId | null {
-  if (el.kind === "service_link") return el.source.elementId;
+  if (el.kind === "service_link") return linkAdapterId(el) === POWER_TRADE ? el.source.elementId : null;
   if (el.kind !== "part") return null;
   for (const connector of Object.keys(el.served ?? {}).sort()) {
     const link = elements[el.served?.[connector] ?? ""];
-    if (link?.kind === "service_link") return link.source.elementId;
+    if (link?.kind === "service_link" && linkAdapterId(link) === POWER_TRADE) return link.source.elementId;
   }
   return null;
 }
@@ -209,7 +215,8 @@ function servesIndex(elements: Elements): ServesIndex {
     const piped = pipedServes(elements, part);
     for (const to of union(drawnServes(elements, part, piped))) push(to, part.id);
     if (piped.length === 0) continue;
-    if (isCouplerPart(elements, part) || isSource(elements, part)) {
+    const isPipedSource = isCouplerPart(elements, part) || supplyConnectors(elements, part).some((cid) => isSourceConnector(elements, part, cid));
+    if (isPipedSource) {
       for (const to of piped) if (!sourceFor.has(to)) sourceFor.set(to, part.id);
     } else {
       inline.push([part.id, piped]);
