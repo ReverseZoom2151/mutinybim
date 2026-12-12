@@ -20,7 +20,7 @@
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { DEFAULT_SETTINGS, asRevision, executeCommand, gatedRecordFeatures, withUpgradePolicy, type BimElement, type Command, type ModelState } from "@permitzip/bim-kernel";
 import { PROTOCOL_FEATURES, inspectNetwork, queryElements } from "@permitzip/bim-sync";
-import { defineScript, equipment, routes, runScript, sliceModel, units, type ScriptDefinition, type ScriptOutput } from "@permitzip/bim-script";
+import { defineScript, equipment, routes, runScript, scriptRefusalOf, sliceModel, units, type ScriptDefinition, type ScriptOutput } from "@permitzip/bim-script";
 import plumbingRiser from "../examples/plumbing-riser";
 
 installFirstPartyAddOns();
@@ -121,6 +121,32 @@ describe("connect-into from a script that didn't read the run (MutinyBench RJ-03
     const message = await refusal(run(riser, rj03("run-nope", { levels: true, kinds: ["run_segment"] })));
     expect(message).toMatch(/There is no run run-nope on the model to connect into/);
     expect(message).not.toMatch(/Add "run-nope" to reads\.ids/);
+  });
+});
+
+describe("connect-into refusals and opt-in repair hints (H31)", () => {
+  const thrown = (out: Promise<ScriptOutput>): Promise<unknown> => out.then(
+    (o) => { throw new Error(`no refusal (${o.kind})`); },
+    (e: unknown) => e,
+  );
+
+  it("a run id outside the reads gets add_to_reads for that id", async () => {
+    const branch = l2Branch();
+    const refused = scriptRefusalOf(await thrown(run(riser, rj03(branch.id))), { repairHint: true });
+    expect(refused?.kernel_code).toBe("element_not_found");
+    expect(refused?.repair_hint).toMatchObject({ action: "add_to_reads", element_ids: [branch.id] });
+  });
+
+  it("a nonexistent run, with every run_segment read, gets check_id and no reads advice", async () => {
+    const refused = scriptRefusalOf(await thrown(run(riser, rj03("run-nope", { levels: true, kinds: ["run_segment"] }))), { repairHint: true });
+    expect(refused?.kernel_code).toBe("element_not_found");
+    expect(refused?.repair_hint).toMatchObject({ action: "check_id", element_ids: ["run-nope"] });
+  });
+
+  it("nearest with no run in range is not a not-found refusal, so it gets no hint", async () => {
+    const refused = scriptRefusalOf(await thrown(run(riser, rj03("nearest"))), { repairHint: true });
+    expect(refused?.kernel_code).not.toBe("element_not_found");
+    expect(refused?.repair_hint).toBeUndefined();
   });
 });
 
