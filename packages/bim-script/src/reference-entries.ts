@@ -2743,7 +2743,7 @@ export default defineScript({
   },
   {
     name: "documents.autoDimension",
-    summary: "Dimensions runs, walls or grid lines in a plan or section as one edit: each (one dimension along every element) or chain (one string across them). Every dimension follows its elements. skipExisting: true leaves out equivalent saved dimensions, and needs drawing_item in reads.kinds or a complete model read. Returns how many it adds and the ids it left out.",
+    summary: "Dimensions runs, walls or grid lines in a plan or section as one edit: each (one dimension along every element) or chain (one string across them). Every dimension follows its elements. skipExisting: true adds no duplicates.",
     signature: "autoDimension(ctx: ScriptContext, spec: { view: string; elements: readonly string[]; mode: \"each\" | \"chain\"; direction?: \"horizontal\" | \"vertical\"; offset?: Measure; skipExisting?: boolean }): { added: number; skipped: readonly string[] }",
     example: layout(`${WALLS}\n${PLAN}\n    documents.autoDimension(ctx, { view: plan, elements: [walls.element(1), walls.element(2)], mode: "each" });`),
     topics: ["auto dimension", "dimension walls", "dimension string", "chain dimension", "dimensions", "rerun", "no duplicates"],
