@@ -4,7 +4,7 @@
 
 Copy and adapt a script to build, export or check a model.
 
-## Add portable parameter definitions
+## Add portable parameters
 
 Add two selected missing definitions to the saved G-443 part type in one preview, keeping the part geometry and the placed instance's stored setting.
 

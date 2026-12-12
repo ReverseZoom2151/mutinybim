@@ -23,7 +23,7 @@ export interface KitExample {
 export const KIT_EXAMPLES_PATH = "packages/bim-script/examples";
 
 const ABOUT: readonly Omit<KitExample, "source">[] = [
-  { name: "part-parameter-definition-apply", title: "Add portable parameter definitions",
+  { name: "part-parameter-definition-apply", title: "Add portable parameters",
     builds: "Add two selected missing definitions to the saved G-443 part type in one preview, keeping the part geometry and the placed instance's stored setting.",
     topics: ["part type", "portable library", "parameter definitions", "approval"] },
   { name: "inverse-trig-part-formulas", title: "Inverse trig part formulas",
