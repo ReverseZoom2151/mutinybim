@@ -83,6 +83,7 @@ export type ZoneHvacKind =
   | "air_terminal_single_duct_uncontrolled"
   | "four_pipe_fan_coil"
   | "packaged_terminal_heat_pump"
+  | "unit_heater"
   | "ideal_loads";
 
 export interface HvacTopologyAirLoopSummary {
@@ -363,6 +364,7 @@ type ClassifiedEquipKind =
   | "vav_box"
   | "fcu"
   | "pthp"
+  | "unit_heater"
   | "air_terminal"
   | "chiller"
   | "boiler"
@@ -421,6 +423,11 @@ function classifyEquipmentPart(part: PartInstance, def: PartTypeDefinition): Cla
     cat.startsWith("lighting")
   ) {
     return "other";
+  }
+
+  // A unit heater is HVAC even when its only non-electrical service is fuel gas.
+  if (/\bunit[ _-]?heaters?\b/.test(partTextSignature(part, def))) {
+    return "unit_heater";
   }
 
   const nonElectricalSysKinds = def.connectors
@@ -936,6 +943,7 @@ export function compileHvacTopologyToEpJson(
   const vavBoxes = new Map<ElementId, ResolvedPart>();
   const fcuUnits: ResolvedPart[] = [];
   const pthpUnits: ResolvedPart[] = [];
+  const unitHeaters: ResolvedPart[] = [];
   const chillers: ResolvedPart[] = [];
   const boilers: ResolvedPart[] = [];
   const coolingTowers: ResolvedPart[] = [];
@@ -959,6 +967,9 @@ export function compileHvacTopologyToEpJson(
         break;
       case "pthp":
         pthpUnits.push(rp);
+        break;
+      case "unit_heater":
+        unitHeaters.push(rp);
         break;
       case "chiller":
         chillers.push(rp);
@@ -2081,6 +2092,117 @@ export function compileHvacTopologyToEpJson(
         kind: "packaged_terminal_heat_pump",
         equipmentId: pthp.part.id,
         equipmentMark: pthp.part.mark,
+      });
+    }
+  }
+
+  // 5b. Emit ZoneHVAC:UnitHeater units (recirculating, heating only: no outdoor air, no cooling)
+  for (const uh of unitHeaters) {
+    const spaces = spacesServedByEquipment(uh);
+    const directSp = directSpaceOfPart(uh);
+    if (directSp) spaces.add(directSp);
+    for (const sid of [...spaces].sort(byLex)) {
+      const z = zoneBySpaceId.get(sid);
+      if (!z || primaryAirLoopServedSpaces.has(sid)) continue;
+      const schedName = resolveScheduleFromModel(ctx, uh.def.scheduleKey, "AlwaysOn");
+      const unitName = makeUnique(`UH_${uh.part.mark || uh.part.id}_${z.zoneName}`, usedNames);
+      const airIn = `${unitName}_AirInNode`;
+      const airOut = `${unitName}_AirOutNode`;
+      const fanOut = `${unitName}_FanOutNode`;
+      const fanName = `${unitName}_Fan`;
+      const fanModeSched = `${unitName}_FanCycling`;
+
+      const heatSec = findSectionByRole(uh.sections, /heating_coil|furnace|burner|hw_coil|electric_heat/);
+      const heatText = heatSec ? `${heatSec.role} ${heatSec.name}`.toLowerCase() : "";
+      const useHw =
+        isPartLinkedTo(uh, boilers, /heating_water|hot_water|hw|hydronic/) ||
+        hasAnyConnectorSystem(uh.def, /heating_water|hot_water|hw/) ||
+        /hw|water|hydronic/.test(heatText);
+      const useFuel =
+        !useHw &&
+        (hasAnyConnectorSystem(uh.def, /gas|fuel/) || /fuel|gas|furnace|burner/.test(heatText) || /\bgas\b|\bfuel\b/.test(uh.textKey));
+      const heatingCoilType = useHw ? "Coil:Heating:Water" : useFuel ? "Coil:Heating:Fuel" : "Coil:Heating:Electric";
+      const heatCoilName = `${unitName}_${useHw ? "HWCoil" : useFuel ? "FuelCoil" : "ElectricCoil"}`;
+
+      // Cycling fan: runs only while heating (operating mode 0).
+      putObj(objects, "Schedule:Constant", fanModeSched, { schedule_type_limits_name: "Fraction", hourly_value: 0 });
+      putObj(objects, "Fan:OnOff", fanName, {
+        availability_schedule_name: schedName,
+        fan_total_efficiency: 0.5,
+        pressure_rise: 75.0,
+        maximum_flow_rate: "Autosize",
+        motor_efficiency: 0.8,
+        motor_in_airstream_fraction: 1.0,
+        air_inlet_node_name: airIn,
+        air_outlet_node_name: fanOut,
+      });
+      if (useHw) {
+        const hwIn = `${heatCoilName}_WaterInNode`;
+        const hwOut = `${heatCoilName}_WaterOutNode`;
+        putObj(objects, "Coil:Heating:Water", heatCoilName, {
+          availability_schedule_name: schedName,
+          u_factor_times_area_value: "Autosize",
+          maximum_water_flow_rate: "Autosize",
+          water_inlet_node_name: hwIn,
+          water_outlet_node_name: hwOut,
+          air_inlet_node_name: fanOut,
+          air_outlet_node_name: airOut,
+          performance_input_method: "UFactorTimesAreaAndDesignWaterFlowRate",
+          rated_capacity: "Autosize",
+          rated_inlet_water_temperature: options.defaultHwSupplyTempC ?? 82.0,
+          rated_inlet_air_temperature: 16.6,
+          rated_outlet_water_temperature: (options.defaultHwSupplyTempC ?? 82.0) - 11.1,
+          rated_outlet_air_temperature: 35.0,
+        });
+        hwPlantDemandBranches.push({
+          branchName: `${heatCoilName}_HWBranch`,
+          equipType: "Coil:Heating:Water",
+          equipName: heatCoilName,
+          inletNode: hwIn,
+          outletNode: hwOut,
+        });
+      } else if (useFuel) {
+        const eff = readPartOrSectionNum(uh, ["heating_efficiency", "burner_efficiency"], /heat|furnace|burner/) ?? 0.8;
+        putObj(objects, "Coil:Heating:Fuel", heatCoilName, {
+          availability_schedule_name: schedName,
+          fuel_type: "NaturalGas",
+          burner_efficiency: roundN(Math.max(0.5, Math.min(0.99, eff)), 3),
+          nominal_capacity: "Autosize",
+          air_inlet_node_name: fanOut,
+          air_outlet_node_name: airOut,
+        });
+      } else {
+        const eff = readPartOrSectionNum(uh, ["heating_efficiency"], /heat|electric/) ?? 1.0;
+        putObj(objects, "Coil:Heating:Electric", heatCoilName, {
+          availability_schedule_name: schedName,
+          efficiency: roundN(Math.max(0.5, Math.min(1, eff)), 3),
+          nominal_capacity: "Autosize",
+          air_inlet_node_name: fanOut,
+          air_outlet_node_name: airOut,
+        });
+      }
+      putObj(objects, "ZoneHVAC:UnitHeater", unitName, {
+        availability_schedule_name: schedName,
+        air_inlet_node_name: airIn,
+        air_outlet_node_name: airOut,
+        supply_air_fan_object_type: "Fan:OnOff",
+        supply_air_fan_name: fanName,
+        maximum_supply_air_flow_rate: "Autosize",
+        heating_coil_object_type: heatingCoilType,
+        heating_coil_name: heatCoilName,
+        supply_air_fan_operating_mode_schedule_name: fanModeSched,
+        supply_air_fan_operation_during_no_heating: "No",
+        ...(useHw ? { maximum_hot_water_or_steam_flow_rate: "Autosize", minimum_hot_water_or_steam_flow_rate: 0 } : {}),
+      });
+
+      addZoneEquip(z.zoneName, {
+        epObjectType: "ZoneHVAC:UnitHeater",
+        epObjectName: unitName,
+        inletNode: airOut,
+        returnNode: airIn,
+        kind: "unit_heater",
+        equipmentId: uh.part.id,
+        equipmentMark: uh.part.mark,
       });
     }
   }
