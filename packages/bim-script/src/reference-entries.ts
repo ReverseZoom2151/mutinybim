@@ -552,6 +552,13 @@ export default defineScript({
     topics: ["units", "airflow", "cfm", "quantity"],
   },
   {
+    name: "units.parse",
+    summary: "Read a displayed quantity as a measure. Choose the system that printed the text. Bare lengths use feet for imperial and millimetres for metric.",
+    signature: 'parse(text: string, kind: string, unitSystem: "imperial" | "metric"): Measure',
+    example: layout(`    const width = units.parse("1 524 mm", "length", "metric");\n    ctx.report("Width in feet", units.in_(width, "ft"));`),
+    topics: ["units", "parse", "schedule", "thousands", "metric", "imperial"],
+  },
+  {
     name: "units.in_",
     summary: "A measure's value in a unit (`units.in_(width, \"in\")` is 24 for a 24 in width).",
     signature: "in_(m: Measure, unit: string): number",
@@ -1651,7 +1658,7 @@ export default defineScript({
   },
   {
     name: "documents.schedule",
-    summary: "A schedule view; returns its id. Give `classes` (any class `documents.scheduleFields(ctx)` lists, including `mep.load_point` and `mep.pipe` with provider fields) with `columns` as plain field-path strings (`[\"number\", \"name\", \"area\"]`) OR full `ScheduleColumn` objects (`{ id, kind: \"field\" | \"parameter\" | \"formula\" | \"aggregate\", path?, expression?, fn?, relationship?, heading?, total? }` — formula expressions MUST wrap field paths in curly braces like `\"{area} * 1\"` with optional `unit`, never bare identifiers or `{ field: \"...\" }`), OR pass `category` + string `columns` (`[\"mark\", \"type_name\", \"level\"]`) for a one-category list. Supports optional `graphics` (`SheetTableGraphics`: `border`, `rowDivider`, `columnDivider`, `headerFill`, `zebraStripe`, `titleAlign`, `textSizeMm`, `maxWidthMm`, `cellPaddingMm`) and optional `footerNotes` printed below the table / grand totals. Put it on a sheet with `documents.place`; edit later with `documents.editSchedule`.",
+    summary: "A schedule view; returns its id. Give `classes` (any class `documents.scheduleFields(ctx)` lists, including `mep.load_point` and `mep.pipe` with provider fields) with `columns` as plain field-path strings (`[\"number\", \"name\", \"area\"]`) OR full `ScheduleColumn` objects (`{ id, kind: \"field\" | \"parameter\" | \"formula\" | \"aggregate\", path?, expression?, fn?, relationship?, heading?, total? }` — formula expressions MUST wrap field paths in curly braces like `\"{area} * 1\"` with optional `unit`, never bare identifiers or `{ field: \"...\" }`), OR pass `category` + string `columns` (`[\"mark\", \"type_name\", \"level\"]`) for a one-category list. Supports optional `graphics` (`SheetTableGraphics`: `border`, `rowDivider`, `columnDivider`, `headerFill`, `zebraStripe`, `titleAlign`, `textSizeMm`, `maxWidthMm`, `cellPaddingMm`) and optional `footerNotes` printed below the table / grand totals. For a formula column, `round({width}, 1 ft)` rounds half steps away from zero (42 in becomes 4 ft). Place the schedule with `documents.place` and edit it with `documents.editSchedule`.",
     signature: `schedule(ctx: ScriptContext, spec: { name: string; category: ScheduleCategory; columns: readonly string[]; title?: string; itemize?: boolean; graphics?: ${TABLE_GRAPHICS_TYPE}; footerNotes?: readonly string[]; id?: string } | { name: string; classes: readonly string[]; columns: readonly (string | ScheduleColumn)[]; levels?: readonly string[]; filters?: readonly ScheduleFilter[]; sort?: readonly (string | { path: string; direction: "asc" | "desc" })[]; groups?: readonly (string | { path: string; header?: boolean; footer?: boolean; totals?: boolean })[]; totals?: boolean; itemize?: boolean; includeSubclasses?: boolean; graphics?: ${TABLE_GRAPHICS_TYPE}; footerNotes?: readonly string[]; id?: string }): string`,
     example: layout(`${UNIT}\n    const rooms = documents.schedule(ctx, { name: "Room schedule", classes: ["arch.room"], columns: ["number", "name", "area", { id: "double_area", kind: "formula", expression: "{area} * 2", heading: "2x Area" }], sort: ["number"], totals: true, graphics: { headerFill: "light", zebraStripe: true, titleAlign: "left" } });\n    const equipmentSchedule = documents.schedule(ctx, { name: "Equipment schedule", category: "mechanical_equipment", columns: ["mark", "type_name", "level"], graphics: { border: "box", headerFill: "light" } });\n    const sheet = documents.sheet(ctx, { number: "A-601", name: "Schedules" });\n    documents.place(ctx, sheet, rooms, { x: units.mm(150), y: units.mm(400) });\n    documents.place(ctx, sheet, equipmentSchedule, { x: units.mm(450), y: units.mm(400) });`),
     topics: ["schedule", "make a schedule", "schedule columns", "schedule formula", "formula column", "curly braces", "room schedule", "space schedule", "equipment schedule", "table", "classes", "table graphics", "zebra stripe", "header fill", "border"],
@@ -4147,10 +4154,11 @@ export const KIT_RECIPES: readonly KitRecipe[] = [
       "Inspect exact class IDs and field paths first with `documents.scheduleFields(ctx)` (lists all classes) and `documents.scheduleFields(ctx, [\"mep.plumbing_fixture\"])` (lists that class's fields and relationships).",
       "For `classes` schedules, each entry in `columns` is either a plain field-path string (`\"mark\"`, `\"type_name\"`, `\"own.dfu\"`) OR a full `ScheduleColumn` object `{ id, kind, ... }` — never `{ field: \"...\" }`.",
       "Formula columns (`kind: \"formula\"`) MUST wrap field paths in curly braces inside `expression` (e.g. `expression: \"{own.mbh} * 1000\"` or `expression: \"{area} * 2\"`) and respect dimensional units; bare unbraced names fail formula compilation.",
+      "For Fahrenheit rounding, use `degF` for a standalone absolute temperature and `delta_degF` for a difference. In `round(72.5 degF, 1 °F)` the step is a difference and the result is 73 °F. Use explicit differences in conditional steps, such as `if(true, 1 delta_degF, 2 delta_degF)`.",
       "For simple single-category lists (`plumbing_fixture`, `mechanical_equipment`, `pipe`, `duct`), pass `{ name, category, columns: [\"mark\", \"type_name\", \"level\"] }` with plain string column names.",
     ],
     uses: ["documents.scheduleFields", "documents.schedule", "documents.scheduleRows"],
-    topics: ["schedule", "schedule columns", "schedule formula", "formula syntax", "curly braces", "documents.schedule", "schedule error", "aggregate"],
+    topics: ["schedule", "schedule columns", "schedule formula", "formula syntax", "curly braces", "documents.schedule", "schedule error", "aggregate", "Fahrenheit", "round temperature", "temperature difference"],
     example: layout(`${UNIT}\n    const fields = documents.scheduleFields(ctx, ["arch.room"])[0]?.fields.map((f) => f.path) ?? [];\n    const sched = documents.schedule(ctx, { name: "Room Area Schedule", classes: ["arch.room"], columns: ["number", "name", { id: "area", kind: "field", path: "area", heading: "Area", total: true }, { id: "area_double", kind: "formula", expression: "{area} * 2", heading: "2x Area" }], sort: ["number"], totals: true });\n    ctx.report("Schedule", { sched, fieldCount: fields.length });`),
   },
   {
