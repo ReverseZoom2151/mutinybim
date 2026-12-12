@@ -3796,7 +3796,7 @@ export default defineScript({
 });
 ```
 
-## Structural beam deflection input review
+## Structural deflection input review
 
 Reads live and total modeled deflection with their input status from the native S-301 beam schedule, without editing the model.
 

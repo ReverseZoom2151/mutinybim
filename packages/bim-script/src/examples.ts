@@ -261,7 +261,7 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   },
   {
     name: "structural-deflection-input-review",
-    title: "Structural beam deflection input review",
+    title: "Structural deflection input review",
     fixture: "showcase",
     builds: "Reads live and total modeled deflection with their input status from the native S-301 beam schedule, without editing the model.",
     topics: ["structure", "beam", "deflection", "loads", "schedule", "incomplete inputs"],
