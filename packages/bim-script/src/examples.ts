@@ -238,8 +238,8 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
     name: "sleeve-openings",
     title: "Wall sleeve and floor openings",
-    builds: "Route a cold water pipe through a hollow sleeve in a round wall bore and cut round and rectangular floor penetrations.",
-    topics: ["sleeve", "penetration", "wall opening", "floor opening", "core drill", "pipe", "slab", "coordination"],
+    builds: "Route a cold water pipe through a hollow sleeve in a round wall bore and cut round and rectangular floor penetrations, then pass a beam through its own wall opening and run the opt-in structure-first check (checks.clashReport({ types: [\"structure\"] })).",
+    topics: ["sleeve", "penetration", "wall opening", "floor opening", "core drill", "pipe", "slab", "coordination", "beam", "structure clash"],
   },
   {
     name: "wall-junctions",

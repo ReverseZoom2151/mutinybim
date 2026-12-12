@@ -3259,6 +3259,20 @@ function buildShowcase(modelId: string): ModelState {
         { runs: [{ text: "4. SPAN RATIOS ARE UNFACTORED INFORMATIONAL L/Δ VALUES; NO CODE SERVICEABILITY LIMIT IS EVALUATED." }] },
       ],
     },
+    {
+      // Kept true by the script kit's test (checks.clashReport with types: ["structure"] on this model).
+      type: "create_text_note",
+      itemId: "note-s301-structure-clash",
+      ownerId: "sheet-s301",
+      at: { x: 132, y: 470 },
+      width: 245,
+      textSize: 2.3,
+      paragraphs: [
+        { runs: [{ text: "STRUCTURE-FIRST CLASH CHECK (OPT-IN)", bold: true }] },
+        { runs: [{ text: "1. BEAMS THROUGH WALLS: TESTED, CLEAR. A BEAM THAT PASSES THROUGH A WALL NEEDS A WALL OPENING IT FITS; A BEAM THAT ENDS IN A WALL BEARS ON IT." }] },
+        { runs: [{ text: "2. COLUMNS IN WALLS AND STRUCTURE AGAINST STRUCTURE: NOT TESTED." }] },
+      ],
+    },
 
     // ---- Mechanical Views & Sheets (M-101 + M-201) ----
     // Separate Rooftop Unit Schedule, Exhaust Fan Schedule (only relevant columns per equipment type!), and Type-Based Air Device Schedule!

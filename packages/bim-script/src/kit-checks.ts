@@ -1,6 +1,6 @@
 import { asStair, checkStairArrival, STAIR_ARRIVAL_RULE, type StairArrivalResult } from "@permitzip/bim-pack-architecture";
 import { arrivalReadIssue, previousArrivalReaders } from "./stair-reads";
-import { findingOnLevel, LintEngine, activeLintRules, readLintConfig, rulesFor, type Finding, type Ruleset, type Severity } from "@permitzip/bim-lint";
+import { findingOnLevel, LintEngine, activeLintRules, readLintConfig, rulesFor, STRUCTURE_CLASH_RULE, STRUCTURE_CLASH_RULE_ID, STRUCTURE_PAIRS, type Finding, type Ruleset, type Severity } from "@permitzip/bim-lint";
 import {
   DEFAULT_SETTINGS,
   buildHistoryGraph,
@@ -42,7 +42,7 @@ import { orphanRuns, type OrphanRunsOptions, type OrphanRunsReport } from "./kit
  * so their clashes are not here.
  */
 
-export const CLASH_TYPES = ["hard", "self", "soft", "clearance", "dedicated_space", "ceiling", "placement", "connectors", "junctions"] as const;
+export const CLASH_TYPES = ["hard", "self", "soft", "clearance", "dedicated_space", "ceiling", "placement", "connectors", "junctions", "structure"] as const;
 export type ClashType = (typeof CLASH_TYPES)[number];
 
 /** An absent stair has no marker. */
@@ -64,6 +64,8 @@ const RULES_FOR_TYPE: Readonly<Record<ClashType, readonly string[]>> = {
   placement: ["outside-building", "floating-equipment", "buried-equipment", "no-host"],
   junctions: ["wall-junction-target", "wall-junction-coverage", "wall-junction-base-target", "wall-junction-clearance", "wall-floor-junction-clearance", "wall-top-slab-clearance", "wall-end-junction"],
   connectors: ["connector-touching-not-joined", "connector-shape-size-mismatch", "connector-end-type-mismatch", "connector-service-mismatch"],
+  // Opt-in: only asked for by name, so it runs only then (see STRUCTURE_CLASH_RULE).
+  structure: [STRUCTURE_CLASH_RULE_ID],
 };
 
 const SEVERITY_RANK: Readonly<Record<Severity, number>> = { error: 0, warning: 1, info: 2 };
@@ -71,7 +73,7 @@ const SEVERITY_RANK: Readonly<Record<Severity, number>> = { error: 0, warning: 1
 export interface ClashCheckSpec {
   /** "coordination" (default: hard and soft clashes, clearances), "default", "documents" or "issue". */
   readonly ruleset?: Ruleset;
-  /** Filter findings to specific clash categories ("hard", "self", "soft", "clearance", "dedicated_space", "ceiling", "placement", "connectors", "junctions"). */
+  /** Filter findings to specific clash categories ("hard", "self", "soft", "clearance", "dedicated_space", "ceiling", "placement", "connectors", "junctions", "structure"). "structure" is opt-in: beams through walls with no opening, run only when named here; the report then lists each structure-first pair as clashes, clear or not tested. */
   readonly types?: readonly ClashType[];
   /** Minimum severity to include ("error", "warning", or "info"). */
   readonly minSeverity?: Severity;
@@ -123,6 +125,15 @@ export interface CompactClashFinding {
   readonly subject?: string;
 }
 
+/** One structure-first pair in a clash report: what was tested and what it found. */
+export interface StructurePairStatus {
+  /** The pair in plain words ("beams and walls"). */
+  readonly between: string;
+  readonly status: "clashes" | "clear" | "not tested";
+  /** Findings for the pair; 0 when clear or not tested. */
+  readonly count: number;
+}
+
 export interface ClashReport {
   readonly scope: ClashScope;
   readonly detail: ClashDetailLevel;
@@ -131,6 +142,8 @@ export interface ClashReport {
   readonly by_severity: { readonly error: number; readonly warning: number; readonly info: number };
   readonly by_rule: Readonly<Record<string, number>>;
   readonly findings?: readonly (CompactClashFinding | Finding)[];
+  /** Present when `types` names "structure": each structure-first pair, so "no clash" is never read as "not tested". */
+  readonly structure?: readonly StructurePairStatus[];
 }
 
 const IN_PER_MM = 1 / 25.4;
@@ -212,7 +225,7 @@ export function evaluateClashes(model: ModelState, options: RawClashReportOption
       }
     }
   }
-  const engine = new LintEngine();
+  const engine = options.types?.includes("structure") ? new LintEngine([...activeLintRules(), STRUCTURE_CLASH_RULE]) : new LintEngine();
   engine.build(model);
   const raw = engine.check({
     config,
@@ -251,6 +264,13 @@ export function compactClashFinding(f: Finding): CompactClashFinding {
   return { rule: f.rule, severity: f.severity, elements: f.elementIds, level: f.at.level, message: f.message, ...(f.subject ? { subject: f.subject } : {}) };
 }
 
+function structurePairs(byRule: Readonly<Record<string, number>>): StructurePairStatus[] {
+  return STRUCTURE_PAIRS.map(({ between, tested }) => {
+    const count = tested ? byRule[STRUCTURE_CLASH_RULE_ID] ?? 0 : 0;
+    return { between, status: !tested ? "not tested" : count > 0 ? "clashes" : "clear", count };
+  });
+}
+
 /** Formats clash findings into a summary, compact, or full report for scripts and `bim_run_script`. */
 export function evaluateClashReport(model: ModelState, options: RawClashReportOptions = {}, touchedIds: readonly string[] = [], input?: ModelSlice | ModelState): ClashReport {
   const scope: ClashScope = options.scope ?? "all";
@@ -263,12 +283,13 @@ export function evaluateClashReport(model: ModelState, options: RawClashReportOp
     bySeverity[f.severity] += 1;
     byRule[f.rule] = (byRule[f.rule] ?? 0) + 1;
   }
+  const structure = options.types?.includes("structure") ? structurePairs(byRule) : undefined;
   if (detail === "summary") {
-    return { scope, detail, total: all.length, shown: 0, by_severity: bySeverity, by_rule: byRule };
+    return { scope, detail, total: all.length, shown: 0, by_severity: bySeverity, by_rule: byRule, ...(structure ? { structure } : {}) };
   }
   const sliced = all.slice(0, maxFindings);
   const findings = detail === "full" ? sliced : sliced.map(compactClashFinding);
-  return { scope, detail, total: all.length, shown: findings.length, by_severity: bySeverity, by_rule: byRule, findings };
+  return { scope, detail, total: all.length, shown: findings.length, by_severity: bySeverity, by_rule: byRule, findings, ...(structure ? { structure } : {}) };
 }
 
 function toRawOptions(spec: ClashCheckSpec & { readonly detail?: ClashDetailLevel }): RawClashReportOptions {
