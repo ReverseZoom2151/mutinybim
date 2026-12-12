@@ -27,6 +27,7 @@ import {
   type SystemKind,
   type UnitSystem,
 } from "@permitzip/bim-kernel";
+import type { RunResult } from "@permitzip/bim-calc";
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
 import type { PlacedPart } from "./kit-building";
@@ -1490,6 +1491,32 @@ export const mechanical = {
       detail: res.run.detail,
       raw: res,
     };
+  },
+
+  /**
+   * Read an exact or interpolated full-load heating rating point from the saved part type's
+   * shared performance curves (`heating_capacity`, `heating_cop`), with no extrapolation or constant-COP default.
+   */
+  heatPumpHeatingPoint(ctx: ScriptContext, spec: {
+    readonly partId: string;
+    readonly sourceEnteringTemperature: Measure;
+    readonly sourceLiquidFlow: Measure;
+    readonly loadLiquidFlow: Measure;
+    readonly loadLeavingTemperature: Measure;
+  }): RunResult {
+    const liquid = (m: Measure) => {
+      if (m.kind !== "flow_liquid") throw new ScriptRunError("Water flow must be a liquid flow measure.");
+      return measureIn(m, "m3/s");
+    };
+    const kelvin = (m: Measure) => {
+      if (m.kind !== "temperature") throw new ScriptRunError("Equipment rating temperatures must be temperature measures.");
+      return measureIn(m, "K");
+    };
+    return ctx.calc({ calc: "mech.heat_pump_heating_point", inputs: {
+      part_id: spec.partId, source_entering_k: kelvin(spec.sourceEnteringTemperature),
+      source_flow_m3_s: liquid(spec.sourceLiquidFlow), load_flow_m3_s: liquid(spec.loadLiquidFlow),
+      load_leaving_k: kelvin(spec.loadLeavingTemperature),
+    } });
   },
 
   /**

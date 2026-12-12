@@ -37,6 +37,7 @@ import {
 import { PACK_READ_POINT, PackSet, WHOLE_MODEL_READ_SCOPE, isPackRefusal, withModelStatePacks, type Pack } from "@permitzip/bim-kernel/packs";
 import { pinSpaceUse, pinnedUseForCommand } from "@permitzip/bim-calc";
 import { assignDataHallMepStageCommands, showcaseDataHall } from "./showcase-data-hall";
+import { showcaseHeatPumpRatingPoints } from "./showcase-heat-pump-ratings";
 import { activityMapShowcaseCommands } from "./activity-map-showcase";
 import { showcaseBudgetReview } from "./showcase-budget-review";
 import { showcaseDeliverableMatrix } from "./showcase-deliverable-matrix";
@@ -6654,6 +6655,7 @@ function buildShowcase(modelId: string): ModelState {
   ]);
 
   m = runCmds(m, showcaseInverseTrigAngleSheet());
+  m = runCmds(m, showcaseHeatPumpRatingPoints());
   const foldingDoor = exampleFoldingLeaves();
   const foldingDoorAt = pt(W_ALL + 4 * FT, D_ALL / 2);
   m = runCmds(m, [

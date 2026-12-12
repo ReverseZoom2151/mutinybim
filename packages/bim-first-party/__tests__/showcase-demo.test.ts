@@ -525,6 +525,7 @@ describe("createShowcaseDemoModel", () => {
       "M-301",
       "M-302",
       "M-303",
+      "M-304",
       "M-501",
       "P-001",
       "P-101",
@@ -564,6 +565,12 @@ describe("createShowcaseDemoModel", () => {
       } else if (sh.number === "G-721" || sh.number === "G-901" || sh.number === "G-902") {
         // Expanded into bordered CAD table primitives (plus live graphical plan viewports on G-721 and G-901)
         expect(scene.primitives.length).toBeGreaterThan(60);
+      } else if (sh.number === "M-304") {
+        expect(scene.textBlocks?.length ?? 0).toBeGreaterThanOrEqual(1);
+        const ratingSvg = sceneToSvg(scene).replace(/\u00a0/g, " ");
+        expect(ratingSvg).toContain("Heating capacity (kW)");
+        expect(ratingSvg).toContain("Heating COP");
+        expect(ratingSvg).toContain("synthetic-hp-test-r1");
       } else if (sh.number === "G-706") {
         expect(scene.textBlocks).toHaveLength(1);
       } else if (sh.number === "G-439") {

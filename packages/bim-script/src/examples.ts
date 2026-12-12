@@ -266,6 +266,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["wall", "wall top", "structure above", "slab underside", "junctions", "clearance", "offset"],
   },
   {
+    name: "heat-pump-rating-points",
+    title: "Heat pump full-load rating points",
+    builds: "Saves one synthetic heat pump whose type carries three authored rating points as shared performance curves, checks two brackets at matching water flows and load temperature, and refuses an extrapolation.",
+    topics: ["equipment", "heat pump", "rated capacity", "COP", "water temperature", "interpolation", "performance curve"],
+  },
+  {
     name: "drawing-evidence",
     title: "Exact drawing and worksheet evidence",
     builds: "Two distinct readings pinned to a synthetic PDF page region and worksheet cell. A separate OCR draft remains in the Storybook review queue.",
