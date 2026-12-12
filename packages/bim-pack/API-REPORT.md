@@ -66,6 +66,7 @@ Contract version: **1.14.0**
 | `kernel.linked_reference` | 1 | Linked model elements as reference geometry |
 | `kernel.load_section` | 1 | Load sections |
 | `kernel.material` | 1 | Materials |
+| `kernel.material_layer_set` | 1 | Material layer sets |
 | `kernel.measure_rule` | 1 | Measure rules |
 | `kernel.network_adapter` | 1 | Network adapters |
 | `kernel.network_coupling` | 1 | Network couplings |
@@ -83,6 +84,7 @@ Contract version: **1.14.0**
 | `kernel.rating_kind` | 1 | Assembly rating kinds |
 | `kernel.requirements_source` | 1 | Requirements sources |
 | `kernel.route_constraint` | 1 | Route constraints |
+| `kernel.schematic_role_glyph` | 1 | Schematic role glyphs |
 | `kernel.serves_rule` | 1 | Serves relationships |
 | `kernel.service` | 1 | Services |
 | `kernel.service_line_code` | 1 | Service inline codes |
@@ -97,6 +99,7 @@ Contract version: **1.14.0**
 | `kernel.tag_style_preset` | 1 | Tag style presets |
 | `kernel.value_basis` | 1 | Confidence rungs |
 | `kernel.view_graphics` | 1 | View graphics |
+| `kernel.visual_asset` | 1 | Visual assets |
 | `kernel.zone_purpose` | 1 | Zone purposes |
 | `library.space_use` | 1 | Space uses |
 | `library.space_use_rate` | 1 | Space-use rates |
@@ -123,7 +126,9 @@ Contract version: **1.14.0**
 - `agentToolPackSetProblems`
 - `type AgentToolTarget`
 - `type AggregationDirection`
+- `allMaterialLayerSets`
 - `allMaterials`
+- `allVisualAssets`
 - `ancestorsOf`
 - `type AnswerMadeStale`
 - `answersMadeStaleByEdit`
@@ -236,6 +241,7 @@ Contract version: **1.14.0**
 - `type CommandBuilderDef`
 - `type CommandContext`
 - `compareLineages`
+- `computeSolarPosition`
 - `type ConformanceOptions`
 - `type ConformanceResult`
 - `CONNECT_INTO_NOT_BUILT`
@@ -283,6 +289,7 @@ Contract version: **1.14.0**
 - `type DatumRow`
 - `type DatumSnapLine`
 - `datumSnapLines`
+- `dayOfYearFromMonthDay`
 - `declaredPoint`
 - `DEFAULT_INTAKE_THRESHOLD`
 - `defineCalc`
@@ -340,6 +347,7 @@ Contract version: **1.14.0**
 - `dualScaleLabel`
 - `ELECTRICAL_MANIFEST`
 - `ELEMENT_KIND_POINT`
+- `type ElementFaceMaterials`
 - `type ElementKindIssue`
 - `type ElementKindItem`
 - `type ElementKindShapeFace`
@@ -535,6 +543,7 @@ Contract version: **1.14.0**
 - `linkedReferenceRules`
 - `type LinkedReferenceRules`
 - `LINT_RULE_POINT`
+- `listVisualAssets`
 - `LOOKUP_TABLE_ITEM_TYPE`
 - `type LookupPoint`
 - `lookupTable`
@@ -543,17 +552,25 @@ Contract version: **1.14.0**
 - `lookupTable2D`
 - `lookupTableProblems`
 - `lookupTableSchema`
+- `MATERIAL_BOTTOM_ID_KEY`
 - `MATERIAL_CUT_HATCHES`
+- `MATERIAL_EXTERIOR_ID_KEY`
 - `MATERIAL_ID_KEY`
+- `MATERIAL_INTERIOR_ID_KEY`
+- `MATERIAL_LAYER_SET_POINT`
 - `MATERIAL_PATTERNS`
 - `MATERIAL_POINT`
 - `MATERIAL_SURFACE_HATCHES`
+- `MATERIAL_TOP_ID_KEY`
 - `materialCutGrey`
 - `type MaterialCutHatch`
 - `type MaterialDef`
+- `materialLayerSetCatalogue`
+- `materialLayerSetOf`
 - `materialOf`
 - `type MaterialPattern`
 - `type MaterialSurfaceHatch`
+- `type MaterialTextureMaps`
 - `MECHANICAL_MANIFEST`
 - `type MemberCandidate`
 - `modelIdsOf`
@@ -688,6 +705,7 @@ Contract version: **1.14.0**
 - `reservedToolInputProblem`
 - `type ResolvedDesignLimit`
 - `type ResolvedField`
+- `resolveElementFaceMaterials`
 - `resolveElementMaterial`
 - `resolvePackPins`
 - `resolveServiceHandoffs`
@@ -746,9 +764,17 @@ Contract version: **1.14.0**
 - `SIGNOFFS_DISPOSITIONS_FEATURE`
 - `SITE_CRS_FEATURE`
 - `type SiteBenchmark`
+- `type SiteContextMassing`
 - `type SiteCrs`
+- `type SiteImageryDrape`
 - `siteOf`
+- `type SiteScatterGroup`
+- `type SiteScatterInstance`
+- `type SiteVisualContext`
 - `slopeArrowPrimitives`
+- `type SolarPosition`
+- `solarPositionForSite`
+- `type SolarPositionInput`
 - `SOLID_LOOKS`
 - `type SolidLook`
 - `solveNetwork`
@@ -832,6 +858,13 @@ Contract version: **1.14.0**
 - `type ViewGraphicsContext`
 - `type ViewGraphicsRow`
 - `viewGraphicsRows`
+- `VISUAL_ASSET_CATALOG_KINDS`
+- `VISUAL_ASSET_POINT`
+- `type VisualAssetBoundsMm`
+- `type VisualAssetCatalogKind`
+- `type VisualAssetDef`
+- `type VisualAssetFilter`
+- `visualAssetOf`
 - `voidsOf`
 - `walkToOutfall`
 - `WALLS_SURFACE_BINDING_FEATURE`
