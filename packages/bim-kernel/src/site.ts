@@ -164,6 +164,65 @@ export interface SiteDesignCondition {
   readonly skyClearness?: number;
 }
 
+/** Georeferenced imagery draped onto terrain or ground plane in 3D views (offline/URI-neutral). */
+export interface SiteImageryDrape {
+  /** Safe image URI (`https://`, `/...`, or `data:image/...`). */
+  readonly uri: string;
+  /** World-millimetre plan bounds of the draped image rectangle. */
+  readonly boundsMm: {
+    readonly minX: number;
+    readonly minY: number;
+    readonly maxX: number;
+    readonly maxY: number;
+  };
+  /** Optional blend opacity in (0, 1] (default 1). */
+  readonly opacity?: number;
+}
+
+/** Simplified surrounding context massing block (non-structural, non-clashing visual context). */
+export interface SiteContextMassing {
+  readonly id: string;
+  readonly label?: string;
+  /** Closed plan footprint polygon in model millimetres (at least 3 vertices). */
+  readonly outline: readonly Vec2[];
+  /** Base elevation in model millimetres (absent: 0 or active ground surface). */
+  readonly baseElevationMm?: number;
+  /** Extruded massing height in model millimetres (> 0). */
+  readonly heightMm: number;
+  /** Optional registered material id (`kernel.material`). */
+  readonly materialId?: string;
+}
+
+/** One instanced visual placement in a site scatter group (e.g. trees, furnishings, site markers). */
+export interface SiteScatterInstance {
+  /** Model plan easting in mm. */
+  readonly x: number;
+  /** Model plan northing in mm. */
+  readonly y: number;
+  /** Optional explicit elevation in mm; omit to snap to the active queryable terrain surface. */
+  readonly z?: number;
+  /** Uniform scale multiplier (default 1). */
+  readonly scale?: number;
+  /** Plan yaw rotation in degrees (default 0). */
+  readonly rotationDeg?: number;
+}
+
+/** GPU-instanced site visual scatter group referencing a `kernel.visual_asset` id. */
+export interface SiteScatterGroup {
+  readonly id: string;
+  /** Registered `kernel.visual_asset` id. */
+  readonly assetId: string;
+  readonly label?: string;
+  readonly instances: readonly SiteScatterInstance[];
+}
+
+/** Optional georeferenced 3D visual context anchored to `SiteElement` (`basePoint` + `trueNorthDeg`). */
+export interface SiteVisualContext {
+  readonly imageryDrape?: SiteImageryDrape;
+  readonly surroundingMassing?: readonly SiteContextMassing[];
+  readonly scatterGroups?: readonly SiteScatterGroup[];
+}
+
 export interface SiteElement extends ModelElementBase {
   readonly kind: "site";
   /** Project base point, model mm. Authored. */
@@ -189,6 +248,10 @@ export interface SiteElement extends ModelElementBase {
   readonly climate?: SiteClimateRef;
   /** Site design-day conditions (`site:location`). Authored. */
   readonly designConditions?: readonly SiteDesignCondition[];
+  /** Optional georeferenced 3D visual context (imagery drape, surrounding massing, instanced scatter). Authored. */
+  readonly visualContext?: SiteVisualContext;
+  /** Optional display label for the model +Y axis (default "Plan North"). Authored. */
+  readonly planNorthLabel?: string;
 }
 
 /** The model's one site element. */
@@ -216,7 +279,7 @@ export const DEFAULT_SITE: Omit<SiteElement, "id" | "version" | "authoredRev" | 
 
 export type SiteFrame = Pick<
   SiteElement,
-  "basePoint" | "basePointShared" | "trueNorthDeg" | "surveyPoint" | "workingAngleDeg" | "crs" | "location" | "climate" | "designConditions"
+  "basePoint" | "basePointShared" | "trueNorthDeg" | "surveyPoint" | "workingAngleDeg" | "crs" | "location" | "climate" | "designConditions" | "visualContext" | "planNorthLabel"
 >;
 
 /** The site as it stands: the model's site element, or the default when there is none. */
@@ -359,4 +422,104 @@ export function siteBarometricPressurePa(site: Pick<SiteFrame, "location">): num
   const zMeters = siteElevationMm(site) / 1000;
   const clamped = Math.max(-500, Math.min(9000, zMeters));
   return STANDARD_BAROMETRIC_PRESSURE_PA * Math.pow(1 - 2.25577e-5 * clamped, 5.2559);
+}
+
+/** Four-point cardinal compass direction. */
+export type CompassPoint4 = "N" | "E" | "S" | "W";
+
+/** Eight-point compass bearing. */
+export type CompassPoint8 = "N" | "NE" | "E" | "SE" | "S" | "SW" | "W" | "NW";
+
+/** Full Plan North vs True North compass description for a horizontal direction. */
+export interface OrientationBearing {
+  /** Azimuth clockwise from Plan North (+Y) in [0, 360). */
+  readonly planAzimuthDeg: number;
+  /** Four-point Plan North cardinal label ("N" | "E" | "S" | "W"). */
+  readonly planCardinal: CompassPoint4;
+  /** True geographic azimuth clockwise from True North in [0, 360). */
+  readonly trueAzimuthDeg: number;
+  /** Eight-point true compass bearing ("N" | "NE" | "E" | "SE" | "S" | "SW" | "W" | "NW"). */
+  readonly trueCardinal: CompassPoint8;
+  /** Formatted true compass bearing, e.g. "SW (216° True)". */
+  readonly trueBearingLabel: string;
+  /** Combined Plan and True bearing label for rotated sites, or concise label when unrotated. */
+  readonly displayLabel: string;
+  /** True when the site's true north rotation exceeds 0.05°. */
+  readonly isRotatedFromTrueNorth: boolean;
+}
+
+const COMPASS_8_ORDER: readonly CompassPoint8[] = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
+
+/** Normalize any azimuth angle to [0, 360), eliminating -0. */
+export function normalizeAzimuthDeg(deg: number): number {
+  const a = ((deg % 360) + 360) % 360;
+  const r = Math.round(a * 1e6) / 1e6;
+  return r >= 360 || r === 0 ? 0 : r;
+}
+
+/**
+ * Clockwise azimuth in [0, 360) from model Plan North (+Y) for a horizontal
+ * normal vector `(nx, ny)` (x east, y plan north). Returns null when the
+ * horizontal component is negligible.
+ */
+export function planAzimuthFromNormal(nx: number, ny: number): number | null {
+  if (Math.hypot(nx, ny) < 1e-6) return null;
+  return normalizeAzimuthDeg((Math.atan2(nx, ny) * 180) / Math.PI);
+}
+
+/**
+ * Convert a Plan azimuth (clockwise from model +Y) to True geographic azimuth
+ * (clockwise from True North) using the site's true-north rotation (clockwise
+ * from Plan +Y to True North).
+ */
+export function planAzimuthToTrueAzimuthDeg(planAzimuthDeg: number, trueNorthDeg: number): number {
+  return normalizeAzimuthDeg(planAzimuthDeg - trueNorthDeg);
+}
+
+/** Four-point cardinal label for an azimuth in [0, 360) (0° = N, 90° = E, 180° = S, 270° = W). */
+export function compassPoint4FromAzimuth(azimuthDeg: number): CompassPoint4 {
+  const a = normalizeAzimuthDeg(azimuthDeg);
+  if (a >= 315 || a < 45) return "N";
+  if (a < 135) return "E";
+  if (a < 225) return "S";
+  return "W";
+}
+
+/** Eight-point compass label for an azimuth in [0, 360) (45° sectors centred on N, NE, E, SE, S, SW, W, NW). */
+export function compassPoint8FromAzimuth(azimuthDeg: number): CompassPoint8 {
+  const a = normalizeAzimuthDeg(azimuthDeg);
+  const idx = Math.floor(((a + 22.5) % 360) / 45);
+  return COMPASS_8_ORDER[idx] ?? "N";
+}
+
+/**
+ * Describe a Plan direction separately in both Plan North and True North frames
+ * so rotated sites preserve plan-aligned cardinal labels alongside exact true
+ * geographic compass bearings.
+ */
+export function describePlanOrientation(
+  planAzimuthDeg: number,
+  site: Pick<SiteFrame, "trueNorthDeg" | "planNorthLabel">,
+): OrientationBearing {
+  const planAz = Math.round(normalizeAzimuthDeg(planAzimuthDeg) * 100) / 100;
+  const planCardinal = compassPoint4FromAzimuth(planAz);
+  const trueAz = Math.round(planAzimuthToTrueAzimuthDeg(planAz, site.trueNorthDeg) * 100) / 100;
+  const trueCardinal = compassPoint8FromAzimuth(trueAz);
+  const trueDegRounded = Math.round(trueAz) % 360;
+  const trueBearingLabel = `${trueCardinal} (${trueDegRounded}° True)`;
+  const isRotatedFromTrueNorth = Math.abs(site.trueNorthDeg) > 0.05;
+  const planTag = site.planNorthLabel?.trim();
+  const planQualifier = planTag && planTag.toLowerCase() !== "plan north" ? planTag : "Plan";
+  const displayLabel = isRotatedFromTrueNorth
+    ? `${planCardinal} (${planQualifier}) / ${trueBearingLabel}`
+    : `${planCardinal} (${trueDegRounded}° True)`;
+  return {
+    planAzimuthDeg: planAz === 0 ? 0 : planAz,
+    planCardinal,
+    trueAzimuthDeg: trueAz === 0 ? 0 : trueAz,
+    trueCardinal,
+    trueBearingLabel,
+    displayLabel,
+    isRotatedFromTrueNorth,
+  };
 }

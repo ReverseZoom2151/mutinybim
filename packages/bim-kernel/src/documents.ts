@@ -1,5 +1,5 @@
 import type { DimSpec, TagSpec } from "./annotation/annotations";
-import type { BattSpec, ComponentPlacement, DraftingCategory, LineStyle, RegionFill } from "./annotation/detailing";
+import { DRAFTING_CATEGORIES, type BattSpec, type ComponentPlacement, type DraftingCategory, type LineStyle, type RegionFill } from "./annotation/detailing";
 import type { SheetFigureSpec } from "./annotation/figures";
 import type { SheetMarkupSpec } from "./annotation/markups";
 import type { RichTextNote } from "./annotation/rich-text";
@@ -100,8 +100,83 @@ export function isVerticalView(viewType: ViewType): boolean {
 }
 
 /** Categories a view can switch off. Linked models are switched per reference in `references`. */
-export const VIEW_CATEGORIES = ["duct", "duct_fitting", "pipe", "air_terminal", "equipment", "walls", "doors_windows", "rooms", "grids", "structure", "tags", "dimensions", "electrical_devices", "lighting_fixtures", "electrical_equipment", "insulation", "opening_tags", "run_labels", "part_marks", "space_labels"] as const;
+export const VIEW_CATEGORIES = ["duct", "duct_fitting", "pipe", "air_terminal", "equipment", "walls", "doors_windows", "rooms", "grids", "structure", "tags", "dimensions", "electrical_devices", "lighting_fixtures", "electrical_equipment", "insulation", "opening_tags", "run_labels", "part_marks", "space_labels", "explicit_tags"] as const;
 export type ViewCategory = (typeof VIEW_CATEGORIES)[number];
+
+/**
+ * Granular view-level annotation and run-graphics visibility toggles accepted by `hideDrafting`.
+ * Each maps directly onto one canonical `ViewCategory` in `view.props.hiddenCategories` so scripts,
+ * view templates, and the editor's Visibility / Graphics dialog always share one source of truth:
+ * - `"run_labels"` (alias `"pipe_labels"`) -> `"run_labels"`
+ * - `"run_insulation"` -> `"insulation"` (hides run/fitting insulation graphics while keeping insulation in model & schedules)
+ * - `"part_marks"` -> `"part_marks"`
+ * - `"space_labels"` (alias `"room_labels"`) -> `"space_labels"`
+ * - `"explicit_tags"` -> `"explicit_tags"` (hides explicit placed tags except room/space name tags)
+ */
+export const GRANULAR_HIDE_DRAFTING = ["run_labels", "run_insulation", "part_marks", "space_labels", "explicit_tags"] as const;
+export type GranularHideDrafting = (typeof GRANULAR_HIDE_DRAFTING)[number];
+
+/** Canonical `ViewCategory` backing each granular `hideDrafting` toggle. */
+export const GRANULAR_HIDE_DRAFTING_CATEGORY: Readonly<Record<GranularHideDrafting, ViewCategory>> = {
+  run_labels: "run_labels",
+  run_insulation: "insulation",
+  part_marks: "part_marks",
+  space_labels: "space_labels",
+  explicit_tags: "explicit_tags",
+};
+
+/** Set of the canonical `ViewCategory` ids managed by granular `hideDrafting` toggles. */
+export const GRANULAR_HIDE_DRAFTING_CATEGORIES: ReadonlySet<ViewCategory> = new Set(Object.values(GRANULAR_HIDE_DRAFTING_CATEGORY));
+
+/** Aliases accepted in `hideDrafting` lists and normalized onto canonical `GRANULAR_HIDE_DRAFTING` tokens. */
+export const HIDE_DRAFTING_ALIASES: Readonly<Record<"pipe_labels" | "room_labels", GranularHideDrafting>> = {
+  pipe_labels: "run_labels",
+  room_labels: "space_labels",
+};
+
+/** Every token accepted by `hideDrafting` on views and view templates: classic `DRAFTING_CATEGORIES` plus granular tokens and aliases. */
+export const HIDE_DRAFTING = [
+  ...DRAFTING_CATEGORIES,
+  ...GRANULAR_HIDE_DRAFTING,
+  "pipe_labels",
+  "room_labels",
+] as const;
+export type HideDrafting = (typeof HIDE_DRAFTING)[number];
+
+const DRAFTING_CATEGORY_SET: ReadonlySet<string> = new Set(DRAFTING_CATEGORIES);
+const GRANULAR_HIDE_DRAFTING_SET: ReadonlySet<string> = new Set(GRANULAR_HIDE_DRAFTING);
+
+/** Partition a mixed `HideDrafting` list into canonical `DraftingCategory` items and granular `GranularHideDrafting` toggles. */
+export function partitionHideDrafting(tokens: readonly HideDrafting[]): {
+  readonly drafting: DraftingCategory[];
+  readonly granular: GranularHideDrafting[];
+  readonly categories: ViewCategory[];
+} {
+  const drafting: DraftingCategory[] = [];
+  const granular: GranularHideDrafting[] = [];
+  const categories: ViewCategory[] = [];
+  for (const token of tokens) {
+    if (DRAFTING_CATEGORY_SET.has(token)) {
+      const d = token as DraftingCategory;
+      if (!drafting.includes(d)) drafting.push(d);
+    } else {
+      const g = token in HIDE_DRAFTING_ALIASES ? HIDE_DRAFTING_ALIASES[token as keyof typeof HIDE_DRAFTING_ALIASES] : GRANULAR_HIDE_DRAFTING_SET.has(token) ? (token as GranularHideDrafting) : null;
+      if (g && !granular.includes(g)) {
+        granular.push(g);
+        categories.push(GRANULAR_HIDE_DRAFTING_CATEGORY[g]);
+      }
+    }
+  }
+  return { drafting, granular, categories };
+}
+
+/** True when a view hides the canonical category backing a granular `hideDrafting` toggle (via `hiddenCategories` or `categoryOverrides`). */
+export function hasHiddenDrafting(view: Pick<ViewElement, "props">, token: GranularHideDrafting): boolean {
+  const cat = GRANULAR_HIDE_DRAFTING_CATEGORY[token];
+  const ov = view.props?.categoryOverrides?.[cat];
+  if (ov?.visible !== undefined) return ov.visible === false;
+  return view.props?.hiddenCategories?.includes(cat) === true;
+}
 
 export type DetailLevel = "coarse" | "medium" | "fine";
 
@@ -109,9 +184,10 @@ export type DetailLevel = "coarse" | "medium" | "fine";
  * How a view draws model geometry. Wireframe: every edge, nothing hides
  * anything. Hidden line: edges behind nearer elements are removed (or dashed,
  * with hidden lines shown). Shaded: surfaces filled grey, nearer over farther,
- * no edges. Shaded with edges: both.
+ * no edges. Shaded with edges: both. Realistic: physically based materials,
+ * ambient occlusion, sky lighting, and shadows in 3D (filled surfaces in 2D).
  */
-export const VISUAL_STYLES = ["wireframe", "hidden_line", "shaded", "shaded_edges"] as const;
+export const VISUAL_STYLES = ["wireframe", "hidden_line", "shaded", "shaded_edges", "realistic"] as const;
 export type VisualStyle = (typeof VISUAL_STYLES)[number];
 
 /** How a cut duct or pipe is filled in a section: an X across the shape, solid, or 45° hatch. */
