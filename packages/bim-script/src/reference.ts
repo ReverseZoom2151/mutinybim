@@ -1765,6 +1765,10 @@ export type ConduitType = Extract<RunSize, { shape: "conduit" }>["conduitType"];
 export type RouteEnd = NonNullable<Extract<EditCommand, { type: "route_run" }>["from"]>;
 export type PartTypeDefinition = Extract<EditCommand, { type: "save_part_types" }> extends { types: (infer T)[] } ? (T extends { definition: infer D } ? D : never) : never;
 export interface PartTypeReloadSpec { readonly typeId: string; readonly partId: string; readonly replacement: PartTypeDefinition }
+export interface TypeChangeImpactSpec { readonly typeId: string; readonly values: Readonly<Record<string, string | number | boolean | null>> }
+export interface TypeChangeValue { readonly name: string; readonly label: string; readonly before: string | number | boolean | null; readonly after: string | number | boolean | null }
+export interface TypeChangeInstance { readonly partId: string; readonly mark: string | null; readonly levelId: string; readonly changes: readonly TypeChangeValue[] }
+export interface TypeChangeImpact { readonly typeId: string; readonly typeName: string; readonly instanceCount: number; readonly changed: readonly TypeChangeInstance[]; readonly unchanged: readonly { readonly partId: string; readonly mark: string | null; readonly levelId: string }[] }
 export type PartReloadRows<T> = { readonly total: number; readonly rows: readonly T[] };
 export type PartReloadPoint = { readonly x: Measure; readonly y: Measure; readonly z: Measure };
 export type PartReloadImpact = { readonly scope: "selected_instance"; readonly modelId: string; readonly revision: number; readonly typeId: string; readonly partId: string } & (

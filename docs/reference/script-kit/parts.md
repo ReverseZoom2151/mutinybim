@@ -7,6 +7,7 @@ Making part types: a part's bodies, connectors and parameters.
 Every example below is a complete script that passes the kit's checks; the kit's tests run each one.
 
 - [`parts.previewTypeReload`](#partspreviewtypereload): Review one explicitly selected instance before replacing its current project part type with a supplied native library definition.
+- [`parts.typeChangeImpact`](#partstypechangeimpact): Before changing a part type's values (`set_parameters` with `scope: "type"`): every placed part of the type, with each parameter and connector flow, voltage or size that part would read differently, and the parts that would read the same.
 - [`parts.part`](#partspart): Start one size of a custom part (equipment, a fixture, a device): declare optional `hosting` (`"wall_face"` snaps flush onto walls and auto-rotates, `"ceiling"`, `"floor"`, `"free"`), add bodies, connectors and annotative plan symbols, then build().
 - [`parts.setPlanSymbol`](#partssetplansymbol): Updates the 2D plan symbol (`definition.symbol`, plus optional `planDisplay: "symbol" | "model" | "both"`) on an existing `part_type` in the model (by type id, family/type name, or placed part id/mark) without losing 3D geometry, connectors, or placed instances.
 - [`parts.faces`](#partsfaces): The faces a connector can go on: top, bottom, front, back, left, right.
@@ -50,6 +51,41 @@ export default defineScript({
     ctx.edit({ type: "save_part_types", types: [{ typeId, definition: make(10, 800) }] });
     const part = equipment.place(ctx, { level, type: typeId, at: { x: units.mm(0), y: units.mm(0) }, values: { setting: 15 } });
     ctx.report("Review one instance before a library reload", parts.previewTypeReload(ctx, { typeId, partId: part.id, replacement: make(20, 1000) }));
+  },
+});
+```
+
+</details>
+
+## parts.typeChangeImpact
+
+Before changing a part type's values (`set_parameters` with `scope: "type"`): every placed part of the type, with each parameter and connector flow, voltage or size that part would read differently, and the parts that would read the same. Stages nothing. Refuses an instance parameter, a formula parameter or a value the parameter doesn't take.
+
+```ts
+typeChangeImpact(ctx: ScriptContext, spec: TypeChangeImpactSpec): TypeChangeImpact
+```
+
+Topics: part type, type parameter, shared type, instance impact, every instance, which instances, edit type, set_parameters, type values, change type value, preview type change
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["part", "part_type"] },
+  parameters: {},
+  run(ctx) {
+    const b = parts.part("Unit heater", { type: "UH-A", category: "mechanical_equipment" });
+    b.box({ length: units.mm(600), width: units.mm(400), height: units.mm(450) });
+    const airflow = b.param("airflow", { label: "Airflow", value: 400, unit: "cfm" });
+    b.connector("front", { id: "discharge", label: "Discharge", domain: "duct", systemKind: "supply_air", shape: "rect", width: units.mm(300), height: units.mm(200), flow: airflow, role: "source" });
+    ctx.edit({ type: "save_part_types", types: [{ typeId: "demo.uh-a", definition: b.build() }] });
+    const level = building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+    equipment.place(ctx, { level, type: "demo.uh-a", mark: "H1", at: { x: units.m(2), y: units.m(2) } });
+    equipment.place(ctx, { level, type: "demo.uh-a", mark: "H2", at: { x: units.m(8), y: units.m(2) } });
+    const impact = parts.typeChangeImpact(ctx, { typeId: "demo.uh-a", values: { airflow: 600 } });
+    ctx.report("Heaters the change reaches", impact.changed.map((p) => p.mark));
   },
 });
 ```

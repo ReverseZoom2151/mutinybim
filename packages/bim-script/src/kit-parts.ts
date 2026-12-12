@@ -17,6 +17,10 @@ import {
   partTypeDefinitionSchema,
   partTypeIssues,
   previewPartReloadImpact,
+  checkParamValue,
+  paramValue,
+  resolveConnectors,
+  type PartInstance,
   type PartReloadImpact,
   type ConnectorDisposition,
   type ConnectorRole,
@@ -1518,6 +1522,114 @@ function fixedPoint(frame: ReturnType<typeof planeFrame>, u: number, v: number):
   return [frame.origin[0] + frame.uAxis[0] * u + frame.vAxis[0] * v, frame.origin[1] + frame.uAxis[1] * u + frame.vAxis[1] * v, frame.origin[2] + frame.uAxis[2] * u + frame.vAxis[2] * v];
 }
 
+/** A type parameter change to try before saving it: which placed parts it would change. */
+export interface TypeChangeImpactSpec {
+  /** The part type's id. */
+  readonly typeId: string;
+  /** Type parameter values to try, by name; `null` goes back to the parameter's default. */
+  readonly values: Readonly<Record<string, string | number | boolean | null>>;
+}
+
+/** One value a placed part would read differently: a parameter, or a connector's flow, voltage or size. */
+export interface TypeChangeValue {
+  /** A parameter name, or `connector:<id>.<field>` (`flow`, `voltage`, `diameter`, `width`, `height`). */
+  readonly name: string;
+  readonly label: string;
+  readonly before: string | number | boolean | null;
+  readonly after: string | number | boolean | null;
+}
+
+export interface TypeChangeInstance {
+  readonly partId: string;
+  readonly mark: string | null;
+  readonly levelId: string;
+  readonly changes: readonly TypeChangeValue[];
+}
+
+/** Every placed part of the type: those that would read a value differently, and those that would read the same. Stages nothing. */
+export interface TypeChangeImpact {
+  readonly typeId: string;
+  readonly typeName: string;
+  readonly instanceCount: number;
+  readonly changed: readonly TypeChangeInstance[];
+  readonly unchanged: readonly { readonly partId: string; readonly mark: string | null; readonly levelId: string }[];
+}
+
+const TYPE_CHANGE_IMPACT_OPTIONS = knownOptionKeys<TypeChangeImpactSpec>({ typeId: true, values: true });
+const IMPACT_CONNECTOR_FIELDS = ["flow", "voltage", "diameter", "width", "height"] as const;
+
+function impactValues(def: PartTypeDefinition, values: Readonly<Record<string, ParamValue>>): Map<string, { label: string; value: string | number | boolean | null }> {
+  const out = new Map<string, { label: string; value: string | number | boolean | null }>();
+  for (const p of [...def.typeParams, ...def.instanceParams]) {
+    if (out.has(p.name)) continue;
+    let v: ParamValue | undefined;
+    try {
+      v = paramValue(def, values, p.name);
+    } catch {
+      v = undefined;
+    }
+    out.set(p.name, { label: p.label, value: v ?? null });
+  }
+  let connectors: ReturnType<typeof resolveConnectors> = [];
+  try {
+    connectors = resolveConnectors(def, values);
+  } catch {
+    connectors = [];
+  }
+  for (const c of connectors) {
+    for (const f of IMPACT_CONNECTOR_FIELDS) {
+      const v = c[f];
+      if (typeof v === "number") out.set(`connector:${c.id}.${f}`, { label: `${c.label} ${f}`, value: Math.round(v * 1000) / 1000 });
+    }
+  }
+  return out;
+}
+
+/** See `parts.typeChangeImpact`. */
+function typeChangeImpactOf(model: { readonly elements: Readonly<Record<string, unknown>> }, spec: TypeChangeImpactSpec): TypeChangeImpact {
+  const type = model.elements[spec.typeId] as { kind?: string; id?: string; definition?: PartTypeDefinition } | undefined;
+  if (!type || type.kind !== "part_type" || !type.definition) throw new Error(`parts.typeChangeImpact: there is no part type ${spec.typeId} in the model. Pass a part_type id (a placed part's typeId).`);
+  const def = type.definition;
+  const keys = Object.keys(spec.values);
+  if (keys.length === 0) throw new Error("parts.typeChangeImpact: give at least one type parameter value to try.");
+  const typeValues: Record<string, ParamValue> = { ...def.typeValues };
+  for (const key of keys) {
+    const p = def.typeParams.find((q) => q.name === key);
+    if (!p) {
+      const instance = def.instanceParams.some((q) => q.name === key);
+      throw new Error(`parts.typeChangeImpact: ${key} ${instance ? "is set on each part, not on the type" : "isn't a parameter of " + def.typeName}. Try one of its type parameters: ${def.typeParams.filter((q) => !q.formula).map((q) => q.name).join(", ") || "(none)"}.`);
+    }
+    if (p.formula) throw new Error(`parts.typeChangeImpact: ${p.label} comes from its formula; change the parameters it reads instead.`);
+    const v = spec.values[key];
+    if (v === null || v === undefined) {
+      delete typeValues[key];
+      continue;
+    }
+    const why = checkParamValue(p, v);
+    if (why) throw new Error(`parts.typeChangeImpact: ${p.label}: ${why}.`);
+    typeValues[key] = v;
+  }
+  const after: PartTypeDefinition = { ...def, typeValues };
+  const changed: TypeChangeInstance[] = [];
+  const unchanged: { partId: string; mark: string | null; levelId: string }[] = [];
+  const placed = Object.values(model.elements)
+    .filter((e): e is PartInstance => (e as { kind?: string }).kind === "part" && (e as PartInstance).typeId === spec.typeId)
+    .sort((a, b) => (a.mark ?? a.id).localeCompare(b.mark ?? b.id) || a.id.localeCompare(b.id));
+  for (const part of placed) {
+    const was = impactValues(def, part.values);
+    const now = impactValues(after, part.values);
+    const changes: TypeChangeValue[] = [];
+    for (const [name, b] of was) {
+      const a = now.get(name);
+      if (a && a.value !== b.value) changes.push({ name, label: b.label, before: b.value, after: a.value });
+    }
+    const row = { partId: part.id, mark: part.mark ?? null, levelId: part.levelId };
+    if (changes.length > 0) changed.push({ ...row, changes });
+    else unchanged.push(row);
+  }
+  return { typeId: spec.typeId, typeName: `${def.familyName} ${def.typeName}`, instanceCount: placed.length, changed, unchanged };
+}
+
 export interface PartTypeReloadSpec {
   readonly typeId: string;
   readonly partId: string;
@@ -1579,6 +1691,15 @@ export const parts = {
         typeId: spec.typeId, partId: spec.partId, reason: "The replacement does not read as a native part definition." };
       return previewPartReloadImpact(model, spec.typeId, spec.partId, replacement.data);
     });
+  },
+  /**
+   * Before changing a part type's values: every placed part of the type, with the parameters and
+   * connector flows, voltages and sizes each would read differently, and the parts that
+   * would read the same. Stages nothing.
+   */
+  typeChangeImpact(ctx: ScriptContext, spec: TypeChangeImpactSpec): TypeChangeImpact {
+    assertKnownOptions(spec, TYPE_CHANGE_IMPACT_OPTIONS, "parts.typeChangeImpact");
+    return onWorking(ctx, "parts.typeChangeImpact", (model) => typeChangeImpactOf(model, spec));
   },
   /** The starter library's part types (every discipline), filtered by words in the family, type or id; place one by its id. */
   starterTypes(ctx: ScriptContext, words?: string): readonly LibraryEntry[] {
