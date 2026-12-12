@@ -1313,7 +1313,7 @@ export default defineScript({
 });
 ```
 
-## Door register crosswalk
+## Register crosswalk
 
 Joins the Door Schedule's rows to a second reading of the same sheet by door mark: one door agrees, one differs on its hand, one only the model has, one only the second reading has. Reads only; on an empty model it first draws three synthetic doors, or set `showcase` for A-103's Door Schedule.
 
