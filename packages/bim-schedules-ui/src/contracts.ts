@@ -241,6 +241,8 @@ export interface CellEdit extends CellRef {
 export interface CellEditBatch {
   readonly source: "type" | "paste" | "fill_down" | "clear";
   readonly edits: readonly CellEdit[];
+  /** Echoed only after a person confirms the native preview. */
+  readonly reviewToken?: string;
 }
 
 /** What a batch would touch beyond its own rows: the type-scope blast radius (D2). */
@@ -259,6 +261,8 @@ export interface GroupedRowImpact {
 }
 
 export interface EditPreview {
+  /** Pins the exact native grouped/type scope. This is not permission or an approval signature. */
+  readonly reviewToken?: string;
   readonly typeScope: readonly TypeScopeImpact[];
   readonly groupedRows?: readonly GroupedRowImpact[];
   readonly refusals: readonly (CellRef & { readonly reason: string })[];

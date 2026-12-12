@@ -1,16 +1,13 @@
 /**
  * @jest-environment jsdom
  */
-import { fireEvent, render as rtlRender, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MutinyThemeProvider } from "@permitzip/bim-ui";
 import { toSI } from "@permitzip/bim-units";
-import type { ReactElement } from "react";
 import { ScheduleGrid } from "../src/ScheduleGrid";
 import { createMockScheduleConnection, type MockSchedule } from "../src/mock/connection";
 import { VARIES_TEXT, rowSetToCsv } from "../src/rowset-grid";
 import { createScheduleUnits } from "../src/units";
-
-const render = (ui: ReactElement) => rtlRender(ui, { wrapper: MutinyThemeProvider });
 
 const ACTOR = { id: "u-eng", name: "Engineer", color: "#0ea5e9" };
 
@@ -60,16 +57,26 @@ function groupedAirSchedule(): MockSchedule {
   };
 }
 
-function setup() {
+function setup(scheme: "light" | "dark" = "light", reviewToken?: string) {
   const connection = createMockScheduleConnection({ actor: ACTOR, schedules: [groupedAirSchedule()] });
+  if (reviewToken) {
+    const open = connection.open.bind(connection);
+    jest.spyOn(connection, "open").mockImplementation((target, listener) => {
+      const sub = open(target, listener);
+      const preview = sub.preview.bind(sub);
+      return { ...sub, preview: async (batch) => ({ ...await preview(batch), reviewToken }) };
+    });
+  }
   const onShowInModel = jest.fn();
   const utils = render(
-    <ScheduleGrid
-      connection={connection}
-      target={{ viewId: "sched-air-grouped" }}
-      title="Air Device Schedule (By Type)"
-      onShowInModel={onShowInModel}
-    />,
+    <MutinyThemeProvider colorScheme={scheme}>
+      <ScheduleGrid
+        connection={connection}
+        target={{ viewId: "sched-air-grouped" }}
+        title="Air Device Schedule (By Type)"
+        onShowInModel={onShowInModel}
+      />
+    </MutinyThemeProvider>,
   );
   return { connection, onShowInModel, ...utils };
 }
@@ -137,13 +144,13 @@ describe("ScheduleGrid grouped (itemize: false) and typeParams editing", () => {
     ]);
   });
 
-  it("prompts grouped-row confirmation when editing a <varies> instance column, updates all items, and restores <varies> on undo", async () => {
-    const { connection } = setup();
+  it.each(["light", "dark"] as const)("confirms the exact grouped-row preview in %s, or cancels without sending", async (scheme) => {
+    const { connection } = setup(scheme, "reviewed-scope");
     const grid = await ready();
     moveTo(grid, 0, 3);
     typeInto(grid, "West Wing");
 
-    const dialog = await screen.findByRole("alertdialog", { name: "Change every item on this row?" });
+    const dialog = await screen.findByRole("alertdialog", { name: "Apply the reviewed row edit?" });
     expect(dialog).toHaveTextContent("Changes all 3 items on this row (Zone).");
 
     // Cancel leaves `<varies>` unchanged and sends nothing
@@ -155,10 +162,12 @@ describe("ScheduleGrid grouped (itemize: false) and typeParams editing", () => {
     // Confirm updates the cell from `<varies>` to "West Wing"
     moveTo(grid, 0, 3);
     typeInto(grid, "West Wing");
-    const confirmDialog = await screen.findByRole("alertdialog", { name: "Change every item on this row?" });
+    const confirmDialog = await screen.findByRole("alertdialog", { name: "Apply the reviewed row edit?" });
     fireEvent.click(within(confirmDialog).getByRole("button", { name: "Change all 3" }));
     await waitFor(() => expect(cellIn(grid, 0, 3)).toHaveTextContent("West Wing"));
     expect(connection.sent).toHaveLength(1);
+
+    expect(connection.sent[0]?.reviewToken).toBe("reviewed-scope");
 
     // Undo restores `<varies>`
     fireEvent.keyDown(grid, { key: "z", ctrlKey: true });
