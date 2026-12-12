@@ -1,15 +1,18 @@
 import {
   activeClassRegistry,
+  beamDimensions,
   classSolidsOf,
   columnVerticalSpan,
   flatSlabTopOffsetMm,
   wallBaseAtMm,
-  ductOuterSize,
+  runOuterSize,
   mountedGeometry,
   mountedPositions,
   mountPoint,
   partConvexPieces,
   partGeometryReady,
+  partHollowPrisms,
+  partThroughRings,
   partLabelOf,
   partToWorld,
   placedIntakePrimitives,
@@ -17,6 +20,7 @@ import {
   runLabel,
   sizeHeight,
   sizeWidth,
+  sweepWitnessPrisms,
   widthAxisFor,
   type BimElement,
   type ClassSolidPart,
@@ -26,6 +30,8 @@ import {
   type ResolvedPrimitive,
   type RunPoint,
   type RunSize,
+  type SweepState,
+  type Vec3,
 } from "@permitzip/bim-kernel";
 import { areaConvexPieces, isConvexRing } from "./geometry/area-pieces";
 import { aabbOfPoints, boxConvex, hullConvex, loftConvex, p3, prismConvex, type Aabb, type Convex, type P3 } from "./geometry/convex";
@@ -38,7 +44,7 @@ type Elements = ModelState["elements"];
  * narrow phase (built only for candidate pairs).
  *
  * Runs use their outside envelope: the sheet-metal size plus an external
- * wrap (`ductOuterSize`), the face other work has to clear. A modeled part is
+ * wrap (`runOuterSize`), the face other work has to clear. A modeled part is
  * tested by its real solid: the convex pieces of the same mesh the screen and
  * sheets draw (`partConvexPieces`), so a pipe through an air handler's hollow
  * is clear. Its feature boxes are only the broad-phase box. Simple parts, and
@@ -194,6 +200,35 @@ function modeledPartPieces(type: PartTypeElement, el: PartInstance, z: number): 
   }
   out.push(...partPieces(el, placedIntakePrimitives(type, el), z));
   return out;
+}
+
+/** Narrow phase metadata shares the lifetime of the spatial index's cached pieces.
+ * Only a proved through extrusion (no attached solids) can occupy a host opening. */
+const hollowBodies = new WeakMap<readonly Convex[], readonly (readonly P3[])[]>();
+export function boreEntries(pieces: readonly Convex[]): readonly (readonly P3[])[] {
+  return hollowBodies.get(pieces) ?? [];
+}
+export function isHollowBody(pieces: readonly Convex[]): boolean {
+  return hollowBodies.has(pieces);
+}
+
+function prismPlacement(part: PartInstance, baseMm: number) {
+  const place = (point: Vec3) => {
+    const [x, y, z] = mountPoint(part.mount, point);
+    const world = partToWorld(part, { x, y });
+    return p3(world.x, world.y, z + baseMm);
+  };
+  return place;
+}
+
+function placePrisms(prisms: readonly (readonly [readonly Vec3[], readonly Vec3[]])[], part: PartInstance, baseMm: number): Convex[] {
+  const place = prismPlacement(part, baseMm);
+  return prisms.map(([start, end]) => loftConvex(start.map(place), end.map(place)));
+}
+
+/** Place the exact witness prisms in the model's coordinate frame. */
+export function sweepWitnessPieces(state: SweepState, part: PartInstance, baseMm: number): Convex[] {
+  return placePrisms(sweepWitnessPrisms(state), part, baseMm);
 }
 
 /** Convex hull of plan points (counter-clockwise). */
@@ -476,7 +511,7 @@ export function elementShape(elements: Elements, el: BimElement, levelElevationB
       const b = { x: el.end.x, y: el.end.y, z: el.end.z + z };
       const along = sub3(b, a);
       if (len3(along) < 1e-6) return null;
-      const outer = el.domain === "duct" ? ductOuterSize(el.size, el.insulation) : el.size;
+      const outer = runOuterSize(el.size, el.insulation);
       return {
         role: "mep",
         box: lineBox(a, b, halfExtent(outer)),
@@ -486,7 +521,7 @@ export function elementShape(elements: Elements, el: BimElement, levelElevationB
     case "run_fitting": {
       const z = levelElevation(elements, el.levelId);
       const center = { x: el.position.x, y: el.position.y, z: el.position.z + z };
-      const ports = el.ports.map((port) => ({ at: { x: port.position.x, y: port.position.y, z: port.position.z + z }, size: el.domain === "duct" ? ductOuterSize(port.size, el.insulation) : port.size }));
+      const ports = el.ports.map((port) => ({ at: { x: port.position.x, y: port.position.y, z: port.position.z + z }, size: runOuterSize(port.size, el.insulation) }));
       if (ports.length === 0) return null;
       let box: Aabb | null = null;
       for (const port of ports) {
@@ -517,8 +552,20 @@ export function elementShape(elements: Elements, el: BimElement, levelElevationB
       if (!box) return null;
       const category = type.definition.category;
       const role: BodyRole = category === "mechanical_equipment" || category === "electrical_equipment" || category === "plumbing_fixture" ? "equipment" : "mep";
-      if (type.definition.model && partGeometryReady()) return { role, box, pieces: () => modeledPartPieces(type, el, z) };
-      return { role, box, pieces: () => partPieces(el, resolved.prims, z, el.mount) };
+      return { role, box, pieces: () => {
+        if (type.definition.model) {
+          const shell = partHollowPrisms(type.definition, el.values);
+          if (shell?.length) {
+            const pieces = placePrisms(shell, el, z);
+            const extras = placedIntakePrimitives(type, el);
+            if (extras.length === 0) hollowBodies.set(pieces, partThroughRings(shell).map(([entry]) => entry.map(prismPlacement(el, z))));
+            else pieces.push(...partPieces(el, extras, z));
+            return pieces;
+          }
+          if (partGeometryReady()) return modeledPartPieces(type, el, z);
+        }
+        return partPieces(el, resolved.prims, z, el.mount);
+      } };
     }
     case "duct_segment": {
       const named = levelElevationByName(el.partition?.level ?? "");
@@ -600,8 +647,8 @@ export function elementShape(elements: Elements, el: BimElement, levelElevationB
           return { role: "structure", ...(named === null ? { layer: el.partition?.level ?? "" } : {}), box: aabbOfPoints(pieces.flatMap((c) => c.points)), pieces: () => pieces };
         }
       }
-      const depth = 400;
-      const halfW = 100;
+      const { widthMm, depthMm: depth } = beamDimensions(elements, el);
+      const halfW = widthMm / 2;
       const vAlign = p?.vertical ?? "top";
       const zShift = vAlign === "bottom" ? depth : vAlign === "center" ? depth / 2 : 0;
       const zTopStart = floor + (p?.startOffsetMm ?? 0) + zShift;
