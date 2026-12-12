@@ -28,7 +28,7 @@
     "wall": 182
   },
   "sha256": "6a5456677f345df6efabe36855495d9cf26a8767e4401339258b8df0e80bbab9",
-  "basis": "ran on Windows, 11 Dec 2026, on 6706f257 (#788), 50466c28, ec5d253e, 4baef127 and da7979ad, byte-identical on each: 28 of the 30 steps build 6,413 elements; the second pass makes 0 edits; against the public export 6,029 elements identical, 185 differ only in the form of an internal reference, 0 in other fields, 205 are listed engine changes (engineChanges: #505's face-aware branch sizing, 27; #537's question askers, 2; #788's type names on retyped elements, 176), 0 not built, 0 unexplained. The export itself is unchanged (candidate 44, built on 43d4e911, where the chain matched it exactly: 6,417 elements, 0 unexplained).",
+  "basis": "ran on Windows, 11 Dec 2026, on 6706f257 (#788), 50466c28, ec5d253e, 4baef127 and da7979ad, and on 12 Dec 2026 on e05053e4 (#955, which fixed #911's supply-air flow on air-hydronic equipment) and main at d6c8f8a9, byte-identical on each: 28 of the 30 steps build 6,413 elements; the second pass makes 0 edits; against the public export 6,029 elements identical, 185 differ only in the form of an internal reference, 0 in other fields, 205 are listed engine changes (engineChanges: #505's face-aware branch sizing, 27; #537's question askers, 2; #788's type names on retyped elements, 176), 0 not built, 0 unexplained. The export itself is unchanged (candidate 44, built on 43d4e911, where the chain matched it exactly: 6,417 elements, 0 unexplained).",
   "leftOutWrites": {
     "note": "Fields that the chain steps left out of the public form write on elements in the public export, by element kind. None today: the two steps left out leave no trace in the export.",
     "byKind": {}

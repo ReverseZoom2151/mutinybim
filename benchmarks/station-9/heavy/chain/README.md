@@ -15,7 +15,7 @@ It writes `chain-model.json` and `chain-steps.json` to the output folder. Exit c
 
 | Check | Proves | Expected | Label |
 |---|---|---|---|
-| elements | The steps build the model | 6,413 | ran (Windows, 11 Dec 2026, `6706f257` to `da7979ad`) |
+| elements | The steps build the model | 6,413 | ran (Windows, 11 Dec 2026, `6706f257` to `da7979ad`, and again on 12 Dec 2026 on main at `d6c8f8a9`) |
 | kinds | The mix, kind by kind | as in `expected.json` | ran |
 | second pass | Each step is idempotent on its own output | 0 edits, 0 refused | ran |
 | matches export | Every element built is in `../../model/` and every exported element is built; each one is identical, or differs only in the form of an internal reference, or only in fields a left-out step writes, or only as a listed engine change says | 6,029 identical, 185 reference form, 0 left-out fields, 205 listed engine changes, 0 not built, 0 unexplained | ran |
@@ -30,7 +30,7 @@ It writes `chain-model.json` and `chain-steps.json` to the output folder. Exit c
 - **#537**, question askers (2 elements): a question a script raises now records who asked it.
 - **#788**, type names on retyped elements (176 elements): `set_element_type` now names the element after its new type, as `create_element` already did: a wall's `wallType`, a beam's `sectionName`, a component's `typeName`. Step 18 retypes 169 walls to their assembly types (W1 to W7, EW1 to EW5A), six grade beams to FW1 and one counter; the export kept the old labels (`Wall`, `GB1 250x750`, `desk 123`). 93 of the 176 also differ in reference form, which is why the reference-form count drops from 278 to 185.
 
-**Reference form.** The export replaced a file name and its fragment together; the steps keep the fragment, and a step that builds a reference at run time keeps whatever it appends. The check compares references with fragments removed, and counts those elements separately (278).
+**Reference form.** The export replaced a file name and its fragment together; the steps keep the fragment, and a step that builds a reference at run time keeps whatever it appends. The check compares references with fragments removed, and counts those elements separately (185).
 
 **Long notes.** A text value holds at most 400 characters, so a step runs a long note on into `station9_note_2` to `_4`. The step splits the scrubbed text; the export scrubbed the split text, so the split point can move. The check compares the joined note.
 
