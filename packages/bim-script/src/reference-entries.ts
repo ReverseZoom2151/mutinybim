@@ -1048,10 +1048,10 @@ export default defineScript({
   },
   {
     name: "PartBuilder.instanceParam",
-    summary: "A value each placed copy carries for itself, with an optional default. Numeric values and angles can set minimum and maximum values. Angles are in degrees and can drive a joint.",
+    summary: "A value each placed copy carries for itself, with an optional default. Numeric values and angles can set minimum and maximum values. Angles are in degrees and can drive a joint. A placed part stores only the values its type declares: to add one (an asset number), declare it here, save the type again (`preserveInstanceParams` keeps placed values), then set it on one part with `ctx.edit({ type: \"set_parameters\", id: part.id, scope: \"instance\", values: { asset_id: \"AHU-7\" } })`.",
     signature: "instanceParam(name: string, spec: { label: string; kind: \"text\" | \"number\" | \"boolean\" | \"choice\" | \"angle\"; default?: string | number | boolean; unit?: string; choices?: readonly string[]; min?: number; max?: number }): PartBuilder",
     example: part(`${BOX}\n    b.instanceParam("panel_name", { label: "Panel name", kind: "text", default: "LP-1" });\n    ctx.parts.define("acme.box.24", b.build());`),
-    topics: ["instance parameter", "per copy", "panel name", "property"],
+    topics: ["instance parameter", "per copy", "panel name", "property", "add instance value", "add a parameter to a placed part", "value the type does not declare", "set_parameters", "asset id"],
   },
   {
     name: "PartBuilder.preserveInstanceParams",

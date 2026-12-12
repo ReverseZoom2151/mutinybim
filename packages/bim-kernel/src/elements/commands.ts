@@ -275,7 +275,12 @@ function packPartValueRefusal(model: ModelState, part: PartInstance, key: string
     if (typeof value !== "string") return "Keynote must be text";
     return value.length <= 24 ? null : "Keynote must be at most 24 characters";
   }
-  if (!PACK_PARAMETER_KEY.test(key)) return `${key} is a parameter of ${elementName(part)}'s type; set it with set_parameters`;
+  if (!PACK_PARAMETER_KEY.test(key)) {
+    const type = model.elements[part.typeId];
+    const declared = type?.kind === "part_type" && (type.definition.instanceParams.some((p) => p.name === key) || type.definition.typeParams.some((p) => p.name === key));
+    if (declared) return `${key} is a parameter of ${elementName(part)}'s type; set it with set_parameters`;
+    return `${elementName(part)}'s type has no parameter ${key}, so the part can't store it. Add ${key} to the type as an instance parameter and save the type again, then set it with set_parameters`;
+  }
   const registry = withPackParameters(builtinRegistry());
   const classes = part.classId !== undefined ? [part.classId] : registry.listClasses().filter((c) => recognizes(c, part, model.elements)).map((c) => c.id);
   const field = classes.map((c) => registry.field(c, key)).find((f) => f !== undefined);
