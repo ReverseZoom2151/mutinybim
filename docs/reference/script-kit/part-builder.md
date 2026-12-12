@@ -689,13 +689,13 @@ export default defineScript({
 
 ## PartBuilder.connectorAt
 
-A connector at an exact point of the part (x to the front, y to the left, z up), facing out of a face: an outlet on a section, a stub on a hood. Accepts explicit network `role` (`"source" | "load" | "passthrough"`), optional `openAsDesigned: true` for ports intentionally open to atmosphere/space, and an exact add-on `endType` ID for duct and pipe connectors (see `bim_script_reference({ topic: "Connector end types" })`).
+A connector at an exact point of the part (x to the front, y to the left, z up), facing out of a face: an outlet on a section, a stub on a hood. Accepts explicit network `role` (`"source" | "load" | "passthrough"`), optional `openAsDesigned: true` for ports intentionally open to atmosphere/space, and an exact add-on `endType` ID for duct and pipe connectors (see `bim_script_reference({ topic: "Connector end types" })`). A coordinate in `at` can name an instance parameter (`{ param: "outlet_offset" }`, declared with `instanceParam(..., { kind: "number", unit: "mm" })`), so each placed copy of one type puts the connector where its own value says.
 
 ```ts
 connectorAt(c: ConnectorAtSpec): PartBuilder
 ```
 
-Topics: connector, connector role, role, source, load, passthrough, openAsDesigned, open_as_designed, endType, end type, pipe connector, duct connector, condensate, drain connection, refrigerant, flare, brazed, exact position
+Topics: connector, connector role, role, source, load, passthrough, openAsDesigned, open_as_designed, endType, end type, pipe connector, duct connector, condensate, drain connection, refrigerant, flare, brazed, exact position, connector position, instance parameter, varies per instance, per placed copy, move connector
 
 <details><summary>Example script</summary>
 
