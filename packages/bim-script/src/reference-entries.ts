@@ -1297,6 +1297,13 @@ export default defineScript({
     topics: ["room", "space", "number", "occupancy", "occupants", "space use"],
   },
   {
+    name: "building.zoneCeilingAssembly",
+    summary: "Reads an exact saved native spaces-zone and compares its rooms' authored hosted ceiling heights at their stored probe points. Pins room, level, host, type and declared material/layer reference owners. Missing and ambiguous sources, partial agreement and known disagreement stay distinct. No floor, finish or assembly equivalence is inferred.",
+    signature: "zoneCeilingAssembly(ctx: ScriptContext, spec: ZoneCeilingAssemblySpec): ZoneCeilingAssemblyReport",
+    example: layout(`    // On a complete saved model with this native member-spaces zone:\n    ctx.report("Zone ceiling evidence", building.zoneCeilingAssembly(ctx, { zoneId: "thermal-east" }));`),
+    topics: ["room", "zone", "ceiling", "assembly", "material references", "authored source"],
+  },
+  {
     name: "building.editSpace",
     summary: "Edits an existing space's `number`, `name`, `level`, `outline`, `use` (catalog id, `PinnedSpaceUse`, or `null` to clear), `occupants` (integer override or `null` to revert to the use's default density), `ceilingHeight`, `slabToSlab`, or `note`.",
     signature: "editSpace(ctx: ScriptContext, spaceId: string, changes: SpaceEditSpec): void",
@@ -2458,6 +2465,13 @@ export default defineScript({
     signature: "setConnectorDisposition(ctx: ScriptContext, partId: string, connectorId: string, disposition: ConnectorDisposition | null): void",
     example: layout(`    const rtuType = parts.starterTypes(ctx, "rooftop")[0];\n    if (!rtuType) throw new Error("No starter rooftop unit");\n    const unit = equipment.place(ctx, { level: "L1", type: rtuType.id, at: { x: units.ft(10), y: units.ft(10) }, mark: "RTU-1" });\n    parts.setConnectorDisposition(ctx, unit.id, "return", { status: "open_as_designed", reason: "plenum return" });`),
     topics: ["connector disposition", "connectorDispositions", "open_as_designed", "future port", "free connector", "unconnected port"],
+  },
+  {
+    name: "building.roomAssemblyProvenance",
+    summary: "Read a native space's plan area, level datum and stated heights, plus elevations and authored material or layer-set references of named floor, ceiling and overhead slab records at one point inside it. Read the source and level IDs, and the type IDs for inherited values. Slabs are section context, not room ownership. Only a ceiling with this space as its stored host and covering the point is measured. Give `floorFinishId` to read a placed floor finish over the point, with its own material source. Each declared `material.layer_set` reference is looked up in the registered `kernel.material_layer_set` catalogue (the sets `rendering.layerSets` lists) and its ordered layers and total thickness come back as `registered`; an ID no loaded pack registers comes back as `not_registered`, never as an empty build-up. For a finish whose ID is a firm library entry no pack registers, supply `finishLayerCatalogue` with a source and the matching entry; it never overrides a registered set. Each read record says if it is native or a copy from a linked model (link, element, version). Absent, unread and detached sources are distinct. No linked geometry, room-wide assembly, offset or sloped slab, and no finish inferred from a slab or ceiling.",
+    signature: "roomAssemblyProvenance(ctx: ScriptContext, spec: RoomAssemblySpec): RoomAssemblyReport",
+    example: layout(`    const lower = building.level(ctx, { name: "Level 1", elevation: units.m(0) });\n    const upper = building.level(ctx, { name: "Upper floor", elevation: units.m(3.3) });\n    const at = (x: number, y: number) => ({ x: units.m(x), y: units.m(y) });\n    const outline = [at(0, 0), at(5, 0), at(5, 4), at(0, 4)];\n    const spaceId = building.space(ctx, { level: lower, name: "Meeting room", number: "101", outline, ceilingHeight: units.m(2.6) });\n    const floorSlabId = building.floor(ctx, { level: lower, points: outline, thickness: units.m(0.18) });\n    const structureSlabId = building.floor(ctx, { level: upper, points: outline, thickness: units.m(0.30) });\n    const ceilingId = building.ceiling(ctx, { level: lower, space: spaceId, outline, height: units.m(2.7), material: "architecture.act_ceiling" });\n    const floorFinishId = ctx.id("finish");\n    ctx.edit({ type: "create_element", elementId: floorFinishId, levelId: lower, kind: "component", category: "floor_finish", label: "Sheet vinyl", values: { "material.id": "architecture.sheet_vinyl", "material.layer_set": "sample:finish-a" }, placement: { kind: "point", position: { x: 2500, y: 2000 } }, size: { widthMm: 5000, depthMm: 4000 } });\n    // The statement is 2.6 m above the level, the ceiling is drawn at 2.7 m, and the slab underside is at 3.0 m.\n    ctx.report("Room assembly at the probe", building.roomAssemblyProvenance(ctx, { spaceId, at: at(2, 2), floorSlabId, ceilingId, structureSlabId, floorFinishId, finishLayerCatalogue: { source: "Example finishes, revision 1", entry: { id: "sample:finish-a", layers: [{ materialId: "architecture.sheet_vinyl", thicknessMm: 3, function: "finish" }] } } }));`),
+    topics: ["room assembly", "ceiling height", "floor slab", "structure above", "room materials", "source provenance", "room finish", "floor finish", "linked copy"],
   },
   {
     name: "checks.clashes",

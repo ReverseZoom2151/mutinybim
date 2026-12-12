@@ -704,6 +704,11 @@ function buildShowcase(modelId: string): ModelState {
     { type: "create_element_type", typeId: "type-ftg-5x5", name: `Pad Footing — 5'-0" × 5'-0" × 18" (4000 PSI)`, forKinds: ["component"], values: { "struct.footing_thickness_mm": Math.round(18 * IN), "material.id": "architecture.concrete_slab" } },
     { type: "create_element_type", typeId: "type-ftg-4x4", name: `Pad Footing — 4'-0" × 4'-0" × 16" (4000 PSI)`, forKinds: ["component"], values: { "struct.footing_thickness_mm": Math.round(16 * IN), "material.id": "architecture.concrete_slab" } },
 
+    // Studio 104 sample finish is a separate authored patch, not the structural slab material.
+    { type: "create_element", elementId: "studio-finish-sample", levelId: "L1", kind: "component", category: "floor_finish",
+      label: "Studio 104 sheet vinyl finish sample", values: { "material.id": "architecture.sheet_vinyl", "material.layer_set": "showcase:studio-vinyl" },
+      placement: { kind: "point", position: pt(44 * FT, 12 * FT) }, size: { widthMm: 1800, depthMm: 1200 } },
+
     // Floor Slabs
     {
       type: "create_element",
