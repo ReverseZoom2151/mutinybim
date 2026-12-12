@@ -215,6 +215,24 @@ export const STRUCTURAL_FIELD_PROVIDER: FieldProvider = {
       },
     },
 
+    {
+      path: "deflection_input_status",
+      label: "Deflection input status",
+      classes: ["struct.beam"],
+      valueType: "text",
+      writer: locked("Computed from the modeled loads. If live load is incomplete, a numeric total uses known loads only."),
+      group: "Loads",
+      deps: READS_FRAME,
+      read: (el, ctx) => {
+        const b = loadPathFor(ctx.elements).beams.get(el.id);
+        if (!b) return "Unavailable";
+        if (b.liveLoadIncomplete) return "Live incomplete";
+        if (b.maxDeflection === undefined)
+          return b.maxLiveDeflection === undefined ? "Unavailable" : "Total unavailable";
+        return b.maxLiveDeflection === undefined ? "Live unavailable" : "Modeled";
+      },
+    },
+
     // Pad footing thickness
     mmLength(
       "thickness",

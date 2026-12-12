@@ -43,6 +43,8 @@ describe("structural load-path elastic deflection integration", () => {
     expect(b2!.maxDeflectionAt).toBeDefined();
     expect(b2!.maxLiveDeflection).toBeDefined();
     expect(b2!.maxLiveDeflectionAt).toBeDefined();
+    expect(b2!.liveLoadIncomplete).toBe(false);
+    expect(readStructuralField(m, "B2", "deflection_input_status")).toBe("Modeled");
 
     // Cross-check directly against simpleBeam() with B2's exact uniform load, RTU-1 point load, and W16x26 Ix
     const sec = sectionById("W16x26")!;
@@ -149,6 +151,7 @@ describe("structural load-path elastic deflection integration", () => {
     expect(to(b2.maxLiveDeflection!, "in")).toBe(0);
     expect(to(b2.maxLiveDeflectionAt!, "ft")).toBe(0);
     expect(readStructuralField(noLive, "B2", "live_deflection_ratio")).toBe("—");
+    expect(readStructuralField(noLive, "B2", "deflection_input_status")).toBe("Modeled");
     expect(result.problems.some((p) => p.includes("has no live load in the Structural pack"))).toBe(false);
   });
 
@@ -162,8 +165,10 @@ describe("structural load-path elastic deflection integration", () => {
     expect(b2.maxLiveDeflection).toBeUndefined();
     expect(b2.maxLiveDeflectionAt).toBeUndefined();
     expect(b2.maxDeflection).toBeDefined();
+    expect(b2.liveLoadIncomplete).toBe(true);
     expect(readStructuralField(unknown, "B2", "max_live_deflection")).toBeNull();
     expect(readStructuralField(unknown, "B2", "live_deflection_ratio")).toBeNull();
+    expect(readStructuralField(unknown, "B2", "deflection_input_status")).toBe("Live incomplete");
     expect(result.problems.some((p) => p.includes("has no live load in the Structural pack"))).toBe(true);
 
     const { ["struct.occupancy"]: _omittedUse, ...withoutUseValues } = deck.values ?? {};
@@ -172,6 +177,7 @@ describe("structural load-path elastic deflection integration", () => {
     const b2Missing = missingResult.beams.find((b) => b.id === "B2")!;
     expect(b2Missing.maxLiveDeflection).toBeUndefined();
     expect(b2Missing.maxLiveDeflectionAt).toBeUndefined();
+    expect(readStructuralField(missingUse, "B2", "deflection_input_status")).toBe("Live incomplete");
     expect(missingResult.problems.some((p) => p.includes("has no use"))).toBe(true);
   });
 
@@ -180,7 +186,8 @@ describe("structural load-path elastic deflection integration", () => {
     const before = baseline.beams.find((b) => b.id === "B2")!;
 
     for (const badE of [Number.MAX_VALUE, 1e-307]) {
-      const overflowing = structuralLoadPath(frameWithBeamValues({ "struct.elastic_modulus": badE }));
+      const poorlyConditioned = frameWithBeamValues({ "struct.elastic_modulus": badE });
+      const overflowing = structuralLoadPath(poorlyConditioned);
       const after = overflowing.beams.find((b) => b.id === "B2")!;
       expect(after).toBeDefined();
       expect(after.startReaction).toEqual(before.startReaction);
@@ -188,6 +195,7 @@ describe("structural load-path elastic deflection integration", () => {
       expect(after.maxMoment).toEqual(before.maxMoment);
       expect(after.maxDeflection).toBeUndefined();
       expect(after.maxLiveDeflection).toBeUndefined();
+      expect(readStructuralField(poorlyConditioned, "B2", "deflection_input_status")).toBe("Unavailable");
       expect(overflowing.columns.find((c) => c.id === "C2A")!.load.total).toEqual(baseline.columns.find((c) => c.id === "C2A")!.load.total);
       expect(overflowing.footings.find((f) => f.id === "F2A")!.load.total).toEqual(baseline.footings.find((f) => f.id === "F2A")!.load.total);
       expect(overflowing.problems.some((p) => p.includes("deflection omitted"))).toBe(true);
