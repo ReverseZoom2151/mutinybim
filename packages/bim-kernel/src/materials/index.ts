@@ -1,19 +1,46 @@
 export {
   MATERIAL_ID_KEY,
+  MATERIAL_EXTERIOR_ID_KEY,
+  MATERIAL_INTERIOR_ID_KEY,
+  MATERIAL_TOP_ID_KEY,
+  MATERIAL_BOTTOM_ID_KEY,
   MATERIAL_PATTERNS,
   MATERIAL_CUT_HATCHES,
   MATERIAL_SURFACE_HATCHES,
   MATERIAL_POINT,
+  MATERIAL_LAYER_SET_POINT,
   materialRowProblems,
+  materialLayerSetRowProblems,
   type MaterialDef,
+  type MaterialTextureMaps,
   type MaterialPattern,
   type MaterialCutHatch,
   type MaterialSurfaceHatch,
 } from "./contract";
 export {
   allMaterials,
+  allMaterialLayerSets,
+  materialLayerSetCatalogue,
+  materialLayerSetOf,
   materialOf,
   parseHexColor,
   materialCutGrey,
   resolveElementMaterial,
+  resolveElementFaceMaterials,
+  type ElementFaceMaterials,
 } from "./registry";
+export {
+  VISUAL_ASSET_CATALOG_KINDS,
+  VISUAL_ASSET_POINT,
+  visualAssetRowProblems,
+  type VisualAssetCatalogKind,
+  type VisualAssetBoundsMm,
+  type VisualAssetDef,
+} from "./visual-asset-contract";
+export {
+  registerFirstPartyVisualAssets,
+  allVisualAssets,
+  visualAssetOf,
+  listVisualAssets,
+  type VisualAssetFilter,
+} from "./visual-asset-registry";
