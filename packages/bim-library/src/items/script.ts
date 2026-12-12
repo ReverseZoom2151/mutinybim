@@ -84,6 +84,12 @@ export const scriptReadsSchema = z
     footprint: z.boolean().optional(),
     /** Linked IFC/architectural reference geometry (`ctx.model.linkedWalls`, `linkedOpenings`, `linkedSpaces`, `linkedElements`, `snapToLinkedWall`). */
     linked: z.boolean().optional(),
+    /**
+     * Draft from the shared view only: the host leaves every private note out
+     * of what the script reads, as an outside reader would see the model, even
+     * when the person running it may read them.
+     */
+    sharedOnly: z.boolean().optional(),
   })
   .strict();
 export type ScriptReads = z.infer<typeof scriptReadsSchema>;
