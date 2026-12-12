@@ -12,11 +12,12 @@ import { approvalPlanEvidence } from "./approval-plan";
 import { Alert, Badge, Button, buttonVariants, Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle, cn, Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle, Field, FieldHint, Input, Label, NativeSelect, Separator, Textarea } from "@permitzip/bim-ui";
 import type { OAuthProviderConfig, QuoteConfig, WebConfig } from "./config";
 import { approvalTitle, type PendingApproval } from "./assistant-approvals";
-import type { ActiveSessionRow, AgentKeyRow, AssistantGrantRow, LinkedModelRow, ModelAccess, ModelCreation, ModelRow, SharedModelRow, ShareRow, UserRow } from "./db";
+import type { AccessAudit, AccessReason } from "./access-audit";
+import type { ActiveSessionRow, AgentKeyRow, AssistantGrantRow, LinkedModelRow, ModelAccess, ModelCreation, ModelRow, SharedModelRow, ShareRole, ShareRow, UserRow } from "./db";
 import type { LinkedProvider, LinkedView } from "./linked-hosts";
 import { DEFAULT_STARTER, HOST_STARTER_ADDONS, previewsOfStarters, type ModelSummary, type PrivateCopySharing, type StarterPreview } from "./models";
 import { fileGroups, fileKindHint, fileKindLabel, formatBytes, type ModelFile, type ModelFileDetail } from "./model-files";
-import { INVITATION_DAYS, type Invitation, type InvitationCard } from "./model-invitations";
+import { INVITATION_DAYS, type AnsweredInvitation, type Invitation, type InvitationCard } from "./model-invitations";
 import type { Transfer } from "./model-transfers";
 import type { PublishableNote } from "./note-publication";
 import { formatWhen, page, waitingApprovalsOf, type Flash, type FrameUser } from "./ui";
@@ -1100,6 +1101,70 @@ export interface ShareOptions {
   readonly mail?: boolean;
   /** A link to copy, shown once right after an invitation is saved with mail off. */
   readonly link?: { readonly email: string; readonly url: string };
+  /** Who can open the model and why, from the grant and invitation records. */
+  readonly audit?: AccessAudit;
+}
+
+const ANSWER_WORDS: Readonly<Record<AnsweredInvitation["state"], string>> = { accepted: "Accepted", declined: "Declined", cancelled: "Cancelled or replaced" };
+
+function roleWords(role: ShareRole): string {
+  return role === "edit" ? "Can edit" : "View only";
+}
+
+function accessReasonLine(reason: AccessReason): { readonly who: ReactNode; readonly why: string; readonly badge: string } {
+  switch (reason.kind) {
+    case "owner":
+      return { who: <><strong>{reason.name}</strong> <span className="text-(--mutiny-muted)">({reason.email})</span></>, why: "Owns this model.", badge: "Owner" };
+    case "share":
+      return { who: <><strong>{reason.name}</strong> <span className="text-(--mutiny-muted)">({reason.email})</span></>,
+        why: `Personal share since ${formatWhen(reason.since)}.${reason.latestAcceptedAt ? ` Last recorded acceptance of your invitation ${formatWhen(reason.latestAcceptedAt)}.` : ""}`,
+        badge: roleWords(reason.role) };
+    case "team":
+      return { who: <strong>A team</strong>,
+        why: `Team access since ${formatWhen(reason.since)}. Everyone on that team can open the model; its name and members aren't shown here.`, badge: roleWords(reason.role) };
+  }
+}
+
+/** The owner's read-only view of every current way into the model, and recent invitation answers. */
+function AccessAuditCard({ audit }: { readonly audit: AccessAudit }) {
+  return (
+    <Card data-testid="access-audit">
+      <CardHeader>
+        <CardTitle>Who can open this model, and why</CardTitle>
+        <CardDescription>
+          Read from the current shares and invitations. {audit.files > 0
+            ? `Everyone listed can also download the ${audit.files === 1 ? "stored file" : `${audit.files} stored files`} on the model's Files page.`
+            : "The model has no stored files yet."}
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-4">
+        <ul className="flex flex-col gap-2" data-testid="access-reasons">
+          {audit.reasons.map((reason, i) => {
+            const line = accessReasonLine(reason);
+            return (
+              <li key={i} className="flex flex-wrap items-center gap-3 rounded-(--mutiny-radius) border border-(--mutiny-border) bg-(--mutiny-field) px-3 py-2">
+                <span className="min-w-0 flex-1">{line.who} <span className="block text-sm text-(--mutiny-muted)">{line.why}</span></span>
+                <Badge variant={reason.kind === "owner" ? "outline" : "secondary"}>{line.badge}</Badge>
+              </li>
+            );
+          })}
+        </ul>
+        <Separator />
+        <div className="flex flex-col gap-2">
+          <h3 className="text-sm font-semibold">Invitation history</h3>
+          {audit.history.length > 0 ? <ul className="flex flex-col gap-1" data-testid="access-history">
+            {audit.history.map((invite) => (
+              <li key={invite.id} className="flex flex-wrap items-center gap-2 text-sm">
+                <span className="min-w-0 flex-1"><strong>{invite.email}</strong> <span className="text-(--mutiny-muted)">invited {formatWhen(invite.created_at)} · {roleWords(invite.role)}</span></span>
+                <span className="text-(--mutiny-muted)">{ANSWER_WORDS[invite.state]} {formatWhen(invite.answered_at)}</span>
+              </li>
+            ))}
+          </ul> : <p className="text-sm text-(--mutiny-muted)">No invitation has been answered or cancelled yet.</p>}
+          <p className="text-sm text-(--mutiny-muted)">Removed shares and role changes aren't recorded, so they don't appear here.</p>
+        </div>
+      </CardContent>
+    </Card>
+  );
 }
 
 export function sharePage(config: WebConfig, user: UserRow, model: ModelRow, shares: readonly ShareRow[], options: ShareOptions = {}): string {
@@ -1192,6 +1257,7 @@ export function sharePage(config: WebConfig, user: UserRow, model: ModelRow, sha
           </ul> : <p className="text-(--mutiny-muted)">No invitations waiting.</p>}
         </CardContent>
       </Card>
+      {options.audit ? <AccessAuditCard audit={options.audit} /> : null}
       <Card>
         <CardHeader>
           <CardTitle>Invite someone</CardTitle>

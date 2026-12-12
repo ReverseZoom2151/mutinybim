@@ -77,6 +77,12 @@ export interface ShareRow {
   readonly created_at: string;
 }
 
+/** A team's grant on a model, as the model's owner may see it: the role and when, never the team's name or roster. */
+export interface TeamGrant {
+  readonly role: ShareRole;
+  readonly created_at: string;
+}
+
 export interface SessionInfo {
   readonly id: string;
   readonly user: UserRow;
@@ -492,6 +498,8 @@ export interface WebStore {
   sharedWith(userId: string): Promise<readonly SharedModelRow[]>;
   /** Personal grants only. A model handover offer binds to one of these grants. */
   sharesOf(modelId: string): Promise<readonly ShareRow[]>;
+  /** Teams' grants on a model, oldest first: role and date only, for the owner's access card. */
+  teamGrantsOf(modelId: string): Promise<readonly TeamGrant[]>;
   changeShareRole(modelId: string, userId: string, ownerId: string, grantId: string, role: ShareRole): Promise<boolean>;
   share(input: { modelId: string; userId: string; role: ShareRole; invitedBy: string }): Promise<boolean>;
   unshare(modelId: string, userId: string, ownerId: string): Promise<boolean>;
@@ -1131,6 +1139,10 @@ export function openDb(file: string): WebStore {
         .prepare("SELECT s.grant_id, s.user_id, u.email, u.display_name, s.role, s.created_at FROM model_shares s JOIN users u ON u.id = s.user_id WHERE s.model_id = ? ORDER BY s.created_at")
         .all(modelId)
         .flatMap((r) => (isRecord(r) ? [{ grant_id: str(r, "grant_id"), user_id: str(r, "user_id"), email: str(r, "email"), display_name: str(r, "display_name"), role: shareRole(r.role), created_at: str(r, "created_at") }] : []));
+    },
+    async teamGrantsOf(modelId) {
+      return db.prepare("SELECT role, created_at FROM team_shares WHERE model_id = ? ORDER BY created_at, team_id").all(modelId)
+        .flatMap((r) => (isRecord(r) ? [{ role: shareRole(r.role), created_at: str(r, "created_at") }] : []));
     },
     async changeShareRole(modelId, userId, ownerId, grantId, role) {
       return db.prepare(`UPDATE model_shares SET role = ? WHERE model_id = ? AND user_id = ? AND grant_id = ?
