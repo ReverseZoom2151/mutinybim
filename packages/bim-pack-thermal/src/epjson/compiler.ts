@@ -37,6 +37,16 @@ import {
   type ResolvedSpaceInternalLoads,
 } from "../internal-loads";
 import {
+  countEpJsonScheduleEvidence,
+  epJsonScheduleWarnings,
+  traceEpJsonZoneSchedules,
+  traceHvacOperatingSchedules,
+  type EpJsonScheduleEvidence,
+  type ZoneScheduleInputs,
+} from "./schedule-evidence";
+
+export type { EpJsonScheduleEvidence, EpJsonSchedulePurpose } from "./schedule-evidence";
+import {
   DEFAULT_CEILING_R_SI,
   DEFAULT_EXTERIOR_WALL_R_SI,
   DEFAULT_GROUND_FLOOR_R_SI,
@@ -170,6 +180,8 @@ export interface EpJsonCompileResult {
   readonly designConditions: readonly SiteDesignCondition[];
   readonly watchedElementIds: readonly ElementId[];
   readonly warnings: readonly string[];
+  /** Per-space source, exact owner field, and exported schedule value or intentional omission (setpoints, gains and, with detailed HVAC, equipment operating schedules). */
+  readonly scheduleEvidence: readonly EpJsonScheduleEvidence[];
   readonly counts: EpJsonCompileCounts;
   /** Exact EnergyPlus `Construction` name emitted for each analytical surface id. */
   readonly surfaceConstructionNames: ReadonlyMap<string, string>;
@@ -696,6 +708,7 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
   const equipConnObj: Record<string, Record<string, unknown>> = {};
   const hvacZoneInputs: HvacTopologyZoneInput[] = [];
   const thermostatObj: Record<string, Record<string, unknown>> = {};
+  const scheduleInputs: ZoneScheduleInputs[] = [];
   const extraSchedulesObj: Record<string, Record<string, unknown>> = {};
   const dualSetpointObj: Record<string, Record<string, unknown>> = {
     DualSetpoint_Default: {
@@ -905,6 +918,7 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
         };
       }
 
+      scheduleInputs.push({ spaceId: sp.spaceId, zoneName, dualSetpointName: dualSpName, loads });
       thermostatObj[`Thermostat_${zoneName}`] = {
         zone_or_zonelist_name: zoneName,
         control_type_schedule_name: "ThermostatControlType",
@@ -1304,6 +1318,11 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
     jsonText = `${JSON.stringify(epJson, null, 2)}\n`;
     digest = payloadDigest(utf8Bytes(jsonText));
   }
+  const scheduleEvidence = [
+    ...traceEpJsonZoneSchedules(epJson, scheduleInputs, opts),
+    ...(hvacCompiled ? traceHvacOperatingSchedules(epJson, hvacCompiled.summary, model) : []),
+  ];
+  warnings.push(...epJsonScheduleWarnings(scheduleEvidence));
   const watchedElementIds = collectWatchedElementIds(
     model,
     sortedSpaces,
@@ -1330,6 +1349,7 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
     designConditions,
     watchedElementIds,
     warnings,
+    scheduleEvidence,
     counts,
     surfaceConstructionNames,
     surfaceThermalAssemblies,
@@ -1422,6 +1442,7 @@ export const THERMAL_EPJSON_EXPORT_TARGET: ExportTargetDef = {
         shadings: compiled.counts.shadings,
         designDays: compiled.counts.designDays,
         constructions: compiled.counts.constructions,
+        ...countEpJsonScheduleEvidence(compiled.scheduleEvidence),
       },
     };
   },
