@@ -1,4 +1,4 @@
-import { runOuterSize, wallBaseAtMm, elementsOfKind, fineLengthText, hostVoidsOf, lengthText, sizeHeight, sizeWidth, unitSystemOf, type BimElement, type ModelState } from "@permitzip/bim-kernel";
+import { runOuterSize, wallBaseAtMm, elementsOfKind, fineLengthText, hostVoidsOf, lengthText, partFootprint, sizeHeight, sizeWidth, unitSystemOf, type BimElement, type ModelState } from "@permitzip/bim-kernel";
 import { growAabb, measurePair, sharedCentre, type Convex, type P3, type PairMeasure } from "../../geometry/convex";
 import { footprintArea, sharedFootprintArea, type Footprint } from "../../geometry/footprint-overlap";
 import { intersectsSlabVoid, measureSlabPair } from "../../geometry/slab-overlap";
@@ -287,9 +287,11 @@ function duplicateGroup(ctx: RuleContext, el: BimElement | undefined): string | 
   return type?.kind === "part_type" ? `part:${type.definition.category}` : null;
 }
 
-/** A slab's drawn outline and openings; a part's plan box. */
-function footprintOf(el: BimElement, box: BodyRecord["box"]): Footprint {
+/** A slab's drawn outline and openings; a part's footprint turned with it, so a part turned 45° doesn't claim its whole plan box. */
+function footprintOf(ctx: RuleContext, el: BimElement, box: BodyRecord["box"]): Footprint {
   if (el.kind === "slab") return { outline: el.outline, holes: el.placement?.kind === "area" ? (el.placement.holes ?? []).filter((h) => h.length >= 3) : [] };
+  const type = el.kind === "part" ? ctx.model.elements[el.typeId] : undefined;
+  if (el.kind === "part" && type?.kind === "part_type") return { outline: partFootprint(type, el) };
   return { outline: [{ x: box.min.x, y: box.min.y }, { x: box.max.x, y: box.min.y }, { x: box.max.x, y: box.max.y }, { x: box.min.x, y: box.max.y }] };
 }
 
@@ -297,7 +299,7 @@ function duplicateFootprints(ctx: RuleContext, el: BimElement): void {
   const group = duplicateGroup(ctx, el);
   const body = ctx.body(el.id);
   if (group === null || !body) return;
-  const mine = footprintOf(el, body.box);
+  const mine = footprintOf(ctx, el, body.box);
   const myArea = footprintArea(mine);
   if (myArea <= 0) return;
   for (const other of ctx.bodiesNear(body.box)) {
@@ -306,7 +308,7 @@ function duplicateFootprints(ctx: RuleContext, el: BimElement): void {
     if (!them || duplicateGroup(ctx, them) !== group) continue;
     // Stacked, not coincident: a pad on a floor slab, a unit on another's top.
     if (Math.min(body.box.max.z, other.box.max.z) - Math.max(body.box.min.z, other.box.min.z) <= 0) continue;
-    const theirs = footprintOf(them, other.box);
+    const theirs = footprintOf(ctx, them, other.box);
     const smaller = Math.min(myArea, footprintArea(theirs));
     if (smaller <= 0) continue;
     const share = sharedFootprintArea(mine, theirs) / smaller;
