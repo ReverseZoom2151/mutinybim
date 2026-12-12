@@ -261,7 +261,7 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   },
   {
     name: "refusal-repair-hints",
-    title: "Read a repair hint without retrying an edit",
+    title: "Refusal repair hints",
     fixture: "showcase",
     builds: "Probes a known occupied level ID on the synthetic Showcase and reports one scoped repair hint without saving edits.",
     topics: ["refusal", "repair hint", "saved revision", "reads", "Showcase"],

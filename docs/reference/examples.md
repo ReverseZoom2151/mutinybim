@@ -3796,7 +3796,7 @@ export default defineScript({
 });
 ```
 
-## Read a repair hint without retrying an edit
+## Refusal repair hints
 
 Probes a known occupied level ID on the synthetic Showcase and reports one scoped repair hint without saving edits.
 
