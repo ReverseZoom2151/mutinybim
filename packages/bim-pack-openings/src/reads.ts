@@ -193,7 +193,7 @@ export const OPENINGS_READS: readonly PackReadDef[] = [
   {
     // 0.10.0 (#358): the closure's rating label and schedule cells, the same for a hinged or a rolling door.
     id: "openings.closure_label",
-    label: "Openings: a door's rating label and door-schedule cells, whatever way it opens",
+    label: "Openings: door operation, rating label and schedule cells for a hinged, sliding or rolling door",
     run(model, input) {
       const p = parsed(CHECK_DOOR_INPUT, input, "openings.closure_label");
       if (isRefusal(p)) return p;

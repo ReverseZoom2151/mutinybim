@@ -195,6 +195,14 @@ export default defineScript({
     expect(body.status).toBe("reported");
   }, 120_000);
 
+  it.each(["door operation", "rolling door", "closure label"])("finds the closure read for %s only with Openings enabled", async (search) => {
+    const query = { search, target_add_ons: ["openings"] };
+    const { hits } = await reference(query);
+    if (!Array.isArray(hits)) throw new Error("Expected reference search results");
+    expect(hits.slice(0, 3)).toContainEqual(expect.objectContaining({ name: "openings.closure_label" }));
+    expect((await reference({ search })).hits).not.toContainEqual(expect.objectContaining({ name: "openings.closure_label" }));
+  });
+
   it("the reference's access-gaps and closure-label examples run on a pinned Showcase, read only", async () => {
     const gaps = OPT_IN_EXAMPLE_SOURCES["openings-access-gaps"] ?? "";
     expect(await reference({ target_add_ons: ["openings"], topic: "openings.access_gaps" })).toMatchObject({ example: gaps });
