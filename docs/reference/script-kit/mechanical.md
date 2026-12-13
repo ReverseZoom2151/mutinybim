@@ -13,6 +13,8 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`mechanical.placeAccessory`](#mechanicalplaceaccessory): Inserts an inline mechanical accessory part (`typeId`, e.g. inline fan, VAV box, silencer) on a straight duct/pipe run via `insertPartOnRun`, or a hosted pipe accessory (`family`) via `place_run_accessory`.
 - [`mechanical.connectDiffusers`](#mechanicalconnectdiffusers): Connects supply diffusers and return/exhaust grilles into a duct trunk (`connect_into`), optionally setting per-terminal design `cfm` before connecting so airflow propagates upstream.
 - [`mechanical.psychrometrics`](#mechanicalpsychrometrics): Evaluates ASHRAE Fundamentals Ch. 1 moist-air properties and HVAC processes (`state`, `siteCondition`, `mix`, `coil`, `erv`) using the model's site barometric pressure by default, including cold-climate ice branch (`-100 °C` to `200 °C`) and multi-design-day DOAS/RTU lookups.
+- [`mechanical.borefield`](#mechanicalborefield): Places a borefield (ground heat exchanger): `count` vertical bores (`builtin:ground-bore-u@1`, single U-bend) in a row at `spacing`, or rows of `perRow`, each drawn down to `depth` so `checks.clashes` finds a bore that hits a pile or footing.
+- [`mechanical.groundLoopHeadLoss`](#mechanicalgroundloopheadloss): Head loss of a glycol or water ground loop (`mech.ground_loop_head_loss`): bores in parallel, each a U-bend circuit twice the bore depth, plus the header.
 - [`mechanical.ventilationMultiZone`](#mechanicalventilationmultizone): Computes ASHRAE 62.1-2019 §6.2.5 / Normative Appendix A (and IMC) multi-zone system ventilation efficiency `Ev`, critical zone, and required outdoor air intake `Vot = Vou / Ev` for a model unit or explicit zones, surfacing serving-unit capacity checks and schedule conflicts.
 - [`mechanical.designDayLoads`](#mechanicaldesigndayloads): Computes ASHRAE design-day cooling (sensible, latent, total Btu/h & tons), heating (Btu/h), and supply airflow (CFM) per space from #304 3D space boundaries and site design days; pass `{ apply: true }` to persist calculated `load_point` records (`basis: "calc"`) onto each space.
 - [`mechanical.envelopeSchedule`](#mechanicalenvelopeschedule): Extracts the EnergyPlus 26.1-synced ASHRAE 90.1 / 183 building envelope schedule (`assemblies` with U-factor, R-eff, SHGC, `thermalMassMode`, `heatCapacityJPerM2K`, EnergyPlus construction names, `byOrientation` and per-surface `surfaces` separating `planNorthLabel` from `trueAzimuthDeg` / `trueCardinal`, Climate Zone prescriptive checks) and per-space HVAC load assumptions (LPD, EPD, occupancy, infiltration ACH, OA, setpoints, compiled epJSON digest).
@@ -207,6 +209,60 @@ export default defineScript({
   run(ctx) {
     const peakOa = mechanical.psychrometrics(ctx, { op: "state", dryBulb: units.of("temperature", 95, "degF"), wetBulb: units.of("temperature", 76, "degF") });
     ctx.report("Peak OA", peakOa.values);
+  },
+});
+```
+
+</details>
+
+## mechanical.borefield
+
+Places a borefield (ground heat exchanger): `count` vertical bores (`builtin:ground-bore-u@1`, single U-bend) in a row at `spacing`, or rows of `perRow`, each drawn down to `depth` so `checks.clashes` finds a bore that hits a pile or footing. Worked example: `ground-loop-borefield`.
+
+```ts
+borefield(ctx: ScriptContext, spec: BorefieldSpec): BorefieldResult
+```
+
+Topics: mechanical, geothermal, ground loop, borefield, bore, ground source heat pump, clash, pile
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "route",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const field = mechanical.borefield(ctx, { level: "L1", name: "GF-1", at: { x: units.m(0), y: units.m(0) }, count: 2, depth: units.m(120), spacing: units.m(6), top: units.m(-1) });
+    ctx.report("Bores", field.bores.map((b) => b.id));
+  },
+});
+```
+
+</details>
+
+## mechanical.groundLoopHeadLoss
+
+Head loss of a glycol or water ground loop (`mech.ground_loop_head_loss`): bores in parallel, each a U-bend circuit twice the bore depth, plus the header. Density, viscosity and roughness are the values you give, each with its `source`; `check` is `within`, `over`, or `not checked` without an allowable head.
+
+```ts
+groundLoopHeadLoss(ctx: ScriptContext, spec: GroundLoopHeadLossSpec): GroundLoopHeadLossResult
+```
+
+Topics: mechanical, geothermal, ground loop, glycol, head loss, pressure drop, darcy, pump head, borefield
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "route",
+  reads: { levels: true, calc: ["mech.ground_loop_head_loss"] },
+  parameters: {},
+  run(ctx) {
+    const loop = mechanical.groundLoopHeadLoss(ctx, { fluid: { glycol: "propylene_glycol", concentrationPct: 30, temperature: units.of("temperature", 30, "degF"), densityKgM3: 1035, viscosityMPaS: 6, source: "fluid maker's data sheet" }, flowGpm: 16, bores: 2, depth: units.m(120), uBendId: units.in(1.25), roughnessMm: 0.0015, allowableHeadFt: 40 });
+    ctx.report("Loop head", { ft: loop.totalHeadFt, check: loop.check });
   },
 });
 ```

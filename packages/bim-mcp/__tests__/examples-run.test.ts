@@ -380,6 +380,23 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
     expect(label).toMatch(/^RTU-1 \(4000 CFM\) with \d+x12 supply and return ducts at \d+ fpm$/);
   }, 120_000);
 
+  it("ground-loop-borefield: two bores at their depth and spacing, a pile clash on the second, and a glycol head loss checked, not assumed", async () => {
+    const { model: m, report } = await run("ground-loop-borefield");
+    const bores = ofKind(m, "part").filter((p) => field<string>(p, "typeId") === "builtin:ground-bore-u@1");
+    expect(bores.map((b) => field<string>(b, "mark")).sort()).toEqual(["GF-1.1", "GF-1.2"]);
+    const xs = bores.map((b) => field<{ x: number }>(b, "position")?.x ?? NaN).sort((a, b) => a - b);
+    expect(xs[1]! - xs[0]!).toBeCloseTo(6000, 3);
+    for (const b of bores) expect(field<Record<string, unknown>>(b, "values")?.["bore_depth"]).toBe(120_000);
+    const value = (report ?? []).find((r) => r.label === "Borefield")?.value as { bores: string[]; pileClashes: string[][]; headLossFt: number; headCheck: string; regime: string };
+    // The pile 150 mm off the second bore hits it; the first bore is clear.
+    expect(value.pileClashes).toHaveLength(1);
+    expect(value.pileClashes[0]).toContain(value.bores[1]);
+    expect(value.pileClashes[0]).not.toContain(value.bores[0]);
+    expect(value.headLossFt).toBeCloseTo(22.01, 1);
+    expect(value.headCheck).toBe("within");
+    expect(value.regime).toBe("transitional");
+  }, 120_000);
+
   it("plumbing-riser: fixtures on two floors, a code-sized stack and sloped building drain, connected and tagged", async () => {
     const { model: m, label } = await run("plumbing-riser");
     expect(ofKind(m, "part").filter((p) => /plumbing-(wc|lavatory)/.test(String(field<string>(p, "typeId"))))).toHaveLength(8);

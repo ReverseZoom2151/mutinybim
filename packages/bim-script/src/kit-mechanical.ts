@@ -27,9 +27,9 @@ import {
   type SystemKind,
   type UnitSystem,
 } from "@permitzip/bim-kernel";
-import { measureIn, type Measure } from "@permitzip/bim-units";
+import { measure, measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
-import type { PlacedPart } from "./kit-building";
+import { equipment, type PlacedPart, type PlanPoint } from "./kit-building";
 import { levelOf } from "./levels";
 import { onWorking, sliceOf } from "./working";
 
@@ -658,6 +658,82 @@ export interface CreateMechanicalSchematicViewResult {
   readonly viewId: string;
   readonly name: string;
   readonly kind: MechanicalSchematicViewKind;
+}
+
+/** One borefield (ground heat exchanger): its bores in a row, or rows. */
+export interface BorefieldSpec {
+  readonly level: string;
+  /** The first bore's plan point; the rest follow at `spacing` along `angleDeg`. */
+  readonly at: PlanPoint;
+  /** How many bores (1 to 400). */
+  readonly count: number;
+  /** Depth of each bore below its top. */
+  readonly depth: Measure;
+  /** Centre to centre between neighbouring bores, along a row and between rows. */
+  readonly spacing: Measure;
+  /** Bores per row (default: all in one row). */
+  readonly perRow?: number;
+  /** Plan direction of a row, degrees from +x (default 0). Rows step off to its left. */
+  readonly angleDeg?: number;
+  /** Top of the bores above the level (negative: below it, where the header runs). */
+  readonly top?: Measure;
+  /** Field name stamped on every bore's `borefield` value and used for marks (`GF-1` gives `GF-1.1`, `GF-1.2`). */
+  readonly name?: string;
+  /** Bore part type (default the starter `builtin:ground-bore-u@1`). */
+  readonly type?: string;
+  readonly idPrefix?: string;
+}
+
+export interface BorefieldResult {
+  readonly name: string;
+  readonly type: string;
+  readonly bores: readonly PlacedPart[];
+  readonly depthMm: number;
+  readonly spacingMm: number;
+}
+
+/** A glycol (or water) loop fluid: every property is given with its source; nothing is assumed. */
+export interface GroundLoopFluid {
+  readonly glycol: "propylene_glycol" | "ethylene_glycol" | "water";
+  /** Glycol by volume, %; 0 for water alone. */
+  readonly concentrationPct: number;
+  /** The temperature the properties were read at (may be below 0 °F). */
+  readonly temperature: Measure;
+  /** Density at that temperature, kg/m³. */
+  readonly densityKgM3: number;
+  /** Dynamic viscosity at that temperature, mPa·s (cP). */
+  readonly viscosityMPaS: number;
+  /** Where the values came from: a fluid data sheet, a handbook table and edition, or "set by <who>". */
+  readonly source: string;
+}
+
+export interface GroundLoopHeadLossSpec {
+  readonly fluid: GroundLoopFluid;
+  /** Total loop flow, gpm. */
+  readonly flowGpm: number;
+  /** Bores in parallel (a `BorefieldResult` counts its own). */
+  readonly bores: number | BorefieldResult;
+  /** Bore depth (taken from the `BorefieldResult` when `bores` is one). */
+  readonly depth?: Measure;
+  /** Inside diameter of the U-bend pipe. */
+  readonly uBendId: Measure;
+  /** Pipe absolute roughness, mm, from the pipe maker or a handbook. */
+  readonly roughnessMm: number;
+  /** Extra developed length in each bore circuit (runout, fittings as equivalent length). */
+  readonly circuitExtra?: Measure;
+  /** Supply plus return header length carrying the whole flow, with its inside diameter. */
+  readonly header?: { readonly length: Measure; readonly id: Measure };
+  /** The most head the loop may lose (ft of fluid, from the pump selection). Absent: reported, not checked. */
+  readonly allowableHeadFt?: number;
+}
+
+export interface GroundLoopHeadLossResult {
+  readonly ok: boolean;
+  /** `within`, `over`, or `not checked` (no allowable head given). Never a pass by default. */
+  readonly check: "within" | "over" | "not checked" | null;
+  readonly totalHeadFt: number | null;
+  readonly values: Readonly<Record<string, string | number | boolean | null>>;
+  readonly issues: readonly { readonly severity: string; readonly message: string }[];
 }
 
 export const mechanical = {
@@ -1876,6 +1952,93 @@ export const mechanical = {
       viewId,
       name,
       kind: spec.kind,
+    };
+  },
+  /**
+   * Places a borefield: `count` vertical bores (`builtin:ground-bore-u@1`, a
+   * single U-bend drawn as a cylinder down to `depth`) in a row at `spacing`,
+   * or in rows of `perRow`. Each bore is a part, so `checks.clashes` finds a
+   * bore that hits a pile, footing or tank. Returns the placed bores.
+   */
+  borefield(ctx: ScriptContext, spec: BorefieldSpec): BorefieldResult {
+    if (!Number.isInteger(spec.count) || spec.count < 1 || spec.count > 400) throw new ScriptRunError(`mechanical.borefield: count is a whole number from 1 to 400 (got ${spec.count}).`);
+    const perRow = spec.perRow ?? spec.count;
+    if (!Number.isInteger(perRow) || perRow < 1) throw new ScriptRunError(`mechanical.borefield: perRow is a whole number of at least 1 (got ${perRow}).`);
+    const depthMm = lengthMm(spec.depth, "Bore depth");
+    const spacingMm = lengthMm(spec.spacing, "Bore spacing");
+    if (depthMm <= 0) throw new ScriptRunError("mechanical.borefield: depth must be greater than zero.");
+    if (spacingMm <= 0 && spec.count > 1) throw new ScriptRunError("mechanical.borefield: spacing must be greater than zero.");
+    const x0 = lengthMm(spec.at.x, "Borefield x");
+    const y0 = lengthMm(spec.at.y, "Borefield y");
+    const a = ((spec.angleDeg ?? 0) * Math.PI) / 180;
+    const along = { x: Math.cos(a), y: Math.sin(a) };
+    const across = { x: -along.y, y: along.x };
+    const name = spec.name?.trim() || "Borefield";
+    const type = spec.type ?? "builtin:ground-bore-u@1";
+    const prefix = spec.idPrefix ?? ctx.id("bore");
+    const bores: PlacedPart[] = [];
+    for (let i = 0; i < spec.count; i++) {
+      const col = i % perRow;
+      const row = Math.floor(i / perRow);
+      const x = Math.round((x0 + spacingMm * (col * along.x + row * across.x)) * 1000) / 1000;
+      const y = Math.round((y0 + spacingMm * (col * along.y + row * across.y)) * 1000) / 1000;
+      bores.push(
+        equipment.place(ctx, {
+          level: spec.level,
+          type,
+          at: { x: measure("length", x, "mm"), y: measure("length", y, "mm") },
+          ...(spec.top ? { height: spec.top } : {}),
+          mark: `${name}.${i + 1}`.slice(0, MARK_MAX_LENGTH),
+          values: { bore_depth: depthMm, borefield: name },
+          id: `${prefix}-${i + 1}`,
+        }),
+      );
+    }
+    return { name, type, bores, depthMm, spacingMm };
+  },
+
+  /**
+   * Head loss of a borefield's glycol (or water) loop with the
+   * `mech.ground_loop_head_loss` calc: bores in parallel, each a U-bend
+   * circuit twice the bore depth, plus the header. Density, viscosity and
+   * roughness are the values given, each with its source. The result says
+   * `within`, `over`, or `not checked` when no allowable head is given.
+   */
+  groundLoopHeadLoss(ctx: ScriptContext, spec: GroundLoopHeadLossSpec): GroundLoopHeadLossResult {
+    const field = typeof spec.bores === "number" ? null : spec.bores;
+    const bores = field ? field.bores.length : (spec.bores as number);
+    const depthFt = spec.depth ? lengthMm(spec.depth, "Bore depth") / 304.8 : field ? field.depthMm / 304.8 : null;
+    if (depthFt === null) throw new ScriptRunError("mechanical.groundLoopHeadLoss needs `depth` when `bores` is a number.");
+    const inches = (m: Measure, what: string) => lengthMm(m, what) / MM_PER_IN;
+    const tempF = (() => {
+      const t = spec.fluid.temperature;
+      if (t.kind !== "temperature") throw new ScriptRunError(`Fluid temperature must be a temperature measure, got ${t.kind}.`);
+      return measureIn(t, "degF");
+    })();
+    const res = ctx.calc({
+      calc: "mech.ground_loop_head_loss",
+      inputs: {
+        fluid: { glycol: spec.fluid.glycol, concentration_pct: spec.fluid.concentrationPct, fluid_temp_f: Math.round(tempF * 1000) / 1000, density_kg_m3: spec.fluid.densityKgM3, viscosity_mpa_s: spec.fluid.viscosityMPaS, source: spec.fluid.source },
+        flow_gpm: spec.flowGpm,
+        bores,
+        bore_depth_ft: Math.round(depthFt * 10000) / 10000,
+        u_bend_id_in: Math.round(inches(spec.uBendId, "U-bend inside diameter") * 10000) / 10000,
+        roughness_mm: spec.roughnessMm,
+        ...(spec.circuitExtra ? { circuit_extra_ft: Math.round((lengthMm(spec.circuitExtra, "Circuit extra length") / 304.8) * 10000) / 10000 } : {}),
+        ...(spec.header ? { header_length_ft: Math.round((lengthMm(spec.header.length, "Header length") / 304.8) * 10000) / 10000, header_id_in: Math.round(inches(spec.header.id, "Header inside diameter") * 10000) / 10000 } : {}),
+        ...(spec.allowableHeadFt !== undefined ? { allowable_head_ft: spec.allowableHeadFt } : {}),
+      },
+    });
+    if (!res.ok) return { ok: false, check: null, totalHeadFt: null, values: {}, issues: [{ severity: "error", message: res.reason }] };
+    const values: Record<string, string | number | boolean | null> = {};
+    for (const v of res.run.values) values[v.key] = v.value;
+    const check = values["head_check"];
+    return {
+      ok: true,
+      check: check === "within" || check === "over" || check === "not checked" ? check : null,
+      totalHeadFt: typeof values["total_head_ft"] === "number" ? values["total_head_ft"] : null,
+      values,
+      issues: res.run.issues.map((i) => ({ severity: i.severity, message: i.message })),
     };
   },
 };

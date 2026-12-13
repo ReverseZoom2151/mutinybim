@@ -201,6 +201,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["rooftop unit", "rtu", "ducts", "duct sizing", "hvac", "mechanical", "equipment schedule", "tags"],
   },
   {
+    name: "ground-loop-borefield",
+    title: "Ground loop borefield",
+    builds: "Two 120 m bores of a glycol ground loop. Checks the loop's head loss against the pump's allowable head, with fluid values the designer sets and names a source for, and finds the bore that hits a pile.",
+    topics: ["geothermal", "ground loop", "borefield", "bore", "glycol", "head loss", "pile", "clash", "mechanical"],
+  },
+  {
     name: "plumbing-riser",
     title: "Plumbing riser",
     builds: "Toilet rooms on two floors with their fixture units counted, branches, a stack and a building drain sized by the plumbing code and sloped 1/4 in per ft, the fixtures connected, water demand from the Hunter curve, and the drain tagged with size, slope and the fixture units it carries.",

@@ -29,6 +29,7 @@ export * from "./fields/ventilation";
 export * from "./routing/duct-design-commands";
 export * from "./routing/duct-sizing";
 export * from "./calc/mechanical/plugins";
+export * from "./calc/ground-loop/head-loss";
 export * from "./calc/mechanical/makeup-air";
 export * from "./calc/mechanical/pressurization";
 export * from "./calc/ventilation";

@@ -3156,6 +3156,20 @@ export default defineScript({
     topics: ["mechanical", "hvac", "psychrometrics", "enthalpy", "wet bulb", "dew point", "humidity", "coil", "erv", "doas", "mixing"],
   },
   {
+    name: "mechanical.borefield",
+    summary: "Places a borefield (ground heat exchanger): `count` vertical bores (`builtin:ground-bore-u@1`, single U-bend) in a row at `spacing`, or rows of `perRow`, each drawn down to `depth` so `checks.clashes` finds a bore that hits a pile or footing. Worked example: `ground-loop-borefield`.",
+    signature: "borefield(ctx: ScriptContext, spec: BorefieldSpec): BorefieldResult",
+    example: route(`    const field = mechanical.borefield(ctx, { level: "L1", name: "GF-1", at: { x: units.m(0), y: units.m(0) }, count: 2, depth: units.m(120), spacing: units.m(6), top: units.m(-1) });\n    ctx.report("Bores", field.bores.map((b) => b.id));`),
+    topics: ["mechanical", "geothermal", "ground loop", "borefield", "bore", "ground source heat pump", "clash", "pile"],
+  },
+  {
+    name: "mechanical.groundLoopHeadLoss",
+    summary: "Head loss of a glycol or water ground loop (`mech.ground_loop_head_loss`): bores in parallel, each a U-bend circuit twice the bore depth, plus the header. Density, viscosity and roughness are the values you give, each with its `source`; `check` is `within`, `over`, or `not checked` without an allowable head.",
+    signature: "groundLoopHeadLoss(ctx: ScriptContext, spec: GroundLoopHeadLossSpec): GroundLoopHeadLossResult",
+    example: route(`    const loop = mechanical.groundLoopHeadLoss(ctx, { fluid: { glycol: "propylene_glycol", concentrationPct: 30, temperature: units.of("temperature", 30, "degF"), densityKgM3: 1035, viscosityMPaS: 6, source: "fluid maker's data sheet" }, flowGpm: 16, bores: 2, depth: units.m(120), uBendId: units.in(1.25), roughnessMm: 0.0015, allowableHeadFt: 40 });\n    ctx.report("Loop head", { ft: loop.totalHeadFt, check: loop.check });`, '{ levels: true, calc: ["mech.ground_loop_head_loss"] }'),
+    topics: ["mechanical", "geothermal", "ground loop", "glycol", "head loss", "pressure drop", "darcy", "pump head", "borefield"],
+  },
+  {
     name: "mechanical.ventilationMultiZone",
     summary: "Computes ASHRAE 62.1-2019 §6.2.5 / Normative Appendix A (and IMC) multi-zone system ventilation efficiency `Ev`, critical zone, and required outdoor air intake `Vot = Vou / Ev` for a model unit or explicit zones, surfacing serving-unit capacity checks and schedule conflicts.",
     signature: "ventilationMultiZone(ctx: ScriptContext, spec: VentilationMultiZoneSpec): VentilationMultiZoneResult",

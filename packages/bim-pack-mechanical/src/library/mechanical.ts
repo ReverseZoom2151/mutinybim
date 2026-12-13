@@ -2,7 +2,7 @@ import type { BuiltinPartTypeRow, Dim, LibraryEntry, ParamDef, PartConnector, Pa
 
 /**
  * Starter mechanical types (ceiling air terminals, packaged rooftop units,
- * inline centrifugal fans and VAV terminal units) contributed via
+ * inline centrifugal fans, VAV terminal units and a ground loop bore) contributed via
  * `PART_TYPE_POINT`. Generic and made up; no client data.
  */
 const IN = 25.4;
@@ -219,6 +219,33 @@ function buildMechanicalStarterTypes(version: string): { readonly offered: reado
     },
   };
 
+  /**
+   * One vertical bore of a ground heat exchanger (borefield), single U-bend.
+   * The insertion point is the top of the bore; the bore hole is drawn as a
+   * cylinder down to its depth, so a clash check sees it against piles,
+   * footings and tanks below grade. The loop's two legs come up at the top.
+   * Sizes are made up starter values; set the real ones on the type and part.
+   */
+  const GROUND_BORE: LibraryEntry = {
+    id: "builtin:ground-bore-u@1",
+    definition: {
+      familyName: "Ground heat exchanger bore, vertical",
+      typeName: "Single U-bend",
+      category: "mechanical_equipment",
+      typeParams: [length("bore_diameter", "Bore diameter"), length("loop_pipe_size", "U-bend pipe size"), text("model", "Model")],
+      typeValues: { bore_diameter: 6 * IN, loop_pipe_size: 1.25 * IN, model: "Generic" },
+      instanceParams: [length("bore_depth", "Bore depth", { default: 300 * 12 * IN }), text("borefield", "Borefield")],
+      connectors: [
+        { id: "supply", label: "Loop supply", domain: "pipe", systemKind: "hydronic_supply", position: [{ param: "bore_diameter", scale: -0.25 }, 0, 0], direction: [0, 0, 1], shape: "round", diameter: p("loop_pipe_size"), flowDirection: "in", role: "load" },
+        { id: "return", label: "Loop return", domain: "pipe", systemKind: "hydronic_return", position: [{ param: "bore_diameter", scale: 0.25 }, 0, 0], direction: [0, 0, 1], shape: "round", diameter: p("loop_pipe_size"), flowDirection: "out", role: "load" },
+      ],
+      geometry: [{ kind: "cylinder", center: [0, 0, { param: "bore_depth", scale: -0.5 }], radius: half("bore_diameter"), height: p("bore_depth"), axis: "z" }],
+      symbol: [{ kind: "circle", center: [0, 0], radius: half("bore_diameter") }],
+      tagFields: ["mark", "bore_depth"],
+      source,
+    },
+  };
+
   return {
     offered: [
       ceilingTerminal("builtin:supply-diffuser-24@1", '24x24, 8" neck', "supply_air", 24, 8, 150),
@@ -228,6 +255,7 @@ function buildMechanicalStarterTypes(version: string): { readonly offered: reado
       INLINE_FAN,
       INLINE_FAN_OA,
       VAV_V2,
+      GROUND_BORE,
     ],
     superseded: [RTU, VAV],
   };

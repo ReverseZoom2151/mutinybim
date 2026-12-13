@@ -3456,6 +3456,25 @@ export interface PsychrometricsResult {
   readonly issues: readonly { readonly severity: string; readonly message: string }[];
   readonly raw: unknown;
 }
+export interface BorefieldSpec {
+  readonly level: string; readonly at: PlanPoint; readonly count: number; readonly depth: Measure; readonly spacing: Measure;
+  readonly perRow?: number; readonly angleDeg?: number; readonly top?: Measure; readonly name?: string; readonly type?: string; readonly idPrefix?: string;
+}
+export interface BorefieldResult { readonly name: string; readonly type: string; readonly bores: readonly PlacedPart[]; readonly depthMm: number; readonly spacingMm: number }
+export interface GroundLoopFluid {
+  readonly glycol: "propylene_glycol" | "ethylene_glycol" | "water"; readonly concentrationPct: number; readonly temperature: Measure;
+  readonly densityKgM3: number; readonly viscosityMPaS: number; readonly source: string;
+}
+export interface GroundLoopHeadLossSpec {
+  readonly fluid: GroundLoopFluid; readonly flowGpm: number; readonly bores: number | BorefieldResult; readonly depth?: Measure;
+  readonly uBendId: Measure; readonly roughnessMm: number; readonly circuitExtra?: Measure;
+  readonly header?: { readonly length: Measure; readonly id: Measure }; readonly allowableHeadFt?: number;
+}
+export interface GroundLoopHeadLossResult {
+  readonly ok: boolean; readonly check: "within" | "over" | "not checked" | null; readonly totalHeadFt: number | null;
+  readonly values: Readonly<Record<string, string | number | boolean | null>>;
+  readonly issues: readonly { readonly severity: string; readonly message: string }[];
+}
 export interface MultiZoneVentilationZoneSpec {
   readonly zoneId: string;
   readonly name: string;
