@@ -3858,6 +3858,38 @@ export const KIT_RECIPES: readonly KitRecipe[] = [
     example: layout('    documents.takeoffSchedule(ctx, { name: "Quantity handoff" });'),
   },
   {
+    name: "No sheet values typed into generators",
+    task: "sheet values",
+    summary: "Mark a script built from sheets // @sheet-values A-101: the check flags each length typed in as a number.",
+    steps: [
+      "Take each size from a read: a reviewed reference measurement, ctx.read, the model, or a parameter.",
+      "A value not on a sheet yet carries // ASSUMED: <its source> on its line.",
+      "The check and preview warn about each other typed length, and each listed sheet nothing mentions.",
+    ],
+    uses: ["documents.recordReferenceMeasurement", "documents.reviewReferenceMeasurement", "building.walls"],
+    topics: ["sheet values", "typed values", "assumed", "transcribed", "generator", "reference measurement", "@sheet-values"],
+    example: layout(`    // @sheet-values A-101
+    // Synthetic demonstration: on a project a person confirms the page's digest and scale.
+    const levelId = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+    const underlayId = ctx.id("a101");
+    const digest = "sha256:" + "0".repeat(64);
+    ctx.edit({ type: "place_underlay", underlayId, levelId, source: { format: "pdf", provider: "example.synthetic", ref: "a101", name: "A-101 Floor Plan (synthetic)", page: 1, sourceDigest: digest } });
+    // ASSUMED: the synthetic page's scale; a person confirms it on a project.
+    ctx.edit({ type: "calibrate_underlay", underlayId, expectedDigest: digest, calibration: { method: "two_points", a: { x: 20, y: 20 }, b: { x: 120, y: 20 }, distanceMm: 5000 } });
+    const measurementId = documents.recordReferenceMeasurement(ctx, {
+      underlayId, label: "A-101 north wall", kind: "length", expectedDigest: digest, expectedMmPerUnit: 50,
+      pageSize: { x: 250, y: 150 }, points: [{ x: 20, y: 20 }, { x: 140, y: 20 }],
+    });
+    documents.reviewReferenceMeasurement(ctx, { underlayId, measurementId, review: "accepted", observedDigest: digest, note: "Synthetic page with a known scale." });
+    const rows = ctx.model.get(underlayId).referenceMeasurements as readonly { id: string; quantity: ReturnType<typeof units.mm> }[] | undefined;
+    const north = rows?.find((m) => m.id === measurementId);
+    if (!north) throw new Error("The A-101 north wall measurement isn't on the underlay.");
+    building.walls(ctx, {
+      level: levelId, points: [{ x: units.mm(0), y: units.mm(0) }, { x: north.quantity, y: units.mm(0) }],
+      thickness: units.in(8), height: units.ft(10), // ASSUMED: stage A wall type, not on A-101 yet
+    });`),
+  },
+  {
     name: "IFC export",
     task: "ifc export",
     summary: "A script exports IFC with `documents.exportModel(ctx, { format: \"ifc\" })`: the saved model as IFC 4.3 (IFC4X3_ADD2), whole model only. There is no IFC2X3 or IFC4 output.",

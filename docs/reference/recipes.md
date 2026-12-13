@@ -254,6 +254,18 @@ Capture count, length and area from one calibrated PDF page as evidence separate
 
 Uses: `documents.recordReferenceMeasurement`, `documents.reviewReferenceMeasurement`, `documents.takeoffSchedule`
 
+## No sheet values typed into generators
+
+Task: sheet values
+
+Mark a script built from sheets // @sheet-values A-101: the check flags each length typed in as a number.
+
+1. Take each size from a read: a reviewed reference measurement, ctx.read, the model, or a parameter.
+2. A value not on a sheet yet carries // ASSUMED: <its source> on its line.
+3. The check and preview warn about each other typed length, and each listed sheet nothing mentions.
+
+Uses: `documents.recordReferenceMeasurement`, `documents.reviewReferenceMeasurement`, `building.walls`
+
 ## IFC export
 
 Task: ifc export

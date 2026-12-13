@@ -44,6 +44,7 @@ import {
   scriptAddOnReadTopic,
   scriptAddOnReads,
   searchReference,
+  sheetValueWarnings,
   sliceAsModel,
   sliceModel,
   stairArrivalDependencies,
@@ -2063,6 +2064,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
             ...(text.reads ? readsWarnings(text.source, text.reads) : []),
             ...kitUseWarnings(text.source),
             ...nativeFirstSourceWarnings(text.source),
+            ...sheetValueWarnings(text.source),
           ];
           const declared = declaredReadsOf(text.source);
           if (text.reads && declared && canonicalJson(declared) !== canonicalJson(text.reads)) {
@@ -2575,12 +2577,14 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
               ...(got.check.kind === "edits" && got.check.warnings ? got.check.warnings : []),
             ];
             const seen = new Set<string>();
-            return raw.filter((w) => {
+            const native = raw.filter((w) => {
               const key = `${w.rule}:${w.code}`;
               if (seen.has(key)) return false;
               seen.add(key);
               return true;
             });
+            // Each typed sheet value is its own line to fix, so these aren't folded by code.
+            return [...native, ...sheetValueWarnings(resolved.script.source)].sort((a, b) => a.line - b.line);
           })();
           const body = {
             status,

@@ -51,6 +51,7 @@ export * from "./kit-rendering";
 export { branches, type BranchCheckoutSpec, type BranchCreateSpec, type BranchProposeMergeSpec, type BranchRebaseFromMainSpec, type BranchRebaseResolution } from "./kit-branches";
 export * from "./self-clash";
 export * from "./native-first-check";
+export * from "./sheet-values-check";
 export * from "./lint";
 export * from "./reference";
 export * from "./recipe-catalog";
