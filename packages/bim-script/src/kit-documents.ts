@@ -203,6 +203,8 @@ import {
 import { drafting, type DetailViewSpec } from "./kit-drafting";
 import { onCompleteWorking, onUneditedInput, onWorking, onWorkingWithTouched, sliceOf } from "./working";
 import { clarificationEvidenceReview, type ClarificationEvidenceReview, type ClarificationEvidenceReviewSpec } from "./clarification-evidence";
+import { conflictOf, conflictQuestionText, conflictRefs, conflictTable, type ConflictSpec, type ConflictTable } from "./conflicts";
+export type { ConflictRow, ConflictSource, ConflictSpec, ConflictTable } from "./conflicts";
 import { openingReviewSchedule, planOpeningReview, type OpeningReviewSchedule, type OpeningReviewSpec } from "./opening-review";
 import { sliceAsModel } from "./slice";
 import { underlayControlReview, type UnderlayControlReview, type UnderlayControlReviewSpec } from "./underlay-controls";
@@ -2600,6 +2602,39 @@ export const documents = {
       ],
     });
     return questionId;
+  },
+  /**
+   * Record document conflicts as questions: for each, what source A says, what
+   * source B says, which one the model follows until it is answered, and the
+   * elements it affects (the question's members). Both sources stay on the
+   * question; `documents.conflictTable` prints them. A conflict whose `id` is
+   * already a question is reported in `alreadyRecorded`, not written again.
+   */
+  recordConflicts(ctx: ScriptContext, conflicts: readonly ConflictSpec[]): { readonly recorded: readonly { readonly questionId: string; readonly number: string; readonly about: string }[]; readonly alreadyRecorded: readonly string[] } {
+    if (conflicts.length > 200) throw new ScriptRunError(`documents.recordConflicts takes up to 200 conflicts at a time; ${conflicts.length} were given.`);
+    const existing = onWorking(ctx, "documents.recordConflicts", (m) => new Set(conflicts.flatMap((c) => (c.id !== undefined && m.elements[c.id] !== undefined ? [c.id] : []))));
+    const questions: Record<string, unknown>[] = [];
+    const fresh: { questionId: string; about: string }[] = [];
+    for (const c of conflicts) {
+      if (c.id !== undefined && existing.has(c.id)) continue;
+      if (c.elementIds.length === 0) throw new ScriptRunError(`Name the elements the conflict "${c.about}" affects (elementIds); a conflict pinned to nothing can't be found from the model.`);
+      let text: string, externalRefs: { provider: string; ref: string }[];
+      try { text = conflictQuestionText(c); externalRefs = conflictRefs(c); }
+      catch (error) { throw new ScriptRunError(error instanceof Error ? error.message : String(error)); }
+      const questionId = c.id ?? ctx.id("q");
+      questions.push({ questionId, type: "question", ...(c.number ? { number: c.number } : {}), text, askOf: c.askOf, anchor: { elementIds: [...c.elementIds] }, externalRefs });
+      fresh.push({ questionId, about: c.about.trim() });
+    }
+    if (questions.length > 0) ctx.edit({ type: "add_question", questions });
+    const recorded = onWorking(ctx, "documents.recordConflicts", (m) => fresh.map((f) => {
+      const q = m.elements[f.questionId];
+      return { ...f, number: q && q.kind === "question" ? (conflictOf(q)?.number ?? q.number) : "" };
+    }));
+    return { recorded, alreadyRecorded: [...existing] };
+  },
+  /** Every document conflict recorded with `documents.recordConflicts`, as rows and as a plain-text table. */
+  conflictTable(ctx: ScriptContext): ConflictTable {
+    return onWorking(ctx, "documents.conflictTable", (m) => conflictTable(m));
   },
   /** Record a vendor submittal package offered for specific model elements and specification/requirement references. */
   addSubmittal(

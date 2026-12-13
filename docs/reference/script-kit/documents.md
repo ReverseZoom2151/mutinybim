@@ -102,6 +102,8 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`documents.previewScheduleRebase`](#documentspreviewschedulerebase): Review a new implementation anchor without changing the model or the approved schedule.
 - [`documents.reviewStyledGantt`](#documentsreviewstyledgantt): Read weekly or monthly planned bands from retained workbook cells, using the explicit layout and RGB legend.
 - [`documents.addQuestion`](#documentsaddquestion): Record an RFI, assumption, or field-verify question anchored to model elements or a plan point.
+- [`documents.recordConflicts`](#documentsrecordconflicts): Record document conflicts as questions with both sources.
+- [`documents.conflictTable`](#documentsconflicttable): Recorded document conflicts as a table.
 - [`documents.addSubmittal`](#documentsaddsubmittal): Record a vendor submittal package offered for model elements and requirement references.
 - [`documents.recordDivergence`](#documentsrecorddivergence): Record a divergence between an approved submittal product / cut sheet and the contract design basis.
 - [`documents.coordinationTrace`](#documentscoordinationtrace): Trace every drawing sheet, RFI/question, submittal, divergence, and Storybook determination linked to `elementIds`.
@@ -3366,6 +3368,72 @@ export default defineScript({
     const levelId = ctx.model.levels()[0]?.id ?? "L1";
     const qId = documents.addQuestion(ctx, { number: "RFI-1", text: "Confirm ceiling clearance above busway.", askOf: "Structural EOR", point: { levelId, position: { x: 0, y: 0 } } });
     ctx.report("Question", qId);
+  },
+});
+```
+
+</details>
+
+## documents.recordConflicts
+
+Record document conflicts as questions with both sources.
+
+```ts
+recordConflicts(ctx: ScriptContext, conflicts: readonly ConflictSpec[]): { readonly recorded: readonly { readonly questionId: string; readonly number: string; readonly about: string }[]; readonly alreadyRecorded: readonly string[] }
+```
+
+Topics: conflict, document conflict, discrepancy, rfi, rfi log, question, drawing vs schedule, coordination
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["wall", "opening", "question"] },
+  parameters: {},
+  run(ctx) {
+    const walls = building.walls(ctx, { level: "L1", points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(30), y: units.ft(0) }, { x: units.ft(30), y: units.ft(20) }, { x: units.ft(0), y: units.ft(20) }], closed: true, thickness: units.in(8), height: units.ft(10) });
+    ctx.note({ publicNote: "Log where the door plan and the hardware schedule disagree" });
+    const d104 = building.door(ctx, { wall: walls.element(1), along: units.ft(5), width: units.in(36), height: units.in(84), mark: "104" });
+    // One question per conflict, pinned to the doors. Both sources stay on it (externalRefs conflict.a / conflict.a.says /
+    // conflict.b / conflict.b.says / conflict.about / conflict.follows). Answer it like any question.
+    const res = documents.recordConflicts(ctx, [{
+      id: "conflict-door-104", about: "Door 104 width", askOf: "Architect", elementIds: [d104], follows: "a",
+      a: { source: "A-101 door plan", says: "3'-0\" wide" }, b: { source: "Hardware schedule rev 2", says: "3'-6\" wide" },
+    }]);
+    ctx.report("Recorded", res);
+    ctx.report("RFI list", documents.conflictTable(ctx).text);
+  },
+});
+```
+
+</details>
+
+## documents.conflictTable
+
+Recorded document conflicts as a table.
+
+```ts
+conflictTable(ctx: ScriptContext): ConflictTable
+```
+
+Topics: conflict, document conflict, discrepancy, rfi log, question table
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["opening", "question"] },
+  parameters: {},
+  run(ctx) {
+    // Every conflict recorded with documents.recordConflicts (other questions are left out), as rows and a text table:
+    // number, about, what each source says, which one the model follows, elements by mark, ask of, status.
+    const table = documents.conflictTable(ctx);
+    ctx.report("Open conflicts", table.rows.filter((r) => r.status === "open").length);
+    ctx.report("RFI list", table.text);
   },
 });
 ```
