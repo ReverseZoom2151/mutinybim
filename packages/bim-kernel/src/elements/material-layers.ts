@@ -1,6 +1,6 @@
 import { convert } from "@permitzip/bim-units";
 import { KNOWN_MATERIAL_LAYER_FUNCTIONS, type BimElement, type MaterialLayer, type MaterialLayerSet } from "../types";
-import { materialOf } from "../materials";
+import { materialLayerSetCatalogue, materialOf } from "../materials";
 import { isCoreElement } from "./feature";
 import { elementTypeValue } from "./types";
 
@@ -46,12 +46,19 @@ export function layerSetThicknessMm(set: MaterialLayerSet): number {
  * type's (an element-core type, or a part type's type values), looked up in
  * `catalogue`. Null when it names none or the catalogue doesn't have it.
  */
-export function layerSetOf(elements: Readonly<Record<string, BimElement>>, el: BimElement, catalogue: ReadonlyMap<string, MaterialLayerSet>): MaterialLayerSet | null {
-  if (!isCoreElement(el)) return null;
-  let ref = elementTypeValue(elements, el, MATERIAL_LAYER_SET_KEY);
-  if (ref === undefined && el.typeId !== undefined) {
-    const type = elements[el.typeId];
-    if (isCoreElement(type)) ref = type.values?.[MATERIAL_LAYER_SET_KEY];
+export function layerSetOf(
+  elements: Readonly<Record<string, BimElement>>,
+  el: BimElement,
+  catalogue: ReadonlyMap<string, MaterialLayerSet> = materialLayerSetCatalogue(),
+): MaterialLayerSet | null {
+  const directValues = (el as { readonly values?: Readonly<Record<string, unknown>> }).values;
+  let ref: unknown = directValues?.[MATERIAL_LAYER_SET_KEY];
+  if (ref === undefined && isCoreElement(el)) {
+    ref = elementTypeValue(elements, el, MATERIAL_LAYER_SET_KEY);
+    if (ref === undefined && el.typeId !== undefined) {
+      const type = elements[el.typeId];
+      if (isCoreElement(type)) ref = type.values?.[MATERIAL_LAYER_SET_KEY];
+    }
   }
   return typeof ref === "string" ? (catalogue.get(ref) ?? null) : null;
 }
@@ -96,7 +103,7 @@ export function assemblyThermalSummary(
   }
   const rImp = convert(rSi, "m2.K/W", "h.ft2.degF/Btu");
   const uSi = rSi > 0 ? 1 / rSi : 0;
-  const uImp = rImp > 0 ? 1 / rImp : 0;
+  const uImp = uSi > 0 ? convert(uSi, "W/m2.K", "Btu/h.ft2.degF") : 0;
   return {
     totalThicknessMm,
     rSiM2KPerW: Math.round(rSi * 1000) / 1000,

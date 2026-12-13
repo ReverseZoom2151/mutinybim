@@ -12,9 +12,11 @@ import {
   partDefinition,
   partDefinitionFieldsSchema,
   partGroupName,
+  partConnectorServiceProblems,
   partTypeIssues,
   ELEMENT_CORE_KINDS,
   KNOWN_LOCK_STATES,
+  MARK_MAX_LENGTH,
   commandIssueMessage,
   commandSchema,
   activeClassRegistry,
@@ -69,7 +71,7 @@ export const PART_EDIT_ARGS = {
     note: z.string().trim().min(1).max(200).optional(),
     height_above_level_ft: z.number().min(-300).max(300).optional().describe("Insertion height above the level (ceiling devices: the ceiling height)."),
     rotation_deg: z.number().min(-360).max(360).optional(),
-    mark: z.string().max(40).optional(),
+    mark: z.string().max(MARK_MAX_LENGTH).optional(),
     values: paramValues.optional(),
     mount: mountArg.optional(),
     on_plane_id: z.string().optional().describe("Mounting plane id (bim_list_levels): at its height, instead of height_above_level_ft."),
@@ -101,7 +103,7 @@ export const PART_EDIT_ARGS = {
     element_id: z.string().min(1).max(200),
     scope: z.enum(["instance", "type"]).describe("instance: this part only. type: the part type, shared by every part of that type."),
     values: z.record(z.string().min(1).max(54), z.union([z.number(), z.string().max(400), z.boolean(), z.null(), quantityInput])).optional().describe("As bim_place_part's values; null clears a value back to the type's."),
-    mark: z.string().max(40).optional(),
+    mark: z.string().max(MARK_MAX_LENGTH).optional(),
     mount: z.enum(["as_drawn", ...PART_MOUNTS]).optional().describe("Instance: as bim_place_part; disconnect its runs first."),
     intakes: z.record(z.string(), z.union([z.enum([...INTAKE_KINDS, "none"]), z.null()])).optional().describe("Instance: as bim_place_part; null = the type's."),
   }),
@@ -505,7 +507,7 @@ export function buildPartCommand(tool: BimPartEditToolName, raw: unknown, model:
     case "bim_save_part_definition": {
       const a = PART_EDIT_ARGS.bim_save_part_definition.parse(raw);
       const def = partDefinition(a.part_name, a.definition);
-      const issue = partTypeIssues(def)[0];
+      const issue = partTypeIssues(def)[0] ?? partConnectorServiceProblems(def)[0];
       if (issue) return { ok: false, message: `${a.part_name}: ${issue.message}. Check it with bim_check_part_definition.` };
       try {
         const types = definitionTypes(def);

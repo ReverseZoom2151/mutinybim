@@ -1,5 +1,5 @@
 import { scriptManifestSchema, valueIssues, type ScriptKind, type ScriptManifest, type ScriptParameter, type ScriptPreset, type ScriptReads, type ScriptValue } from "@permitzip/bim-library";
-import { formatBearingDms, formatSlopeRatio, measure, measureIn, type BearingDmsFormatOptions, type Kind, type Measure, type SlopeRatioFormatOptions, type UnitCode } from "@permitzip/bim-units";
+import { formatBearingDms, formatSlopeRatio, measure, measureIn, parseMeasure, PROFILE_METRIC_MM, PROFILE_US_FEET_INCHES, type BearingDmsFormatOptions, type Kind, type Measure, type SlopeRatioFormatOptions, type UnitCode } from "@permitzip/bim-units";
 import type { ScriptContext } from "./context";
 import type { ScriptResult } from "./output";
 import type { WorkNotes } from "./provenance";
@@ -23,6 +23,11 @@ export const units = {
   /** Acre-feet (stormwater / detention storage volume). */
   acFt: (v: number): Measure => measure("volume", v, "ac_ft"),
   of: (kind: Kind, value: number, unit: UnitCode): Measure => measure(kind, value, unit),
+  /** Read displayed text, including the thousands separators used by the selected profile. */
+  parse(text: string, kind: Kind, unitSystem: "imperial" | "metric"): Measure {
+    if (unitSystem !== "imperial" && unitSystem !== "metric") throw new ScriptDefinitionError('Choose "imperial" or "metric" to read a quantity.');
+    return parseMeasure(text, kind, unitSystem === "metric" ? PROFILE_METRIC_MM : PROFILE_US_FEET_INCHES);
+  },
   /** A measure's value in a unit (`units.in_(m, "mm")`). */
   in_: (m: Measure, unit: UnitCode): number => measureIn(m, unit),
   /** Formats a rise/run slope as `H:V` (e.g. `0.25` -> `"4:1"`). */
@@ -44,10 +49,10 @@ export type ParameterDecls = Readonly<Record<string, ParameterDecl>>;
 export type ValueOf<P extends ParameterDecl> = P extends { type: "quantity" } ? Measure : P extends { type: "number" } ? number : P extends { type: "boolean" } ? boolean : string;
 export type ValuesOf<P extends ParameterDecls> = { readonly [K in keyof P]: ValueOf<P[K]> };
 
-export interface ScriptSpec<P extends ParameterDecls> {
+export interface ScriptSpec<P extends ParameterDecls = Record<string, never>> {
   readonly kind: ScriptKind;
-  readonly reads: ScriptReads;
-  readonly parameters: P;
+  readonly reads?: ScriptReads;
+  readonly parameters?: P;
   readonly presets?: readonly ScriptPreset[];
   /** Optional default two-layer provenance notes for runs of this script (`privateNote` is saved on the run's change note, as `ctx.note` does). */
   readonly notes?: WorkNotes;
@@ -85,10 +90,22 @@ function storedParameter(name: string, decl: ParameterDecl): ScriptParameter {
   return { ...out, ...(dv !== undefined ? { default: dv } : {}), ...(minv !== undefined ? { min: minv } : {}), ...(maxv !== undefined ? { max: maxv } : {}) };
 }
 
-export function defineScript<P extends ParameterDecls>(spec: ScriptSpec<P>): ScriptDefinition {
+export function defineScript<P extends ParameterDecls = Record<string, never>>(spec: ScriptSpec<P>): ScriptDefinition {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new ScriptDefinitionError(
+      `defineScript expects an object { kind: "part" | "layout" | "route", reads?, parameters?, run(ctx, values) }, got ${spec === null ? "null" : typeof spec}.`,
+    );
+  }
+  if (typeof spec.run !== "function") {
+    throw new ScriptDefinitionError(`defineScript needs a run(ctx, values) function.`);
+  }
+  const rawParams = spec.parameters ?? ({} as P);
+  if (typeof rawParams !== "object" || Array.isArray(rawParams)) {
+    throw new ScriptDefinitionError(`defineScript parameters must be an object (got ${typeof rawParams}).`);
+  }
   const parameters: Record<string, ScriptParameter> = {};
-  for (const [name, decl] of Object.entries(spec.parameters)) parameters[name] = storedParameter(name, decl);
-  const parsed = scriptManifestSchema.safeParse({ kind: spec.kind, parameters, presets: spec.presets ?? [], reads: spec.reads });
+  for (const [name, decl] of Object.entries(rawParams)) parameters[name] = storedParameter(name, decl);
+  const parsed = scriptManifestSchema.safeParse({ kind: spec.kind, parameters, presets: spec.presets ?? [], reads: spec.reads ?? {} });
   if (!parsed.success) throw new ScriptDefinitionError(`This script's manifest isn't valid: ${parsed.error.issues.map((i) => `${i.path.join(".") || "(top)"} ${i.message}`).join("; ")}.`);
   const manifest = parsed.data;
   return {

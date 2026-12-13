@@ -15,17 +15,26 @@ import {
   LINT_RULE_POINT,
   NETWORK_ADAPTER_POINT,
   PACK_READ_POINT,
+  PARAMETER_SET_POINT,
   PART_TYPE_POINT,
   PRESSURE_TARGET_POINT,
+  SPACE_USE_RATE_POINT,
+  SPACE_USE_RATE_VALUE_POINT,
   TAG_FIELD_ALIAS_POINT,
   TAG_STYLE_PRESET_POINT,
   type ErasedContribution,
   type Pack,
 } from "@permitzip/bim-pack/runtime";
+import {
+  MECHANICAL_THERMAL_PARAMETER_SET,
+  THERMAL_SPACE_USE_RATE_TARGETS,
+  THERMAL_SPACE_USE_RATE_VALUES,
+} from "@permitzip/bim-pack-thermal";
 import { BUILTIN_LIBRARY_VERSION, guard, isDuctDesignCommand, ductDesignCommandSchemas, refuse, type BlockTableDef, type FieldProviderRow, type NetworkAdapterItem, type PackCommandDef, type PressureTargetRow, type TagFieldAliasRow, type TagStylePresetRow } from "@permitzip/bim-kernel";
 import { mechanicalStarterPartTypeRows } from "./library/mechanical";
 import { MECHANICAL_MANIFEST } from "@permitzip/bim-kernel/packs";
-import { CONNECTOR_FACE_POINT, CONNECTOR_END_TYPE_POINT, DISCIPLINE_POINT, ELEMENT_KIND_POINT, FITTING_FAMILY_POINT, LIBRARY_ROWS_POINT, LINKED_PLAN_DISPLAY_POINT, LINKED_REFERENCE_POINT, LOAD_SECTION_POINT, SERVICE_LINE_CODE_POINT, SERVICE_POINT, SYMBOL_POINT } from "@permitzip/bim-kernel";
+import { CLEARANCE_PURPOSE_POINT, CONNECTOR_FACE_POINT, CONNECTOR_END_TYPE_POINT, DISCIPLINE_POINT, ELEMENT_KIND_POINT, FITTING_FAMILY_POINT, LIBRARY_ROWS_POINT, LINKED_PLAN_DISPLAY_POINT, LINKED_REFERENCE_POINT, LOAD_SECTION_POINT, MATERIAL_POINT, SERVICE_LINE_CODE_POINT, SERVICE_POINT, SYMBOL_POINT, type ClearancePurposeDef } from "@permitzip/bim-kernel";
+import { MECHANICAL_MATERIALS } from "./materials";
 import { MECHANICAL_DETAIL_SYMBOLS } from "./detail-symbols";
 import { MECHANICAL_LINKED_PLAN_DISPLAY } from "./linked-plan-display";
 import { MECHANICAL_LINKED_REFERENCE } from "./linked-reference";
@@ -39,8 +48,13 @@ import { MECHANICAL_END_TYPES } from "./connections/end-types";
 import { MECHANICAL_KINDS, TERMINAL_AIRFLOW_COMMAND } from "./kinds";
 import { MECHANICAL_LEGACY_COMMANDS } from "./legacy-commands";
 import { MECHANICAL_DISCIPLINES } from "./disciplines";
-import { DIAGRAM_GRAPH_POINT, DIAGRAM_LAYOUT_POINT, MEASURE_RULE_POINT } from "@permitzip/bim-kernel";
+import { DIAGRAM_GRAPH_POINT, DIAGRAM_LAYOUT_POINT, MEASURE_RULE_POINT, NETWORK_COUPLING_POINT, SCHEMATIC_ROLE_GLYPH_POINT, VIEW_GRAPHICS_POINT } from "@permitzip/bim-kernel";
 import { AIR_SCHEMATIC_GRAPH_ROW, AIR_SCHEMATIC_LAYOUT_ROW } from "./diagrams/air-schematic";
+import { HYDRONIC_SCHEMATIC_GRAPH_ROW, HYDRONIC_SCHEMATIC_LAYOUT_ROW } from "./diagrams/hydronic-schematic";
+import { HVAC_SYSTEM_SCHEMATIC_GRAPH_ROW, HVAC_SYSTEM_SCHEMATIC_LAYOUT_ROW } from "./diagrams/hvac-system-schematic";
+import { MECHANICAL_SCHEMATIC_GLYPHS } from "./diagrams/schematic-glyphs";
+import { MECHANICAL_NETWORK_COUPLINGS } from "./connections/couplings";
+import { HVAC_PLAN_OVERLAY_ROW } from "./diagrams/hvac-plan-overlay";
 import { MECHANICAL_CONNECTOR_FACE_ROWS } from "./connections/taps-faces";
 import { MECHANICAL_ROUTE_RULES } from "./constraints/rated-crossings";
 import { MECHANICAL_DESIGN_LIMIT_DEFAULTS } from "./design-limits";
@@ -49,10 +63,15 @@ import { MECHANICAL_MEASURE_RULE } from "./measure";
 import { spaceUseCatalog, spaceUsePressureTarget } from "@permitzip/bim-library";
 import { MECHANICAL_AGENT_TOOLS, MECHANICAL_PACK_READS } from "./agent-tools";
 import { PRESSURIZATION_TABLE_TITLE, renderPressurizationTable } from "./blocks/pressurization-table";
+import { ENVELOPE_ASSUMPTIONS_BLOCK_TABLES } from "./blocks/envelope-assumptions-tables";
+import { THERMAL_BLOCK_TABLES } from "./blocks/thermal-loads-table";
 import { VENTILATION_TABLE_TITLE, renderVentilationTable } from "./blocks/ventilation-table";
 import { MECHANICAL_CALCS } from "./calc/mechanical/plugins";
 import { PRESSURIZATION_CALCS } from "./calc/mechanical/pressurization";
+import { PSYCHROMETRIC_CALCS } from "./calc/psychrometrics/plugin";
+import { THERMAL_DESIGN_DAY_CALCS } from "./calc/thermal-loads-plugin";
 import { VentilationEngine, ventilationReaderContribution } from "./calc/ventilation/engine";
+import { MULTI_ZONE_VENTILATION_CALCS } from "./calc/ventilation/multi-zone-plugin";
 import { VENTILATION_CALCS } from "./calc/ventilation/plugin";
 import { mechanicalAdapter } from "./connections/adapter";
 import { mechanicalConnect, mechanicalSourcesFor } from "./connect/terminals";
@@ -80,6 +99,7 @@ const TAG_PRESETS: readonly TagStylePresetRow[] = [
   { id: "mechanical.duct_size", rank: 10, preset: { id: "mechanical.duct_size", trade: "mechanical", name: "Duct size", description: "Size along the duct, insulation when it has any.", lines: ["{size}[ {insulation}]"], box: "none", orientation: "along", appliesTo: ["duct"] } },
   { id: "mechanical.duct_size_cfm", rank: 10, preset: { id: "mechanical.duct_size_cfm", trade: "mechanical", name: "Duct size and CFM", description: "Size, then the airflow it carries.", lines: ["{size}", "{cfm} CFM"], box: "none", orientation: "along", appliesTo: ["duct"] } },
   { id: "mechanical.terminal_mark_cfm", rank: 10, preset: { id: "mechanical.terminal_mark_cfm", trade: "mechanical", name: "Air terminal mark and CFM", description: "Mark in a box with its CFM under it.", lines: ["{mark}", "{cfm} CFM"], box: "box", appliesTo: ["air_terminal"] } },
+  { id: "mechanical.terminal_pill_mark_cfm", rank: 10, preset: { id: "mechanical.terminal_pill_mark_cfm", trade: "mechanical", name: "Air terminal pill (mark | CFM)", description: "Mark and CFM side by side in a pill outline with a vertical divider.", lines: ["{mark} | {cfm}"], columns: ["{mark}", "{cfm}"], box: "pill", leader: true, appliesTo: ["air_terminal"] } },
   { id: "mechanical.equipment_mark", rank: 10, preset: { id: "mechanical.equipment_mark", trade: "mechanical", name: "Equipment mark (hexagon)", description: "The unit's mark in a hexagon, with a leader.", lines: ["{mark}"], box: "hexagon", leader: true, appliesTo: ["equipment"] } },
 ];
 
@@ -101,6 +121,10 @@ const TABLES: readonly BlockTableDef[] = [
   {
     kind: "ventilation",
     title: VENTILATION_TABLE_TITLE,
+    editableSchedule: {
+      matchNames: ["Space Thermal Loads Schedule", "Ventilation Schedule"],
+      label: "Space Thermal Loads Schedule",
+    },
     render(model, table) {
       if (table.kind !== "ventilation") throw new Error(`[bim-pack-mechanical] a ${table.kind} table reached the ventilation renderer`);
       return renderVentilationTable(model, table);
@@ -114,6 +138,8 @@ const TABLES: readonly BlockTableDef[] = [
       return renderPressurizationTable(model, table);
     },
   },
+  ...THERMAL_BLOCK_TABLES,
+  ...ENVELOPE_ASSUMPTIONS_BLOCK_TABLES,
 ];
 
 const catalog = spaceUseCatalog().catalog;
@@ -126,11 +152,19 @@ const SPACE_USE_TARGETS: PressureTargetRow = {
   target: (space) => (space.use && space.use.libraryId === catalog.libraryId ? spaceUsePressureTarget(catalog, space.use.useId) : null),
 };
 
+const MECHANICAL_CLEARANCE_PURPOSES: readonly ClearancePurposeDef[] = [
+  { id: "mechanical.airflow", label: "Airflow clearance", severity: "warning", ifcPredefinedType: "USERDEFINED" },
+];
+
 /** This add-on's contributions, in the order the transitional kernel pack and `bim-first-party` added them; then its calcs (the built-in order), lint rules and agent tools. */
 export const MECHANICAL_CONTRIBUTIONS: readonly ErasedContribution[] = [
   contribute(DISCIPLINE_POINT, MECHANICAL_DISCIPLINES),
+  contribute(CLEARANCE_PURPOSE_POINT, MECHANICAL_CLEARANCE_PURPOSES),
   contribute(NETWORK_ADAPTER_POINT, [ADAPTER]),
   contribute(FIELD_PROVIDER_POINT, FIELDS),
+  contribute(PARAMETER_SET_POINT, [MECHANICAL_THERMAL_PARAMETER_SET]),
+  contribute(SPACE_USE_RATE_POINT, THERMAL_SPACE_USE_RATE_TARGETS),
+  contribute(SPACE_USE_RATE_VALUE_POINT, THERMAL_SPACE_USE_RATE_VALUES),
   contribute(TAG_STYLE_PRESET_POINT, TAG_PRESETS),
   contribute(TAG_FIELD_ALIAS_POINT, TAG_FIELD_ALIASES),
   contribute(ELEMENT_KIND_POINT, MECHANICAL_KINDS),
@@ -149,15 +183,19 @@ export const MECHANICAL_CONTRIBUTIONS: readonly ErasedContribution[] = [
   contribute(BLOCK_TABLE_POINT, TABLES),
   ventilationReaderContribution(OUTDOOR_AIR_ENGINE),
   contribute(PRESSURE_TARGET_POINT, [SPACE_USE_TARGETS]),
-  contribute(CALC_POINT, [...MECHANICAL_CALCS, ...VENTILATION_CALCS, ...PRESSURIZATION_CALCS]),
+  contribute(CALC_POINT, [...MECHANICAL_CALCS, ...VENTILATION_CALCS, ...MULTI_ZONE_VENTILATION_CALCS, ...PRESSURIZATION_CALCS, ...PSYCHROMETRIC_CALCS, ...THERMAL_DESIGN_DAY_CALCS]),
   contribute(LINT_RULE_POINT, withLintRank([...balanceRules, ...routeCrossingRules], BALANCE_LINT_RANK)),
   contribute(AGENT_TOOL_POINT, MECHANICAL_AGENT_TOOLS),
   contribute(PACK_READ_POINT, MECHANICAL_PACK_READS),
   contribute(MEASURE_RULE_POINT, [MECHANICAL_MEASURE_RULE]),
-  contribute(DIAGRAM_GRAPH_POINT, [AIR_SCHEMATIC_GRAPH_ROW]),
-  contribute(DIAGRAM_LAYOUT_POINT, [AIR_SCHEMATIC_LAYOUT_ROW]),
+  contribute(SCHEMATIC_ROLE_GLYPH_POINT, MECHANICAL_SCHEMATIC_GLYPHS),
+  contribute(NETWORK_COUPLING_POINT, MECHANICAL_NETWORK_COUPLINGS),
+  contribute(DIAGRAM_GRAPH_POINT, [AIR_SCHEMATIC_GRAPH_ROW, HYDRONIC_SCHEMATIC_GRAPH_ROW, HVAC_SYSTEM_SCHEMATIC_GRAPH_ROW]),
+  contribute(DIAGRAM_LAYOUT_POINT, [AIR_SCHEMATIC_LAYOUT_ROW, HYDRONIC_SCHEMATIC_LAYOUT_ROW, HVAC_SYSTEM_SCHEMATIC_LAYOUT_ROW]),
+  contribute(VIEW_GRAPHICS_POINT, [HVAC_PLAN_OVERLAY_ROW]),
   contribute(SYMBOL_POINT, MECHANICAL_DETAIL_SYMBOLS),
   contribute(LIBRARY_ROWS_POINT, [...MECHANICAL_SCHEDULE_TEMPLATES, ...MECHANICAL_KEYNOTE_TABLES]),
+  contribute(MATERIAL_POINT, MECHANICAL_MATERIALS),
 ];
 
 export const MECHANICAL_PACK: Pack = definePack(MECHANICAL_MANIFEST, MECHANICAL_CONTRIBUTIONS);

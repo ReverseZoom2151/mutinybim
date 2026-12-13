@@ -1,4 +1,4 @@
-import { endHasLoadPoint, levelElevationOf, resolveConnectors, routingIssues, type BimElement, type RunIssue } from "@permitzip/bim-kernel";
+import { lengthText, levelElevationOf, orphanedFittingReason, partOpenConnectors, resolveConnectors, routingIssues, runOpenEnds, unitSystemOf, type BimElement, type RunIssue } from "@permitzip/bim-kernel";
 import { partPrimitives } from "../../shapes";
 import { clip, feet } from "../format";
 import type { RuleContext, RuleDef } from "../registry";
@@ -44,21 +44,72 @@ export const systemRules: readonly RuleDef[] = [
     run: (ctx, el) => {
       if (el.kind !== "run_segment" && el.kind !== "run_fitting") return;
       if (el.domain !== "duct" && el.domain !== "pipe") return;
-      if (el.kind === "run_fitting" && el.fittingType === "cap") return;
-      const ports = el.kind === "run_fitting" ? el.ports : (["start", "end"] as const).map((id) => ({
-        id, position: el[id], link: el.links[id],
-      }));
-      const open = ports.filter((p) => !p.link && !endHasLoadPoint(ctx.model.elements, el.id, p.id));
+      const open = runOpenEnds(ctx.model.elements, el);
       const first = open[0];
       if (!first) return;
-      const { x, y, z } = first.position;
-      const which = open.map((p) => p.id).join(" and ");
+      const which = open.map((p) => p.port).join(" and ");
       ctx.emit({
         rule: "open-run-end",
         severity: "info",
         elementIds: [el.id],
-        at: { level: ctx.levelNameOf(el), x_ft: feet(x), y_ft: feet(y), z_ft: feet(z + levelElevationOf(ctx.model.elements, el.levelId)) },
+        at: { level: ctx.levelNameOf(el), x_ft: feet(first.at.x), y_ft: feet(first.at.y), z_ft: feet(first.at.z) },
         message: clip(`${ctx.name(el.id)}: ${which} ${open.length === 1 ? "is" : "are"} open. Check whether to connect, cap, or leave open as designed.`),
+      });
+    },
+  },
+  {
+    id: "open-part-connector",
+    version: 1,
+    pack: "process",
+    severity: "warning",
+    title: "A placed part with an unconnected MEP connector",
+    scope: "element",
+    kinds: ["part"],
+    reads: ["part_type"],
+    run: (ctx, el) => {
+      if (el.kind !== "part") return;
+      const open = partOpenConnectors(ctx.model.elements, el, { domains: ["duct", "pipe", "electrical"], includeIntentional: false });
+      const first = open[0];
+      if (!first) return;
+      const ports = open.map((o) => o.port).join(", ");
+      const domains = [...new Set(open.map((o) => o.domain))].join(", ");
+      ctx.emit({
+        rule: "open-part-connector",
+        severity: "warning",
+        elementIds: [el.id],
+        at: { level: ctx.levelNameOf(el), x_ft: feet(first.at.x), y_ft: feet(first.at.y), z_ft: feet(first.at.z) },
+        message: clip(`${ctx.name(el.id)}: free connector${open.length === 1 ? "" : "s"} ${ports} (${domains}). Connect ${open.length === 1 ? "it" : "them"} or mark connectorDispositions as open_as_designed.`),
+        fix: { tool: "bim_run_script", hint: "connect open ports or set connectorDispositions to open_as_designed" },
+      });
+    },
+  },
+  {
+    id: "orphaned-fitting",
+    version: 1,
+    pack: "systems",
+    severity: "warning",
+    title: "A fitting left with no live run or a dead branch takeoff on a trunk",
+    scope: "element",
+    kinds: ["run_fitting"],
+    run: (ctx, el) => {
+      if (el.kind !== "run_fitting") return;
+      const reason = orphanedFittingReason(ctx.model.elements, el);
+      if (!reason) return;
+      const { x, y, z } = el.position;
+      const name = ctx.name(el.id);
+      const message =
+        reason === "dead_branch_takeoff"
+          ? `${name} sits on trunk ${el.host?.segmentId ?? ""} with no branch connected. Remove the dead takeoff or route a branch off it.`
+          : reason === "fitting_only_island"
+            ? `${name} connects only to other fittings with no run segment, part, or load point. Delete the abandoned fitting cluster.`
+            : `${name} has zero connected runs or parts and is floating in space. Delete the orphaned fitting.`;
+      ctx.emit({
+        rule: "orphaned-fitting",
+        severity: "warning",
+        elementIds: [el.id],
+        at: { level: ctx.levelNameOf(el), x_ft: feet(x), y_ft: feet(y), z_ft: feet(z + levelElevationOf(ctx.model.elements, el.levelId)) },
+        message: clip(message),
+        fix: { tool: "delete_elements", hint: "delete the orphaned fitting or use routes.removeBranch / routes.deleteRun" },
       });
     },
   },
@@ -151,6 +202,7 @@ export const systemRules: readonly RuleDef[] = [
     scope: "element",
     kinds: ["run_segment", "part", "view"],
     run: (ctx, el) => {
+      const units = unitSystemOf(ctx.model);
       const emit = (message: string, hint: string, tool: string) => ctx.emit({ rule: "unit-sanity", severity: "warning", elementIds: [el.id], at: atOf(ctx, el), message: clip(message), fix: { tool, hint } });
       if (el.kind === "run_segment" && el.domain === "duct" && (el.size.shape === "rect" || el.size.shape === "oval" || el.size.shape === "round")) {
         const w = el.size.shape === "round" ? el.size.diameter : el.size.width;
@@ -159,22 +211,22 @@ export const systemRules: readonly RuleDef[] = [
       }
       if (el.kind === "run_segment") {
         const l = Math.hypot(el.end.x - el.start.x, el.end.y - el.start.y, el.end.z - el.start.z);
-        if (l > TWO_MILES_MM) emit(`${ctx.name(el.id)} is ${Math.round(l / MM_PER_FT)} ft long (feet vs mm?)`, "check the points' units", "bim_drag_run");
+        if (l > TWO_MILES_MM) emit(`${ctx.name(el.id)} is ${lengthText(l, units)} long (feet vs mm?)`, "check the points' units", "bim_drag_run");
       }
       if (el.kind === "part" && (el.offsetMm > 1000 * MM_PER_FT || el.offsetMm < -200 * MM_PER_FT)) {
-        emit(`${ctx.name(el.id)} sits ${Math.round(el.offsetMm / MM_PER_FT)} ft from its level (feet vs mm?)`, "check the height's units", "bim_set_parameters");
+        emit(`${ctx.name(el.id)} sits ${lengthText(el.offsetMm, units)} from its level (feet vs mm?)`, "check the height's units", "bim_set_parameters");
       }
       if (el.kind === "view" && !el.deleted && el.viewType !== "schedule" && el.viewType !== "three_d") {
         const w = el.cropMax.x - el.cropMin.x;
         const h = el.cropMax.y - el.cropMin.y;
         if (Math.min(w, h) < MM_PER_FT || Math.max(w, h) > TWO_MILES_MM) {
-          emit(`View ${el.name}'s crop is ${feet(w)} x ${feet(h)} ft (crops are in mm in batch edits)`, "set the crop in feet with bim_set_view_crop", "bim_preview_views_sheets_edit");
+          emit(`View ${el.name}'s crop is ${lengthText(w, units)} x ${lengthText(h, units)} (crops are in mm in batch edits)`, "set the crop in feet with bim_set_view_crop", "bim_preview_views_sheets_edit");
         } else if (ctx.previous) {
           const before = ctx.previous.elements[el.id];
           if (before?.kind === "view") {
             const size = Math.max(before.cropMax.x - before.cropMin.x, before.cropMax.y - before.cropMin.y, 1);
             const moved = Math.hypot(el.cropMin.x - before.cropMin.x, el.cropMin.y - before.cropMin.y);
-            if (moved > 100 * size) emit(`View ${el.name}'s crop moved ${feet(moved)} ft, 100x its size (unit mix-up?)`, "check the crop's units", "bim_preview_views_sheets_edit");
+            if (moved > 100 * size) emit(`View ${el.name}'s crop moved ${lengthText(moved, units)}, 100x its size (unit mix-up?)`, "check the crop's units", "bim_preview_views_sheets_edit");
           }
         }
       }

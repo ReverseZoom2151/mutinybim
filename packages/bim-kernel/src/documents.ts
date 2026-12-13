@@ -1,5 +1,5 @@
 import type { DimSpec, TagSpec } from "./annotation/annotations";
-import type { BattSpec, ComponentPlacement, DraftingCategory, LineStyle, RegionFill } from "./annotation/detailing";
+import { DRAFTING_CATEGORIES, type BattSpec, type ComponentPlacement, type DraftingCategory, type LineStyle, type RegionFill } from "./annotation/detailing";
 import type { SheetFigureSpec } from "./annotation/figures";
 import type { SheetMarkupSpec } from "./annotation/markups";
 import type { RichTextNote } from "./annotation/rich-text";
@@ -7,6 +7,7 @@ import type { DiagramDefinition } from "./diagrams/definition";
 import type { FieldBlockSpec } from "./blocks/types";
 import type { Discipline, ElementId, ModelElementBase, Partition, Vec2, ViewElement, BimElement } from "./types";
 import type { CropBox3d, View3dCamera } from "./view3d";
+import type { ViewAtmosphere } from "./view-atmosphere";
 import type { FormScheduleDefinition } from "./schedules/forms/types";
 import type { ScheduleDefinition, ScheduleDefinitionV2 } from "./schedules/definition";
 import type { CategoryOverrides } from "./categories/types";
@@ -100,8 +101,83 @@ export function isVerticalView(viewType: ViewType): boolean {
 }
 
 /** Categories a view can switch off. Linked models are switched per reference in `references`. */
-export const VIEW_CATEGORIES = ["duct", "duct_fitting", "pipe", "air_terminal", "equipment", "walls", "doors_windows", "rooms", "grids", "structure", "tags", "dimensions", "electrical_devices", "lighting_fixtures", "electrical_equipment", "insulation", "opening_tags"] as const;
+export const VIEW_CATEGORIES = ["duct", "duct_fitting", "pipe", "air_terminal", "equipment", "walls", "doors_windows", "rooms", "grids", "structure", "tags", "dimensions", "electrical_devices", "lighting_fixtures", "electrical_equipment", "insulation", "opening_tags", "run_labels", "part_marks", "space_labels", "explicit_tags"] as const;
 export type ViewCategory = (typeof VIEW_CATEGORIES)[number];
+
+/**
+ * Granular view-level annotation and run-graphics visibility toggles accepted by `hideDrafting`.
+ * Each maps directly onto one canonical `ViewCategory` in `view.props.hiddenCategories` so scripts,
+ * view templates, and the editor's Visibility / Graphics dialog always share one source of truth:
+ * - `"run_labels"` (alias `"pipe_labels"`) -> `"run_labels"`
+ * - `"run_insulation"` -> `"insulation"` (hides run/fitting insulation graphics while keeping insulation in model & schedules)
+ * - `"part_marks"` -> `"part_marks"`
+ * - `"space_labels"` (alias `"room_labels"`) -> `"space_labels"`
+ * - `"explicit_tags"` -> `"explicit_tags"` (hides explicit placed tags except room/space name tags)
+ */
+export const GRANULAR_HIDE_DRAFTING = ["run_labels", "run_insulation", "part_marks", "space_labels", "explicit_tags"] as const;
+export type GranularHideDrafting = (typeof GRANULAR_HIDE_DRAFTING)[number];
+
+/** Canonical `ViewCategory` backing each granular `hideDrafting` toggle. */
+export const GRANULAR_HIDE_DRAFTING_CATEGORY: Readonly<Record<GranularHideDrafting, ViewCategory>> = {
+  run_labels: "run_labels",
+  run_insulation: "insulation",
+  part_marks: "part_marks",
+  space_labels: "space_labels",
+  explicit_tags: "explicit_tags",
+};
+
+/** Set of the canonical `ViewCategory` ids managed by granular `hideDrafting` toggles. */
+export const GRANULAR_HIDE_DRAFTING_CATEGORIES: ReadonlySet<ViewCategory> = new Set(Object.values(GRANULAR_HIDE_DRAFTING_CATEGORY));
+
+/** Aliases accepted in `hideDrafting` lists and normalized onto canonical `GRANULAR_HIDE_DRAFTING` tokens. */
+export const HIDE_DRAFTING_ALIASES: Readonly<Record<"pipe_labels" | "room_labels", GranularHideDrafting>> = {
+  pipe_labels: "run_labels",
+  room_labels: "space_labels",
+};
+
+/** Every token accepted by `hideDrafting` on views and view templates: classic `DRAFTING_CATEGORIES` plus granular tokens and aliases. */
+export const HIDE_DRAFTING = [
+  ...DRAFTING_CATEGORIES,
+  ...GRANULAR_HIDE_DRAFTING,
+  "pipe_labels",
+  "room_labels",
+] as const;
+export type HideDrafting = (typeof HIDE_DRAFTING)[number];
+
+const DRAFTING_CATEGORY_SET: ReadonlySet<string> = new Set(DRAFTING_CATEGORIES);
+const GRANULAR_HIDE_DRAFTING_SET: ReadonlySet<string> = new Set(GRANULAR_HIDE_DRAFTING);
+
+/** Partition a mixed `HideDrafting` list into canonical `DraftingCategory` items and granular `GranularHideDrafting` toggles. */
+export function partitionHideDrafting(tokens: readonly HideDrafting[]): {
+  readonly drafting: DraftingCategory[];
+  readonly granular: GranularHideDrafting[];
+  readonly categories: ViewCategory[];
+} {
+  const drafting: DraftingCategory[] = [];
+  const granular: GranularHideDrafting[] = [];
+  const categories: ViewCategory[] = [];
+  for (const token of tokens) {
+    if (DRAFTING_CATEGORY_SET.has(token)) {
+      const d = token as DraftingCategory;
+      if (!drafting.includes(d)) drafting.push(d);
+    } else {
+      const g = token in HIDE_DRAFTING_ALIASES ? HIDE_DRAFTING_ALIASES[token as keyof typeof HIDE_DRAFTING_ALIASES] : GRANULAR_HIDE_DRAFTING_SET.has(token) ? (token as GranularHideDrafting) : null;
+      if (g && !granular.includes(g)) {
+        granular.push(g);
+        categories.push(GRANULAR_HIDE_DRAFTING_CATEGORY[g]);
+      }
+    }
+  }
+  return { drafting, granular, categories };
+}
+
+/** True when a view hides the canonical category backing a granular `hideDrafting` toggle (via `hiddenCategories` or `categoryOverrides`). */
+export function hasHiddenDrafting(view: Pick<ViewElement, "props">, token: GranularHideDrafting): boolean {
+  const cat = GRANULAR_HIDE_DRAFTING_CATEGORY[token];
+  const ov = view.props?.categoryOverrides?.[cat];
+  if (ov?.visible !== undefined) return ov.visible === false;
+  return view.props?.hiddenCategories?.includes(cat) === true;
+}
 
 export type DetailLevel = "coarse" | "medium" | "fine";
 
@@ -109,9 +185,10 @@ export type DetailLevel = "coarse" | "medium" | "fine";
  * How a view draws model geometry. Wireframe: every edge, nothing hides
  * anything. Hidden line: edges behind nearer elements are removed (or dashed,
  * with hidden lines shown). Shaded: surfaces filled grey, nearer over farther,
- * no edges. Shaded with edges: both.
+ * no edges. Shaded with edges: both. Realistic: physically based materials,
+ * ambient occlusion, sky lighting, and shadows in 3D (filled surfaces in 2D).
  */
-export const VISUAL_STYLES = ["wireframe", "hidden_line", "shaded", "shaded_edges"] as const;
+export const VISUAL_STYLES = ["wireframe", "hidden_line", "shaded", "shaded_edges", "realistic"] as const;
 export type VisualStyle = (typeof VISUAL_STYLES)[number];
 
 /** How a cut duct or pipe is filled in a section: an X across the shape, solid, or 45° hatch. */
@@ -177,12 +254,15 @@ export type ViewTopRef = (typeof VIEW_TOP_REFS)[number];
 /** Peers that store and evaluate level-relative view range (`viewTopRef`) and Project Browser view grouping/sorting (`browserGroup`, `sortOrder`). */
 export const VIEW_RANGE_AND_BROWSER_FEATURE = "views:range_and_browser";
 
+/** Peers that store and render reflected ceiling plan floor underlays (`ViewProps.showFloorUnderlay`). */
+export const VIEW_FLOOR_UNDERLAY_FEATURE = "views:floor_underlay";
+
 /** Peers that store and resolve reusable first-class view templates (`view_template` elements & `ViewProps.viewTemplateId`). */
 export const VIEW_TEMPLATES_FEATURE = "views:templates";
 
 /**
  * Property groups a `view_template` can control and lock across all bound views.
- * - `view_range`: `cutHeightMm`, `viewTopMm`, `viewTopRef`, `viewBottomMm`, `viewDepthMm`
+ * - `view_range`: `cutHeightMm`, `viewTopMm`, `viewTopRef`, `viewBottomMm`, `viewDepthMm`, `showFloorUnderlay`
  * - `category_overrides`: `categoryOverrides`, `hiddenCategories`, `hiddenDraftingCategories`, `lineWeights`
  * - `detail_level`: `detailLevel`, `scale`, `symbolScale`, `showLineCodes`, `offsetStackedRuns`, `cutPattern`
  * - `visual_style`: `visualStyle`, `showHiddenLines`, `hiddenLineCategories`
@@ -237,6 +317,7 @@ const KNOWN_TEMPLATE_KERNEL_KEYS: ReadonlySet<string> = new Set([
   "viewBottomMm",
   "viewTopMm",
   "viewTopRef",
+  "showFloorUnderlay",
   "browserGroup",
   "sortOrder",
   "discipline",
@@ -273,6 +354,7 @@ const KNOWN_TEMPLATE_KERNEL_KEYS: ReadonlySet<string> = new Set([
   "linkedElementIds",
   "linkedSystemIds",
   "lastReviewedRevision",
+  "atmosphere",
 ]);
 
 /**
@@ -304,7 +386,8 @@ export function resolveViewProps(
     delete next.viewTopRef;
     delete next.viewBottomMm;
     delete next.viewDepthMm;
-    copyIfDefined(["cutHeightMm", "viewTopMm", "viewTopRef", "viewBottomMm", "viewDepthMm"]);
+    delete next.showFloorUnderlay;
+    copyIfDefined(["cutHeightMm", "viewTopMm", "viewTopRef", "viewBottomMm", "viewDepthMm", "showFloorUnderlay"]);
   }
   if (locked.has("category_overrides")) {
     copyIfDefined(["categoryOverrides", "hiddenCategories", "hiddenDraftingCategories", "lineWeights"]);
@@ -313,7 +396,7 @@ export function resolveViewProps(
     copyIfDefined(["detailLevel", "scale", "symbolScale", "showLineCodes", "offsetStackedRuns", "cutPattern"]);
   }
   if (locked.has("visual_style")) {
-    copyIfDefined(["visualStyle", "showHiddenLines", "hiddenLineCategories"]);
+    copyIfDefined(["visualStyle", "showHiddenLines", "hiddenLineCategories", "atmosphere"]);
   }
   if (locked.has("discipline")) {
     copyIfDefined(["discipline", "browserGroup", "showReferenceDisciplines"]);
@@ -375,6 +458,8 @@ export interface ViewProps extends ViewGraphicsHints {
   readonly viewTopMm?: number;
   /** Plans: reference datum for `viewTopMm` (`"associated_level"`, `"level_above"`, or `"unlimited"`). Absent: associated level when `viewTopMm` is set, else automatic to next level. */
   readonly viewTopRef?: ViewTopRef;
+  /** Ceiling plans: draw floor-level doors, swings, devices, and casework below the cut plane as a screened coordination underlay. Absent: off. */
+  readonly showFloorUnderlay?: boolean;
   /** Optional Project Browser folder/group label for organizing views alongside sheets. */
   readonly browserGroup?: string;
   /** Optional numeric sort key for ordering views in the Project Browser. */
@@ -442,7 +527,7 @@ export interface ViewProps extends ViewGraphicsHints {
   readonly annotationCrop?: boolean;
   /** Paper mm notes may reach past the crop box when annotation crop is on. Absent: 6. */
   readonly annotationCropOffsetMm?: number;
-  /** The phase the view shows the model as of. Absent: the latest phase. */
+  /** The phase the view shows the model as of. Absent: the model's active phase. */
   readonly phaseId?: string;
   /** How new, existing, demolished and temporary elements draw. Absent: Show all. */
   readonly phaseFilterId?: string;
@@ -472,6 +557,8 @@ export interface ViewProps extends ViewGraphicsHints {
   readonly camera3d?: View3dCamera;
   /** 3D views only: the 3D crop box; it crops while `cropView` is on and shows while `showCropBox` is on. */
   readonly cropBox3d?: CropBox3d;
+  /** 3D views only: saved lighting, solar time, HDRI environment, exposure, emitter override, and site-context visibility (`view-atmosphere.ts`). */
+  readonly atmosphere?: ViewAtmosphere;
   /** 3D views only: the user id whose working 3D view this is. */
   readonly workingFor?: string;
 }
@@ -557,7 +644,10 @@ export type PlanOrientation = (typeof PLAN_ORIENTATIONS)[number];
 
 export const DEFAULT_ANNOTATION_CROP_OFFSET_MM = 6;
 
-export const TITLE_BLOCK_TYPES = ["arch_d_mutinybim", "ansi_b_mutinybim"] as const;
+export const TITLE_BLOCK_TYPES = [
+  "arch_d_mutinybim", "ansi_b_mutinybim",
+  "iso_a0_mutinybim", "iso_a1_mutinybim", "iso_a2_mutinybim", "iso_a3_mutinybim", "iso_a4_mutinybim",
+] as const;
 export type TitleBlockType = (typeof TITLE_BLOCK_TYPES)[number];
 
 /** Editable title block text. Free-form keys beyond these print in order. */
@@ -675,6 +765,12 @@ export interface DrawingItem {
 export const PAPER_SIZES: Record<TitleBlockType, Vec2> = {
   arch_d_mutinybim: { x: 36 * 25.4, y: 24 * 25.4 },
   ansi_b_mutinybim: { x: 17 * 25.4, y: 11 * 25.4 },
+  // ISO 216 trimmed sheet sizes in millimetres, in landscape orientation.
+  iso_a0_mutinybim: { x: 1189, y: 841 },
+  iso_a1_mutinybim: { x: 841, y: 594 },
+  iso_a2_mutinybim: { x: 594, y: 420 },
+  iso_a3_mutinybim: { x: 420, y: 297 },
+  iso_a4_mutinybim: { x: 297, y: 210 },
 };
 
 /** A sheet's paper: its library title block's, else its built-in title block's. */

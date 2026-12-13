@@ -17,6 +17,7 @@ import {
   nearestWallFace,
   paperToDrawing,
   planAutoPartMarks,
+  unitSystemOf,
   viewModelLevel,
   visiblePlanParts,
   type AutoPartMarkHit,
@@ -328,6 +329,7 @@ export function prioritizePickIds(model: Pick<ModelState, 'elements'>, ids: read
     const k = model.elements[id]?.kind
     if (!k) return 2
     if (k === 'tag' || k === 'dimension' || k === 'drawing_item' || k.includes('tag') || k.includes('annotation') || k.includes('leader')) return 0
+    if (k === 'slab' || k.endsWith('_surface') || k.endsWith('.grading_surface')) return 4
     if (k === 'room' || k === 'space' || k === 'zone') return 3
     if (k === 'wall' || k === 'grid') return 2
     return 1
@@ -411,11 +413,12 @@ export function ModelDrawingLayer({ model, view, bridge, paperOf, paperMmPerPx, 
   const joinAt = (p: Vec2) => wireJoinNear(wireJoins, p, wireTolMm)
   const homeRunAt = (p: Vec2) => wireHomeRunNear(wireHomeRuns, p, wireTolMm)
   const switchLabelAt = (p: Vec2) => wireSwitchLabelNear(switchLegLabels, p, Math.max(1.8, 7 * paperMmPerPx))
-  /** Model elements that take click/hover priority over drawn wires (tags, annotations, devices, runs, fittings, openings, columns). Wires win over rooms, spaces, grids, and walls they cross. */
+  /** Model elements that take click/hover priority over drawn wires (tags, annotations, devices, runs, fittings, openings, columns). Wires win over rooms, spaces, zones, surfaces, grids, and walls they cross. */
   const isForegroundModelEl = (elId: string | null): boolean => {
     if (!elId) return false
     const k = model.elements[elId]?.kind
-    return k !== 'room' && k !== 'space' && k !== 'zone' && k !== 'grid' && k !== 'wall'
+    if (!k) return false
+    return k !== 'room' && k !== 'space' && k !== 'zone' && k !== 'grid' && k !== 'wall' && k !== 'slab' && !k.endsWith('_surface') && !k.endsWith('.grading_surface')
   }
   const autoMarkAt = (p: Vec2): AutoPartMarkHit | null => {
     const pad = Math.max(1.0, CLICK_PX * 0.5 * paperMmPerPx)
@@ -1165,13 +1168,16 @@ export function ModelDrawingLayer({ model, view, bridge, paperOf, paperMmPerPx, 
     const previewModel: ModelState = { ...model, elements: { ...model.elements, [el.id]: previewPart } }
     const lines: Array<{ readonly a: Vec2; readonly b: Vec2 }> = []
     const circles: Array<{ readonly c: Vec2; readonly r: number }> = []
-    const texts: Array<{ readonly at: Vec2; readonly text: string; readonly sizeMm: number; readonly anchor?: 'start' | 'middle' | 'end' }> = []
+    const texts: Array<{ readonly at: Vec2; readonly text: string; readonly sizeMm: number; readonly anchor?: 'start' | 'middle' | 'end'; readonly bold?: boolean; readonly italic?: boolean; readonly fontFamily?: string; readonly rotationDeg?: number }> = []
     const toPaper = (q: Vec2): Vec2 => modelToPaperPoint(view, { x: q.x, y: q.y, z })
     drawPartSymbol(
       previewModel,
       previewPart,
       (a, b) => lines.push({ a: toPaper(a), b: toPaper(b) }),
-      (pt, text, sizeMm, anchor) => texts.push({ at: toPaper(pt), text, sizeMm, anchor }),
+      (pt, text, sizeMm, anchor, style) => {
+        const st = typeof style === 'boolean' ? { bold: style } : style
+        texts.push({ at: toPaper(pt), text, sizeMm, anchor, ...(st?.bold ? { bold: true } : {}), ...(st?.italic ? { italic: true } : {}), ...(st?.fontFamily ? { fontFamily: st.fontFamily } : {}), ...(st?.rotationDeg ? { rotationDeg: st.rotationDeg } : {}) })
+      },
       null,
       view.view.props?.detailLevel ?? 'medium',
       {
@@ -1257,7 +1263,18 @@ export function ModelDrawingLayer({ model, view, bridge, paperOf, paperMmPerPx, 
               <line key={`mwl-${i}`} x1={l.a.x} y1={l.a.y} x2={l.b.x} y2={l.b.y} stroke={PRIMARY} strokeWidth={0.45} strokeLinecap="round" />
             ))}
             {moveWallPreview.texts.map((t, i) => (
-              <text key={`mwt-${i}`} x={t.at.x} y={t.at.y} fontSize={t.sizeMm} textAnchor={t.anchor ?? 'middle'} fill={PRIMARY} fontFamily="sans-serif">
+              <text
+                key={`mwt-${i}`}
+                x={t.at.x}
+                y={t.at.y}
+                fontSize={t.sizeMm}
+                textAnchor={t.anchor ?? 'middle'}
+                fill={PRIMARY}
+                fontFamily={t.fontFamily ?? 'sans-serif'}
+                fontWeight={t.bold ? 'bold' : undefined}
+                fontStyle={t.italic ? 'italic' : undefined}
+                transform={t.rotationDeg ? `rotate(${(-t.rotationDeg).toFixed(2)} ${t.at.x.toFixed(2)} ${t.at.y.toFixed(2)})` : undefined}
+              >
                 {t.text}
               </text>
             ))}
@@ -1320,7 +1337,7 @@ export function ModelDrawingLayer({ model, view, bridge, paperOf, paperMmPerPx, 
         <g pointerEvents="none" data-testid="model-move-dimension">
           <line x1={drag.from.x} y1={drag.from.y} x2={drag.from.x + (moveOffset?.x ?? 0)} y2={drag.from.y + (moveOffset?.y ?? 0)} stroke={PRIMARY} strokeWidth={0.3} />
           {(() => {
-            const label = describeModelDelta(view.mapping, moveDelta)
+            const label = describeModelDelta(view.mapping, moveDelta, unitSystemOf(model))
             const w = Math.max(8, label.length * 1.25 + 2.4)
             return (
               <g transform={`translate(${drag.to.x + 2}, ${drag.to.y - 4.4})`}>

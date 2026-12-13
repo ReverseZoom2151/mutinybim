@@ -1,5 +1,6 @@
 import { formatParam, resolveConnectors, type ParamDef, type PartTypeDefinition, type SystemKind } from "../parts";
-import { DEFAULT_PARTITION, DEFAULT_SETTINGS, asRevision, type BimElement, type ModelState, type ParamValue, type RunSegment } from "../types";
+import { DEFAULT_PARTITION, DEFAULT_SETTINGS, asRevision, type BimElement, type ModelSettings, type ModelState, type ParamValue, type RunSegment } from "../types";
+import { lengthText, unitSystemOf, type UnitSystem } from "../display-units";
 import type { MepSystem } from "../routing/types";
 import { runAirway, runOuterSize, insulationLabel, linerSurface, thicknessLabel } from "../routing/run-insulation";
 import { pipeDims, specOfSize } from "../routing/pipe/specs";
@@ -98,13 +99,27 @@ function paramRecord(defs: readonly ParamDef[], values: Readonly<Record<string, 
 /** Level names by id: the one-pass index on a full evaluation, a direct read in the incremental engine. */
 export type LevelNames = Pick<ReadonlyMap<string, string>, "get">;
 
+/**
+ * The model a v1 record reads: its elements, and its settings when it has them.
+ * A duct or pipe length (and a pipe's outside size) prints in the model's units;
+ * without settings, feet and inches as before.
+ */
+export type RecordModel = Pick<ModelState, "elements"> & { readonly settings?: Partial<ModelSettings> };
+
 /** One row's raw values for an element of the category. */
-export function elementRecord(model: Pick<ModelState, "elements">, el: BimElement, levels: LevelNames): Record_ | null {
+export function elementRecord(model: RecordModel, el: BimElement, levels: LevelNames): Record_ | null {
   if (el.kind === "part") {
     const type = model.elements[el.typeId];
     if (type?.kind !== "part_type") return null;
     const def = type.definition;
-    const values: Record<string, string> = { mark: el.mark, family: def.familyName, type: def.typeName, level: levels.get(el.levelId) ?? "" };
+    const values: Record<string, string> = {
+      mark: el.mark,
+      family: def.familyName,
+      type: def.typeName,
+      type_name: def.typeName,
+      ...(def.typeMark ? { type_mark: def.typeMark } : {}),
+      level: levels.get(el.levelId) ?? "",
+    };
     const numbers: Record<string, number> = {};
     paramRecord(def.typeParams, def.typeValues, values, numbers);
     paramRecord(def.instanceParams, el.values, values, numbers);
@@ -121,7 +136,8 @@ export function elementRecord(model: Pick<ModelState, "elements">, el: BimElemen
   if (row?.scheduleListing !== undefined) {
     // The kind's headline value (its add-on's row) keeps its stored column key.
     const own = headlineKindValue(el, table)?.value ?? 0;
-    return { ids: [el.id], values: { mark: textOf(el, "mark"), family: row.scheduleFamily ?? row.label, type: textOf(el, "typeName"), level, cfm: String(Math.round(own)) }, numbers: { cfm: own } };
+    const typeName = textOf(el, "typeName");
+    return { ids: [el.id], values: { mark: textOf(el, "mark"), family: row.scheduleFamily ?? row.label, type: typeName, type_name: typeName, level, cfm: String(Math.round(own)) }, numbers: { cfm: own } };
   }
   if (el.kind === "run_segment") return el.domain === "pipe" ? pipeRecord(model, el, levels) : ductRecord(model, el, levels);
   return null;
@@ -188,7 +204,7 @@ function runPerformance(model: Pick<ModelState, "elements">, el: RunSegment, des
   return isAnswer(answer) ? answer : null;
 }
 
-function ductRecord(model: Pick<ModelState, "elements">, el: RunSegment, levels: LevelNames): Record_ {
+function ductRecord(model: RecordModel, el: RunSegment, levels: LevelNames): Record_ {
   const system = model.elements[el.systemId];
   const design = system?.kind === "mep_system" ? system.design : undefined;
   const lengthMm = Math.hypot(el.end.x - el.start.x, el.end.y - el.start.y, el.end.z - el.start.z);
@@ -205,7 +221,7 @@ function ductRecord(model: Pick<ModelState, "elements">, el: RunSegment, levels:
     liner_surface: LINER_SURFACE_WORD[linerSurface(el.insulation) ?? "none"] ?? "",
     inside_size: sizeLabel(runAirway(el.size, el.insulation)),
     outside_size: sizeLabel(runOuterSize(el.size, el.insulation)),
-    length: feetInchesLabel(lengthMm),
+    length: runLengthLabel(lengthMm, unitSystemOf(model)),
     cfm: el.flow > 0 ? String(Math.round(el.flow)) : "",
     velocity_fpm: perf ? String(Math.round(perf.velocityFpm)) : "",
     friction_in_per_100ft: perf ? String(r(perf.frictionInPer100Ft, 3)) : "",
@@ -214,7 +230,8 @@ function ductRecord(model: Pick<ModelState, "elements">, el: RunSegment, levels:
   return { ids: [el.id], values, numbers };
 }
 
-function pipeRecord(model: Pick<ModelState, "elements">, el: RunSegment, levels: LevelNames): Record_ {
+function pipeRecord(model: RecordModel, el: RunSegment, levels: LevelNames): Record_ {
+  const units = unitSystemOf(model);
   const system = model.elements[el.systemId];
   const lengthMm = Math.hypot(el.end.x - el.start.x, el.end.y - el.start.y, el.end.z - el.start.z);
   const spec = el.size.shape === "pipe" ? specOfSize(el.size) : null;
@@ -230,14 +247,17 @@ function pipeRecord(model: Pick<ModelState, "elements">, el: RunSegment, levels:
     material: spec?.name ?? "",
     insulation: el.insulation ? insulationLabel(el.insulation) : "",
     insulation_thickness: el.insulation ? thicknessLabel(el.insulation.thicknessMm) : "",
-    outside_size: odMm > 0 ? `${Math.round(((odMm + 2 * wrap) / 25.4) * 100) / 100}"` : "",
-    length: feetInchesLabel(lengthMm),
+    // The outside diameter is a measured size, not a nominal trade size: whole mm in metric, decimal inches otherwise.
+    outside_size: odMm <= 0 ? "" : units === "metric" ? lengthText(odMm + 2 * wrap, units) : `${Math.round(((odMm + 2 * wrap) / 25.4) * 100) / 100}"`,
+    length: runLengthLabel(lengthMm, units),
   };
   const numbers: Record<string, number> = { length: lengthMm, ...(el.size.shape === "pipe" ? { size: el.size.nominalMm } : {}), ...(el.insulation ? { insulation_thickness: el.insulation.thicknessMm } : {}) };
   return { ids: [el.id], values, numbers };
 }
 
-function feetInchesLabel(mm: number): string {
+/** A run's length as a v1 schedule cell: whole mm in metric (3 810 mm), feet and inches to the inch otherwise (12'-6"). */
+function runLengthLabel(mm: number, units: UnitSystem): string {
+  if (units === "metric") return lengthText(mm, units);
   const totalIn = Math.round(mm / 25.4);
   return `${Math.floor(totalIn / 12)}'-${totalIn % 12}"`;
 }

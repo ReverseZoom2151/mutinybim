@@ -1,13 +1,13 @@
 'use client'
 
 import { clientOnly as dynamic } from '@permitzip/bim-editor/client-only'
-import { useCallback, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { useEditorNavigation } from '@permitzip/bim-editor/host'
 import type { BranchRef } from '@permitzip/bim-kernel'
 import { toast } from 'sonner'
 import { withBranch } from '../../contracts/building-model/branch-href'
 import type { VersionEntry } from '../../contracts/building-model/branch-versions'
-import { BranchBanner } from './BranchBanner'
+import { BranchBanner, type BranchRebaseConflictBanner } from './BranchBanner'
 import { BranchPicker } from './BranchPicker'
 import { useBranches, type BranchChannel } from './useBranches'
 
@@ -30,8 +30,17 @@ export interface BranchHeaderProps {
   readonly startFrom?: { readonly key: string; readonly nonce: number } | null
   /** The person opened a branch (or Main) here: the page's follow rule hears it (useFollowThreadBranch). */
   readonly onPersonChose?: (branchId: string | null) => void
+  /** Notified whenever the open branch list loads, so visual branch compare can target any readable copy. */
+  readonly onBranchesLoaded?: (branches: readonly BranchRef[]) => void
+  /** Always-visible actions beside the branch picker (on both Main and branches), e.g. Compare and Review Queue. */
+  readonly actions?: ReactNode
   /** Beside the picker on a branch: Propose merge to Main. */
   readonly trailing?: ReactNode
+  /** Width of the browser under this band, so the picker lines up with it. Omit while that browser is collapsed to a strip. */
+  readonly projectName?: string
+  readonly railWidth?: number
+  /** The open sheets and views, filling the rest of the band above the drawing. */
+  readonly children?: ReactNode
 }
 
 /**
@@ -50,14 +59,23 @@ export function addressHere(pathname: string, search: URLSearchParams): string {
  * a branch writes `?branch=` into the page address, which the Building Model
  * reads to connect, and which the thread's workspace bookmark keeps for its agent.
  */
-export function BranchHeader({ channel, connected, canEdit, revision, versions, startFrom, onPersonChose, trailing }: BranchHeaderProps) {
+export function BranchHeader({ channel, connected, canEdit, revision, versions, startFrom, onPersonChose, onBranchesLoaded, actions, trailing, projectName, railWidth, children }: BranchHeaderProps) {
   const { router, pathname, searchParams: search } = useEditorNavigation()
-  const { state, reload, create, close } = useBranches(channel, connected)
+  const { state, reload, create, close, rebaseFromMain } = useBranches(channel, connected)
+  useEffect(() => {
+    if (state.status === 'ready') onBranchesLoaded?.(state.branches)
+  }, [state, onBranchesLoaded])
   const current = channel?.branch() ?? null
   const [newOpen, setNewOpen] = useState(false)
   const [fromKey, setFromKey] = useState<string | undefined>(undefined)
   const [closing, setClosing] = useState<BranchRef | null>(null)
   const [seenStart, setSeenStart] = useState<number | null>(null)
+  const [updatingFromMain, setUpdatingFromMain] = useState(false)
+  const [rebaseConflict, setRebaseConflict] = useState<BranchRebaseConflictBanner | null>(null)
+
+  useEffect(() => {
+    setRebaseConflict(null)
+  }, [current?.modelId])
 
   if (startFrom && startFrom.nonce !== seenStart) {
     setSeenStart(startFrom.nonce)
@@ -74,23 +92,61 @@ export function BranchHeader({ channel, connected, canEdit, revision, versions, 
     [onPersonChose, pathname, router, search],
   )
 
+  const handleUpdateFromMain = useCallback(async () => {
+    setRebaseConflict(null)
+    setUpdatingFromMain(true)
+    try {
+      const reply = await rebaseFromMain()
+      if (reply.status === 'rebased') {
+        toast.success(reply.message)
+      } else if (reply.status === 'up_to_date') {
+        toast.info(reply.message)
+      } else {
+        setRebaseConflict({ message: reply.message, conflicts: reply.conflicts })
+        toast.error(reply.message)
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Couldn't update branch from Main.")
+    } finally {
+      setUpdatingFromMain(false)
+    }
+  }, [rebaseFromMain])
+
   return (
-    <div className="flex flex-col gap-2">
-      <div className="flex flex-wrap items-center gap-2">
-      <BranchPicker
-        current={current}
-        state={state}
-        onOpen={open}
-        onRetry={reload}
-        cantStartReason={canEdit ? null : CANT_START_BRANCHES}
-        onNewBranch={() => {
-          setFromKey(undefined)
-          setNewOpen(true)
-        }}
-      />
-      {current ? trailing : null}
+    <div className="flex shrink-0 flex-col border-b border-border bg-(--mutiny-panel)" data-testid="building-model-branches">
+      <div className="flex h-10 min-w-0 items-center">
+        <div className="flex h-full max-w-[30%] shrink-0 items-center justify-between gap-1 border-r border-border px-2" style={railWidth === undefined ? undefined : { width: railWidth }}>
+          {railWidth && projectName ? <span className="hidden min-w-0 truncate pl-2 text-[13px] font-semibold sm:block" title={projectName}>{projectName}</span> : null}
+          <BranchPicker
+            current={current}
+            state={state}
+            onOpen={open}
+            onRetry={reload}
+            cantStartReason={canEdit ? null : CANT_START_BRANCHES}
+            onNewBranch={() => {
+              setFromKey(undefined)
+              setNewOpen(true)
+            }}
+          />
+        </div>
+        {children}
+        <div className="ml-auto flex max-w-[46%] items-center gap-1 overflow-x-auto px-2">
+          {actions}
+          {current ? trailing : null}
+        </div>
       </div>
-      {current ? <BranchBanner branch={current} onBackToMain={() => open(null)} {...(canEdit ? { onClose: () => setClosing(current) } : {})} /> : null}
+      {current ? (
+        <div className="border-t border-border px-3 py-1.5">
+          <BranchBanner
+            branch={current}
+            onBackToMain={() => open(null)}
+            {...(canEdit ? { onClose: () => setClosing(current) } : {})}
+            {...(canEdit && connected ? { onUpdateFromMain: handleUpdateFromMain, updatingFromMain } : {})}
+            rebaseConflict={rebaseConflict}
+            onDismissConflict={() => setRebaseConflict(null)}
+          />
+        </div>
+      ) : null}
       <NewBranchDialog
         open={newOpen}
         onOpenChange={setNewOpen}

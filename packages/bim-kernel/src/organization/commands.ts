@@ -5,9 +5,13 @@ import { documentIndex } from "../commands/views";
 import { TrackedReader } from "../model";
 import { draftElements, elementOrder, elementValues, isFrozenElements } from "../store";
 import { organizationMembersOf } from "./members";
+import { phaseName, phaseOrderProblem } from "./phase-order";
+import { isLockableCategory, LOCKABLE_CATEGORIES, nearestLockableCategory } from "../categories/locks";
+import { operatingScheduleIssues, operatingScheduleSchema, performanceCurveIssues, performanceCurveSchema } from "../performance";
 import { asElementId, type BimElement, type ElementId, type ModelState } from "../types";
 import {
   ANNOTATION_TEXT_STYLES_FEATURE,
+  MODEL_PERFORMANCE_DATA_FEATURE,
   DEFAULT_GROUP_ID,
   DEFAULT_GROUPS,
   DEFAULT_PHASE_FILTERS,
@@ -51,11 +55,14 @@ import { ORG_FIELDS, organizationFieldValue } from "./fields";
 import { DOCUMENTS_PRINT_BLACK_ONLY_FEATURE, ORGANIZATION_ELEMENT_LOCKS_FEATURE, TAGS_MASK_LEADER_FEATURE, TAGS_SLOPE_ARROW_FEATURE, TAG_STYLE_ARROWS, TAG_STYLE_CATEGORIES_B16, TYPICALS_MIRROR_FEATURE, type TypicalCopy, type TypicalSpec } from "./model";
 import { ORGANIZATION_SETUP_FEATURE, addonSetupId, disciplineSetupId, modelSetupHostPacks, setupProblems, setupWithFirm, setupWithSwitch } from "./setup";
 import { peerReads } from "../elements/feature";
+import { lockOf } from "../elements/read";
 import { partitionMembers } from "../partition";
 import { disciplineLabel, isRegisteredDiscipline } from "../disciplines/registry";
 import type { DisciplineDef } from "../disciplines/types";
 import { firstPartyPackName, isFirstPartyPackId } from "../packs/first-party/manifests";
+import { withModelStatePacks } from "../packs/scope";
 import { PACKS_OUTSIDE_PINS_FEATURE, isPackDigest } from "../packs/pin";
+import { lockRefusal } from "./rules";
 import {
   PARAMETER_VALUE_TYPES,
   PROJECT_PARAMETER_KEY,
@@ -79,7 +86,8 @@ import type { ProjectParameterEntry } from "./model";
 const id = z.string().min(1).max(200);
 const name = z.string().trim().min(1).max(80);
 const color = z.string().regex(/^#[0-9a-fA-F]{6}$/, "Colours are #rrggbb");
-const ids = z.array(id).min(1).max(50000);
+const MAX_ORGANIZATION_IDS = 50000;
+const ids = z.array(id).min(1).max(MAX_ORGANIZATION_IDS);
 const statusesSchema = z.object({
   new: z.enum(PHASE_DISPLAYS),
   existing: z.enum(PHASE_DISPLAYS),
@@ -103,6 +111,8 @@ const tagStyleExtras = {
   mask: z.boolean().optional(),
   /** Model Text Type id; "" clears on update. */
   textStyleId: z.string().max(200).optional(),
+  /** Side-by-side compartment templates (e.g. `["{mark}", "{value}"]`); [] clears on update. */
+  columns: z.array(z.string().trim().min(1).max(120)).max(6).readonly().optional(),
 };
 const textStyleSize = z.number().min(1.2).max(20);
 const textStyleFont = z.string().trim().max(80);
@@ -298,6 +308,28 @@ export const organizationCommandSchemas = [
       .max(40)
       .optional(),
   }),
+  /** Save or update a project-embedded operating schedule (`organization:performance_data_1`). */
+  z.object({
+    type: z.literal("upsert_operating_schedule"),
+    schedule: operatingScheduleSchema,
+  }),
+  /** Remove a project-embedded operating schedule by its key. */
+  z.object({
+    type: z.literal("delete_operating_schedule"),
+    key: z.string().trim().min(1).max(120),
+  }),
+  /** Save or update a project-embedded shared performance curve (`organization:performance_data_1`). */
+  z.object({
+    type: z.literal("upsert_performance_curve"),
+    key: z.string().trim().min(1).max(120),
+    name: z.string().trim().min(1).max(120).optional(),
+    curve: performanceCurveSchema,
+  }),
+  /** Remove a project-embedded shared performance curve by its key. */
+  z.object({
+    type: z.literal("delete_performance_curve"),
+    key: z.string().trim().min(1).max(120),
+  }),
 ] as const;
 
 export type OrganizationCommand = z.infer<(typeof organizationCommandSchemas)[number]>;
@@ -445,19 +477,10 @@ function phaseOrderAfter(org: Organization, after: string | null | undefined, se
   return orderBetween(others[i]?.entry.order, others[i + 1]?.entry.order);
 }
 
-function phaseName(org: Organization, phaseId: string): string {
-  const i = org.phaseIndex.get(phaseId);
-  return (i === undefined ? undefined : org.phases[i]?.entry.name) ?? phaseId;
-}
-
 /** Elements that would be demolished before (or without being) created; a plain refusal if any. */
 function checkPhaseOrder(org: Organization, el: BimElement, created: string, demolished: string | null): void {
-  if (demolished === null) return;
-  const c = org.phaseIndex.get(created) ?? 0;
-  const d = org.phaseIndex.get(demolished) ?? 0;
-  if (d < c) {
-    refuse("invalid_value", `It can't be demolished in "${phaseName(org, demolished)}": it is created in "${phaseName(org, created)}", which comes later.`, [el.id]);
-  }
+  const message = phaseOrderProblem(org, created, demolished);
+  if (message) refuse("invalid_value", message, [el.id]);
 }
 
 /** `ids` as elements in model order; null when the record can't be ordered without sealing it (an unconfirmed prediction). */
@@ -622,6 +645,11 @@ export function executeOrganizationCommand(model: ModelState, command: Organizat
         if (!peerReads(ORGANIZATION_ELEMENT_LOCKS_FEATURE)) refuse("invalid_value", "Category locking can't be saved yet: the model server this model is open on is an older version. Try again once the server is updated", []);
         const next = new Set(org.lockedCategories);
         const had = next.has(command.category);
+        if (!isLockableCategory(command.category) && !(command.locked === false && had)) {
+          const suggestion = nearestLockableCategory(command.category);
+          const hint = suggestion ? ` Did you mean "${suggestion}"?` : "";
+          refuse("invalid_value", `Unknown category "${command.category}".${hint} Valid categories: ${LOCKABLE_CATEGORIES.join(", ")}.`, []);
+        }
         if (command.locked === had) return edit.done([`Category "${command.category}" is already ${command.locked ? "locked" : "unlocked"}`]);
         if (command.locked) next.add(command.category);
         else next.delete(command.category);
@@ -849,8 +877,79 @@ export function executeOrganizationCommand(model: ModelState, command: Organizat
         return unpinFirmDiscipline(edit, command);
       case "set_project_parameters":
         return setProjectParameters(edit, command);
+      case "upsert_operating_schedule":
+        return upsertOperatingSchedule(edit, command);
+      case "delete_operating_schedule":
+        return deleteOperatingSchedule(edit, command);
+      case "upsert_performance_curve":
+        return upsertPerformanceCurve(edit, command);
+      case "delete_performance_curve":
+        return deletePerformanceCurve(edit, command);
     }
   });
+}
+
+function fnv1aHex(raw: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < raw.length; i++) {
+    h ^= raw.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return (h >>> 0).toString(16).padStart(8, "0");
+}
+
+function performanceRecordId(prefix: "org-sched" | "org-curve", key: string): string {
+  const slug = key.trim().toLowerCase().replace(/[^a-z0-9._-]+/g, "_");
+  return `${prefix}-${slug}-${fnv1aHex(key)}`;
+}
+
+function upsertOperatingSchedule(edit: Edit, command: Extract<OrganizationCommand, { type: "upsert_operating_schedule" }>): ExecuteResult {
+  if (!peerReads(MODEL_PERFORMANCE_DATA_FEATURE)) {
+    refuse("invalid_value", "Project operating schedules can't be saved yet: the model server this model is open on is an older version. Try again once the server is updated", []);
+  }
+  const issues = operatingScheduleIssues(command.schedule);
+  if (issues.length > 0) refuse("invalid_value", `Invalid operating schedule "${command.schedule.id}": ${issues[0]}`, []);
+  const existing = edit.org.operatingScheduleByKey.get(command.schedule.id);
+  const recordId = existing?.id ?? performanceRecordId("org-sched", command.schedule.id);
+  edit.putEntry(recordId, { type: "operating_schedule", schedule: command.schedule });
+  return edit.done([`Operating schedule "${command.schedule.id}" saved`]);
+}
+
+function deleteOperatingSchedule(edit: Edit, command: Extract<OrganizationCommand, { type: "delete_operating_schedule" }>): ExecuteResult {
+  if (!peerReads(MODEL_PERFORMANCE_DATA_FEATURE)) {
+    refuse("invalid_value", "Project operating schedules can't be deleted yet: the model server this model is open on is an older version. Try again once the server is updated", []);
+  }
+  const existing = edit.org.operatingScheduleByKey.get(command.key);
+  if (!existing) refuse("element_not_found", `There is no operating schedule "${command.key}"`, []);
+  edit.putEntry(existing.id, existing.entry, true);
+  return edit.done([`Operating schedule "${command.key}" deleted`]);
+}
+
+function upsertPerformanceCurve(edit: Edit, command: Extract<OrganizationCommand, { type: "upsert_performance_curve" }>): ExecuteResult {
+  if (!peerReads(MODEL_PERFORMANCE_DATA_FEATURE)) {
+    refuse("invalid_value", "Project performance curves can't be saved yet: the model server this model is open on is an older version. Try again once the server is updated", []);
+  }
+  const issues = performanceCurveIssues(command.curve);
+  if (issues.length > 0) refuse("invalid_value", `Invalid performance curve "${command.key}": ${issues[0]}`, []);
+  const existing = edit.org.performanceCurveByKey.get(command.key);
+  const recordId = existing?.id ?? performanceRecordId("org-curve", command.key);
+  edit.putEntry(recordId, {
+    type: "performance_curve",
+    key: command.key,
+    ...(command.name ? { name: command.name } : {}),
+    curve: command.curve,
+  });
+  return edit.done([`Performance curve "${command.key}" saved`]);
+}
+
+function deletePerformanceCurve(edit: Edit, command: Extract<OrganizationCommand, { type: "delete_performance_curve" }>): ExecuteResult {
+  if (!peerReads(MODEL_PERFORMANCE_DATA_FEATURE)) {
+    refuse("invalid_value", "Project performance curves can't be deleted yet: the model server this model is open on is an older version. Try again once the server is updated", []);
+  }
+  const existing = edit.org.performanceCurveByKey.get(command.key);
+  if (!existing) refuse("element_not_found", `There is no performance curve "${command.key}"`, []);
+  edit.putEntry(existing.id, existing.entry, true);
+  return edit.done([`Performance curve "${command.key}" deleted`]);
 }
 
 function setProjectParameters(edit: Edit, command: Extract<OrganizationCommand, { type: "set_project_parameters" }>): ExecuteResult {
@@ -986,11 +1085,12 @@ type TagStyleExtrasInput = {
   readonly arrow?: TagStyleArrow | "none";
   readonly mask?: boolean;
   readonly textStyleId?: string;
+  readonly columns?: readonly string[];
 };
 
 /** A style without its optional look fields, so an update can leave a cleared one out rather than store it empty. */
 function tagStyleBase(entry: TagStyleEntry): TagStyleEntry {
-  const { prefix: _p, suffix: _s, orientation: _o, units: _u, leaderEnd: _l, appliesTo: _a, arrow: _w, mask: _m, textStyleId: _t, ...base } = entry;
+  const { prefix: _p, suffix: _s, orientation: _o, units: _u, leaderEnd: _l, appliesTo: _a, arrow: _w, mask: _m, textStyleId: _t, columns: _c, ...base } = entry;
   return base;
 }
 
@@ -1005,16 +1105,19 @@ function tagStyleExtrasFrom(was: TagStyleEntry | undefined, c: TagStyleExtrasInp
   const arrow = c.arrow ?? was?.arrow;
   const mask = c.mask !== undefined ? c.mask : was?.mask;
   const textStyleId = c.textStyleId !== undefined ? c.textStyleId : was?.textStyleId;
+  const columns = c.columns !== undefined ? c.columns : was?.columns;
   return {
     ...(prefix ? { prefix } : {}),
     ...(suffix ? { suffix } : {}),
     ...(orientation && orientation !== "horizontal" ? { orientation } : {}),
-    ...(units && units !== "ft_in" ? { units } : {}),
+    // Units a person chose are kept, feet and inches too: a style that names none prints in the model's units.
+    ...(units ? { units } : {}),
     ...(leaderEnd && leaderEnd !== "dot" ? { leaderEnd } : {}),
     ...(appliesTo && appliesTo.length > 0 ? { appliesTo: [...appliesTo] } : {}),
     ...(arrow && arrow !== "none" ? { arrow } : {}),
     ...(mask !== undefined ? { mask } : {}),
     ...(textStyleId ? { textStyleId } : {}),
+    ...(columns && columns.length > 0 ? { columns: [...columns] } : {}),
   };
 }
 
@@ -1079,6 +1182,61 @@ function moveToGroup(el: BimElement, groupId: string): BimElement | null {
     return rest as BimElement;
   }
   return { ...el, groupId };
+}
+
+export type GroupAssignmentReview =
+  | {
+      readonly ok: true;
+      readonly total: number;
+      readonly groupName: string;
+      readonly unchanged: number;
+      readonly unavailable: number;
+      readonly locked: number;
+      readonly command: Extract<OrganizationCommand, { type: "assign_elements_to_group" }> | null;
+    }
+  | { readonly ok: false; readonly message: string };
+
+/** Review a single group change on explicit selected ids, without saving anything. */
+export function previewGroupAssignment(model: ModelState, selectedIds: readonly string[], groupId: string): GroupAssignmentReview {
+  return withModelStatePacks(model, () => {
+    const org = organizationOf(model);
+    const group = org.groupById.get(groupId);
+    if (!group || group.entry.locked) return { ok: false, message: group ? `"${group.entry.name}" is locked. Choose an unlocked group.` : "That group is no longer available." };
+    const selection = new Set(selectedIds);
+    if (selection.size > MAX_ORGANIZATION_IDS) return { ok: false, message: `Select at most ${MAX_ORGANIZATION_IDS.toLocaleString("en-US")} elements to change their group at once.` };
+    const changed: ElementId[] = [];
+    const proposed: Record<string, BimElement> = Object.create(null) as Record<string, BimElement>;
+    let unchanged = 0;
+    let unavailable = 0;
+    let pinned = 0;
+    for (const id of selection) {
+      const el = model.elements[id];
+      if (!el || !isOrganized(el) || ("deleted" in el && el.deleted)) {
+        unavailable++;
+        continue;
+      }
+      const next = groupIdOf(org, el) === groupId ? null : moveToGroup(el, groupId);
+      if (!next) unchanged++;
+      else if (lockOf(el) !== null) pinned++;
+      else {
+        proposed[id] = next;
+        changed.push(el.id);
+      }
+    }
+    // Same lock check as the authoritative edit, with only proposed member
+    // changes. It sees the source member's existing category and group.
+    const locked = new Set(lockRefusal(model, proposed, changed)?.elementIds);
+    const accepted = changed.filter((id) => !locked.has(id));
+    return {
+      ok: true,
+      total: selection.size,
+      groupName: group.entry.name,
+      unchanged,
+      unavailable,
+      locked: locked.size + pinned,
+      command: accepted.length ? { type: "assign_elements_to_group", groupId, ids: accepted } : null,
+    };
+  });
 }
 
 function withPhases(el: BimElement, created: string, demolished: string | null): BimElement | null {

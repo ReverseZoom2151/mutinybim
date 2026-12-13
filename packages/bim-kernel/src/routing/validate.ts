@@ -4,9 +4,11 @@ import { resolveConnectors } from "../parts";
 import type { BimElement, ElementId, ModelSettings, PartInstance } from "../types";
 import { angleBetween, connectorAccepts, dist3, partConnector, segmentLength3 } from "./geometry";
 import { domainHasFamilies, familyMismatch, fittingFamily, missingFittingFamilyOwnerWords, paramIssue } from "./fittings/library";
-import { systemRules, connectorDomainOf, domainWord, sameSize, sizeFitsDomain, sizeLabel, sizeWidth, transitionReason } from "./rules";
+import { branchFitMessage, systemRules, connectorDomainOf, domainWord, profileSizeIssue, sameSize, sizeFitsDomain, sizeLabel, transitionReason } from "./rules";
+import { orphanedFittingReason } from "./topology";
 import { hasSides, onItsSide } from "./orientation";
 import { planHeadingOk } from "./route-angles";
+import { workingAngleOf } from "../work-frame";
 import { isSlopeAt, planStepsFor, pipeTurnAngles, runSlopeAngles, turnAnglesWords } from "./pipe/turn-angles";
 import { isPitchedOrLevel } from "./pipe/gravity";
 import { MAX_PITCH_IN_PER_FT } from "./pipe/design";
@@ -152,6 +154,13 @@ function segmentIssues(elements: Elements, el: RunSegment, settings: ModelSettin
   }
   const d = { x: el.end.x - el.start.x, y: el.end.y - el.start.y, z: el.end.z - el.start.z };
   const flat = Math.abs(d.z) < 0.01;
+  if (el.domain === "profile") {
+    const reason = profileSizeIssue(system.systemKind, el.size);
+    if (reason) issues.push({ code: "invalid_value", message: reason, elementIds: [el.id] });
+    if (!flat || el.branches.length || Object.values(el.links).some((link) => elements[link.elementId]?.kind === "part")) {
+      issues.push({ code: "unsupported_geometry", message: "Profile paths stay level and do not support branches or equipment connectors", elementIds: [el.id] });
+    }
+  }
   const plumb = Math.hypot(d.x, d.y) < 0.01;
   // A pipe turns, slopes and heads at the angles its elbows are made for (45° / 90° unless a family in force makes others).
   const pipeAngles = el.domain === "pipe" && el.size.shape === "pipe" ? pipeTurnAngles(system.systemKind, el.size) : undefined;
@@ -159,10 +168,11 @@ function segmentIssues(elements: Elements, el: RunSegment, settings: ModelSettin
   const sloped = !flat && !plumb && (Math.abs(Math.abs(d.z) - Math.hypot(d.x, d.y)) < 0.01 * Math.max(1, Math.hypot(d.x, d.y) / 1000) || isSlopeAt(d, slopeAngles));
   // Pipe may also be pitched a little off level (a drain at 1/4" per ft), up to the pitch limit.
   const pitched = el.domain === "pipe" && !flat && !plumb && isPitchedOrLevel(el);
+  const workDeg = workingAngleOf({ elements });
   if (el.flex) {
     if (el.domain !== "duct" || el.size.shape !== "round") issues.push({ code: "invalid_value", message: `${runLabel(elements, el)} is flex, which is round duct`, elementIds: [el.id] });
     if (el.branches.length > 0) issues.push({ code: "unsupported_geometry", message: `Branches can't leave flex; ${runLabel(elements, el)} has some`, elementIds: [el.id, ...el.branches] });
-  } else if (!(plumb || ((flat || sloped || pitched) && planHeadingOk(el.domain, d, pipeAngles)))) {
+  } else if (!(plumb || ((flat || sloped || pitched) && planHeadingOk(el.domain, d, pipeAngles, workDeg)))) {
     const steps = pipeAngles ? planStepsFor(pipeAngles) : [45];
     const plan = el.domain === "duct" ? "level" : steps.length === 1 && steps[0] === 45 ? "level and square to the plan (or at 45°)" : `level and at a multiple of ${turnAnglesWords(steps)} in plan`;
     issues.push({ code: "unsupported_geometry", message: `${runLabel(elements, el)} isn't ${plan}, straight up and down, or at a ${turnAnglesWords(slopeAngles.length > 0 ? slopeAngles : [45])} slope; routing supports those only`, elementIds: [el.id] });
@@ -214,6 +224,12 @@ function fittingIssues(elements: Elements, el: RunFitting, settings: ModelSettin
   const system = systemOf(elements, el, issues);
   if (!system) return;
   for (const p of el.ports) if (p.link) linkIssues(elements, el, p.id, p.link, settings.connectorToleranceMm, issues, unitSystemOf(settings));
+  const orphan = orphanedFittingReason(elements, el);
+  if (orphan === "dead_branch_takeoff") {
+    issues.push({ code: "disconnected", message: `Orphaned ${el.label} sits on its trunk with an empty branch port`, elementIds: [el.id] });
+  } else if (orphan === "fitting_only_island") {
+    issues.push({ code: "disconnected", message: `Orphaned ${el.label} is only linked to other fittings with no live run segment`, elementIds: [el.id] });
+  }
   const [a, b] = el.ports;
   if (el.family !== undefined) {
     const family = fittingFamily(el.family);
@@ -274,11 +290,11 @@ function fittingIssues(elements: Elements, el: RunFitting, settings: ModelSettin
         return;
       }
       const rules = systemRules(system.systemKind);
-      const narrower = rules.branchMayEqualTrunk ? sizeWidth(a.size) <= sizeWidth(host.size) + 0.5 : sizeWidth(a.size) < sizeWidth(host.size) - 0.5;
-      if (!narrower) {
+      const fitProblem = branchFitMessage(a.size, host.size, el.host.face, rules.branchMayEqualTrunk, "its");
+      if (fitProblem) {
         issues.push({
           code: "profile_incompatible",
-          message: `A ${sizeLabel(a.size)} branch is ${rules.branchMayEqualTrunk ? "larger than" : "as wide as"} its ${sizeLabel(host.size)} trunk`,
+          message: fitProblem[0]!.toUpperCase() + fitProblem.slice(1),
           elementIds: [el.id, host.id],
         });
       }

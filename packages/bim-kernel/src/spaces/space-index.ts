@@ -3,7 +3,7 @@ import { registerRevisionCarry } from "../revision-carry";
 import { elementsOfKind } from "../store";
 import type { BimElement, ElementId, Room, Vec2 } from "../types";
 import type { SpaceLocator } from "../requirements/locator";
-import { boxOf, containsPoint, inBox, spaceAreaM2, spaceOutlines, type Box } from "./space-geometry";
+import { boxOf, containsPoint, inBox, spaceAreaM2, spaceOutlines, underlayHostLevelId, type Box } from "./space-geometry";
 import { designOccupants } from "./space-use";
 import type { DrawingUnderlay, Space, Zone } from "./types";
 import { zoneSpaceIds } from "./zone-bounds";
@@ -383,8 +383,12 @@ export function zonesServedBy(elements: Elements, equipmentId: ElementId): Zone[
   return [...indexFor(elements).zones.values()].filter((z) => z.servedBy === equipmentId);
 }
 
+export function allUnderlays(elements: Elements): DrawingUnderlay[] {
+  return [...indexFor(elements).underlays.values()];
+}
+
 export function underlaysOnLevel(elements: Elements, levelId: ElementId): DrawingUnderlay[] {
-  return [...indexFor(elements).underlays.values()].filter((u) => u.levelId === levelId);
+  return [...indexFor(elements).underlays.values()].filter((u) => underlayHostLevelId(u) === levelId);
 }
 
 /** Levels that hold a space bounded by walls. */

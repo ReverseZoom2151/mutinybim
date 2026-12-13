@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { MAX_EDIT_BATCH_STEPS, SHEET_SETS_NOT_BUILT, commandIssueMessage, commandSchema, isEditBatchCommand, isServerOnlyCommand, isSheetSetCommand, partTypeDefinitionSchema, type EditBatchCommand, type PartTypeDefinition } from "@permitzip/bim-kernel";
+import { withPackSet, type PackSet } from "@permitzip/bim-kernel/packs";
 
 /**
  * What a script produces (SCRIPTING-PROPOSAL §5.1): ordinary `batch_edits`
@@ -42,12 +43,58 @@ export interface ScriptRenderRequest {
   readonly maxPx?: number;
 }
 
+/** One 3D, CAD, or file export a script asks the host to run through `EXPORT_TARGET_POINT` (`ctx.export` / `documents.exportModel`). */
+export interface ScriptExportRequest {
+  /** Registered export target id (for example `"glb"`, `"obj"`, `"stl"`, `"ifc"`, `"dwg"`, `"dxf"`, or `"<pack>.<name>"`). */
+  readonly target: string;
+  readonly scope:
+    | { readonly kind: "model" }
+    | { readonly kind: "level"; readonly levelId: string }
+    | { readonly kind: "elements"; readonly ids: readonly string[] }
+    | { readonly kind: "view"; readonly viewId: string }
+    | { readonly kind: "sheet"; readonly sheetId: string };
+  readonly label: string;
+  readonly fileName?: string;
+  /** Geometry detail level for 3D mesh/CAD exports (default `"fine"` for mesh, `"medium"` for CAD). */
+  readonly detail?: "fine" | "medium" | "coarse";
+  /** Center horizontal bounds at `(0, 0)` with base at `z = 0` (defaults to true for single-element/part-type exports). */
+  readonly centerAtOrigin?: boolean;
+  /** Linear unit for OBJ/STL/DWG/DXF exports (`"m"` | `"mm"` | `"in"` | `"ft"`). GLB is always metres per glTF 2.0. */
+  readonly unit?: "m" | "mm" | "in" | "ft";
+  /** Up-axis for OBJ exports (`"y"` default, or `"z"`). */
+  readonly upAxis?: "y" | "z";
+  /** AutoCAD release version for DWG/DXF exports (`"AC1015"` R2000 | `"AC1018"` R2004 default | `"AC1024"` R2010 | `"AC1032"` R2018). */
+  readonly version?: "AC1015" | "AC1018" | "AC1024" | "AC1032";
+  /** CAD export mode for model/level/elements scopes: `"3d"` (default) or `"2d"` (flat XY plan projection). */
+  readonly mode?: "3d" | "2d";
+}
+
 /** At most this many reports per run. */
 export const MAX_SCRIPT_REPORTS = 50;
 /** At most this much report JSON per run (labels and values together). */
 export const MAX_SCRIPT_REPORT_BYTES = 16 * 1024;
 /** At most this many rendered images requested per run. */
 export const MAX_SCRIPT_RENDERS = 6;
+/** At most this many file exports requested per run. */
+export const MAX_SCRIPT_EXPORTS = 6;
+/** At most this many host-executed external simulation / analysis requests in one script output. */
+export const MAX_SCRIPT_ANALYSES = 8;
+
+/**
+ * An external simulation / analysis run requested by a script (e.g. `engine: "energyplus_native"`).
+ * Executed asynchronously by the host after the script returns (and after any edits in the same
+ * script are committed or previewed), keeping the script sandbox deterministic and network-free.
+ */
+export interface ScriptAnalysisRequest {
+  /** Extensible analysis engine id (e.g. `"energyplus_native"`). */
+  readonly engine: string;
+  /** Optional human-readable label for the analysis run. */
+  readonly label?: string;
+  /** Engine-specific JSON-serializable options (e.g. `weatherId`, `designDayOnly`, `timeoutMs`). */
+  readonly options?: Readonly<Record<string, unknown>>;
+  /** When `true`, the host writes verified results back to the model via engine-specific commands. */
+  readonly writeback?: boolean;
+}
 
 /** Low-token notice of an active decision, local rule, or review record impacted by a script's edits. Never includes `privateNote`. */
 export interface ScriptDecisionImpact {
@@ -74,6 +121,21 @@ export interface ScriptDetailImpact {
   readonly notice: string;
 }
 
+/** Explicit per-element or per-field conflict resolution for `branches.rebaseFromMain` (`ours` = Main, `theirs` = branch). */
+export interface ScriptBranchRebaseResolution {
+  readonly elementId: string;
+  readonly field?: string;
+  readonly choose: "ours" | "theirs" | "custom";
+  readonly value?: unknown;
+}
+
+/** A hosted branch lifecycle action requested by a script (`branches.create`, `branches.checkout`, `branches.proposeMerge`, `branches.rebaseFromMain`). */
+export type ScriptBranchAction =
+  | { readonly action: "create"; readonly name: string; readonly fromRevision?: number }
+  | { readonly action: "checkout"; readonly target: string }
+  | { readonly action: "propose_merge"; readonly summary?: string }
+  | { readonly action: "rebase_from_main"; readonly summary?: string; readonly resolutions?: readonly ScriptBranchRebaseResolution[] };
+
 export type ScriptOutput =
   | {
       readonly kind: "edits";
@@ -82,15 +144,28 @@ export type ScriptOutput =
       readonly batches: readonly EditBatch[];
       readonly report?: readonly ScriptReport[];
       readonly renders?: readonly ScriptRenderRequest[];
+      readonly exports?: readonly ScriptExportRequest[];
+      readonly analyses?: readonly ScriptAnalysisRequest[];
       readonly decisionImpacts?: readonly ScriptDecisionImpact[];
       readonly detailImpacts?: readonly ScriptDetailImpact[];
       readonly publicNote?: string;
+      /** Stage model edits with an exact reviewed-input receipt, without persisting any requested files. */
+      readonly reviewActions?: true;
     }
   | {
       readonly kind: "part_types";
       readonly types: readonly { readonly typeId: string; readonly definition: PartTypeDefinition }[];
       readonly report?: readonly ScriptReport[];
       readonly renders?: readonly ScriptRenderRequest[];
+      readonly exports?: readonly ScriptExportRequest[];
+      readonly analyses?: readonly ScriptAnalysisRequest[];
+      readonly publicNote?: string;
+    }
+  | {
+      readonly kind: "branch_action";
+      readonly label: string;
+      readonly branchAction: ScriptBranchAction;
+      readonly report?: readonly ScriptReport[];
       readonly publicNote?: string;
     };
 
@@ -111,6 +186,29 @@ const renderRequestSchema = z
   })
   .strict();
 const rendersSchema = z.array(renderRequestSchema).max(MAX_SCRIPT_RENDERS).optional();
+
+const exportScopeSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("model") }).strict(),
+  z.object({ kind: z.literal("level"), levelId: z.string().min(1).max(200) }).strict(),
+  z.object({ kind: z.literal("elements"), ids: z.array(z.string().min(1).max(200)).min(1).max(500) }).strict(),
+  z.object({ kind: z.literal("view"), viewId: z.string().min(1).max(200) }).strict(),
+  z.object({ kind: z.literal("sheet"), sheetId: z.string().min(1).max(200) }).strict(),
+]);
+const exportRequestSchema = z
+  .object({
+    target: z.string().trim().min(1).max(80),
+    scope: exportScopeSchema,
+    label: z.string().trim().min(1).max(160),
+    fileName: z.string().trim().min(1).max(160).optional(),
+    detail: z.enum(["fine", "medium", "coarse"]).optional(),
+    centerAtOrigin: z.boolean().optional(),
+    unit: z.enum(["m", "mm", "in", "ft"]).optional(),
+    upAxis: z.enum(["y", "z"]).optional(),
+    version: z.enum(["AC1015", "AC1018", "AC1024", "AC1032"]).optional(),
+    mode: z.enum(["3d", "2d"]).optional(),
+  })
+  .strict();
+const exportsSchema = z.array(exportRequestSchema).max(MAX_SCRIPT_EXPORTS).optional();
 
 const decisionImpactSchema = z
   .object({
@@ -141,6 +239,62 @@ const decisionImpactsSchema = z.array(decisionImpactSchema).max(200).optional();
 const detailImpactsSchema = z.array(detailImpactSchema).max(200).optional();
 const publicNoteSchema = z.string().trim().min(1).max(1000).optional();
 
+function hasControlChars(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f) return true;
+  }
+  return false;
+}
+
+const branchLabelText = z
+  .string()
+  .trim()
+  .min(1)
+  .max(80)
+  .refine((v) => !hasControlChars(v), "must not contain control characters");
+
+const branchSummaryText = z
+  .string()
+  .trim()
+  .min(1)
+  .max(400)
+  .refine((v) => !hasControlChars(v), "must not contain control characters")
+  .optional();
+
+export const scriptBranchRebaseResolutionSchema = z
+  .object({
+    elementId: z.string().min(1).max(200),
+    field: z.string().min(1).max(200).optional(),
+    choose: z.enum(["ours", "theirs", "custom"]),
+    value: z.unknown().optional(),
+  })
+  .strict();
+
+export const scriptBranchActionSchema = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("create"), name: branchLabelText, fromRevision: z.number().int().min(0).optional() }).strict(),
+  z.object({ action: z.literal("checkout"), target: branchLabelText }).strict(),
+  z.object({ action: z.literal("propose_merge"), summary: branchSummaryText }).strict(),
+  z
+    .object({
+      action: z.literal("rebase_from_main"),
+      summary: branchSummaryText,
+      resolutions: z.array(scriptBranchRebaseResolutionSchema).max(500).optional(),
+    })
+    .strict(),
+]);
+
+export const scriptAnalysisRequestSchema = z
+  .object({
+    engine: z.string().trim().min(1).max(80),
+    label: z.string().trim().min(1).max(160).optional(),
+    options: z.record(z.string(), z.unknown()).optional(),
+    writeback: z.boolean().optional(),
+  })
+  .strict();
+
+const analysesSchema = z.array(scriptAnalysisRequestSchema).max(MAX_SCRIPT_ANALYSES).optional();
+
 /** The envelope as JSON (what a runner returns); batches and definitions are re-parsed by `parseScriptOutput`. */
 export const scriptOutputSchema = z.discriminatedUnion("kind", [
   z.object({
@@ -150,15 +304,27 @@ export const scriptOutputSchema = z.discriminatedUnion("kind", [
     batches: z.array(z.object({ type: z.literal("batch_edits"), label: z.string().trim().min(1).max(160), commands: z.array(z.record(z.string(), z.unknown())).min(1).max(MAX_EDIT_BATCH_STEPS) })).max(200),
     report: reportSchema,
     renders: rendersSchema,
+    exports: exportsSchema,
+    analyses: analysesSchema,
     decisionImpacts: decisionImpactsSchema,
     detailImpacts: detailImpactsSchema,
     publicNote: publicNoteSchema,
+    reviewActions: z.literal(true).optional(),
   }),
   z.object({
     kind: z.literal("part_types"),
     types: z.array(z.object({ typeId: z.string().min(1).max(200), definition: z.unknown() })).min(1).max(200),
     report: reportSchema,
     renders: rendersSchema,
+    exports: exportsSchema,
+    analyses: analysesSchema,
+    publicNote: publicNoteSchema,
+  }),
+  z.object({
+    kind: z.literal("branch_action"),
+    label: z.string().trim().min(1).max(160),
+    branchAction: scriptBranchActionSchema,
+    report: reportSchema,
     publicNote: publicNoteSchema,
   }),
 ]);
@@ -199,13 +365,28 @@ export function chunkEdits(label: string, steps: readonly EditStep[]): EditBatch
  * force) and every part type through the part-type schema. Refuses a
  * server-only or nested command by name, before the schema says less.
  */
-export function parseScriptOutput(raw: unknown): ScriptOutput {
+export function parseScriptOutput(raw: unknown, packs?: PackSet | null): ScriptOutput {
+  return withPackSet(packs, () => parseScriptOutputInScope(raw));
+}
+
+function parseScriptOutputInScope(raw: unknown): ScriptOutput {
   const env = scriptOutputSchema.safeParse(raw);
   if (!env.success) throw new ScriptOutputError(`The script's output isn't in the kit's shape: ${env.error.issues.map((i) => `${i.path.join(".") || "(top)"} ${i.message}`).join("; ")}.`);
   const out = env.data;
   const report = out.report ? { report: checkedReport(out.report) } : {};
-  const renders = out.renders && out.renders.length > 0 ? { renders: out.renders } : {};
   const publicNote = out.publicNote ? { publicNote: out.publicNote } : {};
+  if (out.kind === "branch_action") {
+    return {
+      kind: "branch_action",
+      label: out.label,
+      branchAction: out.branchAction,
+      ...report,
+      ...publicNote,
+    };
+  }
+  const renders = out.renders && out.renders.length > 0 ? { renders: out.renders } : {};
+  const exportsPart = out.exports && out.exports.length > 0 ? { exports: out.exports } : {};
+  const analysesPart = out.analyses && out.analyses.length > 0 ? { analyses: out.analyses } : {};
   if (out.kind === "part_types") {
     return {
       kind: "part_types",
@@ -216,11 +397,14 @@ export function parseScriptOutput(raw: unknown): ScriptOutput {
       }),
       ...report,
       ...renders,
+      ...exportsPart,
+      ...analysesPart,
       ...publicNote,
     };
   }
   const decisionImpacts = out.decisionImpacts && out.decisionImpacts.length > 0 ? { decisionImpacts: out.decisionImpacts } : {};
   const detailImpacts = out.detailImpacts && out.detailImpacts.length > 0 ? { detailImpacts: out.detailImpacts } : {};
+  const actionPart = out.reviewActions ? { reviewActions: true as const } : {};
   let steps = 0;
   const batches = out.batches.map((b, bi): EditBatch => {
     b.commands.forEach((step, si) => {
@@ -234,7 +418,7 @@ export function parseScriptOutput(raw: unknown): ScriptOutput {
     return { type: "batch_edits", label: b.label, commands: parsed.data.commands };
   });
   if (steps !== out.steps) throw new ScriptOutputError(`The output says ${out.steps} steps but its batches hold ${steps}.`);
-  return { kind: "edits", label: out.label, steps, batches, ...report, ...renders, ...decisionImpacts, ...detailImpacts, ...publicNote };
+  return { kind: "edits", label: out.label, steps, batches, ...report, ...renders, ...exportsPart, ...analysesPart, ...decisionImpacts, ...detailImpacts, ...publicNote, ...actionPart };
 }
 
 /** A runner's reports, held to the same size the kit keeps them to. */

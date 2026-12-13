@@ -13,6 +13,7 @@ import {
   tightTextWidth,
   type RectBox,
 } from "./crossing-breaks";
+import { riserBandOf, RISER_EQUIPMENT_TOLERANCE_MM } from "./riser-bands";
 import { classifyPlumbingDevice, classifyPlumbingFixture, type PlumbingDeviceKind } from "./plumbing-topology";
 import type { PipeRef, PipingLayout, PipingLayoutOptions } from "./piping-layout";
 
@@ -52,13 +53,8 @@ export function isDomesticWaterKind(kind: string): boolean {
   return kind === "domestic_cold_water" || kind === "domestic_hot_water" || kind === "domestic_hot_water_return";
 }
 
-function bandOf(levels: readonly RiserLevel[], z: number | undefined, levelId: string | null): number {
-  if (z === undefined) {
-    const i = levels.findIndex((l) => l.id === levelId);
-    return i >= 0 ? i : levels.length;
-  }
-  for (let i = 0; i < levels.length; i++) if ((levels[i] as RiserLevel).elevationMm <= z + TOLERANCE_MM) return i;
-  return Math.max(0, levels.length - 1);
+function bandOf(levels: readonly RiserLevel[], z: number | undefined, levelId: string | null, toleranceMm: number = TOLERANCE_MM): number {
+  return riserBandOf(levels, z, levelId, toleranceMm);
 }
 
 function parseLoadNumber(load: string | undefined): number {
@@ -206,7 +202,13 @@ function extractWaterNetwork(root: DiagramNode, levels: readonly RiserLevel[], e
     if (b >= levels.length) usedUnknown = true;
     return b;
   };
-  const rootBand = band(root);
+  /** Equipment (the service entry, heaters, tanks) draws on the floor it is on: the lowest, or the basement, when it is below grade, and never on the floor above when it hangs under that floor. */
+  const equipmentBand = (n: DiagramNode): number => {
+    const b = bandOf(levels, n.at?.z, n.levelId, RISER_EQUIPMENT_TOLERANCE_MM);
+    if (b >= levels.length) usedUnknown = true;
+    return b;
+  };
+  const rootBand = equipmentBand(root);
   const entryDevices: DiagramNode[] = [];
   let entryEdge: DiagramEdge | undefined;
   let serviceSize: string | undefined;
@@ -264,7 +266,7 @@ function extractWaterNetwork(root: DiagramNode, levels: readonly RiserLevel[], e
     const key = n.elementId ?? n.id;
     if (seenAuxTankIds.has(key)) return;
     seenAuxTankIds.add(key);
-    auxiliaryTanks.push({ kind, node: n, band: band(n), service: isHot ? "hw" : "cw", edge, devices: dropDevices });
+    auxiliaryTanks.push({ kind, node: n, band: equipmentBand(n), service: isHot ? "hw" : "cw", edge, devices: dropDevices });
   };
 
   const addHwrDevice = (s: DiagramNode) => {
@@ -436,7 +438,7 @@ function extractWaterNetwork(root: DiagramNode, levels: readonly RiserLevel[], e
           const hwKids = s.children.filter((c) => c.service === "domestic_hot_water");
           const hwrKids = s.children.filter((c) => c.service === "domestic_hot_water_return");
           const hwFirstEdge = hwKids[0]?.feed;
-          heaters.push({ node: s, band: b, cwEdge: effectiveFeed, hwRootEdge: hwFirstEdge, cwDevices: pendingDropDevices });
+          heaters.push({ node: s, band: equipmentBand(s), cwEdge: effectiveFeed, hwRootEdge: hwFirstEdge, cwDevices: pendingDropDevices });
           pendingDropDevices = [];
           if (hwKids.length > 0) {
             hasHot = true;
@@ -1288,41 +1290,48 @@ export function layoutWaterRiser(roots: readonly DiagramNode[], levels: readonly
     const serviceX = cursorX;
     cursorX += 14;
 
+    const deviceStep = opts.compact ? 16 : DEVICE_STEP;
+    const heaterStep = opts.compact ? 19 : 26;
+    const auxTankStep = opts.compact ? 16 : 22;
+
     const deviceXs: number[] = [];
     for (let i = 0; i < net.entryDevices.length; i++) {
       deviceXs.push(cursorX + 6);
-      cursorX += DEVICE_STEP;
+      cursorX += deviceStep;
     }
 
     const heaterXs: number[] = [];
     for (let i = 0; i < net.heaters.length; i++) {
       heaterXs.push(cursorX + 10);
-      cursorX += 26;
+      cursorX += heaterStep;
     }
 
     const auxTankXs: number[] = [];
     for (let i = 0; i < net.auxiliaryTanks.length; i++) {
       auxTankXs.push(cursorX + 10);
-      cursorX += 22;
+      cursorX += auxTankStep;
     }
 
-    const cwRiserX = hasUpperCw ? cursorX + 4 : null;
-    if (hasUpperCw) cursorX += SHAFT_W + 4;
+    const col = opts.compact ? 16 : COL;
+    const shaftW = opts.compact ? 16 : SHAFT_W;
 
-    const cwOnlyStartX = cursorX + COL / 2;
-    cursorX += maxCwOnly * COL;
+    const cwRiserX = hasUpperCw ? cursorX + 4 : null;
+    if (hasUpperCw) cursorX += shaftW + 4;
+
+    const cwOnlyStartX = cursorX + col / 2;
+    cursorX += maxCwOnly * col;
 
     const hwRiserX = hasUpperHw ? cursorX + 4 : null;
-    if (hasUpperHw) cursorX += SHAFT_W + 6;
+    if (hasUpperHw) cursorX += shaftW + (opts.compact ? 4 : 6);
 
     const hwrRiserX = hasUpperHwr ? cursorX + 2 : null;
-    if (hasUpperHwr) cursorX += 18;
+    if (hasUpperHwr) cursorX += opts.compact ? 14 : 18;
 
-    const hotGroupStartX = cursorX + COL / 2;
-    cursorX += maxHotGroup * COL;
+    const hotGroupStartX = cursorX + col / 2;
+    cursorX += maxHotGroup * col;
     // Reserve room for inline HWR loop devices (RP, CV, BV) when returning on a single-floor or narrow riser
-    const minHwrSpan = net.hasHwr ? Math.max(net.hwrDevices.length * 22 + 24, 54) : 54;
-    const rightEndX = Math.max(cursorX + 12, originX + minHwrSpan);
+    const minHwrSpan = net.hasHwr ? Math.max(net.hwrDevices.length * (opts.compact ? 16 : 22) + (opts.compact ? 18 : 24), opts.compact ? 44 : 54) : opts.compact ? 44 : 54;
+    const rightEndX = Math.max(cursorX + (opts.compact ? 8 : 12), originX + minHwrSpan);
 
     // 1. Source entry node & label on rootBand
     const rootBaseY = rootIsHwrOnly ? hwrHeaderY(net.rootBand) : rootIsHotOnly ? hwHeaderY(net.rootBand) : cwHeaderY(net.rootBand);
@@ -1619,8 +1628,8 @@ export function layoutWaterRiser(roots: readonly DiagramNode[], levels: readonly
       const fy0 = fixtureY(b);
 
       const basePosOf = new Map<MergedFixture, number>();
-      cwOnlyList.forEach((f, idx) => basePosOf.set(f, cwOnlyStartX + idx * COL));
-      hotList.forEach((f, idx) => basePosOf.set(f, hotGroupStartX + idx * COL));
+      cwOnlyList.forEach((f, idx) => basePosOf.set(f, cwOnlyStartX + idx * col));
+      hotList.forEach((f, idx) => basePosOf.set(f, hotGroupStartX + idx * col));
 
       // Compute live pinned coordinates per fixture BEFORE headers so headers stretch/shrink cleanly!
       const livePosOf = new Map<MergedFixture, { readonly cx: number; readonly fy: number; readonly pinned: boolean }>();

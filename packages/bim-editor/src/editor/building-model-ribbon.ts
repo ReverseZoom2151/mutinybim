@@ -1,5 +1,6 @@
 import {
   BookOpenCheck,
+  Calculator,
   Plug,
   LogOut,
   ShieldAlert,
@@ -193,6 +194,10 @@ export interface BuildingModelRibbonContext {
   readonly linkDescription?: string
   /** Why nothing can be linked where the editor runs (the host serves no link source), in words; null or absent when something can. */
   readonly linkUnavailableReason?: string | null
+  /** Why Export IFC can't run where the editor runs (the host has no IFC export), in words; null or absent when it can. */
+  readonly ifcExportUnavailableReason?: string | null
+  /** Why Print set and Issue set can't run where the editor runs (the host prints no sets), in words; null or absent when they can. */
+  readonly drawingSetsUnavailableReason?: string | null
   /** Round 10 T10: Manage › Connect an agent (the core and each pack's connection). */
   readonly openConnectAgent?: () => void
   readonly addLevel: () => void
@@ -230,7 +235,7 @@ export interface BuildingModelRibbonContext {
   /** Model › Build › Ceiling: the ceiling plan's Ceiling tool (`ceilings/`); absent until wired. */
   readonly ceiling?: RibbonCommand
   /** Manage › Groups & phases. */
-  readonly organization: { readonly openGroups: () => void; readonly openPhases: () => void; readonly openFilters: () => void; readonly openTagStyles: () => void; readonly openConstructionStages?: () => void; readonly openAddons?: () => void; readonly openCodes?: () => void; readonly openMessageUnits?: () => void }
+  readonly organization: { readonly openGroups: () => void; readonly openPhases: () => void; readonly openFilters: () => void; readonly openTagStyles: () => void; readonly openConstructionStages?: () => void; readonly openPricing?: () => void; readonly openAddons?: () => void; readonly openCodes?: () => void; readonly openMessageUnits?: () => void }
   /** Jump to a section of the open view's properties; null when no saved view is open. `range`: plans only; `linked`: with linked models. */
   readonly viewGraphics: { readonly lines: () => void; readonly range: (() => void) | null; readonly linked: (() => void) | null } | null
   readonly coordinates: CoordinatesRibbon
@@ -628,7 +633,7 @@ export function buildingModelRibbon(ctx: BuildingModelRibbonContext): RibbonTab[
           label: 'Sheet',
           commands: [
             { id: 'sheet-new', label: 'New sheet', icon: FileText, description: 'A sheet with a title block to place views on', disabledReason: ctx.editBlocked, run: () => ctx.request({ kind: 'new_sheet' }) },
-            { id: 'sheet-title-block', label: 'Title block', icon: Pencil, description: 'Edit the sheet number, name and title block fields', disabledReason: ctx.sheet ? ctx.editBlocked : 'Open a sheet to edit its title block.', run: ctx.sheet?.editTitleBlock },
+            { id: 'sheet-title-block', label: 'Properties', icon: Pencil, description: 'Edit the sheet number, name, category, browser group and title block', keywords: ['title block', 'discipline', 'category', 'browser group'], disabledReason: ctx.sheet ? ctx.editBlocked : 'Open a sheet to edit its properties.', run: ctx.sheet?.editTitleBlock },
             { id: 'sheet-arrange', label: 'Arrange views', icon: LayoutGrid, description: "Place the sheet's views and schedules in rows or a grid inside the border", keywords: ['layout', 'auto layout', 'viewports'], disabledReason: ctx.sheet ? ctx.editBlocked : 'Open a sheet to arrange its views.', run: ctx.sheet?.arrange, testId: 'ribbon-sheet-arrange' },
             { id: 'sheet-revisions', label: 'Revisions', icon: ListOrdered, description: "Edit the sheet's revision table", keywords: ['revision table', 'rev', 'title block'], disabledReason: ctx.sheet ? ctx.editBlocked : 'Open a sheet to edit its revisions.', run: ctx.sheet?.revisions, testId: 'ribbon-sheet-revisions' },
             { id: 'sheet-project-info', label: 'Project info', icon: ClipboardList, description: "The project's name, number, address, people, issue date and status, filled in once and printed on every sheet", keywords: ['title block', 'project parameters', 'date', 'status', 'address', 'client', 'engineer of record'], run: () => ctx.request({ kind: 'project_info' }), testId: 'ribbon-sheet-project-info' },
@@ -673,8 +678,8 @@ export function buildingModelRibbon(ctx: BuildingModelRibbonContext): RibbonTab[
               run: ctx.sheet?.print,
               testId: 'print-pdf',
             },
-            { id: 'print-set', label: 'Print set', icon: Printer, description: 'Print the drawing set to one PDF, a page per sheet, at scale', keywords: ['set', 'pdf', 'plot'], disabledReason: ctx.hasSheets ? null : 'Make a sheet first: Views and sheets › +.', run: () => ctx.request({ kind: 'print_set' }), testId: 'ribbon-print-set' },
-            { id: 'issue-set', label: 'Issue set', icon: Stamp, description: 'Check the set against its last print, add the revision row and issue it', keywords: ['issue', 'revision', 'permit', 'transmittal'], disabledReason: ctx.hasSheets ? ctx.editBlocked : 'Make a sheet first: Views and sheets › +.', run: () => ctx.request({ kind: 'issue_set' }), testId: 'ribbon-issue-set' },
+            { id: 'print-set', label: 'Print set', icon: Printer, description: 'Print the drawing set to one PDF, a page per sheet, at scale', keywords: ['set', 'pdf', 'plot'], disabledReason: ctx.drawingSetsUnavailableReason ?? (ctx.hasSheets ? null : 'Make a sheet first: Views and sheets › +.'), run: () => ctx.request({ kind: 'print_set' }), testId: 'ribbon-print-set' },
+            { id: 'issue-set', label: 'Issue set', icon: Stamp, description: 'Check the set against its last print, add the revision row and issue it', keywords: ['issue', 'revision', 'permit', 'transmittal'], disabledReason: ctx.drawingSetsUnavailableReason ?? (ctx.hasSheets ? ctx.editBlocked : 'Make a sheet first: Views and sheets › +.'), run: () => ctx.request({ kind: 'issue_set' }), testId: 'ribbon-issue-set' },
             {
               id: 'print-black-only',
               label: 'Black only',
@@ -686,7 +691,8 @@ export function buildingModelRibbon(ctx: BuildingModelRibbonContext): RibbonTab[
               run: () => ctx.setPrintBlackOnly?.(!ctx.printBlackOnly),
               testId: 'ribbon-print-black-only',
             },
-            { id: 'export-ifc', label: 'Export IFC', icon: FileBox, description: 'Write the saved model as an IFC 4.3 file that other BIM and coordination software and contractors open: spaces, zones, systems and every element with its parameters', keywords: ['ifc', 'export', 'bim', 'coordination', 'ifc4', 'open bim'], disabledReason: null, run: () => ctx.request({ kind: 'export_ifc' }), testId: 'ribbon-export-ifc' },
+            { id: 'export-ifc', label: 'Export IFC', icon: FileBox, description: 'Write the saved model as an IFC 4.3 file that other BIM and coordination software and contractors open: spaces, zones, systems and every element with its parameters', keywords: ['ifc', 'export', 'bim', 'coordination', 'ifc4', 'open bim'], disabledReason: ctx.ifcExportUnavailableReason ?? null, run: () => ctx.request({ kind: 'export_ifc' }), testId: 'ribbon-export-ifc' },
+            { id: 'export-3d', label: 'Export 3D / DWG', icon: Box, description: 'Export selected objects, a level, a 2D view, a sheet, or the full model as AutoCAD DWG/DXF or a high-detail GLB (glTF 2.0), OBJ, or STL 3D mesh', keywords: ['dwg', 'dxf', 'autocad', 'glb', 'gltf', 'obj', 'stl', '3d', 'export', 'sketchup', 'blender', 'rhino', 'cad', 'mesh', 'part'], disabledReason: null, run: () => ctx.request({ kind: 'export_3d' }), testId: 'ribbon-export-3d' },
           ],
         },
       ],
@@ -727,7 +733,8 @@ export function buildingModelRibbon(ctx: BuildingModelRibbonContext): RibbonTab[
             { id: 'manage-groups', label: 'Groups', icon: Group, description: 'Create, rename, colour, lock and delete groups', keywords: ['group', 'lock', 'existing', 'new work', 'demolition', 'coordination'], run: ctx.organization.openGroups, testId: 'ribbon-manage-groups' },
             { id: 'manage-phases', label: 'Phases', icon: History, description: 'Add, rename and reorder phases (Existing, New construction…)', keywords: ['phase', 'existing', 'new construction', 'demolish'], run: ctx.organization.openPhases, testId: 'ribbon-manage-phases' },
             { id: 'phase-filters', label: 'Phase filters', icon: Filter, description: 'How new, existing, demolished and temporary work draws in views', keywords: ['phase filter', 'show all', 'show new', 'existing', 'demo', 'halftone', 'dashed'], run: ctx.organization.openFilters, testId: 'ribbon-phase-filters' },
-            ...(ctx.organization.openConstructionStages ? [{ id: 'construction-stages', label: 'Construction stages', icon: History, description: 'The order the building goes up in: add, rename, reorder and delete stages; takeoffs total by stage', keywords: ['stage', 'sequence', 'takeoff', 'work area', 'schedule of values', 'quantities'], run: ctx.organization.openConstructionStages, testId: 'ribbon-construction-stages' }] : []),
+            ...(ctx.organization.openConstructionStages ? [{ id: 'construction-stages', label: '4D Schedule & Stages', icon: History, description: 'Full-page 4D Gantt timeline, phase-linked construction stages, and staged takeoffs in Project Hub', keywords: ['stage', 'sequence', 'gantt', '4d', 'takeoff', 'work area', 'schedule of values', 'quantities'], run: ctx.organization.openConstructionStages, testId: 'ribbon-construction-stages' }] : []),
+            ...(ctx.organization.openPricing ? [{ id: 'project-pricing', label: '5D Pricing & Bids', icon: Calculator, description: 'Full-page 5D estimating, CSI/UniFormat price books, bid leveling, and pricing integrity audit in Project Hub', keywords: ['5d', 'cost', 'pricing', 'estimate', 'bid', 'leveling', 'qto', 'takeoff', 'budget', 'uniformat', 'csi'], run: ctx.organization.openPricing, testId: 'ribbon-project-pricing' }] : []),
           ],
         },
         ...(ctx.organization.openAddons
@@ -736,7 +743,7 @@ export function buildingModelRibbon(ctx: BuildingModelRibbonContext): RibbonTab[
                 id: 'model-settings',
                 label: 'Model settings',
                 commands: [
-                  { id: 'model-addons', label: 'Add-ons', icon: PackagePlus, description: 'Switch Preview add-ons (Structural, Civil) on or off for this model', keywords: ['add-on', 'structural', 'civil', 'preview', 'pack'], run: ctx.organization.openAddons, testId: 'ribbon-model-addons' },
+                  { id: 'model-addons', label: 'Add-ons', icon: PackagePlus, description: 'Switch optional and opt-in add-ons on or off for this model', keywords: ['add-on', 'opt-in', 'preview', 'pack'], run: ctx.organization.openAddons, testId: 'ribbon-model-addons' },
                   ...(ctx.organization.openCodes ? [{ id: 'model-codes', label: 'Codes', icon: BookOpenCheck, description: "The project's code of record for each discipline, and where the project is; approvals say which code they were checked against", keywords: ['code', 'code of record', 'ibc', 'edition', 'jurisdiction', 'adoption', 'checked against'], run: ctx.organization.openCodes, testId: 'ribbon-model-codes' }] : []),
                   ...(ctx.organization.openMessageUnits ? [{ id: 'model-message-units', label: 'Message units', icon: Ruler, description: 'Choose feet and inches or millimetres for model messages', keywords: ['display units', 'imperial', 'metric', 'length', 'messages'], run: ctx.organization.openMessageUnits, testId: 'ribbon-model-message-units' }] : []),
                 ],

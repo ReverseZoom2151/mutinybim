@@ -2,11 +2,13 @@ import {
   asElementId,
   changedBetween,
   changedMainVsBranch,
+  settingsAt,
   stateAt,
   type BimElement,
   type BranchRef,
   type Changeset,
   type ElementId,
+  type ModelSettings,
   type ModelState,
 } from "@permitzip/bim-kernel";
 import { lineageHistory } from "../lineages/history";
@@ -22,6 +24,8 @@ export interface HistoryReader {
   elementsAt(revision: number, ids: readonly string[]): Promise<Record<string, BimElement | null>>;
   /** Changesets with revision in (from, to]. */
   changesBetween(from: number, to: number): Promise<readonly Changeset[]>;
+  /** Optional historical model settings reader at `revision`. */
+  settingsAt?(revision: number): Promise<ModelSettings>;
 }
 
 /** What a history reader needs from a commit store (InMemoryCommitStore, PostgresCommitStore). */
@@ -44,6 +48,11 @@ export function storeHistory(store: HistorySource): HistoryReader {
       if (to <= from) return [];
       return (await store.changesSince(from)).filter((cs) => cs.revision <= to);
     },
+    async settingsAt(revision) {
+      const head = await store.head();
+      const after = revision < head.revision ? await store.changesSince(revision) : [];
+      return settingsAt(head, revision, after);
+    },
   };
 }
 
@@ -52,10 +61,27 @@ export function storeHistory(store: HistorySource): HistoryReader {
  * below it. A two-link lineage chain (round 11): the same code reads a copy
  * of a copy at any depth (`lineageHistory`).
  */
-export function branchHistory(branch: Pick<BranchRef, "baseRevision">, own: HistorySource, main: HistoryReader): HistoryReader {
+export function branchHistory(branch: Pick<BranchRef, "baseRevision"> | (() => number), own: HistorySource, main: HistoryReader): HistoryReader {
   const ownReader = storeHistory(own);
-  const chain = [{ lineage: { id: "own", parent: { lineageId: "base", revision: branch.baseRevision } } }, { lineage: { id: "base", parent: null } }];
-  return lineageHistory(chain, (id) => (id === "own" ? ownReader : main));
+  const baseOf = typeof branch === "function" ? branch : () => branch.baseRevision;
+  const delegate = (): HistoryReader =>
+    lineageHistory(
+      [
+        { lineage: { id: "own", parent: { lineageId: "base", revision: baseOf() } } },
+        { lineage: { id: "base", parent: null } },
+      ],
+      (id) => (id === "own" ? ownReader : main),
+    );
+  return {
+    headRevision: () => delegate().headRevision(),
+    elementsAt: (revision, ids) => delegate().elementsAt(revision, ids),
+    changesBetween: (from, to) => delegate().changesBetween(from, to),
+    settingsAt: async (revision) => {
+      const fn = delegate().settingsAt;
+      if (fn) return fn(revision);
+      return (await own.head()).settings;
+    },
+  };
 }
 
 /** Ids touched in (from, to] on this history. */
