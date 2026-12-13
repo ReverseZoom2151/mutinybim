@@ -3870,6 +3870,7 @@ export const KIT_RECIPES: readonly KitRecipe[] = [
     topics: ["sheet values", "typed values", "assumed", "transcribed", "generator", "reference measurement", "@sheet-values"],
     example: layout(`    // @sheet-values A-101
     // Synthetic demonstration: on a project a person confirms the page's digest and scale.
+    ctx.note({ publicNote: "North wall length read from the reviewed A-101 measurement; its type is assumed." });
     const levelId = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
     const underlayId = ctx.id("a101");
     const digest = "sha256:" + "0".repeat(64);
