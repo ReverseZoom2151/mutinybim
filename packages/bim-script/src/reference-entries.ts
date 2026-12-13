@@ -814,10 +814,12 @@ export default defineScript({
   },
   {
     name: "routes.connectInto",
-    summary: "Connects open ends (fixture connectors, pump discharges, run ends) into a run or the nearest one, with the system's fittings and slope. For non-gravity runs (ducts and pressure pipes) positioned below or above a level trunk, automatically taps the trunk's bottom or top face instead of jogging out to the side. Pass `pumped: true` for pressurized/lifted discharge on gravity systems (`flow.pumped: true`, skips gravity slope pitching/checks; auto-detected when starting from a pump discharge connector or continuing a pumped run).",
-    signature: "connectInto(ctx: ScriptContext, spec: { from: readonly { elementId: string; port: string }[]; into: string; id?: string; pumped?: boolean }): string",
-    example: route(`    routes.connectInto(ctx, { from: [{ elementId: "wc-1", port: "waste" }, { elementId: "lav-1", port: "waste" }], into: "nearest" });`),
-    topics: ["connect fixtures", "drain", "into", "auto connect", "many fixtures", "bottom tap", "top tap", "rooftop duct", "pumped", "force main", "sump pump", "lifted discharge"],
+    summary: "Connects open ends (fixture connectors, pump discharges, run ends) into a run or the nearest one, with the system's fittings and slope. `points` (one end, a named run) makes it follow the drawn path: through the points, then square onto the run. Without points, non-gravity runs below or above a level trunk can tap its bottom or top face automatically. Pass `pumped: true` for pressurized/lifted discharge on gravity systems (`flow.pumped: true`, skips gravity slope pitching/checks; auto-detected when starting from a pump discharge connector or continuing a pumped run).",
+    signature: "connectInto(ctx: ScriptContext, spec: { from: readonly { elementId: string; port: string }[]; into: string; id?: string; pumped?: boolean; points?: readonly { x: Measure; y: Measure; height?: Measure }[] }): string",
+    example: route(`    routes.connectInto(ctx, { from: [{ elementId: "wc-1", port: "waste" }, { elementId: "lav-1", port: "waste" }], into: "nearest" });
+    // The drawing's dog-leg from one end into a named run: through the points, then square onto the run.
+    routes.connectInto(ctx, { from: [{ elementId: "vav-1", port: "inlet" }], into: "sa-trunk-s1", points: [{ x: units.mm(2950), y: units.mm(800) }, { x: units.mm(2550), y: units.mm(400) }] });`),
+    topics: ["connect fixtures", "drain", "into", "auto connect", "many fixtures", "bottom tap", "top tap", "rooftop duct", "pumped", "force main", "sump pump", "lifted discharge", "drawn path", "dog-leg"],
   },
   {
     name: "routes.legalAngles",

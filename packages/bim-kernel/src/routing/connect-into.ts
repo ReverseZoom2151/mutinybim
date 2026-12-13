@@ -63,8 +63,18 @@ export const connectIntoCommandSchemas = [
 ] as const;
 
 export type ConnectIntoCommand = z.infer<(typeof connectIntoCommandSchemas)[number]>;
-/** The request, as the planner and the agent tool take it. */
-export type ConnectInto = Omit<ConnectIntoCommand, "type">;
+/** A plan point a caller draws the connection through, mm; `elevationMm` sets the height there. */
+export type ConnectIntoPoint = Vec2 & { readonly elevationMm?: number };
+/** At most this many plan points in one drawn connection. */
+export const MAX_CONNECT_INTO_POINTS = 100;
+/**
+ * The request, as the planner and the agent tool take it. `points`: the plan
+ * points the connection follows, in order from the source (the path a drawing
+ * shows), for one source into a named run. The last leg meets the run square
+ * on from the last point (or the last point is on the run). Planner only: the
+ * `connect_into` command takes none, so a caller sends the plan's commands.
+ */
+export type ConnectInto = Omit<ConnectIntoCommand, "type"> & { readonly points?: readonly ConnectIntoPoint[] };
 
 const TYPES: ReadonlySet<string> = new Set(connectIntoCommandSchemas.map((s) => s.shape.type.value));
 
@@ -220,7 +230,7 @@ interface Attempt {
   readonly commands: (model: ModelState) => readonly Command[] | null;
 }
 
-function attemptsFor(model: ModelState, end: SourceEnd, trunk: RunSegment, prefix: string, explicitPumped?: boolean): Attempt[] {
+function attemptsFor(model: ModelState, end: SourceEnd, trunk: RunSegment, prefix: string, explicitPumped?: boolean, drawn?: readonly ConnectIntoPoint[]): Attempt[] {
   const elements = model.elements;
   const system = elements[trunk.systemId];
   if (system?.kind !== "mep_system") return [];
@@ -263,6 +273,7 @@ function attemptsFor(model: ModelState, end: SourceEnd, trunk: RunSegment, prefi
   // An upright run (a stack): the branch leaves it level, towards the end.
   if (L < 1) {
     const H = { x: r3(trunk.start.x), y: r3(trunk.start.y) };
+    if (drawn) return [route([...drawn, H])];
     if (upDown) {
       const sign = d.z < 0 ? -1 : 1;
       const [c1, c2] = orthoCorners(P, H);
@@ -290,6 +301,28 @@ function attemptsFor(model: ModelState, end: SourceEnd, trunk: RunSegment, prefi
   const off = (q: Vec2, at: Vec2) => Math.hypot(q.x - at.x, q.y - at.y);
   const clear = 2 * minStraight;
   const out: Attempt[] = [];
+  const levelWays = (points: readonly PlanPoint[], zT: number, riseAt: readonly Vec2[]): Attempt[] => {
+    const ways: Attempt[] = [];
+    // A drain's own fall (and the drop it adds by itself) may meet the run with no rise drawn: tried first.
+    if (gravity || Math.abs(P.z - zT) <= 1) ways.push(route(points));
+    if (Math.abs(P.z - zT) <= 1) return ways;
+    for (const q of riseAt) {
+      const i = points.findIndex((p) => p.x === q.x && p.y === q.y);
+      ways.push(route(i >= 0 ? points.map((p, j) => (j === i ? { ...p, elevationMm: r3(zT) } : p)) : [{ ...q, elevationMm: r3(zT) }, ...points]));
+    }
+    return ways;
+  };
+
+  if (drawn) {
+    // The caller's path: through its points, then square onto the run from the last one (unless that one is on it).
+    // Heights given on the points are kept; otherwise a rise or drop to the run's height goes at a drawn point, the last first.
+    const last = drawn[drawn.length - 1];
+    if (!last) return [];
+    const { at: H, z } = onTrunk(last);
+    const path = off(last, H) < 1 ? drawn : [...drawn, H];
+    if (drawn.some((p) => p.elevationMm !== undefined)) return [route(path)];
+    return levelWays(path, z, [...drawn].reverse());
+  }
 
   if (upDown) {
     const { at: H, z: zT } = onTrunk(P);
@@ -354,17 +387,6 @@ function attemptsFor(model: ModelState, end: SourceEnd, trunk: RunSegment, prefi
   const straight = onTrunk(P);
   const facing = (straight.at.x - P.x) * d.x + (straight.at.y - P.y) * d.y;
   const across = Math.abs((straight.at.x - P.x) * d.y - (straight.at.y - P.y) * d.x);
-  const levelWays = (points: readonly PlanPoint[], zT: number, riseAt: readonly Vec2[]): Attempt[] => {
-    const ways: Attempt[] = [];
-    // A drain's own fall (and the drop it adds by itself) may meet the run with no rise drawn: tried first.
-    if (gravity || Math.abs(P.z - zT) <= 1) ways.push(route(points));
-    if (Math.abs(P.z - zT) <= 1) return ways;
-    for (const q of riseAt) {
-      const i = points.findIndex((p) => p.x === q.x && p.y === q.y);
-      ways.push(route(i >= 0 ? points.map((p, j) => (j === i ? { ...p, elevationMm: r3(zT) } : p)) : [{ ...q, elevationMm: r3(zT) }, ...points]));
-    }
-    return ways;
-  };
   if (facing > clear && across < 1) {
     // Facing the run square on: one straight leg (with a rise or drop on it when the heights differ), or straight into its top/bottom face when clear above/below.
     const H = straight.at;
@@ -528,6 +550,17 @@ function described(after: ModelState, prefix: string): Pick<ConnectIntoSourcePla
   };
 }
 
+/** Why drawn points can't be followed as asked, in words; null when they can. */
+function drawnRefusal(request: ConnectInto): string | null {
+  const points = request.points ?? [];
+  if (request.from.length !== 1) return "A drawn path joins one end: give one end in from for each path";
+  if (request.into === "nearest") return "A drawn path joins the run it is drawn to: name that run in into, not nearest";
+  if (points.length === 0) return "A drawn path needs at least one point; leave points out to let the connection find its own way";
+  if (points.length > MAX_CONNECT_INTO_POINTS) return `A drawn path takes at most ${MAX_CONNECT_INTO_POINTS} points`;
+  if (points.some((p) => !Number.isFinite(p.x) || !Number.isFinite(p.y) || (p.elevationMm !== undefined && !Number.isFinite(p.elevationMm)))) return "Every drawn point needs a finite x and y (and height, when given)";
+  return null;
+}
+
 function planWith(model: ModelState, request: ConnectInto, exec: Execute): { readonly plan: ConnectIntoPlan; readonly chain: Chain } {
   const chain = new Chain(model, exec);
   const sources: ConnectIntoAnswer[] = [];
@@ -543,6 +576,11 @@ function planWith(model: ModelState, request: ConnectInto, exec: Execute): { rea
       sources.push({ source, refused: end.words, missing: [asElementId(end.missing)] });
       return;
     }
+    const drawnWhy = request.points ? drawnRefusal(request) : null;
+    if (drawnWhy !== null) {
+      sources.push({ source, refused: drawnWhy });
+      return;
+    }
     const { runs, refused, missing } = runsFor(chain.current, end, request.into);
     if (refused !== null) {
       sources.push({ source, refused, ...(missing !== undefined ? { missing: [asElementId(missing)] } : {}) });
@@ -550,7 +588,7 @@ function planWith(model: ModelState, request: ConnectInto, exec: Execute): { rea
     }
     let why: string | null = null;
     for (const run of runs) {
-      for (const attempt of attemptsFor(chain.current, end, run, prefix, request.pumped)) {
+      for (const attempt of attemptsFor(chain.current, end, run, prefix, request.pumped, request.points?.map((p) => ({ ...p, x: r3(p.x), y: r3(p.y) })))) {
         let commands: readonly Command[] | null;
         try {
           commands = attempt.commands(chain.current);
@@ -572,7 +610,7 @@ function planWith(model: ModelState, request: ConnectInto, exec: Execute): { rea
       }
     }
     const first = runs[0];
-    const reason = why ?? "no way in fits where it sits (square into its side, with a drop, or into its top). Route the branch from the run by hand";
+    const reason = why ?? (request.points ? "the drawn path doesn't reach it. Draw the points from the end towards the run" : "no way in fits where it sits (square into its side, with a drop, or into its top). Route the branch from the run by hand");
     sources.push({ source, refused: `${end.label} can't join ${first ? `the ${runLabel(chain.current.elements, first)}` : "a run"}: ${reason}` });
   });
   return { plan: { sources, commands: steps.length > 0 ? [batchOf(steps)] : [] }, chain };
