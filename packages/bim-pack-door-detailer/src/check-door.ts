@@ -6,7 +6,8 @@
  * STR-1, MOR-1, STA-1 and CLS-1 stay under a few thousand states even at their largest timers. MAG-1 is bigger:
  * 35,184 states as designed (about 0.3 s on a laptop) and at most 79,104 at the largest timers the mapping passes, so
  * its first verdict for a set of constants can take longer than one edit's lint budget; the kernel then skips that
- * lint block (never the save), and the cached verdict answers the next call.
+ * lint block (never the save), and the cached verdict answers the next call. MAG-1's design verdict is warmed when the
+ * add-on loads (`warmDesignVerdicts`, scheduled by pack.ts), so the first edit of a door wired as designed doesn't wait.
  *
  * The rules always explore with the power transfer intact (AllowEPTBreak FALSE). What an open transfer conductor does
  * is fixed by the hardware, not by a setting: MOR-1 loses electrical entry and STA-1's stair side unlocks, while
@@ -194,6 +195,20 @@ export function modelVerdict(opening: OpeningId, c: ModelConstants): ModelVerdic
   if (cache.size >= CACHE_LIMIT) cache.delete(cache.keys().next().value!);
   cache.set(key, verdict);
   return verdict;
+}
+
+/**
+ * Put MAG-1's design verdict (the constants a detailing with every optional field left out reads as) in the cache, so
+ * the first edit that checks such a door finds it there instead of exploring 35,184 states inside the lint budget. The
+ * other openings stay under a few thousand states and aren't warmed. Never throws: a warm that fails leaves the cache
+ * cold, and the edit computes and reports the verdict as before.
+ */
+export function warmDesignVerdicts(): void {
+  try {
+    modelVerdict("MAG-1", OPENING_MODELS["MAG-1"].design);
+  } catch {
+    // The rule explores again on the edit and reports what went wrong there.
+  }
 }
 
 /** STR-1 explored under `c`, every design.cfg property checked. */

@@ -5,7 +5,7 @@ import { DOOR_DETAILER_PACK } from "./pack";
 /** The add-on, under the name a host's opt-in list loads it by (`MUTINYBIM_OPT_IN_ADDONS`, #447). */
 export const addOnPack = DOOR_DETAILER_PACK;
 export { DETAILING_ROW, DETAILING_SCHEMA, EXIT_SWITCH_INPUTS, OUTSIDE_PLATES, POWER_TRANSFERS, FIRE_RELAY_CUTS, PUSH_BUTTON_CUTS, SENSOR_RELAY_MODES, CARD_DURING_LOCKDOWN, LOCKDOWN_AFTER_RESTART, DETAILING_DEFAULTS, DEFAULT_TIMERS, MAG1_DEFAULT_TIMERS, MAX_SENSOR_HOLD_TICKS, MAX_PUSH_BUTTON_HOLD_TICKS, TIMER_FIELDS, MIN_TICKS, MAX_TICKS, type DetailingEntry } from "./detailing";
-export { checkDoor, constantsFor, detailingOf, modelVerdict, str1ConstantsFor, str1Verdict, type DoorCheck, type ModelVerdict } from "./check-door";
+export { checkDoor, constantsFor, detailingOf, modelVerdict, str1ConstantsFor, str1Verdict, warmDesignVerdicts, type DoorCheck, type ModelVerdict } from "./check-door";
 export { EGRESS_MODEL_RULES } from "./rules/egress-model";
 export { FIRE_REENTRY_RULES } from "./rules/fire-reentry";
 export { FIRE_REENTRY_PROPERTIES, whereText } from "./rules/finding";
