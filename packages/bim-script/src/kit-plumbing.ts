@@ -46,6 +46,8 @@ import type { PlacedPart, PlanPoint } from "./kit-building";
 import { routes, type RouteHandle, type RoutePoint } from "./kit-routes";
 import { levelOf } from "./levels";
 import { onWorking } from "./working";
+import { readFixtureSymbols, type FixtureSymbolRead, type ReadFixtureSymbolsSpec } from "./underlay-reads";
+export type { FixtureSymbol, FixtureSymbolRead, ReadFixtureSymbolsSpec } from "./underlay-reads";
 
 /**
  * `plumbing`: commercial & residential plumbing and fuel-gas scripting helpers.
@@ -1143,6 +1145,17 @@ function levelElevationMm(model: ModelState, levelId: string): number {
 // ------------------------------------------------------------------ public API
 
 export const plumbing = {
+  /**
+   * Reads sinks and locker banks from a linked drawing's linework (a vector
+   * PDF or CAD sheet on a level, calibrated). A sink is an outline holding one
+   * to three drain circles, one per bowl; a locker bank is an outline split
+   * into three or more equal leaves with no drain. Other outlines of that size
+   * are listed in `notes`, never guessed. It places nothing: place a sink with
+   * `equipment.place` and it exports as a plumbing fixture, not furniture.
+   */
+  readFixtureSymbols(ctx: ScriptContext, drawingRef: string, spec: ReadFixtureSymbolsSpec = {}): FixtureSymbolRead {
+    return onWorking(ctx, "plumbing.readFixtureSymbols", (model) => readFixtureSymbols(model, drawingRef, spec));
+  },
   /**
    * Configures design parameters on a pipe system via `set_system_design`:
    * fuel gas (inlet pressure, allowable drop, longest vs branch length, natural gas / propane, heating value),

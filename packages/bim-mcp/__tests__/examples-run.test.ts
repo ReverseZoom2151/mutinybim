@@ -329,6 +329,25 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
     expect(label).toMatch(/^Small office/);
   }, 120_000);
 
+  it("fixture-symbols: the sheet's sink is placed as a sink and exports as IfcSanitaryTerminal SINK; the lockers stay furniture", async () => {
+    const { model: m, report } = await run("fixture-symbols");
+    const parts = ofKind(m, "part");
+    expect(parts.map((p) => [field<string>(p, "mark"), field<string>(p, "typeId")])).toEqual([["SK-1", "builtin:plumbing-sink-2@1"]]);
+    expect(report).toEqual([{ label: "Fixture symbols read", value: {
+      sinks: [{ bowls: 2, evidence: "2 drain circles inside the outline" }],
+      lockerBanks: [{ leaves: 6, evidence: "6 equal leaves between 5 full-depth lines, and no drain" }],
+      notes: [],
+    } }]);
+    const { text } = exportIfc({ model: m, project: { id: "fixture-symbols", name: "Fixture symbols", number: "001" }, timeStamp: "2026-01-01T00:00:00Z" });
+    const file = readStep(text);
+    expect(danglingReferences(file)).toEqual([]);
+    const counts = entityCounts(file);
+    expect(counts.IFCSANITARYTERMINAL).toBe(1);
+    expect(counts.IFCFURNITURE ?? 0).toBe(0);
+    const sink = [...file.entities.values()].find((e) => e.type === "IFCSANITARYTERMINAL");
+    expect(sink?.args.at(-1)).toEqual({ kind: "enum", value: "SINK" });
+  }, 120_000);
+
   it("plumbing-plan-tags: four fixture tags on a linked plan become four placed fixtures with their marks", async () => {
     const { model: m, report } = await run("plumbing-plan-tags");
     expect(ofKind(m, "drawing_underlay")).toHaveLength(1);

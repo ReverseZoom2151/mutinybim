@@ -262,6 +262,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["plumbing", "dwv", "sanitary", "grease waste", "grease interceptor", "indirect waste", "cleanouts", "stack", "under-slab", "riser"],
   },
   {
+    name: "fixture-symbols",
+    title: "Sink and locker bank on a sheet",
+    builds: "A synthetic 1:50 architectural sheet linked onto a level, with a double-bowl sink and a six-locker bank on its fixture layer. The drains make the sink a sink, not leaves; it is placed as a two-compartment sink that exports as IfcSanitaryTerminal, and the locker bank is reported for the furniture count.",
+    topics: ["plumbing", "fixtures", "sink", "lockers", "furniture", "symbols", "pdf", "plan read", "ifc"],
+  },
+  {
     name: "plumbing-plan-tags",
     title: "Fixtures from plumbing plan tags",
     builds: "A synthetic 1:50 vector PDF plumbing plan linked onto a level. Its four fixture tags are read with their marks, counts and model positions, and a fixture is placed at each from the plan's schedule. A tag prefix not asked for is reported, not counted.",

@@ -2089,6 +2089,13 @@ export default defineScript({
     topics: ["survey", "underlay", "control points", "benchmark", "datum", "alignment"],
   },
   {
+    name: "plumbing.readFixtureSymbols",
+    summary: "Reads sinks (an outline with 1-3 drain circles, one per bowl) and locker banks (3+ equal leaves, no drain) from a scaled sheet linked on a level. Other outlines go to notes. Places nothing.",
+    signature: "readFixtureSymbols(ctx: ScriptContext, drawingRef: string, spec?: ReadFixtureSymbolsSpec): FixtureSymbolRead",
+    example: layout(`    const sheet = ctx.model.ofKind("drawing_underlay")[0];\n    if (!sheet) { ctx.report("Symbols", "Link the sheet first."); return; }\n    const read = plumbing.readFixtureSymbols(ctx, sheet.id, { layers: ["A-FIXT"] });\n    for (const s of read.symbols) if (s.kind === "sink") equipment.place(ctx, { level: read.levelId, type: \`builtin:plumbing-sink-\${s.bowls}@1\`, at: s.at, rotationDeg: s.rotationDeg });\n    ctx.report("Symbols", read);`, '{ levels: true, kinds: ["drawing_underlay", "part_type"] }'),
+    topics: ["sink", "lockers", "fixture symbols", "pdf", "plan read", "furniture", "import"],
+  },
+  {
     name: "documents.readDrawingTags",
     summary: "Reads tags like WC-1 from a scaled plan linked on a level: mark, model position and layer of each, and a count per mark. Places nothing.",
     signature: "readDrawingTags(ctx: ScriptContext, drawingRef: string, spec: ReadDrawingTagsSpec): DrawingTagRead",
