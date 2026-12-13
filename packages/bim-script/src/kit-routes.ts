@@ -4,8 +4,10 @@ import {
   collectBranchElements,
   collectRunElements,
   fittingFamilies,
+  isConnectIntoRefusal,
   legalRunAngles,
   lengthText,
+  planConnectInto,
   planOrthogonalLRoute,
   unitSystemOf,
   reviewRouteSelection,
@@ -378,7 +380,10 @@ export const routes = {
   /**
    * Connects open ends (fixture connectors, run ends) into a run: `into` a
    * segment's id, or "nearest". The kernel picks the fittings from the
-   * system's preferences and slopes drains by its rule.
+   * system's preferences and slopes drains by its rule. With `points`, one
+   * end follows the path a drawing shows into the named run: through the
+   * points in order, then square onto the run from the last one (or ending
+   * on it); size, system and slope still come from the end and the run.
    */
   connectInto(
     ctx: ScriptContext,
@@ -388,9 +393,26 @@ export const routes = {
       readonly id?: string;
       /** Pressurized / lifted connection on a gravity system (`flow.pumped: true`). Absent: auto-detected from pumped endpoints. */
       readonly pumped?: boolean;
+      /** The drawn path from the end towards the run, in plan (one end, a named run). A `height` sets the run's height there. */
+      readonly points?: readonly RoutePoint[];
     },
   ): string {
     const idPrefix = spec.id ?? ctx.id("into");
+    if (spec.points) {
+      const request = {
+        from: spec.from.map((f) => ({ elementId: f.elementId, port: f.port })),
+        into: spec.into,
+        idPrefix,
+        ...(spec.pumped !== undefined ? { pumped: spec.pumped } : {}),
+        points: spec.points.map((p, i) => ({ x: mm(p.x, `Point ${i + 1} x`), y: mm(p.y, `Point ${i + 1} y`), ...(p.height ? { elevationMm: mm(p.height, `Point ${i + 1} height`) } : {}) })),
+      };
+      // Planned here, on the script's model; what lands is the plan's routed run, which every model server reads.
+      const plan = onWorking(ctx, "routes.connectInto", (model) => planConnectInto(model, request));
+      const answer = plan.sources[0];
+      if (!answer || isConnectIntoRefusal(answer)) throw new ScriptRunError(`routes.connectInto couldn't follow the drawn points: ${answer?.refused ?? "nothing to connect"}.`);
+      for (const command of answer.commands) ctx.edit(command);
+      return idPrefix;
+    }
     ctx.edit({
       type: "connect_into",
       from: spec.from.map((f) => ({ elementId: f.elementId, port: f.port })),
