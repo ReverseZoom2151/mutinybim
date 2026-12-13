@@ -4,6 +4,8 @@
  * run-chain.mts --trace-reads: each step's run report names what it read (its source file and hash, the reads it
  * declared, the model it was given and the model it ran on), and chain-reads.json names the files the runner read.
  * One tiny synthetic step, so the rebuild doesn't match the export (exit 1); the reports are written before that check.
+ * Every digest the trace writes is algorithm-tagged ("sha512:<hex>"); a later untraced run into the same folder
+ * removes the trace, so it can't be mistaken for that run's.
  */
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -14,7 +16,8 @@ import { join, resolve } from "node:path";
 const REPO = resolve(__dirname, "..", "..", "..", "..", "..");
 const RUNNER = join(REPO, "benchmarks", "station-9", "heavy", "chain", "run-chain.mts");
 const TSX = join(REPO, "node_modules", "tsx", "dist", "cli.mjs");
-const sha256 = (data: string | Buffer) => createHash("sha256").update(data).digest("hex");
+const sha512 = (data: string | Buffer) => `sha512:${createHash("sha512").update(data).digest("hex")}`;
+const DIGEST = /^sha512:[0-9a-f]{128}$/;
 
 const STEP = `import { building, defineScript, units } from "@permitzip/bim-script";
 export default defineScript({
@@ -50,25 +53,29 @@ describe("run-chain --trace-reads", () => {
     const steps = JSON.parse(readFileSync(join(out, "chain-steps.json"), "utf8"));
     expect(steps.map((s: any) => s.pass)).toEqual([1, 2]);
     for (const s of steps) {
-      expect(s.reads.source).toEqual({ path: expect.stringMatching(/01-trace-step\.ts$/), sha256: sha256(STEP) });
+      expect(s.reads.source).toEqual({ path: expect.stringMatching(/01-trace-step\.ts$/), digest: sha512(STEP) });
       expect(s.reads.declared).toEqual({ levels: true });
-      expect(s.reads.slice.sha256).toMatch(/^[0-9a-f]{64}$/);
-      expect(s.reads.modelIn.sha256).toMatch(/^[0-9a-f]{64}$/);
+      expect(s.reads.slice.digest).toMatch(DIGEST);
+      expect(s.reads.modelIn.digest).toMatch(DIGEST);
+      // No bare, untagged hash field in the evidence.
+      expect(JSON.stringify(s.reads)).not.toMatch(/"sha256"/);
     }
     // The first pass read an empty model; the second read the level the first pass made.
     expect(steps[0].reads.slice.elements).toBe(0);
     expect(steps[1].reads.slice.elements).toBe(1);
-    expect(steps[1].reads.modelIn.sha256).not.toBe(steps[0].reads.modelIn.sha256);
+    expect(steps[1].reads.modelIn.digest).not.toBe(steps[0].reads.modelIn.digest);
 
     const reads = JSON.parse(readFileSync(join(out, "chain-reads.json"), "utf8"));
     const paths = reads.runner.map((r: any) => r.path);
     expect(paths).toEqual(["benchmarks/station-9/heavy/chain/expected.json", "benchmarks/station-9/model/station9-c44-public.json.gz"]);
-    expect(reads.runner[0].sha256).toBe(sha256(readFileSync(join(REPO, paths[0]))));
+    expect(reads.runner.map((r: any) => r.digest)).toEqual(paths.map((p: string) => sha512(readFileSync(join(REPO, p)))));
     expect(reads.steps).toEqual([steps[0].reads.source]);
   }, 180_000);
 
-  test("without the flag the reports stay as they were", () => {
-    const out = join(dir, "plain");
+  test("without the flag the reports stay as they were, and an earlier run's trace in the same folder is removed", () => {
+    // The folder the traced run above wrote to.
+    const out = join(dir, "traced");
+    expect(existsSync(join(out, "chain-reads.json"))).toBe(true);
     const { status } = run(out, []);
     expect(status).toBe(1);
     const steps = JSON.parse(readFileSync(join(out, "chain-steps.json"), "utf8"));

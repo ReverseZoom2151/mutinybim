@@ -8,19 +8,20 @@
  *   node node_modules/tsx/dist/cli.mjs benchmarks/station-9/heavy/chain/run-chain.mts <out-dir> [--trace-reads] [step.ts ...]
  *
  * With no steps given it runs STEPS.txt. Writes <out-dir>/chain-model.json and chain-steps.json.
- * --trace-reads also records what each step read: its source file (path and sha256), the reads it declared, the
- * model it was given (element count and sha256) and the model it ran on; and writes chain-reads.json with the files
- * the runner itself read. The model is the same with or without it.
+ * --trace-reads also records what each step read: its source file (path and digest), the reads it declared, the
+ * model it was given (element count and digest) and the model it ran on; and writes chain-reads.json with the files
+ * the runner itself read. Each digest is algorithm-tagged ("sha512:<hex>"). The model is the same with or without it;
+ * without it, a chain-reads.json left in <out-dir> by an earlier traced run is removed.
  * Exit codes: 0 matches expected.json; 1 differs; 3 setup error or a step was refused on its first pass.
  * Node prints one ExperimentalWarning for stripTypeScriptTypes; --no-warnings hides it.
  */
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { stripTypeScriptTypes } from "node:module";
 import { fileURLToPath } from "node:url";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { DEFAULT_SETTINGS } from "@permitzip/bim-kernel";
+import { contentDigestOf, DEFAULT_SETTINGS } from "@permitzip/bim-kernel";
 import { checkScriptOutput, resolveValues, runScript, sliceModel } from "@permitzip/bim-script";
 import { serverProtocol } from "../../../../packages/bim-sync/src/protocol-version.ts";
 
@@ -32,28 +33,26 @@ if (!outDir || outDir.startsWith("--")) {
   console.error("usage: run-chain.mts <out-dir> [--trace-reads] [step.ts ...]");
   process.exit(3);
 }
-const steps = given.length
-  ? given.map((s) => resolve(s))
-  : readFileSync(join(HERE, "STEPS.txt"), "utf8").split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith("#")).map((l) => join(HERE, l));
-const expected = JSON.parse(readFileSync(join(HERE, "expected.json"), "utf8"));
 const REPO = resolve(HERE, "..", "..", "..", "..");
-const sha256 = (data: string | Buffer) => createHash("sha256").update(data).digest("hex");
+// The trace's digests: algorithm-tagged ("sha512:<hex>"), as CONTENT_DIGEST_RE reads them.
+const digest = (data: string | Buffer) => contentDigestOf(data);
 // A path as the trace writes it: from the repository root with forward slashes, or absolute if it is outside.
 const tracePath = (file: string) => {
   const rel = relative(REPO, file);
   return rel.startsWith("..") || isAbsolute(rel) ? file.replace(/\\/g, "/") : rel.split(sep).join("/");
 };
 // The files the runner reads itself, recorded with --trace-reads.
-const runnerReads: { path: string; sha256: string }[] = [];
-const readTraced = (file: string): Buffer => {
+// Each is read once, and what was hashed is what was parsed.
+const runnerReads: { path: string; digest: string }[] = [];
+const readTraced = async (file: string): Promise<Buffer> => {
   const bytes = readFileSync(file);
-  if (traceReads) runnerReads.push({ path: tracePath(file), sha256: sha256(bytes) });
+  if (traceReads) runnerReads.push({ path: tracePath(file), digest: await digest(bytes) });
   return bytes;
 };
-if (traceReads) {
-  if (!given.length) readTraced(join(HERE, "STEPS.txt"));
-  readTraced(join(HERE, "expected.json"));
-}
+const steps = given.length
+  ? given.map((s) => resolve(s))
+  : (await readTraced(join(HERE, "STEPS.txt"))).toString("utf8").split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith("#")).map((l) => join(HERE, l));
+const expected = JSON.parse((await readTraced(join(HERE, "expected.json"))).toString("utf8"));
 
 installFirstPartyAddOns();
 // Load each step as ESM with its kit import pointed at the very module this runner imported. Importing the .ts
@@ -80,10 +79,10 @@ for (const [pass, file] of [...steps.map((f) => [1, f] as const), ...steps.map((
   // What this step read: the bill of evidence for its output (--trace-reads).
   const reads = traceReads
     ? {
-        source: { path: tracePath(file), sha256: sha256(source) },
+        source: { path: tracePath(file), digest: await digest(source) },
         declared: def.manifest.reads,
-        slice: { elements: Object.keys(slice.elements ?? {}).length, sha256: sha256(JSON.stringify(slice)) },
-        modelIn: { revision: model.revision, sha256: sha256(JSON.stringify(model)) },
+        slice: { elements: Object.keys(slice.elements ?? {}).length, digest: await digest(JSON.stringify(slice)) },
+        modelIn: { revision: model.revision, digest: await digest(JSON.stringify(model)) },
       }
     : undefined;
   const values = resolveValues(def.manifest, {});
@@ -107,6 +106,8 @@ for (const [pass, file] of [...steps.map((f) => [1, f] as const), ...steps.map((
 }
 
 mkdirSync(outDir, { recursive: true });
+// A chain-reads.json from an earlier traced run into this folder doesn't describe this run; a traced run writes its own.
+rmSync(join(outDir, "chain-reads.json"), { force: true });
 const text = JSON.stringify(model) + "\n";
 writeFileSync(join(outDir, "chain-model.json"), text);
 writeFileSync(join(outDir, "chain-steps.json"), JSON.stringify(log, null, 2) + "\n");
@@ -134,7 +135,7 @@ for (const c of expected.engineChanges?.byPullRequest ?? [])
 const seen = new Set<string>();
 try {
   const { gunzipSync } = await import("node:zlib");
-  const pub = JSON.parse(gunzipSync(readTraced(join(HERE, "..", "..", "model", "station9-c44-public.json.gz"))).toString("utf8"));
+  const pub = JSON.parse(gunzipSync(await readTraced(join(HERE, "..", "..", "model", "station9-c44-public.json.gz"))).toString("utf8"));
   const allowed: Record<string, Record<string, string>> = expected.leftOutWrites?.byKind ?? {};
   // refForm: a step that builds a reference at run time keeps the part it appends ("[internal ref]#A101-r02c01"),
   // where the export replaced file and fragment together. Both compare as "[internal ref]".
