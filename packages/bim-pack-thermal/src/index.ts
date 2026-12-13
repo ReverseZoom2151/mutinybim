@@ -8,6 +8,7 @@ export * from "./solver/types";
 export * from "./solver/wasm-worker";
 export * from "./solver/http-worker";
 export * from "./solver/native-design-day";
+export * from "./solver/design-day-comparison";
 export * from "./solver/analytical-design-day";
 export * from "./writeback";
 export * from "./pack";

@@ -1,0 +1,127 @@
+// SPDX-License-Identifier: Apache-2.0
+/** @jest-environment node */
+import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
+import { executeCommand, payloadDigest, utf8Bytes, withUpgradePolicy, type ModelState, type Revision } from "@permitzip/bim-kernel";
+import { compareNativeDesignDayRuns, compileModelToEpJson, nativeDesignDayReceipt, thermalDesignDayBasis, type SavedNativeDesignDayRun, type ThermalDesignDayBasis } from "../src";
+
+const HEADER = ",,Calculated Design Load [W],User Design Load [W],Calculated Design Air Flow [m3/s],User Design Air Flow [m3/s],Design Day Name";
+const build = "26.1.0-6f2e40d102";
+const report = (basis: ThermalDesignDayBasis, watts: number) => ["Zone Sensible Cooling", "", HEADER,
+  ...basis.expectedZones.map(({ zoneName }, i) => `,${zoneName.toUpperCase()},${watts + i},${watts + i + 30},0.01,0.02,Synthetic warm day`),
+  "", "Zone Sensible Heating", "", HEADER,
+  ...basis.expectedZones.map(({ zoneName }) => `,${zoneName.toUpperCase()},0,0,0,0,Synthetic cold day`), ""].join("\r\n");
+
+function artifact(epJsonText: string, basis: ThermalDesignDayBasis, watts = 150, engineBuild = build): SavedNativeDesignDayRun {
+  const nativeCsv = report(basis, watts);
+  const nativeErr = `Program Version,EnergyPlus, Version ${engineBuild}, YMD=2026.01.01 00:00,\n`
+    + "   EnergyPlus Completed Successfully-- 0 Warning; 0 Severe Errors; Elapsed Time=00hr 00min  0.1sec\n";
+  const receipt = nativeDesignDayReceipt(basis, { tabularCsv: nativeCsv, errText: nativeErr, inputDigest: basis.epJsonDigest,
+    runMode: "design_day", engineVersion: engineBuild.split("-")[0] });
+  if (receipt.state !== "read_back") throw new Error(JSON.stringify(receipt.problems));
+  return { declaredOrigin: "synthetic_fixture", receipt, epJsonText, nativeCsv, nativeErr };
+}
+
+let original: ModelState;
+let basis: ThermalDesignDayBasis;
+let doc: Record<string, unknown>;
+let baseline: SavedNativeDesignDayRun;
+
+beforeAll(() => {
+  original = createShowcaseDemoModel("design-day-comparison-synthetic");
+  const compiled = compileModelToEpJson(original);
+  basis = thermalDesignDayBasis(original, compiled);
+  doc = compiled.epJson;
+  baseline = artifact(compiled.jsonText, basis);
+});
+
+const nextRevision = () => basis.modelRevision + 1;
+function variant(changes: Record<string, unknown>, override: Partial<ThermalDesignDayBasis> = {}) {
+  const epJsonText = JSON.stringify({ ...doc, ...changes }, null, 2) + "\n";
+  const head = { ...basis, modelRevision: nextRevision(), ...override, epJsonDigest: payloadDigest(utf8Bytes(epJsonText)) };
+  return { run: artifact(epJsonText, head, 160), head };
+}
+
+it("compares synthetic native readbacks of two actual model compiles while marking the older revision historical", () => {
+  const edit = withUpgradePolicy(() => true, () =>
+    executeCommand(original, { type: "set_element_values", elementIds: ["sp-102"], values: { "mechanical.plug_load_w_per_m2": 18 } }));
+  if (!edit.ok) throw new Error(edit.error.message);
+  const updated = { ...edit.model, revision: nextRevision() as Revision };
+  const compiled = compileModelToEpJson(updated);
+  const head = thermalDesignDayBasis(updated, compiled);
+  const differentInput = artifact(compiled.jsonText, head, 160);
+  const output = compareNativeDesignDayRuns(baseline, differentInput, head);
+  expect(output.verdict).toBe("compared");
+  expect(output.baseline).toMatchObject({ freshness: "historical_revision", declaredOrigin: "synthetic_fixture" });
+  expect(output.candidate).toMatchObject({ freshness: "matches_supplied_head" });
+  expect(output.drift?.groups.find((x) => x.scope === "loads")?.changedSections).toContain("ElectricEquipment");
+  expect(output.drift?.groups.filter((x) => x.changedSections.length).map((x) => x.scope)).toEqual(["loads"]);
+  expect(output.deltas).toHaveLength(basis.expectedZones.length);
+  expect(output.deltas[0]).toMatchObject({ heating: { calculatedSensible: { baseline: 0, candidate: 0, delta: 0, unit: "W" } },
+    cooling: { calculatedSensible: { delta: 10, unit: "W" }, calculatedAirflow: { delta: 0, unit: "m3/s" } } });
+  expect(compareNativeDesignDayRuns(baseline, differentInput, head)).toEqual(output);
+});
+
+it("reports exact envelope and schedule drift without attributing observed deltas", () => {
+  const names = Object.keys(doc["Schedule:Constant"] as Record<string, unknown>);
+  const sets = doc["Schedule:Constant"] as Record<string, Record<string, unknown>>;
+  const name = names[0]!;
+  const surfaces = doc["BuildingSurface:Detailed"] as Record<string, Record<string, unknown>>;
+  const key = Object.keys(surfaces)[0]!;
+  const exposure = surfaces[key]?.sun_exposure === "NoSun" ? "SunExposed" : "NoSun";
+  const v = variant({ "Schedule:Constant": { ...sets, [name]: { ...sets[name], hourly_value: 0.42 } },
+    "BuildingSurface:Detailed": { ...surfaces, [key]: { ...surfaces[key], sun_exposure: exposure } } });
+  const output = compareNativeDesignDayRuns(baseline, v.run, v.head);
+  expect(output.verdict).toBe("compared");
+  expect(output.drift?.groups.filter((x) => x.changedSections.length).map((x) => x.scope)).toEqual(["envelope", "schedules"]);
+  expect(output.basis).toBe("descriptive_design_day_sensible_only");
+});
+
+it("keeps weather, engine, unclassified inputs, and unmatched IDs explicit without reporting a numeric delta", () => {
+  const weather = doc["Site:Location"] as Record<string, Record<string, unknown>>;
+  const name = Object.keys(weather)[0]!;
+  const v = variant({ "Site:Location": { ...weather, [name]: { ...weather[name], latitude: 51 } } });
+  const geographic = compareNativeDesignDayRuns(baseline, v.run, v.head);
+  expect(geographic).toMatchObject({ verdict: "not_comparable", reasons: ["Design-day weather or site inputs differ."], deltas: [] });
+  expect(geographic.drift?.groups.find((x) => x.scope === "weather")?.changedSections).toEqual(["Site:Location"]);
+  expect(compareNativeDesignDayRuns(baseline, artifact(baseline.epJsonText, basis, 150, "26.1.0-synthetic"), basis))
+    .toMatchObject({ verdict: "not_comparable", reasons: ["Engine build or epJSON version differs."], deltas: [] });
+  const other = variant({ Timestep: { "Timestep 1": { number_of_timesteps_per_hour: 2 } } });
+  expect(compareNativeDesignDayRuns(baseline, other.run, other.head)).toMatchObject({
+    verdict: "not_comparable", reasons: ["Other compiled input sections changed and are outside the scoped comparison."], deltas: [],
+  });
+  const missing = basis.expectedZones[0]!;
+  const remap = variant({}, { expectedZones: [{ ...missing, spaceId: "different-space" }, ...basis.expectedZones.slice(1)] });
+  expect(compareNativeDesignDayRuns(baseline, remap.run, remap.head)).toMatchObject({
+    verdict: "not_comparable", reasons: ["Native space IDs differ."], deltas: [],
+    drift: { addedSpaceIds: ["different-space"], removedSpaceIds: [missing.spaceId] },
+  });
+});
+
+it("does not coerce unresolved, altered, failed, annual or mismatched artifacts to a zero result", () => {
+  const failures: Partial<SavedNativeDesignDayRun>[] = [
+    { receipt: { schema: "native-design-day-receipt/1", state: "unresolved", basis } },
+    { epJsonText: baseline.epJsonText + " " },
+    { nativeCsv: baseline.nativeCsv.replace("150", "151") },
+    { nativeErr: baseline.nativeErr.replace("0 Severe", "1 Severe") },
+    { receipt: { ...(baseline.receipt as object), normalizedDigest: "sha256:" + "1".repeat(64) } },
+  ];
+  for (const change of failures) expect(compareNativeDesignDayRuns(baseline, { ...baseline, ...change }, basis))
+    .toMatchObject({ verdict: "not_comparable", candidate: { state: "unresolved" }, deltas: [] });
+
+  const controls = doc.SimulationControl as Record<string, Record<string, unknown>>;
+  const key = Object.keys(controls)[0]!;
+  const annual = variant({ SimulationControl: { [key]: { ...controls[key], run_simulation_for_weather_file_run_periods: "Yes" } } });
+  expect(compareNativeDesignDayRuns(baseline, annual.run, annual.head)).toMatchObject({ verdict: "not_comparable", candidate: { state: "unresolved" }, deltas: [] });
+  expect(compareNativeDesignDayRuns(baseline, { ...baseline, declaredOrigin: "retained_native_artifact" }, basis))
+    .toMatchObject({ verdict: "not_comparable", reasons: ["Synthetic fixtures and retained native artifacts are not compared."] });
+  expect(compareNativeDesignDayRuns(baseline, baseline, { ...basis, epJsonDigest: "sha256:" + "f".repeat(64) }))
+    .toMatchObject({ verdict: "not_comparable", candidate: { freshness: "head_input_mismatch" }, deltas: [] });
+  const future = variant({});
+  expect(compareNativeDesignDayRuns(baseline, future.run, basis))
+    .toMatchObject({ verdict: "not_comparable", candidate: { freshness: "ahead_of_supplied_head" }, deltas: [] });
+  const competing = variant({ Timestep: { "Timestep 1": { number_of_timesteps_per_hour: 2 } } }, { modelRevision: basis.modelRevision });
+  expect(compareNativeDesignDayRuns(baseline, competing.run, future.head)).toMatchObject({
+    verdict: "not_comparable", baseline: { freshness: "historical_revision" }, candidate: { freshness: "historical_revision" },
+    reasons: expect.arrayContaining(["The runs claim one revision but different input bytes."]), deltas: [],
+  });
+});

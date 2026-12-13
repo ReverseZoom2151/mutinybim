@@ -49,3 +49,39 @@ separate from existing thermal writeback and never applies commands. A
 reference solver, annual EPW run, or draft input review is not a native
 design-day receipt. The evidence records what the solver received and
 reported, not whether the assumptions or loads are approved for design.
+
+## Compare saved design-day artifacts offline
+
+For each run, keep the exact epJSON, native sizing CSV and native error log
+alongside the readback receipt. Use a small bundle JSON file to name the
+four paths, relative to itself. For example:
+
+```json
+{
+  "declaredOrigin": "retained_native_artifact",
+  "receipt": "receipt.json",
+  "epJson": "input.epJSON",
+  "nativeCsv": "eplustbl.csv",
+  "nativeErr": "eplusout.err"
+}
+```
+
+Use `synthetic_fixture` for fabricated output. A reviewed head JSON file
+supplies `modelId`, `modelRevision` and `epJsonDigest` from its saved input
+basis. The comparator does not look up or authorize that head.
+
+```bash
+node --import tsx services/thermal-worker/examples/compare-design-day-receipts.mts baseline.json candidate.json head.json
+```
+
+The command replays the saved CSV/log against the receipt and exact input
+bytes. It does not start a worker or write back. It reports exact compiled
+drift for design-day weather/site, envelope, loads, schedules and other
+sections. For aligned native spaces it returns descriptive sensible watts and
+airflow deltas, not an attribution of cause. An older revision is labeled
+historical relative to the supplied head. A different engine build, weather,
+space set, source declaration, unclassified input change, inconsistent pin
+or failed/unresolved run blocks numeric deltas. A blocked comparison still
+returns a JSON report and exits with status 2. Unreadable arguments exit with
+status 1. This is not annual energy, equipment performance, or authentication
+of who supplied the saved evidence.
