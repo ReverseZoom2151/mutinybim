@@ -2,7 +2,7 @@
 
 # Pack reads (ctx.read)
 
-What the add-ons let a script read with `ctx.read("<id>", input)`: 25 reads. A read never edits.
+What the add-ons let a script read with `ctx.read("<id>", input)`: 26 reads. A read never edits.
 
 | Read | What it returns |
 | --- | --- |
@@ -24,6 +24,7 @@ What the add-ons let a script read with `ctx.read("<id>", input)`: 25 reads. A r
 | `electrical.circuit_template_plan` | A room template's circuits for the units given |
 | `electrical.conduit_products` | Conduit types, trade sizes, outside diameters and bend radii |
 | `electrical.element_row_facts` | A circuit's panel, slots and load; the circuit a device is on |
+| `electrical.exit_sign_arrows` | Exit sign arrows checked against egress paths at their turns |
 | `electrical.export_radiance` | Export LBNL Radiance .rad, .ies, and .pts scene files from the model |
 | `electrical.feeder_proposal` | The feeder a panel's demand load needs |
 | `electrical.loads` | A panel's connected and demand loads, per phase |

@@ -13,6 +13,7 @@ import { CONNECTED_LOAD_ONLY } from "./connections/rules";
 import { distributionOf } from "./connections/systems";
 import { planCircuitTemplate } from "./connections/templates";
 import { exportRadianceScene } from "./photometrics/radiance-export";
+import { exitSignArrowCheck } from "./photometrics/exit-signs";
 import { ELECTRICAL_TOOL_ARGS, type ElectricalPackRead } from "./agent-tools";
 import { CONDUIT_MAX_BENDS_DEG, CONDUIT_PRODUCTS, CONDUIT_TRADE_SIZES, conduitBendRadiusMm, conduitOutsideDiameterMm } from "./conduit/products";
 
@@ -282,6 +283,43 @@ function radianceExportRead(model: ModelState, input: unknown) {
   });
 }
 
+const EXIT_SIGN_POINT = z.object({ x: z.number().finite(), y: z.number().finite() }).strict();
+const EXIT_SIGN_ARROWS_INPUT = z
+  .object({
+    paths: z
+      .array(
+        z
+          .object({
+            id: z.string().trim().min(1).max(120),
+            name: z.string().trim().min(1).max(120),
+            level: z.string().trim().min(1).max(120).optional(),
+            polyline: z.array(EXIT_SIGN_POINT).min(2).max(200),
+          })
+          .strict(),
+      )
+      .min(1)
+      .max(50),
+    reachMm: z.number().finite().positive().max(100_000).optional(),
+    signIds: z.array(z.string().trim().min(1).max(200)).max(2000).optional(),
+  })
+  .strict();
+
+/** Exit sign arrows against the egress paths given, at each turn (idea #41). */
+function exitSignArrowsRead(model: ModelState, input: unknown) {
+  const parsed = EXIT_SIGN_ARROWS_INPUT.safeParse(input ?? {});
+  if (!parsed.success) return issuesIn(parsed.error);
+  const d = parsed.data;
+  try {
+    return exitSignArrowCheck(model, {
+      paths: d.paths,
+      ...(d.reachMm !== undefined ? { reachMm: d.reachMm } : {}),
+      ...(d.signIds !== undefined ? { signIds: d.signIds } : {}),
+    });
+  } catch (error) {
+    return { refused: error instanceof Error ? error.message : String(error) };
+  }
+}
+
 const round3 = (v: number | null): number | null => (v === null ? null : Math.round(v * 1000) / 1000);
 const CONDUIT_INPUT = z.object({ type: z.enum(CONDUIT_TYPES).optional() }).strict();
 
@@ -315,4 +353,5 @@ export const ELECTRICAL_SCRIPT_READS: readonly ElectricalPackRead[] = [
   { id: "electrical.circuit_template_plan", label: "A room template's circuits for the units given", run: templateRead },
   { id: "electrical.feeder_proposal", label: "The feeder a panel's demand load needs", run: feederRead },
   { id: "electrical.export_radiance", label: "Export LBNL Radiance .rad, .ies, and .pts scene files from the model", run: radianceExportRead },
+  { id: "electrical.exit_sign_arrows", label: "Exit sign arrows checked against egress paths at their turns", run: exitSignArrowsRead },
 ];

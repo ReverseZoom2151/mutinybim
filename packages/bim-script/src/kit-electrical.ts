@@ -171,6 +171,39 @@ export interface EgressLightingCheckSpec {
   readonly explicitOnly?: boolean;
 }
 
+export interface ExitSignArrowSpec {
+  /** Egress paths, each drawn from where people start to the exit (coordinates in length Measures or mm). */
+  readonly paths: readonly {
+    readonly id: string;
+    readonly name: string;
+    /** The level's id or name. */
+    readonly level?: string;
+    readonly polyline: readonly { readonly x: Measure | number; readonly y: Measure | number }[];
+  }[];
+  /** How close to a turn a sign must be to belong to it (length Measure or mm; default 3000 mm). */
+  readonly reach?: Measure | number;
+  /** Only these signs. Default: every exit sign on the paths' levels. */
+  readonly signs?: readonly (string | PlacedPart)[];
+}
+
+export interface ExitSignArrowCheck {
+  readonly signs: readonly {
+    readonly id: string;
+    readonly mark: string;
+    readonly status: "pass" | "fail" | "not_checked";
+    readonly arrow: "none" | "left" | "right" | "both" | null;
+    readonly expected: "left" | "right" | "none" | null;
+    readonly pathId: string | null;
+    readonly reason?: "no_arrow_recorded" | "arrow_unreadable" | "not_at_a_turn" | "faces_away_from_path" | "points_both_ways";
+    readonly says: string;
+  }[];
+  readonly checked: number;
+  readonly wrongWay: number;
+  readonly notChecked: number;
+  readonly reachMm: number;
+  readonly source: string;
+}
+
 export interface PhotometricOverlaySpec {
   readonly mode: PhotometricOverlayMode;
   readonly showContours?: boolean;
@@ -440,6 +473,36 @@ export const electrical = {
       },
     });
     return result as T;
+  },
+
+  /**
+   * Records the arrow on one or more exit signs' faces (`electrical.exit_arrow`),
+   * as read by a person standing in front of the sign: none, left, right or both.
+   */
+  setExitSignArrow(ctx: ScriptContext, signs: string | PlacedPart | readonly (string | PlacedPart)[], arrow: "none" | "left" | "right" | "both"): void {
+    const elementIds = onWorking(ctx, "electrical.setExitSignArrow", (m) => resolveLuminaireIds(m, signs));
+    if (elementIds.length === 0) return;
+    ctx.edit({ type: "set_element_values", elementIds, values: { "electrical.exit_arrow": arrow } });
+  },
+
+  /**
+   * Checks each exit sign near a turn of the egress paths given: its arrow
+   * (`electrical.exit_arrow`, read facing the sign) should point the way the
+   * path goes on. Signs it can't judge are `not_checked` with the reason.
+   */
+  checkExitSignArrows(ctx: ScriptContext, spec: ExitSignArrowSpec): ExitSignArrowCheck {
+    const out = ctx.read<ExitSignArrowCheck | { readonly refused: string }>("electrical.exit_sign_arrows", {
+      paths: spec.paths.map((p) => ({
+        id: p.id,
+        name: p.name,
+        ...(p.level !== undefined ? { level: p.level } : {}),
+        polyline: p.polyline.map((pt) => ({ x: asMm(pt.x), y: asMm(pt.y) })),
+      })),
+      ...(spec.reach !== undefined ? { reachMm: asMm(spec.reach) } : {}),
+      ...(spec.signs !== undefined ? { signIds: spec.signs.map((s) => (typeof s === "string" ? s : s.id)) } : {}),
+    });
+    if ("refused" in out) throw new Error(`electrical.checkExitSignArrows: ${out.refused}`);
+    return out;
   },
 
   /**

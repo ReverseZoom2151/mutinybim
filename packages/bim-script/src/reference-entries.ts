@@ -1886,6 +1886,20 @@ export default defineScript({
     topics: ["egress lighting", "emergency lighting", "nfpa 101", "ibc 1008", "90-minute", "life safety", "exit discharge", "stairs"],
   },
   {
+    name: "electrical.setExitSignArrow",
+    summary: "Record the arrow on exit signs' faces (`electrical.exit_arrow`), as read by a person standing in front of the sign: none, left, right or both. Pass sign parts, ids, or a part type id for every sign of that type.",
+    signature: "setExitSignArrow(ctx: ScriptContext, signs: string | PlacedPart | readonly (string | PlacedPart)[], arrow: \"none\" | \"left\" | \"right\" | \"both\"): void",
+    example: layout(`    const ex = equipment.place(ctx, { level: "L1", type: "builtin:exit-sign-led@1", at: { x: units.ft(10), y: units.ft(4) }, height: units.ft(8), mark: "EX-1" });\n    electrical.setExitSignArrow(ctx, ex, "left");`),
+    topics: ["exit sign", "exit arrow", "directional sign", "chevron"],
+  },
+  {
+    name: "electrical.checkExitSignArrows",
+    summary: "At each turn of an egress path (drawn from the start to the exit), check that an exit sign facing the people coming along it has its arrow (`electrical.exit_arrow`: none, left, right or both, read facing the sign) pointing the way the path goes on. A sign it can't judge is `not_checked` with the reason, never a pass. Geometry only; which signs a code requires is not checked.",
+    signature: "checkExitSignArrows(ctx: ScriptContext, spec: ExitSignArrowSpec): ExitSignArrowCheck",
+    example: layout(`    // Corridor 100 runs east, then turns north to the exit. EX-1 on the end wall faces west (rotation 90) and points right: the wrong way.\n    const ex = equipment.place(ctx, { level: "L1", type: "builtin:exit-sign-led@1", at: { x: units.ft(34), y: units.ft(4) }, height: units.ft(8), rotationDeg: 90, mark: "EX-1" });\n    electrical.setExitSignArrow(ctx, ex, "right");\n    const res = electrical.checkExitSignArrows(ctx, { paths: [{ id: "c100", name: "Corridor 100", level: "L1", polyline: [{ x: units.ft(2), y: units.ft(4) }, { x: units.ft(30), y: units.ft(4) }, { x: units.ft(30), y: units.ft(38) }] }] });\n    ctx.report("Exit sign arrows", res.signs.map((s) => s.says));`),
+    topics: ["exit sign", "exit arrow", "directional sign", "egress path", "corridor turn", "life safety", "wayfinding"],
+  },
+  {
     name: "electrical.runExteriorPhotometrics",
     summary: "Exterior site lighting footcandle grid, property-line trespass, BUG rating & luminaire schedule (`electrical.photometrics_site`).",
     signature: "runExteriorPhotometrics(ctx: ScriptContext, spec?: ExteriorPhotometricsSpec): unknown",

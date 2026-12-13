@@ -2283,6 +2283,15 @@ export interface EgressLightingCheckSpec {
   egressPaths?: readonly { id: string; name: string; levelId?: string; levelName?: string; outline?: readonly { x: Measure | number; y: Measure | number }[]; polyline?: readonly { x: Measure | number; y: Measure | number }[]; widthFt?: number }[];
   explicitOnly?: boolean;
 }
+export interface ExitSignArrowSpec {
+  /** Each path runs from where people start to the exit. */
+  paths: readonly { id: string; name: string; level?: string; polyline: readonly { x: Measure | number; y: Measure | number }[] }[];
+  reach?: Measure | number; signs?: readonly (string | PlacedPart)[];
+}
+export interface ExitSignArrowCheck {
+  signs: readonly { id: string; mark: string; status: "pass" | "fail" | "not_checked"; arrow: "none" | "left" | "right" | "both" | null; expected: "left" | "right" | "none" | null; pathId: string | null; reason?: "no_arrow_recorded" | "arrow_unreadable" | "not_at_a_turn" | "faces_away_from_path" | "points_both_ways"; says: string }[];
+  checked: number; wrongWay: number; notChecked: number; reachMm: number; source: string;
+}
 export interface PhotometricOverlaySpec {
   mode: PhotometricOverlayMode; showContours?: boolean; showGridValues?: boolean; showFailingHighlights?: boolean;
   gridSpacing?: Measure | number; workplaneHeight?: Measure | number; contourLevels?: readonly number[];

@@ -37,7 +37,12 @@ export const PHOTOMETRIC_PARAM_KEYS = {
   ldd: "electrical.ldd",
   llf: "electrical.llf",
   tiltDeg: "electrical.tilt_deg",
+  exitArrow: "electrical.exit_arrow",
 } as const;
+
+/** The arrow on an exit sign's face, as read by a person standing in front of the sign. */
+export const EXIT_ARROWS = ["none", "left", "right", "both"] as const;
+export type ExitArrow = (typeof EXIT_ARROWS)[number];
 
 /** Default Light Loss Factor components (IES commercial LED interior baseline). */
 export const DEFAULT_LLD = 0.9;
@@ -146,6 +151,15 @@ export const ELECTRICAL_PHOTOMETRICS_PARAMETER_SET: PackParameterSet = {
       unit: "deg",
       group: "Photometrics",
       description: "Luminaire aiming tilt angle from nadir in degrees.",
+    },
+    {
+      key: PHOTOMETRIC_PARAM_KEYS.exitArrow,
+      label: "Exit sign arrow",
+      classes: ["mep.lighting_fixture"],
+      valueType: "choice",
+      choices: [...EXIT_ARROWS],
+      group: "Emergency Egress",
+      description: "The arrow on an exit sign's face, as read by a person standing in front of it: none, left, right or both.",
     },
   ],
 };
