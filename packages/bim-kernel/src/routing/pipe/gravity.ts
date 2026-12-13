@@ -57,6 +57,19 @@ export function isPitchedOrLevel(seg: Pick<RunSegment, "start" | "end">): boolea
   return plan > 0.01 && Math.abs(seg.end.z - seg.start.z) <= (plan * MAX_PITCH_IN_PER_FT) / 12 + 0.01;
 }
 
+/**
+ * A run that goes down and is capped at its low end: what comes down it can
+ * only leave by a branch. A branch on it is then its outlet, falling away
+ * from it, not an inlet draining into it. Read from what the run's low end
+ * is joined to, not from the way any one route was drawn.
+ */
+export function cappedBelow(elements: Readonly<Record<string, BimElement>>, run: Pick<RunSegment, "start" | "end" | "links">): boolean {
+  if (!isVerticalLeg({ x: run.end.x - run.start.x, y: run.end.y - run.start.y, z: run.end.z - run.start.z })) return false;
+  const link = run.links[run.start.z < run.end.z ? "start" : "end"];
+  const el = link ? elements[link.elementId] : undefined;
+  return el?.kind === "run_fitting" && el.fittingType === "cap";
+}
+
 export function nominalInOf(size: RunSegment["size"]): number {
   return size.shape === "pipe" ? Math.round((size.nominalMm / IN) * 1000) / 1000 : 0;
 }
