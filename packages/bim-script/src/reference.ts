@@ -2694,6 +2694,15 @@ export interface UnderlayControlReview {
     readonly residualMm?: number;
   }[];
 }
+export interface ReadDrawingTagsSpec { readonly prefixes: readonly string[]; readonly layers?: readonly string[] }
+export interface DrawingTag {
+  readonly mark: string; readonly prefix: string; readonly text: string; readonly at: PlanPoint; readonly locatedBy: "tag_text";
+  readonly source: { readonly x: number; readonly y: number }; readonly layer: string;
+}
+export interface DrawingTagRead {
+  readonly underlayId: string; readonly underlayName: string; readonly levelId: string; readonly sourceUnit: string;
+  readonly tags: readonly DrawingTag[]; readonly counts: readonly { readonly mark: string; readonly count: number }[]; readonly notes: readonly string[];
+}
 export interface UnderlayAlignmentReport {
   readonly underlayId: string;
   readonly underlayName: string;

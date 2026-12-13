@@ -2089,6 +2089,13 @@ export default defineScript({
     topics: ["survey", "underlay", "control points", "benchmark", "datum", "alignment"],
   },
   {
+    name: "documents.readDrawingTags",
+    summary: "Reads tags like WC-1 from a scaled plan linked on a level: mark, model position and layer of each, and a count per mark. Places nothing.",
+    signature: "readDrawingTags(ctx: ScriptContext, drawingRef: string, spec: ReadDrawingTagsSpec): DrawingTagRead",
+    example: layout(`    const plan = ctx.model.ofKind("drawing_underlay")[0];\n    if (!plan) { ctx.report("Tags", "Link the plumbing plan first."); return; }\n    const read = documents.readDrawingTags(ctx, plan.id, { prefixes: ["WC", "LAV"] });\n    for (const tag of read.tags) equipment.place(ctx, { level: read.levelId, type: tag.prefix === "WC" ? "builtin:plumbing-wc-flush-tank@1" : "builtin:plumbing-lavatory@1", at: tag.at, mark: tag.mark });\n    ctx.report("Tags", read.counts);`, '{ levels: true, kinds: ["drawing_underlay", "part_type"] }'),
+    topics: ["pdf", "plan read", "tags", "marks", "fixture count", "import"],
+  },
+  {
     name: "markups.sheetsWithMarkups",
     summary: "Lists every sheet in the drawing set that carries review markups matching status (default \"open\"), with counts, paper bounds, and overlapped viewports.",
     signature: "sheetsWithMarkups(ctx: ScriptContext, opts?: { status?: MarkupStatus | \"all\" }): readonly MarkedSheetSummary[]",

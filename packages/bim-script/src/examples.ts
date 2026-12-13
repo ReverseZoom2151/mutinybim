@@ -262,6 +262,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["plumbing", "dwv", "sanitary", "grease waste", "grease interceptor", "indirect waste", "cleanouts", "stack", "under-slab", "riser"],
   },
   {
+    name: "plumbing-plan-tags",
+    title: "Fixtures from plumbing plan tags",
+    builds: "A synthetic 1:50 vector PDF plumbing plan linked onto a level. Its four fixture tags are read with their marks, counts and model positions, and a fixture is placed at each from the plan's schedule. A tag prefix not asked for is reported, not counted.",
+    topics: ["plumbing", "fixtures", "tags", "marks", "fixture count", "underlay", "pdf", "plan read", "import"],
+  },
+  {
     name: "export-3d-object",
     title: "Export 3D",
     builds: "Air handler in a room with fine GLB/OBJ exports (isolated unit + room).",
