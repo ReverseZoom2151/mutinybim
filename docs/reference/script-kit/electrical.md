@@ -13,6 +13,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`electrical.runEgressLightingCheck`](#electricalrunegresslightingcheck): Check modeled egress routes against the configured lighting limits at the start and after 90 minutes.
 - [`electrical.runExteriorPhotometrics`](#electricalrunexteriorphotometrics): Exterior site lighting footcandle grid, property-line trespass, BUG rating & luminaire schedule (`electrical.photometrics_site`).
 - [`electrical.enablePhotometricOverlay`](#electricalenablephotometricoverlay): Toggles the 2D photometric footcandle grid, marching-squares iso-contour lines, and sub-threshold fail highlights on a floor or ceiling plan view (mode: "off" | "normal" | "egress").
+- [`electrical.supplyFromHost`](#electricalsupplyfromhost): Say that parts mounted on another part (`equipment.place({ onPart })`: heads on a powered track rail, a fixture on a busway plug) take their supply from it (`electrical.supply_from_host`).
 - [`electrical.insertDisconnect`](#electricalinsertdisconnect): Places a local NEMA 3R/1 disconnect switch beside an equipment load (NEC 440.14 / 430.102) and re-routes its circuit inline (panel -> disconnect -> equipment) while preserving upstream breaker positions and One-Line topology.
 - [`electrical.removeDisconnect`](#electricalremovedisconnect): Removes an inline local disconnect switch feeding a piece of equipment and restores direct feed from its upstream panel circuit (preserving breaker positions and ratings).
 - [`electrical.setDisconnectRequirement`](#electricalsetdisconnectrequirement): Marks whether a piece of equipment requires a local disconnect switch (set required: false for integral factory disconnects or lockable breakers per NEC 430.102(B) Exception to silence equipment-missing-disconnect warnings).
@@ -214,6 +215,39 @@ export default defineScript({
     const walls = building.walls(ctx, { level: "L1", points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(30), y: units.ft(0) }, { x: units.ft(30), y: units.ft(20) }, { x: units.ft(0), y: units.ft(20) }], closed: true, thickness: units.in(8), height: units.ft(10) });
     const plan = documents.planView(ctx, { level: "L1", name: "Level 1 - Plan", scale: 48 });
     electrical.enablePhotometricOverlay(ctx, plan, { mode: "egress", showContours: true, showGridValues: true });
+  },
+});
+```
+
+</details>
+
+## electrical.supplyFromHost
+
+Say that parts mounted on another part (`equipment.place({ onPart })`: heads on a powered track rail, a fixture on a busway plug) take their supply from it (`electrical.supply_from_host`). They are then on the circuit feeding the part they hang on, are not loads on no circuit, and their load counts on that circuit and panel (`ctx.read("electrical.loads")` lists them with `throughHost`). A head with a circuit of its own counts there instead. `on: false` clears it.
+
+```ts
+supplyFromHost(ctx: ScriptContext, parts: string | PlacedPart | readonly (string | PlacedPart)[], on?: boolean): readonly string[]
+```
+
+Topics: track lighting, track head, powered rail, busway plug, supply from host, fixture on a rail, circuit through host, part on part, uncircuited
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["part", "part_type", "service_link", "service_catalog"] },
+  parameters: {},
+  run(ctx) {
+    const hp = equipment.place(ctx, { level: "L1", type: "builtin:panelboard-225-480@1", at: { x: units.ft(1), y: units.ft(13) }, mark: "HP-1" });
+    // The rail is what the circuit feeds; the heads hang on it and take its circuit.
+    const rail = equipment.place(ctx, { level: "L1", type: "builtin:troffer-2x4-led@1", at: { x: units.ft(20), y: units.ft(10) }, mark: "TR-1" });
+    ctx.edit({ type: "create_service_link", linkId: "c-track", sourceId: hp.id, positions: [1], members: [{ elementId: rail.id }], description: "Gallery track" });
+    const heads = [16, 24].map((x, i) => equipment.place(ctx, { level: "L1", type: "builtin:troffer-2x4-led@1", onPart: rail.id, at: { x: units.ft(x), y: units.ft(10) }, height: units.mm(-50), mark: `TH-${i + 1}` }));
+    electrical.supplyFromHost(ctx, heads);
+    const loads = ctx.read<{ links: readonly { linkId: string; inventory: { va: number }; members: readonly { name: string; va: number; throughHost?: string }[] }[] }>("electrical.loads", { panel: "HP-1" });
+    ctx.report("Gallery track", loads.links.find((l) => l.linkId === "c-track"));
   },
 });
 ```

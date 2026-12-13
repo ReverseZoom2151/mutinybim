@@ -1,0 +1,104 @@
+/**
+ * @jest-environment node
+ *
+ * Idea #242, first step: a part names the part it hangs on as its supply. Two
+ * heads mounted on a powered track rail (`host.kind === "part"`, idea #240)
+ * with `electrical.supply_from_host` take the rail's circuit: they are not
+ * loads on no circuit, and their load counts on the rail's circuit and panel.
+ * Synthetic fixture: the reference building's panel L1.
+ */
+import { withUpgradePolicy, type Changeset, type Command } from "@permitzip/bim-kernel";
+import { CONNECTED_LOAD_ONLY, ElectricalLoadEngine, circuitThroughHost, electricalCheck, uncircuitedLoads, SUPPLY_FROM_HOST_KEY, type ElectricalNodeReport } from "@permitzip/bim-pack-electrical";
+import { Building, TYPES, referenceDistribution } from "../../bim-kernel/__tests__/fixtures/electrical-building";
+
+const ALL = () => true;
+
+function head(b: Building, id: string, at: number, supplied: boolean): Changeset {
+  return withUpgradePolicy(ALL, () => b.ok({
+    type: "place_part", partId: id, typeId: "type-light", levelId: "lvl-1", position: { x: 0, y: 0 }, mark: id.toUpperCase(),
+    values: { voltage: 120, load_va: 50, ...(supplied ? { [SUPPLY_FROM_HOST_KEY]: true } : {}) },
+    host: { kind: "part", elementId: "rail", at: { x: at, y: 0 }, heightMm: -50 },
+  } as Command));
+}
+
+function railWithHeads(supplied: boolean): Building {
+  const b = referenceDistribution();
+  // The rail is the circuited part: a 120 V track with no load of its own.
+  b.ok({ type: "place_part", partId: "rail", typeId: "type-light", ...(b.head.elements["type-light"] ? {} : { partType: TYPES.light }), levelId: "lvl-1", position: { x: 20_000, y: 5_000 }, mark: "TR-1", values: { voltage: 120, load_va: 0 } } as Command);
+  b.ok({ type: "create_service_link", linkId: "c-track", sourceId: "l1", positions: [21], members: [{ elementId: "rail" }], description: "Gallery track" });
+  head(b, "hd-1", -600, supplied);
+  head(b, "hd-2", 600, supplied);
+  return b;
+}
+
+function report(engine: ElectricalLoadEngine, b: Building): ElectricalNodeReport {
+  const r = engine.report(b.head, "l1");
+  if (!r) throw new Error("no report for L1");
+  return r;
+}
+
+describe("a part takes its circuit from the part it hangs on (idea #242)", () => {
+  it("two heads on a circuited rail are on the rail's circuit, not on no circuit, and their load counts there", () => {
+    const b = railWithHeads(true);
+    expect(uncircuitedLoads(b.head).map((o) => o.id)).not.toContain("hd-1");
+    expect(uncircuitedLoads(b.head).map((o) => o.id)).not.toContain("hd-2");
+    const hd1 = b.el("hd-1");
+    if (hd1.kind !== "part") throw new Error("hd-1 is not a part");
+    expect(circuitThroughHost(b.head.elements, hd1)?.id).toBe("c-track");
+
+    const engine = new ElectricalLoadEngine(CONNECTED_LOAD_ONLY);
+    const track = report(engine, b).links.find((l) => l.linkId === "c-track");
+    expect(track?.members.map((m) => [m.elementId, m.va, m.throughHost ?? null])).toEqual([
+      ["rail", 0, null],
+      ["hd-1", 50, "rail"],
+      ["hd-2", 50, "rail"],
+    ]);
+    expect(track?.inventory.va).toBeCloseTo(100, 6);
+    // A fresh engine (no cache) agrees.
+    expect(report(new ElectricalLoadEngine(CONNECTED_LOAD_ONLY), b).links.find((l) => l.linkId === "c-track")?.inventory.va).toBeCloseTo(100, 6);
+  });
+
+  it("without the flag a head on the rail is still a load on no circuit, and adds nothing to the rail's circuit", () => {
+    const b = railWithHeads(false);
+    expect(uncircuitedLoads(b.head).map((o) => o.id)).toEqual(expect.arrayContaining(["hd-1", "hd-2"]));
+    const check = electricalCheck(new ElectricalLoadEngine(CONNECTED_LOAD_ONLY), b.head).find((i) => i.kind === "uncircuited");
+    expect(check?.elementIds).toEqual(expect.arrayContaining(["hd-1", "hd-2"]));
+    expect(report(new ElectricalLoadEngine(CONNECTED_LOAD_ONLY), b).links.find((l) => l.linkId === "c-track")?.inventory.va).toBeCloseTo(0, 6);
+  });
+
+  it("follows edits: a head mounted later, a head put on its own circuit, and the rail taken off its circuit", () => {
+    const b = railWithHeads(true);
+    const engine = new ElectricalLoadEngine(CONNECTED_LOAD_ONLY);
+    const trackVa = () => report(engine, b).links.find((l) => l.linkId === "c-track")?.inventory.va ?? 0;
+    expect(trackVa()).toBeCloseTo(100, 6);
+
+    head(b, "hd-3", 0, true);
+    expect(trackVa()).toBeCloseTo(150, 6);
+
+    // A head with a circuit of its own counts there, not twice.
+    b.ok({ type: "create_service_link", linkId: "c-h3", sourceId: "l1", positions: [23], members: [{ elementId: "hd-3" }], description: "Feature head" });
+    expect(trackVa()).toBeCloseTo(100, 6);
+    expect(report(engine, b).links.find((l) => l.linkId === "c-h3")?.inventory.va).toBeCloseTo(50, 6);
+
+    // The rail on no circuit: its heads are on none either.
+    b.ok({ type: "delete_elements", ids: ["c-track"] } as Command);
+    expect(uncircuitedLoads(b.head).map((o) => o.id)).toEqual(expect.arrayContaining(["rail", "hd-1", "hd-2"]));
+    expect(uncircuitedLoads(b.head).map((o) => o.id)).not.toContain("hd-3");
+  });
+  it("an engine told only what changed (advance) still counts a head mounted later at the panel and the service", () => {
+    const b = railWithHeads(true);
+    const engine = new ElectricalLoadEngine(CONNECTED_LOAD_ONLY);
+    const mdp = () => engine.report(b.head, "mdp")?.connectedVa ?? 0;
+    const before = mdp();
+    const l1 = report(engine, b).connectedVa;
+    let cs = head(b, "hd-3", 0, true);
+    engine.advance(b.head, cs.elements.map((e) => e.id));
+    expect(report(engine, b).connectedVa).toBeCloseTo(l1 + 50, 6);
+    expect(mdp()).toBeCloseTo(before + 50, 6);
+    // Its load changes: only the head changed, and the rail's circuit follows.
+    cs = withUpgradePolicy(ALL, () => b.ok({ type: "set_parameters", id: "hd-3", scope: "instance", values: { load_va: 80 } } as Command));
+    engine.advance(b.head, cs.elements.map((e) => e.id));
+    expect(report(engine, b).connectedVa).toBeCloseTo(l1 + 80, 6);
+    expect(mdp()).toBeCloseTo(before + 80, 6);
+  });
+});
