@@ -72,6 +72,16 @@ describe("#279 flow through the fitting where a leader meets a graded header", (
     expect(refusal(leader(true), header("against_points"))).toMatch(/slopes down into the .* but the run it joins is capped below it, so nothing carries the flow away; slope it away/);
   });
 
+  it("a leader cut into straight lengths is read down through them to its cap", () => {
+    // Cut 4 ft down: L-s1 runs 20 ft to 16 ft, X-s1 the rest down to the cap. The header leaves L-s1.
+    const cut = commit(leader(true), { type: "split_run", idPrefix: "X", segmentId: "L-s1", atMm: 4 * FT });
+    const m = commit(cut, { ...header(), elevationMm: 18 * FT } as Command);
+    const h = seg(m, "H-s1");
+    expect(branchFlow(m.elements, junction(m))).toBe("out_of_host");
+    expect(h.start.z).toBeGreaterThan(h.end.z);
+    expect(drainageFittingIssue(m.elements, junction(m))).toBeNull();
+  });
+
   it("an open leader still takes a branch draining into it, as before", () => {
     const m = commit(leader(false), header());
     const h = seg(m, "H-s1");

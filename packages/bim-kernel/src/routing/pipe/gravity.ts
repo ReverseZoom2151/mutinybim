@@ -61,13 +61,25 @@ export function isPitchedOrLevel(seg: Pick<RunSegment, "start" | "end">): boolea
  * A run that goes down and is capped at its low end: what comes down it can
  * only leave by a branch. A branch on it is then its outlet, falling away
  * from it, not an inlet draining into it. Read from what the run's low end
- * is joined to, not from the way any one route was drawn.
+ * is joined to (through the straight lengths the run is cut into), not from
+ * the way any one route was drawn.
  */
 export function cappedBelow(elements: Readonly<Record<string, BimElement>>, run: Pick<RunSegment, "start" | "end" | "links">): boolean {
-  if (!isVerticalLeg({ x: run.end.x - run.start.x, y: run.end.y - run.start.y, z: run.end.z - run.start.z })) return false;
-  const link = run.links[run.start.z < run.end.z ? "start" : "end"];
-  const el = link ? elements[link.elementId] : undefined;
-  return el?.kind === "run_fitting" && el.fittingType === "cap";
+  let seg = run;
+  for (let hops = 0; hops < 1000; hops++) {
+    if (!isVerticalLeg({ x: seg.end.x - seg.start.x, y: seg.end.y - seg.start.y, z: seg.end.z - seg.start.z })) return false;
+    const low = seg.start.z < seg.end.z ? "start" : "end";
+    const link = seg.links[low];
+    const el = link ? elements[link.elementId] : undefined;
+    if (el?.kind === "run_fitting") return el.fittingType === "cap";
+    // The next straight length of the same run, joined end to end and carrying on down.
+    if (el?.kind !== "run_segment" || !link) return false;
+    const top = link.port === "start" ? el.start : el.end;
+    const bottom = link.port === "start" ? el.end : el.start;
+    if (bottom.z >= top.z) return false;
+    seg = el;
+  }
+  return false;
 }
 
 export function nominalInOf(size: RunSegment["size"]): number {
