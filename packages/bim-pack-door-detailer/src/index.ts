@@ -10,7 +10,7 @@ export { EGRESS_MODEL_RULES } from "./rules/egress-model";
 export { FIRE_REENTRY_RULES } from "./rules/fire-reentry";
 export { FIRE_REENTRY_PROPERTIES, whereText } from "./rules/finding";
 export { explore, enabled, stateKey, StateBudgetExceeded, type Spec, type State, type Value, type Action, type Invariant, type ActionProperty, type Step, type Violation, type Exploration, type ExploreOptions } from "./explore";
-export { canonicalize, canonicalFromDot, canonicalFromExploration, serializeGraph, decodeState, parseTlcState, parseTlcValue, GRAPH_FORMAT, GRAPH_FILE_LIMIT_BYTES, type CanonicalGraph, type Canonicalized } from "./canonical-graph";
+export { canonicalize, canonicalFromDot, canonicalFromExploration, serializeGraph, decodeState, replayTrace, parseTlcState, parseTlcValue, GRAPH_FORMAT, GRAPH_FILE_LIMIT_BYTES, type CanonicalGraph, type Canonicalized, type ReplayFrame } from "./canonical-graph";
 export { str1Spec, checkStr1Constants, STR1_DESIGN, STR1_VARIABLES, STR1_DESIGN_INVARIANTS, STR1_DESIGN_PROPERTIES, type Str1Constants, type Str1State, type Str1Property, type Str1Options } from "./models/str1";
 export { mor1Spec, checkMor1Constants, MOR1_DESIGN, MOR1_VARIABLES, MOR1_DESIGN_INVARIANTS, MOR1_DESIGN_PROPERTIES, MOR1_SWITCHES, type Mor1Constants, type Mor1State } from "./models/mor1";
 export { sta1Spec, checkSta1Constants, STA1_DESIGN, STA1_VARIABLES, STA1_DESIGN_INVARIANTS, STA1_DESIGN_PROPERTIES, STA1_SWITCHES, type Sta1Constants, type Sta1State } from "./models/sta1";

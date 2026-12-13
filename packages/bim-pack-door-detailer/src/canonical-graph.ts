@@ -169,3 +169,47 @@ export function decodeState(g: CanonicalGraph, i: number): State {
   if (!coded) fail(`no state ${i}`);
   return Object.fromEntries(g.variables.map((v, k) => [v, g.columns[k]![coded[k]!]!]));
 }
+
+/** One frame of a replayed counterexample: the graph state it stands on, the action that led there, and its values. */
+export interface ReplayFrame {
+  readonly index: number;
+  /** Null for the initial state. */
+  readonly action: string | null;
+  readonly state: State;
+}
+
+/**
+ * Play a stored counterexample (a TLC receipt's trace, or a verdict's) along a canonical graph, read-only. The first
+ * frame must be the graph's initial state, and every later frame must be a labelled edge of the graph from the frame
+ * before, so a player driven by these frames can only show states the checker reached, one successor at a time. A step
+ * to a state the graph lacks, or to one that isn't a successor under that action, is refused, never drawn.
+ */
+export function replayTrace(g: CanonicalGraph, trace: readonly { readonly action: string | null; readonly state: State }[]): ReplayFrame[] {
+  if (trace.length === 0) fail("replay: the trace has no states");
+  const indexOf = new Map(g.states.map((coded, i) => [JSON.stringify(coded), i] as const));
+  const dictionaries = g.columns.map((col) => new Map(col.map((v, i) => [JSON.stringify(v), i])));
+  const want = JSON.stringify(g.variables);
+  const locate = (s: State, k: number): number => {
+    if (JSON.stringify(Object.keys(s).sort(byCodeUnits)) !== want) fail(`replay: step ${k} has other variables than the graph`);
+    const coded = g.variables.map((v, c) => dictionaries[c]!.get(JSON.stringify(s[v])) ?? -1);
+    const i = coded.includes(-1) ? undefined : indexOf.get(JSON.stringify(coded));
+    if (i === undefined) fail(`replay: step ${k} is a state the graph never reached`);
+    return i;
+  };
+  const edges = new Set(g.edges.map((e) => e.join(",")));
+  const frames: ReplayFrame[] = [];
+  trace.forEach((step, k) => {
+    const to = locate(step.state, k);
+    if (k === 0) {
+      if (step.action !== null) fail(`replay: step 0 is reached by ${step.action}; it must be the initial state`);
+      if (to !== g.initial) fail("replay: step 0 is not the graph's initial state");
+    } else {
+      const from = frames[k - 1]!.index;
+      const a = step.action === null ? -1 : g.actions.indexOf(step.action);
+      if (a < 0) fail(`replay: step ${k} names no action of the graph (${String(step.action)})`);
+      if (!edges.has(`${from},${a},${to}`)) fail(`replay: step ${k} (${step.action}) goes to state ${to}, which is not a successor of state ${from} under that action`);
+    }
+    frames.push({ index: to, action: step.action, state: decodeState(g, to) });
+  });
+  return frames;
+}

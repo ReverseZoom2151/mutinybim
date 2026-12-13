@@ -72,6 +72,8 @@ as Openings and the drawing read it. A sliding, folding or double-acting leaf (`
 
 `checkDoor` returns the full verdict, including every broken property and its states step by step, for a later viewer
 that replays the counterexample on the leaf.
+`replayTrace` is that viewer's core: it walks a stored counterexample along a committed canonical graph, one labelled
+edge at a time, and refuses a step to any state that is not a successor, so a viewer can only show states TLC reached.
 
 ## Step 2: MOR-1, STA-1 and CLS-1
 
