@@ -2,6 +2,7 @@
  * @jest-environment node
  */
 import * as THREE from "three";
+import { ModelViewer3D } from "../src/viewer";
 import {
   DEFAULT_SETTINGS,
   DEFAULT_SITE,
@@ -374,6 +375,53 @@ describe("isSafeSiteImageryUri", () => {
 });
 
 describe("SiteContextRenderer", () => {
+  it("restores imported context when leaving plan without rebuilding or resetting layer choices", () => {
+    const model = makeModelWithSiteContext({
+      surroundingMassing: [{
+        id: "annex", heightMm: 12_000,
+        outline: [{ x: 0, y: 0 }, { x: 5000, y: 0 }, { x: 5000, y: 5000 }, { x: 0, y: 5000 }],
+      }],
+    });
+    const site = new SiteContextRenderer();
+    const scene = new THREE.Scene();
+    scene.add(site.group);
+    const view = Object.create(ModelViewer3D.prototype) as ModelViewer3D;
+    const noop = () => undefined;
+    const controls = { getTarget: noop, dispose: noop, setLookAt: noop, setTarget: noop, mouseButtons: {}, touches: {} };
+    Object.assign(view, {
+      mode: "plan", scene, siteContextRenderer: site, controls, makeControls: () => controls,
+      perspective: new THREE.PerspectiveCamera(), ortho: new THREE.OrthographicCamera(),
+      last3dTarget: new THREE.Vector3(), planUpDeg: 0, pointerClaims: new Set(), carryControlState: noop,
+      palette: {}, references: new Map(), fragments: { update: noop }, walk: { stop: noop },
+      releaseCameraMode: noop, setPlanCategoriesVisible: noop, applyClipping: noop, placeMarkers: noop,
+      nativeRoot: new THREE.Group(), travelGhostRoot: new THREE.Group(), nativeEntries: [], nativeEntriesByElement: new Map(),
+      instanceLookup: new Map(), instanceSlotsByElement: new Map(), authoredLevels: null,
+      markPlanFootprintsStale: noop, drawHighlight: noop, drawOverlay: noop, drawPlanSymbols: noop,
+      drawCadUnderlays: noop, invalidateShadows: noop, refreshOrbitFallback: noop,
+    });
+    const visibleMassIds = () => {
+      const ids: string[] = [];
+      scene.traverseVisible(obj => {
+        if (obj instanceof THREE.Mesh && obj.userData.siteMassingId) ids.push(obj.userData.siteMassingId);
+      });
+      return ids;
+    };
+    view.setAuthored(model);
+    expect(visibleMassIds()).toEqual([]);
+    view.setAuthoredLevels(null);
+    view.setMode("3d");
+    expect(visibleMassIds()).toEqual(["annex"]);
+    view.setMode("plan");
+    expect(visibleMassIds()).toEqual([]);
+    site.setVisibility({ massing: false });
+    view.setMode("3d");
+    expect(visibleMassIds()).toEqual([]);
+    site.setVisibility({ massing: true });
+    expect(visibleMassIds()).toEqual(["annex"]);
+    expect(site.getRebuildCount()).toBe(1);
+    site.dispose();
+  });
+
   it("builds terrain-draped imagery, surrounding massing extrusions with edges, and elevation-snapped instanced scatter", () => {
     const packSet = makeTestPackSet();
     let renderRequests = 0;
@@ -896,5 +944,41 @@ describe("enclosed-interior lighting & ladder cable tray geometry", () => {
     // Main housing + top & bottom cooling-fin flanges
     expect(buswaySolids.length).toBe(3);
     expect(buswaySolids.every((s) => s.materialId === "electrical.switchgear_ansi61")).toBe(true);
+  });
+
+  test("atmosphereStateFromView and viewAtmosphereFromState round-trip persisted ViewAtmosphere (#902)", async () => {
+    const { atmosphereStateFromView, viewAtmosphereFromState } = await import("../src/view-atmosphere-sync");
+    const restored = atmosphereStateFromView({
+      lightingPreset: "dusk",
+      useSolarTime: true,
+      localTimeHours: 19.25,
+      dayOfYear: 172,
+      hdriMode: "golden_hour",
+      hdriIntensity: 1.3,
+      hdriRotationDeg: 45,
+      hdriAsBackground: true,
+      exposureOffset: 0.2,
+      emitterDimmer: 1.5,
+      emitterColorTempK: 2700,
+      interiorSpotShadows: false,
+      siteContext: { terrain: true, imagery: false, massing: true, scatter: false },
+    });
+    expect(restored.preset).toBe("evening");
+    expect(restored.useSolarTime).toBe(true);
+    expect(restored.localTimeHours).toBe(19.25);
+    expect(restored.hdriMode).toBe("golden_hour");
+    expect(restored.hdriAsBackground).toBe(true);
+    expect(restored.exposureOffset).toBe(0.2);
+    expect(restored.emitterColorTempK).toBe(2700);
+    expect(restored.siteContext.imagery).toBe(false);
+    expect(restored.siteContext.scatter).toBe(false);
+
+    const persisted = viewAtmosphereFromState(restored);
+    expect(persisted.lightingPreset).toBe("evening");
+    expect(persisted.useSolarTime).toBe(true);
+    expect(persisted.localTimeHours).toBe(19.25);
+    expect(persisted.hdriMode).toBe("golden_hour");
+    expect(persisted.exposureOffset).toBe(0.2);
+    expect(persisted.siteContext).toEqual({ terrain: true, imagery: false, massing: true, scatter: false });
   });
 });
