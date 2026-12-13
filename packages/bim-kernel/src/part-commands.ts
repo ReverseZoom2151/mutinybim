@@ -1340,6 +1340,7 @@ function undo(model: ModelState, command: Extract<PartCommand, { type: "undo" }>
   }
   const result = finish(reader, working, restored, authored, fieldIntents(authored), {
     removedIds: removed,
+    restoredIds: restored,
     removedConnections: target.addedConnections ?? [],
     addedConnections: target.removedConnections ?? [],
   });
