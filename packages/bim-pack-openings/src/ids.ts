@@ -6,7 +6,7 @@
 import { GATE_KEYS, type GateKey } from "./library/opening";
 
 export const PACK_ID = "openings";
-export const PACK_VERSION = "0.10.0";
+export const PACK_VERSION = "0.11.0";
 
 /** The door field holding the id of a hardware-set record (instance value only). */
 export const HARDWARE_SET_KEY = "openings.hardware_set";
@@ -30,6 +30,14 @@ export const EGRESS_DIRECTION_KEY = "openings.egress_direction";
  */
 export const EGRESS_DOOR_KEY = "openings.egress_door";
 export const EXIT_PARAMETER_SET_ID = "openings.exit_door";
+/** Idea 354: the door's lock function, a typed choice. */
+export const LOCK_FUNCTION_KEY = "openings.lock_function";
+/** Idea 354: the designer's lock-function table: the functions each space use expects. */
+export const LOCK_TABLE_TYPE = "openings.lock_function_table";
+export const LOCK_TABLE_PREFIX = "openings_lf";
+export const LOCK_TABLE_SLOT = "openings.lock_function_matrix";
+export const LOCK_TABLE_USE_COLUMN = "space_use";
+export const LOCK_TABLE_FUNCTION_COLUMN = "lock_function";
 export const EXIT_TABLE_TYPE = "openings.egress_table";
 export const EXIT_TABLE_PREFIX = "openings_et";
 export const EXIT_TABLE_SLOT = "openings.exit_door_matrix";
@@ -111,6 +119,8 @@ export const RULE_IDS = {
  */
 export const LAYOUT_RULE_IDS = {
   swingPlanOverlap: "openings.door_swing_plan_overlap",
+  /** Idea 354: a question, not a pass or a fail. */
+  lockFunctionQuestion: "openings.lock_function_question",
 } as const;
 export type LayoutRuleId = (typeof LAYOUT_RULE_IDS)[keyof typeof LAYOUT_RULE_IDS];
 export const ALL_LAYOUT_RULE_IDS: readonly LayoutRuleId[] = Object.values(LAYOUT_RULE_IDS);

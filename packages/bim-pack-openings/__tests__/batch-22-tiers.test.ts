@@ -77,6 +77,8 @@ const STANDS_FOR: Readonly<Record<string, readonly string[]>> = {
   "openings.lib_fire_closer_unknown": [],
   "openings.lib_weathering_set_missing": ["lib_weathering_state_unrecorded", "lib_not_assignable", "lib_product_open", "lib_conditional_review"],
   "openings.lib_fire_rating_missing": [],
+  // Idea 354: a question the designer answers; the add-on decides nothing.
+  "openings.lock_function_question": [],
 };
 
 // Batch 24 (S1 fixes, mutant M6): every rule's tier, frozen here as data. The inheritance test holds a tier only when
@@ -113,6 +115,7 @@ const TIER_FROZEN: Readonly<Record<Tier, readonly string[]>> = {
   code: ["lib_accessible_review"],
   coordination: [
     "door_swing_plan_overlap",
+    "lock_function_question",
     "hardware_handing_mismatch",
     "pair_hardware_missing",
     "pair_hardware_on_single_leaf",

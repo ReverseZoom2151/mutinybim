@@ -95,6 +95,11 @@ rule reads, so no existing rule's `version` moves.
 The read checks supplied level-to-door labels, not live access control. Give it non-personal, non-secret labels, not
 accounts, credential IDs, or schedules. The OP-101 example is linked from the `openings.access_gaps` reference topic.
 
+0.11.0 adds a door's lock function as typed data (idea 354, first step): the door field "Lock function (Openings)"
+(`openings.lock_function`: PASSAGE, PRIVACY, STOREROOM, ENTRANCE or CLASSROOM), the lock-function table
+(`openings.lock_function_table`, rows of a space use and a function it expects) and one layout rule, version 1:
+`openings.lock_function_question`. No existing rule decides differently, so no rule's `version` moves.
+
 ## Loading it in a host (opt-in)
 
 The add-on stays a private, opt-in workspace package: no host installs it by default, and no host file names it. It
@@ -367,6 +372,17 @@ kept: a restraint is only a label and how it opens.
   `openings.egress_lock_key`'s claim, so the door gets one finding. The finding names the door and the set's record, so its id changes when the
   door names another set or the set is renamed: an acceptance of one set never covers another. An edit inside the
   same set that still needs more than one operation keeps the id (see "Accepting a finding").
+
+### A door's lock function, compared with the room uses beside it (0.11.0)
+
+- `openings.lock_function_question` (info): asks about a door whose lock function isn't one the saved lock-function
+  table expects for the use of a space on either side of it. The finding names the door, the space and the table, and
+  ends with a question: a difference is an owner and designer decision, never a pass or a fail.
+- The table is the designer's: rows of a space use (the pinned use's id or name, case ignored) and a lock function that
+  use expects; a use may have several rows. The add-on ships none and expects nothing of its own. A room's name never
+  changes a lock function: only a pinned use the table names does.
+- Not asked: a door with no lock function, a model with no usable table, a space with no use, or a use the table
+  doesn't name. The spaces read are the ones that hold a point 300 mm past each face of the wall at the door's centre.
 
 ### A door swing that overlaps furniture in plan
 
