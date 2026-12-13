@@ -15,7 +15,7 @@ import { doorOf } from "./door-facts";
 import { openings } from "./script-api";
 
 /** The read ids, in the order the README lists them. */
-export const OPENINGS_READ_IDS = ["openings.check", "openings.check_door", "openings.door_rating_handover", "openings.closure_label", "openings.read_part", "openings.records", "openings.access_gaps", "openings.rule_tiers", "openings.sort_findings", "openings.showcase_commands"] as const;
+export const OPENINGS_READ_IDS = ["openings.check", "openings.check_door", "openings.door_rating_handover", "openings.closure_label", "openings.door_devices", "openings.read_part", "openings.records", "openings.access_gaps", "openings.rule_tiers", "openings.sort_findings", "openings.showcase_commands"] as const;
 export type OpeningsReadId = (typeof OPENINGS_READ_IDS)[number];
 
 const refuse = (refused: string): PackRefusal => ({ refused });
@@ -55,6 +55,19 @@ const CHECK_INPUT = z.strictObject({
   weathering: REQUIREMENT,
 });
 const CHECK_DOOR_INPUT = z.strictObject({ elementId: id });
+// 0.11.0 (#367): mounting distances and heights are the caller's, in mm; the add-on supplies none.
+const MM = z.number().finite().min(0).max(100_000).optional();
+const DEVICES_INPUT = z.strictObject({
+  elementId: id,
+  mounting: z
+    .strictObject({
+      reader: z.strictObject({ alongMm: MM, heightMm: MM }).optional(),
+      strike: z.strictObject({ heightMm: MM }).optional(),
+      contact: z.strictObject({ alongMm: MM }).optional(),
+      rex: z.strictObject({ alongMm: MM, heightMm: MM }).optional(),
+    })
+    .optional(),
+});
 const RATING_HANDOVER_INPUT = z.strictObject({
   doors: z.array(z.strictObject({ elementId: id.max(128), readBy: z.enum(["geometric", "visual", "held"]).optional() })).min(1).max(200),
 });
@@ -201,6 +214,17 @@ export const OPENINGS_READS: readonly PackReadDef[] = [
       if (!el) return refuse(absent("element", p.elementId, 'add "opening" to reads.kinds, or the id to reads.ids'));
       const label = openings.closureLabel(model, p.elementId);
       return label ?? { elementId: p.elementId, label: null, why: `${p.elementId} isn't a door` };
+    },
+  },
+  {
+    // 0.11.0 (#367): access-control devices placed by rule from the door's handing and secure side.
+    id: "openings.door_devices",
+    label: "Openings: a door's card reader, strike, contact and request-to-exit device, placed from its handing and secure side",
+    run(model, input) {
+      const p = parsed(DEVICES_INPUT, input, "openings.door_devices");
+      if (isRefusal(p)) return p;
+      if (!model.elements[p.elementId]) return refuse(absent("element", p.elementId, 'add "opening" and "wall" to reads.kinds, or the ids to reads.ids'));
+      return openings.doorDevices(model, p.elementId, p.mounting ?? {});
     },
   },
 ];

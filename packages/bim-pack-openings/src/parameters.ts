@@ -1,6 +1,7 @@
 /** The door field this add-on owns: the id of a hardware-set record, typed on each door. */
 import type { PackParameterSet } from "@permitzip/bim-pack/runtime";
-import { HARDWARE_SET_KEY, LIBRARY_KEYS, LIBRARY_PARAMETER_SET_ID, PARAMETER_SET_ID } from "./ids";
+import { SECURE_SIDES } from "./devices";
+import { HARDWARE_SET_KEY, SECURE_SIDE_KEY, LIBRARY_KEYS, LIBRARY_PARAMETER_SET_ID, PARAMETER_SET_ID } from "./ids";
 
 export const OPENINGS_PARAMETER_SET: PackParameterSet = {
   id: PARAMETER_SET_ID,
@@ -14,6 +15,15 @@ export const OPENINGS_PARAMETER_SET: PackParameterSet = {
       maxLength: 40,
       group: "Openings",
       description: "The id of a hardware-set record saved in this model. Separate from the library's free-text Hardware set field.",
+    },
+    {
+      key: SECURE_SIDE_KEY,
+      label: "Secure side (Openings)",
+      classes: ["arch.door"],
+      valueType: "choice",
+      choices: [...SECURE_SIDES],
+      group: "Openings",
+      description: "Which face of the wall is the secure side, in the same terms as the door's swing (INWARD or OUTWARD). The door-devices read puts the card reader on the other face and the request-to-exit device on this one. Blank: not decided, so neither is placed.",
     },
   ],
 };

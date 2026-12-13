@@ -6,7 +6,7 @@
 import { GATE_KEYS, type GateKey } from "./library/opening";
 
 export const PACK_ID = "openings";
-export const PACK_VERSION = "0.10.0";
+export const PACK_VERSION = "0.11.0";
 
 /** The door field holding the id of a hardware-set record (instance value only). */
 export const HARDWARE_SET_KEY = "openings.hardware_set";
@@ -30,6 +30,8 @@ export const EGRESS_DIRECTION_KEY = "openings.egress_direction";
  */
 export const EGRESS_DOOR_KEY = "openings.egress_door";
 export const EXIT_PARAMETER_SET_ID = "openings.exit_door";
+/** Idea 367: which face of the wall at a door is the secure one, in swing-direction terms (INWARD or OUTWARD). */
+export const SECURE_SIDE_KEY = "openings.secure_side";
 export const EXIT_TABLE_TYPE = "openings.egress_table";
 export const EXIT_TABLE_PREFIX = "openings_et";
 export const EXIT_TABLE_SLOT = "openings.exit_door_matrix";
