@@ -12,10 +12,11 @@ import { elementsOfKind } from "@permitzip/bim-kernel";
 import type { ModelState, PackReadDef, PackRefusal } from "@permitzip/bim-pack/runtime";
 import { z } from "zod";
 import { doorOf } from "./door-facts";
+import { DISAGREEMENT_CLASSES } from "./printed-column";
 import { openings } from "./script-api";
 
 /** The read ids, in the order the README lists them. */
-export const OPENINGS_READ_IDS = ["openings.check", "openings.check_door", "openings.door_rating_handover", "openings.closure_label", "openings.read_part", "openings.records", "openings.access_gaps", "openings.rule_tiers", "openings.sort_findings", "openings.showcase_commands"] as const;
+export const OPENINGS_READ_IDS = ["openings.check", "openings.check_door", "openings.door_rating_handover", "openings.closure_label", "openings.read_part", "openings.records", "openings.access_gaps", "openings.rule_tiers", "openings.sort_findings", "openings.showcase_commands", "openings.printed_column"] as const;
 export type OpeningsReadId = (typeof OPENINGS_READ_IDS)[number];
 
 const refuse = (refused: string): PackRefusal => ({ refused });
@@ -62,6 +63,14 @@ const READ_PART_INPUT = z.strictObject({ text });
 const RECORDS_INPUT = z.strictObject({ code: text });
 const ACCESS_INPUT = z.strictObject({
   levels: z.array(z.strictObject({ name: z.string().trim().min(1, "a non-blank name"), doors: z.array(id) })),
+});
+const PRINTED_COLUMN_INPUT = z.strictObject({
+  rule: id,
+  source: z.string().trim().min(1, "where the printed values come from"),
+  column: z.string().trim().min(1, "the printed column's heading"),
+  rows: z.array(z.strictObject({ mark: id.max(128), value: z.string().max(64) })).min(1).max(2000),
+  tolerance: z.string().trim().min(1, "a length with its unit"),
+  calls: z.array(z.strictObject({ mark: id.max(128), class: z.enum(DISAGREEMENT_CLASSES), why: z.string().trim().min(1, "the reason for the call") })).max(2000).optional(),
 });
 const SHOWCASE_INPUT = z.strictObject({
   levelId: id,
@@ -188,6 +197,22 @@ export const OPENINGS_READS: readonly PackReadDef[] = [
           'The read can\'t see the model\'s catalog records, so it can\'t tell whether the model already has rating or exit tables. Add "service_catalog" to reads.kinds; if the model really has none, pass tables: "add" (or "never" to add no table).',
         );
       return { commands: openings.showcaseCommands({ ...opts, elements: model.elements }) };
+    },
+  },
+  {
+    // 0.11.0 (idea 309): a printed column joined to a rule's verdict by mark, each disagreement classed.
+    id: "openings.printed_column",
+    label: "Openings: a printed schedule column joined to a rule's verdict by door mark, each disagreement classed",
+    run(model, input, scope?: ReadScope) {
+      const p = parsed(PRINTED_COLUMN_INPUT, input, "openings.printed_column");
+      if (isRefusal(p)) return p;
+      // A printed mark with no door is one of the things this read reports, so it needs every door; and the rule's
+      // verdict reads the exit table, a catalog record. A host that says what the model holds (#771) is trusted.
+      for (const [kind, what] of [["opening", "every door, so it can't tell a printed mark with no door from one outside the reads"], ["service_catalog", "the exit table the rule reads"]] as const) {
+        if (scope?.holdsAll && !scope.holdsAll(kind)) return refuse(`This script's reads don't hold ${what}. Add "${kind}" to reads.kinds.`);
+      }
+      if (!scope?.holdsAll && !hasOpening(model)) return refuse('The read can\'t see any door. Add "opening" and "service_catalog" to reads.kinds; if the model has no doors, there is nothing to join.');
+      return openings.printedColumn(model, p);
     },
   },
   {
