@@ -1,5 +1,5 @@
 /** @jest-environment node */
-import { DEFAULT_SETTINGS, type ModelState, type Revision } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, asElementId, type ModelState, type Opening, type Revision } from "@permitzip/bim-kernel";
 import type { RuleDef } from "@permitzip/bim-lint";
 import { SERVER_FEATURES } from "@permitzip/bim-sync";
 import { building, checkScriptOutput, checks, defineScript, evaluateClashes, jsonBytes, routes, runScript, sliceModel, units, type GroupedLintOptions, type GroupedLintReport, type ScriptDefinition } from "../src";
@@ -113,4 +113,86 @@ it("keeps exact counts when detailed groups and rule evidence do not fit", () =>
   expect(report.coverage).toMatchObject({ checked: 60, unsupported: 1, skipped: 0 });
   expect(report.coverage.rules.length + report.coverage.omittedRules).toBe(61);
   expect(jsonBytes([{ label: "Grouped lint findings", value: report }])).toBeLessThan(16 * 1024);
+  const seen: string[] = [];
+  let after: { readonly receipt: string; readonly offset: number } | undefined;
+  do {
+    const page = evaluateGroupedLint(model, { page: { ...(after ? { after } : {}) } }, true, rules).page;
+    if (page?.status !== "available") throw new Error("Missing bounded page.");
+    seen.push(...page.findings.map((f) => f.id));
+    after = page.next;
+  } while (after);
+  expect(seen).toHaveLength(240);
+  expect(new Set(seen).size).toBe(240);
+});
+
+it("paginates exact native offenders in stable order after serializing and reloading the same model", async () => {
+  const ids = Object.keys(model.elements);
+  const first = await run(model, ids, { ruleset: "default", page: { limit: 1 } });
+  if (first.page?.status !== "available" || !first.page.next) throw new Error("Missing first page.");
+  const reloaded = JSON.parse(JSON.stringify(model)) as ModelState;
+  expect((await run(reloaded, ids.reverse(), { ruleset: "default", page: { limit: 1 } })).page).toEqual(first.page);
+  const cursor = first.page.next;
+  const second = await run(reloaded, ids, { ruleset: "default", page: { limit: 1, after: cursor } });
+  if (second.page?.status !== "available") throw new Error("Missing next page.");
+  const expected = evaluateClashes(model, { ruleset: "default" });
+  expect([...first.page.findings, ...second.page.findings]).toMatchObject(expected.slice(0, 2).map((f) => ({
+    id: f.id, rule: f.rule, at: f.at, elements: f.elementIds,
+  })));
+  const ground = await run(model, ids, { ruleset: "default", page: { group: { rule: "clash-hard", level: "Ground" } } });
+  expect(ground.page).toMatchObject({ status: "available", total: 1, findings: [{ rule: "clash-hard", at: { level: "Ground" } }] });
+  expect((await run(model, ids, { ruleset: "default", page: { group: { rule: "clash-hard", level: "Ground" }, after: cursor } })).page)
+    .toEqual({ status: "stale_cursor" });
+  expect((await run({ ...model, revision: 10 as Revision }, ids, { ruleset: "default", page: { after: cursor } })).page)
+    .toEqual({ status: "stale_cursor" });
+  expect((await run(model, ids, { ruleset: "default", skipRules: ["clash-hard"], page: { after: cursor } })).page)
+    .toEqual({ status: "stale_cursor" });
+});
+
+it("counts a finding emitted twice in opposite offender order only once", () => {
+  const runs = Object.values(model.elements).filter((el) => el.kind === "run_segment");
+  const rule: RuleDef = {
+    id: "duplicated", version: 1, pack: "coordination", scope: "element", kinds: ["run_segment"], title: "Test", severity: "warning",
+    run(ctx, el) {
+      const pair = el.id === runs[0]?.id ? [runs[0]!.id, runs[1]!.id] : [runs[1]!.id, runs[0]!.id];
+      ctx.emit({ rule: "duplicated", severity: "warning", elementIds: pair, at: { level: "Ground", x_ft: 0, y_ft: 0, z_ft: 0 }, message: "Duplicate report" });
+    },
+  };
+  const report = evaluateGroupedLint(model, { page: { limit: 1 } }, true, [rule]);
+  expect(report).toMatchObject({ total: 1, groups: [{ count: 1 }], page: { status: "available", total: 1, findings: [{ elements: [runs[0]!.id, runs[1]!.id].sort() }] } });
+  expect(report.page).not.toHaveProperty("next");
+});
+
+it("does not mistake an unread native opening host or a time cutoff for a clean model", () => {
+  const opening: Opening = {
+    id: asElementId("missing-host-opening"), kind: "opening", version: 1, authoredRev: {},
+    openingType: "door", mark: "D-1", hostId: asElementId("absent-wall"),
+    width: 900, height: 2100, offset: 450, position: { x: 450, y: 0 },
+  };
+  const dangling: ModelState = { ...model, elements: { ...model.elements, [opening.id]: opening } };
+  expect(evaluateGroupedLint(dangling, { page: {} }, true, [])).toMatchObject({
+    evaluation: "finished", coverageStatus: "partial", total: 0, coverage: { unreadOpeningHosts: 1 },
+  });
+
+  const clock = jest.spyOn(performance, "now");
+  let time = 0;
+  clock.mockImplementation(() => time += 5);
+  try {
+    expect(evaluateGroupedLint(model, { budgetMs: 11, page: {} }, true)).toMatchObject({
+      evaluation: "time_budget_exceeded", coverageStatus: "partial", total: null, groups: [],
+      page: { status: "time_budget_exceeded" }, coverage: { checked: 0, partial: expect.any(Number) },
+    });
+  } finally { clock.mockRestore(); }
+});
+
+it("never silently drops an oversized offender from an otherwise bounded page", () => {
+  const rule: RuleDef = {
+    id: "too-many-ids", version: 1, pack: "coordination", scope: "element", kinds: ["run_segment"], title: "Test", severity: "warning",
+    run(ctx) {
+      ctx.emit({ rule: "too-many-ids", severity: "warning", elementIds: Array.from({ length: 140 }, (_, i) => `synthetic-long-element-id-${i}`),
+        at: { level: "Ground", x_ft: 0, y_ft: 0, z_ft: 0 }, message: "Too many IDs to fit" });
+    },
+  };
+  const report = evaluateGroupedLint(model, { page: {} }, true, [rule]);
+  expect(report).toMatchObject({ total: 1, page: { status: "oversized_finding", findingId: expect.stringMatching(/^too-many-ids:/) } });
+  expect(jsonBytes(report)).toBeLessThan(16 * 1024);
 });
