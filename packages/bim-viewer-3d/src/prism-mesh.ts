@@ -91,6 +91,34 @@ export function triangulatePolygon(points: readonly Vec2[]): number[] {
   return out;
 }
 
+/** Clip a 2D polygon to the half-plane `distance(p) >= 0` (Sutherland-Hodgman). */
+export function clipHalfPlane2d(poly: readonly Vec2[], distance: (p: Vec2) => number): Vec2[] {
+  const out: Vec2[] = [];
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i]!;
+    const b = poly[(i + 1) % poly.length]!;
+    const da = distance(a);
+    const db = distance(b);
+    if (da >= -1e-6) out.push(a);
+    if ((da >= 0) !== (db >= 0) && Math.abs(da - db) > 1e-9) {
+      const t = da / (da - db);
+      out.push({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
+    }
+  }
+  return out;
+}
+
+/** Tilt references can lie well outside the block, for example at the low end
+ * of a roof. Only the part where the top is above the bottom has material. */
+function materialRing(points: readonly Vec2[], block: PrismBlock): Vec2[] {
+  const ring = cleanRing(points);
+  if (!block.tilt0 && !block.tilt1) return block.z1 > block.z0 ? ring : [];
+  const height = (p: Vec2) => tiltedZ(block.z1, block.tilt1, p) - tiltedZ(block.z0, block.tilt0, p);
+  // Height is affine, so the extrema are at vertices. Keep a taper to zero.
+  if (!ring.some((p) => height(p) > 0)) return [];
+  return ring.some((p) => height(p) < 0) ? cleanRing(clipHalfPlane2d(ring, height)) : ring;
+}
+
 /** Blocks as one mesh solid in scene metres around the blocks' centre; null when no block has a face. */
 export function prismsSolid(elementId: ElementId, version: number, group: RenderGroup, blocks: readonly PrismBlock[]): Solid | null {
   // Hot path (every wall with openings, every door and window body): size the buffers once, no per-vertex tuples.
@@ -104,14 +132,14 @@ export function prismsSolid(elementId: ElementId, version: number, group: Render
   let hiY = -Infinity;
   let hiZ = -Infinity;
   for (const block of blocks) {
-    let ring = cleanRing(block.outline);
-    if (ring.length < 3 || !(block.z1 > block.z0)) continue;
+    let ring = materialRing(block.outline, block);
+    if (ring.length < 3) continue;
     // Use the same material region as clash detection. Extrude only the true
     // boundaries so the decomposition never leaves fins across the slab.
     let sides: Vec2[][] | undefined;
     let caps: number[];
     if (block.holes?.length) {
-      const holes = block.holes.map(cleanRing).filter((h) => h.length >= 3);
+      const holes = block.holes.map((h) => materialRing(h, block)).filter((h) => h.length >= 3);
       sides = [ring, ...holes];
       const points: Vec2[] = [];
       caps = [];
@@ -144,6 +172,8 @@ export function prismsSolid(elementId: ElementId, version: number, group: Render
   const [cx, cy, cz] = center;
   const positions = new Float32Array(vertexCount * 3);
   const indices = new Uint32Array(indexCount);
+  const prismEnds = new Array<number>(faced.length);
+  let prism = 0;
   let v = 0;
   let w = 0;
   // Every face has its own corners, so the viewer's normals stay flat (a wall reads as a box, not a pillow).
@@ -193,7 +223,8 @@ export function prismsSolid(elementId: ElementId, version: number, group: Render
         indices[w++] = p1;
       }
     }
+    prismEnds[prism++] = w;
   }
   const size: Vec3Tuple = [hiX - loX, hiY - loY, hiZ - loZ];
-  return { elementId, version, group, shape: "mesh", center, size, yaw: 0, mesh: { positions, indices } };
+  return { elementId, version, group, shape: "mesh", center, size, yaw: 0, mesh: { positions, indices, prismEnds } };
 }

@@ -58,3 +58,5 @@ export * from "./recipe-catalog";
 export * from "./starters";
 export * from "./examples";
 export * from "./standard-notes";
+
+export { stairArrivalDependencies } from "./stair-reads";
