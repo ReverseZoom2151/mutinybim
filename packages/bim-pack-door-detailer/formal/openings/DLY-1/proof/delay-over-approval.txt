@@ -1,0 +1,335 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Running breadth-first search Model-Checking with fp 77 and seed 1 with 1 worker on 64 cores with 736MB heap and 64MB offheap memory [pid] (Windows 11 10.0 amd64, Eclipse Adoptium 17.0.20.1 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file <TLC-stage>\DLY1Opening.tla
+Parsing file <TLC-scratch>\Naturals.tla
+Semantic processing of module Naturals
+Semantic processing of module DLY1Opening
+Starting... (2026-12-13 22:14:00)
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at 2026-12-13 22:14:00.
+Error: Invariant ReleaseByDeadline is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ delayLeft = 0
+/\ pushing = FALSE
+/\ alarm = FALSE
+/\ committed = FALSE
+/\ fire = FALSE
+/\ doorOpen = FALSE
+/\ power = TRUE
+/\ released = FALSE
+
+State 2: <Push line 32, col 9 to line 36, col 56 of module DLY1Opening>
+/\ delayLeft = 60
+/\ pushing = TRUE
+/\ alarm = TRUE
+/\ committed = TRUE
+/\ fire = FALSE
+/\ doorOpen = FALSE
+/\ power = TRUE
+/\ released = FALSE
+
+State 3: <Tick line 43, col 9 to line 46, col 73 of module DLY1Opening>
+/\ delayLeft = 59
+/\ pushing = TRUE
+/\ alarm = TRUE
+/\ committed = TRUE
+/\ fire = FALSE
+/\ doorOpen = FALSE
+/\ power = TRUE
+/\ released = FALSE
+
+State 4: <Tick line 43, col 9 to line 46, col 73 of module DLY1Opening>
+/\ delayLeft = 58
+/\ pushing = TRUE
+/\ alarm = TRUE
+/\ committed = TRUE
+/\ fire = FALSE
+/\ doorOpen = FALSE
+/\ power = TRUE
+/\ released = FALSE
+
+State 5: <Tick line 43, col 9 to line 46, col 73 of module DLY1Opening>
+/\ delayLeft = 57
+/\ pushing = TRUE
+/\ alarm = TRUE
+/\ committed = TRUE
+/\ fire = FALSE
+/\ doorOpen = FALSE
+/\ power = TRUE
+/\ released = FALSE
+
+State 6: <Tick line 43, col 9 to line 46, col 73 of module DLY1Opening>
+/\ delayLeft = 56
+/\ pushing = TRUE
+/\ alarm = TRUE
+/\ committed = TRUE
+/\ fire = FALSE
+/\ doorOpen = FALSE
+/\ power = TRUE
+/\ released = FALSE
+
+State 7: <Tick line 43, col 9 to line 46, col 73 of module DLY1Opening>
+/\ delayLeft = 55
+/\ pushing = TRUE
+/\ alarm = TRUE
+/\ committed = TRUE
+/\ fire = FALSE
+/\ doorOpen = FALSE
+/\ power = TRUE
+/\ released = FALSE
+
+State 8: <Tick line 43, col 9 to line 46, col 73 of module DLY1Opening>
+/\ delayLeft = 54
+/\ pushing = TRUE
+/\ alarm = TRUE
+/\ committed = TRUE
+/\ fire = FALSE
+/\ doorOpen = FALSE
+/\ power = TRUE
+/\ released = FALSE
+
+State 9: <Tick line 43, col 9 to line 46, col 73 of module DLY1Opening>
+/\ delayLeft = 53
+/\ pushing = TRUE
+/\ alarm = TRUE
+/\ committed = TRUE
+/\ fire = FALSE
+/\ doorOpen = FALSE
+/\ power = TRUE
+/\ released = FALSE
+
+State 10: <Tick line 43, col 9 to line 46, col 73 of module DLY1Opening>
+/\ delayLeft = 52
+/\ pushing = TRUE
+/\ alarm = TRUE
+/\ committed = TRUE
+/\ fire = FALSE
+/\ doorOpen = FALSE
+/\ power = TRUE
+/\ released = FALSE
+
+State 11: <Tick line 43, col 9 to line 46, col 73 of module DLY1Opening>
+/\ delayLeft = 51
+/\ pushing = TRUE
+/\ alarm = TRUE
+/\ committed = TRUE
+/\ fire = FALSE
+/\ doorOpen = FALSE
+/\ power = TRUE
+/\ released = FALSE
+
+State 12: <Tick line 43, col 9 to line 46, col 73 of module DLY1Opening>
+/\ delayLeft = 50
+/\ pushing = TRUE
+/\ alarm = TRUE
+/\ committed = TRUE
+/\ fire = FALSE
+/\ doorOpen = FALSE
+/\ power = TRUE
+/\ released = FALSE
+
+State 13: <Tick line 43, col 9 to line 46, col 73 of module DLY1Opening>
+/\ delayLeft = 49
+/\ pushing = TRUE
+/\ alarm = TRUE
+/\ committed = TRUE
+/\ fire = FALSE
+/\ doorOpen = FALSE
+/\ power = TRUE
+/\ released = FALSE
+
+State 14: <Tick line 43, col 9 to line 46, col 73 of module DLY1Opening>
+/\ delayLeft = 48
+/\ pushing = TRUE
+/\ alarm = TRUE
+/\ committed = TRUE
+/\ fire = FALSE
+/\ doorOpen = FALSE
+/\ power = TRUE
+/\ released = FALSE
+
+State 15: <Tick line 43, col 9 to line 46, col 73 of module DLY1Opening>
+/\ delayLeft = 47
+/\ pushing = TRUE
+/\ alarm = TRUE
+/\ committed = TRUE
+/\ fire = FALSE
+/\ doorOpen = FALSE
+/\ power = TRUE
+/\ released = FALSE
+
+State 16: <Tick line 43, col 9 to line 46, col 73 of module DLY1Opening>
+/\ delayLeft = 46
+/\ pushing = TRUE
+/\ alarm = TRUE
+/\ committed = TRUE
+/\ fire = FALSE
+/\ doorOpen = FALSE
+/\ power = TRUE
+/\ released = FALSE
+
+State 17: <Tick line 43, col 9 to line 46, col 73 of module DLY1Opening>
+/\ delayLeft = 45
+/\ pushing = TRUE
+/\ alarm = TRUE
+/\ committed = TRUE
+/\ fire = FALSE
+/\ doorOpen = FALSE
+/\ power = TRUE
+/\ released = FALSE
+
+State 18: <Tick line 43, col 9 to line 46, col 73 of module DLY1Opening>
+/\ delayLeft = 44
+/\ pushing = TRUE
+/\ alarm = TRUE
+/\ committed = TRUE
+/\ fire = FALSE
+/\ doorOpen = FALSE
+/\ power = TRUE
+/\ released = FALSE
+
+State 19: <Tick line 43, col 9 to line 46, col 73 of module DLY1Opening>
+/\ delayLeft = 43
+/\ pushing = TRUE
+/\ alarm = TRUE
+/\ committed = TRUE
+/\ fire = FALSE
+/\ doorOpen = FALSE
+/\ power = TRUE
+/\ released = FALSE
+
+State 20: <Tick line 43, col 9 to line 46, col 73 of module DLY1Opening>
+/\ delayLeft = 42
+/\ pushing = TRUE
+/\ alarm = TRUE
+/\ committed = TRUE
+/\ fire = FALSE
+/\ doorOpen = FALSE
+/\ power = TRUE
+/\ released = FALSE
+
+State 21: <Tick line 43, col 9 to line 46, col 73 of module DLY1Opening>
+/\ delayLeft = 41
+/\ pushing = TRUE
+/\ alarm = TRUE
+/\ committed = TRUE
+/\ fire = FALSE
+/\ doorOpen = FALSE
+/\ power = TRUE
+/\ released = FALSE
+
+State 22: <Tick line 43, col 9 to line 46, col 73 of module DLY1Opening>
+/\ delayLeft = 40
+/\ pushing = TRUE
+/\ alarm = TRUE
+/\ committed = TRUE
+/\ fire = FALSE
+/\ doorOpen = FALSE
+/\ power = TRUE
+/\ released = FALSE
+
+State 23: <Tick line 43, col 9 to line 46, col 73 of module DLY1Opening>
+/\ delayLeft = 39
+/\ pushing = TRUE
+/\ alarm = TRUE
+/\ committed = TRUE
+/\ fire = FALSE
+/\ doorOpen = FALSE
+/\ power = TRUE
+/\ released = FALSE
+
+State 24: <Tick line 43, col 9 to line 46, col 73 of module DLY1Opening>
+/\ delayLeft = 38
+/\ pushing = TRUE
+/\ alarm = TRUE
+/\ committed = TRUE
+/\ fire = FALSE
+/\ doorOpen = FALSE
+/\ power = TRUE
+/\ released = FALSE
+
+State 25: <Tick line 43, col 9 to line 46, col 73 of module DLY1Opening>
+/\ delayLeft = 37
+/\ pushing = TRUE
+/\ alarm = TRUE
+/\ committed = TRUE
+/\ fire = FALSE
+/\ doorOpen = FALSE
+/\ power = TRUE
+/\ released = FALSE
+
+State 26: <Tick line 43, col 9 to line 46, col 73 of module DLY1Opening>
+/\ delayLeft = 36
+/\ pushing = TRUE
+/\ alarm = TRUE
+/\ committed = TRUE
+/\ fire = FALSE
+/\ doorOpen = FALSE
+/\ power = TRUE
+/\ released = FALSE
+
+State 27: <Tick line 43, col 9 to line 46, col 73 of module DLY1Opening>
+/\ delayLeft = 35
+/\ pushing = TRUE
+/\ alarm = TRUE
+/\ committed = TRUE
+/\ fire = FALSE
+/\ doorOpen = FALSE
+/\ power = TRUE
+/\ released = FALSE
+
+State 28: <Tick line 43, col 9 to line 46, col 73 of module DLY1Opening>
+/\ delayLeft = 34
+/\ pushing = TRUE
+/\ alarm = TRUE
+/\ committed = TRUE
+/\ fire = FALSE
+/\ doorOpen = FALSE
+/\ power = TRUE
+/\ released = FALSE
+
+State 29: <Tick line 43, col 9 to line 46, col 73 of module DLY1Opening>
+/\ delayLeft = 33
+/\ pushing = TRUE
+/\ alarm = TRUE
+/\ committed = TRUE
+/\ fire = FALSE
+/\ doorOpen = FALSE
+/\ power = TRUE
+/\ released = FALSE
+
+State 30: <Tick line 43, col 9 to line 46, col 73 of module DLY1Opening>
+/\ delayLeft = 32
+/\ pushing = TRUE
+/\ alarm = TRUE
+/\ committed = TRUE
+/\ fire = FALSE
+/\ doorOpen = FALSE
+/\ power = TRUE
+/\ released = FALSE
+
+State 31: <Tick line 43, col 9 to line 46, col 73 of module DLY1Opening>
+/\ delayLeft = 31
+/\ pushing = TRUE
+/\ alarm = TRUE
+/\ committed = TRUE
+/\ fire = FALSE
+/\ doorOpen = FALSE
+/\ power = TRUE
+/\ released = FALSE
+
+State 32: <Tick line 43, col 9 to line 46, col 73 of module DLY1Opening>
+/\ delayLeft = 30
+/\ pushing = TRUE
+/\ alarm = TRUE
+/\ committed = TRUE
+/\ fire = FALSE
+/\ doorOpen = FALSE
+/\ power = TRUE
+/\ released = FALSE
+
+328 states generated, 86 distinct states found, 1 states left on queue.
+The depth of the complete state graph search is 32.
+The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 4 and the 95th percentile is 3).
+Finished in 01s at (2026-12-13 22:14:00)

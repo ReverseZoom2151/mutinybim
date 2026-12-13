@@ -79,7 +79,8 @@ function runTlc(stage, scratch, tag, cfgFile, module, extra = []) {
   const args = ["-XX:-UsePerfData", "-XX:+UseParallelGC", "-Xmx768m", `-Djava.io.tmpdir=${scratch}`, "-cp", jar, "tlc2.TLC", "-workers", "1", "-seed", "1",
     "-metadir", join(scratch, `meta-${tag}`), ...extra, "-config", cfgFile, `${module}.tla`];
   const r = spawnSync(java, args, { cwd: stage, encoding: "utf8", timeout, maxBuffer: 64 * 1024 * 1024 });
-  const log = (r.stdout || "") + (r.stderr || "") + (r.error ? `\nRUNNER ERROR: ${r.error.message}` : "");
+  // Java on Windows ends its lines with CRLF; the receipt, the logs and every parser here work on LF lines.
+  const log = ((r.stdout || "") + (r.stderr || "")).replace(/\r\n/g, "\n") + (r.error ? `\nRUNNER ERROR: ${r.error.message}` : "");
   return { status: r.status, error: r.error, log };
 }
 
@@ -183,7 +184,7 @@ try {
   }
   for (const [opening, entry] of byOpening) {
     const receipt = { schema: "door-detailer-tlc-results/v1", opening, tool, jarSha256: jarSha, jarUrl: TLA2TOOLS_URL, workers: 1, seed: 1, tickSeconds: 0.5,
-      java: (spawnSync(java, ["-version"], { encoding: "utf8" }).stderr || "").split("\n")[0] || null, node: process.version,
+      java: (spawnSync(java, ["-version"], { encoding: "utf8" }).stderr || "").split(/\r?\n/)[0] || null, node: process.version,
       command: "TLA2TOOLS=/abs/path/tla2tools.jar node scripts/check.mjs", moduleSha256, casesSha256: shaFile(join(openings, opening, "cases.json")),
       allExpectedResultsMatched: entry.cases.length > 0 && entry.cases.every((r) => r.matched),
       // One complete graph per case, each agreeing; an empty list (--no-graphs, or a failed export) is not agreement.

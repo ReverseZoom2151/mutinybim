@@ -18,6 +18,7 @@ Every example and test uses made-up openings. The output is design intent only, 
 | STA-1 | `egress_model`, `fire_reentry`, `model_not_checked` | Covered by package fixtures. |
 | CLS-1 | `egress_model`, `model_not_checked` | DD-4 fails `LockdownBlocksElectricalEntry`, DD-5 is clean. |
 | MAG-1 | `egress_model`, `model_not_checked` | DD-6 fails `FireRelease`, DD-7 is clean. |
+| DLY-1 | `egress_model`, `model_not_checked` | Covered by package fixtures. |
 
 ## Licence and provenance
 
@@ -31,6 +32,7 @@ Apache-2.0 (see LICENSE).
 - Porting replaced maker names, model numbers, document ids and bench references with generic role words. The behaviour,
   every non-comment TLA+ line and every config value are unchanged. Nothing else came from that project: no
   bibliography, receipt, bill of materials, generated sequence or graph. `formal/README.md` has the detail.
+- DLY-1 (`formal/parts/DLY1Opening.tla`, its configs and `cases.json`) was written in this package, not ported.
 - Everything else was written or produced in this package: the `unequal-timers.cfg` files, the witness lengths, graph
   sizes and unequal-timer rows added to the `cases.json` files, the TypeScript explorer and ports, the rules, the check
   script, the tests, and TLC's receipts, graphs and logs from this package's own runs.
@@ -139,6 +141,31 @@ latency and persistence of the timed hold across total power loss are outside th
 `openings.egress_held_fail_safe` warning where applicable. The Detailer reads the saved Openings data through the
 existing contract. It caches each verdict by model and constants. The largest supported timers reach 79,104 states.
 
+## Step 4: DLY-1, delayed egress as timed duties
+
+DLY-1 checks a synthetic single-leaf delayed-egress lock. Pushing the exit device starts an irreversible delay, the
+local alarm sounds, and the lock releases when the delay runs out. Loss of power or a fire alarm releases it too, and
+it stays released until a manual reset at the door. The Openings hardware set must describe a fail-safe lock holding
+the egress side.
+
+The delay the authority approved for the door is a project requirement, kept apart from the controller's own setting.
+Neither is a code value here and neither has a default: the user enters both. A missing one is a `model_not_checked`
+warning, never a pass.
+
+| DLY-1 input | Detailing field | Bounds or default |
+| --- | --- | --- |
+| Initiating contact | `exitSwitchInput` | Required: `exit_request_input` |
+| Controller's egress delay | `egressDelayTicks` | 1–120 ticks (60 s), no default |
+| Approved egress delay (requirement) | `approvedEgressDelaySeconds` | 1–60 whole seconds, no default |
+
+The bounds are what this version checks, not code limits. The model checks four duties in every reachable state:
+the door is released by the approved delay (`ReleaseByDeadline`), the alarm sounds while a delay runs
+(`AlarmWhileCommitted`), a fire alarm releases the door (`FireRelease`), and a started delay ends only once the door
+has released (`IrrevocableOnceCommitted`). A controller set to 30 s against an approved 30 s passes; the same setting
+against an approved 15 s is an `egress_model` error for `ReleaseByDeadline`. TLC checked five configurations,
+including that 30 s pair and an initiating contact that also resets (letting go cancels the delay). The nuisance time
+before the delay starts, its own approved bound and the eventual-release liveness check are not modelled in this step.
+
 ## Why the lint result can be trusted, and how far
 
 1. The TLA+ model in `formal/` is the authority. TLC checks it (see `formal/README.md`).
@@ -147,7 +174,8 @@ existing contract. It caches each verdict by model and constants. The largest su
    come from the P8 round. MOR-1's, STA-1's and CLS-1's 17 come from the step 2 run: TLC 2.19 (the pinned v1.7.4 jar)
    on a Colab CPU runtime, 4 Dec 2026. A graph over 512 KiB is pinned in the receipt by the SHA-256 of TLC's canonical
    JSON and its repeated-edge list instead of being committed (MAG-1's are 1.3 to 6.4 MB). MAG-1's 6 come from the
-   step 3 run: the same jar on a Colab CPU runtime, 6 Dec 2026, every graph pinned by hash.
+   step 3 run: the same jar on a Colab CPU runtime, 6 Dec 2026, every graph pinned by hash. DLY-1's 5 come from its
+   own run: the same jar, one worker, on Windows, 13 Dec 2026.
 3. `src/models/` holds a literal port of each model, and `src/explore.ts` explores it breadth-first.
 4. A mandatory test requires the port's complete graph to be byte-identical to TLC's for every configuration of
    every opening. It also requires each fault to reproduce TLC's exact property and counterexample, state for state.

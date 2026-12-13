@@ -45,7 +45,8 @@ describe("ASSUME: positive whole-number timers and Boolean switches, for every o
 // only TLC's graph caught it. This catches it in one step, without the graph.
 describe("the fire event names keep their transitions, for every opening", () => {
   // MAG-1's fire relay latches: FireOn also trips the latch, FireOff leaves it, and only FireReset clears it.
-  const LATCHED: Readonly<Partial<Record<string, Readonly<Record<string, boolean>>>>> = { "MAG-1": { fireLatch: true } };
+  // DLY-1's fire alarm releases the lock, and it stays released until a manual reset at the door.
+  const LATCHED: Readonly<Partial<Record<string, Readonly<Record<string, boolean>>>>> = { "MAG-1": { fireLatch: true }, "DLY-1": { released: true } };
   it.each([...MODEL_IDS])("%s: FireOn sets only the alarm (and a latch), and FireOff puts the state back (but a latch)", (id) => {
     const model = OPENING_MODELS[id];
     const spec = model.spec(model.design);

@@ -55,6 +55,13 @@ const EXPECTED: Readonly<Record<ModelId, readonly (readonly [string, string, str
     ["sensor-fail-secure", "invariant", "SensorLossRelease"],
     ["unequal-timers", "pass", null],
   ],
+  "DLY-1": [
+    ["design", "pass", null],
+    ["approved-30", "pass", null],
+    ["delay-over-approval", "invariant", "ReleaseByDeadline"],
+    ["reset-on-release", "action", "IrrevocableOnceCommitted"],
+    ["unequal-timers", "pass", null],
+  ],
 };
 
 /** Pass cases other than design, and the constants each may change from design.cfg (MAG-1 names its timers apart). */
@@ -62,8 +69,12 @@ const SUPPORTING: Readonly<Record<string, readonly string[]>> = {
   "unequal-timers": ["StrikeTime", "EntryWindow", "ExitUnlock"],
   "egress-with-ept-fault": ["AllowEPTBreak"],
   "MAG-1/unequal-timers": ["GrantTicks", "RexTicks", "PushTicks"],
+  "DLY-1/unequal-timers": ["DelayTicks", "ApprovedTicks"],
+  "DLY-1/approved-30": ["DelayTicks", "ApprovedTicks"],
 };
 const supporting = (id: ModelId, short: string) => SUPPORTING[`${id}/${short}`] ?? SUPPORTING[short];
+/** Fault cases that change one timer rather than a switch: a setting against a requirement, both inputs. */
+const TIMER_FAULTS: Readonly<Record<string, string>> = { "DLY-1/delay-over-approval": "DelayTicks" };
 
 const OPENINGS = MODEL_IDS.map((id) => ({ id, model: OPENING_MODELS[id], dir: openingDir(id), cases: loadCases(openingDir(id)) }));
 
@@ -100,7 +111,9 @@ describe.each(OPENINGS)("$id cases, checked as TLC checks them", ({ id, model, d
   it("each fault breaks only its own switch; each supporting pass case changes only what it names, and checks a subset of design's", () => {
     const changed = (c: CaseRow) => Object.keys(design.constants).filter((k) => design.constants[k] !== c.cfg.constants[k]);
     for (const c of cases.filter((k) => k.expected.kind !== "pass")) {
-      expect([c.short, changed(c).length, model.switches.includes(changed(c)[0]!)]).toEqual([c.short, 1, true]);
+      const timer = TIMER_FAULTS[`${id}/${c.short}`];
+      if (timer !== undefined) expect([c.short, changed(c)]).toEqual([c.short, [timer]]);
+      else expect([c.short, changed(c).length, model.switches.includes(changed(c)[0]!)]).toEqual([c.short, 1, true]);
     }
     for (const c of cases.filter((k) => k.expected.kind === "pass" && k.short !== "design")) {
       expect([c.short, changed(c)]).toEqual([c.short, supporting(id, c.short)]);

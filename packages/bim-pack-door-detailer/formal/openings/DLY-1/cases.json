@@ -1,0 +1,56 @@
+[
+  {
+    "id": "DLY-1/design",
+    "module": "DLY1Opening",
+    "config": "design.cfg",
+    "expected": {
+      "kind": "pass"
+    },
+    "completeGraph": { "generated": 334, "states": 85, "edges": 333 },
+    "description": "Controller delay 15 s against an approved 15 s; the delay runs to the end once started."
+  },
+  {
+    "id": "DLY-1/approved-30",
+    "module": "DLY1Opening",
+    "config": "approved-30.cfg",
+    "expected": {
+      "kind": "pass"
+    },
+    "completeGraph": { "generated": 574, "states": 145, "edges": 573 },
+    "description": "Controller delay 30 s against an approved 30 s: the project's approval, not a fixed 15 s, sets the deadline."
+  },
+  {
+    "id": "DLY-1/delay-over-approval",
+    "module": "DLY1Opening",
+    "config": "delay-over-approval.cfg",
+    "expected": {
+      "kind": "invariant",
+      "name": "ReleaseByDeadline",
+      "witnessStates": 32
+    },
+    "completeGraph": { "generated": 574, "states": 145, "edges": 573 },
+    "description": "Controller delay 30 s against an approved 15 s: the door is still locked when the approved time runs out."
+  },
+  {
+    "id": "DLY-1/reset-on-release",
+    "module": "DLY1Opening",
+    "config": "reset-on-release.cfg",
+    "expected": {
+      "kind": "action",
+      "name": "IrrevocableOnceCommitted",
+      "witnessStates": 3
+    },
+    "completeGraph": { "generated": 214, "states": 55, "edges": 213 },
+    "description": "The initiating contact also resets: letting go of the device cancels a running delay."
+  },
+  {
+    "id": "DLY-1/unequal-timers",
+    "module": "DLY1Opening",
+    "config": "unequal-timers.cfg",
+    "expected": {
+      "kind": "pass"
+    },
+    "completeGraph": { "generated": 158, "states": 41, "edges": 157 },
+    "description": "Controller delay 4 s against an approved 6 s, so the two timers differ."
+  }
+]

@@ -9,7 +9,9 @@
  *   (`egressSide`: for a mortise, a function that controls both levers; the mag lock of MAG-1 always holds both sides);
  * - from this record: the modelled opening, where the inside exit switch lands, the outside plate (STR-1 only), the
  *   power transfer (mortise openings), the fire relay's wiring (STA-1, MAG-1), the lockdown settings (CLS-1), the exit
- *   button's wiring and the exit sensor's relay mode (MAG-1), and the timers.
+ *   button's wiring and the exit sensor's relay mode (MAG-1), and the timers;
+ * - from this record, as project requirements: the egress delay the authority approved for the door (DLY-1). It is
+ *   kept apart from the controller's own delay setting, and neither has a default: the user enters both.
  *
  * A field the chosen opening doesn't read is refused by the rules (model_not_checked names it), never ignored.
  */
@@ -60,6 +62,13 @@ export const MAG1_DEFAULT_TIMERS = { strikeTimeTicks: 2, sensorHoldTicks: 2, pus
 /** MAG-1's own timer bounds: up to 2 s of sensor hold and up to 30 s of button hold (the state count grows with each). */
 export const MAX_SENSOR_HOLD_TICKS = 4;
 export const MAX_PUSH_BUTTON_HOLD_TICKS = 60;
+/**
+ * DLY-1: the controller's egress delay setting, at most 120 ticks (60 s), and the authority-approved delay, at most
+ * 60 s. These are the largest values this version checks (the state count grows with the setting), not code values:
+ * the user enters both from the controller and from the approval, and neither has a default.
+ */
+export const MAX_EGRESS_DELAY_TICKS = 120;
+export const MAX_APPROVED_EGRESS_DELAY_SECONDS = 60;
 /** What an absent optional field means: the opening's design.cfg. */
 export const DETAILING_DEFAULTS = {
   powerTransfer: "ept",
@@ -70,7 +79,9 @@ export const DETAILING_DEFAULTS = {
   sensorRelayMode: "fail_safe",
 } as const;
 /** The optional timer fields. Like the fields above, one an opening doesn't read is refused, never ignored. */
-export const TIMER_FIELDS = ["strikeTimeTicks", "entryWindowTicks", "exitUnlockTicks", "sensorHoldTicks", "pushButtonHoldTicks"] as const;
+export const TIMER_FIELDS = ["strikeTimeTicks", "entryWindowTicks", "exitUnlockTicks", "sensorHoldTicks", "pushButtonHoldTicks", "egressDelayTicks"] as const;
+/** Project requirement fields: what an authority approved, kept apart from any controller setting. No defaults. */
+export const REQUIREMENT_FIELDS = ["approvedEgressDelaySeconds"] as const;
 
 const ticks = z.number().int().min(MIN_TICKS).max(MAX_TICKS);
 
@@ -105,6 +116,13 @@ export const DETAILING_SCHEMA = z
     sensorHoldTicks: z.number().int().min(MIN_TICKS).max(MAX_SENSOR_HOLD_TICKS).optional(),
     /** MAG-1 only: how long the exit button keeps lock power off after a press. Absent: 60 ticks (30 s). */
     pushButtonHoldTicks: z.number().int().min(MIN_TICKS).max(MAX_PUSH_BUTTON_HOLD_TICKS).optional(),
+    /** DLY-1 only, and needed there: the controller's egress delay setting. No default. */
+    egressDelayTicks: z.number().int().min(MIN_TICKS).max(MAX_EGRESS_DELAY_TICKS).optional(),
+    /**
+     * DLY-1 only, and needed there: the egress delay the authority approved for this door, in whole seconds, as the
+     * approval states it. A requirement, not the controller's setting. No default.
+     */
+    approvedEgressDelaySeconds: z.number().int().min(1).max(MAX_APPROVED_EGRESS_DELAY_SECONDS).optional(),
   })
   .strict();
 

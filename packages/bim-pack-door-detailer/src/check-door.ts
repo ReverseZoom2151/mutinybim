@@ -8,6 +8,9 @@
  * its first verdict for a set of constants can take longer than one edit's lint budget; the kernel then skips that
  * lint block (never the save), and the cached verdict answers the next call.
  *
+ * DLY-1 is always explored with ResetOnRelease FALSE: no detailing field says the initiating contact also resets, so
+ * that fault is a case TLC checked (formal/openings/DLY-1/reset-on-release), not a per-door finding.
+ *
  * The rules always explore with the power transfer intact (AllowEPTBreak FALSE). What an open transfer conductor does
  * is fixed by the hardware, not by a setting: MOR-1 loses electrical entry and STA-1's stair side unlocks, while
  * egress survives. Those are cases TLC checked in formal/openings/ (ept-open on both, and MOR-1's
@@ -15,7 +18,7 @@
  */
 import { catalogEntryOf, elementTypeValue, type BimElement } from "@permitzip/bim-kernel";
 import { doorOf, doorOperation, HARDWARE_SET_TYPE, OPERATION_KEY, quoted, resolveSet, type HardwareSetEntry } from "bim-pack-openings";
-import { DEFAULT_TIMERS, DETAILING_DEFAULTS, DETAILING_SCHEMA, MAG1_DEFAULT_TIMERS, TIMER_FIELDS, type DetailingEntry } from "./detailing";
+import { DEFAULT_TIMERS, DETAILING_DEFAULTS, DETAILING_SCHEMA, MAG1_DEFAULT_TIMERS, REQUIREMENT_FIELDS, TIMER_FIELDS, type DetailingEntry } from "./detailing";
 import { explore, StateBudgetExceeded, type State, type Violation } from "./explore";
 import { DETAILING_TYPE, type OpeningId } from "./ids";
 import { OPENING_MODELS, type ModelConstants } from "./models";
@@ -38,8 +41,8 @@ export type DoorCheck =
   | { readonly s: "not_checked"; readonly setId: string; readonly reason: string }
   | { readonly s: "checked"; readonly setId: string; readonly detailing: DetailingEntry; readonly verdict: ModelVerdict };
 
-type OptionalField = keyof typeof DETAILING_DEFAULTS | (typeof TIMER_FIELDS)[number];
-const OPTIONAL_FIELDS: readonly OptionalField[] = [...(Object.keys(DETAILING_DEFAULTS) as (keyof typeof DETAILING_DEFAULTS)[]), ...TIMER_FIELDS];
+type OptionalField = keyof typeof DETAILING_DEFAULTS | (typeof TIMER_FIELDS)[number] | (typeof REQUIREMENT_FIELDS)[number];
+const OPTIONAL_FIELDS: readonly OptionalField[] = [...(Object.keys(DETAILING_DEFAULTS) as (keyof typeof DETAILING_DEFAULTS)[]), ...TIMER_FIELDS, ...REQUIREMENT_FIELDS];
 const PANEL_TIMER_FIELDS = ["strikeTimeTicks", "entryWindowTicks", "exitUnlockTicks"] as const;
 
 /** The optional detailing fields each opening reads (beyond the exit switch and the outside plate, which all have). */
@@ -49,6 +52,7 @@ const OPENING_FIELDS: Readonly<Record<OpeningId, readonly OptionalField[]>> = {
   "STA-1": ["powerTransfer", "fireRelayCuts", ...PANEL_TIMER_FIELDS],
   "CLS-1": ["powerTransfer", "cardDuringLockdown", "lockdownAfterRestart", ...PANEL_TIMER_FIELDS],
   "MAG-1": ["fireRelayCuts", "pushButtonCuts", "sensorRelayMode", "strikeTimeTicks", "sensorHoldTicks", "pushButtonHoldTicks"],
+  "DLY-1": ["egressDelayTicks", "approvedEgressDelaySeconds"],
 };
 
 /**
@@ -64,6 +68,7 @@ const OPENING_OPERATIONS: Readonly<Record<OpeningId, ReadonlySet<string>>> = {
   "STA-1": SWING_LEAF,
   "CLS-1": SWING_LEAF,
   "MAG-1": SWING_LEAF,
+  "DLY-1": SWING_LEAF,
 };
 
 const timersOf = (d: DetailingEntry) => ({
@@ -96,7 +101,7 @@ export function str1ConstantsFor(set: HardwareSetEntry, detailing: DetailingEntr
 }
 
 /** A mortise opening's constants (MOR-1, STA-1, CLS-1), or why the set and detailing can't be read as it. */
-function mortiseConstantsFor(id: Exclude<OpeningId, "STR-1" | "MAG-1">, set: HardwareSetEntry, d: DetailingEntry): ModelConstants | string {
+function mortiseConstantsFor(id: Exclude<OpeningId, "STR-1" | "MAG-1" | "DLY-1">, set: HardwareSetEntry, d: DetailingEntry): ModelConstants | string {
   if (set.electrifiedLock === undefined || set.electrifiedLock === "none") return "the set has no electrified lock for the mortise";
   if (set.latching === "none") return "the set has no latch for the mortise to hold";
   if (set.closingDevice === "operator") return `a powered operator isn't part of ${id}`;
@@ -167,6 +172,26 @@ function mag1ConstantsFor(set: HardwareSetEntry, d: DetailingEntry): ModelConsta
   };
 }
 
+/**
+ * DLY-1's constants, or why the set and detailing can't be read as it. A delayed-egress lock holds the egress side and
+ * releases on loss of power, so the set must say its fail-safe lock holds the egress side. The controller's delay and
+ * the approved delay come from the detailing and have no defaults: a missing one is not checked, never assumed.
+ */
+function dly1ConstantsFor(set: HardwareSetEntry, d: DetailingEntry): ModelConstants | string {
+  if (set.electrifiedLock === undefined || set.electrifiedLock === "none") return "the set has no electrified lock for the delayed-egress lock";
+  if (set.electrifiedLock !== "fail_safe") return "DLY-1 models a delayed-egress lock that releases on loss of power; the set's lock is fail-secure";
+  if (set.egressSide !== "held_when_locked") return "a delayed-egress lock holds the egress side; the set says its egress side is free";
+  if (set.closingDevice === "operator") return "a powered operator isn't part of DLY-1";
+  if (set.mechanicalLock === "several_operations" || set.mechanicalLock === "key_tool_or_knowledge") return "DLY-1 assumes no other lock holds the egress side; the set's lock does";
+  const sepDly = separateRestraint(set);
+  if (sepDly !== undefined) return `DLY-1 doesn't model the set's separately released restraint "${sepDly}"`;
+  if (d.outsidePlate !== "none") return "DLY-1 has no outside plate";
+  if (d.exitSwitchInput !== "exit_request_input") return "DLY-1 models the exit device's initiating contact on the controller's exit-request input only";
+  if (d.egressDelayTicks === undefined) return "the detailing gives no egressDelayTicks: enter the controller's egress delay setting";
+  if (d.approvedEgressDelaySeconds === undefined) return "the detailing gives no approvedEgressDelaySeconds: enter the delay the authority approved for this door";
+  return { DelayTicks: d.egressDelayTicks, ApprovedTicks: d.approvedEgressDelaySeconds * 2, ResetOnRelease: false };
+}
+
 /** The detailing's opening and its constants for a hardware set, or why the pair can't be read as that opening. */
 export function constantsFor(set: HardwareSetEntry, detailing: DetailingEntry): { readonly opening: OpeningId; readonly constants: ModelConstants } | string {
   const id = detailing.opening;
@@ -174,7 +199,11 @@ export function constantsFor(set: HardwareSetEntry, detailing: DetailingEntry): 
     if (detailing[f] !== undefined && !OPENING_FIELDS[id].includes(f)) return `the detailing's ${f} doesn't apply to ${id}`;
   }
   if (id !== "MAG-1" && detailing.exitSwitchInput === "lock_power") return `${id} models the inside switch on a controller input, not in the lock's power`;
-  const c = id === "STR-1" ? str1ConstantsFor(set, detailing) : id === "MAG-1" ? mag1ConstantsFor(set, detailing) : mortiseConstantsFor(id, set, detailing);
+  const c =
+    id === "STR-1" ? str1ConstantsFor(set, detailing)
+    : id === "MAG-1" ? mag1ConstantsFor(set, detailing)
+    : id === "DLY-1" ? dly1ConstantsFor(set, detailing)
+    : mortiseConstantsFor(id, set, detailing);
   return typeof c === "string" ? c : { opening: id, constants: c as unknown as ModelConstants };
 }
 

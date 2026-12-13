@@ -22,7 +22,8 @@ import { at, isFireReentry, modelMessage, modelSubject } from "./finding";
 const egressModel: RuleDef = {
   id: RULE_IDS.egressModel,
   // 2 (#877 review): a fail-safe set on STR-1, and a sliding, folding or double-acting leaf, are no longer checked.
-  version: 2,
+  // 3: a door detailed as DLY-1 (delayed egress) is checked against its approved delay.
+  version: 3,
   pack: PACK_ID,
   severity: "error",
   title: "Door's wired hardware breaks a property of its modelled opening",
@@ -44,7 +45,8 @@ const egressModel: RuleDef = {
 const modelNotChecked: RuleDef = {
   id: RULE_IDS.modelNotChecked,
   // 2 (#877 review): also a fail-safe set on STR-1, and a leaf that doesn't swing against a stop.
-  version: 2,
+  // 3: also a DLY-1 detailing with no controller delay or no approved delay.
+  version: 3,
   pack: PACK_ID,
   severity: "warning",
   title: "Door's detailing names a modelled opening its hardware set can't be checked as, or names no saved set",

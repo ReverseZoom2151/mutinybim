@@ -27,13 +27,23 @@ describe("the Door detailer pack", () => {
     );
   });
 
-  it.each(MODEL_IDS.filter((id) => id !== "MAG-1"))("a verdict costs little: %s at its largest timers stays far under the explorer's budget", (id) => {
+  it.each(MODEL_IDS.filter((id) => id !== "MAG-1" && id !== "DLY-1"))("a verdict costs little: %s at its largest timers stays far under the explorer's budget", (id) => {
     const { design, timerLimits } = OPENING_MODELS[id];
     expect(timerLimits).toEqual({ StrikeTime: 20, EntryWindow: 20, ExitUnlock: 20 });
     const big = modelVerdict(id, { ...design, ...timerLimits });
     expect(big.distinct).toBeLessThan(10_000);
     const t0 = performance.now();
     modelVerdict(id, { ...design, StrikeTime: 19, EntryWindow: 17, ExitUnlock: 13 });
+    expect(performance.now() - t0).toBeLessThan(500);
+  });
+
+  it("DLY-1 at the longest delay the mapping passes (120 ticks, 60 s): a few hundred states, under 500 ms", () => {
+    const m = OPENING_MODELS["DLY-1"];
+    expect([m.timerLimits, m.maxStates]).toEqual([{ DelayTicks: 120, ApprovedTicks: 120 }, 50_000]);
+    const big = modelVerdict("DLY-1", { ...m.design, ...m.timerLimits });
+    expect([big.distinct, big.violations]).toEqual([265, []]);
+    const t0 = performance.now();
+    modelVerdict("DLY-1", { ...m.design, DelayTicks: 119, ApprovedTicks: 119 });
     expect(performance.now() - t0).toBeLessThan(500);
   });
 

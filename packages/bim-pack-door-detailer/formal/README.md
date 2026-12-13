@@ -25,6 +25,9 @@ installation, and no file describes a real door, building or product.
   - `MAG1Opening.tla` composes the four MAG-1 parts (`FireAlarmRelay.tla`, `MagLock.tla`, `RexSensor.tla`
     and `TimedExitButton.tla`) and checks eight invariants. Two disjuncts can generate the same labelled
     successor. The TypeScript port preserves its multiplicity when comparing against TLC.
+  - `DLY1Opening.tla`: DLY-1, a delayed-egress lock. It reads the controller's delay (`DelayTicks`) and the
+    authority-approved delay (`ApprovedTicks`) as two constants, both inputs, and checks four invariants and one
+    action property. It instantiates no other module. Written in this package, not ported.
 - `openings/<ID>/`: `design.cfg` (the nominal settings and every check), one `.cfg` per injected fault or supporting
   check, and `cases.json`, the expected verdict for each config: the property TLC must name, the counterexample length,
   and the size of the complete graph. STR-1, MOR-1 and STA-1 also have `unequal-timers.cfg` (the design wiring with
@@ -37,7 +40,7 @@ installation, and no file describes a real door, building or product.
     logs for every opening, and a graph file exactly where the receipt names one. STR-1's come from the P8
     round; MOR-1's, STA-1's and CLS-1's from the step 2 run (TLC 2.19, Colab CPU, 4 Dec 2026, 17 configs); MAG-1's
     from the step 3 run (TLC 2.19, Colab CPU, 6 Dec 2026, 6 configs, every graph pinned by hash, so it has no
-    `graph/` folder). An opening added later may carry `graph/PENDING-TLC.md` until its TLC run lands, only while the
+    `graph/` folder); DLY-1's from its own run (TLC 2.19, one worker, Windows, 13 Dec 2026, 5 configs). An opening added later may carry `graph/PENDING-TLC.md` until its TLC run lands, only while the
     graph test lists it as allowed to wait.
   - A canonical graph over 512 KiB (`GRAPH_FILE_LIMIT_BYTES`) is not written as a file. The receipt pins it by the
     SHA-256 of TLC's canonical JSON (with `file: null` and its size), and the explorer's canonical JSON must hash the
@@ -70,7 +73,8 @@ the tlaplus v1.7.4 release (TLC 2.19 of 08 August 2024, rev 5a47802, MIT licence
     https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar
     sha256 936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88
 
-The jar is never committed. The script refuses any other build.
+The jar is never committed. The script refuses any other build. On Windows, Java ends its log lines with CRLF; the
+script turns them into LF before it parses or writes anything, and `.gitattributes` keeps every file here LF.
 
     TLA2TOOLS=/absolute/path/tla2tools.jar node scripts/check.mjs [--only MOR-1,STA-1,CLS-1]
 

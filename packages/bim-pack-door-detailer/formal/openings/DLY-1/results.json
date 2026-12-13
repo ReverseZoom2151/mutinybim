@@ -1,0 +1,666 @@
+{
+  "schema": "door-detailer-tlc-results/v1",
+  "opening": "DLY-1",
+  "tool": "2.19 of 08 August 2024 (rev: 5a47802)",
+  "jarSha256": "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88",
+  "jarUrl": "https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar",
+  "workers": 1,
+  "seed": 1,
+  "tickSeconds": 0.5,
+  "java": "openjdk version \"17.0.20.1\" 2026-08-18",
+  "node": "v24.18.0",
+  "command": "TLA2TOOLS=/abs/path/tla2tools.jar node scripts/check.mjs",
+  "moduleSha256": {
+    "CLS1Opening.tla": "6a54ea43d2bb1addf72e10bc6cc2085dcfa2d273c7b8e6e56dad8d073bfbb197",
+    "DLY1Opening.tla": "0e2c2ddd96fe97d16688e0126161ca9b6cc4a5edb0c484ee36da0a3fe7e2ebf3",
+    "ElectrifiedMortise.tla": "ce158ae68a861de828d7fdfc8fb9b76da8a1c3e44089071c15728ab9d673b7df",
+    "FireAlarmRelay.tla": "1af54cbbb981fb5808b2ebb22c775159021e01e710e4dc06afab1c229062faf9",
+    "MAG1Opening.tla": "93be19ad6cc47ce16256695a7b76dff7eb47d1c6f2c1b64955ae2d949251482b",
+    "MOR1Opening.tla": "2f69c02a6dec0cb72d3c2db9b7d964f58c19151d7667dcf1e99e35ad2c88619b",
+    "MagLock.tla": "c0e2a71515f8851b2f4df01918ae578411a60b1fc00fa730ff1d42dc65ddd847",
+    "Panel.tla": "39d5b41b4606456152b8d049472fa03f0b571b0c01a9b13c788cecafb78706a6",
+    "PowerTransfer.tla": "fbe51e30fa7ce8aac330fe07c364a98cab2d2886fba7c58a0e0ade7cac2ce2b9",
+    "RexSensor.tla": "62e46b76eef567dcb6619f435d09071d92bdb89ada90d5c277e51158f87b86bc",
+    "STA1Opening.tla": "e3b67f8688a31efc60556bb000fc770ae67d1cf4a59f73a17766cb199b5736c9",
+    "STR1Opening.tla": "0788fa2cf8a59fe8e18e38a29b296d62cd21baf2c786a3ae42f7c60d70330a6e",
+    "Strike.tla": "fe33aa950a5ed85040d316b3cd9d04b24c4b74ab30028341f5598a8e852b9f6e",
+    "Supply.tla": "9d3769c92f58432014452f1285075b4cb658b64f2e735343856c59778c54cff5",
+    "TimedExitButton.tla": "eb3a532f1e719b0fcbbec92470c6c484a45021cd8459e7678399775fb71a4a78"
+  },
+  "casesSha256": "5c4cb1a7227396dae6b4793d6b048674ec3e22f0a40782fe28eccde78dac63dd",
+  "allExpectedResultsMatched": true,
+  "allGraphsAgree": true,
+  "cases": [
+    {
+      "id": "design",
+      "config": "design.cfg",
+      "configSha256": "a09843abbe1ea95fdf79039c6f669ab3a1f27625afc29c0b884e1f3443763aff",
+      "expected": {
+        "kind": "pass"
+      },
+      "actual": {
+        "kind": "pass"
+      },
+      "exit": 0,
+      "matched": true,
+      "generated": 334,
+      "distinct": 85,
+      "depth": 32,
+      "traceStates": 0,
+      "trace": []
+    },
+    {
+      "id": "approved-30",
+      "config": "approved-30.cfg",
+      "configSha256": "15b5cd99761c3162a40606141b60996eac5e000493f685618790c0e60eed678c",
+      "expected": {
+        "kind": "pass"
+      },
+      "actual": {
+        "kind": "pass"
+      },
+      "exit": 0,
+      "matched": true,
+      "generated": 574,
+      "distinct": 145,
+      "depth": 62,
+      "traceStates": 0,
+      "trace": []
+    },
+    {
+      "id": "delay-over-approval",
+      "config": "delay-over-approval.cfg",
+      "configSha256": "c5917854defa1a6b5d84e744233d6b142d3782237ec2ba537bbbf476be63c69e",
+      "expected": {
+        "kind": "invariant",
+        "name": "ReleaseByDeadline",
+        "witnessStates": 32
+      },
+      "actual": {
+        "kind": "invariant",
+        "name": "ReleaseByDeadline"
+      },
+      "exit": 12,
+      "matched": true,
+      "generated": 328,
+      "distinct": 86,
+      "depth": 32,
+      "traceStates": 32,
+      "trace": [
+        {
+          "action": null,
+          "state": {
+            "delayLeft": 0,
+            "pushing": false,
+            "alarm": false,
+            "committed": false,
+            "fire": false,
+            "doorOpen": false,
+            "power": true,
+            "released": false
+          }
+        },
+        {
+          "action": "Push",
+          "state": {
+            "delayLeft": 60,
+            "pushing": true,
+            "alarm": true,
+            "committed": true,
+            "fire": false,
+            "doorOpen": false,
+            "power": true,
+            "released": false
+          }
+        },
+        {
+          "action": "Tick",
+          "state": {
+            "delayLeft": 59,
+            "pushing": true,
+            "alarm": true,
+            "committed": true,
+            "fire": false,
+            "doorOpen": false,
+            "power": true,
+            "released": false
+          }
+        },
+        {
+          "action": "Tick",
+          "state": {
+            "delayLeft": 58,
+            "pushing": true,
+            "alarm": true,
+            "committed": true,
+            "fire": false,
+            "doorOpen": false,
+            "power": true,
+            "released": false
+          }
+        },
+        {
+          "action": "Tick",
+          "state": {
+            "delayLeft": 57,
+            "pushing": true,
+            "alarm": true,
+            "committed": true,
+            "fire": false,
+            "doorOpen": false,
+            "power": true,
+            "released": false
+          }
+        },
+        {
+          "action": "Tick",
+          "state": {
+            "delayLeft": 56,
+            "pushing": true,
+            "alarm": true,
+            "committed": true,
+            "fire": false,
+            "doorOpen": false,
+            "power": true,
+            "released": false
+          }
+        },
+        {
+          "action": "Tick",
+          "state": {
+            "delayLeft": 55,
+            "pushing": true,
+            "alarm": true,
+            "committed": true,
+            "fire": false,
+            "doorOpen": false,
+            "power": true,
+            "released": false
+          }
+        },
+        {
+          "action": "Tick",
+          "state": {
+            "delayLeft": 54,
+            "pushing": true,
+            "alarm": true,
+            "committed": true,
+            "fire": false,
+            "doorOpen": false,
+            "power": true,
+            "released": false
+          }
+        },
+        {
+          "action": "Tick",
+          "state": {
+            "delayLeft": 53,
+            "pushing": true,
+            "alarm": true,
+            "committed": true,
+            "fire": false,
+            "doorOpen": false,
+            "power": true,
+            "released": false
+          }
+        },
+        {
+          "action": "Tick",
+          "state": {
+            "delayLeft": 52,
+            "pushing": true,
+            "alarm": true,
+            "committed": true,
+            "fire": false,
+            "doorOpen": false,
+            "power": true,
+            "released": false
+          }
+        },
+        {
+          "action": "Tick",
+          "state": {
+            "delayLeft": 51,
+            "pushing": true,
+            "alarm": true,
+            "committed": true,
+            "fire": false,
+            "doorOpen": false,
+            "power": true,
+            "released": false
+          }
+        },
+        {
+          "action": "Tick",
+          "state": {
+            "delayLeft": 50,
+            "pushing": true,
+            "alarm": true,
+            "committed": true,
+            "fire": false,
+            "doorOpen": false,
+            "power": true,
+            "released": false
+          }
+        },
+        {
+          "action": "Tick",
+          "state": {
+            "delayLeft": 49,
+            "pushing": true,
+            "alarm": true,
+            "committed": true,
+            "fire": false,
+            "doorOpen": false,
+            "power": true,
+            "released": false
+          }
+        },
+        {
+          "action": "Tick",
+          "state": {
+            "delayLeft": 48,
+            "pushing": true,
+            "alarm": true,
+            "committed": true,
+            "fire": false,
+            "doorOpen": false,
+            "power": true,
+            "released": false
+          }
+        },
+        {
+          "action": "Tick",
+          "state": {
+            "delayLeft": 47,
+            "pushing": true,
+            "alarm": true,
+            "committed": true,
+            "fire": false,
+            "doorOpen": false,
+            "power": true,
+            "released": false
+          }
+        },
+        {
+          "action": "Tick",
+          "state": {
+            "delayLeft": 46,
+            "pushing": true,
+            "alarm": true,
+            "committed": true,
+            "fire": false,
+            "doorOpen": false,
+            "power": true,
+            "released": false
+          }
+        },
+        {
+          "action": "Tick",
+          "state": {
+            "delayLeft": 45,
+            "pushing": true,
+            "alarm": true,
+            "committed": true,
+            "fire": false,
+            "doorOpen": false,
+            "power": true,
+            "released": false
+          }
+        },
+        {
+          "action": "Tick",
+          "state": {
+            "delayLeft": 44,
+            "pushing": true,
+            "alarm": true,
+            "committed": true,
+            "fire": false,
+            "doorOpen": false,
+            "power": true,
+            "released": false
+          }
+        },
+        {
+          "action": "Tick",
+          "state": {
+            "delayLeft": 43,
+            "pushing": true,
+            "alarm": true,
+            "committed": true,
+            "fire": false,
+            "doorOpen": false,
+            "power": true,
+            "released": false
+          }
+        },
+        {
+          "action": "Tick",
+          "state": {
+            "delayLeft": 42,
+            "pushing": true,
+            "alarm": true,
+            "committed": true,
+            "fire": false,
+            "doorOpen": false,
+            "power": true,
+            "released": false
+          }
+        },
+        {
+          "action": "Tick",
+          "state": {
+            "delayLeft": 41,
+            "pushing": true,
+            "alarm": true,
+            "committed": true,
+            "fire": false,
+            "doorOpen": false,
+            "power": true,
+            "released": false
+          }
+        },
+        {
+          "action": "Tick",
+          "state": {
+            "delayLeft": 40,
+            "pushing": true,
+            "alarm": true,
+            "committed": true,
+            "fire": false,
+            "doorOpen": false,
+            "power": true,
+            "released": false
+          }
+        },
+        {
+          "action": "Tick",
+          "state": {
+            "delayLeft": 39,
+            "pushing": true,
+            "alarm": true,
+            "committed": true,
+            "fire": false,
+            "doorOpen": false,
+            "power": true,
+            "released": false
+          }
+        },
+        {
+          "action": "Tick",
+          "state": {
+            "delayLeft": 38,
+            "pushing": true,
+            "alarm": true,
+            "committed": true,
+            "fire": false,
+            "doorOpen": false,
+            "power": true,
+            "released": false
+          }
+        },
+        {
+          "action": "Tick",
+          "state": {
+            "delayLeft": 37,
+            "pushing": true,
+            "alarm": true,
+            "committed": true,
+            "fire": false,
+            "doorOpen": false,
+            "power": true,
+            "released": false
+          }
+        },
+        {
+          "action": "Tick",
+          "state": {
+            "delayLeft": 36,
+            "pushing": true,
+            "alarm": true,
+            "committed": true,
+            "fire": false,
+            "doorOpen": false,
+            "power": true,
+            "released": false
+          }
+        },
+        {
+          "action": "Tick",
+          "state": {
+            "delayLeft": 35,
+            "pushing": true,
+            "alarm": true,
+            "committed": true,
+            "fire": false,
+            "doorOpen": false,
+            "power": true,
+            "released": false
+          }
+        },
+        {
+          "action": "Tick",
+          "state": {
+            "delayLeft": 34,
+            "pushing": true,
+            "alarm": true,
+            "committed": true,
+            "fire": false,
+            "doorOpen": false,
+            "power": true,
+            "released": false
+          }
+        },
+        {
+          "action": "Tick",
+          "state": {
+            "delayLeft": 33,
+            "pushing": true,
+            "alarm": true,
+            "committed": true,
+            "fire": false,
+            "doorOpen": false,
+            "power": true,
+            "released": false
+          }
+        },
+        {
+          "action": "Tick",
+          "state": {
+            "delayLeft": 32,
+            "pushing": true,
+            "alarm": true,
+            "committed": true,
+            "fire": false,
+            "doorOpen": false,
+            "power": true,
+            "released": false
+          }
+        },
+        {
+          "action": "Tick",
+          "state": {
+            "delayLeft": 31,
+            "pushing": true,
+            "alarm": true,
+            "committed": true,
+            "fire": false,
+            "doorOpen": false,
+            "power": true,
+            "released": false
+          }
+        },
+        {
+          "action": "Tick",
+          "state": {
+            "delayLeft": 30,
+            "pushing": true,
+            "alarm": true,
+            "committed": true,
+            "fire": false,
+            "doorOpen": false,
+            "power": true,
+            "released": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "reset-on-release",
+      "config": "reset-on-release.cfg",
+      "configSha256": "9f730164a21977c6b5f9e8c1e81bb0f2e62e6b91e08d010037a73d25bdab19ec",
+      "expected": {
+        "kind": "action",
+        "name": "IrrevocableOnceCommitted",
+        "witnessStates": 3
+      },
+      "actual": {
+        "kind": "action",
+        "name": "IrrevocableOnceCommitted"
+      },
+      "exit": 13,
+      "matched": true,
+      "generated": 5,
+      "distinct": 4,
+      "depth": 2,
+      "traceStates": 3,
+      "trace": [
+        {
+          "action": null,
+          "state": {
+            "delayLeft": 0,
+            "pushing": false,
+            "alarm": false,
+            "committed": false,
+            "fire": false,
+            "doorOpen": false,
+            "power": true,
+            "released": false
+          }
+        },
+        {
+          "action": "Push",
+          "state": {
+            "delayLeft": 30,
+            "pushing": true,
+            "alarm": true,
+            "committed": true,
+            "fire": false,
+            "doorOpen": false,
+            "power": true,
+            "released": false
+          }
+        },
+        {
+          "action": "LetGo",
+          "state": {
+            "delayLeft": 0,
+            "pushing": false,
+            "alarm": false,
+            "committed": false,
+            "fire": false,
+            "doorOpen": false,
+            "power": true,
+            "released": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "unequal-timers",
+      "config": "unequal-timers.cfg",
+      "configSha256": "4b776d7cd58528b03229daa69d1d042aa6d66dd2f785fd4c2313244da3864c8d",
+      "expected": {
+        "kind": "pass"
+      },
+      "actual": {
+        "kind": "pass"
+      },
+      "exit": 0,
+      "matched": true,
+      "generated": 158,
+      "distinct": 41,
+      "depth": 10,
+      "traceStates": 0,
+      "trace": []
+    }
+  ],
+  "graphs": [
+    {
+      "id": "design",
+      "file": "graph/design.graph.json",
+      "bytes": 5279,
+      "sha256": "5da0ea147f1b8c967988385e97a5ddbef36cfe9b36876031b6600b73292890d5",
+      "graphConfigSha256": "2ad89529c4e0b82e4c4eca615b552a0acb92a0bc1ab6690bd3198f7dc2b9e896",
+      "generated": 334,
+      "states": 85,
+      "edges": 333,
+      "occurrences": 333,
+      "repeatedEdges": 0,
+      "repeatedSha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "depth": 32,
+      "agreesWithCases": true
+    },
+    {
+      "id": "approved-30",
+      "file": "graph/approved-30.graph.json",
+      "bytes": 9178,
+      "sha256": "c20484e2d41caa8409620b77c628fa220a2e38d9fcdff31dd29a000bcd3cda15",
+      "graphConfigSha256": "9219fb2bf2b6d1e80e887b8e8f178ed51f00783e183af1f990282e1f835e521f",
+      "generated": 574,
+      "states": 145,
+      "edges": 573,
+      "occurrences": 573,
+      "repeatedEdges": 0,
+      "repeatedSha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "depth": 62,
+      "agreesWithCases": true
+    },
+    {
+      "id": "delay-over-approval",
+      "file": "graph/delay-over-approval.graph.json",
+      "bytes": 9178,
+      "sha256": "c20484e2d41caa8409620b77c628fa220a2e38d9fcdff31dd29a000bcd3cda15",
+      "graphConfigSha256": "27cf0419fc4fda6cab5c1eebed5e0dc6a00b4f3f4fbaec2523e577b4ee5e09cc",
+      "generated": 574,
+      "states": 145,
+      "edges": 573,
+      "occurrences": 573,
+      "repeatedEdges": 0,
+      "repeatedSha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "depth": 62,
+      "agreesWithCases": true
+    },
+    {
+      "id": "reset-on-release",
+      "file": "graph/reset-on-release.graph.json",
+      "bytes": 3488,
+      "sha256": "0eaec465e5f520f5cdae1a8e119f2661224f2d78ec5a3525afe2e0ea6e4213b6",
+      "graphConfigSha256": "0ba450ae2efca9a89c9837f9ca45318706c6b607591e1ee7953deec4803d6ae6",
+      "generated": 214,
+      "states": 55,
+      "edges": 213,
+      "occurrences": 213,
+      "repeatedEdges": 0,
+      "repeatedSha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "depth": 31,
+      "agreesWithCases": true
+    },
+    {
+      "id": "unequal-timers",
+      "file": "graph/unequal-timers.graph.json",
+      "bytes": 2620,
+      "sha256": "1d41b230d1bf1f86260b52433e018126dcf3d647d3471a0e6aa70636e29d1550",
+      "graphConfigSha256": "ddcb4f8a1b62b8f2b0ed840612803f925b3b7d8ca8e49a62ce9e426d6b3b602c",
+      "generated": 158,
+      "states": 41,
+      "edges": 157,
+      "occurrences": 157,
+      "repeatedEdges": 0,
+      "repeatedSha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "depth": 10,
+      "agreesWithCases": true
+    }
+  ],
+  "note": "A reproduced counterexample is a successful regression check, never a safe-design verdict. Design intent only."
+}
