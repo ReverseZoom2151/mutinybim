@@ -38,10 +38,11 @@ const START: readonly unknown[] = [
       columns: [
         { key: "wall_rating_hr", label: "Wall rating", unit: "h" },
         { key: "min_door_rating_hr", label: "Minimum door rating", unit: "h" },
+        { key: "max_lite_area", label: "Largest vision lite", unit: "m2" },
       ],
       rows: [
-        [1, 0.6],
-        [2, 1.25],
+        [1, 0.6, 0.5],
+        [2, 1.25, 0.1],
       ],
       citation: { source: "Example values only; not compliance guidance" },
     },
@@ -103,6 +104,8 @@ export const MISTAKES: readonly Mistake[] = [
   { what: "The set lists a bolt beside the latch that opens separately, so getting out takes two operations", rule: "openings.egress_single_motion", change: [saveSet({ egressRestraints: [{ label: "bolt", release: "separate" }] })] },
   // An exit door whose swing the table checks would also say its swing can't be checked, so this door stops serving as one.
   { what: "The door stops serving as an exit, and its operation becomes USERDEFINED, which doesn't say how many leaves it has", rule: "openings.door_operation_not_checked", change: [setDoor({ "openings.occupant_load": null, "architecture.door_operation": "USERDEFINED" })] },
+  { what: "A 0.8 m² vision lite goes in, over the 0.5 m² the example table allows a door in a 1-hour wall", rule: "openings.vision_lite_area", change: [setDoor({ "openings.lite_area": 0.8 })] },
+  { what: "A 0.3 m² vision lite goes in, but the rating table is saved again without its lite column", rule: "openings.vision_lite_not_checked", change: [setDoor({ "openings.lite_area": 0.3 }), { type: "save_catalog_entry", entry: { type: "openings.rating_table", id: "example-rating-table", slot: "openings.fire_rating_matrix", scope: "project", name: "Example rating table", columns: [{ key: "wall_rating_hr", label: "Wall rating", unit: "h" }, { key: "min_door_rating_hr", label: "Minimum door rating", unit: "h" }], rows: [[1, 0.6], [2, 1.25]], citation: { source: "Example values only; not compliance guidance" } }, replaces: "example-rating-table" }] },
 ];
 
 export interface Step {

@@ -92,6 +92,13 @@ rule reads, so no existing rule's `version` moves.
   it draws. The Showcase adds OP-5, a 45 min rolling door in the 1-hour wall. The shape lives in this
   add-on for now; whether it belongs in the add-on contract, so another door add-on can fill it, is an open question.
 
+0.11.0 adds vision lites in rated doors (idea 326, first step): the door field "Vision lite area (Openings)"
+(`openings.lite_area`, m²), an optional `max_lite_area` column on the rating table, and two rules, each version 1:
+`openings.vision_lite_area` and `openings.vision_lite_not_checked`. A rating table with a `max_lite_area` column that
+isn't an area, or with a cell that isn't an area of 0 or more, is now refused when it is saved. No existing rule
+decides differently, so no rule's `version` moves; `openings.rating_not_checked` now also stands for the lite check in
+the tier table.
+
 The read checks supplied level-to-door labels, not live access control. Give it non-personal, non-secret labels, not
 accounts, credential IDs, or schedules. The OP-101 example is linked from the `openings.access_gaps` reference topic.
 
@@ -274,6 +281,15 @@ Each check, and what it rests on:
   These three were one rule, `openings.rated_door_closing_latching`, before batch 13.
 - `openings.rated_door_hold_open` (error): flags such a door when its hardware set's hold-open is `mechanical`. A
   hold-open recorded as releasing on a fire or smoke signal isn't flagged.
+- `openings.vision_lite_area` (error, 0.11.0): a door in a rated wall whose vision lite area ("Vision lite area
+  (Openings)", all leaves together, in m²) is over the largest lite area the rating table gives for the wall's rating,
+  in its optional `max_lite_area` column (m² unless the column names another area unit; converted by bim-units). The
+  designer saves the limit; the add-on ships none. It reads the same table and row as the rating check, so it is
+  silent where `openings.rating_not_checked` speaks. A door with no lite area written is left unchecked, never passed
+  as "no lite": write 0 for a door with none. Glazing type, wired glass and temperature rise are not checked.
+- `openings.vision_lite_not_checked` (info, 0.11.0): a door in a rated wall has a lite area written, but it can't be
+  compared: the value doesn't read as an area of 0 or more, the table has no `max_lite_area` column (for a lite above
+  0), or the table's rows for the wall disagree on it.
 
 Every finding about a hardware set names the door and the set's record (batch 13).
 - `openings.hardware_set_missing` (warning): flags a door that names no hardware set saved in the model, once the

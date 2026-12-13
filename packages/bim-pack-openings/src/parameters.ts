@@ -1,6 +1,6 @@
 /** The door field this add-on owns: the id of a hardware-set record, typed on each door. */
 import type { PackParameterSet } from "@permitzip/bim-pack/runtime";
-import { HARDWARE_SET_KEY, LIBRARY_KEYS, LIBRARY_PARAMETER_SET_ID, PARAMETER_SET_ID } from "./ids";
+import { HARDWARE_SET_KEY, LIBRARY_KEYS, LIBRARY_PARAMETER_SET_ID, LITE_AREA_KEY, PARAMETER_SET_ID } from "./ids";
 
 export const OPENINGS_PARAMETER_SET: PackParameterSet = {
   id: PARAMETER_SET_ID,
@@ -14,6 +14,17 @@ export const OPENINGS_PARAMETER_SET: PackParameterSet = {
       maxLength: 40,
       group: "Openings",
       description: "The id of a hardware-set record saved in this model. Separate from the library's free-text Hardware set field.",
+    },
+    {
+      // Idea 326.
+      key: LITE_AREA_KEY,
+      label: "Vision lite area (Openings)",
+      classes: ["arch.door"],
+      valueType: "quantity",
+      kind: "area",
+      unit: "m2",
+      group: "Openings",
+      description: "The glazed area of the door's vision lites, all leaves together, as the designer supplies it. Blank is not known, never no lite: write 0 for a door with none. Checked against the rating table's max_lite_area column.",
     },
   ],
 };
