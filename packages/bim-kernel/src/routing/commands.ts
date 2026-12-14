@@ -26,8 +26,10 @@ import {
   partConnector,
   portInfo,
   round3,
+  scale3,
   segmentAxis,
   sub3,
+  unit3,
   withLink,
 } from "./geometry";
 import { RISER_DEFAULT_WIDTH_AXIS, elbowTakeoffMm, portWidthAxis, straightPiece, takeoffDepth, transitionShape, transitionShiftVector, widthAxisFor } from "./fittings/geometry";
@@ -658,8 +660,14 @@ function routeRun(model: ModelState, given: Extract<RoutingCommand, { type: "rou
     turnAtStartDeg = elbow;
   }
   // Past an eccentric transition the run is set to one side: its next point has to be on that line, not on the connector's centreline.
-  if (start && startShift && dot3(firstLeg, start.outward) < 0.99999) refuse("unsupported_geometry", eccentricLineWords(start, startShift, "start", unitSystemOf(model)));
-  if (end && endShift && dot3(lastLeg, end.outward) > -0.99999) refuse("unsupported_geometry", eccentricLineWords(end, endShift, "end", unitSystemOf(model)));
+  // An angular tolerance alone admits an arbitrarily large offset on a long leg.
+  const offLine = (a: Anchor, from: RunPoint, to: RunPoint) => {
+    const delta = sub3(to, from), axis = unit3(a.outward);
+    const along = dot3(delta, axis);
+    return along <= 0 || len3(sub3(delta, scale3(axis, along))) > model.settings.connectorToleranceMm;
+  };
+  if (start && startShift && offLine(start, pts[0]!, pts[1]!)) refuse("unsupported_geometry", eccentricLineWords(start, startShift, "start", unitSystemOf(model)));
+  if (end && endShift && offLine(end, pts[pts.length - 1]!, pts[pts.length - 2]!)) refuse("unsupported_geometry", eccentricLineWords(end, endShift, "end", unitSystemOf(model)));
   if (start && !turnOn && dot3(firstLeg, start.outward) < 0.999) refuse("unsupported_geometry", `The run has to leave ${start.label} straight out of it`);
   if (end && dot3(lastLeg, end.outward) > -0.999) refuse("unsupported_geometry", `The run has to arrive at ${end.label} straight into it`);
   for (const a of [start, end]) {
