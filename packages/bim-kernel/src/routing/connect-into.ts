@@ -48,6 +48,10 @@ export type ConnectIntoSource = z.infer<typeof connectIntoSourceSchema>;
 /** At most this many sources in one request. */
 export const MAX_CONNECT_INTO_SOURCES = 200;
 
+/** Older peers must never silently discard the drawn path. */
+export const ROUTING_CONNECT_INTO_POINTS_FEATURE = "routing:connect_into_points";
+export const MAX_CONNECT_INTO_POINTS = 100;
+
 export const connectIntoCommandSchemas = [
   z.object({
     type: z.literal("connect_into"),
@@ -55,6 +59,12 @@ export const connectIntoCommandSchemas = [
     from: z.array(connectIntoSourceSchema).min(1).max(MAX_CONNECT_INTO_SOURCES),
     /** The run they join, or the nearest run of each source's system that takes it. */
     into: z.union([idSchema, z.literal("nearest")]),
+    /** Ordered waypoints in mm, from one source toward a named host run. */
+    points: z.array(z.object({
+      x: z.number().finite(),
+      y: z.number().finite(),
+      elevationMm: z.number().finite().optional(),
+    }).strict()).min(1).max(MAX_CONNECT_INTO_POINTS).optional(),
     /** New ids start with this (a retried request builds the same elements). */
     idPrefix: z.string().min(1).max(80),
     /** Lifted / pressurized connection on a gravity system: skips gravity pitching and stamps `flow.pumped: true` on generated segments. Absent: auto-detected from lifted endpoints. */
@@ -65,16 +75,13 @@ export const connectIntoCommandSchemas = [
 export type ConnectIntoCommand = z.infer<(typeof connectIntoCommandSchemas)[number]>;
 /** A plan point a caller draws the connection through, mm; `elevationMm` sets the height there. */
 export type ConnectIntoPoint = Vec2 & { readonly elevationMm?: number };
-/** At most this many plan points in one drawn connection. */
-export const MAX_CONNECT_INTO_POINTS = 100;
 /**
  * The request, as the planner and the agent tool take it. `points`: the plan
  * points the connection follows, in order from the source (the path a drawing
  * shows), for one source into a named run. The last leg meets the run square
- * on from the last point (or the last point is on the run). Planner only: the
- * `connect_into` command takes none, so a caller sends the plan's commands.
+ * on from the last point (or the last point is on the run).
  */
-export type ConnectInto = Omit<ConnectIntoCommand, "type"> & { readonly points?: readonly ConnectIntoPoint[] };
+export type ConnectInto = Omit<ConnectIntoCommand, "type">;
 
 const TYPES: ReadonlySet<string> = new Set(connectIntoCommandSchemas.map((s) => s.shape.type.value));
 
@@ -270,10 +277,11 @@ function attemptsFor(model: ModelState, end: SourceEnd, trunk: RunSegment, prefi
     ];
   };
 
+  const off = (q: Vec2, at: Vec2) => Math.hypot(q.x - at.x, q.y - at.y);
   // An upright run (a stack): the branch leaves it level, towards the end.
   if (L < 1) {
     const H = { x: r3(trunk.start.x), y: r3(trunk.start.y) };
-    if (drawn) return [route([...drawn, H])];
+    if (drawn) return [route(off(drawn[drawn.length - 1]!, H) < 1 ? drawn : [...drawn, H])];
     if (upDown) {
       const sign = d.z < 0 ? -1 : 1;
       const [c1, c2] = orthoCorners(P, H);
@@ -298,7 +306,6 @@ function attemptsFor(model: ModelState, end: SourceEnd, trunk: RunSegment, prefi
     const t = Math.min(L - margin, Math.max(margin, (q.x - trunk.start.x) * u.x + (q.y - trunk.start.y) * u.y));
     return { at: { x: r3(trunk.start.x + u.x * t), y: r3(trunk.start.y + u.y * t) }, z: trunk.start.z + ((trunk.end.z - trunk.start.z) * t) / L };
   };
-  const off = (q: Vec2, at: Vec2) => Math.hypot(q.x - at.x, q.y - at.y);
   const clear = 2 * minStraight;
   const out: Attempt[] = [];
   const levelWays = (points: readonly PlanPoint[], zT: number, riseAt: readonly Vec2[]): Attempt[] => {
@@ -625,6 +632,9 @@ export function planConnectInto(model: ModelState, request: ConnectInto): Connec
 export function executeConnectIntoCommand(model: ModelState, command: ConnectIntoCommand, exec: Execute = executor()): ExecuteResult {
   if (!peerReads(ROUTING_CONNECT_INTO_FEATURE)) {
     refuse("unsupported_geometry", "Connect into can't run on this model yet: the model server it is open on is an older version. Route each connection by hand, or try again once the server is updated");
+  }
+  if (command.points !== undefined && !peerReads(ROUTING_CONNECT_INTO_POINTS_FEATURE)) {
+    refuse("unsupported_geometry", "The model server needs an update to follow drawn connection points");
   }
   const { plan, chain } = planWith(model, command, exec);
   const refusals = plan.sources.filter(isConnectIntoRefusal);
