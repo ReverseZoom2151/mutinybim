@@ -102,7 +102,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`documents.previewScheduleRebase`](#documentspreviewschedulerebase): Review a new implementation anchor without changing the model or the approved schedule.
 - [`documents.reviewStyledGantt`](#documentsreviewstyledgantt): Read weekly or monthly planned bands from retained workbook cells, using the explicit layout and RGB legend.
 - [`documents.addQuestion`](#documentsaddquestion): Record an RFI, assumption, or field-verify question anchored to model elements or a plan point.
-- [`documents.recordConflicts`](#documentsrecordconflicts): Record document conflicts as questions with both sources.
+- [`documents.recordConflicts`](#documentsrecordconflicts): Record document conflicts as questions pinned to the affected elements.
 - [`documents.conflictTable`](#documentsconflicttable): Recorded document conflicts as a table.
 - [`documents.addSubmittal`](#documentsaddsubmittal): Record a vendor submittal package offered for model elements and requirement references.
 - [`documents.recordDivergence`](#documentsrecorddivergence): Record a divergence between an approved submittal product / cut sheet and the contract design basis.
@@ -3376,7 +3376,7 @@ export default defineScript({
 
 ## documents.recordConflicts
 
-Record document conflicts as questions with both sources.
+Record document conflicts as questions pinned to the affected elements. Keep both statements and the provisional choice. Reuse an id only for an identical conflict. Include question and the affected kinds in reads.
 
 ```ts
 recordConflicts(ctx: ScriptContext, conflicts: readonly ConflictSpec[]): { readonly recorded: readonly { readonly questionId: string; readonly number: string; readonly about: string }[]; readonly alreadyRecorded: readonly string[] }

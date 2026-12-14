@@ -2612,16 +2612,34 @@ export const documents = {
    */
   recordConflicts(ctx: ScriptContext, conflicts: readonly ConflictSpec[]): { readonly recorded: readonly { readonly questionId: string; readonly number: string; readonly about: string }[]; readonly alreadyRecorded: readonly string[] } {
     if (conflicts.length > 200) throw new ScriptRunError(`documents.recordConflicts takes up to 200 conflicts at a time; ${conflicts.length} were given.`);
-    const existing = onWorking(ctx, "documents.recordConflicts", (m) => new Set(conflicts.flatMap((c) => (c.id !== undefined && m.elements[c.id] !== undefined ? [c.id] : []))));
+    const existing = new Set<string>();
+    const seen = new Set<string>();
+    const elements = onWorking(ctx, "documents.recordConflicts", (m) => m.elements);
     const questions: Record<string, unknown>[] = [];
     const fresh: { questionId: string; about: string }[] = [];
     for (const c of conflicts) {
-      if (c.id !== undefined && existing.has(c.id)) continue;
+      if (c.id !== undefined) {
+        if (seen.has(c.id)) throw new ScriptRunError("Repeated conflict id in this batch: " + c.id);
+        seen.add(c.id);
+      }
       if (c.elementIds.length === 0) throw new ScriptRunError(`Name the elements the conflict "${c.about}" affects (elementIds); a conflict pinned to nothing can't be found from the model.`);
       let text: string, externalRefs: { provider: string; ref: string }[];
       try { text = conflictQuestionText(c); externalRefs = conflictRefs(c); }
       catch (error) { throw new ScriptRunError(error instanceof Error ? error.message : String(error)); }
       const questionId = c.id ?? ctx.id("q");
+      const prior = elements[questionId];
+      if (prior) {
+        const row = prior.kind === "question" && !("deleted" in prior && prior.deleted) ? conflictOf(prior) : null;
+        if (!row || row.about !== c.about.trim() || row.askOf !== c.askOf.trim() ||
+          (c.number !== undefined && row.number !== c.number.trim()) || row.follows !== (c.follows ?? null) ||
+          row.a.source !== c.a.source.trim() || row.a.says !== c.a.says.trim() ||
+          row.b.source !== c.b.source.trim() || row.b.says !== c.b.says.trim() ||
+          row.elementIds.length !== c.elementIds.length || row.elementIds.some((id, i) => id !== c.elementIds[i])) {
+          throw new ScriptRunError("Id " + questionId + " is already in use for a different record. Review it or use a new conflict id.");
+        }
+        existing.add(questionId);
+        continue;
+      }
       questions.push({ questionId, type: "question", ...(c.number ? { number: c.number } : {}), text, askOf: c.askOf, anchor: { elementIds: [...c.elementIds] }, externalRefs });
       fresh.push({ questionId, about: c.about.trim() });
     }

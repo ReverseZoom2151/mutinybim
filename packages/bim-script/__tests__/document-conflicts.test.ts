@@ -106,6 +106,25 @@ describe("documents.recordConflicts and documents.conflictTable (idea #246)", ()
     expect(again.report?.find((r) => r.label === "again")?.value).toMatchObject({ alreadyRecorded: ["conflict-door-104"], recorded: [{ questionId: "conflict-door-105", number: "RFI-7" }] });
   });
 
+  it("rejects reused ids for changed evidence, other elements and duplicates in one batch", async () => {
+    const model = await seeded();
+    const conflict = DOOR_WIDTHS[0]!;
+    const first = await preview(model, (ctx) => { documents.recordConflicts(ctx, [conflict]); });
+    if (first.kind !== "edits") throw new Error("Expected an edit");
+    const saved = first.batches.reduce((m, b) => commit(m, b), model);
+    for (const changed of [{ id: "door-104" }, { follows: "b" as const }, { elementIds: ["door-105"] }, { b: { ...conflict.b, says: "revised width" } }]) {
+      await expect(preview(saved, (ctx) => { documents.recordConflicts(ctx, [{ ...conflict, ...changed }]); })).rejects.toThrow(/different record/);
+    }
+    await expect(preview(model, (ctx) => { documents.recordConflicts(ctx, [conflict, conflict]); })).rejects.toThrow(/Repeated conflict id/);
+    const partial = defineScript({
+      kind: "layout", reads: { kinds: ["question"] }, parameters: {},
+      run(ctx) { ctx.report("Partial", documents.conflictTable(ctx).text); },
+    });
+    const read = await runScript(partial, { slice: sliceModel(saved, partial.manifest.reads, [], FEATURES), values: {}, scriptHash: "sample" });
+    if (read.kind !== "edits") throw new Error("Expected a report");
+    expect(read.report?.[0]?.value).toContain("door-104 (not in this read)");
+  });
+
   it("refuses a conflict pinned to nothing or with a side left empty", async () => {
     const model = await seeded();
     await expect(preview(model, (ctx) => { documents.recordConflicts(ctx, [{ ...DOOR_WIDTHS[0]!, id: "c-x", elementIds: [] }]); }))

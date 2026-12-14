@@ -48,7 +48,7 @@ export interface ConflictRow {
   readonly askOf: string;
   readonly status: string;
   readonly elementIds: readonly string[];
-  /** The elements in words (mark, number or name; the id when it has none; "(deleted)" when it is gone). */
+  /** The elements in words (mark, number or name; the id when it has none; an explicit unavailable label when the read omits it). */
   readonly elements: readonly string[];
 }
 
@@ -79,6 +79,7 @@ function checkText(what: string, value: string, max: number): string {
 
 /** The externalRefs that carry one conflict's two sources. */
 export function conflictRefs(spec: ConflictSpec): { readonly provider: string; readonly ref: string }[] {
+  if (spec.follows !== undefined && spec.follows !== "a" && spec.follows !== "b") throw new Error("Choose source a or b, or leave follows unset.");
   return [
     { provider: CONFLICT_REF.about, ref: checkText("what the sources disagree about", spec.about, REF_MAX) },
     { provider: CONFLICT_REF.a, ref: checkText("source A", spec.a.source, REF_MAX) },
@@ -119,13 +120,14 @@ export function conflictOf(q: Question): Omit<ConflictRow, "elements"> | null {
 }
 
 function words(el: BimElement | undefined, id: string): string {
-  if (!el) return `${id} (deleted)`;
+  if (!el) return `${id} (not in this read)`;
+  if ("deleted" in el && el.deleted) return `${id} (deleted)`;
   const r = el as unknown as { readonly mark?: unknown; readonly number?: unknown; readonly name?: unknown };
   for (const v of [r.mark, r.number, r.name]) if (typeof v === "string" && v.trim() !== "") return v.trim();
   return id;
 }
 
-const NATURAL = new Intl.Collator(undefined, { numeric: true });
+const NATURAL = new Intl.Collator("en", { numeric: true });
 const cell = (s: string) => s.replace(/\|/g, "/").replace(/\s+/g, " ").trim();
 
 /** Every conflict question in the model, as rows and as a plain-text table. */

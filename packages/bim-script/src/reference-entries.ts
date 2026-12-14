@@ -2617,7 +2617,7 @@ export default defineScript({
   },
   {
     name: "documents.recordConflicts",
-    summary: "Record document conflicts as questions with both sources.",
+    summary: "Record document conflicts as questions pinned to the affected elements. Keep both statements and the provisional choice. Reuse an id only for an identical conflict. Include question and the affected kinds in reads.",
     signature: "recordConflicts(ctx: ScriptContext, conflicts: readonly ConflictSpec[]): { readonly recorded: readonly { readonly questionId: string; readonly number: string; readonly about: string }[]; readonly alreadyRecorded: readonly string[] }",
     example: layout(`${WALLS}\n    ctx.note({ publicNote: "Log where the door plan and the hardware schedule disagree" });\n    const d104 = building.door(ctx, { wall: walls.element(1), along: units.ft(5), width: units.in(36), height: units.in(84), mark: "104" });\n    // One question per conflict, pinned to the doors. Both sources stay on it (externalRefs conflict.a / conflict.a.says /\n    // conflict.b / conflict.b.says / conflict.about / conflict.follows). Answer it like any question.\n    const res = documents.recordConflicts(ctx, [{\n      id: "conflict-door-104", about: "Door 104 width", askOf: "Architect", elementIds: [d104], follows: "a",\n      a: { source: "A-101 door plan", says: "3'-0\\" wide" }, b: { source: "Hardware schedule rev 2", says: "3'-6\\" wide" },\n    }]);\n    ctx.report("Recorded", res);\n    ctx.report("RFI list", documents.conflictTable(ctx).text);`, '{ levels: true, kinds: ["wall", "opening", "question"] }'),
     topics: ["conflict", "document conflict", "discrepancy", "rfi", "rfi log", "question", "drawing vs schedule", "coordination"],

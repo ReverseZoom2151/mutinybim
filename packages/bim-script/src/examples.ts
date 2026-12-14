@@ -23,6 +23,9 @@ export interface KitExample {
 export const KIT_EXAMPLES_PATH = "packages/bim-script/examples";
 
 const ABOUT: readonly Omit<KitExample, "source">[] = [
+  { name: "document-conflicts", title: "Record a drawing discrepancy",
+    builds: "Pin the conflicting plan and schedule widths to a door and print both statements in the RFI table.",
+    topics: ["conflict", "discrepancy", "request for information", "question", "rfi", "door schedule"] },
   { name: "short-pipe-takeoff", title: "Short pipe takeoff", builds: "Continues a level branch into its main across a 30 mm gap with one takeoff and no short straight stub.",
     topics: ["pipe", "branch", "takeoff", "short gap", "open end"] },
   { name: "pipe-plan-offset", title: "Pipe plan offset",
