@@ -10,8 +10,8 @@ Every example and test uses made-up openings. The output is design intent only, 
 
 - It needs the Openings add-on (`requires: openings ^0.8.0`). It reads the Openings door field
   `openings.hardware_set` and the hardware-set record, and never edits either.
-- It is built only through the add-on contract: one catalog record type, three lint rules and three reads.
-  `door_detailer.showcase_commands` seeds DD-001. `door_detailer.counterexamples` takes `{ elementId }` and reports each broken property with its full step summary and set id. See `examples/opt-in/door-detailer-counterexamples.ts` in bim-script. The opt-in Showcase uses nine synthetic doors. Use `door_detailer.verdict_source` to see how each result was computed.
+- It is built only through the add-on contract: one catalog record type, three lint rules and four reads.
+  `door_detailer.showcase_commands` seeds DD-001. `door_detailer.counterexamples` takes `{ elementId }` and reports each broken property with its full step summary and set id. See `examples/opt-in/door-detailer-counterexamples.ts` in bim-script. The opt-in Showcase uses nine synthetic doors.  Use `door_detailer.verdict_source` to see how each result was computed and `door_detailer.finding_replay` to step through a finding.
 
 | Opening | Detailer rules | Showcase findings and clean controls |
 | --- | --- | --- |
@@ -21,6 +21,12 @@ Every example and test uses made-up openings. The output is design intent only, 
 | CLS-1 | `egress_model`, `model_not_checked` | DD-4 fails `LockdownBlocksElectricalEntry`, DD-5 is clean. |
 | MAG-1 | `egress_model`, `model_not_checked` | DD-6 fails `FireRelease`, DD-7 is clean. |
 | DLY-1 | `egress_model`, `model_not_checked` | DD-8 exceeds the approved interval. DD-9 meets it. |
+
+## Replay a model finding
+
+Open DD-305 in a Showcase with Openings and Door detailer pinned. In Coordination, open Clashes & Checklist and choose Checks. If the host has no Coordination service, use Check local replays to run default checks without linked models or saved acceptances. Choose Replay on the DD-3 model finding. Next shows the open leaf and the contact state. Orbit the native jambs, head, leaf and glazing in the isolated 3D viewport. The checker supplies a boolean opening state. A quarter turn represents open, without certifying a measured angle. Other operations show the verified states only. It makes no edits. A changed model dismisses the replay.
+
+The opt-in script read `door_detailer.finding_replay` takes `{ elementId, rule?, subject? }`. The default rule is egress_model. Use the complete rule id and finding subject to reject stale findings. The read checks the shortest witness against the complete graph generated on demand for the current model constants. Only the configurations covered by the graph tests have independent TLC evidence. See bim-script/examples/opt-in/door-detailer-finding-replay.ts.
 
 ## Licence and provenance
 
@@ -78,6 +84,8 @@ as Openings and the drawing read it. A sliding, folding or double-acting leaf (`
 
 `checkDoor` returns the full verdict, including every broken property and its states step by step, for a later viewer
 that replays the counterexample on the leaf.
+`replayTrace` is that viewer's core: it walks a stored counterexample along a committed canonical graph, one labelled
+edge at a time, and refuses a step to any state that is not a successor, so a viewer can only show states TLC reached.
 
 ## Step 2: MOR-1, STA-1 and CLS-1
 

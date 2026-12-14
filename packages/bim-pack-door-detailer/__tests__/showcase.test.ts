@@ -6,7 +6,8 @@
  */
 import { runPackLint } from "@permitzip/bim-pack";
 import { modelSetupOf } from "@permitzip/bim-kernel";
-import { PackSet } from "@permitzip/bim-kernel/packs";
+import { FINDING_REPLAY } from "../src/finding-replay";
+import { PackSet, WHOLE_MODEL_READ_SCOPE, withPackSet } from "@permitzip/bim-kernel/packs";
 import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
 import { addOnPack as OPENINGS } from "bim-pack-openings";
 import { DETAILER_SHOWCASE_DOORS, PACK_ID, PACK_VERSION, RULE_IDS, addOnPack } from "../src";
@@ -40,6 +41,18 @@ describe("the Door detailer Showcase doors", () => {
       expect(findings.filter((f) => f.elementIds.includes(id))).toEqual([]);
     }
     expect(findings.filter((f) => f.elementIds.includes("dd-door-6"))).toHaveLength(1);
+  });
+
+  it("refuses stale findings, clean controls, frame injection and incomplete slices", () => {
+    const replay = (request: unknown) => withPackSet(PackSet.create([OPENINGS, addOnPack]), () =>
+      FINDING_REPLAY.run(model, request, WHOLE_MODEL_READ_SCOPE));
+    const elementId = "dd-door-3";
+    const current = findings.find((f) => f.rule === RULE_IDS.egressModel && f.elementIds.includes(elementId))!;
+    expect(replay({ elementId, rule: current.rule, subject: current.subject })).toMatchObject({ mark: "DD-3", property: "NoFalseForcedDoorAlarm" });
+    expect(replay({ elementId, subject: "previous" })).toHaveProperty("refused");
+    expect(replay({ elementId: "dd-door-2" })).toHaveProperty("refused");
+    expect(replay({ elementId, frames: [] })).toHaveProperty("refused");
+    expect(FINDING_REPLAY.run(model, { elementId })).toHaveProperty("refused");
   });
 
   it("the standard Showcase, without the add-on, has none of the doors", () => {

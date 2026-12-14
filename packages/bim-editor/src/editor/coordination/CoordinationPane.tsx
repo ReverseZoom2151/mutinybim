@@ -21,6 +21,7 @@ import { Textarea } from '../../ui/textarea'
 import { ToggleGroup, ToggleGroupItem } from '../../ui/toggle-group'
 import { QuestionsList, type QuestionsListProps } from '../questions/QuestionsList'
 import { SubmittalsPanel, type SubmittalsPanelProps } from '../submittals/SubmittalsPanel'
+import { FindingReplay, LocalReplays } from "./FindingReplay"
 import { groupFindings, type ElementCluster } from './group-findings'
 import { useWindowedRows, windowSlice } from '../use-windowed-rows'
 import { useEditorHost } from '@permitzip/bim-editor/host'
@@ -78,7 +79,7 @@ function scopeText(c: LintConfig, linkedCount: number): string {
   return `${c.tolerance_in} in. tolerance, ${linked}`
 }
 
-function FindingRow({ finding, onSelect, acceptBlocked, onAccept }: { finding: Finding; onSelect: (ids: readonly string[]) => void; acceptBlocked: string | null; onAccept: (reason: string) => Promise<void> }) {
+function FindingRow({ model, finding, onSelect, acceptBlocked, onAccept }: { model: ModelState | null; finding: Finding; onSelect: (ids: readonly string[]) => void; acceptBlocked: string | null; onAccept: (reason: string) => Promise<void> }) {
   const [accepting, setAccepting] = useState(false)
   const [reason, setReason] = useState('')
   const [saving, setSaving] = useState(false)
@@ -91,6 +92,7 @@ function FindingRow({ finding, onSelect, acceptBlocked, onAccept }: { finding: F
           <span className="truncate text-xs text-muted-foreground">{finding.at.level || 'No level'}</span>
         </span>
         <ItemActions className="ml-auto">
+          {model && finding.subject && <FindingReplay key={model.modelId + '/' + model.revision + '/' + finding.id} model={model} finding={finding} />}
           <Button size="sm" variant="outline" data-testid="coordination-select" onClick={() => onSelect(finding.elementIds)} disabled={finding.elementIds.length === 0} title={finding.elementIds.length === 0 ? 'It names only linked-model elements, which you can’t select' : 'Select what it names'}>
             Select
           </Button>
@@ -146,12 +148,12 @@ function FindingRow({ finding, onSelect, acceptBlocked, onAccept }: { finding: F
 }
 
 /** Findings about one element under one rule: a header with the count and Select all, the findings under it (folded when there are several). */
-function ClusterBlock({ cluster, onSelect, acceptBlocked, onAccept }: { cluster: ElementCluster; onSelect: (ids: readonly string[]) => void; acceptBlocked: string | null; onAccept: (finding: Finding, reason: string) => Promise<void> }) {
+function ClusterBlock({ model, cluster, onSelect, acceptBlocked, onAccept }: { model: ModelState | null; cluster: ElementCluster; onSelect: (ids: readonly string[]) => void; acceptBlocked: string | null; onAccept: (finding: Finding, reason: string) => Promise<void> }) {
   const [open, setOpen] = useState(cluster.findings.length <= 2)
   const rows = (
     <ItemGroup className="gap-2">
       {cluster.findings.map((f) => (
-        <FindingRow key={f.id} finding={f} onSelect={onSelect} acceptBlocked={acceptBlocked} onAccept={(reason) => onAccept(f, reason)} />
+        <FindingRow model={model} key={f.id} finding={f} onSelect={onSelect} acceptBlocked={acceptBlocked} onAccept={(reason) => onAccept(f, reason)} />
       ))}
     </ItemGroup>
   )
@@ -273,7 +275,8 @@ function UnmatchedRow({ acceptance, blocked, onRetract }: { acceptance: Acceptan
 const FINDING_ROW_PX = 96
 
 export function CoordinationPane({ projectId, modelId, model, acceptBlocked, onSelect, onClose, questions, submittals, title = 'Coordination', needs, submit, onToggleStrictProvenance }: Props) {
-  const { state, config, setConfig, accept, retract, saveSettings, retry } = useCoordinationFrom(useEditorHost().data.coordination, projectId, modelId, model)
+  const coordination = useEditorHost().data.coordination
+  const { state, config, setConfig, accept, retract, saveSettings, retry } = useCoordinationFrom(coordination, projectId, modelId, model)
   const [view, setView] = useState<PaneView>('needs')
   const [rulesExpanded, setRulesExpanded] = useState(false)
   const [storybookExpanded, setStorybookExpanded] = useState(false)
@@ -462,6 +465,7 @@ export function CoordinationPane({ projectId, modelId, model, acceptBlocked, onS
             <Spinner /> {state.message}
           </div>
         )}
+        {showChecks && !coordination && model && <LocalReplays key={model.modelId + '/' + model.revision} model={model} />}
         {showChecks && state.status === 'error' && (
           <Alert variant="destructive" data-testid="coordination-error">
             <TriangleAlert />
@@ -508,7 +512,7 @@ export function CoordinationPane({ projectId, modelId, model, acceptBlocked, onS
                           </Badge>
                         </h3>
                       ) : (
-                        <ClusterBlock cluster={item.c} onSelect={onSelect} acceptBlocked={acceptBlocked} onAccept={accept} />
+                        <ClusterBlock model={model} cluster={item.c} onSelect={onSelect} acceptBlocked={acceptBlocked} onAccept={accept} />
                       )}
                     </div>
                   ))}
@@ -525,7 +529,7 @@ export function CoordinationPane({ projectId, modelId, model, acceptBlocked, onS
                     </Badge>
                   </h3>
                   {g.clusters.map((c) => (
-                    <ClusterBlock key={c.key} cluster={c} onSelect={onSelect} acceptBlocked={acceptBlocked} onAccept={accept} />
+                    <ClusterBlock model={model} key={c.key} cluster={c} onSelect={onSelect} acceptBlocked={acceptBlocked} onAccept={accept} />
                   ))}
                 </section>
               ))}

@@ -13,6 +13,20 @@ import { addOnPack as OPENINGS } from "bim-pack-openings";
 import { RULE_IDS, addOnPack } from "../src";
 
 describe("examples/opt-in/showcase-check.ts on a model that pins the Door detailer", () => {
+  it("reads a verified moving leaf and a fixed leaf on DD-305", async () => {
+    const { default: script } = (await import("../../bim-script/examples/opt-in/door-detailer-finding-replay")) as { default: ScriptDefinition };
+    const model = createShowcaseDemoModel("dd-replay", { optIn: [OPENINGS, addOnPack] });
+    expect(model.elements["dd-replay-sheet"]).toMatchObject({ number: "DD-305" });
+    const packs = PackSet.create([OPENINGS, addOnPack]);
+    const out = (await runScript(script, { slice: sliceModel(model, script.manifest.reads, [], SERVER_FEATURES), values: {}, scriptHash: "sha256:dd-replay", packs } as never)) as ScriptOutput;
+    expect(out.report?.[0]?.value).toMatchObject({ mark: "DD-3", right: true, width: 900, height: 2100, frames: [
+      { open: false, action: null }, { open: true, action: "InsideOpen", state: { forcedAlarm: true } },
+    ] });
+    expect(out.report?.[1]?.value).toMatchObject({ mark: "DD-1", frames: [
+      { open: false }, { open: false }, { open: false },
+    ] });
+  }, 120_000);
+
   it("reports both precomputed verdicts and a runtime control on DD-378", async () => {
     const { default: script } = (await import("../../bim-script/examples/opt-in/door-detailer-verdict-source")) as { default: ScriptDefinition };
     const model = createShowcaseDemoModel("dd-sources", { optIn: [OPENINGS, addOnPack] });

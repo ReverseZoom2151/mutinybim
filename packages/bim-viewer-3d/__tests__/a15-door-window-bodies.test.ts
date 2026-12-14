@@ -21,6 +21,7 @@ import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { planGapsOf, type ModelState, type Wall } from "@permitzip/bim-kernel";
 import { twoLevels, type Log } from "../../bim-kernel/__tests__/a13a-fixtures";
 import { elementSolid } from "../../bim-kernel/src/drawing/solids";
+import { hingedBody } from "../src/hinged-preview";
 import { MM } from "../src/coords";
 import { changedElements, elementSolids, type Solid } from "../src/native-geometry";
 
@@ -61,6 +62,29 @@ function wallWith(openingType: "door" | "window", extra: Record<string, unknown>
 }
 
 describe("a15-door-window-bodies", () => {
+  it.each([[true, false], [true, true], [false, true], [false, false]] as const)("isolates the native leaf, right %s, outward %s", (right, outward) => {
+    const model = wallWith("door", { side: outward ? -1 : 1, values: {
+      "architecture.door_operation": right ? "SINGLE_SWING_RIGHT" : "SINGLE_SWING_LEFT",
+      "architecture.glazed_leaf": true,
+    } }).head;
+    const before = JSON.stringify(model);
+    const pose = hingedBody(model, "o", right, outward)!;
+    expect(pose.solids.filter(s => !s.moving)).toHaveLength(3);
+    expect(pose.solids.filter(s => s.moving)).toHaveLength(5);
+    expect(pose.solids.find(s => s.glass)?.moving).toBe(true);
+    expect(pose.width).toBe(800);
+    expect(Math.sin(pose.angle) * (right ? -800 : 800)).toBeCloseTo(outward ? -800 : 800);
+    expect(hingedBody(model, "o", right, !outward)).toBeNull();
+    expect(JSON.stringify(model)).toBe(before);
+  });
+
+  it("does not substitute a single moving leaf for a pair, window or missing object", () => {
+    const pair = wallWith("door", { values: { "architecture.door_operation": "DOUBLE_DOOR_SINGLE_SWING" } }).head;
+    expect(hingedBody(pair, "o", true, false)).toBeNull();
+    expect(hingedBody(wallWith("window").head, "o", true, false)).toBeNull();
+    expect(hingedBody(pair, "gone", true, false)).toBeNull();
+  });
+
   it("a door draws a frame and a closed leaf that fill the hole the wall leaves", () => {
     const solids = solidsOf(wallWith("door"), "o");
     expect(solids.map((s) => s.group).sort()).toEqual(["filler"]);

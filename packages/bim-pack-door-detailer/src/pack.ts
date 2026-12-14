@@ -5,6 +5,7 @@
  * equal to TLC's for every committed config (formal/README.md).
  */
 import { CATALOG_ENTRY_POINT, LINT_RULE_POINT, PACK_READ_POINT, contribute, definePack, type ErasedContribution, type Pack, type RuleDef } from "@permitzip/bim-pack/runtime";
+import { FINDING_REPLAY } from "./finding-replay";
 import { DETAILING_ROW } from "./detailing";
 import { OPENINGS_PACK_ID, OPENINGS_RANGE, PACK_ID, PACK_VERSION } from "./ids";
 import { DOOR_DETAILER_READS } from "./reads";
@@ -17,7 +18,7 @@ export const DOOR_DETAILER_RULES: readonly RuleDef[] = [...EGRESS_MODEL_RULES, .
 export const DOOR_DETAILER_CONTRIBUTIONS: readonly ErasedContribution[] = [
   contribute(CATALOG_ENTRY_POINT, [DETAILING_ROW]),
   contribute(LINT_RULE_POINT, [...DOOR_DETAILER_RULES]),
-  contribute(PACK_READ_POINT, DOOR_DETAILER_READS),
+  contribute(PACK_READ_POINT, [...DOOR_DETAILER_READS, FINDING_REPLAY]),
 ];
 
 export const DOOR_DETAILER_PACK: Pack = definePack(

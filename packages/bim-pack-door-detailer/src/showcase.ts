@@ -118,5 +118,15 @@ export function doorDetailerShowcaseCommands(options: DetailerShowcaseOptions): 
       { runs: [{ text: "The checker precomputes all 16 switch combinations at these timers. Custom timers use the runtime explorer. These checks describe synthetic design intent only." }] },
     ] },
   );
+  const sheetId = p + "-replay-sheet";
+  commands.push(
+    { type: "create_sheet", sheetId, number: p === "dd" ? "DD-305" : "DD-305-" + p, name: "DOOR DETAILER / REPLAY", discipline: "architecture", group: "Openings (add-on)", sortOrder: 903 },
+    { type: "create_text_note", itemId: p + "-replay-note", ownerId: sheetId, at: { x: 35, y: 35 }, width: 540, textSize: 4, paragraphs: [
+      { runs: [{ text: "REPLAY A FINDING", bold: true }] },
+      { runs: [{ text: "In Coordination, open Clashes & Checklist and choose Checks. On local hosts, click Check local replays. Choose Replay on the " + mark(3) + " model finding. Step from the closed leaf to the inside exit and compare the contacts." }] },
+      { runs: [{ text: "Compare with " + mark(1) + ". Its two actions change the controller state while the leaf stays closed." }] },
+      { runs: [{ text: "Orbit the native single leaf. Open is shown at 90 degrees. No model edits are made. These synthetic checks describe design intent only." }] },
+    ] },
+  );
   return commands;
 }
