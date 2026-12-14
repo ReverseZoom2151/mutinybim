@@ -102,7 +102,6 @@ describe("examples: every showcase script runs through the core tools", () => {
       { label: "Missing inputs", value: [{ input: "pad height", blocks: 6, of: 6 }, { input: "breaker rating", blocks: 2, of: 6 }] },
       { label: "Ranked options", value: "Not ranked: every option is waiting on the same input." },
     ]);
-    expect(result.label).toBe("Ask for pad height (6 of 6 options)");
   }, 120_000);
 
   it("inverse trig part formulas resolve both atan2 quadrants and known values on the model", async () => {

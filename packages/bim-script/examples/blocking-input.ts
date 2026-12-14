@@ -27,6 +27,5 @@ export default defineScript({
     // Rank only when no single input holds back every option; otherwise the order means nothing yet.
     const ranked = count.top?.blocksAll ? [] : OPTIONS.filter((o) => !results.find((r) => r.id === o.id)?.missing.length).map((o) => o.id);
     ctx.report("Ranked options", ranked.length > 0 ? ranked : "Not ranked: every option is waiting on the same input.");
-    ctx.label(count.top ? `Ask for ${count.top.input} (${count.top.blocks} of ${count.results} options)` : "Every option has what it needs");
   },
 });
