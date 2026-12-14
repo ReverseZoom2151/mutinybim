@@ -79,6 +79,28 @@ function beamCases(): Fixture[] {
   return cases;
 }
 
+async function inlineCases(): Promise<Fixture[]> {
+  const name = "fuel-gas-hybrid-pressure";
+  const script = await readFile(path.join(REPO, "packages/bim-script/examples", name + ".ts"), "utf8");
+  const { model } = await runExample(script, { repoRoot: REPO, modelId: name });
+  const out = exportIfc({ model, project: PROJECT, timeStamp: TIME });
+  const ids = new Map<string, string>();
+  for (const part of Object.values(model.elements)) {
+    if (part.kind !== "run_fitting" || part.fittingType !== "accessory" || !part.host || !part.family) continue;
+    if (ids.has(part.family)) throw new Error("Ambiguous accessory " + part.family);
+    ids.set(part.family, part.id);
+    ids.set(part.family === "pipe.gas.drip_leg" ? "drip-host" : "shared-host", part.host.segmentId);
+  }
+  const selectors = Array.from(ids, ([label, id]) => ({ label, globalId: out.report.globalIds[id] }));
+  // Keep the entire port graph and the neighbouring shut-off. Change only the regulator's identity.
+  const vendor = out.text.replaceAll("'Gas pressure regulator'", "'Vendor inline item'")
+    .replaceAll("'pipe.gas.regulator'", "'vendor.unknown'");
+  return [
+    { name: "known", text: out.text, selectors, disciplines: ["plumbing"] },
+    { name: "vendor", text: vendor, selectors, disciplines: ["plumbing"] },
+  ];
+}
+
 function classCases(): Fixture[] {
   const base = hostModel();
   const elements: Record<string, BimElement> = { ...base.elements };
@@ -188,15 +210,18 @@ async function capture(fixture: Fixture, destination: string) {
 async function main() {
   const dest = process.argv[2];
   const mode = process.argv[3];
-  if (!dest || process.argv.length > 4 || (mode !== undefined && !["--beams", "--pressure", "--classes"].includes(mode))) {
-    throw new Error("Usage: node --import tsx tools/ifc-fidelity-witness/run.ts <new-output-folder> [--beams|--pressure|--classes]");
+  const generators = new Map<string, () => readonly Fixture[] | Promise<readonly Fixture[]>>([
+    ["--beams", beamCases], ["--pressure", pressureCases], ["--classes", classCases], ["--inline", inlineCases],
+  ]);
+  const generate = mode === undefined ? fixtures : generators.get(mode);
+  if (!dest || process.argv.length > 4 || !generate) {
+    throw new Error("Usage: node --import tsx tools/ifc-fidelity-witness/run.ts <new-output-folder> [--beams|--pressure|--classes|--inline]");
   }
   // Refuse existing directories and files so the earlier proof cannot be overwritten.
   await mkdir(dest);
   installFirstPartyAddOns();
   const cases = [];
-  const inputs = mode === "--classes" ? classCases() : mode === "--pressure" ? pressureCases()
-    : mode === "--beams" ? beamCases() : await fixtures();
+  const inputs = await generate();
   for (const fixture of inputs) cases.push(await capture(fixture, dest));
   const schema = mode ? `mutiny.ifc-${mode.slice(2)}/1` : "mutiny.ifc-fidelity-witness/1";
   await writeFile(path.join(dest, "manifest.json"), canonicalJson({ schema, cases }) + "\n", { flag: "wx" });
