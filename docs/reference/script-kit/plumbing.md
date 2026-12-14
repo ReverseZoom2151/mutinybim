@@ -39,8 +39,8 @@ export default defineScript({
   reads: { levels: true, kinds: ["drawing_underlay", "part_type"] },
   parameters: {},
   run(ctx) {
-    const sheet = ctx.model.ofKind("drawing_underlay")[0];
-    if (!sheet) { ctx.report("Symbols", "Link the sheet first."); return; }
+    const sheet = documents.underlays(ctx).find(u => u.id === "a102" && u.page === 1);
+    if (!sheet) { ctx.report("Symbols", "Select the linked fixture page by id."); return; }
     const read = plumbing.readFixtureSymbols(ctx, sheet.id, { layers: ["A-FIXT"] });
     for (const s of read.symbols) if (s.kind === "sink") equipment.place(ctx, { level: read.levelId, type: `builtin:plumbing-sink-${s.bowls}@1`, at: s.at, rotationDeg: s.rotationDeg });
     ctx.report("Symbols", read);

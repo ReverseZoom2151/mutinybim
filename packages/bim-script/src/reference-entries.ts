@@ -2050,7 +2050,7 @@ export default defineScript({
   },
   {
     name: "documents.underlays",
-    summary: "Lists linked CAD, PDF, and image underlays with their 3D host plane, orientation, calibration, layers, and display settings. Where recorded, externalDrawingCount lists declarations in the primary CAD file. It does not mean the referenced files were opened.",
+    summary: "Lists linked CAD, PDF, and image underlays with their id, PDF page when recorded, 3D host plane, orientation, calibration, layers, and display settings. Where recorded, externalDrawingCount lists declarations in the primary CAD file. It does not mean the referenced files were opened.",
     signature: "underlays(ctx: ScriptContext): readonly UnderlaySummary[]",
     example: layout(`    const list = documents.underlays(ctx);\n    ctx.report("Linked underlays", list);`),
     topics: ["underlay", "cad", "dwg", "dxf", "vector pdf", "background", "layers", "reference plane", "section"],
@@ -2078,21 +2078,22 @@ export default defineScript({
   },
   {
     name: "documents.readPlan",
-    summary: "Read walls, doors and labels in a vector PDF or CAD crop. Check three grid controls before placement.",
-    signature: "readPlan(ctx: ScriptContext, id: string, frame: PlanFrame): RegisteredPlan",
+    summary: "Read walls, doors and labels in a vector PDF or CAD crop. Use the exact drawing id and read levels. Three or more source controls must agree with the saved level placement and calibration.",
+    signature: "readPlan(ctx: ScriptContext, id: string, frame: PlanFrame): LinkedPlanRead",
     example: layout(`    const level = building.level(ctx, { name: "Plan", elevation: units.mm(0) });
     ctx.note({ publicNote: "Link a synthetic plan for a grid check." });
-    const id = documents.linkCad(ctx, { name: "Window.dxf", format: "dxf", host: { kind: "level", level },
-      vectors: { unit: "mm", layers: [{ name: "Faces" }], segments: [
+    const id = documents.linkCad(ctx, { name: "Window.pdf", format: "pdf", paperScale: "1:50", page: 2, host: { kind: "level", level },
+      vectors: { layers: [{ name: "Faces" }], segments: [
         { x1: 0, y1: 95, x2: 300, y2: 95 }, { x1: 0, y1: 105, x2: 300, y2: 105 },
         { x1: 400, y1: 95, x2: 500, y2: 95 }, { x1: 400, y1: 105, x2: 500, y2: 105 },
       ] } });
+    const mmPerPoint = 50 * 25.4 / 72;
     const plan = documents.readPlan(ctx, id, {
       crop: { minX: 0, minY: 0, maxX: 310, maxY: 200 }, toleranceMm: 1,
       controls: [
         { sheet: { x: 0, y: 0 }, modelMm: { x: 0, y: 0 } },
-        { sheet: { x: 300, y: 0 }, modelMm: { x: 6000, y: 0 } },
-        { sheet: { x: 0, y: 200 }, modelMm: { x: 0, y: 4000 } },
+        { sheet: { x: 300, y: 0 }, modelMm: { x: 300 * mmPerPoint, y: 0 } },
+        { sheet: { x: 0, y: 200 }, modelMm: { x: 0, y: 200 * mmPerPoint } },
       ],
     });
     ctx.report("Review plan candidates", { id, plan });`, '{ levels: true, kinds: ["drawing_underlay"] }'),
@@ -2123,12 +2124,12 @@ export default defineScript({
     name: "plumbing.readFixtureSymbols",
     summary: "Read a calibrated fixture layer for sinks, lockers, water closets, lavatories, showers and floor drains in the fixture-symbols drawing convention. Check evidence and unresolved outlines before placing parts.",
     signature: "readFixtureSymbols(ctx: ScriptContext, drawingRef: string, spec?: ReadFixtureSymbolsSpec): FixtureSymbolRead",
-    example: layout(`    const sheet = ctx.model.ofKind("drawing_underlay")[0];\n    if (!sheet) { ctx.report("Symbols", "Link the sheet first."); return; }\n    const read = plumbing.readFixtureSymbols(ctx, sheet.id, { layers: ["A-FIXT"] });\n    for (const s of read.symbols) if (s.kind === "sink") equipment.place(ctx, { level: read.levelId, type: \`builtin:plumbing-sink-\${s.bowls}@1\`, at: s.at, rotationDeg: s.rotationDeg });\n    ctx.report("Symbols", read);`, '{ levels: true, kinds: ["drawing_underlay", "part_type"] }'),
+    example: layout(`    const sheet = documents.underlays(ctx).find(u => u.id === "a102" && u.page === 1);\n    if (!sheet) { ctx.report("Symbols", "Select the linked fixture page by id."); return; }\n    const read = plumbing.readFixtureSymbols(ctx, sheet.id, { layers: ["A-FIXT"] });\n    for (const s of read.symbols) if (s.kind === "sink") equipment.place(ctx, { level: read.levelId, type: \`builtin:plumbing-sink-\${s.bowls}@1\`, at: s.at, rotationDeg: s.rotationDeg });\n    ctx.report("Symbols", read);`, '{ levels: true, kinds: ["drawing_underlay", "part_type"] }'),
     topics: ["sink", "shower", "water closet", "lavatory", "floor drain", "lockers", "fixture symbols", "pdf", "plan read", "furniture", "import"],
   },
   {
     name: "documents.readDrawingSchedule",
-    summary: "Read a calibrated vector plan schedule by source column edges (left inclusive, right exclusive) and inclusive y range without the header. Use PDF points or CAD drawing units. Read one text per cell. Check notes for omitted incomplete or ambiguous rows before placing anything.",
+    summary: "Read a calibrated vector plan schedule by source column edges (left inclusive, right exclusive) and inclusive y range without the header. Use PDF points or CAD drawing units. For repeated filenames, select the page by its drawing id. Read one text per cell. Check notes for omitted incomplete or ambiguous rows before placing anything.",
     signature: "readDrawingSchedule(ctx: ScriptContext, drawingRef: string, spec: ReadDrawingScheduleSpec): DrawingScheduleRead",
     example: KIT_EXAMPLE_SOURCES["plumbing-plan-tags"]!,
     topics: ["fixture schedule", "linked drawing", "vector PDF", "CAD", "plumbing", "schedule rows"],
@@ -2137,7 +2138,7 @@ export default defineScript({
     name: "documents.readDrawingTags",
     summary: "Reads tags like WC-1 from a scaled plan linked on a level: mark, model position and layer of each, and a count per mark. Places nothing.",
     signature: "readDrawingTags(ctx: ScriptContext, drawingRef: string, spec: ReadDrawingTagsSpec): DrawingTagRead",
-    example: layout(`    const plan = ctx.model.ofKind("drawing_underlay")[0];\n    if (!plan) { ctx.report("Tags", "Link the plumbing plan first."); return; }\n    const read = documents.readDrawingTags(ctx, plan.id, { prefixes: ["WC", "LAV"] });\n    for (const tag of read.tags) equipment.place(ctx, { level: read.levelId, type: tag.prefix === "WC" ? "builtin:plumbing-wc-flush-tank@1" : "builtin:plumbing-lavatory@1", at: tag.at, mark: tag.mark });\n    ctx.report("Tags", read.counts);`, '{ levels: true, kinds: ["drawing_underlay", "part_type"] }'),
+    example: layout(`    const plan = documents.underlays(ctx).find(u => u.id === "p101" && u.page === 1);\n    if (!plan) { ctx.report("Tags", "Select the linked plan page by id."); return; }\n    const read = documents.readDrawingTags(ctx, plan.id, { prefixes: ["WC", "LAV"] });\n    for (const tag of read.tags) equipment.place(ctx, { level: read.levelId, type: tag.prefix === "WC" ? "builtin:plumbing-wc-flush-tank@1" : "builtin:plumbing-lavatory@1", at: tag.at, mark: tag.mark });\n    ctx.report("Tags", read.counts);`, '{ levels: true, kinds: ["drawing_underlay", "part_type"] }'),
     topics: ["pdf", "plan read", "tags", "marks", "fixture count", "import"],
   },
   {

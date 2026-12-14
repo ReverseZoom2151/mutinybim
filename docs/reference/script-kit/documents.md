@@ -78,7 +78,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`documents.renderSheet`](#documentsrendersheet): Queues a PNG image of one sheet (by id or sheet number) to be rasterized by the host and returned directly in bim_run_script's answer.
 - [`documents.renderView`](#documentsrenderview): Queues a PNG image of one view (by id or exact name) to be rasterized by the host and returned directly in bim_run_script's answer.
 - [`documents.exportModel`](#documentsexportmodel): Queues a 3D mesh, BIM, or AutoCAD CAD file export (`glb`, `obj`, `stl`, `ifc`, `dwg` binary AutoCAD R2000–R2018, `dxf`, or any add-on export target) for the whole model, a single level, specific elements/parts, a 2D view (`{ view }`), or a paper-space sheet (`{ sheet }`).
-- [`documents.underlays`](#documentsunderlays): Lists linked CAD, PDF, and image underlays with their 3D host plane, orientation, calibration, layers, and display settings.
+- [`documents.underlays`](#documentsunderlays): Lists linked CAD, PDF, and image underlays with their id, PDF page when recorded, 3D host plane, orientation, calibration, layers, and display settings.
 - [`documents.linkCad`](#documentslinkcad): Links scaled CAD (DWG/DXF) or vector PDF to a level, reference plane, section/elevation or explicit 3D plane.
 - [`documents.editUnderlay`](#documentseditunderlay): Updates a linked CAD or vector PDF underlay's 3D host plane, view-only binding, display order (`background`/`foreground`), color mode (`preserve`/`halftone`/`monochrome`), hidden layers, visibility, opacity, lock, offset, or rotation.
 - [`documents.checkUnderlayAlignment`](#documentscheckunderlayalignment): Verifies whether native 3D modeled elements (walls, columns, beams, slabs, equipment, duct/pipe runs) align with a linked CAD or vector PDF underlay in its 3D plane (floor plan, reference plane, or section/elevation).
@@ -2328,7 +2328,7 @@ export default defineScript({
 
 ## documents.underlays
 
-Lists linked CAD, PDF, and image underlays with their 3D host plane, orientation, calibration, layers, and display settings. Where recorded, externalDrawingCount lists declarations in the primary CAD file. It does not mean the referenced files were opened.
+Lists linked CAD, PDF, and image underlays with their id, PDF page when recorded, 3D host plane, orientation, calibration, layers, and display settings. Where recorded, externalDrawingCount lists declarations in the primary CAD file. It does not mean the referenced files were opened.
 
 ```ts
 underlays(ctx: ScriptContext): readonly UnderlaySummary[]
@@ -2457,10 +2457,10 @@ export default defineScript({
 
 ## documents.readPlan
 
-Read walls, doors and labels in a vector PDF or CAD crop. Check three grid controls before placement.
+Read walls, doors and labels in a vector PDF or CAD crop. Use the exact drawing id and read levels. Three or more source controls must agree with the saved level placement and calibration.
 
 ```ts
-readPlan(ctx: ScriptContext, id: string, frame: PlanFrame): RegisteredPlan
+readPlan(ctx: ScriptContext, id: string, frame: PlanFrame): LinkedPlanRead
 ```
 
 Topics: vector PDF, plan window, grid controls, swing doors, wall faces, linked sheet, read plan
@@ -2476,17 +2476,18 @@ export default defineScript({
   run(ctx) {
     const level = building.level(ctx, { name: "Plan", elevation: units.mm(0) });
     ctx.note({ publicNote: "Link a synthetic plan for a grid check." });
-    const id = documents.linkCad(ctx, { name: "Window.dxf", format: "dxf", host: { kind: "level", level },
-      vectors: { unit: "mm", layers: [{ name: "Faces" }], segments: [
+    const id = documents.linkCad(ctx, { name: "Window.pdf", format: "pdf", paperScale: "1:50", page: 2, host: { kind: "level", level },
+      vectors: { layers: [{ name: "Faces" }], segments: [
         { x1: 0, y1: 95, x2: 300, y2: 95 }, { x1: 0, y1: 105, x2: 300, y2: 105 },
         { x1: 400, y1: 95, x2: 500, y2: 95 }, { x1: 400, y1: 105, x2: 500, y2: 105 },
       ] } });
+    const mmPerPoint = 50 * 25.4 / 72;
     const plan = documents.readPlan(ctx, id, {
       crop: { minX: 0, minY: 0, maxX: 310, maxY: 200 }, toleranceMm: 1,
       controls: [
         { sheet: { x: 0, y: 0 }, modelMm: { x: 0, y: 0 } },
-        { sheet: { x: 300, y: 0 }, modelMm: { x: 6000, y: 0 } },
-        { sheet: { x: 0, y: 200 }, modelMm: { x: 0, y: 4000 } },
+        { sheet: { x: 300, y: 0 }, modelMm: { x: 300 * mmPerPoint, y: 0 } },
+        { sheet: { x: 0, y: 200 }, modelMm: { x: 0, y: 200 * mmPerPoint } },
       ],
     });
     ctx.report("Review plan candidates", { id, plan });
@@ -2590,7 +2591,7 @@ export default defineScript({
 
 ## documents.readDrawingSchedule
 
-Read a calibrated vector plan schedule by source column edges (left inclusive, right exclusive) and inclusive y range without the header. Use PDF points or CAD drawing units. Read one text per cell. Check notes for omitted incomplete or ambiguous rows before placing anything.
+Read a calibrated vector plan schedule by source column edges (left inclusive, right exclusive) and inclusive y range without the header. Use PDF points or CAD drawing units. For repeated filenames, select the page by its drawing id. Read one text per cell. Check notes for omitted incomplete or ambiguous rows before placing anything.
 
 ```ts
 readDrawingSchedule(ctx: ScriptContext, drawingRef: string, spec: ReadDrawingScheduleSpec): DrawingScheduleRead
@@ -2734,8 +2735,8 @@ export default defineScript({
   reads: { levels: true, kinds: ["drawing_underlay", "part_type"] },
   parameters: {},
   run(ctx) {
-    const plan = ctx.model.ofKind("drawing_underlay")[0];
-    if (!plan) { ctx.report("Tags", "Link the plumbing plan first."); return; }
+    const plan = documents.underlays(ctx).find(u => u.id === "p101" && u.page === 1);
+    if (!plan) { ctx.report("Tags", "Select the linked plan page by id."); return; }
     const read = documents.readDrawingTags(ctx, plan.id, { prefixes: ["WC", "LAV"] });
     for (const tag of read.tags) equipment.place(ctx, { level: read.levelId, type: tag.prefix === "WC" ? "builtin:plumbing-wc-flush-tank@1" : "builtin:plumbing-lavatory@1", at: tag.at, mark: tag.mark });
     ctx.report("Tags", read.counts);

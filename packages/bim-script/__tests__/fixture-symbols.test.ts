@@ -124,3 +124,64 @@ describe("plumbing.readFixtureSymbols", () => {
     await expect(read(SINK, { layers: ["P-FIXT"] })).rejects.toThrow(/has no layer "P-FIXT"/);
   });
 });
+
+it("keeps plan controls, symbols, tags and the finish join on their own PDF pages", async () => {
+  const script = defineScript({
+    kind: "layout",
+    reads: { levels: true, kinds: ["drawing_underlay", "room"] },
+    parameters: {},
+    run(ctx) {
+      const level = building.level(ctx, { id: "L1", name: "Level 1", elevation: units.mm(0) });
+      const host = { kind: "level", level } as const;
+      const name = "Combined.pdf";
+      const table = documents.linkCad(ctx, {
+        id: "finish", name, format: "pdf", host, page: 1, paperScale: "1:100",
+        vectors: { layers: [{ name: F }, { name: "A-WALL" }], segments: ROOM, texts: [
+          { x: 10, y: 30, text: "101", layer: F }, { x: 80, y: 30, text: "Tile", layer: F },
+        ] },
+      });
+      // A third attachment uses the plan id as its display name. IDs win over names.
+      documents.linkCad(ctx, { id: "other", name: "p101", format: "pdf", host, page: 3, paperScale: "1:100",
+        vectors: { layers: [{ name: "A-WALL" }], segments: ROOM } });
+      const plan = documents.linkCad(ctx, {
+        id: "p101", name, format: "pdf", host, page: 2, paperScale: "1:50",
+        rotationDeg: 90, modelAt: { x: units.mm(4000), y: units.mm(250) },
+        vectors: { layers: [{ name: F }], segments: SINK, texts: [
+          { x: 1600 / MM_PER_PT, y: 500 / MM_PER_PT, text: "SK-1", layer: F },
+        ] },
+      });
+      const frame = {
+        crop: { minX: 0, minY: 0, maxX: 200, maxY: 100 }, toleranceMm: 0.001,
+        controls: [[0, 0], [3000, 0], [0, 1500]].map(([x = 0, y = 0]) =>
+          ({ sheet: { x: x / MM_PER_PT, y: y / MM_PER_PT }, modelMm: { x: 4000 - y, y: 250 + x } })),
+      };
+      expect(documents.underlays(ctx).filter(u => u.name === name).map(u => [u.id, u.page])).toEqual([[table, 1], [plan, 2]]);
+      const tags = documents.readDrawingTags(ctx, plan, { prefixes: ["SK"] });
+      const symbols = plumbing.readFixtureSymbols(ctx, plan);
+      const window = documents.readPlan(ctx, plan, frame);
+      expect(window).toMatchObject({ underlayId: plan, page: 2, sourceUnit: "pdf-point", levelId: level });
+      expect(window.labels[0]?.at.x).toBeCloseTo(3500);
+      expect(window.labels[0]?.at.y).toBeCloseTo(1850);
+      expect(flat(symbols)[0]).toMatchObject({ kind: "sink", x: 3500, y: 1850 });
+      expect(tags.tags[0]?.at).toEqual(symbols.symbols[0]?.at);
+      expect(tags.tags[0]?.mark).toBe("SK-1");
+      const schedule = { edges: [0, 50, 150], minY: 0, maxY: 80, rowTolerance: 1 };
+      const page = documents.readDrawingSchedule(ctx, table, schedule);
+      expect(page.rows).toEqual([{ y: 30, cells: ["101", "Tile"] }]);
+      const room = building.room(ctx, { level, number: "101", name: "Kitchen",
+        outline: [[0, 0], [4000, 0], [4000, 3000], [0, 3000]].map(([x = 0, y = 0]) => ({ x: units.mm(x), y: units.mm(y) })) });
+      const joined = building.matchSchedule(ctx, { rows: page.rows.map(r => ({ room: r.cells[0] })), key: "room", to: "room", elementIds: [room] });
+      expect(joined.matched).toEqual([{ row: 1, mark: "101", elementIds: [room] }]);
+      expect(() => documents.readDrawingSchedule(ctx, name, schedule)).toThrow(/Several attachments/);
+      expect(() => documents.readDrawingTags(ctx, name, { prefixes: ["SK"] })).toThrow(/Several attachments/);
+      expect(() => plumbing.readFixtureSymbols(ctx, name)).toThrow(/Several attachments/);
+      expect(() => documents.editUnderlay(ctx, name, { opacityPct: 20 })).toThrow(/Several attachments/);
+      expect(() => documents.readPlan(ctx, name, frame)).toThrow(/underlay id/);
+      const wrongScale = frame.controls.map(({ sheet, modelMm }) => ({
+        sheet, modelMm: { x: 4000 + 2 * (modelMm.x - 4000), y: 250 + 2 * (modelMm.y - 250) },
+      }));
+      expect(() => documents.readPlan(ctx, plan, { ...frame, controls: wrongScale })).toThrow(/disagrees with the linked drawing/);
+    },
+  });
+  await runScript(script, { slice: sliceModel(emptyModel(), script.manifest.reads, [], [UNDERLAYS_CAD_3D_FEATURE]), values: {}, scriptHash: "sha256:page-scope" });
+});

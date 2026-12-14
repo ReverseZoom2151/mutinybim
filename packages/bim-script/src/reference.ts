@@ -2621,6 +2621,8 @@ export interface UnderlaySummary {
   readonly name: string;
   readonly format: "pdf" | "image" | "dxf" | "dwg";
   readonly sourceFileDigest?: string;
+  /** One-based source page when recorded on a PDF link. */
+  readonly page?: number;
   readonly hostKind: "level" | "reference_plane" | "view_plane" | "plane";
   readonly hostLabel: string;
   readonly orientation: "horizontal" | "vertical" | "oblique" | null;
@@ -2792,6 +2794,12 @@ export interface PlanFrame {
   readonly crop: { readonly minX: number; readonly minY: number; readonly maxX: number; readonly maxY: number };
   readonly controls: readonly { readonly sheet: PlanReadPoint; readonly modelMm: PlanReadPoint }[];
   readonly toleranceMm: number;
+}
+export interface LinkedPlanRead extends RegisteredPlan {
+  readonly underlayId: string;
+  readonly levelId: string;
+  readonly sourceUnit: string;
+  readonly page?: number;
 }
 export interface RegisteredPlan extends PlanRead {
   readonly mmPerPoint: number;

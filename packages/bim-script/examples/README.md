@@ -6,6 +6,7 @@ check and apply (`bim_run_script` → check → `bim_apply_output`).
 
 | Example | What it builds |
 | --- | --- |
+| [`plan-window.ts`](plan-window.ts) | Check three controls on a 1:50 PDF against the linked placement before reading walls. |
 | [`fixture-symbols.ts`](fixture-symbols.ts) | Read five fixture symbols, connect their waste ports and count lockers separately. |
 | [`finish-schedule-join.ts`](finish-schedule-join.ts) | Join a linked specification table to selected rooms and list unmatched rows. |
 | [`plumbing-plan-tags.ts`](plumbing-plan-tags.ts) | Read a linked fixture schedule and plan, place the tagged fixtures and compare their marks in a model schedule. |

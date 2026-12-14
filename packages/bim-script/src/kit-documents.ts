@@ -209,7 +209,7 @@ import { sliceAsModel } from "./slice";
 import { underlayControlReview, type UnderlayControlReview, type UnderlayControlReviewSpec } from "./underlay-controls";
 import { readDrawingSchedule, type ReadDrawingScheduleSpec, type DrawingScheduleRead } from "./underlay-schedule";
 export type { ReadDrawingScheduleSpec, DrawingScheduleRead } from "./underlay-schedule";
-import { readDrawingTags, type ReadDrawingTagsSpec, type DrawingTagRead } from "./underlay-reads";
+import { linkedDrawing, planUnderlay, readDrawingTags, type ReadDrawingTagsSpec, type DrawingTagRead } from "./underlay-reads";
 export type { DrawingTag, DrawingTagRead, ReadDrawingTagsSpec } from "./underlay-reads";
 
 /**
@@ -1690,6 +1690,13 @@ export interface LinkCadVectorInput {
   readonly unit?: CadUnit;
 }
 
+export interface LinkedPlanRead extends RegisteredPlan {
+  readonly underlayId: string;
+  readonly levelId: string;
+  readonly sourceUnit: string;
+  readonly page?: number;
+}
+
 export interface LinkCadUnderlaySpec {
   /** Optional explicit underlay element id (deterministic `ctx.id(...)` used when omitted). */
   readonly id?: string;
@@ -1750,6 +1757,8 @@ export interface UnderlaySummary {
   readonly format: DrawingUnderlay["source"]["format"];
   /** Original file SHA-256, if recorded at intake. */
   readonly sourceFileDigest?: string;
+  /** One-based source page when recorded on a PDF link. */
+  readonly page?: number;
   readonly hostKind: "level" | "reference_plane" | "view_plane" | "plane";
   readonly hostLabel: string;
   readonly orientation: "horizontal" | "vertical" | "oblique" | null;
@@ -4362,6 +4371,7 @@ export const documents = {
           id: u.id,
           name: u.source.name,
           format: u.source.format,
+          ...(u.source.format === "pdf" && u.source.page !== undefined ? { page: u.source.page } : {}),
           ...(u.source.sourceFileDigest !== undefined ? { sourceFileDigest: u.source.sourceFileDigest } : {}),
           hostKind: u.placement?.kind ?? "level",
           hostLabel: frame?.hostLabel ?? u.levelId,
@@ -4539,9 +4549,7 @@ export const documents = {
   /** Updates a linked CAD/PDF underlay's 3D host plane, layer visibility, display mode, color mode, opacity, lock, or offset. */
   editUnderlay(ctx: ScriptContext, underlayRef: string, patch: EditCadUnderlayPatch): void {
     const resolved = onWorking(ctx, "documents.editUnderlay", (model) => {
-      const target =
-        allUnderlays(model.elements).find((u) => u.id === underlayRef || u.source.name.toLowerCase() === underlayRef.trim().toLowerCase()) ??
-        null;
+      const target = linkedDrawing(model, underlayRef);
       if (!target) throw new ScriptRunError(`Underlay "${underlayRef}" was not found.`);
 
       let placement: UnderlayPlacement | undefined;
@@ -4621,9 +4629,7 @@ export const documents = {
     },
   ): UnderlayAlignmentReport {
     return onWorking(ctx, "documents.checkUnderlayAlignment", (model) => {
-      const target =
-        allUnderlays(model.elements).find((u) => u.id === underlayRef || u.source.name.toLowerCase() === underlayRef.trim().toLowerCase()) ??
-        null;
+      const target = linkedDrawing(model, underlayRef);
       if (!target) throw new ScriptRunError(`Underlay "${underlayRef}" was not found.`);
       const kernelOpts: UnderlayAlignmentOptions = {
         ...(opts?.elementIds ? { elementIds: opts.elementIds.map((id) => asElementId(id)) } : {}),
@@ -4664,11 +4670,20 @@ export const documents = {
     });
   },
   /** Read candidate walls, doors and labels from a checked window on a linked sheet. */
-  readPlan(ctx: ScriptContext, id: string, frame: PlanFrame): RegisteredPlan {
+  readPlan(ctx: ScriptContext, id: string, frame: PlanFrame): LinkedPlanRead {
     return onWorking(ctx, "documents.readPlan", (model) => {
-      const underlay = allUnderlays(model.elements).find(u => u.id === id);
-      if (!underlay?.vectors) throw new Error("Read drawing_underlay and choose a linked sheet with stored vectors.");
-      return readRegisteredPlan(underlay.vectors, frame, unitSystemOf(model));
+      if (model.elements[id]?.kind !== "drawing_underlay") throw new ScriptRunError("Choose a linked sheet by its underlay id.");
+      const link = planUnderlay(model, id, undefined, "documents.readPlan");
+      const plan = readRegisteredPlan(link.vectors, frame, unitSystemOf(model));
+      // A self-consistent set of grid points can still belong to another scale, page or placement.
+      for (const [index, control] of frame.controls.entries()) {
+        const p = link.project(control.sheet.x, control.sheet.y);
+        if (Math.hypot(p.x - control.modelMm.x, p.y - control.modelMm.y) > frame.toleranceMm) {
+          throw new ScriptRunError(`Grid control ${index + 1} disagrees with the linked drawing. Check the attachment, scale, origin and rotation.`);
+        }
+      }
+      const page = link.underlay.source.page;
+      return { ...plan, underlayId: id, levelId: link.levelId, sourceUnit: link.sourceUnit, ...(page !== undefined ? { page } : {}) };
     });
   },
   /** Compares the stored linework of two placed drawing underlays, without editing either. */

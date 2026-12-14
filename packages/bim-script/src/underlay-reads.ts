@@ -27,6 +27,8 @@ export interface PlanUnderlay {
   /** `"pdf-point"` for a vector PDF, the CAD drawing unit otherwise. */
   readonly sourceUnit: string;
   /** A source point (PDF points or CAD units) in model millimetres. */
+  readonly project: (x: number, y: number) => { readonly x: number; readonly y: number };
+  /** Report positions at a tenth of a millimetre. */
   readonly toModel: (x: number, y: number) => { readonly x: number; readonly y: number };
   /** Whether a source layer index is one of the layers asked for (every layer when none were). */
   readonly onLayer: (layerIndex: number) => boolean;
@@ -35,10 +37,20 @@ export interface PlanUnderlay {
   readonly length: (mm: number) => string;
 }
 
+/** IDs take priority, even if an earlier attachment has the same display name. */
+export function linkedDrawing(model: ModelState, ref: string): DrawingUnderlay | undefined {
+  const links = allUnderlays(model.elements);
+  const exact = links.find((drawing) => drawing.id === ref);
+  if (exact) return exact;
+  const name = ref.trim().toLowerCase();
+  const matches = links.filter((drawing) => drawing.source.name.trim().toLowerCase() === name);
+  if (matches.length > 1) throw new ScriptRunError(`Several attachments are named "${ref}". Use the underlay id from documents.underlays(ctx) for the intended page and placement.`);
+  return matches[0];
+}
+
 /** Finds a linked drawing by id or name and checks that it is a calibrated vector drawing on a level. */
 export function planUnderlay(model: ModelState, ref: string, layers: readonly string[] | undefined, helper: string): PlanUnderlay {
-  const want = ref.trim().toLowerCase();
-  const u = allUnderlays(model.elements).find((d) => d.id === ref || d.source.name.trim().toLowerCase() === want);
+  const u = linkedDrawing(model, ref);
   if (!u) throw new ScriptRunError(`${helper}: no linked drawing is called "${ref}". documents.underlays(ctx) lists them; link one with documents.linkCad.`);
   if (u.source.format === "image" || !u.vectors) {
     throw new ScriptRunError(`${helper}: "${u.source.name}" is a picture, not linework. Link the vector PDF or the CAD file instead.`);
@@ -69,13 +81,15 @@ export function planUnderlay(model: ModelState, ref: string, layers: readonly st
   }
   const cal = u.calibration;
   const units = unitSystemOf(model);
+  const project = (x: number, y: number) => underlayPointToModel3d(frame, cal, { x, y });
   return {
     underlay: u,
     vectors,
     levelId,
     sourceUnit: u.source.format === "pdf" ? "pdf-point" : (vectors.cadUnit ?? "drawing unit"),
+    project,
     toModel: (x, y) => {
-      const p = underlayPointToModel3d(frame, cal, { x, y });
+      const p = project(x, y);
       return { x: Math.round(p.x * 10) / 10 + 0, y: Math.round(p.y * 10) / 10 + 0 };
     },
     onLayer: (i) => wanted === null || wanted.has(i),
