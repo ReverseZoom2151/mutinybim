@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { parseRequestSet } from "./plan";
 import { effectiveAttribution } from "./attribution";
 import { artifactExpectations, checkArtifacts } from "./artifacts";
 import { controlGate, controlKindOf } from "./controls";
@@ -260,7 +261,7 @@ export interface ScoreSources {
   readonly overlay: (ScoreSource & { readonly replaced: number }) | null;
 }
 
-export function sha256Of(bytes: string | Buffer): string {
+function sha256Of(bytes: string | Buffer): string {
   return createHash("sha256").update(bytes).digest("hex");
 }
 
@@ -303,11 +304,23 @@ export function scoreSourcesLine(s: ScoreSources): string {
  */
 export function scoreRunFolder(
   dir: string,
-  manifest: { readonly agent_name: string; readonly agent_builtin: boolean; readonly request_set?: Parameters<typeof scoreSources>[0]; readonly planned_reps?: Record<string, number> },
+  manifest: { readonly agent_name: string; readonly agent_builtin: boolean; readonly request_set?: Parameters<typeof scoreSources>[0]; readonly request_set_sha256?: string; readonly planned_reps?: Record<string, number> },
   overlay: { readonly text: string | Buffer; readonly name: string } | null,
-  parse: (text: string) => readonly Record<string, unknown>[],
 ): { readonly lines: string[]; readonly gateProblems: string[]; readonly sources: ScoreSources } {
-  const set = overlay ? parse(overlay.text.toString()) : null;
+  // The runner records the same bank in its resume identity and request set.
+  // Reject inconsistent provenance before replacing any existing checks.
+  const recorded = manifest.request_set?.sha256;
+  const identity = manifest.request_set_sha256;
+  for (const hash of [recorded, identity]) {
+    if (hash != null && (typeof hash !== "string" || !/^[0-9a-f]{64}$/i.test(hash))) {
+      throw new Error("Invalid bank hash in manifest.json. Restore the original manifest before grading.");
+    }
+  }
+  if (recorded && identity && recorded.toLowerCase() !== identity.toLowerCase()) {
+    throw new Error("The bank hashes in manifest.json disagree. Restore the original manifest before grading.");
+  }
+  const bank = { ...manifest.request_set, sha256: recorded ?? identity };
+  const set = overlay ? parseRequestSet(overlay.text.toString()) : null;
   const sha = overlay ? sha256Of(overlay.text) : null;
   const results = checkRunFolder(dir, { requests: set, requestsLabel: overlay?.name ?? null, requestsSha256: sha });
   const lines = new Map<string, Record<string, unknown>>();
@@ -316,7 +329,7 @@ export function scoreRunFolder(
     const first = readFileSync(trace, "utf8").split("\n")[0] ?? "{}";
     lines.set(r.request_id, set?.find((x) => x.id === r.request_id) ?? ((JSON.parse(first) as { request?: Record<string, unknown> }).request ?? {}));
   }
-  const sources = scoreSources(manifest.request_set, overlay && sha ? { name: overlay.name, sha256: sha, ids: (set ?? []).map((x) => String(x.id)) } : null, results);
+  const sources = scoreSources(bank, overlay && sha ? { name: overlay.name, sha256: sha, ids: (set ?? []).map((x) => String(x.id)) } : null, results);
   const report = checkReport(results, { name: manifest.agent_name, builtin: manifest.agent_builtin }, lines, manifest.planned_reps);
   writeFileSync(path.join(dir, "pass_k.json"), `${JSON.stringify({ ...passKOf(results, lines, manifest.planned_reps), sources }, null, 2)}\n`);
   return { lines: [scoreSourcesLine(sources), ...report.lines], gateProblems: report.gateProblems, sources };

@@ -6,13 +6,14 @@
  * both the bank's hash and the overlay's, so a score made with the overlay
  * stays apart from one made with the bank alone.
  */
+import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { scoreRunFolder, scoreSources, scoreSourcesLine, sha256Of } from "../check-run";
+import { scoreRunFolder, scoreSources, scoreSourcesLine } from "../check-run";
 
 const BANK = { external: false, file: "tools/mutinybench/requests/requests.v3.jsonl", sha256: "b".repeat(64), count: 80 };
-const REQUEST = { id: "QA-01", task: "question", model: "empty", setup_script: null, check_positive: [{ on: "reply", any: ["done"] }] };
+const REQUEST = { id: "QA-01", task: "question", request: "Reply ok", model: "empty", setup_script: null, check_positive: [{ on: "reply", any: ["done"] }] };
 const REPAIRED = { ...REQUEST, check_positive: [{ on: "reply", any: ["ok"] }] };
 
 function runFolder(): string {
@@ -25,14 +26,13 @@ function runFolder(): string {
   return runDir;
 }
 
-const parse = (text: string) => text.split("\n").filter((l) => l.trim()).map((l) => JSON.parse(l) as Record<string, unknown>);
 const manifest = { agent_name: "someone", agent_builtin: false, request_set: BANK };
 
 describe("bench overlay hash in every score", () => {
   test("with no overlay, the score names the bank's hash and says there is no overlay", () => {
     const runDir = runFolder();
     try {
-      const out = scoreRunFolder(runDir, manifest, null, parse);
+      const out = scoreRunFolder(runDir, manifest, null);
       expect(out.lines[0]).toBe(`Checked against bank tools/mutinybench/requests/requests.v3.jsonl (sha256 ${"b".repeat(12)}, 80 requests) and no overlay.`);
       const passK = JSON.parse(readFileSync(path.join(runDir, "pass_k.json"), "utf8"));
       expect(passK.sources).toEqual({ bank: { name: BANK.file, sha256: BANK.sha256, count: 80 }, overlay: null });
@@ -46,8 +46,8 @@ describe("bench overlay hash in every score", () => {
     const runDir = runFolder();
     try {
       const text = `${JSON.stringify(REPAIRED)}\n${JSON.stringify({ ...REQUEST, id: "QA-99" })}\n`;
-      const sha = sha256Of(text);
-      const out = scoreRunFolder(runDir, manifest, { text: Buffer.from(text), name: "requests/overlay-2026-12-08.jsonl" }, parse);
+      const sha = createHash("sha256").update(text).digest("hex");
+      const out = scoreRunFolder(runDir, manifest, { text: Buffer.from(text), name: "requests/overlay-2026-12-08.jsonl" });
       expect(out.lines[0]).toBe(`Checked against bank ${BANK.file} (sha256 ${"b".repeat(12)}, 80 requests) and overlay requests/overlay-2026-12-08.jsonl (sha256 ${sha.slice(0, 12)}, 2 requests, 1 of them in these runs).`);
       const passK = JSON.parse(readFileSync(path.join(runDir, "pass_k.json"), "utf8"));
       expect(passK.sources).toEqual({
@@ -56,6 +56,40 @@ describe("bench overlay hash in every score", () => {
       });
       const checks = JSON.parse(readFileSync(path.join(runDir, "QA-01", "1", "checks.json"), "utf8"));
       expect(checks).toMatchObject({ checks_from: "requests/overlay-2026-12-08.jsonl", checks_from_sha256: sha, verdict: "pass" });
+    } finally { rmSync(runDir, { recursive: true, force: true }); }
+  });
+
+  test("validates the bank identity before overwriting either score", () => {
+    const runDir = runFolder();
+    try {
+      const file = path.join(runDir, "pass_k.json");
+      const checks = path.join(runDir, "QA-01", "1", "checks.json");
+      const old = { ...manifest, request_set: undefined, request_set_sha256: BANK.sha256 };
+      expect(scoreRunFolder(runDir, old, null).sources.bank.sha256).toBe(BANK.sha256);
+      const before = [file, checks].map((p) => readFileSync(p, "utf8"));
+      const overlay = { name: "repair", text: JSON.stringify(REPAIRED) };
+      for (const hash of ["a".repeat(64), "truncated"]) {
+        expect(() => scoreRunFolder(runDir, { ...manifest, request_set_sha256: hash }, overlay)).toThrow(/bank hash/);
+      }
+      expect(() => scoreRunFolder(runDir, manifest, { ...overlay, text: overlay.text + "\n" + overlay.text })).toThrow(/twice/);
+      expect([file, checks].map((p) => readFileSync(p, "utf8"))).toEqual(before);
+    } finally { rmSync(runDir, { recursive: true, force: true }); }
+  });
+
+  test("regrading hashes exact bytes and clears overlay metadata on return to the trace", () => {
+    const runDir = runFolder();
+    try {
+      const sources = ["\n", "\r\n"].map((ending) => {
+        const text = Buffer.from(JSON.stringify(REPAIRED) + ending);
+        const result = scoreRunFolder(runDir, manifest, { name: "repair", text });
+        expect(result.sources.overlay?.sha256).toBe(createHash("sha256").update(text).digest("hex"));
+        return result.sources.overlay?.sha256;
+      });
+      expect(sources[0]).not.toBe(sources[1]);
+      scoreRunFolder(runDir, manifest, null);
+      const checks = JSON.parse(readFileSync(path.join(runDir, "QA-01", "1", "checks.json"), "utf8"));
+      expect(checks).toMatchObject({ checks_from: "trace", verdict: "fail" });
+      expect(checks).not.toHaveProperty("checks_from_sha256");
     } finally { rmSync(runDir, { recursive: true, force: true }); }
   });
 

@@ -367,8 +367,11 @@ was scored. Every score says what it was checked against: `check` prints it
 first ("Checked against bank … (sha256 …) and overlay … (sha256 …, 3
 requests, 2 of them in these runs)", or "and no overlay"), `pass_k.json`
 keeps both under `sources`, and each `checks.json` whose checks came from the
-overlay has its `checks_from_sha256`. A bank hash the manifest didn't record
-is reported as not recorded.
+overlay has its `checks_from_sha256`. The overlay hash covers the exact file
+bytes, including line endings. The bank hash comes from the original run
+manifest. If the manifest records it twice, both values must agree before
+grading can replace any existing scores. Older runs without either value
+show “hash not recorded”.
 
 `checks.json` also says, under `required`, which of the checks the run must
 answer were missing or unchecked. Those ids are the `required_checks` saved in
