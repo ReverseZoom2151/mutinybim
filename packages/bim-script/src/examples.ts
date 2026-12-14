@@ -201,6 +201,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["rooftop unit", "rtu", "ducts", "duct sizing", "hvac", "mechanical", "equipment schedule", "tags"],
   },
   {
+    name: "signed-drain-fall",
+    title: "Signed drain fall",
+    builds: "One drain with explicit upstream and downstream ends. Compare its fall with a design target and the target with a separate synthetic minimum.",
+    topics: ["plumbing", "drain slope", "signed fall", "design fall", "downstream"],
+  },
+  {
     name: "plumbing-riser",
     title: "Plumbing riser",
     builds: "Toilet rooms on two floors with their fixture units counted, branches, a stack and a building drain sized by the plumbing code and sloped 1/4 in per ft, the fixtures connected, water demand from the Hunter curve, and the drain tagged with size, slope and the fixture units it carries.",

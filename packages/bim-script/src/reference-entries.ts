@@ -3093,6 +3093,13 @@ export default defineScript({
     topics: ["plumbing", "water report", "pressure loss", "pressure report", "wsfu", "hunter curve", "domestic water", "hydraulics"],
   },
   {
+    name: "plumbing.drainFall",
+    summary: "Read signed downstream pipe fall using explicit upstream and downstream ends. Compare geometry to a sourced design and the design separately to a supplied minimum. Vertical runs have no horizontal ratio.",
+    signature: "drainFall(ctx: ScriptContext, spec: DrainFallSpec): DrainFallReport",
+    example: KIT_EXAMPLE_SOURCES["signed-drain-fall"]!,
+    topics: ["signed fall", "downstream", "upstream", "drain slope", "pipe fall", "design fall", "reverse slope"],
+  },
+  {
     name: "plumbing.outfallReport",
     summary: "Audits every gravity drainage branch reaching one or all sewer outfalls (`plumbing.outfall_audit`): slope, invert clearance (IPC 712.1), per-branch fixture flood-level rim vs. manhole rim, and IPC 715.1 backwater valve protection (excluding vents and cleanout/VTR terminals).",
     signature: "outfallReport(ctx: ScriptContext, outfallOrOpts?: string | OutfallReportOptions, opts?: OutfallReportOptions): OutfallReport",

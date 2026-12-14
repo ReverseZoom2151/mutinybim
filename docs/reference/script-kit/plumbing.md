@@ -14,6 +14,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`plumbing.setInsulationSchedule`](#plumbingsetinsulationschedule): Saves the project pipe insulation schedule (`plumbing_settings` catalog entry) with typed nominal size bands and wrap thicknesses, and optionally applies `set_pipe_insulation` to routed pipe systems.
 - [`plumbing.gasReport`](#plumbinggasreport): Runs `plumbing.gas_system` (IFGC 402.4 zone-by-zone sizing) on a fuel gas system and returns total MBH, pressure zones, pipe size proposals, and findings.
 - [`plumbing.waterReport`](#plumbingwaterreport): Runs `plumbing.size_system`, `plumbing.pipe_system`, and `plumbing.pressure_report` on a domestic water system, returning WSFU, design GPM, available/allowable friction, critical fixture pressure, proposals, and findings.
+- [`plumbing.drainFall`](#plumbingdrainfall): Read signed downstream pipe fall using explicit upstream and downstream ends.
 - [`plumbing.outfallReport`](#plumbingoutfallreport): Audits every gravity drainage branch reaching one or all sewer outfalls (`plumbing.outfall_audit`): slope, invert clearance (IPC 712.1), per-branch fixture flood-level rim vs. manhole rim, and IPC 715.1 backwater valve protection (excluding vents and cleanout/VTR terminals).
 - [`plumbing.connectCombustionVent`](#plumbingconnectcombustionvent): Routes combustion exhaust (flue) and optional combustion-air intake from a gas-fired water heater, boiler, or furnace to a roof or sidewall termination point.
 - [`plumbing.getCodeRules`](#plumbinggetcoderules): Return the active project/jurisdiction plumbing code rule thresholds (cleanouts, wet/circuit/island/stack venting, water velocities & PRV, drainage slopes).
@@ -243,6 +244,48 @@ export default defineScript({
     plumbing.setSystemDesign(ctx, "dcw-1", { demandCurve: "ashrae_d", staticPressurePsi: 60, fixedLossesPsi: 12, minFixturePressurePsi: 15 });
     const report = plumbing.waterReport(ctx, "dcw-1", { plumbingEdition: "2021" });
     ctx.report("Water report", { totalWsfu: report.totalWsfu, designGpm: report.designGpm, availablePsi: report.availablePsi });
+  },
+});
+```
+
+</details>
+
+## plumbing.drainFall
+
+Read signed downstream pipe fall using explicit upstream and downstream ends. Compare geometry to a sourced design and the design separately to a supplied minimum. Vertical runs have no horizontal ratio.
+
+```ts
+drainFall(ctx: ScriptContext, spec: DrainFallSpec): DrainFallReport
+```
+
+Topics: signed fall, downstream, upstream, drain slope, pipe fall, design fall, reverse slope
+
+<details><summary>Example script</summary>
+
+```ts
+// Synthetic comparison values. Supply the actual design and adopted criterion for a project.
+import { building, defineScript, plumbing, routes, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "route",
+  reads: { levels: true, kinds: ["run_segment"] },
+  parameters: {},
+  run(ctx) {
+    ctx.note({ publicNote: "Place a synthetic drain to compare measured fall with a design target and a separate exercise criterion." });
+    const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: units.ft(0) });
+    const pipe = routes.along(ctx, {
+      level, domain: "pipe", size: routes.pipe(units.in(4), "pvc"),
+      system: { id: "fall-demo", kind: "sanitary", name: "Fall exercise" },
+      points: [{ x: units.ft(700), y: units.ft(700) }, { x: units.ft(712), y: units.ft(700) }],
+      height: units.ft(-1), slope: { rise: units.in(0.25), per: units.ft(1) }, flow: "with_points",
+    });
+    const report = plumbing.drainFall(ctx, {
+      segment: pipe.segment(1), upstream: "start", downstream: "end",
+      design: { drop: units.in(4), per: units.ft(12), source: "Synthetic design detail A" },
+      minimum: { drop: units.in(2), per: units.ft(12), source: "Synthetic exercise criterion B" },
+    });
+    ctx.report("Signed drain fall", report);
+    ctx.label(`Design against criterion: ${report.designAgainstMinimum}. Model against design: ${report.modelAgainstDesign}.`);
   },
 });
 ```

@@ -1142,6 +1142,48 @@ function levelElevationMm(model: ModelState, levelId: string): number {
 
 // ------------------------------------------------------------------ public API
 
+/** Fall per horizontal run. The source identifies the design detail or the adopted criterion. */
+export interface FallBasis {
+  readonly drop: Measure;
+  readonly per: Measure;
+  readonly source: string;
+}
+export interface DrainFallSpec {
+  readonly segment: string;
+  readonly upstream: "start" | "end";
+  readonly downstream: "start" | "end";
+  readonly design?: FallBasis;
+  readonly minimum?: FallBasis;
+}
+export interface DrainFallReport {
+  readonly segment: string;
+  readonly upstream: "start" | "end";
+  readonly downstream: "start" | "end";
+  readonly planMm: number;
+  readonly modelledDropMm: number;
+  readonly modelledRatio: number | null;
+  readonly design: { readonly ratio: number; readonly source: string } | null;
+  readonly minimum: { readonly ratio: number; readonly source: string } | null;
+  readonly designAgainstMinimum: "meets" | "short" | "unknown";
+  readonly modelAgainstDesign: "meets" | "short" | "unknown";
+}
+
+// Allow only floating point roundoff in the dimensionless ratio, never a design tolerance.
+function fallMeets(actual: number, target: number): boolean {
+  return actual >= target || target - actual <= 32 * Number.EPSILON * Math.max(Math.abs(actual), Math.abs(target));
+}
+
+function readFallBasis(basis: FallBasis | undefined, field: string) {
+  if (basis === undefined) return null;
+  if (!basis || typeof basis.source !== "string" || !basis.source.trim() ||
+      basis.drop?.kind !== "length" || basis.per?.kind !== "length" ||
+      !Number.isFinite(basis.drop.value) || !Number.isFinite(basis.per.value) ||
+      basis.drop.value < 0 || basis.per.value <= 0 || !Number.isFinite(basis.drop.value / basis.per.value)) {
+    throw new ScriptRunError(`plumbing.drainFall needs a sourced ${field} with a nonnegative drop and positive horizontal length (per).`);
+  }
+  return { ratio: basis.drop.value / basis.per.value, source: basis.source.trim() };
+}
+
 export const plumbing = {
   /**
    * Configures design parameters on a pipe system via `set_system_design`:
@@ -2520,6 +2562,37 @@ export const plumbing = {
       exhaust,
       ...(intake ? { intake } : {}),
     };
+  },
+
+  /** Read one constant-section pipe in an explicitly bound direction. Positive means falling downstream. */
+  drainFall(ctx: ScriptContext, spec: DrainFallSpec): DrainFallReport {
+    if (!spec || typeof spec.segment !== "string" || !spec.segment.trim() ||
+        !((spec.upstream === "start" && spec.downstream === "end") || (spec.upstream === "end" && spec.downstream === "start"))) {
+      throw new ScriptRunError("plumbing.drainFall needs a pipe segment and opposite upstream and downstream endpoints (start and end).");
+    }
+    const design = readFallBasis(spec.design, "design");
+    const minimum = readFallBasis(spec.minimum, "minimum");
+    return onWorking(ctx, "plumbing.drainFall", (model): DrainFallReport => {
+      const pipe = model.elements[spec.segment];
+      if (pipe?.kind !== "run_segment" || pipe.domain !== "pipe" || pipe.size.shape !== "pipe") {
+        throw new ScriptRunError(`Read a pipe segment for plumbing.drainFall. Check ${spec.segment} and include run_segment in reads.kinds.`);
+      }
+      // Both ends share a floor datum and bore, so the invert difference is the centreline difference.
+      const up = pipe[spec.upstream];
+      const down = pipe[spec.downstream];
+      const planMm = Math.hypot(up.x - down.x, up.y - down.y);
+      const modelledDropMm = up.z - down.z;
+      const modelledRatio = planMm === 0 ? null : modelledDropMm / planMm;
+      if (!Number.isFinite(planMm) || !Number.isFinite(modelledDropMm) || (modelledRatio !== null && !Number.isFinite(modelledRatio))) {
+        throw new ScriptRunError("The pipe endpoints must have finite coordinates.");
+      }
+      return {
+        segment: pipe.id, upstream: spec.upstream, downstream: spec.downstream, planMm, modelledDropMm, modelledRatio,
+        design, minimum,
+        designAgainstMinimum: !design || !minimum ? "unknown" : fallMeets(design.ratio, minimum.ratio) ? "meets" : "short",
+        modelAgainstDesign: !design || modelledRatio === null ? "unknown" : fallMeets(modelledRatio, design.ratio) ? "meets" : "short",
+      };
+    });
   },
 
   /**
