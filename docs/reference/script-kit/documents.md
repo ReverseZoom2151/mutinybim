@@ -2764,13 +2764,13 @@ export default defineScript({
 
 ## documents.proofSheet
 
-Print Proof: check one sheet against the model that printed it. Reports labels that collide (estimated text boxes), space labels printed outside their outline, printed values that disagree with the model, and lengths a metric model prints in feet and inches. Read-only; needs reads: { all: true }.
+Print Proof: check one sheet against the model that printed it. Reports labels that collide (estimated text boxes), space labels printed outside their outline, printed values that disagree with the model, and lengths a metric model prints in feet and inches. `printHash` hashes what the sheet prints, so a page that prints the same keeps its hash as the model moves on. Read-only; needs reads: { all: true }.
 
 ```ts
 proofSheet(ctx: ScriptContext, sheet: string, spec?: { projectName?: string; labelsOnly?: boolean; maxFindings?: number }): ProofSheetReport
 ```
 
-Topics: sheets, print proof, labels, collisions, units, checks
+Topics: sheets, print proof, labels, collisions, units, checks, print hash, reissue
 
 <details><summary>Example script</summary>
 
@@ -2780,6 +2780,7 @@ Topics: sheets, print proof, labels, collisions, units, checks
  * Print Proof: put a plan on a sheet, then check the printed sheet against the model.
  * A storage room drawn in the middle of an office prints its name and number on top of the
  * office's, so the proof reports two collisions. Nothing is changed to fix it: the report says where.
+ * The proof also gives the sheet's print hash: keep it with the issued page to tell later which pages changed.
  */
 import { building, defineScript, documents, units } from "@permitzip/bim-script";
 
@@ -2803,6 +2804,8 @@ export default defineScript({
     documents.place(ctx, sheet, plan, { x: units.mm(300), y: units.mm(250) });
     const proof = documents.proofSheet(ctx, sheet, { labelsOnly: true });
     ctx.report(`Sheet ${proof.sheetNumber}: ${proof.counts.collision} label collision(s)`, proof);
+    // Keep printHash with the issued page: a later proof with the same hash means this page needs no reissue.
+    ctx.report(`Sheet ${proof.sheetNumber} print hash`, proof.printHash);
   },
 });
 ```

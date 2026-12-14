@@ -190,7 +190,7 @@ import {
 } from "@permitzip/bim-kernel/schedules";
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import { technicalRoomFitSchedule, type TechnicalRoomFitSpec } from "@permitzip/bim-kernel";
-import { sheetProof as kernelSheetProof, type SheetProofFinding, type SheetProofResult } from "@permitzip/bim-kernel";
+import { canonicalJson, sha256HexOf, sheetProof as kernelSheetProof, type SheetProofFinding, type SheetProofResult } from "@permitzip/bim-kernel";
 export type { SheetProofFinding, SheetProofKind, SheetProofResult, SheetProofView } from "@permitzip/bim-kernel";
 export type { TechnicalRoomFitSpec } from "@permitzip/bim-kernel";
 import { ScriptRunError, type ScriptContext } from "./context";
@@ -788,6 +788,19 @@ export interface ProofSheetSpec {
 export interface ProofSheetReport extends Omit<SheetProofResult, "findings"> {
   readonly findings: readonly SheetProofFinding[];
   readonly totalFindings: number;
+  /**
+   * `sha256:` of what the sheet prints: paper size, linework, text, notes, pictures and fonts. The model's revision
+   * number is not part of it, so a sheet whose print did not change keeps its hash when the model moves on, and two
+   * proofs show which pages a reissue really needs.
+   */
+  readonly printHash: string;
+}
+
+/** The print hash of one sheet: the printed parts of its scene, never the revision the scene was drawn at. */
+function sheetPrintHash(model: ModelState, sheetId: string, projectName: string): string {
+  const scene = buildSheetSceneFor(model, sheetId, { projectName });
+  const printed = { paper: scene.paper, primitives: scene.primitives, textBlocks: scene.textBlocks ?? [], images: scene.images ?? [], fonts: scene.fonts ?? [] };
+  return `sha256:${sha256HexOf(canonicalJson(printed))}`;
 }
 
 export interface PlanViewSpec {
@@ -1781,7 +1794,8 @@ export const documents = {
   /**
    * Print Proof: check one sheet against the model that printed it. Labels that collide (estimated text boxes),
    * space labels printed outside their outline, printed values that disagree with the model and lengths a metric
-   * model still prints in feet and inches. Read-only; needs `reads: { all: true }`. `sheet` is a sheet id, number or title.
+   * model still prints in feet and inches, plus `printHash`, the hash of what the sheet prints (not of the model
+   * revision). Read-only; needs `reads: { all: true }`. `sheet` is a sheet id, number or title.
    */
   proofSheet(ctx: ScriptContext, sheet: string, spec: ProofSheetSpec = {}): ProofSheetReport {
     return onCompleteWorking(ctx, "documents.proofSheet", (model) => {
@@ -1790,7 +1804,7 @@ export const documents = {
         ...(spec.labelsOnly !== undefined ? { labelsOnly: spec.labelsOnly } : {}),
       });
       const max = Math.max(1, Math.min(500, Math.round(spec.maxFindings ?? 50)));
-      return { ...r, findings: r.findings.slice(0, max), totalFindings: r.findings.length };
+      return { ...r, findings: r.findings.slice(0, max), totalFindings: r.findings.length, printHash: sheetPrintHash(model, r.sheetId, spec.projectName ?? "") };
     });
   },
 

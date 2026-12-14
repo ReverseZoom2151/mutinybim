@@ -1609,6 +1609,8 @@ export interface ProofSheetReport {
   readonly sheetId: string; readonly sheetNumber: string; readonly findings: readonly SheetProofFinding[]; readonly totalFindings: number;
   readonly counts: Readonly<Record<SheetProofKind, number>>; readonly crowdedLabels: number;
   readonly views: readonly { readonly viewId: string; readonly labels: number; readonly crowded: number; readonly dense: boolean }[];
+  /** sha256: of what the sheet prints; the model revision is not part of it. */
+  readonly printHash: string;
 }
 export type IssueAudience = "owner" | "submission";
 export type AudienceCategory = "internal_note" | "placeholder" | "private_price" | "client_detail" | "old_supplier_code";

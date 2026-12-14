@@ -3,6 +3,7 @@
  * Print Proof: put a plan on a sheet, then check the printed sheet against the model.
  * A storage room drawn in the middle of an office prints its name and number on top of the
  * office's, so the proof reports two collisions. Nothing is changed to fix it: the report says where.
+ * The proof also gives the sheet's print hash: keep it with the issued page to tell later which pages changed.
  */
 import { building, defineScript, documents, units } from "@permitzip/bim-script";
 
@@ -26,5 +27,7 @@ export default defineScript({
     documents.place(ctx, sheet, plan, { x: units.mm(300), y: units.mm(250) });
     const proof = documents.proofSheet(ctx, sheet, { labelsOnly: true });
     ctx.report(`Sheet ${proof.sheetNumber}: ${proof.counts.collision} label collision(s)`, proof);
+    // Keep printHash with the issued page: a later proof with the same hash means this page needs no reissue.
+    ctx.report(`Sheet ${proof.sheetNumber} print hash`, proof.printHash);
   },
 });
