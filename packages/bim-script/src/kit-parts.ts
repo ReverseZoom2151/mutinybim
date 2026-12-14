@@ -279,7 +279,7 @@ function circleProfile(diameter: Length, opts: { readonly center?: readonly [Len
 
 function polygonProfile(points: readonly (readonly [Length, Length])[], opts: { readonly fillet?: Length; readonly chamfer?: Length } = {}): Profile {
   if (points.length < 3) throw new PartBuildError("A polygon needs three or more corners.");
-  if (points.length > 120) throw new PartBuildError("A polygon has at most 120 corners.");
+  if (points.length > PART_LIMITS.polygonCorners) throw new PartBuildError(`A polygon has at most ${PART_LIMITS.polygonCorners} corners; this one has ${points.length}.`);
   if (opts.fillet !== undefined && opts.chamfer !== undefined) throw new PartBuildError("A polygon's corners are filleted or chamfered, not both.");
   let pts = points.map(([u, v], i) => [fixed(u, `Corner ${i + 1}`), fixed(v, `Corner ${i + 1}`)] as const);
   let area = 0;
@@ -657,6 +657,41 @@ const PART_CONNECTOR_AT_OPTIONS = knownOptionKeys<ConnectorAtSpec>({
   poles: true,
 });
 
+/**
+ * The most a part built here can hold. Sketches, profiles, features, planes
+ * and outline edges are the kernel's part-model schema limits
+ * (`partModelSchema2`, `profileLoopSchema`); polygon corners is the
+ * builder's own limit for `parts.polygon`.
+ */
+export const PART_LIMITS = {
+  sketches: 200,
+  profiles: 200,
+  features: 400,
+  planes: 100,
+  polygonCorners: 120,
+  loopEdges: 400,
+} as const;
+
+export type PartLimit = keyof typeof PART_LIMITS;
+
+const PART_LIMIT_WORDS: Readonly<Record<PartLimit, string>> = {
+  sketches: "sketches",
+  profiles: "profiles",
+  features: "features",
+  planes: "drawing planes",
+  polygonCorners: "most polygon corners",
+  loopEdges: "most outline edges",
+};
+
+/** What `PartBuilder.headroom` reports: each limit's use, cap and room left. */
+export interface PartHeadroom {
+  readonly limits: readonly { readonly limit: PartLimit; readonly used: number; readonly cap: number; readonly left: number }[];
+  /** The limit with the smallest share left. */
+  readonly tightest: PartLimit;
+  /** "sketches 3 of 200, …; least room: …", for a report. */
+  readonly summary: string;
+}
+
 export class PartBuilder {
   private readonly typeParams: ParamDef[] = [];
   private readonly instanceParams: ParamDef[] = [];
@@ -674,6 +709,7 @@ export class PartBuilder {
   private envelope: { readonly length: Dim; readonly width: Dim; readonly height: Dim; readonly x: Dim; readonly y: Dim; readonly base: Dim } | null = null;
   private counter = 0;
   private lastIds: string[] = [];
+  private mostCorners = 0;
 
   constructor(
     private readonly name: string,
@@ -788,14 +824,14 @@ export class PartBuilder {
     const key = JSON.stringify(offset);
     const found = this.planes.find((p) => p.axis === axis && JSON.stringify(p.offset) === key);
     if (found) return found.id;
-    if (this.planes.length >= 100) throw new PartBuildError("The part uses more than 100 drawing planes; share positions between bodies.");
+    if (this.planes.length >= PART_LIMITS.planes) throw new PartBuildError(`The part already uses ${this.planes.length} drawing planes, the most it can hold (${PART_LIMITS.planes}); share positions between bodies.`);
     const id = this.nextId("pl");
     this.planes.push({ id, name: `${axis} = ${Math.round(this.drawn(offset))} mm`, axis, offset });
     return id;
   };
 
   private readonly sketchOn = (planeId: string, name: string): SketchDraft => {
-    if (this.sketches.length >= 200) throw new PartBuildError("The part has more than 200 sketches; combine profiles or use pattern.");
+    if (this.sketches.length >= PART_LIMITS.sketches) throw new PartBuildError(`The part already has ${this.sketches.length} sketches, the most it can hold (${PART_LIMITS.sketches}); combine profiles or use pattern.`);
     const s: SketchDraft = { id: this.nextId("sk"), name, plane: planeId, points: [], entities: [], constraints: [] };
     this.sketches.push(s);
     return s;
@@ -866,6 +902,7 @@ export class PartBuilder {
     }
     const pts = shape.pts;
     const n = pts.length;
+    this.mostCorners = Math.max(this.mostCorners, n);
     if (!shape.corner) {
       const ids = pts.map(([u, v]) => P(u, v));
       return ids.map((p, i) => this.line(s, p, ids[(i + 1) % n] as string));
@@ -917,7 +954,7 @@ export class PartBuilder {
 
   private readonly body = (feature: PartFeature2): void => {
     if (this.features.some((f) => f.id === feature.id)) throw new PartBuildError(`A body named ${feature.id} already exists.`);
-    if (this.features.length >= 400) throw new PartBuildError("The part has more than 400 features; use pattern for repeats.");
+    if (this.features.length >= PART_LIMITS.features) throw new PartBuildError(`The part already has ${this.features.length} features, the most it can hold (${PART_LIMITS.features}); use pattern for repeats.`);
     this.features.push(feature);
     this.lastIds = [feature.id];
   };
@@ -1384,14 +1421,39 @@ export class PartBuilder {
     return this.check().definition;
   }
 
-  /** `build` plus the kernel's connector placement warnings (a part that has them still saves). */
-  check(): { readonly definition: PartTypeDefinition; readonly warnings: readonly string[] } {
+  /**
+   * How much of each part limit this part uses so far, and what is left:
+   * sketches, profiles, features and drawing planes, the most corners of
+   * one polygon and the most edges of one outline. `tightest` names the
+   * limit with the least room left.
+   */
+  headroom(): PartHeadroom {
+    const loops = this.profiles.flatMap((p) => [p.outer, ...(p.holes ?? [])]);
+    const used: Record<PartLimit, number> = {
+      sketches: this.sketches.length,
+      profiles: this.profiles.length,
+      features: this.features.length,
+      planes: this.planes.length,
+      polygonCorners: this.mostCorners,
+      loopEdges: loops.reduce((most, l) => Math.max(most, l.edges.length), 0),
+    };
+    const limits = (Object.keys(PART_LIMITS) as PartLimit[]).map((limit) => ({ limit, used: used[limit], cap: PART_LIMITS[limit], left: PART_LIMITS[limit] - used[limit] }));
+    const tightest = limits.reduce((a, b) => (b.left / b.cap < a.left / a.cap ? b : a));
+    return {
+      limits,
+      tightest: tightest.limit,
+      summary: `${limits.map((l) => `${PART_LIMIT_WORDS[l.limit]} ${l.used} of ${l.cap}`).join(", ")}; least room: ${PART_LIMIT_WORDS[tightest.limit]} (${tightest.left} left).`,
+    };
+  }
+
+  /** `build` plus the kernel's connector placement warnings (a part that has them still saves) and the part's headroom. */
+  check(): { readonly definition: PartTypeDefinition; readonly warnings: readonly string[]; readonly headroom: PartHeadroom } {
     const raw = this.draft();
     const parsed = partTypeDefinitionSchema.safeParse(raw);
     if (!parsed.success) throw new PartBuildError(`${this.name} ${this.start.type}: ${formatPartZodIssues(raw, parsed.error.issues)}.`);
     const issue = partTypeIssues(parsed.data)[0] ?? partConnectorServiceProblems(parsed.data)[0];
     if (issue) throw new PartBuildError(`${this.name} ${this.start.type}: ${issue.message}`);
-    return { definition: parsed.data, warnings: partConnectorWarnings(parsed.data) };
+    return { definition: parsed.data, warnings: partConnectorWarnings(parsed.data), headroom: this.headroom() };
   }
 
   /** The definition as built so far, unchecked (what `check` hands the kernel). */
