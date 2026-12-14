@@ -259,6 +259,11 @@ const ALIGN_OPTIONS = knownOptionKeys<AlignElementsOptions>({
 });
 
 export const routes = {
+  /** Keep a duct face flush through a size change. Left and right look out of the anchored connector. */
+  eccentricTransition(flat: "left" | "right" | "top" | "bottom"): NonNullable<RouteSpec["fittings"]> {
+    return { transition: { family: "duct.transition.eccentric", params: { flat } } };
+  },
+
   /**
    * Every part, segment and fitting reachable from `seeds`, and the segments
    * and fittings (of `system`, when given) none of them reaches. The walk

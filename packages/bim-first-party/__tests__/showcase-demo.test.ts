@@ -824,6 +824,12 @@ describe("createShowcaseDemoModel", () => {
         expect(svg).toContain("PHOTOMETRIC SUMMARY SCHEDULE");
         expect(svg).toContain("EMERGENCY / EGRESS LIGHTING COMPLIANCE SCHEDULE");
       }
+      if (sh.number === "M-301") {
+        const text = svg.replace(/\u00a0/g, " ");
+        expect(text).toContain("KITCHEN 202");
+        expect(text.match(/West face X = -300/g)).toHaveLength(3);
+        expect(text).toContain("Centre X = -175");
+      }
       if (sh.number === "M-101") {
         // Level 1 Mech HVAC plan uses viewTopRef: "level_above" so 10'-8" plenum trunks show cleanly,
         // and Air Device Schedule + plan display canonical Type Marks (SD-1, RG-1, EG-1).

@@ -11,6 +11,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`routes.oval`](#routesoval): A flat-oval duct size.
 - [`routes.pipe`](#routespipe): A pipe size: nominal diameter and material.
 - [`routes.atConnector`](#routesatconnector): A route end at a placed part's connector (equipment, a fixture, a device).
+- [`routes.eccentricTransition`](#routeseccentrictransition): Use as fittings in routes.along for a duct size change at a horizontal connector or run end.
 - [`routes.atRunEnd`](#routesatrunend): A route end at an open end of a run (continue a duct or pipe).
 - [`routes.openRect`](#routesopenrect): An open rectangular section with explicit wall thickness.
 - [`routes.reviewSelection`](#routesreviewselection): Review explicit native route pieces on a system using the kernel's existing connection checks.
@@ -155,6 +156,58 @@ export default defineScript({
   parameters: {},
   run(ctx) {
     routes.along(ctx, { level: "L1", domain: "duct", size: routes.round(units.in(10)), system: { id: "sa-1", kind: "supply_air" }, from: routes.atConnector("rtu-1", "supply"), points: [{ x: units.ft(10), y: units.ft(0) }] });
+  },
+});
+```
+
+</details>
+
+## routes.eccentricTransition
+
+Use as fittings in routes.along for a duct size change at a horizontal connector or run end. Left and right are relative to looking out of the anchored connector. Put the adjacent route point on the new centreline, offset toward the selected face by half the old size minus half the new size. For flat top or bottom, omit height to inherit the adjusted elevation. The route refuses an off-line point or a shift at a vertical connector.
+
+```ts
+eccentricTransition(flat: "left" | "right" | "top" | "bottom"): NonNullable<RouteSpec["fittings"]>
+```
+
+Topics: eccentric transition, flat side, flat top, duct reducer, keep flush, offset duct, change duct size, duct transition
+
+<details><summary>Example script</summary>
+
+```ts
+/** Synthetic Kitchen 202. Run with npm run example -- eccentric-transition. */
+import { building, defineScript, routes, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const { mm } = units;
+    const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: mm(0) });
+    const system = { id: ctx.id("kitchen"), kind: "supply_air", name: "Kitchen 202 sample" } as const;
+    const duct = { level, domain: "duct", system } as const;
+    const point = (offset: number, along: number) => ({ x: mm(-30000 + offset), y: mm(-30000 + along) });
+    const trunk = routes.along(ctx, { ...duct, size: routes.rect(mm(600), mm(200)), height: mm(3000),
+      points: [point(0, 0), point(0, 4000)] });
+    // Northbound, the left face is west. Shift 100 mm, then another 75 mm.
+    const fittings = routes.eccentricTransition("left");
+    const middle = routes.along(ctx, { ...duct, fittings, size: routes.rect(mm(400), mm(200)),
+      from: routes.atRunEnd(trunk.segment(1), "end"), points: [point(-100, 8000)] });
+    const last = routes.along(ctx, { ...duct, fittings, size: routes.rect(mm(250), mm(200)),
+      from: routes.atRunEnd(middle.segment(1), "end"), points: [point(-175, 12000)] });
+    ctx.report("Kitchen 202", [trunk, middle, last].map(route => {
+      const segment = ctx.model.find(route.segment(1));
+      if (segment?.kind !== "run_segment") throw new Error("Missing duct");
+      const { size, start } = segment;
+      if (!size || typeof size !== "object" || !("shape" in size) || size.shape !== "rect" ||
+          !("width" in size) || typeof size.width !== "number" ||
+          !start || typeof start !== "object" || !("x" in start) || typeof start.x !== "number") {
+        throw new Error("Expected a rectangular duct with a start point");
+      }
+      return { widthMm: size.width, centerMm: start.x, westMm: start.x - size.width / 2 };
+    }));
+    ctx.note({ publicNote: "Synthetic Kitchen 202 duct reductions with the west face flush." });
   },
 });
 ```

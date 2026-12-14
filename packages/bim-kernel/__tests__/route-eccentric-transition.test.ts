@@ -77,6 +77,24 @@ describe("a route continued through an eccentric transition", () => {
     expect(validateModel(m)).toEqual([]);
   });
 
+  it("rejects even a shallow drift away from the flat face on a long leg", () => {
+    const why = refused(trunk(r(600, 200)), { type: "route_run", idPrefix: "N", levelId: "lvl-1", domain: "duct",
+      size: r(400, 200), system: SA, from: { kind: "run_end", elementId: "T-s1", port: "end" },
+      fittings: ECC("left"), points: [{ x: 46000, y: 0 }] });
+    expect(why).toMatch(/eccentric transition/);
+  });
+
+  it("keeps the right face aligned through an expansion and leaves a concentric reduction centered", () => {
+    const route = { type: "route_run", idPrefix: "N", levelId: "lvl-1", domain: "duct", system: SA,
+      from: { kind: "run_end", elementId: "T-s1", port: "end" } } as const;
+    const expanded = ok(trunk(r(400, 200)), { ...route, size: r(600, 200), fittings: ECC("right"), points: [{ x: 10000, y: 100 }] });
+    expect(seg(expanded, "N-s1").start.y - 300).toBe(-200);
+    expect(validateModel(expanded)).toEqual([]);
+    const centered = ok(trunk(r(600, 200)), { ...route, size: r(400, 200), points: [{ x: 10000, y: 0 }] });
+    expect(seg(centered, "N-s1").start.y).toBe(0);
+    expect(validateModel(centered)).toEqual([]);
+  });
+
   it("a next point left on the connector's centreline is refused with where it has to go", () => {
     const why = refused(trunk(r(600, 200)), { type: "route_run", idPrefix: "N", levelId: "lvl-1", domain: "duct", size: r(400, 200), system: SA, from: { kind: "run_end", elementId: "T-s1", port: "end" }, fittings: ECC("left"), points: [{ x: 10000, y: 0 }] });
     expect(why).toMatch(/^Past the eccentric transition at the end of .+, the run's centreline sits .+ to the left of the connector's \(looking out of it\), so its flat side stays flush; put the route's next point on that line/);

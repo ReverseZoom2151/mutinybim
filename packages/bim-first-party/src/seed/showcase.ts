@@ -3837,7 +3837,7 @@ function buildShowcase(modelId: string): ModelState {
       type: "add_field_block",
       itemId: "blk-m301-psych",
       sheetId: "sheet-m301",
-      at: { x: 45, y: 208 },
+      at: { x: 45, y: 270 },
       block: {
         template: "Psychrometric design conditions and coil check",
         title: "PSYCHROMETRIC DESIGN CONDITIONS & COIL SCHEDULE",
@@ -7011,6 +7011,40 @@ function buildShowcase(modelId: string): ModelState {
 
   m = runCmds(m, showcaseInverseTrigAngleSheet());
   m = runCmds(m, showcaseOpeningSills());
+  // Evaluate the teaching detail on a copy so this sample does not affect the load schedules.
+  const kitchenDuct = { type: "route_run", domain: "duct", levelId: "L1",
+    system: { id: "kitchen-sample-sa", kind: "supply_air", name: "Kitchen 202 sample" } } as const;
+  const kitchenFittings = { transition: { family: "duct.transition.eccentric", params: { flat: "left" } } };
+  const kitchen = runCmds(m, [
+    { ...kitchenDuct, idPrefix: "kitchen-a", size: { shape: "rect", width: 600, height: 200 }, elevationMm: 3000,
+      points: [{ x: 0, y: 0 }, { x: 0, y: 4000 }] },
+    { ...kitchenDuct, idPrefix: "kitchen-b", size: { shape: "rect", width: 400, height: 200 }, fittings: kitchenFittings,
+      from: { kind: "run_end", elementId: "kitchen-a-s1", port: "end" }, points: [{ x: -100, y: 8000 }] },
+    { ...kitchenDuct, idPrefix: "kitchen-c", size: { shape: "rect", width: 250, height: 200 }, fittings: kitchenFittings,
+      from: { kind: "run_end", elementId: "kitchen-b-s1", port: "end" }, points: [{ x: -175, y: 12000 }] },
+  ]);
+  const sections = ["kitchen-a-s1", "kitchen-b-s1", "kitchen-c-s1"].map(id => {
+    const s = kitchen.elements[id];
+    if (s?.kind !== "run_segment" || s.size.shape !== "rect") throw new Error("Missing sample duct " + id);
+    return { width: s.size.width, center: s.start.x, west: s.start.x - s.size.width / 2 };
+  });
+  m = runCmds(m, [
+    { type: "create_text_note", itemId: "note-m301-kitchen", ownerId: "sheet-m301", at: { x: 45, y: 420 }, width: 330, textSize: 4,
+      paragraphs: [
+        { runs: [{ text: "KITCHEN 202  /  ECCENTRIC DUCT TRANSITIONS", bold: true }] },
+        { runs: [{ text: "Synthetic northbound trunk. Sections looking north, dimensions in mm." }] },
+        { runs: [{ text: "Run eccentric-transition to inspect the alignment after both reductions." }] },
+      ] },
+    ...sections.map((s, i): Command => ({
+      type: "create_text_note", itemId: "m301-label-" + i, ownerId: "sheet-m301",
+      at: { x: 120, y: 464 + i * 27 }, width: 215, textSize: 4,
+      paragraphs: [{ runs: [{ text: s.width + " x 200     Centre X = " + s.center + "     West face X = " + s.west }] }],
+    })),
+    ...sections.map((s, i): Command => ({
+      type: "add_drawing_item", itemId: "m301-section-" + i, ownerId: "sheet-m301", shape: "rect",
+      points: [{ x: 75 + s.west / 10, y: 457 + i * 27 }, { x: 75 + (s.west + s.width) / 10, y: 477 + i * 27 }],
+    })),
+  ]);
   m = runCmds(m, showcaseShortTakeoffRuns());
   m = runCmds(m, showcaseShortTakeoffSheet(m));
   m = runCmds(m, showcaseAcoustics());
