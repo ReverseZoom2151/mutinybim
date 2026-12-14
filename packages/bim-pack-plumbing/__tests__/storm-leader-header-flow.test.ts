@@ -82,6 +82,31 @@ describe("#279 flow through the fitting where a leader meets a graded header", (
     expect(drainageFittingIssue(m.elements, junction(m))).toBeNull();
   });
 
+  it("routes an upper pickup into a capped leader draining through a lower header", () => {
+    const outlet = commit(leader(true), header());
+    const m = commit(outlet, { ...header(), idPrefix: "upper", elevationMm: 15 * FT } as Command);
+    const pickup = seg(m, "upper-s1");
+    expect(pickup.start.z).toBeLessThan(pickup.end.z);
+    const id = pickup.links.start?.elementId;
+    const fitting = id && m.elements[id];
+    if (!fitting || fitting.kind !== "run_fitting") throw new Error("Missing pickup junction");
+    expect(branchFlow(m.elements, fitting)).toBe("into_host");
+    expect(branchFlow(m.elements, junction(m))).toBe("out_of_host");
+    expect(drainageFittingIssue(m.elements, fitting)).toBeNull();
+  });
+
+  it("preserves discharge when the header is drawn back toward the leader", () => {
+    const m = commit(leader(true), {
+      type: "route_run", idPrefix: "reverse", levelId: "lvl-1", domain: "pipe", size: PVC4, system: STORM,
+      elevationMm: 9 * FT, to: { kind: "run_branch", segmentId: "L-s1" },
+      points: [{ x: 0, y: 0 }, { x: 40 * FT, y: 0 }],
+    });
+    const h = seg(m, "reverse-s1");
+    expect(h.start.z).toBeLessThan(h.end.z);
+    expect(branchFlow(m.elements, junction(m))).toBe("out_of_host");
+    expect(drainageFittingIssue(m.elements, junction(m))).toBeNull();
+  });
+
   it("an open leader still takes a branch draining into it, as before", () => {
     const m = commit(leader(false), header());
     const h = seg(m, "H-s1");

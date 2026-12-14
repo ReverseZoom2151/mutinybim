@@ -482,13 +482,13 @@ export default defineScript({
 
 ## routes.branch
 
-The kernel places a tap, tee or wye where the branch leaves the trunk. For a side branch on a level trunk, put the first point within its drawn width in plan. On single-line pipe, put the point on the centreline. The connector tolerance applies in both cases. With `face: "top" | "bottom"` and `to`, `points` may be omitted for a straight vertical drop or rise directly off the trunk centreline. Pass `pumped: true` for pressurized/lifted discharge on gravity systems (`flow.pumped: true`, skips gravity slope pitching/checks; auto-detected when branching from or continuing a pumped run).
+The kernel places a tap, tee or wye where the branch leaves the trunk. On a vertical gravity leader capped below, the header falls away unless a lower branch already drains the leader. See storm-leader-header. For a side branch on a level trunk, put the first point within its drawn width in plan. On single-line pipe, put the point on the centreline. The connector tolerance applies in both cases. With `face: "top" | "bottom"` and `to`, `points` may be omitted for a straight vertical drop or rise directly off the trunk centreline. Pass `pumped: true` for pressurized/lifted discharge on gravity systems (`flow.pumped: true`, skips gravity slope pitching/checks; auto-detected when branching from or continuing a pumped run).
 
 ```ts
 branch(ctx: ScriptContext, spec: Omit<RouteSpec, "points" | "turnAtStart"> & { trunk: string; face?: "top" | "bottom"; points?: RouteSpec["points"] }): RouteHandle
 ```
 
-Topics: branch, tee, tap, wye, takeoff, vertical drop, top face, bottom face, pumped, force main
+Topics: branch, storm leader, graded header, tee, tap, wye, takeoff, vertical drop, top face, bottom face, pumped, force main
 
 <details><summary>Example script</summary>
 
