@@ -991,14 +991,15 @@ test("an invited reviewer can read the shared change note but not its internal r
     await shareByInvitation(base, dataDir, { owner: author, recipient: reviewer, modelId, email: reviewerEmail, role: "view" });
 
     const reads = { kinds: ["determination"] };
-    const readSource = [
+    const noteScript = (body: string) => [
       'import { defineScript } from "@permitzip/bim-script";',
       'export default defineScript({ kind: "layout", reads: { kinds: ["determination"] }, parameters: {},',
       '  run(ctx) {',
-      '    ctx.report("notes", ctx.decisions.storybook({ key: "script.change_note", includePublicNotes: true, includePrivateNotes: true }).entries);',
+      body,
       '  }',
       '});',
     ].join("\n");
+    const readSource = noteScript('ctx.report("notes", ctx.decisions.storybook({ key: "script.change_note", includePublicNotes: true, includePrivateNotes: true }).entries);');
     const summary = await call(reviewerAssistant, "bim_model_summary", target);
     expect(summary).toMatchObject({ provenance: { entries: [expect.objectContaining({ id: note?.id, hasPublicNote: true })] } });
     expect(JSON.stringify(summary)).not.toContain(privateNote);
@@ -1009,6 +1010,45 @@ test("an invited reviewer can read the shared change note but not its internal r
     ] });
     expect(JSON.stringify(viewed)).not.toContain(privateNote);
     expect(JSON.stringify(viewed.report)).not.toContain('"privateNote"');
+
+    // A public decision with an internal-only note still counts as a decision.
+    // Compare every public field, including titles and truncation metadata, after a warm read.
+    const marker = "FIRM-A-ONLY-SECOND-MEASUREMENT";
+    const decision = {
+      subject: { kind: "model" }, key: "coordination.measurement", value: 4000, unit: "mm",
+      reasoning: "Recorded against the datum.", decidedBy: "Engineer", privateNote: marker,
+    };
+    const saveSource = noteScript(`ctx.decisions.record(${JSON.stringify(decision)});`);
+    const run = (client: Client, source: string) => call(client, "bim_run_script", { ...target, script: { source, reads } });
+    const proposed = await run(authorAssistant, saveSource);
+    expect(proposed).toMatchObject({ status: "previewed" });
+    const saved = await call(authorAssistant, "bim_apply_output", (proposed.apply_with as { args: Body }).args);
+    expect(saved).toMatchObject({ status: "saved" });
+    expect(JSON.stringify([proposed, saved])).not.toContain(marker);
+    const firstPage = (includePrivateNotes: boolean) => noteScript(
+      `ctx.report("notes", ctx.decisions.storybook({ limit: 1, includePublicNotes: true, includePrivateNotes: ${includePrivateNotes} }));`,
+    );
+    const indexSource = firstPage(true);
+    const ownerIndex = await run(authorAssistant, indexSource);
+    expect(ownerIndex).toMatchObject({ status: "reported", report: [{ label: "notes", value: {
+      entries: [expect.objectContaining({ key: decision.key, privateNote: marker, hasPublicNote: false })],
+    } }] });
+    const publicIndex = await run(authorAssistant, firstPage(false));
+    const external = await run(reviewerAssistant, indexSource);
+    expect(external).toMatchObject({ status: "reported", report: [{ label: "notes", value: {
+      returned: 1, total: 2, more: 1, entries: [expect.objectContaining({ key: decision.key, hasPublicNote: false })],
+    } }] });
+    expect(external.report).toEqual(publicIndex.report);
+    const updated = await call(reviewerAssistant, "bim_model_summary", target);
+    expect(updated).toMatchObject({ provenance: { entries: expect.arrayContaining([expect.objectContaining({ key: decision.key })]) } });
+    const routes = ["/api/projects/" + modelId + "/building-model", "/models/" + modelId + "/files"];
+    const open = (path: string) => fetch(base + path, { headers: { cookie: reviewer }, redirect: "manual" });
+    for (const path of routes) {
+      const response = await open(path);
+      expect(response.status).toBe(200);
+      const visible = JSON.stringify([response.url, Array.from(response.headers.entries()), await response.text(), updated, external]);
+      for (const hidden of [marker, "PILOT-INTERNAL-RATIONALE"]) expect(visible).not.toContain(hidden);
+    }
 
     const reviewerId = (await app?.db.userByEmail(reviewerEmail))?.id;
     expect(reviewerId).toBeTruthy();
@@ -1021,9 +1061,18 @@ test("an invited reviewer can read the shared change note but not its internal r
     const deniedRun = await call(reviewerAssistant, "bim_run_script", { ...target, script: { source: readSource, reads } });
     expect(JSON.stringify(deniedRun)).toContain("isn't in your account or shared with you");
     expect(deniedRun.report).toBeUndefined();
+    for (const path of routes) {
+      const response = await open(path);
+      expect([403, 404]).toContain(response.status);
+      const body = await response.text();
+      for (const hidden of [marker, publicNote, "Sample Coordination Building"]) expect(body).not.toContain(hidden);
+    }
+    const revoked = await run(reviewerAssistant, indexSource);
+    expect(JSON.stringify(revoked)).toContain("isn't in your account or shared with you");
+    expect(revoked.report).toBeUndefined();
     // Sharing never removed the underlying note or the owner's ability to read the model.
     const authorSummary = await call(authorAssistant, "bim_model_summary", target);
-    expect(authorSummary).toMatchObject({ provenance: { entries: [expect.objectContaining({ id: note?.id, privateNote })] } });
+    expect(authorSummary).toMatchObject({ provenance: { entries: expect.arrayContaining([expect.objectContaining({ id: note?.id, privateNote })]) } });
     const internal = await call(authorAssistant, "bim_run_script", { ...target, script: { source: readSource, reads } });
     expect(internal).toMatchObject({ status: "reported", report: [{ label: "notes", value: [expect.objectContaining({ id: note?.id, privateNote, publicNote })] }] });
     expect((await app?.models.head(modelId))?.elements[note?.id ?? ""]).toMatchObject({ determination: { privateNote } });
