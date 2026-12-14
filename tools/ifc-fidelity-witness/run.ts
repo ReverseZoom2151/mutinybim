@@ -16,7 +16,7 @@ const PROJECT = { id: "ifc-structured-fidelity", name: "Synthetic IFC fidelity w
 const TIME = "2026-12-06T00:00:00";
 const hash = (text: string) => createHash("sha256").update(text).digest("hex");
 
-function nativeStructure() {
+function nativeStructure(rise = 0) {
   let model: ModelState = { modelId: "native-structure-witness", revision: asRevision(0), elements: {}, connections: [], settings: DEFAULT_SETTINGS };
   const steps: Command[] = [
     { type: "create_level", levelId: "level", name: "Level 1", elevationMm: 0 },
@@ -25,7 +25,7 @@ function nativeStructure() {
     { type: "create_element", elementId: "beam", kind: "beam", levelId: "level", classId: "struct.beam_steel",
       values: { "struct.section": "W12x26", mark: "WB1" }, placement: { kind: "line", start: { x: 800, y: 1500 }, end: { x: 5800, y: 1500 } } },
     { type: "set_element_placement", elementId: "beam", placement: { kind: "line", levelId: "level",
-      start: { x: 800, y: 1500 }, end: { x: 5800, y: 1500 }, startOffsetMm: 750, endOffsetMm: 750, lateral: "center", vertical: "center" } },
+      start: { x: 800, y: 1500 }, end: { x: 5800, y: 1500 }, startOffsetMm: 750, endOffsetMm: 750 + rise, lateral: "center", vertical: "center" } },
   ];
   for (const [i, command] of steps.entries()) {
     const outcome = withUpgradePolicy(() => true, () =>
@@ -52,6 +52,29 @@ interface Fixture {
   readonly name: string;
   readonly text: string;
   readonly selectors: readonly { readonly label: string; readonly sourceName?: string; readonly globalId?: string }[];
+}
+
+function beamCases(): Fixture[] {
+  const cases: Fixture[] = [];
+  for (const units of ["mm", "ft"] as const) {
+    const f = IfcText.start(units);
+    const k = units === "ft" ? 1 / 304.8 : 1;
+    f.storey("Upper", 4250 * k);
+    const labels = ["Longitudinal", "Footprint", "Sloped"];
+    const shapes = [
+      f.extrude(f.rect(200 * k, 400 * k), 6000 * k, f.axis3([0, 0, 0], [1, 0, 0], [0, 1, 0])),
+      f.extrude(f.rect(6000 * k, 200 * k, [3000 * k, 0]), 400 * k, f.axis3([0, 0, -200 * k])),
+      f.extrude(f.rect(200 * k, 400 * k), Math.hypot(6000, 600) * k, f.axis3([0, 0, 0], [1, 0, 0.1], [0, 1, 0])),
+    ];
+    shapes.forEach((shape, i) => f.product("Upper", "IFCBEAM", labels[i]!, [1000 * k, (2000 + 3000 * i) * k, 750 * k],
+      f.body([shape], "Body", "SweptSolid"), ".BEAM.", { axis: [0.6, 0.8, 0] }));
+    cases.push({ name: "foreign-" + units, text: f.text(), selectors: labels.map(label => ({ label, sourceName: label })) });
+  }
+  for (const rise of [0, 600]) {
+    const out = exportIfc({ model: nativeStructure(rise), project: PROJECT, timeStamp: TIME });
+    cases.push({ name: "native-" + rise, text: out.text, selectors: [{ label: "beam", globalId: out.report.globalIds.beam }] });
+  }
+  return cases;
 }
 
 async function fixtures(): Promise<readonly Fixture[]> {
@@ -104,13 +127,14 @@ async function capture(fixture: Fixture, destination: string) {
 
 async function main() {
   const dest = process.argv[2];
-  if (!dest || process.argv.length !== 3) throw new Error("Usage: node --import tsx tools/ifc-fidelity-witness/run.ts <new-output-folder>");
+  const beams = process.argv[3] === "--beams";
+  if (!dest || process.argv.length !== (beams ? 4 : 3)) throw new Error("Usage: node --import tsx tools/ifc-fidelity-witness/run.ts <new-output-folder> [--beams]");
   // Refuse existing directories and files so the earlier proof cannot be overwritten.
   await mkdir(dest);
   installFirstPartyAddOns();
   const cases = [];
-  for (const fixture of await fixtures()) cases.push(await capture(fixture, dest));
-  await writeFile(path.join(dest, "manifest.json"), canonicalJson({ schema: "mutiny.ifc-fidelity-witness/1", cases }) + "\n", { flag: "wx" });
+  for (const fixture of beams ? beamCases() : await fixtures()) cases.push(await capture(fixture, dest));
+  await writeFile(path.join(dest, "manifest.json"), canonicalJson({ schema: beams ? "mutiny.ifc-beams/1" : "mutiny.ifc-fidelity-witness/1", cases }) + "\n", { flag: "wx" });
   console.log(`Captured ${cases.length} synthetic IFC cases in ${dest}`);
 }
 
