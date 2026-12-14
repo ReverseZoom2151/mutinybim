@@ -54,13 +54,9 @@ export interface ConductorSet {
 export interface ElectricalLinkDesign {
   /** Overcurrent device trip rating, amps. Absent: no device (a transformer secondary to its panel's main). */
   readonly ratingA?: number;
-  /**
-   * Where `ratingA` came from when nobody stated it: `default`, the add-on's
-   * usual value filled in when the link was made. Absent: given (by the
-   * person or script, or the equipment's nameplate). Setting the rating
-   * clears it.
-   */
-  readonly ratingSource?: "default";
+  /** Origin at creation or last rating edit. Older links can have a rating without a recorded source.
+   * "provided" means the command supplied it. It does not imply review by a person. */
+  readonly ratingSource?: "provided" | "default" | "equipment" | "distribution";
   readonly frameA?: number;
   /** Load class for every member, overriding what the members say. */
   readonly loadClass?: string;
@@ -116,6 +112,15 @@ export function linkDesign(link: Pick<ServiceLink, "design" | "electrical">, ada
   const inDesign = link.design?.[adapterId];
   if (inDesign !== undefined) return inDesign;
   return adapterId === "electrical" ? link.electrical : undefined;
+}
+
+/** Read a stored breaker rating without guessing the origin of older records. */
+export function serviceLinkRating(link: ServiceLink) {
+  if (linkAdapterId(link) !== "electrical") return undefined;
+  const design = linkDesign(link, "electrical");
+  if (!isElectricalLinkDesign(design) || typeof design.ratingA !== "number" || !Number.isFinite(design.ratingA)) return undefined;
+  const source = design.ratingSource;
+  return { ratingA: design.ratingA, ratingSource: source === "equipment" || source === "distribution" || source === "default" || source === "provided" ? source : undefined };
 }
 
 /** Whether a stored role is one this release's writers use. Readers keep any other role as stored. */

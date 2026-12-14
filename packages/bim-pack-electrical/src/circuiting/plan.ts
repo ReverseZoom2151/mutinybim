@@ -1,5 +1,5 @@
 import { linkLoad } from './link-load'
-import { executeCommand, linkServing, type Command, type ConductorSet, type ModelState, type ServiceLink } from '@permitzip/bim-kernel'
+import { serviceLinkRating, executeCommand, linkServing, type Command, type ConductorSet, type ModelState, type ServiceLink } from '@permitzip/bim-kernel'
 import { describeCircuit, existingCircuitRefusal, panelSchedule } from '../connections/panel'
 
 /**
@@ -161,9 +161,10 @@ export interface CircuitChanges {
 export function planEditCircuit(model: ModelState, linkId: string, changes: CircuitChanges): CircuitPlanResult {
   const current = link(model, linkId)
   if (!current) return { ok: false, reason: 'That circuit is gone.' }
+  const rating = serviceLinkRating(current)
   const sameConductors = (a: ConductorSet | null | undefined, b: ConductorSet | null | undefined) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
   const electrical = {
-    ...(changes.ratingA !== undefined && changes.ratingA !== (current.electrical?.ratingA ?? null) ? { ratingA: changes.ratingA } : {}),
+    ...(changes.ratingA !== undefined && (changes.ratingA !== (rating?.ratingA ?? null) || (changes.ratingA !== null && rating?.ratingSource !== 'provided')) ? { ratingA: changes.ratingA } : {}),
     ...(changes.conductors !== undefined && !sameConductors(changes.conductors, current.electrical?.conductors) ? { conductors: changes.conductors } : {}),
     ...(changes.lengthFt !== undefined && changes.lengthFt !== (current.electrical?.lengthFt ?? null) ? { lengthFt: changes.lengthFt } : {}),
   }

@@ -10,6 +10,7 @@ import type { FormNote, FormTemplate } from "@permitzip/bim-kernel";
  */
 
 const PANEL_NOTES: readonly FormNote[] = [
+  { mark: "D", text: "Default breaker rating. Verify against the directory.", when: "rating_source=default" },
   { mark: "A", text: "AFCI breaker", when: "afci" },
   { mark: "G", text: "GFCI breaker", when: "gfci" },
   { mark: "M", text: "Motor load: HACR or motor-rated breaker", when: "load_class=Motor" },

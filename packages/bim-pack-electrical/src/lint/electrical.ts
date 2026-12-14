@@ -3,7 +3,7 @@ import { faultCurrentAt } from "../calc/fault-current";
 import { fedFromTextMismatch, fedFromTextUnlinked } from "../connections/fed-from";
 import { distributionOf } from "../connections/systems";
 import { electricalDiagramGraph } from "../diagrams/electrical-graph";
-import { containsPoint, evaluateDiagram, lengthText, linkDesign, linkServing, pinnedUse, serviceLinkName, spaceLabel, spaceOutlines, spacesOnLevel, unitSystemOf, type BimElement, type PartInstance, type Space } from "@permitzip/bim-kernel";
+import { containsPoint, evaluateDiagram, lengthText, serviceLinkRating, linkServing, pinnedUse, serviceLinkName, spaceLabel, spaceOutlines, spacesOnLevel, unitSystemOf, type BimElement, type PartInstance, type Space } from "@permitzip/bim-kernel";
 import { clip, feet, type RuleContext, type RuleDef } from "@permitzip/bim-lint";
 
 /**
@@ -320,16 +320,15 @@ const statedValueRules: readonly RuleDef[] = [
     kinds: ["service_link"],
     run: (ctx, el) => {
       if (el.kind !== "service_link") return;
-      const design = linkDesign(el, "electrical");
-      if (typeof design !== "object" || design === null || Reflect.get(design, "ratingSource") !== "default") return;
-      const rating = Reflect.get(design, "ratingA");
+      const design = serviceLinkRating(el);
+      if (el.role !== "branch" || design?.ratingSource !== "default") return;
       const name = serviceLinkName(ctx.model.elements, el);
       ctx.emit({
         rule: "branch-rating-default",
         severity: "info",
         elementIds: [el.id],
         at: atOf(ctx, el.source.elementId),
-        message: clip(`${name}'s ${typeof rating === "number" ? `${rating} A ` : ""}breaker is the default; nobody stated it`),
+        message: clip(`${name}'s ${design.ratingA} A breaker rating came from the engine default`),
         fix: { tool: "bim_run_script", hint: clip(`state ${name}'s breaker rating from the panel directory (edit_service_link electrical.ratingA)`, 120) },
       });
     },

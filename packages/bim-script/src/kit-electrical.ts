@@ -1,4 +1,4 @@
-import { builtinPartType, elementsOfKind, type ModelState, type ParamValue, type PartInstance, type ServiceLink, type ViewElement, type ViewProps } from "@permitzip/bim-kernel";
+import { serviceLinkRating, builtinPartType, elementsOfKind, type ModelState, type ParamValue, type PartInstance, type ServiceLink, type ViewElement, type ViewProps } from "@permitzip/bim-kernel";
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import type { ScriptContext } from "./context";
 import type { PlacedPart } from "./kit-building";
@@ -260,6 +260,21 @@ function resolveLuminaireIds(
 }
 
 export const electrical = {
+  /** Branch breaker origin in the selected service links. Older links retain an unknown source. */
+  branchRatings(ctx: ScriptContext) {
+    return ctx.model.ofKind("service_link")
+      .flatMap(link => {
+        if (link.kind !== "service_link" || link.role !== "branch") return [];
+        const rating = serviceLinkRating(link);
+        if (!rating) return [];
+        return [{
+          linkId: link.id, panelId: link.source.elementId, positions: link.source.positions,
+          ratingA: rating.ratingA, source: rating.ratingSource ?? "unknown" as const, spare: link.members.length === 0,
+        }];
+      })
+      .sort((a, b) => a.linkId < b.linkId ? -1 : a.linkId > b.linkId ? 1 : 0);
+  },
+
   /**
    * Attaches a built-in IES profile id or custom IES LM-63 text (optionally saved as a
    * deduplicated model `photometric_profile` catalog entry) and emergency/LLF metadata to

@@ -58,6 +58,18 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(named.map((l) => l.id)).toEqual(["level-1"]);
   }, 120_000);
 
+  it("branch-rating-source distinguishes equal spare ratings on E-101 without edits", async () => {
+    const result = await runExample(KIT_EXAMPLE_SOURCES["branch-rating-source"] ?? "", {
+      repoRoot: REPO_ROOT, modelId: "showcase-demo", start: "showcase",
+    });
+    expect(result.steps).toBe(0);
+    const inferred = expect.objectContaining({ panelId: "lp-1", positions: [17], ratingA: 20, source: "default" });
+    const provided = expect.objectContaining({ panelId: "lp-1", positions: [19], ratingA: 20, source: "provided" });
+    expect(result.report).toEqual([{ label: "Branch rating sources", value: expect.objectContaining({
+      defaults: expect.arrayContaining([inferred]), spares: expect.arrayContaining([inferred, provided]),
+    }) }]);
+  }, 120_000);
+
   it("undo-delete-keeps-phase inspects the untouched Showcase fixture without saving", async () => {
     const result = await runExample(KIT_EXAMPLE_SOURCES["undo-delete-keeps-phase"] ?? "", {
       repoRoot: REPO_ROOT, modelId: "showcase-demo", start: "showcase",

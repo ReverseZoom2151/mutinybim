@@ -63,6 +63,13 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["sheets", "print proof", "labels", "collisions", "checks", "review"],
   },
   {
+    name: "branch-rating-source",
+    title: "Check default breaker ratings",
+    builds: "Report default and unrecorded circuit rating sources. Compare LP-1 spare breakers on E-101 in Showcase.",
+    fixture: "showcase",
+    topics: ["branch rating", "breaker", "panel directory", "source", "default", "given", "electrical"],
+  },
+  {
     name: "reviewed-title-block",
     title: "Bind reviewed project and contract identifiers",
     builds: "A synthetic native cover and index title block, with separate identifiers and an explicit administrative signature-field exception that never names a signer.",

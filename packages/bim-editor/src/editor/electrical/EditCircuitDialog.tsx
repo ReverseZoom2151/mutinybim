@@ -37,6 +37,7 @@ export function EditCircuitDialog({ model, linkId, submit, onClose, sizing }: { 
   const circuit = link?.kind === 'service_link' ? describeCircuit(els, link) : null
   const conductors = link?.kind === 'service_link' ? link.electrical?.conductors : undefined
   const [description, setDescription] = useState(circuit?.description ?? '')
+  const [ratingEdited, setRatingEdited] = useState(false)
   const [breaker, setBreaker] = useState(circuit?.ratingA ? String(circuit.ratingA) : '')
   const [slotsKey, setSlotsKey] = useState(circuit?.positions.join(',') ?? '')
   const [wire, setWire] = useState<string>(conductors?.phaseSize ?? DEFAULT_WIRE)
@@ -99,7 +100,7 @@ export function EditCircuitDialog({ model, linkId, submit, onClose, sizing }: { 
   const plan = planEditCircuit(model, linkId, {
     description,
     ...(choices.length > 0 && slotsKey ? { positions: slotsKey.split(',').map(Number) } : {}),
-    ...(!breakerBad && breakerA !== (circuit.ratingA ?? null) ? { ratingA: breakerA } : {}),
+    ...(!breakerBad && (ratingEdited || breakerA !== (circuit.ratingA ?? null)) ? { ratingA: breakerA } : {}),
     ...(wireChanged ? { conductors: nextConductors } : {}),
     ...(circuit.role === 'feeder' && !lengthBad ? { lengthFt: lengthNum } : {}),
   })
@@ -190,7 +191,8 @@ export function EditCircuitDialog({ model, linkId, submit, onClose, sizing }: { 
               )}
               <Field>
                 <FieldLabel htmlFor="bm-edit-circuit-breaker">Breaker (A)</FieldLabel>
-                <Input id="bm-edit-circuit-breaker" inputMode="numeric" value={breaker} onChange={(e) => setBreaker(e.target.value)} data-testid="edit-circuit-breaker" />
+                <Input id="bm-edit-circuit-breaker" inputMode="numeric" value={breaker} onChange={(e) => { setRatingEdited(true); setBreaker(e.target.value) }} data-testid="edit-circuit-breaker" />
+                {circuit.ratingSource === 'default' && <FieldDescription>Default rating. Verify against the directory and enter the confirmed value, even if unchanged.</FieldDescription>}
               </Field>
               <Field>
                 <FieldLabel htmlFor="bm-edit-circuit-wire">Wire</FieldLabel>

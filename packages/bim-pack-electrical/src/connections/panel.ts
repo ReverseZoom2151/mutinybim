@@ -1,5 +1,5 @@
 import { spaceOf } from "@permitzip/bim-kernel/spaces";
-import { roomOf, paramValue, resolveConnectors, elementsOfKind, type BimElement, type ModelState, type PartInstance, type PartTypeElement, linkServing, linksFedFrom, occupiedPositions, serviceLinkName, type ServiceLink, type ServiceRole, typicalMultiplier, organizationOf, phaseCreatedOf } from "@permitzip/bim-kernel";
+import { serviceLinkRating, roomOf, paramValue, resolveConnectors, elementsOfKind, type BimElement, type ModelState, type PartInstance, type PartTypeElement, linkServing, linksFedFrom, occupiedPositions, serviceLinkName, type ServiceLink, type ServiceRole, typicalMultiplier, organizationOf, phaseCreatedOf } from "@permitzip/bim-kernel";
 import { electricalAdapter } from "./adapter";
 import { distributionOf, electricalConnectorIds, electricalConnectorOf, electricalName, phaseOfSlot, voltageSystemLabel, PHASE_NAMES, type DistributionKind } from "./systems";
 
@@ -35,6 +35,7 @@ export interface PanelCircuit {
   readonly poles: number;
   readonly phases: readonly PhaseName[];
   readonly ratingA: number | null;
+  readonly ratingSource?: NonNullable<ServiceLink["electrical"]>["ratingSource"];
   readonly description: string;
   readonly members: readonly PanelCircuitMember[];
   /** The fed equipment, for a feeder. */
@@ -116,6 +117,7 @@ export function describeCircuit(elements: Elements, link: ServiceLink): PanelCir
     return { elementId: m.elementId, connector: m.connector, name: part ? memberName(elements, part) : m.elementId, ...(part?.planned !== undefined ? { notPlaced: true as const } : {}) };
   });
   const fed = link.role === "feeder" ? members[0] : undefined;
+  const rating = serviceLinkRating(link);
   const typical = fed ? typicalMultiplier(elements, elements[fed.elementId], source ?? undefined).count : 1;
   return {
     linkId: link.id,
@@ -124,7 +126,8 @@ export function describeCircuit(elements: Elements, link: ServiceLink): PanelCir
     positions,
     poles: circuitPoles(elements, link, positions),
     phases: system ? positions.map((s) => PHASE_NAMES[phaseOfSlot(s, system)] ?? "A") : [],
-    ratingA: link.electrical?.ratingA ?? null,
+    ratingA: rating?.ratingA ?? null,
+    ...(rating?.ratingSource ? { ratingSource: rating.ratingSource } : {}),
     description: link.description,
     members,
     feeds: fed ? { elementId: fed.elementId, name: fed.name } : null,

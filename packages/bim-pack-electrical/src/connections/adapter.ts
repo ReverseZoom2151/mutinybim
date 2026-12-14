@@ -73,11 +73,11 @@ export const electricalAdapter: TradeAdapter = {
     if (role === "feeder") {
       const d = members[0] ? distributionOf(elements, members[0].part) : null;
       const rating = d?.mainA ?? d?.busA ?? null;
-      return rating ? { electrical: { ratingA: rating } } : {};
+      return rating ? { electrical: { ratingA: rating, ratingSource: "distribution" } } : {};
     }
     const only = members.length === 1 ? members[0] : undefined;
     const mocp = only ? mocpOf(elements, only.part) : null;
-    return { electrical: mocp !== null ? { ratingA: mocp } : { ratingA: DEFAULT_BRANCH_BREAKER_A, ratingSource: "default" } };
+    return { electrical: mocp !== null ? { ratingA: mocp, ratingSource: "equipment" } : { ratingA: DEFAULT_BRANCH_BREAKER_A, ratingSource: "default" } };
   },
 
   rankPositions(elements, source, candidates, members, role, except) {

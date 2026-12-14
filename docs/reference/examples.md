@@ -530,6 +530,32 @@ export default defineScript({
 });
 ```
 
+## Check default breaker ratings
+
+Report default and unrecorded circuit rating sources. Compare LP-1 spare breakers on E-101 in Showcase.
+
+Run it: `npm run example -- branch-rating-source --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/branch-rating-source.ts`](../../packages/bim-script/examples/branch-rating-source.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+// Read-only. On Showcase compare spare positions 17 and 19 on LP-1, sheet E-101.
+import { defineScript, electrical } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["service_link"] },
+  parameters: {},
+  run(ctx) {
+    const ratings = electrical.branchRatings(ctx);
+    ctx.report("Branch rating sources", {
+      defaults: ratings.filter(row => row.source === "default"),
+      unknown: ratings.filter(row => row.source === "unknown"),
+      spares: ratings.filter(row => row.spare),
+    });
+  },
+});
+```
+
 ## Bind reviewed project and contract identifiers
 
 A synthetic native cover and index title block, with separate identifiers and an explicit administrative signature-field exception that never names a signer.

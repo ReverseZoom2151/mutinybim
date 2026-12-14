@@ -13,6 +13,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`electrical.runEgressLightingCheck`](#electricalrunegresslightingcheck): Check modeled egress routes against the configured lighting limits at the start and after 90 minutes.
 - [`electrical.runExteriorPhotometrics`](#electricalrunexteriorphotometrics): Exterior site lighting footcandle grid, property-line trespass, BUG rating & luminaire schedule (`electrical.photometrics_site`).
 - [`electrical.enablePhotometricOverlay`](#electricalenablephotometricoverlay): Toggles the 2D photometric footcandle grid, marching-squares iso-contour lines, and sub-threshold fail highlights on a floor or ceiling plan view (mode: "off" | "normal" | "egress").
+- [`electrical.branchRatings`](#electricalbranchratings): Read rated branch circuits with service_link in reads.kinds.
 - [`electrical.insertDisconnect`](#electricalinsertdisconnect): Places a local NEMA 3R/1 disconnect switch beside an equipment load (NEC 440.14 / 430.102) and re-routes its circuit inline (panel -> disconnect -> equipment) while preserving upstream breaker positions and One-Line topology.
 - [`electrical.removeDisconnect`](#electricalremovedisconnect): Removes an inline local disconnect switch feeding a piece of equipment and restores direct feed from its upstream panel circuit (preserving breaker positions and ratings).
 - [`electrical.setDisconnectRequirement`](#electricalsetdisconnectrequirement): Marks whether a piece of equipment requires a local disconnect switch (set required: false for integral factory disconnects or lockable breakers per NEC 430.102(B) Exception to silence equipment-missing-disconnect warnings).
@@ -214,6 +215,40 @@ export default defineScript({
     const walls = building.walls(ctx, { level: "L1", points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(30), y: units.ft(0) }, { x: units.ft(30), y: units.ft(20) }, { x: units.ft(0), y: units.ft(20) }], closed: true, thickness: units.in(8), height: units.ft(10) });
     const plan = documents.planView(ctx, { level: "L1", name: "Level 1 - Plan", scale: 48 });
     electrical.enablePhotometricOverlay(ctx, plan, { mode: "egress", showContours: true, showGridValues: true });
+  },
+});
+```
+
+</details>
+
+## electrical.branchRatings
+
+Read rated branch circuits with service_link in reads.kinds. Compare default, equipment MOCP, provided by command and unknown legacy origins. The rating_source field can drive panel schedule notes. A provided value does not imply review.
+
+```ts
+branchRatings(ctx: ScriptContext): { linkId: string; panelId: string; positions: readonly number[]; ratingA: number; source: 'provided' | 'default' | 'equipment' | 'distribution' | 'unknown'; spare: boolean }[]
+```
+
+Topics: breaker rating, default, provided, provenance, branch rating, assumed, directory
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+// Read-only. On Showcase compare spare positions 17 and 19 on LP-1, sheet E-101.
+import { defineScript, electrical } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["service_link"] },
+  parameters: {},
+  run(ctx) {
+    const ratings = electrical.branchRatings(ctx);
+    ctx.report("Branch rating sources", {
+      defaults: ratings.filter(row => row.source === "default"),
+      unknown: ratings.filter(row => row.source === "unknown"),
+      spares: ratings.filter(row => row.spare),
+    });
   },
 });
 ```

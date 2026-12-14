@@ -116,6 +116,7 @@ function SlotCells({ slot, onEdit, side, linkVa, drop }: { readonly slot: PanelS
     </TableCell>,
     <TableCell key="b" className="w-10 text-xs tabular-nums">
       {c && slot.first ? (c.ratingA ?? '—') : ''}
+      {c && slot.first && c.ratingSource === 'default' && <span title="Default breaker rating"> (default)</span>}
     </TableCell>,
     <TableCell key="p" className="w-6 text-xs tabular-nums">
       {c && slot.first ? c.poles : ''}

@@ -10,7 +10,7 @@ import { LINKS_DESIGN_FEATURE } from "../services/types";
 import { DEFAULT_SETTINGS, asElementId, asRevision, type BimElement, type ElementId, type ModelState, type PartInstance } from "../types";
 import type { MemberCandidate, TradeAdapter } from "./adapter";
 import { linkServing, occupiedPositions, serviceFingerprint, serviceLinkName, sourceTradeOf } from "./model";
-import { CONDUCTOR_MATERIALS, SERVICE_TRADES, isKnownServiceTrade, type ElectricalLinkDesign, type ServiceEnd, type ServiceLink, type ServiceRole, type ServiceTrade } from "./types";
+import { CONDUCTOR_MATERIALS, SERVICE_TRADES, isKnownServiceTrade, serviceLinkRating, type ElectricalLinkDesign, type ServiceEnd, type ServiceLink, type ServiceRole, type ServiceTrade } from "./types";
 
 /**
  * How a source's numbered positions are chosen (v1), per link trade: the free
@@ -61,13 +61,13 @@ const conductorSchema = z.object({
 const electricalSchema = z.object({
   ratingA: z.number().positive().max(10_000).optional(),
   /** Kept when a link is made again from a stored one (`ratingSource: "default"`: nobody stated the rating). */
-  ratingSource: z.literal("default").optional(),
+  ratingSource: z.enum(["provided", "default", "equipment", "distribution"]).optional(),
   frameA: z.number().positive().max(10_000).optional(),
   loadClass: z.string().trim().min(1).max(40).optional(),
   conductors: conductorSchema.optional(),
   lengthFt: z.number().positive().max(100_000).optional(),
   feederType: z.string().trim().min(1).max(40).optional(),
-}).strict();
+}).strict().refine(e => !e.ratingSource || e.ratingA !== undefined, { path: ["ratingSource"], message: "A copied rating source requires its rating." });
 /** Edits: a value sets the field, null clears it. */
 const electricalEditSchema = z.object({
   ratingA: z.number().positive().max(10_000).nullable().optional(),
@@ -290,7 +290,7 @@ function withFeeds(part: PartInstance, linkId: ElementId, on: boolean): PartInst
 type ElectricalEdit = z.infer<typeof electricalEditSchema>;
 
 /** `base` with `edit` applied: a value sets a field, null clears it, absent keeps it. Undefined when nothing is left. */
-function mergeElectrical(base: ElectricalLinkDesign | undefined, edit: ElectricalEdit & { readonly ratingSource?: "default" }): ElectricalLinkDesign | undefined {
+function mergeElectrical(base: ElectricalLinkDesign | undefined, edit: ElectricalEdit & Pick<ElectricalLinkDesign, "ratingSource">): ElectricalLinkDesign | undefined {
   const pick = <K extends keyof ElectricalEdit & keyof ElectricalLinkDesign>(k: K): ElectricalLinkDesign[K] | undefined => {
     const v = edit[k];
     if (v === null) return undefined;
@@ -303,7 +303,7 @@ function mergeElectrical(base: ElectricalLinkDesign | undefined, edit: Electrica
   const lengthFt = pick("lengthFt");
   const feederType = pick("feederType");
   // A default rating stays marked as one until somebody states the rating.
-  const ratingSource = ratingA === undefined ? undefined : edit.ratingA !== undefined ? edit.ratingSource : (edit.ratingSource ?? base?.ratingSource);
+  const ratingSource = ratingA === undefined ? undefined : edit.ratingA !== undefined ? (edit.ratingSource ?? "provided") : base?.ratingSource;
   const out: ElectricalLinkDesign = {
     ...(ratingA !== undefined ? { ratingA } : {}),
     ...(ratingSource !== undefined ? { ratingSource } : {}),
@@ -497,8 +497,25 @@ function editLink(model: ModelState, command: Extract<ServiceLinkCommand, { type
   }
   const positions = repositions ? choosePositions(reader, ctx, command.positions, members, link.role, link.id) : [...link.source.positions];
   if (repositions) checkMembers(reader, ctx, positions, members, link.role);
-  const electrical = command.electrical ? mergeElectrical(link.electrical, command.electrical) : link.electrical;
-  const nextDesign = command.design ? { ...(link.design ?? {}), ...command.design } : link.design;
+  const stored = link.design?.electrical;
+  const nested = stored && typeof stored === "object" && !Array.isArray(stored) ? stored : undefined;
+  const edit = command.electrical;
+  const base = nested ? { ...link.electrical, ...serviceLinkRating(link) } : link.electrical;
+  const electrical = edit ? mergeElectrical(base, edit) : link.electrical;
+  let nextDesign = command.design ? { ...(link.design ?? {}), ...command.design } : link.design;
+  if (nested && edit?.ratingA !== undefined) {
+    if (command.design?.electrical !== undefined) refuse("invalid_value", "Supply the electrical design in one place.");
+    // The adapter-specific record wins on read. Keep it in sync when restating or clearing a rating.
+    const updated: Record<string, unknown> = { ...nested };
+    if (edit.ratingA === null) {
+      delete updated.ratingA;
+      delete updated.ratingSource;
+    } else {
+      updated.ratingA = edit.ratingA;
+      updated.ratingSource = "provided";
+    }
+    nextDesign = { ...nextDesign, electrical: updated };
+  }
   const { electrical: _old, ...rest } = link;
   const next: ServiceLink = {
     ...rest,

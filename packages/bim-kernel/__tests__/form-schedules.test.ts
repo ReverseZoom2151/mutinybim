@@ -164,8 +164,14 @@ describe("panel schedule (form) of the example building", () => {
     const form = evaluateFormSchedule(b.head, { ...def("panel", "l1"), template: { ...t, notes: [...t.notes, { mark: "K", text: "Kitchen equipment", when: "load_class=kitchen" }] } });
     expect(left(form, 8, "DESCRIPTION")).toBe("SPARE");
     expect(total(form, "SPARES / SPACES")).toBe("1 / 30");
-    expect(right(form, 0, "NOTES")).toBe("[K]");
-    expect(left(form, 0, "NOTES")).toBe("");
+    expect(right(form, 0, "NOTES")).toBe("[D] [K]");
+    expect(left(form, 0, "NOTES")).toBe("[D]");
+    expect(left(form, 8, "NOTES")).toBe("[D]");
+    expect(form.notes).toContain("[D] Default breaker rating. Verify against the directory.");
+    b.ok({ type: "edit_service_link", linkId: "c-spare", electrical: { ratingA: 20 } });
+    const confirmed = evaluateFormSchedule(b.head, def("panel", "l1"));
+    expect(left(confirmed, 8, "NOTES")).toBe("");
+    expect(left(confirmed, 0, "NOTES")).toBe("[D]");
     expect(form.notes).toContain("[K] Kitchen equipment");
   });
 

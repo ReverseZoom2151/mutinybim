@@ -13,8 +13,8 @@
  * rule named it.
  */
 import { DEFAULT_LINT_CONFIG, LintEngine } from "@permitzip/bim-lint";
-import { parseCommand, type ModelState, type ServiceLink } from "@permitzip/bim-kernel";
-import { DEFAULT_BRANCH_BREAKER_A, ELECTRICAL_LINT_RULES } from "../src";
+import { fieldText, parseCommand, serviceLinkRating, withUpgradePolicy, type ModelState, type ServiceLink } from "@permitzip/bim-kernel";
+import { DEFAULT_BRANCH_BREAKER_A, ELECTRICAL_LINT_RULES, planEditCircuit, panelSchedule } from "../src";
 import { Building, referenceDistribution } from "../../bim-kernel/__tests__/fixtures/electrical-building";
 
 function link(b: Building, id: string): ServiceLink {
@@ -39,10 +39,10 @@ function twoDoorCircuits(): Building {
 }
 
 describe("a breaker rating the engine filled in says so", () => {
-  it("marks the default rating, and leaves a stated one unmarked", () => {
+  it("marks the default rating, and records a supplied one separately", () => {
     const b = twoDoorCircuits();
     expect(link(b, "c-default").electrical).toEqual({ ratingA: DEFAULT_BRANCH_BREAKER_A, ratingSource: "default" });
-    expect(link(b, "c-stated").electrical).toEqual({ ratingA: 15 });
+    expect(link(b, "c-stated").electrical).toEqual({ ratingA: 15, ratingSource: "provided" });
     b.valid();
   });
 
@@ -56,7 +56,7 @@ describe("a breaker rating the engine filled in says so", () => {
   it("drops the mark once somebody states the rating, even the same 20 A", () => {
     const b = twoDoorCircuits();
     b.ok({ type: "edit_service_link", linkId: "c-default", electrical: { ratingA: 20 } });
-    expect(link(b, "c-default").electrical).toEqual({ ratingA: 20 });
+    expect(link(b, "c-default").electrical).toEqual({ ratingA: 20, ratingSource: "provided" });
     expect(defaultRatings(b.head)).not.toContain("c-default");
   });
 
@@ -68,6 +68,46 @@ describe("a breaker rating the engine filled in says so", () => {
     b.ok({ type: "delete_elements", ids: ["c-default"], policy: "cascade" });
     b.ok({ type: "create_service_link", linkId: "c-again", sourceId: "l1", positions: [3], members: [{ elementId: "op2" }], ...(stored.electrical ? { electrical: stored.electrical } : {}) });
     expect(link(b, "c-again").electrical).toEqual({ ratingA: 20, ratingSource: "default", lengthFt: 40 });
+  });
+
+  it("shows sources on the panel and in fields, including legacy links", () => {
+    const b = twoDoorCircuits();
+    expect(fieldText(b.head.elements, "c-default", "rating_source")).toBe("default");
+    expect(fieldText(b.head.elements, "c-stated", "rating_source")).toBe("provided");
+    expect(panelSchedule(b.head.elements, "l1")?.circuits).toContainEqual(expect.objectContaining({ linkId: "c-default", ratingSource: "default" }));
+    const legacy = { ...link(b, "c-default"), electrical: { ratingA: 20 } };
+    expect(fieldText({ ...b.head.elements, [legacy.id]: legacy }, legacy.id, "rating_source")).toBe("unknown");
+    expect(planEditCircuit(b.head, "c-default", { ratingA: 20 }).ok).toBe(true);
+    b.ok({ type: "edit_service_link", linkId: "c-default", electrical: { ratingA: null } });
+    expect(link(b, "c-default").electrical).toBeUndefined();
+    expect(defaultRatings(b.head)).not.toContain("c-default");
+  });
+
+  it("honors the adapter design over a legacy rating and changes its source when confirmed", () => {
+    const b = twoDoorCircuits();
+    const old = link(b, "c-stated");
+    const nested: ServiceLink = { ...old, adapter: "electrical", design: { electrical: { ratingA: 20, ratingSource: "default", lengthFt: 40 } } };
+    b.head = { ...b.head, elements: { ...b.head.elements, [old.id]: nested } };
+    expect(defaultRatings(b.head)).toContain(old.id);
+    expect(fieldText(b.head.elements, old.id, "rating_source")).toBe("default");
+    expect(serviceLinkRating(nested)).toEqual({ ratingA: 20, ratingSource: "default" });
+    withUpgradePolicy(() => true, () => {
+      b.ok({ type: "edit_service_link", linkId: old.id, electrical: { ratingA: 20 } });
+      expect(link(b, old.id).design?.electrical).toEqual({ ratingA: 20, ratingSource: "provided", lengthFt: 40 });
+      expect(defaultRatings(b.head)).not.toContain(old.id);
+      b.ok({ type: "edit_service_link", linkId: old.id, electrical: { ratingA: null } });
+      expect(serviceLinkRating(link(b, old.id))).toBeUndefined();
+      expect(link(b, old.id).design?.electrical).toEqual({ lengthFt: 40 });
+    });
+  });
+
+  it("keeps a nameplate rating distinct from a numerically equal fallback", () => {
+    const b = twoDoorCircuits();
+    b.place("op3", "mech3", { voltage: 460, load_va: 2400, mocp: 20 }, "DO-3");
+    b.ok({ type: "create_service_link", linkId: "c-mocp", sourceId: "h1", positions: [1, 3, 5], members: [{ elementId: "op3" }] });
+    expect(link(b, "c-mocp").electrical).toEqual({ ratingA: 20, ratingSource: "equipment" });
+    expect(defaultRatings(b.head)).not.toContain("c-mocp");
+    expect(parseCommand({ type: "create_service_link", linkId: "broken", sourceId: "l1", positions: [7], members: [], electrical: { ratingSource: "default" } }).success).toBe(false);
   });
 
   it("refuses an edit that tries to set the mark: only the engine writes it", () => {

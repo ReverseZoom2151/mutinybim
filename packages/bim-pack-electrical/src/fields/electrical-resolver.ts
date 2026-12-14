@@ -1,5 +1,5 @@
 import { linkConstruction } from "../catalog/feeder-types";
-import { linkServing, serviceLinkName, type ConductorSet, type ServiceLink, formatParam, paramValue, type BimElement, type ElementId, type ParamValue, type PartInstance, type PartTypeElement, formatFieldTemplateAt, type FieldOptions, type FieldPathInfo, type FieldResolverDef, type FieldScalar, type ResolvedField } from "@permitzip/bim-kernel";
+import { serviceLinkRating, linkServing, serviceLinkName, type ConductorSet, type ServiceLink, formatParam, paramValue, type BimElement, type ElementId, type ParamValue, type PartInstance, type PartTypeElement, formatFieldTemplateAt, type FieldOptions, type FieldPathInfo, type FieldResolverDef, type FieldScalar, type ResolvedField } from "@permitzip/bim-kernel";
 import { electricalLoadOf, loadClassLabel } from "../connections/loads";
 import { connectorLoadVa, memberName } from "../connections/panel";
 import {
@@ -456,7 +456,7 @@ function linkConductors(link: ServiceLink, opts: FieldOptions): { readonly set: 
 }
 
 function linkField(elements: Elements, link: ServiceLink, field: string, opts: FieldOptions): FieldValue {
-  const e = link.electrical;
+  const e = { ...link.electrical, ...serviceLinkRating(link) };
   const positions = [...link.source.positions].sort((a, b) => a - b);
   switch (field) {
     case "name":
@@ -472,6 +472,8 @@ function linkField(elements: Elements, link: ServiceLink, field: string, opts: F
     }
     case "rating":
       return e?.ratingA !== undefined ? numbered(`${e.ratingA} A`, e.ratingA) : EMPTY;
+    case "rating_source":
+      return e?.ratingA !== undefined ? { text: e.ratingSource ?? "unknown" } : EMPTY;
     case "rating_a":
       return e?.ratingA !== undefined ? numbered(String(e.ratingA), e.ratingA) : EMPTY;
     case "frame":

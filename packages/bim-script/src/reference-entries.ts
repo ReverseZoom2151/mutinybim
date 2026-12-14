@@ -1900,6 +1900,13 @@ export default defineScript({
     topics: ["photometric overlay", "iso-contours", "footcandle grid", "egress plan", "life safety plan"],
   },
   {
+    name: "electrical.branchRatings",
+    summary: "Read rated branch circuits with service_link in reads.kinds. Compare default, equipment MOCP, provided by command and unknown legacy origins. The rating_source field can drive panel schedule notes. A provided value does not imply review.",
+    signature: "branchRatings(ctx: ScriptContext): { linkId: string; panelId: string; positions: readonly number[]; ratingA: number; source: 'provided' | 'default' | 'equipment' | 'distribution' | 'unknown'; spare: boolean }[]",
+    example: KIT_EXAMPLE_SOURCES["branch-rating-source"]!,
+    topics: ["breaker rating", "default", "provided", "provenance", "branch rating", "assumed", "directory"],
+  },
+  {
     name: "electrical.insertDisconnect",
     summary: "Places a local NEMA 3R/1 disconnect switch beside an equipment load (NEC 440.14 / 430.102) and re-routes its circuit inline (panel -> disconnect -> equipment) while preserving upstream breaker positions and One-Line topology.",
     signature: "insertDisconnect(ctx: ScriptContext, equipmentRef: PlacedPart | string, spec?: InsertDisconnectSpec): InsertDisconnectResult",
