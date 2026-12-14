@@ -566,6 +566,20 @@ export default defineScript({
     topics: ["units", "parse", "schedule", "thousands", "metric", "imperial"],
   },
   {
+    name: "units.duration",
+    summary: "Reads a written duration (\"60 min\", \"1 h\", \"1-hour\", \"1-1/2 hr\") as minutes and keeps the text. A bare number reads as no_unit, never guessed; blank and unreadable text say so.",
+    signature: "duration(value: unknown): DurationReading",
+    example: layout(`    ctx.report("Rating", units.duration("1-hour"));\n    ctx.report("Same rating", units.sameDuration("60 min", "1 h"));`),
+    topics: ["units", "duration", "fire rating", "minutes", "hours", "rating text"],
+  },
+  {
+    name: "units.sameDuration",
+    summary: "True only when both values read as durations of the same length (\"60 min\" and \"1 h\"); a bare number matches nothing.",
+    signature: "sameDuration(a: unknown, b: unknown): boolean",
+    example: layout(`    ctx.report("Same rating", units.sameDuration("60 min", "1 h"));`),
+    topics: ["units", "duration", "fire rating", "compare"],
+  },
+  {
     name: "units.in_",
     summary: "A measure's value in a unit (`units.in_(width, \"in\")` is 24 for a 24 in width).",
     signature: "in_(m: Measure, unit: string): number",

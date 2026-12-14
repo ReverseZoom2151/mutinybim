@@ -206,6 +206,9 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     builds: "Toilet rooms on two floors with their fixture units counted, branches, a stack and a building drain sized by the plumbing code and sloped 1/4 in per ft, the fixtures connected, water demand from the Hunter curve, and the drain tagged with size, slope and the fixture units it carries.",
     topics: ["plumbing", "riser", "stack", "building drain", "dfu", "wsfu", "fixture units", "slope", "sanitary", "pipe.carries.dfu", "drain tag", "outfall"],
   },
+  { name: "fire-rating-durations", title: "Fire ratings as durations",
+    builds: "Four doors with fire ratings written four ways, read back as minutes with the text kept: 60 min and 1 h match, and a bare 90 is reported as having no unit.",
+    topics: ["fire rating", "duration", "minutes", "door rating", "units"] },
   {
     name: "electrical-room",
     title: "Electrical room",

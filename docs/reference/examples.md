@@ -1797,6 +1797,40 @@ export default defineScript({
 });
 ```
 
+## Fire ratings as durations
+
+Four doors with fire ratings written four ways, read back as minutes with the text kept: 60 min and 1 h match, and a bare 90 is reported as having no unit.
+
+Run it: `npm run example -- fire-rating-durations`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/fire-rating-durations.ts`](../../packages/bim-script/examples/fire-rating-durations.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+// Door fire ratings read as durations in minutes, keeping the text as written. Synthetic doors; no code check.
+import { building, defineScript, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["wall", "opening"] },
+  parameters: {},
+  run(ctx) {
+    const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: units.ft(0) });
+    const walls = building.walls(ctx, { level, points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(40), y: units.ft(0) }, { x: units.ft(40), y: units.ft(20) }, { x: units.ft(0), y: units.ft(20) }], closed: true, thickness: units.in(8), height: units.ft(10) });
+    const written: Record<string, string> = { R1: "60 min", R2: "1 h", R3: "1-hour", R4: "90" };
+    const doors: Record<string, string> = {};
+    let along = 6;
+    for (const [mark, fireRating] of Object.entries(written)) {
+      doors[mark] = building.door(ctx, { wall: walls.element(1), along: units.ft(along), width: units.in(36), mark, fireRating });
+      along += 8;
+    }
+    // Read each door's rating back from the model: the text stays as written, the minutes are read from it.
+    // A bare number ("90") has no unit, so it is reported as such, not guessed as minutes or hours.
+    const rating = (mark: string) => ctx.model.get(doors[mark]!).values?.["arch.fire_rating"];
+    ctx.report("Door ratings as durations", Object.keys(written).map((mark) => ({ mark, ...units.duration(rating(mark)) })));
+    ctx.report("R1 (60 min) and R2 (1 h) are the same rating", units.sameDuration(rating("R1"), rating("R2")));
+  },
+});
+```
+
 ## Electrical room
 
 A one-bedroom unit: walls and rooms, a panel, receptacles placed by NEC 210.52 wall spacing, one circuit per room from a room template, and the panel schedule on a sheet with the code's demand factors.

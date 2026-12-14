@@ -3189,6 +3189,13 @@ function buildShowcase(modelId: string): ModelState {
       ],
     },
     {
+      type: "create_text_note", itemId: "note-a103-rating-durations", ownerId: "sheet-a103", at: { x: 376, y: 339 }, width: 110, textSize: 2.5,
+      paragraphs: [
+        { runs: [{ text: "SHOWCASE EXERCISE: FIRE RATINGS AS DURATIONS", bold: true }] },
+        { runs: [{ text: "Try the fire-rating-durations script. 60 min and 1 h read as the same 60 minutes, the text stays as written, and a bare 90 is reported as having no unit." }] },
+      ],
+    },
+    {
       type: "create_text_note",
       itemId: "note-a103-type-swap",
       ownerId: "sheet-a103",
