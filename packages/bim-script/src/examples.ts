@@ -84,6 +84,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["sheets", "audience", "issue", "preflight", "workbook", "privacy"],
   },
   {
+    name: "storm-leader-header",
+    title: "Drain a capped storm leader into a graded header",
+    builds: "An upper pickup falls into a vertical leader and the lower header falls away from it.",
+    topics: ["storm leader", "graded header", "capped leader", "storm header", "drainage flow", "combination wye", "storm pickup", "branch flow"],
+  },
+  {
     name: "external-plot-review",
     title: "Check an external author plot",
     builds: "A synthetic receipt review sheet compares an expected A1 plot with supplied measurements of correct and shrunk content, without pretending to render or read a file.",

@@ -58,6 +58,15 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(named.map((l) => l.id)).toEqual(["level-1"]);
   }, 120_000);
 
+  it("storm-leader-header drains the pickup and header in opposite directions", async () => {
+    const { model } = await run("storm-leader-header");
+    const header = model.elements["sample-header-s1"];
+    const pickup = model.elements["sample-pickup-s1"];
+    if (header?.kind !== "run_segment" || pickup?.kind !== "run_segment") throw new Error("Missing storm branches");
+    expect(header.start.z - header.end.z).toBeCloseTo(127, 1);
+    expect(pickup.start.z).toBeLessThan(pickup.end.z);
+  });
+
   it("undo-delete-keeps-phase inspects the untouched Showcase fixture without saving", async () => {
     const result = await runExample(KIT_EXAMPLE_SOURCES["undo-delete-keeps-phase"] ?? "", {
       repoRoot: REPO_ROOT, modelId: "showcase-demo", start: "showcase",
