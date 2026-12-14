@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { buildFederationFrame, canonicalJson, exportFederationFrame, federationRegistrationSchema, isFederationDate,
+import { buildFederationFrame, canonicalJson, CONTENT_DIGEST_RE, encodeFederationMesh, federationRegistrationSchema, isFederationDate,
   payloadDigest, prepareFederationMilestone, projectModelForAudience, utf8Bytes, type ModelState } from "@permitzip/bim-kernel";
 import { z } from "zod";
 import { fixedNativeWallReference, nativeReferenceModelId } from "./native-reference";
@@ -14,7 +14,9 @@ const pin = z.object({ sourceModelId: nativeReferenceModelId, versionId: exactId
 export const nativeMeshReleaseRequest = z.object({
   destination: pin, linked: pin, registration: federationRegistrationSchema,
   reviewedOn: z.string().refine(isFederationDate),
-  expectedDigest: z.string().regex(/^sha256:[a-f0-9]{64}$/).optional(),
+  attachmentId: z.string().regex(CONTENT_DIGEST_RE).optional(),
+  format: z.enum(["glb", "obj", "stl"]).optional(),
+  expectedDigest: z.string().regex(CONTENT_DIGEST_RE).optional(),
 }).strict().refine(({ destination, linked }) => destination.sourceModelId !== linked.sourceModelId);
 
 export type NativeMeshReleaseRequest = z.infer<typeof nativeMeshReleaseRequest>;
@@ -46,9 +48,9 @@ export function prepareNativeMeshRelease(request: NativeMeshReleaseRequest, dest
     modelFrom: (_bytes, source) => inputs.get(source.id)!.model,
   });
   if (frame.rows.some((row) => row.geometry !== "included")) return null;
-  const { glb } = exportFederationFrame(frame);
-  const meshDigest = payloadDigest(glb);
-  return { glb, receipt: { format: "mutiny-private-native-mesh/v1", meshDigest, destinationRevision: destination.revision,
+  const { bytes, mime, unit, upAxis, format } = encodeFederationMesh(frame, request.format ?? "glb");
+  const meshDigest = payloadDigest(bytes);
+  return { bytes, mime, format, receipt: { unit, upAxis, encoding: format, attachmentId: request.attachmentId ?? null, format: "mutiny-private-native-mesh/v1", meshDigest, destinationRevision: destination.revision,
     linkedRevision: linked.revision, walls: members.length, boundsMm: frame.scene.boundsMm,
     digest: payloadDigest(utf8Bytes(canonicalJson({ scope, meshDigest }))),
   } };

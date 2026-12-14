@@ -23,6 +23,9 @@ export interface KitExample {
 export const KIT_EXAMPLES_PATH = "packages/bim-script/examples";
 
 const ABOUT: readonly Omit<KitExample, "source">[] = [
+  { name: "native-reference-walls", title: "Native wall reference preflight",
+    builds: "Inspect the two fixed wall axes on Showcase G-909. Missing walls remain unavailable. Reads only.",
+    topics: ["wall axis", "native reference", "linked mesh"] },
   { name: "short-pipe-takeoff", title: "Short pipe takeoff", builds: "Continues a level branch into its main across a 30 mm gap with one takeoff and no short straight stub.",
     topics: ["pipe", "branch", "takeoff", "short gap", "open end"] },
   { name: "pipe-plan-offset", title: "Pipe plan offset",

@@ -226,6 +226,39 @@ test("same-host pinned wall references independently admit both copies, keep the
     expect((await postMesh(sourceOwner, { ...meshRequest, linked: { ...meshRequest.linked, ...newPin }, expectedDigest: mesh.digest })).status).toBe(409);
     expect((await postMesh(sourceOwner, { ...meshRequest, linked: { ...meshRequest.linked, elementIds: ["internal-note"] } })).status).toBe(404);
     expect((await postMesh(sourceOwner, { ...meshRequest, linked: { ...meshRequest.linked, sourceModelId: sibling.modelId } })).status).toBe(404);
+    const outputSelection = { ...selection, destinationModelId: sameOwnerMain };
+    const accepted = await (await post(sourceOwner, outputSelection)).json();
+    const attached = await (await attach({ action: "attach", selection: { ...outputSelection, expectedDigest: accepted.digest } }, sourceOwner)).json();
+    expect(attached.attachmentId).toMatch(/^sha256:/);
+    const bound = { ...meshRequest, attachmentId: attached.attachmentId };
+    expect((await postMesh(sourceOwner, { ...bound, attachmentId: savedPin.attachmentId })).status).toBe(404);
+    expect((await postMesh(sourceOwner, { ...bound, linked: { ...bound.linked, ...newPin } })).status).toBe(404);
+    expect((await postMesh(sourceOwner, { ...bound, expectedDigest: mesh.digest })).status).toBe(409);
+    for (const format of ["glb", "obj", "stl"] as const) {
+      const current = { ...bound, format };
+      const receipt = await (await postMesh(sourceOwner, current)).json();
+      expect(receipt).toMatchObject({ encoding: format, attachmentId: attached.attachmentId, walls: 2,
+        unit: format === "stl" ? "mm" : "m", upAxis: format === "stl" ? "z" : "y" });
+      const file = await postMesh(sourceOwner, { ...current, expectedDigest: receipt.digest });
+      expect(file.status).toBe(200);
+      expect(file.headers.get("content-disposition")).toContain("walls." + format);
+      const data = Buffer.from(await file.arrayBuffer());
+      expect(payloadDigest(data)).toBe(receipt.meshDigest);
+      expect(data.toString()).not.toMatch(/unselected-wall|private-source-marker|Internal working source copy/);
+      if (format === "glb") expect(data.equals(glb)).toBe(true);
+      else if (format === "obj") {
+        const points = data.toString().split("\n").filter(l => l.startsWith("v ")).map(l => l.split(/\s+/).slice(1).map(Number));
+        expect(Math.max(...points.map(p => p[0]!))).toBeCloseTo(8.1);
+        expect(Math.max(...points.map(p => p[1]!))).toBeCloseTo(6.225);
+        expect(Math.min(...points.map(p => p[2]!))).toBeCloseTo(-9);
+      } else {
+        const triangles = data.readUInt32LE(80);
+        expect(data.length).toBe(84 + triangles * 50);
+        const vertices = Array.from({ length: triangles }, (_, i) => [0, 1, 2].map(j => 96 + 50 * i + 12 * j)).flat();
+        expect([0, 4, 8].map(axis => Math.max(...vertices.map(offset => data.readFloatLE(offset + axis))))).toEqual([8100, 9000, 6225]);
+      }
+      expect((await postMesh(sourceOwner, { ...current, format: format === "obj" ? "stl" : "obj", expectedDigest: receipt.digest })).status).toBe(409);
+    }
     const savedRead = app.models.savedNativeMeshSource.bind(app.models);
     const failAdmission = app.db.accessTo.bind(app.db);
     let returningSavedSource = false;

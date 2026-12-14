@@ -1942,6 +1942,15 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
       };
       const admitted = async () => await own(request.destination.sourceModelId) && await own(request.linked.sourceModelId);
       if (!await admitted()) return unavailable();
+      if (request.attachmentId) {
+        const pin = await attachments.load(request.destination.sourceModelId, request.attachmentId).catch(() => null);
+        const selected = request.linked;
+        if (!pin || selected.sourceModelId !== pin.sourceModelId || selected.versionId !== pin.versionId ||
+            selected.revision !== pin.revision || selected.elementIds.length !== pin.elementIds.length ||
+            selected.elementIds.some((id, i) => id !== pin.elementIds[i])) return unavailable();
+        const reference = await models.savedNativeReference(pin).catch(() => null);
+        if (!reference || nativeReferenceDigest(pin, reference.walls) !== pin.expectedDigest || !await admitted()) return unavailable();
+      }
       const [destination, linked] = await Promise.all([models.savedNativeMeshSource(request.destination).catch(() => null),
         models.savedNativeMeshSource(request.linked).catch(() => null)]);
       if (!destination || !linked || !await admitted()) return unavailable();
@@ -1950,8 +1959,8 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
       if (!prepared || !await admitted()) return unavailable();
       if (request.expectedDigest === undefined) return json(res, 200, prepared.receipt);
       if (request.expectedDigest !== prepared.receipt.digest) return json(res, 409, { state: "release_changed" });
-      return send(res, 200, "model/gltf-binary", prepared.glb, {
-        "content-disposition": 'attachment; filename="selected-native-walls.glb"',
+      return send(res, 200, prepared.mime, prepared.bytes, {
+        "content-disposition": `attachment; filename="selected-native-walls.${prepared.format}"`,
         "x-content-type-options": "nosniff",
       });
     }

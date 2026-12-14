@@ -318,6 +318,7 @@ export * from "./branches/history-graph";
 // Dated coordination over explicitly supplied, content-pinned native models.
 export * from "./coordination/federation";
 export * from "./coordination/federation-scene";
+export * from "./coordination/native-wall-reference";
 // Shared revision-carried 3D spatial occlusion, convex visibility culling & surface-material index.
 export * from "./spatial-occlusion";
 // Active model-level jurisdiction & code_of_record.<domain> determination reader.

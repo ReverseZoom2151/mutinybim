@@ -1,4 +1,4 @@
-import { roundBore } from "@permitzip/bim-kernel";
+import { projectNativeWallReference, roundBore } from "@permitzip/bim-kernel";
 import {
   AUTO_TAG_CATEGORIES,
   builtinFormTemplate,
@@ -6190,7 +6190,18 @@ function buildShowcase(modelId: string): ModelState {
   // and stamp all 4 P-501 details reviewed before performing one intentional post-review edit on ET-1 so
   // `view-detail-wh-assembly` surfaces an immediate live Stale badge while the other 3 details stay fresh.
   // Synthetic review only. The original author PDF is checked separately by the local plot receipt command.
+  const wallChecks = ["w-l1-stall-1", "w-l1-stall-2"].map(id => projectNativeWallReference(id, m.elements[id], m.elements));
   m = runCmds(m, [
+    { type: "create_sheet", sheetId: "sheet-g909-reference", number: "G-909", name: "NATIVE WALL AXES",
+      discipline: "general", group: "Coordination", sortOrder: 812, titleBlock: "ansi_b_mutinybim" },
+    { type: "create_text_note", itemId: "note-g909-reference", ownerId: "sheet-g909-reference", at: { x: 28, y: 26 }, width: 300, textSize: 3.9,
+      paragraphs: [
+        { runs: [{ text: "SELECTED WALL AXES / LOCAL MILLIMETRES", bold: true }] },
+        ...wallChecks.map(row => ({ runs: [{ text: row.state === "included"
+          ? `${row.id}   (${row.fromMm.x}, ${row.fromMm.y}, ${row.fromMm.z}) to (${row.toMm.x}, ${row.toMm.y}, ${row.toMm.z})   Thickness ${row.thicknessMm} mm`
+          : `${row.id}   Unavailable` }] })),
+        { runs: [{ text: "Local geometry check only. Review each saved copy and confirm registration before export." }] },
+      ] },
     { type: "create_sheet", sheetId: "sheet-g024-plot", number: "G-024", name: "EXTERNAL PLOT RECEIPT",
       discipline: "general", group: "Coordination", sortOrder: 810, titleBlock: "ansi_b_mutinybim",
       // #716: six title fields and three issues on ANSI B. The rows close up so all six print; on paper too short even

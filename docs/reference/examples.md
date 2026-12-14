@@ -4,6 +4,27 @@
 
 Copy and adapt a script to build, export or check a model.
 
+## Native wall reference preflight
+
+Inspect the two fixed wall axes on Showcase G-909. Missing walls remain unavailable. Reads only.
+
+Run it: `npm run example -- native-reference-walls`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/native-reference-walls.ts`](../../packages/bim-script/examples/native-reference-walls.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+import { defineScript, documents } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, ids: ["w-l1-stall-1", "w-l1-stall-2"] },
+  parameters: {},
+  run(ctx) {
+    ctx.label("Inspect native axes before selecting a saved version");
+    ctx.report("Wall axes in local millimetres", documents.inspectNativeWalls(ctx, ["w-l1-stall-1", "w-l1-stall-2"]));
+  },
+});
+```
+
 ## Short pipe takeoff
 
 Continues a level branch into its main across a 30 mm gap with one takeoff and no short straight stub.

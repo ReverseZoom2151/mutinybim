@@ -6,6 +6,7 @@ Views, sheets, schedules, tags, notes, dimensions and the rest of a drawing set.
 
 Every example below is a complete script that passes the kit's checks; the kit's tests run each one.
 
+- [`documents.inspectNativeWalls`](#documentsinspectnativewalls): Check selected native wall axes in the current slice before a saved native reference or mesh release.
 - [`documents.reviewAudienceDates`](#documentsreviewaudiencedates): Preview dates explicitly scoped for one receiving audience.
 - [`documents.issueVariantPlan`](#documentsissuevariantplan): Preview the named inclusion list of native plan walls and static paper notes on the working model.
 - [`documents.deliverableMatrix`](#documentsdeliverablematrix): Expand the declared deliveries by phase and discipline.
@@ -137,6 +138,35 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`documents.formSchedule`](#documentsformschedule): A form schedule view (panel, switchboard, feeder, lighting_controls, pipe_insulation, gas_equipment, gas_connections…) with the add-on's built-in form, filled live from the model; pass `element` or `elementId` (an element id string or `{ id }` handle) for bound schedules, optional `rules` (a load read's rules.id) for code demand factors, and optional `graphics` (`SheetTableGraphics`) for border, dividers, headerFill, zebraStripe, and titleAlign.
 - [`documents.detailView`](#documentsdetailview): Creates a 2D CAD drafting detail view (default scale 16 = 3/4" = 1'-0").
 - [`documents.profileView`](#documentsprofileview): Creates a station-elevation profile view with differential horizontal and vertical scales (e.g. `horizontalScale: 600, verticalScale: 60` for `1" = 50' H, 1" = 5' V`), ground/HGL series, multi-invert structure shafts, sloped pipe runs, projected crossing ellipses, and bottom data bands.
+
+## documents.inspectNativeWalls
+
+Check selected native wall axes in the current slice before a saved native reference or mesh release. Declare levels and selected IDs. No attachment, export or permission is granted.
+
+```ts
+inspectNativeWalls(ctx: ScriptContext, ids: readonly string[]): readonly NativeWallReference[]
+```
+
+Topics: native walls, wall axis, saved reference, linked mesh, mesh release, check wall geometry
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+import { defineScript, documents } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, ids: ["w-l1-stall-1", "w-l1-stall-2"] },
+  parameters: {},
+  run(ctx) {
+    ctx.label("Inspect native axes before selecting a saved version");
+    ctx.report("Wall axes in local millimetres", documents.inspectNativeWalls(ctx, ["w-l1-stall-1", "w-l1-stall-2"]));
+  },
+});
+```
+
+</details>
 
 ## documents.reviewAudienceDates
 

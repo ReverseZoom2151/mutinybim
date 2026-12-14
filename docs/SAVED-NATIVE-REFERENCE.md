@@ -52,9 +52,9 @@ The host stores only the exact selector and digest under native-reference-pins
 in its data directory. No geometry, notes, history, tokens or access grants
 are saved there. The identifier is a lookup key and grants no export rights.
 
-## Private prepared GLB
+## Private mesh preview and download
 
-`POST /api/hosted/native-mesh-release` prepares one local GLB from two owned
+`POST /api/hosted/native-mesh-release` prepares a local mesh from two owned
 saved selections on this host. A view or edit grant is not export authority.
 The signed-in recipient must own both root models and be the creator of any
 selected named copy. The app checks both admissions before reading the
@@ -74,6 +74,15 @@ preview. The download's SHA-256 is the preview's `meshDigest`.
 Only supported native walls are included. An unsupported or unprovable row,
 missing history, or denied source refuses the whole output. No model or file
 is saved, and nothing in a newer source revision is implicitly included.
-Cross-owner release grants, hosted attachments, other element families,
-format parity, and distribution of retained artifacts are separate work.
 
+Choose `format` as `glb` (default), `obj` or `stl`. Read the unit and up axis
+from the receipt. Each format requires its own preview. If using a saved
+selection, include its top-level `attachmentId` in both calls. The linked
+copy, saved version, revision and ordered element IDs must match the pin.
+The server verifies the pinned projection again. The ID grants no access.
+
+Run the `native-reference-walls` example on Showcase and compare its report
+with G-909. The script helper `documents.inspectNativeWalls` reads selected
+walls in the current model only. It cannot grant permissions or download
+another model. Cross-owner release and other element families remain outside
+this workflow.
