@@ -9,6 +9,7 @@ import { exportIfc, readIfcSource } from "@permitzip/bim-ifc";
 import { runExample } from "@permitzip/bim-mcp/examples";
 import { InMemoryBranchHost } from "@permitzip/bim-sync";
 import { IfcText, hostModel, mechanicalAndSprinkler } from "../../packages/bim-ifc/__tests__/i9-fixtures";
+import { foreignCampus, nativeDrain } from "../../packages/bim-ifc/__tests__/plumbing-campus-fixtures";
 import { landImportOnBranch } from "../../services/bim-authority/src/import/land";
 
 const REPO = fileURLToPath(new URL("../../", import.meta.url));
@@ -77,6 +78,17 @@ function beamCases(): Fixture[] {
     cases.push({ name: "native-" + rise, text: out.text, selectors: [{ label: "beam", globalId: out.report.globalIds.beam }] });
   }
   return cases;
+}
+
+function campusCases(): Fixture[] {
+  const { output, original } = nativeDrain();
+  const names = ["Annex editable", "Works editable", "Plant editable", "Works basin", "Works no material", "Works unfamiliar item"];
+  return [
+    { name: "foreign-campus", text: foreignCampus(), disciplines: ["plumbing"],
+      selectors: names.map(label => ({ label, sourceName: label })) },
+    { name: "native-drain", text: output.text, disciplines: ["plumbing"],
+      selectors: [{ label: "drain", globalId: output.report.globalIds[original.id] }] },
+  ];
 }
 
 async function inlineCases(): Promise<Fixture[]> {
@@ -211,11 +223,11 @@ async function main() {
   const dest = process.argv[2];
   const mode = process.argv[3];
   const generators = new Map<string, () => readonly Fixture[] | Promise<readonly Fixture[]>>([
-    ["--beams", beamCases], ["--pressure", pressureCases], ["--classes", classCases], ["--inline", inlineCases],
+    ["--beams", beamCases], ["--pressure", pressureCases], ["--classes", classCases], ["--inline", inlineCases], ["--campus", campusCases],
   ]);
   const generate = mode === undefined ? fixtures : generators.get(mode);
   if (!dest || process.argv.length > 4 || !generate) {
-    throw new Error("Usage: node --import tsx tools/ifc-fidelity-witness/run.ts <new-output-folder> [--beams|--pressure|--classes|--inline]");
+    throw new Error("Usage: node --import tsx tools/ifc-fidelity-witness/run.ts <new-output-folder> [--beams|--pressure|--classes|--inline|--campus]");
   }
   // Refuse existing directories and files so the earlier proof cannot be overwritten.
   await mkdir(dest);
