@@ -15,7 +15,7 @@ import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { promisify } from "node:util";
 import { danglingReferences, entityCounts, exportIfc, readStep, type StepToken } from "@permitzip/bim-ifc";
-import { fieldText, lengthText, runNeighbours, type BimElement, type ModelState } from "@permitzip/bim-kernel";
+import { compareDesignOption, measureDesignOption, type DesignOptionBrief, fieldText, lengthText, runNeighbours, type BimElement, type ModelState } from "@permitzip/bim-kernel";
 import { evaluateClashReport, KIT_EXAMPLES, KIT_EXAMPLE_SOURCES, sliceModel, type ClashReport } from "@permitzip/bim-script";
 import { OPT_IN_EXAMPLE_SOURCES } from "../../bim-script/src/examples.generated";
 import { runExample, type ExampleRun } from "../src/examples";
@@ -48,6 +48,19 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(ofKind(fresh.model, "room")).toEqual([]);
     expect(ofKind(fresh.model, "space")).toEqual([]);
     expect(original.model.elements["sp-104"]).toBeDefined();
+
+    // Reusing the original intake against a shape-only alternative cannot transfer points or eligibility.
+    const intake = await runExample(KIT_EXAMPLE_SOURCES["design-option-brief"]!, {
+      repoRoot: REPO_ROOT, modelId: "source", start: "showcase",
+    });
+    const { brief } = intake.report![1]!.value as { brief: DesignOptionBrief };
+    const before = measureDesignOption(brief, original.model.elements);
+    const after = measureDesignOption(brief, fresh.model.elements);
+    expect(compareDesignOption(brief, before, before)).toMatchObject({ status: "compared", score: { earned: 3 } });
+    expect(compareDesignOption(brief, before, after)).toMatchObject({ status: "unreviewed", score: { earned: 0 } });
+    expect(JSON.stringify(floor)).not.toMatch(/sp-102|sp-104|sys-dcw|approval/);
+    const placement = field<{ levelId: string }>(floor, "placement")!;
+    expect(fresh.model.elements[placement.levelId]).toMatchObject({ kind: "level", elevationMm: 0 });
     const sample = await run("shape-only-alternative");
     expect(ofKind(sample.model, "level")).toMatchObject([{ elevationMm: 2743.2 }]);
     expect(ofKind(sample.model, "slab")).toMatchObject([{ thickness: 180, placement: { offsetMm: 50, holes: [expect.any(Array)] } }]);

@@ -3280,10 +3280,10 @@ export default defineScript({
 
 ## documents.prepareDesignProgram
 
-Normalize an editable program from new, sketch, revise, existing_drawing or add_level. Supply m2 or ft2, phase, base revision, system IDs, cited requirements and weighted preferences. Inspect the returned brief before edits.
+Normalize an editable program from new, sketch, revise, existing_drawing or add_level. Supply m2 or ft2, phase, base revision, system IDs, cited requirements and weighted preferences. Inspect the returned brief and sourceUse for the explicit space, system and relationship citations before edits.
 
 ```ts
-prepareDesignProgram(input: DesignProgramInput)
+prepareDesignProgram(input: DesignProgramInput): PreparedDesignProgram
 ```
 
 Topics: design program, room priorities, design brief intake, normalize area, design sources
@@ -3339,7 +3339,7 @@ export default defineScript({
 Compare two measured plan options. A keep-apart constraint blocks contact. Weighted preferences show points for a shared edge, area or system presence. They cannot clear a required check.
 
 ```ts
-compareDesignOption(brief: DesignOptionBrief, baseline: DesignOptionEvidence, option: DesignOptionEvidence)
+compareDesignOption(brief: DesignOptionBrief, baseline: DesignOptionEvidence, option: DesignOptionEvidence): DesignOptionComparison
 ```
 
 Topics: weighted preferences, keep apart, compare design options, room adjacency, soft constraints

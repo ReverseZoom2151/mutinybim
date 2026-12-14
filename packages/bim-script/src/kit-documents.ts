@@ -47,6 +47,8 @@ import {
   prepareDesignProgram,
   compareDesignOption,
   type DesignProgramInput,
+  type DesignIntent,
+  type DesignRelation,
   type DesignOptionBrief,
   type DesignOptionEvidence,
   elementCoordinationTrace,
@@ -1772,11 +1774,35 @@ export interface UnderlaySummary {
   readonly externalDrawingCount?: number;
 }
 
+export interface PreparedDesignProgram {
+  readonly entry: DesignProgramInput["entry"];
+  readonly unit: DesignProgramInput["unit"];
+  readonly sourceUse: readonly { readonly source: string; readonly spaces: readonly string[]; readonly systems: readonly string[];
+    readonly relations: readonly Pick<DesignRelation, "first" | "second" | "rule">[] }[];
+  readonly brief: DesignOptionBrief;
+  readonly briefDigest: string;
+}
+export type DesignRetention = "changed" | "retained" | "unreviewed";
+export type DesignOptionComparison = { readonly status: "unreviewed"; readonly reason: string; readonly score?: undefined } | {
+  readonly status: "compared" | "blocked" | "unreviewed";
+  readonly scope: "selected_native_plan_outlines";
+  readonly briefDigest: string;
+  readonly frame: DesignRetention;
+  readonly envelope: DesignRetention;
+  readonly program: readonly { readonly id: string; readonly label: string; readonly priority: "required" | "preferred";
+    readonly retained: DesignRetention | "not_requested"; readonly status: "met" | "below_target" | "unread" | "absent" | "unsupported";
+    readonly area: Measure | null; readonly deltaArea: Measure | null }[];
+  readonly systems: readonly (DesignIntent["systems"][number] & { readonly status: "met" | "absent" | "unread" | "unsupported" })[];
+  readonly relations: readonly (DesignRelation & { readonly status: "met" | "unreviewed" | "missed" })[];
+  readonly score: { readonly earned: number; readonly possible: number; readonly preferences: readonly {
+    readonly id: string; readonly neighbor?: string; readonly weight: number; readonly status: string }[] };
+};
+
 export const documents = {
-  prepareDesignProgram(input: DesignProgramInput) {
+  prepareDesignProgram(input: DesignProgramInput): PreparedDesignProgram {
     return prepareDesignProgram(input);
   },
-  compareDesignOption(brief: DesignOptionBrief, baseline: DesignOptionEvidence, option: DesignOptionEvidence) {
+  compareDesignOption(brief: DesignOptionBrief, baseline: DesignOptionEvidence, option: DesignOptionEvidence): DesignOptionComparison {
     return compareDesignOption(brief, baseline, option);
   },
   /** Measure the drawn plan outlines named in a typed brief on this script's authorized slice. */

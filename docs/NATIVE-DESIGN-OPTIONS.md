@@ -91,3 +91,26 @@ opposite interiors. A corner earns no points. This does not check access
 through doors. Preferences earn one point by default, or 1 to 100 whole
 points each. Missing evidence earns no points and remains visible.
 Use the separate status to decide eligibility before comparing points.
+Different native levels leave the pair unreviewed, even when both share
+an elevation. The comparison only evaluates a common plan.
+
+The receipt's `sourceUse` groups explicitly selected spaces, systems and
+pairs by the cited source. An empty group indicates a listed reference
+that no row uses. Check the original document before trusting the selection.
+The starter name records the chosen entry path. It does not infer a citation
+or prove that a saved drawing was read.
+
+## Start again from a floor
+
+Review the cited program on Showcase G-905. Run `shape-only-alternative`
+on the same model and compare the reported slab outline, voids, top offset
+and datum with G-908. Capture leaves the source unchanged. Review this
+geometry before copying the reported seed into the example in a separate
+empty model. Choose a new thickness and preview the level and slab. Apply
+only after reviewing and approving that preview.
+
+The geometry seed carries no room or system assignments, access grants,
+points or approvals. Keep the original program with its source. Prepare
+a new program with the alternative's own IDs, citations and saved revision
+once the rooms and systems exist. Reusing the old references on a fresh
+floor cannot establish that the alternative meets the requirements.

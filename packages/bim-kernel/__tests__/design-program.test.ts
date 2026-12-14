@@ -25,6 +25,9 @@ const base = measureDesignOption(brief, model(3000));
 test.each(["new", "revise", "existing_drawing", "add_level"] as const)("normalizes %s without changing intake", entry => {
   const result = prepareDesignProgram({ ...input, entry, unit: "m2",
     program: input.program.map(r => ({ ...r, minimum: r.minimum * 0.09290304 })) });
+  expect(result.entry).toBe(entry);
+  expect(result.sourceUse).toEqual([{ source: "Rev A", spaces: ["one", "two"], systems: ["water"],
+    relations: [{ first: "one", second: "two", rule: "keep_apart" }] }]);
   expect(result.brief).toEqual(brief);
   expect(result.briefDigest).toEqual(prepareDesignProgram(input).briefDigest);
   expect(input.program[0]!.minimum).toBe(10);
@@ -58,4 +61,15 @@ test("a missed adjacency stays visible and a point does not earn shared-edge poi
   expect(check(2000, 2000).score?.earned).toBe(99);
   expect(check(2000, 0).score?.earned).toBe(100);
   expect(check(0, 0).score?.earned).toBe(99);
+});
+
+test("a second level ID at the same elevation cannot clear a hard keep-out", () => {
+  const b = prepareDesignProgram({ ...input, levelIds: ["L", "other"] }).brief;
+  const m = model(0);
+  const review = measureDesignOption(b, { ...m,
+    other: { ...m.L, id: "other", name: "Other" } as BimElement,
+    two: { ...m.two, partition: { level: "other" } } as BimElement });
+  expect(compareDesignOption(b, review, review)).toMatchObject({
+    status: "unreviewed", relations: [{ status: "unreviewed" }], score: { earned: 99, possible: 99 },
+  });
 });

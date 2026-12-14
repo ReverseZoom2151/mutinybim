@@ -92,7 +92,14 @@ export function prepareDesignProgram(input: DesignProgramInput) {
     }) };
   const problem = designOptionBriefProblem(brief);
   if (problem) throw new Error(problem);
-  return { entry, unit, brief, briefDigest: briefDigest(brief) };
+  // Explain explicit intake choices without treating the entry path as a constraint.
+  const sourceUse = brief.sources.map(source => ({
+    source,
+    spaces: input.program.filter(row => row.source === source).map(row => row.id),
+    systems: input.intent.systems.filter(row => row.source === source).map(row => row.id),
+    relations: input.intent.relations.filter(row => row.source === source).map(({ first, second, rule }) => ({ first, second, rule })),
+  }));
+  return { entry, unit, sourceUse, brief, briefDigest: briefDigest(brief) };
 }
 
 const validWeight = (n: number) => Number.isSafeInteger(n) && n >= 1 && n <= 100;
@@ -252,11 +259,12 @@ export function compareDesignOption(brief: DesignOptionBrief, baseline: DesignOp
   const relations = (brief.intent?.relations ?? []).map(r => {
     const find = (id: string) => option.program.find(row => row.id === id)?.shape;
     const a = find(r.first), b = find(r.second);
-    const contact = !a || !b ? "invalid" : a.level !== b.level ? (brief.levelIds?.length ? "separate" : "invalid")
+    // Different level IDs do not prove a keep-out. We only review one plan at a time.
+    const contact = !a || !b || a.level !== b.level ? "invalid"
       : planRingRelation(a.outline, b.outline);
-    const status = contact === "invalid" ? "unreviewed" :
+    const status: "met" | "missed" | "unreviewed" = contact === "invalid" ? "unreviewed" :
       contact === (r.rule === "keep_apart" ? "separate" : "shared_edge") ? "met" : "missed";
-    return { ...r, status };
+    return { ...r, status } as const;
   });
   const preferences = [
     ...program.flatMap((r, i) => r.priority === "preferred" ? [{ id: r.id, weight: brief.program[i]!.weight ?? 1, status: r.status }] : []),
