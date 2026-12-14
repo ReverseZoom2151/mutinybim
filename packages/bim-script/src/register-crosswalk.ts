@@ -77,12 +77,16 @@ function same(x: string | number | boolean | null, y: string | number | boolean 
   return String(x) === String(y);
 }
 
+function cell(row: RegisterRow, column: string): RegisterCell {
+  return Object.prototype.hasOwnProperty.call(row, column) ? row[column] : undefined;
+}
+
 function keyOf(row: RegisterRow, keys: readonly string[]): string | null {
   const parts: string[] = [];
   for (const k of keys) {
-    const v = written(row[k]);
+    const v = written(cell(row, k));
     if (v === null) return null;
-    parts.push(String(v));
+    parts.push(keys.length === 1 ? String(v) : String(v).replace(/\\/g, "\\\\").replace(/\//g, "\\/"));
   }
   return parts.join(" / ");
 }
@@ -120,7 +124,12 @@ export function compareRegisters(spec: CompareRegistersSpec): RegisterComparison
   const a = index(spec.a.rows, keys);
   const b = index(spec.b.rows, keys);
   let fields: string[];
-  if (spec.fields) fields = [...spec.fields];
+  if (spec.fields) {
+    if (!Array.isArray(spec.fields) || spec.fields.some((f) => typeof f !== "string" || !f.trim() || keys.includes(f))) {
+      throw new Error("Compare non-key columns in fields.");
+    }
+    fields = [...new Set(spec.fields)];
+  }
   else {
     const inB = columns(spec.b.rows);
     fields = [...columns(spec.a.rows)].filter((c) => inB.has(c) && !keys.includes(c)).sort();
@@ -137,9 +146,12 @@ export function compareRegisters(spec: CompareRegistersSpec): RegisterComparison
     }
     const rowA = a.byKey.get(k)!;
     let differs = false;
+    if (fields.length === 0 || !fields.some((f) => cell(rowA, f) !== undefined || cell(rowB, f) !== undefined)) {
+      throw new Error("No comparable cells for " + k + ". Supply a non-key column from the registers.");
+    }
     for (const f of fields) {
-      const x = written(rowA[f]);
-      const y = written(rowB[f]);
+      const x = written(cell(rowA, f));
+      const y = written(cell(rowB, f));
       if (!same(x, y)) {
         differs = true;
         differences.push({ key: k, field: f, a: x, b: y });

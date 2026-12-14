@@ -1,8 +1,9 @@
 /**
  * Join the model's door register to a second reading of the same sheet by door mark, and list what agrees,
- * what differs cell by cell, and what only one register has. The second reading here is made up from the
- * first, with one difference of each kind planted. Run on an empty model, or set `showcase` to true for
- * A-103's Door Schedule. Reads only; nothing in the model changes.
+ * what differs cell by cell, and what only one register has. The second
+ * register is an independent synthetic transcription with planted errors.
+ * Set showcase to true for a read-only comparison on A-103. The default
+ * example builds three doors on a new model.
  */
 import { building, checks, defineScript, documents, units } from "@permitzip/bim-script";
 
@@ -22,14 +23,15 @@ export default defineScript({
         { id: "handing", kind: "field", path: "architecture.door_handing", heading: "HANDING" }], sort: ["mark"] });
     }
     const model = documents.scheduleRows(ctx, schedule).rows.map((row) => ({ mark: row.cells.mark ?? null, handing: row.cells.handing ?? null }));
-    if (model.length < 3) throw new Error(`${schedule} has ${model.length} doors; the crosswalk needs 3 to plant one difference of each kind.`);
-    // The second reading: the first door read the same, the second with its hand read the other way, the third missed,
-    // and a door the model doesn't have.
-    const flip = (h: unknown) => (h === "LHR" ? "RHR" : "LHR");
-    const sheet = [model[0]!, { ...model[1]!, handing: flip(model[1]!.handing) }, { mark: "X999", handing: "RH" }];
-    const r = checks.compareRegisters(ctx, { a: { name: "model", rows: model.slice(0, 3) }, b: { name: "second reading", rows: sheet }, key: "mark" });
-    if (r.agree.length !== 1 || r.differ.length !== 1 || r.onlyA.length !== 1 || r.onlyB.length !== 1) throw new Error(`Unexpected crosswalk: ${r.summary}`);
-    ctx.label("Door register crosswalk: model against a second reading");
-    ctx.report("Door register crosswalk", { summary: r.summary, differences: r.differences, onlyInModel: r.onlyA, onlyInSecondReading: r.onlyB });
+    const scope = showcase ? ["D101", "D102", "D103"] : ["X101", "X102", "X103"];
+    const sheet = showcase
+      ? [{ mark: "D102", handing: "LHR" }, { mark: "D101", handing: "RHR" }, { mark: "D999", handing: "RH" }]
+      : [{ mark: "X101", handing: "LHR" }, { mark: "X102", handing: "RHR" }, { mark: "X999", handing: "RH" }];
+    const r = checks.compareRegisters(ctx, {
+      a: { name: "model", rows: model.filter((row) => scope.includes(String(row.mark))) },
+      b: { name: "second reading", rows: sheet }, key: "mark", fields: ["handing"],
+    });
+    ctx.label("Door register crosswalk");
+    ctx.report("Door register crosswalk", { sheet: showcase ? "A-103" : "Sample", scope, ...r });
   },
 });

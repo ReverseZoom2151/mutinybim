@@ -65,3 +65,22 @@ describe("checks.compareRegisters", () => {
     expect(() => compare({ a: { rows: [] }, b: { rows: [] }, key: "" })).toThrow("needs key");
   });
 });
+
+it("does not collapse a composite key when a panel label contains the separator", () => {
+  const r = compare({
+    a: { rows: [{ panel: "A / B", pole: "C", amps: 20 }] },
+    b: { rows: [{ panel: "A", pole: "B / C", amps: 20 }] },
+    key: ["panel", "pole"],
+  });
+  expect(r.agree).toEqual([]);
+  expect(r.onlyA).toHaveLength(1);
+  expect(r.onlyB).toHaveLength(1);
+  expect(r.onlyA).not.toEqual(r.onlyB);
+});
+
+it("refuses false agreement on absent or inherited columns", () => {
+  const spec = { a: { rows: [{ mark: "1", width: 5 }] }, b: { rows: [{ mark: "1", rating: 5 }] }, key: "mark" };
+  expect(() => compare(spec)).toThrow(/No comparable cells/);
+  expect(() => compare({ ...spec, fields: ["constructor"] })).toThrow(/No comparable cells/);
+  expect(() => compare({ ...spec, fields: ["mark"] })).toThrow(/non-key/);
+});

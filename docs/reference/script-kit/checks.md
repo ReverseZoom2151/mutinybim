@@ -295,7 +295,7 @@ export default defineScript({
 
 ## checks.compareRegisters
 
-Join two registers of the same documents (the model's schedule rows and a second reading of the sheets) by a key column such as a door mark or equipment tag, and sort every key into agree, differ (each differing cell) and only in one register. Blank and missing cells both mean nothing written; repeated keys are listed, not joined. Equal totals prove nothing; this goes row by row. Reads only the rows given.
+Join two registers of the same documents (the model's schedule rows and a second reading of the sheets) by a key column such as a door mark or equipment tag, and sort every key into agree, differ (each differing cell) and only in one register. Blank and missing cells both mean nothing written; repeated keys are listed, not joined. Matched keys need at least one comparable non-key column. Use the register-crosswalk example to compare independent readings. Reads only the rows given.
 
 ```ts
 compareRegisters(ctx: ScriptContext, spec: { a: { name?: string; rows: readonly Record<string, string | number | boolean | null>[] }; b: { name?: string; rows: readonly Record<string, string | number | boolean | null>[] }; key: string | readonly string[]; fields?: readonly string[] }): { agree: readonly string[]; differ: readonly string[]; differences: readonly { key: string; field: string; a: string | number | boolean | null; b: string | number | boolean | null }[]; onlyA: readonly string[]; onlyB: readonly string[]; duplicatesA: readonly string[]; duplicatesB: readonly string[]; unkeyedA: number; unkeyedB: number; fields: readonly string[]; summary: string }
