@@ -393,6 +393,16 @@ export function transitionShape(from: RunSize, to: RunSize, rf: ResolvedFitting)
   return { lengthMm: Math.round(lengthMm * 10) / 10, wallAngleDeg: wall, shiftW, shiftH };
 }
 
+/**
+ * Where a transition's far ring centre sits off its near ring's, square to the
+ * run: `t` runs from near to far, `w` is the run's width axis. Zero for a
+ * concentric transition; an eccentric one keeps a side flat.
+ */
+export function transitionShiftVector(shape: Pick<TransitionShape, "shiftW" | "shiftH">, t: RunPoint, w: RunPoint): RunPoint {
+  const h = unit3(cross3(unit3(t), w));
+  return add3(scale3(w, shape.shiftW), scale3(h, shape.shiftH));
+}
+
 /** Which port of a transition its body grows from (the anchor side) and which it grows towards (the run). */
 function transitionSides(elements: Elements, f: RunFitting): { near: RunFitting["ports"][number]; far: RunFitting["ports"][number] } | null {
   const [pa, pb] = f.ports;
@@ -409,9 +419,8 @@ function transitionBody(elements: Elements, f: RunFitting, rf: ResolvedFitting):
   const shape = transitionShape(near.size, far.size, rf);
   const t = unit3(far.direction);
   const w = widthAxisFor(t, linkedWidthAxisOf(elements, f, far) ?? linkedWidthAxisOf(elements, f, near) ?? RISER_DEFAULT_WIDTH_AXIS);
-  const h = unit3(cross3(t, w));
   const start = near.position;
-  const end = add3(add3(add3(start, scale3(t, shape.lengthMm)), scale3(w, shape.shiftW)), scale3(h, shape.shiftH));
+  const end = add3(add3(start, scale3(t, shape.lengthMm)), transitionShiftVector(shape, t, w));
   const rings = [ring(start, t, w, near.size), ring(end, t, w, far.size)];
   return {
     family: rf.family,

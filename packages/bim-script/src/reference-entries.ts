@@ -722,6 +722,13 @@ export default defineScript({
     topics: ["connect", "equipment", "connector", "from"],
   },
   {
+    name: "routes.eccentricTransition",
+    summary: "Use as fittings in routes.along for a duct size change at a horizontal connector or run end. Left and right are relative to looking out of the anchored connector. Put the adjacent route point on the new centreline, offset toward the selected face by half the old size minus half the new size. For flat top or bottom, omit height to inherit the adjusted elevation. The route refuses an off-line point or a shift at a vertical connector.",
+    signature: 'eccentricTransition(flat: "left" | "right" | "top" | "bottom"): NonNullable<RouteSpec["fittings"]>',
+    example: KIT_EXAMPLE_SOURCES["eccentric-transition"]!,
+    topics: ["eccentric transition", "flat side", "flat top", "duct reducer", "keep flush", "offset duct", "change duct size", "duct transition"],
+  },
+  {
     name: "routes.atRunEnd",
     summary: "A route end at an open end of a run (continue a duct or pipe). From a straight piece's open end the first leg has to leave straight out, or the kernel refuses the route; `turnAtStart: true` on the route lets that first leg turn with its elbow right on the end (the kernel refuses a turn it can't make there and says why, for example a piece too short for the elbow, a size change, or a rectangular duct turning up or down; it has no effect on any other start, such as a fitting's open port).",
     signature: "atRunEnd(elementId: string, port: \"start\" | \"end\" | string): RouteEnd",
@@ -747,7 +754,7 @@ export default defineScript({
     summary: "A duct, pipe or conduit run through the points in order; the kernel places elbows (conduit: bends at the trade size's minimum radius), and `slope` makes a drain fall along it. Pass `pumped: true` for pressurized or lifted discharge on gravity systems (sets `flow.pumped: true` and skips gravity slope pitching and slope checks; auto-detected when starting from a pump discharge connector or continuing a pumped run). Inline accessories (`duct_accessory`, `pipe_accessory`, or connectors with explicit `role: \"passthrough\"`) pass downstream flow upstream automatically, and saving a `part_type` refreshes serving run flows in the same commit. `capEnd: true` closes the run's free end with a cap (an end cap). Starting on a straight piece's open end (`from: routes.atRunEnd(…)`), the first leg has to leave it straight out, or the kernel refuses the route; `turnAtStart: true` lets that first leg turn with its elbow right on the end instead (the kernel refuses a turn it can't make there and says why, for example a piece too short for the elbow, a size change, or a rectangular duct turning up or down; it has no effect on any other start, such as a fitting's open port). A height change between two points rises straight up (`riseStyle: \"vertical\"`, the default) or on a slope of 60°, 45° or 22½° (`riseStyle: \"60\" | \"45\" | \"22.5\"`) where the run's fittings make that bend (PVC and cast iron drains have 1/6 and 1/16 bends; the kernel refuses an angle the fittings don't make, in words). When `from` or `to` is a side `run_branch` on a level trunk, the point at that end must be on the trunk in plan (see routes.branch).",
     signature: "along(ctx: ScriptContext, spec: RouteSpec): RouteHandle",
     example: route(`    routes.along(ctx, { level: "L1", domain: "pipe", size: routes.pipe(units.in(3), "pvc"), system: { id: "san-1", kind: "sanitary" }, height: units.ft(-1), slope: { rise: units.in(0.25), per: units.ft(1) }, points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(40), y: units.ft(0) }] });`),
-    topics: ["route", "duct", "pipe", "run", "slope", "drain", "sanitary", "gravity", "pumped", "force main", "sump pump", "lifted discharge", "passthrough", "conduit", "rise", "60 degree", "22.5 degree", "offset", "cap", "end cap", "close the end"],
+    topics: ["short duct leg", "elbow fit", "fitting takeoff", "route", "duct", "pipe", "run", "slope", "drain", "sanitary", "gravity", "pumped", "force main", "sump pump", "lifted discharge", "passthrough", "conduit", "rise", "60 degree", "22.5 degree", "offset", "cap", "end cap", "close the end"],
   },
   {
     name: "routes.conduit",
@@ -814,10 +821,12 @@ export default defineScript({
   },
   {
     name: "routes.connectInto",
-    summary: "Connects open ends (fixture connectors, pump discharges, run ends) into a run or the nearest one, with the system's fittings and slope. For non-gravity runs (ducts and pressure pipes) positioned below or above a level trunk, automatically taps the trunk's bottom or top face instead of jogging out to the side. Pass `pumped: true` for pressurized/lifted discharge on gravity systems (`flow.pumped: true`, skips gravity slope pitching/checks; auto-detected when starting from a pump discharge connector or continuing a pumped run).",
-    signature: "connectInto(ctx: ScriptContext, spec: { from: readonly { elementId: string; port: string }[]; into: string; id?: string; pumped?: boolean }): string",
-    example: route(`    routes.connectInto(ctx, { from: [{ elementId: "wc-1", port: "waste" }, { elementId: "lav-1", port: "waste" }], into: "nearest" });`),
-    topics: ["connect fixtures", "drain", "into", "auto connect", "many fixtures", "bottom tap", "top tap", "rooftop duct", "pumped", "force main", "sump pump", "lifted discharge"],
+    summary: "Connects open ends (fixture connectors, pump discharges, run ends) into a run or the nearest one, with the system's fittings and slope. `points` (one end, a named run) makes it follow the drawn path: through the points, then square onto the run. Without points, non-gravity runs below or above a level trunk can tap its bottom or top face automatically. Pass `pumped: true` for pressurized/lifted discharge on gravity systems (`flow.pumped: true`, skips gravity slope pitching/checks; auto-detected when starting from a pump discharge connector or continuing a pumped run).",
+    signature: "connectInto(ctx: ScriptContext, spec: { from: readonly { elementId: string; port: string }[]; into: string; id?: string; pumped?: boolean; points?: readonly { x: Measure; y: Measure; height?: Measure }[] }): string",
+    example: route(`    routes.connectInto(ctx, { from: [{ elementId: "wc-1", port: "waste" }, { elementId: "lav-1", port: "waste" }], into: "nearest" });
+    // The drawing's dog-leg from one end into a named run: through the points, then square onto the run.
+    routes.connectInto(ctx, { from: [{ elementId: "vav-1", port: "inlet" }], into: "sa-trunk-s1", points: [{ x: units.mm(2950), y: units.mm(800) }, { x: units.mm(2550), y: units.mm(400) }] });`),
+    topics: ["connect fixtures", "drain", "into", "auto connect", "many fixtures", "bottom tap", "top tap", "rooftop duct", "pumped", "force main", "sump pump", "lifted discharge", "drawn path", "dog-leg"],
   },
   {
     name: "routes.legalAngles",
@@ -3630,6 +3639,19 @@ export default defineScript({
 export const KIT_ENTRIES: readonly KitEntry[] = KIT_ENTRIES_ALL;
 
 export const KIT_RECIPES: readonly KitRecipe[] = [
+  {
+    name: "Check a short duct leg",
+    task: "duct routing",
+    summary: "A short duct refusal reports the local extra length. An alternative elbow is suggested only when the full route succeeds in a trial with that slot override.",
+    steps: [
+      "Check the kernel code before handling a refusal. Rethrow unexpected errors.",
+      "Check the straight minimum first. Fittings can require additional space at both ends.",
+      "Review the proposed elbow and its loss, then check and preview the revised route before approval.",
+    ],
+    uses: ["ctx.edit", "scriptRefusalOf"],
+    topics: ["short duct leg", "elbow fit", "fitting takeoff", "min_straight_length"],
+    example: KIT_EXAMPLE_SOURCES["duct-leg-advice"]!,
+  },
   {
     name: "Part definition",
     task: "parts",

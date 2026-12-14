@@ -42,6 +42,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     builds: "One fixed equipment instance and two native room outlines. Compares its footprint, named inlet and service envelope while leaving an unmeasurable clearance explicit.",
     topics: ["technical room", "equipment fit", "service clearance", "space", "variants", "coordination"] },
   {
+    name: "eccentric-transition",
+    title: "Kitchen 202 eccentric duct transitions",
+    builds: "Routes a northbound trunk through two reductions and reads back the west face of each section.",
+    topics: ["eccentric transition", "duct", "flat side", "kitchen", "reducer"],
+  },
+  {
     name: "audience-calendar-review",
     title: "Consultant calendar review",
     builds: "Projects only synthetic consultant dates, showing fixed dates, explicit calendar- and business-day offsets, pending events and estimated windows. Run report-only or preview an unissued review sheet.",
@@ -66,6 +72,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["sheets", "print proof", "labels", "collisions", "checks", "review"],
   },
   {
+    name: "duct-leg-advice",
+    title: "Check two short duct legs",
+    builds: "Report the straight minimum and a trial-fit elbow on a default model, leaving both proposed ducts unplaced.",
+    topics: ["short duct leg", "elbow fit", "fitting takeoff", "min_straight_length"],
+  },
+  {
     name: "reviewed-title-block",
     title: "Bind reviewed project and contract identifiers",
     builds: "A synthetic native cover and index title block, with separate identifiers and an explicit administrative signature-field exception that never names a signer.",
@@ -82,6 +94,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Preview audience-specific issue blockers",
     builds: "An unissued synthetic sheet with exact blocker locations, without exposing matched text or reading a file.",
     topics: ["sheets", "audience", "issue", "preflight", "workbook", "privacy"],
+  },
+  {
+    name: "duct-dogleg",
+    title: "Join a VAV inlet to a duct along a drawn path",
+    builds: "A VAV box sits 400 mm clear of a supply trunk. Two waypoints steer a 45-degree dogleg into the trunk's side.",
+    topics: ["duct dogleg", "waypoints", "drawn path", "connect into", "VAV inlet", "duct connection", "equipment connection", "route points"],
   },
   {
     name: "external-plot-review",

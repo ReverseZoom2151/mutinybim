@@ -11,6 +11,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`routes.oval`](#routesoval): A flat-oval duct size.
 - [`routes.pipe`](#routespipe): A pipe size: nominal diameter and material.
 - [`routes.atConnector`](#routesatconnector): A route end at a placed part's connector (equipment, a fixture, a device).
+- [`routes.eccentricTransition`](#routeseccentrictransition): Use as fittings in routes.along for a duct size change at a horizontal connector or run end.
 - [`routes.atRunEnd`](#routesatrunend): A route end at an open end of a run (continue a duct or pipe).
 - [`routes.openRect`](#routesopenrect): An open rectangular section with explicit wall thickness.
 - [`routes.reviewSelection`](#routesreviewselection): Review explicit native route pieces on a system using the kernel's existing connection checks.
@@ -24,7 +25,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`routes.removeBranch`](#routesremovebranch): Cleanly removes a routed branch — its segments, elbows/transitions/caps, and its hosted trunk takeoff (`tap`, `tee`, or `wye`) — while leaving the trunk intact and freeing connected part connectors.
 - [`routes.deleteRun`](#routesdeleterun): Cleanly removes an entire routed run by id `prefix`, `handle`, connected `segment`, or explicit `ids`, deleting every segment, elbow, transition, cap, and hosted takeoff together without leaving orphaned fittings.
 - [`routes.drop`](#routesdrop): The route, then straight down (or up) at its last point to a height above another level; the kernel cuts the riser at each floor.
-- [`routes.connectInto`](#routesconnectinto): Connects open ends (fixture connectors, pump discharges, run ends) into a run or the nearest one, with the system's fittings and slope.
+- [`routes.connectInto`](#routesconnectinto): Connects open ends (fixture connectors, pump discharges, run ends) into a run or the nearest one, with the system's fittings and slope. `points` (one end, a named run) makes it follow the drawn path: through the points, then square onto the run.
 - [`routes.legalAngles`](#routeslegalangles): Returns the legal plan headings and discrete elbow turn angles (`allowsAnyAngle`, `turnAnglesDeg`, `planStepsDeg`, `headingsDeg`, `maxTurnDeg`) for any pipe, duct, or conduit run.
 - [`routes.planLRoute`](#routesplanlroute): Computes a clean in-plane orthogonal route (1 straight leg, 2-leg L-bend, or 3-leg Z-jog) between two plan points, optionally honoring connector exit/entry directions.
 - [`routes.setSystemGraphics`](#routessetsystemgraphics): Overrides a system's colour, line pattern, line weight, or repeating inline service code ("CW", "SAN", "G"; "" hides the code, null resets to default).
@@ -155,6 +156,58 @@ export default defineScript({
   parameters: {},
   run(ctx) {
     routes.along(ctx, { level: "L1", domain: "duct", size: routes.round(units.in(10)), system: { id: "sa-1", kind: "supply_air" }, from: routes.atConnector("rtu-1", "supply"), points: [{ x: units.ft(10), y: units.ft(0) }] });
+  },
+});
+```
+
+</details>
+
+## routes.eccentricTransition
+
+Use as fittings in routes.along for a duct size change at a horizontal connector or run end. Left and right are relative to looking out of the anchored connector. Put the adjacent route point on the new centreline, offset toward the selected face by half the old size minus half the new size. For flat top or bottom, omit height to inherit the adjusted elevation. The route refuses an off-line point or a shift at a vertical connector.
+
+```ts
+eccentricTransition(flat: "left" | "right" | "top" | "bottom"): NonNullable<RouteSpec["fittings"]>
+```
+
+Topics: eccentric transition, flat side, flat top, duct reducer, keep flush, offset duct, change duct size, duct transition
+
+<details><summary>Example script</summary>
+
+```ts
+/** Synthetic Kitchen 202. Run with npm run example -- eccentric-transition. */
+import { building, defineScript, routes, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const { mm } = units;
+    const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: mm(0) });
+    const system = { id: ctx.id("kitchen"), kind: "supply_air", name: "Kitchen 202 sample" } as const;
+    const duct = { level, domain: "duct", system } as const;
+    const point = (offset: number, along: number) => ({ x: mm(-30000 + offset), y: mm(-30000 + along) });
+    const trunk = routes.along(ctx, { ...duct, size: routes.rect(mm(600), mm(200)), height: mm(3000),
+      points: [point(0, 0), point(0, 4000)] });
+    // Northbound, the left face is west. Shift 100 mm, then another 75 mm.
+    const fittings = routes.eccentricTransition("left");
+    const middle = routes.along(ctx, { ...duct, fittings, size: routes.rect(mm(400), mm(200)),
+      from: routes.atRunEnd(trunk.segment(1), "end"), points: [point(-100, 8000)] });
+    const last = routes.along(ctx, { ...duct, fittings, size: routes.rect(mm(250), mm(200)),
+      from: routes.atRunEnd(middle.segment(1), "end"), points: [point(-175, 12000)] });
+    ctx.report("Kitchen 202", [trunk, middle, last].map(route => {
+      const segment = ctx.model.find(route.segment(1));
+      if (segment?.kind !== "run_segment") throw new Error("Missing duct");
+      const { size, start } = segment;
+      if (!size || typeof size !== "object" || !("shape" in size) || size.shape !== "rect" ||
+          !("width" in size) || typeof size.width !== "number" ||
+          !start || typeof start !== "object" || !("x" in start) || typeof start.x !== "number") {
+        throw new Error("Expected a rectangular duct with a start point");
+      }
+      return { widthMm: size.width, centerMm: start.x, westMm: start.x - size.width / 2 };
+    }));
+    ctx.note({ publicNote: "Synthetic Kitchen 202 duct reductions with the west face flush." });
   },
 });
 ```
@@ -306,7 +359,7 @@ A duct, pipe or conduit run through the points in order; the kernel places elbow
 along(ctx: ScriptContext, spec: RouteSpec): RouteHandle
 ```
 
-Topics: route, duct, pipe, run, slope, drain, sanitary, gravity, pumped, force main, sump pump, lifted discharge, passthrough, conduit, rise, 60 degree, 22.5 degree, offset, cap, end cap, close the end
+Topics: short duct leg, elbow fit, fitting takeoff, route, duct, pipe, run, slope, drain, sanitary, gravity, pumped, force main, sump pump, lifted discharge, passthrough, conduit, rise, 60 degree, 22.5 degree, offset, cap, end cap, close the end
 
 <details><summary>Example script</summary>
 
@@ -686,13 +739,13 @@ export default defineScript({
 
 ## routes.connectInto
 
-Connects open ends (fixture connectors, pump discharges, run ends) into a run or the nearest one, with the system's fittings and slope. For non-gravity runs (ducts and pressure pipes) positioned below or above a level trunk, automatically taps the trunk's bottom or top face instead of jogging out to the side. Pass `pumped: true` for pressurized/lifted discharge on gravity systems (`flow.pumped: true`, skips gravity slope pitching/checks; auto-detected when starting from a pump discharge connector or continuing a pumped run).
+Connects open ends (fixture connectors, pump discharges, run ends) into a run or the nearest one, with the system's fittings and slope. `points` (one end, a named run) makes it follow the drawn path: through the points, then square onto the run. Without points, non-gravity runs below or above a level trunk can tap its bottom or top face automatically. Pass `pumped: true` for pressurized/lifted discharge on gravity systems (`flow.pumped: true`, skips gravity slope pitching/checks; auto-detected when starting from a pump discharge connector or continuing a pumped run).
 
 ```ts
-connectInto(ctx: ScriptContext, spec: { from: readonly { elementId: string; port: string }[]; into: string; id?: string; pumped?: boolean }): string
+connectInto(ctx: ScriptContext, spec: { from: readonly { elementId: string; port: string }[]; into: string; id?: string; pumped?: boolean; points?: readonly { x: Measure; y: Measure; height?: Measure }[] }): string
 ```
 
-Topics: connect fixtures, drain, into, auto connect, many fixtures, bottom tap, top tap, rooftop duct, pumped, force main, sump pump, lifted discharge
+Topics: connect fixtures, drain, into, auto connect, many fixtures, bottom tap, top tap, rooftop duct, pumped, force main, sump pump, lifted discharge, drawn path, dog-leg
 
 <details><summary>Example script</summary>
 
@@ -704,6 +757,8 @@ export default defineScript({
   parameters: {},
   run(ctx) {
     routes.connectInto(ctx, { from: [{ elementId: "wc-1", port: "waste" }, { elementId: "lav-1", port: "waste" }], into: "nearest" });
+    // The drawing's dog-leg from one end into a named run: through the points, then square onto the run.
+    routes.connectInto(ctx, { from: [{ elementId: "vav-1", port: "inlet" }], into: "sa-trunk-s1", points: [{ x: units.mm(2950), y: units.mm(800) }, { x: units.mm(2550), y: units.mm(400) }] });
   },
 });
 ```

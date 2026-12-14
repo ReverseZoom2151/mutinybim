@@ -1560,6 +1560,22 @@ function buildShowcase(modelId: string): ModelState {
   }
   m = runCmds(m, airPlan.plan.commands);
 
+  // M-101 connection detail, isolated from the building's air systems.
+  // Leave 400 mm between the 12-inch supply duct and the 500 mm wide VAV.
+  const detailPoint = (x: number, y: number) => ({ x: x - 25000, y: y - 30000 });
+  const vav = mustBuiltin("builtin:vav-8@2");
+  m = runCmds(m, [
+    { type: "route_run", idPrefix: "detail-trunk", levelId: "L1", domain: "duct",
+      size: { shape: "round", diameter: 304.8 }, elevationMm: 3200,
+      system: { id: "detail-air", kind: "supply_air", name: "VAV detail supply" },
+      points: [detailPoint(0, 0), detailPoint(6000, 0)] },
+    { type: "place_part", partId: "detail-vav", typeId: vav.id, partType: vav.definition, levelId: "L1",
+      position: detailPoint(4000, 802.4), offsetMm: 3200, mark: "VAV-D" },
+    { type: "connect_into", from: [{ elementId: "detail-vav", port: "inlet" }],
+      into: "detail-trunk-s1", idPrefix: "detail-path",
+      points: [detailPoint(2950, 802.4), detailPoint(2550, 402.4)] },
+  ]);
+
   // =========================================================================
   // 5. PLUMBING — Exterior Water Meter MTR-1 → RPZ-1 → WH-1 + ET-1 + RP-1 (DHWR) → Stacked L1/L2 Wet Wall
   //               + Sanitary Building Sewer Lateral w/ Cleanout to Exterior Manhole MH-1
@@ -3523,6 +3539,12 @@ function buildShowcase(modelId: string): ModelState {
     { type: "place_viewport", viewportId: "vp-sched-air", sheetId: "sheet-m101", viewId: "view-sched-air", center: { x: 635, y: 185 } },
     { type: "place_viewport", viewportId: "vp-sched-rtu", sheetId: "sheet-m101", viewId: "view-sched-rtu", center: { x: 410, y: 395 } },
     { type: "place_viewport", viewportId: "vp-sched-ef", sheetId: "sheet-m101", viewId: "view-sched-ef", center: { x: 410, y: 515 } },
+    {
+      type: "create_view", viewId: "view-vav-detail", name: "VAV inlet dogleg - 400 mm clearance",
+      viewType: "floor_plan", crop: { min: detailPoint(-300, -600), max: detailPoint(6300, 1400) },
+      props: { level: "Level 1", scale: 25, viewTemplateId: "vt-mech-hvac" },
+    },
+    { type: "place_viewport", viewportId: "vp-vav-detail", sheetId: "sheet-m101", viewId: "view-vav-detail", center: { x: 630, y: 85 } },
     // Plan Reference Notes (Keynotes) on placed mechanical parts in view-mech-l1 + live Keynotes table on M-101
     { type: "set_element_values", elementIds: ["sd-1"], values: { keynote: "M1" } },
     { type: "set_element_values", elementIds: ["rg-1"], values: { keynote: "M2" } },
@@ -3793,7 +3815,7 @@ function buildShowcase(modelId: string): ModelState {
       type: "add_field_block",
       itemId: "blk-m301-psych",
       sheetId: "sheet-m301",
-      at: { x: 45, y: 208 },
+      at: { x: 45, y: 270 },
       block: {
         template: "Psychrometric design conditions and coil check",
         title: "PSYCHROMETRIC DESIGN CONDITIONS & COIL SCHEDULE",
@@ -6288,6 +6310,7 @@ function buildShowcase(modelId: string): ModelState {
     paragraphs: [
       { runs: [{ text: "SHOWCASE EXERCISE: CHECK A REPEATED SCRIPT", bold: true }] },
       { runs: [{ text: "If code tries to create an ID already in the model, the check leaves the model unchanged. Read that ID before deciding whether to reuse, edit or replace it." }] },
+      { runs: [{ text: "Run duct-leg-advice to compare a 107 mm leg with a 300 mm leg. Check the straight minimum, then compare elbow reach. Review any suggested fitting before changing the route." }] },
     ],
   }]);
   const reviewedAtRev = m.revision;
@@ -6826,6 +6849,40 @@ function buildShowcase(modelId: string): ModelState {
   ]);
 
   m = runCmds(m, showcaseInverseTrigAngleSheet());
+  // Evaluate the teaching detail on a copy so this sample does not affect the load schedules.
+  const kitchenDuct = { type: "route_run", domain: "duct", levelId: "L1",
+    system: { id: "kitchen-sample-sa", kind: "supply_air", name: "Kitchen 202 sample" } } as const;
+  const kitchenFittings = { transition: { family: "duct.transition.eccentric", params: { flat: "left" } } };
+  const kitchen = runCmds(m, [
+    { ...kitchenDuct, idPrefix: "kitchen-a", size: { shape: "rect", width: 600, height: 200 }, elevationMm: 3000,
+      points: [{ x: 0, y: 0 }, { x: 0, y: 4000 }] },
+    { ...kitchenDuct, idPrefix: "kitchen-b", size: { shape: "rect", width: 400, height: 200 }, fittings: kitchenFittings,
+      from: { kind: "run_end", elementId: "kitchen-a-s1", port: "end" }, points: [{ x: -100, y: 8000 }] },
+    { ...kitchenDuct, idPrefix: "kitchen-c", size: { shape: "rect", width: 250, height: 200 }, fittings: kitchenFittings,
+      from: { kind: "run_end", elementId: "kitchen-b-s1", port: "end" }, points: [{ x: -175, y: 12000 }] },
+  ]);
+  const sections = ["kitchen-a-s1", "kitchen-b-s1", "kitchen-c-s1"].map(id => {
+    const s = kitchen.elements[id];
+    if (s?.kind !== "run_segment" || s.size.shape !== "rect") throw new Error("Missing sample duct " + id);
+    return { width: s.size.width, center: s.start.x, west: s.start.x - s.size.width / 2 };
+  });
+  m = runCmds(m, [
+    { type: "create_text_note", itemId: "note-m301-kitchen", ownerId: "sheet-m301", at: { x: 45, y: 420 }, width: 330, textSize: 4,
+      paragraphs: [
+        { runs: [{ text: "KITCHEN 202  /  ECCENTRIC DUCT TRANSITIONS", bold: true }] },
+        { runs: [{ text: "Synthetic northbound trunk. Sections looking north, dimensions in mm." }] },
+        { runs: [{ text: "Run eccentric-transition to inspect the alignment after both reductions." }] },
+      ] },
+    ...sections.map((s, i): Command => ({
+      type: "create_text_note", itemId: "m301-label-" + i, ownerId: "sheet-m301",
+      at: { x: 120, y: 464 + i * 27 }, width: 215, textSize: 4,
+      paragraphs: [{ runs: [{ text: s.width + " x 200     Centre X = " + s.center + "     West face X = " + s.west }] }],
+    })),
+    ...sections.map((s, i): Command => ({
+      type: "add_drawing_item", itemId: "m301-section-" + i, ownerId: "sheet-m301", shape: "rect",
+      points: [{ x: 75 + s.west / 10, y: 457 + i * 27 }, { x: 75 + (s.west + s.width) / 10, y: 477 + i * 27 }],
+    })),
+  ]);
   m = runCmds(m, showcaseShortTakeoffRuns());
   m = runCmds(m, showcaseShortTakeoffSheet(m));
   const foldingDoor = exampleFoldingLeaves();

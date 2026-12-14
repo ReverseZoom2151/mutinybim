@@ -447,6 +447,50 @@ export default defineScript({
 });
 ```
 
+## Kitchen 202 eccentric duct transitions
+
+Routes a northbound trunk through two reductions and reads back the west face of each section.
+
+Run it: `npm run example -- eccentric-transition`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/eccentric-transition.ts`](../../packages/bim-script/examples/eccentric-transition.ts).
+
+```ts
+/** Synthetic Kitchen 202. Run with npm run example -- eccentric-transition. */
+import { building, defineScript, routes, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const { mm } = units;
+    const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: mm(0) });
+    const system = { id: ctx.id("kitchen"), kind: "supply_air", name: "Kitchen 202 sample" } as const;
+    const duct = { level, domain: "duct", system } as const;
+    const point = (offset: number, along: number) => ({ x: mm(-30000 + offset), y: mm(-30000 + along) });
+    const trunk = routes.along(ctx, { ...duct, size: routes.rect(mm(600), mm(200)), height: mm(3000),
+      points: [point(0, 0), point(0, 4000)] });
+    // Northbound, the left face is west. Shift 100 mm, then another 75 mm.
+    const fittings = routes.eccentricTransition("left");
+    const middle = routes.along(ctx, { ...duct, fittings, size: routes.rect(mm(400), mm(200)),
+      from: routes.atRunEnd(trunk.segment(1), "end"), points: [point(-100, 8000)] });
+    const last = routes.along(ctx, { ...duct, fittings, size: routes.rect(mm(250), mm(200)),
+      from: routes.atRunEnd(middle.segment(1), "end"), points: [point(-175, 12000)] });
+    ctx.report("Kitchen 202", [trunk, middle, last].map(route => {
+      const segment = ctx.model.find(route.segment(1));
+      if (segment?.kind !== "run_segment") throw new Error("Missing duct");
+      const { size, start } = segment;
+      if (!size || typeof size !== "object" || !("shape" in size) || size.shape !== "rect" ||
+          !("width" in size) || typeof size.width !== "number" ||
+          !start || typeof start !== "object" || !("x" in start) || typeof start.x !== "number") {
+        throw new Error("Expected a rectangular duct with a start point");
+      }
+      return { widthMm: size.width, centerMm: start.x, westMm: start.x - size.width / 2 };
+    }));
+    ctx.note({ publicNote: "Synthetic Kitchen 202 duct reductions with the west face flush." });
+  },
+});
+```
+
 ## Consultant calendar review
 
 Projects only synthetic consultant dates, showing fixed dates, explicit calendar- and business-day offsets, pending events and estimated windows. Run report-only or preview an unissued review sheet.
@@ -648,6 +692,43 @@ export default defineScript({
 });
 ```
 
+## Check two short duct legs
+
+Report the straight minimum and a trial-fit elbow on a default model, leaving both proposed ducts unplaced.
+
+Run it: `npm run example -- duct-leg-advice`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/duct-leg-advice.ts`](../../packages/bim-script/examples/duct-leg-advice.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/** Two deliberately short legs in a default model. Never substitute a fitting automatically. */
+import { building, defineScript, scriptRefusalOf, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "route",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    ctx.label("Check the straight minimum and a duct elbow's reach");
+    const levelId = ctx.model.levels()[0]?.id ?? building.level(ctx, { id: "L1", name: "Level 1", elevation: units.ft(0) });
+    for (const length of [107, 300]) {
+      try {
+        ctx.edit({
+          type: "route_run", idPrefix: "trial-duct-" + length, levelId, domain: "duct",
+          system: { id: "trial-air", kind: "supply_air" }, size: { shape: "round", diameter: 400 },
+          elevationMm: 3000, points: [{ x: 0, y: 0 }, { x: 2000, y: 0 }, { x: 2000, y: length }],
+        });
+      } catch (err) {
+        const refusal = scriptRefusalOf(err);
+        if (refusal?.kernel_code !== "min_straight_length") throw err;
+        ctx.report("Leg of " + length + " mm", { code: refusal.kernel_code, reason: err instanceof Error ? err.message : String(err) });
+        continue;
+      }
+      throw new Error("This model accepted the trial leg. Use a default Showcase model for this exercise.");
+    }
+  },
+});
+```
+
 ## Bind reviewed project and contract identifiers
 
 A synthetic native cover and index title block, with separate identifiers and an explicit administrative signature-field exception that never names a signer.
@@ -771,6 +852,41 @@ export default defineScript({
       ],
     });
     ctx.report("Review supplied observations only", blocked);
+  },
+});
+```
+
+## Join a VAV inlet to a duct along a drawn path
+
+A VAV box sits 400 mm clear of a supply trunk. Two waypoints steer a 45-degree dogleg into the trunk's side.
+
+Run it: `npm run example -- duct-dogleg`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/duct-dogleg.ts`](../../packages/bim-script/examples/duct-dogleg.ts).
+
+```ts
+/** Route a VAV inlet around a 45-degree jog into a supply trunk. See Showcase M-101. */
+import { building, defineScript, equipment, routes, units } from "@permitzip/bim-script";
+
+const point = (x: number, y: number) => ({ x: units.mm(x - 35000), y: units.mm(y - 30000) });
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["run_segment", "run_fitting", "mep_system", "part", "part_type"] },
+  parameters: {},
+  run(ctx) {
+    ctx.note({ publicNote: "Follow the drawn path from the VAV inlet into the side of the supply trunk." });
+    const level = building.level(ctx, { name: "Level 1", elevation: units.ft(0) });
+    const height = units.mm(3200);
+    const trunk = routes.along(ctx, {
+      level, domain: "duct", size: routes.round(units.in(12)), height,
+      system: { id: "sample-air", kind: "supply_air", name: "Sample supply air" },
+      points: [point(0, 0), point(6000, 0)], id: "sample-trunk",
+    });
+    // 152.4 mm duct radius + 400 mm clear + 250 mm half-width of the box.
+    const vav = equipment.place(ctx, { level, type: "builtin:vav-8@2", at: point(4000, 802.4), height, mark: "VAV-S", id: "sample-vav" });
+    routes.connectInto(ctx, {
+      from: [{ elementId: vav.id, port: "inlet" }], into: trunk.segment(1), id: "sample-path",
+      points: [point(2950, 802.4), point(2550, 402.4)],
+    });
   },
 });
 ```

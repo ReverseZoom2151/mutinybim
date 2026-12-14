@@ -61,15 +61,26 @@ export interface CheckOptions {
 function unseenExistingWords(model: ModelState, slice: CheckOptions["slice"], refusal: ScriptRefusal, commands: readonly Command[]): string {
   if (!slice || slice.complete || refusal.kernel_code !== "already_exists") return "";
   for (const command of commands) {
-    const request = command.type === "create_element" ? { id: command.elementId, kind: command.kind }
-      : command.type === "create_level" ? { id: command.levelId, kind: "level" }
-        : null;
-    if (!request || !refusal.element_ids.includes(request.id) || !Object.hasOwn(model.elements, request.id)
-        || Object.hasOwn(slice.elements, request.id) || sliceHoldsAll(slice, request.kind)) continue;
-    const next = request.kind === "level" ? "set reads.levels to true" : `add "${request.kind}" to reads.kinds`;
-    return ` This ID wasn't in the script's reads. Check the ID with reads.ids or ${next} for the kind you're creating. Then skip or edit the existing element, or choose a new id for a different one.`;
+    for (const request of createdIds(command)) {
+      if (!refusal.element_ids.includes(request.id) || !Object.hasOwn(model.elements, request.id)
+          || Object.hasOwn(slice.elements, request.id) || sliceHoldsAll(slice, request.kind)) continue;
+      const next = request.kind === "level" ? "set reads.levels to true" : `add "${request.kind}" to reads.kinds`;
+      return ` This ID wasn't in the script's reads. Check the ID with reads.ids or ${next} for the kind you're creating. Then skip or edit the existing element, or choose a new id for a different one.`;
+    }
   }
   return "";
+}
+
+/**
+ * The ids a creation asks for by name, with the kind it asks for. A chain (`building.wall`, `building.walls`:
+ * `create_elements`) names `<idPrefix>-1`, `<idPrefix>-2`… one per leg, as the kernel draws them.
+ */
+function createdIds(command: Command): readonly { readonly id: string; readonly kind: string }[] {
+  if (command.type === "create_element") return [{ id: command.elementId, kind: command.kind }];
+  if (command.type === "create_level") return [{ id: command.levelId, kind: "level" }];
+  if (command.type !== "create_elements") return [];
+  const legs = command.closed ? command.points.length : command.points.length - 1;
+  return Array.from({ length: Math.max(0, legs) }, (_, i) => ({ id: `${command.idPrefix}-${i + 1}`, kind: command.kind }));
 }
 
 function refusedWords(model: ModelState, options: CheckOptions, message: string, refusal: ScriptRefusal, commands: readonly Command[]): string {
