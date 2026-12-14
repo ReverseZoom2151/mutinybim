@@ -304,6 +304,10 @@ export class ImportService {
         branchName: body.name,
         actor,
         isCancelled: () => live.cancelled,
+        ...(this.deps.runs.stageFinal ? { beforeFinalSubmit: async (branchModelId, attempt) => {
+          await pending;
+          await this.deps.runs.stageFinal!(live.run.id, branchModelId, attempt);
+        } } : {}),
         onProgress: (p) => {
           live.landed = p.landed;
           live.total = p.total;
@@ -318,6 +322,17 @@ export class ImportService {
       return finish({ status: "done", report: result.report });
     } catch (err) {
       console.error("[bim-authority/import] landing the import failed", { runId: live.run.id, err });
+      // A transport failure may arrive after the sequencer committed. Avoid
+      // overwriting the attempt if the store itself cannot confirm the result.
+      if (live.branch && this.deps.runs.recoverFinal) {
+        await pending;
+        const row = await this.deps.runs.get(live.run.id);
+        if (row && row.branchModelId === live.branch.modelId && row.createdBy === actor.id
+            && row.baseModelId === modelId && (row.status === "done" || await this.deps.runs.recoverFinal(row))) {
+          this.live.delete(live.run.id);
+          return;
+        }
+      }
       return finish({ status: "failed", error: err instanceof ImportRefusal || err instanceof BranchRefusal ? err.message : "The branch couldn't be made on the model server. Try again; if it keeps happening, tell the software team." });
     }
   }
@@ -339,6 +354,11 @@ export class ImportService {
       // this lookup must not publish the receipt or finish the pending grant.
       return { runId, status: "failed", total: row.total, landed: row.landed, branch: null, report: null,
         error: "The proposal could not be verified. Check its branch before starting another import.", feature: BRANCHES_IMPORT_FEATURE };
+    }
+    if (row.status === "landing" && !row.report && branch && this.deps.runs.recoverFinal) {
+      const confirmed = await this.deps.runs.recoverFinal(row);
+      if (confirmed) return { runId, status: "done", total: confirmed.total, landed: confirmed.landed,
+        branch, report: confirmed.report, error: null, feature: BRANCHES_IMPORT_FEATURE };
     }
     if (row.status === "landing" && row.report && branch) {
       try {

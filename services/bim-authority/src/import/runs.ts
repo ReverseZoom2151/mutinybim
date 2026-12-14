@@ -19,7 +19,20 @@ export interface ImportRunRow {
   readonly error: string | null;
 }
 
+/** Stored only until the ordinary receipt is durable. A retry uses a new key. */
+export interface FinalAttempt {
+  readonly key: string;
+  readonly sourceId: string;
+  readonly chunk: number;
+  readonly landed: number;
+  readonly total: number;
+  readonly report: IfcImportReport;
+}
+
 export interface ImportRunStore {
+  /** Durable hosts can reconcile an interrupted final submit against their own changeset log. */
+  stageFinal?(id: string, branchModelId: string, attempt: FinalAttempt): Promise<void>;
+  recoverFinal?(row: ImportRunRow): Promise<ImportRunRow | null>;
   create(row: Omit<ImportRunRow, "branchModelId" | "total" | "landed" | "report" | "error">): Promise<void>;
   update(id: string, patch: Partial<Pick<ImportRunRow, "branchModelId" | "status" | "total" | "landed" | "report" | "error">>): Promise<void>;
   get(id: string): Promise<ImportRunRow | null>;

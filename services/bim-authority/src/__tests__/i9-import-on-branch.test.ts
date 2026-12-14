@@ -49,6 +49,46 @@ async function settle(): Promise<void> {
 }
 
 describe("i9-import-on-branch", () => {
+  it("stages only the last change, before it lands, without claiming verified geometry", async () => {
+    const host = await InMemoryBranchHost.start(main());
+    const before = await host.main.store.head();
+    const keys: string[] = [];
+    const result = await landImportOnBranch(depsFor(host), {
+      main: before, source: source(), referenceId: "ref", sourceKey: "v1", branchName: "Final", actor: rao, chunkSize: 3,
+      beforeFinalSubmit: async (id, attempt) => {
+        keys.push(attempt.key);
+        const branch = await host.open(id);
+        expect(await branch?.store.changesSince(before.revision)).toHaveLength(3);
+        expect(attempt).toMatchObject({ chunk: 4, sourceId: "ver-arch-1", landed: 10, total: 10 });
+        expect(attempt.report.objectEvidence?.landing).toBeUndefined();
+        expect(attempt.report.notes.at(-1)).toMatch(/unavailable/);
+      },
+    });
+    if (result.status !== "done") throw new Error(result.status);
+    const branch = await host.open(result.branch.modelId);
+    const changes = await branch?.store.changesSince(before.revision);
+    expect(keys).toEqual([changes?.[3]?.idempotencyKey]);
+    expect(result.report.notes).not.toContainEqual(expect.stringMatching(/unavailable/));
+  });
+
+  it.each(["cancel", "failure"])("closes the proposal when staging ends in %s", async (mode) => {
+    const host = await InMemoryBranchHost.start(main());
+    const deps = depsFor(host);
+    const closeBranch = jest.fn(deps.closeBranch);
+    let cancel = false;
+    const run = landImportOnBranch({ ...deps, closeBranch }, {
+      main: await host.main.store.head(), source: source(), referenceId: "ref", sourceKey: "v1", branchName: "Final", actor: rao,
+      isCancelled: () => cancel,
+      beforeFinalSubmit: async () => {
+        if (mode === "failure") throw new Error("storage failure");
+        cancel = true;
+      },
+    });
+    if (mode === "failure") await expect(run).rejects.toThrow("storage failure");
+    else await expect(run).resolves.toMatchObject({ status: "cancelled", landed: 0 });
+    expect(closeBranch).toHaveBeenCalledTimes(1);
+  });
+
   it("lands every converted record on a new branch in chunks, as the person; Main is unchanged", async () => {
     const host = await InMemoryBranchHost.start(main());
     const before = await host.main.store.head();
