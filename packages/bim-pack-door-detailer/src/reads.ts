@@ -29,7 +29,7 @@ export const DOOR_DETAILER_READS: readonly PackReadDef[] = [
     run(model, input, scope) {
       const parsed = z.strictObject({ elementId: z.string().trim().min(1) }).safeParse(input);
       if (!parsed.success) return refuse("Specify a door elementId.");
-      if (scope?.holdsAll && (!scope.holdsAll("service_catalog") || !scope.holdsAll("element_type"))) {
+      if (!scope?.holdsAll?.("service_catalog") || !scope.holdsAll("element_type")) {
         return refuse("Include service_catalog and element_type in reads.kinds to check the door.");
       }
       const el = model.elements[parsed.data.elementId];
