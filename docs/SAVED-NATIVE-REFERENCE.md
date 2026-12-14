@@ -6,6 +6,12 @@ copy. The hosted app checks both on each request and again before returning
 data. Having only the source Model Main does not grant access to a named-only
 copy.
 
+The local host stores immutable selection pins under `native-reference-pins` in
+its configured storage directory. A custom web storage backend can supply the
+`nativeReferences` bundle with its own model access and pin store. Both must
+belong to the same backend as the model owner. If the bundle is absent, all
+three reference, attachment and mesh endpoints report unavailable.
+
 Use the hosted read-only `POST /api/hosted/native-reference` with these JSON
 fields:
 

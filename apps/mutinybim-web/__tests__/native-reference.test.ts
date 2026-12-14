@@ -12,6 +12,7 @@ import { payloadDigest } from "@permitzip/bim-kernel";
 
 import { AgentSession } from "@permitzip/bim-sync";
 import WebSocket from "ws";
+import { createLocalWebStorage } from "../src/web-storage";
 import { createApp } from "../src/app";
 import { digest, randomToken } from "../src/secrets";
 import { type NativeReferenceRequest } from "../src/native-reference";
@@ -19,9 +20,11 @@ import { type NativeMeshReleaseRequest } from "../src/native-mesh-release";
 
 test("same-host pinned wall references independently admit both copies, keep the old geometry and fail closed on revocation", async () => {
   const dataDir = await mkdtemp(path.join(os.tmpdir(), "mutiny-native-reference-test-"));
+  const backend = path.join(dataDir, "selected-backend");
   const app = createApp({ port: 0, host: "127.0.0.1", origin: "http://127.0.0.1", dataDir,
     modelLimit: 3, signupOpen: true, providers: [], quote: null, secure: false, scripts: { mode: "off" } },
-  { editor: false, mailer: null });
+  { editor: false, mailer: null,
+    storage: ({ config, db }) => createLocalWebStorage({ config: { ...config, dataDir: backend }, db }) });
   const sessions: AgentSession[] = [];
   try {
     await new Promise<void>((ok) => app.server.listen(0, "127.0.0.1", ok));
@@ -112,6 +115,10 @@ test("same-host pinned wall references independently admit both copies, keep the
     expect((await attach(approvedPin, sourceOwner)).status).toBe(404);
     const savedPin = await (await attach(approvedPin)).json();
     expect(savedPin.attachmentId).toMatch(/^sha256:/);
+    const backendPins = nativeAttachmentStore(diskObjectStore(path.join(backend, "native-reference-pins")));
+    expect(await backendPins.load(destination.modelId, savedPin.attachmentId)).toMatchObject({ destinationModelId: destination.modelId });
+    await expect(readFile(path.join(dataDir, "native-reference-pins", "pins", savedPin.attachmentId.replace(":", "-") + ".json")))
+      .rejects.toMatchObject({ code: "ENOENT" });
     expect(await (await attach(approvedPin)).json()).toEqual(savedPin);
     const lookup = { action: "reopen", destinationModelId: destination.modelId, attachmentId: savedPin.attachmentId };
     expect((await attach({ ...lookup, destinationModelId: destinationMain })).status).toBe(404);
@@ -145,8 +152,8 @@ test("same-host pinned wall references independently admit both copies, keep the
 
     expect(await copy.edit({ type: "move_elements", ids: ["reviewed-wall"], delta: { x: 1100, y: 0 } },
       { idempotencyKey: "later-live-wall-move" })).toMatchObject({ status: "saved" });
-    const sourceFile = path.join(dataDir, "models", `${sourceMain}.json`);
-    const destinationFile = path.join(dataDir, "models", `${destinationMain}.json`);
+    const sourceFile = path.join(backend, "models", `${sourceMain}.json`);
+    const destinationFile = path.join(backend, "models", `${destinationMain}.json`);
     const before = await Promise.all([readFile(sourceFile), readFile(destinationFile)]);
     const after = await post(destinationOwner, { ...req, expectedDigest: exact.digest });
     expect(await after.json()).toMatchObject({ state: "newer_saved_head", revision: pin.revision, sourceHeadRevision: pin.revision + 1,
@@ -198,7 +205,7 @@ test("same-host pinned wall references independently admit both copies, keep the
     expect(await notReleased.json()).toEqual({ state: "unavailable" });
     expect(admissionRead).not.toHaveBeenCalled();
     admissionRead.mockRestore();
-    const outputFile = path.join(dataDir, "models", `${sameOwnerMain}.json`);
+    const outputFile = path.join(backend, "models", `${sameOwnerMain}.json`);
     const meshBefore = await Promise.all([readFile(sourceFile), readFile(outputFile)]);
     const previewMesh = await postMesh(sourceOwner, meshRequest);
     expect(previewMesh.status).toBe(200);
