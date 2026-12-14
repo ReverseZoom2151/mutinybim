@@ -45,6 +45,9 @@ export interface MutinyIo {
   readonly packsFor?: LocalPacksFactory;
   /** Resolves when `mutiny mcp` should stop (Ctrl+C in the bin). */
   untilStopped?(): Promise<void>;
+  /** Cancellation and incremental agent progress. JSON stays on stdout. */
+  readonly agentSignal?: AbortSignal;
+  agentText?(text: string): void;
   /** The environment `mutiny agent` reads its endpoint file path and keys from (never argv). */
   readonly env?: Readonly<Record<string, string | undefined>>;
   /** Asks the person at the terminal (`mutiny agent --approve ask`); "unavailable" when there is no terminal. */

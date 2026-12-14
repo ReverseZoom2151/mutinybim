@@ -175,6 +175,16 @@ describe("failures read as plain words, as before", () => {
     expect(r.sent).toHaveLength(1);
   });
 
+  test.each([
+    { delta: { refusal: "declined" }, finish_reason: "stop" },
+    { delta: {}, finish_reason: "content_filter" },
+  ])("a refused stream after partial text does not finish successfully", async (last) => {
+    const reply = recorded({ chunks: sse([{ choices: [{ delta: { content: "partial" } }] }, { choices: [last] }]) });
+    await expect(askStream(settings({ provider: "openai" }), { system: "summary", question: "read", fetch: reply.fetch }))
+      .rejects.toThrow(/declined/);
+    expect(reply.sent).toHaveLength(1);
+  });
+
   test("an empty answer, a refusal, a bad address and a missing model name", async () => {
     expect(await words(settings({ provider: "openai" }), { chunks: chat("") })).toBe("OpenAI answered, but with nothing this page can show.");
     const refused = [

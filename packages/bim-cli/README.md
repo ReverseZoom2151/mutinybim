@@ -35,6 +35,12 @@ With `--approve checks`, an unattended save requires a verified rehearsal
 of the same output on a copy. Builds without verification refuse the save.
 Use ask mode for exports and external analysis.
 
+For a read-only comparison on Showcase G-025, ask the agent to run the
+`ai-summary-check` example and report level names and the wall count.
+Provider text streams to stderr. Press Ctrl+C to cancel the current reply
+or pending approval. A cancellation or provider refusal exits 1 and leaves
+earlier saved changes in place. A refusal during planning stops the run.
+
 Read the Edits line or the `applies` array in `--json` to see what landed.
 Exit code 0 means the conversation finished, including a declined proposal.
 See [bim-agent](../bim-agent/README.md) for routing and receipts.

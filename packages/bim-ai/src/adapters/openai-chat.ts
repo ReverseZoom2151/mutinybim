@@ -237,6 +237,6 @@ export const openAiChatAdapter: DialectAdapter = {
         ...(extra ? { opaque: tag("thought_signature", extra) } : {}),
       } };
     }
-    yield { type: "done", reason: FINISH[finish ?? "stop"] ?? "other" };
+    yield { type: "done", reason: fields.refusal ? "refused" : FINISH[finish ?? "stop"] ?? "other" };
   },
 };

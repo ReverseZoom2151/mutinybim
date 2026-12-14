@@ -6260,6 +6260,15 @@ function buildShowcase(modelId: string): ModelState {
       { runs: [{ text: "If code tries to create an ID already in the model, the check leaves the model unchanged. Read that ID before deciding whether to reuse, edit or replace it." }] },
     ],
   }]);
+  m = runCmds(m, [{
+    type: "create_text_note", itemId: "note-g025-ai-check", ownerId: "sheet-g025-title", at: { x: 28, y: 163 }, width: 290, textSize: 3.9,
+    paragraphs: [
+      { runs: [{ text: "CHECK AN AI SUMMARY", bold: true }] },
+      { runs: [{ text: "Run ai-summary-check for the saved level names and wall count. This read needs no AI service or key." }] },
+      { runs: [{ text: "With a configured provider, ask the hosted Ask AI panel on Main or the CLI agent for those same values. Compare both answers at the same revision." }] },
+      { runs: [{ text: "Stop cancels a reply. A partial answer cannot confirm an edit. Check the agent’s saved changes separately." }] },
+    ],
+  }]);
   const reviewedAtRev = m.revision;
   m = runCmds(m, [
     {

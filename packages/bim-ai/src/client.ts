@@ -7,7 +7,7 @@
 // Rules:
 // - A 400 is never resent unchanged; only rate_limit, server and network failures are retried, after fixed
 //   waits (5, 15, 30, 60, 120 s) or the longer wait the vendor asked for (retry-after-ms, retry-after; capped 300 s).
-// - stream() retries only before the first piece of the answer has been handed out; complete() also retries a
+// - stream() retries only before the first piece of the answer has been handed out; complete() without a delta observer also retries a
 //   stream cut short, since nothing has been handed out yet.
 // - A locked endpoint is the only endpoint: a client with one may hold no other, and nothing falls back away from it.
 // - Keys are resolved per call through the host's resolver and never kept, logged or put in a receipt.
@@ -62,8 +62,8 @@ export interface AiClient {
   readonly locked: boolean;
   /** Streams one answer. The last event is "finish"; failures are thrown as LlmError. */
   stream(request: LlmRequest): AsyncGenerator<LlmEvent>;
-  /** The whole answer at once. */
-  complete(request: LlmRequest): Promise<LlmReply>;
+  /** Assemble a reply. Observing live text opts into stream retry rules. */
+  complete(request: LlmRequest, onText?: (delta: string) => void): Promise<LlmReply>;
 }
 
 const ADAPTERS: Partial<Record<Dialect, DialectAdapter>> = {
@@ -255,6 +255,7 @@ export function createAiClient(options: AiClientOptions): AiClient {
             let finish: FinishReason = "other";
             const buffered: LlmEvent[] = [];
             for await (const ev of p.adapter.parse(res.body, p.ctx) as AsyncGenerator<AdapterEvent>) {
+              if (request.signal?.aborted) throw new LlmError("aborted", PLAIN_WORDS.aborted, { endpoint: p.endpoint.id });
               let event: LlmEvent | undefined;
               if (ev.type === "text-delta" || ev.type === "reasoning-delta" || ev.type === "tool-input-start" || ev.type === "tool-input-delta") event = ev;
               else if (ev.type === "part") {
@@ -269,6 +270,7 @@ export function createAiClient(options: AiClientOptions): AiClient {
               if (!event) continue;
               if (live) { committed = true; yield event; } else buffered.push(event);
             }
+            if (request.signal?.aborted) throw new LlmError("aborted", PLAIN_WORDS.aborted, { endpoint: p.endpoint.id });
             yield* buffered;
             attempts.push({ endpointId: p.endpoint.id, upstreamId: p.upstreamId, status, errorKind: null, ms: now() - t0 });
             const message: LlmMessage = { role: "assistant", parts };
@@ -313,9 +315,10 @@ export function createAiClient(options: AiClientOptions): AiClient {
     router,
     locked: lockedTo !== undefined,
     stream: (request) => execute(request, true),
-    async complete(request) {
+    async complete(request, onText) {
       const warnings: { code: WarningCode; detail: string }[] = [];
-      for await (const ev of execute(request, false)) {
+      for await (const ev of execute(request, !!onText)) {
+        if (ev.type === "text-delta") onText?.(ev.delta);
         if (ev.type === "warning") warnings.push({ code: ev.code, detail: ev.detail });
         if (ev.type !== "finish") continue;
         const parts = ev.message.parts;

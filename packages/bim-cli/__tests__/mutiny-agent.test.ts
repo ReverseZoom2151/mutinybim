@@ -7,6 +7,8 @@
  * it prints. The whole run is checked live against the devserver.
  */
 import path from "node:path";
+import { createServer } from "node:http";
+import { once } from "node:events";
 import type { Receipt } from "@permitzip/bim-ai";
 import type { AgentResult } from "@permitzip/bim-agent";
 import { agentSummary, aiOptionsFor, parseEndpointFile } from "../src/agent-command";
@@ -121,3 +123,62 @@ describe("the summary", () => {
     expect(text).toMatch(/1\. plan\s+local-llm\/served {2}stop {2}900 in \/ 40 out {2}cost unknown {2}42 ms/);
   });
 });
+
+it("streams a loopback provider, stops on refusal, and cancels before executing any proposed tool", async () => {
+  const marker = "synthetic-only-token";
+  const calls: string[] = [];
+  let mode = "stream";
+  const server = createServer(async (req, res) => {
+    let source = "";
+    for await (const chunk of req) source += chunk;
+    const body = JSON.parse(source);
+    calls.push(body.stream === true && req.headers.authorization === "Bearer " + marker ? mode : "unexpected");
+    if (mode === "auth") {
+      res.writeHead(401);
+      res.end(marker);
+      return;
+    }
+    res.writeHead(200, { "Content-Type": "text/event-stream" });
+    const send = (delta: unknown, finish_reason?: string) =>
+      res.write("data: " + JSON.stringify({ choices: [{ index: 0, delta, finish_reason }] }) + "\n\n");
+    send({ content: "Opening " });
+    if (mode === "cancel") return;
+    if (mode === "refuse") {
+      send({ refusal: "declined", tool_calls: [{ index: 0, id: "fake", function: { name: "bim_model_summary", arguments: "{}" } }] }, "stop");
+    } else send({ content: "summary." }, "stop");
+    res.end("data: [DONE]\n\n");
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  try {
+    const addr = server.address();
+    if (!addr || typeof addr === "string") throw new Error("No loopback listener");
+    const file = JSON.stringify({ ...ENDPOINT, baseUrl: "http://127.0.0.1:" + addr.port + "/v1", limits: { retryWaitsMs: [], timeoutMs: 5000 } });
+    for (mode of ["stream", "refuse", "cancel", "auth"]) {
+      const t = io({ "ep.json": file }, { MUTINYBIM_AI_KEY: marker });
+      const stop = new AbortController();
+      const deltas: string[] = [];
+      const exit = await runMutiny([...base, "--endpoint", "ep.json", "--max-steps", mode === "refuse" ? "2" : "1", "--json"], {
+        ...t.io, agentSignal: stop.signal,
+        agentText(text) {
+          deltas.push(text);
+          if (mode === "cancel") stop.abort();
+        },
+      });
+      expect([...t.out, ...t.err, ...deltas].join("")).not.toContain(marker);
+      expect(exit).toBe(mode === "stream" ? 0 : 1);
+      const result = JSON.parse(t.out[0]!);
+      expect(result.toolCalls).toEqual([]);
+      expect(result.receipts).toHaveLength(1);
+      if (mode === "stream") {
+        expect(deltas).toEqual(["[agent] Opening ", "summary.", "\n"]);
+        expect(result).toMatchObject({ status: "done", message: "Opening summary." });
+      } else if (mode === "auth") expect(result.receipts[0].errorKind).toBe("auth");
+      else expect(result).toMatchObject({ status: "stopped", reason: mode === "cancel" ? "aborted" : "refused" });
+    }
+    expect(calls).toEqual(["stream", "refuse", "cancel", "auth"]);
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+}, 120_000);

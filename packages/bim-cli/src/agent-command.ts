@@ -182,14 +182,28 @@ export async function runAgentCommand(rest: readonly string[], io: MutinyIo): Pr
 
   const { askPerson, checksGated, localRehearsal, runAgent, startLocalAgent, agentAiClient } = await import("@permitzip/bim-agent");
   const { remoteModelServer } = await import("@permitzip/bim-mcp/local");
-  const progress = (line: string) => io.stderr(terminalText(`[agent] ${line}`));
+  let streaming = false;
+  const progress = (line: string) => {
+    if (streaming) io.agentText?.("\n");
+    streaming = false;
+    io.stderr(terminalText(`[agent] ${line}`));
+  };
   progress(`model ${modelId} on ${url.replace(/\/\/[^@/]*@/, "//")}; AI ${file.endpoints.map((e) => e.id).join(", ")}; approve: ${approve}`);
   const agent = await startLocalAgent({
     server: remoteModelServer(url, [modelId]),
     repoRoot: io.repoRoot,
     ...(env.USER || env.USERNAME ? { person: env.USER || env.USERNAME } : {}),
     agentName: "mutiny agent",
-    approval: (host) => (approve === "checks" ? checksGated(localRehearsal(host)) : askPerson(io.ask ? (question) => io.ask!(terminalText(question)) : undefined)),
+    approval: (host) => {
+      const gate = approve === "checks" ? checksGated(localRehearsal(host)) : askPerson(io.ask ? (question) => io.ask!(terminalText(question)) : undefined);
+      return {
+        mode: gate.mode,
+        async decide(review) {
+          const decision = io.agentSignal?.aborted ? undefined : await gate.decide(review);
+          return !decision || io.agentSignal?.aborted ? { approved: false, message: "Cancelled before approval." } : decision;
+        },
+      };
+    },
   });
   let result: AgentResult;
   try {
@@ -197,7 +211,15 @@ export async function runAgentCommand(rest: readonly string[], io: MutinyIo): Pr
     result = await runAgent({
       task, modelId, ai, tools: agent.tools, state: agent.state,
       ...(maxSteps !== undefined ? { maxSteps } : {}),
-      onEvent: (e) => progress(e.type === "text" ? `says: ${e.line.split("\n")[0]?.slice(0, 200)}` : e.line),
+      ...(io.agentSignal ? { signal: io.agentSignal } : {}),
+      ...(io.agentText ? { onText: (delta: string) => {
+        io.agentText?.((streaming ? "" : "[agent] ") + terminalText(delta).replaceAll("\n", "\n[agent] "));
+        streaming = true;
+      } } : {}),
+      onEvent: (e) => {
+        if (io.agentText && e.type === "text") return;
+        progress(e.type === "text" ? `says: ${e.line.split("\n")[0]?.slice(0, 200)}` : e.line);
+      },
     });
   } finally {
     await agent.close();
