@@ -32,6 +32,21 @@ describe("counterexample steps, run-length", () => {
     expect(whereText(trace("OutsidePress", "HonourExit"))).toBe("in 2 steps: outside plate, controller releases strike");
   });
 
+  it("keeps the set suffix and drops the gloss before the witness when space runs out", () => {
+    const v = trace("InsideOpen", ...ticks(30), "Close");
+    const marked = { ...door, mark: "M".repeat(40) };
+    const message = modelMessage(ctx, marked, "HW-1", verdict, [v])!;
+    expect(message).toContain(whereText(v));
+    expect(message.endsWith("; set HW-1.")).toBe(true);
+    const long = modelMessage(ctx, marked, "HW-1", verdict, [trace(...Array<string>(50).fill("Card").flatMap(() => ["Card", "Close"])), v])!;
+    expect(long).toHaveLength(MAX_MESSAGE);
+    expect(long.endsWith("…; set HW-1 (+1 more).")).toBe(true);
+  });
+
+  it("counts action identities even when two labels coincide", () => {
+    expect(whereText(trace("Tick", "0.5 s passes"))).toBe("in 2 steps: 0.5 s passes, 0.5 s passes");
+  });
+
   it("uses the opening's own step words", () => {
     expect(whereText(trace("HonourExit", ...ticks(20)), "MOR-1")).toBe("in 21 steps: controller unlocks, 0.5 s passes 20 times");
   });

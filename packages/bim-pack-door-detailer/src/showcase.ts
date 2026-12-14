@@ -15,6 +15,7 @@
  * DD-6 and DD-7 share the MAG-1 design on a third wall. Only DD-6 fails FireRelease.
  * Every value is made up. Design intent only, never an approval.
  */
+import { formatSteps } from "./rules/finding";
 import { DETAILING_TYPE } from "./ids";
 
 export interface DetailerShowcaseOptions {
@@ -87,5 +88,17 @@ export function doorDetailerShowcaseCommands(options: DetailerShowcaseOptions): 
       });
     }
   }
+  // The host runs this hook only on the opt-in Showcase. The synthetic timing
+  // example illustrates the message format independently of the door verdicts.
+  const sample = formatSteps(["InsideOpen", ...Array<string>(30).fill("Tick"), "Close"], "STR-1");
+  commands.push(
+    { type: "create_sheet", sheetId: p + "-sheet", number: p === "dd" ? "DD-001" : "DD-001-" + p, name: "DOOR DETAILER / MODEL CHECKS", discipline: "architecture", group: "Openings (add-on)", sortOrder: 902 },
+    { type: "create_text_note", itemId: p + "-steps", ownerId: p + "-sheet", at: { x: 35, y: 35 }, width: 540, textSize: 4, paragraphs: [
+      { runs: [{ text: "COUNTEREXAMPLE STEPS", bold: true }] },
+      { runs: [{ text: "A synthetic 15-second wait, shown " + sample + "." }] },
+      { runs: [{ text: "Each count covers consecutive actions. The total includes every half-second tick." }] },
+      { runs: [{ text: "Run door_detailer.counterexamples for " + mark(1) + " and compare with " + mark(2) + ". These checks describe design intent only." }] },
+    ] },
+  );
   return commands;
 }
