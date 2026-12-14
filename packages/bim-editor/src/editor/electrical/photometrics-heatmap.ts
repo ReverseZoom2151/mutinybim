@@ -1,9 +1,13 @@
 import {
+  extractVerticalCandelaCurve,
+  normalizePhotometricDistribution,
   partToWorld,
   placedGeometry,
   type ModelState,
   type PartInstance,
   type PartTypeElement,
+  type PhotometricDistribution,
+  type PhotometricSymmetry,
 } from '@permitzip/bim-kernel'
 import {
   collectPlacedLuminaires,
@@ -91,7 +95,8 @@ export function buildPhotometricsHeatmap(
       calculationMode: 'detailed',
     })
     const defaultCellMm = res.gridSpacingFt * MM_PER_FT
-    const cells: ScalarHeatmapCell[] = res.gridPoints.map((pt) => {
+    const checkedPoints = res.paths.flatMap((path) => path.evidence.status === 'not_checked' ? [] : path.gridPoints)
+    const cells: ScalarHeatmapCell[] = checkedPoints.map((pt) => {
       const sz = pt.cellSizeMm ?? defaultCellMm * 0.96
       return {
         xMm: pt.xMm,
@@ -118,8 +123,10 @@ export function buildPhotometricsHeatmap(
     const summary =
       res.paths.length === 0
         ? 'Egress 3D heatmap: no corridor, stair, or exit discharge paths found on this level.'
-        : `Egress 3D heatmap (${res.pass ? 'PASS' : 'FAIL'}): ${res.passingPaths}/${res.paths.length} paths pass (incl. 3D stair treads) — init ${res.overallAvgFc.toFixed(1)} avg / ${res.overallMinFc.toFixed(2)} min fc, 90-min ${res.overallAvgFc90Min.toFixed(1)} / ${res.overallMinFc90Min.toFixed(2)} fc.`
-    return { overlay, summary, pass: res.pass }
+        : res.coverage.status === 'not_checked'
+          ? 'Egress 3D heatmap: not checked for every path. Review the route and emergency fixture evidence.'
+          : `Egress 3D heatmap (${res.pass ? 'PASS' : 'FAIL'}): ${res.passingPaths}/${res.paths.length} paths pass (incl. 3D stair treads) — init ${res.overallAvgFc.toFixed(1)} avg / ${res.overallMinFc.toFixed(2)} min fc, 90-min ${res.overallAvgFc90Min.toFixed(1)} / ${res.overallMinFc90Min.toFixed(2)} fc.`
+    return { overlay, summary, pass: res.coverage.status === 'pass' }
   }
 
   if (mode === 'surfaces') {
@@ -365,6 +372,26 @@ function resolveFixtureLocalBounds(
   }
 }
 
+function mapIesSymmetry(sym: PlacedLuminaire['photo']['web']['symmetry']): PhotometricSymmetry {
+  if (sym === 'axial' || sym === 'quadrant' || sym === 'asymmetric') return sym
+  return 'bilateral'
+}
+
+function photometricDistributionFromLuminaire(lum: PlacedLuminaire): PhotometricDistribution | undefined {
+  const web = lum.photo.web
+  if (web.verticalAngles.length === 0 || web.candela.length === 0 || web.maxCandela <= 0) return undefined
+  const scale = web.candelaScale * lum.photo.lumenScale * lum.photo.llf
+  const scaledGrid = web.candela.map((row) => row.map((cd) => Math.max(0, cd * scale)))
+  return normalizePhotometricDistribution({
+    symmetry: mapIesSymmetry(web.symmetry),
+    verticalAnglesDeg: web.verticalAngles,
+    horizontalAnglesDeg: web.horizontalAngles.length > 0 ? web.horizontalAngles : [0],
+    candelaGrid: scaledGrid,
+    peakCandela: Math.max(1e-6, web.maxCandela * lum.photo.lumenScale * lum.photo.llf),
+    yawOffsetDeg: lum.rotationDeg,
+  })
+}
+
 /**
  * Convert every placed electrical luminaire in `model` into trade-agnostic 3D
  * `SceneLightEmitter` records driven directly by its resolved IES LM-63
@@ -379,6 +406,8 @@ export function buildSceneLightEmitters(model: ModelState): readonly SceneLightE
     const { part, box } = resolveFixtureLocalBounds(model, lum)
     const { beamAngleDeg, penumbra, peakCd } = deriveBeamFromWeb(lum)
     const web = lum.photo.web
+    const photometricDistribution = photometricDistributionFromLuminaire(lum)
+    const candelaCurve = photometricDistribution ? extractVerticalCandelaCurve(photometricDistribution, 19) : undefined
 
     const toWorldPos = (lx: number, ly: number, lz: number): readonly [number, number, number] => {
       if (part) {
@@ -448,6 +477,8 @@ export function buildSceneLightEmitters(model: ModelState): readonly SceneLightE
         activeInBlackout: lum.photo.isEmergency && emScale > 0,
         blackoutScale: emScale,
         blackout90MinScale: emScale * lum.photo.endOfDischargeFactor,
+        ...(candelaCurve ? { candelaCurve } : {}),
+        ...(photometricDistribution ? { photometricDistribution } : {}),
       })
       continue
     }
@@ -522,6 +553,8 @@ export function buildSceneLightEmitters(model: ModelState): readonly SceneLightE
       activeInBlackout: lum.photo.isEmergency && emScale > 0,
       blackoutScale: emScale,
       blackout90MinScale: emScale * lum.photo.endOfDischargeFactor,
+      ...(candelaCurve ? { candelaCurve } : {}),
+      ...(photometricDistribution ? { photometricDistribution } : {}),
     })
   }
 

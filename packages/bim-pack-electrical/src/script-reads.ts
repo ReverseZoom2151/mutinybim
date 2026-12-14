@@ -1,6 +1,6 @@
 import { z } from "zod";
-import { NEC_EDITIONS, PERMITZIP_DESIGN_CRITERIA, resolveNecEdition, type NecEdition } from "@permitzip/bim-calc";
-import { QUANTITIES, QUANTITY_KEYS, bagSummary, connectionTypeSummary, connectionTypes, type ModelState } from "@permitzip/bim-kernel";
+import { NEC_EDITIONS, PERMITZIP_DESIGN_CRITERIA, resolveNecEdition, type NecEdition, type ProjectElectricalAdoption } from "@permitzip/bim-calc";
+import { CONDUIT_TYPES, QUANTITIES, QUANTITY_KEYS, bagSummary, connectionTypeSummary, connectionTypes, readActiveCodeAdoptions, type ModelState } from "@permitzip/bim-kernel";
 import { circuitTemplateOf, circuitTemplates } from "./catalog/circuit-templates";
 import { feederTypeText, feederTypes } from "./catalog/feeder-types";
 import { necElectricalRules } from "./calc/aggregation-rules";
@@ -14,6 +14,7 @@ import { distributionOf } from "./connections/systems";
 import { planCircuitTemplate } from "./connections/templates";
 import { exportRadianceScene } from "./photometrics/radiance-export";
 import { ELECTRICAL_TOOL_ARGS, type ElectricalPackRead } from "./agent-tools";
+import { CONDUIT_MAX_BENDS_DEG, CONDUIT_PRODUCTS, CONDUIT_TRADE_SIZES, conduitBendRadiusMm, conduitOutsideDiameterMm } from "./conduit/products";
 
 /**
  * The Electrical add-on's whole-panel answers as pack reads, so a script
@@ -43,13 +44,90 @@ export function findRoomId(elements: Elements, key: string): string | null {
 
 const noPanel = (elements: Elements, key: string) => ({ refused: `No panel "${key}". Distribution equipment here: ${distributionEquipment(elements).map((d) => d.name).join(", ") || "none yet"}.` });
 
-const edition = z.enum(NEC_EDITIONS).optional().describe("NEC edition for demand factors; absent: connected load only.");
+const edition = z.enum(NEC_EDITIONS).optional().describe("NEC edition for demand factors; absent: model code_of_record.electrical, else jurisdiction adoption, else connected load only.");
 
-function rulesFor(nec: (typeof NEC_EDITIONS)[number] | undefined) {
-  if (!nec) return { rules: CONNECTED_LOAD_ONLY, edition: null };
-  const resolved = resolveNecEdition({ necEdition: nec });
-  if (!resolved.ok) return { refused: resolved.reason };
-  return { rules: necElectricalRules(resolved.edition), edition: resolved.edition };
+export type ElectricalCodeSource = "explicit" | "code_of_record" | "jurisdiction" | "connected_only";
+
+export interface ModelElectricalCodeRecord {
+  readonly adoption: ProjectElectricalAdoption | null;
+  readonly jurisdiction: string | null;
+}
+
+/**
+ * Reads active model-level `code_of_record.electrical` and `jurisdiction` determinations
+ * (ignoring superseded/rejected records), matching `ctx.calc`.
+ */
+export function readModelElectricalCodeRecord(model: Pick<ModelState, "elements">): ModelElectricalCodeRecord {
+  const { jurisdiction, byDomain } = readActiveCodeAdoptions(model, { electrical: "NEC" });
+  const hit = byDomain.electrical;
+  const adoption: ProjectElectricalAdoption | null = hit
+    ? { codeName: hit.codeName, edition: hit.edition, status: hit.status }
+    : null;
+  return { adoption, jurisdiction };
+}
+
+export type ResolvedElectricalRules =
+  | {
+      readonly rules: ReturnType<typeof necElectricalRules> | typeof CONNECTED_LOAD_ONLY;
+      readonly edition: NecEdition | null;
+      readonly source: ElectricalCodeSource;
+      readonly note: string | null;
+    }
+  | { readonly refused: string };
+
+/**
+ * Resolves electrical demand rules in unified code-of-record order:
+ * 1. Explicit `nec_edition` argument (noting any override against the model's recorded code)
+ * 2. Model's active `code_of_record.electrical` determination
+ * 3. Model's active `jurisdiction` adopted NEC edition
+ * 4. Fallback to `CONNECTED_LOAD_ONLY` (with its placeholder note)
+ */
+export function resolveModelElectricalRules(
+  model: Pick<ModelState, "elements">,
+  nec: (typeof NEC_EDITIONS)[number] | undefined,
+): ResolvedElectricalRules {
+  const record = readModelElectricalCodeRecord(model);
+  let recorded: { readonly edition: NecEdition; readonly source: "code_of_record" | "jurisdiction" } | null = null;
+  if (record.adoption) {
+    const fromAdoption = resolveNecEdition({ projectAdoption: record.adoption });
+    if (fromAdoption.ok) recorded = { edition: fromAdoption.edition, source: "code_of_record" };
+  }
+  if (!recorded && record.jurisdiction) {
+    const fromJurisdiction = resolveNecEdition({ jurisdiction: record.jurisdiction });
+    if (fromJurisdiction.ok) recorded = { edition: fromJurisdiction.edition, source: "jurisdiction" };
+  }
+
+  if (nec) {
+    const resolved = resolveNecEdition({ necEdition: nec });
+    if (!resolved.ok) return { refused: resolved.reason };
+    const note =
+      recorded && recorded.edition.edition !== resolved.edition.edition
+        ? recorded.source === "code_of_record"
+          ? `Explicit nec_edition ${resolved.edition.edition} differs from model code_of_record.electrical (NEC ${recorded.edition.edition}).`
+          : `Explicit nec_edition ${resolved.edition.edition} differs from model jurisdiction adoption (NEC ${recorded.edition.edition}).`
+        : null;
+    return { rules: necElectricalRules(resolved.edition), edition: resolved.edition, source: "explicit", note };
+  }
+
+  if (record.adoption) {
+    const fromAdoption = resolveNecEdition({ projectAdoption: record.adoption });
+    if (fromAdoption.ok) {
+      return { rules: necElectricalRules(fromAdoption.edition), edition: fromAdoption.edition, source: "code_of_record", note: null };
+    }
+    // If code_of_record.electrical names an unsupported NEC edition (e.g. NEC 2017), surface the exact refusal.
+    if (fromAdoption.reason.includes("This project's electrical code is")) {
+      return { refused: fromAdoption.reason };
+    }
+  }
+
+  if (record.jurisdiction) {
+    const fromJurisdiction = resolveNecEdition({ jurisdiction: record.jurisdiction });
+    if (fromJurisdiction.ok) {
+      return { rules: necElectricalRules(fromJurisdiction.edition), edition: fromJurisdiction.edition, source: "jurisdiction", note: null };
+    }
+  }
+
+  return { rules: CONNECTED_LOAD_ONLY, edition: null, source: "connected_only", note: null };
 }
 
 const LOADS_INPUT = z.object({ panel: z.string().min(1).max(200), nec_edition: edition });
@@ -62,7 +140,7 @@ const TEMPLATE_INPUT = z.object({
 });
 const FEEDER_INPUT = z.object({
   panel: z.string().min(1).max(200),
-  nec_edition: z.enum(NEC_EDITIONS),
+  nec_edition: edition,
   length_ft: ELECTRICAL_TOOL_ARGS.bim_electrical_catalog.length_ft,
   material: ELECTRICAL_TOOL_ARGS.bim_electrical_catalog.material,
   conduit: ELECTRICAL_TOOL_ARGS.bim_electrical_catalog.conduit,
@@ -106,18 +184,28 @@ function loadsRead(model: ModelState, input: unknown) {
   if (!parsed.success) return issuesIn(parsed.error);
   const panelId = findPanelId(model.elements, parsed.data.panel);
   if (!panelId) return noPanel(model.elements, parsed.data.panel);
-  const r = rulesFor(parsed.data.nec_edition);
+  const r = resolveModelElectricalRules(model, parsed.data.nec_edition);
   if ("refused" in r) return r;
   const report = new ElectricalLoadEngine(r.rules).report(model, panelId);
-  return report ?? { refused: `${parsed.data.panel} has no load report.` };
+  if (!report) return { refused: `${parsed.data.panel} has no load report.` };
+  if (!r.note) return report;
+  return {
+    ...report,
+    demand: { ...report.demand, notes: [...report.demand.notes, r.note] },
+    codeNote: r.note,
+  };
 }
 
 function checkRead(model: ModelState, input: unknown) {
   const parsed = CHECK_INPUT.safeParse(input ?? {});
   if (!parsed.success) return issuesIn(parsed.error);
-  const r = rulesFor(parsed.data.nec_edition);
+  const r = resolveModelElectricalRules(model, parsed.data.nec_edition);
   if ("refused" in r) return r;
-  return { items: electricalCheck(new ElectricalLoadEngine(r.rules), model).map((i) => ({ severity: i.severity, says: i.message, elementIds: i.elementIds })) };
+  return {
+    items: electricalCheck(new ElectricalLoadEngine(r.rules), model).map((i) => ({ severity: i.severity, says: i.message, elementIds: i.elementIds })),
+    rules: { id: r.rules.id, label: r.rules.label, placeholder: r.rules.placeholder },
+    ...(r.note ? { note: r.note } : {}),
+  };
 }
 
 function catalogRead(model: ModelState, input: unknown) {
@@ -159,10 +247,14 @@ function feederRead(model: ModelState, input: unknown) {
   if (!parsed.success) return issuesIn(parsed.error);
   const panelId = findPanelId(model.elements, parsed.data.panel);
   if (!panelId) return noPanel(model.elements, parsed.data.panel);
-  const resolved = resolveNecEdition({ necEdition: parsed.data.nec_edition });
-  if (!resolved.ok) return { refused: resolved.reason };
+  const r = resolveModelElectricalRules(model, parsed.data.nec_edition);
+  if ("refused" in r) return r;
+  if (!r.edition) {
+    return { refused: "Say which NEC edition the project is under (2020 or 2023), or record code_of_record.electrical or jurisdiction on the model." };
+  }
   const { length_ft, material, conduit } = parsed.data;
-  return feederProposal(model, resolved.edition, panelId, { ...(length_ft ? { lengthFt: length_ft } : {}), ...(material ? { material } : {}), ...(conduit ? { conduit } : {}) });
+  const out = feederProposal(model, r.edition, panelId, { ...(length_ft ? { lengthFt: length_ft } : {}), ...(material ? { material } : {}), ...(conduit ? { conduit } : {}) });
+  return r.note && !("refused" in out) ? { ...out, note: r.note } : out;
 }
 
 const RADIANCE_EXPORT_INPUT = z
@@ -190,7 +282,32 @@ function radianceExportRead(model: ModelState, input: unknown) {
   });
 }
 
+const round3 = (v: number | null): number | null => (v === null ? null : Math.round(v * 1000) / 1000);
+const CONDUIT_INPUT = z.object({ type: z.enum(CONDUIT_TYPES).optional() }).strict();
+
+/** Conduit types, their listed trade sizes, outside diameters and bend radii, as the routing bends use them (needs licensed review). */
+function conduitProductsRead(_model: ModelState, input: unknown) {
+  const parsed = CONDUIT_INPUT.safeParse(input ?? {});
+  if (!parsed.success) return issuesIn(parsed.error);
+  const products = CONDUIT_PRODUCTS.filter((p) => !parsed.data.type || p.type === parsed.data.type);
+  return {
+    maxBendsDeg: CONDUIT_MAX_BENDS_DEG,
+    products: products.map((p) => ({
+      type: p.type,
+      name: p.name,
+      article: p.article,
+      ductBank: p.ductBank,
+      sizes: CONDUIT_TRADE_SIZES.filter((t) => t.inches >= p.minInches && t.inches <= p.maxInches).map((t) => {
+        const size = { shape: "conduit" as const, tradeSizeMm: t.inches * 25.4, conduitType: p.type };
+        return { trade: t.label, inches: t.inches, metric: t.metric, tradeSizeMm: size.tradeSizeMm, outsideDiameterMm: conduitOutsideDiameterMm(size), bendRadiusMm: { oneShot: round3(conduitBendRadiusMm(size.tradeSizeMm, "one_shot")), other: round3(conduitBendRadiusMm(size.tradeSizeMm, "other")) } };
+      }),
+    })),
+    source: "NEC 2023 raceway articles (.20 sizes, .24 bends, .26 360° between pull points) and Chapter 9 Table 2; built-in values that need checking for permit work",
+  };
+}
+
 export const ELECTRICAL_SCRIPT_READS: readonly ElectricalPackRead[] = [
+  { id: "electrical.conduit_products", label: "Conduit types, trade sizes, outside diameters and bend radii", run: conduitProductsRead },
   { id: "electrical.loads", label: "A panel's connected and demand loads, per phase", run: loadsRead },
   { id: "electrical.check", label: "The electrical design check", run: checkRead },
   { id: "electrical.catalog", label: "Connection types, feeder types and room templates", run: catalogRead },

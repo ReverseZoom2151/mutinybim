@@ -2,15 +2,24 @@ import { BOUNDING_ELEMENT_POINT } from "@permitzip/bim-kernel";
 import { activePackSet } from "@permitzip/bim-kernel/packs";
 import { scriptSourceFindings, type ScriptReads, type ScriptSourceFinding } from "@permitzip/bim-library";
 import { units } from "./define";
+import { branches } from "./kit-branches";
 import { building, equipment } from "./kit-building";
+import { civil } from "./kit-civil";
 import { checks } from "./kit-checks";
+import { cost } from "./kit-cost";
 import { documents } from "./kit-documents";
 import { markups } from "./kit-markups";
 import { drafting } from "./kit-drafting";
 import { electrical } from "./kit-electrical";
+import { mechanical } from "./kit-mechanical";
 import { parts } from "./kit-parts";
+import { plumbing } from "./kit-plumbing";
+import { rendering } from "./kit-rendering";
 import { routes } from "./kit-routes";
+import { schedule } from "./kit-schedule";
+import { thermal } from "./kit-thermal";
 import { scriptCommands, searchCommands } from "./reference";
+export { nativeFirstOutputWarnings, nativeFirstSourceWarnings, type NativeFirstWarning, type NativeFirstWarningCode } from "./native-first-check";
 
 /**
  * The kit's lint, before anything runs: the library's source rules
@@ -56,7 +65,7 @@ export function readsWarnings(source: string, reads: ScriptReads): ScriptReadsWa
   const traces = lineOf(/\bbuilding\.spaceInWalls\s*\(/);
   if (traces > 0) {
     const rows = activePackSet().items(BOUNDING_ELEMENT_POINT);
-    const read = rows.some((r) => reads.kinds?.includes(r.kind)) || reads.ids !== undefined;
+    const read = reads.all === true || rows.some((r) => reads.kinds?.includes(r.kind)) || reads.ids !== undefined;
     const draws = /\bbuilding\.(walls|wall|elements)\s*\(|["']create_elements["']/.test(source);
     if (!read && !draws) {
       const [first] = rows;
@@ -64,7 +73,7 @@ export function readsWarnings(source: string, reads: ScriptReads): ScriptReadsWa
     }
   }
 
-  if (!reads.levels && !/\bbuilding\.level\s*\(|["']create_level["']/.test(source)) {
+  if (!reads.all && !reads.levels && !/\bbuilding\.level\s*\(|["']create_level["']/.test(source)) {
     lines.forEach((l, i) => {
       const named = /\blevel\s*:\s*["']([^"']*\s[^"']*)["']/.exec(l);
       if (named) out.push({ line: i + 1, rule: "reads", message: `Line ${i + 1} gives the level as "${named[1]}". A level argument is the level's id; to use its name instead, read the levels (reads.levels: true).` });
@@ -80,7 +89,27 @@ export interface ScriptKitWarning {
   readonly message: string;
 }
 
-const KIT_NAMESPACES: Readonly<Record<string, object>> = { units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical };
+const KIT_NAMESPACES: Readonly<Record<string, object>> = {
+  units,
+  routes,
+  parts,
+  building,
+  equipment,
+  documents,
+  markups,
+  drafting,
+  checks,
+  cost,
+  schedule,
+  electrical,
+  plumbing,
+  mechanical,
+  thermal,
+  civil,
+  rendering,
+  branches,
+};
+const KIT_NAMESPACE_MEMBER_RE = new RegExp(`(?<![.\\w$"'\\\`])(${Object.keys(KIT_NAMESPACES).join("|")})\\.([A-Za-z_$][\\w$]*)`, "g");
 const KIT_IMPORT = /\bimport\s*\{([^}]*)\}\s*from\s*["']@permitzip\/bim-script["'];?/;
 
 /** Up to four real names close to a wrong one: those that contain it or are contained in it first, then those that start the same. */
@@ -119,7 +148,7 @@ export function kitUseWarnings(source: string): ScriptKitWarning[] {
   const commented = (line: number) => /^\s*(\/\/|\*|\/\*)/.test(lines[line - 1] ?? "");
   const seen = new Set<string>();
 
-  for (const m of source.matchAll(/(?<![.\w$"'`])(units|routes|parts|building|equipment|documents|markups|drafting|checks|electrical)\.([A-Za-z_$][\w$]*)/g)) {
+  for (const m of source.matchAll(KIT_NAMESPACE_MEMBER_RE)) {
     const ns = m[1] ?? "";
     const member = m[2] ?? "";
     const kit = KIT_NAMESPACES[ns];

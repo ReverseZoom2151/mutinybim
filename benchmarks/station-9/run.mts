@@ -92,7 +92,7 @@ for (const [flag, target] of [["--json", jsonOut], ["--write-output", writeOutpu
 const REGISTRY: Record<string, { tier: "fast" | "heavy"; status?: "planned" | "runnable" }> = {
   "export.integrity": { tier: "fast" }, "cross.spaces": { tier: "fast" }, "cross.floors": { tier: "fast" },
   "cross.openings": { tier: "fast" }, "cross.issues": { tier: "fast" }, "bay.watertight": { tier: "fast" },
-  "bay.door-sizes": { tier: "fast" }, "bay.doors-in-envelope": { tier: "fast" }, "bay.net-wall-area": { tier: "fast" },
+  "bay.door-sizes": { tier: "fast" }, "bay.doors-in-envelope": { tier: "fast" }, "bay.door-host-placement": { tier: "fast" }, "bay.net-wall-area": { tier: "fast" },
   "m7.erv-airflow": { tier: "fast" }, "m7.erv-leaving-air": { tier: "fast" }, "m7.load-table": { tier: "fast", status: "planned" },
   "heavy.chain-rebuild": { tier: "heavy", status: "runnable" }, "heavy.five-door-energyplus": { tier: "heavy", status: "runnable" },
 };
@@ -279,6 +279,68 @@ function bayDoorIdsInExterior(env: any): Map<string, string> {
   return found;
 }
 
+// This pinned bay fixture has one unsplit rectangle per scheduled door. Other openings may legitimately
+// span several faces. Construct the expected corners independently from the saved model, not the output's
+// reported span, vertices or bay elevations. This is a model-fidelity check, not a second tender survey.
+function bayHostPlacementProblems(env: any): string[] {
+  const b = bay(env), level = byId[bayModel[0]?.levelId];
+  const base = level?.kind === "level" ? level.elevationMm : undefined;
+  if (typeof base !== "number" || !Number.isFinite(base)) return ["saved bay level elevation is unavailable"];
+  const problems: string[] = [];
+  const tolMm = 0.1;
+  for (const d of doorRows) {
+    const matches = els.filter((e) => e.kind === "opening" && e.mark === d.mark);
+    if (matches.length !== 1) { problems.push(`${d.mark} is missing or ambiguous in the saved model`); continue; }
+    const opening = matches[0], savedHost = byId[opening.hostId];
+    const parts = (b.surfaces ?? []).flatMap((surface: any) => (surface.subSurfaces ?? [])
+      .filter((piece: any) => piece.elementId === opening.id).map((piece: any) => ({ surface, piece })));
+    if (parts.length !== 1) { problems.push(`${d.mark} has ${parts.length} pieces, expected one`); continue; }
+    const { surface, piece } = parts[0]!;
+    if (savedHost?.kind !== "wall" || surface.category !== "exterior_wall" ||
+        surface.sourceElementId !== savedHost.id || piece.hostSurfaceId !== surface.id) {
+      problems.push(`${d.mark} is not on its saved exterior wall`);
+      continue;
+    }
+    const dx = savedHost.end?.x - savedHost.start?.x, dy = savedHost.end?.y - savedHost.start?.y;
+    const length = Math.hypot(dx, dy), x = opening.position?.x, y = opening.position?.y;
+    if (!Number.isFinite(length) || length <= 0 || !Number.isFinite(x) || !Number.isFinite(y)) {
+      problems.push(`${d.mark} has no readable saved host axis or opening position`);
+      continue;
+    }
+    const half = d.widthMm / 2, top = base + d.heightMm, ux = dx / length, uy = dy / length;
+    // Each expected corner keeps its side (s: -1 or 1 along the host) and edge (z: bottom or top).
+    const expected = [-1, 1].flatMap((s) => [0, 1].map((t) =>
+      ({ s, t, at: [x + s * half * ux, y + s * half * uy, t ? top : base] })));
+    const points = piece.verticesMm;
+    if (!Array.isArray(points) || points.length !== 4 || points.some((point: unknown) =>
+        !Array.isArray(point) || point.length !== 3 || point.some((v) => typeof v !== "number" || !Number.isFinite(v)))) {
+      problems.push(`${d.mark} has unreadable opening vertices`);
+      continue;
+    }
+    const corners: { s: number; t: number }[] = [];
+    for (const point of points as number[][]) {
+      const match = expected.findIndex((other) => other.at.every((v, i) => near(point[i]!, v, tolMm)));
+      if (match >= 0) corners.push(expected.splice(match, 1)[0]!);
+    }
+    // The right four corners in a crossed order (a bow tie) enclose no area. Each corner must share a
+    // side or an edge with the next one, which holds for any start corner and either direction.
+    const crossed = corners.length === 4 && corners.some((c, i) => {
+      const next = corners[(i + 1) % 4]!;
+      return (c.s !== next.s) === (c.t !== next.t);
+    });
+    if (crossed) {
+      problems.push(`${d.mark} lists its corners in a crossed order, so the outline encloses no area`);
+      continue;
+    }
+    if (expected.length !== 0 || ![piece.widthMm, piece.heightMm, piece.grossAreaM2].every(Number.isFinite) ||
+      !near(piece.widthMm, d.widthMm, tolMm) ||
+      !near(piece.heightMm, d.heightMm, tolMm) || !near(piece.grossAreaM2, d.widthMm * d.heightMm / 1e6, 1e-6)) {
+      problems.push(`${d.mark} has a different opening position or dimensions`);
+    }
+  }
+  return problems;
+}
+
 function makeChecks(env: any, erv: any): Record<string, () => Verdict> {
   const spaces: any[] = env.boundaries?.spaces ?? [];
   return {
@@ -338,6 +400,13 @@ function makeChecks(env: any, erv: any): Record<string, () => Verdict> {
       const f = bayDoorIdsInExterior(env);
       const marks = [...f.values()].sort().join(", ");
       return [f.size === doorCount, `${f.size} of ${doorCount} bay doors on the bay's exterior wall faces (${marks || "none"})`, false, marks];
+    },
+    "bay.door-host-placement": () => {
+      if (doorProblems.length) return [false, `answers incomplete: ${doorProblems.join("; ")}`, true];
+      const bp = bayProblem(env);
+      if (bp) return [false, bp, true];
+      const problems = bayHostPlacementProblems(env);
+      return [problems.length === 0, problems.length ? problems.join("; ") : `${doorCount} bay doors on their saved hosts at their saved positions`];
     },
     "bay.net-wall-area": () => {
       if (doorProblems.length) return [false, `answers incomplete: ${doorProblems.join("; ")}`, true];

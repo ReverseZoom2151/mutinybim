@@ -74,11 +74,32 @@ by address and the person signs in; there is no key to paste.
 - **Rights.** An assistant acts for the person who signed it in: their models
   and the ones shared with them, nothing else. A model shared view-only can
   be read and is refused for every change before the person is asked.
+  The model owner's signed-in assistant can read the owner's already-visible
+  internal notes through a model summary or script for that exact saved model
+  or working copy. This does not grant access to a named copy. A personal or
+  team view/edit grant still cannot reveal internal notes. External model
+  exports do not include them.
 - **Approval.** Every change asks the person: in the assistant's own approval
   box (MCP elicitation) when it has one; otherwise on `/approvals/<id>`
   (an assistant that can open links is asked to show it). The call waits
   about a minute; after that the change stays on the page for 30 minutes and
-  lands the moment the person approves it.
+  lands the moment the person approves it. If the hosted script has visible
+  plan linework, approval goes to that page even when the assistant has a
+  text approval box. The person can toggle saved, proposed and overlay views
+  of affected outlines from the exact checked model or copy revision. This
+  view shows only supported 2D plan shapes, not a full model, 3D geometry, or
+  every property change. Reading it saves no model change or file. A stale
+  proposal asks for a fresh preview, and a proposal that lost its copy approval
+  permission cannot be reopened. If the original script call timed out, the
+  assistant must send the exact checked apply call again after approval. The
+  same page can return the script for changes with a note and one optional
+  plan pin. Returning closes that approval without changing the model or
+  saving a file. The note is carried only by the original authorized MCP
+  connection's waiting apply or exact retry, including after a server restart.
+  A different connection never gets the note. The pin uses coordinates on
+  the checked plan picture. The recipient also gets the approximate model
+  coordinates on that level. A revised preview needs
+  a fresh approval.
 - **Scripts** run here (`bim_run_script`, `bim_check_output`,
   `bim_apply_output`, `bim_save_part_type`): a preview changes nothing, and
   its result lands only after the person approves it, as one undo step. Each
@@ -224,6 +245,80 @@ never touches the person's own models. A provider account whose email
 already has a password account here is not merged silently: the person logs in
 with the password and links the provider under Settings.
 
+### Shared reviews (optional)
+
+By default there is no Reviews button or outbound request. A deployment
+can connect a trusted review service. A signed-in person opens **Reviews** to see **Shared
+reviews** from a model to read summaries for its current saved revision.
+Switching copies closes the old review. Refresh checks the saved revision
+again. Reading a review never accepts a change or grants model access.
+
+Set both server variables or leave both unset.
+
+- `MUTINYBIM_WEB_REVIEWS_URL` is a fixed HTTPS endpoint on a separate origin.
+  Local tests can use HTTP when both servers are on loopback.
+- `MUTINYBIM_WEB_REVIEWS_KEY` is a dedicated service credential (32–512
+  printable non-space ASCII characters). Keep it in the server secret store.
+  Use a separate key for each deployment.
+
+After checking access, the web server sends the service a JSON POST with
+`Authorization: Bearer <service key>`. The request contains the hosted
+account ID, base model ID, bare copy ID (null on Main) and saved revision.
+The server also sends `X-Review-Session-Id`, the non-secret UUID of the
+current browser sign-in. An embedded provider receives it as `sessionId`.
+Use it to scope a lookup to one sign-in, even when the same account is open
+twice. It grants no access by itself. The server never forwards the browser
+cookie or a token hash. Legacy sessions without a UUID need a fresh sign-in.
+Only configure a service trusted to receive these identifiers.
+
+```json
+{"userId":"example-user","modelId":"m-example","branch":null,"revision":7}
+```
+
+The service must authenticate its caller, resolve those identifiers in that
+deployment and independently check the person's right to each summary.
+Return HTTP 200 with an application/json response such as
+
+```json
+{"reviews":[{"title":"Roof clearance","firm":"River Workshop","summary":"Allow space above the ceiling.","revision":7}]}
+```
+
+Return an empty list only for a successful lookup with no visible reviews.
+Return 403 or 404 when the sign-in cannot read this selection. Both show the
+same access guidance. Use 503 for an outage so the person can try again. The reader allows
+five seconds, 512 KiB and 50 reviews. Titles and firm names are limited to
+160 characters each, summaries to 2,000. Use readable single-line text.
+The app checks access and the saved revision again before displaying results.
+For an embedded deployment, supply a typed `reviews` callback to
+`createApp` instead. It returns the same array.
+
+#### Optional firm choice
+
+Set `MUTINYBIM_WEB_REVIEW_CONTEXT=1` only when the provider supports choosing
+a firm. Leave it unset for a read-only provider. The editor displays names
+and asks people to choose explicitly. A change applies to all tabs sharing
+the same sign-in. It grants no model access.
+
+The server appends `/context` to the review endpoint and posts the same
+target and sign-in headers to list the current person's choices. For example,
+the provider can respond with
+
+```json
+{"version":"v1","selected":null,"choices":[{"key":"east","name":"East Studio"}]}
+```
+
+Choosing a firm adds `"selection":{"key":"east","version":"v1"}` to the
+context request. The provider must verify current membership, reject a stale
+version with 409 and return the updated choices and a new version. Use unique
+readable names. Keys and versions are opaque letters, digits, underscores
+or hyphens up to 128 characters. The editor hides these references.
+
+Until a firm is selected, no summaries are requested. For each read the
+provider must check `X-Review-Context-Version` together with sign-in, model,
+copy, revision and access. Reject a changed choice before returning any
+summary. Embedded providers can implement `reviews.context` and check the
+second argument of `reviews` for the same version.
+
 ### Quote link (off)
 
 Unset, there is no quote button, page or wording anywhere, and nothing turns
@@ -257,6 +352,29 @@ When a personal share changes, the app rechecks that person's open editors and
 disconnects any whose role changed. Only the model owner shares, renames or
 deletes. Invitations apply to native hosted models only; a linked host's
 models keep that host's own sharing.
+
+For a private working copy, use **Manage → Copies → New copy** and choose
+**Private option**. Its creator can use **Private copies** in the hosted
+editor bar to name model members by their confirmed email. A share gives that
+person view or edit access to that copy, not to Main or a sibling. They still
+need their existing model access. The creator can change or remove their copy
+access. The hosted app disconnects affected copy sessions so the new access
+applies immediately. Main stays open. Work they already saved stays on the copy.
+
+Script exports from a copy are listed under that copy's **Saved copy exports**,
+not in Main's Files. A script proposing edits shows an export manifest but
+cannot produce a download until the exact edit is approved and saved. A
+read-only script can export the copy's saved revision directly. The download
+link does not give access by itself. Each request must still be signed in as
+someone who can open that copy. Issuing or filing drawing sets from a
+restricted copy still does not publish to Main.
+
+**Publish notes** in My models lets a model owner review exact public wording
+for an internal determination note they authored on Main. The approval is for
+the saved revision and note shown. The original stays in internal history,
+while the reviewed wording becomes the determination's public note. Older
+notes without verified authorship remain internal. This path does not grant
+internal-note access to ordinary shared roles or publish notes from copies.
 
 The hosted stores resolve personal and team grants together. A person with
 personal view and team edit can edit. Shared models appear once in **My
@@ -398,6 +516,13 @@ Operator commands run as the app's user:
 - The editor screens that need hosted storage (firm part libraries, stored
   drawings, linked models (IFC or Revit), code studies, file storage) say in words that
   they are not available here; the rest of the editor works.
+- The editor's Export IFC, Print set and Issue set show disabled, with the
+  reason as their tooltip, because this app doesn't serve them to the editor.
+  A connected assistant prints and issues sets and exports IFC with a script
+  (`documents.exportModel`, format `"ifc"`); the files land on the model's
+  Files page.
+- Saving a code of record (Manage › Codes) saves it in the model. This app
+  keeps no sign-off log, so there is nobody to tell and no error is shown.
 - Local sign-up leaves the address unconfirmed. When SMTP is enabled, the account holder can request a confirmation link in Settings; otherwise the operator confirms it with `npm run web:confirm-email`.
 - A tool call that was waiting for the person when the server restarted
   ends; the request stays on the approvals page and lands if approved.

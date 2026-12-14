@@ -15,6 +15,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`units.formatSlopeRatio`](#unitsformatsloperatio): Formats a dimensionless rise/run slope as an embankment/grading ratio (`0.25` -> `"4:1"`, `1/3` -> `"3:1"`).
 - [`units.formatBearingDms`](#unitsformatbearingdms): Formats an azimuth in degrees clockwise from north as a quadrant DMS survey bearing (`N 88°14'22" E`).
 - [`units.of`](#unitsof): A quantity of any kind in any unit the unit library knows (an airflow, a load, a pressure).
+- [`units.parse`](#unitsparse): Read a displayed quantity as a measure.
 - [`units.in_`](#unitsin_): A measure's value in a unit (`units.in_(width, "in")` is 24 for a 24 in width).
 
 ## units.mm
@@ -30,7 +31,7 @@ Topics: units, metric, millimetre
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "layout",
   reads: { levels: true },
@@ -56,7 +57,7 @@ Topics: units, metric, metre
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "layout",
   reads: { levels: true },
@@ -82,7 +83,7 @@ Topics: units, imperial, inch
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "layout",
   reads: { levels: true },
@@ -108,7 +109,7 @@ Topics: units, imperial, foot, feet
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "layout",
   reads: { levels: true },
@@ -134,7 +135,7 @@ Topics: units, survey, us survey foot, ftus, civil, state plane
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "layout",
   reads: { levels: true },
@@ -161,7 +162,7 @@ Topics: units, volume, acre-foot, ac_ft, detention, stormwater, civil
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "layout",
   reads: { levels: true },
@@ -188,7 +189,7 @@ Topics: units, slope, ratio, grading, civil, embankment
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "layout",
   reads: { levels: true },
@@ -214,7 +215,7 @@ Topics: units, bearing, dms, azimuth, survey, parcel, metes and bounds, civil
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "layout",
   reads: { levels: true },
@@ -240,7 +241,7 @@ Topics: units, airflow, cfm, quantity
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "layout",
   reads: { levels: true },
@@ -248,6 +249,33 @@ export default defineScript({
   run(ctx) {
     const tall = units.of("length", 3, "m");
     building.walls(ctx, { level: "L1", points: [{ x: units.m(0), y: units.m(0) }, { x: units.m(5), y: units.m(0) }], thickness: units.mm(150), height: tall });
+  },
+});
+```
+
+</details>
+
+## units.parse
+
+Read a displayed quantity as a measure. Choose the system that printed the text. Bare lengths use feet for imperial and millimetres for metric.
+
+```ts
+parse(text: string, kind: string, unitSystem: "imperial" | "metric"): Measure
+```
+
+Topics: units, parse, schedule, thousands, metric, imperial
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const width = units.parse("1 524 mm", "length", "metric");
+    ctx.report("Width in feet", units.in_(width, "ft"));
   },
 });
 ```
@@ -267,7 +295,7 @@ Topics: units, convert, number
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "part",
   reads: {},

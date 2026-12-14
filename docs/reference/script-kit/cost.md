@@ -9,11 +9,13 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`cost.auditIntegrity`](#costauditintegrity): Pricing Integrity Lint: compare the working model against a previously captured PricingBaseline (stored outside the model).
 - [`cost.captureBaseline`](#costcapturebaseline): Capture an immutable, digest-pinned PricingBaseline from the working model and a PricedTakeoff.
 - [`cost.compareBids`](#costcomparebids): Hot-swap and level 2+ contractor bids, engineer estimates, or schematic pro formas directly against the working 3D model without mutating the model.
-- [`cost.convertCurrency`](#costconvertcurrency): Preserve an approved native currency amount beside an explicitly pinned FX display view without overwriting the approved amount.
+- [`cost.prepareCurrencyEvidence`](#costpreparecurrencyevidence): Build a replayable currency scenario with a named approved source, directional decimal quote, availability date, and explicit rounding.
+- [`cost.reopenCurrencyEvidence`](#costreopencurrencyevidence): Replay retained currency evidence with its own quote and check its contents.
+- [`cost.convertCurrency`](#costconvertcurrency): Preserve an approved native amount beside a pinned currency view.
 - [`cost.fromPricedTakeoff`](#costfrompricedtakeoff): Bridge a live PricedTakeoff (computed in-memory by cost.price() from a party's private price book against the model's QTO quantities) into a canonical, digest-pinned detail_estimate PinnedCostReport ready for cost.reconcile().
 - [`cost.price`](#costprice): Price the working model's QTO quantities in-memory with one party's private CostSourceDef (supports Material, Crew Labor Hours, Equipment, Subcontract, Indirects & OH&P breakdowns).
-- [`cost.priceDelta`](#costpricedelta): Price revision-to-revision quantity deltas privately per party for AIA-style change orders without storing money in the model.
-- [`cost.takeoff`](#costtakeoff): Compute native QTO totals from the working model grouped by classification code, stage, and type (quantities only — never prices).
+- [`cost.priceDelta`](#costpricedelta): Price a change order's quantity lines (`+184 ft of 26 25 00`) with one party's private CostSourceDef, in memory.
+- [`cost.takeoff`](#costtakeoff): Compute native QTO totals from the working model grouped by classification code, stage, type/class, sizeGroup, and MEP system (`classId`, `systemId`, `systemKind` — separating e.g. domestic water vs refrigerant copper and sanitary vs condensate PVC).
 - [`cost.reconcile`](#costreconcile): Compare exact approved budget and detailed estimate snapshots with the same scope and currency.
 - [`cost.reportDigest`](#costreportdigest): Pin a retained structured cost report's canonical JSON on the source side.
 
@@ -162,9 +164,75 @@ export default defineScript({
 
 </details>
 
+## cost.prepareCurrencyEvidence
+
+Build a replayable currency scenario with a named approved source, directional decimal quote, availability date, and explicit rounding. No rate is fetched. Keep approved amounts separate.
+
+```ts
+prepareCurrencyEvidence(input: unknown): CurrencyEvidenceReceipt
+```
+
+Topics: currency, exchange rate, cost receipt, approved budget
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, cost, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    const source = { id: "approved", revision: "a1", sha256: "sha256:" + "a".repeat(64) };
+    const quote = { id: "sample-quote", revision: "q1", sha256: "sha256:" + "b".repeat(64) };
+    const receipt = cost.prepareCurrencyEvidence({
+      scenario: "Synthetic converted view", asOf: "2026-01-03", rounding: "half-even",
+      basis: { source, currency: "USD", lines: [{ id: "allowance", amount: { minor: 100, currency: "USD" } }] },
+      rate: { from: "USD", to: "JPY", targetPerSource: "150.5", effectiveDate: "2026-01-02", publishedOn: "2026-01-02", source: quote },
+    });
+    ctx.report("Reopened original quote", cost.reopenCurrencyEvidence(receipt));
+  },
+});
+```
+
+</details>
+
+## cost.reopenCurrencyEvidence
+
+Replay retained currency evidence with its own quote and check its contents. This does not authenticate approval or reopen a source file.
+
+```ts
+reopenCurrencyEvidence(input: unknown): CurrencyEvidenceReceipt
+```
+
+Topics: currency, exchange rate, cost receipt, reopen
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, cost, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    const source = { id: "approved", revision: "a1", sha256: "sha256:" + "a".repeat(64) };
+    const quote = { id: "sample-quote", revision: "q1", sha256: "sha256:" + "b".repeat(64) };
+    const receipt = cost.prepareCurrencyEvidence({
+      scenario: "Synthetic converted view", asOf: "2026-01-03", rounding: "half-even",
+      basis: { source, currency: "USD", lines: [{ id: "allowance", amount: { minor: 100, currency: "USD" } }] },
+      rate: { from: "USD", to: "JPY", targetPerSource: "150.5", effectiveDate: "2026-01-02", publishedOn: "2026-01-02", source: quote },
+    });
+    ctx.report("Reopened original quote", cost.reopenCurrencyEvidence(receipt));
+  },
+});
+```
+
+</details>
+
 ## cost.convertCurrency
 
-Preserve an approved native currency amount beside an explicitly pinned FX display view without overwriting the approved amount.
+Preserve an approved native amount beside a pinned currency view. The quote is in major units, with one rounding into the target minor unit.
 
 ```ts
 convertCurrency(approvedNative: Money, fx: PinnedCurrencyRate): PinnedCurrencyView
@@ -239,13 +307,13 @@ export default defineScript({
 
 ## cost.price
 
-Price the working model's QTO quantities in-memory with one party's private CostSourceDef (supports Material, Crew Labor Hours, Equipment, Subcontract, Indirects & OH&P breakdowns). Nothing is ever written to the model.
+Price the working model's QTO quantities in-memory with one party's private CostSourceDef (supports Material, Crew Labor Hours, Equipment, Subcontract, Indirects & OH&P breakdowns). Rates can target either `classification` codes OR native model selectors (`classId`, `groupKey`, `typeId`) with optional specificity filters (`sizeGroup`, `systemId`, `systemKind`, `stageId`, `typeId`). Reports `breakdownGaps` whenever a priced rate's breakdown does not sum to its `unitRate` within one minor unit (pricing still uses `unitRate`), and reports `coverage.status: "unpriced"` when measured takeoff groups exist but none match the book. Nothing is ever written to the model.
 
 ```ts
 price(ctx: ScriptContext, sourceId: string, reader: ReaderParty, options?: PriceTakeoffOptions): PricedTakeoff
 ```
 
-Topics: cost, price, labor, material, breakdown, takeoff, 5d
+Topics: cost, price, labor, material, breakdown, breakdownGaps, rate breakdown, takeoff, 5d, classId, systemKind, sizeGroup, coverage
 
 <details><summary>Example script</summary>
 
@@ -286,13 +354,13 @@ export default defineScript({
 
 ## cost.priceDelta
 
-Price revision-to-revision quantity deltas privately per party for AIA-style change orders without storing money in the model.
+Price a change order's quantity lines (`+184 ft of 26 25 00`) with one party's private CostSourceDef, in memory. A line the book has no general rate for is listed in noRate, never priced at $0; coverage.status says complete, partial or unpriced. The change order itself carries quantities only. Supply classification separately from size; without it, only the full group and measure can match.
 
 ```ts
-priceDelta(deltas: readonly QuantityDelta[], set: PackSet, sourceId: string, reader: ReaderParty, extra?: ReaderCostSources): PricedDelta
+priceDelta(ctx: ScriptContext, deltas: readonly QuantityDelta[], sourceId: string, reader: ReaderParty, options?: PriceTakeoffOptions): PricedDelta
 ```
 
-Topics: cost, change order, delta, quantity delta, 5d
+Topics: cost, change order, delta, quantity delta, price book, no price, 5d, classification, size
 
 <details><summary>Example script</summary>
 
@@ -303,7 +371,33 @@ export default defineScript({
   reads: {},
   parameters: {},
   run(ctx) {
-    ctx.report("Delta pricing helper ready", typeof cost.priceDelta);
+    const ownerParty = { kind: "owner", id: "owner-1", label: "Campus Owner" };
+    const book = {
+      id: "owner-csi",
+      party: ownerParty,
+      basis: "estimate",
+      basisLevel: "detailed_line",
+      currency: "USD",
+      effectiveDate: "2026-12-01",
+      visibility: { kind: "party_only" as const },
+      rates: () => [
+        {
+          classification: { system: "firm:csi_2018", code: "26 25 00", label: "Busway" },
+          unitRate: { minor: 28500, currency: "USD" },
+          breakdown: { material: { minor: 18500, currency: "USD" }, labor: { hoursPerUnit: 0.45, ratePerHour: { minor: 11500, currency: "USD" }, crew: "Elec-2" } },
+          measure: "qto.length",
+          per: "ft",
+          provenance: { ownedBy: { party: "owner-1" }, source: "Owner CSI Book", date: "2026-12-01" },
+        },
+      ],
+    };
+    // A change order's shared lines: quantities only, never a rate.
+    const deltas = [
+      { group: "code:firm:csi_2018:26 25 00", measure: "qto.length", unit: "ft", delta: 184, label: "+184 ft of 26 25 00" },
+      { group: "code:firm:csi_2018:23 21 13", measure: "qto.length", unit: "ft", delta: 140, label: "+140 ft of 23 21 13" },
+    ];
+    const priced = cost.priceDelta(ctx, deltas, "owner-csi", "owner-1", { sources: [book] });
+    ctx.report("Change order priced", { coverage: priced.coverage.status, total: priced.total, noPrice: priced.noRate.map((l) => l.label) });
   },
 });
 ```
@@ -312,13 +406,13 @@ export default defineScript({
 
 ## cost.takeoff
 
-Compute native QTO totals from the working model grouped by classification code, stage, and type (quantities only — never prices). Supports CSI 2018, UniFormat II, and custom firm systems.
+Compute native QTO totals from the working model grouped by classification code, stage, type/class, sizeGroup, and MEP system (`classId`, `systemId`, `systemKind` — separating e.g. domestic water vs refrigerant copper and sanitary vs condensate PVC). Electrical branch circuits also emit 3D Manhattan `qto.conductor_length` / `qto.ground_length` when explicit `lengthFt` is unset. Quantities only — never prices.
 
 ```ts
 takeoff(ctx: ScriptContext, options?: TakeoffOptions): readonly TakeoffTotal[]
 ```
 
-Topics: cost, qto, takeoff, quantities, csi, uniformat, 5d
+Topics: cost, qto, takeoff, quantities, csi, uniformat, 5d, systemId, systemKind, conductor_length
 
 <details><summary>Example script</summary>
 

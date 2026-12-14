@@ -1,7 +1,29 @@
 export * from "./define";
 export * from "./determinism";
 export { scriptRefusalOf, scriptRefusalSchema, type ScriptRefusal } from "./refusal";
-export { SLICE_FORMAT, MAX_SLICE_LIBRARY_PARTS, modelAddOns, modelSliceSchema, ScriptReadError, globMatch, sliceModel, sliceAsModel, sliceReader, type ModelSlice, type ScriptAddOn, type SliceModelOptions, type SliceReader } from "./slice";
+export {
+  SLICE_FORMAT,
+  MAX_SLICE_LIBRARY_PARTS,
+  modelAddOns,
+  modelSliceSchema,
+  ScriptReadError,
+  globMatch,
+  sliceModel,
+  sliceAsModel,
+  sliceReader,
+  type LinkedElementsFilter,
+  type LinkedModelElement,
+  type LinkedModelSummary,
+  type LinkedOpeningsFilter,
+  type LinkedSpacesFilter,
+  type LinkedWallSnapScriptOptions,
+  type LinkedWallsFilter,
+  type ModelSlice,
+  type ScriptAddOn,
+  type SliceBranchInfo,
+  type SliceModelOptions,
+  type SliceReader,
+} from "./slice";
 export * from "./output";
 export * from "./context";
 export * from "./check";
@@ -12,20 +34,28 @@ export * from "./schemas";
 export * from "./kit-parts";
 export * from "./kit-routes";
 export * from "./kit-building";
-export type { FloorRoomCoverage, FloorRoomCoverageAreas, FloorRoomCoverageExclusion, FloorRoomCoverageRegion } from "@permitzip/bim-kernel";
+export type { FloorRoomCoverage, FloorRoomCoverageAreas, FloorRoomCoverageExclusion, FloorRoomCoverageRegion, ConnectorDisposition, ConnectorDispositionStatus, ConnectorRole, OpenEnd, OpenEndDisposition, OpenEndKind } from "@permitzip/bim-kernel";
 export * from "./kit-documents";
 export * from "./kit-markups";
 export * from "./kit-drafting";
 export * from "./kit-checks";
+export type { OrphanRunsOptions, OrphanRunsReport, ReachableFromOptions, RunReachability } from "./kit-reachability";
 export * from "./kit-cost";
 export * from "./kit-schedule";
 export * from "./kit-electrical";
 export * from "./kit-plumbing";
 export * from "./kit-mechanical";
+export * from "./kit-thermal";
 export * from "./kit-civil";
+export * from "./kit-rendering";
+export { branches, type BranchCheckoutSpec, type BranchCreateSpec, type BranchProposeMergeSpec, type BranchRebaseFromMainSpec, type BranchRebaseResolution } from "./kit-branches";
 export * from "./self-clash";
+export * from "./native-first-check";
 export * from "./lint";
 export * from "./reference";
+export * from "./recipe-catalog";
 export * from "./starters";
 export * from "./examples";
 export * from "./standard-notes";
+
+export { stairArrivalDependencies } from "./stair-reads";

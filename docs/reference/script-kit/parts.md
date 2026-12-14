@@ -6,6 +6,7 @@ Making part types: a part's bodies, connectors and parameters.
 
 Every example below is a complete script that passes the kit's checks; the kit's tests run each one.
 
+- [`parts.previewTypeReload`](#partspreviewtypereload): Review one explicitly selected instance before replacing its current project part type with a supplied native library definition.
 - [`parts.part`](#partspart): Start one size of a custom part (equipment, a fixture, a device): declare optional `hosting` (`"wall_face"` snaps flush onto walls and auto-rotates, `"ceiling"`, `"floor"`, `"free"`), add bodies, connectors and annotative plan symbols, then build().
 - [`parts.setPlanSymbol`](#partssetplansymbol): Updates the 2D plan symbol (`definition.symbol`, plus optional `planDisplay: "symbol" | "model" | "both"`) on an existing `part_type` in the model (by type id, family/type name, or placed part id/mark) without losing 3D geometry, connectors, or placed instances.
 - [`parts.faces`](#partsfaces): The faces a connector can go on: top, bottom, front, back, left, right.
@@ -16,21 +17,59 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`parts.systemKinds`](#partssystemkinds): Lists the exact registered `systemKind` IDs accepted by connectors, routes, and part validation (`"supply_air"`, `"domestic_cold_water"`, `"compressed_air"`, `"vacuum"`, `"process_water"`, `"other"`, …), optionally filtered by connector domain (`"duct"`, `"pipe"`, `"electrical"`).
 - [`parts.starterTypes`](#partsstartertypes): The starter library's part types in every discipline, filtered by words in the family, type, category or id.
 - [`parts.refreshBuiltins`](#partsrefreshbuiltins): Upgrades stale built-in part types already pinned in an existing model to the latest library symbols (`mode: "symbols"`, default) or full definitions (`mode: "full"`) as one atomic edit, leaving placed parts and custom types untouched.
+- [`parts.setConnectorDisposition`](#partssetconnectordisposition): Marks one connector on a placed part as intentionally open (`open_as_designed`, `capped`, or `future`) with an optional reason, or passes `null` to clear an instance disposition so `checks.openEnds` and `open-part-connector` check it again.
+
+## parts.previewTypeReload
+
+Review one explicitly selected instance before replacing its current project part type with a supplied native library definition. Reports changed defaults, which stored instance overrides still apply, resolved connector changes and known route/service references. Unread or unconfirmed links are marked and the native connected-run refusal is shown when known. This is selected-instance evidence, not a whole-model save verdict, and stages nothing.
+
+```ts
+previewTypeReload(ctx: ScriptContext, spec: PartTypeReloadSpec): PartReloadImpact
+```
+
+Topics: part library, reload, new definition, instance override, connector, preview
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["part", "part_type"] },
+  parameters: {},
+  run(ctx) {
+    const level = building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+    const make = (setting: number, length: number) => {
+      const b = parts.part("Review demo box", { type: "Standard", category: "generic" });
+      b.instanceParam("setting", { label: "Setting", kind: "number", default: setting });
+      b.box({ length: units.mm(length), width: units.mm(400), height: units.mm(400) });
+      b.connector("front", { id: "in", label: "Inlet", domain: "duct", systemKind: "supply_air", shape: "round", diameter: units.mm(200) });
+      return b.build();
+    };
+    const typeId = "demo.reload.box";
+    ctx.edit({ type: "save_part_types", types: [{ typeId, definition: make(10, 800) }] });
+    const part = equipment.place(ctx, { level, type: typeId, at: { x: units.mm(0), y: units.mm(0) }, values: { setting: 15 } });
+    ctx.report("Review one instance before a library reload", parts.previewTypeReload(ctx, { typeId, partId: part.id, replacement: make(20, 1000) }));
+  },
+});
+```
+
+</details>
 
 ## parts.part
 
-Start one size of a custom part (equipment, a fixture, a device): declare optional `hosting` (`"wall_face"` snaps flush onto walls and auto-rotates, `"ceiling"`, `"floor"`, `"free"`), add bodies, connectors and annotative plan symbols, then build().
+Start one size of a custom part (equipment, a fixture, a device): declare optional `hosting` (`"wall_face"` snaps flush onto walls and auto-rotates, `"ceiling"`, `"floor"`, `"free"`), add bodies, connectors and annotative plan symbols, then build(). The runnable `inverse-trig-part-formulas` example reads formula results in degrees: atan2 45°/135°, asin 30°, acos 60°, atan 45°.
 
 ```ts
 part(name: string, start: { type: string; category: PartCategory; description?: string; hosting?: "free" | "wall_face" | "ceiling" | "floor"; tagFields?: string[] }): PartBuilder
 ```
 
-Topics: custom part, equipment, rooftop unit, rtu, water heater, panel, family, wall_face, hosting
+Topics: custom part, equipment, rooftop unit, rtu, water heater, panel, family, wall_face, hosting, formula, inverse trig, asin, acos, atan, atan2, degrees, atan2 quadrants, inverse-trig-part-formulas
 
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "part",
   reads: {},
@@ -50,7 +89,7 @@ export default defineScript({
 Updates the 2D plan symbol (`definition.symbol`, plus optional `planDisplay: "symbol" | "model" | "both"`) on an existing `part_type` in the model (by type id, family/type name, or placed part id/mark) without losing 3D geometry, connectors, or placed instances. Automatically updates every floor plan AND every Live Legend on every sheet.
 
 ```ts
-setPlanSymbol(ctx: ScriptContext, partTypeRef: string, primitives: readonly SymbolPrimitive[], opts?: { planDisplay?: "symbol" | "model" | "both" }): { typeId: string }
+setPlanSymbol(ctx: ScriptContext, partTypeRef: string, primitives: readonly PlanSymbolPrimitive[], opts?: { planDisplay?: "symbol" | "model" | "both" }): { typeId: string }
 ```
 
 Topics: plan symbol, symbol, legend, annotative, minPaperMm, paper units, update symbol, icon, gas meter, scale
@@ -58,7 +97,7 @@ Topics: plan symbol, symbol, legend, annotative, minPaperMm, paper units, update
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "layout",
   reads: { levels: true },
@@ -89,7 +128,7 @@ Topics: face, connector, side
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "part",
   reads: {},
@@ -118,7 +157,7 @@ Topics: profile, rectangle, rounded corners, fillet, chamfer
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "part",
   reads: {},
@@ -146,7 +185,7 @@ Topics: profile, circle, round, tank
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "part",
   reads: {},
@@ -174,7 +213,7 @@ Topics: profile, polygon, outline, custom shape, hood
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "part",
   reads: {},
@@ -202,7 +241,7 @@ Topics: view, plane, orientation, which way
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "part",
   reads: {},
@@ -230,7 +269,7 @@ Topics: systemKind, system kind, system kinds, services, compressed_air, vacuum,
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "part",
   reads: {},
@@ -260,7 +299,7 @@ Topics: starter library, part types, built-in parts, catalogue, panelboard, rece
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "layout",
   reads: { levels: true },
@@ -288,7 +327,7 @@ Topics: refresh symbols, upgrade part types, built-in symbols, annotative symbol
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "layout",
   reads: { levels: true },
@@ -296,6 +335,35 @@ export default defineScript({
   run(ctx) {
     const updated = parts.refreshBuiltins(ctx);
     ctx.report("refreshed", updated.length);
+  },
+});
+```
+
+</details>
+
+## parts.setConnectorDisposition
+
+Marks one connector on a placed part as intentionally open (`open_as_designed`, `capped`, or `future`) with an optional reason, or passes `null` to clear an instance disposition so `checks.openEnds` and `open-part-connector` check it again.
+
+```ts
+setConnectorDisposition(ctx: ScriptContext, partId: string, connectorId: string, disposition: ConnectorDisposition | null): void
+```
+
+Topics: connector disposition, connectorDispositions, open_as_designed, future port, free connector, unconnected port
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const rtuType = parts.starterTypes(ctx, "rooftop")[0];
+    if (!rtuType) throw new Error("No starter rooftop unit");
+    const unit = equipment.place(ctx, { level: "L1", type: rtuType.id, at: { x: units.ft(10), y: units.ft(10) }, mark: "RTU-1" });
+    parts.setConnectorDisposition(ctx, unit.id, "return", { status: "open_as_designed", reason: "plenum return" });
   },
 });
 ```

@@ -368,9 +368,24 @@ function BidLevelingTable({ comparison, model }: { readonly comparison: BidLevel
               {comparison.sources.map((s) => {
                 const cell = line.bySource[s.sourceId]
                 const isLow = line.lowestSourceId === s.sourceId
+                const partialQty = cell && Math.abs(cell.quantity - line.quantity) > 1e-6
+                const rateTitle = cell
+                  ? `${fmt(cell.unitRate.minor, cell.unitRate.currency)}/${line.per}${cell.isBlendedRate ? ' (blended avg)' : ''}`
+                  : undefined
                 return (
-                  <TableCell key={s.sourceId} className={`text-right tabular-nums ${!cell ? 'text-danger-700 font-medium' : isLow ? 'font-semibold' : ''}`}>
-                    {cell ? fmt(cell.amount.minor, cell.amount.currency) : 'EXCLUDED'}
+                  <TableCell key={s.sourceId} title={rateTitle} className={`text-right tabular-nums ${!cell ? 'text-danger-700 font-medium' : isLow ? 'font-semibold' : ''}`}>
+                    {cell ? (
+                      <>
+                        <div>{fmt(cell.amount.minor, cell.amount.currency)}</div>
+                        <div className="text-[11px] font-normal text-muted-foreground">
+                          {fmt(cell.unitRate.minor, cell.unitRate.currency)}/{line.per}
+                          {cell.isBlendedRate ? ' avg' : ''}
+                          {partialQty ? ` · ${cell.quantity.toLocaleString('en-US', { maximumFractionDigits: 1 })} ${line.per}` : ''}
+                        </div>
+                      </>
+                    ) : (
+                      'EXCLUDED'
+                    )}
                   </TableCell>
                 )
               })}
@@ -400,6 +415,29 @@ function BidLevelingTable({ comparison, model }: { readonly comparison: BidLevel
   )
 }
 
+/**
+ * Rates whose breakdown doesn't add up to their unit rate (#780): the amounts use the unit rate, so the
+ * material, labor and markup shown beside them don't reach it. Says which rates and by how much; null when none.
+ */
+export function BreakdownGapsNotice({ gaps }: { readonly gaps: PricedTakeoff['breakdownGaps'] }) {
+  if (!gaps || gaps.length === 0) return null
+  return (
+    <Alert data-testid="price-with-breakdown-gaps">
+      <AlertTriangle className="size-4" aria-hidden />
+      <AlertTitle>
+        {gaps.length === 1 ? "A rate's breakdown doesn't add up to its unit rate" : `${gaps.length} rates' breakdowns don't add up to their unit rates`}
+      </AlertTitle>
+      <AlertDescription className="flex flex-col gap-1 text-xs">
+        {gaps.map((g) => (
+          <span key={`${g.system}-${g.code}-${g.measure}-${g.stageId ?? ''}-${g.typeId ?? ''}`} data-testid="price-with-breakdown-gap">
+            {g.message}
+          </span>
+        ))}
+      </AlertDescription>
+    </Alert>
+  )
+}
+
 function PricedTable({ model, readable, priced }: { readonly model: ModelState; readonly readable: ReadablePriceBook; readonly priced: PricedTakeoff }) {
   const { book } = readable
   const owner = book.owner.name ?? 'another company'
@@ -413,6 +451,7 @@ function PricedTable({ model, readable, priced }: { readonly model: ModelState; 
 
   return (
     <div className="flex flex-col gap-2">
+      <BreakdownGapsNotice gaps={priced.breakdownGaps} />
       {priced.breakdownTotals && (
         <div className="grid grid-cols-2 gap-2 rounded-md border bg-muted/30 p-2 text-xs sm:grid-cols-6" data-testid="price-with-breakdown-summary">
           <div>
@@ -491,9 +530,11 @@ function PricedTable({ model, readable, priced }: { readonly model: ModelState; 
           ))}
           {priced.unpriced.map((u) => (
             <TableRow key={`unpriced-${u.takeoffKey}`} data-testid="price-with-no-price">
-              <TableCell className="font-medium">{u.groupLabel}</TableCell>
-              <TableCell />
-              <TableCell className="text-right text-muted-foreground">{u.measure.replace(/^qto\./, '').replace(/_/g, ' ')}</TableCell>
+              <TableCell className="font-medium">{u.code ?? u.groupLabel}</TableCell>
+              <TableCell>{u.stageId !== undefined ? stageName(model, u.stageId) : ''}</TableCell>
+              <TableCell className="text-right text-muted-foreground">
+                {u.elementCount !== undefined ? `${u.elementCount} element${u.elementCount === 1 ? '' : 's'}` : u.measure.replace(/^qto\./, '').replace(/_/g, ' ')}
+              </TableCell>
               <TableCell colSpan={hasBreakdown ? 4 : 2} className="text-right text-muted-foreground">
                 No price: {u.reason}
               </TableCell>
@@ -503,10 +544,12 @@ function PricedTable({ model, readable, priced }: { readonly model: ModelState; 
         <TableFooter>
           <TableRow>
             <TableCell colSpan={hasBreakdown ? 6 : 4}>
-              Total of priced lines ({owner}&apos;s prices{priced.noRate.length + priced.unpriced.length > 0 ? '; lines with no price are not included' : ''})
+              {priced.coverage.status === 'unpriced'
+                ? `Nothing priced (${owner}'s prices — no rates matched these elements)`
+                : `Total of priced lines (${owner}'s prices${priced.noRate.length + priced.unpriced.length > 0 ? '; lines with no price are not included' : ''})`}
             </TableCell>
             <TableCell className="text-right font-semibold tabular-nums" data-testid="price-with-total">
-              {fmt(priced.total.minor)}
+              {priced.coverage.status === 'unpriced' ? 'No price' : fmt(priced.total.minor)}
             </TableCell>
           </TableRow>
         </TableFooter>

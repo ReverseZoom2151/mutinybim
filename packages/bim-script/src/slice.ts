@@ -1,7 +1,38 @@
+import { asStair, STAIR_KIND } from "@permitzip/bim-pack-architecture";
+import { stairArrivalDependencies } from "./stair-reads";
 import { z } from "zod";
 import { builtinCalcRegistry, type CalcInfo } from "@permitzip/bim-calc";
-import { elementLevel, relianceOfRecord, surfaceBoundPlacement, withoutPrivateNote, type BimElement, type Connection, type ModelSettings, type ModelState, type PartTypeDefinition, type Revision } from "@permitzip/bim-kernel";
-import { installedFirstPartyPacks, modelPackSet, modelStatePackSet, withPackSet } from "@permitzip/bim-kernel/packs";
+import {
+  audienceWithheld as withheldFor,
+  elementLevel,
+  extractLinkedOpenings,
+  extractLinkedSpaces,
+  extractLinkedWalls,
+  HOST_VOID_POINT,
+  hostedIds,
+  isLiveElement,
+  relianceOfRecord,
+  slabCutKinds,
+  snapToLinkedWallFace,
+  surfaceBoundPlacement,
+  withoutPrivateNote,
+  type AudienceWithheld,
+  type BimElement,
+  type Connection,
+  type Level,
+  type LinkedOpening,
+  type LinkedOpeningKind,
+  type LinkedSpace,
+  type LinkedSurfaceElement,
+  type LinkedSurfaceSource,
+  type LinkedWallSegment,
+  type LinkedWallSnap,
+  type ModelSettings,
+  type ModelState,
+  type PartTypeDefinition,
+  type Revision,
+} from "@permitzip/bim-kernel";
+import { activePackSet, installedFirstPartyPacks, modelPackSet, modelStatePackSet, withModelStatePacks, withPackSet } from "@permitzip/bim-kernel/packs";
 import { scriptReadsSchema, type ScriptReads } from "@permitzip/bim-library";
 
 /**
@@ -11,6 +42,14 @@ import { scriptReadsSchema, type ScriptReads } from "@permitzip/bim-library";
  */
 
 export const SLICE_FORMAT = "mutinybim-slice";
+
+/** Hosted branch metadata carried on a script slice when the model server supports branches. */
+export interface SliceBranchInfo {
+  readonly id: string;
+  readonly name: string;
+  readonly state: string;
+  readonly baseRevision: number;
+}
 
 export interface ModelSlice {
   readonly format: typeof SLICE_FORMAT;
@@ -56,22 +95,51 @@ export interface ModelSlice {
   readonly calcs?: readonly string[];
   /** Every element and connection of this snapshot was sent. Older slices omit this proof. */
   readonly complete?: true;
+  /** Stair reads include registered slab cutters. Record confirmed absences and implicit story coverage. */
+  readonly arrivalReads?: { readonly missingSlabs: readonly string[]; readonly stories: boolean };
   /**
    * Host-controlled opt-in: true only when the host verified that the caller
    * (and agent acting on their behalf) is authorized to read org/team-scoped
    * `privateNote` fields. Absent/false (default, fail-closed) strips `privateNote`.
    */
   readonly includePrivateNotes?: boolean;
+  /** Count-only summary of private notes withheld when this slice was stripped (`includePrivateNotes` false). Never carries note text. */
+  readonly audienceWithheld?: {
+    readonly outside: AudienceWithheld;
+    readonly byParty?: Readonly<Record<string, AudienceWithheld>>;
+  };
+  /** Current hosted branch this slice was read from (null when on Main; undefined when server does not support branches). */
+  readonly branch?: SliceBranchInfo | null;
+  /** Hosted branches known on this model slice (undefined when server does not support branches). */
+  readonly branches?: readonly SliceBranchInfo[];
+  /**
+   * Optional revision used to seed deterministic `ctx.id(...)` / `ctx.random()` values.
+   * When rebasing a previewed script onto a newer disjoint HEAD, passing the preview's
+   * `base_revision` keeps newly created element IDs identical to the approved preview.
+   */
+  readonly seedRevision?: number;
+  /** Linked IFC/architectural reference sources attached by the host for read-only geometric queries and wall-face snapping. */
+  readonly linkedSources?: readonly LinkedSurfaceSource[];
 }
 
 /** Options controlling how `sliceModel` builds a script's model slice. */
 export interface SliceModelOptions {
+  /** A checks script editing only levels may affect stairs on other storeys. */
+  readonly arrivalLevelReaders?: boolean;
   /**
    * Host-controlled opt-in to keep org/team-scoped `privateNote` fields in the
    * slice for authorized internal users and agents acting on their behalf
    * (default `false`, fail-closed).
    */
   readonly includePrivateNotes?: boolean;
+  /** Current hosted branch metadata when read from a branch-capable model server (null on Main). */
+  readonly branch?: SliceBranchInfo | null;
+  /** Hosted branches known on the model when read from a branch-capable model server. */
+  readonly branches?: readonly SliceBranchInfo[];
+  /** Optional revision used to seed deterministic IDs during disjoint HEAD rebase. */
+  readonly seedRevision?: number;
+  /** Linked architectural/IFC surface sources to expose via `ctx.model.linked*` and `ctx.model.snapToLinkedWall`. */
+  readonly linkedSources?: readonly LinkedSurfaceSource[];
 }
 
 /** The calculation registry scripts run (pure: no files, no network). */
@@ -80,10 +148,12 @@ export const scriptCalcs = builtinCalcRegistry();
 /** At most this many library part types ride in one slice. */
 export const MAX_SLICE_LIBRARY_PARTS = 500;
 
-/** One add-on a slice names: its id and the version the model uses. */
+/** One add-on a slice names: its id, version, and optional pin digest/tier the model uses. */
 export interface ScriptAddOn {
   readonly id: string;
   readonly version: string;
+  readonly digest?: string;
+  readonly tier?: string;
 }
 
 /**
@@ -94,10 +164,53 @@ export interface ScriptAddOn {
 export function modelAddOns(model: ModelState): ScriptAddOn[] {
   const own = (modelStatePackSet(model) ?? modelPackSet(model.modelId))?.packs ?? [];
   const base = installedFirstPartyPacks().filter((p) => !own.some((o) => o.manifest.id === p.manifest.id));
-  return [...base, ...own].map((p) => ({ id: p.manifest.id, version: p.manifest.version }));
+  const pins = model.settings.packs ?? [];
+  return [...base, ...own].map((p) => {
+    const pin = pins.find((x) => x.id === p.manifest.id && x.version === p.manifest.version);
+    return {
+      id: p.manifest.id,
+      version: p.manifest.version,
+      ...(pin?.digest !== undefined ? { digest: pin.digest } : {}),
+      ...(pin?.tier !== undefined ? { tier: pin.tier } : {}),
+    };
+  });
 }
 
-const scriptAddOnSchema = z.object({ id: z.string().min(1).max(200), version: z.string().min(1).max(64) });
+const scriptAddOnSchema = z.object({
+  id: z.string().min(1).max(200),
+  version: z.string().min(1).max(64),
+  digest: z.string().min(1).max(128).optional(),
+  tier: z.string().min(1).max(40).optional(),
+});
+const sliceBranchInfoSchema = z.object({
+  id: z.string().min(1).max(64),
+  name: z.string().min(1).max(80),
+  state: z.string().min(1).max(40),
+  baseRevision: z.number().int().min(0),
+});
+
+const linkedSurfaceElementSchema = z.object({
+  globalId: z.string().min(1).max(200),
+  name: z.string().max(400),
+  ifcClass: z.string().min(1).max(120),
+  kind: z.string().max(120),
+  box: z.tuple([
+    z.number().finite(),
+    z.number().finite(),
+    z.number().finite(),
+    z.number().finite(),
+    z.number().finite(),
+    z.number().finite(),
+  ]),
+  hull: z.array(z.number().finite()).max(512).optional(),
+});
+
+const linkedSurfaceSourceSchema = z.object({
+  modelId: z.string().min(1).max(200),
+  label: z.string().max(400),
+  elements: z.array(linkedSurfaceElementSchema).max(50_000),
+  revision: z.string().max(200).optional(),
+});
 
 /** For reading a slice a host sent (the runner's input). Elements and settings stay the kernel's to check when commands run. */
 export const modelSliceSchema = z.object({
@@ -118,7 +231,16 @@ export const modelSliceSchema = z.object({
     .optional(),
   calcs: z.array(z.string().min(1).max(120)).max(50).optional(),
   complete: z.literal(true).optional(),
+  arrivalReads: z.object({ missingSlabs: z.array(z.string()), stories: z.boolean() }).optional(),
   includePrivateNotes: z.boolean().optional(),
+  audienceWithheld: z.object({
+    outside: z.object({ records: z.number().int().min(0), notes: z.number().int().min(0) }),
+    byParty: z.record(z.string().min(1).max(120), z.object({ records: z.number().int().min(0), notes: z.number().int().min(0) })).optional(),
+  }).optional(),
+  branch: sliceBranchInfoSchema.nullable().optional(),
+  branches: z.array(sliceBranchInfoSchema).max(500).optional(),
+  seedRevision: z.number().int().min(0).optional(),
+  linkedSources: z.array(linkedSurfaceSourceSchema).max(32).optional(),
 });
 
 export class ScriptReadError extends Error {
@@ -135,6 +257,7 @@ export function globMatch(pattern: string, text: string): boolean {
 }
 
 function inReads(el: BimElement, reads: ScriptReads, ids: ReadonlySet<string>): boolean {
+  if (reads.all) return true;
   if (ids.has(el.id)) return true;
   if (reads.levels && el.kind === "level") return true;
   if (reads.kinds?.includes(el.kind)) return true;
@@ -160,6 +283,17 @@ function modelCalcs(model: ModelState, reads: ScriptReads): CalcInfo[] {
  * reads: it was made for the calc (`slice.calcs`), or the script reads every
  * kind the calc declares.
  */
+/**
+ * Whether this slice holds every element of `kind` in the model, so a missing one is really absent: the whole model
+ * was sent, the script reads everything, or its `reads.kinds` (or `reads.levels`, for levels) names the kind. An
+ * element pulled in by id alone doesn't make its kind whole. What a pack read gets as its scope.
+ */
+export function sliceHoldsAll(slice: Pick<ModelSlice, "complete" | "reads">, kind: string): boolean {
+  if (slice.complete || slice.reads.all) return true;
+  if (kind === "level" && slice.reads.levels) return true;
+  return slice.reads.kinds?.includes(kind) ?? false;
+}
+
 export function calcReadIssue(slice: ModelSlice, calc: Pick<CalcInfo, "id" | "modelKinds">): string | null {
   if (slice.complete || slice.calcs?.includes(calc.id)) return null;
   const reads = slice.reads;
@@ -193,13 +327,13 @@ export function sliceModel(
   const includePrivateNotes = options.includePrivateNotes === true;
   const ids = new Set<string>(reads.ids === "selection" ? selection : (reads.ids ?? []));
   const calcs = modelCalcs(model, reads);
-  const whole = calcs.some((c) => c.modelKinds === undefined);
+  const whole = reads.all === true || calcs.some((c) => c.modelKinds === undefined);
   const calcKinds = new Set(calcs.flatMap((c) => c.modelKinds ?? []));
   const elements: Record<string, BimElement> = {};
   let modelElementCount = 0;
   for (const id in model.elements) {
     const el = model.elements[id];
-    if (!el) continue;
+    if (!isLiveElement(el)) continue;
     modelElementCount++;
     if (whole || calcKinds.has(el.kind) || inReads(el, reads, ids)) elements[id] = el;
   }
@@ -236,10 +370,74 @@ export function sliceModel(
         for (const p of el.ports) if (p.link) addPartAndDeps(p.link.elementId, true);
       }
     }
+    // A run in the slice brings the run pieces it is linked to (the fitting at a segment's end, the
+    // segments on a fitting's ports), so an edit on it is never refused for an open "is connected to
+    // dcw-wc1-f1, which is no longer there" issue the slice made up (a script that read
+    // `run_segment` but not `run_fitting`). One hop only: what the links name, not the whole network.
+    const linkedRunIds: string[] = [];
+    for (const el of Object.values(elements)) {
+      if (el.kind === "run_segment") {
+        if (el.links.start) linkedRunIds.push(el.links.start.elementId);
+        if (el.links.end) linkedRunIds.push(el.links.end.elementId);
+        // And the branch fittings it hosts: without them an edit on the run is refused for an open
+        // "lists a branch into-…-f2 that isn't on it" issue (MutinyBench RJ-03: a script that read the
+        // Level 2 branch by id to tie a lavatory into it).
+        linkedRunIds.push(...el.branches);
+      } else if (el.kind === "run_fitting") {
+        for (const p of el.ports) if (p.link) linkedRunIds.push(p.link.elementId);
+      }
+    }
+    for (const id of linkedRunIds) {
+      if (elements[id]) continue;
+      const linked = model.elements[id];
+      if (linked?.kind === "run_segment" || linked?.kind === "run_fitting") elements[id] = linked;
+    }
   }
+  // Walk explicit references even across storeys. A levels catalogue alone
+  // must not pull in every stair in an unrelated script.
+  if (!whole) {
+    const selected = Object.values(elements).filter(el => el.kind !== "level" || ids.has(el.id) || options.arrivalLevelReaders);
+    for (const dep of stairArrivalDependencies(model, selected)) elements[dep.id] = dep;
+  }
+  const missingArrivalSlabs = new Set<string>();
+  let hasStairs = false;
+  let implicitTop = false;
   // Named surface bindings need the line's own levels as well as each target and its level.
   // Even a missing target's plan marker is located on the line's level (#434).
-  for (const el of Object.values(elements)) {
+  let slabCuts: readonly string[] | undefined;
+  const subjects = Object.values(elements);
+  let wallVoidKinds: ReadonlySet<string> | undefined;
+  for (const el of subjects) {
+    // A window can take its sill from its type. Bring only the types used by the wall openings in this slice.
+    if ("hostId" in el && "typeId" in el && typeof el.typeId === "string" && !elements[el.typeId]) {
+      wallVoidKinds ??= withModelStatePacks(model, () => new Set(
+        activePackSet().items(HOST_VOID_POINT).filter(row => row.hostKinds.includes("wall")).map(row => row.kind),
+      ));
+      const type = model.elements[el.typeId];
+      if (type?.kind === "element_type" && wallVoidKinds.has(el.kind)) elements[type.id] = type;
+    }
+    if (String(el.kind) === STAIR_KIND) {
+      const stair = asStair(el);
+      hasStairs = true;
+      if (!stair?.topLevelId) implicitTop = true;
+      if (stair?.arrivalSlabId && !model.elements[stair.arrivalSlabId]) missingArrivalSlabs.add(stair.arrivalSlabId);
+    }
+    if (el.kind === "wall" && el.endAttachments) {
+      const level = elementLevel(model.elements, el);
+      if (level) elements[level.id] = level;
+      for (const attachment of [el.endAttachments.start, el.endAttachments.end]) {
+        if (!attachment) continue;
+        const target = model.elements[attachment.wallId];
+        if (target?.kind !== "wall") continue;
+        // A newly included wall can have bindings of its own. Visit it once, even in a cycle.
+        if (!elements[target.id]) {
+          elements[target.id] = target;
+          subjects.push(target);
+        }
+        const targetLevel = elementLevel(model.elements, target);
+        if (targetLevel) elements[targetLevel.id] = targetLevel;
+      }
+    }
     const bound = surfaceBoundPlacement(el);
     if (!bound || (bound.topSurface?.elementId === undefined && bound.baseSurface?.elementId === undefined)) continue;
     for (const id of [bound.levelId, bound.topLevelId]) {
@@ -247,13 +445,22 @@ export function sliceModel(
       const level = model.elements[id];
       if (level?.kind === "level") elements[id] = level;
     }
-    for (const id of [bound.topSurface?.elementId, bound.baseSurface?.elementId]) {
-      if (id === undefined) continue;
+    for (const [binding, slabRole] of [[bound.topSurface, "structure"], [bound.baseSurface, "floor"]] as const) {
+      if (binding?.elementId === undefined) continue;
+      const id = binding.elementId;
       const target = model.elements[id];
       if (!target) continue;
       if (!elements[target.id]) elements[target.id] = target;
       const level = elementLevel(model.elements, target);
       if (level && !elements[level.id]) elements[level.id] = level;
+      if (target.kind === "slab" && binding.to === slabRole) {
+        const cutKinds = slabCuts ??= withModelStatePacks(model, slabCutKinds);
+        if (cutKinds.length === 0) continue;
+        for (const hostedId of hostedIds(model.elements, id)) {
+          const hosted = model.elements[hostedId];
+          if (hosted && cutKinds.includes(hosted.kind)) elements[hostedId] ??= hosted;
+        }
+      }
     }
   }
   // A part in the slice brings its level (and the level it is planned for), so an edit on it isn't
@@ -281,6 +488,21 @@ export function sliceModel(
     if ((el.kind !== "run_segment" && el.kind !== "run_fitting" && el.kind !== "part") || !("levelId" in el) || typeof el.levelId !== "string" || elements[el.levelId]) continue;
     const level = model.elements[el.levelId];
     if (level?.kind === "level") elements[level.id] = level;
+  }
+  // Auto-hydrate sheet review markups (`drawing_item` with `shape === "markup"`)
+  // on any sheet present in the slice, so `markups.list` and `markups.sheetsWithMarkups`
+  // work reliably when a script declares `reads.kinds: ["sheet"]` (or reads a sheet by id)
+  // without hydrating unrelated views/viewports that the caller did not declare.
+  const sheetIds = new Set<string>();
+  for (const el of Object.values(elements)) {
+    if (el.kind === "sheet" && !el.deleted) sheetIds.add(el.id);
+  }
+  if (sheetIds.size > 0) {
+    for (const el of Object.values(model.elements)) {
+      if (el.kind === "drawing_item" && !el.deleted && el.shape === "markup" && sheetIds.has(el.ownerId)) {
+        if (!elements[el.id]) elements[el.id] = el;
+      }
+    }
   }
   // Always hydrate the model's singleton `site` element (true north, shared coordinates,
   // geographic location, climate/design-day conditions) so `building.siteLocation`,
@@ -327,7 +549,33 @@ export function sliceModel(
   }
   // Strip org/team-scoped `privateNote` by default (fail-closed) unless the host explicitly
   // authorized internal notes for this caller/agent via `options.includePrivateNotes: true` (#275).
+  // Capture count-only withholding metadata before stripping so `documents.audienceWithheld`
+  // reports true counts without ever exposing a byte of private note text.
+  let sliceWithheld: ModelSlice["audienceWithheld"];
   if (!includePrivateNotes) {
+    const slicedState: ModelState = { ...model, elements };
+    const outside = withheldFor(slicedState, { readerPartyId: null });
+    if (outside.notes > 0) {
+      const partyIds = new Set<string>();
+      for (const el of Object.values(elements)) {
+        JSON.stringify(el, (key, value: unknown) => {
+          if (key === "privateNotes" && Array.isArray(value)) {
+            for (const pn of value) {
+              if (pn && typeof pn === "object" && typeof (pn as { partyId?: unknown }).partyId === "string") {
+                const id = (pn as { partyId: string }).partyId.trim();
+                if (id) partyIds.add(id);
+              }
+            }
+          }
+          return value;
+        });
+      }
+      const byParty: Record<string, AudienceWithheld> = {};
+      for (const partyId of [...partyIds].sort()) {
+        byParty[partyId] = withheldFor(slicedState, { readerPartyId: partyId });
+      }
+      sliceWithheld = { outside, ...(Object.keys(byParty).length > 0 ? { byParty } : {}) };
+    }
     for (const id in elements) {
       const el = elements[id];
       if (el) elements[id] = withoutPrivateNote(el);
@@ -352,16 +600,82 @@ export function sliceModel(
     settings: model.settings,
     features: [...features],
     addOns: modelAddOns(model),
+    ...(!whole && hasStairs ? { arrivalReads: { missingSlabs: [...missingArrivalSlabs], stories: implicitTop } } : {}),
     ...(Object.keys(partLibrary).length > 0 ? { partLibrary } : {}),
     ...(calcs.length > 0 ? { calcs: calcs.map((c) => c.id) } : {}),
     ...(Object.keys(elements).length === modelElementCount && connections.length === model.connections.length ? { complete: true } : {}),
     ...(includePrivateNotes ? { includePrivateNotes: true } : {}),
+    ...(sliceWithheld ? { audienceWithheld: sliceWithheld } : {}),
+    ...(options.branch !== undefined ? { branch: options.branch } : {}),
+    ...(options.branches !== undefined ? { branches: [...options.branches] } : {}),
+    ...(options.seedRevision !== undefined ? { seedRevision: options.seedRevision } : {}),
+    ...(options.linkedSources && options.linkedSources.length > 0 ? { linkedSources: options.linkedSources } : {}),
   };
 }
 
 /** The slice as a model the kernel's commands run on. */
 export function sliceAsModel(slice: ModelSlice): ModelState {
   return { modelId: slice.modelId, revision: slice.revision as Revision, elements: slice.elements, connections: slice.connections, settings: slice.settings };
+}
+
+/** One raw element from a linked architectural/IFC model, enriched with its linked model id and label. */
+export interface LinkedModelElement extends LinkedSurfaceElement {
+  readonly linkedModelId: string;
+  readonly linkedModelLabel: string;
+}
+
+/** Compact summary of one linked IFC/architectural reference model available on this slice. */
+export interface LinkedModelSummary {
+  readonly id: string;
+  readonly name: string;
+  readonly format: "ifc" | "linked";
+  readonly source: "host" | "model_reference";
+  readonly revision?: string;
+  readonly elementCount: number;
+  readonly wallCount: number;
+  readonly openingCount: number;
+  readonly spaceCount: number;
+  readonly levelCount: number;
+}
+
+export interface LinkedWallsFilter {
+  readonly levelId?: string;
+  readonly elevationMm?: number;
+  readonly toleranceMm?: number;
+  readonly modelId?: string;
+}
+
+export interface LinkedOpeningsFilter {
+  readonly levelId?: string;
+  readonly elevationMm?: number;
+  readonly toleranceMm?: number;
+  readonly kind?: LinkedOpeningKind;
+  readonly modelId?: string;
+}
+
+export interface LinkedSpacesFilter {
+  readonly levelId?: string;
+  readonly elevationMm?: number;
+  readonly toleranceMm?: number;
+  readonly modelId?: string;
+}
+
+export interface LinkedElementsFilter {
+  readonly ifcClass?: string;
+  readonly kind?: string;
+  readonly levelId?: string;
+  readonly elevationMm?: number;
+  readonly toleranceMm?: number;
+  readonly modelId?: string;
+}
+
+export interface LinkedWallSnapScriptOptions {
+  readonly levelId?: string;
+  readonly elevationMm?: number;
+  readonly toleranceMm?: number;
+  readonly maxDistanceMm?: number;
+  readonly preferRoomSidePoint?: { readonly x: number; readonly y: number };
+  readonly modelId?: string;
 }
 
 /** What a script reads the model through. Beyond its reads: `ScriptReadError`. Elements its own edits made are always readable. */
@@ -372,13 +686,152 @@ export interface SliceReader {
   find(id: string): BimElement | undefined;
   /** Every element of a kind the reads name. */
   ofKind(kind: string): BimElement[];
-  levels(): BimElement[];
+  /** Every live level in the slice, sorted ascending by `elevationMm`. */
+  levels(): Level[];
   /** The selection's elements (`reads.ids: "selection"`). */
   selection(): BimElement[];
   partTypes(pattern?: string): BimElement[];
   /** A part type the host's library supplied for this run (`ModelSlice.partLibrary`), by type id; undefined when it supplied none. */
   libraryPart(typeId: string): PartTypeDefinition | undefined;
+  /** Compact summary of linked IFC/architectural reference models attached to this run or referenced by the model. */
+  linkedModels(): readonly LinkedModelSummary[];
+  /** Wall segments extracted from linked IFC/architectural models attached to this run. */
+  linkedWalls(filter?: LinkedWallsFilter): readonly LinkedWallSegment[];
+  /** Doors, windows, and openings extracted from linked IFC/architectural models attached to this run. */
+  linkedOpenings(filter?: LinkedOpeningsFilter): readonly LinkedOpening[];
+  /** Rooms/spaces extracted from linked IFC/architectural models attached to this run. */
+  linkedSpaces(filter?: LinkedSpacesFilter): readonly LinkedSpace[];
+  /** Raw linked elements filtered by IFC class, kind, level/elevation, or linked model id. */
+  linkedElements(filter?: LinkedElementsFilter): readonly LinkedModelElement[];
+  /** Snap a plan point (mm) to the nearest finish face of a linked wall, returning flush point, outward normal, and rotationDeg (+Y into room). */
+  snapToLinkedWall(point: { readonly x: number; readonly y: number }, opts?: LinkedWallSnapScriptOptions): LinkedWallSnap | null;
   readonly revision: number;
+}
+
+function resolveLinkedElevation(
+  elements: Readonly<Record<string, BimElement>>,
+  levelId: string | undefined,
+  elevationMm: number | undefined,
+): number | undefined {
+  if (elevationMm !== undefined) return elevationMm;
+  if (!levelId) return undefined;
+  const direct = elements[levelId];
+  if (direct?.kind === "level") return direct.elevationMm;
+  const target = levelId.trim().toLowerCase();
+  for (const el of Object.values(elements)) {
+    if (el.kind === "level" && el.name.trim().toLowerCase() === target) {
+      return el.elevationMm;
+    }
+  }
+  return undefined;
+}
+
+function resolveLinkedStoreyUpperMm(
+  elements: Readonly<Record<string, BimElement>>,
+  baseElevationMm: number,
+): number | undefined {
+  let next: number | undefined;
+  for (const el of Object.values(elements)) {
+    if (el.kind === "level" && el.elevationMm > baseElevationMm + 1) {
+      if (next === undefined || el.elevationMm < next) next = el.elevationMm;
+    }
+  }
+  return next;
+}
+
+function summarizeLinkedModels(
+  sources: readonly LinkedSurfaceSource[],
+  elements: Readonly<Record<string, BimElement>>,
+): LinkedModelSummary[] {
+  const levelsByRef = new Map<string, Set<string>>();
+  const modelRefs = new Map<string, { name: string; format: "ifc" | "linked"; revision?: string; elementCount: number; wallCount: number; openingCount: number; spaceCount: number; levelCount: number }>();
+  for (const el of Object.values(elements)) {
+    if (!el) continue;
+    if (el.kind === "level") {
+      if (el.source?.referenceId) {
+        const ref = el.source.referenceId;
+        let set = levelsByRef.get(ref);
+        if (!set) { set = new Set(); levelsByRef.set(ref, set); }
+        set.add(el.source.storeyId || el.id);
+        if (!modelRefs.has(ref)) modelRefs.set(ref, { name: ref, format: "ifc", elementCount: 0, wallCount: 0, openingCount: 0, spaceCount: 0, levelCount: 0 });
+      }
+      if (el.linkedStoreys) {
+        for (const [linkId, storeyName] of Object.entries(el.linkedStoreys)) {
+          let set = levelsByRef.get(linkId);
+          if (!set) { set = new Set(); levelsByRef.set(linkId, set); }
+          set.add(storeyName);
+          if (!modelRefs.has(linkId)) modelRefs.set(linkId, { name: linkId, format: "ifc", elementCount: 0, wallCount: 0, openingCount: 0, spaceCount: 0, levelCount: 0 });
+        }
+      }
+    } else if (el.kind === "view" && el.props?.references) {
+      for (const refId of Object.keys(el.props.references)) {
+        if (!modelRefs.has(refId)) modelRefs.set(refId, { name: refId, format: "ifc", elementCount: 0, wallCount: 0, openingCount: 0, spaceCount: 0, levelCount: 0 });
+      }
+    } else if ((el.kind as string) === "reference_model" || (el.kind as string) === "linked_model") {
+      const rec = el as unknown as Record<string, unknown>;
+      const name = typeof rec.name === "string" && rec.name.trim() ? rec.name.trim() : typeof rec.label === "string" && rec.label.trim() ? rec.label.trim() : el.id;
+      const fmt = typeof rec.format === "string" && rec.format.toLowerCase() === "ifc" ? "ifc" : "linked";
+      const rev = typeof rec.revision === "string" ? rec.revision : typeof rec.revision === "number" ? String(rec.revision) : undefined;
+      modelRefs.set(el.id, {
+        name,
+        format: fmt,
+        ...(rev ? { revision: rev } : {}),
+        elementCount: typeof rec.elementCount === "number" ? rec.elementCount : 0,
+        wallCount: typeof rec.wallCount === "number" ? rec.wallCount : 0,
+        openingCount: typeof rec.openingCount === "number" ? rec.openingCount : 0,
+        spaceCount: typeof rec.spaceCount === "number" ? rec.spaceCount : 0,
+        levelCount: typeof rec.levelCount === "number" ? rec.levelCount : 0,
+      });
+    }
+  }
+  const out: LinkedModelSummary[] = [];
+  const seen = new Set<string>();
+  for (const s of sources) {
+    seen.add(s.modelId);
+    let wallCount = 0;
+    let openingCount = 0;
+    let spaceCount = 0;
+    let storeyCount = 0;
+    let hasIfcClass = false;
+    for (const el of s.elements) {
+      const cls = el.ifcClass.toUpperCase();
+      const kind = el.kind.toLowerCase();
+      if (cls.startsWith("IFC")) hasIfcClass = true;
+      if (kind === "wall" || kind === "curtain_wall" || cls === "IFCWALL" || cls === "IFCWALLSTANDARDCASE" || cls === "IFCCURTAINWALL") wallCount++;
+      else if (kind === "door" || kind === "window" || kind === "opening" || cls === "IFCDOOR" || cls === "IFCWINDOW" || cls === "IFCOPENINGELEMENT") openingCount++;
+      else if (kind === "space" || cls === "IFCSPACE") spaceCount++;
+      else if (kind === "level" || kind === "storey" || cls === "IFCBUILDINGSTOREY") storeyCount++;
+    }
+    const levelCount = Math.max(storeyCount, levelsByRef.get(s.modelId)?.size ?? 0);
+    out.push({
+      id: s.modelId,
+      name: s.label || s.modelId,
+      format: hasIfcClass || s.elements.length === 0 ? "ifc" : "linked",
+      source: "host",
+      ...(s.revision ? { revision: s.revision } : {}),
+      elementCount: s.elements.length,
+      wallCount,
+      openingCount,
+      spaceCount,
+      levelCount,
+    });
+  }
+  for (const [id, info] of modelRefs) {
+    if (seen.has(id)) continue;
+    out.push({
+      id,
+      name: info.name,
+      format: info.format,
+      source: "model_reference",
+      ...(info.revision ? { revision: info.revision } : {}),
+      elementCount: info.elementCount,
+      wallCount: info.wallCount,
+      openingCount: info.openingCount,
+      spaceCount: info.spaceCount,
+      levelCount: Math.max(info.levelCount, levelsByRef.get(id)?.size ?? 0),
+    });
+  }
+  return out;
 }
 
 /**
@@ -388,31 +841,44 @@ export interface SliceReader {
  */
 export function sliceReader(slice: ModelSlice, current: () => ModelState): SliceReader {
   const reads = slice.reads;
-  const all = () => Object.values(current().elements);
+  const all = () => Object.values(current().elements).filter(isLiveElement);
+  const sources = (): readonly LinkedSurfaceSource[] => slice.linkedSources ?? [];
   return {
     revision: slice.revision,
     get(id) {
       const el = current().elements[id];
-      if (el) return el;
+      if (isLiveElement(el)) return el;
       throw new ScriptReadError(`This script read ${id}, which isn't in what it reads. Add "${id}" to reads.ids, or its kind to reads.kinds.`);
     },
     find(id) {
-      return current().elements[id];
+      const el = current().elements[id];
+      return isLiveElement(el) ? el : undefined;
     },
     ofKind(kind) {
-      if (!reads.kinds?.includes(kind) && !(kind === "level" && reads.levels)) throw new ScriptReadError(`This script lists every ${kind}, which its reads don't name. Add "${kind}" to reads.kinds.`);
+      if (!reads.all && !reads.kinds?.includes(kind) && !(kind === "level" && reads.levels)) throw new ScriptReadError(`This script lists every ${kind}, which its reads don't name. Add "${kind}" to reads.kinds.`);
       return all().filter((e) => e.kind === kind);
     },
     levels() {
-      if (!reads.levels) throw new ScriptReadError("This script reads the levels, which its reads don't name. Set reads.levels to true.");
-      return all().filter((e) => e.kind === "level");
+      if (!reads.all && !reads.levels && !reads.kinds?.includes("level")) {
+        throw new ScriptReadError('This script reads the levels, which its reads don\'t name. Set reads.levels to true (or include "level" in reads.kinds).');
+      }
+      return all()
+        .filter((e): e is Level => e.kind === "level")
+        .map((level) => {
+          const rawElevation: unknown = (level as { elevationMm?: unknown }).elevationMm;
+          if (typeof rawElevation !== "number" || !Number.isFinite(rawElevation)) {
+            throw new ScriptReadError(`Level "${level.id}" (${level.name}) has a non-finite elevationMm (${String(rawElevation)}).`);
+          }
+          return Object.is(rawElevation, -0) ? { ...level, elevationMm: 0 } : level;
+        })
+        .sort((a, b) => a.elevationMm - b.elevationMm || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
     },
     selection() {
       if (reads.ids !== "selection") throw new ScriptReadError(`This script reads the selection, which its reads don't name. Set reads.ids to "selection".`);
       const els = current().elements;
       return slice.selection.flatMap((id) => {
         const el = els[id];
-        return el ? [el] : [];
+        return isLiveElement(el) ? [el] : [];
       });
     },
     libraryPart(typeId) {
@@ -421,6 +887,88 @@ export function sliceReader(slice: ModelSlice, current: () => ModelState): Slice
     partTypes(pattern = "*") {
       if (!reads.partTypes?.length) throw new ScriptReadError(`This script reads part types, which its reads don't name. Add a pattern such as "${pattern}" to reads.partTypes.`);
       return all().filter((e) => e.kind === "part_type" && globMatch(pattern, e.id) && (reads.partTypes ?? []).some((p) => globMatch(p, e.id)));
+    },
+    linkedModels() {
+      return summarizeLinkedModels(sources(), current().elements);
+    },
+    linkedWalls(filter = {}) {
+      const elevationMm = resolveLinkedElevation(current().elements, filter.levelId, filter.elevationMm);
+      return extractLinkedWalls(sources(), {
+        ...(elevationMm !== undefined ? { elevationMm } : {}),
+        ...(filter.toleranceMm !== undefined ? { toleranceMm: filter.toleranceMm } : {}),
+        ...(filter.modelId !== undefined ? { modelId: filter.modelId } : {}),
+      });
+    },
+    linkedOpenings(filter = {}) {
+      const elevationMm = resolveLinkedElevation(current().elements, filter.levelId, filter.elevationMm);
+      return extractLinkedOpenings(sources(), {
+        ...(elevationMm !== undefined ? { elevationMm } : {}),
+        ...(filter.toleranceMm !== undefined ? { toleranceMm: filter.toleranceMm } : {}),
+        ...(filter.kind !== undefined ? { kind: filter.kind } : {}),
+        ...(filter.modelId !== undefined ? { modelId: filter.modelId } : {}),
+      });
+    },
+    linkedSpaces(filter = {}) {
+      const elevationMm = resolveLinkedElevation(current().elements, filter.levelId, filter.elevationMm);
+      return extractLinkedSpaces(sources(), {
+        ...(elevationMm !== undefined ? { elevationMm } : {}),
+        ...(filter.toleranceMm !== undefined ? { toleranceMm: filter.toleranceMm } : {}),
+        ...(filter.modelId !== undefined ? { modelId: filter.modelId } : {}),
+      });
+    },
+    linkedElements(filter = {}) {
+      const elements = current().elements;
+      const elevationMm = resolveLinkedElevation(elements, filter.levelId, filter.elevationMm);
+      const storeyUpperMm =
+        filter.elevationMm === undefined && elevationMm !== undefined
+          ? resolveLinkedStoreyUpperMm(elements, elevationMm)
+          : undefined;
+      const clsFilter = filter.ifcClass?.trim().toUpperCase();
+      const kindFilter = filter.kind?.trim().toLowerCase();
+      const out: LinkedModelElement[] = [];
+      for (const source of sources()) {
+        if (filter.modelId !== undefined && source.modelId !== filter.modelId) continue;
+        for (const el of source.elements) {
+          if (clsFilter && el.ifcClass.toUpperCase() !== clsFilter) continue;
+          if (kindFilter && el.kind.toLowerCase() !== kindFilter) continue;
+          if (elevationMm !== undefined) {
+            const z0 = el.box[2];
+            const z1 = el.box[5];
+            const tol = filter.toleranceMm ?? 150;
+            if (filter.elevationMm !== undefined) {
+              if (elevationMm < z0 - tol || elevationMm > z1 + tol) continue;
+            } else {
+              // Level filter matches the storey band [elevationMm, nextLevelElevationMm):
+              // includes walls/doors/floors at floor level as well as elevated windows/ceilings/beams.
+              if (z1 - z0 <= tol) {
+                if (z0 < elevationMm - tol) continue;
+                if (storeyUpperMm !== undefined && z0 >= storeyUpperMm - tol) continue;
+              } else {
+                if (z1 <= elevationMm + 1) continue;
+                if (storeyUpperMm !== undefined && z0 >= storeyUpperMm - tol) continue;
+              }
+            }
+          }
+          out.push({
+            linkedModelId: source.modelId,
+            linkedModelLabel: source.label,
+            ...el,
+          });
+        }
+      }
+      return out;
+    },
+    snapToLinkedWall(point, opts = {}) {
+      const elevationMm = resolveLinkedElevation(current().elements, opts.levelId, opts.elevationMm);
+      const walls = extractLinkedWalls(sources(), {
+        ...(elevationMm !== undefined ? { elevationMm } : {}),
+        ...(opts.toleranceMm !== undefined ? { toleranceMm: opts.toleranceMm } : {}),
+        ...(opts.modelId !== undefined ? { modelId: opts.modelId } : {}),
+      });
+      return snapToLinkedWallFace(point, walls, {
+        ...(opts.maxDistanceMm !== undefined ? { maxDistanceMm: opts.maxDistanceMm } : {}),
+        ...(opts.preferRoomSidePoint !== undefined ? { preferRoomSidePoint: opts.preferRoomSidePoint } : {}),
+      });
     },
   };
 }

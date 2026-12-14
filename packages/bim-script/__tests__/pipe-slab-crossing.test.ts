@@ -1,5 +1,5 @@
 /** @jest-environment node */
-import { DEFAULT_SETTINGS, applyChangeset, planCommit, withUpgradePolicy, type Command, type ModelState, type Revision } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, roundBore, applyChangeset, planCommit, withUpgradePolicy, type Command, type ModelState, type Revision } from "@permitzip/bim-kernel";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { SERVER_FEATURES } from "@permitzip/bim-sync";
 import { building, checks, defineScript, runScript, sliceModel, units, type PipeSlabCrossingSpec } from "../src";
@@ -96,4 +96,16 @@ it("does not translate a missing source or unsupported host offset to clear", as
   if (deck?.kind !== "slab" || deck.placement?.kind !== "area") throw new Error("Missing deck.");
   const nonflat = { ...saved, elements: { ...saved.elements, deck: { ...deck, placement: { ...deck.placement, offsetMm: 80 } } } };
   expect(await report(nonflat, "sloping-s1")).toMatchObject({ status: "unavailable", reason: expect.stringMatching(/offsets/) });
+});
+
+it("checks multiple bores and refuses crossings between openings or at their edges", async () => {
+  const deck = saved.elements.deck;
+  if (deck?.kind !== "slab" || deck.placement?.kind !== "area") throw new Error("Missing deck.");
+  const holes = [roundBore({ x: 2000, y: 1000 }, 400), roundBore({ x: 2000, y: 2000 }, 400)];
+  const model = save(saved, { type: "set_element_placement", elementId: deck.id, placement: { ...deck.placement, outline: hostOutline, holes } });
+  expect(await report(model, "sloping-s1")).toMatchObject({ status: "axis_through_modeled_opening" });
+  expect(await report(model, "solid-s1")).toMatchObject({ status: "axis_through_modeled_opening" });
+  const split = save(saved, { type: "set_element_placement", elementId: deck.id, placement: { ...deck.placement, outline: hostOutline,
+    holes: [roundBore({ x: 1900, y: 2000 }, 120), roundBore({ x: 2100, y: 2000 }, 120)] } });
+  expect(await report(split, "sloping-s1")).toMatchObject({ status: "opening_edge_or_mixed" });
 });

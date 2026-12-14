@@ -1,12 +1,11 @@
+import { withModelPacks, withModelStatePacks } from "../packs/scope";
 import { pushTo } from "../collections";
-import { formatter, type DisplayOverride, type DisplayProfile, type Measure } from "@permitzip/bim-units";
+import { displayUnit, formatter, fromSI, type DisplayOverride, type DisplayProfile, type Measure, type UnitCode } from "@permitzip/bim-units";
 import type { Primitive } from "../drawing/sheet";
 import type { Vec2 } from "../types";
 import type { ScheduleColumnDef, ScheduleDefinitionV2 } from "./definition";
-import { fieldProviderRegistry } from "../fields/providers";
-import { buildRowSet, ScheduleDefinitionError, scheduleProfile, type ScheduleEngineContext, type ScheduleModel } from "./engine/session";
-import { V1_SCHEDULE_PROFILE_ID } from "./engine/v1";
-import type { CellValue, ColumnValues, RowGroup, RowSet, RowSetColumn } from "./engine/types";
+import { openScheduleWithFallback, ScheduleDefinitionError, scheduleProfile, type ScheduleEngineContext, type ScheduleModel } from "./engine/session";
+import { SCHEDULE_VARIES_TEXT, type CellValue, type ColumnValues, type RowGroup, type RowSet, type RowSetColumn } from "./engine/types";
 import { drawFormTable, formTable, type FormTable } from "./forms/layout";
 import { builtinFormTemplate, formScheduleRow } from "./forms/evaluate";
 import type { FormScheduleDefinition } from "./forms/types";
@@ -79,15 +78,77 @@ function cellAt(col: ColumnValues | undefined, i: number): CellValue {
   return col.values[i] ?? null;
 }
 
+/**
+ * Resolves the display override for a schedule column under a display profile.
+ * When a length column explicitly requests a unit matching the profile's feet-inches
+ * base unit (e.g. `unit: "ft"`) or explicit decimal precision, switches to decimal format
+ * so decimal-feet columns print e.g. `"2.00 ft"` / `"12.00 ft"` instead of staying feet-inches.
+ */
+export function columnDisplayOverride(
+  column: RowSetColumn,
+  def: ScheduleColumnDef | undefined,
+  profile: DisplayProfile,
+): DisplayOverride | undefined {
+  const kind = column.quantityKind;
+  if (!kind) return undefined;
+  const base = profile.kinds[kind];
+  const explicitUnit = def?.unit;
+  const unit = explicitUnit ?? (base ? undefined : column.unit);
+  const explicitPrecision = def?.precision ?? column.precision;
+  const wantsDecimalLength =
+    kind === "length" &&
+    ((explicitUnit !== undefined && base?.format === "feet_inches" && explicitUnit === base.unit) ||
+      (explicitPrecision !== undefined && explicitPrecision.kind === "decimals"));
+  const precision =
+    explicitPrecision ??
+    (wantsDecimalLength && base?.precision?.kind === "fraction" ? ({ kind: "decimals", digits: 2 } as const) : undefined);
+  if (!unit && !precision && !wantsDecimalLength) return undefined;
+  return {
+    ...(unit ? { unit } : {}),
+    ...(precision ? { precision } : {}),
+    ...(wantsDecimalLength ? { format: "decimal" as const } : {}),
+  };
+}
+
+/** The resolved display unit for a quantity column under `profile` and column overrides. */
+export function scheduleColumnDisplayUnit(
+  column: RowSetColumn,
+  def: ScheduleColumnDef | undefined,
+  profile: DisplayProfile,
+): UnitCode | undefined {
+  const kind = column.quantityKind;
+  if (!kind) return undefined;
+  return displayUnit(kind, profile, columnDisplayOverride(column, def, profile));
+}
+
+/** Converts a cell's stored SI quantity value into the column's resolved display unit number. */
+export function scheduleColumnDisplayValue(
+  column: RowSetColumn,
+  def: ScheduleColumnDef | undefined,
+  profile: DisplayProfile,
+  value: CellValue,
+): CellValue {
+  if (typeof value !== "number" || !column.quantityKind) return value;
+  const unit = scheduleColumnDisplayUnit(column, def, profile);
+  return unit ? fromSI(value, unit) : value;
+}
+
+/** Formats one cell value using the exact same display profile and override used on paper. */
+export function formatSchedulePaperCell(
+  column: RowSetColumn,
+  def: ScheduleColumnDef | undefined,
+  profile: DisplayProfile,
+  value: CellValue,
+): string {
+  return textOf(column, def, profile)(value);
+}
+
 /** A column's printed text: its own unit and precision when the definition sets them, else the profile's, else the field's unit. */
 function textOf(column: RowSetColumn, def: ScheduleColumnDef | undefined, profile: DisplayProfile): (v: CellValue) => string {
   const kind = column.quantityKind;
   let format: ((si: number) => string) | null = null;
   if (kind) {
-    const unit = def?.unit ?? (profile.kinds[kind] ? undefined : column.unit);
-    const precision = def?.precision ?? column.precision;
-    const override: DisplayOverride | undefined = unit || precision ? { ...(unit ? { unit } : {}), ...(precision ? { precision } : {}) } : undefined;
-    format = formatter(kind, profile, override);
+    format = formatter(kind, profile, columnDisplayOverride(column, def, profile));
   }
   return (v) => {
     if (v === null || v === "") return "";
@@ -118,11 +179,16 @@ function paperColumns(rows: RowSet, def: ScheduleDefinitionV2, profile: DisplayP
     }
     const text = textOf(column, d, profile);
     const values = rows.values.get(column.id);
+    const varying = rows.varying?.get(column.id);
     const kind = column.quantityKind;
     out.push({
       ...base,
       heading: column.heading,
-      item: (i) => text(cellAt(values, i)),
+      item: (i) => {
+        const key = rows.rowKeys[i];
+        if (key !== undefined && varying?.has(key)) return SCHEDULE_VARIES_TEXT;
+        return text(cellAt(values, i));
+      },
       ...(d?.total && kind
         ? {
             total: (totals: ReadonlyMap<string, Measure | null>) => {
@@ -144,8 +210,8 @@ export interface EvaluatedScheduleV2 extends EvaluatedSchedule {
 }
 
 /** Engine rows as printed rows: element rows, nested sub-rows, group headings and footers, the grand total. */
-export function evaluateScheduleV2(rows: RowSet, def: ScheduleDefinitionV2): EvaluatedScheduleV2 {
-  const profile = scheduleProfile(def);
+export function evaluateScheduleV2(rows: RowSet, def: ScheduleDefinitionV2, unitSystem?: "imperial" | "metric"): EvaluatedScheduleV2 {
+  const profile = scheduleProfile(def, unitSystem);
   const all = paperColumns(rows, def, profile);
   // Hide-when-empty looks at element rows only (a total alone doesn't keep a column).
   const columns = all.filter((c) => {
@@ -245,21 +311,40 @@ function problemTable(def: ScheduleDefinitionV2, messages: readonly string[]): S
  * schedule: its bare column names keep their v1 reading.
  */
 function buildPaperRows(model: ScheduleModel, def: ScheduleDefinitionV2, ctx: ScheduleEngineContext): RowSet {
-  try {
-    return buildRowSet(model, def, ctx);
-  } catch (err) {
-    const providerFields = !ctx.registry && def.display.profile !== V1_SCHEDULE_PROFILE_ID && err instanceof ScheduleDefinitionError && err.problems.some((p) => p.code === "unknown_field");
-    if (!providerFields) throw err;
-    return buildRowSet(model, def, { ...ctx, registry: fieldProviderRegistry() });
-  }
+  return openScheduleWithFallback(model, def, ctx).rows();
 }
 
 /** The schedule as it prints, at this model state. */
 export function scheduleV2Paper(model: ScheduleModel, def: ScheduleDefinitionV2, ctx: ScheduleEngineContext = PAPER_CONTEXT, opts?: SchedulePaperOptions): ScheduleV2Paper {
+  // Sizing and direct paper reads also run outside a sheet scene. A model
+  // slice without an identity keeps the caller's active providers.
+  const render = () => scheduleV2PaperInScope(model, def, ctx, opts);
+  const { modelId, settings, connections, elements } = model;
+  if (!modelId) return render();
+  return settings && connections
+    ? withModelStatePacks({ modelId, settings, connections, elements }, render)
+    : withModelPacks(modelId, render);
+}
+
+function scheduleV2PaperInScope(model: ScheduleModel, def: ScheduleDefinitionV2, ctx: ScheduleEngineContext, opts?: SchedulePaperOptions): ScheduleV2Paper {
   if (def.presentation.kind === "form") {
     const form = scheduleV2Form(def);
     if (!form) return { kind: "list", table: problemTable(def, [`There is no form template called "${def.presentation.template}".`]) };
-    return { kind: "form", table: formTable(model, form, opts) };
+    const extraNotes = def.footerNotes?.map((n) => n.trim()).filter((n) => n.length > 0) ?? [];
+    const formWithNotes =
+      extraNotes.length > 0
+        ? {
+            ...form,
+            template: {
+              ...form.template,
+              notes: [
+                ...form.template.notes,
+                ...extraNotes.map((text, i) => ({ mark: String(form.template.notes.length + i + 1), text })),
+              ],
+            },
+          }
+        : form;
+    return { kind: "form", table: formTable(model, formWithNotes, opts) };
   }
   let rows: RowSet;
   try {
@@ -271,7 +356,7 @@ export function scheduleV2Paper(model: ScheduleModel, def: ScheduleDefinitionV2,
     }
     throw err;
   }
-  const evaluated = evaluateScheduleV2(rows, def);
+  const evaluated = evaluateScheduleV2(rows, def, model.settings?.unitSystem);
   return {
     kind: "list",
     table: layoutScheduleTable(evaluated, {
@@ -279,6 +364,7 @@ export function scheduleV2Paper(model: ScheduleModel, def: ScheduleDefinitionV2,
       emptyText: def.display.emptyText,
       widthsMm: evaluated.widthsMm,
       ...(def.display.graphics ? { graphics: def.display.graphics } : {}),
+      ...(def.footerNotes && def.footerNotes.length > 0 ? { footerNotes: def.footerNotes } : {}),
       ...(opts?.resolveDocumentUrl ? { resolveDocumentUrl: opts.resolveDocumentUrl } : {}),
     }),
     columnIds: evaluated.columnIds,

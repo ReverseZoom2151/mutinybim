@@ -207,6 +207,16 @@
       "note": "A known gap until #435 (merged as 1aaf6e0a): before it, only D1117-A reached the envelope, because the bay's collinear drawn wall came out as one face. Issue: https://github.com/permitzip/mutinybim/issues/433."
     },
     {
+      "id": "bay.door-host-placement",
+      "tier": "fast",
+      "title": "Each scheduled bay door is on the exact native host at its saved opening position",
+      "basis": "ran",
+      "answers": [
+        "bay.doors"
+      ],
+      "note": "The positions and wall IDs are from the pinned public native model. Door dimensions come from the cited schedule. This is not an independent survey, and applies to these five unsplit, floor-starting fixture doors only."
+    },
+    {
       "id": "bay.net-wall-area",
       "tier": "fast",
       "title": "Bay exterior wall net area = gross area less the five scheduled door areas",
@@ -251,7 +261,7 @@
       "title": "Rebuild Station 9 from its public chain steps, run each step twice, compare with the public export",
       "basis": "ran",
       "status": "runnable",
-      "note": "28 of the 30 steps are public (2 left out: security, Division 08 rulings; neither leaves a trace in the export). Ran on the Mac at 43d4e911, 3 Dec: 6,417 elements, kind for kind the export; second pass 0 edits; against the export 6,139 identical, 278 differ only in reference form (sheet-cell fragments), 0 in other fields, 0 unexplained; about 25 s.",
+      "note": "28 of the 30 steps are public (2 left out: security, Division 08 rulings; neither leaves a trace in the export). Ran on the Mac at e2fb6211 with the d01 fix, 6 Dec: 6,413 elements; second pass 0 edits; against the export 6,112 identical, 278 differ only in reference form (sheet-cell fragments), 29 are listed engine changes (#505 branch fit 27, #537 question askers 2), 0 unexplained; about 25 s. On 43d4e911 (3 Dec) it matched the export exactly: 6,417 elements.",
       "path": "heavy/chain/"
     },
     {

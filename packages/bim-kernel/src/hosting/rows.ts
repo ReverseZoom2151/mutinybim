@@ -1,3 +1,4 @@
+import { roundBore } from "../placement/area-holes";
 import { DEFAULT_UNIT_SYSTEM, lengthText, type UnitSystem } from "../display-units";
 import { elementTypeValue } from "../elements/types";
 import { lineJoinRow } from "../joins/contract";
@@ -14,6 +15,7 @@ type Elements = Readonly<Record<string, BimElement>>;
 
 /** Sill height above the host's base, mm (instance, else its type). Absent: 0 for a door, 900 for a window or anything else. */
 export const OPENING_SILL_KEY = "opening.sill_mm";
+export const OPENING_SHAPE_KEY = "opening.shape";
 const DEFAULT_SILL_MM = 900;
 
 /** The line a host is drawn on, from its join row: any line-placed kind with joins can host an opening. */
@@ -21,10 +23,15 @@ export function hostLineOf(host: BimElement, elements: Elements): { readonly sta
   return lineJoinRow(host.kind)?.line(host, elements) ?? null;
 }
 
-function sillOf(el: BimElement & { readonly openingType: string }, elements: Elements): number {
-  const v = elementTypeValue(elements, el, OPENING_SILL_KEY);
+/** Effective sill height above the host's base in mm (instance, else its type, else 0 for doors / 900 for windows and other openings). */
+export function openingSillMm(el: { readonly kind: string; readonly openingType: string; readonly typeId?: string; readonly values?: Readonly<Record<string, unknown>> }, elements: Elements): number {
+  const v = elementTypeValue(elements, el as BimElement, OPENING_SILL_KEY);
   if (typeof v === "number" && Number.isFinite(v) && v >= 0) return v;
   return el.openingType === "door" ? 0 : DEFAULT_SILL_MM;
+}
+
+function sillOf(el: BimElement & { readonly openingType: string }, elements: Elements): number {
+  return openingSillMm(el, elements);
 }
 
 /**
@@ -54,6 +61,10 @@ export const OPENING_VOID_ROW: HostVoidRow = {
     const a = el.offset - w / 2;
     const b = el.offset + w / 2;
     const sill = sillOf(el, elements);
+    if (el.openingType === "opening" && elementTypeValue(elements, el, OPENING_SHAPE_KEY) === "round") {
+      const profile = roundBore({ x: el.offset, y: sill + h / 2 }, Math.min(w, h));
+      return { elementId: el.id, hostId: host.id, profile, role: "open" };
+    }
     const profile = [
       { x: a, y: sill },
       { x: b, y: sill },

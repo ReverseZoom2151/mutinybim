@@ -90,9 +90,16 @@ const got = {
 
 // Every element the steps built must match the public export, and every exported element must be built. An element
 // is identical; or differs only in the form of an internal reference (see refForm); or differs only in fields that
-// steps left out of the public chain write (expected.leftOutWrites); anything else is unexplained.
-const tally = { identical: 0, refFormOnly: 0, leftOutOnly: 0, notBuilt: 0, unexplained: 0 };
+// steps left out of the public chain write (expected.leftOutWrites); or is listed under an engine change that landed
+// after the export (expected.engineChanges, by element id and pull request); anything else is unexplained.
+const tally = { identical: 0, refFormOnly: 0, leftOutOnly: 0, engineChange: 0, notBuilt: 0, unexplained: 0 };
 const unexplained: string[] = [];
+// Each listed element names the fields that may differ, or "not built" (the export has it, the engine no longer makes
+// it) or "added" (the engine makes it, the export doesn't). A listed element that no longer differs is unexplained too.
+const listed = new Map<string, { pr: number; allow: string[] | "not built" | "added" }>();
+for (const c of expected.engineChanges?.byPullRequest ?? [])
+  for (const [id, allow] of Object.entries(c.elements as Record<string, string[] | "not built" | "added">)) listed.set(id, { pr: c.pr, allow });
+const seen = new Set<string>();
 try {
   const { gunzipSync } = await import("node:zlib");
   const pub = JSON.parse(gunzipSync(readFileSync(join(HERE, "..", "..", "model", "station9-c44-public.json.gz"))).toString("utf8"));
@@ -122,23 +129,39 @@ try {
   };
   for (const [id, el] of Object.entries(model.elements) as [string, any][]) {
     const ex = pub.elements[id];
-    if (!ex) { tally.unexplained++; unexplained.push(`${id}: not in the export`); continue; }
+    if (!ex) {
+      if (listed.has(id)) seen.add(id);
+      if (listed.get(id)?.allow === "added") tally.engineChange++;
+      else { tally.unexplained++; unexplained.push(`${id}: not in the export`); }
+      continue;
+    }
     if (!differing(el, ex, false).length) { tally.identical++; continue; }
     const left = differing(el, ex, true);
     if (!left.length) { tally.refFormOnly++; continue; }
     const bad = left.filter((f) => !allowed[el.kind]?.[f]);
-    if (bad.length) { tally.unexplained++; unexplained.push(`${id} (${el.kind}): ${bad.join(", ")}`); }
-    else tally.leftOutOnly++;
+    if (!bad.length) { tally.leftOutOnly++; continue; }
+    if (listed.has(id)) seen.add(id);
+    const allow = listed.get(id)?.allow;
+    const still = Array.isArray(allow) ? bad.filter((f) => !allow.includes(f)) : bad;
+    if (Array.isArray(allow) && !still.length) { tally.engineChange++; continue; }
+    tally.unexplained++;
+    unexplained.push(`${id} (${el.kind}): ${still.join(", ")}`);
   }
-  for (const id of Object.keys(pub.elements)) if (!model.elements[id]) { tally.notBuilt++; unexplained.push(`${id}: in the export, not built`); }
+  for (const id of Object.keys(pub.elements)) {
+    if (model.elements[id]) continue;
+    if (listed.has(id)) seen.add(id);
+    if (listed.get(id)?.allow === "not built") tally.engineChange++;
+    else { tally.notBuilt++; unexplained.push(`${id}: in the export, not built`); }
+  }
+  for (const [id, { pr }] of listed) if (!seen.has(id)) { tally.unexplained++; unexplained.push(`${id}: listed under #${pr}, but builds as the export does`); }
 } catch (e) {
   console.error(`SETUP ERROR: cannot read the public export: ${(e as Error).message}`);
   process.exit(3);
 }
-const exportDetail = `${tally.identical} identical, ${tally.refFormOnly} reference form only, ${tally.leftOutOnly} left-out steps' fields only, ${tally.notBuilt} not built, ${tally.unexplained} unexplained`;
+const exportDetail = `${tally.identical} identical, ${tally.refFormOnly} reference form only, ${tally.leftOutOnly} left-out steps' fields only, ${tally.engineChange} listed engine changes, ${tally.notBuilt} not built, ${tally.unexplained} unexplained`;
 
 const want = given.length ? null : expected;
-const same3 = (got: typeof tally, w: any) => !w || (["identical", "refFormOnly", "leftOutOnly", "notBuilt"] as const).every((k) => got[k] === w[k]);
+const same3 = (got: typeof tally, w: any) => !w || (["identical", "refFormOnly", "leftOutOnly", "engineChange", "notBuilt"] as const).every((k) => got[k] === (w[k] ?? 0));
 const rows: [string, boolean, string][] = want
   ? [
       ["elements", got.elements === want.elements, `${got.elements} (expected ${want.elements})`],

@@ -1,4 +1,5 @@
-import { elementsOfKind, hostVoidsOf, isBuildingStoryLevel, type BimElement, type ElementKindItem, type FacePair, type KindSolidShape, type PlanGraphic, type SectionGraphic, type SurfaceFaceRow, type Vec2 } from "@permitzip/bim-kernel";
+import { elementsOfKind, hostVoidsOf, nextStoryLevel, type BimElement, type ElementKindItem, type FacePair, type KindSolidShape, type PlanGraphic, type SectionGraphic, type SurfaceFaceRow, type Vec2 } from "@permitzip/bim-kernel";
+import { creationOnlyValueRefusal } from "./creation-only";
 import { RAILING_KIND_ROW } from "./railing";
 
 /**
@@ -59,6 +60,8 @@ export interface StairRecord {
   readonly levelId: string;
   /** The level it rises to. Absent: the next level up. */
   readonly topLevelId?: string;
+  /** Intended walking surface at the last flight's exit. Independent of rise and run. */
+  readonly arrivalSlabId?: string;
   /** Foot of the run and the top nosing line's centre, in plan (for L/U stairs: foot and direction of Flight 1). */
   readonly start: Vec2;
   readonly end: Vec2;
@@ -135,6 +138,7 @@ export function asStair(el: BimElement): StairRecord | null {
   const r: Record<string, unknown> = { ...el };
   if (r.kind !== STAIR_KIND || typeof r.levelId !== "string" || !isVec(r.start) || !isVec(r.end) || num(r.widthMm) === null) return null;
   const vals = typeof r.values === "object" && r.values !== null ? (r.values as Record<string, unknown>) : undefined;
+  const arrivalSlabId = vals?.["architecture.arrival_slab"];
   const risers = num(vals?.["architecture.risers"]) ?? num(r.risers);
   const flight1Risers = num(vals?.["architecture.flight1_risers"]) ?? num(r.flight1Risers);
   const rawForm = typeof vals?.["architecture.stair_form"] === "string" ? String(vals["architecture.stair_form"]).toLowerCase() : typeof r.form === "string" ? r.form.toLowerCase() : undefined;
@@ -151,6 +155,7 @@ export function asStair(el: BimElement): StairRecord | null {
     end: r.end,
     widthMm: num(r.widthMm) ?? 0,
     ...(typeof r.topLevelId === "string" ? { topLevelId: r.topLevelId } : {}),
+    ...(typeof arrivalSlabId === "string" ? { arrivalSlabId } : {}),
     ...(risers !== null && risers >= 2 ? { risers: Math.round(risers) } : {}),
     ...(flight1Risers !== null && flight1Risers >= 2 ? { flight1Risers: Math.round(flight1Risers) } : {}),
     ...(form ? { form } : {}),
@@ -169,14 +174,7 @@ function elevationOf(elements: Elements, levelId: string): number | null {
 function levelAbove(elements: Elements, levelId: string): string | null {
   const z = elevationOf(elements, levelId);
   if (z === null) return null;
-  let bestStory: { id: string; z: number } | null = null;
-  let bestAny: { id: string; z: number } | null = null;
-  for (const l of elementsOfKind(elements, "level")) {
-    if (l.elevationMm <= z) continue;
-    if (!bestAny || l.elevationMm < bestAny.z) bestAny = { id: l.id, z: l.elevationMm };
-    if (isBuildingStoryLevel(l) && (!bestStory || l.elevationMm < bestStory.z)) bestStory = { id: l.id, z: l.elevationMm };
-  }
-  return (bestStory ?? bestAny)?.id ?? null;
+  return nextStoryLevel(elementsOfKind(elements, "level"), z)?.id ?? null;
 }
 
 /** How a stair climbs: from its level to the one above. Null when it has nowhere to rise to. */
@@ -423,6 +421,7 @@ export const ROOF_KIND_ROW: ElementKindItem = {
   nature: "physical",
   newForOlderPeers: true,
   shape: { fields: [{ name: "levelId", form: "id" }, { name: "outline", form: "points" }, { name: "thicknessMm", form: "number" }, { name: "baseOffsetMm", form: "number", optional: true }, { name: "form", form: "string", optional: true }, { name: "slope", form: "architecture.slope", optional: true }], points: (el) => asRoof(el)?.outline ?? [] },
+  validateValues: (el, incoming) => creationOnlyValueRefusal(el, incoming, "roof"),
   anchor: (el) => {
     const r = asRoof(el);
     return r ? centroid(r.outline) : null;
@@ -612,9 +611,12 @@ function hipPlanes(r: RoofRecord): {
   const tl: Vec2 = { x: b.x0, y: b.y1 };
   const faces: { poly: Vec2[]; low: Vec2; rise: Vec2 }[] = [];
   const ridges: [Vec2, Vec2][] = [];
+  // On a square plan the ridge is one point. Its two ends are measured in from opposite sides, so rounding can leave
+  // them a hair apart or swapped, which opens a gap or a crossing where the four faces meet. Both ends are that point.
+  const pointRidge = Math.abs(w - h) <= 1e-6;
   if (w >= h) {
     const rL: Vec2 = { x: b.x0 + inset, y: (b.y0 + b.y1) / 2 };
-    const rR: Vec2 = { x: b.x1 - inset, y: (b.y0 + b.y1) / 2 };
+    const rR: Vec2 = pointRidge ? rL : { x: b.x1 - inset, y: (b.y0 + b.y1) / 2 };
     faces.push(
       { poly: [bl, br, rR, rL], low: bl, rise: { x: 0, y: rise } },
       { poly: [tr, tl, rL, rR], low: tr, rise: { x: 0, y: -rise } },
@@ -624,7 +626,7 @@ function hipPlanes(r: RoofRecord): {
     ridges.push([rL, rR], [bl, rL], [tl, rL], [br, rR], [tr, rR]);
   } else {
     const rB: Vec2 = { x: (b.x0 + b.x1) / 2, y: b.y0 + inset };
-    const rT: Vec2 = { x: (b.x0 + b.x1) / 2, y: b.y1 - inset };
+    const rT: Vec2 = pointRidge ? rB : { x: (b.x0 + b.x1) / 2, y: b.y1 - inset };
     faces.push(
       { poly: [tl, bl, rB, rT], low: bl, rise: { x: rise, y: 0 } },
       { poly: [br, tr, rT, rB], low: br, rise: { x: -rise, y: 0 } },
@@ -654,30 +656,64 @@ export function roofPlane(r: RoofRecord): { readonly low: Vec2; readonly rise: V
   return { low, rise: { x: u.x * r.slope.rise, y: u.y * r.slope.rise } };
 }
 
+interface RoofFaceGeometry {
+  readonly facets: readonly (readonly Vec2[])[];
+  undersideAt(baseMm: number, p: Vec2): number;
+}
+
+function roofFaceGeometry(r: RoofRecord): RoofFaceGeometry {
+  const form = roofFormOf(r);
+  const gable = form === "gable" ? gableSpec(r) : null;
+  if (gable) return {
+    facets: [gable.negHalf.poly, gable.posHalf.poly],
+    undersideAt(baseMm, p) {
+      const s = p.x * gable.u.x + p.y * gable.u.y;
+      const half = s <= gable.sMid ? gable.negHalf : gable.posHalf;
+      return baseMm + half.rise.x * (p.x - half.low.x) + half.rise.y * (p.y - half.low.y);
+    },
+  };
+  const hip = form === "hip" ? hipPlanes(r) : null;
+  if (hip) return {
+    facets: hip.faces.map((face) => face.poly),
+    undersideAt: (baseMm, p) => baseMm + hip.heightAt(p),
+  };
+  const plane = roofPlane(r);
+  return {
+    facets: [r.outline],
+    undersideAt: (baseMm, p) => baseMm + (plane ? plane.rise.x * (p.x - plane.low.x) + plane.rise.y * (p.y - plane.low.y) : 0),
+  };
+}
+
+function roofFacePair(roof: RoofRecord, geometry: RoofFaceGeometry, levelMm: number, p: Vec2): FacePair {
+  const underside = geometry.undersideAt(levelMm + roof.baseOffsetMm, p);
+  return { underside, top: underside + roof.thicknessMm };
+}
+
 /** A roof's underside and top at a plan point, mm above project zero (supports flat, shed, gable, and hip). */
 export function roofFaceAt(r: RoofRecord, elements: Elements, p: Vec2): FacePair | null {
   const level = elevationOf(elements, r.levelId);
-  if (level === null) return null;
-  const form = roofFormOf(r);
-  if (form === "gable" && r.slope) {
-    const g = gableSpec(r);
-    if (g) {
-      const s = p.x * g.u.x + p.y * g.u.y;
-      const half = s <= g.sMid ? g.negHalf : g.posHalf;
-      const underside = level + r.baseOffsetMm + half.rise.x * (p.x - half.low.x) + half.rise.y * (p.y - half.low.y);
-      return { underside, top: underside + r.thicknessMm };
-    }
-  }
-  if (form === "hip" && r.slope) {
-    const hp = hipPlanes(r);
-    if (hp) {
-      const underside = level + r.baseOffsetMm + hp.heightAt(p);
-      return { underside, top: underside + r.thicknessMm };
-    }
-  }
-  const plane = roofPlane(r);
-  const underside = level + r.baseOffsetMm + (plane ? plane.rise.x * (p.x - plane.low.x) + plane.rise.y * (p.y - plane.low.y) : 0);
-  return { underside, top: underside + r.thicknessMm };
+  return level === null ? null : roofFacePair(r, roofFaceGeometry(r), level, p);
+}
+
+interface StoredRoofSurface {
+  readonly roof: RoofRecord;
+  readonly geometry: RoofFaceGeometry;
+}
+
+// Revisions reuse untouched immutable records. Levels remain a separate lookup in the caller's elements.
+const storedRoofSurfaces = new WeakMap<BimElement, StoredRoofSurface | null>();
+
+function storedRoofSurface(el: BimElement): StoredRoofSurface | null {
+  const cached = storedRoofSurfaces.get(el);
+  if (cached !== undefined) return cached;
+  const roof = asRoof(el);
+  let geometry: RoofFaceGeometry | undefined;
+  const surface: StoredRoofSurface | null = roof && {
+    roof,
+    get geometry() { return geometry ??= roofFaceGeometry(roof); },
+  };
+  storedRoofSurfaces.set(el, surface);
+  return surface;
 }
 
 /** Roofs offer their faces (`kernel.surface_face`): a wall runs to a roof's underside, sloped or flat; a parapet stands on its top. */
@@ -686,14 +722,28 @@ export const ROOF_SURFACE_FACE_ROW: SurfaceFaceRow = {
   label: "Roof",
   role: "roof",
   footprint: (el) => {
-    const r = asRoof(el);
+    const r = storedRoofSurface(el)?.roof;
     return r && r.outline.length >= 3 ? r.outline : null;
   },
+  planarFacets(el) {
+    const surface = storedRoofSurface(el);
+    return surface && surface.roof.outline.length >= 3 ? surface.geometry.facets : null;
+  },
   faceAt(el, elements, p) {
-    const r = asRoof(el);
-    return r ? roofFaceAt(r, elements, p) : null;
+    const surface = storedRoofSurface(el);
+    if (!surface) return null;
+    const { roof } = surface;
+    const level = elevationOf(elements, roof.levelId);
+    return level === null ? null : roofFacePair(roof, surface.geometry, level, p);
   },
 };
+
+/** Only check a new assignment. An existing reference survives deletion for Coordination to diagnose. */
+function arrivalSlabProblem(target: unknown, elements: Elements): string | null {
+  if (target === undefined || target === null) return null;
+  if (typeof target !== "string" || elements[target]?.kind !== "slab") return "architecture.arrival_slab must name an existing floor slab";
+  return null;
+}
 
 export const STAIR_KIND_ROW: ElementKindItem = {
   kind: STAIR_KIND,
@@ -725,11 +775,15 @@ export const STAIR_KIND_ROW: ElementKindItem = {
     points: (el) => { const s = asStair(el); return s ? [s.start, s.end] : []; },
   },
   validateValues(el, incoming, elements) {
+    const creationOnly = creationOnlyValueRefusal(el, incoming, "stair");
+    if (creationOnly) return creationOnly;
     for (const k of Object.keys(incoming)) {
       if (k === "risers") return 'Use "architecture.risers" (not bare "risers") on a stair so geometry updates';
       if (STAIR_FLIGHT1_SHADOW_KEYS.has(k)) return `Use "architecture.flight1_risers" (not "${k}") on a stair to set Flight 1's riser count`;
       if (STAIR_WIDTH_SHADOW_KEYS.has(k)) return `${k} is a geometry field on a stair, not a stored value — set_element_values will not resize it; recreate the stair with the new width`;
     }
+    const problem = arrivalSlabProblem(incoming["architecture.arrival_slab"], elements);
+    if (problem) return problem;
     const inRisers = incoming["architecture.risers"];
     if (inRisers !== undefined && inRisers !== null && (typeof inRisers !== "number" || !Number.isFinite(inRisers) || !Number.isInteger(inRisers) || inRisers < 2)) {
       return "architecture.risers must be a whole number of at least 2";
@@ -764,6 +818,8 @@ export const STAIR_KIND_ROW: ElementKindItem = {
     placements: ["line"],
     make(input, elements) {
       if (input.placement.kind !== "line") return { refused: "A stair is drawn as a run: click its foot, then its top" };
+      const problem = arrivalSlabProblem(input.values?.["architecture.arrival_slab"], elements);
+      if (problem) return { refused: problem };
       const top = typeof input.values?.["architecture.top_level"] === "string" ? String(input.values["architecture.top_level"]) : undefined;
       const rawRisersVal = input.values?.["architecture.risers"];
       const risers = num(rawRisersVal);

@@ -1,4 +1,17 @@
+import { projectIntake } from "./kit-project-intake";
+import { projectTemplates } from "./kit-project-template";
 import {
+  reviewTitleBlockFields,
+  reviewedDraftTitleFields,
+  type ReviewedTitleProfile,
+  type TitleFieldObservation,
+  assessAudienceIssue,
+  type AudienceEvidence,
+  type AudienceRule,
+  type IssueAudience,
+  assessExternalPlot,
+  type ExternalPlotEvidence,
+  type ExternalPlotExpectation,
   DETAIL_LINE_STYLES,
   HATCH_PATTERNS,
   KEYNOTE_FIELD,
@@ -20,6 +33,8 @@ import {
   coordinationImpactsFor,
   coordinationRecordsForSheet,
   checkUnderlayAlignment,
+  compareUnderlayLinework,
+  reviewUnderlayOpeningImpacts,
   createTagStyleFromPreset,
   defaultCamera,
   detailComponents,
@@ -28,7 +43,9 @@ import {
   elementCoordinationTrace,
   elementsAabb,
   elementsLinkedToDetail,
+  elementsOfKind,
   enlargedPlanCommands,
+  formatSchedulePaperCell,
   formScheduleKinds,
   formScheduleKindLabel,
   generatedBoundScheduleName,
@@ -40,6 +57,7 @@ import {
   issuedSheetDeliverableReceipt,
   isCalibrated,
   fieldProviderRegistry,
+  SCHEDULE_CATEGORIES,
   layoutOneLine,
   modelAabb,
   normalizeBox,
@@ -51,8 +69,13 @@ import {
   planAutoTopDescription,
   planReachRange,
   polygonBounds,
+  projectIssueVariant,
   resolveUnderlayFrame,
   resolveViewProps,
+  type HideDrafting,
+  reviewAudienceDates,
+  scheduleColumnDisplayUnit,
+  scheduleColumnDisplayValue,
   sheetLayoutCommand,
   sheetViewports,
   sheetsShowingElements,
@@ -68,6 +91,8 @@ import {
   viewCropBox3d,
   workingAngleOf,
   type Aabb3,
+  type AudienceCalendarInput,
+  type AudienceCalendarReview,
   type AutoTagCategory,
   type CadUnit,
   type Command,
@@ -84,6 +109,8 @@ import {
   type LinkedDetailRef,
   type DiagramHints,
   type KeynoteBadgeShape,
+  type IssueVariantPlan,
+  type IssueVariantSelection,
   type LookFrom,
   type ModelState,
   type OneLineSpec,
@@ -97,8 +124,8 @@ import {
   type ScheduleDefinition,
   type ScheduleDefinitionV2,
   type ScheduleFilter,
-  type ScheduleGroup,
   type ScheduleSort,
+  type Sheet,
   type SheetTableBorder,
   type SheetTableDivider,
   type SheetTableGraphics,
@@ -108,6 +135,8 @@ import {
   type TagStylePreset,
   type UnderlayAlignmentOptions,
   type UnderlayAlignmentReport,
+  type UnderlayLineworkComparison,
+  type UnderlayOpeningImpactReport,
   type UnderlayColorMode,
   type UnderlayDisplayMode,
   type UnderlayPlacement,
@@ -129,18 +158,27 @@ import {
   type UnifiedStorybookOptions,
   type UnifiedStorybookResult,
   type Validity,
+  audienceWithheld as withheldFor,
+  findImpactedSheets as impactedSheetsForDiff,
+  type AudienceWithheld,
+  type ImpactedSheet,
+  type TextReplaceOp,
 } from "@permitzip/bim-kernel";
+export type { IssueVariantPlan, IssueVariantSelection, IssueVariantSheetSelection, IssueVariantViewSelection } from "@permitzip/bim-kernel";
 import { decisionTemplateFromDetermination, type DecisionTemplateItem } from "@permitzip/bim-library";
 export type { DeliverableArtifact, DeliverableEvidence, DeliverableKind, DeliverableMatrix, DeliverableReceipt, DeliverableRequirement,
   DeliverableReview, DeliverableRow, DeliverableScope, DeliverableStatus, DeliverableTarget, DeliverableTemplate, IssuedDeliverableSheetManifest } from "@permitzip/bim-kernel";
 import {
   mapConstructionActivities as reviewStageLinks,
-  openSchedule,
+  normalizeScheduleDefinitionV2,
+  openScheduleWithFallback,
   pinApprovedSchedule as pinPlannedBaseline,
   previewScheduleRebase as reviewPlannedRebase,
   readStyledGanttCells,
   readStyledGanttLayout,
   reviewStyledGantt as reviewWorkbookGantt,
+  SCHEDULE_VARIES_TEXT,
+  scheduleProfile,
   scheduleV1ToV2,
   ScheduleDefinitionError,
   type ActivityStageMap,
@@ -151,6 +189,10 @@ import {
   type StyledGanttReview,
 } from "@permitzip/bim-kernel/schedules";
 import { measureIn, type Measure } from "@permitzip/bim-units";
+import { technicalRoomFitSchedule, type TechnicalRoomFitSpec } from "@permitzip/bim-kernel";
+import { sheetProof as kernelSheetProof, type SheetProofFinding, type SheetProofResult } from "@permitzip/bim-kernel";
+export type { SheetProofFinding, SheetProofKind, SheetProofResult, SheetProofView } from "@permitzip/bim-kernel";
+export type { TechnicalRoomFitSpec } from "@permitzip/bim-kernel";
 import { ScriptRunError, type ScriptContext } from "./context";
 import type { ScriptExportRequest, ScriptRenderRequest } from "./output";
 import {
@@ -159,7 +201,11 @@ import {
   type FormatStandardNoteOptions,
 } from "./standard-notes";
 import { drafting, type DetailViewSpec } from "./kit-drafting";
-import { onWorking, onWorkingWithTouched, sliceOf } from "./working";
+import { onCompleteWorking, onUneditedInput, onWorking, onWorkingWithTouched, sliceOf } from "./working";
+import { clarificationEvidenceReview, type ClarificationEvidenceReview, type ClarificationEvidenceReviewSpec } from "./clarification-evidence";
+import { openingReviewSchedule, planOpeningReview, type OpeningReviewSchedule, type OpeningReviewSpec } from "./opening-review";
+import { sliceAsModel } from "./slice";
+import { underlayControlReview, type UnderlayControlReview, type UnderlayControlReviewSpec } from "./underlay-controls";
 
 /**
  * `documents`: sheets, views and schedules, each one of the
@@ -177,6 +223,8 @@ type TagSpecOf = NonNullable<AddDrawingItem["tag"]>;
 type DimOf = NonNullable<AddDrawingItem["dim"]>;
 
 export type {
+  AudienceCalendarInput,
+  AudienceCalendarReview,
   KeynoteBadgeShape,
   SheetTableBorder,
   SheetTableDivider,
@@ -194,8 +242,12 @@ export interface ScheduleSpec {
   readonly columns: readonly string[];
   /** The title printed above it; absent: the name. */
   readonly title?: string;
+  /** False: combine matching rows into grouped rows with a count column (default true). */
+  readonly itemize?: boolean;
   /** Optional shared sheet table graphics overrides (border, dividers, headerFill, zebraStripe, titleAlign, textSizeMm, maxWidthMm, cellPaddingMm). */
   readonly graphics?: SheetTableGraphics;
+  /** Optional footer notes printed below the schedule table / grand totals. */
+  readonly footerNotes?: readonly string[];
   readonly id?: string;
 }
 
@@ -219,27 +271,59 @@ export interface ClassScheduleSpec {
   readonly groups?: readonly (string | { readonly path: string; readonly header?: boolean; readonly footer?: boolean; readonly totals?: boolean })[];
   /** A grand total row, and a total on every column whose field adds up (area, occupants, airflow). */
   readonly totals?: boolean;
+  /** False: combine matching/grouped rows into one row with a count column (default true). */
+  readonly itemize?: boolean;
   /** Include subclasses of each class (default yes). */
   readonly includeSubclasses?: boolean;
   /** Optional shared sheet table graphics overrides (border, dividers, headerFill, zebraStripe, titleAlign, textSizeMm, maxWidthMm, cellPaddingMm). */
   readonly graphics?: SheetTableGraphics;
+  /** Optional footer notes printed below the schedule table / grand totals. */
+  readonly footerNotes?: readonly string[];
   readonly id?: string;
 }
 
-/** One schedule row as numbers and words: quantities in SI (m², L/s, W…), the unit named per column. */
+/** One schedule row as numbers and words: `cells` carries SI quantities by default (or display-unit numbers when `units: "display"`), and `display` carries formatted strings in the schedule's display units. */
 export interface ScheduleRow {
   readonly key: string;
   /** The element the row is (the first one, for a combined row). */
   readonly element: string;
+  /** Every element combined into a grouped (`itemize: false`) row. Absent on itemized rows. */
+  readonly elements?: readonly string[];
   readonly cells: Readonly<Record<string, number | string | boolean | null>>;
+  /** Every cell formatted using the schedule's display profile and column unit/precision overrides (e.g. `"2.00 ft"`, `"12'-0\""`). */
+  readonly display: Readonly<Record<string, string>>;
+}
+
+export interface ScheduleCellEditSpec {
+  /** Row key from `documents.scheduleRows(ctx, schedule).rows[i].key`. */
+  readonly row: string;
+  /** Column id or heading from `documents.scheduleRows(ctx, schedule).columns`. */
+  readonly column: string;
+  /** New value: SI number or `Measure` (e.g. `units.in(10)`) for quantities, string/boolean, or `null` to clear. */
+  readonly value: number | string | boolean | Measure | null;
+}
+
+export interface ScheduleCellEditResult {
+  readonly edited: number;
+  readonly affectedElementIds: readonly string[];
+  readonly scopes: readonly ("instance" | "type")[];
+}
+
+export interface ScheduleRowsOptions {
+  readonly offset?: number;
+  readonly limit?: number;
+  /** Quantity numeric unit mode for `cells` and `totals`: `"si"` (default, canonical SI) or `"display"` (each column's resolved display unit, e.g. ft/in/mm). `display` strings always use display units. */
+  readonly units?: "si" | "display";
 }
 
 export interface ScheduleRows {
   readonly name: string;
-  readonly columns: readonly { readonly id: string; readonly heading: string; readonly valueType: string; readonly quantityKind?: string }[];
+  readonly columns: readonly { readonly id: string; readonly heading: string; readonly valueType: string; readonly quantityKind?: string; readonly unit?: string }[];
   readonly rows: readonly ScheduleRow[];
-  /** Grand totals by column (SI), when the schedule has them. */
+  /** Grand totals by column (SI by default, or display units when `units: "display"`), when the schedule has them. */
   readonly totals: Readonly<Record<string, number | null>>;
+  /** Grand totals formatted in the schedule's display units. */
+  readonly displayTotals: Readonly<Record<string, string>>;
   /** Rows in the whole schedule (`rows` is the window asked for). */
   readonly totalRows: number;
 }
@@ -311,8 +395,10 @@ export interface FormScheduleSpec {
   readonly kind: string;
   /** The view's name. Absent: a schedule of one element is named for that element; any other kind uses the kind's label. */
   readonly name?: string;
-  /** The element it is the schedule of (a panel), for a kind bound to one. */
-  readonly element?: string;
+  /** The element it is the schedule of (a panel), for a kind bound to one (element id string or `{ id }` handle). */
+  readonly element?: string | { readonly id: string };
+  /** Alias for `element` (element id string or `{ id }` handle). */
+  readonly elementId?: string | { readonly id: string };
   /** Demand rules to print by (a load read's `rules.id`); absent: connected load only. */
   readonly rules?: string;
   /** Optional shared sheet table graphics overrides (border, dividers, headerFill, zebraStripe, titleAlign, textSizeMm, maxWidthMm, cellPaddingMm). */
@@ -320,11 +406,22 @@ export interface FormScheduleSpec {
   readonly id?: string;
 }
 
+function extractElementRefId(ref: string | { readonly id: string } | undefined): string | undefined {
+  if (typeof ref === "string") return ref.trim() || undefined;
+  if (ref && typeof ref === "object" && typeof ref.id === "string") return ref.id.trim() || undefined;
+  return undefined;
+}
+
+function resolveFormScheduleElementId(spec: Pick<FormScheduleSpec, "element" | "elementId">): string | undefined {
+  return extractElementRefId(spec.element) ?? extractElementRefId(spec.elementId);
+}
+
 /** The view name for a new form schedule: the given name, or the add-on's name for that element, made unique against the model's views. */
 function formScheduleViewName(model: ModelState, spec: FormScheduleSpec): string {
   const given = spec.name?.trim();
   if (given) return given;
-  const equipment = spec.element ? fieldText(model.elements, spec.element, "name").trim() : "";
+  const resolvedElementId = resolveFormScheduleElementId(spec);
+  const equipment = resolvedElementId ? fieldText(model.elements, resolvedElementId, "name").trim() : "";
   const base = (equipment && generatedBoundScheduleName(spec.kind, equipment)) || formScheduleKindLabel(spec.kind);
   const taken = new Set(documentIndex(model).views.map((view) => view.name.trim().toLowerCase()));
   if (base.length <= 120 && !taken.has(base.toLowerCase())) return base;
@@ -441,7 +538,9 @@ export interface TagFieldCatalog {
 export interface TagStyleSummary {
   readonly id: string;
   readonly name: string;
+  readonly builtIn: boolean;
   readonly lines: readonly string[];
+  readonly columns?: readonly string[];
   readonly textSizeMm: number;
   readonly leader: boolean;
   readonly box: CreateTagStyle["box"];
@@ -634,6 +733,16 @@ export interface SetSheetSpec {
   readonly name?: string;
   readonly titleBlock?: SheetSpec["titleBlock"];
   readonly fields?: SheetSpec["fields"];
+  /** Targeted find-and-replace on existing title-block fields without replacing them whole. */
+  readonly fieldReplace?: Readonly<Record<string, readonly TextReplaceOp[]>>;
+  /** Full replacement revision table. */
+  readonly revisions?: readonly { readonly number: string; readonly date: string; readonly description: string }[];
+  /** Targeted keyed patch on the sheet's revision table (mutually exclusive with `revisions`). */
+  readonly revisionPatch?: {
+    readonly upsert?: readonly { readonly number: string; readonly date: string; readonly description: string }[];
+    readonly remove?: readonly string[];
+    readonly replace?: readonly { readonly number: string; readonly replace: readonly TextReplaceOp[] }[];
+  };
   /** Set the discipline, or null to clear it. */
   readonly discipline?: string | null;
   /** Set the browser group, or null to clear it so the discipline names the heading. */
@@ -666,6 +775,21 @@ export interface CategoryOverrideSpec extends Omit<PatchCategoryOverride, "singl
   readonly singleLineBelow?: Measure;
 }
 
+export interface ProofSheetSpec {
+  /** The project name the title block prints (default ""). */
+  readonly projectName?: string;
+  /** Only the label checks (collisions and tight pairs). */
+  readonly labelsOnly?: boolean;
+  /** Findings to return, 1 to 500 (default 50); `counts` always covers all of them. */
+  readonly maxFindings?: number;
+}
+
+/** `sheetProof`'s result with the findings capped at `maxFindings`; `totalFindings` is the full count. */
+export interface ProofSheetReport extends Omit<SheetProofResult, "findings"> {
+  readonly findings: readonly SheetProofFinding[];
+  readonly totalFindings: number;
+}
+
 export interface PlanViewSpec {
   /** The level it shows (its id or name). */
   readonly level: string;
@@ -693,8 +817,12 @@ export interface PlanViewSpec {
   readonly visualStyle?: VisualStyle;
   /** Print repeating inline service codes (CW, SAN, G…) inside single-line runs. Absent: on. */
   readonly showLineCodes?: boolean;
-  /** Automatically offset vertically stacked single-line runs laterally on plan with crossing jump gaps (default on for floor plans). */
+  /** Automatically offset vertically stacked single-line runs laterally on plan (clear of enclosing walls) without moving 3D geometry. Default on for floor plans, opt-in (`true`) for ceiling plans. */
   readonly offsetStackedRuns?: boolean;
+  /** Paper-space spacing between visually offset stacked single-line runs (paper mm, 0.6–6.0; default 1.6). */
+  readonly stackedRunSpacingMm?: number;
+  /** Draw a combined multi-line callout tag listing each stacked run's service code, size, and elevation (suppresses redundant per-segment labels on grouped runs). */
+  readonly stackedRunCallout?: boolean;
   /** Which vertical-view disciplines (`["architecture"]`, `["all"]`, …) display their section/elevation callout markers on this plan. */
   readonly showReferenceDisciplines?: readonly string[];
   /** Multiplier for annotative paper-space symbols and `minPaperMm` floors in this plan (0.5–3.0). Absent: 1. */
@@ -710,8 +838,11 @@ export interface PlanViewSpec {
   /**
    * Drafting categories to hide on this view only (tags, callouts, and the rest).
    * tags hides placed equipment tags and automatic marks. Enlarged-plan callouts stay until callouts is listed.
+   * Granular toggles: `run_labels` (alias `pipe_labels`) hides automatic inline run labels only; `run_insulation`
+   * hides run insulation graphics (insulation stays in the model and schedules); `part_marks` hides automatic marks;
+   * `space_labels` (alias `room_labels`) hides automatic room/space labels; `explicit_tags` hides placed tags except room/space name tags.
    */
-  readonly hideDrafting?: ViewProps["hiddenDraftingCategories"];
+  readonly hideDrafting?: readonly HideDrafting[];
   /** Per-category or per-service overrides (`pipe`, `service:sanitary`, `duct`…): detailLevel, singleLineBelow, lineWeights, pattern, halftone, visible. */
   readonly categoryOverrides?: Readonly<Record<string, CategoryOverrideSpec>>;
   /** Optional crop box corners on plan (model coordinates). */
@@ -721,6 +852,12 @@ export interface PlanViewSpec {
   /** Optional `view_template` id or name to bind live to this view. */
   readonly viewTemplate?: string;
   readonly id?: string;
+}
+
+/** Ceiling plan creation options (adds `showFloorUnderlay` for below-cut floor-plan coordination). */
+export interface CeilingViewSpec extends PlanViewSpec {
+  /** Ceiling plans: draw floor-level doors, swings, devices, and casework below the cut plane screened for coordination. */
+  readonly showFloorUnderlay?: boolean;
 }
 
 export interface ViewChanges {
@@ -741,10 +878,14 @@ export interface ViewChanges {
   readonly viewBottom?: Measure | null;
   /** Plans: view depth below `viewBottom`. */
   readonly viewDepth?: Measure;
+  /** Ceiling plans: draw floor-level doors, swings, fixtures, and casework below the cut plane screened for coordination. */
+  readonly showFloorUnderlay?: boolean;
   readonly detailLevel?: DetailLevel;
   readonly visualStyle?: VisualStyle;
   readonly showLineCodes?: boolean;
   readonly offsetStackedRuns?: boolean;
+  readonly stackedRunSpacingMm?: number;
+  readonly stackedRunCallout?: boolean;
   readonly showReferenceDisciplines?: readonly string[];
   /** Multiplier for annotative paper-space symbols and `minPaperMm` floors in this plan (0.5–3.0). */
   readonly symbolScale?: number;
@@ -758,13 +899,50 @@ export interface ViewChanges {
   /**
    * Drafting categories to hide on this view only (tags, callouts, and the rest).
    * tags hides placed equipment tags and automatic marks. Enlarged-plan callouts stay until callouts is listed.
-   * Replaces the view's hidden drafting list.
+   * Granular toggles: `run_labels` (alias `pipe_labels`), `run_insulation`, `part_marks`, `space_labels` (alias `room_labels`), `explicit_tags`.
+   * Replaces the view's hidden drafting list (classic categories and granular toggles).
    */
-  readonly hideDrafting?: ViewProps["hiddenDraftingCategories"];
+  readonly hideDrafting?: readonly HideDrafting[];
   /** Replaces the view's per-category and per-service (`"service:<id>"`) graphics overrides map. Pass `{}` to clear all overrides. */
   readonly categoryOverrides?: Readonly<Record<string, CategoryOverrideSpec>>;
   /** Optional custom closed polygon crop boundary (model coordinates, >= 3 corners); `null` resets to rectangular crop. */
   readonly cropPolygon?: readonly { readonly x: Measure; readonly y: Measure }[] | null;
+  /** Partial diagram layout hints merged in place into a live diagram view (`compact`, `maxWidthMm`, `labels`, `textOffsets`, `pins`, etc.). */
+  readonly diagramHints?: DiagramHints;
+}
+
+/** Normalized sheet metadata returned by `documents.inspectSheet` and `documents.sheets`. */
+export interface SheetSummary {
+  readonly id: ElementId;
+  readonly number: string;
+  readonly title: string;
+  readonly discipline: string | null;
+  readonly group: string | null;
+  readonly sortOrder: number | null;
+  readonly titleBlock: string | null;
+  readonly fields: Readonly<Record<string, string>>;
+  readonly viewportCount: number;
+}
+
+/** Updates to an existing live diagram view (`documents.setDiagram`). */
+export interface SetDiagramSpec {
+  /** Partial hints merged in place into `view.props.diagram.hints` (e.g. `{ compact: true, maxWidthMm: 760 }`). */
+  readonly hints?: DiagramHints;
+  /** Optional new view name. */
+  readonly name?: string;
+  /** Optional discipline (`null` clears). */
+  readonly discipline?: string | null;
+  /** Optional Project Browser folder/group label (`null` clears). */
+  readonly browserGroup?: string | null;
+  /** Optional numeric sort key (`null` clears). */
+  readonly sortOrder?: number | null;
+}
+
+export interface SetDiagramResult {
+  readonly viewId: ElementId;
+  readonly name: string;
+  readonly kind: StoredDiagramKind;
+  readonly hints: DiagramHints;
 }
 
 function toCategoryOverrides(spec: Readonly<Record<string, CategoryOverrideSpec>>): NonNullable<ViewProps["categoryOverrides"]> {
@@ -934,17 +1112,20 @@ export interface ViewTemplateSpec {
   readonly viewTopRef?: "associated_level" | "level_above" | "unlimited";
   readonly viewBottom?: Measure;
   readonly viewDepth?: Measure;
+  readonly showFloorUnderlay?: boolean;
   readonly detailLevel?: DetailLevel;
   readonly visualStyle?: VisualStyle;
   readonly showLineCodes?: boolean;
   readonly offsetStackedRuns?: boolean;
+  readonly stackedRunSpacingMm?: number;
+  readonly stackedRunCallout?: boolean;
   readonly showReferenceDisciplines?: readonly string[];
   readonly symbolScale?: number;
   readonly hide?: ViewProps["hiddenCategories"];
   readonly showClearanceLabels?: boolean;
   readonly hideDeviceMarks?: boolean;
-  /** Drafting categories this template hides. tags hides equipment labels and automatic marks; callouts stay until callouts is listed. Applied when category_overrides is locked. */
-  readonly hideDrafting?: ViewProps["hiddenDraftingCategories"];
+  /** Drafting categories this template hides. tags hides equipment labels and automatic marks; callouts stay until callouts is listed. Granular toggles (`run_labels`, `run_insulation`, `part_marks`, `space_labels`, `explicit_tags`) apply too. Applied when category_overrides is locked. */
+  readonly hideDrafting?: readonly HideDrafting[];
   readonly categoryOverrides?: Readonly<Record<string, CategoryOverrideSpec>>;
   /** Add-on view graphics hints stored on the template (e.g. `{ circuitGraphics: ... }`), applied when `"pack_props"` is locked. */
   readonly packProps?: Readonly<Record<string, unknown>>;
@@ -974,21 +1155,24 @@ function toTemplateProps(spec: Omit<ViewTemplateSpec, "id" | "name" | "descripti
     ...(spec.viewTopRef !== undefined ? { viewTopRef: spec.viewTopRef } : {}),
     ...(spec.viewBottom !== undefined ? { viewBottomMm: mm(spec.viewBottom, "View bottom") } : {}),
     ...(spec.viewDepth !== undefined ? { viewDepthMm: mm(spec.viewDepth, "View depth") } : {}),
+    ...(spec.showFloorUnderlay !== undefined ? { showFloorUnderlay: spec.showFloorUnderlay } : {}),
     ...(spec.detailLevel !== undefined ? { detailLevel: spec.detailLevel } : {}),
     ...(spec.visualStyle !== undefined ? { visualStyle: spec.visualStyle } : {}),
     ...(spec.showLineCodes !== undefined ? { showLineCodes: spec.showLineCodes } : {}),
     ...(spec.offsetStackedRuns !== undefined ? { offsetStackedRuns: spec.offsetStackedRuns } : {}),
+    ...(spec.stackedRunSpacingMm !== undefined ? { stackedRunSpacingMm: spec.stackedRunSpacingMm } : {}),
+    ...(spec.stackedRunCallout !== undefined ? { stackedRunCallout: spec.stackedRunCallout } : {}),
     ...(spec.showReferenceDisciplines !== undefined ? { showReferenceDisciplines: [...spec.showReferenceDisciplines] } : {}),
     ...(spec.symbolScale !== undefined ? { symbolScale: spec.symbolScale } : {}),
     ...(spec.hide !== undefined ? { hiddenCategories: spec.hide } : {}),
     ...(spec.showClearanceLabels !== undefined ? { showClearanceLabels: spec.showClearanceLabels } : {}),
     ...(spec.hideDeviceMarks !== undefined ? { hideDeviceMarks: spec.hideDeviceMarks } : {}),
-    ...(spec.hideDrafting !== undefined ? { hiddenDraftingCategories: [...spec.hideDrafting] } : {}),
+    ...(spec.hideDrafting !== undefined ? { hideDrafting: [...spec.hideDrafting] } : {}),
     ...(spec.categoryOverrides !== undefined ? { categoryOverrides: toCategoryOverrides(spec.categoryOverrides) } : {}),
   };
 }
 
-function view(ctx: ScriptContext, viewType: CreateView["viewType"], spec: PlanViewSpec): string {
+function view(ctx: ScriptContext, viewType: CreateView["viewType"], spec: CeilingViewSpec): string {
   const cropPolygon = spec.cropPolygon ? planPolyMm(spec.cropPolygon, "Crop polygon") : undefined;
   const viewTemplateId = spec.viewTemplate
     ? onWorking(ctx, "documents.planView", (m) => viewTemplateIn(m, spec.viewTemplate!).id)
@@ -1005,14 +1189,17 @@ function view(ctx: ScriptContext, viewType: CreateView["viewType"], spec: PlanVi
     ...(spec.sortOrder !== undefined ? { sortOrder: spec.sortOrder } : {}),
     ...(spec.viewBottom !== undefined ? { viewBottomMm: mm(spec.viewBottom, "View bottom") } : {}),
     ...(spec.viewDepth !== undefined ? { viewDepthMm: mm(spec.viewDepth, "View depth") } : {}),
+    ...(spec.showFloorUnderlay !== undefined ? { showFloorUnderlay: spec.showFloorUnderlay } : {}),
     ...(spec.detailLevel ? { detailLevel: spec.detailLevel } : {}),
     ...(spec.visualStyle ? { visualStyle: spec.visualStyle } : {}),
     ...(spec.showLineCodes !== undefined ? { showLineCodes: spec.showLineCodes } : {}),
     ...(spec.offsetStackedRuns !== undefined ? { offsetStackedRuns: spec.offsetStackedRuns } : {}),
+    ...(spec.stackedRunSpacingMm !== undefined ? { stackedRunSpacingMm: spec.stackedRunSpacingMm } : {}),
+    ...(spec.stackedRunCallout !== undefined ? { stackedRunCallout: spec.stackedRunCallout } : {}),
     ...(spec.showReferenceDisciplines ? { showReferenceDisciplines: [...spec.showReferenceDisciplines] } : {}),
     ...(spec.symbolScale !== undefined ? { symbolScale: spec.symbolScale } : {}),
     ...(spec.hide ? { hiddenCategories: spec.hide } : {}),
-    ...(spec.hideDrafting ? { hiddenDraftingCategories: [...spec.hideDrafting] } : {}),
+    ...(spec.hideDrafting ? { hideDrafting: [...spec.hideDrafting] } : {}),
     ...(spec.hideElements ? { hiddenElementIds: [...spec.hideElements] } : {}),
     ...(spec.showClearanceLabels !== undefined ? { showClearanceLabels: spec.showClearanceLabels } : {}),
     ...(spec.hideDeviceMarks !== undefined ? { hideDeviceMarks: spec.hideDeviceMarks } : {}),
@@ -1076,13 +1263,33 @@ function viewIn(model: Pick<ModelState, "elements">, ref: string, what: string):
   return named;
 }
 
-function sheetIdIn(model: Pick<ModelState, "elements">, ref: string): string {
+function sheetIn(model: Pick<ModelState, "elements">, ref: string): Sheet {
   const direct = model.elements[ref];
-  if (direct?.kind === "sheet") return direct.id;
+  if (direct?.kind === "sheet" && !direct.deleted) return direct;
   const key = ref.trim().toLowerCase();
-  const hit = Object.values(model.elements).find((e) => e.kind === "sheet" && (e.number.trim().toLowerCase() === key || e.title.trim().toLowerCase() === key));
+  const hit = Object.values(model.elements).find(
+    (e): e is Sheet => e.kind === "sheet" && !e.deleted && (e.number.trim().toLowerCase() === key || e.title.trim().toLowerCase() === key),
+  );
   if (!hit) throw new ScriptRunError(`No sheet "${ref}" in what the script reads.`);
-  return hit.id;
+  return hit;
+}
+
+function sheetIdIn(model: Pick<ModelState, "elements">, ref: string): string {
+  return sheetIn(model, ref).id;
+}
+
+function sheetSummaryOf(model: ModelState, sheet: Sheet): SheetSummary {
+  return {
+    id: sheet.id,
+    number: sheet.number,
+    title: sheet.title,
+    discipline: typeof sheet.props?.discipline === "string" ? sheet.props.discipline : null,
+    group: typeof sheet.props?.group === "string" ? sheet.props.group : null,
+    sortOrder: typeof sheet.props?.sortOrder === "number" ? sheet.props.sortOrder : null,
+    titleBlock: sheet.props?.titleBlock ?? sheet.props?.titleBlockRow?.name ?? null,
+    fields: { ...(sheet.props?.fields ?? {}) },
+    viewportCount: sheetViewports(model, sheet).length,
+  };
 }
 
 const columnId = (path: string) => path.replace(/[^A-Za-z0-9_]+/g, "_").slice(0, 80) || "column";
@@ -1090,7 +1297,7 @@ const columnId = (path: string) => path.replace(/[^A-Za-z0-9_]+/g, "_").slice(0,
 function classDefinition(spec: ClassScheduleSpec, title: string): ScheduleDefinitionV2 {
   const registry = fieldProviderRegistry();
   const adds = (path: string) => spec.classes.some((c) => { const a = registry.field(c, path)?.aggregation; return a !== undefined && a !== "none"; });
-  const known = (path: string) => spec.classes.some((c) => registry.field(c, path) !== undefined);
+  const known = (path: string) => spec.classes.some((c) => registry.field(c, path) !== undefined || registry.describePath(c, path).ok);
   const used = new Set<string>();
   const columns = spec.columns.map((c): ScheduleColumnDef => {
     if (typeof c !== "string") return c;
@@ -1100,18 +1307,41 @@ function classDefinition(spec: ClassScheduleSpec, title: string): ScheduleDefini
     return { id, kind: known(c) ? "field" : "parameter", path: c, ...(spec.totals && adds(c) ? { total: true } : {}) };
   });
   const levels = spec.levels?.filter((l) => l.trim().length > 0) ?? [];
-  return {
+  const raw = {
     name: title,
-    source: { kind: "classes", classes: [...spec.classes], includeSubclasses: spec.includeSubclasses ?? true, ...(levels.length > 0 ? { scope: { levels } } : {}) },
+    source: { kind: "classes" as const, classes: [...spec.classes], includeSubclasses: spec.includeSubclasses ?? true, ...(levels.length > 0 ? { scope: { levels } } : {}) },
     columns,
     filters: [...(spec.filters ?? [])],
     sort: (spec.sort ?? []).map((s) => (typeof s === "string" ? { path: s, direction: "asc" as const } : s)),
-    groups: (spec.groups ?? []).map((g): ScheduleGroup => (typeof g === "string" ? { path: g, header: true, footer: false, totals: false } : { path: g.path, header: g.header ?? true, footer: g.footer ?? false, totals: g.totals ?? false })),
+    groups: [...(spec.groups ?? [])],
     grandTotals: spec.totals ?? false,
-    itemize: true,
-    presentation: { kind: "list" },
+    itemize: spec.itemize ?? true,
+    presentation: { kind: "list" as const },
     display: { textSizeMm: 2.38, emptyText: "NONE", ...(spec.graphics ? { graphics: spec.graphics } : {}) },
+    ...(spec.footerNotes && spec.footerNotes.length > 0 ? { footerNotes: [...spec.footerNotes] } : {}),
   };
+  return normalizeScheduleDefinitionV2(raw) as ScheduleDefinitionV2;
+}
+
+/**
+ * A one-category schedule takes one of the v1 categories. Anything else
+ * (`"door"`, a class name, nothing) is refused in words that give the
+ * `classes` form that would work, instead of failing on a schema path.
+ */
+function refuseScheduleCategory(category: unknown): void {
+  if (typeof category === "string" && (SCHEDULE_CATEGORIES as readonly string[]).includes(category)) return;
+  const want = typeof category === "string" ? category.trim().toLowerCase().replace(/[\s-]+/g, "_") : "";
+  const singular = want.replace(/s$/, "");
+  const named = (id: string, label: string) => [want, singular].some((w) => w.length > 0 && (id.split(".").pop() === w || id === w || label.toLowerCase().replace(/\s+/g, "_") === w));
+  const classes = want ? [...new Set(fieldProviderRegistry().listClasses().filter((c) => named(c.id, c.label)).map((c) => c.id))].sort() : [];
+  const what = typeof category === "string" ? `has no category ${JSON.stringify(category.slice(0, 80))}.` : "needs `classes` (any class: rooms, doors, spaces…) or `category`.";
+  const instead =
+    classes.length === 1
+      ? ` Use classes: [${JSON.stringify(classes[0])}] instead of category. documents.scheduleFields(ctx) lists the available columns.`
+      : classes.length > 1
+        ? ` Choose the intended class in documents.scheduleFields(ctx), then pass its id in classes: ${classes.map((c) => JSON.stringify(c)).join(", ")}.`
+        : " To list any other class, give classes instead; documents.scheduleFields(ctx) lists every class.";
+  throw new ScriptRunError(`documents.schedule ${what}${instead} category takes: ${SCHEDULE_CATEGORIES.join(", ")}.`);
 }
 
 function cellAt(values: ColumnValues | undefined, i: number): number | string | boolean | null {
@@ -1127,11 +1357,77 @@ function cellAt(values: ColumnValues | undefined, i: number): number | string | 
   return values.values[i] ?? null;
 }
 
-function rowsOut(name: string, set: RowSet): ScheduleRows {
-  const columns = set.columns.map((c) => ({ id: c.id, heading: c.heading, valueType: c.valueType, ...(c.quantityKind ? { quantityKind: c.quantityKind } : {}) }));
-  const rows = set.rowKeys.map((key, i) => ({ key, element: set.elementIds[i] ?? "", cells: Object.fromEntries(set.columns.map((c) => [c.id, c.kind === "expand" ? (set.children.get(c.id)?.get(key)?.rowCount ?? 0) : cellAt(set.values.get(c.id), i)])) }));
-  const totals = Object.fromEntries([...(set.totals ?? new Map())].map(([id, m]) => [id, m ? m.value : null]));
-  return { name, columns, rows, totals, totalRows: set.window?.totalRows ?? set.rowCount };
+function rowsOut(
+  name: string,
+  set: RowSet,
+  def: ScheduleDefinitionV2,
+  unitSystem: "imperial" | "metric" | undefined,
+  unitMode: "si" | "display" = "si",
+): ScheduleRows {
+  const profile = scheduleProfile(def, unitSystem);
+  const defById = new Map(def.columns.map((c) => [c.id, c]));
+  const columns = set.columns.map((c) => {
+    const colDef = defById.get(c.id);
+    const resolvedUnit = scheduleColumnDisplayUnit(c, colDef, profile);
+    return {
+      id: c.id,
+      heading: c.heading,
+      valueType: c.valueType,
+      ...(c.quantityKind ? { quantityKind: c.quantityKind } : {}),
+      ...(resolvedUnit ? { unit: resolvedUnit } : {}),
+    };
+  });
+  const rows = set.rowKeys.map((key, i) => {
+    const rowEls = set.rowElementIds?.[i];
+    const cellsEntries: [string, number | string | boolean | null][] = [];
+    const displayEntries: [string, string][] = [];
+    for (const c of set.columns) {
+      const colDef = defById.get(c.id);
+      if (c.kind === "expand") {
+        const count = set.children.get(c.id)?.get(key)?.rowCount ?? 0;
+        cellsEntries.push([c.id, count]);
+        displayEntries.push([c.id, String(count)]);
+        continue;
+      }
+      if (set.varying?.get(c.id)?.has(key)) {
+        cellsEntries.push([c.id, SCHEDULE_VARIES_TEXT]);
+        displayEntries.push([c.id, SCHEDULE_VARIES_TEXT]);
+        continue;
+      }
+      const raw = cellAt(set.values.get(c.id), i);
+      cellsEntries.push([c.id, unitMode === "display" ? scheduleColumnDisplayValue(c, colDef, profile, raw) : raw]);
+      displayEntries.push([c.id, formatSchedulePaperCell(c, colDef, profile, raw)]);
+    }
+    return {
+      key,
+      element: set.elementIds[i] ?? "",
+      ...(rowEls ? { elements: rowEls } : {}),
+      cells: Object.fromEntries(cellsEntries),
+      display: Object.fromEntries(displayEntries),
+    };
+  });
+  const totalsEntries: [string, number | null][] = [];
+  const displayTotalsEntries: [string, string][] = [];
+  for (const [id, m] of set.totals ?? new Map()) {
+    const col = set.columns.find((c) => c.id === id);
+    const colDef = defById.get(id);
+    if (!m) {
+      totalsEntries.push([id, null]);
+      displayTotalsEntries.push([id, ""]);
+      continue;
+    }
+    const converted = col && unitMode === "display" ? scheduleColumnDisplayValue(col, colDef, profile, m.value) : m.value;
+    totalsEntries.push([id, typeof converted === "number" ? converted : null]);
+    displayTotalsEntries.push([id, col ? formatSchedulePaperCell(col, colDef, profile, m.value) : String(m.value)]);
+  }
+  return {
+    name,
+    columns,
+    rows,
+    totals: Object.fromEntries(totalsEntries),
+    displayTotals: Object.fromEntries(displayTotalsEntries),
+    totalRows: set.window?.totalRows ?? set.rowCount,
+  };
 }
 
 function storedDefinition(view: ViewElement): ScheduleDefinitionV2 {
@@ -1147,7 +1443,7 @@ function storedDefinition(view: ViewElement): ScheduleDefinitionV2 {
 
 function openRows(model: ModelState, def: ScheduleDefinitionV2, viewId: string) {
   try {
-    return openSchedule(model, def, { viewId, revision: model.revision, registry: fieldProviderRegistry() });
+    return openScheduleWithFallback(model, def, { viewId, revision: model.revision });
   } catch (err) {
     if (err instanceof ScheduleDefinitionError) throw new ScriptRunError(`This schedule can't be built: ${err.problems.map((p) => p.message).join(" ")}`);
     throw err;
@@ -1195,7 +1491,14 @@ export interface KeynoteListOptions {
 export interface UpdateKeynoteListOptions {
   readonly title?: string;
   readonly tableName?: string;
+  /** Replace the full keynote list (mutually exclusive with upsertKeynotes/removeKeynotes/keynoteReplace). */
   readonly keynotes?: readonly { readonly key: string; readonly text: string; readonly group?: string }[];
+  /** Targeted patch: insert new keynotes or update existing keynotes matching `key` in place. */
+  readonly upsertKeynotes?: readonly { readonly key: string; readonly text: string; readonly group?: string }[];
+  /** Targeted patch: remove keynotes by `key`. */
+  readonly removeKeynotes?: readonly string[];
+  /** Targeted patch: find-and-replace inside individual keynotes by `key`. */
+  readonly keynoteReplace?: readonly { readonly key: string; readonly replace: readonly TextReplaceOp[] }[];
   readonly keyBadge?: KeynoteBadgeShape;
   readonly showGroups?: boolean;
   readonly showColumnHeaders?: boolean;
@@ -1307,12 +1610,16 @@ export interface ViewSettingsReport {
     readonly cutHeightMm: number | null;
     readonly viewBottomMm: number | null;
     readonly viewDepthMm: number | null;
+    readonly showFloorUnderlay: boolean;
     readonly effectiveLowMm: number | null;
     readonly effectiveHighMm: number | null;
     readonly autoTopDescription: string | null;
   };
   readonly detailLevel: DetailLevel | null;
   readonly visualStyle: VisualStyle | null;
+  readonly offsetStackedRuns: boolean;
+  readonly stackedRunSpacingMm: number;
+  readonly stackedRunCallout: boolean;
   readonly hiddenCategories: readonly ViewCategory[];
   readonly hiddenElementIds: readonly string[];
   readonly categoryOverrides: CategoryOverrides;
@@ -1387,6 +1694,8 @@ export interface LinkCadUnderlaySpec {
   readonly format?: "dwg" | "dxf" | "pdf";
   /** Optional source reference/path/URI stored on the underlay record. */
   readonly ref?: string;
+  /** SHA-256 (sha256:<hex>) of the exact original bytes, from the reader that supplied the vectors. */
+  readonly sourceFileDigest?: string;
   /** Optional PDF page number (1-indexed, for `"pdf"`). */
   readonly page?: number;
   /** 3D host plane: a level, a reference plane, a section/elevation view plane, or an explicit 3D plane. */
@@ -1434,6 +1743,8 @@ export interface UnderlaySummary {
   readonly id: string;
   readonly name: string;
   readonly format: DrawingUnderlay["source"]["format"];
+  /** Original file SHA-256, if recorded at intake. */
+  readonly sourceFileDigest?: string;
   readonly hostKind: "level" | "reference_plane" | "view_plane" | "plane";
   readonly hostLabel: string;
   readonly orientation: "horizontal" | "vertical" | "oblique" | null;
@@ -1448,9 +1759,67 @@ export interface UnderlaySummary {
   readonly hiddenLayers: readonly string[];
   readonly segmentCount: number;
   readonly textCount: number;
+  /** External drawings declared by the primary CAD file. Their bytes were not opened. */
+  readonly externalDrawingCount?: number;
 }
 
 export const documents = {
+  /**
+   * Preview exact-audience dates without changing the model or sending anything.
+   * Business-day rules need explicit weekends, holidays and coverage. Missing
+   * events remain pending, and an estimated window never becomes a deadline.
+   */
+  reviewAudienceDates(input: AudienceCalendarInput): AudienceCalendarReview {
+    return reviewAudienceDates(input);
+  },
+  ...projectIntake,
+  /** Preview a positive list against the working copy. Does not pin, print, approve or issue the model. */
+  issueVariantPlan(ctx: ScriptContext, selection: IssueVariantSelection): IssueVariantPlan {
+    return onWorking(ctx, "documents.issueVariantPlan", (model) => projectIssueVariant(model, selection).plan);
+  },
+
+  /** Uses the existing draft sheet fields; never sets names, approvals or seal statements. */
+  bindReviewedTitleBlock(ctx: ScriptContext, sheetId: string, profile: ReviewedTitleProfile): void {
+    ctx.model.get(sheetId);
+    const fields = onWorking(ctx, "documents.bindReviewedTitleBlock", (model) => {
+      const sheet = model.elements[sheetId];
+      if (sheet?.kind !== "sheet" || sheet.deleted) throw new ScriptRunError("Choose a live, unissued draft sheet.");
+      return reviewedDraftTitleFields(sheet, profile);
+    });
+    ctx.edit({ type: "set_sheet_properties", sheetId, fields });
+  },
+
+  /** Read-only checks on supplied observations. This cannot attest an original PDF or verify a signature. */
+  reviewTitleBlock(profile: ReviewedTitleProfile, discipline: string, observations: readonly TitleFieldObservation[]) {
+    return { ...reviewTitleBlockFields(profile, discipline, observations), evidenceOrigin: "supplied_observations_only" as const };
+  },
+  /**
+   * Print Proof: check one sheet against the model that printed it. Labels that collide (estimated text boxes),
+   * space labels printed outside their outline, printed values that disagree with the model and lengths a metric
+   * model still prints in feet and inches. Read-only; needs `reads: { all: true }`. `sheet` is a sheet id, number or title.
+   */
+  proofSheet(ctx: ScriptContext, sheet: string, spec: ProofSheetSpec = {}): ProofSheetReport {
+    return onCompleteWorking(ctx, "documents.proofSheet", (model) => {
+      const r = kernelSheetProof(model, sheetIdIn(model, sheet), {
+        ...(spec.projectName !== undefined ? { projectName: spec.projectName } : {}),
+        ...(spec.labelsOnly !== undefined ? { labelsOnly: spec.labelsOnly } : {}),
+      });
+      const max = Math.max(1, Math.min(500, Math.round(spec.maxFindings ?? 50)));
+      return { ...r, findings: r.findings.slice(0, max), totalFindings: r.findings.length };
+    });
+  },
+
+  ...projectTemplates,
+  /** Preview supplied observations. Only the local host inspects and stages exact files. */
+  reviewAudienceIssue(audience: IssueAudience, rules: readonly AudienceRule[], included: readonly AudienceEvidence[]) {
+    return { ...assessAudienceIssue(audience, rules, included), evidenceOrigin: "supplied_observations_only" as const };
+  },
+
+  /** Check already supplied evidence. This does not read a PDF or claim a native render. */
+  reviewExternalPlot(expected: ExternalPlotExpectation, evidence: ExternalPlotEvidence) {
+    return { ...assessExternalPlot(expected, evidence), evidenceOrigin: "supplied_measurements_only" as const };
+  },
+
   /** Creates the standard takeoff schedule, with the editor's quantity-only handoff. */
   takeoffSchedule(ctx: ScriptContext, input: { readonly name?: string; readonly id?: string } = {}): string {
     const viewId = input.id ?? ctx.id("takeoff");
@@ -1474,6 +1843,13 @@ export const documents = {
   },
   /** Reuse one exact issued sheet in a review matrix without interpreting issue metadata as a signature. */
   issuedDeliverableReceipt: issuedSheetDeliverableReceipt,
+  /** Compare fixed native equipment against two named technical-room plans. This is measured plan evidence, not approval. */
+  technicalRoomFit(ctx: ScriptContext, input: TechnicalRoomFitSpec) {
+    ctx.model.get(input.equipmentId);
+    for (const id of input.drawingBasisIds) ctx.model.get(id);
+    return onWorking(ctx, "documents.technicalRoomFit", (model) => technicalRoomFitSchedule(model, structuredClone(input)));
+  },
+
   /** A new sheet; returns its id. */
   sheet(ctx: ScriptContext, spec: SheetSpec): string {
     const sheetId = spec.id ?? ctx.id("sheet");
@@ -1499,17 +1875,33 @@ export const documents = {
       ...(changes.name !== undefined ? { name: changes.name } : {}),
       ...(changes.titleBlock !== undefined ? { titleBlock: changes.titleBlock } : {}),
       ...(changes.fields !== undefined ? { fields: changes.fields } : {}),
+      ...(changes.fieldReplace !== undefined ? { fieldReplace: changes.fieldReplace } : {}),
+      ...(changes.revisions !== undefined ? { revisions: changes.revisions } : {}),
+      ...(changes.revisionPatch !== undefined ? { revisionPatch: changes.revisionPatch } : {}),
       ...(changes.discipline !== undefined ? { discipline: changes.discipline } : {}),
       ...(changes.group !== undefined ? { group: changes.group } : {}),
       ...(changes.sortOrder !== undefined ? { sortOrder: changes.sortOrder } : {}),
     });
+  },
+  /** Normalized metadata for one sheet (by id, number, or title), reading `sheet.props` cleanly. */
+  inspectSheet(ctx: ScriptContext, sheetRef: string): SheetSummary {
+    return onWorking(ctx, "documents.inspectSheet", (model) => sheetSummaryOf(model, sheetIn(model, sheetRef)));
+  },
+  /** Normalized metadata for every live sheet in the model, sorted by `sortOrder` then numeric sheet number. */
+  sheets(ctx: ScriptContext): readonly SheetSummary[] {
+    return onWorking(ctx, "documents.sheets", (model) =>
+      elementsOfKind(model.elements, "sheet")
+        .filter((s) => !s.deleted)
+        .map((s) => sheetSummaryOf(model, s))
+        .sort((a, b) => (a.sortOrder ?? 9999) - (b.sortOrder ?? 9999) || a.number.localeCompare(b.number, undefined, { numeric: true })),
+    );
   },
   /** A floor plan of one level; returns the view's id. */
   planView(ctx: ScriptContext, spec: PlanViewSpec): string {
     return view(ctx, "floor_plan", spec);
   },
   /** A reflected ceiling plan of one level; returns the view's id. */
-  ceilingView(ctx: ScriptContext, spec: PlanViewSpec): string {
+  ceilingView(ctx: ScriptContext, spec: CeilingViewSpec): string {
     return view(ctx, "ceiling_plan", spec);
   },
   /** A vertical building section cut across the model; its live section mark prints on overlapping plans. Returns the view's id. */
@@ -1848,20 +2240,59 @@ export const documents = {
         ...(changes.sortOrder !== undefined ? { sortOrder: changes.sortOrder } : {}),
         ...(changes.viewBottom !== undefined ? { viewBottomMm: changes.viewBottom === null ? null : mm(changes.viewBottom, "View bottom") } : {}),
         ...(changes.viewDepth !== undefined ? { viewDepthMm: mm(changes.viewDepth, "View depth") } : {}),
+        ...(changes.showFloorUnderlay !== undefined ? { showFloorUnderlay: changes.showFloorUnderlay } : {}),
         ...(changes.detailLevel !== undefined ? { detailLevel: changes.detailLevel } : {}),
         ...(changes.visualStyle !== undefined ? { visualStyle: changes.visualStyle } : {}),
         ...(changes.showLineCodes !== undefined ? { showLineCodes: changes.showLineCodes } : {}),
         ...(changes.offsetStackedRuns !== undefined ? { offsetStackedRuns: changes.offsetStackedRuns } : {}),
+        ...(changes.stackedRunSpacingMm !== undefined ? { stackedRunSpacingMm: changes.stackedRunSpacingMm } : {}),
+        ...(changes.stackedRunCallout !== undefined ? { stackedRunCallout: changes.stackedRunCallout } : {}),
         ...(changes.showReferenceDisciplines !== undefined ? { showReferenceDisciplines: [...changes.showReferenceDisciplines] } : {}),
         ...(changes.symbolScale !== undefined ? { symbolScale: changes.symbolScale } : {}),
         ...(changes.hide !== undefined ? { hiddenCategories: changes.hide } : {}),
         ...(changes.hideElements !== undefined ? { hiddenElementIds: [...changes.hideElements] } : {}),
         ...(changes.showClearanceLabels !== undefined ? { showClearanceLabels: changes.showClearanceLabels } : {}),
         ...(changes.hideDeviceMarks !== undefined ? { hideDeviceMarks: changes.hideDeviceMarks } : {}),
-        ...(changes.hideDrafting !== undefined ? { hiddenDraftingCategories: [...changes.hideDrafting] } : {}),
+        ...(changes.hideDrafting !== undefined ? { hideDrafting: [...changes.hideDrafting] } : {}),
         ...(changes.categoryOverrides !== undefined ? { categoryOverrides: toCategoryOverrides(changes.categoryOverrides) } : {}),
         ...(cropPolygon !== undefined ? { cropPolygon } : {}),
+        ...(changes.diagramHints !== undefined ? { diagramHints: changes.diagramHints } : {}),
       },
+    });
+  },
+  /** Updates a live diagram view in place (merging `hints` such as `compact` / `maxWidthMm`, plus optional name/discipline/browserGroup/sortOrder). */
+  setDiagram(ctx: ScriptContext, viewRef: string, spec: SetDiagramSpec): SetDiagramResult {
+    const view = onWorking(ctx, "documents.setDiagram", (model) => {
+      const v = viewIn(model, viewRef, "diagram view");
+      if (!v.props?.diagram) {
+        throw new ScriptRunError(`View "${v.name}" is not a live diagram view (no props.diagram).`);
+      }
+      return v;
+    });
+    if (spec.name !== undefined && spec.name !== view.name) {
+      ctx.edit({ type: "rename_view", viewId: view.id, name: spec.name });
+    }
+    const propsPatch: Record<string, unknown> = {};
+    if (spec.hints !== undefined) propsPatch.diagramHints = spec.hints;
+    if (spec.discipline !== undefined) propsPatch.discipline = spec.discipline;
+    if (spec.browserGroup !== undefined) propsPatch.browserGroup = spec.browserGroup;
+    if (spec.sortOrder !== undefined) propsPatch.sortOrder = spec.sortOrder;
+    if (Object.keys(propsPatch).length > 0) {
+      ctx.edit({
+        type: "set_view_properties",
+        viewId: view.id,
+        props: propsPatch as Extract<Command, { type: "set_view_properties" }>["props"],
+      });
+    }
+    return onWorking(ctx, "documents.setDiagram", (model) => {
+      const updated = viewIn(model, view.id, "diagram view");
+      const diag = updated.props!.diagram!;
+      return {
+        viewId: updated.id,
+        name: updated.name,
+        kind: diag.kind,
+        hints: diag.hints ?? {},
+      };
     });
   },
   /** A copy of a view (a second plan of the same level for another discipline); returns the new id. */
@@ -1937,6 +2368,11 @@ export const documents = {
         }));
     });
   },
+  /** Deletes a view template (by id or name) and detaches any views currently bound to it. */
+  deleteViewTemplate(ctx: ScriptContext, templateRef: string): void {
+    const viewTemplateId = onWorking(ctx, "documents.deleteViewTemplate", (m) => viewTemplateIn(m, templateRef).id);
+    ctx.edit({ type: "delete_view_template", viewTemplateId });
+  },
   /** Inspects a view's effective settings (resolved through any bound `view_template`, including view range in mm, locked groups, browser group/sortOrder, and overrides). */
   viewSettings(ctx: ScriptContext, viewRef: string): ViewSettingsReport {
     return onWorking(ctx, "documents.viewSettings", (m) => {
@@ -1963,12 +2399,16 @@ export const documents = {
           cutHeightMm: props.cutHeightMm ?? null,
           viewBottomMm: props.viewBottomMm ?? null,
           viewDepthMm: props.viewDepthMm ?? null,
+          showFloorUnderlay: props.showFloorUnderlay === true,
           effectiveLowMm: reach?.lowMm ?? null,
           effectiveHighMm: reach?.highMm ?? null,
           autoTopDescription: planAutoTopDescription(m, resolvedView),
         },
         detailLevel: props.detailLevel ?? null,
         visualStyle: props.visualStyle ?? null,
+        offsetStackedRuns: v.viewType === "ceiling_plan" ? props.offsetStackedRuns === true : props.offsetStackedRuns !== false,
+        stackedRunSpacingMm: props.stackedRunSpacingMm ?? 1.6,
+        stackedRunCallout: props.stackedRunCallout === true,
         hiddenCategories: props.hiddenCategories ?? [],
         hiddenElementIds: props.hiddenElementIds ?? [],
         categoryOverrides: props.categoryOverrides ?? {},
@@ -2044,31 +2484,85 @@ export const documents = {
    * `category` for a one-category list.
    */
   schedule(ctx: ScriptContext, spec: ScheduleSpec | ClassScheduleSpec): string {
+    if (!("classes" in spec)) refuseScheduleCategory(spec.category);
     const viewId = spec.id ?? ctx.id("schedule");
     const definition =
       "classes" in spec
         ? onWorking(ctx, "documents.schedule", () => classDefinition(spec, spec.name))
         : (() => {
+            const v1Cols = spec.columns.map((entry, idx) => {
+              if (typeof entry === "string") return { field: entry };
+              if (entry && typeof entry === "object" && "field" in entry && typeof (entry as { field?: unknown }).field === "string") {
+                const obj = entry as { field: string; heading?: unknown };
+                return { field: obj.field, ...(typeof obj.heading === "string" ? { label: obj.heading } : {}) };
+              }
+              throw new ScriptRunError(
+                `documents.schedule (category form): columns[${idx}] must be a field-name string (or { field, heading }), or use the classes: [...] form for column objects.`,
+              );
+            });
             const v1 = scheduleV1ToV2({
               category: spec.category,
               title: spec.title ?? spec.name,
-              columns: spec.columns.map((field) => ({ field })),
+              columns: v1Cols,
+              ...(spec.itemize !== undefined ? { itemize: spec.itemize } : {}),
               ...(spec.graphics ? { graphics: spec.graphics } : {}),
             });
-            return spec.graphics ? { ...v1, display: { ...v1.display, graphics: spec.graphics } } : v1;
+            return {
+              ...v1,
+              ...(spec.graphics ? { display: { ...v1.display, graphics: spec.graphics } } : {}),
+              ...(spec.footerNotes && spec.footerNotes.length > 0 ? { footerNotes: [...spec.footerNotes] } : {}),
+            };
           })();
     if ("classes" in spec) onWorking(ctx, "documents.schedule", (model) => openRows(model, definition, viewId));
     ctx.edit({ type: "create_view", viewId, name: spec.name, viewType: "schedule", props: { scheduleV2: definition } });
     return viewId;
   },
-  /** A schedule's rows as numbers and words (the model as the script has it so far): from `offset`, at most `limit` (default 200). */
-  scheduleRows(ctx: ScriptContext, schedule: string, window: { readonly offset?: number; readonly limit?: number } = {}): ScheduleRows {
+  /** A schedule's rows as numbers and formatted display strings (the model as the script has it so far): from `offset`, at most `limit` (default 200). Pass `{ units: "display" }` to also convert numeric `cells`/`totals` into each column's display unit. */
+  scheduleRows(ctx: ScriptContext, schedule: string, window: ScheduleRowsOptions = {}): ScheduleRows {
     return onWorking(ctx, "documents.scheduleRows", (model) => {
       const view = viewIn(model, schedule, "schedule view");
       if (view.viewType !== "schedule") throw new ScriptRunError(`${view.name} is a ${view.viewType.replace("_", " ")}, not a schedule.`);
-      const session = openRows(model, storedDefinition(view), view.id);
-      return rowsOut(view.name, session.window(Math.max(0, window.offset ?? 0), Math.min(Math.max(1, window.limit ?? 200), 2000)));
+      const def = storedDefinition(view);
+      const session = openRows(model, def, view.id);
+      return rowsOut(
+        view.name,
+        session.window(Math.max(0, window.offset ?? 0), Math.min(Math.max(1, window.limit ?? 200), 2000)),
+        def,
+        model.settings?.unitSystem,
+        window.units ?? "si",
+      );
     });
+  },
+  /**
+   * Edits cells on a list schedule through each column's kernel field writer —
+   * supporting type-scoped `part_type` `typeParams` columns and grouped
+   * (`itemize: false`) rows (updating all instances of the type or all items on
+   * the grouped row in one script edit).
+   */
+  editScheduleCells(ctx: ScriptContext, schedule: string, edits: readonly ScheduleCellEditSpec[]): ScheduleCellEditResult {
+    if (edits.length === 0) throw new ScriptRunError("editScheduleCells requires at least one cell edit.");
+    const planned = onWorking(ctx, "documents.editScheduleCells", (model) => {
+      const view = viewIn(model, schedule, "schedule view");
+      if (view.viewType !== "schedule") throw new ScriptRunError(`${view.name} is a ${view.viewType.replace("_", " ")}, not a schedule.`);
+      const session = openRows(model, storedDefinition(view), view.id);
+      const columns = session.rows().columns;
+      const commands: Command[] = [];
+      const affected = new Set<string>();
+      const scopes = new Set<"instance" | "type">();
+      for (const e of edits) {
+        const col = columns.find((c) => c.id === e.column) ?? columns.find((c) => c.heading.toLowerCase() === e.column.toLowerCase());
+        if (!col) throw new ScriptRunError(`No column "${e.column}" in schedule "${view.name}".`);
+        const raw = typeof e.value === "object" && e.value !== null && "value" in e.value ? e.value.value : e.value;
+        const plan = session.planEdit({ rowKey: e.row, columnId: col.id, value: raw });
+        if (!plan.ok) throw new ScriptRunError(plan.reason);
+        commands.push(...plan.commands);
+        for (const id of plan.affectedElementIds) affected.add(id);
+        scopes.add(plan.scope);
+      }
+      return { commands, affectedElementIds: [...affected], scopes: [...scopes] };
+    });
+    for (const cmd of planned.commands) ctx.edit(cmd);
+    return { edited: edits.length, affectedElementIds: planned.affectedElementIds, scopes: planned.scopes };
   },
   /** Link cited activities to native stages in a planned-only report. Incomplete model slices never return stage totals. */
   mapConstructionActivities(ctx: ScriptContext, input: unknown): ActivityStageMap {
@@ -2289,6 +2783,27 @@ export const documents = {
   recordValidity(ctx: ScriptContext, recordId: string): Validity | null {
     return onWorking(ctx, "documents.recordValidity", (model) => recordValidityOf(model, recordId));
   },
+  /** Stages a Storybook opening review using the normal model approval path. Does not cut or resize the opening. */
+  recordOpeningReview(ctx: ScriptContext, spec: OpeningReviewSpec): string {
+    const id = spec.id ?? ctx.id("opening-review");
+    const command = onWorking(ctx, "documents.recordOpeningReview", (model) => planOpeningReview(model, id, spec));
+    ctx.edit(command);
+    return id;
+  },
+  /** Reads accepted, still-current reviews from the input snapshot. Unapplied script edits never become schedule rows. */
+  reviewedOpenings(ctx: ScriptContext, activeDrawingIds?: readonly string[]): OpeningReviewSchedule {
+    const slice = sliceOf(ctx);
+    if (!slice || (!slice.complete && !slice.reads.kinds?.includes("determination"))) {
+      throw new ScriptRunError('Read the "determination" kind to check competing opening reviews.');
+    }
+    return openingReviewSchedule(sliceAsModel(slice), activeDrawingIds);
+  },
+  /** Read an explicitly selected saved clarification round without opening files or making a decision. */
+  reviewClarificationEvidence(ctx: ScriptContext, spec: ClarificationEvidenceReviewSpec): ClarificationEvidenceReview {
+    const slice = sliceOf(ctx);
+    if (!slice) throw new ScriptRunError("Open the saved question and its selected decisions before reviewing evidence.");
+    return clarificationEvidenceReview(sliceAsModel(slice), spec);
+  },
   /** Stamp a reusable Firm Decision Library template (`DecisionTemplateItem`) into this project's Storybook, pinning `libraryTemplateRef` and keeping firm-private QA checklists scoped to `firmPartyId`. */
   applyDecisionTemplate(
     ctx: ScriptContext,
@@ -2414,6 +2929,19 @@ export const documents = {
     }
     return recordId;
   },
+  /** Before sharing, issuing or exporting: how many private notes a reader would not see. Counts only, never note text. Omit the party for an outside audience. */
+  audienceWithheld(ctx: ScriptContext, readerPartyId?: string | null): AudienceWithheld {
+    const party = readerPartyId ?? null;
+    const slice = sliceOf(ctx);
+    return onWorking(ctx, "documents.audienceWithheld", (model) => {
+      const live = withheldFor(model, { readerPartyId: party });
+      if (slice && !slice.includePrivateNotes && slice.audienceWithheld) {
+        const base = party ? (slice.audienceWithheld.byParty?.[party] ?? slice.audienceWithheld.outside) : slice.audienceWithheld.outside;
+        return { records: base.records + live.records, notes: base.notes + live.notes };
+      }
+      return live;
+    });
+  },
   /** List all project Code References / Studies from both local `rule` records and any bound external `kernel.requirements_source` provider snapshots, optionally filtered by discipline or element id. */
   codeReferences(ctx: ScriptContext, options?: { readonly discipline?: string; readonly elementId?: string }) {
     return onWorking(ctx, "documents.codeReferences", (model) => {
@@ -2457,20 +2985,20 @@ export const documents = {
       });
     });
   },
-  /** What a schedule can list and show: every class (no argument), or each named class's fields and relationships. */
-  scheduleFields(ctx: ScriptContext, classes?: readonly string[]): readonly ScheduleClassFields[] {
+  /** What a schedule can list and show: every class (no argument), or one/more named classes, always including each class's fields and relationships. */
+  scheduleFields(ctx: ScriptContext, classes?: string | readonly string[]): readonly ScheduleClassFields[] {
     return onWorking(ctx, "documents.scheduleFields", () => {
       const registry = fieldProviderRegistry();
-      const ids = classes && classes.length > 0 ? classes : registry.listClasses().map((c) => c.id);
+      const requested = typeof classes === "string" ? [classes] : classes;
+      const ids = requested && requested.length > 0 ? requested : registry.listClasses().map((c) => c.id);
       return ids.map((id) => {
         const cls = registry.getClass(id);
         if (!cls) throw new ScriptRunError(`No schedule class "${id}". documents.scheduleFields(ctx) lists them.`);
-        const detail = classes && classes.length > 0;
         return {
           id,
           label: cls.label,
-          fields: detail ? registry.fieldsFor(id).map((f) => ({ path: f.path, label: f.label, valueType: String(f.valueType), ...(f.kind ? { kind: String(f.kind) } : {}), ...(f.unit ? { unit: String(f.unit) } : {}), ...(f.aggregation && f.aggregation !== "none" ? { totals: String(f.aggregation) } : {}) })) : [],
-          relationships: detail ? registry.relationshipsFor(id).map((r) => ({ id: r.id, label: r.label, to: String(r.to) })) : [],
+          fields: registry.fieldsFor(id).map((f) => ({ path: f.path, label: f.label, valueType: String(f.valueType), ...(f.kind ? { kind: String(f.kind) } : {}), ...(f.unit ? { unit: String(f.unit) } : {}), ...(f.aggregation && f.aggregation !== "none" ? { totals: String(f.aggregation) } : {}) })),
+          relationships: registry.relationshipsFor(id).map((r) => ({ id: r.id, label: r.label, to: String(r.to) })),
         };
       });
     });
@@ -2478,9 +3006,10 @@ export const documents = {
   /**
    * Tags every element of these categories in a view, each head placed clear
    * of the others and of notes and dimensions, as one edit. Returns how many
-   * it tagged and what it skipped, with why.
+   * it tagged, what it skipped (with why), and any tag that had to sit across
+   * a grid line or section cut (with their ids).
    */
-  autoTag(ctx: ScriptContext, spec: AutoTagSpec): { readonly tagged: number; readonly skipped: readonly { readonly elementId: string; readonly reason: string }[] } {
+  autoTag(ctx: ScriptContext, spec: AutoTagSpec): { readonly tagged: number; readonly skipped: readonly { readonly elementId: string; readonly reason: string }[]; readonly crossing: readonly { readonly elementId: string; readonly crosses: readonly string[] }[] } {
     const { view, plan } = onWorking(ctx, "documents.autoTag", (model) => {
       const v = viewIn(model, spec.view, "view");
       return {
@@ -2498,7 +3027,7 @@ export const documents = {
     });
     const items = plan.items.slice(0, 500);
     for (const it of items) ctx.edit({ type: "add_drawing_item", itemId: it.itemId, ownerId: view.id, shape: "tag", points: [it.at], tag: it.tag });
-    return { tagged: items.length, skipped: plan.skipped };
+    return { tagged: items.length, skipped: plan.skipped, crossing: items.flatMap((it) => (it.crosses ? [{ elementId: it.elementId, crosses: it.crosses }] : [])) };
   },
   /** Dimensions runs, walls or grid lines in a plan or section as one edit; every dimension follows its elements. */
   autoDimension(ctx: ScriptContext, spec: AutoDimensionSpec): void {
@@ -2624,10 +3153,13 @@ export const documents = {
     const viewId = spec.id ?? ctx.id("schedule");
     const planned = onWorking(ctx, "documents.formSchedule", (model) => {
       if (!formScheduleKinds().includes(spec.kind)) throw new ScriptRunError(`No form schedule "${spec.kind}" on this model. documents.formKinds(ctx) lists them.`);
-      if (isBoundFormKind(spec.kind) && !spec.element) throw new ScriptRunError(`A ${spec.kind} schedule is the schedule of one element: give element.`);
+      const resolvedElementId = resolveFormScheduleElementId(spec);
+      if (isBoundFormKind(spec.kind) && !resolvedElementId) {
+        throw new ScriptRunError(`A ${spec.kind} schedule is the schedule of one element: pass element or elementId (an element id string or { id } handle).`);
+      }
       const formSchedule = {
         kind: spec.kind,
-        ...(spec.element ? { elementId: spec.element } : {}),
+        ...(resolvedElementId ? { elementId: resolvedElementId } : {}),
         template: builtinFormTemplate(spec.kind),
         ...(spec.rules ? { rules: spec.rules } : {}),
         ...(spec.graphics ? { graphics: spec.graphics } : {}),
@@ -2709,13 +3241,20 @@ export const documents = {
       available: tagFieldNames(model),
     }));
   },
-  /** Existing project tag styles in the model. */
+  /** Built-in and saved project tag styles in the model. */
   tagStyles(ctx: ScriptContext): readonly TagStyleSummary[] {
-    return onWorking(ctx, "documents.tagStyles", (model) =>
-      organizationOf(model).tagStyles.map(({ id, entry }) => ({
+    return onWorking(ctx, "documents.tagStyles", (model) => {
+      const orgStyles = organizationOf(model).tagStyles;
+      const toSummary = (
+        id: string,
+        entry: (typeof orgStyles)[number]["entry"],
+        builtIn: boolean,
+      ): TagStyleSummary => ({
         id,
         name: entry.name,
+        builtIn,
         lines: [...entry.lines],
+        ...(entry.columns ? { columns: [...entry.columns] } : {}),
         textSizeMm: entry.textSizeMm,
         leader: entry.leader,
         box: entry.box,
@@ -2729,8 +3268,21 @@ export const documents = {
         ...(entry.arrow ? { arrow: entry.arrow } : {}),
         ...(entry.mask !== undefined ? { mask: entry.mask } : {}),
         ...(entry.textStyleId ? { textStyleId: entry.textStyleId } : {}),
-      })),
-    );
+      });
+      const seen = new Set<string>();
+      const out: TagStyleSummary[] = [];
+      for (const { id, entry, builtIn } of orgStyles) {
+        seen.add(id);
+        out.push(toSummary(id, entry, builtIn));
+      }
+      // Also surface any saved project tag_style elements stored outside the organization partition.
+      for (const el of elementsOfKind(model.elements, "organization")) {
+        if (el.deleted || seen.has(el.id) || el.entry.type !== "tag_style") continue;
+        seen.add(el.id);
+        out.push(toSummary(el.id, el.entry, false));
+      }
+      return out;
+    });
   },
   /** A new tag style, either from a starter `preset` (`documents.tagStylePresets(ctx)`) or custom `name` + `lines`; returns its id. */
   tagStyle(ctx: ScriptContext, spec: TagStyleSpec): string {
@@ -3201,6 +3753,31 @@ export const documents = {
     itemId: string,
     changes: UpdateKeynoteListOptions,
   ): void {
+    const hasKeynotePatch = Boolean(changes.upsertKeynotes?.length || changes.removeKeynotes?.length || changes.keynoteReplace?.length);
+    if (changes.keynotes !== undefined && hasKeynotePatch) {
+      throw new Error("documents.updateKeynoteList: pass either full keynotes or targeted patch fields (upsertKeynotes/removeKeynotes/keynoteReplace), not both.");
+    }
+    const hasTableLayoutChange =
+      changes.tableName !== undefined ||
+      changes.keynotes !== undefined ||
+      changes.keyBadge !== undefined ||
+      changes.showGroups !== undefined ||
+      changes.showColumnHeaders !== undefined;
+    if (hasKeynotePatch && !hasTableLayoutChange) {
+      // Pure kernel-level keyed patch: no full table replacement required.
+      ctx.edit({
+        type: "edit_field_block",
+        itemId,
+        ...(changes.title !== undefined ? { title: changes.title, template: changes.title } : {}),
+        keynotePatch: {
+          ...(changes.upsertKeynotes ? { upsert: changes.upsertKeynotes } : {}),
+          ...(changes.removeKeynotes ? { remove: changes.removeKeynotes } : {}),
+          ...(changes.keynoteReplace ? { replace: changes.keynoteReplace } : {}),
+        },
+        ...(changes.graphics !== undefined ? { graphics: changes.graphics } : {}),
+      });
+      return;
+    }
     const existing = onWorking(ctx, "documents.updateKeynoteList", (m) => {
       const el = m.elements[itemId];
       if (!el || el.kind !== "drawing_item" || el.shape !== "field_block" || el.block?.table?.kind !== "keynotes") {
@@ -3214,7 +3791,7 @@ export const documents = {
     const nextShowGroups = changes.showGroups !== undefined ? changes.showGroups : cur.showGroups;
     const nextShowColumnHeaders = changes.showColumnHeaders !== undefined ? changes.showColumnHeaders : cur.showColumnHeaders;
     const nextGraphics = changes.graphics === null ? undefined : changes.graphics !== undefined ? changes.graphics : cur.graphics;
-    const nextKeynotes = (changes.keynotes ?? cur.table.keynotes).map((k) => ({
+    const baseKeynotes = (changes.keynotes ?? cur.table.keynotes).map((k) => ({
       key: k.key,
       text: k.text,
       ...(k.group !== undefined ? { group: k.group } : {}),
@@ -3230,7 +3807,7 @@ export const documents = {
           id: cur.table.id,
           revision: cur.table.revision,
           name: changes.tableName ?? changes.title ?? cur.table.name,
-          keynotes: nextKeynotes,
+          keynotes: baseKeynotes,
         },
         ...(nextKeyBadge !== undefined ? { keyBadge: nextKeyBadge } : {}),
         ...(nextShowGroups !== undefined ? { showGroups: nextShowGroups } : {}),
@@ -3239,6 +3816,17 @@ export const documents = {
       },
       ...(changes.graphics === null ? { graphics: null } : {}),
     });
+    if (hasKeynotePatch) {
+      ctx.edit({
+        type: "edit_field_block",
+        itemId,
+        keynotePatch: {
+          ...(changes.upsertKeynotes ? { upsert: changes.upsertKeynotes } : {}),
+          ...(changes.removeKeynotes ? { remove: changes.removeKeynotes } : {}),
+          ...(changes.keynoteReplace ? { replace: changes.keynoteReplace } : {}),
+        },
+      });
+    }
   },
   /** Lists the reusable standard general-notes & specification sets available by discipline so scripts never rewrite boilerplate from scratch. */
   listStandardNoteSets(discipline?: string): readonly StandardNoteSetSummary[] {
@@ -3769,6 +4357,7 @@ export const documents = {
           id: u.id,
           name: u.source.name,
           format: u.source.format,
+          ...(u.source.sourceFileDigest !== undefined ? { sourceFileDigest: u.source.sourceFileDigest } : {}),
           hostKind: u.placement?.kind ?? "level",
           hostLabel: frame?.hostLabel ?? u.levelId,
           orientation: frame?.orientation ?? null,
@@ -3783,6 +4372,7 @@ export const documents = {
           hiddenLayers: u.hiddenLayers ? [...u.hiddenLayers] : [],
           segmentCount: u.vectors?.segments.length ?? 0,
           textCount: u.vectors?.texts?.length ?? 0,
+          ...(u.vectors?.externalDrawingCount !== undefined ? { externalDrawingCount: u.vectors.externalDrawingCount } : {}),
         };
       }),
     );
@@ -3925,6 +4515,7 @@ export const documents = {
         ref: spec.ref?.trim() || `${underlayId}.${format}`,
         ...(format === "pdf" ? { page: spec.page ?? 1 } : {}),
         name: spec.name.trim(),
+        ...(spec.sourceFileDigest !== undefined ? { sourceFileDigest: spec.sourceFileDigest } : {}),
       },
       placement: resolved.placement,
       ...(resolved.viewOnlyId ? { viewOnlyId: resolved.viewOnlyId } : {}),
@@ -4039,5 +4630,49 @@ export const documents = {
       };
       return checkUnderlayAlignment(model, target.id, kernelOpts);
     });
+  },
+  /**
+   * Lists every drawing sheet impacted by the script's staged edits (or by a
+   * specific list of element ids), with paper-space highlight boxes (mm) for
+   * each affected viewport, schedule, or sheet note.
+   */
+  impactedSheets(ctx: ScriptContext, elementIds?: readonly string[]): readonly ImpactedSheet[] {
+    return onWorking(ctx, "documents.impactedSheets", (afterModel) => {
+      const beforeModel = onUneditedInput(ctx, "documents.impactedSheets", (m) => m) ?? afterModel;
+      if (elementIds && elementIds.length > 0) {
+        const synthetic = {
+          added: [],
+          modified: elementIds.map((id) => ({
+            id,
+            kind: (afterModel.elements[id] ?? beforeModel.elements[id])?.kind ?? "element",
+            label: id,
+            status: "modified" as const,
+            fields: [],
+          })),
+          removed: [],
+          counts: { added: 0, modified: elementIds.length, removed: 0, total: elementIds.length },
+          changedIds: [...elementIds],
+        };
+        return impactedSheetsForDiff(beforeModel, afterModel, synthetic);
+      }
+      return impactedSheetsForDiff(beforeModel, afterModel);
+    });
+  },
+  /** Compares the stored linework of two placed drawing underlays, without editing either. */
+  compareUnderlayLinework(ctx: ScriptContext, beforeId: string, afterId: string, opts: { readonly grid: Measure; readonly limit?: number }): UnderlayLineworkComparison {
+    return onWorking(ctx, "documents.compareUnderlayLinework", (model) =>
+      compareUnderlayLinework(model, beforeId, afterId, mm(opts.grid, "Comparison grid"), opts.limit));
+  },
+  /** Checks only the persisted input snapshot, never an unapplied opening or drawing. */
+  reviewUnderlayOpeningImpacts(ctx: ScriptContext, beforeId: string, afterId: string, opts: { readonly openingIds: readonly string[]; readonly grid: Measure }): UnderlayOpeningImpactReport {
+    const slice = sliceOf(ctx);
+    if (!slice) throw new ScriptRunError("Read the saved opening, host wall, level and both underlays before checking revision impacts.");
+    return reviewUnderlayOpeningImpacts(sliceAsModel(slice), beforeId, afterId, opts.openingIds, mm(opts.grid, "Comparison grid"));
+  },
+  /** Checks points on a saved underlay against exact native site benchmarks, without editing the model. */
+  reviewUnderlayControls(ctx: ScriptContext, spec: UnderlayControlReviewSpec): UnderlayControlReview {
+    const slice = sliceOf(ctx);
+    if (!slice) throw new ScriptRunError("Open the saved drawing and site before reviewing controls.");
+    return underlayControlReview(sliceAsModel(slice), spec);
   },
 };

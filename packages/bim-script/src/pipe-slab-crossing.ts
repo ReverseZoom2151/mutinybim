@@ -1,4 +1,5 @@
-import { levelsByHeight, type Level, type ModelState, type RunPoint, type Vec2 } from "@permitzip/bim-kernel";
+import { levelsByHeight, slabCutKinds, slabMaterialProblem, signedPolygonArea, type Level, type ModelState, type RunPoint, type Vec2 } from "@permitzip/bim-kernel";
+import { sliceHoldsAll } from "./slice";
 import type { ScriptContext } from "./context";
 import { onWorkingWithTouched, sliceOf } from "./working";
 
@@ -16,19 +17,17 @@ const NO_CERTIFICATION = ["pipe_body_and_insulation", "fitting_geometry", "presc
 
 type EdgeDistances = (point: Vec2) => readonly number[];
 
-function rectangularFootprint(ring: readonly Vec2[]): EdgeDistances | null {
-  if (ring.length !== 4 || ring.some((p) => !Number.isFinite(p.x) || !Number.isFinite(p.y))) return null;
+function convexFootprint(ring: readonly Vec2[]): EdgeDistances | null {
+  if (ring.length < 3 || ring.some((p) => !Number.isFinite(p.x) || !Number.isFinite(p.y))) return null;
   const dirs = ring.map((p, i) => {
-    const next = ring[(i + 1) % 4]!;
+    const next = ring[(i + 1) % ring.length]!;
     const dx = next.x - p.x, dy = next.y - p.y, length = Math.hypot(dx, dy);
     return { x: dx / length, y: dy / length, length };
   });
-  const a = dirs[0]!, b = dirs[1]!;
-  const side = Math.sign(a.x * b.y - a.y * b.x);
+  const side = Math.sign(signedPolygonArea(ring));
   if (!side || dirs.some((dir, i) => {
-    const next = dirs[(i + 1) % 4]!;
-    return dir.length <= EDGE_MM || Math.abs(dir.x * next.x + dir.y * next.y) > 1e-8 ||
-      Math.sign(dir.x * next.y - dir.y * next.x) !== side;
+    const next = dirs[(i + 1) % dirs.length]!;
+    return dir.length <= EDGE_MM || side * (dir.x * next.y - dir.y * next.x) < 0;
   })) return null;
 
   return (point) => dirs.map((v, i) => {
@@ -63,7 +62,7 @@ function selectedGeometry(model: ModelState, spec: PipeSlabCrossingSpec) {
   const slab = model.elements[spec.slabId];
   const pipe = model.elements[spec.pipeId];
   if (slab?.kind !== "slab") return refused("Read the exact native slab. Linked or missing slabs are not replaced.");
-  if (slab.classId && slab.classId !== "arch.slab") return refused("A custom slab class may use another body shape and is not reviewed here.");
+  if (slab.classId && slab.classId !== "arch.slab" && slab.classId !== "struct.floor_deck") return refused("A custom slab class may use another body shape and is not reviewed here.");
   if (pipe?.kind !== "run_segment" || pipe.domain !== "pipe" || pipe.size.shape !== "pipe" || pipe.flex) {
     return refused("Read one straight native pipe segment by its ID. Fittings and linked runs are not measured.");
   }
@@ -77,13 +76,12 @@ function selectedGeometry(model: ModelState, spec: PipeSlabCrossingSpec) {
   const named = placement || !slab.partition?.level ? [] : levelsByHeight(model).filter((l) => l.name === slab.partition?.level);
   const hostLevel = slabLevel ?? (named.length === 1 ? named[0] : undefined);
   if (!isLevel(pipeLevel) || !isLevel(hostLevel)) return refused("Read both exact source levels. No elevation is guessed.");
-  const host = rectangularFootprint(slab.outline);
-  const holes = placement?.kind === "area" ? placement.holes ?? [] : [];
-  const holeRing = holes[0];
-  const hole = holeRing ? rectangularFootprint(holeRing) : null;
-  if (!host || !Number.isFinite(slab.thickness) || slab.thickness <= EDGE_MM || holes.length > 1 ||
-      (holeRing && (!hole || holeRing.some((p) => host(p).some((distance) => distance <= EDGE_MM))))) {
-    return refused("Review supports one rectangular slab and at most one strictly interior rectangular through-opening.");
+  const problem = slabMaterialProblem(model.elements, slab);
+  if (problem) return refused(problem);
+  const host = convexFootprint(slab.outline);
+  const holes = (placement?.kind === "area" ? placement.holes ?? [] : []).map(convexFootprint);
+  if (!host || !Number.isFinite(slab.thickness) || slab.thickness <= EDGE_MM || holes.some(h => !h)) {
+    return refused("Review needs a flat convex slab with convex through-openings.");
   }
 
   const world = (p: RunPoint) => ({ x: p.x, y: p.y, z: p.z + pipeLevel.elevationMm });
@@ -111,7 +109,8 @@ function selectedGeometry(model: ModelState, spec: PipeSlabCrossingSpec) {
   };
   const lowerFaceMm = atFace(bottom), upperFaceMm = atFace(top);
   const inSlab = faceSpan(lowerFaceMm, upperFaceMm, host);
-  const inHole = hole ? faceSpan(lowerFaceMm, upperFaceMm, hole) : "outside";
+  const spans = holes.map(hole => faceSpan(lowerFaceMm, upperFaceMm, hole!));
+  const inHole = spans.includes("edge_or_mixed") ? "edge_or_mixed" : spans.includes("interior") ? "interior" : "outside";
   const status = inSlab === "outside" ? "outside_slab_footprint" : inSlab !== "interior" ? "slab_edge_or_side" :
     inHole === "outside" ? "axis_through_slab_material" : inHole === "interior" ? "axis_through_modeled_opening" : "opening_edge_or_mixed";
   return { status, ...evidence, lowerFaceMm, upperFaceMm };
@@ -120,7 +119,9 @@ function selectedGeometry(model: ModelState, spec: PipeSlabCrossingSpec) {
 /** Evidence only. A clear centreline does not mean the pipe body fits or that anyone may cut the slab. */
 export function reviewPipeSlabCrossing(ctx: ScriptContext, spec: PipeSlabCrossingSpec) {
   const unavailable = (reason: string) => ({ status: "unavailable" as const, reason });
-  if (!sliceOf(ctx)?.reads.levels) return unavailable("Read the exact saved levels before reviewing a pipe crossing.");
+  const slice = sliceOf(ctx);
+  if (slice && !slabCutKinds().every(kind => sliceHoldsAll(slice, kind))) return unavailable("Read all registered slab cutter kinds before checking material.");
+  if (!slice || !sliceHoldsAll(slice, "level")) return unavailable("Read the exact saved levels before reviewing a pipe crossing.");
   return onWorkingWithTouched(ctx, "checks.reviewPipeSlabCrossing", (model, touched) => touched.length ?
     unavailable("Review the crossing before editing, or open the next saved revision in another run.") : selectedGeometry(model, spec));
 }

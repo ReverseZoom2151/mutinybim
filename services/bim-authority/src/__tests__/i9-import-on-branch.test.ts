@@ -11,12 +11,15 @@
  * Fails on round 8b's code: there was no import command, no server path to
  * land one and no proposal owner.
  */
-import { IMPORT_SERVER_ONLY_REFUSAL, executeCommand, type Actor, type ModelState } from "@permitzip/bim-kernel";
-import { InMemoryBranchHost } from "@permitzip/bim-sync";
+import { DEFAULT_SETTINGS, IMPORT_OBJECT_EVIDENCE_PER_OUTCOME, IMPORT_SERVER_ONLY_REFUSAL, asRevision, executeCommand, gatedRecordFeatures, type Actor, type ModelState } from "@permitzip/bim-kernel";
+import { InMemoryBranchHost, PROTOCOL_FEATURES } from "@permitzip/bim-sync";
 import { exportIfc, readIfcSource, readStep } from "@permitzip/bim-ifc";
-import { twoLevels } from "../../../../packages/bim-kernel/__tests__/a13a-fixtures";
+import { runScript, sliceModel } from "@permitzip/bim-script";
+import { createHash } from "node:crypto";
+import { Log, twoLevels } from "../../../../packages/bim-kernel/__tests__/a13a-fixtures";
 import { ofType, ref, refs } from "../../../../packages/bim-ifc/__tests__/a13a-ifc-support";
 import { architectureAndStructure, hostModel, IfcText } from "../../../../packages/bim-ifc/__tests__/i9-fixtures";
+import commercialKitchen from "../../../../packages/bim-script/examples/commercial-kitchen-dwv-grease";
 import { ImportService, InMemoryImportRuns, landImportOnBranch, proposalOwnerCanWrite, type ImportLandDeps, type RunningConvert } from "../import";
 
 const rao: Actor = { id: "user-rao", name: "J. Rao", kind: "human" };
@@ -51,16 +54,17 @@ describe("i9-import-on-branch", () => {
     const before = await host.main.store.head();
     const result = await landImportOnBranch(depsFor(host), { main: before, source: source(), referenceId: "ref-arch", sourceKey: "v1", branchName: "Proposal: Main St shell", actor: rao, chunkSize: 3 });
     if (result.status !== "done") throw new Error(`expected done, got ${result.status}`);
-    // Round 14 A14: the roof and the stair import as records too (two more). The 300 × 500 steel beam's
-    // section isn't in the library, so it stays in the linked model (#282): 9 land in 3 chunks of 3.
-    expect(result.revisions).toBe(3);
-    expect(result.landed).toBe(9);
+    // Round 14 A14 + plain rectangular beam widthMm/depthMm: the 300 × 500 beam converts natively
+    // alongside the roof and stair, so 10 records land in 4 chunks of 3 (3+3+3+1).
+    expect(result.revisions).toBe(4);
+    expect(result.landed).toBe(10);
     const branch = await host.open(result.branch.modelId);
     const head = await branch?.store.head();
     const imported = Object.values(head?.elements ?? {}).filter((e) => e.id.startsWith("imp."));
-    expect(imported.map((e) => e.kind).sort()).toEqual(["architecture.roof", "architecture.stair", "column", "level", "opening", "room", "slab", "wall", "wall"]);
+    expect(imported.map((e) => e.kind).sort()).toEqual(["architecture.roof", "architecture.stair", "beam", "column", "level", "opening", "room", "slab", "wall", "wall"]);
     const receipt = result.report.objectEvidence;
     expect(receipt?.total).toBe(10);
+    expect(receipt?.landing).toEqual({ modelId: result.branch.modelId, revision: head?.revision });
     expect(receipt?.rows).toHaveLength(10);
     const byName = new Map(receipt?.rows.map((row) => [row.name, row]));
     const wall = byName.get("Wall A");
@@ -68,15 +72,36 @@ describe("i9-import-on-branch", () => {
     const sourceWall = archSource.products.find((product) => product.name === "Wall A");
     expect(wall).toMatchObject({ outcome: "converted", sourceId: sourceWall?.sourceId, entity: "IfcWall", classLabel: "Walls" });
     expect(wall?.outcome === "converted" && head?.elements[wall.elementId]).toMatchObject({ kind: "wall", provenance: { ifcGlobalId: sourceWall?.sourceId } });
-    expect(byName.get("B1")).toMatchObject({ outcome: "linked", entity: "IfcBeam", reason: expect.stringMatching(/section/) });
+    expect(byName.get("B1")).toMatchObject({ outcome: "converted", entity: "IfcBeam" });
     expect(byName.get("Storefront")).toMatchObject({ outcome: "unreadable", entity: "IfcCurtainWall", sourceId: expect.stringMatching(/^[0-9A-Za-z_$]{22}$/), reason: expect.stringMatching(/no shape of its own/) });
     const changes = await branch?.store.changesSince(result.branch.baseRevision);
-    expect(changes?.map((c) => [c.command.type, c.actor.name])).toEqual([["import_elements", "J. Rao"], ["import_elements", "J. Rao"], ["import_elements", "J. Rao"]]);
+    expect(changes?.map((c) => [c.command.type, c.actor.name])).toEqual([["import_elements", "J. Rao"], ["import_elements", "J. Rao"], ["import_elements", "J. Rao"], ["import_elements", "J. Rao"]]);
     // Main: same revision, none of the imported records.
     const after = await host.main.store.head();
     expect(after.revision).toBe(before.revision);
     expect(Object.keys(after.elements).some((id) => id.startsWith("imp."))).toBe(false);
     expect(result.branch).toMatchObject({ baseModelId: "site-1", name: "Proposal: Main St shell", createdBy: rao.id, state: "open" });
+  });
+
+  it("marks a duplicate converted source id even when the colliding unreadable object is beyond the receipt sample", async () => {
+    const text = IfcText.start("mm");
+    text.storey("Level 1", 0);
+    text.wall("Level 1", "Converted wall", [0, 0], 6000, 200, 3000);
+    const read = () => readIfcSource(text.text(), { sourceId: "duplicate-source", label: "Duplicate test", disciplines: ["architecture"], collectObjectEvidence: true });
+    const productId = read().products.find((p) => p.name === "Converted wall")!.sourceId;
+    for (let i = 0; i < IMPORT_OBJECT_EVIDENCE_PER_OUTCOME; i++) {
+      text.add("IFCWALL", `${text.guid()},$,'Unread before duplicate',$,$,$,$,$,.STANDARD.`);
+    }
+    text.add("IFCWALL", `'${productId}',$,'Unread duplicate',$,$,$,$,$,.STANDARD.`);
+    const parsed = read();
+    expect(parsed.unreadableObjects?.some((row) => row.sourceId === productId)).toBe(false);
+    expect(parsed.duplicateSourceIds).toEqual([productId]);
+    const host = await InMemoryBranchHost.start(main());
+    const result = await landImportOnBranch(depsFor(host), { main: await host.main.store.head(), source: parsed,
+      referenceId: "ref-duplicate", sourceKey: "dup", branchName: "Duplicate source", actor: rao });
+    if (result.status !== "done") throw new Error(`expected done, got ${result.status}`);
+    expect(result.report.objectEvidence?.rows.find((row) => row.sourceId === productId))
+      .toMatchObject({ outcome: "converted", ambiguousSource: true });
   });
 
   it("Cancel between chunks closes the half-made branch and leaves Main alone", async () => {
@@ -105,9 +130,12 @@ describe("i9-import-on-branch", () => {
     const host = await InMemoryBranchHost.start(main());
     const before = await host.main.store.head();
     const archSource = source();
+    const curvedBeam = archSource.products
+      .filter((product) => product.name === "B1")
+      .map((product) => ({ ...product, geometry: { ...product.geometry, extrusions: [], unread: "a curved surface" } }));
     const answer = await landImportOnBranch(depsFor(host), {
       main: before,
-      source: { ...archSource, products: archSource.products.filter((product) => product.name === "B1") },
+      source: { ...archSource, products: curvedBeam },
       referenceId: "ref-arch",
       sourceKey: "v1",
       branchName: "Proposal with no conversion",
@@ -196,12 +224,8 @@ it.each([
   if (result.status !== "done") throw new Error("no proposal");
   const row = result.report.objectEvidence?.rows.find((item) => item.sourceId === openingGuid);
   expect((await host.main.store.head()).revision).toBe(starting.revision);
-  if (variant === "no-host") {
-    expect(row).toMatchObject({ outcome: "linked", reason: "the file doesn't say which wall it is in" });
-    expect(row).not.toHaveProperty("fieldChecks");
-    expect(row).not.toHaveProperty("openingGeometryChecks");
-    return;
-  }
+  // With no fill link the door still converts, in the wall it sits inside (#859); the receipt says the file named no host.
+  const hostUnread = variant === "ambiguous" || variant === "no-host";
   if (row?.outcome !== "converted") throw new Error("expected a converted opening");
   const mm = (value: number) => ({ kind: "length", unit: "mm", value });
   const guid = { kind: "global-id", value: wallGuid };
@@ -212,7 +236,7 @@ it.each([
   if (wall?.outcome !== "converted") throw new Error("expected a converted wall");
   expect(onBranch).toHaveProperty("hostId", wall.elementId);
   expect(row.fieldChecks).toEqual([
-    expect.objectContaining({ label: "Host wall", outcome: variant === "ambiguous" ? "unread" : "preserved", sourceValue: variant === "ambiguous" ? null : guid, branchValue: guid }),
+    expect.objectContaining({ label: "Host wall", outcome: hostUnread ? "unread" : "preserved", sourceValue: hostUnread ? null : guid, branchValue: guid }),
     expect.objectContaining({ label: "Plan centre X", outcome: variant === "unread-placement" ? "unread" : "preserved", sourceValue: variant === "unread-placement" ? null : mm(expected.x), branchValue: mm(expected.x) }),
     expect.objectContaining({ label: "Plan centre Y", outcome: variant === "unread-placement" ? "unread" : variant === "offset" ? "changed" : "preserved", sourceValue: variant === "unread-placement" ? null : mm(variant === "offset" ? 50 : expected.y), branchValue: mm(expected.y) }),
   ]);
@@ -222,7 +246,8 @@ it.each([
   const deg = (value: number) => ({ kind: "angle", unit: "deg", value });
   const nativeAngle = turned ? 90 : 0;
   expect(row.openingGeometryChecks).toEqual([
-    expect.objectContaining({ label: "Bottom elevation", outcome: unreadGeometry ? "unread" : variant === "raised-bottom" ? "changed" : "preserved", sourceValue: unreadGeometry ? null : mm(variant === "raised-bottom" ? 75 : bottom), branchValue: mm(bottom) }),
+    // A door raised in the file keeps that height as its sill, so its bottom is preserved.
+    expect.objectContaining({ label: "Bottom elevation", outcome: unreadGeometry ? "unread" : "preserved", sourceValue: unreadGeometry ? null : mm(variant === "raised-bottom" ? 75 : bottom), branchValue: mm(variant === "raised-bottom" ? 75 : bottom) }),
     expect.objectContaining({ label: "Width axis in plan", outcome: axisUnread ? "unread" : variant === "rotated-body" ? "changed" : "preserved", sourceValue: axisUnread ? null : deg(variant === "rotated-body" ? 45 : nativeAngle), branchValue: deg(nativeAngle) }),
   ]);
 });
@@ -258,6 +283,72 @@ describe("i9 proposal owner (product decision answer 7)", () => {
 });
 
 describe("i9 import service", () => {
+  it("uses only the starter's finished review for the same source bytes and exact selected groups", async () => {
+    const seed = new Log({ modelId: "kitchen", revision: asRevision(0), elements: {}, connections: [], settings: DEFAULT_SETTINGS });
+    const output = await runScript(commercialKitchen, {
+      slice: sliceModel(seed.head, commercialKitchen.manifest.reads, [], [...Object.values(PROTOCOL_FEATURES), ...gatedRecordFeatures()]),
+      values: {}, scriptHash: "sha256:import-kitchen-review",
+    });
+    if (output.kind !== "edits") throw new Error(`Fixture script: ${output.kind}`);
+    for (const batch of output.batches) seed.ok(batch);
+    const { text } = exportIfc({
+      model: seed.head, project: { id: "2c9a7e14-5b3d-4f86-a1e0-7d4c3b2a1f09", name: "Synthetic kitchen" },
+      timeStamp: "2026-11-12T00:00:00",
+    });
+    const sha256 = createHash("sha256").update(text).digest("hex");
+    const host = await InMemoryBranchHost.start(main());
+    const runs = new InMemoryImportRuns();
+    const service = new ImportService({
+      runs, verify: async (token) => ({ userId: token }), canRead: async () => true,
+      servedModelId: (m) => m, mainHead: () => host.main.store.head(), landDeps: () => depsFor(host),
+      convert: ({ sha256: expected, read }) => {
+        expect(expected).toBe(sha256);
+        return { result: Promise.resolve(readIfcSource(text, read)), cancel: () => undefined };
+      },
+      allowedSource: () => true,
+    });
+    const login = { userId: rao.id };
+    const body = {
+      name: "Kitchen candidate", personName: rao.name, referenceId: "ref-kitchen", versionId: "ver-kitchen-1",
+      label: "Synthetic kitchen", disciplines: ["plumbing"], sourceUrl: "https://example.invalid/kitchen.ifc", sha256,
+    };
+    const waitForReport = async (id: string) => {
+      for (let i = 0; i < 50; i++) {
+        const run = await service.progress(id, login);
+        if (run?.status === "done" || run?.status === "failed") return run;
+        await settle();
+      }
+      throw new Error("Import did not finish in the test");
+    };
+    const before = await host.main.store.head();
+    const priorId = await service.start("site-1", login, body);
+    const prior = await waitForReport(priorId);
+    const groups = prior.report?.pipeSlopeReview?.groups;
+    expect(groups?.map((row) => row.status)).toEqual(["not_reviewed", "not_reviewed"]);
+    const groupIds = groups?.map((row) => row.sourceGroupId) ?? [];
+    const request = { ...body, name: "Kitchen reviewed", reviewSlopeFromRun: { runId: priorId, groupIds } };
+    const refusedRequests: readonly [string, { userId: string }, typeof request][] = [
+      ["site-1", { userId: "other-person" }, request],
+      ["site-2", login, request],
+      ["site-1", login, { ...request, referenceId: "different-reference" }],
+      ["site-1", login, { ...request, versionId: "later-version" }],
+      ["site-1", login, { ...request, sha256: "f".repeat(64) }],
+      ["site-1", login, { ...request, reviewSlopeFromRun: { runId: priorId, groupIds: ["000000000000000000001A"] } }],
+    ];
+    for (const [model, actor, candidate] of refusedRequests) {
+      await expect(service.start(model, actor, candidate)).rejects.toThrow("slope review no longer matches");
+    }
+    expect(runs.rows.size).toBe(1);
+    const valid = await waitForReport(await service.start("site-1", login, request));
+    expect(valid.status).toBe("done");
+    expect(valid.report?.pipeSlopeReview?.groups.map((row) => row.status)).toEqual(["planned", "planned"]);
+    expect(valid.landed).toBeGreaterThan(prior.landed);
+    const branch = await host.open(valid.branch?.modelId ?? "");
+    const elements = Object.values((await branch?.sequencer.head())?.elements ?? {});
+    expect(elements.filter((row) => row.kind === "mep_system" && row.design?.pipe?.slopes?.length)).toHaveLength(2);
+    expect(await host.main.store.head()).toEqual(before);
+  });
+
   it("runs a conversion to a branch, reports progress to its starter only, and Cancel during conversion makes no branch", async () => {
     const host = await InMemoryBranchHost.start(main());
     const runs = new InMemoryImportRuns();
@@ -287,7 +378,7 @@ describe("i9 import service", () => {
     releaseNow();
     for (let i = 0; i < 20 && (await service.progress(runId, { userId: rao.id }))?.status !== "done"; i++) await settle();
     const done = await service.progress(runId, { userId: rao.id });
-    expect(done).toMatchObject({ status: "done", landed: 9, report: { converted: 8 } });
+    expect(done).toMatchObject({ status: "done", landed: 10, report: { converted: 9 } });
     expect(done?.report?.objectEvidence?.rows.length).toBe(10);
     expect(await service.progress(runId, { userId: "user-other" })).toBeNull();
     expect(done?.branch?.modelId).toMatch(/^site-1~/);
