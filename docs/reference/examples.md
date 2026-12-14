@@ -4,6 +4,38 @@
 
 Copy and adapt a script to build, export or check a model.
 
+## List view annotations by owner
+
+Read annotation IDs and shapes on one view or sheet. On Showcase compare view-plan-l1 with its A-101 sheet using sheet-a101.
+
+Run it: `npm run example -- view-annotations --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/view-annotations.ts`](../../packages/bim-script/examples/view-annotations.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+// Read stored annotations, not automatically generated graphics or sheet overlaps.
+// On Showcase the default is the floor plan placed on A-101. Pass sheet-a101
+// instead to list the notes on the paper itself.
+import { defineScript } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["view", "sheet", "drawing_item"] },
+  parameters: { owner: { type: "text", label: "Exact view or sheet ID", default: "view-plan-l1" } },
+  run(ctx, values) {
+    const ownerId = String(values.owner).trim();
+    const owner = ctx.model.find(ownerId);
+    if (!owner || (owner.kind !== "view" && owner.kind !== "sheet")) {
+      ctx.report("Annotations", { status: "owner_unavailable", ownerId });
+      return;
+    }
+    const items = ctx.model.ofKind("drawing_item")
+      .filter(item => item.ownerId === owner.id && !item.deleted)
+      .map(item => ({ id: item.id, shape: item.shape }));
+    ctx.report("Annotations", { status: "listed", ownerId, kind: owner.kind, count: items.length, items });
+  },
+});
+```
+
 ## Short pipe takeoff
 
 Continues a level branch into its main across a 30 mm gap with one takeoff and no short straight stub.

@@ -3158,6 +3158,7 @@ function buildShowcase(modelId: string): ModelState {
       paragraphs: [
         { runs: [{ text: "PRINT / PLOTTER 105", bold: true }] },
         { runs: [{ text: "Join the west and south partitions at the southwest corner." }] },
+        { runs: [{ text: "Run view-annotations on view-plan-l1 for plan tags or sheet-a101 for this note." }] },
       ],
     },
 
