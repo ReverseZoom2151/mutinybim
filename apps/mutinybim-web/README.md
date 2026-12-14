@@ -420,6 +420,33 @@ assistant can hand it to the person.
 - Deleting a model deletes its rows and its stored sets. The model's own
   snapshot is still only set aside, as before.
 
+### Workbook evidence
+
+Under **Files → Workbook evidence**, enter the saved record ID (try
+`det-g019-clearance` in Showcase). The Main owner or the person managing
+a writable private copy can choose an original XLSX file up to 16 MiB for
+one direct citation. Register each cited range separately. Readers with
+current access to that exact model or copy can open only its cited cells.
+The server checks the original digest on every open and never evaluates formulas.
+
+The default local host stores originals separately in `workbook-sources` under its data
+directory. Include that private directory in the same backup controls as
+the models. Copies do not inherit Main's registrations.
+
+Choose **Review stored workbooks** as the Main owner or the creator of
+an open, writable private copy. The list covers that scope only. Current
+entries link to the saved citation. If a citation changed or disappeared,
+the list shows an inactive entry with its storage time and registration ID.
+Open it and choose **Remove inactive registration** only if you intend to
+discard that file. Removal does not edit the model or any other registration.
+Restoring the original citation after removal requires another upload.
+
+There is no automatic expiration. An exact restored citation can still
+open a retained file under current access rules. Existing model deletion
+cleanup covers the whole model. Older, unscoped objects can be opened or
+removed through the exact original citation only. A digest or filename
+cannot establish their owner, so the scoped list excludes them.
+
 ## Getting back in
 
 With `MUTINYBIM_WEB_MAIL` off (the default), the app sends no email, so it
@@ -508,7 +535,7 @@ Operator commands run as the app's user:
 
 An embedded host can pass a `storage` factory to `createApp`. It receives
 `{ config, db }` and returns one complete `WebStorage` bundle: `models`,
-`creator`, `files`, `library`, and `close`. The structural contracts live in
+`creator`, `files`, `library`, `workbooks`, and `close`. The structural contracts live in
 `src/web-storage.ts`; the model publication capability needs only Main's
 sequencer reads and submit operation, plus confirmation that the model saved.
 
@@ -587,3 +614,12 @@ restart, recovery and replica behavior need their own integration evidence.
 | `client/entry.tsx` | The editor page: the editor plus the hosted bar and Ask AI. |
 | `client/ai.ts`, `client/settings.ts` | Bring-your-own-AI in the browser. |
 | `public/confirm.js` | The confirm-before-delete script. |
+
+For workbook evidence, supply a private registry as `workbooks`. The local
+helper `workbookRegistry(store)` takes a dedicated ObjectStore namespace.
+Keep it separate from model file downloads, library blobs and other tenants.
+A host must preserve the exact Main or copy scope, invoke access checks
+throughout each operation and keep the registry usable while admitted
+requests drain. Missing workbook storage fails startup. The supplied
+registry serializes changes within one instance. A replicated host needs
+one owner per scope or equivalent coordination across writers.

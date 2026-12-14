@@ -88,7 +88,7 @@ test("one injected bundle owns model creation, reads, files, library and close",
       },
     };
     bundle = {
-      models,
+      models, workbooks: local.workbooks,
       creator: {
         create: async (...args) => { seen.push("create"); return local.creator.create(...args); },
         recover: local.creator.recover.bind(local.creator), cancel: local.creator.cancel.bind(local.creator),
@@ -185,6 +185,21 @@ test("shutdown ends local write retries before draining the waiting socket", asy
     session.close();
     log.mockRestore();
   }
+});
+
+test("an incomplete bundle cannot silently send workbook evidence to local storage", async () => {
+  const closed = Promise.withResolvers<void>();
+  expect(() => createApp(config(root), {
+    editor: false,
+    storage: context => {
+      const storage = createLocalWebStorage(context);
+      const closeDb = context.db.close.bind(context.db);
+      jest.spyOn(context.db, "close").mockImplementation(async () => { await closeDb(); closed.resolve(); });
+      return { ...storage, workbooks: undefined as unknown as WebStorage["workbooks"] };
+    },
+  })).toThrow("Provide workbook storage");
+  await closed.promise;
+  expect(await readdir(root)).not.toContain("workbook-sources");
 });
 
 test("the app closes its records store when bundle cleanup fails", async () => {

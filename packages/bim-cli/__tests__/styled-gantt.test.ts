@@ -7,6 +7,7 @@ import { reviewStyledGantt, type StyledGanttEvidence, type StyledGanttLayout } f
 import { documents, kitExample } from "@permitzip/bim-script";
 import { runMutiny } from "../src/cli";
 import { runStyledGanttCommand } from "../src/styled-gantt";
+import { readXlsxCells } from "@permitzip/bim-sheets/xlsx-read";
 import { readXlsxGanttEvidence } from "../src/xlsx-gantt-workbook";
 
 const spreadsheet = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
@@ -78,6 +79,12 @@ function monthFixture(options?: FixtureOptions) {
   const axis = "BCDEFGH".split("").map((col, i) => number(`${col}2`, serial1900(2026, i, 1))).join("");
   return workbook(`<row r="2">${axis}</row><row r="5"><c r="A5" t="s"><v>0</v></c>${fill("B5")}${fill("C5")}${fill("E5")}${fill("F5", 2)}${fill("G5", 3)}${fill("H5", 4)}</row><row r="6" s="1">${inline("A6", "Cutover")}${fill("C6", 6)}${fill("D6", 5)}${fill("H6", 2)}</row>`, options);
 }
+
+test("a cited address cannot silently resolve to a duplicate or a different row", () => {
+  const cells = '<c r="B2"><v>950</v></c><c r="B2"><v>900</v></c>';
+  expect(() => readXlsxCells(workbook('<row r="2">' + cells + '</row>'), "Program", "B2")).toThrow(/repeated/);
+  expect(() => readXlsxCells(workbook('<row r="3">' + cells + '</row>'), "Program", "B2")).toThrow(/invalid/);
+});
 
 test("monthly native cell fills yield separate planned bands with exact workbook and cell citations", () => {
   const bytes = monthFixture();
