@@ -1284,7 +1284,7 @@ const SYSTEMS_CHANGE = /^([a-z0-9-]+(?:\s+and\s+[a-z0-9-]+)*)\s+([a-z_]+(?:\s+an
 /** "nothing", "the LP-1 part (its feeds list)", "dcw-1 and dhw-1 run_segments and run_fittings", "drawing_items". Null when a piece isn't read. */
 export function parseMayChange(text: string, view: ModelView, kinds: KindSet): ((el: El) => boolean) | null {
   const t = stripNote(text.trim());
-  if (/^nothing\b/i.test(t)) return () => false;
+  if (/^nothing$/i.test(t)) return () => false;
   const whole = singular(t, kinds);
   if (whole) return (el) => el.kind === whole;
   const named = NAMED_CHANGE.exec(t);
@@ -1318,7 +1318,7 @@ export interface UnreadableMayChange {
  */
 function mayChangeReadable(text: string, kinds: KindSet): boolean {
   const t = stripNote(text.trim());
-  if (/^nothing\b/i.test(t) || singular(t, kinds)) return true;
+  if (/^nothing$/i.test(t) || singular(t, kinds)) return true;
   const named = NAMED_CHANGE.exec(t);
   if (named?.[2] && kinds.has(named[2])) return true;
   const sys = SYSTEMS_CHANGE.exec(t);
@@ -1385,7 +1385,7 @@ export function evaluateNothingElse(spec: Record<string, unknown>, diff: ModelDi
     items.push(item("may_remove", left.length > 0 ? "fail" : "pass", left.length > 0 ? `removed: ${left.map((r) => r.label || r.id).slice(0, 8).join(", ")}` : ""));
   }
 
-  const changeSpec = typeof spec.may_change === "string" ? spec.may_change : "nothing";
+  const changeSpec = typeof spec.may_change === "string" ? spec.may_change : "may_change" in spec ? "" : "nothing";
   const tests = splitTop(changeSpec, ",").map((p) => parseMayChange(p, base, kinds));
   if (tests.some((t) => t === null)) items.push(item("may_change", "unchecked", "may_change isn't in a form this checker reads"));
   else {
