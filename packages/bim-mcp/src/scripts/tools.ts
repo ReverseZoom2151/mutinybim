@@ -47,6 +47,7 @@ import {
   sliceAsModel,
   sliceModel,
   stairArrivalDependencies,
+  stepRefusal,
   type ClashReport,
   type ModelSlice,
   type OutputCheck,
@@ -1400,6 +1401,9 @@ function referenceDetail(args: { example?: string | undefined; command?: string 
   if (typeof args.command === "string" && args.command) {
     const found = commandFields(commandNamed(args.command) ?? args.command);
     if (!found) {
+      // A command the kernel has but a script can't send (undo, a batch, a server-only merge): say why, not "did you mean".
+      const why = stepRefusal({ type: args.command.trim() });
+      if (why) return json({ found: false, command: args.command, message: `ctx.edit has no command "${args.command}": ${why}` });
       const query = args.command.replace(/_/g, " ");
       const nearCommands = [...nearCommandNames(args.command, 6)];
       const nearTopics = searchReference(query, 6)

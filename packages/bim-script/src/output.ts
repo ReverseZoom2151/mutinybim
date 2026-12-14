@@ -342,6 +342,8 @@ const NESTED = new Set(["batch_edits", "batch_documents", "batch_service_links"]
 export function stepRefusal(step: { readonly type: string }): string | null {
   if (isServerOnlyCommand(step)) return `"${step.type}" is a command only the model server makes (a merge or an import); a script can't produce it.`;
   if (NESTED.has(step.type)) return `"${step.type}" is a batch; a script's steps are single edits, and the kit makes the batches.`;
+  // The kernel refuses undo inside a batch, and every script step is in one: offered here, it failed only at preview, blaming the history.
+  if (step.type === "undo") return `"undo" isn't a script edit: it takes back a saved change, and a script only makes new edits. To take a change back, its author undoes it in the editor. To reverse it from a script, make the opposite edit (delete what it added, or set the old values again).`;
   // The kernel refuses every sheet set command until sets are model data, so the kit doesn't offer them.
   if (isSheetSetCommand(step)) return `${SHEET_SETS_NOT_BUILT}, so a script can't make one. Number the sheets in print order; a person picks the sheets when printing or issuing.`;
   return null;

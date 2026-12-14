@@ -2,7 +2,7 @@
 
 # Edit commands (ctx.edit)
 
-Every single edit a script may send with `ctx.edit`, read from the kernel's own schemas and those of the add-ons in force: 236 commands. The kit functions build these for you; reach for a command directly only when no kit function fits.
+Every single edit a script may send with `ctx.edit`, read from the kernel's own schemas and those of the add-ons in force: 235 commands. The kit functions build these for you; reach for a command directly only when no kit function fits.
 
 | Command | From |
 | --- | --- |
@@ -227,7 +227,6 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 | [`sync_levels`](#sync_levels) | kernel |
 | [`take_over_question`](#take_over_question) | kernel |
 | [`undemolish_elements`](#undemolish_elements) | kernel |
-| [`undo`](#undo) | kernel |
 | [`unlock_elements`](#unlock_elements) | kernel |
 | [`unpin_firm_discipline`](#unpin_firm_discipline) | kernel |
 | [`unplace_part`](#unplace_part) | kernel |
@@ -1913,10 +1912,6 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 ## undemolish_elements
 
 - ids: string[]
-
-## undo
-
-- revision: number
 
 ## unlock_elements
 

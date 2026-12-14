@@ -165,6 +165,13 @@ describe("reference-did-you-mean", () => {
     expect(answer.message).toEqual(expect.stringContaining(`Did you mean ${meant}`));
   });
 
+  it("command undo says undo isn't a script edit, not a near spelling (idea #143)", async () => {
+    const answer = await reference({ command: "undo" });
+    expect(answer).toMatchObject({ found: false, command: "undo" });
+    expect(answer.message).toEqual(expect.stringContaining(`"undo" isn't a script edit`));
+    expect(answer).not.toHaveProperty("did_you_mean");
+  });
+
   it("command update_part suggests set_parameters and set_element_values", async () => {
     const answer = await reference({ command: "update_part" });
     expect((answer.did_you_mean as string[]).slice(0, 3)).toEqual(expect.arrayContaining(["set_parameters", "set_element_values"]));
