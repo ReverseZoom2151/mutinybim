@@ -13,6 +13,16 @@ import { addOnPack as OPENINGS } from "bim-pack-openings";
 import { RULE_IDS, addOnPack } from "../src";
 
 describe("examples/opt-in/showcase-check.ts on a model that pins the Door detailer", () => {
+  it("reports all counterexamples on a checked door and an empty list on the clean control", async () => {
+    const { default: script } = (await import("../../bim-script/examples/opt-in/door-detailer-counterexamples")) as { default: ScriptDefinition };
+    const model = createShowcaseDemoModel("dd-read", { optIn: [OPENINGS, addOnPack] });
+    expect(JSON.stringify(model.elements["dd-steps"])).toContain("0.5 s passes 30 times");
+    const packs = PackSet.create([OPENINGS, addOnPack]);
+    const out = (await runScript(script, { slice: sliceModel(model, script.manifest.reads, [], SERVER_FEATURES), values: {}, scriptHash: "sha256:dd-read", packs } as never)) as ScriptOutput;
+    expect(out.report?.[0]?.value).toMatchObject({ s: "checked", setId: "dd-hw-1", violations: [{ property: "AuthorizedRelease", steps: 2, sequence: "in 2 steps: outside plate, controller releases strike" }] });
+    expect(out.report?.[1]?.value).toMatchObject({ s: "checked", setId: "dd-hw-2", violations: [] });
+  }, 120_000);
+
   it("adds the Showcase doors and reports exactly the four faulty doors' egress findings", async () => {
     const { default: script } = (await import("../../bim-script/examples/opt-in/showcase-check")) as { default: ScriptDefinition };
     const model = createShowcaseDemoModel("dd-example", { optIn: [OPENINGS, addOnPack] });

@@ -1,9 +1,11 @@
 /**
- * The add-on's script and host reads. One for now: the commands that add its Showcase doors (`showcase_commands`),
+ * The add-on's script and host reads. Counterexamples and the commands that add its Showcase doors (`showcase_commands`),
  * which a Showcase host runs when the add-on is opted in. Reads never edit the model; they return data or a refusal.
  */
 import type { PackReadDef, PackRefusal } from "@permitzip/bim-pack/runtime";
 import { z } from "zod";
+import { checkDoor } from "./check-door";
+import { whereText } from "./rules/finding";
 import { PACK_ID } from "./ids";
 import { doorDetailerShowcaseCommands } from "./showcase";
 
@@ -16,6 +18,26 @@ const SHOWCASE_INPUT = z.strictObject({
 const refuse = (refused: string): PackRefusal => ({ refused });
 
 export const DOOR_DETAILER_READS: readonly PackReadDef[] = [
+  {
+    id: "door_detailer.counterexamples",
+    label: "Door detailer counterexamples for { elementId }, with repeated steps counted and the hardware set id",
+    run(model, input, scope) {
+      const parsed = z.strictObject({ elementId: z.string().trim().min(1) }).safeParse(input);
+      if (!parsed.success) return refuse("Specify a door elementId.");
+      if (scope?.holdsAll && (!scope.holdsAll("service_catalog") || !scope.holdsAll("element_type"))) {
+        return refuse("Include service_catalog and element_type in reads.kinds to check the door.");
+      }
+      const el = model.elements[parsed.data.elementId];
+      if (!el) return refuse("Door missing or outside this read. Include opening in reads.kinds.");
+      const check = checkDoor(model.elements, el);
+      if (check.s !== "checked") return check;
+      const { opening, violations } = check.verdict;
+      return {
+        s: check.s, setId: check.setId, opening,
+        violations: violations.map((v) => ({ property: v.property, steps: v.trace.length - 1, sequence: whereText(v, opening) })),
+      };
+    },
+  },
   {
     id: `${PACK_ID}.showcase_commands`,
     label: "Door detailer: the commands that add its Showcase doors on a level",

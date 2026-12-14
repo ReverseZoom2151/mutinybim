@@ -4,12 +4,14 @@ An unofficial, opt-in add-on for MutinyBIM. It wires an Openings hardware set in
 then checks every reachable state of that opening: power loss, fire alarm, card, inside exit, timers. If a wiring
 choice breaks a property, lint names the property and gives the shortest sequence of events that breaks it.
 
+If a finding exceeds 160 characters, the explanation is omitted first. A longer sequence is shortened with an ellipsis to preserve the set suffix. Use the script read for the complete sequence.
+
 Every example and test uses made-up openings. The output is design intent only, never an approval.
 
 - It needs the Openings add-on (`requires: openings ^0.8.0`). It reads the Openings door field
   `openings.hardware_set` and the hardware-set record, and never edits either.
-- It is built only through the add-on contract: one catalog record type, three lint rules and one read
-  (`door_detailer.showcase_commands`). The opt-in Showcase uses seven synthetic doors.
+- It is built only through the add-on contract: one catalog record type, three lint rules and two reads.
+  `door_detailer.showcase_commands` seeds DD-001. `door_detailer.counterexamples` takes `{ elementId }` and reports each broken property with its full step summary and set id. See `examples/opt-in/door-detailer-counterexamples.ts` in bim-script. The opt-in Showcase uses seven synthetic doors.
 
 | Opening | Detailer rules | Showcase findings and clean controls |
 | --- | --- | --- |

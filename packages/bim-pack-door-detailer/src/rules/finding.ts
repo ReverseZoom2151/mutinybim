@@ -4,7 +4,7 @@
  * its wiring breaks free egress and fire re-entry at once. Design intent only, never an approval.
  */
 import type { RuleContext } from "@permitzip/bim-pack/runtime";
-import { clip, doorName, quoted, type Door } from "bim-pack-openings";
+import { MAX_MESSAGE, doorName, quoted, type Door } from "bim-pack-openings";
 import type { ModelVerdict } from "../check-door";
 import type { State, Violation } from "../explore";
 import type { OpeningId } from "../ids";
@@ -22,17 +22,21 @@ export const at = (ctx: RuleContext, el: Door) => ({ level: ctx.levelNameOf(el),
  * once with its count ("0.5 s passes 30 times"), so a trace that waits out a long timer still fits the message cap with
  * every step and the set id after it. The step count stays the full number of steps.
  */
-export function whereText(v: Violation<State>, opening: OpeningId = "STR-1"): string {
-  const steps = v.trace.slice(1).map((s) => stepWords(s.action ?? "", opening));
-  if (steps.length === 0) return "in its starting state";
+export function formatSteps(actions: readonly string[], opening: OpeningId): string {
+  if (actions.length === 0) return "in its starting state";
   const runs: string[] = [];
-  for (let i = 0; i < steps.length; ) {
+  for (let i = 0; i < actions.length; ) {
     let j = i + 1;
-    while (j < steps.length && steps[j] === steps[i]) j++;
-    runs.push(j - i === 1 ? steps[i]! : `${steps[i]} ${j - i} times`);
+    while (j < actions.length && actions[j] === actions[i]) j++;
+    const words = stepWords(actions[i]!, opening);
+    runs.push(j - i === 1 ? words : words + " " + (j - i) + " times");
     i = j;
   }
-  return `in ${steps.length} step${steps.length === 1 ? "" : "s"}: ${runs.join(", ")}`;
+  return "in " + actions.length + (actions.length === 1 ? " step: " : " steps: ") + runs.join(", ");
+}
+
+export function whereText(v: Violation<State>, opening: OpeningId = "STR-1"): string {
+  return formatSteps(v.trace.slice(1).map((s) => s.action ?? ""), opening);
 }
 
 /** The finding's message for a rule's share of the verdict, or null when that share is empty. */
@@ -40,8 +44,15 @@ export function modelMessage(ctx: RuleContext, door: Door, setId: string, verdic
   const [first, ...rest] = own;
   if (!first) return null;
   const more = rest.length > 0 ? ` (+${rest.length} more)` : "";
-  // The outcome comes first, so a long mark or set id can only cut the explanation.
-  return clip(`${doorName(ctx, door)}: ${verdict.opening} model fails ${first.property} (${meaningOf(verdict.opening, first.property)}) ${whereText(first, verdict.opening)}; set ${quoted(setId, 24)}${more}.`);
+  const head = doorName(ctx, door) + ": " + verdict.opening + " model fails " + first.property;
+  const meaning = " (" + meaningOf(verdict.opening, first.property) + ")";
+  const trace = " " + whereText(first, verdict.opening);
+  const tail = "; set " + quoted(setId, 24) + more + ".";
+  // Give up the gloss before the witness. The read retains the full set id and
+  // all steps even for non-repeating traces that exceed the lint limit.
+  const full = head + meaning + trace + tail;
+  if (full.length <= MAX_MESSAGE) return full;
+  return quoted(head + trace, MAX_MESSAGE - tail.length) + tail;
 }
 
 /**
