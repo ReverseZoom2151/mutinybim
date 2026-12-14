@@ -1763,6 +1763,13 @@ export interface DeliverableMatrix {
   readonly rows: readonly DeliverableRow[]; readonly counts: Readonly<Record<DeliverableStatus, number>>;
   readonly outstanding: readonly DeliverableScope[]; readonly approvalsChecked: boolean;
 }
+export interface FloorShapeSeed {
+  readonly unit: "mm" | "ft";
+  readonly elevation: Measure;
+  readonly offset: Measure;
+  readonly outline: readonly { readonly x: Measure; readonly y: Measure }[];
+  readonly holes: readonly (readonly { readonly x: Measure; readonly y: Measure }[])[];
+}
 export interface PlanPoint { readonly x: Measure; readonly y: Measure }
 export interface FloorRoomCoverageExclusion { readonly roomId: string; readonly code: "missing" | "unsupported" | "open" | "other_level" | "outside"; readonly reason: string }
 export interface FloorRoomCoverageRegion { readonly min: PlanPoint; readonly max: PlanPoint; readonly area: Measure; readonly roomIds: readonly string[] }

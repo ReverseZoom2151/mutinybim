@@ -1,4 +1,4 @@
-import { roundBore } from "@permitzip/bim-kernel";
+import { captureFloorShape, roundBore } from "@permitzip/bim-kernel";
 import {
   AUTO_TAG_CATEGORIES,
   builtinFormTemplate,
@@ -6225,7 +6225,23 @@ function buildShowcase(modelId: string): ModelState {
   // and stamp all 4 P-501 details reviewed before performing one intentional post-review edit on ET-1 so
   // `view-detail-wh-assembly` surfaces an immediate live Stale badge while the other 3 details stay fresh.
   // Synthetic review only. The original author PDF is checked separately by the local plot receipt command.
+  const floorSeed = captureFloorShape(m.elements["slab-l1-main"]!, elementValues(m.elements).filter(e => e.kind === "level"), "mm");
+  const shellPoints = floorSeed.outline.map(p => ({ x: p.x.value, y: p.y.value }));
+  const west = Math.min(...shellPoints.map(p => p.x)), south = Math.min(...shellPoints.map(p => p.y));
+  const scale = Math.min(290 / (Math.max(...shellPoints.map(p => p.x)) - west), 115 / (Math.max(...shellPoints.map(p => p.y)) - south));
   m = runCmds(m, [
+    { type: "create_sheet", sheetId: "sheet-g906-shape", number: "G-908", name: "SHAPE ONLY ALTERNATIVE",
+      discipline: "general", group: "Coordination", sortOrder: 811, titleBlock: "ansi_b_mutinybim" },
+    { type: "create_text_note", itemId: "note-g906-shape", ownerId: "sheet-g906-shape", at: { x: 28, y: 26 }, width: 300, textSize: 3.9,
+      paragraphs: [
+        { runs: [{ text: "FRESH ALTERNATIVE / FLOOR SHAPE ONLY", bold: true }] },
+        { runs: [{ text: `Datum ${floorSeed.elevation.value * 1000} mm. Top offset ${floorSeed.offset.value * 1000} mm. ${floorSeed.holes.length} voids.` }] },
+        { runs: [{ text: "New thickness and new IDs. Rooms, assignments and approvals stay with the original." }] },
+      ] },
+    ...[floorSeed.outline, ...floorSeed.holes].map((ring, i): Command => ({
+      type: "add_drawing_item", itemId: `g906-ring-${i}`, ownerId: "sheet-g906-shape", shape: "polyline", closed: true,
+      points: ring.map(p => ({ x: 28 + scale * (p.x.value - west), y: 190 - scale * (p.y.value - south) })),
+    })),
     { type: "create_sheet", sheetId: "sheet-g024-plot", number: "G-024", name: "EXTERNAL PLOT RECEIPT",
       discipline: "general", group: "Coordination", sortOrder: 810, titleBlock: "ansi_b_mutinybim",
       // #716: six title fields and three issues on ANSI B. The rows close up so all six print; on paper too short even

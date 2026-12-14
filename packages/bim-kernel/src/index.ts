@@ -160,6 +160,7 @@ export * from "./registry";
 export * from "./categories";
 
 export * from "./placement";
+export * from "./placement/floor-shape";
 export * from "./requirements";
 export * from "./balance";
 export * from "./spaces";
