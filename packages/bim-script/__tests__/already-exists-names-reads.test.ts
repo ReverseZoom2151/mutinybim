@@ -11,7 +11,7 @@ import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { DEFAULT_SETTINGS, asRevision, executeCommand, withUpgradePolicy, type Command, type ModelState } from "@permitzip/bim-kernel";
 import type { ScriptReads } from "@permitzip/bim-library";
 import { SERVER_FEATURES } from "@permitzip/bim-sync";
-import { checkScriptOutput, defineScript, runScript, sliceModel, type ScriptOutput } from "../src";
+import { building, checkScriptOutput, units, defineScript, runScript, sliceModel, type ScriptOutput } from "../src";
 
 installFirstPartyAddOns();
 
@@ -91,6 +91,48 @@ describe("an 'already exists' refusal says when the script's reads hid the eleme
     const message = refusedMessage(withFeatures(() => checkScriptOutput(made.model, output, { features: SERVER_FEATURES, slice })));
     expect(message).toContain("set reads.levels to true");
     expect(message).not.toContain("wall");
+  });
+
+  // Stephen Frederick's 13 Dec check: building.wall makes its id from a prefix (bay-east → bay-east-1), and the
+  // repeated run still said only "choose a new id", while the same id through create_element named the reads.
+  const pt = (x: number, y: number) => ({ x: units.mm(x), y: units.mm(y) });
+  async function wallTwice(reads: ScriptReads, spec: { closed?: boolean } = {}) {
+    const script = defineScript({
+      kind: "layout", reads, parameters: {},
+      run: (ctx) => {
+        if (spec.closed) building.walls(ctx, { id: "bay-east", level: "L1", closed: true, points: [pt(0, 0), pt(4000, 0), pt(4000, 3000)] });
+        else building.wall(ctx, { id: "bay-east", level: "L1", from: pt(0, 0), to: pt(4000, 0) });
+      },
+    });
+    let model = modelWithLevel();
+    const runOnce = async () => {
+      const slice = sliceModel(model, script.manifest.reads, [], SERVER_FEATURES);
+      const output = (await withFeatures(() => runScript(script, { slice, values: {}, scriptHash: "sha256:already-exists-chain" }))) as ScriptOutput;
+      return { output, check: withFeatures(() => checkScriptOutput(model, output, { features: SERVER_FEATURES, slice })) };
+    };
+    const first = await runOnce();
+    if (first.output.kind !== "edits") throw new Error("expected edits");
+    for (const batch of first.output.batches) {
+      const done = withFeatures(() => executeCommand(model, batch));
+      if (!done.ok) throw new Error(done.error.message);
+      model = done.model;
+    }
+    return runOnce();
+  }
+
+  it("names the kind missing from reads.kinds when building.wall repeats its generated id", async () => {
+    const { check } = await wallTwice({ levels: true });
+    expect(check.ok).toBe(false);
+    const message = refusedMessage(check);
+    expect(message).toContain("bay-east-1 already exists; choose a new id.");
+    expect(message).toContain(`This ID wasn't in the script's reads. Check the ID with reads.ids or add "wall" to reads.kinds`);
+  });
+
+  it("names the reads when a closed building.walls chain repeats", async () => {
+    const { check } = await wallTwice({ levels: true }, { closed: true });
+    const message = refusedMessage(check);
+    expect(message).toContain("bay-east-1 already exists");
+    expect(message).toContain(`add "wall" to reads.kinds`);
   });
 
   it("does not blame reads when the script creates the duplicate within its own edit batch", () => {
