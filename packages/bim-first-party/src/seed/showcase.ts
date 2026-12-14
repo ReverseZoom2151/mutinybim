@@ -6259,6 +6259,7 @@ function buildShowcase(modelId: string): ModelState {
     paragraphs: [
       { runs: [{ text: "SHOWCASE EXERCISE: CHECK A REPEATED SCRIPT", bold: true }] },
       { runs: [{ text: "If code tries to create an ID already in the model, the check leaves the model unchanged. Read that ID before deciding whether to reuse, edit or replace it." }] },
+      { runs: [{ text: "Run print-set-review on G-025. In Sheets, open Print set, select only G-025 and expand the findings. Use Tab to reach Print set. Compare the page receipt with this sheet." }] },
     ],
   }]);
   const reviewedAtRev = m.revision;

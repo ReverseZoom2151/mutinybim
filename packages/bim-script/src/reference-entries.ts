@@ -2282,7 +2282,7 @@ export default defineScript({
     summary: "Print Proof: check one sheet against the model that printed it. Reports labels that collide (estimated text boxes), space labels printed outside their outline, printed values that disagree with the model, and lengths a metric model prints in feet and inches. Read-only; needs reads: { all: true }.",
     signature: "proofSheet(ctx: ScriptContext, sheet: string, spec?: { projectName?: string; labelsOnly?: boolean; maxFindings?: number }): ProofSheetReport",
     example: KIT_EXAMPLE_SOURCES["print-proof"]!,
-    topics: ["sheets", "print proof", "labels", "collisions", "units", "checks"],
+    topics: ["sheets", "print proof", "print set", "sheet picker", "labels", "collisions", "units", "checks"],
   },
   {
     name: "documents.sealProjectTemplate",

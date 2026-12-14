@@ -363,22 +363,22 @@ function PrePrintQualityGate({
       data-error-count={errors.length}
       data-warning-count={warnings.length}
     >
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5 font-medium">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="flex min-w-0 flex-[1_1_10rem] items-start gap-1.5 font-medium">
           {total === 0 ? <CheckCircle2 className="size-3.5 shrink-0" /> : <AlertTriangle className="size-3.5 shrink-0" />}
-          <span>
+          <span className="min-w-0 [overflow-wrap:anywhere]">
             {total === 0
               ? 'Quality gate clear — 0 errors, 0 warnings'
               : `Quality gate: ${errors.length} ${errors.length === 1 ? 'error' : 'errors'}, ${warnings.length} ${warnings.length === 1 ? 'warning' : 'warnings'}`}
           </span>
         </div>
         {total > 0 && (
-          <div className="flex items-center gap-2">
+          <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
             <Button
               type="button"
               variant="link"
               size="xs"
-              className="h-auto p-0 text-[11px] text-current"
+              className="h-auto max-w-full whitespace-normal p-0 text-left text-[11px] text-current [overflow-wrap:anywhere]"
               onClick={copyReport}
               data-testid="preprint-copy-report"
             >
@@ -388,7 +388,7 @@ function PrePrintQualityGate({
               type="button"
               variant="link"
               size="xs"
-              className="h-auto p-0 text-[11px] text-current"
+              className="h-auto max-w-full whitespace-normal p-0 text-left text-[11px] text-current [overflow-wrap:anywhere]"
               onClick={() => setExpanded((v) => !v)}
               aria-expanded={expanded}
             >
@@ -403,7 +403,7 @@ function PrePrintQualityGate({
           {top.map((f) => (
             <li key={f.id} className="flex items-baseline gap-1.5">
               <span className="shrink-0 font-semibold uppercase">{f.severity === 'error' ? 'ERR' : 'WARN'}</span>
-              <span className="min-w-0 flex-1">{f.message}</span>
+              <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{f.message}</span>
             </li>
           ))}
           {total > top.length && <li className="opacity-75">…and {total - top.length} more in Manage › Coordination.</li>}
@@ -460,7 +460,7 @@ export function PrintSetDialog({ projectId, modelId, model, save, onCancel }: { 
   }
   return (
     <SetDialog open onOpenChange={(open) => !open && !busy && onCancel()}>
-      <SetDialogContent container={portal} className="max-h-[90vh] max-w-lg overflow-y-auto" data-testid="print-set-dialog">
+      <SetDialogContent container={portal} className="max-h-[90vh] max-w-lg grid-cols-1 overflow-y-auto" data-testid="print-set-dialog">
         <SetDialogHeader>
           <SetDialogTitle>Print the set</SetDialogTitle>
           <SetDialogDescription>One vector PDF at true scale, a page per sheet, from the last saved revision. Printing doesn&apos;t issue; Issue set checks against this print.</SetDialogDescription>
@@ -490,9 +490,9 @@ export function PrintSetDialog({ projectId, modelId, model, save, onCancel }: { 
         {save.pending > 0 && !printed && <p className="text-xs text-muted-foreground">{save.pending} of your changes {save.pending === 1 ? "isn't" : "aren't"} saved yet; the set prints once they are.</p>}
         {error && <p className="text-sm text-danger-600" role="alert">{error}</p>}
         <SetDialogFooter>
-          <Button variant="outline" onClick={onCancel} disabled={busy !== null}>{printed ? 'Done' : 'Cancel'}</Button>
+          <Button variant="outline" className="h-auto min-h-8 max-w-full whitespace-normal py-1 [overflow-wrap:anywhere]" onClick={onCancel} disabled={busy !== null}>{printed ? 'Done' : 'Cancel'}</Button>
           {!printed && (
-            <Button onClick={() => void run()} disabled={busy !== null || picked.size === 0} data-testid="print-set-confirm">
+            <Button className="h-auto min-h-8 max-w-full whitespace-normal py-1 [overflow-wrap:anywhere]" onClick={() => void run()} disabled={busy !== null || picked.size === 0} data-testid="print-set-confirm">
               {busy ? <Spinner data-icon="inline-start" /> : <Printer data-icon="inline-start" />}
               {busy ?? 'Print set'}
             </Button>

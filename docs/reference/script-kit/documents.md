@@ -2770,7 +2770,7 @@ Print Proof: check one sheet against the model that printed it. Reports labels t
 proofSheet(ctx: ScriptContext, sheet: string, spec?: { projectName?: string; labelsOnly?: boolean; maxFindings?: number }): ProofSheetReport
 ```
 
-Topics: sheets, print proof, labels, collisions, units, checks
+Topics: sheets, print proof, print set, sheet picker, labels, collisions, units, checks
 
 <details><summary>Example script</summary>
 

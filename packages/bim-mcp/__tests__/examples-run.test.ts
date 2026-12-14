@@ -58,6 +58,12 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(named.map((l) => l.id)).toEqual(["level-1"]);
   }, 120_000);
 
+  it("print-set-review identifies the selected Showcase sheet without editing or printing", async () => {
+    const result = await runExample(KIT_EXAMPLE_SOURCES["print-set-review"] ?? "", { repoRoot: REPO_ROOT, modelId: "showcase-demo", start: "showcase" });
+    expect(result.steps).toBe(0);
+    expect(result.report).toEqual([{ label: "Print set review", value: expect.objectContaining({ number: "G-025", title: "COVER AND DRAWING INDEX", labelLanguage: "fr", counts: expect.any(Object) }) }]);
+  }, 120_000);
+
   it("undo-delete-keeps-phase inspects the untouched Showcase fixture without saving", async () => {
     const result = await runExample(KIT_EXAMPLE_SOURCES["undo-delete-keeps-phase"] ?? "", {
       repoRoot: REPO_ROOT, modelId: "showcase-demo", start: "showcase",

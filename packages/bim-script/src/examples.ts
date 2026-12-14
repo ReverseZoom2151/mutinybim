@@ -63,6 +63,13 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["sheets", "print proof", "labels", "collisions", "checks", "review"],
   },
   {
+    name: "print-set-review",
+    title: "Print set review",
+    builds: "Read G-025 and its label findings on Showcase before using Print set and checking the page receipt.",
+    topics: ["print set", "sheet picker", "receipt", "G-025"],
+    fixture: "showcase",
+  },
+  {
     name: "reviewed-title-block",
     title: "Bind reviewed project and contract identifiers",
     builds: "A synthetic native cover and index title block, with separate identifiers and an explicit administrative signature-field exception that never names a signer.",
