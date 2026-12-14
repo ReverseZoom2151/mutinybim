@@ -4,7 +4,7 @@ import { modelLevels, viewModelLevel } from "../levels";
 import { z } from "zod";
 import { emForCapHeight, textWidth } from "./text-layout";
 import { sizeLabel } from "../routing/rules";
-import { pipeMaterialOf } from "../routing/pipe/material-rows";
+import { pipeMaterialOf, pipeMaterialShortCode } from "../routing/pipe/material-rows";
 import { systemLineCode } from "../routing/service-line-code";
 import { insulatedSizeLabel, insulationLabel } from "../routing/run-insulation";
 import { detailsLinkedToElement, formatSeeDetailRef, linkedDetailRefForView, type LinkedDetailRef } from "../drawing/detail-staleness";
@@ -12,7 +12,8 @@ import { sectionProjector } from "../drawing/projection";
 import { modelToShared, siteOf, formatSharedFt } from "../site";
 import type { DrawingItem } from "../documents";
 import type { Primitive } from "../drawing/sheet";
-import type { BimElement, ElementId, ModelState, Vec2, ViewElement } from "../types";
+import type { BimElement, ElementId, ModelSettings, ModelState, Vec2, ViewElement } from "../types";
+import { DEFAULT_UNIT_SYSTEM, lengthText, unitSystemOf, type UnitSystem } from "../display-units";
 import { querySurfaceElevation } from "../placement/terrain-query";
 import { organizationOf, resolveTextStyle, type TagLeaderEnd, type TagStyleBox, type TagStyleCategory, type TagStyleUnits } from "../organization/model";
 import { fieldPaths, fieldText, isRelationshipField } from "../fields/resolver";
@@ -75,6 +76,9 @@ export interface DimensionStyle {
 }
 
 export const DEFAULT_DIMENSION_STYLE: DimensionStyle = { units: "ft_in", roundTo: 0.125, terminator: "tick", textSizeMm: 2.4 };
+
+/** The default a metric model's dimensions start from: whole millimetres. */
+const METRIC_DIMENSION_STYLE: DimensionStyle = { ...DEFAULT_DIMENSION_STYLE, units: "mm", roundTo: 1 };
 
 export interface DimSpec {
   readonly kind: DimensionKind;
@@ -582,8 +586,15 @@ export function formatLength(mm: number, style: DimensionStyle): string {
   }
 }
 
-export function styleOf(spec: Pick<DimSpec, "style"> | undefined): DimensionStyle {
-  return { ...DEFAULT_DIMENSION_STYLE, ...(spec?.style ?? {}) };
+/**
+ * A dimension's style: its own fields over the default. A style that names no
+ * units follows the model's (`units`): whole millimetres on a metric model,
+ * feet and inches otherwise. Units the style names always win.
+ */
+export function styleOf(spec: Pick<DimSpec, "style"> | undefined, units: UnitSystem = DEFAULT_UNIT_SYSTEM): DimensionStyle {
+  const own = spec?.style ?? {};
+  const base = units === "metric" && own.units === undefined ? METRIC_DIMENSION_STYLE : DEFAULT_DIMENSION_STYLE;
+  return { ...base, ...own };
 }
 
 // ── Drawing ──────────────────────────────────────────────────────────────────
@@ -596,7 +607,8 @@ export interface AnnotationBox {
 }
 
 export interface AnnotationDrawContext {
-  readonly model: Pick<ModelState, "elements">;
+  /** Settings are optional: dimensions and tags whose style names no units print in `settings.unitSystem`. */
+  readonly model: Pick<ModelState, "elements"> & { readonly settings?: Partial<ModelSettings> };
   /** The view the item is drawn in (null: a sheet). */
   readonly view: ViewElement | null;
   /** Model (view frame) mm to paper mm. */
@@ -740,11 +752,11 @@ export function dimensionValues(model: Pick<ModelState, "elements">, view: ViewE
   }
 }
 
-/** The words a dimension prints, one per measured segment. */
-export function dimensionLabels(model: Pick<ModelState, "elements">, view: ViewElement | null, item: DrawingItem): string[] {
+/** The words a dimension prints, one per measured segment. A style that names no units prints in the model's (`settings.unitSystem`). */
+export function dimensionLabels(model: Pick<ModelState, "elements"> & { readonly settings?: Partial<ModelSettings> }, view: ViewElement | null, item: DrawingItem): string[] {
   const spec = item.dim;
   if (!spec) return [];
-  const style = styleOf(spec);
+  const style = styleOf(spec, unitSystemOf(model));
   const values = dimensionValues(model, view, item);
   switch (spec.kind) {
     case "angular":
@@ -778,7 +790,7 @@ export function dimensionLabels(model: Pick<ModelState, "elements">, view: ViewE
 export function drawDimension(ctx: AnnotationDrawContext, item: DrawingItem): AnnotationBox[] {
   const spec = item.dim;
   if (!spec) return [];
-  const style = styleOf(spec);
+  const style = styleOf(spec, unitSystemOf(ctx.model));
   const { points, missingLinked } = dimensionPoints(ctx.model, ctx.view, item);
   const paper = points.map(ctx.toPaper);
   const labels = dimensionLabels(ctx.model, ctx.view, item);
@@ -892,6 +904,7 @@ export const TAG_FIELDS = [
   { name: "size", label: "Size" },
   { name: "size_with_insulation", label: "Size with insulation" },
   { name: "material", label: "Material" },
+  { name: "material_code", label: "Material code" },
   { name: "insulation", label: "Insulation" },
   { name: "cfm", label: "Airflow (CFM)" },
   { name: "mark", label: "Mark" },
@@ -907,17 +920,25 @@ export const TAG_FIELDS = [
   { name: "occupants", label: "Space occupants" },
 ] as const;
 
-/** A floor area as a tag prints it: square feet beside imperial lengths, else square metres. */
-export function tagAreaText(m2: number, units: TagStyleUnits = "ft_in"): string {
-  if (units === "mm" || units === "m") return `${Math.round(m2 * 10) / 10} m²`;
+/**
+ * A floor area as a tag prints it: square feet beside imperial lengths, else square metres.
+ * A style that names no units follows the model's (`system`): square metres on a metric model, else square feet.
+ */
+export function tagAreaText(m2: number, units?: TagStyleUnits, system: UnitSystem = DEFAULT_UNIT_SYSTEM): string {
+  const shown = units ?? (system === "metric" ? "mm" : "ft_in");
+  if (shown === "mm" || shown === "m") return `${Math.round(m2 * 10) / 10} m²`;
   return `${Math.round(m2 * 10.7639)} SF`;
 }
 
-/** A length or height as a tag prints it, in the tag style's units (feet and inches by default). */
-export function tagLengthText(mm: number, units: TagStyleUnits = "ft_in"): string {
+/**
+ * A length or height as a tag prints it, in the tag style's units. A style that
+ * names no units follows the model's (`system`): millimetres on a metric model,
+ * as a style set to millimetres prints them (`3810`), else feet and inches.
+ */
+export function tagLengthText(mm: number, units?: TagStyleUnits, system: UnitSystem = DEFAULT_UNIT_SYSTEM): string {
   const sign = mm < 0 ? "-" : "";
   const abs = Math.abs(mm);
-  switch (units) {
+  switch (units ?? (system === "metric" ? "mm" : "ft_in")) {
     case "ft_in": {
       const inches = Math.round(abs / 25.4);
       return `${sign}${Math.floor(inches / 12)}'-${inches % 12}"`;
@@ -933,14 +954,15 @@ export function tagLengthText(mm: number, units: TagStyleUnits = "ft_in"): strin
   }
 }
 
-/** How a tag's fields print: lengths and heights in these units. */
+/** How a tag's fields print: lengths and heights in these units (absent: the model's `settings.unitSystem`). */
 export interface TagFieldOptions {
   readonly units?: TagStyleUnits;
 }
 
 /** One named field of an element as a tag prints it; "" when it has none. Part parameters are read by their own names. */
-export function tagFieldValue(model: Pick<ModelState, "elements">, el: BimElement, name: string, opts: TagFieldOptions = {}): string {
-  const feetInches = (mm: number) => tagLengthText(mm, opts.units);
+export function tagFieldValue(model: Pick<ModelState, "elements"> & { readonly settings?: Partial<ModelSettings> }, el: BimElement, name: string, opts: TagFieldOptions = {}): string {
+  const system = unitSystemOf(model);
+  const feetInches = (mm: number) => tagLengthText(mm, opts.units, system);
   // Field paths shared with schedules and diagrams ("circuit", "panel.name", "pipe.size", "pipe.length_lf") read through the one resolver.
   if (isRelationshipField(name)) {
     const resolved = fieldText(model.elements, el.id, name);
@@ -969,7 +991,7 @@ export function tagFieldValue(model: Pick<ModelState, "elements">, el: BimElemen
     if (name === "number") return el.number;
     if (name === "area") {
       const m2 = el.kind === "room" ? (Number.isFinite(el.areaSqM) && el.areaSqM > 0 ? el.areaSqM : outlineAreaMm2(el.outline) / 1_000_000) : spaceAreaM2(model.elements, el);
-      return m2 === null ? "" : tagAreaText(m2, opts.units);
+      return m2 === null ? "" : tagAreaText(m2, opts.units, system);
     }
     // Spaces only: the shared space-use reader prints the typed count, else the use's default density. Rooms store no occupant count.
     if (name === "occupants") {
@@ -995,6 +1017,8 @@ export function tagFieldValue(model: Pick<ModelState, "elements">, el: BimElemen
         return insulatedSizeLabel(el.size, el.insulation);
       case "material":
         return el.size.shape === "pipe" ? pipeMaterialOf(el.size).label : "";
+      case "material_code":
+        return el.size.shape === "pipe" ? pipeMaterialShortCode(el.size) : "";
       case "insulation":
         return el.insulation ? insulationLabel(el.insulation) : "";
       case "cfm":
@@ -1020,6 +1044,8 @@ export function tagFieldValue(model: Pick<ModelState, "elements">, el: BimElemen
     const port = el.ports[0];
     if (name === "size" && port) return sizeLabel(port.size);
     if (name === "size_with_insulation" && port) return insulatedSizeLabel(port.size, el.insulation);
+    if (name === "material" && port?.size.shape === "pipe") return pipeMaterialOf(port.size).label;
+    if (name === "material_code" && port?.size.shape === "pipe") return pipeMaterialShortCode(port.size);
     if (name === "insulation") return el.insulation ? insulationLabel(el.insulation) : "";
   }
   if (name === "size" || name === "size_with_insulation") {
@@ -1056,7 +1082,7 @@ export interface TagRenderOptions extends TagFieldOptions {
 }
 
 /** A style's lines filled in for one element. A line whose every field is empty is left out. */
-export function renderTagStyleLines(model: Pick<ModelState, "elements">, el: BimElement, lines: readonly string[], opts: TagRenderOptions = {}): string[] {
+export function renderTagStyleLines(model: Pick<ModelState, "elements"> & { readonly settings?: Partial<ModelSettings> }, el: BimElement, lines: readonly string[], opts: TagRenderOptions = {}): string[] {
   const out: string[] = [];
   for (const line of lines) {
     // The shared template language: {field.path} and [optional groups] that drop when a field inside is empty.
@@ -1102,9 +1128,32 @@ export function defaultTagStyleFor(model: Pick<ModelState, "elements" | "connect
   return organizationOf(model).tagStyles.find((s) => s.entry.defaultFor.includes(kind))?.id ?? null;
 }
 
+/**
+ * True when a tag with no `styleId` takes the model's `defaultFor` tag style for its host: an `auto`
+ * tag on any element, or a run's size tag (the placed form of the run's automatic inline label,
+ * which already prints in that style). Field lists and other templates keep their own words.
+ */
+export function tagInheritsDefaultStyle(model: Pick<ModelState, "elements">, spec: TagSpec): boolean {
+  if (spec.styleId !== undefined) return false;
+  const el = model.elements[spec.elementId];
+  if (!el || ("deleted" in el && el.deleted)) return false;
+  if (spec.template === "auto") return true;
+  return (el.kind === "run_segment" || el.kind === "run_fitting") && spec.template === autoTemplate(model, el);
+}
+
+/** Effective style id for a tag: its explicit `styleId`, else the model's `defaultFor` style when the tag uses a default/auto template. */
+export function resolvedTagStyleId(model: Pick<ModelState, "elements">, spec: TagSpec): string | null {
+  if (spec.styleId) return spec.styleId;
+  if (!tagInheritsDefaultStyle(model, spec)) return null;
+  const el = model.elements[spec.elementId];
+  if (!el || ("deleted" in el && el.deleted)) return null;
+  return defaultTagStyleFor({ elements: model.elements, connections: [] }, el);
+}
+
 function styleOfTag(model: Pick<ModelState, "elements">, spec: TagSpec) {
-  if (!spec.styleId) return null;
-  return organizationOf({ elements: model.elements, connections: [] }).tagStyleById.get(spec.styleId)?.entry ?? null;
+  const styleId = resolvedTagStyleId(model, spec);
+  if (!styleId) return null;
+  return organizationOf({ elements: model.elements, connections: [] }).tagStyleById.get(styleId)?.entry ?? null;
 }
 
 /** The tag's cap height on paper: its style's Text Type (when named), else its style's size, else its own, else the model's assigned tag Text Type, else 2.4 mm. */
@@ -1158,8 +1207,31 @@ function appendDetailRefLine(model: Pick<ModelState, "elements">, spec: TagSpec,
   return ref ? [...lines, formatSeeDetailRef(ref)] : lines;
 }
 
-/** What a tag of this template says about an element, one string per line; null when the element is gone. */
-export function tagLines(model: Pick<ModelState, "elements">, spec: TagSpec): string[] | null {
+/** Side-by-side compartment texts when the tag's style defines `columns`; null otherwise. */
+export function tagColumns(model: Pick<ModelState, "elements"> & { readonly settings?: Partial<ModelSettings> }, spec: TagSpec): string[] | null {
+  const el = model.elements[spec.elementId];
+  if (!el || ("deleted" in el && el.deleted)) return null;
+  const style = styleOfTag(model, spec);
+  if (!style?.columns || style.columns.length === 0) return null;
+  const rendered: string[] = [];
+  for (let i = 0; i < style.columns.length; i++) {
+    const col = style.columns[i]!;
+    const lines = renderTagStyleLines(model, el, [col], {
+      units: style.units,
+      ...(i === 0 && style.prefix ? { prefix: style.prefix } : {}),
+      ...(i === style.columns.length - 1 && style.suffix ? { suffix: style.suffix } : {}),
+    });
+    const text = lines[0]?.trim() ?? "";
+    if (text) rendered.push(text);
+  }
+  return rendered.length > 0 ? rendered : null;
+}
+
+/**
+ * What a tag of this template says about an element, one string per line; null when the element is gone.
+ * A ceiling's height prints in the model's units (`settings.unitSystem`): feet and inches when it has none.
+ */
+export function tagLines(model: Pick<ModelState, "elements"> & { readonly settings?: Partial<ModelSettings> }, spec: TagSpec): string[] | null {
   const el = model.elements[spec.elementId];
   if (!el || ("deleted" in el && el.deleted)) return null;
   const style = styleOfTag(model, spec);
@@ -1210,8 +1282,9 @@ export function tagLines(model: Pick<ModelState, "elements">, spec: TagSpec): st
           const role = ceilingRole(el);
           const mid = outlineCentroid(el.outline);
           const mm = mid ? ceilingHeightAtPoint(el, mid) : el.heightMm;
-          const totalIn = Math.round(Math.abs(mm) / 25.4);
-          const ftIn = `${mm < 0 ? "-" : ""}${Math.floor(totalIn / 12)}'-${totalIn % 12}"`;
+          // Metric: whole millimetres (2 743 mm). Otherwise feet and inches to the inch, as before (9'-0").
+          const units = unitSystemOf(model);
+          const ftIn = units === "metric" ? lengthText(mm, units) : tagLengthText(mm, "ft_in");
           return [form === "open_to_structure" ? "OPEN TO STRUCTURE" : `${role.id === "ceiling" ? "" : `${role.label.toUpperCase()} `}${ftIn}`];
         }
         return [mark || "?"];
@@ -1295,6 +1368,23 @@ function tagHeadSize(lines: readonly string[], textSizeMm: number): { w: number;
   return { w: Math.max(...lines.map((l) => paperTextWidth(l, textSizeMm)), 3) + TAG_PAD_MM * 2, h: lines.length * (textSizeMm + 1.2) + TAG_PAD_MM };
 }
 
+/** Side-by-side column compartment widths, centered text x-offsets, and vertical divider x-offsets (paper mm). */
+function tagColumnLayout(columns: readonly string[], textSizeMm: number): { w: number; h: number; centersX: number[]; dividersX: number[] } {
+  const widths = columns.map((c) => Math.max(paperTextWidth(c, textSizeMm), 2.5) + TAG_PAD_MM * 2);
+  const w = widths.reduce((a, b) => a + b, 0);
+  const h = textSizeMm + 1.2 + TAG_PAD_MM;
+  const centersX: number[] = [];
+  const dividersX: number[] = [];
+  let cursor = -w / 2;
+  for (let i = 0; i < widths.length; i++) {
+    const cw = widths[i]!;
+    centersX.push(cursor + cw / 2);
+    cursor += cw;
+    if (i < widths.length - 1) dividersX.push(cursor);
+  }
+  return { w, h, centersX, dividersX };
+}
+
 /** A shape's outline round words of size w × h centred on the origin, unturned (paper mm). Empty for `none`. */
 export function tagOutline(shape: TagStyleBox, w: number, h: number): Vec2[] {
   const hw = w / 2;
@@ -1329,6 +1419,21 @@ export function tagOutline(shape: TagStyleBox, w: number, h: number): Vec2[] {
     }
     case "diamond":
       return [{ x: 0, y: -hh * 2 }, { x: hw * 1.5, y: 0 }, { x: 0, y: hh * 2 }, { x: -hw * 1.5, y: 0 }];
+    case "pill": {
+      // Stadium shape: straight top/bottom edges of width `w` joined by semicircular end caps of radius `hh`.
+      // Full width = w + 2 * hh; vertical dividers inside [-hw, +hw] meet the top and bottom borders cleanly.
+      const out: Vec2[] = [];
+      const steps = 10;
+      for (let k = 0; k <= steps; k++) {
+        const a = -Math.PI / 2 + (k * Math.PI) / steps;
+        out.push({ x: hw + hh * Math.cos(a), y: hh * Math.sin(a) });
+      }
+      for (let k = 0; k <= steps; k++) {
+        const a = Math.PI / 2 + (k * Math.PI) / steps;
+        out.push({ x: -hw + hh * Math.cos(a), y: hh * Math.sin(a) });
+      }
+      return out;
+    }
   }
 }
 
@@ -1340,9 +1445,7 @@ function turn(p: Vec2, deg: number): Vec2 {
   return { x: p.x * c - p.y * s, y: p.x * s + p.y * c };
 }
 
-/** A tag head's paper box, centred on `at`: round its outline (when it has one) and turned words, axis-aligned. */
-export function tagHeadBox(itemId: string, lines: readonly string[], at: Vec2, textSizeMm: number, rotationDeg = 0, shape: TagStyleBox = "box"): AnnotationBox {
-  const { w, h } = tagHeadSize(lines, textSizeMm);
+function tagBoxForSize(itemId: string, w: number, h: number, at: Vec2, rotationDeg: number, shape: TagStyleBox): AnnotationBox {
   const outline = tagOutline(shape, w, h);
   const corners = [...tagOutline("box", w, h), ...outline].map((p) => turn(p, rotationDeg));
   const xs = corners.map((p) => p.x);
@@ -1350,12 +1453,26 @@ export function tagHeadBox(itemId: string, lines: readonly string[], at: Vec2, t
   return { itemId, min: { x: at.x + Math.min(...xs), y: at.y + Math.min(...ys) }, max: { x: at.x + Math.max(...xs), y: at.y + Math.max(...ys) } };
 }
 
+/** A tag head's paper box, centred on `at`: round its outline (when it has one) and turned words, axis-aligned. */
+export function tagHeadBox(itemId: string, lines: readonly string[], at: Vec2, textSizeMm: number, rotationDeg = 0, shape: TagStyleBox = "box"): AnnotationBox {
+  const { w, h } = tagHeadSize(lines, textSizeMm);
+  return tagBoxForSize(itemId, w, h, at, rotationDeg, shape);
+}
+
 /** A tag's paper box as drawn in a view: its words, style, shape and turn. Null without a head. */
 export function tagItemBox(model: Pick<ModelState, "elements">, view: ViewElement | null, item: DrawingItem, toPaper: (p: Vec2) => Vec2): AnnotationBox | null {
   const spec = item.tag;
   const head = item.points[0];
   if (!spec || !head) return null;
-  return tagHeadBox(item.id, tagLines(model, spec) ?? ["?"], toPaper(head), tagTextSizeMm(model, spec), tagRotationDeg(model, view, spec, toPaper), tagShape(model, spec));
+  const size = tagTextSizeMm(model, spec);
+  const rotation = tagRotationDeg(model, view, spec, toPaper);
+  const shape = tagShape(model, spec);
+  const cols = tagColumns(model, spec);
+  if (cols && cols.length > 0) {
+    const { w, h } = tagColumnLayout(cols, size);
+    return tagBoxForSize(item.id, w, h, toPaper(head), rotation, shape);
+  }
+  return tagHeadBox(item.id, tagLines(model, spec) ?? ["?"], toPaper(head), size, rotation, shape);
 }
 
 /** Outermost crossing of ray `from -> to` with a part's rendered plan symbol outline (model mm); null when none. */
@@ -1597,13 +1714,16 @@ export function drawTag(ctx: AnnotationDrawContext, item: DrawingItem): Annotati
   const textLook = resolveTextStyle(ctx.model, isSpaceTag ? "space_label" : "tag", tagStyle?.textStyleId);
   const size = tagTextSizeMm(ctx.model, spec);
   const leader = tagHasLeader(ctx.model, spec);
-  const rawLines = tagLines(ctx.model, spec) ?? ["?"];
-  const lines = textLook?.uppercase || isSpaceTag ? rawLines.map((l) => l.toUpperCase()) : rawLines;
+  const rawColumns = tagColumns(ctx.model, spec);
+  const columns = rawColumns ? (textLook?.uppercase || isSpaceTag ? rawColumns.map((c) => c.toUpperCase()) : rawColumns) : null;
+  const rawLines = columns ? null : (tagLines(ctx.model, spec) ?? ["?"]);
+  const lines = rawLines ? (textLook?.uppercase || isSpaceTag ? rawLines.map((l) => l.toUpperCase()) : rawLines) : [];
   const at = ctx.toPaper(head);
   const rotation = tagRotationDeg(ctx.model, ctx.view, spec, ctx.toPaper);
   const shape = tagShape(ctx.model, spec);
-  const box = tagHeadBox(item.id, lines, at, size, rotation, shape);
-  const { w, h } = tagHeadSize(lines, size);
+  const colLayout = columns ? tagColumnLayout(columns, size) : null;
+  const { w, h } = colLayout ? { w: colLayout.w, h: colLayout.h } : tagHeadSize(lines, size);
+  const box = tagBoxForSize(item.id, w, h, at, rotation, shape);
   const masked = spec.mask ?? tagStyle?.mask ?? (textLook ? textLook.mask : isSpaceTag);
   // The mask goes down first so the outline and words print over it and the linework drawn before it is hidden.
   if (masked) {
@@ -1615,21 +1735,48 @@ export function drawTag(ctx: AnnotationDrawContext, item: DrawingItem): Annotati
     const outline = tagOutline(shape, w, h).map((p) => add(at, turn(p, rotation)));
     outline.forEach((p, i) => ctx.prims.push({ kind: "line", a: p, b: outline[(i + 1) % outline.length] ?? p, pen: "thin" }));
   }
-  lines.forEach((line, i) => {
-    const local = { x: 0, y: -h / 2 + TAG_PAD_MM / 2 + (i + 1) * (size + 1.2) - 0.6 };
-    ctx.prims.push({
-      kind: "text",
-      at: add(at, turn(local, rotation)),
-      text: line,
-      size,
-      anchor: "middle",
-      ...(rotation !== 0 ? { rotate: rotation } : {}),
-      ...(textLook?.bold ? { bold: true } : {}),
-      ...(textLook?.italic ? { italic: true } : {}),
-      ...(textLook?.fontFamily ? { fontFamily: textLook.fontFamily } : {}),
-      ...(textLook?.color ? { color: textLook.color } : {}),
+  if (columns && colLayout) {
+    for (const divX of colLayout.dividersX) {
+      ctx.prims.push({
+        kind: "line",
+        a: add(at, turn({ x: divX, y: -h / 2 }, rotation)),
+        b: add(at, turn({ x: divX, y: h / 2 }, rotation)),
+        pen: "thin",
+      });
+    }
+    const textY = -h / 2 + TAG_PAD_MM / 2 + (size + 1.2) - 0.6;
+    columns.forEach((col, i) => {
+      const local = { x: colLayout.centersX[i] ?? 0, y: textY };
+      ctx.prims.push({
+        kind: "text",
+        at: add(at, turn(local, rotation)),
+        text: col,
+        size,
+        anchor: "middle",
+        ...(rotation !== 0 ? { rotate: rotation } : {}),
+        ...(textLook?.bold ? { bold: true } : {}),
+        ...(textLook?.italic ? { italic: true } : {}),
+        ...(textLook?.fontFamily ? { fontFamily: textLook.fontFamily } : {}),
+        ...(textLook?.color ? { color: textLook.color } : {}),
+      });
     });
-  });
+  } else {
+    lines.forEach((line, i) => {
+      const local = { x: 0, y: -h / 2 + TAG_PAD_MM / 2 + (i + 1) * (size + 1.2) - 0.6 };
+      ctx.prims.push({
+        kind: "text",
+        at: add(at, turn(local, rotation)),
+        text: line,
+        size,
+        anchor: "middle",
+        ...(rotation !== 0 ? { rotate: rotation } : {}),
+        ...(textLook?.bold ? { bold: true } : {}),
+        ...(textLook?.italic ? { italic: true } : {}),
+        ...(textLook?.fontFamily ? { fontFamily: textLook.fontFamily } : {}),
+        ...(textLook?.color ? { color: textLook.color } : {}),
+      });
+    });
+  }
   const arrow = tagArrowDirection(ctx.model, ctx.view, spec, ctx.toPaper);
   if (arrow) for (const [a, b] of tagArrowSegments(add(at, turn({ x: 0, y: h / 2 + TAG_ARROW_GAP_MM }, rotation)), arrow, Math.min(Math.max(w - TAG_PAD_MM * 2, 6), 12))) ctx.prims.push({ kind: "line", a, b, pen: "thin" });
   if (leader) {

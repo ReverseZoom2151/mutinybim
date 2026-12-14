@@ -1,6 +1,7 @@
-import type { Quantity, UnitFor } from "@permitzip/bim-units";
+import type { Measure, Quantity, UnitFor } from "@permitzip/bim-units";
 import type { BimElement, ElementId, ParamValue, Vec2 } from "../types";
 import type { VerticalJustification } from "../placement/geometric";
+import type { PipeDesign } from "../routing/pipe/design";
 
 /**
  * A linked model's products as the importer reads them, before anything
@@ -33,7 +34,30 @@ export interface ImportExtrusion {
    * a member read by its size; a rule whose kind is its plan outline should not take `base` for that outline.
    */
   readonly outerBound?: true;
+  /** Planes cutting the top off, set with `TOP_CUTS` (see `ImportTopCut`). Set only when every cut was read. */
+  readonly topCuts?: readonly ImportTopCut[];
 }
+
+/**
+ * A plane that cuts the top off an upright extrusion: what lies above it, over the plan polygon `within` (or the
+ * whole footprint when absent), isn't part of the solid. A half-space clipping a wall (Revit), or one top face of a
+ * brep wall (ArchiCAD) over the part of the footprint it covers.
+ */
+export interface ImportTopCut {
+  /** A point on the plane, world space. */
+  readonly point: ImportPoint;
+  /** The plane's unit normal, pointing up into the part that is cut off (its z above zero). */
+  readonly normal: ImportPoint;
+  /** The plan polygon the cut is bounded to, world space. */
+  readonly within?: readonly Vec2[];
+}
+
+/**
+ * `ImportGeometry.unread` for a shape that was read exactly except that planes cut its top off. A reader gives this
+ * reason only when those cuts are the one thing unread, and then puts them on the extrusion (`topCuts`), so a rule
+ * that can keep a top that isn't level (a wall's body profile) may take them; every other rule refuses the shape.
+ */
+export const TOP_CUTS = "cut along its top";
 
 /**
  * `ImportGeometry.unread` for a shape that was read exactly except that its outline has holes. A reader gives this
@@ -201,6 +225,8 @@ export interface ImportProduct {
   readonly lengths?: Readonly<Record<string, Readonly<Record<string, Quantity<"length">>>>>;
   /** Unitless ratios the reader could establish, by set and property name. */
   readonly ratios?: Readonly<Record<string, Readonly<Record<string, Quantity<"dimensionless">>>>>;
+  /** Other measured properties with settled units, in canonical SI, separate from raw values. */
+  readonly measuredProperties?: Readonly<Record<string, Readonly<Record<string, Measure>>>>;
   /**
    * The values on its type object that the file names a parameter for, kept apart from its own (`properties` merges
    * the two). Every product of one type carries the same. Absent or null: it has no type, or the type has no sets.
@@ -282,6 +308,8 @@ export interface ImportGroupStated {
   readonly systemKind: string | null;
   /** The class it is, with the values the class's fields take from its property sets. */
   readonly classId: string | null;
+  /** Source-declared size bands. The planner withholds them unless this exact group was reviewed. */
+  readonly pipeSlopeBands?: NonNullable<PipeDesign["slopes"]>;
 }
 
 export interface ImportSource {
@@ -302,6 +330,8 @@ export interface ImportSource {
   }[];
   /** Bounded product details from readers that opt in to an object receipt, even when none were unreadable. */
   readonly unreadableObjects?: readonly ImportUnreadableObject[];
+  /** Duplicate ids across all product occurrences, including ones omitted from the bounded receipt. */
+  readonly duplicateSourceIds?: readonly string[];
 }
 
 interface ImportObjectIdentity {
@@ -343,6 +373,7 @@ export type ImportObjectEvidenceRow = ImportUnreadableObject | (ImportObjectIden
     readonly outcome: "converted";
     readonly elementId: ElementId;
     readonly classLabel: string;
+    readonly ambiguousSource?: true;
     readonly fieldChecks?: readonly ImportFieldCheck[];
     /** Separate from the original field checks so older report consumers may ignore angle values. */
     readonly openingGeometryChecks?: readonly ImportFieldCheck[];
@@ -354,6 +385,8 @@ export interface ImportObjectEvidence {
   /** Number of product occurrences in scope, including the ones not shown. Not a count of created records. */
   readonly total: number;
   readonly rows: readonly ImportObjectEvidenceRow[];
+  /** Exact authority branch head produced by the import, not a browsing permission. */
+  readonly landing?: { readonly modelId: string; readonly revision: number };
 }
 
 /** One class's line in the report. */
@@ -379,6 +412,18 @@ export interface IfcImportReport {
   readonly summary: string;
   /** A bounded receipt for a finished proposal. Older reports do not have one. */
   readonly objectEvidence?: ImportObjectEvidence;
+  /** Source-declared slope criteria. A planned criterion is not a landed record or engineering approval. */
+  readonly pipeSlopeReview?: {
+    readonly total: number;
+    readonly groups: readonly ImportPipeSlopeReviewRow[];
+  };
+}
+
+export interface ImportPipeSlopeReviewRow {
+  readonly sourceGroupId: string;
+  readonly name: string;
+  readonly bands: NonNullable<PipeDesign["slopes"]>;
+  readonly status: "not_reviewed" | "planned" | "not_planned";
 }
 
 /** What an import writes: every record new, each carrying `provenance`. */

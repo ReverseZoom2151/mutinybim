@@ -20,6 +20,9 @@ import { nativeRevocation, NativeSignedOut } from './native-signout'
 import { createDemoFirmParts } from './local-firm-parts'
 import { createDemoDrawingSets } from './local-drawing-sets'
 import { createDemoReferenceUnderlays } from './quantity-reference'
+import { registerOptInAddOns } from './opt-in-addons'
+
+registerOptInAddOns()
 
 const THEME: MutinyThemeOverrides = {
   brand: { logoUrl: '/assets/bim-ui/mutiny-logo.png', iconUrl: '/assets/bim-ui/mutiny-icon.svg' },
@@ -82,6 +85,8 @@ function render(config: Exclude<DemoConfig, { authority: 'native' }>, nativeMemb
     ? createDemoFirmParts(config.firmPartsId, userName, () => window.localStorage) : undefined
   const host = createLocalEditorHost({
     nativeMembership,
+    devProposalQueue: config.authority === 'in-process',
+    showcaseSeed: config.authority === 'in-process' && projectId === 'showcase-demo',
     authorityUrl: external?.authorityUrl ?? `${window.location.protocol === 'https:' ? 'wss' : 'ws'}://${window.location.host}/sync`,
     userId,
     displayName,

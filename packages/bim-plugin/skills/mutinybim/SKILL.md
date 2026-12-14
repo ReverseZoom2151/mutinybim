@@ -2,7 +2,7 @@
 name: mutinybim
 description: "MutinyBIM core: read and change a MutinyBIM building model by writing scripts with the open-source kit. Stay in this 9-tool core for reads, edits, clash checks, and PNG view/sheet renders (documents.renderView / renderSheet / markups.renderSheet) — loading extra legacy families mid-thread adds 15–27 tool schemas and resets prompt caching. Includes bim_script_reference (index, topic/command/example search, plus script_id and library lines/grep inspection), bim_check_output, bim_run_script, bim_apply_output, bim_save_part_type, and four core reads. Trigger on: building model, MutinyBIM, BIM model, script, place a part, route a duct, render a view or sheet, clash check, what's in the model, validation issues, make sheets."
 license: Apache-2.0
-compatibility: "Needs the mutinybim MCP server from this package (/mcp under the MutinyBIM base)."
+compatibility: "Needs the mutinybim core MCP server from this package (/mcp under the MutinyBIM base)."
 metadata:
   pack: "core"
   mcp-server: "mutinybim"
@@ -37,7 +37,7 @@ commands, one undo step) or **part types**. The core tools are:
 | `bim_model_summary` | Start here: counts by kind, levels, zones and disciplines, systems with total airflow, open issues, `notPlacedYet` (parts that exist but are not drawn yet), open questions and the **revision** |
 | `bim_query_elements` | Elements by kind (any kernel kind, `space`, `zone`, `drawing_underlay` and `question` included), `class` (a registry class id and its subclasses), level, zone, discipline or ids, with sizes, positions, airflow and connector ids. An unknown class is refused with close ids |
 | `bim_inspect_network` | One element's connections and its path up to the equipment, with airflow per piece |
-| `bim_validation_issues` | Open issues (disconnected connectors, undersized branches…) and the elements involved |
+| `bim_validation_issues` | Model invariant issues (broken links, mismatched sizes, invalid slopes/values); for open run ends or unconnected part connectors, use `checks.openEnds(ctx)` or `checks.clashes(ctx, { ruleset: "issue" })` |
 
 ### The workflow: reference → write → check → preview → approve
 
@@ -60,11 +60,12 @@ commands, one undo step) or **part types**. The core tools are:
    function, a command or the reads: it costs far less than a failed
    preview. Fix every finding and read the warnings.
 5. **`bim_run_script`**. A failure names the script's line ("Line 14: Step 3
-   (route_run) was refused: …"). Pass `clashes: true` (touched hard, self,
-   clearance, dedicated-space, and ceiling clashes) or `clashes: { scope:
+   (route_run) was refused: …"). Pass `clashes: true` to check touched elements
+   for hard, self, clearance, dedicated-space, ceiling and junction findings.
+   To choose the checks, pass `clashes: { scope:
    "touched" | "level" | "all", types: ["hard", "self", "soft", "clearance",
-   "dedicated_space", "ceiling", "placement", "connectors"], min_severity:
-   "error" | "warning", detail: "summary" | "compact" | "full",
+   "dedicated_space", "ceiling", "placement", "connectors", "junctions"],
+   min_severity: "error" | "warning", detail: "summary" | "compact" | "full",
    tolerance_in, soft_clearance_in, structure_clearance_in, max_findings }`
    for immediate clash feedback on the previewed edits without saving. Inside
    a script, `checks.clashes(ctx, spec)` and `checks.clashReport(ctx, spec)`
@@ -127,6 +128,35 @@ single calls. Use a family's single tools for one or two edits.
   `building.window`, `building.space` (supports `use` catalog id or `PinnedSpaceUse` and `occupants`), `building.spaceInWalls` (also supports `use` and `occupants`), `building.spaceUses`, `building.editSpace`,
   `building.ceiling` (outline, height, and optional real-scale ACT `grid`: `{ preset: "2x4" | "2x2" }` or custom `spacingX`/`spacingY`, `origin`, `rotationDeg`),
   `building.ceilingTileCenter` (snaps 2'×4' troffers to full tile centers and 2'×2' HVAC diffusers/grilles via `{ deviceWidth: units.in(24), deviceDepth: units.in(24) }` inside 2'×4' bays).
+- **Category locking (`building.lockCategory` / `building.lockableCategories`):**
+  Call `building.lockableCategories()` for the canonical lockable category list
+  (element categories such as `walls`, `doors_windows`, `ducts`, `pipes`,
+  `equipment`, `lighting_fixtures`, `grids`, plus view markers `sections`,
+  `elevations`, `callouts`). `building.lockCategory(ctx, category, locked)`
+  validates against that canonical list up front with `"Did you mean ...?"`
+  hints on typos.
+- **Envelope thermal inspection & script-first EnergyPlus 26.1:**
+  Inspect wall/roof/slab/window thermal layers and incomplete defaults with
+  `building.inspectAssembly(ctx, id)` and `building.assemblyThermal(layers)`;
+  audit 3D geometry, virtual air-wall/adiabatic boundaries (`boundaryOverride`:
+  `exterior | adiabatic | air_boundary | interior_virtual`), and multi-story
+  Open-to-Below voids (`spaceRole: "void_open_to_below"`, `verticalVoidLinks`,
+  `occupiedFloorAreaM2`, `excludedVoidAreaM2`) via `building.spaceBoundaries` /
+  `building.envelopeAudit`; review `mechanical.envelopeSchedule` for
+  `thermalMassMode`, `heatCapacityJPerM2K`, per-surface `surfaces`, and
+  separated Plan North vs True North (`planNorthLabel`, `trueNorthDeg`,
+  `trueAzimuthDeg`). Run EnergyPlus 26.1 script-first via
+  `thermal.compileEpJson`, `thermal.exportEpJson`, and
+  `thermal.runEnergyPlus(ctx, { writeback: true })`
+  (stay in the core pack — never invent static load tables).
+- **Equipment curves, schedules & composable part sections (`parts:sections_1`):**
+  Attach trade-neutral `PerformanceCurve` maps (`table_lookup`,
+  `table_lookup_nd`, `quadratic`, `cubic`, `biquadratic`),
+  `OperatingSchedule` keys (`scheduleKey`), and ordered sub-component
+  `sections` (`PartTypeDefinition.sections`) directly on part types or store
+  reusable templates in firm libraries (`performance_curve`,
+  `operating_schedule`); downstream thermal compilation emits native
+  EnergyPlus `Table:Lookup`, `Curve:*`, and `Schedule:Compact` objects.
 - **Level arguments are level ids** (from `building.level` or
   `ctx.model.levels()` with `reads.levels: true`). The kit's helpers also take
   the name of exactly one level the script read; raw `ctx.edit` commands take
@@ -149,7 +179,7 @@ single calls. Use a family's single tools for one or two edits.
   the sheets in print order; the person picks the sheets when printing or
   issuing.
 - **Provenance Storybook (`ctx.note` & `ctx.decisions`):** On every mutating script, call `ctx.note({ publicNote: "..." })` so the model's Provenance Storybook (**Manage → Checklist → Storybook**) records what changed and why. For governing engineering or code decisions (code basis, equipment sizing, shaft/damper strategy, service configuration), record an explicit determination with `ctx.decisions.record({ subject, key, value, reasoning, publicNote, decidedBy })` (and inspect prior chapters with `ctx.decisions.storybook()` / `ctx.decisions.why()`).
-- **Use native live diagrams and schedules:** Always build schematics and schedules with MutinyBIM's native live objects (`documents.diagram` for `one_line`, `air_schematic`, `plumbing_riser`, `plumbing_isometric`, `lighting_controls`; `documents.schedule` / `documents.formSchedule` for equipment, panel, switchboard, feeder, and lighting-control schedules) rather than hand-drawing static `detail` drafting views or floating text tables, unless the person explicitly asks for an annotative detail. Static linework disconnects the sheet from live calculations and model edits.
+- **Use native live diagrams, schedules, legends, and 5D QTO:** Always build schematics, schedules, legends, and quantity takeoffs with MutinyBIM's native live objects (`documents.diagram` for `one_line`, `air_schematic`, `plumbing_riser`, `plumbing_isometric`, `lighting_controls`; `documents.schedule` / `documents.formSchedule` for equipment, panel, switchboard, feeder, and lighting-control schedules; `documents.placeLegend` for live symbol/line/duct/pipe legends; `cost.takeoff` / `cost.price` for 5D QTO and cost estimates) rather than hand-drawing static `detail` drafting views or floating text tables, unless the person explicitly asks for an annotative detail. `bim_check_output` emits advisory `native_first` warnings when a script hand-draws a schematic or table grid. Static linework disconnects the sheet from live calculations and model edits.
 - Anything else: `ctx.edit(command)` with any model command; its fields come
   from `bim_script_reference({ command })`. Circuits and loads are the
   add-ons' commands; search for them.
@@ -233,7 +263,9 @@ These hold here and in every family.
   `bim_run_script` ran with `clashes: true` / `checks.clashReport` on the scope
   you describe (or, when host-indexed linked-model coverage is explicitly
   required, the `model` family's `bim_lint_check` with linked models included)
-  and returned zero errors.
+  and returned zero errors and zero warnings. Include warnings in the check
+  and read `by_severity` in the clash report. A wall that misses its slab can
+  produce a junction warning even when the error count is zero.
 - A tool whose arguments are a family of commands advertises a short form.
   `bim_describe_commands` (model family) returns the exact fields of one
   command; a call that doesn't fit is answered with the field and what is

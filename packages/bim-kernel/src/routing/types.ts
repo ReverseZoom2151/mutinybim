@@ -8,8 +8,7 @@ import type { SystemGraphics } from "./system-graphics";
 import type { FlexPath } from "./flex";
 
 /**
- * Connected runs for every discipline: duct, pipe and (structure only, for
- * now) conduit. A run is straight segments joined by fittings. Each end of a
+ * Connected runs for every discipline: duct, pipe and conduit. A run is straight segments joined by fittings. Each end of a
  * segment and each fitting port holds a link to what it meets, and the thing
  * it meets holds the link back (placed parts keep theirs per connector), so
  * every routing edit reads and writes only the elements it touches.
@@ -66,7 +65,7 @@ export const runSizeSchema = z.discriminatedUnion("shape", [
      */
     materialId: z.string().max(96).regex(/^[a-z][a-z0-9_]*\.[a-z0-9][a-z0-9_.]*$/, "a pack material id (civil.rcp)").optional(),
   }),
-  /** Conduit trade size in millimetres (3/4" = 19.05). Structure only: conduit can't be routed yet. */
+  /** Trade size in millimetres (3/4" = 19.05) and the product type; which sizes a type is made in is its add-on's. */
   z.object({ shape: z.literal("conduit"), tradeSizeMm: mm, conduitType: z.enum(CONDUIT_TYPES) }),
 ]);
 export type RunSize = z.infer<typeof runSizeSchema>;
@@ -196,6 +195,8 @@ export interface RunSegment extends RunElementBase, ValuedCore {
   readonly insulation?: RunInsulation;
   /** Flexible duct: the curve between `start` and `end` (flex.ts). Absent: straight sheet metal. */
   readonly flex?: FlexPath;
+  /** Plumb flat-sided segments (rectangular/oval risers): preserved horizontal unit width axis when no end-connected elbow supplies it (e.g. after `elbow_to_tee`). Absent: inferred from joined runs/fittings. */
+  readonly widthAxis?: RunPoint;
 }
 
 /** `accessory`: an inline pipe item hosted on a segment (valve, union, cleanout, trap, drip leg); the pipe stays one piece through it. */

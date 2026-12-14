@@ -6,6 +6,8 @@ import {
   convertPinnedAmount,
   costReportDigest,
   pricedTakeoffToCostReport,
+  prepareCurrencyEvidence,
+  reopenCurrencyEvidence,
   priceQuantityDeltas,
   priceTakeoff,
   reconcileCostReports,
@@ -13,13 +15,16 @@ import {
   type AuditPricingIntegrityOptions,
   type BidLevelingComparison,
   type CompareCostSourcesOptions,
+  type PricedDelta,
   type PricedTakeoff,
   type PriceTakeoffOptions,
   type PricingBaseline,
   type PricingIntegrityAudit,
+  type QuantityDelta,
   type ReaderParty,
   type TakeoffTotal,
 } from "@permitzip/bim-kernel";
+import { activePackSet, modelPackSet, withPackSet } from "@permitzip/bim-kernel/packs";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { onWorking } from "./working";
 
@@ -27,6 +32,7 @@ export type {
   AuditPricingIntegrityOptions,
   BidLevelingComparison,
   BidLevelingLine,
+  BidLevelingSourceCell,
   BidLevelingSourceColumn,
   CompareCostSourcesOptions,
   CostBasisLevel,
@@ -40,6 +46,7 @@ export type {
   CostReportScope,
   CostRollup,
   CostSourceDef,
+  CurrencyEvidenceReceipt,
   LaborRateComponent,
   PinnedCostReport,
   PinnedCurrencyRate,
@@ -52,8 +59,11 @@ export type {
   PricedTakeoffReportInput,
   PricingBaseline,
   PricingChangeKind,
+  PricingCoverage,
+  PricingCoverageStatus,
   PricingIntegrityAudit,
   PricingIntegrityFinding,
+  QuantityDelta,
   TakeoffTotal,
 } from "@permitzip/bim-kernel";
 export type { MoneyAmount } from "@permitzip/bim-units";
@@ -78,8 +88,25 @@ export const cost = {
       throw new ScriptRunError(err instanceof Error ? err.message : String(err));
     }
   },
-  /** Price revision-to-revision quantity deltas privately per party for change orders. */
-  priceDelta: priceQuantityDeltas,
+  /**
+   * Price a change order's quantity lines with one party's private `CostSourceDef`, in memory.
+   * A line the book has no general rate for is listed in `noRate`, never priced at $0.
+   */
+  priceDelta(ctx: ScriptContext, deltas: readonly QuantityDelta[], sourceId: string, reader: ReaderParty, options?: PriceTakeoffOptions): PricedDelta {
+    if (Array.isArray(ctx)) {
+      throw new ScriptRunError("cost.priceDelta takes your script's ctx first: cost.priceDelta(ctx, deltas, sourceId, reader, { sources }).");
+    }
+    if (!Array.isArray(deltas)) {
+      throw new ScriptRunError("cost.priceDelta(ctx, deltas, sourceId, reader, options) expects deltas as a list of { group, measure, unit, delta, label }.");
+    }
+    try {
+      return onWorking(ctx, "cost.priceDelta", (model) =>
+        withPackSet(modelPackSet(model.modelId), () => priceQuantityDeltas(deltas, activePackSet(), sourceId, reader, options?.sources ?? [])),
+      );
+    } catch (err) {
+      throw new ScriptRunError(err instanceof Error ? err.message : String(err));
+    }
+  },
   /** Hot-swap and level 2+ contractor bids or engineer estimates directly against the working model. */
   compareBids(ctx: ScriptContext, sourceIds: readonly string[], reader: ReaderParty, options?: CompareCostSourcesOptions): BidLevelingComparison {
     try {
@@ -105,6 +132,10 @@ export const cost = {
   },
   /** Preserve an approved native currency amount beside an explicitly pinned FX conversion view. */
   convertCurrency: convertPinnedAmount,
+  /** Save a derived scenario receipt without rewriting its approved source amounts. */
+  prepareCurrencyEvidence,
+  /** Replay one receipt using its original quote rather than applying a newer one. */
+  reopenCurrencyEvidence,
   /** Bridge a live `PricedTakeoff` into a digest-pinned `detail_estimate` report for `cost.reconcile()`. */
   fromPricedTakeoff: pricedTakeoffToCostReport,
   /** Canonical SHA-256 digest for pinning a structured `CostReport`. */

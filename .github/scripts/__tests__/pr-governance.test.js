@@ -8,10 +8,14 @@ describe("pr-governance config and rules", () => {
 
   it("loads and validates the repository pr-governance.json", () => {
     expect(config.maintainers).toContain("keneek");
-    expect(config.reviewers.trusted).toContain("5hyycjb77y");
+    expect(config.reviewers.trusted).toEqual(
+      expect.arrayContaining(["5hyycjb77y", "ReverseZoom2151"]),
+    );
+    expect(config.maintainers).not.toContain("ReverseZoom2151");
     expect(config.limits.maxReadyOpenPrs).toBe(3);
     expect(config.limits.maxDraftOpenPrs).toBe(3);
     expect(config.limits.maxTotalOpenPrs).toBe(5);
+    expect(config.limits.grandfatherDraftsBefore).toBe("2026-12-07T00:00:00Z");
     expect(config.stale.draftNudgeDays).toBe(7);
     expect(config.stale.draftCloseGraceDays).toBe(7);
     expect(config.stale.readyNudgeDays).toBe(7);
@@ -46,6 +50,36 @@ describe("pr-governance config and rules", () => {
         config,
       );
       expect(result.labels).toEqual(["area: add-on"]);
+    });
+
+    it("routes Station 9 and MutinyBench PRs between Mike and Tiberius", () => {
+      const station9 = gov.selectReviewers({
+        author: "5hyycjb77y",
+        changedFiles: ["benchmarks/station-9/heavy/chain/expected.json"],
+        isDraft: false,
+        overWipLimit: false,
+        prNumber: 637,
+        config,
+      });
+      expect(station9.reviewers).toEqual(["ReverseZoom2151"]);
+
+      const mutinybench = gov.selectReviewers({
+        author: "ReverseZoom2151",
+        changedFiles: ["tools/mutinybench/cli.ts"],
+        isDraft: false,
+        overWipLimit: false,
+        prNumber: 630,
+        config,
+      });
+      expect(mutinybench.reviewers).toEqual(["5hyycjb77y"]);
+
+      const matched = gov.matchAreaRules(
+        ["benchmarks/station-9/run.mts", "tools/mutinybench/cli.ts"],
+        config,
+      );
+      expect(matched.labels).toEqual(
+        expect.arrayContaining(["area: perf", "area: benchmarks"]),
+      );
     });
   });
 
@@ -142,6 +176,63 @@ describe("pr-governance config and rules", () => {
   });
 
   describe("evaluateWipLimits", () => {
+    function queue(author, ready, drafts, isDraft, policy = config) {
+      const openPrsByAuthor = Array.from({ length: ready + drafts }, (_, number) => ({
+        number,
+        draft: number >= ready,
+        state: "open",
+      }));
+      return gov.evaluateWipLimits({
+        author, isDraft, currentPrNumber: 100, openPrsByAuthor, config: policy,
+      });
+    }
+
+    it.each(["5hyycjb77y", "ReverseZoom2151"])("gives %s higher caps without exemption", (author) => {
+      expect(gov.isMaintainer(author, config)).toBe(false);
+      expect(queue(author, 5, 4, false)).toMatchObject({ exempt: false, overLimit: false });
+      expect(queue(author, 4, 5, true)).toMatchObject({ exempt: false, overLimit: false });
+      expect(queue(author, 6, 0, false).reasons).toEqual(["ready-for-review PRs: 7 open (limit 6)"]);
+      expect(queue(author, 0, 6, true).reasons).toEqual(["draft PRs: 7 open (limit 6)"]);
+      const overflow = queue(author.toUpperCase(), 5, 5, true);
+      expect(overflow.reasons).toEqual(["total open PRs: 11 open (limit 10)"]);
+      expect(gov.buildWipLimitComment({ author, evaluation: overflow, closed: true }))
+        .toContain("max **6** ready, **6** draft, **10** total");
+    });
+
+    it("does not grant larger queues through reviewer status or a partial login match", () => {
+      const other = { ...config, reviewers: { ...config.reviewers, trusted: ["another-reviewer"] } };
+      for (const author of ["another-reviewer", "ReverseZoom21510"]) {
+        expect(queue(author, 0, 3, true, other).overLimit).toBe(true);
+      }
+    });
+
+    it("validates the optional extended queue independently of the defaults", () => {
+      const { extended, ...defaults } = config.limits;
+      const legacy = gov.validateConfig({ ...config, limits: defaults });
+      expect(queue("ReverseZoom2151", 3, 0, false, legacy).overLimit).toBe(true);
+      for (const invalid of [
+        { logins: [""] },
+        { maxReadyOpenPrs: 0 },
+        { maxDraftOpenPrs: 1.5 },
+        { maxTotalOpenPrs: "10" },
+      ]) {
+        const limits = { ...defaults, extended: { ...extended, ...invalid } };
+        expect(() => gov.validateConfig({ ...config, limits })).toThrow(/limits.extended/);
+      }
+    });
+
+    it("excludes the current legacy draft on a push but counts it when marked ready", () => {
+      const old = { number: 42, draft: true, created_at: "2026-12-06T12:00:00Z" };
+      const ready = Array.from({ length: 6 }, (_, number) => ({ number, draft: false }));
+      const args = { author: "ReverseZoom2151", openPrsByAuthor: [...ready, old], config };
+      expect(gov.evaluateWipLimits({ ...args, currentPrNumber: 42, isDraft: true }))
+        .toMatchObject({ grandfatheredDrafts: 1, counts: { ready: 6, draft: 0 }, overLimit: false });
+      expect(gov.evaluateWipLimits({ ...args, currentPrNumber: 43, isDraft: true }))
+        .toMatchObject({ grandfatheredDrafts: 1, counts: { ready: 6, draft: 1 }, overLimit: false });
+      expect(gov.evaluateWipLimits({ ...args, currentPrNumber: 42, isDraft: false }))
+        .toMatchObject({ grandfatheredDrafts: 0, counts: { ready: 7, draft: 0 }, overLimit: true });
+    });
+
     it("exempts maintainers and bots", () => {
       const many = Array.from({ length: 10 }, (_, i) => ({
         number: i + 1,
@@ -171,7 +262,7 @@ describe("pr-governance config and rules", () => {
     it("enforces max draft PRs, max ready PRs, and max total PRs", () => {
       // 3 existing drafts + 1 new draft = 4 drafts (> 3)
       const draftOverflow = gov.evaluateWipLimits({
-        author: "ReverseZoom2151",
+        author: "contributor",
         isDraft: true,
         currentPrNumber: 611,
         openPrsByAuthor: [
@@ -232,6 +323,64 @@ describe("pr-governance config and rules", () => {
         config,
       });
       expect(withinLimit.overLimit).toBe(false);
+    });
+
+    it("grandfathers pre-cutoff drafts without loosening caps on new or ready PRs", () => {
+      const legacyDrafts = Array.from({ length: 12 }, (_, i) => ({
+        number: 560 + i,
+        draft: true,
+        state: "open",
+        created_at: "2026-12-06T12:00:00Z",
+      }));
+
+      // Pre-cutoff drafts do not block opening up to 3 new ready PRs.
+      const newReady = gov.evaluateWipLimits({
+        author: "contributor",
+        isDraft: false,
+        currentPrNumber: 660,
+        openPrsByAuthor: [
+          ...legacyDrafts,
+          { number: 655, draft: false, state: "open", created_at: "2026-12-07T15:00:00Z" },
+          { number: 656, draft: false, state: "open", created_at: "2026-12-07T15:05:00Z" },
+        ],
+        config,
+      });
+      expect(newReady.overLimit).toBe(false);
+      expect(newReady.counts).toEqual({ ready: 3, draft: 0, total: 3 });
+      expect(newReady.grandfatheredDrafts).toBe(12);
+
+      // A 4th ready PR still trips the cap even when other PRs are grandfathered.
+      const fourthReady = gov.evaluateWipLimits({
+        author: "contributor",
+        isDraft: false,
+        currentPrNumber: 661,
+        openPrsByAuthor: [
+          ...legacyDrafts,
+          { number: 655, draft: false, state: "open", created_at: "2026-12-07T15:00:00Z" },
+          { number: 656, draft: false, state: "open", created_at: "2026-12-07T15:05:00Z" },
+          { number: 657, draft: false, state: "open", created_at: "2026-12-07T15:10:00Z" },
+        ],
+        config,
+      });
+      expect(fourthReady.overLimit).toBe(true);
+      expect(fourthReady.reasons[0]).toMatch(/ready-for-review PRs: 4 open/);
+
+      // A 4th post-cutoff draft still trips the draft cap.
+      const fourthNewDraft = gov.evaluateWipLimits({
+        author: "contributor",
+        isDraft: true,
+        currentPrNumber: 664,
+        openPrsByAuthor: [
+          ...legacyDrafts,
+          { number: 661, draft: true, state: "open", created_at: "2026-12-07T15:00:00Z" },
+          { number: 662, draft: true, state: "open", created_at: "2026-12-07T15:05:00Z" },
+          { number: 663, draft: true, state: "open", created_at: "2026-12-07T15:10:00Z" },
+        ],
+        config,
+      });
+      expect(fourthNewDraft.overLimit).toBe(true);
+      expect(fourthNewDraft.counts).toEqual({ ready: 0, draft: 4, total: 4 });
+      expect(fourthNewDraft.grandfatheredDrafts).toBe(12);
     });
   });
 
@@ -306,6 +455,38 @@ describe("pr-governance config and rules", () => {
       expect(state).toBe("CHANGES_REQUESTED");
     });
 
+    it("gates ready-to-merge label on green CI", () => {
+      expect(
+        gov.computeStatusLabelPatch({
+          isDraft: false,
+          overWipLimit: false,
+          currentLabels: ["needs-review"],
+          reviewState: "APPROVED",
+          ciState: "failure",
+        }),
+      ).toEqual({ add: [], remove: ["needs-review"] });
+
+      expect(
+        gov.computeStatusLabelPatch({
+          isDraft: false,
+          overWipLimit: false,
+          currentLabels: ["ready-to-merge"],
+          reviewState: "APPROVED",
+          ciState: "failure",
+        }),
+      ).toEqual({ add: [], remove: ["ready-to-merge"] });
+
+      expect(
+        gov.computeStatusLabelPatch({
+          isDraft: false,
+          overWipLimit: false,
+          currentLabels: [],
+          reviewState: "APPROVED",
+          ciState: "success",
+        }),
+      ).toEqual({ add: ["ready-to-merge"], remove: [] });
+    });
+
     it("clears review status labels on drafts", () => {
       expect(
         gov.computeStatusLabelPatch({
@@ -348,6 +529,61 @@ describe("pr-governance config and rules", () => {
       expect(
         gov.evaluateStalePr({ pr, nowMs: now, lastActivityMs: fifteenDaysAgo, lastNudgeMs: eightDaysNudge, config }).action,
       ).toBe("close");
+    });
+
+    it("ignores bot stale-nudge comments when computing lastActivityMs so nudged PRs close on schedule", () => {
+      const pr = {
+        draft: true,
+        created_at: "2026-12-01T14:00:00Z",
+        updated_at: "2026-12-10T14:00:00Z", // bumped by the bot's own stale nudge
+        user: { login: "ReverseZoom2151" },
+        labels: [{ name: "stale" }],
+      };
+      const comments = [
+        {
+          created_at: "2026-12-10T14:00:00Z",
+          user: { login: "github-actions[bot]", type: "Bot" },
+          body: `${gov.STALE_MARKER}\n@ReverseZoom2151 this draft has had no activity...`,
+        },
+      ];
+      const { lastActivityMs, lastNudgeMs } = gov.computePrActivityTimestamps({
+        pr,
+        comments,
+        reviews: [],
+        lastCommitMs: Date.parse("2026-12-02T14:00:00Z"),
+      });
+      expect(lastActivityMs).toBe(Date.parse("2026-12-02T14:00:00Z"));
+      expect(lastNudgeMs).toBe(Date.parse("2026-12-10T14:00:00Z"));
+
+      // On Dec 18 (8 days after Dec 10 nudge), draft should close rather than re-nudge
+      const dec18 = Date.parse("2026-12-18T14:00:00Z");
+      expect(
+        gov.evaluateStalePr({ pr, nowMs: dec18, lastActivityMs, lastNudgeMs, config }).action,
+      ).toBe("close");
+
+      // If a human comments on Dec 15, the timer resets cleanly
+      const withHumanReply = gov.computePrActivityTimestamps({
+        pr,
+        comments: [
+          ...comments,
+          {
+            created_at: "2026-12-15T14:00:00Z",
+            user: { login: "ReverseZoom2151", type: "User" },
+            body: "Still working on this one!",
+          },
+        ],
+        reviews: [],
+        lastCommitMs: Date.parse("2026-12-02T14:00:00Z"),
+      });
+      expect(
+        gov.evaluateStalePr({
+          pr,
+          nowMs: dec18,
+          lastActivityMs: withHumanReply.lastActivityMs,
+          lastNudgeMs: withHumanReply.lastNudgeMs,
+          config,
+        }).action,
+      ).toBe("none");
     });
 
     it("never touches exempt labels or maintainers", () => {
@@ -454,10 +690,21 @@ describe("pr-governance config and rules", () => {
       expect(md).toContain("@5hyycjb77y");
       expect(md).toContain("**@ReverseZoom2151**: 2 drafts (oldest 4d)");
 
-      const discord = gov.formatDigestDiscord(digest, { dateIso: "2026-12-06" });
+      const discord = gov.formatDigestDiscord(digest, {
+        dateIso: "2026-12-06",
+        discordUserIds: { jay23606: "123456789012345678" },
+        readyToMergeMentions: ["<@987654321098765432>"],
+        needsReviewMentions: ["<@&111222333444555666>"],
+      });
       expect(discord.length).toBeLessThanOrEqual(2000);
-      expect(discord).toContain("**1. Ready to merge (1)**");
-      expect(discord).toContain("@ReverseZoom2151: 2");
+      expect(discord).toContain("**1. Ready to merge (1)** <@987654321098765432>");
+      expect(discord).toContain("**2. Needs review (1)** <@&111222333444555666>");
+      expect(discord).toContain("<@123456789012345678>");
+      expect(discord).toContain("(`sc-frederick`)");
+      expect(discord).toContain("[area: scripting]");
+      expect(discord).toContain("`ReverseZoom2151`: 2");
+      expect(discord).not.toContain("@ReverseZoom2151");
+      expect(discord).toContain("• [#520]");
     });
   });
 });

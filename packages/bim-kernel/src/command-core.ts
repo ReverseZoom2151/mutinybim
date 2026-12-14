@@ -5,7 +5,7 @@ import { KernelError, type KernelErrorCode, type TrackedReader } from "./model";
 import { recomputeDerivedAfter } from "./derived";
 import { markKnownIssues } from "./network";
 import { canonicalJson } from "./canonical";
-import { checkEdit, refreshValidationMessages, type ValidationIssue } from "./validate";
+import { checkEdit, placedPoseIssue, refreshValidationMessages, type ValidationIssue } from "./validate";
 import { documentFieldValue } from "./document-fields";
 import { organizationFieldValue } from "./organization/fields";
 import { lockRefusal, stampNewElements } from "./organization/rules";
@@ -110,6 +110,9 @@ export function authoredFieldValue(el: BimElement, field: string): AuthoredValue
       return el.kind === "run_fitting" ? el.host?.s : placedAlong(el, "s");
     case "family":
       return el.kind === "run_fitting" ? el.family : undefined;
+    case "endAttachments.start":
+    case "endAttachments.end":
+      return el.kind === "wall" ? canonicalJson(el.endAttachments?.[field === "endAttachments.start" ? "start" : "end"] ?? null) : undefined;
     case "coefficientOverride.c":
       return el.kind === "run_fitting" ? el.coefficientOverride?.c ?? "none" : undefined;
     case "design":
@@ -132,6 +135,8 @@ export function authoredFieldValue(el: BimElement, field: string): AuthoredValue
       return el.kind === "tag" || el.kind === "opening" ? el.offset : undefined;
     case "text":
       return el.kind === "tag" ? el.text : undefined;
+    case "positionId":
+      return el.kind === "part" ? (el.positionId ?? "") : undefined;
     case "offsetMm":
       return el.kind === "part" ? el.offsetMm : undefined;
     case "rotationDeg":
@@ -146,6 +151,8 @@ export function authoredFieldValue(el: BimElement, field: string): AuthoredValue
       return el.kind === "part" ? (el.mount ?? "as_drawn") : undefined;
     case "intakes":
       return el.kind === "part" ? canonicalJson(el.intakes ?? null) : undefined;
+    case "connectorDispositions":
+      return el.kind === "part" ? canonicalJson(el.connectorDispositions ?? null) : undefined;
     case "elevationMm":
       return el.kind === "level" ? el.elevationMm : undefined;
     case "basePoint":
@@ -218,6 +225,8 @@ export interface StructuralChanges {
   readonly removedConnections?: readonly Connection[];
   readonly addedConnections?: readonly Connection[];
   readonly summary?: readonly string[];
+  /** Elements an undo restores: kept exactly as recorded, never stamped with the active group or phase. */
+  readonly restoredIds?: readonly ElementId[];
 }
 
 /** The connection list after a command's cuts and additions (the same array when there are none). */
@@ -242,7 +251,7 @@ export function finish(
   const removed = new Set<ElementId>(changes.removedIds ?? []);
   const touchedIds = [...new Set<ElementId>([...touched, ...removed])];
   runEditHooks(reader.model, working, touchedIds);
-  stampNewElements(reader.model, working, touchedIds);
+  stampNewElements(reader.model, working, touchedIds, new Set(changes.restoredIds ?? []));
   const locked = lockRefusal(reader.model, working, touchedIds);
   if (locked) return { ok: false, error: { code: "locked", message: locked.message, elementIds: locked.elementIds } };
   const connections = nextConnections(reader.model.connections, changes);
@@ -254,12 +263,12 @@ export function finish(
   // An element whose only change is its airflow total can't raise an issue: no validation rule reads airflow.
   const airflowOnly = derived.airflowOnlyIds && derived.airflowOnlyIds.length > 0 ? new Set(derived.airflowOnlyIds) : null;
   // They keep their kind too, so carrying the organization index can skip them.
-  const beyondAirflow = airflowOnly ? [...changed].filter((id) => !airflowOnly.has(id)) : [...changed];
-  const check = checkEdit(reader.model, base, derived.model, beyondAirflow, touchedIds);
-  const err = issueError(check.refusal);
+  const checkedIds = airflowOnly ? [...changed].filter((id) => !airflowOnly.has(id)) : [...changed];
+  const check = checkEdit(reader.model, base, derived.model, checkedIds, touchedIds);
+  const err = issueError(check.refusal ?? placedPoseIssue(derived.model, checkedIds));
   if (err) return err;
   markKnownIssues(derived.model, check.open);
-  carryOrganization(reader.model.elements, derived.model.elements, beyondAirflow);
+  carryOrganization(reader.model.elements, derived.model.elements, checkedIds);
   carryClassIndexes(reader.model.elements, derived.model.elements, changed);
   carryRevision(reader.model.elements, derived.model.elements, changed);
   const result: ExecuteOk = {

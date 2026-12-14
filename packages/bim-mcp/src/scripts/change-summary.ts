@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { canonicalJson, executeCommand, withUpgradePolicy, type ModelState } from "@permitzip/bim-kernel";
+import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
 import type { ModelSlice, ScriptOutput } from "@permitzip/bim-script";
 import { scriptApprovalTier, type ScriptApprovalTier, type ScriptChangeSummary } from "./tier";
 
@@ -18,6 +19,11 @@ export function outputHash(output: ScriptOutput): string {
   return `sha256:${createHash("sha256").update(canonicalJson(output)).digest("hex")}`;
 }
 
+export interface ScriptEditChangeReport extends ScriptChangeReport {
+  /** Internal review basis, never sent to tools as a raw model. */
+  readonly after: ModelState;
+}
+
 export interface ScriptChangeReport {
   readonly summary: ScriptChangeSummary;
   readonly tier: ScriptApprovalTier;
@@ -29,6 +35,15 @@ export function partTypesChange(output: Extract<ScriptOutput, { kind: "part_type
   return { summary, tier: scriptApprovalTier(summary), changedIds: [] };
 }
 
+export function branchActionChange(output: Extract<ScriptOutput, { kind: "branch_action" }>): ScriptChangeReport {
+  const summary: ScriptChangeSummary = { creates: 0, edits: 0, deletes: 0, crossSystem: false, touchesSignoffs: false, insidePreviewedScope: true };
+  const tier: ScriptApprovalTier =
+    output.branchAction.action === "propose_merge"
+      ? { tier: "ask_every_time", reasons: ["Proposing a merge to Main requires approval each time."] }
+      : { tier: "session_allowed" };
+  return { summary, tier, changedIds: [] };
+}
+
 /** A batch the kernel refuses on the head: its words, and beside them its code and the elements it named. */
 export interface ScriptChangeRefusal {
   readonly refused: string;
@@ -37,31 +52,33 @@ export interface ScriptChangeRefusal {
 }
 
 /** The kernel's words (with its code and element ids) when a batch doesn't apply on `head` (the check says the same). */
-export function editsChange(head: ModelState, output: Extract<ScriptOutput, { kind: "edits" }>, slice: ModelSlice): ScriptChangeReport | ScriptChangeRefusal {
+export function editsChange(head: ModelState, output: Extract<ScriptOutput, { kind: "edits" }>, slice: ModelSlice): ScriptEditChangeReport | ScriptChangeRefusal {
   const features = new Set(slice.features);
-  let model = head;
-  const changed = new Set<string>();
-  const previewCtx = { actorId: "script-runner", actor: { id: "script-runner", name: "Script", kind: "human" as const } };
-  for (const batch of output.batches) {
-    const applied = withUpgradePolicy((f) => features.has(f), () => executeCommand(model, batch, previewCtx));
-    if (!applied.ok) return { refused: applied.error.message, kernel_code: applied.error.code, element_ids: [...applied.error.elementIds] };
-    for (const id of applied.changedIds) changed.add(id);
-    for (const id of applied.removedIds) changed.add(id);
-    model = applied.model;
-  }
-  let creates = 0;
-  let edits = 0;
-  let deletes = 0;
-  let outside = false;
-  for (const id of changed) {
-    const before = head.elements[id];
-    const after = model.elements[id];
-    if (!before && after) creates++;
-    else if (before && !after) deletes++;
-    else if (before && after) edits++;
-    if (before && !slice.elements[id]) outside = true;
-  }
-  const touchesSignoffs = output.batches.some((b) => b.commands.some((c) => SIGNOFF_STEP.test(c.type)));
-  const summary: ScriptChangeSummary = { creates, edits, deletes, crossSystem: false, touchesSignoffs, insidePreviewedScope: !outside };
-  return { summary, tier: scriptApprovalTier(summary), changedIds: [...changed] };
+  return withModelStatePacks(head, () => {
+    let model = head;
+    const changed = new Set<string>();
+    const previewCtx = { actorId: "script-runner", actor: { id: "script-runner", name: "Script", kind: "human" as const } };
+    for (const batch of output.batches) {
+      const applied = withUpgradePolicy((f) => features.has(f), () => executeCommand(model, batch, previewCtx));
+      if (!applied.ok) return { refused: applied.error.message, kernel_code: applied.error.code, element_ids: [...applied.error.elementIds] };
+      for (const id of applied.changedIds) changed.add(id);
+      for (const id of applied.removedIds) changed.add(id);
+      model = applied.model;
+    }
+    let creates = 0;
+    let edits = 0;
+    let deletes = 0;
+    let outside = false;
+    for (const id of changed) {
+      const before = head.elements[id];
+      const after = model.elements[id];
+      if (!before && after) creates++;
+      else if (before && !after) deletes++;
+      else if (before && after) edits++;
+      if (before && !slice.elements[id]) outside = true;
+    }
+    const touchesSignoffs = output.batches.some((b) => b.commands.some((c) => SIGNOFF_STEP.test(c.type)));
+    const summary: ScriptChangeSummary = { creates, edits, deletes, crossSystem: false, touchesSignoffs, insidePreviewedScope: !outside };
+    return { summary, tier: scriptApprovalTier(summary), changedIds: [...changed], after: model };
+  });
 }

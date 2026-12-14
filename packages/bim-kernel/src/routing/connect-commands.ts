@@ -1,10 +1,14 @@
 import { z } from "zod";
-import { refuse, type AuthoredWrite, type CommandError, type ExecuteOk, type ExecuteResult, type IntentPredicate } from "../command-core";
-import type { KernelErrorCode } from "../model";
+import { finish, refuse, type AuthoredWrite, type CommandError, type ExecuteOk, type ExecuteResult, type IntentPredicate } from "../command-core";
+import { lengthText, unitSystemOf } from "../display-units";
+import { TrackedReader, type KernelErrorCode } from "../model";
+import { draftElements } from "../store";
 import type { SystemKind } from "../parts";
 import { asElementId, type Connection, type ElementId, type ModelState, type Vec2 } from "../types";
+import { workAxes, workingAngleOf } from "../work-frame";
 import type { Command } from "../commands";
-import { hostHalfHeight, isVertical, portInfo } from "./geometry";
+import { dir3, hostHalfHeight, isVertical, portInfo } from "./geometry";
+import { riserWidthAxis } from "./fittings/geometry";
 import { ROUTING_TAP_FACES_FEATURE } from "../connections/connector-faces";
 import { peerReads } from "../elements/feature";
 import { serviceOf } from "./pipe/design";
@@ -242,8 +246,31 @@ function elbowToTee(model: ModelState, cmd: Extract<ConnectCommand, { type: "elb
   const branchRef = { elementId: other.link.elementId, port: other.link.port };
   const corner = elbow.position;
   const minStraight = model.settings.minStraightMm;
+  // A vertical flat-sided riser gets its width direction from the elbow we are about to remove; preserve it on the riser so routing, 3D/2D geometry, and persisted readback keep the exact rotated section.
+  const preserveWidthAxis =
+    !cmd.face &&
+    isVertical(through.direction) &&
+    (trunk.size.shape === "rect" || trunk.size.shape === "oval")
+      ? riserWidthAxis(model.elements, trunk)
+      : null;
   const chain = new Chain(model, exec);
   chain.run({ type: "delete_elements", ids: [elbow.id], policy: "disconnect" }, `Taking out the ${name}`);
+  if (preserveWidthAxis) {
+    const savedAxis = dir3(preserveWidthAxis);
+    chain.step((m) => {
+      const reader = new TrackedReader(m);
+      const cur = reader.find(trunk.id);
+      if (cur?.kind !== "run_segment") {
+        return { ok: false, error: { code: "element_not_found", message: "The trunk is gone", elementIds: [trunk.id] } };
+      }
+      const next: RunSegment = { ...cur, version: cur.version + 1, widthAxis: savedAxis };
+      const working = draftElements(m.elements);
+      working[trunk.id] = next;
+      return finish(reader, working, [trunk.id], [
+        { elementId: trunk.id, field: "widthAxis", value: savedAxis },
+      ], () => []);
+    }, `Preserving the ${runLabel(model.elements, trunk)}'s section orientation`);
+  }
   // The trunk runs on through the corner, past where the branch leaves, and stays open there.
   const stub = Math.max(minStraight, across(branchSize)) + across(trunk.size) / 2;
   // A pitched drain runs on at its own fall.
@@ -368,16 +395,22 @@ function routeIntoFlex(model: ModelState, cmd: Extract<ConnectCommand, { type: "
 // ------------------------------------------------------------------ auto connect
 
 /** Plan point lists (with one rise or drop) a route between two open ends could take, simplest first. */
-export function autoRoutePaths(a: { at: RunPoint; out: RunPoint }, b: { at: RunPoint; out: RunPoint }, clearMm: number): Array<Array<Vec2 & { elevationMm?: number }>> {
+export function autoRoutePaths(a: { at: RunPoint; out: RunPoint }, b: { at: RunPoint; out: RunPoint }, clearMm: number, workingAngleDeg = 0): Array<Array<Vec2 & { elevationMm?: number }>> {
   const p1 = { x: a.at.x + a.out.x * clearMm, y: a.at.y + a.out.y * clearMm };
   const q1 = { x: b.at.x + b.out.x * clearMm, y: b.at.y + b.out.y * clearMm };
   const same = (u: Vec2, v: Vec2) => Math.hypot(u.x - v.x, u.y - v.y) < 1;
+  const axes = workingAngleDeg === 0 ? { x: { x: 1, y: 0 }, y: { x: 0, y: 1 } } : workAxes({ angleDeg: workingAngleDeg, origin: { x: 0, y: 0 } });
+  const dx = q1.x - p1.x;
+  const dy = q1.y - p1.y;
+  const du = dx * axes.x.x + dy * axes.x.y;
+  const dv = dx * axes.y.x + dy * axes.y.y;
+  const step = (u: number, v: number): Vec2 => ({ x: p1.x + axes.x.x * u + axes.y.x * v, y: p1.y + axes.x.y * u + axes.y.y * v });
   const plans: Vec2[][] = [
     [p1, q1],
-    [p1, { x: q1.x, y: p1.y }, q1],
-    [p1, { x: p1.x, y: q1.y }, q1],
-    [p1, { x: (p1.x + q1.x) / 2, y: p1.y }, { x: (p1.x + q1.x) / 2, y: q1.y }, q1],
-    [p1, { x: p1.x, y: (p1.y + q1.y) / 2 }, { x: q1.x, y: (p1.y + q1.y) / 2 }, q1],
+    [p1, step(du, 0), q1],
+    [p1, step(0, dv), q1],
+    [p1, step(du / 2, 0), step(du / 2, dv), q1],
+    [p1, step(0, dv / 2), step(du, dv / 2), q1],
   ].map((plan) => plan.filter((p, i, all) => i === 0 || !same(p, all[i - 1] as Vec2)));
   const dz = Math.abs(b.at.z - a.at.z) > 1;
   const out: Array<Array<Vec2 & { elevationMm?: number }>> = [];
@@ -432,8 +465,9 @@ function autoConnect(model: ModelState, cmd: Extract<ConnectCommand, { type: "au
   const direct = exec(model, { ...base, points: [] });
   if (direct.ok) return { ...direct, summary: [`Connected the two ends: ${sizeLabel(size)} ${systemKindLabelOf(model.elements, base.system.id, base.system.kind).toLowerCase()}`] };
   let first: string | null = null;
+  const workDeg = workingAngleOf(model);
   for (const clearMm of [clear, clear * 2]) {
-    for (const points of autoRoutePaths({ at: at.a, out: ia.direction }, { at: at.b, out: ib.direction }, clearMm)) {
+    for (const points of autoRoutePaths({ at: at.a, out: ia.direction }, { at: at.b, out: ib.direction }, clearMm, workDeg)) {
       const r = exec(model, { ...base, points });
       if (r.ok) return { ...r, summary: [`Connected the two ends with a route of ${points.length + 1} legs`] };
       first ??= r.error.message;
@@ -487,6 +521,22 @@ function stretchToSide(model: ModelState, cmd: Extract<ConnectCommand, { type: "
   // At the trunk's height: straight on into it. Otherwise rise or drop on the way (to the trunk's height, which a tap needs).
   // A sloped trunk: the branch's own fall may bring it there with no drop, so that is tried first.
   const attempts: Array<Array<Vec2 & { elevationMm?: number }>> = Math.abs(info.position.z - trunkZ) <= 1 ? [[hit]] : sloped ? [[hit], ...rises] : rises;
+  // An end stopping just short of the trunk (a gap under the shortest straight piece): a piece that short isn't made,
+  // so the end is pulled back along itself and one piece of the shortest length runs on into the trunk. Same line, one edit.
+  const short = model.settings.minStraightMm - t;
+  if (short > 1e-3 && Math.abs(info.position.z - trunkZ) <= 1 && Math.abs(out.z) < 1e-6) {
+    const pieceLength = Math.hypot(piece.end.x - piece.start.x, piece.end.y - piece.start.y, piece.end.z - piece.start.z);
+    // A sub-tolerance drag is refused even when the remaining gap needs a legal straight.
+    const backoff = Math.max(short, model.settings.connectorToleranceMm);
+    if (pieceLength - backoff >= model.settings.minStraightMm - 1e-3) {
+      const chain = new Chain(model, exec);
+      const back = chain.attempt({ type: "drag_run", elementId: piece.id, grip: cmd.from.port === "start" ? "start" : "end", delta: { x: r3(-out.x * backoff), y: r3(-out.y * backoff), z: 0 } });
+      if (back.ok) {
+        const on = chain.attempt({ ...base, points: [hit] });
+        if (on.ok) return chain.result(`Continued into the ${runLabel(model.elements, trunk)} with a tap (the end was ${lengthText(t, unitSystemOf(model))} short of it)`);
+      }
+    }
+  }
   let first: string | null = null;
   for (const points of attempts) {
     const r = exec(model, { ...base, points });

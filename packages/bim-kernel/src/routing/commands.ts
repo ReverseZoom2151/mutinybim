@@ -7,6 +7,7 @@ import { DISCIPLINES_REGISTRY_FEATURE } from "../disciplines/types";
 import { GLOBAL_PARTITION, PARTITION_DISCIPLINES_FEATURE, storedDiscipline } from "../partition";
 import { peerReads } from "../elements/feature";
 import { ROUTING_TAP_FACES_FEATURE, ROUTING_TAP_OFFSET_FEATURE } from "../connections/connector-faces";
+import { PUMPED_SEGMENT_KEY } from "../connections/regimes/from-model";
 import { activeServiceRegistry, serviceById } from "../services/registry";
 import { draftElements, elementsOfKind } from "../store";
 import { asElementId, type BimElement, type ElementId, type Level, type ModelState, type Partition, type Vec2 } from "../types";
@@ -28,15 +29,15 @@ import {
   sub3,
   withLink,
 } from "./geometry";
-import { elbowTakeoffMm, portWidthAxis, straightPiece, takeoffDepth } from "./fittings/geometry";
-import { resolveFitting } from "./fittings/library";
+import { elbowTakeoffMm, portWidthAxis, segmentWidthAxis, straightPiece, takeoffDepth } from "./fittings/geometry";
+import { domainHasFamilies, fittingFamilies, resolveFitting, slotFor, systemDefault } from "./fittings/library";
 import { hasSides, onItsSide, planDuctFrames } from "./orientation";
 import { RunPropagator, linkAt } from "./propagate";
-import { branchFitMessage, branchFitsTrunk, systemRules, connectorDomainOf, domainWord, fittingLabel, profileSizeIssue, sameSize, sizeFitsDomain, sizeLabel, transitionReason } from "./rules";
+import { branchFitMessage, branchFitsTrunk, riserBranchFitTarget, systemRules, connectorDomainOf, domainWord, fittingLabel, profileSizeIssue, sameSize, sizeFitsDomain, sizeLabel, transitionReason } from "./rules";
 import { PIPE_TURN_TOLERANCE_DEG, partLabelOf, runLabel } from "./validate";
 import { pitchNodes } from "./pipe/commands";
 import { inPerFtLabel, isGravity, MAX_PITCH_IN_PER_FT, minSlopeFor } from "./pipe/design";
-import { branchOrientation, isPitchedOrLevel, turnOrientation } from "./pipe/gravity";
+import { branchOrientation, isPitchedOrLevel, isPumpedEndpoint, isPumpedSegment, turnOrientation } from "./pipe/gravity";
 import { FITTING_SLOTS, ROUTING_PROFILE_FEATURE, RUN_DOMAINS, runSizeSchema, type MepSystem, type PortRef, type RunFitting, type RunPoint, type RunPort, type RunSegment, type RunSize } from "./types";
 import { runInsulationSchema, insulationIssue, type RunInsulation } from "./run-insulation";
 import { withRouteHeight } from "./route-height";
@@ -44,8 +45,9 @@ import { systemKindLabel } from "./system-label";
 import { refitTouched } from "./fitting-follow";
 import { joinParts, joinPartsCommandSchema } from "./join-parts";
 import { chooseFitting } from "./follow-core";
-import { branchLabelOnFace } from "../registry/fitting-family-point";
-import { ductLegPlanIssue, elbowTurnFor } from "./route-angles";
+import { branchLabelOnFace, packFittingFamilyRow, type FittingFamilyRow } from "../registry/fitting-family-point";
+import { anyAngleTurnLimit, ductLegPlanIssue, elbowTurnFor } from "./route-angles";
+import { workingAngleOf } from "../work-frame";
 import { isSlopeAt, pipeTurnAngles, runSlopeAngles, turnAnglesWords } from "./pipe/turn-angles";
 import { floorForPiece, floorsBetween, frameShiftMm, heightFrameOf, leavesStorey, levelsByHeight, partitionOnFloor, portInfoIn } from "./levels-across";
 
@@ -59,7 +61,7 @@ const portRefSchema = z.object({ elementId: idSchema, port: z.string().min(1).ma
 export const routeEndpointSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("part"), partId: idSchema, connectorId: z.string().min(1).max(40) }),
   z.object({ kind: z.literal("run_end"), elementId: idSchema, port: z.string().min(1).max(40) }),
-  /** The route's first (or last) point is on this trunk's centreline; a tap, tee or wye is placed there. `face` top / bottom: it leaves a level trunk straight up or down. */
+  /** A side branch on a level trunk needs the route's first (or last) point on the trunk in plan. `face` top or bottom leaves a level trunk straight up or down. */
   z.object({
     kind: z.literal("run_branch"),
     segmentId: idSchema,
@@ -103,6 +105,8 @@ export const routingCommandSchemas = [
     slopeInPerFt: z.number().finite().min(0).max(MAX_PITCH_IN_PER_FT).optional(),
     /** Gravity drains: which way the water runs. Absent: into the trunk for a branch, else from the first point to the last. */
     flow: z.enum(["with_points", "against_points"]).optional(),
+    /** Lifted / pressurized run on a gravity system: skips gravity pitching and stamps `flow.pumped: true` on generated segments. Absent: auto-detected when starting from a pumped discharge or continuing a lifted run. */
+    pumped: z.boolean().optional(),
     /** Duct: wrap or liner on every piece routed; null for bare duct. Absent: the system's default (a new system's choice becomes its default). */
     insulation: runInsulationSchema.nullable().optional(),
   }),
@@ -256,17 +260,23 @@ class RouteBuilder {
         if (!onTrunk || (!ep.face && !next)) refuse("invalid_value", "A branch needs a point on the trunk and at least one point beyond it");
         const axis = segmentAxis(host);
         const planAxis = Math.hypot(axis.x, axis.y);
-        // Branches also leave stacks and risers (level, in any plan direction) and sloped drains. A riser with flat sides would need its faces' turn, which this doesn't work out yet.
+        // Branches leave level runs, sloped drains, and vertical stacks/risers (round or flat-sided, square to a flat face).
         if (planAxis < 1e-6) {
-          if (hasSides(host.size)) refuse("unsupported_geometry", `A branch leaves a ${sizeLabel(host.size)} riser only from a level stretch for now; tap ${name} where it runs level, or make the riser round`, [host.id]);
           if (Math.hypot(onTrunk.x - host.start.x, onTrunk.y - host.start.y) > this.tol) refuse("unsupported_geometry", `A branch off ${name} starts on its centreline (${Math.round(host.start.x)}, ${Math.round(host.start.y)})`, [host.id]);
           if (!next) refuse("invalid_value", `A branch off ${name} needs a point beyond the riser`, [host.id]);
           const out = { x: next.x - onTrunk.x, y: next.y - onTrunk.y };
           const outLen = Math.hypot(out.x, out.y);
           if (outLen < this.tol) refuse("unsupported_geometry", `The branch has to leave ${name} level, towards its next point`, [host.id]);
           const dir = { x: Math.round((out.x / outLen) * 1e6) / 1e6, y: Math.round((out.y / outLen) * 1e6) / 1e6 };
+          const wAxis = hasSides(host.size) ? segmentWidthAxis(this.working, host) : undefined;
+          if (wAxis) {
+            const align = Math.abs(dir.x * wAxis.x + dir.y * wAxis.y);
+            if (align > 1e-3 && align < 0.999) {
+              refuse("unsupported_geometry", `A branch off the ${sizeLabel(host.size)} riser must leave square to one of its flat faces`, [host.id]);
+            }
+          }
           const s = Math.round((this.cmd.elevationMm - host.start.z) * Math.sign(axis.z) * 1000) / 1000;
-          const at = hostedPoints(host, s, 1, dir);
+          const at = hostedPoints(host, s, 1, dir, undefined, 0, wAxis);
           return { kind: "run_branch", ref: null, position: at.branch, outward: at.outward, size: null, label: name, branch: { host, s, side: 1, dir }, ...(host.partition ? { zone: host.partition.zone } : {}) };
         }
         const pitched = host.domain === "pipe" && isPitchedOrLevel(host);
@@ -298,6 +308,10 @@ class RouteBuilder {
         }
         if (!next) refuse("invalid_value", "A branch needs a point on the trunk and at least one point beyond it");
         const left = { x: -axis.y, y: axis.x };
+        if (Math.abs(host.end.z - host.start.z) <= this.tol) {
+          const across = ((onTrunk.x - host.start.x) * left.x + (onTrunk.y - host.start.y) * left.y) / planAxis;
+          if (Math.abs(across) > hostHalfWidth(host.size) + this.tol) refuse("unsupported_geometry", `Move the branch point onto ${name} in plan`, [host.id]);
+        }
         const along = (next.x - onTrunk.x) * left.x + (next.y - onTrunk.y) * left.y;
         if (Math.abs(along) < this.tol) refuse("unsupported_geometry", `The branch has to leave ${name} from its side`, [host.id]);
         const side: 1 | -1 = along > 0 ? 1 : -1;
@@ -318,9 +332,12 @@ function heightAt(cmd: RouteRun, which: "start" | "end"): number {
  * How far a run has to sit below (or above) a down- (up-) facing connector to
  * turn level: the system's 90° elbow plus the shortest straight piece.
  */
+/** The fitting type a run turns with. */
+const ELBOW: RunFitting["fittingType"] = "elbow";
+
 function turnDepthMm(system: MepSystem, size: RunSize, domain: RouteRun["domain"], minStraightMm: number): number {
-  const choice = chooseFitting(system, "elbow", domain, [size], 90, undefined);
-  const rf = resolveFitting(null, { fittingType: "elbow", ports: [], domain, angleDeg: 90, ...choice.fields });
+  const choice = chooseFitting(system, ELBOW, domain, [size], 90, undefined);
+  const rf = resolveFitting(null, { fittingType: ELBOW, ports: [], domain, angleDeg: 90, ...choice.fields });
   return (rf ? elbowTakeoffMm(rf, sizeWidthOf(size), 90) : sizeWidthOf(size)) + minStraightMm;
 }
 
@@ -366,8 +383,19 @@ function routeNodes(b: RouteBuilder, start: Anchor | null, end: Anchor | null, t
   }
 
   const enter = (a: Anchor, elev: number): RunPoint[] => {
-    if (a.kind === "run_branch") return [a.position];
     const P = a.position;
+    if (a.kind === "run_branch") {
+      if (isVertical(a.outward)) {
+        if (Math.abs(P.z - elev) <= tol) return [P];
+        if (Math.sign(elev - P.z) !== Math.sign(a.outward.z)) {
+          const down = a.outward.z < 0;
+          const depth = turnDepth(a);
+          refuse("unsupported_geometry", `${a.label} leaves from its ${down ? "bottom" : "top"} face ${down ? "downward" : "upward"}, so the run has to be ${down ? "below" : "above"} it (it is at ${len(P.z)}) by about ${atLeast(depth)} or more for a 90° elbow plus the shortest straight piece: at ${down ? atMost(P.z - depth) : atLeast(P.z + depth)} or ${down ? "lower" : "higher"}`);
+        }
+        return [P, round3(p3(P.x, P.y, elev))];
+      }
+      return [P];
+    }
     if (isVertical(a.outward)) {
       if (Math.abs(P.z - elev) <= tol || Math.sign(elev - P.z) !== Math.sign(a.outward.z)) {
         const down = a.outward.z < 0;
@@ -380,9 +408,17 @@ function routeNodes(b: RouteBuilder, start: Anchor | null, end: Anchor | null, t
     return [P];
   };
 
+  let cur = elev;
   if (start) {
     nodes.push(...enter(start, elev));
-    if (start.kind === "run_branch") plan = plan.slice(1);
+    if (start.kind === "run_branch") {
+      const dropPt = plan[0];
+      plan = plan.slice(1);
+      if (isVertical(start.outward) && dropPt?.elevationMm !== undefined && samePlan(dropPt, start.position) && Math.abs(dropPt.elevationMm - cur) > tol) {
+        nodes.push(round3(p3(start.position.x, start.position.y, dropPt.elevationMm)));
+        cur = dropPt.elevationMm;
+      }
+    }
     const first = nodes[nodes.length - 1];
     if (first && plan[0] && plan[0].elevationMm === undefined && samePlan(plan[0], first)) plan = plan.slice(1);
   }
@@ -401,7 +437,6 @@ function routeNodes(b: RouteBuilder, start: Anchor | null, end: Anchor | null, t
     refuse("unsupported_geometry", `This run's elbows don't turn ${turnAnglesWords([slopeDeg])}, so it can't rise or drop on a ${turnAnglesWords([slopeDeg])} slope; it slopes at ${turnAnglesWords(slopeAngles)}, or rises straight up`);
   }
   const perPlan = 1 / Math.tan((slopeDeg * Math.PI) / 180);
-  let cur = elev;
   plan.forEach((p, i) => {
     nodes.push(p3(p.x, p.y, cur));
     const to = p.elevationMm;
@@ -443,7 +478,7 @@ interface LegIssue {
   readonly message: string;
 }
 
-function legIssue(i: number, v: RunPoint, minStraight: number, pipe = false, pipeAngles?: readonly number[], riseSlopes?: readonly number[], units: UnitSystem = DEFAULT_UNIT_SYSTEM): LegIssue | null {
+function legIssue(i: number, v: RunPoint, minStraight: number, pipe = false, pipeAngles?: readonly number[], riseSlopes?: readonly number[], units: UnitSystem = DEFAULT_UNIT_SYSTEM, workFrameDeg = 0): LegIssue | null {
   const geometry = (message: string): LegIssue => ({ code: "unsupported_geometry", message });
   // Pipe may be pitched off level up to MAX_PITCH_IN_PER_FT (a sloped drain).
   const flat = Math.abs(v.z) < 0.01 || (pipe && Math.abs(v.z) <= (Math.hypot(v.x, v.y) * MAX_PITCH_IN_PER_FT) / 12 + 0.01);
@@ -455,7 +490,7 @@ function legIssue(i: number, v: RunPoint, minStraight: number, pipe = false, pip
     return geometry(`Leg ${i + 1} climbs at an angle; legs run level, straight up and down, or ${at}`);
   }
   if (!plumb) {
-    const planWhy = ductLegPlanIssue(i, v, pipe, pipeAngles);
+    const planWhy = ductLegPlanIssue(i, v, pipe, pipeAngles, workFrameDeg, units, minStraight);
     if (planWhy) return geometry(planWhy);
   }
   const length = len3(v);
@@ -463,14 +498,17 @@ function legIssue(i: number, v: RunPoint, minStraight: number, pipe = false, pip
   return null;
 }
 
-/** Whether `route_run` routes in this domain (one of the run domains is drawn but not routed yet). */
-export function isRoutedDomain(domain: RunSegment["domain"]): boolean {
-  return domain !== "conduit";
+/**
+ * Whether the "+" grip offers runs for a part connector of this domain. Every
+ * run domain routes; a domain whose parts are joined by links rather than by
+ * a drawn run (the one `connectorDomainOf` shares with profiles) is left out.
+ */
+export function gripRoutesDomain(domain: RunSegment["domain"]): boolean {
+  return connectorDomainOf(domain) !== connectorDomainOf("profile");
 }
 
 function routeRun(model: ModelState, given: Extract<RoutingCommand, { type: "route_run" }>): ExecuteResult {
   const cmd = withRouteHeight(model, given);
-  if (!isRoutedDomain(cmd.domain)) refuse("unsupported_geometry", "Conduit routing isn't available yet; duct and pipe are");
   if (!sizeFitsDomain(cmd.size, cmd.domain)) refuse("invalid_value", `${sizeLabel(cmd.size)} isn't a ${domainWord(cmd.domain)} size`);
   const profile = cmd.domain === "profile";
   if (profile) {
@@ -487,6 +525,12 @@ function routeRun(model: ModelState, given: Extract<RoutingCommand, { type: "rou
   const level = requireKind(b.reader.get(asElementId(cmd.levelId)), "level");
   const system = b.system();
   const rules = systemRules(system.systemKind);
+  const turnRow = turnFamilyRow(cmd.fittings ? { ...system, fittingDefaults: { ...(system.fittingDefaults ?? {}), ...cmd.fittings } } : system, cmd.size);
+  const sizeWhy = turnRow?.sizeIssue?.(cmd.size) ?? null;
+  if (sizeWhy) refuse("invalid_value", sizeWhy);
+  if ((cmd.from?.kind === "run_branch" || cmd.to?.kind === "run_branch") && domainHasFamilies(cmd.domain) && !fittingFamilies().some((f) => f.domain === cmd.domain && f.fittingTypes.includes(rules.branch))) {
+    refuse("unsupported_geometry", `${domainWord(cmd.domain)[0]?.toUpperCase()}${domainWord(cmd.domain).slice(1)} doesn't branch: no ${domainWord(cmd.domain)} fitting here makes a ${fittingLabel(rules.branch, rules, cmd.size).toLowerCase()}. End the run at a box and route on from it`);
+  }
   const insulation = cmd.domain === "duct" || cmd.domain === "pipe" ? routeInsulation(system, cmd.insulation) : undefined;
   // A branch end takes its direction from the next point, or from the other end when there is none.
   const branchFirst = cmd.from?.kind === "run_branch" && cmd.to !== undefined && cmd.to.kind !== "run_branch";
@@ -504,6 +548,7 @@ function routeRun(model: ModelState, given: Extract<RoutingCommand, { type: "rou
   const fitSystem: MepSystem = cmd.fittings ? { ...system, fittingDefaults: { ...(system.fittingDefaults ?? {}), ...cmd.fittings } } : system;
   const turnDepth = (a: Anchor) => turnDepthMm(fitSystem, a.size ?? cmd.size, cmd.domain, model.settings.minStraightMm);
   const pipeAngles = cmd.domain === "pipe" ? pipeTurnAngles(system.systemKind, cmd.size.shape === "pipe" ? cmd.size : undefined) : undefined;
+  const maxTurn = anyAngleTurnLimit(cmd.domain) ?? undefined;
   // Rises slope at the angles the run's elbow families are made for (`runSlopeAngles`).
   const riseSlopes = runSlopeAngles(cmd.domain, system.systemKind, cmd.size);
   let nodes = routeNodes(b, start, end, turnDepth, riseSlopes);
@@ -513,14 +558,19 @@ function routeRun(model: ModelState, given: Extract<RoutingCommand, { type: "rou
   }
   const minStraight = model.settings.minStraightMm;
   const pipe = cmd.domain === "pipe";
-  const gravity = pipe && isGravity(system.systemKind);
+  const autoPumped =
+    isGravity(system.systemKind) &&
+    ((cmd.from !== undefined && isPumpedEndpoint(b.working, cmd.from)) ||
+      (cmd.to !== undefined && cmd.to.kind === "part" && isPumpedEndpoint(b.working, cmd.to)));
+  const pumped = pipe ? (cmd.pumped ?? autoPumped) : false;
+  const gravity = pipe && isGravity(system.systemKind) && !pumped;
 
   // Gravity drains: level legs fall towards the downstream end. A fixed connection keeps its height; a branch on a stack finds its own.
   if (gravity && cmd.size.shape === "pipe") {
     const inches = Math.round((cmd.size.nominalMm / 25.4) * 1000) / 1000;
     const need = minSlopeFor(inches, system.design?.pipe);
     const slope = cmd.slopeInPerFt ?? need;
-    if (slope + 1e-9 < need) refuse("invalid_value", `${inPerFtLabel(slope)} is flatter than the ${inPerFtLabel(need)} ${system.name} needs for ${inches}" pipe; change the system's slope rule to go flatter`);
+    if (slope + 1e-9 < need) refuse("invalid_value", `${inPerFtLabel(slope, unitSystemOf(model))} is flatter than the ${inPerFtLabel(need, unitSystemOf(model), true)} ${system.name} needs for ${inches}" pipe; change the system's slope rule to go flatter`);
     const flowWithPoints = cmd.flow ? cmd.flow === "with_points" : start?.kind !== "run_branch";
     const kindOf = (a: Anchor | null): "rigid" | "slide" | "free" => (!a ? "free" : a.branch?.dir ? "slide" : "rigid");
     const down = flowWithPoints ? end : start;
@@ -551,13 +601,14 @@ function routeRun(model: ModelState, given: Extract<RoutingCommand, { type: "rou
     if (a && m && angleBetween(sub3(m, a), sub3(n, m)) < 0.5) pts[pts.length - 1] = n;
     else pts.push(n);
   }
+  const workDeg = workingAngleOf(model);
   const legs: RunPoint[] = [];
   for (let i = 0; i + 1 < pts.length; i++) {
     const from = pts[i];
     const to = pts[i + 1];
     if (!from || !to) continue;
     const v = sub3(to, from);
-    const issue = legIssue(i, v, minStraight, pipe, pipeAngles, riseSlopes, unitSystemOf(model));
+    const issue = legIssue(i, v, minStraight, pipe, pipeAngles, riseSlopes, unitSystemOf(model), workDeg);
     if (issue) {
       // A leg turning out of an up- or down-facing connector: say how deep the turn needs, not just this leg.
       const at = i === 0 ? start : i + 2 === pts.length ? end : null;
@@ -574,7 +625,7 @@ function routeRun(model: ModelState, given: Extract<RoutingCommand, { type: "rou
     const c = legs[i + 1];
     if (!a || !c) continue;
     const turn = Math.round(angleBetween(a, c) * 100) / 100;
-    const elbow = elbowTurnFor(pipe, turn, turnTol, i + 2, pipeAngles);
+    const elbow = elbowTurnFor(pipe, turn, turnTol, i + 2, pipeAngles, maxTurn);
     if (typeof elbow === "string") refuse("unsupported_geometry", elbow);
     turns.push(elbow);
   }
@@ -589,7 +640,7 @@ function routeRun(model: ModelState, given: Extract<RoutingCommand, { type: "rou
     if (hasSides(cmd.size) && (Math.abs(start.outward.z) > 1e-6 || Math.abs(firstLeg.z) > 1e-6)) {
       refuse("unsupported_geometry", `A ${sizeLabel(cmd.size)} run turns up or down from ${start.label} only after a straight piece; turn it sideways here, or route straight out and rise`, [turnOn.elementId]);
     }
-    const elbow = elbowTurnFor(pipe, Math.round(angleBetween(start.outward, firstLeg) * 100) / 100, turnTol, 1, pipeAngles);
+    const elbow = elbowTurnFor(pipe, Math.round(angleBetween(start.outward, firstLeg) * 100) / 100, turnTol, 1, pipeAngles, maxTurn);
     if (typeof elbow === "string") refuse("unsupported_geometry", elbow, [turnOn.elementId]);
     turnAtStartDeg = elbow;
   }
@@ -608,12 +659,14 @@ function routeRun(model: ModelState, given: Extract<RoutingCommand, { type: "rou
     const branch = start?.branch ?? end?.branch;
     const host = branch?.host;
     if (host && branch) {
-      const wide = host.size;
-      const fits = (size: RunSize) => branchFitsTrunk(size, wide, branch.face, rules.branchMayEqualTrunk).ok;
+      const riserTarget = branch.dir ? riserBranchFitTarget(host.size, branch.dir, segmentWidthAxis(b.working, host)) : null;
+      const wide = riserTarget?.trunk ?? host.size;
+      const fitFace = riserTarget?.face ?? branch.face;
+      const fits = (size: RunSize) => branchFitsTrunk(size, wide, fitFace, rules.branchMayEqualTrunk, branch.t).ok;
       if (!fits(cmd.size)) {
-        const narrowed = cmd.domain === "duct" ? narrowedBranch(cmd.size, wide, branch.face, rules.branchMayEqualTrunk) : null;
+        const narrowed = cmd.domain === "duct" ? narrowedBranch(cmd.size, wide, fitFace, rules.branchMayEqualTrunk) : null;
         if (!narrowed || !fits(narrowed)) {
-          const reason = branchFitMessage(cmd.size, wide, branch.face, rules.branchMayEqualTrunk, "the");
+          const reason = branchFitMessage(cmd.size, wide, fitFace, rules.branchMayEqualTrunk, "the", branch.t);
           refuse("profile_incompatible", `${reason ? reason[0]!.toUpperCase() + reason.slice(1) : `A ${sizeLabel(cmd.size)} branch won't fit the ${sizeLabel(wide)} trunk`}; make the branch smaller`, [host.id]);
         }
         tapSize = narrowed;
@@ -637,8 +690,8 @@ function routeRun(model: ModelState, given: Extract<RoutingCommand, { type: "rou
     }
     for (const turn of frames.onSide) {
       const angle = turns[turn] ?? 90;
-      const choice = chooseFitting(fitSystem, "elbow", cmd.domain, [cmd.size, onItsSide(cmd.size)], angle, undefined);
-      const rf = resolveFitting(null, { fittingType: "elbow", ports: [], domain: cmd.domain, angleDeg: angle, ...choice.fields });
+      const choice = chooseFitting(fitSystem, ELBOW, cmd.domain, [cmd.size, onItsSide(cmd.size)], angle, undefined);
+      const rf = resolveFitting(null, { fittingType: ELBOW, ports: [], domain: cmd.domain, angleDeg: angle, ...choice.fields });
       onSideAfter.set(turn, rf ? elbowTakeoffMm(rf, sizeWidthOf(cmd.size), angle) : 0);
     }
   }
@@ -683,7 +736,7 @@ function routeRun(model: ModelState, given: Extract<RoutingCommand, { type: "rou
     if (b.reader.find(id)) refuse("already_exists", `${id} already exists; choose a new id prefix`, [id]);
     const tooThick = insulation ? insulationIssue(size, insulation) : null;
     if (tooThick) refuse("invalid_value", tooThick);
-    segments.push({ ...base, id, kind: "run_segment", start: round3(from), end: round3(to), size, links: {}, branches: [], flow: 0 });
+    segments.push({ ...base, id, kind: "run_segment", start: round3(from), end: round3(to), size, links: {}, branches: [], flow: 0, ...(pumped ? { values: { [PUMPED_SEGMENT_KEY]: true } } : {}) });
     legOf.push(leg);
   };
   const lastLegIndex = pts.length - 2;
@@ -729,9 +782,10 @@ function routeRun(model: ModelState, given: Extract<RoutingCommand, { type: "rou
     const id = nextFittingId();
     if (b.reader.find(id)) refuse("already_exists", `${id} already exists; choose a new id prefix`, [id]);
     const host = f.host ? b.working[f.host.segmentId] : undefined;
-    // Drainage picks its turns and branches by which way the flow changes direction.
+    // Gravity lines pick turns and branches by flow direction change; lifted runs still pick a gravity branch when joining a gravity trunk.
     const [pa, pb] = f.ports;
-    const orientation = !gravity || !pa ? undefined : host?.kind === "run_segment" ? branchOrientation(segmentAxis(host), pa.direction) : pb ? turnOrientation(pa.direction, pb.direction) : undefined;
+    const hostGravity = host?.kind === "run_segment" && pipe && isGravity(system.systemKind) && !isPumpedSegment(host);
+    const orientation = !pa ? undefined : hostGravity ? branchOrientation(segmentAxis(host), pa.direction) : gravity && pb ? turnOrientation(pa.direction, pb.direction) : undefined;
     const choice = chooseFitting(fitSystem, f.fittingType, cmd.domain, f.ports.map((p) => p.size), f.angleDeg, host?.kind === "run_segment" ? host.size : undefined, orientation);
     const label = choice.branchLabel ? branchLabelOnFace(choice.fields.family, choice.branchLabel, f.host?.face) : null;
     const made: RunFitting = { ...base, id, kind: "run_fitting", ...f, ...choice.fields, ...(label ? { label } : {}) };
@@ -795,10 +849,11 @@ function routeRun(model: ModelState, given: Extract<RoutingCommand, { type: "rou
     }
     if (a.branch) {
       const type = rules.branch;
+      const wAxis = a.branch.dir && hasSides(a.branch.host.size) ? segmentWidthAxis(b.working, a.branch.host) : undefined;
       const f = fitting({
         fittingType: type,
         label: fittingLabel(type, rules, cmd.size),
-        position: hostedPoints(a.branch.host, a.branch.s, a.branch.side, a.branch.dir, a.branch.face, a.branch.t).onAxis,
+        position: hostedPoints(a.branch.host, a.branch.s, a.branch.side, a.branch.dir, a.branch.face, a.branch.t, wAxis).onAxis,
         ports: [port("branch", a.position, a.outward, seg.size, { elementId: seg.id, port: which })],
         host: { segmentId: a.branch.host.id, s: a.branch.s, side: a.branch.side, ...(a.branch.dir ? { dir: a.branch.dir } : {}), ...(a.branch.face ? { face: a.branch.face } : {}), ...(a.branch.t ? { t: a.branch.t } : {}) },
       });
@@ -840,6 +895,8 @@ function routeRun(model: ModelState, given: Extract<RoutingCommand, { type: "rou
       fittings[k] = { ...f, partition: partitionOnFloor(partition, floorOf(f.position.z)) };
     });
   }
+  const turnLimit = runTurnLimitIssue(fittings);
+  if (turnLimit) refuse("unsupported_geometry", turnLimit);
   for (const s of segments) b.put(s);
   for (const f of fittings) b.put(f);
   for (const el of edits.values()) b.put(el);
@@ -857,11 +914,30 @@ function routeRun(model: ModelState, given: Extract<RoutingCommand, { type: "rou
   return finish(b.reader, b.working, b.touched, authored, NO_INTENTS);
 }
 
+/** The family row a system's turns of this size are made with (its elbow slot's family), or null when no add-on here makes it. */
+function turnFamilyRow(system: MepSystem, size: RunSize): FittingFamilyRow | null {
+  if (size.shape === "pipe") return null;
+  return packFittingFamilyRow(systemDefault(system, slotFor(ELBOW, [size]), size).family);
+}
+
+/** Why the run's turns add up to more than a family placed in it allows (its `runTurnLimit`), or null. */
+function runTurnLimitIssue(fittings: readonly RunFitting[]): string | null {
+  let total = 0;
+  let limit: { readonly maxDeg: number; readonly reason: string } | null = null;
+  for (const f of fittings) {
+    if (f.fittingType !== ELBOW) continue;
+    total += f.angleDeg ?? 90;
+    const own = f.family ? packFittingFamilyRow(f.family)?.runTurnLimit : undefined;
+    if (own && (!limit || own.maxDeg < limit.maxDeg)) limit = own;
+  }
+  if (!limit || total <= limit.maxDeg + 0.5) return null;
+  return `This run turns ${Math.round(total * 10) / 10}° in all, more than ${limit.maxDeg}°: ${limit.reason}`;
+}
+
 const FITTING_WORD: Readonly<Record<RunFitting["fittingType"], string>> = { elbow: "elbow", transition: "transition", tap: "tap", tee: "tee", wye: "wye", cap: "cap", offset: "offset", accessory: "accessory" };
 
 /** "Leg 3 is 0'-6 1/8" long, but the elbow and transition there need 1'-3 1/4". Move the point or pick a shorter fitting." — or null when it fits. */
 function legTooShort(elements: Readonly<Record<string, BimElement>>, seg: RunSegment, i: number, units: UnitSystem): string | null {
-  if (seg.domain === "conduit") return null;
   const piece = straightPiece(elements, seg);
   if (piece.lengthMm >= -0.5) return null;
   const words: string[] = [];
@@ -876,7 +952,6 @@ function legTooShort(elements: Readonly<Record<string, BimElement>>, seg: RunSeg
 
 /** Null when a segment's straight piece is long enough for the fittings at its ends; else the reason, starting with a verb. */
 export function roomForFittings(elements: Readonly<Record<string, BimElement>>, seg: RunSegment, units: UnitSystem = DEFAULT_UNIT_SYSTEM): string | null {
-  if (seg.domain === "conduit") return null;
   const piece = straightPiece(elements, seg);
   if (piece.lengthMm >= -0.5) return null;
   const need = piece.cutStart + piece.cutEnd;

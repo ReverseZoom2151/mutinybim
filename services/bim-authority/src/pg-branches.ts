@@ -3,9 +3,9 @@ import {
   branchModelId,
   forkState,
   readBranchState,
-  readModelSettings,
   type BranchRef,
   type Changeset,
+  type ModelSettings,
   type ModelState,
   type SavedVersion,
 } from "@permitzip/bim-kernel";
@@ -99,10 +99,11 @@ export class PgBranchRegistry implements BranchRegistry {
     return rows.map(toRef);
   }
 
-  async create(input: { readonly baseModelId: string; readonly name: string; readonly baseRevision: number; readonly createdBy: string }): Promise<BranchRef> {
+  async create(input: { readonly baseModelId: string; readonly name: string; readonly baseRevision: number; readonly createdBy: string; readonly settings?: ModelSettings }): Promise<BranchRef> {
     const id = branchModelId(input.baseModelId, newBranchId());
+    const forkSettings = input.settings !== undefined ? this.sql.json(JSON.parse(JSON.stringify(input.settings))) : null;
     try {
-      // One statement: the branch row (same project and settings as its base, at the base revision) and its pin.
+      // One statement: the branch row (same project and fork-revision settings as its base, at the base revision) and its pin.
       const [row] = await this.sql<BranchRow[]>`
         with base as (
           select m.id, m.project_id, m.host_project_id, m.settings from bim.models m
@@ -110,7 +111,7 @@ export class PgBranchRegistry implements BranchRegistry {
         ), made as (
           insert into bim.models (id, project_id, host_project_id, revision, lease_generation, settings,
                                   base_model_id, base_revision, branch_name, branch_state, branch_created_by, branch_created_at)
-          select ${id}, b.project_id, b.host_project_id, ${input.baseRevision}, 0, b.settings,
+          select ${id}, b.project_id, b.host_project_id, ${input.baseRevision}, 0, coalesce(${forkSettings}, b.settings),
                  b.id, ${input.baseRevision}, ${input.name}, 'open', ${input.createdBy}, now()
           from base b
           returning ${branchColumns(this.sql)}
@@ -195,6 +196,13 @@ export class PgBranchRegistry implements BranchRegistry {
 export interface BaseSource {
   head(): Promise<ModelState>;
   changesSince(revision: number): Promise<readonly Changeset[]>;
+  /**
+   * Optional atomic snapshot of the base head together with every changeset
+   * strictly after `revision`. When reading from Postgres, reuses the caller's
+   * read-only repeatable-read transaction `tx` so head and changesets never
+   * straddle a commit or consume a second pool connection.
+   */
+  snapshotSince?(revision: number, tx?: Sql | Tx): Promise<{ readonly head: ModelState; readonly changes: readonly Changeset[] }>;
 }
 
 /**
@@ -208,9 +216,23 @@ export async function loadBranchHead(tx: Sql | Tx, branchId: string, baseRevisio
   const [row] = await tx<{ revision: string; settings: unknown; epoch: string }[]>`
     select revision::text, settings, created_at::text as epoch from bim.models where id = ${branchId}`;
   if (!row) throw new Error(`Branch ${branchId} not found`);
-  const baseHead = await base.head();
-  const at = forkState(baseHead, baseRevision, baseRevision < baseHead.revision ? await base.changesSince(baseRevision) : []);
-  const fork: ModelState = { ...asBranchState(at, branchId), settings: readModelSettings(row.settings) };
+  let baseHead: ModelState;
+  let afterBase: readonly Changeset[];
+  if (base.snapshotSince) {
+    const snap = await base.snapshotSince(baseRevision, tx);
+    baseHead = snap.head;
+    afterBase = snap.changes;
+  } else {
+    baseHead = await base.head();
+    afterBase = baseRevision < baseHead.revision ? await base.changesSince(baseRevision) : [];
+    // Guard against a concurrent in-flight flush on the base between head() and changesSince().
+    if (baseRevision < baseHead.revision && afterBase.length < baseHead.revision - baseRevision) {
+      baseHead = await base.head();
+      afterBase = baseRevision < baseHead.revision ? await base.changesSince(baseRevision) : [];
+    }
+  }
+  const at = forkState(baseHead, baseRevision, afterBase);
+  const fork: ModelState = asBranchState(at, branchId);
   const checkpoint = await new PgLineageCheckpointStore(tx).latest(branchId, Number(row.revision));
   const usable = checkpoint && checkpoint.forkRevision === baseRevision ? checkpoint : null;
   if (checkpoint && !usable) console.error("[bim-authority] a copy checkpoint was made for another fork; replaying from the fork", { branchId, checkpointFork: checkpoint.forkRevision, baseRevision });

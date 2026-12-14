@@ -1,4 +1,6 @@
 import { fromSI } from "@permitzip/bim-units";
+import { lengthText } from "../display-units";
+import { lineJoinsOf, type LineJoins } from "../joins/solve";
 import { activeClassRegistry } from "../registry";
 import type { ObjectClass, Registry } from "../registry/types";
 import { fieldProviderRegistry } from "../fields/providers";
@@ -6,16 +8,17 @@ import { withPackParameters } from "../fields/pack-parameters";
 import { activePackSet, withModelStatePacks } from "../packs/scope";
 import { elementsOfKind } from "../store";
 import { elementClass } from "../categories/element";
-import type { BimElement, ElementId, Level, ModelState, ParamValue } from "../types";
+import type { BimElement, ElementId, Level, ModelState, ParamValue, Vec2 } from "../types";
 import { IFC_IMPORT_RULE_POINT, type ImportGroupContext, type ImportRuleContext, type ImportRuleDef, type ImportWrittenValue } from "./rule-point";
 import { reverseClassMap } from "./reverse-map";
 import { joinRuns, partConnectorAt } from "./joins";
 import { closeLinks } from "./links";
-import { importElementId, importedPartPortId, importedUnnamedValues } from "./rules";
+import { hostFinder } from "./host-from-shape";
+import { importElementId, importedAngledWalls, importedPartPortId, importedUnnamedValues } from "./rules";
 import { unnamedValuesNote } from "./values";
 import { evidenceText, IMPORT_OBJECT_EVIDENCE_PER_OUTCOME, recordImportObjectEvidence } from "./object-evidence";
 import { openingFieldProbes, wallFieldProbes } from "./field-evidence";
-import type { IfcImportPlan, IfcImportReport, ImportClassLine, ImportFieldProbe, ImportGroup, ImportJoin, ImportObjectEvidenceRow, ImportPort, ImportProduct, ImportSource } from "./types";
+import type { IfcImportPlan, IfcImportReport, ImportClassLine, ImportFieldProbe, ImportGroup, ImportJoin, ImportObjectEvidenceRow, ImportPipeSlopeReviewRow, ImportPort, ImportProduct, ImportSource } from "./types";
 
 /**
  * Plan an import (round 9 I9): every product of a linked model asks the
@@ -37,6 +40,8 @@ export interface PlanImportOptions {
   readonly referenceId: string;
   /** Short key for element ids (`imp.<key>.<GlobalId>`); the source version's id prefix. */
   readonly sourceKey: string;
+  /** Exact source-group GlobalIds whose stated system slope criteria were independently reviewed for this import. */
+  readonly reviewedPipeSlopeGroups?: readonly string[];
   /** Override the classes (tests); default: the model's set's registry. */
   readonly registry?: Registry;
   /** Override the rules (tests); default: the model's set's `kernel.ifc_import_rule` rows. */
@@ -44,10 +49,13 @@ export interface PlanImportOptions {
 }
 
 const LEVEL_MATCH_MM = 50;
+/** A storey this far or more from the level it matched gets a report note: what stands on it sits off that level. */
+const LEVEL_OFFSET_NOTE_MM = 1;
 /** Group names a report note spells out before "and N more". */
 const GROUP_NAMES_SHOWN = 5;
 /** A group name longer than this is cut short in the note, so one name can't fill the report. */
 const GROUP_NAME_MAX = 80;
+const PIPE_SLOPE_GROUPS_SHOWN = 32;
 
 /** "2 walls", "1 air terminal", "1 floor or slab": the label's nouns counted (registry labels are mostly plural, some singular). */
 function plural(n: number, label: string): string {
@@ -158,19 +166,106 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
   const levels = elementsOfKind(opts.model.elements, "level");
   const storeyLevel = new Map<string, Level>();
   const levelsAdded: string[] = [];
-  const taken = new Set(levels.map((l) => l.name.toLowerCase()));
+  const levelName = (name: string) => name.trim().toLowerCase();
+  const taken = new Set<string>();
+  const nextSuffix = new Map<string, number>();
+  const firstBySource = new Map<string, Level>();
+  const firstByName = new Map<string, Level>();
+  const heightBuckets = new Map<number, number[]>();
+  const bucketOf = (mm: number) => Math.floor(mm / LEVEL_MATCH_MM);
+  const indexLevel = (level: Level, index: number, named: boolean) => {
+    const name = levelName(level.name);
+    taken.add(name);
+    if (named && !firstByName.has(name)) firstByName.set(name, level);
+    if (level.source && !firstBySource.has(level.source.storeyId)) firstBySource.set(level.source.storeyId, level);
+    const bucket = bucketOf(level.elevationMm);
+    const entries = heightBuckets.get(bucket);
+    if (entries) entries.push(index);
+    else heightBuckets.set(bucket, [index]);
+  };
+  levels.forEach((level, index) => indexLevel(level, index, true));
+  const bySourceId = new Map(source.storeys.map((s) => [s.sourceId, s]));
+  const sourceDatums = new Map<string, { bottom: number; top: number; assigned: Map<ElementId, number> }>();
+  for (const storey of source.storeys) {
+    const key = levelName(storey.name);
+    const datum = sourceDatums.get(key);
+    if (!datum) sourceDatums.set(key, { bottom: storey.elevationMm, top: storey.elevationMm, assigned: new Map() });
+    else {
+      datum.bottom = Math.min(datum.bottom, storey.elevationMm);
+      datum.top = Math.max(datum.top, storey.elevationMm);
+    }
+  }
   for (const storey of [...source.storeys].sort((a, b) => a.elevationMm - b.elevationMm)) {
+    const key = levelName(storey.name);
+    const datum = sourceDatums.get(key);
+    // Name alone cannot identify the floor when a source has repeated names
+    // at distinct elevations, such as Ground in two buildings on a hillside.
+    const distinctDatums = datum !== undefined && datum.top - datum.bottom > LEVEL_MATCH_MM;
+    const distance = (level: Level) => Math.abs(level.elevationMm - storey.elevationMm);
+    const atHeight = (level: Level): boolean => {
+      if (distance(level) > LEVEL_MATCH_MM) return false;
+      if (!distinctDatums) return true;
+      const assigned = datum.assigned.get(level.id);
+      const exact = level.source ? bySourceId.get(level.source.storeyId) : undefined;
+      // Tolerance windows around two distinct datums can overlap. Don't
+      // use one level twice in that overlap, nor take a later exact match.
+      return (assigned === undefined || storey.elevationMm - assigned <= LEVEL_MATCH_MM) &&
+        (!exact || levelName(exact.name) !== key || Math.abs(storey.elevationMm - exact.elevationMm) <= LEVEL_MATCH_MM);
+    };
+    const matchByHeight = () => {
+      // Only this bucket and its neighbours can be within tolerance. Ordinary
+      // matches keep the model's original order even across bucket boundaries.
+      const centre = bucketOf(storey.elevationMm);
+      let best: Level | undefined;
+      let first = Infinity;
+      for (const bucket of [centre - 1, centre, centre + 1]) {
+        for (const index of heightBuckets.get(bucket) ?? []) {
+          const level = levels[index];
+          if (!level || !atHeight(level)) continue;
+          if (!distinctDatums) {
+            if (index < first) {
+              first = index;
+              best = level;
+            }
+            break;
+          }
+          if (best) {
+            const order = distance(level) - distance(best) ||
+              Number(levelName(best.name) === key) - Number(levelName(level.name) === key);
+            if (order > 0 || (order === 0 && level.id >= best.id)) continue;
+          }
+          best = level;
+        }
+      }
+      return best;
+    };
     const match =
-      levels.find((l) => l.source?.storeyId === storey.sourceId) ??
-      levels.find((l) => l.name.trim().toLowerCase() === storey.name.trim().toLowerCase()) ??
-      levels.find((l) => Math.abs(l.elevationMm - storey.elevationMm) <= LEVEL_MATCH_MM);
+      firstBySource.get(storey.sourceId) ??
+      (distinctDatums ? undefined : firstByName.get(key)) ??
+      matchByHeight();
     if (match) {
       storeyLevel.set(storey.sourceId, match);
+      if (datum && !datum.assigned.has(match.id)) datum.assigned.set(match.id, storey.elevationMm);
+      // Everything on the storey keeps the file's heights, so a level at another height puts that difference on all of it.
+      const off = storey.elevationMm - match.elevationMm;
+      if (Math.abs(off) >= LEVEL_OFFSET_NOTE_MM) notes.add(`Level "${match.name}" is at ${lengthText(match.elevationMm)} here but ${lengthText(storey.elevationMm)} in the file, so everything on it came in ${lengthText(Math.abs(off))} ${off > 0 ? "above" : "below"} the level, where the file has it; check the level's height`);
       continue;
     }
-    let name = storey.name.trim() || `Level at ${Math.round(storey.elevationMm)} mm`;
-    if (taken.has(name.toLowerCase())) name = `${name} (${source.label})`.slice(0, 120);
-    taken.add(name.toLowerCase());
+    const baseName = storey.name.trim() || `Level at ${Math.round(storey.elevationMm)} mm`;
+    const baseKey = levelName(baseName);
+    let name = baseName;
+    // A generated label must never claim another incoming storey's real name,
+    // even when that storey comes later in elevation order.
+    if (taken.has(baseKey) || (key !== baseKey && sourceDatums.has(baseKey))) {
+      const label = source.label.trim().slice(0, 96);
+      let occurrence = nextSuffix.get(baseKey) ?? 1;
+      do {
+        const suffix = ` (${label})${occurrence === 1 ? "" : ` ${occurrence}`}`;
+        name = `${baseName.slice(0, 120 - suffix.length)}${suffix}`;
+        occurrence++;
+      } while (taken.has(levelName(name)) || sourceDatums.has(levelName(name)));
+      nextSuffix.set(baseKey, occurrence);
+    }
     const level: Level = {
       id: importElementId(opts.sourceKey, storey.sourceId),
       kind: "level",
@@ -182,6 +277,8 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
     };
     push(level);
     storeyLevel.set(storey.sourceId, level);
+    datum?.assigned.set(level.id, storey.elevationMm);
+    indexLevel(level, levels.length, levelName(name) === key);
     levels.push(level);
     levelsAdded.push(name);
   }
@@ -191,12 +288,36 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
     if (direct) return direct;
     const z = p.geometry.bounds?.min.z;
     if (z === undefined) return null;
-    let best: Level | null = null;
-    for (const l of byElevation) if (l.elevationMm <= z + LEVEL_MATCH_MM) best = l;
-    return best ?? byElevation[0] ?? null;
+    // Upper bound keeps the last level at a tied height, as in the ordered scan.
+    let lo = 0;
+    let hi = byElevation.length;
+    while (lo < hi) {
+      const mid = Math.floor((lo + hi) / 2);
+      if ((byElevation[mid] as Level).elevationMm <= z + LEVEL_MATCH_MM) lo = mid + 1;
+      else hi = mid;
+    }
+    return byElevation[Math.max(0, lo - 1)] ?? null;
   };
 
-  const groups = new Map<string, ImportGroup>(source.groups.map((g) => [g.sourceId, g]));
+  const reviewedPipeSlopeGroups = new Set(opts.reviewedPipeSlopeGroups);
+  const slopeReviewGroups: ImportPipeSlopeReviewRow[] = [];
+  let slopeGroupCount = 0;
+  let withheldSlopeGroupCount = 0;
+  const groups = new Map<string, ImportGroup>(source.groups.map((g) => {
+    if (!g.stated?.pipeSlopeBands) return [g.sourceId, g];
+    const selected = reviewedPipeSlopeGroups.has(g.sourceId);
+    slopeGroupCount++;
+    if (slopeReviewGroups.length < PIPE_SLOPE_GROUPS_SHOWN) slopeReviewGroups.push({
+      sourceGroupId: g.sourceId,
+      name: (g.name?.trim() || "Unnamed system").slice(0, GROUP_NAME_MAX),
+      bands: g.stated.pipeSlopeBands,
+      status: selected ? "not_planned" : "not_reviewed",
+    });
+    if (selected) return [g.sourceId, g];
+    withheldSlopeGroupCount++;
+    return [g.sourceId, { ...g, stated: { systemKind: g.stated.systemKind, classId: g.stated.classId } }];
+  }));
+  if (withheldSlopeGroupCount > 0) notes.add(`Reviewed slope criteria not supplied for ${withheldSlopeGroupCount} file system(s). Destination slope rules still apply.`);
   // Products by their type, read once on the first rule that asks (a file whose rules never ask doesn't build it).
   let byType: Map<string, ImportProduct[]> | null = null;
   const alone = new WeakMap<ImportProduct, readonly ImportProduct[]>();
@@ -274,6 +395,30 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
     }
   }
   chosen.sort((a, b) => (a.choice.rule.order ?? 10) - (b.choice.rule.order ?? 10));
+  // Doors and windows the file doesn't link to a wall are put in the one wall they sit inside; counted for the report.
+  const hostOf = hostFinder(chosen.flatMap((c) => (c.choice.rule.forKinds?.includes("wall") ? [c.product] : [])), levelFor, convertedRecord);
+  const hostedByShape = new Set<string>();
+  // The doors and windows in each wall, by the file's link or else by where they are: a wall written as pieces
+  // converts only when its gaps are these (`kernel.wall`). Read once, before any wall converts.
+  let inWall: Map<string, ImportProduct[]> | null = null;
+  const openingsIn = (w: ImportProduct): readonly ImportProduct[] => {
+    if (!inWall) {
+      const found = new Map<string, ImportProduct[]>();
+      for (const { product, choice } of chosen) {
+        if (!choice.rule.forKinds?.includes("opening")) continue;
+        const at = product.hostId ? null : hostOf(product);
+        const host = product.hostId ?? (at && ("wall" in at ? at.sourceId : at.linked));
+        if (host) found.set(host, [...(found.get(host) ?? []), product]);
+      }
+      inWall = found;
+    }
+    return inWall.get(w.sourceId) ?? [];
+  };
+  const hostFromShape = (p: ImportProduct) => {
+    const found = hostOf(p);
+    if ("wall" in found) hostedByShape.add(p.sourceId);
+    return found;
+  };
 
   for (const { product, choice } of chosen) {
     const { cls } = choice;
@@ -301,6 +446,8 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
       saysClass: (p, recognisedAs) => saysClass(p, mappedValues(withPackParameters(registry), cls.id, p), cls.id, recognisedAs, registry),
       provenance: (p) => ({ ifcGlobalId: p.sourceId, source: source.id }),
       note,
+      hostFromShape,
+      openingsIn,
     };
     let result;
     try {
@@ -332,7 +479,23 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
     if (!own && linkedRows) linkedEvidence(product, "its conversion did not create an editable element");
     line(landed.id, landed.id, landed.label).converted += 1;
   }
+  const inferred = [...hostedByShape].filter((id) => converted.has(id)).length;
+  if (inferred > 0) note(`${inferred === 1 ? "1 door or window" : `${inferred} doors or windows`}: the file doesn't say which wall ${inferred === 1 ? "it is" : "each is"} in, so it was put in the one wall it sits inside; check ${inferred === 1 ? "it" : "them"}`);
   joinRuns({ source, record: planned, replace, converted: convertedRecord, joinedTo, level: levelFor, note, toleranceMm: opts.model.settings.connectorToleranceMm });
+
+  // A wall's end cut at an angle isn't kept on the wall: the model draws it again where the wall meets its neighbour.
+  // Once every wall is planned, say so for each such wall that won't be drawn as the file has it.
+  const angled = importedAngledWalls(joinedTo);
+  if (angled.size > 0) {
+    const elements: Record<string, BimElement> = { ...opts.model.elements };
+    for (const r of records) elements[r.id] = r;
+    for (const [sourceId, wall] of angled) {
+      const id = converted.get(sourceId);
+      const joins = id ? lineJoinsOf(elements, id) : null;
+      const text = joins ? angledEndNote(wall.label, wall.footprint, joins) : null;
+      if (text) note(text);
+    }
+  }
 
   // Groups, after every product: each asks for its class and that class's rule as a product does.
   const whyLeft = new Map<string, string>();
@@ -412,6 +575,12 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
   const did = classes.filter((c) => c.converted > 0).map((c) => plural(c.converted, c.label));
   const left = classes.map((c) => ({ c, n: c.linked.reduce((t, r) => t + r.count, 0) })).filter((x) => x.n > 0).map((x) => plural(x.n, x.c.label));
   const summary = [did.length > 0 ? `Converted ${list(did)}.` : "Nothing in this linked model could be converted.", left.length > 0 ? `Left ${list(left)} as the linked model.` : "Everything else came in too."].join(" ");
+  const plannedSlopeGroups = new Set<string>();
+  if (slopeGroupCount > 0) {
+    for (const record of records) {
+      if (record.kind === "mep_system" && record.design?.pipe?.slopes && record.provenance?.ifcGlobalId) plannedSlopeGroups.add(record.provenance.ifcGlobalId);
+    }
+  }
   const report: IfcImportReport = {
     source: { id: source.id, label: source.label, disciplines: source.disciplines },
     converted: convertedCount,
@@ -420,11 +589,42 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
     classes,
     notes: [...groupNotes, ...valueNotes, ...notes],
     summary,
+    ...(slopeGroupCount > 0 ? {
+      pipeSlopeReview: {
+        total: slopeGroupCount,
+        groups: slopeReviewGroups.map((row) => row.status === "not_planned" && plannedSlopeGroups.has(row.sourceGroupId) ? { ...row, status: "planned" } : row),
+      },
+    } : {}),
   };
   const objectEvidence = source.unreadableObjects && convertedRows && linkedRows
     ? { total: source.products.length + source.unreadable.reduce((total, entry) => total + entry.count, 0), rows: [...convertedRows, ...linkedRows, ...source.unreadableObjects] }
     : undefined;
   return { records, converted, report, ...(objectEvidence ? { objectEvidence } : {}), ...(fieldProbes?.size ? { fieldProbes } : {}) };
+}
+
+/** How far a drawn corner may be from the file's before a wall's angled end is said not to come out as drawn, mm. */
+const ANGLED_END_MM = 1;
+
+/**
+ * The note for a wall whose ends are cut at an angle in the file when the model draws it more than 1 mm off that
+ * footprint (`joins` is how it is drawn once every wall is in), or null when it comes out as the file has it. An end
+ * with no wall meeting it on the same level is drawn square; one where other walls meet it too is drawn as they
+ * meet.
+ */
+function angledEndNote(label: string, footprint: readonly Vec2[], joins: LineJoins): string | null {
+  const nearest = (p: Vec2, of: readonly Vec2[]) => Math.min(...of.map((q) => Math.hypot(p.x - q.x, p.y - q.y)));
+  const [startLeft, endLeft, endRight, startRight] = joins.outline as [Vec2, Vec2, Vec2, Vec2];
+  const ends = [
+    { off: Math.max(nearest(startLeft, footprint), nearest(startRight, footprint)), style: joins.cleanups[0].style },
+    { off: Math.max(nearest(endLeft, footprint), nearest(endRight, footprint)), style: joins.cleanups[1].style },
+  ];
+  const back = Math.max(...footprint.map((p) => nearest(p, joins.outline)));
+  const worst = Math.max(back, ...ends.map((e) => e.off));
+  if (worst <= ANGLED_END_MM) return null;
+  const off = ends.filter((e) => e.off > ANGLED_END_MM);
+  const both = off.length === 2;
+  const why = [...new Set(off.map((e) => (e.style === "free" ? "no wall meeting it there came in on the same level, so that end is drawn square" : "the walls meeting it there don't make the file's corner")))];
+  return `${label}: the file cuts it at an angle where it meets another wall, but ${both ? "both ends are" : "one end is"} drawn up to ${lengthText(worst)} off the file's outline (${why.join("; ") || "its outline differs from the file's"}); check ${both ? "those corners" : "that corner"}`;
 }
 
 /**
@@ -475,6 +675,10 @@ function mappedValues(registry: Registry, classId: string, p: ImportProduct, not
       const ratio = p.ratios?.[f.ifc.pset]?.[f.ifc.property];
       const unit = f.storedUnit ?? f.unit;
       if (ratio !== undefined && unit) out[f.key] = Number(fromSI(ratio, unit).toPrecision(12));
+    } else if (f.valueType === "quantity") {
+      const measured = p.measuredProperties?.[f.ifc.pset]?.[f.ifc.property];
+      const unit = f.storedUnit ?? f.unit;
+      if (measured && measured.kind === f.kind && unit) out[f.key] = Number(fromSI(measured.value, unit).toPrecision(12));
     } else if (f.valueType === "text" && typeof v === "string") out[f.key] = v.slice(0, 400);
     else if (f.valueType === "boolean" && typeof v === "boolean") out[f.key] = v;
     // A choice as the file spells it, when it is one of the field's choices but for letter case.

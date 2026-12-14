@@ -26,6 +26,14 @@ function defaultConfigPath() {
   return path.join(__dirname, "..", "pr-governance.json");
 }
 
+function validateCaps(limits, field) {
+  for (const key of ["maxReadyOpenPrs", "maxDraftOpenPrs", "maxTotalOpenPrs"]) {
+    if (!Number.isInteger(limits?.[key]) || limits[key] < 1) {
+      throw new Error(`pr-governance.${field}.${key} must be a positive integer`);
+    }
+  }
+}
+
 function validateConfig(cfg) {
   if (!cfg || typeof cfg !== "object") {
     throw new Error("pr-governance config must be an object");
@@ -38,10 +46,21 @@ function validateConfig(cfg) {
   if (!cfg.reviewers || !Array.isArray(cfg.reviewers.trusted) || !Array.isArray(cfg.reviewers.defaultReviewers)) {
     throw new Error("pr-governance.reviewers must include trusted and defaultReviewers arrays");
   }
-  for (const key of ["maxReadyOpenPrs", "maxDraftOpenPrs", "maxTotalOpenPrs"]) {
-    const val = cfg.limits && cfg.limits[key];
-    if (!Number.isInteger(val) || val < 1) {
-      throw new Error(`pr-governance.limits.${key} must be a positive integer`);
+  validateCaps(cfg.limits, "limits");
+  const extended = cfg.limits.extended;
+  if (extended !== undefined) {
+    if (
+      !Array.isArray(extended?.logins) ||
+      extended.logins.some((login) => typeof login !== "string" || !normalizeLogin(login))
+    ) {
+      throw new Error("pr-governance.limits.extended.logins must be an array of nonempty logins");
+    }
+    validateCaps(extended, "limits.extended");
+  }
+  if (cfg.limits && cfg.limits.grandfatherDraftsBefore != null) {
+    const raw = cfg.limits.grandfatherDraftsBefore;
+    if (typeof raw !== "string" || !Number.isFinite(Date.parse(raw))) {
+      throw new Error("pr-governance.limits.grandfatherDraftsBefore must be a valid ISO timestamp");
     }
   }
   for (const key of ["draftNudgeDays", "draftCloseGraceDays", "readyNudgeDays", "readyCloseGraceDays"]) {
@@ -207,9 +226,19 @@ function selectReviewers({
   return { reviewers: picked, teamReviewers: pickedTeams };
 }
 
+function isGrandfatheredDraft(pr, limits) {
+  if (!pr || !pr.draft || !limits || !limits.grandfatherDraftsBefore) return false;
+  const cutoffMs = Date.parse(limits.grandfatherDraftsBefore);
+  const createdMs = Date.parse(pr.created_at || "");
+  return Number.isFinite(cutoffMs) && Number.isFinite(createdMs) && createdMs < cutoffMs;
+}
+
 /**
  * Evaluate per-contributor open PR WIP caps (ready, draft, and total).
  * `openPrsByAuthor` may or may not already contain `currentPrNumber`; we normalize cleanly.
+ * Draft PRs created before `limits.grandfatherDraftsBefore` (if set) do not count against
+ * the cap while an existing backlog is drained, whereas every ready PR and every post-cutoff
+ * PR counts strictly.
  */
 function evaluateWipLimits({
   author,
@@ -218,22 +247,43 @@ function evaluateWipLimits({
   openPrsByAuthor = [],
   config,
 }) {
-  const limits = config.limits;
+  // Queue capacity is independent of reviewer and maintainer privileges.
+  const { extended } = config.limits;
+  const login = normalizeLogin(author);
+  const limits = extended?.logins.some((name) => normalizeLogin(name) === login)
+    ? extended
+    : config.limits;
   if (isMaintainer(author, config) || isBot(author, config)) {
     return {
       exempt: true,
       overLimit: false,
       reasons: [],
       counts: { ready: 0, draft: 0, total: 0 },
+      grandfatheredDrafts: 0,
       limits,
     };
   }
 
-  const others = (openPrsByAuthor || []).filter(
-    (pr) => pr && pr.number !== currentPrNumber && pr.state !== "closed"
-  );
-  const ready = others.filter((pr) => !pr.draft).length + (isDraft ? 0 : 1);
-  const draft = others.filter((pr) => Boolean(pr.draft)).length + (isDraft ? 1 : 0);
+  // Use the event's draft state but keep the current PR's creation date for the cutoff.
+  const current = { draft: isDraft };
+  let ready = 0;
+  let draft = 0;
+  let grandfatheredDrafts = 0;
+  function count(pr) {
+    if (isGrandfatheredDraft(pr, config.limits)) {
+      grandfatheredDrafts += 1;
+    } else if (pr.draft) {
+      draft += 1;
+    } else {
+      ready += 1;
+    }
+  }
+  for (const pr of openPrsByAuthor || []) {
+    if (!pr || pr.state === "closed") continue;
+    if (pr.number === currentPrNumber) current.created_at = pr.created_at;
+    else count(pr);
+  }
+  count(current);
   const total = ready + draft;
 
   const reasons = [];
@@ -252,6 +302,7 @@ function evaluateWipLimits({
     overLimit: reasons.length > 0,
     reasons,
     counts: { ready, draft, total },
+    grandfatheredDrafts,
     limits,
   };
 }
@@ -320,12 +371,15 @@ function summarizeEligibleReviewState(reviews, author, config) {
 
 /**
  * Compute status label additions/removals for a PR.
+ * `ready-to-merge` requires both reviewer approval AND green CI (when ciState is known);
+ * if CI is failing/pending on an approved PR, omit `ready-to-merge` until CI passes.
  */
 function computeStatusLabelPatch({
   isDraft,
   overWipLimit,
   currentLabels = [],
   reviewState = "NONE",
+  ciState = "success",
 }) {
   const have = new Set(currentLabels);
   const desired = new Set();
@@ -338,7 +392,9 @@ function computeStatusLabelPatch({
     if (reviewState === "CHANGES_REQUESTED") {
       desired.add("changes-requested");
     } else if (reviewState === "APPROVED") {
-      desired.add("ready-to-merge");
+      if (ciState === "success") {
+        desired.add("ready-to-merge");
+      }
     } else {
       desired.add("needs-review");
     }
@@ -351,6 +407,53 @@ function computeStatusLabelPatch({
     if (!desired.has(lbl) && have.has(lbl)) remove.push(lbl);
   }
   return { add, remove };
+}
+
+/**
+ * Compute a PR's last non-bot activity timestamp and last stale-nudge timestamp so
+ * the bot's own stale-nudge comment (which bumps `pr.updated_at`) never resets the
+ * inactivity timer.
+ * @param {{ pr: object, comments?: object[], reviews?: object[], lastCommitMs?: number }} input
+ * @returns {{ lastActivityMs: number, lastNudgeMs: number }}
+ */
+function computePrActivityTimestamps({
+  pr,
+  comments = [],
+  reviews = [],
+  lastCommitMs = 0,
+}) {
+  let lastActivityMs = Date.parse(pr.created_at || 0) || 0;
+  let lastNudgeMs = 0;
+
+  if (Number.isFinite(lastCommitMs) && lastCommitMs > lastActivityMs) {
+    lastActivityMs = lastCommitMs;
+  }
+
+  for (const c of comments || []) {
+    const t = Date.parse(c.created_at || 0) || 0;
+    const body = String(c.body || "");
+    if (body.includes(STALE_MARKER)) {
+      if (t > lastNudgeMs) lastNudgeMs = t;
+      continue;
+    }
+    if (body.includes(WIP_MARKER)) continue;
+    const isBotUser =
+      (c.user && c.user.type === "Bot") ||
+      normalizeLogin(c.user && c.user.login).endsWith("[bot]");
+    if (isBotUser) continue;
+    if (t > lastActivityMs) lastActivityMs = t;
+  }
+
+  for (const r of reviews || []) {
+    const isBotUser =
+      (r.user && r.user.type === "Bot") ||
+      normalizeLogin(r.user && r.user.login).endsWith("[bot]");
+    if (isBotUser) continue;
+    const t = Date.parse(r.submitted_at || r.created_at || 0) || 0;
+    if (t > lastActivityMs) lastActivityMs = t;
+  }
+
+  return { lastActivityMs, lastNudgeMs };
 }
 
 /**
@@ -594,49 +697,108 @@ function formatDigestMarkdown(digest, { repo = "permitzip/mutinybim", dateIso } 
   return lines.join("\n");
 }
 
-function formatDigestDiscord(digest, { repo = "permitzip/mutinybim", dateIso } = {}) {
+function formatDiscordActor(login, discordUserIds = {}) {
+  const norm = normalizeLogin(login);
+  const id =
+    discordUserIds[login] ||
+    discordUserIds[norm] ||
+    Object.entries(discordUserIds).find(([k]) => normalizeLogin(k) === norm)?.[1];
+  const cleanId = id && String(id).trim();
+  if (cleanId && /^\d{15,25}$/.test(cleanId)) {
+    return `<@${cleanId}>`;
+  }
+  return `\`${login}\``;
+}
+
+function formatDiscordMentionToken(token) {
+  const s = String(token || "").trim();
+  if (!s) return "";
+  if (/^<@(&|!)?\d{15,25}>$/.test(s)) return s;
+  if (/^\d{15,25}$/.test(s)) return `<@${s}>`;
+  return "";
+}
+
+function formatDigestDiscord(
+  digest,
+  {
+    repo = "permitzip/mutinybim",
+    dateIso,
+    discordUserIds = {},
+    readyToMergeMentions = [],
+    needsReviewMentions = [],
+  } = {},
+) {
   const dateLabel = (dateIso || new Date().toISOString()).slice(0, 10);
+  const actor = (login) => formatDiscordActor(login, discordUserIds);
+  const rtmPing = readyToMergeMentions.map(formatDiscordMentionToken).filter(Boolean).join(" ");
+  const nrPing = needsReviewMentions.map(formatDiscordMentionToken).filter(Boolean).join(" ");
+
   const lines = [
     `**MutinyBIM PR Digest (${dateLabel})** — ${digest.readyCount} ready · ${digest.drafts.total} drafts · ${digest.staleCount} stale`,
     "",
-    `**1. Ready to merge (${digest.readyToMerge.length})**`,
+    `**1. Ready to merge (${digest.readyToMerge.length})**${digest.readyToMerge.length && rtmPing ? ` ${rtmPing}` : ""}`,
   ];
 
   if (!digest.readyToMerge.length) {
     lines.push("• None");
   } else {
     for (const pr of digest.readyToMerge.slice(0, 10)) {
-      lines.push(`• #${pr.number} ${pr.title} (@${pr.author}) <${pr.url}>`);
+      const areas = pr.labels.filter((l) => l.startsWith("area:") || l.startsWith("discipline:"));
+      const tag = areas.length ? ` [${areas.join(", ")}]` : "";
+      lines.push(`• [#${pr.number}](<${pr.url}>) ${pr.title} (${actor(pr.author)})${tag}`);
     }
     if (digest.readyToMerge.length > 10) {
       lines.push(`• …and ${digest.readyToMerge.length - 10} more`);
     }
   }
 
-  lines.push("", `**2. Needs review (${digest.needsReview.length})**`);
+  lines.push(
+    "",
+    `**2. Needs review (${digest.needsReview.length})**${digest.needsReview.length && nrPing ? ` ${nrPing}` : ""}`,
+  );
   if (!digest.needsReview.length) {
     lines.push("• None");
   } else {
     for (const pr of digest.needsReview.slice(0, 10)) {
-      lines.push(`• #${pr.number} ${pr.title} (@${pr.author}) <${pr.url}>`);
+      const areas = pr.labels.filter((l) => l.startsWith("area:") || l.startsWith("discipline:"));
+      const tag = areas.length ? ` [${areas.join(", ")}]` : "";
+      lines.push(`• [#${pr.number}](<${pr.url}>) ${pr.title} (${actor(pr.author)})${tag}`);
     }
     if (digest.needsReview.length > 10) {
       lines.push(`• …and ${digest.needsReview.length - 10} more`);
     }
   }
 
-  lines.push("", `**3. Waiting on author:** ${digest.waitingOnAuthor.length}`);
+  lines.push("", `**3. Waiting on author (${digest.waitingOnAuthor.length})**`);
+  if (!digest.waitingOnAuthor.length) {
+    lines.push("• None");
+  } else {
+    for (const pr of digest.waitingOnAuthor.slice(0, 5)) {
+      const reasons = [];
+      if (pr.ciState === "failure") reasons.push("CI red");
+      if (pr.reviewState === "CHANGES_REQUESTED" || pr.labels.includes("changes-requested")) {
+        reasons.push("changes requested");
+      }
+      if (pr.labels.includes("wip-limit")) reasons.push("over WIP limit");
+      const why = reasons.length ? ` — ${reasons.join(", ")}` : "";
+      lines.push(`• [#${pr.number}](<${pr.url}>) ${pr.title} (${actor(pr.author)})${why}`);
+    }
+    if (digest.waitingOnAuthor.length > 5) {
+      lines.push(`• …and ${digest.waitingOnAuthor.length - 5} more`);
+    }
+  }
+
   if (digest.drafts.byAuthor.length) {
     const top = digest.drafts.byAuthor
       .slice(0, 5)
-      .map((g) => `@${g.login}: ${g.count}`)
+      .map((g) => `\`${g.login}\`: ${g.count}`)
       .join(", ");
-    lines.push(`**4. Drafts (${digest.drafts.total}):** ${top}`);
+    lines.push("", `**4. Drafts (${digest.drafts.total}):** ${top}`);
   } else {
-    lines.push("**4. Drafts:** 0");
+    lines.push("", "**4. Drafts:** 0");
   }
 
-  lines.push(`<https://github.com/${repo}/pulls?q=is%3Apr+is%3Aopen+draft%3Afalse>`);
+  lines.push(`[Open ready PRs](<https://github.com/${repo}/pulls?q=is%3Apr+is%3Aopen+draft%3Afalse>) · [Ready to merge](<https://github.com/${repo}/pulls?q=is%3Apr+is%3Aopen+label%3Aready-to-merge>)`);
 
   const joined = lines.join("\n");
   if (joined.length <= 1950) return joined;
@@ -660,6 +822,7 @@ module.exports = {
   buildWipLimitComment,
   summarizeEligibleReviewState,
   computeStatusLabelPatch,
+  computePrActivityTimestamps,
   parsePrTriageCommand,
   evaluateStalePr,
   buildStaleComment,

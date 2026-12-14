@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from 'react'
 import { CopyPlus, Trash2 } from 'lucide-react'
-import { systemRules, runLabel, sizeLabel, type Command, type ModelState, type RunFitting, type RunSegment, type RunSize } from '@permitzip/bim-kernel'
+import { quantityText, systemRules, unitSystemOf, runLabel, sizeLabel, type Command, type ModelState, type RunFitting, type RunSegment, type RunSize } from '@permitzip/bim-kernel'
 import { PipeHydraulicsEngine, pipeCarriesLine } from '@permitzip/bim-pack-plumbing'
 import { Button } from '../ui/button'
 import { Field, FieldDescription, FieldGroup, FieldLabel } from '../ui/field'
@@ -57,7 +57,7 @@ export function RunProperties({ element: el, model, canEdit, onResize, onDelete,
   if (el.kind === 'run_segment') {
     const len = Math.hypot(el.end.x - el.start.x, el.end.y - el.start.y, el.end.z - el.start.z)
     const vertical = Math.hypot(el.end.x - el.start.x, el.end.y - el.start.y) < 0.01
-    rows.push(['Size', sizeLabel(el.size)], ['Length', feetInches(len)], [vertical ? 'From height' : 'Height', feetInches(el.start.z)])
+    rows.push(['Size', sizeLabel(el.size)], ['Length', unitSystemOf(model) === 'metric' ? quantityText(model, 'length', len, 'mm') : feetInches(len)], [vertical ? 'From height' : 'Height', feetInches(el.start.z)])
     if (vertical) rows.push(['To height', feetInches(el.end.z)])
     rows.push(['Carries', carries ? carries.replace(/^Carries /, '') : rules?.flowUnit ? `${Math.round(el.flow * 100) / 100} ${rules.flowUnit}` : String(el.flow)])
     rows.push(['Start', connectedTo(model, el.links.start?.elementId)], ['End', connectedTo(model, el.links.end?.elementId)])
@@ -69,10 +69,10 @@ export function RunProperties({ element: el, model, canEdit, onResize, onDelete,
   }
   const sectionProps: RunSectionProps = { model, element: el, canEdit, actorName, onCommand, onResize, ...(projectId ? { projectId } : {}) }
   return (
-    <div className="flex flex-col gap-3" data-testid="run-properties">
-      <div className="flex flex-col gap-0.5">
-        <span className="text-sm font-medium">{runLabel(model.elements, el).replace(/^./, (c) => c.toUpperCase())}</span>
-        {system?.kind === 'mep_system' && <span className="text-xs text-muted-foreground">{system.name}</span>}
+    <div className="flex min-w-0 flex-col gap-3" data-testid="run-properties">
+      <div className="flex min-w-0 flex-col gap-0.5">
+        <span className="min-w-0 break-words whitespace-normal text-sm font-medium">{runLabel(model.elements, el).replace(/^./, (c) => c.toUpperCase())}</span>
+        {system?.kind === 'mep_system' && <span className="min-w-0 break-words whitespace-normal text-xs text-muted-foreground">{system.name}</span>}
       </div>
       {/* Surface Size control immediately at the top so engineers can resize pipes/ducts without scrolling past inline accessories. */}
       {el.kind === 'run_segment' && <RunResizeForm key={`${el.id}:${el.version}`} segment={el} canEdit={canEdit} onResize={onResize} compact />}
@@ -84,12 +84,12 @@ export function RunProperties({ element: el, model, canEdit, onResize, onDelete,
         </Button>
       )}
       <RunSections props={sectionProps} own={[]} leading />
-      <ItemGroup className="gap-1">
+      <ItemGroup className="min-w-0 gap-1">
         {rows.map(([k, v]) => (
-          <Item key={k} size="sm">
-            <ItemContent>
-              <ItemDescription className="text-xs">{k}</ItemDescription>
-              <ItemTitle className="text-xs font-normal">{v}</ItemTitle>
+          <Item key={k} size="sm" className="min-w-0">
+            <ItemContent className="min-w-0">
+              <ItemDescription className="line-clamp-none min-w-0 break-words whitespace-normal text-xs">{k}</ItemDescription>
+              <ItemTitle className="line-clamp-none block min-w-0 break-words whitespace-normal text-xs font-normal">{v}</ItemTitle>
             </ItemContent>
           </Item>
         ))}

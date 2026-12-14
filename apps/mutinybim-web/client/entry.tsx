@@ -15,8 +15,12 @@ import { PortalContainerProvider } from '@permitzip/bim-editor/ui/overlay-bounda
 import { TooltipProvider } from '@permitzip/bim-editor/ui/tooltip'
 import { BuildingModelSurface, type BuildingModelView } from '@permitzip/bim-editor/editor/BuildingModelSurface'
 import { mutinyToShadcnVars } from '../../../packages/bim-editor/demo/theme'
+import { registerOptInAddOns } from '../../../packages/bim-editor/demo/opt-in-addons'
+
+registerOptInAddOns()
 import { AiError, ask, providerName, readAiSettings } from './ai'
 import { ApprovalNotices } from './ApprovalNotices'
+import { Reviews } from './Reviews'
 
 interface PageData {
   readonly modelId: string
@@ -24,6 +28,7 @@ interface PageData {
   readonly userId: string
   readonly displayName: string
   readonly quoteLabel: string | null
+  readonly reviewsEnabled?: boolean
   /** owner, edit or view (view: the model server refuses edits). */
   readonly access: 'owner' | 'edit' | 'view'
   /** Whose model it is, when it was shared with this person. */
@@ -49,6 +54,7 @@ function readPageData(): PageData {
     userId: text('userId'),
     displayName: text('displayName'),
     quoteLabel: typeof p.quoteLabel === 'string' ? p.quoteLabel : null,
+    reviewsEnabled: p.reviewsEnabled === true,
     access,
     owner: typeof p.owner === 'string' ? p.owner : null,
     colorScheme: isMutinyColorScheme(p.colorScheme) ? p.colorScheme : 'system',
@@ -190,7 +196,20 @@ function AskAiPanel({ onClose }: { readonly onClose: () => void }) {
   )
 }
 
-function HostedBar() {
+/** Use the existing session check even when cross-window messaging is unavailable.
+ * Unmount the dialog and any pending decisions together on a confirmed sign-out. */
+function HostedControls() {
+  const [signedOut, setSignedOut] = useState(false)
+  const onSignedOut = useCallback(() => setSignedOut(true), [])
+  return <>
+    <HostedBar signedOut={signedOut} />
+    {signedOut
+      ? <p role="alert" className="px-3 py-2 text-sm">You are signed out. Log in again and reopen this model.</p>
+      : <ApprovalNotices modelId={data.modelId} modelName={data.modelName} onSignedOut={onSignedOut} />}
+  </>
+}
+
+function HostedBar({ signedOut }: { readonly signedOut: boolean }) {
   const [askOpen, setAskOpen] = useState(false)
   const close = useCallback(() => setAskOpen(false), [])
   return (
@@ -206,13 +225,17 @@ function HostedBar() {
       {data.access === 'view' ? (
         <Badge variant="secondary" title="The owner shared this model to view. Edits are refused.">View only</Badge>
       ) : null}
-      <span className="ml-auto flex items-center gap-2">
+      <span className="ml-auto flex flex-wrap items-center gap-2">
         <ThemeToggle />
+        {data.reviewsEnabled && !signedOut ? <Reviews router={host.router} modelId={data.modelId} modelName={data.modelName} userId={data.userId} onOpen={close} /> : null}
         <Button type="button" variant={askOpen ? 'outline' : 'default'} size="sm" onClick={() => setAskOpen((v) => !v)} aria-expanded={askOpen}>
           Ask AI
         </Button>
         <Button asChild variant="ghost" size="sm">
           <a href="/connect">Connect an assistant</a>
+        </Button>
+        <Button asChild variant="ghost" size="sm">
+          <a href={`/models/${encodeURIComponent(data.modelId)}/copy-access`}>Private copies</a>
         </Button>
         {data.quoteLabel ? (
           <Button asChild variant="outline" size="sm">
@@ -239,8 +262,7 @@ createRoot(mount).render(
     <MutinyThemeProvider presentation="standalone" theme={THEME} hostVars={mutinyToShadcnVars} colorSchemeAdapter={schemeAdapter} initialColorScheme={data.colorScheme} applyToDocument className="flex h-dvh min-h-0 w-full flex-col overflow-hidden bg-(--mutiny-surface)" data-testid="mutiny-root">
       <TooltipProvider>
         <Overlays>
-          <HostedBar />
-          <ApprovalNotices modelId={data.modelId} modelName={data.modelName} />
+          <HostedControls />
           <EditorHostProvider host={host}>
             <BuildingModelSurface projectId={data.modelId} projectName={data.modelName} projectNumber="" userId={data.userId} userName={data.displayName} initialView={initialView} />
           </EditorHostProvider>
