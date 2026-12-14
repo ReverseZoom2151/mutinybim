@@ -1317,6 +1317,13 @@ export interface KitNamespaceQueryResult {
   readonly read_more?: string;
 }
 
+/** Keep long explanations with the full topic while listing every function by name. */
+function compactSummary(summary: string): string {
+  if (summary.length <= 240) return summary;
+  const end = summary.indexOf(". ");
+  return end > 0 ? summary.slice(0, end + 1) + " …" : summary;
+}
+
 /**
  * Progressive-disclosure lookup for a kit namespace, with optional `search` filter.
  * Small namespaces (<= 12 matches) return full signatures and worked examples;
@@ -1379,7 +1386,7 @@ export function queryKitNamespace(namespace: string, search?: string): KitNamesp
   const functions = compact
     ? matchedFns.map((e): KitNamespaceFunctionCompact => ({
         name: e.name,
-        summary: e.summary,
+        summary: compactSummary(e.summary),
       }))
     : matchedFns.map((e): KitNamespaceFunctionFull => ({
         name: e.name,
@@ -1692,6 +1699,27 @@ export interface DeliverableScope { readonly phase: string; readonly discipline:
 export interface DeliverableRequirement {
   readonly id: string; readonly label: string; readonly kind: DeliverableKind; readonly requiredStanding: DeliverableTarget; readonly sheetId?: string;
 }
+export interface DesignOptionBrief {
+  readonly title: string;
+  readonly sources: readonly string[];
+  readonly envelopeId: string;
+  readonly levelIds?: readonly string[];
+  readonly program: readonly { readonly id: string; readonly label: string; readonly minimumArea: Measure; readonly priority: "required" | "preferred"; readonly retainOutline?: boolean }[];
+}
+export type DesignOptionShape = { readonly level: string; readonly levelElevation?: Measure; readonly outline: readonly { readonly x: number; readonly y: number }[]; readonly area: Measure };
+export type DesignOptionEvidence = { readonly status: "unreviewed"; readonly reason: string } | {
+  readonly status: "measured";
+  readonly title: string;
+  readonly briefDigest: string;
+  readonly sources: readonly string[];
+  readonly scope: "selected_native_plan_outlines";
+  readonly basis: { readonly envelope: DesignOptionShape | null; readonly frame: string | null };
+  readonly program: readonly {
+    readonly id: string; readonly label: string; readonly minimumArea: Measure; readonly priority: "required" | "preferred";
+    readonly shape: DesignOptionShape | null;
+    readonly status: "met" | "below_target" | "unread" | "absent" | "unsupported";
+  }[];
+};
 export interface DeliverableTemplate {
   readonly id: string; readonly version: string;
   readonly rules: readonly { readonly phases: readonly string[]; readonly disciplines: readonly string[]; readonly requirements: readonly DeliverableRequirement[] }[];
