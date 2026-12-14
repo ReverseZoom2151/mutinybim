@@ -193,16 +193,16 @@ describe("openings in the exported file", () => {
     expect(openingFor(file, entityOf("w1"), entityOf("d1")).args[6]?.kind).toBe("ref");
   });
 
-  it("the door and window come back as they were, and the cased opening comes back named", () => {
+  it("the door, window and named cased opening all return as hosted openings", () => {
     const { text: ifc } = exported(building());
     const plan = importIfc(ifc, { model: hostModel([{ id: "L1", name: "Level 1", elevationMm: 0 }, { id: "L2", name: "Level 2", elevationMm: 4000 }]), referenceId: "ref", sourceKey: "v1", sourceId: "ver-1", label: "Round trip", disciplines: ["architecture"] });
     const openings = plan.records.flatMap((r) => (r.kind === "opening" ? [{ openingType: r.openingType, mark: r.mark, offset: r.offset, width: r.width, height: r.height }] : []));
     expect(openings.sort((a, b) => (a.mark < b.mark ? -1 : 1))).toEqual([
+      { openingType: "cased_opening", mark: "Cased opening", offset: 5000, width: 1000, height: 2100 },
       { openingType: "door", mark: "D1", offset: 1500, width: 900, height: 2100 },
       { openingType: "window", mark: "W1", offset: 3000, width: 1200, height: 1200 },
     ]);
     expect(plan.records.filter((r) => r.kind === "wall")).toHaveLength(2);
-    // No class takes a cased opening yet, so it is read as a generic model, as before; it now carries its name.
-    expect(plan.records.flatMap((r) => (r.kind === "part" ? [r.mark] : []))).toEqual(["Cased opening"]);
+    expect(plan.records.filter((r) => r.kind === "part")).toHaveLength(0);
   });
 });

@@ -9,6 +9,7 @@
  */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { DOOR_OPERATION_KEY, DOOR_POCKET_KEY } from "@permitzip/bim-pack-architecture";
+import { landImport, withUpgradePolicy } from "@permitzip/bim-kernel";
 import { importIfc } from "../src";
 import { hostModel } from "./i9-fixtures";
 import { twoLevels } from "../../bim-kernel/__tests__/a13a-fixtures";
@@ -51,7 +52,31 @@ describe("a pocket door in IFC", () => {
       model: hostModel(), referenceId: "ref", sourceKey: "test", sourceId: "v1", label: "Pocket", disciplines: ["architecture"],
     });
     const incoming = plan.records.filter(row => row.kind === "opening");
-    expect(incoming).toHaveLength(1);
-    expect(incoming[0]?.values).toMatchObject({ [DOOR_POCKET_KEY]: true, [DOOR_OPERATION_KEY]: "SLIDING_TO_LEFT" });
+    expect(incoming).toHaveLength(2);
+    const cased = incoming.find(row => row.openingType === "cased_opening");
+    expect(cased).toMatchObject({ mark: "C1", width: 900, height: 2032, offset: 1200, hostId: plan.records.find(row => row.kind === "wall")?.id });
+    expect(cased?.values?.[DOOR_POCKET_KEY]).toBeUndefined();
+    const foreign = importIfc(step.replaceAll("Cased openings", "Unrelated proxy"), {
+      model: hostModel(), referenceId: "ref", sourceKey: "test", sourceId: "v1", label: "Generic", disciplines: ["architecture"],
+    });
+    expect(foreign.records.filter(row => row.kind === "opening")).toHaveLength(1);
+    expect(incoming.find(row => row.openingType === "door")?.values).toMatchObject({ [DOOR_POCKET_KEY]: true, [DOOR_OPERATION_KEY]: "SLIDING_TO_LEFT" });
+  });
+
+  it.each([[3600, 4800], [-3600, 4800]])("keeps the casing width on a wall ending at %i,%i", (x, y) => {
+    const m = twoLevels("casing-diagonal");
+    m.ok({ type: "create_element", elementId: "w", levelId: "L1", kind: "wall", size: { thicknessMm: 150, heightMm: 3000 }, placement: { kind: "line", start: { x: 0, y: 0 }, end: { x, y } } });
+    m.ok({ type: "create_hosted", elementId: "c", kind: "opening", openingType: "cased_opening", mark: "C2", hostId: "w", s: 1750, side: 1, size: { widthMm: 1000, heightMm: 2100 } });
+    const model = hostModel();
+    const plan = importIfc(exported(m.head).text, {
+      model, referenceId: "ref", sourceKey: "test", sourceId: "v1", label: "Diagonal", disciplines: ["architecture"],
+    });
+    expect(plan.records.find(row => row.kind === "opening")).toMatchObject({ openingType: "cased_opening", mark: "C2", width: 1000, height: 2100, position: { x: x * 1750 / 6000, y: 1400 } });
+    const landed = withUpgradePolicy(() => true, () => landImport(model, plan.records));
+    expect(landed.dropped).toEqual([]);
+    const again = importIfc(exported(landed.model).text, {
+      model: hostModel(), referenceId: "ref", sourceKey: "test", sourceId: "v2", label: "Re-export", disciplines: ["architecture"],
+    });
+    expect(again.records.find(row => row.kind === "opening")).toMatchObject({ mark: "C2", width: 1000, height: 2100, offset: 1750 });
   });
 });

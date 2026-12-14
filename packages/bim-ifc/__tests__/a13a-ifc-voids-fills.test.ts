@@ -63,13 +63,13 @@ describe("a13a ifc voids and fills", () => {
     expect(props.length).toBeGreaterThan(0);
   });
 
-  it("read back, the walls and the door and window come in, each in its wall", () => {
+  it("read back, the door, window and cased opening each come in with their wall", () => {
     const { text: ifc } = exported(building());
     const plan = importIfc(ifc, { model: hostModel(), referenceId: "ref", sourceKey: "v1", sourceId: "v1", label: "Round trip", disciplines: ["architecture"] });
     const walls = plan.records.filter((r) => r.kind === "wall");
     const openings = plan.records.flatMap((r) => (r.kind === "opening" ? [r] : []));
     expect(walls).toHaveLength(4);
-    expect(openings.map((o) => o.openingType).sort()).toEqual(["door", "window"]);
+    expect(openings.map((o) => o.openingType).sort()).toEqual(["cased_opening", "door", "window"]);
     const wallIds = new Set(walls.map((w) => w.id));
     for (const o of openings) expect(wallIds.has(o.hostId)).toBe(true);
   });

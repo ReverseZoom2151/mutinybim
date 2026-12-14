@@ -537,7 +537,21 @@ const opening: ImportRuleDef = {
     const centre = { x: (b.min.x + b.max.x) / 2, y: (b.min.y + b.max.y) / 2 };
     const offset = ((centre.x - host.start.x) * dx + (centre.y - host.start.y) * dy) / length;
     const across = Math.abs(((b.max.x - b.min.x) * dx + (b.max.y - b.min.y) * dy) / length);
-    const width = p.overall.width ?? across;
+    // Project the actual frame onto the wall. The diagonal of its world bounds
+    // mixes depth into the width and can even project to zero.
+    let low = Infinity;
+    let high = -Infinity;
+    if (p.overall.width == null && !p.geometry.unread) {
+      for (const { base, along } of p.geometry.extrusions) {
+        const shift = (along.x * dx + along.y * dy) / length;
+        for (const point of base) {
+          const at = ((point.x - host.start.x) * dx + (point.y - host.start.y) * dy) / length;
+          low = Math.min(low, at, at + shift);
+          high = Math.max(high, at, at + shift);
+        }
+      }
+    }
+    const width = p.overall.width ?? (high > low ? high - low : across);
     const height = p.overall.height ?? b.max.z - b.min.z;
     if (!(width > 0) || !(height > 0)) return fail("its size couldn't be read");
     if (offset - width / 2 < -1 || offset + width / 2 > length + 1) return fail("it doesn't fit on the wall it is in");
