@@ -68,7 +68,7 @@ export interface OpenedRecordEvidence extends RecordEvidenceRow {
 
 const NOT_PINNED = "This file is not the exact version the record pinned. Find the pinned original; a newer file does not count.";
 
-async function openOne(row: RecordEvidenceRow, bytes: Uint8Array, readers: RecordEvidenceReaders): Promise<Pick<OpenedRecordEvidence, "opened" | "message" | "pageCount" | "cells">> {
+export async function openRecordEvidenceRow(row: RecordEvidenceRow, bytes: Uint8Array, readers: RecordEvidenceReaders): Promise<Pick<OpenedRecordEvidence, "opened" | "message" | "pageCount" | "cells">> {
   const refused = (message: string) => ({ opened: "refused" as const, message });
   if (!await matchesContentDigest(bytes, row.digest)) return refused(NOT_PINNED);
   const anchor: DocumentEvidenceAnchor = { assetRef: row.assetRef, digest: row.digest, reading: row.reading, locator: row.locator };
@@ -108,7 +108,7 @@ export async function openRecordEvidence(
   const out: OpenedRecordEvidence[] = [];
   for (const row of recordEvidenceRows(model, recordId)) {
     const bytes = assets.get(row.assetRef);
-    out.push({ ...row, ...(bytes ? await openOne(row, bytes, readers) : { opened: "not-requested" as const }) });
+    out.push({ ...row, ...(bytes ? await openRecordEvidenceRow(row, bytes, readers) : { opened: "not-requested" as const }) });
   }
   return out;
 }

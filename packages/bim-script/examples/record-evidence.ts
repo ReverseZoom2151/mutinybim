@@ -27,8 +27,9 @@ export default defineScript({
         { key: "schedule.clearance", value: 900, unit: "mm", evidence: { ...sheet, reading: "direct", locator: { kind: "worksheet_cells", sheet: "Clearances", range: "B3" } } },
       ],
     });
+    // In hosted Files, choose Workbook evidence and enter the saved record ID.
     const rows = documents.recordEvidence(ctx, id);
     ctx.report("Cited sources", rows.map((row) => `${row.supports}: ${row.assetRef} ${row.where} (${row.digest})`));
-    ctx.label("Record a decision and list the exact page and cells it cites");
+    ctx.label("Record " + id + " and list the exact page and cells it cites");
   },
 });

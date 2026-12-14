@@ -17,7 +17,9 @@ import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import postcss from "postcss";
 import { WebSocketServer, type WebSocket } from "ws";
-import { parseAgentSubject, parseBranchModelId } from "@permitzip/bim-kernel";
+import { recordEvidenceRows } from "@permitzip/bim-script";
+import { readWorkbookUpload, workbookRegistry, WorkbookRefusal, type WorkbookCells } from "./workbook-evidence";
+import { parseAgentSubject, parseBranchModelId, projectModelForAudience, canonicalJson } from "@permitzip/bim-kernel";
 import { createDefaultThermalAnalysisRunner, resolveThermalWorkerEnv, TOOL_FAMILIES } from "@permitzip/bim-mcp";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { diskFileUrl, diskObjectStore } from "@permitzip/bim-object-store/disk";
@@ -45,7 +47,10 @@ import { createThermalWorkerFetch } from "./thermal-fetch";
 import { esc, formatWhen, setWaitingApprovals, type Flash } from "./ui";
 import { DEFAULT_STARTER, ModelStore, isStarterKind, previewOfStarter, summarize } from "./models";
 import { ModelCreator } from "./model-creation";
+import { parseModelReviews, parseReviewContext, parseReviewSelection, ReviewAccessDenied, ReviewContextChanged, type ModelReview, type ModelReviewProvider } from "./model-reviews";
 import { createModelFileStore } from "./model-file-store";
+import { createJsonFileLibraryAssetRepository, createLibraryAssetStore } from "./library-asset-store";
+import { createSiteContextHandler } from "./site-context-handler";
 import type { StoredObject } from "@permitzip/bim-object-store";
 import type { ObjectStoreError } from "@permitzip/bim-object-store/errors";
 import { valueOrThrow, type Result } from "@permitzip/bim-object-store/result";
@@ -55,7 +60,7 @@ import { createLinkedHosts, LINK_STATE_PREFIX, linkedReturnFor, readLinkKeys, ty
 import { readReviewFeedback, requestedPlanReview, returnedPlanReview } from "./approval-feedback";
 import { approvalPlanMode } from "./approval-plan-view";
 import { approvalPlanEvidence } from "./approval-plan";
-import { approvalPage, approvalsPage, assistantConsentPage, confirmEmailPage, connectPage, copyAccessPage, filesPage, forgotPage, forkPage, invitationPage, landingPage, linkedOfferPage, loginPage, messagePage, modelsPage, notePublicationPage, privacyPage, quotePage, resetPage, settingsPage, sharePage, signupPage, supabaseResetPage, termsPage, type LinkedModelsView, type LinkedSwitch } from "./pages";
+import { workbookPage, approvalPage, approvalsPage, assistantConsentPage, confirmEmailPage, connectPage, copyAccessPage, filesPage, forgotPage, forkPage, invitationPage, landingPage, linkedOfferPage, loginPage, messagePage, modelsPage, notePublicationPage, privacyPage, quotePage, resetPage, settingsPage, sharePage, signupPage, supabaseResetPage, termsPage, type LinkedModelsView, type LinkedSwitch } from "./pages";
 import { confirmMail, EMAIL_SHAPE, invitationMail, resetMail, smtpMailer, type Mailer } from "./mailer";
 import { INVITATION_DAYS, normalizeInviteEmail, type InvitationRole } from "./model-invitations";
 import { bindOAuthState, CONFIRM_LINK_HOURS, digest, hashPassword, issueEmailConfirmation, issuePasswordReset, pkcePair, randomToken, verifyPassword } from "./secrets";
@@ -126,7 +131,11 @@ function clientIp(req: IncomingMessage, trustProxy: boolean): string {
   return req.socket.remoteAddress ?? "?";
 }
 
+export type { ModelReview, ModelReviewProvider, ModelReviewTarget } from "./model-reviews";
+
 export interface AppOptions {
+  /** Optional reader for the signed-in person's published reviews of this exact model head. */
+  readonly reviews?: ModelReviewProvider;
   /** Used by tests to answer the sign-in provider's addresses. */
   readonly fetchImpl?: Fetch;
   /** Skip the editor bundle (tests that only need accounts and sync). */
@@ -314,6 +323,7 @@ class Throttle {
 
 export function createApp(config: WebConfig, options: AppOptions = {}): App {
   installFirstPartyAddOns();
+  const reviews = options.reviews;
   const db: Db = config.supabase?.secretKey
     ? openSupabaseStore({ url: config.supabase.url, secretKey: config.supabase.secretKey, ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}) })
     : openDb(path.join(config.dataDir, "accounts.sqlite"));
@@ -321,6 +331,7 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
     void db.touchModel(modelId).catch((err: unknown) => console.error("[mutinybim-web] touching model updated_at failed", { modelId, err }));
   });
   const creator = new ModelCreator(db, path.join(config.dataDir, "models"));
+  const workbooks = workbookRegistry(diskObjectStore(path.join(config.dataDir, "workbook-sources")));
   const filesRoot = path.join(config.dataDir, "assistant-files");
   const fileStore = createModelFileStore({
     store: diskObjectStore(filesRoot), files: db.files, origin: config.origin,
@@ -332,6 +343,11 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
       return (await models.headFor(baseModelOf(modelId), modelId))?.revision === revision;
     },
   });
+  const libraryAssetStore = createLibraryAssetStore({
+    store: diskObjectStore(path.join(config.dataDir, "library-blobs")),
+    repo: createJsonFileLibraryAssetRepository(path.join(config.dataDir, "library-index.json")),
+  });
+  const siteContextHandler = createSiteContextHandler();
   const throttle = new Throttle(20, 10 * 60_000);
   const mailer = options.mailer !== undefined ? options.mailer : config.mail ? smtpMailer(config.mail) : null;
   // A few reset emails per address per hour, so nobody can flood an inbox or keep replacing its link.
@@ -497,6 +513,19 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
     if (!found) throw new Refusal(404, NOT_YOURS);
     return found;
   };
+
+  async function reviewRevision(user: UserRow, modelId: string, branch: string | null): Promise<number> {
+    const { model, access } = await reachableModel(user, modelId);
+    const requested = branch === null ? model.id : `${model.id}~${branch}`;
+    if (branch !== null && (!parseBranchModelId(requested) ||
+        !await models.copyAdmission(model.id, requested, user.id, access !== "view"))) {
+      throw new Refusal(404, NOT_YOURS);
+    }
+    const head = await models.headFor(model.id, requested);
+    if (!head) throw new Refusal(404, NOT_YOURS);
+    return head.revision;
+  }
+
   /** Renaming, deleting and sharing are the owner's alone. */
   const ownModel = async (user: UserRow, modelId: string): Promise<ModelRow> => {
     const found = await reachableModel(user, modelId);
@@ -1125,6 +1154,14 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
       }
     }
 
+    if (user && pathname.startsWith("/api/library/")) {
+      if (await libraryAssetStore.handleNodeRequest(req, res, { actorUserId: user.id })) return;
+    }
+
+    if (user && pathname === "/api/site-context") {
+      if (await siteContextHandler(req, res, url)) return;
+    }
+
     if (user && pathname === "/models") {
       if (method === "GET") {
         const welcome = url.searchParams.get("welcome") === "1";
@@ -1245,6 +1282,7 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
       disconnect(model.id, null);
       // Before the model's own file is set aside: this never throws, so the files go even if that fails.
       await fileStore.removeStored(model.id, stored);
+      await workbooks.removeModel(model.id).catch(() => console.error("[mutinybim-web] workbook cleanup failed", { modelId: model.id }));
       await models.remove(model.id);
       console.log("[mutinybim-web] model deleted", { modelId: model.id, userId: user.id, files: stored.length });
       return redirect(res, `/models?deleted=${encodeURIComponent(model.name)}`);
@@ -1429,6 +1467,71 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
         kind: "edit", key: null, landing: { format: "mutiny-note-publication/v1", noteId: note.id, revision: note.revision, digest: note.digest, publicNote },
       });
       return redirect(res, `/approvals/${approval.id}`);
+    }
+
+    const workbookRoute = pathname.match(/^\/models\/([a-z0-9-]+)\/workbooks$/);
+    if (user && workbookRoute?.[1] && (method === "GET" || method === "POST")) {
+      const baseId = workbookRoute[1];
+      if (["branch", "record", "action", "index", "revision"].some((key) => url.searchParams.getAll(key).length > 1)) {
+        throw new Refusal(400, "Choose one saved citation.");
+      }
+      const branch = url.searchParams.get("branch");
+      const scope = branch === null ? baseId : `${baseId}~${branch}`;
+      if (branch !== null && !parseBranchModelId(scope)) throw new Refusal(404, NO_FILE);
+      const admit = async () => {
+        const { model, access } = await reachableModel(user, baseId);
+        const copy = branch === null ? null : await models.copyAdmission(baseId, scope, user.id, access !== "view");
+        if (branch !== null && !copy) throw new Refusal(404, NO_FILE);
+        // Same principals as Main sharing and private-copy sharing. A root owner
+        // does not acquire control over someone else's private working copy.
+        const manage = branch === null ? access === "owner" : Boolean(copy?.canWrite &&
+          (await models.copySharing(baseId, user.id)).some((item) => item.id === branch && item.open));
+        const head = await models.headFor(baseId, scope);
+        if (!head) throw new Refusal(404, NO_FILE);
+        return { model, head, manage, name: copy?.name ?? model.name };
+      };
+      const { head, manage, name } = await admit();
+      const recordId = url.searchParams.get("record")?.trim() ?? "";
+      const saved = projectModelForAudience(head);
+      if (recordId && (!Object.hasOwn(saved.elements, recordId) || recordId.length > 256)) throw new Refusal(404, NO_FILE);
+      let rows: ReturnType<typeof recordEvidenceRows> = [];
+      try { if (recordId) rows = recordEvidenceRows(saved, recordId); }
+      catch { throw new Refusal(404, NO_FILE); }
+      const current = async (write: boolean) => {
+        try {
+          const fresh = await admit();
+          if ((write && !fresh.manage) || fresh.head.modelId !== head.modelId || fresh.head.revision !== head.revision) return false;
+          // A closed Main is reloaded from disk, so object identity alone is insufficient.
+          return !recordId || fresh.head === head ||
+            canonicalJson(recordEvidenceRows(projectModelForAudience(fresh.head), recordId)) === canonicalJson(rows);
+        } catch { return false; }
+      };
+      let opened: { index: number; cells: WorkbookCells } | undefined;
+      let message: string | undefined;
+      if (method === "POST") {
+        const op = url.searchParams.get("action");
+        const index = Number(url.searchParams.get("index"));
+        const row = rows[index];
+        if (!recordId || !row || !Number.isSafeInteger(index) || String(index) !== url.searchParams.get("index") ||
+            url.searchParams.get("revision") !== String(head.revision)) throw new Refusal(409, "Reopen the saved citation and try again.");
+        const citation = { scope, recordId, index, row };
+        if (op !== "open" && !manage) throw new Refusal(403, "Only the person managing access can register or remove a workbook.");
+        try {
+          if (op === "open") opened = { index, cells: await workbooks.open(citation, () => current(false)) };
+          else if (op === "register") {
+            await workbooks.register(citation, await readWorkbookUpload(req), () => current(true));
+            message = "Registered the exact workbook for " + row.where + ".";
+          } else if (op === "remove") {
+            await workbooks.remove(citation, () => current(true));
+            message = "Removed the binding for " + row.where + ".";
+          } else throw new Refusal(400, "Choose a workbook action.");
+        } catch (error) {
+          if (error instanceof WorkbookRefusal) throw new Refusal(409, error.message);
+          throw error;
+        }
+      }
+      if (!await current(false)) throw new Refusal(404, NO_FILE);
+      return html(res, 200, workbookPage(config, user, { baseId, branch, name, revision: head.revision, recordId, rows, manage, opened, message }), { "cache-control": "private, no-store" });
     }
 
     const filesRoute = pathname.match(/^\/models\/([a-z0-9-]+)\/files$/);
@@ -1762,6 +1865,60 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
     // What is waiting for this person's answer (the editor's notice and the header count read it every few seconds).
     if (user && method === "GET" && pathname === "/api/hosted/approvals/waiting") return json(res, 200, { waiting: await approvals.waiting(user.id) });
 
+    const reviewRoute = pathname.match(/^\/api\/hosted\/models\/([a-z0-9-]+)\/reviews$/);
+    if (user && reviewRoute?.[1]) {
+      if (!reviews) return json(res, 404, { error: "Reviews are not enabled." });
+      if (method !== "GET" && !(method === "POST" && reviews.context)) return json(res, 405, { error: "Method not allowed." });
+      // The page ID only detects an account switch. The session owns the identity.
+      if (!sameOrigin(req) || req.headers["x-review-user"] !== user.id) {
+        return json(res, 403, { error: "Reload the editor before reading reviews." });
+      }
+      const modelId = reviewRoute[1];
+      const branch = url.searchParams.get("branch");
+      if (url.searchParams.size !== (branch === null ? 0 : 1)) return json(res, 400, { error: "Invalid review request." });
+      // Two sign-ins for one account may have different review permissions.
+      // Legacy sessions can have a shortened token hash in place of an ID.
+      const token = sessionToken(req);
+      const loginHash = token ? digest(token) : null;
+      const login = loginHash ? await db.session(loginHash) : null;
+      if (!login || login.user.id !== user.id || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(login.id)) {
+        return json(res, 401, { error: "Sign in again to read reviews." });
+      }
+      let selection;
+      if (method === "POST") {
+        if (!req.headers.origin || req.headers["content-type"]?.split(";")[0] !== "application/json") {
+          return json(res, 400, { error: "Choose a firm from this editor." });
+        }
+        const body = await readBody(req);
+        try { selection = parseReviewSelection(JSON.parse(body)); }
+        catch { return json(res, 400, { error: "Choose a firm again." }); }
+      }
+      const revision = await reviewRevision(user, modelId, branch);
+      const target = { userId: user.id, sessionId: login.id, modelId, branch, revision };
+      let context;
+      let denied = false;
+      let items: readonly ModelReview[] = [];
+      try {
+        if (reviews.context) {
+          context = parseReviewContext(await reviews.context(target, selection));
+          if (selection && context.selected !== selection.key) throw new ReviewContextChanged();
+        }
+        // Pin the read to the displayed choice even if another tab changes firms.
+        if (!context || context.selected) items = parseModelReviews(await reviews(target, context?.version));
+      } catch (error) {
+        if (error instanceof ReviewContextChanged) return json(res, 409, { error: "Refresh and check the current firm." });
+        if (!(error instanceof ReviewAccessDenied)) return json(res, 503, { error: "Reviews are unavailable right now." });
+        denied = true;
+      }
+      // A provider call may outlast the sign-in, a share, or the revision it described.
+      const current = loginHash ? await db.session(loginHash) : null;
+      if (current?.user.id !== user.id || current.id !== login.id) return json(res, 401, { error: "You are signed out. Log in again." });
+      if (await reviewRevision(current.user, modelId, branch) !== revision || items.some(item => item.revision !== revision)) {
+        return json(res, 409, { error: "The reviews do not match this revision." });
+      }
+      if (denied) return json(res, 403, { context, error: "Check your access and reopen the model." });
+      return json(res, 200, { context, reviews: items });
+    }
     const summaryRoute = pathname.match(/^\/api\/hosted\/models\/([a-z0-9-]+)\/summary$/);
     if (user && method === "GET" && summaryRoute?.[1]) {
       const { model } = await reachableModel(user, summaryRoute[1]);
@@ -1855,7 +2012,7 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
       if (!editor) return html(res, 503, messagePage(config, user, "The editor is off", "This server was started without the editor."));
       const owner = access === "owner" ? null : ((await db.userById(model.owner_id))?.display_name ?? "its owner");
       const pageAccess = copy ? (copy.canWrite ? (access === "owner" ? "owner" : "edit") : "view") : access;
-      const pageData = JSON.stringify({ modelId: model.id, modelName: model.name, userId: user.id, displayName: user.display_name, quoteLabel: config.quote?.label ?? null, access: pageAccess, owner, colorScheme: user.color_scheme }).replace(/</g, "\\u003c");
+      const pageData = JSON.stringify({ modelId: model.id, modelName: model.name, userId: user.id, displayName: user.display_name, quoteLabel: config.quote?.label ?? null, access: pageAccess, owner, colorScheme: user.color_scheme, ...(reviews && { reviewsEnabled: true }) }).replace(/</g, "\\u003c");
       return html(res, 200, editorHtml(model.name, pageData, user.color_scheme));
     }
 

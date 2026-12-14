@@ -4,6 +4,8 @@
  * MutinyBIM primitives (packages/bim-ui). Every list has an empty state;
  * every form says what went wrong in words.
  */
+import type { RecordEvidenceRow } from "@permitzip/bim-script";
+import type { WorkbookCells } from "./workbook-evidence";
 import type { ComponentProps, ReactNode } from "react";
 import { randomUUID } from "node:crypto";
 import { requestedPlanReview, returnedPlanReview } from "./approval-feedback";
@@ -925,7 +927,66 @@ export function notePublicationPage(config: WebConfig, user: UserRow, model: Mod
   );
 }
 
-/** A model's stored files (#30): its printed and issued sets, for everyone who can open the model. */
+function cellReading(value: unknown): string {
+  if (!value || typeof value !== "object" || !("kind" in value) || typeof value.kind !== "string") return "Unknown";
+  if ("raw" in value && typeof value.raw === "string") return value.raw + " (" + value.kind + ")";
+  return value.kind === "formula" ? "Formula (not evaluated)" : value.kind;
+}
+
+export function workbookPage(config: WebConfig, user: UserRow, data: {
+  baseId: string; branch: string | null; name: string; revision: number; recordId: string;
+  rows: readonly RecordEvidenceRow[]; manage: boolean;
+  opened?: { index: number; cells: WorkbookCells }; message?: string;
+}): string {
+  const { baseId, branch, name, revision, recordId, rows, manage, opened, message } = data;
+  const path = `/models/${baseId}/workbooks`;
+  const action = (index: number, op: string) => path + "?" + new URLSearchParams({
+    ...(branch === null ? {} : { branch }), record: recordId, revision: String(revision), index: String(index), action: op,
+  });
+  return page(<>
+    <a href={`/models/${baseId}/files${branch === null ? "" : "?branch=" + encodeURIComponent(branch)}`}>Back to Files</a>
+    <PageTitle lede={`${name} · Revision ${revision}. Open one cited range at a time. Conflicting readings remain separate.`}>Workbook evidence</PageTitle>
+    <Card>
+      <CardContent>
+        <form method="get" action={path} className="flex flex-wrap items-end gap-3">
+          {branch !== null && <Input type="hidden" name="branch" value={branch} />}
+          <Field><Label htmlFor="evidence-record">Saved record ID</Label>
+            <Input required id="evidence-record" name="record" defaultValue={recordId} maxLength={256} />
+          </Field>
+          <Button type="submit">Find citations</Button>
+        </form>
+        {message && <p role="status">{message}</p>}
+        {recordId && !rows.length && <p>No cited sources on this record.</p>}
+      </CardContent>
+    </Card>
+    {rows.map((row, index) => <Card key={index}>
+      <CardHeader>
+        <CardTitle>{row.supports}</CardTitle>
+        <CardDescription className="break-all">{row.assetRef} · {row.where} · {row.digest}</CardDescription>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-3">
+        {row.reading !== "direct" ? <p>OCR awaiting review.</p> : row.locator.kind !== "worksheet_cells" ? <p>This source is not a workbook.</p> : <>
+          <form method="post" action={action(index, "open")}><Button type="submit">Open {row.where}</Button></form>
+          {opened?.index === index && <div role="status" className="break-words">
+            {Object.entries(opened.cells).map(([cell, value]) => <p key={cell}>{cell} · {cellReading(value)}</p>)}
+          </div>}
+          {manage && <details>
+            <summary>Manage this citation</summary>
+            <p className="my-2 text-sm">This uploads and retains the original workbook on this host. Anyone with access to this {branch === null ? "model" : "copy"} can open only the cited range here. Removing the binding leaves the model unchanged.</p>
+            <form method="post" encType="multipart/form-data" action={action(index, "register")} className="flex flex-wrap items-end gap-3">
+              <Field><Label htmlFor={`source-${index}`}>Exact XLSX file (up to 16 MiB)</Label>
+                <Input id={`source-${index}`} type="file" name="workbook" accept=".xlsx" required />
+              </Field>
+              <Button type="submit">Register workbook</Button>
+            </form>
+            <form method="post" action={action(index, "remove")} className="mt-3"><Button variant="outline" type="submit">Remove binding</Button></form>
+          </details>}
+        </>}
+      </CardContent>
+    </Card>)}
+  </>, { title: "Workbook evidence", user: frameUser(user), quote: config.quote, current: "models" });
+}
+
 export function filesPage(config: WebConfig, user: UserRow, model: ModelRow, access: ModelAccess, files: readonly ModelFile[], details: ReadonlyMap<string, ModelFileDetail> = new Map(), copy?: { readonly id: string; readonly name: string }): string {
   return page(
     <>
@@ -941,6 +1002,7 @@ export function filesPage(config: WebConfig, user: UserRow, model: ModelRow, acc
             Files
           </span>
         </nav>
+        <a className="underline" href={`/models/${model.id}/workbooks${copy ? "?branch=" + encodeURIComponent(copy.id) : ""}`}>Workbook evidence</a>
         <PageTitle lede={copy ? "Saved exports from this exact copy. Only people who can open the copy can download them." : access === "view" ? "This model’s printed and issued drawing sets. You can download them with view-only access." : "This model’s printed and issued drawing sets. Anyone the model is shared with can download them."}>Files of “{copy?.name ?? model.name}”</PageTitle>
       </div>
       <Card>
