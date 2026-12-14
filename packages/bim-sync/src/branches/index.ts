@@ -1,6 +1,7 @@
 export * from "./protocol";
 export * from "./history";
 export * from "./saved-wall-comparison";
+export * from "./saved-design-options";
 export * from "./concept-image-receipt";
 export * from "./concept-pixel-feedback";
 export * from "./coverage";

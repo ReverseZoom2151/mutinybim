@@ -83,6 +83,22 @@ describe("examples: every showcase script runs through the core tools", () => {
     }) }]);
   }, 120_000);
 
+  it("design-option-brief measures existing Showcase outlines without editing", async () => {
+    const result = await runExample(KIT_EXAMPLE_SOURCES["design-option-brief"]!, {
+      repoRoot: REPO_ROOT, modelId: "design-option-brief", start: "showcase",
+    });
+    expect(result.steps).toBe(0);
+    expect(result.model.elements["sheet-design-option-brief"]).toMatchObject({ kind: "sheet", number: "G-905" });
+    expect(result.model.elements["sheet-design-option-brief-outline-0-0"]).toMatchObject({ shape: "polyline", closed: true });
+    expect(result.model.elements["sheet-design-option-brief-outline-1-0"]).toMatchObject({ shape: "polyline", closed: true });
+    expect(result.report).toMatchObject([{ label: "Native plan-outline evidence", value: { status: "measured",
+      briefDigest: expect.stringMatching(/^sha256:[a-f0-9]{64}$/),
+      program: [{ id: "sp-102", status: "met" }, { id: "sp-104", status: "met", shape: { area: { kind: "area", value: 50.958506 } } }],
+      systems: [{ id: "sys-dcw", status: "met" }],
+    } }, { label: "Program before changes", value: { entry: "revise" } },
+      { label: "Current constraints and preferences", value: { status: "compared", score: { possible: 5 } } }]);
+  }, 120_000);
+
   it("change-order-pricing prices each party's own book and names the unpriced line, without applying anything", async () => {
     const result = await run("change-order-pricing");
     expect(result.steps).toBe(0);

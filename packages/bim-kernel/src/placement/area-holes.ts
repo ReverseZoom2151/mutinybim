@@ -116,3 +116,22 @@ export function roundBore(center: Vec2, diameterMm: number): Vec2[] {
     return { x: center.x + r * Math.cos(angle), y: center.y + r * Math.sin(angle) };
   });
 }
+
+/** Two selected native plan rings. A point contact is not a shared edge.
+ * A keep-apart zone excludes boundary contact as well as containment. */
+export function planRingRelation(first: readonly Vec2[], second: readonly Vec2[]): "separate" | "contact" | "shared_edge" | "invalid" {
+  const a = checkedRing(first, "First"), b = checkedRing(second, "Second");
+  if (typeof a === "string" || typeof b === "string") return "invalid";
+  if (!ringsTouch(a, b)) return inside(a.points[0]!, b) || inside(b.points[0]!, a) ? "contact" : "separate";
+  const winding = (r: Ring) => Math.sign(r.edges.reduce((v, e) => v + e.a.x * e.b.y - e.a.y * e.b.x, 0));
+  const sign = winding(a) * winding(b);
+  const shared = a.edges.some((e) => anyEdge(b.tree, e, (f) => {
+    if (side(e.a, e.b, f.a) || side(e.a, e.b, f.b)) return false;
+    const dx = e.b.x - e.a.x, dy = e.b.y - e.a.y;
+    if (sign * (dx * (f.b.x - f.a.x) + dy * (f.b.y - f.a.y)) >= 0) return false;
+    const axis = Math.abs(dx) >= Math.abs(dy) ? "x" : "y";
+    return Math.min(Math.max(e.a[axis], e.b[axis]), Math.max(f.a[axis], f.b[axis])) >
+      Math.max(Math.min(e.a[axis], e.b[axis]), Math.min(f.a[axis], f.b[axis])) + EPS;
+  }));
+  return shared ? "shared_edge" : "contact";
+}

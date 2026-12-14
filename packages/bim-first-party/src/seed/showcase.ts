@@ -7,10 +7,14 @@ import {
   commandSchema,
   createTagStyleFromPreset,
   DEFAULT_SETTINGS,
+  designOptionPairSheetCommands,
+  designOptionSelectedIds,
   elementValues,
   exampleFoldingLeaves,
   END_INVERT_KEY,
   executeCommand,
+  layoutDesignOptionPair,
+  measureDesignOption,
   installModelSetupHost,
   HANDOFF_FROM_SYSTEM_KEY,
   HANDOFF_TARGET_ID_KEY,
@@ -25,6 +29,7 @@ import {
   unitSystemOf,
   withUpgradePolicy,
   type Command,
+  prepareDesignProgram,
   type ModelState,
   type PartTypeDefinition,
   type Revision,
@@ -6721,6 +6726,32 @@ function buildShowcase(modelId: string): ModelState {
   const takeoff = takeoffScheduleDefinition();
   // The discipline files the schedule in Showcase's browser; its rows still cover every trade.
   m = runCmds(m, [{ type: "create_view", viewId: "view-quantity-handoff", name: takeoff.name, viewType: "schedule", props: { discipline: "architecture", scheduleV2: takeoff } }]);
+
+  const designBrief = prepareDesignProgram({
+    entry: "revise", unit: "m2", title: "Synthetic office fit-out", sources: ["Showcase G-905"],
+    envelopeId: "slab-l1-main", levelIds: ["L1"],
+    intent: { phase: "Concept", baseRevision: m.revision,
+      systems: [{ id: "sys-dcw", source: "Showcase G-905", priority: "required" }],
+      relations: [{ rule: "shared_edge", first: "sp-102", second: "sp-104", weight: 2, source: "Showcase G-905" }] },
+    program: [
+      { id: "sp-102", label: "Retained services room", minimum: 4, source: "Showcase G-905", priority: "required", retainOutline: true },
+      { id: "sp-104", label: "Studio", minimum: 35, source: "Showcase G-905", priority: "preferred", weight: 3 },
+    ],
+  }).brief;
+  const picked = (state: ModelState) => measureDesignOption(designBrief,
+    Object.fromEntries(designOptionSelectedIds(designBrief).map((id) => [id, state.elements[id] ?? null])));
+  const optionBase = picked(m);
+  const previewOption = (id: "sp-102" | "sp-104") => {
+    const space = m.elements[id];
+    if (space?.kind !== "space" || space.bounds.kind !== "outline") throw new Error("Showcase option sheet needs its native space outline.");
+    const preview = runCmds(m, [{ type: "edit_space", spaceId: id,
+      outline: space.bounds.outline.map((point) => ({ ...point, x: point.x + 300 })) }]);
+    return picked(preview);
+  };
+  const optionPair = layoutDesignOptionPair(designBrief, optionBase, previewOption("sp-104"), previewOption("sp-102"));
+  if (optionPair.status !== "laid_out") throw new Error(`Showcase option sheet: ${optionPair.reason}`);
+  m = runCmds(m, designOptionPairSheetCommands(optionPair, { sheetId: "sheet-design-option-brief", number: "G-905",
+    titles: ["A — move the studio (synthetic preview)", "B — move the retained room (synthetic preview)"] }));
 
   // Linked CAD (.dwg) architectural underlays — Level 1 floor plan + vertical East-West building section.
   // Demonstrates 3D-placed CAD backgrounds in 3D, floor plans, and sections plus AI alignment verification.
