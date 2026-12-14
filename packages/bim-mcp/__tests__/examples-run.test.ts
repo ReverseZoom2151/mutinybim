@@ -18,7 +18,7 @@ import { danglingReferences, entityCounts, exportIfc, readStep, type StepToken }
 import { fieldText, lengthText, runNeighbours, type BimElement, type ModelState } from "@permitzip/bim-kernel";
 import { evaluateClashReport, KIT_EXAMPLES, KIT_EXAMPLE_SOURCES, sliceModel, type ClashReport } from "@permitzip/bim-script";
 import { OPT_IN_EXAMPLE_SOURCES } from "../../bim-script/src/examples.generated";
-import { runExample, type ExampleRun } from "../src/examples";
+import { runExample, runScriptThroughCoreTools, type ExampleRun } from "../src/examples";
 
 const REPO_ROOT = resolve(__dirname, "../../..");
 const DIR = resolve(__dirname, "../../bim-script/examples");
@@ -31,6 +31,20 @@ const field = <T>(e: BimElement | undefined, key: string): T | undefined => (e &
 const run = (name: string): Promise<ExampleRun> => runExample(KIT_EXAMPLE_SOURCES[name] ?? "", { repoRoot: REPO_ROOT, modelId: name });
 
 describe("examples: every showcase script runs through the core tools", () => {
+  it("duplicate-review surfaces both footprint hits and a reversed pipe overlap automatically", async () => {
+    const { report, model } = await run("duplicate-review");
+    expect(report?.[0]?.value).toEqual({ "duplicate-footprint": 2, "duplicate-run": 1 });
+    expect(report?.[1]?.value).toBe(1);
+    // A later step places a third diffuser near the first. Only pairs touching that step appear.
+    const source = `import { defineScript, equipment, units } from "@permitzip/bim-script";
+      export default defineScript({ kind: "layout", reads: { all: true }, parameters: {}, run(ctx) {
+        equipment.place(ctx, { level: "Level 1", type: "builtin:supply-diffuser-24@1", at: { x: units.mm(-47000), y: units.mm(-39000) }, height: units.mm(2700), mark: "DIFF-3" });
+        ctx.note({ publicNote: "Test a later placement at the same spot." });
+      } });`;
+    const next = await runScriptThroughCoreTools(model, source, { repoRoot: REPO_ROOT, apply: false });
+    expect(next.preview?.duplicates).toMatchObject({ scope: "touched", total: 2, by_rule: { "duplicate-footprint": 2 } });
+  });
+
   it("every file in the examples folder is in the catalogue, with its source", () => {
     const files = readdirSync(DIR).filter((f) => f.endsWith(".ts")).map((f) => f.replace(/\.ts$/, "")).sort();
     expect(KIT_EXAMPLES.map((x) => x.name).sort()).toEqual(files);

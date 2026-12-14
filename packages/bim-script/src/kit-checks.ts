@@ -1,6 +1,6 @@
 import { asStair, checkStairArrival, STAIR_ARRIVAL_RULE, type StairArrivalResult } from "@permitzip/bim-pack-architecture";
 import { arrivalReadIssue, previousArrivalReaders } from "./stair-reads";
-import { findingOnLevel, LintEngine, activeLintRules, readLintConfig, rulesFor, type Finding, type Ruleset, type Severity } from "@permitzip/bim-lint";
+import { DUPLICATE_PIPE_RULE, NEARBY_FAMILY_RULE, findingOnLevel, LintEngine, activeLintRules, readLintConfig, rulesFor, type Finding, type Ruleset, type Severity } from "@permitzip/bim-lint";
 import {
   DEFAULT_SETTINGS,
   buildHistoryGraph,
@@ -42,7 +42,7 @@ import { orphanRuns, type OrphanRunsOptions, type OrphanRunsReport } from "./kit
  * so their clashes are not here.
  */
 
-export const CLASH_TYPES = ["hard", "self", "soft", "clearance", "dedicated_space", "ceiling", "placement", "connectors", "junctions"] as const;
+export const CLASH_TYPES = ["hard", "self", "soft", "clearance", "dedicated_space", "ceiling", "placement", "connectors", "junctions", "duplicates", "nearby_family"] as const;
 export type ClashType = (typeof CLASH_TYPES)[number];
 
 /** An absent stair has no marker. */
@@ -55,6 +55,8 @@ export const CLASH_SCOPES = ["touched", "level", "all"] as const;
 export type ClashScope = (typeof CLASH_SCOPES)[number];
 
 const RULES_FOR_TYPE: Readonly<Record<ClashType, readonly string[]>> = {
+  duplicates: ["duplicate-footprint", DUPLICATE_PIPE_RULE.id],
+  nearby_family: [NEARBY_FAMILY_RULE.id],
   hard: ["clash-hard"],
   self: ["clash-self"],
   soft: ["clash-soft"],
@@ -71,7 +73,7 @@ const SEVERITY_RANK: Readonly<Record<Severity, number>> = { error: 0, warning: 1
 export interface ClashCheckSpec {
   /** "coordination" (default: hard and soft clashes, clearances), "default", "documents" or "issue". */
   readonly ruleset?: Ruleset;
-  /** Filter findings to specific clash categories ("hard", "self", "soft", "clearance", "dedicated_space", "ceiling", "placement", "connectors", "junctions"). */
+  /** Filter findings to specific clash categories ("hard", "self", "soft", "clearance", "dedicated_space", "ceiling", "placement", "connectors", "junctions", "duplicates", "nearby_family"). */
   readonly types?: readonly ClashType[];
   /** Minimum severity to include ("error", "warning", or "info"). */
   readonly minSeverity?: Severity;
@@ -212,7 +214,10 @@ export function evaluateClashes(model: ModelState, options: RawClashReportOption
       }
     }
   }
-  const engine = new LintEngine();
+  const reviews = [DUPLICATE_PIPE_RULE, NEARBY_FAMILY_RULE].filter((rule) => rules?.has(rule.id));
+  const engine = reviews.length && rules
+    ? new LintEngine([...activeLintRules().filter((rule) => rules.has(rule.id)), ...reviews])
+    : new LintEngine();
   engine.build(model);
   const raw = engine.check({
     config,
@@ -233,6 +238,8 @@ export function evaluateClashes(model: ModelState, options: RawClashReportOption
   }
   return raw.filter((f) => {
     if (rules && !rules.has(f.rule)) return false;
+    if (idSet && (f.rule === "duplicate-footprint" || f.rule === DUPLICATE_PIPE_RULE.id || f.rule === NEARBY_FAMILY_RULE.id) &&
+        !f.elementIds.some((id) => idSet.has(id))) return false;
     if (SEVERITY_RANK[f.severity] > minRank) return false;
     if (wantedLevel !== null && !findingOnLevel(f, model, wantedLevel)) return false;
     if (touched && !f.elementIds.some(id => touched.has(id) || affected.get(f.rule)?.has(id))) {

@@ -305,7 +305,7 @@ function duplicateFootprints(ctx: RuleContext, el: BimElement): void {
   for (const other of ctx.bodiesNear(body.box)) {
     if (other.elementId === null || other.elementId === el.id) continue;
     const them = ctx.model.elements[other.elementId];
-    if (!them || duplicateGroup(ctx, them) !== group) continue;
+    if (!them || body.layer !== other.layer || duplicateGroup(ctx, them) !== group) continue;
     // Stacked, not coincident: a pad on a floor slab, a unit on another's top.
     if (Math.min(body.box.max.z, other.box.max.z) - Math.max(body.box.min.z, other.box.min.z) <= 0) continue;
     const theirs = footprintOf(ctx, them, other.box);
@@ -320,8 +320,8 @@ function duplicateFootprints(ctx: RuleContext, el: BimElement): void {
       severity: "warning",
       elementIds: [first, second],
       at: { level: ctx.levelNameOf(el), x_ft: feet(c.x), y_ft: feet(c.y), z_ft: feet(c.z) },
-      message: clip(`${ctx.name(first)} ${first} and ${ctx.name(second)} ${second} share ${Math.floor(share * 100)}% of their footprint: probably one thing modeled twice`),
-      fix: { tool: "bim_delete_elements", hint: "delete the copy you don't want, or move it if both are real" },
+      message: clip(`${ctx.name(first)} ${first} and ${ctx.name(second)} ${second} share ${Math.min(100, Math.floor(share * 100))}% of their footprint: probably one thing modeled twice`),
+      fix: { tool: "bim_move_elements", hint: "Review both elements and their hosts before adjusting the layout" },
     });
   }
 }

@@ -908,6 +908,7 @@ interface Checked {
   readonly change: ScriptChangeReport | ScriptEditChangeReport;
   readonly hash: string;
   readonly clashes?: ClashReport;
+  readonly duplicates?: ClashReport;
   readonly selfClashes?: SelfClashReport;
   readonly governance?: ScriptImpactReport;
 }
@@ -968,13 +969,24 @@ async function checked(helpers: ScriptToolHost, run: RunOnModel, clashOptions?: 
   if (!result.ok) return { stopped: result };
   const output = withModelStatePacks(run.head, () => parseScriptOutput(result.output));
   if (output.kind === "part_types") await drawingEngine(helpers);
+  let duplicates: ClashReport | undefined;
   let reportClashes: (() => Promise<ClashReport>) | undefined;
   const check = checkScriptOutput(run.head, output, {
     features: run.slice.features,
     slice: run.slice,
-    ...(clashOptions && output.kind === "edits" && output.steps > 0
+    ...(clashOptions !== undefined && output.kind === "edits" && output.steps > 0
       ? {
           onAfterEdits: (after, touchedIds) => {
+            // The preview has the complete post-edit model. Include earlier steps
+            // as potential partners while restricting the report to edited subjects.
+            if (touchedIds.some((id) => {
+              const el = after.elements[id];
+              return el?.kind === "part" || el?.kind === "slab" || (el?.kind === "run_segment" && el.domain === "pipe");
+            })) {
+              duplicates = withModelStatePacks(after, () => evaluateClashReport(after,
+                { types: ["duplicates"], scope: "touched", maxFindings: 10 }, touchedIds));
+            }
+            if (!clashOptions) return;
             reportClashes = async () => {
               let model = after;
               if (run.readSurfaces && (!clashOptions.types?.length || clashOptions.types.includes("junctions"))) {
@@ -1017,6 +1029,7 @@ async function checked(helpers: ScriptToolHost, run: RunOnModel, clashOptions?: 
     change,
     hash: outputHash(output),
     ...(clashes ? { clashes } : {}),
+    ...(duplicates ? { duplicates } : {}),
     ...(selfClashes ? { selfClashes } : {}),
     ...(governance ? { governance } : {}),
   };
@@ -2592,6 +2605,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
             checks: checkLines(got.check),
             ...(previewNativeWarnings.length > 0 ? { warnings: capped(previewNativeWarnings, MAX_FINDINGS).shown } : {}),
             ...(got.clashes ? { clashes: got.clashes } : {}),
+            ...(got.duplicates ? { duplicates: got.duplicates } : {}),
             ...(got.selfClashes ? { self_clashes: got.selfClashes } : {}),
             ...(got.governance
               ? (() => {
