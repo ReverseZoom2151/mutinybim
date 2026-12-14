@@ -105,6 +105,19 @@ describe("createShowcaseDemoModel", () => {
     expect(existingSheetSvg).not.toContain("atan2(1, -1)");
   });
 
+  it("connects both M-202 bores to distinct geothermal supply and return systems", () => {
+    const viewport = model.elements["vp-ground-loop"];
+    expect(viewport?.kind === "viewport" && viewport.sheetId).toBe("sheet-m202");
+    for (const port of ["supply", "return"]) {
+      const system = model.elements[`gf-${port}-sys`];
+      expect(system?.kind === "mep_system" && system.systemKind).toBe(`geothermal_${port}`);
+      for (const n of [1, 2]) {
+        const run = model.elements[`gf-${port}-branch-${n}-s1`];
+        expect(run?.kind === "run_segment" && run.links.start).toEqual({ elementId: `gf-bore-${n}`, port });
+      }
+    }
+  });
+
   it("shows on P-001 a short branch continued into its main with one shortest piece and a tee", () => {
     const branch = model.elements["p001-takeoff-branch-s1"];
     const piece = model.elements["p001-takeoff-join-s1"];

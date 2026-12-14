@@ -140,8 +140,8 @@ Air and hydronic networks served by equipment; ventilation and pressurization.
 | Pressure targets | 1 |
 | Route constraints | 3 |
 | Schematic role glyphs | 32 |
-| Service inline codes | 8 |
-| Services | 13 |
+| Service inline codes | 10 |
+| Services | 15 |
 | Space-use rate values | 20 |
 | Space-use rates | 2 |
 | Symbols | 12 |

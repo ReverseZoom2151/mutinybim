@@ -6930,5 +6930,42 @@ function buildShowcase(modelId: string): ModelState {
     },
   ]);
 
-  return m;
+  // M-202: a separate ground loop detail, 120 m deep with 6 m spacing.
+  const boreType = mustBuiltin("builtin:ground-bore-u@1");
+  const fieldPoint = (x: number, y: number) => pt(x - 30000, y - 30000);
+  const boreIds = ["gf-bore-1", "gf-bore-2"];
+  m = runCmds(m, [
+    ...boreIds.map((partId, i): Command => ({
+      type: "place_part", partId, typeId: boreType.id, partType: boreType.definition,
+      levelId: "L1", position: fieldPoint(i * 6000, 0), offsetMm: -1000, mark: "GF-1." + (i + 1),
+      values: { bore_depth: 120000, borefield: "GF-1", bore_count: 2, bore_spacing: 6000,
+        loop_fluid: "propylene_glycol", glycol_pct: 30, fluid_temp_f: 30, density_kg_m3: 1035,
+        viscosity_mpa_s: 6, fluid_source: "Synthetic Showcase inputs" },
+    })),
+    { type: "create_group", groupId: "gf-field", name: "GF-1" },
+    { type: "assign_elements_to_group", groupId: "gf-field", ids: boreIds },
+  ]);
+  for (const port of ["supply", "return"] as const) {
+    const id = "gf-" + port;
+    const y = port === "supply" ? 800 : -800;
+    m = runCmds(m, [
+      { type: "route_run", idPrefix: id, levelId: "L1", domain: "pipe", size: pvc(2), elevationMm: -500,
+        system: { id: id + "-sys", kind: port === "supply" ? "geothermal_supply" : "geothermal_return", name: "Geothermal " + port },
+        points: [fieldPoint(-1500, y), fieldPoint(7500, y)] },
+      { type: "connect_into", from: boreIds.map((elementId) => ({ elementId, port })),
+        into: id + "-s1", idPrefix: id + "-branch" },
+    ]);
+  }
+  return runCmds(m, [
+    { type: "create_view", viewId: "view-ground-loop", name: "GF-1 geothermal supply and return",
+      viewType: "floor_plan", crop: { min: fieldPoint(-2000, -1600), max: fieldPoint(8000, 1600) },
+      props: { level: "Level 1", discipline: "mechanical", scale: 40, viewBottomMm: -2000, viewDepthMm: 0 } },
+    { type: "place_viewport", viewportId: "vp-ground-loop", sheetId: "sheet-m202", viewId: "view-ground-loop", center: { x: 625, y: 90 } },
+    { type: "create_text_note", itemId: "note-ground-loop", ownerId: "sheet-m202",
+      at: { x: 70, y: 55 }, width: 300, paragraphs: [
+        { runs: [{ text: "GF-1  GROUND HEAT EXCHANGER", bold: true }] },
+        { runs: [{ text: "Two parallel U-bends, 120 m deep at 6 m centres. GWS supplies each bore and GWR collects the return." }] },
+        { runs: [{ text: "Sample fluid at 30 F, 30% propylene glycol. The ground-loop-borefield script checks head loss and interference with a pile and storm tank." }] },
+      ] },
+  ]);
 }

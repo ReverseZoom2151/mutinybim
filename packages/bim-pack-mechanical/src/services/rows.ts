@@ -41,6 +41,8 @@ export const MECHANICAL_SERVICE_ROWS: readonly ServiceRow[] = [
   { id: "chilled_water_return", label: "Chilled water return", discipline: "mechanical", medium: "liquid", regime: "pressure", connector: "pipe", quantities: ["load.gpm_fixed"], asSystem: true, asLoad: false, ifc: dist("CHILLEDWATER"), graphics: { colour: "#4fa3d8", pattern: "dashed" }, feature: SERVICES_REGISTRY_FEATURE, pipeFamily: "water", flowUnit: "GPM" },
   { id: "heating_water_supply", label: "Heating water supply", discipline: "mechanical", medium: "liquid", regime: "pressure", connector: "pipe", quantities: ["load.gpm_fixed"], asSystem: true, asLoad: false, ifc: dist("HEATING"), graphics: { colour: "#b71c1c", pattern: "solid" }, feature: SERVICES_REGISTRY_FEATURE, pipeFamily: "water", flowUnit: "GPM" },
   { id: "heating_water_return", label: "Heating water return", discipline: "mechanical", medium: "liquid", regime: "pressure", connector: "pipe", quantities: ["load.gpm_fixed"], asSystem: true, asLoad: false, ifc: dist("HEATING"), graphics: { colour: "#e57373", pattern: "dashed" }, feature: SERVICES_REGISTRY_FEATURE, pipeFamily: "water", flowUnit: "GPM" },
+  { id: "geothermal_supply", label: "Geothermal supply", discipline: "mechanical", medium: "liquid", regime: "pressure", connector: "pipe", quantities: ["load.gpm_fixed"], asSystem: true, asLoad: false, ifc: dist("USERDEFINED", "GeothermalSupply"), graphics: { colour: "#00796b", pattern: "solid" }, feature: SERVICES_REGISTRY_FEATURE, pipeFamily: "water", flowUnit: "GPM" },
+  { id: "geothermal_return", label: "Geothermal return", discipline: "mechanical", medium: "liquid", regime: "pressure", connector: "pipe", quantities: ["load.gpm_fixed"], asSystem: true, asLoad: false, ifc: dist("USERDEFINED", "GeothermalReturn"), graphics: { colour: "#00897b", pattern: "dashed" }, feature: SERVICES_REGISTRY_FEATURE, pipeFamily: "water", flowUnit: "GPM" },
 ];
 
 /** Default repeating inline schematic codes for mechanical piping services. */
@@ -52,5 +54,7 @@ export const MECHANICAL_SERVICE_LINE_CODES: readonly ServiceLineCodeDef[] = [
   { id: "mechanical.chilled_water_supply", serviceId: "chilled_water_supply", lineCode: "CWS" },
   { id: "mechanical.chilled_water_return", serviceId: "chilled_water_return", lineCode: "CWR" },
   { id: "mechanical.heating_water_supply", serviceId: "heating_water_supply", lineCode: "HWS" },
+  { id: "mechanical.geothermal_supply", serviceId: "geothermal_supply", lineCode: "GWS" },
+  { id: "mechanical.geothermal_return", serviceId: "geothermal_return", lineCode: "GWR" },
   { id: "mechanical.heating_water_return", serviceId: "heating_water_return", lineCode: "HWR" },
 ];

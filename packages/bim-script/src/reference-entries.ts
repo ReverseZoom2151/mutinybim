@@ -3157,7 +3157,7 @@ export default defineScript({
   },
   {
     name: "mechanical.borefield",
-    summary: "Places a borefield (ground heat exchanger): `count` vertical bores (`builtin:ground-bore-u@1`, single U-bend) in a row at `spacing`, or rows of `perRow`, each drawn down to `depth` so `checks.clashes` finds a bore that hits a pile or footing. Worked example: `ground-loop-borefield`.",
+    summary: "Places a grouped borefield with geothermal_supply and geothermal_return ports. The starter type stores field count, spacing, depth and optional caller-sourced fluid properties. `count` vertical bores (`builtin:ground-bore-u@1`, single U-bend) in a row at `spacing`, or rows of `perRow`, each drawn down to `depth` so `checks.clashes` finds a bore that hits a pile, footing or storm tank. Worked example: `ground-loop-borefield`.",
     signature: "borefield(ctx: ScriptContext, spec: BorefieldSpec): BorefieldResult",
     example: route(`    const field = mechanical.borefield(ctx, { level: "L1", name: "GF-1", at: { x: units.m(0), y: units.m(0) }, count: 2, depth: units.m(120), spacing: units.m(6), top: units.m(-1) });\n    ctx.report("Bores", field.bores.map((b) => b.id));`),
     topics: ["mechanical", "geothermal", "ground loop", "borefield", "bore", "ground source heat pump", "clash", "pile"],

@@ -65,7 +65,7 @@ describe("#29 ground loop head loss (mech.ground_loop_head_loss)", () => {
     expect(registry.run({ calc: "mech.ground_loop_head_loss", inputs: { ...base, fluid: fluid({ concentration_pct: 0 }) }, state: "VA" }).ok).toBe(false);
     expect(registry.run({ calc: "mech.ground_loop_head_loss", inputs: { ...base, fluid: fluid(), header_length_ft: 50 }, state: "VA" }).ok).toBe(false);
     // A fluid temperature below 0 °F is a value, not an error.
-    expect(registry.run({ calc: "mech.ground_loop_head_loss", inputs: { ...base, fluid: fluid({ fluid_temp_f: -27 }) }, state: "VA" }).ok).toBe(true);
+    expect(registry.run({ calc: "mech.ground_loop_head_loss", inputs: { ...base, fluid: fluid({ fluid_temp_f: -27.4 }) }, state: "VA" }).ok).toBe(true);
   });
 });
 
@@ -74,11 +74,11 @@ describe("#29 the ground loop bore part", () => {
     const def = builtinPartType("builtin:ground-bore-u@1")?.definition;
     if (!def) throw new Error("no ground bore starter");
     expect(def.category).toBe("mechanical_equipment");
-    expect(def.instanceParams.map((p) => p.name)).toEqual(["bore_depth", "borefield"]);
+    expect(def.instanceParams.map((p) => p.name)).toEqual(expect.arrayContaining(["bore_depth", "borefield", "bore_count", "bore_spacing", "fluid_temp_f"]));
     expect(def.geometry).toEqual([{ kind: "cylinder", center: [0, 0, { param: "bore_depth", scale: -0.5 }], radius: { param: "bore_diameter", scale: 0.5 }, height: { param: "bore_depth" }, axis: "z" }]);
     expect(def.connectors.map((c) => [c.id, c.domain, c.systemKind, c.flowDirection])).toEqual([
-      ["supply", "pipe", "hydronic_supply", "in"],
-      ["return", "pipe", "hydronic_return", "out"],
+      ["supply", "pipe", "geothermal_supply", "in"],
+      ["return", "pipe", "geothermal_return", "out"],
     ]);
   });
 });

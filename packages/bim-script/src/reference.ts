@@ -3457,10 +3457,11 @@ export interface PsychrometricsResult {
   readonly raw: unknown;
 }
 export interface BorefieldSpec {
+  readonly fluid?: GroundLoopFluid;
   readonly level: string; readonly at: PlanPoint; readonly count: number; readonly depth: Measure; readonly spacing: Measure;
   readonly perRow?: number; readonly angleDeg?: number; readonly top?: Measure; readonly name?: string; readonly type?: string; readonly idPrefix?: string;
 }
-export interface BorefieldResult { readonly name: string; readonly type: string; readonly bores: readonly PlacedPart[]; readonly depthMm: number; readonly spacingMm: number }
+export interface BorefieldResult { readonly groupId: string; readonly name: string; readonly type: string; readonly bores: readonly PlacedPart[]; readonly depthMm: number; readonly spacingMm: number }
 export interface GroundLoopFluid {
   readonly glycol: "propylene_glycol" | "ethylene_glycol" | "water"; readonly concentrationPct: number; readonly temperature: Measure;
   readonly densityKgM3: number; readonly viscosityMPaS: number; readonly source: string;

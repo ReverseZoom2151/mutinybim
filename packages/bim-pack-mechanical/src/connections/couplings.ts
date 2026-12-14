@@ -43,12 +43,14 @@ type Node = string;
 export const HYDRONIC_SUPPLY_KINDS: ReadonlySet<string> = new Set([
   "chilled_water_supply",
   "heating_water_supply",
+  "geothermal_supply",
   "hydronic_supply",
 ]);
 
 export const HYDRONIC_RETURN_KINDS: ReadonlySet<string> = new Set([
   "chilled_water_return",
   "heating_water_return",
+  "geothermal_return",
   "hydronic_return",
 ]);
 
@@ -97,6 +99,8 @@ export const AIR_SYSTEM_KINDS: ReadonlySet<string> = new Set([
 const HYDRONIC_PAIRS: Readonly<Record<string, string>> = {
   chilled_water_supply: "chilled_water_return",
   chilled_water_return: "chilled_water_supply",
+  geothermal_supply: "geothermal_return",
+  geothermal_return: "geothermal_supply",
   heating_water_supply: "heating_water_return",
   heating_water_return: "heating_water_supply",
   hydronic_supply: "hydronic_return",

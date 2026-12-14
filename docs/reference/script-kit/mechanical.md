@@ -13,7 +13,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`mechanical.placeAccessory`](#mechanicalplaceaccessory): Inserts an inline mechanical accessory part (`typeId`, e.g. inline fan, VAV box, silencer) on a straight duct/pipe run via `insertPartOnRun`, or a hosted pipe accessory (`family`) via `place_run_accessory`.
 - [`mechanical.connectDiffusers`](#mechanicalconnectdiffusers): Connects supply diffusers and return/exhaust grilles into a duct trunk (`connect_into`), optionally setting per-terminal design `cfm` before connecting so airflow propagates upstream.
 - [`mechanical.psychrometrics`](#mechanicalpsychrometrics): Evaluates ASHRAE Fundamentals Ch. 1 moist-air properties and HVAC processes (`state`, `siteCondition`, `mix`, `coil`, `erv`) using the model's site barometric pressure by default, including cold-climate ice branch (`-100 °C` to `200 °C`) and multi-design-day DOAS/RTU lookups.
-- [`mechanical.borefield`](#mechanicalborefield): Places a borefield (ground heat exchanger): `count` vertical bores (`builtin:ground-bore-u@1`, single U-bend) in a row at `spacing`, or rows of `perRow`, each drawn down to `depth` so `checks.clashes` finds a bore that hits a pile or footing.
+- [`mechanical.borefield`](#mechanicalborefield): Places a grouped borefield with geothermal_supply and geothermal_return ports.
 - [`mechanical.groundLoopHeadLoss`](#mechanicalgroundloopheadloss): Head loss of a glycol or water ground loop (`mech.ground_loop_head_loss`): bores in parallel, each a U-bend circuit twice the bore depth, plus the header.
 - [`mechanical.ventilationMultiZone`](#mechanicalventilationmultizone): Computes ASHRAE 62.1-2019 §6.2.5 / Normative Appendix A (and IMC) multi-zone system ventilation efficiency `Ev`, critical zone, and required outdoor air intake `Vot = Vou / Ev` for a model unit or explicit zones, surfacing serving-unit capacity checks and schedule conflicts.
 - [`mechanical.designDayLoads`](#mechanicaldesigndayloads): Computes ASHRAE design-day cooling (sensible, latent, total Btu/h & tons), heating (Btu/h), and supply airflow (CFM) per space from #304 3D space boundaries and site design days; pass `{ apply: true }` to persist calculated `load_point` records (`basis: "calc"`) onto each space.
@@ -217,7 +217,7 @@ export default defineScript({
 
 ## mechanical.borefield
 
-Places a borefield (ground heat exchanger): `count` vertical bores (`builtin:ground-bore-u@1`, single U-bend) in a row at `spacing`, or rows of `perRow`, each drawn down to `depth` so `checks.clashes` finds a bore that hits a pile or footing. Worked example: `ground-loop-borefield`.
+Places a grouped borefield with geothermal_supply and geothermal_return ports. The starter type stores field count, spacing, depth and optional caller-sourced fluid properties. `count` vertical bores (`builtin:ground-bore-u@1`, single U-bend) in a row at `spacing`, or rows of `perRow`, each drawn down to `depth` so `checks.clashes` finds a bore that hits a pile, footing or storm tank. Worked example: `ground-loop-borefield`.
 
 ```ts
 borefield(ctx: ScriptContext, spec: BorefieldSpec): BorefieldResult

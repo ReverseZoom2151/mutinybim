@@ -662,6 +662,8 @@ export interface CreateMechanicalSchematicViewResult {
 
 /** One borefield (ground heat exchanger): its bores in a row, or rows. */
 export interface BorefieldSpec {
+  /** Optional sourced properties stored on the starter bore type. */
+  readonly fluid?: GroundLoopFluid;
   readonly level: string;
   /** The first bore's plan point; the rest follow at `spacing` along `angleDeg`. */
   readonly at: PlanPoint;
@@ -685,6 +687,7 @@ export interface BorefieldSpec {
 }
 
 export interface BorefieldResult {
+  readonly groupId: string;
   readonly name: string;
   readonly type: string;
   readonly bores: readonly PlacedPart[];
@@ -1967,7 +1970,7 @@ export const mechanical = {
     const depthMm = lengthMm(spec.depth, "Bore depth");
     const spacingMm = lengthMm(spec.spacing, "Bore spacing");
     if (depthMm <= 0) throw new ScriptRunError("mechanical.borefield: depth must be greater than zero.");
-    if (spacingMm <= 0 && spec.count > 1) throw new ScriptRunError("mechanical.borefield: spacing must be greater than zero.");
+    if (spacingMm < 0 || (spacingMm === 0 && spec.count > 1)) throw new ScriptRunError("mechanical.borefield: spacing must be greater than zero.");
     const x0 = lengthMm(spec.at.x, "Borefield x");
     const y0 = lengthMm(spec.at.y, "Borefield y");
     const a = ((spec.angleDeg ?? 0) * Math.PI) / 180;
@@ -1976,6 +1979,21 @@ export const mechanical = {
     const name = spec.name?.trim() || "Borefield";
     const type = spec.type ?? "builtin:ground-bore-u@1";
     const prefix = spec.idPrefix ?? ctx.id("bore");
+    const groupId = ctx.id("borefield");
+    const standard = type === "builtin:ground-bore-u@1";
+    const fluid = spec.fluid;
+    if (fluid && !standard) throw new ScriptRunError("Use the starter ground bore to store fluid data.");
+    if (fluid && (fluid.temperature.kind !== "temperature" || fluid.source.trim().length < 3 ||
+        !Number.isFinite(fluid.concentrationPct) || fluid.concentrationPct < 0 || fluid.concentrationPct > 100 ||
+        (fluid.glycol === "water") !== (fluid.concentrationPct === 0) ||
+        !(fluid.densityKgM3 > 0) || !(fluid.viscosityMPaS > 0))) {
+      throw new ScriptRunError("Provide the fluid temperature, mix, positive density and viscosity, and source.");
+    }
+    const properties: Record<string, string | number> = fluid ? {
+      loop_fluid: fluid.glycol, glycol_pct: fluid.concentrationPct,
+      fluid_temp_f: Math.round(measureIn(fluid.temperature, "degF") * 1000) / 1000,
+      density_kg_m3: fluid.densityKgM3, viscosity_mpa_s: fluid.viscosityMPaS, fluid_source: fluid.source.trim(),
+    } : {};
     const bores: PlacedPart[] = [];
     for (let i = 0; i < spec.count; i++) {
       const col = i % perRow;
@@ -1989,12 +2007,15 @@ export const mechanical = {
           at: { x: measure("length", x, "mm"), y: measure("length", y, "mm") },
           ...(spec.top ? { height: spec.top } : {}),
           mark: `${name}.${i + 1}`.slice(0, MARK_MAX_LENGTH),
-          values: { bore_depth: depthMm, borefield: name },
+          values: { bore_depth: depthMm, borefield: name,
+            ...(standard ? { bore_count: spec.count, bore_spacing: spacingMm } : {}), ...properties },
           id: `${prefix}-${i + 1}`,
         }),
       );
     }
-    return { name, type, bores, depthMm, spacingMm };
+    ctx.edit({ type: "create_group", groupId, name });
+    ctx.edit({ type: "assign_elements_to_group", groupId, ids: bores.map((b) => b.id) });
+    return { name, type, groupId, bores, depthMm, spacingMm };
   },
 
   /**

@@ -203,8 +203,8 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
     name: "ground-loop-borefield",
     title: "Ground loop borefield",
-    builds: "Two 120 m bores of a glycol ground loop. Checks the loop's head loss against the pump's allowable head, with fluid values the designer sets and names a source for, and finds the bore that hits a pile.",
-    topics: ["geothermal", "ground loop", "borefield", "bore", "glycol", "head loss", "pile", "clash", "mechanical"],
+    builds: "Two 120 m bores of a glycol ground loop. Checks the loop's head loss against the pump's allowable head, with fluid values the designer sets and names a source for, and finds separate clashes with a pile and storm tank.",
+    topics: ["geothermal", "ground loop", "borefield", "bore", "glycol", "head loss", "pile", "storm tank", "ground source heat pump", "clash", "mechanical"],
   },
   {
     name: "plumbing-riser",

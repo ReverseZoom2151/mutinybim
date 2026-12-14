@@ -82,6 +82,8 @@ const HYDRONIC_CODE: Readonly<Record<string, string>> = {
   chilled_water_return: "CWR",
   heating_water_supply: "HWS",
   heating_water_return: "HWR",
+  geothermal_supply: "GWS",
+  geothermal_return: "GWR",
   hydronic_supply: "HYS",
   hydronic_return: "HYR",
   condensate: "CD",
@@ -140,6 +142,7 @@ function matchesHydronicScope(systemKind: string, systemName: string, systemId: 
   if (s === "heating_water" || s === "hw" || s === "heating") {
     return systemKind === "heating_water_supply" || systemKind === "heating_water_return";
   }
+  if (s === "geothermal" || s === "ground_loop") return systemKind === "geothermal_supply" || systemKind === "geothermal_return";
   if (s === "condenser_water" || s === "cw" || s === "condenser") {
     return systemKind === "hydronic_supply" || systemKind === "hydronic_return";
   }

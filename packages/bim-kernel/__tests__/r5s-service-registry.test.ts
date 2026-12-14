@@ -66,7 +66,7 @@ describe("the three flow lists are views of one registry", () => {
   it("system kinds: the round-4 strings first, in order, then the registry's rows", () => {
     expect(LEGACY_SYSTEM_KIND_IDS).toEqual(OLD_SYSTEM_KINDS);
     expect(SYSTEM_KINDS.slice(0, OLD_SYSTEM_KINDS.length)).toEqual(OLD_SYSTEM_KINDS);
-    expect(SYSTEM_KINDS.slice(OLD_SYSTEM_KINDS.length)).toEqual(["grease_waste", "indirect_waste", "fire_protection_wet", "fire_protection_dry", "chilled_water_supply", "chilled_water_return", "heating_water_supply", "heating_water_return", "compressed_air", "vacuum", "process_water"]);
+    expect(SYSTEM_KINDS.slice(OLD_SYSTEM_KINDS.length)).toEqual(["grease_waste", "indirect_waste", "fire_protection_wet", "fire_protection_dry", "chilled_water_supply", "chilled_water_return", "heating_water_supply", "heating_water_return", "compressed_air", "vacuum", "process_water", "geothermal_supply", "geothermal_return"]);
     expect([...systemKindIds()]).toEqual([
       ...SYSTEM_KINDS,
       "electrical.data_tray",

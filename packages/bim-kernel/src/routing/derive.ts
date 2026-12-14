@@ -28,6 +28,7 @@ const SUPPLY_DELIVERY_SYSTEMS: ReadonlySet<string> = new Set([
   "hydronic_supply",
   "chilled_water_supply",
   "heating_water_supply",
+  "geothermal_supply",
   "compressed_air",
   "process_water",
 ]);
@@ -36,6 +37,7 @@ const RETURN_HYDRONIC_SYSTEMS: ReadonlySet<string> = new Set([
   "hydronic_return",
   "chilled_water_return",
   "heating_water_return",
+  "geothermal_return",
 ]);
 
 const EXTRA_DRAIN_SYSTEMS: ReadonlySet<string> = new Set([

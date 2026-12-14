@@ -89,6 +89,8 @@ const STREAM_CODE: Readonly<Record<string, string>> = {
   chilled_water_return: "CWR",
   heating_water_supply: "HWS",
   heating_water_return: "HWR",
+  geothermal_supply: "GWS",
+  geothermal_return: "GWR",
   hydronic_supply: "HYS",
   hydronic_return: "HYR",
   condensate: "CD",

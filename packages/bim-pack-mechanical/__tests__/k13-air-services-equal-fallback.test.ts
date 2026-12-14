@@ -17,11 +17,17 @@ import { ROUND13_SERVICE_ROWS } from "../../bim-kernel/__tests__/fixtures/k14-ro
 /** Round 13's built-in registry, from its frozen rows (the kernel's stand-in list K14 deleted). */
 const ROUND13_REGISTRY = builtinServiceRegistry(ROUND13_SERVICE_ROWS);
 
+const GEOTHERMAL = new Set(["geothermal_supply", "geothermal_return"]);
 const OURS = new Set(MECHANICAL_SERVICE_ROWS.map((r) => r.id));
 
 describe("k13-air-services-equal-fallback", () => {
-  it("each row equals the fallback's row with the same id", () => {
-    for (const row of MECHANICAL_SERVICE_ROWS) expect([row.id, JSON.stringify(row)]).toEqual([row.id, JSON.stringify(ROUND13_SERVICE_ROWS.find((r) => r.id === row.id))]);
+  it("each historical row equals the fallback and geothermal services use distinct identities", () => {
+    for (const row of MECHANICAL_SERVICE_ROWS.filter((r) => !GEOTHERMAL.has(r.id))) expect([row.id, JSON.stringify(row)]).toEqual([row.id, JSON.stringify(ROUND13_SERVICE_ROWS.find((r) => r.id === row.id))]);
+    for (const id of GEOTHERMAL) {
+      expect(MECHANICAL_SERVICE_ROWS.find((r) => r.id === id)).toMatchObject({
+        connector: "pipe", medium: "liquid", regime: "pressure", asSystem: true, flowUnit: "GPM",
+      });
+    }
     for (const id of ["supply_air", "return_air", "exhaust_air", "outside_air", "heat_gain"]) expect(OURS.has(id)).toBe(true);
     expect(MECHANICAL_CONTRIBUTIONS.find((c) => c.pointId === SERVICE_POINT.id)?.items).toEqual(MECHANICAL_SERVICE_ROWS);
   });
@@ -32,9 +38,12 @@ describe("k13-air-services-equal-fallback", () => {
     installFirstPartyPacks([MECHANICAL_PACK]);
     const reg = withPackServices(base, activePackSet());
     // Exclude only the explicitly added post-Round-13 services, while retaining the frozen relative order.
-    const postRound13 = new Set(["compressed_air", "vacuum", "process_water", "electrical.data_tray", "electrical.busway_path"]);
+    const postRound13 = new Set([...GEOTHERMAL, "compressed_air", "vacuum", "process_water", "electrical.data_tray", "electrical.busway_path"]);
     expect(systemKindIds(reg).filter((id) => !id.startsWith("civil.") && !postRound13.has(id))).toEqual(systemKindIds(ROUND13_REGISTRY));
     expect(loadServiceIds(reg)).toEqual(loadServiceIds(ROUND13_REGISTRY));
-    for (const id of OURS) expect(JSON.stringify(reg.byId.get(id))).toBe(JSON.stringify(ROUND13_REGISTRY.byId.get(id)));
+    for (const id of OURS) {
+      if (GEOTHERMAL.has(id)) expect(systemKindIds(reg)).toContain(id);
+      else expect(JSON.stringify(reg.byId.get(id))).toBe(JSON.stringify(ROUND13_REGISTRY.byId.get(id)));
+    }
   });
 });

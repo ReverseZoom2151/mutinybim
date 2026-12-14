@@ -172,6 +172,8 @@ export function primaryQuantity(kind: SystemKind | null): QuantityKey | null {
     case "chilled_water_return":
     case "heating_water_supply":
     case "heating_water_return":
+    case "geothermal_supply":
+    case "geothermal_return":
       return "gpm_fixed";
     default:
       return null;
