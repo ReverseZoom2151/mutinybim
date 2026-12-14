@@ -19,6 +19,12 @@ interface Working {
   readonly features?: ReadonlySet<string>;
   readonly slice?: ModelSlice;
   readonly recordBranchAction?: (action: ScriptBranchAction) => void;
+  /**
+   * Runs `read` on the working model with `ids` deleted (as the kernel deletes
+   * them, dependents included), then puts the model back. While it runs, the
+   * script only reads. `removed: false` says why the kernel refused the delete.
+   */
+  readonly withoutElements?: <T>(ids: readonly string[], words: string, read: () => T) => { readonly removed: true; readonly value: T } | { readonly removed: false; readonly why: string };
 }
 
 const WORKING = new WeakMap<ScriptContext, Working>();
@@ -118,4 +124,12 @@ export function recordBranchAction(ctx: ScriptContext, helper: string, action: S
   const w = WORKING.get(ctx);
   if (!w || !w.recordBranchAction) throw new KitContextError(helper);
   w.recordBranchAction(action);
+}
+
+/** Runs `read` on the script's model without `ids` (checks.whichChanged); see `Working.withoutElements`. */
+export function onWorkingWithout<T>(ctx: ScriptContext, helper: string, ids: readonly string[], words: string, read: () => T): { readonly removed: true; readonly value: T } | { readonly removed: false; readonly why: string } {
+  const w = WORKING.get(ctx);
+  if (!w) throw new KitContextError(helper);
+  if (!w.withoutElements) throw new ScriptBuildError(`${helper} needs a running script's ctx.`);
+  return w.withoutElements(ids, words, read);
 }

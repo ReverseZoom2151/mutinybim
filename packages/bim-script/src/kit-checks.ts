@@ -33,6 +33,7 @@ import type { ScriptContext } from "./context";
 import { ScriptReadError, sliceHoldsAll, type ModelSlice } from "./slice";
 import { onCompleteWorking, onWorking, onWorkingWithTouched, sliceOf } from "./working";
 import { orphanRuns, type OrphanRunsOptions, type OrphanRunsReport } from "./kit-reachability";
+import { whichChanged, type WhichChangedReport, type WhichChangedSpec } from "./which-changed";
 
 /**
  * `checks`: the coordination check (clashes, clearances, documents) on the
@@ -521,6 +522,15 @@ export const checks = {
           "checks.rebaseCommands needs a complete working model when head is omitted. Set reads: { all: true } or supply the full head snapshot.",
         )
       : onWorkingWithTouched(ctx, "checks.rebaseCommands", runRebase);
+  },
+  /**
+   * Which group of elements changed a result: works `result(ctx)` out on the
+   * model as it is, then with each group taken out in memory (nothing is
+   * saved), and names the groups whose removal changes it (`changedBy`) or,
+   * given `before`, gives the earlier answer back (`restoredBy`).
+   */
+  whichChanged<T>(ctx: ScriptContext, spec: WhichChangedSpec<T>): WhichChangedReport<T> {
+    return whichChanged(ctx, spec);
   },
   /** Build a deterministic Git-style branch, commit & version DAG (`lanes`, `nodes`, `edges` incl. fork & merge curves, ahead/behind counts) from Main + branch history. */
   historyGraph(_ctx: ScriptContext, spec: BuildHistoryGraphInput): HistoryGraph {

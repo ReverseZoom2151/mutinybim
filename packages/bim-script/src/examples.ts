@@ -51,6 +51,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["discipline", "intake board", "portable brief", "evidence", "missing items"],
   },
   {
+    name: "which-elements-changed",
+    title: "Which added elements changed a result",
+    builds: "A landing lit by one luminaire, then a VAV box under it and a receptacle. Reruns the floor lighting without each in memory and names the VAV box.",
+    topics: ["ablation", "which changed", "lighting", "obstruction", "cross-trade", "snapshots"],
+  },
+  {
     name: "issue-variants",
     title: "Drawing review variants",
     builds: "Drafts a synthetic floor plan and two explicit review selections. Owner includes two walls and an appendix; submission includes one wall and one page. No issue is made.",
