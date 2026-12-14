@@ -58,6 +58,33 @@ describe("a part takes its circuit from the part it hangs on (idea #242)", () =>
     expect(report(new ElectricalLoadEngine(CONNECTED_LOAD_ONLY), b).links.find((l) => l.linkId === "c-track")?.inventory.va).toBeCloseTo(100, 6);
   });
 
+  it("does not charge both branches when the host has two independent feeds", () => {
+    const b = referenceDistribution();
+    const port = TYPES.light.connectors[0]!;
+    b.ok({ type: "place_part", partId: "rail", typeId: "dual-rail", levelId: "lvl-1",
+      position: { x: 20000, y: 5000 }, mark: "TR-1", values: { voltage: 120, load_va: 0 },
+      partType: { ...TYPES.light, typeName: "Dual rail", connectors: [port, { ...port, id: "aux" }] },
+    });
+    for (const [connector, slot] of [["power", 21], ["aux", 23]] as const) {
+      b.ok({ type: "create_service_link", linkId: "rail-" + connector, sourceId: "l1", positions: [slot], members: [{ elementId: "rail", connector }] });
+    }
+    b.place("seed-light", "light", { voltage: 120, load_va: 0 });
+    head(b, "hd-1", 0, true);
+    expect(uncircuitedLoads(b.head).map(o => o.id)).toContain("hd-1");
+    const branches = report(new ElectricalLoadEngine(CONNECTED_LOAD_ONLY), b).links.filter(l => l.linkId.startsWith("rail-"));
+    expect(branches.map(l => l.inventory.va)).toEqual([0, 0]);
+  });
+
+  it("deleting the rail leaves both heads unsupplied and removes their loads", () => {
+    const b = railWithHeads(true);
+    const engine = new ElectricalLoadEngine(CONNECTED_LOAD_ONLY);
+    const before = report(engine, b).connectedVa;
+    const cs = b.ok({ type: "delete_elements", ids: ["rail"], policy: "disconnect" });
+    engine.advance(b.head, cs.elements.map(e => e.id));
+    expect(uncircuitedLoads(b.head).map(o => o.id)).toEqual(expect.arrayContaining(["hd-1", "hd-2"]));
+    expect(report(engine, b).connectedVa).toBeCloseTo(before - 100, 6);
+  });
+
   it("without the flag a head on the rail is still a load on no circuit, and adds nothing to the rail's circuit", () => {
     const b = railWithHeads(false);
     expect(uncircuitedLoads(b.head).map((o) => o.id)).toEqual(expect.arrayContaining(["hd-1", "hd-2"]));
@@ -77,6 +104,9 @@ describe("a part takes its circuit from the part it hangs on (idea #242)", () =>
 
     // A head with a circuit of its own counts there, not twice.
     b.ok({ type: "create_service_link", linkId: "c-h3", sourceId: "l1", positions: [23], members: [{ elementId: "hd-3" }], description: "Feature head" });
+    const independent = b.el("hd-3");
+    if (independent.kind !== "part") throw new Error("Missing head");
+    expect(circuitThroughHost(b.head.elements, independent)).toBeNull();
     expect(trackVa()).toBeCloseTo(100, 6);
     expect(report(engine, b).links.find((l) => l.linkId === "c-h3")?.inventory.va).toBeCloseTo(50, 6);
 

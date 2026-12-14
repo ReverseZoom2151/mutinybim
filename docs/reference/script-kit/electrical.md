@@ -223,7 +223,7 @@ export default defineScript({
 
 ## electrical.supplyFromHost
 
-Say that parts mounted on another part (`equipment.place({ onPart })`: heads on a powered track rail, a fixture on a busway plug) take their supply from it (`electrical.supply_from_host`). They are then on the circuit feeding the part they hang on, are not loads on no circuit, and their load counts on that circuit and panel (`ctx.read("electrical.loads")` lists them with `throughHost`). A head with a circuit of its own counts there instead. `on: false` clears it.
+Say that parts mounted on another part (`equipment.place({ onPart })`: heads on a powered track rail, a fixture on a busway plug) take their supply from it (`electrical.supply_from_host`). They are then on the circuit feeding the part they hang on, appear as supplied when the host has a single branch circuit, and their load counts on that circuit and panel (`ctx.read("electrical.loads")` lists them with `throughHost`). A head with a circuit of its own counts there instead. `on: false` clears it.
 
 ```ts
 supplyFromHost(ctx: ScriptContext, parts: string | PlacedPart | readonly (string | PlacedPart)[], on?: boolean): readonly string[]
@@ -234,20 +234,35 @@ Topics: track lighting, track head, powered rail, busway plug, supply from host,
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+/** Two 50 VA track heads share one powered rail. See Showcase E-102. */
+import { building, defineScript, electrical, equipment, parts, units } from "@permitzip/bim-script";
+
+const at = (x: number) => ({ x: units.mm(x), y: units.mm(-15000) });
+
 export default defineScript({
   kind: "layout",
   reads: { levels: true, kinds: ["part", "part_type", "service_link", "service_catalog"] },
   parameters: {},
   run(ctx) {
-    const hp = equipment.place(ctx, { level: "L1", type: "builtin:panelboard-225-480@1", at: { x: units.ft(1), y: units.ft(13) }, mark: "HP-1" });
-    // The rail is what the circuit feeds; the heads hang on it and take its circuit.
-    const rail = equipment.place(ctx, { level: "L1", type: "builtin:troffer-2x4-led@1", at: { x: units.ft(20), y: units.ft(10) }, mark: "TR-1" });
-    ctx.edit({ type: "create_service_link", linkId: "c-track", sourceId: hp.id, positions: [1], members: [{ elementId: rail.id }], description: "Gallery track" });
-    const heads = [16, 24].map((x, i) => equipment.place(ctx, { level: "L1", type: "builtin:troffer-2x4-led@1", onPart: rail.id, at: { x: units.ft(x), y: units.ft(10) }, height: units.mm(-50), mark: `TH-${i + 1}` }));
+    ctx.note({ publicNote: "Circuit a sample track rail with two heads supplied through their host." });
+    const level = building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+    const panel = equipment.place(ctx, { level, id: "sample-panel", type: "builtin:panelboard-125-208-1ph@1", at: at(-24000), mark: "LP-TRACK" });
+    const types = [true, false].map((rail) => {
+      const fixture = parts.part("Sample track", { type: rail ? "Powered rail" : "Spot head", category: "lighting_fixture" });
+      fixture.box({ length: units.mm(rail ? 1800 : 100), width: units.mm(rail ? 40 : 100), height: units.mm(rail ? 40 : 120) });
+      fixture.connector("top", { id: "power", label: "Power", domain: "electrical", systemKind: "power", shape: "none", voltage: 120, poles: 1, flow: rail ? 0 : 50 });
+      return { typeId: rail ? "sample.rail" : "sample.head", definition: fixture.build() };
+    });
+    ctx.edit({ type: "save_part_types", types });
+    const rail = equipment.place(ctx, { level, id: "sample-rail", type: "sample.rail", at: at(-20000), height: units.mm(2500), mark: "S-TR" });
+    ctx.edit({ type: "create_service_link", linkId: "sample-track", sourceId: panel.id, positions: [1], members: [{ elementId: rail.id }], description: "Sample track" });
+    const heads = [-600, 600].map((dx, i) => equipment.place(ctx, {
+      level, type: "sample.head", id: `sample-head-${i + 1}`, mark: `S-TH-${i + 1}`,
+      onPart: rail.id, at: at(-20000 + dx), height: units.mm(-120),
+    }));
     electrical.supplyFromHost(ctx, heads);
-    const loads = ctx.read<{ links: readonly { linkId: string; inventory: { va: number }; members: readonly { name: string; va: number; throughHost?: string }[] }[] }>("electrical.loads", { panel: "HP-1" });
-    ctx.report("Gallery track", loads.links.find((l) => l.linkId === "c-track"));
+    const loads = ctx.read<{ links: { linkId: string; inventory: { va: number } }[] }>("electrical.loads", { panel: "LP-TRACK" });
+    ctx.report("Track circuit", loads.links.find(link => link.linkId === "sample-track"));
   },
 });
 ```

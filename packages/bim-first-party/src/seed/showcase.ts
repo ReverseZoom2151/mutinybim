@@ -1175,6 +1175,14 @@ function buildShowcase(modelId: string): ModelState {
   const egRaw = mustBuiltin("builtin:exhaust-grille-12@1");
   const eg = { ...egRaw, definition: { ...egRaw.definition, typeMark: "EG-1" } };
   const swb = mustBuiltin("builtin:switchboard-800-480@1");
+  const trackType = (rail: boolean): PartTypeDefinition => ({
+    familyName: "Gallery track", typeName: rail ? "Powered rail" : "Spot head", category: "lighting_fixture",
+    geometry: [{ kind: "box", center: [0, 0, rail ? 20 : 60], size: rail ? [1800, 40, 40] : [100, 100, 120] }],
+    symbol: [{ kind: "rect", center: [0, 0], size: rail ? [1800, 40] : [100, 100] }],
+    connectors: [{ id: "power", label: "Power", domain: "electrical", systemKind: "power", position: [0, 0, rail ? 40 : 120],
+      direction: [0, 0, 1], shape: "none", voltage: 120, poles: 1, flow: rail ? 0 : 50 }],
+    typeParams: [], instanceParams: [], typeValues: {}, tagFields: ["mark"], source: { kind: "builtin", libraryVersion: "1.0.0" },
+  });
   const hpnl = mustBuiltin("builtin:panelboard-225-480@1");
   const xfmr = mustBuiltin("builtin:transformer-75kva@1");
   const lpnl = mustBuiltin("builtin:panelboard-225@1");
@@ -1298,6 +1306,8 @@ function buildShowcase(modelId: string): ModelState {
         { typeId: "civil-sanitary-cleanout", definition: SANITARY_CLEANOUT_TYPE },
         { typeId: "civil-dumpster-enclosure", definition: DUMPSTER_ENCLOSURE_TYPE },
         { typeId: "civil-ada-curb-ramp", definition: ADA_CURB_RAMP_TYPE },
+        { typeId: "gallery-rail", definition: trackType(true) },
+        { typeId: "gallery-head", definition: trackType(false) },
         {
           typeId: "site-reader-type",
           definition: {
@@ -2695,6 +2705,14 @@ function buildShowcase(modelId: string): ModelState {
     { type: "create_service_link", linkId: "ckt-hp-ltg3", sourceId: "hp-1", positions: [13], electrical: { ratingA: 20 }, description: "L2 Conference, Restroom, Mezzanine & Roof Mechanical 277V Lighting + Emergency", members: [{ elementId: "lt-201" }, { elementId: "lt-202" }, { elementId: "lt-203" }, { elementId: "lt-204" }, { elementId: "lt-205" }, { elementId: "lt-206" }, { elementId: "lt-207" }, { elementId: "lt-208" }, { elementId: "lt-209" }, { elementId: "lt-210" }, { elementId: "lt-211" }, { elementId: "lt-212" }, { elementId: "lt-213" }, { elementId: "lt-214" }, { elementId: "lt-215" }, { elementId: "lt-r1" }, { elementId: "lt-r2" }] },
     { type: "create_service_link", linkId: "ckt-hp-ext", sourceId: "hp-1", positions: [11], electrical: { ratingA: 20 }, description: "Exterior Architectural Wall Sconces VIA TIME CLOCK", members: [{ elementId: "wp-1" }, { elementId: "wp-2" }, { elementId: "wp-3" }, { elementId: "wp-4" }] },
 
+    // Only the rail appears on the branch. Its two 50 VA heads inherit the connection.
+    { type: "place_part", partId: "gallery-track", typeId: "gallery-rail", levelId: "L1", position: pt(23 * FT, 1.5 * FT), offsetMm: 2500, mark: "TR-1" },
+    ...[-600, 600].map((x, i) => ({
+      type: "place_part" as const, partId: `gallery-head-${i + 1}`, typeId: "gallery-head", levelId: "L1",
+      position: pt(23 * FT + x, 1.5 * FT), mark: `TH-${i + 1}`, values: { "electrical.supply_from_host": true },
+      host: { kind: "part" as const, elementId: "gallery-track", at: { x, y: 0 }, heightMm: -120 },
+    })),
+    { type: "create_service_link", linkId: "ckt-lp-track", sourceId: "lp-1", positions: [17], description: "Gallery track TR-1", members: [{ elementId: "gallery-track" }] },
     // Panel LP-1 (208Y/120V) Branch Circuits — Receptacles, GFCIs, Studio Quads, Plotter, NEMA 240V/TL & Exhaust Fan EF-1!
     { type: "create_service_link", linkId: "ckt-lp-gfci", sourceId: "lp-1", positions: [1], electrical: { ratingA: 20 }, description: "Kitchenette, Restroom & MEP GFCI Receptacles", members: [{ elementId: "rec-101" }, { elementId: "rec-102" }, { elementId: "rec-103" }, { elementId: "rec-104" }] },
     { type: "create_service_link", linkId: "ckt-lp-rec", sourceId: "lp-1", positions: [3], electrical: { ratingA: 20 }, description: "Reception & Perimeter Convenience Receptacles", members: [{ elementId: "rec-105" }, { elementId: "rec-106" }, { elementId: "rec-107" }, { elementId: "rec-110" }, { elementId: "rec-111" }] },
@@ -4029,6 +4047,8 @@ function buildShowcase(modelId: string): ModelState {
     { type: "place_viewport", viewportId: "vp-sched-lp1", sheetId: "sheet-e101", viewId: "view-sched-lp1", center: { x: 615, y: 425 } },
 
     { type: "create_sheet", sheetId: "sheet-e102", number: "E-102", name: "LIGHTING & CONTROLS PLANS", discipline: "electrical", group: "Electrical", sortOrder: 502 },
+    { type: "create_text_note", itemId: "gallery-note", ownerId: "sheet-e102", at: { x: 45, y: 55 }, width: 370, textSize: 4,
+      paragraphs: [{ runs: [{ text: "GALLERY TRACK   LP-1 circuit 17 feeds TR-1. Heads TH-1 and TH-2 each contribute 50 VA through the rail. See the panel schedule on E-101." }] }] },
     { type: "place_viewport", viewportId: "vp-elec-ltg", sheetId: "sheet-e102", viewId: "view-elec-ltg", center: { x: 230, y: 305 } },
     { type: "place_viewport", viewportId: "vp-elec-ctrl", sheetId: "sheet-e102", viewId: "view-elec-ctrl", center: { x: 600, y: 305 } },
 

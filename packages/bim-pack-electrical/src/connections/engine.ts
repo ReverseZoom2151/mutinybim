@@ -276,10 +276,17 @@ export class ElectricalLoadEngine {
       for (const hung of partsHostedOnParts(elements, elements, new Set([member.id]))) deps.push([hung.id, hung]);
       for (const head of loadsThroughHost(elements, member)) {
         deps.push([head.typeId, elements[head.typeId]]);
+        const connection = head.values.connection_type;
+        if (typeof connection === "string" && connection.trim() !== "") {
+          const id = catalogElementId("connection_type", connection);
+          deps.push([id, elements[id]]);
+        }
         const connector = electricalConnectorIds(elements, head)[0] ?? "power";
         const through: MemberLoad = { ...electricalLoadOf(elements, link, { elementId: head.id, connector }, electricalName(elements, head), this.rules), throughHost: member.id };
         memberLoads.push(through);
-        parts.push(scaleInventory(memberInventory(through, phases), typical.count));
+        parts.push(typical.spec !== null && rotatesPhases(typical.spec, false)
+          ? onRotatedPhases(typical.count, hotConductors(info.system), (step) => memberInventory(through, rotated(phases, step, hotConductors(info.system))))
+          : scaleInventory(memberInventory(through, phases), typical.count));
       }
     }
     return { ...base, phases, inventory: combineNode(undefined, parts, inventoryMonoid), members: memberLoads, feeds: null, refusals, ...(typicalMax > 1 ? { typicalCount: typicalMax } : {}) };
