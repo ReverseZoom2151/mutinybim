@@ -2879,7 +2879,7 @@ export default defineScript({
     summary: "Draws a 2D detail line between two typed points with optional CAD line style, weight, pattern, category, and detail group.",
     signature: "line(ctx: ScriptContext, spec: DraftStyleSpec & { view: string; from: PlanPoint; to: PlanPoint; id?: string }): string",
     example: layout(`    const detail = drafting.view(ctx, { name: "Line Sample", scale: 16 });\n    drafting.line(ctx, { view: detail, from: { x: units.in(0), y: units.in(0) }, to: { x: units.in(48), y: units.in(0) }, lineStyle: "wide" });`),
-    topics: ["detail line", "line", "cad line", "drafting line", "centerline", "hidden line"],
+    topics: ["detail line", "typed length", "exact length", "line length", "line", "cad line", "drafting line", "centerline", "hidden line"],
   },
   {
     name: "drafting.rect",

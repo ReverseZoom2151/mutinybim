@@ -95,7 +95,7 @@ Draws a 2D detail line between two typed points with optional CAD line style, we
 line(ctx: ScriptContext, spec: DraftStyleSpec & { view: string; from: PlanPoint; to: PlanPoint; id?: string }): string
 ```
 
-Topics: detail line, line, cad line, drafting line, centerline, hidden line
+Topics: detail line, typed length, exact length, line length, line, cad line, drafting line, centerline, hidden line
 
 <details><summary>Example script</summary>
 
