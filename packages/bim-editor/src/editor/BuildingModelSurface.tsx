@@ -1,14 +1,16 @@
 'use client'
 
-import { SheetLinkedRecords } from './views-sheets/SheetLinkedRecords'
 import { confirmedExportSource } from './export-3d/saved-export-source'
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type ReactElement } from 'react'
 import { clientOnly as dynamic } from '@permitzip/bim-editor/client-only'
 import { useEditorNavigation } from '@permitzip/bim-editor/host'
 import { toast } from 'sonner'
 import { Check, ChevronDown, Compass, Focus, RefreshCw, Sparkles, TableProperties, Wind, X, ArrowLeft } from 'lucide-react'
-import { AUTO_TAG_CATEGORIES, ORGANIZATION_ZONE, VIEW_CATEGORY_LABELS, activeCategoryRegistry, elementCategoryChain, elementViewCategory, elementsOfKind, planAutoTags, portInfo, runLabel, siteOf, type CategoryId, type RunFitting, type RunSegment, SYSTEM_KINDS, displayContextOf, documentIndex, viewCamera3d, type Aabb3, normalizeLevelName, organizationOf, sheetDependsOn, sheetViewports, type Actor, type DisplayContext, type GroupVisibility, type ModelState, type PartInstance, type PartTypeDefinition, type SectionCut, type Sheet, type Vec2, type ViewCategory, type ViewElement, type ViewPropsPatch, originPointPosition, viewFloorMm, viewModelLevel, canonicalViewLevel, modelLevels, viewRotationDeg, type OriginPoint, diagramKindLabel, type StoredDiagramKind, type ScheduleCategory, type ElementId, type WorkFrame, asElementId, type AuthorRef, type BranchRef, parseBranchModelId, type SubmittalCommand, matchingPlanCrop, projectParametersOf } from '@permitzip/bim-kernel'
+import { AUTO_TAG_CATEGORIES, ORGANIZATION_ZONE, VIEW_CATEGORY_LABELS, activeCategoryRegistry, elementCategoryChain, elementViewCategory, elementsOfKind, planAutoTags, portInfo, resolveViewProps, runLabel, siteOf, siteOriginFromElement, type CategoryId, type RunFitting, type RunSegment, SYSTEM_KINDS, displayContextOf, documentIndex, viewCamera3d, type Aabb3, normalizeLevelName, organizationOf, sheetDependsOn, sheetViewports, type Actor, type DisplayContext, type GroupVisibility, type ModelState, type PartInstance, type PartTypeDefinition, type SectionCut, type Sheet, type Vec2, type ViewCategory, type ViewElement, type ViewPropsPatch, originPointPosition, viewFloorMm, viewModelLevel, canonicalViewLevel, modelLevels, viewRotationDeg, type OriginPoint, diagramKindLabel, type StoredDiagramKind, type ScheduleCategory, type ElementId, type WorkFrame, asElementId, type AuthorRef, type BranchRef, parseBranchModelId, type SubmittalCommand, matchingPlanCrop, projectParametersOf } from '@permitzip/bim-kernel'
+import { siteContextImportCommand } from './lighting/site-context-import-command'
 import type { AtmosphereControlsValue } from './lighting/AtmosphereControlsPopover'
+import { atmosphereControlsFromView, viewAtmosphereFromControls } from './lighting/view-atmosphere-adapter'
+import { useRenderExportController } from './lighting/useRenderExportController'
 import type { ConnectionStatus, Presence, SaveState } from '@permitzip/bim-sync'
 import { AWAITING_WRITE_ACCESS, type ConnectionProblem } from './operator-messages'
 import { SHEET_FIRM_NAME, type SheetTitle } from '../contracts/building-model/sheet-title'
@@ -37,7 +39,6 @@ import { useSpacesTool } from './spaces/use-spaces-tool'
 import { useRoomChords } from './spaces/use-room-chords'
 import { useCeilingTool } from './ceilings/use-ceiling-tool'
 import { LoadsLayer } from './electrical/allocated-actual-engine'
-import { ShowInScheduleButton } from './schedules/ShowInScheduleButton'
 import { loadsBreakdown } from './loads/loads-breakdown'
 import { announceModelSchedules } from './schedules/use-model-schedule-tree'
 import { ModelSession, isNudgeKey, type CatalogEntry, type PlusHandle, type ProposalGhost, type DeletePlan, type ReferenceInfo, type RouteCheck, type Selection, type SlideDrag, type UndoState, type UnplacedState } from './model-session'
@@ -52,6 +53,7 @@ import { createModelForIdsSelector, createSurfaceChromeSelector } from './surfac
 import { createCatalogSelector, createSystemsSelector, sameCounts, selectAddons, selectModelLevelNames, selectPlannedCounts, selectSite } from './state/surface-selectors'
 import { useModelSelector } from './use-model-selector'
 import { ModelFromStore } from './state/model-from-store'
+import { reloadPage, STALE_CHUNK_RELOAD_ACTION } from './contributions/chunk-error'
 import { useDocumentIndex, useDocumentsModel } from './state/use-canvas-model'
 import { useStableHandlers } from './stable-props'
 import type { QuestionCommand } from '../contracts/bim/questions/kernel'
@@ -131,8 +133,17 @@ const DeleteConfirmDialog = dynamic(() => import('./DeleteConfirmDialog').then((
 const CodeStudyModelLinkHost = dynamic(() => import('./code-study/CodeStudyModelLinkHost').then((m) => m.CodeStudyModelLinkHost), { ssr: false })
 const SectionCutOverlay = dynamic(() => import('./views-sheets/SectionCutOverlay').then((m) => m.SectionCutOverlay), { ssr: false })
 const SheetBlockFreshnessChip = dynamic(() => import('./blocks/SheetBlockFreshnessChip').then((m) => m.SheetBlockFreshnessChip), { ssr: false, loading: () => <LoadingLine label="Checking the sheet's blocks…" /> })
+// The schedule evaluator imports the sync client. Load it only for an authored selection.
+const ShowInScheduleButton = dynamic(
+  () => import('./schedules/ShowInScheduleButton').then((m) => m.ShowInScheduleButton).catch(() => ScheduleActionUnavailable),
+  { ssr: false },
+)
+const SheetLinkedRecords = dynamic(() => import('./views-sheets/SheetLinkedRecords').then((m) => m.SheetLinkedRecords), { ssr: false })
 const VersionsDialog = dynamic(() => import('./versions/VersionsDialog').then((m) => m.VersionsDialog), { ssr: false })
 const AtmosphereControlsPopover = dynamic(() => import('./lighting/AtmosphereControlsPopover').then((m) => m.AtmosphereControlsPopover), { ssr: false })
+const RenderExportDialog = dynamic(() => import('./lighting/RenderExportDialog').then((m) => m.RenderExportDialog), { ssr: false })
+const SiteContextImportDialog = dynamic(() => import('./lighting/SiteContextImportDialog').then((m) => m.SiteContextImportDialog), { ssr: false })
+const DecalPlacementDialog = dynamic(() => import('./lighting/DecalPlacementDialog').then((m) => m.DecalPlacementDialog), { ssr: false })
 const AssetLibraryDialog = dynamic(() => import('./architecture/AssetLibraryPanel').then((m) => m.AssetLibraryDialog), { ssr: false })
 const CropBox3dOverlay = dynamic(() => import('./views-sheets/CropBox3dOverlay').then((m) => m.CropBox3dOverlay), {
   ssr: false,
@@ -196,7 +207,7 @@ import { addOns, loadAddOns } from '../contracts/building-model/add-ons'
 import { MemoRibbon, useStableCommands, useStableRibbonTabs } from './ribbon/stable-ribbon'
 import { useModelPacks } from './state/use-model-packs'
 import { buildingModelQuickCommands, buildingModelRibbon, PROJECTION_SHORTCUT, type BoxCategory, type BuildingModelTool, type RibbonSelection } from './building-model-ribbon'
-import { OrientationControls } from './orientation/OrientationControls'
+const OrientationControls = dynamic(() => import('./orientation/OrientationControls').then((m) => m.OrientationControls), { ssr: false })
 import { OrbitPointMarker } from './orientation/OrbitPointMarker'
 import { OrbitPointClicks } from './orbit-point'
 import { walkKeyAction, WALKING_HINT } from './walk-keys'
@@ -376,6 +387,9 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   const [renderQuality, setRenderQualityState] = useState<'draft' | 'standard' | 'high'>('standard')
   const [exportingGlb, setExportingGlb] = useState(false)
   const [assetLibraryOpen, setAssetLibraryOpen] = useState(false)
+  const [renderExportOpen, setRenderExportOpen] = useState(false)
+  const [siteContextOpen, setSiteContextOpen] = useState(false)
+  const [decalPlacementOpen, setDecalPlacementOpen] = useState(false)
   useEffect(() => {
     const q = viewer?.getRenderQuality?.()
     if (q) setRenderQualityState(q)
@@ -444,6 +458,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
       hdriMode,
       hdriUri: next.customHdriUrl.trim() ? next.customHdriUrl.trim() : null,
       hdriAsBackground: next.hdriAsBackground,
+      exposureOffset: next.exposureOffset ?? 0,
       emitterDimmer: next.emitterDimmer,
       emitterColorTempK: next.emitterColorTempK,
       interiorSpotShadows: next.spotShadows,
@@ -850,7 +865,23 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   const shownRef = useRef(open)
   shownRef.current = open
   const openView = vanished ? null : requestedView
+  const renderExport = useRenderExportController(viewer, model, openView?.name)
   const openSheet = vanished ? null : requestedSheet
+  const openViewAtmosphere = useMemo(() => {
+    if (!model || !openView || openView.viewType !== 'three_d') return undefined
+    return resolveViewProps(model.elements, openView).props.atmosphere
+  }, [model, openView])
+  const openViewAtmosphereKey = useMemo(
+    () => (openView && openViewAtmosphere ? `${openView.id}:${JSON.stringify(openViewAtmosphere)}` : null),
+    [openView, openViewAtmosphere],
+  )
+  const lastAppliedViewAtmKeyRef = useRef<string | null>(null)
+  useEffect(() => {
+    if (!openViewAtmosphereKey || !openViewAtmosphere) return
+    if (lastAppliedViewAtmKeyRef.current === openViewAtmosphereKey) return
+    lastAppliedViewAtmKeyRef.current = openViewAtmosphereKey
+    applyAtmosphereControls(atmosphereControlsFromView(openViewAtmosphere))
+  }, [openViewAtmosphereKey, openViewAtmosphere, applyAtmosphereControls])
   const sheetImages = useSheetImagesFrom(host.data.sheetImages, projectId, documentsModel)
   const [figureDialog, setFigureDialog] = useState<'chart' | 'picture' | null>(null)
   const [calcDialog, setCalcDialog] = useState(false)
@@ -1166,7 +1197,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
       return
     }
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && !e.defaultPrevented) {
         e.preventDefault()
         setWalkDropMode(false)
       }
@@ -1614,7 +1645,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
       void v.frameElements(focusIsolation.ids, true).catch(() => {})
     }, 60)
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setFocusIsolation(null)
+      if (e.key === 'Escape' && !e.defaultPrevented) setFocusIsolation(null)
     }
     window.addEventListener('keydown', onKeyDown)
     return () => {
@@ -2750,7 +2781,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
       // Walking the 3D view with W A S D, E and Q (`walk-keys.ts`): the camera has those keys, and Esc leaves the walk before anything else.
       const walker = session?.viewer
       if (walker?.gameWalking?.()) {
-        if (e.key === 'Escape') {
+        if (e.key === 'Escape' && !e.defaultPrevented) {
           e.preventDefault()
           walker.setGameWalk(false)
         }
@@ -2880,7 +2911,9 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
         return
       }
       // Sheets and detail drawings handle their own Escape; the section tool cancels itself.
-      if (e.key !== 'Escape' || showDrawing || drawingSection) return
+      // Ignore Escape already consumed by an open menu, popover, or dialog (e.g. Radix DismissableLayer)
+      // so closing a ribbon menu does not also clear selection or reset the active ribbon tab.
+      if (e.key !== 'Escape' || e.defaultPrevented || showDrawing || drawingSection) return
       arbiter.cancel()
       if (plannedPlacingRef.current) {
         stopPlannedPlacing(`Stopped placing ${plannedPlacingRef.current.label}; nothing changed.`)
@@ -5215,22 +5248,14 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                       {assistantSelectionBlocked ? <p className="text-xs text-muted-foreground">{assistantSelectionBlocked}</p> : null}
                     </>
                   )}
-                  {selection.kind === 'authored' && (
-                    <ModelFromStore store={modelStore}>
-                      {(shown) =>
-                        shown && (
-                          <ShowInScheduleButton
-                            model={shown}
-                            elementId={selection.element.id}
-                            onOpen={(viewId) => {
-                              openItem({ kind: 'view', id: viewId })
-                              setViewDisplay('model')
-                            }}
-                          />
-                        )
-                      }
-                    </ModelFromStore>
-                  )}
+                  <SelectionScheduleAction
+                    store={modelStore}
+                    selection={selection}
+                    onOpen={(viewId) => {
+                      openItem({ kind: 'view', id: viewId })
+                      setViewDisplay('model')
+                    }}
+                  />
                   {selection.kind === 'group' ? (
                     <GroupProperties
                       key={groupSelectionKeys(selection).properties}
@@ -5468,7 +5493,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                   <AtmosphereControlsPopover
                     value={atmosphereControls}
                     onChange={applyAtmosphereControls}
-                    site={model ? siteOf(model) : undefined}
+                    site={site}
                     align="end"
                     className="bg-background/95 shadow-xs"
                     realistic={liveStyle === 'realistic'}
@@ -5488,6 +5513,78 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                     onRenderQualityChange={handleRenderQualityChange}
                     onExportGlb={viewer?.exportGlb ? handleExportGlb : undefined}
                     exportingGlb={exportingGlb}
+                    savedViewName={openView?.viewType === 'three_d' ? openView.name : undefined}
+                    canSaveToView={canEdit}
+                    onSaveToView={
+                      openView?.viewType === 'three_d'
+                        ? () => {
+                            const nextAtmosphere = viewAtmosphereFromControls(atmosphereControls)
+                            submitWithUndo(
+                              {
+                                type: 'set_view_properties',
+                                viewId: openView.id,
+                                props: { atmosphere: nextAtmosphere },
+                              },
+                              `save atmosphere onto ${openView.name}`,
+                            )
+                            toast.success(`Saved atmosphere to "${openView.name}"`)
+                          }
+                        : undefined
+                    }
+                    onOpenRenderExport={viewer ? () => setRenderExportOpen(true) : undefined}
+                    onOpenSiteContext={canEdit && model ? () => setSiteContextOpen(true) : undefined}
+                    onOpenDecals={canEdit && model ? () => setDecalPlacementOpen(true) : undefined}
+                    decalCount={site.visualContext?.decals?.length ?? 0}
+                  />
+                  <RenderExportDialog
+                    {...renderExport}
+                    open={renderExportOpen}
+                    onOpenChange={setRenderExportOpen}
+                    hideTrigger
+                    disabled={!viewer}
+                    className="bg-background/95 shadow-xs"
+                  />
+                  <SiteContextImportDialog
+                    open={siteContextOpen}
+                    onOpenChange={setSiteContextOpen}
+                    hideTrigger
+                    disabled={!canEdit || !model}
+                    initialOrigin={siteOriginFromElement(site) ?? { trueNorthDeg: site.trueNorthDeg, basePointMm: site.basePoint }}
+                    siteContextPort={host.data.siteContext}
+                    className="bg-background/95 shadow-xs"
+                    onApply={(payload) => {
+                      const live = currentModel()
+                      if (!canEdit || !live) throw new Error('You need edit access to import site context.')
+                      if (siteOf(live) !== site) throw new Error('The site changed. Preview the import again.')
+                      const command = siteContextImportCommand(live, payload)
+                      const err = submitWithUndo(command, command.label)
+                      if (err) throw new Error(err)
+                    }}
+                  />
+                  <DecalPlacementDialog
+                    open={decalPlacementOpen}
+                    onOpenChange={setDecalPlacementOpen}
+                    hideTrigger
+                    disabled={!canEdit || !model}
+                    decals={site.visualContext?.decals ?? []}
+                    className="bg-background/95 shadow-xs"
+                    onSaveDecals={(nextDecals) => {
+                      if (!canEdit || !model) return
+                      const err = submitWithUndo(
+                        {
+                          type: 'set_site_visual_context',
+                          decals: nextDecals.length > 0
+                            ? nextDecals.map((d) => ({ ...d, positionMm: { ...d.positionMm }, normal: { ...d.normal } }))
+                            : null,
+                        },
+                        'Update surface decals',
+                      )
+                      if (err) {
+                        toast.error(err)
+                      } else {
+                        toast.success(`Saved ${nextDecals.length} surface decal${nextDecals.length === 1 ? '' : 's'}.`)
+                      }
+                    }}
                   />
                   <Button
                     type="button"
@@ -5537,7 +5634,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
             onApplyLayerSet={(layerSet) => {
               if (!canEdit || selectedIds.length === 0) return
               const label = `Apply assembly ${layerSet.name}`
-              const err = submitWithUndo({ type: 'set_element_values', elementIds: [...selectedIds], values: { 'material.layer_set_id': layerSet.id } }, label)
+              const err = submitWithUndo({ type: 'set_element_values', elementIds: [...selectedIds], values: { 'material.layer_set': layerSet.id } }, label)
               if (err) toast.error(err)
               else toast.success(`Applied ${layerSet.name}.`)
             }}
@@ -5565,7 +5662,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
             }}
             onScatterAsset={(asset) => {
               if (!canEdit) return
-              const currentSite = siteOf(model)
+              const currentSite = site
               const prevCtx = currentSite.visualContext ?? {}
               const existingGroups = prevCtx.scatterGroups ?? []
               const groupId = `scatter-${asset.id.replace(/[^a-zA-Z0-9_-]+/g, '-')}`
@@ -5943,6 +6040,30 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
       )}
     </div>
     </LayoutPrefsProviderFrom>
+  )
+}
+
+function ScheduleActionUnavailable() {
+  return (
+    <Alert>
+      <AlertTitle>Show in schedule couldn’t load</AlertTitle>
+      <AlertDescription>
+        <Button type="button" size="sm" variant="outline" onClick={reloadPage}>{STALE_CHUNK_RELOAD_ACTION}</Button>
+      </AlertDescription>
+    </Alert>
+  )
+}
+
+export function SelectionScheduleAction({ store, selection, onOpen }: {
+  store: ModelStore
+  selection: Selection
+  onOpen: (viewId: string) => void
+}) {
+  if (selection.kind !== 'authored') return null
+  return (
+    <ModelFromStore store={store}>
+      {(model) => model && <ShowInScheduleButton model={model} elementId={selection.element.id} onOpen={onOpen} />}
+    </ModelFromStore>
   )
 }
 
