@@ -221,7 +221,7 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
     name: "finish-schedule-join",
     title: "Finish schedule joined to rooms",
-    builds: "Three rooms (101, 102, 103), then a four-row synthetic finish schedule joined to them by room number with building.matchSchedule: three rows match, row 105 names no room, and the report reconciles the counts both ways.",
+    builds: "Three rooms (101, 102, 103), then a four-row finish schedule read from a linked synthetic vector PDF and joined to them by room number with building.matchSchedule: three rows match, row 105 names no room, and the report reconciles the counts both ways.",
     topics: ["schedule", "finish schedule", "specification", "join", "reconcile", "room number", "matchSchedule", "unmatched"],
   },
   {
@@ -266,6 +266,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Kitchen DWV, grease & indirect waste",
     builds: "A commercial kitchen and restroom core with segregated sanitary waste, dedicated grease waste through an inline 100 gpm grease interceptor, separate clear-water/indirect waste, named soil stack, IPC 708 cleanout spacing, under-slab DWV plan (negative viewBottom, non-negative viewDepth), live riser diagram, and fixture schedule on sheet P-101.",
     topics: ["plumbing", "dwv", "sanitary", "grease waste", "grease interceptor", "indirect waste", "cleanouts", "stack", "under-slab", "riser"],
+  },
+  {
+    name: "plumbing-plan-tags",
+    title: "Fixtures from plumbing plan tags",
+    builds: "A synthetic 1:50 vector PDF plumbing plan linked onto a level. Its four fixture tags are read with their marks, counts and model positions, and a fixture is placed at each using a second linked schedule. A model schedule checks the resulting marks. A tag prefix not asked for is reported, not counted.",
+    topics: ["plumbing", "fixtures", "tags", "marks", "fixture count", "underlay", "pdf", "plan read", "import"],
   },
   {
     name: "export-3d-object",

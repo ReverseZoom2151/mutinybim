@@ -1,18 +1,9 @@
 /**
- * Finish schedule join: rows read from a specification, matched to the rooms.
- *
- * The script draws three rooms (101, 102, 103), then joins a one-page finish
- * schedule to them by room number with building.matchSchedule. The schedule
- * here is synthetic, four rows typed in as the specification prints them:
- * 101, 102 and 103 match a room, 105 names no room in the model. The report
- * reconciles the counts both ways: rows that name nothing, rooms no row
- * names, and any mark that is repeated. The join only reads; the rooms are
- * the script's only edits.
- *
- * Run it: paste it to an assistant connected to the MutinyBIM tool server
- * ("run this script"), or `npm run example -- finish-schedule-join`.
+ * Read four finish rows from a linked synthetic vector specification page.
+ * Match the three new rooms only. Row 105 has no room in this set.
+ * Check incomplete source rows before relying on any join.
  */
-import { building, defineScript, units } from "@permitzip/bim-script";
+import { building, documents, defineScript, units } from "@permitzip/bim-script";
 
 const ft = units.ft;
 const room = (x: number) => [
@@ -30,18 +21,34 @@ const FINISH_SCHEDULE = [
 
 export default defineScript({
   kind: "layout",
-  reads: { levels: true, kinds: ["room"] },
+  reads: { levels: true, kinds: ["room", "drawing_underlay"] },
   parameters: {},
   run(ctx) {
-    const level = building.level(ctx, { name: "Level 1", elevation: ft(0) });
-    building.room(ctx, { level, number: "101", name: "Apparatus bay", outline: room(0) });
-    building.room(ctx, { level, number: "102", name: "Day room", outline: room(14) });
-    building.room(ctx, { level, number: "103", name: "Bunk room", outline: room(28) });
+    const level = building.level(ctx, { name: "Spec exercise", elevation: ft(100) });
+    const bay = building.room(ctx, { level, number: "101", name: "Apparatus bay", outline: room(0) });
+    const day = building.room(ctx, { level, number: "102", name: "Day room", outline: room(14) });
+    const bunk = building.room(ctx, { level, number: "103", name: "Bunk room", outline: room(28) });
 
-    const join = building.matchSchedule(ctx, { rows: FINISH_SCHEDULE, key: "room", to: "room" });
+    const page = documents.linkCad(ctx, {
+      name: "Section 09 06 00.pdf", format: "pdf", page: 1, host: { kind: "level", level },
+      paperScale: "1:50", modelAt: { x: ft(50), y: ft(0) },
+      vectors: {
+        layers: [{ name: "FINISH" }],
+        segments: [{ x1: 0, y1: 0, x2: 600, y2: 0, layer: "FINISH" }],
+        texts: FINISH_SCHEDULE.flatMap((r, i) => [r.room, r.name, r.floor, r.base, r.walls].map((text, col) =>
+          ({ x: 10 + col * 120, y: 80 - i * 20, height: 6, text, layer: "FINISH" }))),
+      },
+    });
+    const read = documents.readDrawingSchedule(ctx, page, {
+      edges: [0, 120, 240, 360, 480, 600], minY: 10, maxY: 90, rowTolerance: 1,
+    });
+    if (read.notes.length) throw new Error(read.notes.join(" "));
+    const rows = read.rows.map(({ cells }) => ({ room: cells[0], floor: cells[2] }));
+    const join = building.matchSchedule(ctx, { rows, key: "room", to: "room", elementIds: [bay, day, bunk] });
+    ctx.note({ publicNote: "Reconcile a linked finish specification with its rooms." });
     ctx.report("Finish schedule against the rooms", {
-      summary: join.summary,
-      matched: join.matched.map((m) => ({ row: m.row, room: m.mark, floor: FINISH_SCHEDULE[m.row - 1]?.floor })),
+      page, summary: join.summary,
+      matched: join.matched.map((m) => ({ row: m.row, room: m.mark, floor: rows[m.row - 1]?.floor })),
       unmatchedRows: join.unmatchedRows,
       unscheduled: join.unscheduled,
     });

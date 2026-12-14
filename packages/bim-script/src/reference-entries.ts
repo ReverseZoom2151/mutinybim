@@ -1312,7 +1312,7 @@ export default defineScript({
   },
   {
     name: "building.matchSchedule",
-    summary: "Joins schedule rows (a finish or door schedule read from a specification, one object per row) to rooms or spaces by number, or openings by mark, and reconciles the counts both ways: rows that name nothing in the model, rows with no mark, rooms, spaces or openings no row names, and marks repeated on rows or on elements. Marks match without case or surrounding spaces. Reads only; name the kind in reads.kinds.",
+    summary: "Joins schedule rows (a finish or door schedule read from a specification, one object per row) to rooms or spaces by number, or openings by mark, and reconciles the counts both ways: rows that name nothing in the model, rows with no mark, rooms, spaces or openings no row names, and marks repeated on rows or on elements. Marks match without case or surrounding spaces. Supply elementIds to compare a selection. Use documents.readDrawingSchedule for a linked vector specification. Include the target kind in reads.kinds.",
     signature: "matchSchedule(ctx: ScriptContext, spec: ScheduleMatchSpec): ScheduleMatch",
     example: layout(`    const finishes = [{ room: "101", floor: "Sealed concrete" }, { room: "102", floor: "Resilient sheet" }, { room: "105", floor: "Ceramic tile" }];
     const join = building.matchSchedule(ctx, { rows: finishes, key: "room", to: "room" });
@@ -2096,6 +2096,20 @@ export default defineScript({
     signature: "reviewUnderlayControls(ctx: ScriptContext, spec: UnderlayControlReviewSpec): UnderlayControlReview",
     example: layout(`    if (!ctx.model.find("A-101-survey") || !ctx.model.find("site")) { ctx.report("Controls", "Open the saved drawing and surveyed site first."); return; }\n    const report = documents.reviewUnderlayControls(ctx, { underlayId: "A-101-survey", crsCode: "LOCAL:1", horizontalDatum: "Sample grid", verticalDatum: "Sample datum", tolerance: units.mm(2), controls: [{ benchmarkId: "CP-1", source: { x: 0, y: 0 } }, { benchmarkId: "CP-2", source: { x: 1000, y: 0 } }] });\n    ctx.report("Controls", report);`, '{ levels: true, kinds: ["site", "drawing_underlay"] }'),
     topics: ["survey", "underlay", "control points", "benchmark", "datum", "alignment"],
+  },
+  {
+    name: "documents.readDrawingSchedule",
+    summary: "Read a calibrated vector plan schedule by source column edges (left inclusive, right exclusive) and inclusive y range without the header. Use PDF points or CAD drawing units. Read one text per cell. Check notes for omitted incomplete or ambiguous rows before placing anything.",
+    signature: "readDrawingSchedule(ctx: ScriptContext, drawingRef: string, spec: ReadDrawingScheduleSpec): DrawingScheduleRead",
+    example: KIT_EXAMPLE_SOURCES["plumbing-plan-tags"]!,
+    topics: ["fixture schedule", "linked drawing", "vector PDF", "CAD", "plumbing", "schedule rows"],
+  },
+  {
+    name: "documents.readDrawingTags",
+    summary: "Reads tags like WC-1 from a scaled plan linked on a level: mark, model position and layer of each, and a count per mark. Places nothing.",
+    signature: "readDrawingTags(ctx: ScriptContext, drawingRef: string, spec: ReadDrawingTagsSpec): DrawingTagRead",
+    example: layout(`    const plan = ctx.model.ofKind("drawing_underlay")[0];\n    if (!plan) { ctx.report("Tags", "Link the plumbing plan first."); return; }\n    const read = documents.readDrawingTags(ctx, plan.id, { prefixes: ["WC", "LAV"] });\n    for (const tag of read.tags) equipment.place(ctx, { level: read.levelId, type: tag.prefix === "WC" ? "builtin:plumbing-wc-flush-tank@1" : "builtin:plumbing-lavatory@1", at: tag.at, mark: tag.mark });\n    ctx.report("Tags", read.counts);`, '{ levels: true, kinds: ["drawing_underlay", "part_type"] }'),
+    topics: ["pdf", "plan read", "tags", "marks", "fixture count", "import"],
   },
   {
     name: "markups.sheetsWithMarkups",

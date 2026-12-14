@@ -117,3 +117,15 @@ it("refuses a misspelled option and a script whose reads leave out the kind", as
   await expect(run(model, { rows: finishSchedule, key: "room", to: "room" }, { kinds: ["opening"] })).rejects.toThrow(/Add "room" to reads\.kinds/);
   await expect(run(model, { rows: finishSchedule, key: "room", to: "wall" as "room" })).rejects.toThrow(/matchSchedule joins rows to "room", "space" or "opening"/);
 });
+
+it("limits both directions to selected rooms and refuses unreadable IDs", async () => {
+  const m = await seed();
+  const spec = { to: "room", key: "number", rows: [{ number: 101 }, { number: 103 }] } as const;
+  const r = await run(m, { ...spec, elementIds: ["room-101", "room-102"] });
+  expect(r.matched).toHaveLength(1);
+  expect(r.unscheduled.map((u) => u.mark)).toEqual(["102"]);
+  expect(r.unmatchedRows.map((u) => u.mark)).toEqual(["103"]);
+  await expect(run(m, { ...spec, elementIds: ["room-101", "door-1"] })).rejects.toThrow(/every selected room/);
+  const blank = await run(m, { ...spec, key: "constructor" });
+  expect(blank.unmatchedRows.map((u) => u.reason)).toEqual(["no_mark", "no_mark"]);
+});

@@ -527,6 +527,8 @@ export type SpaceUseInput = string | PinnedSpaceUse;
 
 /** Rows of a schedule (a finish or door schedule read from a specification) to join to the model by mark. */
 export interface ScheduleMatchSpec {
+  /** Limit both sides of the comparison to a known set of model elements. */
+  readonly elementIds?: readonly string[];
   /** One object per schedule row, in printed order; cell values are text or numbers. */
   readonly rows: readonly Readonly<Record<string, string | number | null | undefined>>[];
   /** The column that holds each row's mark: a room number for rooms and spaces, a door or window mark for openings. */
@@ -555,7 +557,7 @@ export interface ScheduleMatch {
   readonly summary: string;
 }
 
-const SCHEDULE_MATCH_OPTIONS = knownOptionKeys<ScheduleMatchSpec>({ rows: true, key: true, to: true });
+const SCHEDULE_MATCH_OPTIONS = knownOptionKeys<ScheduleMatchSpec>({ elementIds: true, rows: true, key: true, to: true });
 
 function matchScheduleRows(ctx: ScriptContext, spec: ScheduleMatchSpec): ScheduleMatch {
   assertKnownOptions(spec, SCHEDULE_MATCH_OPTIONS, "matchSchedule");
@@ -567,7 +569,13 @@ function matchScheduleRows(ctx: ScriptContext, spec: ScheduleMatchSpec): Schedul
     const raw = spec.to !== "opening" ? (el as { readonly number?: unknown }).number : (el as { readonly mark?: unknown }).mark;
     return typeof raw === "string" ? raw.trim() : "";
   };
-  const elements = ctx.model.ofKind(spec.to);
+  const ids = spec.elementIds;
+  if (ids !== undefined && (!Array.isArray(ids) || ids.some((id) => typeof id !== "string" || !id.trim()))) {
+    throw new ScriptRunError("matchSchedule needs elementIds to be an array of model identifiers.");
+  }
+  const scope = ids === undefined ? undefined : new Set(ids);
+  const elements = ctx.model.ofKind(spec.to).filter((el) => !scope || scope.has(el.id));
+  if (scope && elements.length !== scope.size) throw new ScriptRunError("matchSchedule could not read every selected " + spec.to + ". Check elementIds and the script reads.");
   const byMark = new Map<string, { mark: string; ids: string[] }>();
   for (const el of elements) {
     const mark = markOf(el);
@@ -581,7 +589,7 @@ function matchScheduleRows(ctx: ScriptContext, spec: ScheduleMatchSpec): Schedul
   const rowsByMark = new Map<string, { mark: string; rows: number[] }>();
   spec.rows.forEach((cells, i) => {
     const row = i + 1;
-    const value = cells?.[spec.key];
+    const value = cells && Object.prototype.hasOwnProperty.call(cells, spec.key) ? cells[spec.key] : undefined;
     const mark = value === null || value === undefined ? "" : String(value).trim();
     if (!mark) { unmatchedRows.push({ row, mark: "", reason: "no_mark" }); return; }
     const seen = rowsByMark.get(norm(mark)) ?? { mark, rows: [] };
