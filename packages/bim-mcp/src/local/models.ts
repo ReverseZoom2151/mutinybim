@@ -120,7 +120,6 @@ export function localModelAccess(options: LocalModelAccessOptions): ModelAccess 
                 !s.upgradePolicy()(PROTOCOL_FEATURES.exactBatchRevision)) {
               return text({ status: "refused", code: "selection_context_unsupported", message: "This model server cannot apply an edit pinned to a saved revision yet. Nothing changed.", nothing_changed: true });
             }
-            const sentAgainst = s.model();
             const result = await s.edit(built.command, { idempotencyKey, baseRevision: base });
             let followUp: Record<string, unknown> = {};
             if (result.status === "saved" && afterSave) {
@@ -130,8 +129,7 @@ export function localModelAccess(options: LocalModelAccessOptions): ModelAccess 
               } else {
                 let effect = pendingEffects.get(idempotencyKey);
                 if (!effect) {
-                  const landed = { before: sentAgainst, after: s.model() };
-                  effect = Promise.resolve().then(() => afterSave(result, landed)).catch((error: unknown) =>
+                  effect = Promise.resolve().then(() => afterSave(result, options.server.readSavedFile)).catch((error: unknown) =>
                     // An artifact error cannot turn an already committed edit into a reported refusal.
                     ({ export_note: `The edit was saved, but file export did not finish: ${error instanceof Error ? error.message : String(error)}` }),
                   ).then((fields) => {

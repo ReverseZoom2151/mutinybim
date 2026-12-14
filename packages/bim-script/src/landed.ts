@@ -86,6 +86,8 @@ export interface LandedVerification {
   readonly landed_not_previewed?: LandedIdList;
   /** Nothing outside the previewed records changed. */
   readonly preservation: { readonly ok: boolean; readonly changed_outside: number };
+  /** Records that landed under the expected ID with a different value. */
+  readonly different_values?: LandedIdList;
   readonly findings: LandedFindings;
 }
 
@@ -207,7 +209,23 @@ export function verifyLanded(input: VerifyLandedInput): LandedVerification {
   const notLanded = idList([...previewSet].filter((id) => !landedSet.has(id)));
   const notPreviewed = idList(landedIds.filter((id) => !previewSet.has(id)));
 
+  const different = idList([...previewSet].filter(id => {
+    if (!landedSet.has(id)) return false;
+    const expected = input.preview.after.elements[id];
+    const actual = input.after.elements[id];
+    if (!expected || !actual) return expected !== actual;
+    // The sequencer stamps version and per-field authored revisions at commit.
+    // Compare the actual record values independently of those two timestamps.
+    const { version: _pv, authoredRev: _pa, ...predicted } = expected;
+    const { version: _sv, authoredRev: _sa, ...saved } = actual;
+    return canonicalJson(predicted) !== canonicalJson(saved);
+  }));
   const reasons: string[] = [];
+  if (input.before.modelId !== input.after.modelId || input.preview.base.modelId !== input.before.modelId ||
+      input.preview.after.modelId !== input.before.modelId) reasons.push("The models or branches differ");
+  if (different.count) reasons.push("Record values differ from preview on " + idsText(different));
+  if (canonicalJson(input.after.settings) !== canonicalJson(input.preview.after.settings)) reasons.push("Model settings differ from preview");
+  if (canonicalJson(input.after.connections) !== canonicalJson(input.preview.after.connections)) reasons.push("Connections differ from preview");
   if (notLanded.count > 0) reasons.push(`${plural(notLanded.count, "record")} the preview changes did not change: ${idsText(notLanded)}`);
   if (notPreviewed.count > 0) {
     reasons.push(`${plural(notPreviewed.count, "record")} outside the preview changed: ${idsText(notPreviewed)}${input.rebased ? " (another change landed first)" : ""}`);
@@ -236,7 +254,9 @@ export function verifyLanded(input: VerifyLandedInput): LandedVerification {
   };
 
   const verdict: LandedVerdict = reasons.length > 0 ? "mismatch" : introduced.length > 0 ? "verified with new findings" : "verified";
-  const findingWords = !checkFindings
+  const findingWords = notes.length && checkFindings
+    ? "findings incomplete (see findings.note)"
+    : !checkFindings
     ? "findings not checked (large model)"
     : introduced.length === 0
     ? "no new findings"
@@ -252,6 +272,7 @@ export function verifyLanded(input: VerifyLandedInput): LandedVerification {
     previewed,
     ...(notLanded.count > 0 ? { previewed_not_landed: notLanded } : {}),
     ...(notPreviewed.count > 0 ? { landed_not_previewed: notPreviewed } : {}),
+    ...(different.count ? { different_values: different } : {}),
     preservation: { ok: notPreviewed.count === 0, changed_outside: notPreviewed.count },
     findings,
   };

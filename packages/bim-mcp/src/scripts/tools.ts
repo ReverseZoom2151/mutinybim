@@ -1333,7 +1333,7 @@ const SENDING_SCRIPTS = {
     'bim_run_script({ model_id, script: { id: "scr_1a2b…" } }) → { status: "stopped", message: "The script stopped: Line 9: Step 1 (create_level) was refused: …", script_id: "scr_1a2b…", excerpt: "…" }',
     'bim_script_reference({ script_id: "scr_1a2b…", grep: "elevationMm", context: 2 }) → numbered matches around the line to patch',
     'bim_run_script({ model_id, script: { id: "scr_1a2b…", replace: [{ old: "elevationMm: 400 ", new: "elevationMm: 4000 " }] } }) → { status: "previewed", script_id: "scr_9f8e…", apply_with: { tool: "bim_apply_output", args: { model_id, base_revision, script: { id: "scr_9f8e…" }, output_hash, label, steps, changes, approval } } }',
-    'bim_apply_output(apply_with.args, unchanged) → the person approves → { status: "saved", verification: { verdict: "verified" | "verified with new findings" | "mismatch", summary, findings: { introduced } } }: say what the verdict says, not what the script claimed',
+    'bim_apply_output(apply_with.args, unchanged) → the person approves → { status: "saved", verification: { verdict: "verified" | "verified with new findings" | "mismatch", summary, evidence: { saved_revision, read_revision }, findings: { introduced } } }: report the verdict or verification_note if the read failed',
   ],
   rules: [
     `An id is yours alone and lasts ${KEPT_HOURS} hours. After that the answer is "That preview has expired": send the script again.`,
@@ -1857,10 +1857,10 @@ function composeAfterSave(
   const active = callbacks.filter((cb): cb is NonNullable<Parameters<ModelAccess["edit"]>[5]> => cb !== undefined);
   if (active.length === 0) return undefined;
   if (active.length === 1) return active[0];
-  return async (saved, landed) => {
+  return async (saved, readFile) => {
     const merged: Record<string, unknown> = {};
     for (const cb of active) {
-      Object.assign(merged, await cb(saved, landed));
+      Object.assign(merged, await cb(saved, readFile));
     }
     return merged;
   };
@@ -1868,8 +1868,8 @@ function composeAfterSave(
 
 /**
  * After a script's edit is saved: what landed against what the preview said,
- * and the findings the save introduced (`verifyLanded`). Uses the models the
- * edit session held; a host that doesn't pass them gets one fresh read. It
+ * and the findings the save introduced (`verifyLanded`). Reopen a single-model file or
+ * ask the authority through a fresh session with the caller's access. It
  * never turns a saved answer into a failure: a check that can't finish says so.
  */
 function verificationAfterSave(
@@ -1878,15 +1878,29 @@ function verificationAfterSave(
   args: ModelArgs,
   preview: { readonly base: ModelState; readonly after: ModelState; readonly changedIds: readonly string[] },
 ): Parameters<ModelAccess["edit"]>[5] {
-  return async (saved, landed) => {
+  return async (saved, readFile) => {
     try {
-      const models = landed ?? await helpers.withModel(extra, args, async (session) => ({ before: preview.base, after: session.model() }));
-      if (models.after.revision !== saved.revision) {
-        return { verification_note: `The model moved on to Rev ${models.after.revision} before the saved Rev ${saved.revision} could be checked. Read the model to see what changed.` };
-      }
-      return { verification: verifyLanded({ before: models.before, after: models.after, preview, rebased: saved.rebased }) };
-    } catch (err) {
-      return { verification_note: `The edit was saved, but checking what landed did not finish: ${err instanceof Error ? err.message : String(err)}. Read the model to see what changed.` };
+      const unavailable = (why: string) => ({
+        verification_note: "Saved Rev " + saved.revision + " could not be verified. " + why + " Read the saved model before reporting changes.",
+      });
+      if (args.level !== undefined || args.zone !== undefined) return unavailable("A partial preview cannot establish whole-model preservation.");
+      if (saved.revision !== preview.base.revision + 1) return unavailable("The applied revision does not immediately follow the checked base.");
+      const readback = readFile
+        ? { model: await readFile(), source: "saved_file" }
+        : await helpers.withModel(extra, args, async session => ({
+            model: session.model(), source: "fresh_session", durable: session.savedThrough(),
+          }));
+      const after = readback.model;
+      if (after.modelId !== preview.base.modelId) return unavailable("The read returned another model or branch.");
+      if (after.revision !== saved.revision) return unavailable("The read returned Rev " + after.revision + ".");
+      if ("durable" in readback && !(readback.durable >= saved.revision)) return unavailable("The read has not confirmed that revision durable.");
+      const verified = verifyLanded({ before: preview.base, after, preview, rebased: saved.rebased });
+      return { verification: { ...verified, evidence: {
+        source: readback.source, model_id: after.modelId, base_revision: preview.base.revision, saved_revision: saved.revision,
+        read_revision: after.revision, ...("durable" in readback ? { durable_through: readback.durable } : {}),
+      } } };
+    } catch {
+      return { verification_note: "The edit was saved, but independent readback or comparison failed. Read the saved model before reporting changes." };
     }
   };
 }
@@ -2707,7 +2721,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
     {
       title: "Apply a script result",
       annotations: CHANGING_TOOL,
-      description: "Land apply_with.args unchanged as one undo step after approval; re-runs to check it; exports saved revision; verification: landed vs preview. On revision_requested, revise, re-preview. Outside clients: output+provenance.",
+      description: "Land apply_with.args unchanged as one undo step after approval; re-runs to check it; exports saved revision; verification: saved readback vs preview. On revision_requested, revise, re-preview. Outside clients: output+provenance.",
       inputSchema: {
         ...target,
         ...BRANCH_ARG,
@@ -3337,6 +3351,7 @@ async function applyOutsideOutput(helpers: ScriptToolHelpers, server: McpServer,
   const saved = await helpers.edit(SCRIPT_APPLY_TOOL, extra, editArgs, editArgs,
     (model) => (model.revision === revision && model.modelId === verdict.head.modelId ? { ok: true, command: batch } : { ok: false, message: `The target model or revision changed after the output was checked at Rev ${revision}.` }),
     composeAfterSave(
+      verificationAfterSave(helpers, extra, args, { base: verdict.head, after: verdict.change.after, changedIds: verdict.change.changedIds }),
       exportsAfterSave(helpers, extra, args, verdict.head, exports, () => drawingEngine(helpers)),
       analysesAfterSave(helpers, server, extra, args, verdict.head, analyses),
     ));

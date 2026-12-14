@@ -128,6 +128,7 @@ describe("apply-verifies-what-landed: bim_apply_output checks what the save land
     const { preview, saved } = await previewAndApply(call, "clean", NEW_LEVEL);
     const v = saved.verification as Verification;
     expect(v.verdict).toBe("verified");
+    expect(v).toMatchObject({ evidence: { source: "fresh_session", model_id: "clean", base_revision: 0, saved_revision: 1, read_revision: 1, durable_through: 1 } });
     expect(v.landed).toEqual({ created: 1, changed: 0, deleted: 0 });
     expect(v.previewed).toEqual(v.landed);
     expect(preview.changes).toMatchObject({ creates: 1, edits: 0, deletes: 0 });
@@ -174,15 +175,69 @@ describe("apply-verifies-what-landed: a landed set that differs from the preview
   });
   afterAll(() => models.close());
 
-  /** A host whose edit session reports a different landed model than the save produced (as a concurrent edit or a faulty host would). */
+  /** A file host whose independent read disagrees with the edit session. */
   function stubbedHost(change: (after: ModelState) => ModelState): LocalHost {
     const host = createLocalHost({ server: models, repoRoot: REPO_ROOT, approve: "auto" });
     return {
       ...host,
       edit: (tool, extra, args, editArgs, build, afterSave) =>
-        host.edit(tool, extra, args, editArgs, build, afterSave && ((saved, landed) => afterSave(saved, landed && { ...landed, after: change(landed.after) }))),
+        host.edit(tool, extra, args, editArgs, build, afterSave && (saved => afterSave(saved, async () => {
+          const model = await models.head(args.model_id);
+          if (!model) throw new Error("Missing saved model");
+          return change(model);
+        }))),
     };
   }
+
+  it("withholds verification when the fresh session sees the edit ahead of its durable watermark", async () => {
+    await models.seed(starterModel("ahead"));
+    const host = createLocalHost({ server: models, repoRoot: REPO_ROOT, approve: "auto" });
+    const { client, call } = await connect({
+      ...host,
+      withModel: (extra, args, work) => host.withModel(extra, args, session => {
+        if (session.revision() === 1) jest.spyOn(session, "savedThrough").mockReturnValue(0);
+        return work(session);
+      }),
+    });
+    try {
+      const { saved } = await previewAndApply(call, "ahead", NEW_LEVEL);
+      expect(saved.verification).toBeUndefined();
+      expect(saved.verification_note).toContain("durable");
+    } finally { await client.close(); }
+  }, 120_000);
+
+  it.each(["wrong-model", "stale", "advanced", "unreadable"])("keeps the save but withholds verification on %s readback", async id => {
+    await models.seed(starterModel(id));
+    const host = stubbedHost(after => {
+      if (id === "unreadable") throw new Error("private-path");
+      if (id === "wrong-model") return { ...after, modelId: "other" };
+      return { ...after, revision: (id === "stale" ? 0 : 2) as ModelState["revision"] };
+    });
+    const { client, call } = await connect(host);
+    try {
+      const { saved } = await previewAndApply(call, id, NEW_LEVEL);
+      expect(saved.verification).toBeUndefined();
+      expect(saved.verification_note).toMatch(/read/i);
+      expect(saved.verification_note).not.toContain("private-path");
+      expect((await models.head(id))?.revision).toBe(1);
+    } finally { await client.close(); }
+  }, 120_000);
+
+  it("catches wrong values even when the saved IDs and counts are correct", async () => {
+    await models.seed(starterModel("wrong-value"));
+    const host = stubbedHost(after => {
+      const level = after.elements["level-2"];
+      if (!level || level.kind !== "level") throw new Error("Missing level");
+      return { ...after, elements: { ...after.elements, "level-2": { ...level, elevationMm: 9999 } } };
+    });
+    const { client, call } = await connect(host);
+    try {
+      const { saved } = await previewAndApply(call, "wrong-value", NEW_LEVEL);
+      expect(saved.verification).toMatchObject({
+        verdict: "mismatch", different_values: { count: 1, ids: ["level-2"] }, evidence: { source: "saved_file", read_revision: 1 },
+      });
+    } finally { await client.close(); }
+  }, 120_000);
 
   it("a record outside the preview that changed makes a mismatch and names it", async () => {
     await models.seed(starterModel("outside"));

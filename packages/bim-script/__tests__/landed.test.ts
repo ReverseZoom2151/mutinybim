@@ -59,10 +59,16 @@ describe("verifyLanded", () => {
     expect(v.summary).toContain("findings not checked");
   });
 
+  it("checks settings even when every expected record landed", () => {
+    const preview = apply(base, levels(1, 1));
+    const after = { ...preview.model, settings: { ...preview.model.settings, minStraightMm: 9999 } };
+    expect(verifyLanded({ before: base, after, preview: { base, after: preview.model, changedIds: preview.changedIds } }))
+      .toMatchObject({ verdict: "mismatch", reasons: ["Model settings differ from preview"] });
+  });
+
   it("an apply that lands exactly the preview is verified", () => {
     const preview = apply(base, levels(2, 1));
     const v = verifyLanded({ before: base, after: preview.model, preview: { base, after: preview.model, changedIds: preview.changedIds } });
     expect(v).toMatchObject({ verdict: "verified", landed: { created: 2, changed: 0, deleted: 0 }, previewed: { created: 2, changed: 0, deleted: 0 }, preservation: { ok: true, changed_outside: 0 } });
   });
 });
-
