@@ -33,6 +33,8 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     fixture: "showcase",
     topics: ["list view annotations", "drawing items", "ownerId", "sheet annotations", "detail lines", "tags", "dimensions", "notes", "bim_list_view_annotations"],
   },
+  { name: "condensate-stack", title: "Find plumbing stacks", builds: "Read the Stacks list on Showcase P-001 or name a synthetic condensate stack CD-1 on a new model.",
+    topics: ["condensate stack", "plumbing", "CD", "riser"] },
   { name: "short-pipe-takeoff", title: "Short pipe takeoff", builds: "Continues a level branch into its main across a 30 mm gap with one takeoff and no short straight stub.",
     topics: ["pipe", "branch", "takeoff", "short gap", "open end"] },
   { name: "pipe-plan-offset", title: "Pipe plan offset",
