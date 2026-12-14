@@ -221,6 +221,27 @@ describe("r257 refusals in display units", () => {
     const metric = refusalOn(withSettings(m, METRIC), shortLeg);
     expect(metric.message).toMatch(/^Leg 2 would be 100 mm; the shortest straight piece is /);
     expect(metric.code).toBe("min_straight_length");
+    expect(metric.message).toContain("Increase the leg by 50 mm");
+    expect(imperial.message).toContain(`Increase the leg by 0'-2"`);
+  });
+
+  it("only names an elbow when the entire route fits with the suggested override", () => {
+    const model = withSettings(new K15Model(), METRIC);
+    const points = [{ x: 0, y: 0 }, { x: 2000, y: 0 }, { x: 2000, y: 300 }];
+    const route = { type: "route_run", idPrefix: "sa", levelId: "lvl-1", domain: "duct", size: { shape: "round", diameter: 400 }, elevationMm: 10 * FT, system: SA, points } as const;
+    const before = JSON.stringify(model);
+    const message = refusedOn(model, route);
+    expect(message).toContain("Increase this leg by 300 mm");
+    expect(message).toContain('set fittings.elbow_round to {"family":"duct.elbow.mitred"}');
+    const fittings = { elbow_round: { family: "duct.elbow.mitred" } };
+    expect(executeCommand(model, { ...route, fittings }).ok).toBe(true);
+    // The short leg now has to accommodate two elbows, even a mitred pair needs 400 mm.
+    const tight = { ...route, points: [...points, { x: 4000, y: 300 }] };
+    const refusal = refusedOn(model, tight);
+    expect(refusal).toContain("Increase this leg by 900 mm");
+    expect(refusal).not.toContain("same route fits");
+    expect(refusalOn(model, { ...tight, fittings }).code).toBe("min_straight_length");
+    expect(JSON.stringify(model)).toBe(before);
   });
 
   it("two fittings that overlap on a pipe: the overlap reads in the model's units, the pipe keeps its nominal size", () => {

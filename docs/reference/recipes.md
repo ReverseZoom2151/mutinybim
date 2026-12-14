@@ -4,6 +4,18 @@
 
 Worked tasks: which kit functions to call, in which order. Start from the closest one.
 
+## Check a short duct leg
+
+Task: duct routing
+
+A short duct refusal reports the local extra length. An alternative elbow is suggested only when the full route succeeds in a trial with that slot override.
+
+1. Check the kernel code before handling a refusal. Rethrow unexpected errors.
+2. Check the straight minimum first. Fittings can require additional space at both ends.
+3. Review the proposed elbow and its loss, then check and preview the revised route before approval.
+
+Uses: `ctx.edit`, `scriptRefusalOf`
+
 ## Part definition
 
 Task: parts
