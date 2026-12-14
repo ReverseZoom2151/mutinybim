@@ -504,6 +504,56 @@ Always pass `--ha=false`: a second machine would start with an empty volume.
 Operator commands run as the app's user:
 `fly ssh console --app mutinybim-web --user mutinybim -C "sh -c 'cd /app && HOME=/tmp MUTINYBIM_WEB_DATA=/data MUTINYBIM_WEB_ORIGIN=https://app.mutinybim.com npm run web:reset-password -- person@example.com'"`.
 
+## Embedded storage backends
+
+An embedded host can also supply `records: (config) => WebStore` independently
+of its login provider. Prepare an asynchronous backend before `createApp`, then
+return it from this synchronous factory. The app passes that exact store to
+the storage factory and closes it after storage cleanup, including failed
+cleanup. Omitting `records` retains the existing configured Supabase or local
+SQLite choice. The host must enforce the records backend’s identity and access
+contract; this option does not provide shared model authority by itself.
+
+A host that needs the verified native session during backend calls can opt into
+`withVerifiedSession(session, action)`. The app looks up the existing cookie in
+its records store for browser requests, and rechecks the exact bound native
+session before each socket message. The callback receives only its persisted
+session ID and account ID, or `null` for anonymous, agent-key or assistant access;
+it receives no bearer or cookie. Run `action` inside the host's explicit verified
+context and independently check its authorization. Cleanup does not require a
+live session. Assistant requests run without consulting the browser account.
+If the records store cannot verify a native socket session, the app closes the
+connection and discards queued messages. Omitting the callback keeps existing
+request and socket behavior.
+
+An embedded host can pass a `storage` factory to `createApp`. It receives
+`{ config, db }` and returns one complete `WebStorage` bundle: `models`,
+`creator`, `files`, `library`, and `close`. The structural contracts live in
+`src/web-storage.ts`; the model publication capability needs only Main's
+sequencer reads and submit operation, plus confirmation that the model saved.
+
+Omitting the factory keeps the existing local constructors, paths and model
+durability. An injected factory supplies every component; there are no
+per-component local fallbacks. Prepare asynchronous connections before calling
+`createApp`. A backend with open-ended retries should supply `beginShutdown`
+to wake those operations and end retries without releasing resources. Forward
+that hook when wrapping local storage. The app then drains active requests,
+tool calls and background work before calling the
+bundle's `close`, then closes the app-owned records store, including when bundle
+cleanup fails. A bundle must not close that shared records store itself.
+
+This extension point does not make a backend safe for multiple replicas.
+The host must provide shared model ownership, durable creation/fork recovery,
+exact branch access, consistent file/library storage and appropriate metadata
+transactions. In particular, `hubFor` must reach the shared model owner rather
+than create a competing local authority. App authentication and route checks
+still apply; backend methods must preserve their documented scope checks.
+
+The bundle covers these web stores, not every local output in the process.
+Assistant tools still use a local drawing-tools host for some non-set outputs,
+and script work directories and the editor build remain local. Shared storage,
+restart, recovery and replica behavior need their own integration evidence.
+
 ## Limits today
 
 - One machine. Each model is written to disk within a second of each change,
