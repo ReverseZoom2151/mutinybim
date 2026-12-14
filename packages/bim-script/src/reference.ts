@@ -2059,6 +2059,7 @@ export interface RouteSelectionReview {
   readonly issues: readonly { readonly code: string; readonly message: string; readonly elementIds: readonly string[] }[];
   readonly unassessed: readonly string[];
 }
+/** At a straight end, turnAtStart can change pipe size with a listed reducing elbow. Check routes.reducingElbows first. */
 export interface RouteSpec {
   level: string; domain: Extract<EditCommand, { type: "route_run" }>["domain"]; size: RunSize; system: Extract<EditCommand, { type: "route_run" }>["system"];
   height?: Measure; points: { x: Measure; y: Measure; height?: Measure }[]; from?: RouteEnd; to?: RouteEnd;

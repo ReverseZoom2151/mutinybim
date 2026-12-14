@@ -1,6 +1,6 @@
 import { refuse } from "../command-core";
 import { packFittingFamilyRow } from "../registry/fitting-family-point";
-import { familyMismatch, fittingFamily, missingFittingFamilyOwnerWords, resolveParams, slotFor, systemDefault } from "./fittings/library";
+import { familyMismatch, fittingFamily, missingFittingFamilyOwnerWords, reducingElbows, resolveParams, slotFor, systemDefault } from "./fittings/library";
 import { isGravity } from "./pipe/design";
 import { pipeFittingLabel, pipeParams, type FlowTurn } from "./pipe/families";
 import { familyMakesTurn, pipeElbowForTurn } from "./pipe/turn-angles";
@@ -37,8 +37,19 @@ export function chooseFitting(
   /** Drainage: which way the flow changes direction here (horizontal to vertical, …). */
   orientation?: FlowTurn,
 ): { fields: Pick<RunFitting, "family" | "params">; branchLabel: string | null } {
-  const slotChoice = systemDefault(system, slotFor(type, sizes, { ...(angleDeg !== undefined ? { angleDeg } : {}), gravity: isGravity(system.systemKind), ...(orientation ? { orientation } : {}) }), sizes[0]);
-  const choice = pipeTurnChoice(system, type, domain, sizes, angleDeg, slotChoice);
+  const slot = slotFor(type, sizes, { ...(angleDeg !== undefined ? { angleDeg } : {}), gravity: isGravity(system.systemKind), ...(orientation ? { orientation } : {}) });
+  const slotChoice = systemDefault(system, slot, sizes[0]);
+  const [a, b] = sizes;
+  let choice: FittingChoice;
+  if (domain === "pipe" && type === "elbow" && a?.shape === "pipe" && b?.shape === "pipe" && Math.abs(a.nominalMm - b.nominalMm) >= 0.5) {
+    const matches = angleDeg === undefined ? [] : reducingElbows(system.systemKind, a, b, angleDeg);
+    const preferred = matches.find((f) => f.id === slotChoice.family);
+    const selected = preferred ?? (system.fittingDefaults?.[slot] ? undefined : matches[0]);
+    if (!selected) refuse("profile_incompatible", "No matching reducing elbow for this pipe turn and fitting choice. Route straight out first to change size");
+    choice = preferred ? slotChoice : { family: selected.id };
+  } else {
+    choice = pipeTurnChoice(system, type, domain, sizes, angleDeg, slotChoice);
+  }
   const family = fittingFamily(choice.family);
   if (!family && domain === "profile") refuse("unsupported_geometry", "No registered fitting family covers this profile turn. Pick a supported fitting or leave the path open");
   if (!family) {

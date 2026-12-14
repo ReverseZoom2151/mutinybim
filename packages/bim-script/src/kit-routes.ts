@@ -4,6 +4,7 @@ import {
   collectBranchElements,
   collectRunElements,
   fittingFamilies,
+  reducingElbows,
   legalRunAngles,
   lengthText,
   planOrthogonalLRoute,
@@ -66,7 +67,7 @@ export interface RouteSpec {
   /**
    * Starting on a straight piece's open end (`from: routes.atRunEnd(…)`), a first leg that turns gets its
    * elbow right on that end, with no straight piece first. The kernel refuses a turn it can't make there
-   * and says why (for example a piece too short for the elbow, a size change, or a rectangular duct turning
+   * and says why (for example a piece too short for the elbow, a size change without a listed reducing elbow, or a rectangular duct turning
    * up or down). No effect on any other start. Absent: the first leg has to leave the end straight out,
    * and a turning one is refused.
    */
@@ -260,6 +261,10 @@ export const routes = {
    */
   fittingTypes(ctx: ScriptContext, filter: { readonly domain?: RunDomain; readonly service?: "water" | "drainage" | "vent" | "gas" } = {}): readonly FittingFamily[] {
     return onWorking(ctx, "routes.fittingTypes", () => fittingFamilies().filter((f) => (!filter.domain || f.domain === filter.domain) && (!filter.service || (f.pipe?.services ?? []).includes(filter.service))));
+  },
+  /** Pipe bends listed for this exact turn, in order from the existing pipe to the new leg. */
+  reducingElbows(ctx: ScriptContext, systemKind: RouteSpec["system"]["kind"], from: RunSize, to: RunSize, angleDeg: number): readonly FittingFamily[] {
+    return onWorking(ctx, "routes.reducingElbows", () => reducingElbows(systemKind, from, to, angleDeg));
   },
   /** Sizes as the kernel stores them. */
   rect: (width: Measure, height: Measure): RunSize => ({ shape: "rect", width: mm(width, "Width"), height: mm(height, "Height") }),

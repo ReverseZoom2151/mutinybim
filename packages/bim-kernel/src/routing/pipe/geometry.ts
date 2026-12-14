@@ -142,7 +142,10 @@ function bendBody(f: RunFitting, rf: ResolvedFitting): FittingBody {
   if (len3(n) < 1e-9) return emptyPipeBody(f, rf.family);
   const k = unit3(n);
   const od = odOf(pa.size);
-  const { takeout, radius } = bendTakeout(rf.family, rf.params, od, (turn * 180) / Math.PI);
+  // A reducing bend follows the larger OD for the family's R/D rule. The
+  // schematic sweep tapers between the two product ODs and each hub fits its pipe.
+  const exitOd = odOf(pb.size);
+  const { takeout, radius } = bendTakeout(rf.family, rf.params, Math.max(od, exitOd), (turn * 180) / Math.PI);
   const C = f.position;
   const A = add3(C, scale3(pa.direction, takeout));
   const B = add3(C, scale3(pb.direction, takeout));
@@ -156,11 +159,11 @@ function bendBody(f: RunFitting, rf: ResolvedFitting): FittingBody {
   const rings: Ring[] = [];
   for (let i = 0; i <= steps; i++) {
     const phi = (turn * i) / steps;
-    rings.push(ring(add3(O, rotate(va, k, phi)), rotate(tin, k, phi), od));
+    rings.push(ring(add3(O, rotate(va, k, phi)), rotate(tin, k, phi), od + (exitOd - od) * (i / steps)));
   }
   return {
     family: rf.family,
-    tubes: [{ rings, faceted: false }, hubTube(A, pa.direction, od, rf.params), hubTube(B, pb.direction, od, rf.params)],
+    tubes: [{ rings, faceted: false }, hubTube(A, pa.direction, od, rf.params), hubTube(B, pb.direction, exitOd, rf.params)],
     plates: [],
     faces: { [pa.id]: { center: A, normal: pa.direction, size: pa.size }, [pb.id]: { center: B, normal: pb.direction, size: pb.size } },
     takeoffs: { [pa.id]: takeout, [pb.id]: takeout },

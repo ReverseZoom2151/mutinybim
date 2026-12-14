@@ -106,6 +106,9 @@ describe("createShowcaseDemoModel", () => {
   });
 
   it("shows on P-001 a short branch continued into its main with one shortest piece and a tee", () => {
+    const note = model.elements["note-p001-reducing-elbow"];
+    expect(note).toMatchObject({ ownerId: "sheet-p001" });
+    expect(JSON.stringify(note)).toContain("No matching reducing elbow");
     const branch = model.elements["p001-takeoff-branch-s1"];
     const piece = model.elements["p001-takeoff-join-s1"];
     const tee = model.elements["p001-takeoff-join-f1"];

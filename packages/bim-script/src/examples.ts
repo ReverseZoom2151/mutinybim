@@ -23,6 +23,9 @@ export interface KitExample {
 export const KIT_EXAMPLES_PATH = "packages/bim-script/examples";
 
 const ABOUT: readonly Omit<KitExample, "source">[] = [
+  { name: "reducing-start-elbow", title: "Reducing elbow at an open pipe end",
+    builds: "Checks the library before turning from a copper heat pump leg into a larger main. Uses a separate reducer and straight piece if the pair is unavailable.",
+    topics: ["pipe", "reducing elbow", "turnAtStart", "hydronic", "open end"] },
   { name: "short-pipe-takeoff", title: "Short pipe takeoff", builds: "Continues a level branch into its main across a 30 mm gap with one takeoff and no short straight stub.",
     topics: ["pipe", "branch", "takeoff", "short gap", "open end"] },
   { name: "pipe-plan-offset", title: "Pipe plan offset",
