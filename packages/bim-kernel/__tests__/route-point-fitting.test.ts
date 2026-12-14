@@ -58,6 +58,41 @@ describe("a route point can name its own elbow", () => {
     expect(elbows(m).map((e) => e.family)).toEqual(["duct.elbow.mitred", "duct.elbow.mitred_vanes"]);
   });
 
+  it("uses the point for both ends of a sloped rise, without capturing a later turn at the same XY", () => {
+    const run = route([
+      { x: 0, y: 0 },
+      { x: 2000, y: 0, elevationMm: 10 * FT + 1000, fitting: { family: "duct.elbow.mitred" } },
+      { x: 6000, y: 0 },
+      { x: 6000, y: 4000 },
+      { x: 2000, y: 4000 },
+      { x: 2000, y: 0 },
+      { x: -2000, y: 0 },
+    ]);
+    if (run.type !== "route_run") throw new Error("expected a route");
+    const bends = elbows(build([{ ...run, size: { shape: "round", diameter: 200 }, riseStyle: "45" }]));
+    expect(bends.filter(e => e.family === "duct.elbow.mitred").map(e => e.position.x)).toEqual([2000, 3000]);
+    expect(bends.find(e => e.position.x === 2000 && e.position.y === 0 && e.position.z > 4000)?.family).toBe("duct.elbow.gored");
+  });
+
+  it("honours a water elbow and refuses the wrong angle instead of substituting it", () => {
+    const points = [{ x: 0, y: 0 }, { x: 2000, y: 0 }, { x: 2000, y: 2000 }];
+    const run = route(points);
+    if (run.type !== "route_run") throw new Error("expected a route");
+    const pipe = (family: string): Command => ({
+      ...run, domain: "pipe", size: { shape: "pipe", nominalMm: IN, material: "copper" },
+      system: { id: "cw", kind: "domestic_cold_water" }, points: points.map((p, i) => i === 1 ? { ...p, fitting: { family } } : p),
+    });
+    expect(elbows(build([pipe("pipe.water.elbow_90_lr")]))[0]?.family).toBe("pipe.water.elbow_90_lr");
+    expect(submit(build([]), pipe("pipe.water.elbow_45"), []).ok).toBe(false);
+  });
+
+  it("refuses a discarded straight-through choice and an unknown family", () => {
+    const head = build([]);
+    const p = { x: 2000, y: 0, fitting: { family: "duct.elbow.mitred" } };
+    expect(() => build([route([{ x: 0, y: 0 }, p, { x: 4000, y: 0 }])])).toThrow("Point 2 has no elbow");
+    expect(submit(head, route([{ x: 0, y: 0 }, { ...p, fitting: { family: "missing.elbow" } }, { x: 2000, y: 2000 }]), []).ok).toBe(false);
+  });
+
   it("refuses a point's elbow that isn't made for the duct, in the family's words", () => {
     const head = build([]);
     const d = submit(head, route([{ x: 0, y: 0 }, { x: 20 * FT, y: 0, fitting: { family: "duct.elbow.round_smooth" } }, { x: 20 * FT, y: 20 * FT }]), []);

@@ -397,7 +397,7 @@ function turnDepthMm(system: MepSystem, size: RunSize, domain: RouteRun["domain"
 }
 
 /** Nodes of the route in 3D, anchors included, before fittings are chosen. */
-function routeNodes(b: RouteBuilder, start: Anchor | null, end: Anchor | null, turnDepth: (a: Anchor) => number, slopeAngles: readonly number[] = [45]): RunPoint[] {
+function routeNodes(b: RouteBuilder, start: Anchor | null, end: Anchor | null, source: Map<RunPoint, number>, turnDepth: (a: Anchor) => number, slopeAngles: readonly number[] = [45]): RunPoint[] {
   const { cmd } = b;
   const tol = b.model.settings.connectorToleranceMm;
   const len = (mm: number): string => lengthText(mm, unitSystemOf(b.model));
@@ -407,7 +407,7 @@ function routeNodes(b: RouteBuilder, start: Anchor | null, end: Anchor | null, t
   const r3 = (v: number) => Math.round(v * 1000) / 1000;
   // A height within the connector tolerance of a side-facing connector is that connector's height (not a 0.05 mm slope).
   const snapTo = (a: Anchor | null, h: number): number => (a && a.kind !== "run_branch" && !isVertical(a.outward) && Math.abs(a.position.z - h) <= tol ? a.position.z : h);
-  let plan: Array<Vec2 & { elevationMm?: number }> = cmd.points.map((p) => ({ x: r3(p.x), y: r3(p.y), ...(p.elevationMm !== undefined ? { elevationMm: r3(p.elevationMm) } : {}) }));
+  let plan: Array<Vec2 & { elevationMm?: number; index: number }> = cmd.points.map((p, index) => ({ index, x: r3(p.x), y: r3(p.y), ...(p.elevationMm !== undefined ? { elevationMm: r3(p.elevationMm) } : {}) }));
   const lastRise = [...plan].reverse().find((p) => p.elevationMm !== undefined);
   if (lastRise?.elevationMm !== undefined) lastRise.elevationMm = snapTo(end, lastRise.elevationMm);
   const given = r3(cmd.elevationMm);
@@ -475,7 +475,10 @@ function routeNodes(b: RouteBuilder, start: Anchor | null, end: Anchor | null, t
       }
     }
     const first = nodes[nodes.length - 1];
-    if (first && plan[0] && plan[0].elevationMm === undefined && samePlan(plan[0], first)) plan = plan.slice(1);
+    if (first && plan[0] && plan[0].elevationMm === undefined && samePlan(plan[0], first)) {
+      source.set(first, plan[0].index);
+      plan = plan.slice(1);
+    }
   }
   let tail: RunPoint[] = [];
   if (end) {
@@ -483,7 +486,10 @@ function routeNodes(b: RouteBuilder, start: Anchor | null, end: Anchor | null, t
     if (end.kind === "run_branch") plan = plan.slice(0, -1);
     const meet = tail[0];
     const last = plan[plan.length - 1];
-    if (meet && last && last.elevationMm === undefined && samePlan(last, meet)) plan = plan.slice(0, -1);
+    if (meet && last && last.elevationMm === undefined && samePlan(last, meet)) {
+      source.set(meet, last.index);
+      plan = plan.slice(0, -1);
+    }
   }
   // Height changes along the run: straight up / down at the point, or a slope (45°, 60°, 22½°) towards the next point.
   const style = cmd.riseStyle ?? "vertical";
@@ -493,11 +499,15 @@ function routeNodes(b: RouteBuilder, start: Anchor | null, end: Anchor | null, t
   }
   const perPlan = 1 / Math.tan((slopeDeg * Math.PI) / 180);
   plan.forEach((p, i) => {
-    nodes.push(p3(p.x, p.y, cur));
+    const push = (node: RunPoint) => {
+      source.set(node, p.index);
+      nodes.push(node);
+    };
+    push(p3(p.x, p.y, cur));
     const to = p.elevationMm;
     if (to === undefined || Math.abs(to - cur) <= tol) return;
     if (style === "vertical") {
-      nodes.push(p3(p.x, p.y, to));
+      push(p3(p.x, p.y, to));
     } else {
       const next = plan[i + 1] ?? tail[0];
       const run = next ? Math.hypot(next.x - p.x, next.y - p.y) : 0;
@@ -506,7 +516,7 @@ function routeNodes(b: RouteBuilder, start: Anchor | null, end: Anchor | null, t
       const word = turnAnglesWords([slopeDeg]);
       if (!next || run < tol) refuse("unsupported_geometry", `A ${word} ${to > cur ? "rise" : "drop"} at point ${i + 1} needs a point after it to slope towards`);
       if (run < reach - tol) refuse("min_straight_length", `A ${word} ${to > cur ? "rise" : "drop"} of ${len(dz)} at point ${i + 1} needs ${atLeast(reach)} of run before the next point; there is ${len(run)}`);
-      nodes.push(round3(p3(p.x + ((next.x - p.x) / run) * reach, p.y + ((next.y - p.y) / run) * reach, to)));
+      push(round3(p3(p.x + ((next.x - p.x) / run) * reach, p.y + ((next.y - p.y) / run) * reach, to)));
     }
     cur = to;
   });
@@ -606,7 +616,14 @@ function routeRun(model: ModelState, given: Extract<RoutingCommand, { type: "rou
   const maxTurn = anyAngleTurnLimit(cmd.domain) ?? undefined;
   // Rises slope at the angles the run's elbow families are made for (`runSlopeAngles`).
   const riseSlopes = runSlopeAngles(cmd.domain, system.systemKind, cmd.size);
-  let nodes = routeNodes(b, start, end, turnDepth, riseSlopes);
+  // A rise can expand one point into two turns at different XY positions.
+  // Keep the source index separate from persisted coordinates, including when a route doubles back.
+  const source = new Map<RunPoint, number>();
+  let nodes = routeNodes(b, start, end, source, turnDepth, riseSlopes);
+  const ownAt = (point: RunPoint | undefined) => {
+    const index = point && source.get(point);
+    return index === undefined ? undefined : cmd.points[index]?.fitting;
+  };
   if (nodes.length < 2) refuse("invalid_value", "A route needs at least two points far enough apart");
   if (profile && (b.otherLevels.size > 0 || nodes.some((point) => Math.abs(point.z - (nodes[0]?.z ?? point.z)) > 0.001))) {
     refuse("unsupported_geometry", "A profile path stays level. Use separate level runs instead of a riser or slope");
@@ -636,6 +653,11 @@ function routeRun(model: ModelState, given: Extract<RoutingCommand, { type: "rou
     const other = fixed === downEnd ? kindOf(up) : kindOf(down);
     const pitched = pitchNodes(nodes, { flowWithPoints, inPerFt: slope, fixed, other, tol: model.settings.connectorToleranceMm, minStraightMm: minStraight, units: unitSystemOf(model) });
     if ("refusal" in pitched) refuse("unsupported_geometry", pitched.refusal);
+    pitched.nodes.forEach((point, i) => {
+      const original = nodes[i];
+      const index = original && source.get(original);
+      if (index !== undefined) source.set(point, index);
+    });
     nodes = pitched.nodes;
     // A branch on a stack meets it where the slope brings it.
     const slide = (a: Anchor | null, node: RunPoint | undefined): Anchor | null => {
@@ -759,7 +781,7 @@ function routeRun(model: ModelState, given: Extract<RoutingCommand, { type: "rou
     }
     for (const turn of frames.onSide) {
       const angle = turns[turn] ?? 90;
-      const choice = chooseFitting(fitSystem, ELBOW, cmd.domain, [cmd.size, onItsSide(cmd.size)], angle, undefined);
+      const choice = chooseFitting(fitSystem, ELBOW, cmd.domain, [cmd.size, onItsSide(cmd.size)], angle, undefined, undefined, ownAt(pts[turn + 1]));
       const rf = resolveFitting(null, { fittingType: ELBOW, ports: [], domain: cmd.domain, angleDeg: angle, ...choice.fields });
       onSideAfter.set(turn, rf ? elbowTakeoffMm(rf, sizeWidthOf(cmd.size), angle) : 0);
     }
@@ -847,9 +869,7 @@ function routeRun(model: ModelState, given: Extract<RoutingCommand, { type: "rou
     if (s) segments[i] = { ...s, links: { ...s.links, [port]: ref } };
   };
   const fittings: RunFitting[] = [];
-  // A point's own elbow (`points[i].fitting`), found by where the turn is in plan.
-  const pointFitting = (at: RunPoint): z.infer<typeof fittingChoiceSchema> | undefined =>
-    cmd.points.find((p) => p.fitting && Math.hypot(p.x - at.x, p.y - at.y) <= model.settings.connectorToleranceMm)?.fitting;
+  const used = new Set<number>();
   const fitting = (f: Omit<RunFitting, "id" | "version" | "authoredRev" | "partition" | "domain" | "systemId" | "levelId" | "kind">, own?: z.infer<typeof fittingChoiceSchema>): RunFitting => {
     const id = nextFittingId();
     if (b.reader.find(id)) refuse("already_exists", `${id} already exists; choose a new id prefix`, [id]);
@@ -869,16 +889,18 @@ function routeRun(model: ModelState, given: Extract<RoutingCommand, { type: "rou
         }
       }
     }
-    // A point's own choice stands in for every elbow slot (each cross-section shape); the run's shape still picks the slot.
-    const chosenBy: MepSystem = own ? { ...effectiveSystem, fittingDefaults: { ...(effectiveSystem.fittingDefaults ?? {}), ...Object.fromEntries(FITTING_SLOTS.filter((slot) => slot.startsWith(ELBOW)).map((slot) => [slot, own])) } } : effectiveSystem;
-    const choice = chooseFitting(chosenBy, f.fittingType, cmd.domain, sizes, f.angleDeg, host?.kind === "run_segment" ? host.size : undefined, orientation);
+    const choice = chooseFitting(effectiveSystem, f.fittingType, cmd.domain, sizes, f.angleDeg, host?.kind === "run_segment" ? host.size : undefined, orientation, own);
     const label = choice.branchLabel ? branchLabelOnFace(choice.fields.family, choice.branchLabel, f.host?.face) : null;
     const made: RunFitting = { ...base, id, kind: "run_fitting", ...f, ...choice.fields, ...(label ? { label } : {}) };
     fittings.push(made);
     return made;
   };
   const port = (id: string, position: RunPoint, direction: RunPoint, size: RunSize, link?: PortRef): RunPort => ({ id, position: round3(position), direction: dir3(direction), size, ...(link ? { link } : {}) });
-  const elbowAt = (position: RunPoint, angleDeg: number, ports: RunFitting["ports"]): RunFitting => fitting({ fittingType: "elbow", label: fittingLabel("elbow", rules, null, angleDeg), position, angleDeg, ports }, pointFitting(position));
+  const elbowAt = (position: RunPoint, angleDeg: number, ports: RunFitting["ports"], node: RunPoint | undefined): RunFitting => {
+    const index = node && source.get(node);
+    if (index !== undefined) used.add(index);
+    return fitting({ fittingType: "elbow", label: fittingLabel("elbow", rules, null, angleDeg), position, angleDeg, ports }, ownAt(node));
+  };
 
   // Elbows at every turn; transitions where a duct on its side is stood back up.
   joints.forEach((joint, i) => {
@@ -895,7 +917,7 @@ function routeRun(model: ModelState, given: Extract<RoutingCommand, { type: "rou
     const a = dir3(sub3(before.end, before.start));
     const f =
       joint.kind === "elbow"
-        ? elbowAt(at, joint.angle, [port("a", at, p3(-a.x, -a.y, -a.z), before.size, { elementId: before.id, port: "end" }), port("b", at, c, after.size, { elementId: after.id, port: "start" })])
+        ? elbowAt(at, joint.angle, [port("a", at, p3(-a.x, -a.y, -a.z), before.size, { elementId: before.id, port: "end" }), port("b", at, c, after.size, { elementId: after.id, port: "start" })], pts[joint.leg + 1])
         : fitting({
             fittingType: "transition",
             label: fittingLabel("transition", rules, null),
@@ -960,7 +982,7 @@ function routeRun(model: ModelState, given: Extract<RoutingCommand, { type: "rou
     }
     if (!a.ref) return;
     if (which === "start" && turnOn && turnAtStartDeg !== null) {
-      const f = elbowAt(at, turnAtStartDeg, [port("a", at, p3(-a.outward.x, -a.outward.y, -a.outward.z), cmd.size, a.ref), port("b", at, leg, seg.size, { elementId: seg.id, port: which })]);
+      const f = elbowAt(at, turnAtStartDeg, [port("a", at, p3(-a.outward.x, -a.outward.y, -a.outward.z), cmd.size, a.ref), port("b", at, leg, seg.size, { elementId: seg.id, port: which })], pts[0]);
       linkSeg(i, which, { elementId: f.id, port: "b" });
       anchorEdit(a.ref, { elementId: f.id, port: "a" });
       return;
@@ -981,6 +1003,9 @@ function routeRun(model: ModelState, given: Extract<RoutingCommand, { type: "rou
   };
   close(start, "start");
   close(end, "end");
+  cmd.points.forEach((point, i) => {
+    if (point.fitting && !used.has(i)) refuse("invalid_value", `Point ${i + 1} has no elbow. Put the fitting on a turn or remove it`);
+  });
 
   if (crossing) {
     const floorOf = (zMm: number) => floorForPiece(levels, level, level.elevationMm + zMm);
