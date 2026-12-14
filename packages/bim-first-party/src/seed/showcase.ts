@@ -1012,7 +1012,7 @@ function buildShowcase(modelId: string): ModelState {
       kind: "architecture.roof",
       elementId: "roof-east-flat",
       levelId: "L2",
-      placement: { kind: "area", outline: eastRoof },
+      placement: { kind: "area", outline: [...eastRoof] },
       size: { thicknessMm: Math.round(8 * IN) },
       values: { ...eastRoofZones, "architecture.assembly_name": 'Low-Slope Concrete Roof Deck — 8" Polyiso (R-31)', "material.id": "architecture.concrete_slab", "architecture.thermal_transmittance": 0.18, "architecture.r_value": 5.38 },
     },
